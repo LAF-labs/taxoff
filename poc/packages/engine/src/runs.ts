@@ -17,7 +17,7 @@ import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, t
 import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
 import { CERT_CARD, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
 import type { HumanPort } from './run/controller.ts';
-import type { SimpleAuthIdentity } from './run/simple-auth.ts';
+import type { SimpleAuthIdentity } from '@sax/platform';
 import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';

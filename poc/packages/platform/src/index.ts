@@ -5,3 +5,4 @@ export * from './lookup-popup.ts';
 export * from './paths.ts';
 export * from './port.ts';
 export * from './safe-read.ts';
+export * from './simple-auth.ts';

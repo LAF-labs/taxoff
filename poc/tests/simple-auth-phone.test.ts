@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { checkIdentity, OACX_PROVIDERS } from '../packages/engine/src/run/simple-auth.ts';
+import { checkIdentity, OACX_PROVIDERS } from '@sax/platform';
 import { encodeEnvelope, issueCmd, makeEnvelope, ulid, type CmdAckBody, type RunEventBody } from '@sax/remote';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
 import { CmdLog, parseSimpleAnswer, PhoneIssue, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
