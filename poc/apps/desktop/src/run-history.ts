@@ -31,7 +31,7 @@ export const AMEND_PLAYBOOK = 'hometax.invoice.amend';
 export const isInvoicePlaybook = (id: string) => id === INVOICE_PLAYBOOK || id === AMEND_PLAYBOOK;
 
 
-const UNSURE_TEXT = '발급됐는지 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 발급하지 마세요.';
+const UNSURE_TEXT = '홈택스 자료를 받으면 앱이 알아서 정리해요. 정리될 때까지 다시 발급하지 마세요.';
 const STOPPED_BEFORE_GATE_TEXT = '승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.';
 const NOT_COMMITTED_TEXT = '발급되지 않은 것으로 판정됐어요. 홈택스에는 아무것도 발급되지 않았어요.';
 const INTERRUPTED_TEXT = '앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.';

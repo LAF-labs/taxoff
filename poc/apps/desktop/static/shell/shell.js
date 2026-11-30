@@ -1,13 +1,13 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountCard, accountErrText, loginScreen } from './shell-account.js';
-import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairTtlText } from './shell-pair.js';
+import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen } from './shell-bank.js';
-import { createReportScreen } from './shell-report.js';
+import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
@@ -55,6 +55,7 @@ const state = {
   docQ: '',
   docSort: 'recent',
   docSel: null,
+  docChecking: false,
   cpQ: '',
   cpSort: 'recent',
   cpChip: 'all',
@@ -590,10 +591,8 @@ function buildChat() {
     h('div', { class: 'bar-slot', 'aria-hidden': 'true' }),
     h('div', { class: 'composer-zone' }, h('div', { class: 'col sx-composer' }, inputBox)),
   );
-  if (state.onb) {
-    appendThread(h('div', { 'data-onboarding': '' }), false);
-    renderOnboarding();
-  } else showHistory(state.boot.chat);
+  showHistory(state.boot.chat);
+  renderOnboarding();
   renderQuick();
   renderToday();
 }
@@ -610,7 +609,9 @@ const ONB_ERR = {
   account_required: '먼저 로그인해 주세요.',
 };
 function applyOnb(r) {
+  const was = state.onb?.step;
   if (r.onboarding !== undefined) state.onb = r.onboarding;
+  onbPairStep(was);
   if (r.profiles) state.boot.profiles = r.profiles;
   renderOnboarding();
   renderTitlebar();
@@ -634,6 +635,12 @@ const onbAct = {
   toast,
   legal: (doc) => openLegal(doc),
   rerender: () => renderOnboarding(),
+  pair: () => {
+    const shake = !!state.pairShake;
+    state.pairShake = false;
+    return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
+  },
+  pairStage: () => pairStage(state.pair, state.phonePaired),
   get security() {
     return securityOps;
   },
@@ -646,16 +653,33 @@ async function openLegal(doc) {
   }
 }
 function renderOnboarding() {
-  const old = chat.thread?.querySelector('[data-onboarding]');
-  if (!old || !state.onb) return;
-  old.replaceWith(onboardingView(state.onb, onbAct));
-  const locked = !state.onb.consents.terms;
-  chat.input.disabled = locked;
-  chat.input.placeholder = locked ? '약관에 동의하면 입력할 수 있어요' : '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
-  renderQuick();
-  scrollToEnd();
+  const old = $('#onb');
+  if (!onbActive()) {
+    old?.remove();
+    if (chat.input) {
+      chat.input.disabled = false;
+      chat.input.placeholder = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
+    }
+    return;
+  }
+  const at = old?.contains(document.activeElement) ? document.activeElement : null;
+  const keep = at && ['name', 'data-cert', 'data-auth', 'data-onb'].map((k) => (at.hasAttribute(k) ? `[${k}="${at.getAttribute(k)}"]` : null)).find(Boolean);
+  const view = onboardingView(state.onb, onbAct);
+  view.id = 'onb';
+  if (old) old.replaceWith(view);
+  else document.body.insertBefore(view, $('#modal'));
+  if (chat.input) chat.input.disabled = true;
+  const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
+  target?.focus({ preventScroll: true });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
+/** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
+function onbPairStep(was) {
+  const now = state.onb?.step;
+  if (now === was) return;
+  if (now === 'phone' && !state.phonePaired && !pairOpen(state.pair)) void PAIR_ACT.start();
+  else if (was === 'phone' && pairOpen(state.pair) && !state.pairShown) void pairCall('pair.cancel');
+}
 
 function chromeGuide() {
   if (state.view !== 'chat') go('chat');
@@ -720,8 +744,6 @@ async function reopenSetup(item) {
     state.onb = r.onboarding;
     if (r.profiles) state.boot.profiles = r.profiles;
     if (state.view !== 'chat') go('chat');
-    chat.thread.querySelector('[data-onboarding]')?.removeAttribute('data-onboarding');
-    appendThread(h('div', { 'data-onboarding': '' }));
     renderOnboarding();
     renderTitlebar();
     renderToday();
@@ -1616,7 +1638,7 @@ const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' 
 function docRow(e, on) {
   const ex = expiry(e);
   const flag = e.doc?.vault?.needsUser || e.issued?.kind === 'unsure';
-  const sub = [e.kind === 'mine' ? '직접 올림' : e.issuer, mdKo(e.on), flag ? '확인 필요' : ex?.soon ? ex.text : null, e.doc?.profile === 'personal' ? '개인' : null].filter(Boolean).join(', ');
+  const sub = [e.kind === 'mine' ? '직접 올림' : e.issuer, mdKo(e.on), flag ? (e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요') : ex?.soon ? ex.text : null, e.doc?.profile === 'personal' ? '개인' : null].filter(Boolean).join(', ');
   return h(
     'button',
     {
@@ -1639,7 +1661,7 @@ function docRow(e, on) {
 function docStatus(e) {
   const x = e.issued;
   const ex = expiry(e);
-  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: '발급됐는지 확인이 필요해요.', warn: true };
+  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요.' : '발급됐는지 확인하고 있어요.', warn: true };
   if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
@@ -1649,6 +1671,22 @@ function docStatus(e) {
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
   if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
   return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 발급했어요.`, warn: false };
+}
+
+async function checkUnsure(x) {
+  if (state.docChecking) return;
+  state.docChecking = true;
+  render();
+  const result = await call('bank.reportSync', {}).then((r) => r?.result ?? 'failed', () => 'failed');
+  state.issued = await call('issued.list').then((rows) => (Array.isArray(rows) ? rows : state.issued), () => state.issued);
+  state.docChecking = false;
+  const kind = (state.issued ?? []).find((r) => r.runId === x.runId)?.kind;
+  const what = `${x.who ?? ''} ${wonText(x.total)} 세금계산서는`;
+  if (kind === 'not_issued') toast(`${what} 발급되지 않았어요. 필요하면 다시 발급해 주세요.`);
+  else if (kind === 'issued') toast(`${what} 발급된 것으로 확인했어요.`);
+  else if (result === 'done' || result === 'not_due') toast('아직 확인하지 못했어요. 앱이 계속 확인할게요.');
+  else toast(SYNC_ERR[result] ?? SYNC_ERR.failed);
+  if (state.view === 'docs') render();
 }
 
 function docDetail(e) {
@@ -1677,7 +1715,8 @@ function docDetail(e) {
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
         ];
   let acts;
-  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  if (e.kind === 'tax' && x?.kind === 'unsure') acts = [btn(state.docChecking ? '확인하는 중' : '지금 확인', () => void checkUnsure(x), 'sx-btn-primary', { 'data-act': 'doc-check', disabled: state.docChecking ? true : null })];
+  else if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
   else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
@@ -2288,8 +2327,10 @@ const LOCK_ACT = {
   emailStart: () => lockCall('lock.emailStart'),
   emailCode: (code) => lockCall('lock.emailCode', { code }),
   recovery: () => lockCall('lock.recoveryEnter'),
+  login: () => openLogin(),
   now: () => Date.now(),
 };
+const lockNeedsLogin = () => !!state.lock?.locked && !state.lock.local && !state.lock.phone && !!state.account && state.account.step !== 'signed_in' && state.account.step !== 'unavailable';
 async function lockCall(m, p = {}) {
   let ok = false;
   try {
@@ -2428,6 +2469,7 @@ async function pairCall(method, params = {}) {
 }
 const PAIR_ACT = {
   open: () => ((state.pairCode = ''), (state.pairShown = true), pairCall('pair.open')),
+  start: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.open')),
   retry: () => ((state.pairCode = ''), pairCall('pair.retry')),
   cancel: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.cancel')),
   submit: (code) => pairCall('pair.submit', { code: String(code).slice(0, 6) }),
@@ -2440,6 +2482,7 @@ function pairRender(prevStep) {
     state.phonePaired = true;
     renderRail();
   }
+  if (state.onb?.step === 'phone' && !state.pairShown) return void renderOnboarding();
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
   if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
@@ -2466,8 +2509,11 @@ async function accountStep(method, params) {
   if (!l || l.busy) return;
   l.busy = true;
   render();
+  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
+  l.resent = false;
   try {
     state.account = await call(method, params);
+    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
     if (method !== 'account.verify') l.draft.code = '';
   } catch (err) {
     state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
@@ -2479,6 +2525,10 @@ async function accountStep(method, params) {
     state.login = null;
     state.account = { ...state.account, error: null };
     toast('로그인했어요. 이 PC가 계정에 등록됐어요');
+    if (state.lock?.locked) {
+      state.lock = await call('lock.view', {});
+      if (state.lock.locked && state.lock.email) return lockCall('lock.emailStart');
+    }
   }
   render();
 }
@@ -2496,6 +2546,7 @@ const loginCtx = () => ({
   screen: state.login.screen,
   draft: state.login.draft,
   busy: state.login.busy,
+  resent: !!state.login.resent,
   now: () => Date.now(),
   onClose: loginGate() ? null : closeLogin,
   gate: loginGate(),
@@ -2796,11 +2847,23 @@ function renderModal() {
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
   if (locked) {
-    const key = JSON.stringify(state.lock);
     $('#app').inert = true;
+    if (state.login && lockNeedsLogin()) {
+      const a = document.activeElement;
+      const focus = !a || a === document.body || root.contains(a);
+      root.replaceChildren(loginScreen(loginCtx()));
+      const i = focus ? root.querySelector('.acct-code, .acct-email') : null;
+      if (i) {
+        i.focus();
+        if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
+      }
+      return;
+    }
+    const view = { ...state.lock, login: lockNeedsLogin() };
+    const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
     const had = root.firstChild?.dataset?.lock;
-    const el = lockScreen(state.lock, LOCK_ACT);
+    const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
     if (had !== state.lock.step) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
@@ -3102,6 +3165,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
     reportUi.onSync(ev.sync);
+    if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
     return renderRail();
   }
   // 장부가 바뀌면 열려 있는 돈 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다

@@ -1324,21 +1324,21 @@ export class RunService extends EventEmitter {
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
-        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.rows);
+        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows);
         await sink.put(runId, item);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };
   }
 
-  private settleFromSaleList(rows: ReadonlyArray<Record<string, unknown>>): void {
+  private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>): void {
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
         ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
         : [],
     );
     settleInDoubtFromSaleList({
-      ledger: this.ledger, journal: this.journal, log: this.d.log, rows: list,
+      ledger: this.ledger, journal: this.journal, log: this.d.log, list: { from, to, rows: list }, now: this.rate.clock().now,
       inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
       counterpartyBizNo: (id) => this.d.data.counterparties.get(id)?.bizNo ?? null,
       bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),
