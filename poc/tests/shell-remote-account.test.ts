@@ -250,7 +250,8 @@ describe('셸 배선(소스 검사)', () => {
     assert.match(src, /'account\.sendCode': async \(p\) => \{\s*needGesture\(3_000\);/);
     assert.match(src, /'account\.verify': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
     assert.match(src, /'pair\.submit': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
-    assert.equal((src.match(/needTyping\(/g) ?? []).length, 2, 'account.verify·pair.submit 둘뿐');
+    assert.match(src, /'lock\.emailCode': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
+    assert.equal((src.match(/needTyping\(/g) ?? []).length, 3, 'account.verify·pair.submit·lock.emailCode 셋뿐');
     assert.match(src, /if \(isTypingKey\(i\)\) typing\.note\(performance\.now\(\)\);/);
     assert.match(src, /if \(isGestureKey\(i\)\) gesture\.note\(performance\.now\(\)\);/);
   });
