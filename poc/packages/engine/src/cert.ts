@@ -4,6 +4,8 @@ import { jcs } from './gate.ts';
 
 /** 민원증명 승인 카드 id(GATE_CARDS). */
 export const CERT_CARD = 'cert.confirm';
+/** 서류 발급 실행(run.startCert)이 받는 승인 카드: 홈택스 민원증명과 정부24 서류. */
+export const CERT_CARDS: ReadonlySet<string> = new Set([CERT_CARD, 'gov24.confirm']);
 
 /** main → 엔진 run.startCert 인자. inputs 키는 그 패키지 playbook.inputs 선언 키다(예: purpose·submitTo·rrnDisclosure). */
 export interface CertStartParams {

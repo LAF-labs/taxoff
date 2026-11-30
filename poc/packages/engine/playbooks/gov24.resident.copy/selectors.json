@@ -1,0 +1,202 @@
+{
+ "portal": "gov24",
+ "commitEndpoints": [
+  {
+   "match": {
+    "method": "POST",
+    "host": "plus.gov.kr",
+    "pathPattern": "^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$"
+   },
+   "effect": "issue_document",
+   "maxRequests": 1,
+   "encoding": "opaque"
+  }
+ ],
+ "knownEndpoints": [
+  {
+   "method": "POST",
+   "host": "plus.gov.kr",
+   "pathPattern": "^/(minwon/apply/.*|api/iwcas/.*)$"
+  }
+ ],
+ "entries": {
+  "gov24.page.root": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#iw_wrap"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "landmark": "gov24.page.root",
+   "commits": false,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.header.signedIn": {
+   "candidates": [
+    {
+     "kind": "role",
+     "role": "button",
+     "name": "로그아웃"
+    }
+   ],
+   "role": "button",
+   "namePattern": "^로그아웃$",
+   "landmark": "gov24.page.root",
+   "commits": false,
+   "navigationOnly": true,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.root": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#iw_container"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.service": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "[aria-label=\"주민등록표 등본 발급(선택됨)\"]"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^주민등록표 등본 발급\\(선택됨\\)$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "certDoc",
+   "navigationOnly": true,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.sido": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "[name=\"I_35BDE6BE_sido\"]"
+    }
+   ],
+   "role": "combobox",
+   "namePattern": "^시도 선택$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "addressSido",
+   "inputType": "select",
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.sigungu": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "[name=\"I_35BDE6BE_sigungu\"]"
+    }
+   ],
+   "role": "combobox",
+   "namePattern": "^시군구 선택$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "addressSigungu",
+   "inputType": "select",
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.scope": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#I_404E8A61_0"
+    }
+   ],
+   "role": "radio",
+   "namePattern": "^전체 발급$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "certScope",
+   "inputType": "radio",
+   "allowedConstants": [
+    "전체 발급"
+   ],
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.receiveMethod": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#I_90424F3E_0"
+    }
+   ],
+   "role": "radio",
+   "namePattern": "^온라인발급\\(본인출력\\)$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "receiveMethod",
+   "inputType": "radio",
+   "allowedConstants": [
+    "온라인발급(본인출력)"
+   ],
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.submit": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#requestBtn"
+    },
+    {
+     "kind": "role",
+     "role": "button",
+     "name": "신청하기"
+    }
+   ],
+   "expect": {
+    "visible": true,
+    "enabled": true
+   },
+   "role": "button",
+   "namePattern": "^신청하기$",
+   "landmark": "gov24.form.root",
+   "commits": true,
+   "commitEffect": "issue_document",
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.history.rows": {
+   "candidates": [
+    {
+     "kind": "role",
+     "role": "table",
+     "name": "온라인 신청민원 내역은 접수번호[신청일시], 민원 사무명, 부수, 처리상태 정보를 제공합니다."
+    }
+   ],
+   "role": "table",
+   "namePattern": "^온라인 신청민원 내역은 접수번호\\[신청일시\\], 민원 사무명, 부수, 처리상태 정보를 제공합니다\\.$",
+   "landmark": "gov24.page.root",
+   "commits": false,
+   "rows": {
+    "item": "tbody > tr",
+    "name": "td:first-child",
+    "button": "button.btn.xsm"
+   },
+   "reviewNote": {
+    "by": "gov24-docs",
+    "reason": "신청 확인(verify committed) 뒤 이미 처리된 서류를 여는 단계다. 새 신청이 아니다(ADR-078)"
+   },
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  }
+ }
+}

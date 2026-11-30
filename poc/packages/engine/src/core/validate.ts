@@ -31,6 +31,8 @@ export interface Analysis {
 const DATE_KEY = /Date$/;
 /** D02 V-03h: 앱 내장 카드 필수 필드(공급자 = 내 사업자 포함). 카드 렌더링은 엔진·main 몫이고 여기서는 readback 범위를 본다. */
 export const CARD_REQUIRED_FIELDS = ['supplierBizNo'] as const;
+/** 사업자 번호가 화면에 없는 포털(정부24는 사람으로 로그인한다, ADR-078). 공급자 칸을 요구하지 않는다. */
+const PERSON_PORTALS: ReadonlySet<string> = new Set(['gov24']);
 
 const refHead = (ref: string, scope: string): string | null => {
   const m = new RegExp(`^\\$${scope}\\.([A-Za-z0-9_]+)`).exec(ref);
@@ -340,7 +342,7 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
     const primary = primaries[0];
     // 일괄발급(ADR-063): 게이트를 지배하는 변환 목록 대조(grid_check converted)가 줄마다 공급자 번호를 $inputs 공급자와 맞췄다.
     const gridChecked = gridCheckBefore(g.id) !== null;
-    if (primary && !followUpOf(info.get(primary)!.step) && !gridChecked) for (const f of CARD_REQUIRED_FIELDS) if (rbs.length && !rbFields.has(f) && hasTargetLandmark(info.get(primary)!.step)) bad('V-03h', `카드 필수 필드 ${f}가 readback에 없음`, g.id);
+    if (primary && !followUpOf(info.get(primary)!.step) && !gridChecked && !PERSON_PORTALS.has(pkg.manifest.portal)) for (const f of CARD_REQUIRED_FIELDS) if (rbs.length && !rbFields.has(f) && hasTargetLandmark(info.get(primary)!.step)) bad('V-03h', `카드 필수 필드 ${f}가 readback에 없음`, g.id);
     const asserts = [...seen].map((n) => info.get(n)?.step).filter((s): s is StepOf<'assert'> => s?.type === 'assert');
     const dateFields = [...rbFields].filter((f) => DATE_KEY.test(f) || (fieldKeyEntries.get(f) ?? []).some((k) => sel.entries[k]!.inputType === 'date'));
     for (const f of dateFields) {

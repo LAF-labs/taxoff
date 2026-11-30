@@ -149,12 +149,13 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
       if (id === AMEND) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.invoice.lookup'], id);
       else if (id === BULK) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.invoice.buyer_lookup'], id);
       else if (id === REPORT) assert.deepEqual(m.lookupsUsed, [], id);
+      else if (dist.GOV24_CERT_IDS.includes(id)) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['gov24.apply.history'], id);
       else if (id !== ID) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.cert.issued_list'], id);
     }
     assert.match(fs.readFileSync(path.resolve(import.meta.dirname, '../packages/engine/src/entry.ts'), 'utf8'), /packages: \{ ids: PRODUCT_PACKAGE_IDS \}/);
     const reg = fakeRegistry(sampleFiles());
     const sync = new dist.RegistrySync({ trust: TRUST, fetch: reg.fetch, store: memoryRegistryStore(), packages: { ids: dist.PRODUCT_PACKAGE_IDS }, now: () => SAMPLE_NOW });
-    assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted', ...Object.fromEntries([AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS].map((c) => [c, 'unchanged'])) });
+    assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted', ...Object.fromEntries([AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS].map((c) => [c, 'unchanged'])) });
     assert.ok(sync.loadInstalled(ID).ok);
     for (const c of [AMEND, BULK, ...CERT, REPORT]) assert.deepEqual(sync.loadInstalled(c), { ok: false, code: 'package.not_loaded', events: [] }, c);
   });

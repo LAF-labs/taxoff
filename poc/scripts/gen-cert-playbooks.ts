@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CERT_DOCS, captureList, certPackage, withH01Login, withOriginalPdf } from './playbooks/hometax-certificate.ts';
+import { GOV24_DOCS, gov24HistoryPackage, gov24Package } from './playbooks/gov24-certificate.ts';
 import type { PackageFiles } from '@sax/engine/core';
 
 const DIR = path.resolve(import.meta.dirname, '../packages/engine/playbooks');
@@ -19,6 +20,8 @@ export function certOutputs(): Map<string, string> {
   const read = (id: string, f: string) => JSON.parse(fs.readFileSync(path.join(DIR, id, f), 'utf8'));
   const h04 = 'hometax.cert.taxpayment';
   put(withOriginalPdf(withH01Login({ manifest: read(h04, 'manifest.json'), playbook: read(h04, 'playbook.json'), selectors: read(h04, 'selectors.json'), strings: read(h04, 'strings.ko.json') } as PackageFiles), 'national_tax_cert', '1.1.0'));
+  put(gov24HistoryPackage());
+  for (const d of GOV24_DOCS) put(gov24Package(d));
   out.set('CAPTURE-hometax-cert.md', captureList());
   return out;
 }

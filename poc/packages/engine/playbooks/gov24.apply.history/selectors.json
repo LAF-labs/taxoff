@@ -1,0 +1,74 @@
+{
+ "portal": "gov24",
+ "commitEndpoints": [],
+ "knownEndpoints": [
+  {
+   "method": "POST",
+   "host": "plus.gov.kr",
+   "pathPattern": "^/(minwon/apply/.*|api/iwcas/.*)$"
+  }
+ ],
+ "entries": {
+  "gov24.history.root": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#iw_container"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "landmark": "gov24.history.root",
+   "commits": false,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.history.searchKey": {
+   "candidates": [
+    {
+     "kind": "role",
+     "role": "textbox",
+     "name": "민원 사무명 입력"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^민원 사무명 입력$",
+   "landmark": "gov24.history.root",
+   "commits": false,
+   "inputType": "text",
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.history.searchButton": {
+   "candidates": [
+    {
+     "kind": "role",
+     "role": "button",
+     "name": "조회"
+    }
+   ],
+   "role": "button",
+   "namePattern": "^조회$",
+   "landmark": "gov24.history.root",
+   "commits": false,
+   "navigationOnly": true,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.history.rows": {
+   "candidates": [
+    {
+     "kind": "role",
+     "role": "table",
+     "name": "온라인 신청민원 내역은 접수번호[신청일시], 민원 사무명, 부수, 처리상태 정보를 제공합니다."
+    }
+   ],
+   "role": "table",
+   "namePattern": "^온라인 신청민원 내역은 접수번호\\[신청일시\\], 민원 사무명, 부수, 처리상태 정보를 제공합니다\\.$",
+   "landmark": "gov24.history.root",
+   "commits": false,
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  }
+ }
+}

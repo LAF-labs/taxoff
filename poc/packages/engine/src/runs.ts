@@ -15,7 +15,7 @@ import { SIGNAL_DICT, type SignalDict } from './signals.ts';
 import { amendBlockKey, amendPlan, isAmendWhat, issueDateRule, type AmendOriginal, type AmendValues, type AmendWhat } from '@sax/chat-core';
 import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, type PolicyStatus, type RatePolicy } from './policy.ts';
 import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
-import { CERT_CARD, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
+import { CERT_CARDS, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
 import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
@@ -345,7 +345,7 @@ export class RunService extends EventEmitter {
       this.d.log.event('run.portal_not_ready', { kind: site.portal.kind, problems: 1 });
       throw new RunEnd('failed', 'selector_placeholder');
     }
-    if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && s.card === CERT_CARD)) throw new RunEnd('failed', 'package.not_loaded');
+    if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && CERT_CARDS.has(s.card))) throw new RunEnd('failed', 'package.not_loaded');
     const checked = certInputs(files.playbook.inputs, p.inputs);
     if (!checked.ok) {
       this.d.log.event('run.cert_input_refused', { playbook: p.playbookId, code: checked.code, field: checked.field });
@@ -820,7 +820,7 @@ export class RunService extends EventEmitter {
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
       history: (rb, card) => {
-        if (a.kind === 'cert') return card === CERT_CARD ? this.certHistory(a, profile, playbookId) : null;
+        if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
         if ((card !== 'invoice.confirm' && card !== AMEND_CARD) || (card === AMEND_CARD) !== !!a.amend || !inputs) return null;
         const h01 = rb as Readonly<Record<ReadbackKey, string>>;
