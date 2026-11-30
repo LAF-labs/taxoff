@@ -106,8 +106,8 @@ async function flow() {
   check('[맞아요] 뒤 되돌리기 띠', (await count('[data-bank-undo]')) === 1);
   await click('[data-act="bank-alias-remember"]');
   await until('offer gone', async () => (await count('[data-bank-offer]')) === 0);
-  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('1,100,000')).querySelector('[data-act="bank-accept"]').click()`);
-  await until('b accepted', async () => !(await text('[data-bank-txn]')).includes('1,100,000'));
+  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('110만원')).querySelector('[data-act="bank-accept"]').click()`);
+  await until('b accepted', async () => !(await text('[data-bank-txn]')).includes('110만원'));
   await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('777')).querySelector('[data-act="bank-ignore"]').click()`);
   check('확인할 입금이 비었다(이자는 상관없는 입금)', await until('review empty', async () => (await count('[data-bank-txn]')) === 0));
 
@@ -136,8 +136,8 @@ async function flow() {
   gesture();
   await sleep(30);
   await click('[data-act="bank-invoices"]');
-  await until('third', async () => (await text('[data-bank-row]')).includes('550,000'));
-  await js(`[...document.querySelectorAll('[data-bank-row]')].find((e) => e.textContent.includes('550,000')).click()`);
+  await until('third', async () => (await text('[data-bank-row]')).includes('55만원'));
+  await js(`[...document.querySelectorAll('[data-bank-row]')].find((e) => e.textContent.includes('55만원')).click()`);
   await until('mark btn', async () => (await count('[data-act="bank-mark"]')) === 1);
   await click('[data-act="bank-mark"]');
   await click('[data-act="bank-mark-save"]');
