@@ -28,7 +28,7 @@ export function addMonths(day: string, months: number): string {
 type VaultDoc = Pick<DocumentView, 'id' | 'docType' | 'issuedOn' | 'createdAt'>;
 
 export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[], today: string): CertRow[] {
-  return CERT_DOCS.flatMap((def) => {
+  return CERT_DOCS.filter((def) => def.portal === 'hometax').flatMap((def) => {
     const mine = docs.filter((d) => d.docType === def.docType).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? '') || b.createdAt.localeCompare(a.createdAt));
     const r = list.find((x) => x.code === def.code);
     if (!mine.length && !r) return [];

@@ -18,7 +18,9 @@ export const INSTANT_CERTS = [
 ] as const;
 export type InstantCertDocType = (typeof INSTANT_CERTS)[number]['docType'];
 
-export type CertCode = `H-${string}`;
+export type CertCode = `H-${string}` | `G-${string}`;
+export type CertPortal = 'hometax' | 'gov24';
+export const PORTAL_NAME: Readonly<Record<CertPortal, string>> = { hometax: '홈택스', gov24: '정부24' };
 
 export interface CertDocDef {
   code: CertCode;
@@ -27,9 +29,8 @@ export interface CertDocDef {
   label: string;
   docType: string;
   match: RegExp;
-  purposes: readonly string[];
-  submitTo: readonly string[];
-  defaults: { purpose: string; submitTo: string };
+  portal: CertPortal;
+  picks: { purposes: readonly string[]; submitTo: readonly string[]; defaults: { purpose: string; submitTo: string } } | null;
   extra?: (today: string) => Record<string, string>;
   quick?: boolean;
   noRrn?: true;
@@ -69,29 +70,33 @@ const lastYear = (today: string) => String(Number(today.slice(0, 4)) - 1);
 export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'H-03', playbookId: 'hometax.cert.biz_registration', name: '사업자등록증명', label: '사업자등록증명', docType: 'biz_registration_cert',
-    match: /사업자\s*등록\s*증명/, quick: true, purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' },
+    match: /사업자\s*등록\s*증명/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
   },
   {
     code: 'H-04', playbookId: 'hometax.cert.taxpayment', name: '납세증명서', label: '납세증명서', docType: 'national_tax_cert',
     match: /^(?!.*지방세).*(납세\s*증명|국세\s*완납)/,
-    purposes: ['대금수령', '관공서 제출', '금융기관 제출', '입찰 참가', '해외이주', '기타'], submitTo: ['관공서', '금융기관', '공공기관', '기타'],
-    defaults: { purpose: '금융기관 제출', submitTo: '금융기관' },
+    portal: 'hometax', picks: { purposes: ['대금수령', '관공서 제출', '금융기관 제출', '입찰 참가', '해외이주', '기타'], submitTo: ['관공서', '금융기관', '공공기관', '기타'],
+    defaults: { purpose: '금융기관 제출', submitTo: '금융기관' } },
     noRrn: true,
   },
   {
     code: 'H-08', playbookId: 'hometax.cert.vat_tax_base', name: '부가가치세 과세표준증명', label: '부가세 과세표준증명', docType: 'vat_tax_base_cert',
-    match: /과세\s*표준\s*증명|부가(가치)?세\s*(과표|증명)/, quick: true, purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' },
+    match: /과세\s*표준\s*증명|부가(가치)?세\s*(과표|증명)/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
     extra: (today) => ({ periodStartYear: lastYear(today), periodStartHalf: '1기', periodEndYear: lastYear(today), periodEndHalf: '2기' }),
   },
   {
     code: 'H-09', playbookId: 'hometax.cert.financial_statements', name: '표준재무제표증명', label: '표준재무제표증명', docType: 'financial_statements_cert',
-    match: /재무\s*제표\s*증명|표준\s*재무/, quick: true, purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' },
+    match: /재무\s*제표\s*증명|표준\s*재무/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
     extra: (today) => ({ fiscalYear: lastYear(today) }),
   },
-  ...(Object.keys(MATCH) as Array<keyof typeof MATCH>).map((code) => {
+  ...(Object.keys(MATCH) as Array<keyof typeof MATCH>).map((code): CertDocDef => {
     const d = INSTANT_CERTS.find((x) => x.code === code)!;
-    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } };
+    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } } };
   }),
+  {
+    code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
+    match: /등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
+  },
 ];
 
 const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]]> = [
@@ -117,12 +122,14 @@ export function certDocByCode(code: string): CertDocDef | null {
 }
 
 export function certInputsFor(doc: CertDocDef, text: string, today: string): Record<string, string> {
-  let purpose = doc.defaults.purpose;
-  let submitTo = doc.defaults.submitTo;
+  const picks = doc.picks;
+  if (!picks) return {};
+  let purpose = picks.defaults.purpose;
+  let submitTo = picks.defaults.submitTo;
   for (const [re, ps, ss] of PURPOSE_WORDS) {
     if (!re.test(text)) continue;
-    const p = ps.find((x) => doc.purposes.includes(x));
-    const s = ss.find((x) => doc.submitTo.includes(x));
+    const p = ps.find((x) => picks.purposes.includes(x));
+    const s = ss.find((x) => picks.submitTo.includes(x));
     if (p) purpose = p;
     if (s) submitTo = s;
     break;
@@ -131,7 +138,8 @@ export function certInputsFor(doc: CertDocDef, text: string, today: string): Rec
 }
 
 export function certChoices(doc: CertDocDef): Partial<Record<CertPickKey, readonly string[]>> {
-  return { purpose: doc.purposes, submitTo: doc.submitTo, ...(doc.noRrn ? {} : { rrnDisclosure: RRN_CHOICES }) };
+  if (!doc.picks) return {};
+  return { purpose: doc.picks.purposes, submitTo: doc.picks.submitTo, ...(doc.noRrn ? {} : { rrnDisclosure: RRN_CHOICES }) };
 }
 
 export const certPickText = (key: CertPickKey, value: string): string => (key === 'rrnDisclosure' ? (RRN_LABEL[value as (typeof RRN_CHOICES)[number]] ?? value) : value);

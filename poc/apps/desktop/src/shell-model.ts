@@ -1,7 +1,7 @@
 import type { AmendCard } from '@sax/chat-core';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -95,7 +95,6 @@ export interface Doc {
 
 export const QUICK: Array<{ label: string; text: string; soon?: boolean; cert?: CertCode }> = [
   { label: '세금계산서 발급', text: '세금계산서 ' },
-  { label: '주민등록등본(직접 발급)', text: '주민등록등본 발급해 줘' },
   ...CERT_DOCS_SHOWN.map((d) => ({ label: d.label, text: `${d.name} 발급해 줘`, cert: d.code })),
 ];
 
@@ -142,7 +141,6 @@ export type Reply =
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
 export const G24_DOCS = [
-  { doc: '주민등록표 등본', match: /등본/ },
   { doc: '주민등록표 초본', match: /초본/ },
   { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납)/ },
   { doc: '지방세 세목별 과세증명서', match: /세목별/ },
@@ -188,7 +186,7 @@ export interface Drafts {
 }
 
 export interface Parsed {
-  intent: 'invoice' | 'resident_copy' | 'resident_abstract' | 'cert' | 'filing' | 'other';
+  intent: 'invoice' | 'resident_abstract' | 'cert' | 'filing' | 'other';
   counterparties: string[];
   amount: number | null;
   vat: Vat | null;
@@ -204,8 +202,8 @@ export function parseRegex(text: string, counterparties: Counterparty[]): Parsed
     ? 'cert'
     : /신고|세액\s*계산/.test(t)
       ? 'filing'
-      : /등본|초본|정부24/.test(t)
-        ? /초본/.test(t) ? 'resident_abstract' : 'resident_copy'
+      : /초본/.test(t)
+        ? 'resident_abstract'
         : /계산서/.test(t)
           ? 'invoice'
           : 'other';
@@ -250,7 +248,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   const asked = pending.asked;
   pending.asked = null;
   if (parsed.intent === 'filing') return { kind: 'say', text: '신고와 세액 계산은 하지 않아요. 세금계산서 발급과 지난 발급 확인은 도와드릴 수 있어요.' };
-  if (parsed.intent === 'resident_copy' || parsed.intent === 'resident_abstract') return { kind: 'g24', doc: parsed.intent === 'resident_abstract' ? '주민등록표 초본' : '주민등록표 등본' };
+  if (parsed.intent === 'resident_abstract') return { kind: 'g24', doc: '주민등록표 초본' };
   const named = runs.counterparties.filter((c) => parsed.counterparties.includes(c.name));
   const cpNamed = named.length === 1 ? named[0]! : null;
   const amountNamed = parsed.amount;
@@ -290,7 +288,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     if (!doc) return { kind: 'say', text: CERT_OTHER_TEXT };
     if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 발급해요. 위에서 사업자로 바꿔 주세요.' };
     const inputs = certInputsFor(doc, text, kstToday(Date.now()));
-    return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} 홈택스에서 발급해요.` };
+    return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} ${PORTAL_NAME[doc.portal]}에서 발급해요.` };
   }
   return { kind: 'say', text: EMPTY_REQUEST_TEXT, chips: QUICK.filter((q) => !q.soon) };
 }
@@ -329,6 +327,7 @@ interface CertRun {
   playbookId: string;
   name: string;
   docType: string;
+  portal: CertPortal;
   inputs: Record<string, string>;
   choices: Partial<Record<CertPickKey, readonly string[]>>;
 }

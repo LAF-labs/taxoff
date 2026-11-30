@@ -8,13 +8,14 @@ import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen } from './shell-bank.js';
 import { createReportScreen, SYNC_ERR } from './shell-report.js';
+import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero } from './shell-views.js';
+import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -339,6 +340,10 @@ const act = {
   resume: (id) => handoffCall('run.resume', id),
   retryCert: (id) => handoffCall('run.retryCert', id),
   simpleDone: (id) => handoffCall('run.simpleDone', id),
+  simpleForm: (id) => {
+    state.simple = { id, draft: state.simple?.draft ?? simpleDraft(), busy: false, key: '', node: null };
+    render();
+  },
   manualDone: (id) => handoffCall('run.manualDone', id),
   showBrowser: async (id) => {
     try {
@@ -453,7 +458,7 @@ function renderTitlebar() {
       h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: () => toggleMenu() }, cur.name, icon('chevron')),
       state.menu ? h('div', { class: 'menu', role: 'menu', 'aria-label': '프로필' }, h('div', { class: 'menu-label' }, '새 요청에 쓸 프로필'), item('business', `사업자 ${p.business.name}`), p.personal && !p.personal.placeholder ? item('personal', `개인 ${p.personal.name}`) : null) : null,
     ),
-    state.browser.available ? h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(state.browser.shown), title: state.browser.shown ? '브라우저 패널 작게' : '브라우저 패널 크게', onclick: () => void showBrowser(!state.browser.shown || state.view !== 'chat') }, '홈택스 화면') : null,
+    state.browser.available ? h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(state.browser.shown), title: state.browser.shown ? '브라우저 패널 작게' : '브라우저 패널 크게', onclick: () => void showBrowser(!state.browser.shown || state.view !== 'chat') }, `${portalOf(state.runs.get(state.browser.runId) ?? {})} 화면`) : null,
     ...(state.boot?.build ?? []).map((t) => h('span', { class: 'mock-badge', 'data-build-badge': '' }, t)),
     ].filter(Boolean),
   );
@@ -1165,6 +1170,37 @@ function renderAgent(r) {
   for (const c of cards) putRun(c.run);
   for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
   renderQuick();
+}
+
+function closeSimple() {
+  const id = state.simple?.id;
+  state.simple = null;
+  render();
+  $(`[data-run="${id}"] [data-act=simple-form]`)?.focus();
+}
+
+function simpleModal() {
+  const sm = state.simple;
+  const key = [sm.busy, sm.draft.provider].join('|');
+  if (sm.node && sm.key === key) return sm.node;
+  sm.key = key;
+  sm.node = simpleForm({ id: 'run-simple', attrs: { 'data-run-simple': sm.id }, draft: sm.draft, busy: sm.busy, onRequest: () => void simpleRequest(), onCancel: closeSimple, rerender: render });
+  return sm.node;
+}
+
+async function simpleRequest() {
+  const sm = state.simple;
+  if (!sm || sm.busy) return;
+  sm.busy = true;
+  render();
+  try {
+    putRun(await call('run.simpleRequest', { id: sm.id, ...simpleIdentity(sm.draft) }));
+    if (state.simple === sm) state.simple = null;
+  } catch (e) {
+    sm.busy = false;
+    toast(SIMPLE_ERR[errText(e)] ?? '간편인증 요청을 보내지 못했어요. 다시 눌러 주세요.');
+  }
+  render();
 }
 
 async function handoffCall(method, id) {
@@ -2885,7 +2921,10 @@ function renderModal() {
   const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
   const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
   if (state.certMenu && !cm) state.certMenu = null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm;
+  const simpleRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && !cm && state.simple ? state.runs.get(state.simple.id) : null;
+  const sm = simpleRun?.handoff?.code === 'login.simple_ask' ? simpleModal() : null;
+  if (state.simple && !sm && !simpleRun) state.simple = null;
+  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm || !!sm;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
   const shake = pair && !!state.pairShake;
@@ -2919,7 +2958,7 @@ function renderModal() {
     } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus();
     return;
   }
-  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : []));
+  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : sm ? [sm] : []));
   $('#app').inert = open;
   if (pk) {
     if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
@@ -2927,6 +2966,10 @@ function renderModal() {
   }
   if (am || cm) {
     if (focus) root.querySelector('[role=dialog]')?.focus();
+    return;
+  }
+  if (sm) {
+    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus();
     return;
   }
   if (upd) {
@@ -3242,9 +3285,9 @@ window.sax.onEvent((ev) => {
     const addr = document.getElementById('browser-addr');
     if (addr && state.screen.url && addr.title !== state.screen.url) {
       addr.title = state.screen.url;
-      addr.replaceChildren(...browserUrlParts(state.screen.url).filter(Boolean));
+      addr.replaceChildren(...browserUrlParts(state.screen.url, portalOf(state.runs.get(ev.runId) ?? {})).filter(Boolean));
       const tab = document.getElementById('browser-tab-title');
-      if (tab) tab.textContent = browserTabTitle(state.screen.url);
+      if (tab) tab.textContent = browserTabTitle(state.screen.url, portalOf(state.runs.get(ev.runId) ?? {}));
       tab?.parentElement?.setAttribute('title', state.screen.url);
     }
     paintScreen();
@@ -3300,6 +3343,7 @@ function dismissModal() {
   else if (state.updateAsk) closeUpdateAsk();
   else if (state.amendMenu) act.amendMenuToggle(null);
   else if (state.certMenu) act.certMenuToggle(null);
+  else if (state.simple) closeSimple();
   else cancelPassword();
 }
 $('#modal').addEventListener('mousedown', (e) => {

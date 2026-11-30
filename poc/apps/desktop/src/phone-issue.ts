@@ -77,7 +77,8 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
 }
 
 const TURN_CODE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,3}$/;
-const CERT_TURN: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_sent']);
+const SIMPLE_ASK_TURNS: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_ask']);
+const CERT_TURN: ReadonlySet<string> = new Set([...SIMPLE_ASK_TURNS, 'login.simple_sent']);
 const SA_REQ = /^sa1:req:([a-z]{2,10})(?:-(s|k|l|sa|ka|la))?:(\d{8}):(01\d{8,9}):([^:]{1,20})$/;
 export function parseSimpleAnswer(v: unknown): { op: 'request'; d: { provider: string; birth: string; phone: string; name: string; carrier?: string } } | { op: 'complete' } | null {
   if (v === 'sa1:done') return { op: 'complete' };
@@ -257,7 +258,7 @@ export class PhoneIssue {
     ev.rev = ++t.rev;
     try {
       sink.send('run.event', ev);
-      if (ev.event === 'turn' && ev.code === 'login.simple_auth' && this.#o.simpleAuth) {
+      if (ev.event === 'turn' && SIMPLE_ASK_TURNS.has(ev.code ?? '') && this.#o.simpleAuth) {
         t.simpleReq ??= ulid(this.#now());
         (sink.send as unknown as (ty: string, b: object) => unknown)('human.request', { runId: t.runId, stepId: 's7e', reqId: t.simpleReq, kind: 'manual', prompt: 'simple_auth', ttl: 600 });
       }
