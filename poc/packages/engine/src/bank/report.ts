@@ -186,6 +186,10 @@ const invoiceLine = (ms: Array<{ v: number; known: boolean }>): Line => {
   const l = line(ms.map((m) => (m.known || m.v !== 0 ? m.v : null)));
   return { amount: l.amount, partial: l.partial || (l.amount !== null && ms.some((m) => !m.known)) };
 };
+const cardSalesLine = (a: Array<CashFlowMonth['accrual']>): Line => {
+  const l = line(a.map((x) => x.cardSales));
+  return { amount: l.amount, partial: l.partial || (l.amount !== null && a.some((x) => !x.cardSalesKnown)) };
+};
 const totalOf = (lines: Line[], strict: Line[]): Line => {
   const amount = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
   return { amount, partial: strict.some((l) => l.amount === null || l.partial) };
@@ -195,7 +199,7 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
   const a = ms.map((m) => m.accrual);
   const sInv = invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale })));
   const sCr = line(a.map((x) => x.cashReceiptsIn));
-  const sCard = line(a.map((x) => x.cardSales));
+  const sCard = cardSalesLine(a);
   const sCash = optional(a.map((x) => x.cashSales));
   const pInv = invoiceLine(a.map((x) => ({ v: x.purchaseInvoices, known: x.invoicesKnown.purchase })));
   const pCard = line(a.map((x) => x.card));
@@ -216,7 +220,7 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
 function coverage(ms: CashFlowMonth[]): { sales: number[]; purchase: number[] } {
   const n = (f: (a: CashFlowMonth['accrual']) => boolean) => ms.filter((m) => f(m.accrual)).length;
   return {
-    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSales !== null)],
+    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSalesKnown)],
     purchase: [n((a) => a.invoicesKnown.purchase), n((a) => a.card !== null), n((a) => a.cashReceiptsOut !== null)],
   };
 }
@@ -382,7 +386,7 @@ function vatEstimate(input: ReportInput, p: ReturnType<typeof vatPeriod>, throug
   const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns);
   const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out'));
   const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsIn !== null), receipts('in'), true);
-  const cardSalesEnd = knownUpTo((a) => a.cardSales !== null);
+  const cardSalesEnd = knownUpTo((a) => a.cardSalesKnown);
   const cardSales = taxOf(cardSalesEnd, (input.cardSales ?? []).map((c) => ({ day: `${c.month}-01`, vat: Math.round(c.amount / 11) })), true);
   const cash = input.cashSales.filter((c) => within(c.day));
   const middle = `${p.fromM.slice(0, 4)}-${p.half === 1 ? '04' : '10'}-25`;
