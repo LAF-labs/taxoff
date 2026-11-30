@@ -201,8 +201,7 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .quick-zone:empty, .sx-quick:empty { display: none; }
 .quick-label { margin-right: 2px; }
 .sx-quick .sx-meta { align-self: center; }
-.sx-quick button.is-prompt, .sx-quick button.is-fill { display: inline-flex; align-items: center; gap: 6px; }
-.sx-quick button.is-fill { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-2); }
+.sx-quick button.is-prompt { display: inline-flex; align-items: center; gap: 6px; }
 .sx-quick button svg { width: 12px; height: 12px; flex: none; color: var(--ink-3); }
 /* 대화 말풍선·시간 줄·입력중 점: Muse 12.1 채팅 값 그대로(모서리 22, 여백 11/15, 글자 16/22, 묶음 간격 4, 묶음 사이 16). */
 .chat { --chat-bg: var(--canvas); }

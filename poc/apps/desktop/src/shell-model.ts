@@ -146,7 +146,7 @@ export function parseAmount(t: string): number | null {
 
 export type Reply =
   | { kind: 'draft'; run: RunView; text?: string }
-  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; fill?: string; addCp?: { name: string }; vatDefault?: Vat }
+  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string }; vatDefault?: Vat }
   | { kind: 'g24'; doc: G24Doc };
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
@@ -267,7 +267,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     const name = cpNameFromAnswer(text);
     if (name) {
       pending.asked = 'counterparty';
-      return { kind: 'say', text: UNKNOWN_CP_TEXT(name), chips: runs.counterparties.map((c) => ({ label: c.name, text: c.name })), addCp: { name } };
+      return { kind: 'say', text: UNKNOWN_CP_TEXT(name), chips: runs.counterparties.map((c) => ({ label: c.name, text: c.name })), ask: 'counterparty', addCp: { name } };
     }
   }
   const invoice = parsed.intent === 'invoice' || (asked === 'amount' && amountNamed !== null) || (asked === 'counterparty' && cpNamed !== null) || (asked === 'item' && parsed.item !== null);
@@ -280,16 +280,16 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     const vatSaid = parsed.vat ?? (cont ? pending.vat : null);
     if (!cp) {
       Object.assign(pending, { cp: null, asked: 'counterparty', amount, item, vat: vatSaid });
-      if (!runs.counterparties.length) return { kind: 'say', text: NO_CP_TEXT, addCp: { name: '' } };
-      return { kind: 'say', text: '어느 거래처에 발급할까요?', chips: (named.length > 1 ? named : runs.counterparties).map((c) => ({ label: c.name, text: c.name })) };
+      if (!runs.counterparties.length) return { kind: 'say', text: NO_CP_TEXT, ask: 'counterparty', addCp: { name: '' } };
+      return { kind: 'say', text: '어느 거래처에 발급할까요?', chips: (named.length > 1 ? named : runs.counterparties).map((c) => ({ label: c.name, text: c.name })), ask: 'counterparty' };
     }
     if (!amount) {
       Object.assign(pending, { cp, asked: 'amount', amount: null, item, vat: vatSaid });
-      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 부가세 별도 300만원` };
+      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 부가세 별도 300만원`, ask: 'amount' };
     }
     if (!item && !cleanItem(cp.item ?? '')) {
       Object.assign(pending, { cp, asked: 'item', amount, item: null, vat: vatSaid });
-      return { kind: 'say', text: ASK_ITEM_TEXT(cp.name) };
+      return { kind: 'say', text: ASK_ITEM_TEXT(cp.name), ask: 'item' };
     }
     Object.assign(pending, emptyPending());
     return { kind: 'draft', run: runs.createDraft(cp, amount, vat ?? vatSaid, item) };

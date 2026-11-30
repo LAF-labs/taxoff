@@ -2830,7 +2830,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (p.step !== 'terms') await needLogin();
       const r = await onb.answer({ step: p.step, choice: p.choice, fields: p.fields, certId: p.certId, tasks: p.tasks } as Parameters<OnboardingFlow['answer']>[0]);
       if (onb.done) pushBoard();
-      return { onboarding: await onbView(), fill: r.fill ?? null, profiles: profiles() };
+      return { onboarding: await onbView(), request: r.request ?? null, profiles: profiles() };
     },
     'certMemory.status': async () => ({ remembered: await certMemory.has() }),
     'certName.status': () => certNameStatus(),
