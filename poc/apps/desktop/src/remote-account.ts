@@ -15,7 +15,6 @@ import {
   isEmailShape,
   issueCert,
   jcsBytes,
-  rekeyedDeviceList,
   utf8,
   verifyAcctClaim,
   verifyCert,
@@ -25,7 +24,7 @@ import {
   type SignedCert,
 } from '@sax/remote';
 import { PcLinkJoin } from './remote-pclink.ts';
-import type { AccountClient, DeviceAuth, PcLinkVault, ServerDevice } from './remote-ports.ts';
+import type { AccountClient, DeviceAuth, PcLinkVault } from './remote-ports.ts';
 
 export const GATEWAY_SCOPES: readonly string[] = Object.freeze(['gateway']);
 
@@ -394,7 +393,7 @@ export class DesktopAccount {
     const Vd = b64(k.vd.publicKey);
     const now = this.#now();
     const aik = fromB64(cur.aikPub);
-    let step: 'enroll' | 'claim' | 'reset' | 'import' | 'list' = 'enroll';
+    let step: 'enroll' | 'claim' | 'import' | 'list' = 'enroll';
     try {
       const rows = await client.devicesBySession(session);
       let deviceId = rows.find((d) => d.role === 'desktop' && d.Sx === Sd && d.Vx === Vd && (d.state === 'pending' || d.state === 'active'))?.deviceId;
@@ -412,11 +411,7 @@ export class DesktopAccount {
           const code = codeOf(e);
           if (code !== 'account.escrow_missing' && code !== 'request.not_found') throw e;
           this.#log('main.account_escrow', { result: code });
-          if (code === 'request.not_found') return null;
-          step = 'reset';
-          const id = await this.#resetKey(client, session, email, deviceId, rows, k, cur.deviceList);
-          this.#log('main.account_escrow', { result: 'reset' });
-          return id;
+          return null;
         }
         if (g.aikPub !== cur.aikPub) throw Object.assign(new Error('escrow'), { code: 'account.bad_response' });
         step = 'import';
@@ -446,26 +441,6 @@ export class DesktopAccount {
       this.#log('main.account_escrow', { result: codeOf(e), step });
       throw e;
     }
-  }
-
-  async #resetKey(client: AccountClient, session: string, email: string, deviceId: string, rows: ServerDevice[], k: DesktopKeys, old: DeviceListJson | null): Promise<RemoteIdentity> {
-    if (!old) throw Object.assign(new Error('escrow'), { code: 'account.bad_response' });
-    const now = this.#now();
-    const vault = await this.#o.linkVault!();
-    const { pub } = await client.keyEscrowPub(session);
-    const sealed = await vault.sealRk(fromB64(pub), utf8(CTX.rkEscrow), escrowStoreAad(k.aik.publicKey));
-    const since = new Map(old.entries.map((e) => [e.entry.device_id, e.entry.registered_at]));
-    const others = rows
-      .filter((d) => d.role === 'desktop' && d.deviceId !== deviceId && (d.state === 'active' || d.state === 'suspended'))
-      .map((d) => ({ deviceId: d.deviceId, role: 'desktop' as const, noisePub: fromB64(d.Sx), signPub: fromB64(d.Vx), registeredAt: since.get(d.deviceId) ?? d.registeredAt }));
-    const list = await rekeyedDeviceList(k.aik, old.listVersion + 1, [...others, { deviceId, role: 'desktop', noisePub: k.noise.publicKey, signPub: k.vd.publicKey, registeredAt: now }]).catch(() => {
-      throw Object.assign(new Error('escrow'), { code: 'account.device_limit' });
-    });
-    await client.resetByKeyEscrow(session, { deviceId, aikPub: b64(k.aik.publicKey), deviceList: list, enc: b64(sealed.enc), ct: b64(sealed.ct) });
-    const cert = await issueCert(k.aik, { device_id: deviceId, role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, not_after: certNotAfter(now) });
-    const id: RemoteIdentity = { v: 1, accountEmail: email, deviceId, aikPub: b64(k.aik.publicKey), Sd: b64(k.noise.publicKey), Vd: b64(k.vd.publicKey), cert, deviceList: list, enrolledAt: now };
-    await this.#o.identity.save(id);
-    return id;
   }
 
   async depositKey(): Promise<string> {
