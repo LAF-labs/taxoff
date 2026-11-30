@@ -80,7 +80,7 @@ describe('증언 바 내용(approval-gate, ADR-021 결정 5)', () => {
       lines.map((l) => [l.label, l.pieces.map((p) => p.text).join(''), l.note === true, l.amount === true]),
       [
         ['합계', '440,000원', false, true],
-        ['공급받는자', 'C테크, 418-25-77343', false, false],
+        ['거래처', 'C테크, 418-25-77343', false, false],
         ['', ATTEST_FIXED, true, false],
       ],
     );
@@ -92,10 +92,10 @@ describe('증언 바 내용(approval-gate, ADR-021 결정 5)', () => {
   });
 
   it('값이 없거나 이상하면 무장하지 않는다(승인 바와 같은 규칙, 문구는 "확인 결과를 받을 수 없어요")', () => {
-    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartBizNo: '41825' })), { reason: 'unsafe', label: '공급받는자' });
+    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartBizNo: '41825' })), { reason: 'unsafe', label: '거래처' });
     assert.deepEqual(summarizeAttest(attestFor('r', { totalAmount: '0440000' })), { reason: 'unsafe', label: '합계' });
-    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartName: 'C‮テク' })), { reason: 'unsafe', label: '공급받는자' });
-    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartName: '' })), { reason: 'missing', label: '공급받는자' });
+    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartName: 'C‮テク' })), { reason: 'unsafe', label: '거래처' });
+    assert.deepEqual(summarizeAttest(attestFor('r', { counterpartName: '' })), { reason: 'missing', label: '거래처' });
     assert.equal(attestRefusalText(REFUSAL_TEXT.hash()), '값 대조가 맞지 않아 확인 결과를 받을 수 없어요');
   });
 
