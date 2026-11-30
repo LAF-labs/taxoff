@@ -66,7 +66,7 @@ export const SHELL_METHODS = {
   'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
-  'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true } },
+  'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
   'run.redraft': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, counterpartyId: { t: 'string', max: 128 } },
   'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
