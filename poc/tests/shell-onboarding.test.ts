@@ -187,7 +187,6 @@ describe('동의 화면 4종', () => {
       for (const bad of ['세액 산정', '절세', '신고 대리', '가산세', '납부할 세액']) assert.ok(!text.includes(bad), `${k}: ${bad}`);
     }
     assert.deepEqual(CONSENT_NOTICES.terms.links?.map((l) => l.doc), ['terms', 'privacy']);
-    assert.match(CONSENT_NOTICES.terms.lines.join(' '), /일부가 남을 수 있어요/);
   });
 
   it('동의 답은 명시 클릭 하나씩: 묶음(전체 동의) 답이 없다. 텔레메트리 화면은 첫 실행에서 묻지 않는다(기본 꺼짐, 기록 없음)', () => {

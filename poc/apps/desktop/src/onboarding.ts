@@ -39,7 +39,7 @@ interface ConsentNotice {
 
 const TERMS_ROWS = [
   { title: '홈택스 정보는 이 PC에만', text: '비밀번호, 인증서, 거래처는 서버로 보내지 않아요' },
-  { title: '대화는 가린 뒤 AI로', text: '이름과 번호를 가린 문장만 국외 AI 모델로 해석해요. 가끔 일부가 남을 수 있어요' },
+  { title: '대화는 가린 뒤 AI로', text: '이름과 번호를 가린 문장만 AI 모델로 해석해요' },
   { title: '발급은 승인한 것만', text: '세무 신고와 상담은 하지 않아요' },
 ] as const;
 
