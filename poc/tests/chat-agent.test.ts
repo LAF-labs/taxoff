@@ -542,6 +542,9 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     script(() => fc('sales_summary', { month_offset: 0 }), (b) => reply({ text: '이번 달 {X.count}건이에요.'.replace('X', lastOutput(b)!.ref!), show: [lastOutput(b)!.ref!] }));
     const r3 = (await say(a, pc, '이번 달 매출')).reply;
     assert.equal(r3.filtered, null);
+    script(draft('원두'));
+    const r4 = (await say(a, pc, 'A상사 100원 원두 세금계산서 두 장 끊어줘')).reply;
+    assert.match(r4.text, /세금계산서 준비할게요\..* 같은 내용은 한 번에 한 장만 준비해요\.$/, '여러 장을 말했는데 카드가 하나면 그렇다고 말한다');
   });
 
   it('작성일자·수량×단가(ADR-049): 달·날과 수량·단가를 그대로 main에 넘기고, 닫는 문장에 작성일과 단가×수량을 쓴다', async () => {
