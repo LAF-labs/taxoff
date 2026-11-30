@@ -86,6 +86,7 @@ function codeCells(v, act) {
     });
     if (code.length === 6 && !v.busy) act.emailCode(code);
   });
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && code.length === 6 && !v.busy && act.emailCode(code));
   return h('div', { class: 'acct-code-box lk-code' }, cells, input);
 }
 
