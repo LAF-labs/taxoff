@@ -8,7 +8,7 @@ import {
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
-import { analyzeReport, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
+import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
@@ -311,7 +311,7 @@ export class BankService {
       case 'db.query.bank.cashflowSeries':
         return this.cashflowSeries(this.profile(p.profileId), p.months);
       case 'db.query.bank.report':
-        return this.report(this.profile(p.profileId), p.month, p.months);
+        return this.report(this.profile(p.profileId), p.month, p.months, p.rolling === true);
       case 'db.query.bank.invoices':
         return this.monthInvoices(this.profile(p.profileId), p.kind, p.month);
       case 'db.query.bank.lastSales':
@@ -818,10 +818,9 @@ export class BankService {
         // 받은 구간의 줄을 통째로 바꾼다(같은 날을 다시 받으면 새 회차가 이긴다, 결정 10)
         new CardRepo(this.db).replaceRange({ runId, profileId: pid, rangeFrom: from, rangeTo: to, completedAt: at }, ok);
         out.created = ok.length;
-      } else {
-        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달의 값으로 바꾼다
-        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, month, issuer) DO UPDATE SET count = excluded.count, amount = excluded.amount, sync_id = excluded.sync_id');
-        const had = this.db.prepare('SELECT 1 FROM card_sales WHERE profile_id = ? AND month = ? AND issuer = ?').pluck();
+      } else if (!code) {
+        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달은 이번 회차 값으로 통째로 바꾼다(같은 달, 같은 카드사 줄은 더한다)
+        const sums = new Map<string, { month: string; issuer: string; count: number; amount: number }>();
         for (const raw of rows) {
           const month = typeof raw.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw.month) && raw.month >= from.slice(0, 7) && raw.month <= to.slice(0, 7) ? raw.month : null;
           const issuer = text(raw.issuer, 40);
@@ -831,9 +830,17 @@ export class BankService {
             out.skipped++;
             continue;
           }
-          const existed = !!had.get(pid, month, issuer);
-          put.run(pid, month, issuer, count, amount, syncId);
-          if (existed) out.merged++;
+          const k = `${month} ${issuer}`;
+          const cur = sums.get(k) ?? sums.set(k, { month, issuer, count: 0, amount: 0 }).get(k)!;
+          cur.count += count;
+          cur.amount += amount;
+        }
+        const had = new Set((this.db.prepare('SELECT month, issuer FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').all(pid, from.slice(0, 7), to.slice(0, 7)) as Array<{ month: string; issuer: string }>).map((r) => `${r.month} ${r.issuer}`));
+        this.db.prepare('DELETE FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').run(pid, from.slice(0, 7), to.slice(0, 7));
+        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const [k, r] of sums) {
+          put.run(pid, r.month, r.issuer, r.count, r.amount, syncId);
+          if (had.has(k)) out.merged++;
           else out.created++;
         }
       }
@@ -1542,16 +1549,17 @@ export class BankService {
     return { months: out };
   }
 
-  private reportWindow(month: unknown, months: unknown): { m: string; n: ReportWindow } {
+  /** 고른 달이 든 달력 기간(월, 분기, 반기, 해). rolling이면 고른 달에서 끝나는 n개월(폰 사본의 12달) */
+  private reportWindow(month: unknown, months: unknown, rolling = false): { m: string; n: ReportWindow } {
     const today = this.today();
     const m = month === undefined || month === null ? today.slice(0, 7) : reportMonthOk(month, today) ? month : fail('bad_month');
     const n = months === undefined || months === null ? 1 : (REPORT_WINDOWS as readonly unknown[]).includes(months) ? (months as ReportWindow) : fail('bad_months');
-    return { m, n };
+    return { m: rolling ? m : periodEnd(m, n), n };
   }
 
-  /** 월 리포트(ADR-068). 고른 달에서 끝나는 1, 3, 6, 12개월 */
-  report(pid: string, month: unknown, months: unknown): ReportResult {
-    const { m, n } = this.reportWindow(month, months);
+  /** 월 리포트(ADR-068). 고른 달이 든 월, 분기, 반기, 해 */
+  report(pid: string, month: unknown, months: unknown, rolling = false): ReportResult {
+    const { m, n } = this.reportWindow(month, months, rolling);
     return analyzeReport(this.ledgerInput(pid), m, n);
   }
 

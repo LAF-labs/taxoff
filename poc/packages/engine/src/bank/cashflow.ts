@@ -117,6 +117,8 @@ export interface CashFlowMonth {
     cashReceiptsIn: number | null;
     cashReceiptsOut: number | null;
     cardSales: number | null;
+    /** 그 달 카드 매출자료가 다 들어왔나. 카드사 자료가 먼저 오고 판매대행 자료는 분기 다음 달에 오니, 줄이 있어도 아니면 리포트는 "일부" */
+    cardSalesKnown: boolean;
   };
   collectionRate: number | null;
   unknown: { inTotal: number; outTotal: number; inCount: number; outCount: number; topIds: string[] };
@@ -342,6 +344,7 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
       cashReceiptsIn: htKnown('cash_receipt_in') ? sum(crs.filter((c) => c.side === 'in')) : null,
       cashReceiptsOut: htKnown('cash_receipt_out') ? sum(crOut) : null,
       cardSales: htKnown('card_sales') || cardSalesRows.length ? sum(cardSalesRows) : null,
+      cardSalesKnown: htKnown('card_sales'),
     },
     collectionRate, unknown,
   };
