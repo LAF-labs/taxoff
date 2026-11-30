@@ -6,7 +6,7 @@
 
 | 서비스 | 공개 경로 |
 |---|---|
-| 게이트웨이(M4-6) | `/v1/run-tokens`, `/v1/decide`, `/v1/respond`, `/v1/biz/status`, `/v1/codef/token` |
+| 게이트웨이(M4-6) | `/v1/run-tokens`, `/v1/decide`, `/v1/respond`, `/v1/biz/status`, `/v1/codef/token`, `/v1/crash-reports` |
 | 계정(M4-5) | `/v1/auth/*`, `/v1/oauth/*`, `/v1/passkeys*`, `/v1/me`, `/v1/consents`, `/v1/billing/*`, `/v1/devices*`, `/v1/device-tokens`, `/v1/device-list`, `/v1/aik`, `/v1/slots*` |
 | 릴레이(M7-3) | `/v1/mailboxes/*`, `/v1/rooms*` |
 | 푸시(M7-3) | `/v1/push-token`, `/v1/wake` |
@@ -16,7 +16,7 @@
 
 **배포 전제(yulmu 11-05, 미검증)**: DB는 Supabase Postgres, HTTP는 Vercel. 리전은 **미정**이다(서울이면 Supabase `ap-northeast-2`, Vercel 함수 `icn1`). 처리방침은 어느 쪽이든 "국외 이전 가능"으로 쓴다(R14). 모델 상류는 L1 판정 OpenAI Decisions 직결, 응답 OpenRouter(ZDR·수집 거부·공급자 고정, [ENV.md](ENV.md)). 게이트웨이는 무저장이라 함수로 올릴 수 있다. 한도(기기·계정 분당, 자동 정지 판정, 상한 뒤 안전 판정 속도)는 DB 카운터라 인스턴스가 여럿이어도 합산된다(키는 서버 비밀 HMAC, [CONTRACT §10](../shared/CONTRACT.md)).
 
-**인증**: 모든 `/v1/*`는 기기 범위 토큰 + DPoP(`htu = GATEWAY_PUBLIC_ORIGIN + 경로`). 계정 세션 토큰은 거부한다. 기기 ID는 토큰에서 유도한다(`X-Device-Id` 헤더 없음, N-41). 긴급 정지·자동 정지된 기기는 `403 gateway.device_suspended`.
+**인증**: `/v1/crash-reports`를 뺀 모든 `/v1/*`는 기기 범위 토큰 + DPoP(`htu = GATEWAY_PUBLIC_ORIGIN + 경로`). 계정 세션 토큰은 거부한다. 기기 ID는 토큰에서 유도한다(`X-Device-Id` 헤더 없음, N-41). 긴급 정지·자동 정지된 기기는 `403 gateway.device_suspended`.
 
 - 데스크톱: `gateway` 범위. 모든 경로.
 - 폰(ADR-047, PC가 꺼져 있을 때 폰 대화): `chat` 범위. 아래 셋만 열리고 나머지는 `403 account.scope_denied`(공급사·원천을 부르지 않고 한도도 세지 않는다).
@@ -107,6 +107,20 @@
 - `publicKey`는 PC가 인증서 비밀번호를 RSA로 감쌀 CODEF 공개키(비밀 아님). `env`는 PC가 부를 CODEF API 주소를 고른다(sandbox `sandbox.codef.io`, demo `development.codef.io`, prod `api.codef.io`).
 - 토큰은 접근 로그·이벤트에 남기지 않고, 이 경로의 접근 로그에는 계정 식별자(`aid`)도 없다. 한도는 기기당 시간당 20회(PC는 만료 전까지 메모리에 두고 다시 쓴다).
 - 기능 꺼짐(`CODEF_ENV` 없음)은 `503 gateway.codef_off`, CODEF 토큰 발급 실패는 `503 gateway.upstream_error`, 본문에 키가 있으면 `400 gateway.param_rejected`.
+
+## POST /v1/crash-reports (베타 오류 보고, 대표 결정 2026-11-30)
+
+PC 베타 채널과 TestFlight 판이 잡은 오류를 보낸다. 로그인 전 오류도 받아야 하고 계정·기기와 잇지 않으므로 **인증이 없다**.
+
+| 요청 | 응답 |
+|---|---|
+| `CrashReport`(`@sax/redaction` `crash.ts`, 16KB까지) | `202 {}` |
+
+- 모양과 글은 `isCrashReport`로 본다. 글이 이미 걸러진 값(`crashText`·`crashFrame`을 다시 거쳐도 같은 값)이 아니면 `400 gateway.param_rejected`라 한글·숫자·경로·메일·긴 토큰은 저장되지 않는다.
+- 한도: IP(당일 솔트)마다 시간당 60건, 전체 하루 5,000건. 넘으면 `429 policy.rate_limited`.
+- 저장: `crash_reports`(계정·기기·IP 없음), 30일 뒤 정리 cron이 지운다. 받을 때마다 이벤트 `gateway.crash_report`를 남긴다.
+- 보기: Supabase → Table Editor → 스키마 `gateway` → `crash_reports`. 묶어 보기는 SQL Editor에서
+  `SELECT kind, name, message, app, platform, count(*) AS n, count(DISTINCT install) AS installs, to_timestamp(max(at) / 1000) AS last FROM gateway.crash_reports GROUP BY 1, 2, 3, 4, 5 ORDER BY last DESC;`
 
 ## GET /healthz
 
