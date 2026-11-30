@@ -117,6 +117,16 @@ export interface ReceivableView {
   excludedReason: string | null;
 }
 
+const PARTNER_RECENT = 8;
+
+export interface PartnerSales {
+  counterpartyId: string;
+  monthCount: number;
+  yearCount: number;
+  yearTotal: number;
+  recent: Array<{ id: string; runId: string | null; day: string; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
+}
+
 export interface TxnView {
   id: string;
   accountId: string;
@@ -316,6 +326,8 @@ export class BankService {
         return this.monthInvoices(this.profile(p.profileId), p.kind, p.month);
       case 'db.query.bank.lastSales':
         return this.lastSales(this.profile(p.profileId));
+      case 'db.query.bank.partnerSales':
+        return this.partnerSales(this.profile(p.profileId));
       case 'db.query.bank.vat':
         return this.vat(this.profile(p.profileId));
       case 'db.query.bank.packRows':
@@ -945,6 +957,32 @@ export class BankService {
     return this.db
       .prepare(`SELECT counterparty_id AS counterpartyId, max(written_on) AS day FROM receivables WHERE profile_id = ? AND kind = 'sale' AND counterparty_id IS NOT NULL GROUP BY counterparty_id`)
       .all(pid) as Array<{ counterpartyId: string; day: string }>;
+  }
+
+  /**
+   * 거래처마다 낸 매출 세금계산서: 이번 달 건수, 올해 건수와 합계, 최근 여덟 건. 리포트와 같은 장부 줄이라(ADR-072 결정 1)
+   * 앱에서 발급한 것, 홈택스에서 받은 것(앱 밖 발급), 수정분, 확인한 종이 세금계산서를 모두 센다. 거래처 화면이 읽는다.
+   */
+  private partnerSales(pid: string): PartnerSales[] {
+    const invoices = this.ledgerInput(pid).invoices;
+    const rows = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const today = this.today();
+    const by = new Map<string, PartnerSales>();
+    for (const v of invoices) {
+      if (v.kind !== 'sale' || v.counterpartyKey.includes(':')) continue;
+      const cur = by.get(v.counterpartyKey) ?? { counterpartyId: v.counterpartyKey, monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
+      if (v.writtenOn.startsWith(today.slice(0, 7))) cur.monthCount++;
+      if (v.writtenOn.startsWith(today.slice(0, 4))) {
+        cur.yearCount++;
+        cur.yearTotal += v.total;
+      }
+      const r = rows.get(v.id);
+      const tax = v.tax ?? null;
+      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, approvalNo: r?.approvalNo ?? null });
+      by.set(v.counterpartyKey, cur);
+    }
+    for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, PARTNER_RECENT);
+    return [...by.values()];
   }
 
   private remainingOf(pid: string): Map<string, number> {
