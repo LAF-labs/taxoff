@@ -1,6 +1,7 @@
 import { h, icon } from './shell-views.js';
 
 export const LIMITS = Object.freeze({
+  bizNo: 12,
   name: 100,
   rep: 100,
   phone: 20,
