@@ -160,6 +160,7 @@ interface DesktopAccountOptions {
   linkVault?: () => Promise<PcLinkVault>;
   resetKeys?: () => void;
   onRekey?: () => void;
+  onEmailLogin?: (session: string) => Promise<void>;
   now?: () => number;
   log?: (name: string, data: Record<string, string | number>) => void;
 }
@@ -271,6 +272,7 @@ export class DesktopAccount {
         if (id) {
           this.#id = id;
           this.#log('main.account_enroll', { result: 'ok' });
+          await this.#o.onEmailLogin?.(session);
         }
       } finally {
         if (this.#link?.session !== session) await client.logout(session).catch(() => {});

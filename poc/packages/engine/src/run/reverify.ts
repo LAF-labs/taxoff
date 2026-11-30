@@ -162,17 +162,31 @@ interface SaleListSettleInput {
   ledger: Ledger;
   journal: RunJournal;
   log: EventLog;
-  rows: readonly SaleListRow[];
+  list: { from: string; to: string; rows: readonly SaleListRow[] };
+  now: number;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
   counterpartyBizNo(counterpartyId: string): string | null;
   bizNoHmac(bizNo: string): string;
 }
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
+const refOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
 
-export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: number; committed: number } {
-  const n = { checked: 0, committed: 0 };
-  const taken = new Set([...i.ledger.committedRefs()].map(digitsOf));
+type SaleListVerdict = { state: 'committed'; ref: string } | { state: 'not_committed' } | null;
+
+function saleListVerdict(rows: readonly SaleListRow[], want: { bizNo: string; writtenOn: string; supply: number; tax: number }, b0: ReadonlySet<string>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
+  const sameDay = rows.filter((r) => r.buyerBizNo === want.bizNo && r.writtenOn === want.writtenOn && !b0.has(r.approvalNo));
+  const sameAmount = sameDay.filter((r) => r.supply === want.supply && r.tax === want.tax);
+  const fresh = sameAmount.filter((r) => !taken.has(r.approvalNo));
+  if (fresh.length === 1) return { state: 'committed', ref: fresh[0]!.approvalNo };
+  if (settled && !sameAmount.length && sameDay.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
+  return null;
+}
+
+export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: number; committed: number; notCommitted: number } {
+  const n = { checked: 0, committed: 0, notCommitted: 0 };
+  const today = kstDay(i.now);
+  const taken = new Set([...i.ledger.committedRefs()].map(refOf));
   for (const row of i.ledger.openInDoubt()) {
     const inp = i.inputsOf(row.runId);
     if (!inp || inp.amendOf || !row.baselineRefs) continue;
@@ -180,19 +194,24 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
     const started = Date.parse(inp.startedAt);
     if (!bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) continue;
     const writtenOn = inp.issueDate ?? kstDay(started);
-    const b0 = new Set(row.baselineRefs.map(digitsOf));
-    const fresh = i.rows.filter((r) => r.buyerBizNo === digitsOf(bizNo) && r.supply === inp.supply && r.tax === inp.tax && r.writtenOn === writtenOn && !b0.has(r.approvalNo) && !taken.has(r.approvalNo));
+    const issuedOn = kstDay(Date.parse(row.dispatchedAt ?? row.armedAt));
+    const covers = (d: string) => i.list.from <= d && d <= i.list.to;
+    const settled = issuedOn < today && covers(issuedOn) && covers(writtenOn);
+    const v = saleListVerdict(i.list.rows, { bizNo: digitsOf(bizNo), writtenOn, supply: inp.supply, tax: inp.tax }, new Set(row.baselineRefs.map(refOf)), taken, settled);
     n.checked++;
-    if (fresh.length !== 1) continue;
+    if (!v) continue;
     try {
-      i.ledger.resolve(row.intentId, row.stepId, 'committed', 'sale_list', fresh[0]!.approvalNo);
+      if (v.state === 'committed') i.ledger.resolve(row.intentId, row.stepId, 'committed', 'sale_list', v.ref);
+      else i.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'sale_list');
     } catch (e) {
       if (e instanceof LedgerError) continue;
       throw e;
     }
-    taken.add(fresh[0]!.approvalNo);
-    i.journal.append(row.runId, 'ledger.committed', { reason: 'sale_list', stepId: row.stepId });
-    n.committed++;
+    i.journal.append(row.runId, `ledger.${v.state}`, { reason: 'sale_list', stepId: row.stepId });
+    if (v.state === 'committed') {
+      taken.add(v.ref);
+      n.committed++;
+    } else n.notCommitted++;
   }
   if (n.checked) i.log.event('run.sale_list_settle', n);
   return n;

@@ -84,6 +84,7 @@ export interface AccountClient {
   startUnlockEmail(auth: DeviceAuth): Promise<{ unlockId: string; expiresInSec: number }>;
   /** Tx는 금고의 한 번용 X25519 공개키. 돌아온 {enc, ct}는 HPKE(Tx, Se), info 'SAX-unlock-email-seal-v1' */
   finishUnlockEmail(auth: DeviceAuth, x: { unlockId: string; code: string; Tx: string }): Promise<{ enc: string; ct: string }>;
+  unlockEmailByLogin(auth: DeviceAuth, x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
   keyEscrowPub(session: string): Promise<{ pub: string }>;
   issueLock(auth: DeviceAuth): Promise<{ held: boolean; deviceId: string | null; expiresAt: number | null; mine: boolean }>;
   acquireIssueLock(auth: DeviceAuth): Promise<{ lockId: string; expiresAt: number }>;

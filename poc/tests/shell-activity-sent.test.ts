@@ -47,7 +47,7 @@ describe('활동 기록 줄 = 실제 송신', () => {
 
   it('발급 끝 카드 [자세히]는 값만 보인다(홈택스/보관/AI/우리 서버 줄 없음)', () => {
     const run = { supply: 3_300_000, tax: 330_000, item: '경영 컨설팅', writeDate: '2026-11-23', result: { mailTo: 'tax@a.example', mailConfirmed: true }, sent: ['gateway.decide'] };
-    assert.deepEqual(views.doneRows(run).map((r) => r[0]), ['공급가', '세액', '품목', '작성일자', '받는 메일']);
+    assert.deepEqual(views.doneRows(run).map((r) => r[0]), ['공급가액', '부가세', '품목', '작성일', '받는 이메일']);
     const views2 = src('apps/desktop/static/shell/shell-views.js');
     assert.ok(!views2.includes("'어디로 무엇이 갔나요'") && !views2.includes("'지난번과 같게'"));
   });

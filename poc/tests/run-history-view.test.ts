@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import type { RunHistoryRow } from '@sax/engine';
 import { pastRun, pastRuns, readPastRuns } from '../apps/desktop/src/run-history.ts';
 
-const UNSURE = '발급됐는지 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 발급하지 마세요.';
+const UNSURE = '홈택스 자료를 받으면 앱이 알아서 정리해요. 정리될 때까지 다시 발급하지 마세요.';
 const BEFORE_GATE = '승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.';
 
 const row = (o: Partial<RunHistoryRow> = {}): RunHistoryRow => ({

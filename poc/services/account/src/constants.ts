@@ -76,6 +76,7 @@ export const UNLOCK_EMAIL = {
   sendsPerDeviceDay: 5,
   verifiesPerDeviceHour: 5,
   sharePutsPerDeviceHour: 30,
+  loginFreshMs: 5 * 60_000,
 } as const;
 
 /** 발급 잠금(ADR-048 결정 7) */
