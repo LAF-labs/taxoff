@@ -1,6 +1,6 @@
 
 import { isValidBizNo } from '@sax/db';
-import { certDocByCode } from './cert-docs.ts';
+import { certDocByCode } from '@sax/chat-core';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];

@@ -2,7 +2,7 @@ import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, S
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, OpenScreen, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
 import type { Counterparty, RunView } from './shell-model.ts';
@@ -12,7 +12,7 @@ interface HistoryRow {
   playbookId: string;
   approvalNo: string | null;
   documentId?: string | null;
-  mailConfirmed?: boolean | null;
+  recipientEmail?: boolean | null;
   counterpartyId: string | null;
   counterpartyName: string | null;
   supply: number | null;
@@ -75,7 +75,7 @@ export function issuedRows(rows: unknown): IssuedRow[] {
         total: isNum(r.supply) && isNum(r.tax) ? r.supply + r.tax : null,
         approvalNo: r.approvalNo,
         documentId: typeof r.documentId === 'string' ? r.documentId : null,
-        mail: r.mailConfirmed === true ? ('sent' as const) : r.mailConfirmed === false ? ('unconfirmed' as const) : null,
+        mail: r.recipientEmail === false ? ('none' as const) : ('sent' as const),
         issueDate: typeof r.issueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.issueDate) ? r.issueDate : null,
         supply: isNum(r.supply) ? r.supply : null,
         tax: isNum(r.tax) ? r.tax : null,

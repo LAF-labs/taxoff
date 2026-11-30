@@ -10,7 +10,7 @@ import {
 } from '@sax/remote';
 import { buildGateRequest, remotePresenceRefusal, type GateRequest } from '@sax/engine/gate';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
-import { ApprovalLog, BAD_SIG_MAX, PHONE_GATE_TTL_MS, PhoneGate, REMOTE_PER_DAY, type GateSink } from '../apps/desktop/src/phone-gate.ts';
+import { ApprovalLog, BAD_SIG_MAX, PHONE_GATE_TTL_MS, PhoneGate, type GateSink } from '../apps/desktop/src/phone-gate.ts';
 import { CmdLog, PhoneIssue } from '../apps/desktop/src/phone-issue.ts';
 import { PhoneLink, PhoneStore, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
@@ -64,7 +64,7 @@ class Sink implements GateSink {
   }
 }
 
-async function world(over: { perDay?: number } = {}) {
+async function world() {
   const dir = await tmp();
   const key = pxKey();
   const st = { now: NOW, px: { pub: key.pub, hw: 'ios_se' as const, deviceId: 'dev-1' } as { pub: Uint8Array; hw: 'ios_se'; deviceId: string } | null, approved: 0, denied: 0, pokes: [] as string[] };
@@ -74,7 +74,6 @@ async function world(over: { perDay?: number } = {}) {
     tracked: (id) => (id.startsWith('run-') ? { pairId: PAIR, runId: PHONE_RUN } : null),
     poke: (id) => void st.pokes.push(id),
     approvals: new ApprovalLog(file),
-    perDay: over.perDay,
     now: () => st.now,
   });
   const sink = new Sink();
@@ -123,13 +122,11 @@ describe('승인 서명 입력과 검증(@sax/remote approve)', () => {
 });
 
 describe('엔진 규칙: 폰 승인을 받을 수 있는 게이트', () => {
-  it('세금계산서이고 처음 거래처·처음 이메일이 아닐 때만', () => {
+  it('세금계산서면 처음 거래처, 처음 이메일이어도 받는다', () => {
     assert.equal(remotePresenceRefusal(gateReq()), null);
-    assert.equal(remotePresenceRefusal(gateReq({ first: true })), 'first');
-    assert.equal(remotePresenceRefusal(gateReq({ firstEmail: true })), 'first');
+    assert.equal(remotePresenceRefusal(gateReq({ first: true })), null);
+    assert.equal(remotePresenceRefusal(gateReq({ firstEmail: true })), null);
     assert.equal(remotePresenceRefusal(gateReq({ card: 'cert.confirm' })), 'doc');
-    const g = gateReq();
-    assert.equal(remotePresenceRefusal({ docType: 'H-01', fields: g.fields.filter((f) => f.fieldKey !== '$first.email') }), 'first');
   });
 });
 
@@ -155,7 +152,6 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     const rows = JSON.parse(await fs.readFile(w.file, 'utf8')).rows;
     assert.equal(rows.length, 1);
     assert.deepEqual([rows[0].day, rows[0].gateReqId, rows[0].reqId, rows[0].actionHash, rows[0].sig], [TODAY, req.reqId, g.reqId, req.actionHash, a.sig]);
-    assert.equal(await w.gate.leftToday(), REMOTE_PER_DAY - 1);
   });
 
   it('폰이 시작한 실행이 아니면 맡지 않는다', async () => {
@@ -218,19 +214,20 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[1]!)), 'approved');
   });
 
-  it('처음 거래처·승인 키 없음·민원증명은 폰으로 보내지 않고 이유를 단다', async () => {
+  it('처음 거래처와 처음 보내는 이메일도 폰으로 보낸다. 승인 키 없음과 민원증명은 보내지 않고 이유를 단다', async () => {
     const w = await world();
     w.gate.attach(PAIR, w.sink);
     await w.gate.offer('run-1', gateReq({ first: true }), w.on);
-    assert.equal(w.gate.codeOf('run-1'), 'pc_first');
+    assert.equal(w.gate.codeOf('run-1'), undefined);
     await w.gate.offer('run-2', gateReq({ firstEmail: true }), w.on);
-    assert.equal(w.gate.codeOf('run-2'), 'pc_first');
+    assert.equal(w.gate.codeOf('run-2'), undefined);
+    assert.equal(w.sink.sent.length, 2);
     await w.gate.offer('run-3', gateReq({ card: 'cert.confirm' }), w.on);
     assert.equal(w.gate.codeOf('run-3'), 'pc_only');
     w.st.px = null;
     await w.gate.offer('run-4', gateReq(), w.on);
     assert.equal(w.gate.codeOf('run-4'), 'pc_key');
-    assert.equal(w.sink.sent.length, 0);
+    assert.equal(w.sink.sent.length, 2);
     assert.deepEqual(w.st.pokes, ['run-1', 'run-2', 'run-3', 'run-4']);
   });
 
@@ -244,26 +241,14 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     assert.equal(w.sink.sent.length, 0);
   });
 
-  it('하루 한도: 넘으면 보내지 않고, 답을 받는 때에도 다시 센다. 날이 바뀌면 다시 받는다', async () => {
-    const w = await world({ perDay: 2 });
+  it('하루에 몇 건이든 폰 승인을 받는다', async () => {
+    const w = await world();
     w.gate.attach(PAIR, w.sink);
-    await w.gate.offer('run-1', gateReq(), w.on);
-    await w.gate.offer('run-2', gateReq(), w.on);
-    await w.gate.offer('run-3', gateReq(), w.on);
-    assert.equal(w.sink.sent.length, 3);
-    assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[0]!)), 'approved');
-    assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[1]!)), 'approved');
-    assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[2]!)), 'limit');
-    assert.equal(w.gate.codeOf('run-3'), 'pc_limit');
-    assert.equal(w.st.approved, 2);
-    await w.gate.offer('run-4', gateReq(), w.on);
-    assert.equal(w.gate.codeOf('run-4'), 'pc_limit');
-    assert.equal(await w.gate.leftToday(), 0);
-    w.st.now += 24 * 3_600_000;
-    await w.gate.offer('run-5', gateReq(), w.on);
-    assert.equal(w.gate.codeOf('run-5'), undefined);
-    const big = await world({ perDay: 50 });
-    assert.equal(await big.gate.leftToday(), REMOTE_PER_DAY);
+    for (let i = 1; i <= 7; i++) {
+      await w.gate.offer(`run-${i}`, gateReq(), w.on);
+      assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[i - 1]!)), 'approved');
+    }
+    assert.equal(w.st.approved, 7);
   });
 
   it('승인 기록 파일이 깨졌으면 폰 승인을 닫는다', async () => {
@@ -271,8 +256,9 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     await fs.writeFile(w.file, '{"v":1,"rows":[{"at":"x"}]}');
     w.gate.attach(PAIR, w.sink);
     await w.gate.offer('run-1', gateReq(), w.on);
-    assert.equal(w.gate.codeOf('run-1'), 'pc_limit');
-    assert.equal(await w.gate.leftToday(), 0);
+    assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[0]!)), 'log_failed');
+    assert.equal(w.gate.codeOf('run-1'), 'pc_only');
+    assert.equal(w.st.approved, 0);
   });
 
   it('거절은 서명 없이도(Face ID 없이) 실행을 멈춘다. 승인 키가 없어도 된다', async () => {
@@ -292,7 +278,6 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     assert.equal(await w.gate.answer(PAIR, d), 'denied');
     assert.equal(await w.gate.answer(PAIR, d), 'no_request');
     assert.deepEqual([w.st.approved, w.st.denied], [0, 1]);
-    assert.equal(await w.gate.leftToday(), REMOTE_PER_DAY);
   });
 
   it('PC가 먼저 답했거나 게이트가 닫히면 폰의 답은 받지 않는다. 승인 키가 폐기돼도 받지 않는다', async () => {
@@ -339,7 +324,7 @@ describe('승인 요청 중계와 답 검증(PhoneGate)', () => {
     await w.gate.offer('run-2', gateReq(), w.on);
     assert.equal(await w.gate.answer(PAIR, w.answerOf(w.sink.sent[1]!, 'deny')), 'denied');
     assert.deepEqual(w.sink.resolved.map((x) => x.by), ['phone', 'phone']);
-    await w.gate.offer('run-3', gateReq({ first: true }), w.on);
+    await w.gate.offer('run-3', gateReq({ card: 'cert.confirm' }), w.on);
     w.gate.close('run-3', undefined, 'pc');
     await w.gate.offer('run-4', gateReq(), w.on);
     w.gate.detach(PAIR, w.sink);
@@ -406,7 +391,7 @@ describe('라이브 세션: 등록 → 발급 명령 → 폰 승인', () => {
     const issue: PhoneIssue = new PhoneIssue({
       counterparty: (ref) => (ref === CP.id ? CP : null),
       createDraft: (cp, supply, item) => {
-        const r = { id: 'run-1', status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false }, item, supply, total: supply + supply / 10, steps: [], result: null } as unknown as RunView;
+        const r = { id: 'run-1', status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo }, item, supply, total: supply + supply / 10, steps: [], result: null } as unknown as RunView;
         runs.set(r.id, r);
         return r;
       },

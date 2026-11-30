@@ -3,9 +3,10 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
+import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
@@ -20,7 +21,7 @@ import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSo
 import { packPaper } from './pack-paper.ts';
 import { prepareExistingExports } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certInputsFor, type CertDocDef } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certDocByCode, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
@@ -49,11 +50,11 @@ import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
@@ -209,6 +210,7 @@ export interface ShellOptions {
 }
 
 const CHAT_REACTIONS_ON = true;
+const CHAT_PAGE = 40;
 
 export interface RemoteWiring {
   cloud: CloudPorts | null;
@@ -272,7 +274,6 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     checkedOn: c.verifiedAt?.slice(0, 10) ?? '',
     lastIssuedOn: c.lastUsedAt?.slice(0, 10) ?? null,
     addedSeq: c.addedSeq,
-    ...(c.phoneAddedAt ? { phoneAdded: true } : {}),
   };
 }
 
@@ -399,7 +400,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     minWidth: WINDOW_MIN.width,
     minHeight: WINDOW_MIN.height,
     show: opts.show ?? true,
-    title: fixture ? '소버린 AX (PoC 데모, 가짜 홈택스 페이지)' : '소버린 AX',
+    title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
     webPreferences: {
       sandbox: true,
@@ -450,7 +451,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
   const bar: ApprovalBar = new ApprovalBar(win, key, (w, h, wide, height) => barBounds(w, h, wide, height, panelNow()), { log });
+  const keepChat = (side: ChatSide, text: string) => {
+    if (!text.trim()) return;
+    host.rpc('chat.append', { side, text, at: Date.now() }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
+  };
+  const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
+    if (ev.type === 'say') keepChat('app', ev.text);
     if (!win.isDestroyed()) wc.send(IPC.event, ev);
   };
   let pageNow: { url: string; title: string } | null = null;
@@ -877,11 +884,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!r.ok) log.event('main.gate_answer_not_ok', { code: r.code ?? '', verdict: r.verdict });
       await runs.onAnswer(runId, r);
     };
+    if (req.docType === 'cert') {
+      if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');
+      return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);
+    }
     if (runs.batchAutoApprove(runId, req)) return void sendApproval(issueLocalApproval(key, req, 'click+batch'), BATCH_AUTO_NOTE);
-    if (refreshApproves(runId)) return void sendApproval(issueLocalApproval(key, req, 'routine'), DOC_REFRESH_NOTE);
     const gr = runs.get(runId);
-    void phoneGate
-      ?.offer(runId, req, {
+    void phoneGateOf()
+      .offer(runId, req, {
         approve: async () => {
           bar.close('remote_approved', req.reqId);
           const name = runs.get(runId)?.counterparty.name ?? '';
@@ -897,7 +907,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const offer = runs.batchOffer(runId);
     const manyShown = !!offer && actionText(req) === ACTION_TEXT;
     if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
-    void bar.open(req, gr?.auth, offer, runs.get(runId)?.cert?.name).then(async (o) => {
+    void bar.open(req, gr?.auth, offer).then(async (o) => {
       if (o.decision === 'approve') {
         if (!verifyLocalApproval(key, o.approval)) return runs.abortGate(runId, 'answer.rejected');
         if (offer && o.batch === offer.count && !runs.batchApproved(runId, offer)) send({ type: 'say', text: BATCH_CHANGED_NOTE });
@@ -947,8 +957,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
 
   const g24Doc = (v: unknown): G24Doc => {
-    if (v !== '주민등록표 등본' && v !== '주민등록표 초본') throw new Error('bad_doc');
-    return v;
+    const doc = G24_DOCS.find((d) => d.doc === v)?.doc;
+    if (!doc) throw new Error('bad_doc');
+    return doc;
   };
   let daemon: DaemonHost | null = null;
   const liveNotices = new Set<Notification>();
@@ -1580,6 +1591,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return r.id;
       },
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -1625,11 +1637,15 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
+      adopt: (id) => {
+        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
+      },
+      release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
       approvals: new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json')),
-      phoneAdded: (bizNo) => cps.some((c) => c.phoneAdded === true && c.bizNo.replace(/\D/g, '') === bizNo.replace(/\D/g, '')),
       log: (n, d) => log.event(n, d ?? {}),
     });
     return phoneGate;
@@ -1699,7 +1715,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             counterparties: () => cps,
             runs: () => runs.list(),
             bank: (m, p) => bank.call(m, p ?? {}),
-            approval: async () => ({ approver: !!phoneLink?.px(pairId), left: await phoneGateOf().leftToday() }),
+            approver: () => !!phoneLink?.px(pairId),
             ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend } : {}),
             tel: !!want.tel,
             report: want.report,
@@ -1863,7 +1879,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!backgroundNoted) {
       backgroundNoted = true;
       try {
-        showOsNotification({ title: '소버린 AX가 계속 켜져 있어요', body: '폰에서 보낸 영수증을 바로 받으려고 창만 내렸어요. 끝내려면 메뉴 [창 > 소버린 AX 끝내기]를 누르세요.' }, () => onActivate());
+        showOsNotification({ title: '택스오프가 계속 켜져 있어요', body: '폰에서 보낸 영수증을 바로 받으려고 창만 내렸어요. 끝내려면 메뉴 [창 > 택스오프 끝내기]를 누르세요.' }, () => onActivate());
       } catch {
         /* 알림을 못 띄우는 OS */
       }
@@ -2200,11 +2216,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     send({ type: 'docs-reload' });
   };
   const refreshFor = (code: string) => refreshList.find((x) => x.code === code);
-  const refreshApproves = (runId: string): boolean => {
-    const r = runs.get(runId);
-    const want = r?.cert && refreshRuns.has(runId) ? refreshFor(r.cert.code) : undefined;
-    return !!want && !r!.readbackDiffers && want.purpose === r!.cert!.inputs.purpose && want.submitTo === r!.cert!.inputs.submitTo;
-  };
   const lastCertInputs = async (code: string): Promise<{ purpose: string; submitTo: string }> => {
     const def = certDocByCode(code)!;
     const newest = (await refreshNow()).find((x) => x.code === code)?.docIds[0];
@@ -2300,7 +2311,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profile,
       counterparties: cps,
       docs: await listDocs(),
-      timeline: [],
+      chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       platform: process.platform,
       loginRequired,
@@ -2311,6 +2322,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profileEdits: editLog.list(),
       authReopen: !!onb,
     }),
+    'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
       profile = p.kind;
@@ -2345,7 +2357,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);
@@ -2394,6 +2406,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         email: typeof p.email === 'string' ? p.email : undefined,
         counterpartyId: typeof p.counterpartyId === 'string' ? p.counterpartyId : undefined,
       }),
+    'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
     'amend.preview': (p) => {
       const raw = String(p.value ?? '').trim();
       const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
@@ -3015,6 +3028,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return {};
     },
   };
+  const answerRequest = handlers['request.send'];
+  handlers['request.send'] = async (p) => {
+    const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
+    keepChat('me', String(p.text ?? '').slice(0, 2000));
+    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    return reply;
+  };
 
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
@@ -3049,7 +3069,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         },
         onStale: () => {
           try {
-            showOsNotification({ title: '소버린 AX', body: '14일 동안 업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요.' }, () => {});
+            showOsNotification({ title: '택스오프', body: '14일 동안 업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요.' }, () => {});
           } catch {
             // 알림을 못 띄우는 환경이면 로그(main.update_stale_notice)만 남는다
           }
@@ -3092,7 +3112,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       reportIdle();
     } catch (e) {
       const text = fatalText((e as Error).message);
-      if (text) dialog.showErrorBox('소버린 AX', text);
+      if (text) dialog.showErrorBox('택스오프', text);
       throw e;
     }
     if (fixture) await fixture.seed(host);
@@ -3181,7 +3201,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           { id: 'rehearsalStop', label: '예행 중지', click: () => stopRehearsals() },
         ],
       },
-      { label: '창', submenu: [{ role: 'minimize' }, { role: 'close' }, { type: 'separator' }, { label: '소버린 AX 끝내기', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() }] },
+      { label: '창', submenu: [{ role: 'minimize' }, { role: 'close' }, { type: 'separator' }, { label: '택스오프 끝내기', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() }] },
     ]),
   );
   const close = async () => {

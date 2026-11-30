@@ -3,6 +3,7 @@ import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
+import { G24_DOCS } from './shell-model.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
 export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
@@ -58,15 +59,17 @@ const ONB_ANSWER = {
   certId: { t: 'string', max: 64 },
   tasks: { t: 'object', fields: Object.fromEntries(ONB_TASKS.map((x) => [x.id, { t: 'boolean' }])) as Record<string, { t: 'boolean' }> },
 } as const;
-const G24_DOC = { t: 'enum', of: ['주민등록표 등본', '주민등록표 초본'], required: true } as const;
+const G24_DOC = { t: 'enum', of: G24_DOCS.map((d) => d.doc), required: true } as const;
 
 export const SHELL_METHODS = {
   'shell.bootstrap': {},
+  'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true } },
   'run.redraft': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, counterpartyId: { t: 'string', max: 128 } },
   'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
+  'cert.update': { id: ID, key: { t: 'enum', of: ['purpose', 'submitTo', 'rrnDisclosure'], required: true }, value: { t: 'string', max: 100, required: true } },
   'amend.preview': { id: ID, field: { t: 'enum', of: ['supply', 'tax', 'total'], required: true }, value: { t: 'string', max: 200, required: true } },
   'run.prepare': { id: ID },
   'run.stop': { id: ID },

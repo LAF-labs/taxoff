@@ -1,5 +1,5 @@
+import { CERT_DOCS } from '@sax/chat-core';
 import type { DocRefresh, DocumentView } from '@sax/engine';
-import { CERT_DOCS } from './cert-docs.ts';
 
 export type { DocRefresh };
 

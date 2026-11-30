@@ -392,6 +392,7 @@ export class AccountService {
 
   async passkeyRegister(s: Session, challenge: string, inp: RegistrationInput): Promise<{ credentialId: string }> {
     await this.takeChallenge(challenge, 'register', s.accountId);
+    await this.requireStrongSessionIfPasskeys(this.db, s);
     let c;
     try {
       c = verifyRegistration(inp, challenge, this.d.rp);
@@ -1289,61 +1290,6 @@ export class AccountService {
   keyEscrowPub(): { pub: string } {
     return { pub: this.escrow.publicKey };
   }
-
-  async resetByKeyEscrow(s: Session, deviceId: string, o: { aikPub: string; deviceList: DeviceList; enc: string; ct: string }): Promise<{ listVersion: number }> {
-    const aik = fromB64(o.aikPub, 32);
-    if (!aik) fail('request.param_rejected');
-    const sealed = this.sealedFor(aik!, o);
-    const l = o.deviceList;
-    const dropped: string[] = [];
-    await this.db.tx(async (q) => {
-      const a = await q.one<AccountRow>(`SELECT * FROM accounts WHERE id = $1${q.forUpdate}`, [s.accountId]);
-      if (!a) return fail('account.unauthorized');
-      if (!a.aik_pub) fail('account.aik_not_pinned');
-      await this.requireStrongSessionIfPasskeys(q, s);
-      if (a.aik_pub === o.aikPub) fail('account.aik_already_pinned');
-      if (await q.one('SELECT 1 AS x FROM key_escrow_off WHERE account_id = $1', [s.accountId])) fail('account.escrow_off');
-      const held = await q.one<{ aik_pub: string; enc: string; ct: string }>('SELECT aik_pub, enc, ct FROM key_escrow WHERE account_id = $1', [s.accountId]);
-      if (held && held.aik_pub === a.aik_pub && this.escrow.holds(fromB64(held.enc, 32)!, fromB64(held.ct, 48)!, fromB64(a.aik_pub!, 32)!)) fail('account.aik_already_pinned');
-      if (l.listVersion !== Number(a.device_list_version) + 1 || l.revoked.length !== 0) fail('request.param_rejected');
-      const ids = new Set<string>();
-      for (const e of l.entries) {
-        if (ids.has(e.entry.device_id) || e.entry.role !== 'desktop' || e.entry.list_version > l.listVersion || !entrySigOk(aik!, e)) fail('account.aik_signature_invalid');
-        ids.add(e.entry.device_id);
-      }
-      const devices = await q.all<DeviceRow>('SELECT * FROM devices WHERE account_id = $1', [s.accountId]);
-      const byId = new Map(devices.map((d) => [d.device_id, d]));
-      const me = byId.get(deviceId);
-      if (!me || me.role !== 'desktop' || (me.state !== 'pending' && me.state !== 'active')) fail('account.device_not_found');
-      if (!ids.has(deviceId)) fail('request.param_rejected');
-      for (const e of l.entries) {
-        const d = byId.get(e.entry.device_id);
-        if (!d || d.sx !== e.entry.Sx || d.vx !== e.entry.Vx) fail('request.param_rejected');
-        if (d!.device_id !== deviceId && d!.state !== 'active' && d!.state !== 'suspended') fail('request.param_rejected');
-      }
-      for (const d of devices) if (d.role === 'desktop' && (d.state === 'active' || d.state === 'suspended') && !ids.has(d.device_id)) fail('request.param_rejected');
-      const now = this.now();
-      if (me!.state === 'pending') await q.run("UPDATE devices SET state = 'active', email_hold_until = NULL WHERE device_id = $1", [deviceId]);
-      for (const d of devices) {
-        if (d.role !== 'mobile' || d.state === 'revoked') continue;
-        await q.run("UPDATE devices SET state = 'revoked', delete_after = NULL WHERE device_id = $1", [d.device_id]);
-        await q.run("INSERT INTO device_events (account_id, role, kind, day) VALUES ($1, 'mobile', 'remove', $2)", [s.accountId, kstDay(now)]);
-        dropped.push(d.device_id);
-      }
-      await q.run('UPDATE accounts SET aik_pub = $1, device_list_version = $2, device_list_json = $3 WHERE id = $4', [o.aikPub, l.listVersion, jcs(l), s.accountId]);
-      await this.storeEscrow(q, s.accountId, o.aikPub, sealed);
-      await q.run('DELETE FROM share_rows WHERE account_id = $1', [s.accountId]);
-      await q.run('DELETE FROM share_tasks WHERE account_id = $1', [s.accountId]);
-      await q.run('UPDATE share_heads SET epoch = 0 WHERE account_id = $1', [s.accountId]);
-      await q.run('DELETE FROM pc_links WHERE account_id = $1', [s.accountId]);
-    });
-    for (const id of dropped) await this.stopped(id);
-    await this.notify(s.accountId, 'aik_pinned');
-    if (dropped.length) await this.notify(s.accountId, 'device_revoked');
-    this.d.onEvent?.('account.key_escrow_reset');
-    return { listVersion: l.listVersion };
-  }
-
 
   /** 맡긴 열쇠를 지우고 다시 받지 않는다(ADR-061 결정 10 2단계). 쓰던 PC가 AIK로 서명한 계정 작업 escrow.off(target 'key_escrow')만 받는다 */
   async keyEscrowOff(requester: { accountId: string; deviceId: string }, op: { op: AcctOp; aikSig: string }): Promise<void> {

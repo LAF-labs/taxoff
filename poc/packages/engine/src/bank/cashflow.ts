@@ -44,6 +44,7 @@ export interface CfInvoice {
   kind: 'sale' | 'purchase';
   counterpartyKey: string;
   cpName: string | null;
+  cpBizNo?: string | null;
   writtenOn: string;
   total: number;
   tax?: number | null;
@@ -63,6 +64,15 @@ export interface CfInvoice {
   paper?: boolean;
 }
 
+export interface CfCardTxn {
+  day: string;
+  amount: number;
+  merchantBizNo: string | null;
+  vat?: number | null;
+  deductible?: boolean | null;
+  onInvoice?: boolean;
+}
+
 /** 홈택스에서 받은 자료의 덮은 구간(hometax_syncs, ADR-068 결정 10). 성공한 회차만 */
 export type HometaxKind = 'sale_invoice' | 'purchase_invoice' | 'cash_receipt_in' | 'cash_receipt_out' | 'card_sales' | 'business_card';
 
@@ -73,8 +83,11 @@ export interface CfInput {
   txns: CfTxn[];
   invoices: CfInvoice[];
   cashSales: Array<{ day: string; amount: number }>;
-  /** 사업용 카드 내역. 취소는 음수 금액이다. vat(취소는 음수)와 deductible(공제여부)은 부가세 어림(vatDue)만 쓴다 */
-  cardTxns: Array<{ day: string; amount: number; merchantBizNo: string | null; vat?: number | null; deductible?: boolean | null }>;
+  /**
+   * 사업용 카드 내역. 취소는 음수 금액이다. vat(취소는 음수)와 deductible(공제여부)은 부가세 어림(vatDue)만 쓴다.
+   * onInvoice면 같은 거래의 매입 세금계산서가 있어 매입 합계와 부가세 어림에 세지 않는다(cardsOnInvoices, ADR-072 결정 5)
+   */
+  cardTxns: CfCardTxn[];
   receipts: Array<{ day: string; amount: number; merchantBizNo: string | null }>;
   payroll: Array<{ month: string; gross: number; net: number }>;
   payees: Array<{ nameNorm: string; month: string; net: number }>;
@@ -117,6 +130,8 @@ export interface CashFlowMonth {
     cashReceiptsIn: number | null;
     cashReceiptsOut: number | null;
     cardSales: number | null;
+    /** 그 달 카드 매출자료가 다 들어왔나. 카드사 자료가 먼저 오고 판매대행 자료는 분기 다음 달에 오니, 줄이 있어도 아니면 리포트는 "일부" */
+    cardSalesKnown: boolean;
   };
   collectionRate: number | null;
   unknown: { inTotal: number; outTotal: number; inCount: number; outCount: number; topIds: string[] };
@@ -225,6 +240,33 @@ export function classifyTxns(input: Pick<CfInput, 'txns' | 'rules' | 'payees'>, 
   return out;
 }
 
+const CARD_INVOICE_DAYS = 3;
+
+/**
+ * 매입 세금계산서와 같은 거래인 사업용 카드 줄에 onInvoice를 단다(ADR-072 결정 5): 가맹점 번호가 계산서의 공급자 번호와 같고, 금액이 같고, 날짜가 3일 안이다.
+ * 계산서 한 장에 카드 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다.
+ */
+export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly CfInvoice[]): CfCardTxn[] {
+  const digits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
+  const free = new Map<string, number[]>();
+  cards.forEach((c, i) => {
+    const biz = digits(c.merchantBizNo);
+    if (!biz || !c.amount) return;
+    const k = `${biz} ${c.amount}`;
+    free.set(k, [...(free.get(k) ?? []), i]);
+  });
+  const matched = new Set<number>();
+  const purchases = invoices.filter((v) => v.kind === 'purchase' && digits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
+  for (const v of purchases) {
+    const pool = free.get(`${digits(v.cpBizNo)} ${v.total}`);
+    if (!pool) continue;
+    const gap = (i: number) => Math.abs(daysBetween(cards[i]!.day, v.writtenOn));
+    const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || cards[a]!.day.localeCompare(cards[b]!.day) || a - b)[0];
+    if (near !== undefined) matched.add(near);
+  }
+  return cards.map((c, i) => (matched.has(i) ? { ...c, onInvoice: true } : c));
+}
+
 /** 구간들의 합이 [from, to]를 빈틈없이 덮는가 */
 export function rangesCover(ranges: Array<{ from: string; to: string }>, from: string, to: string): boolean {
   let reach = addDays(from, -1);
@@ -295,7 +337,7 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   const purchaseInvoices = filed.filter((v) => v.kind === 'purchase' && inMonth(v.writtenOn)).reduce((s, v) => s + v.total, 0);
   const cs = input.cashSales.filter((c) => inMonth(c.day));
   const cards = input.cardTxns.filter((c) => inMonth(c.day));
-  const cardTotal = cards.reduce((s, c) => s + c.amount, 0);
+  const cardTotal = cards.reduce((s, c) => s + (c.onInvoice ? 0 : c.amount), 0);
   // 홈택스 자료는 늦게 들어온다(카드는 다음 달 15일쯤). 그달에서 지금 다 들어와 있을 수 있는 데까지를 덮었으면 안다.
   // 아직 아무 날도 다 들어올 수 없는 달(이번 달 카드)은 모른다. 받은 구간은 ledgerInput이 받은 날 기준으로 이미 줄여 준다
   const knownBy = (ranges: Array<{ from: string; to: string }>, kind: HometaxKind) => {
@@ -342,6 +384,7 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
       cashReceiptsIn: htKnown('cash_receipt_in') ? sum(crs.filter((c) => c.side === 'in')) : null,
       cashReceiptsOut: htKnown('cash_receipt_out') ? sum(crOut) : null,
       cardSales: htKnown('card_sales') || cardSalesRows.length ? sum(cardSalesRows) : null,
+      cardSalesKnown: htKnown('card_sales'),
     },
     collectionRate, unknown,
   };

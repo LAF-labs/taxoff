@@ -14,7 +14,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText } from './shell-views.js';
+import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -62,6 +62,7 @@ const state = {
   cpSel: null,
   cpInv: null,
   cpUnpaid: [],
+  cpSales: new Map(),
   pop: null,
   docImport: null,
   docLocked: new Set(),
@@ -247,6 +248,19 @@ const act = {
     state.amendMenu = id && prev !== id ? id : null;
     renderModal();
     if (!state.amendMenu && prev) $(`[data-run="${prev}"] [data-act=amend-repick]`)?.focus();
+  },
+  certPick: async (id, key, value) => {
+    try {
+      putRun(await call('cert.update', { id, key, value }));
+    } catch (e) {
+      toast(human(e));
+    }
+  },
+  certMenuToggle: (id, key) => {
+    const prev = state.certMenu;
+    state.certMenu = id && !(prev?.id === id && prev.key === key) ? { id, key } : null;
+    renderModal();
+    if (!state.certMenu && prev) $(`[data-run="${prev.id}"] [data-cert-row="${prev.key}"] [data-act=cert-pick]`)?.focus();
   },
   amendEditOn: (id, field) => {
     state.amendEdit = { id, field };
@@ -536,6 +550,7 @@ function buildChat() {
   chat.newReply = h('button', { type: 'button', class: 'sx-new-reply', 'data-act': 'new-reply', hidden: '', onclick: () => scrollToEnd(true) }, icon('chevron'), '새 답');
   chat.scroll.addEventListener('scroll', () => {
     if (nearEnd()) chat.newReply.hidden = true;
+    if (chat.scroll.scrollTop < OLDER_PX) void loadOlder();
   }, { passive: true });
   chat.today = h('section', { class: 'col sx-board', 'aria-label': '이번 달 판', 'data-board': '' });
   chat.handoff = h('div', { class: 'col sx-handoff', role: 'status', 'data-handoff-band': '', hidden: '' });
@@ -576,7 +591,7 @@ function buildChat() {
   if (state.onb) {
     appendThread(h('div', { 'data-onboarding': '' }), false);
     renderOnboarding();
-  } else for (const item of state.boot.timeline) appendThread(timelineItem(item), false);
+  } else showHistory(state.boot.chat);
   renderQuick();
   renderToday();
 }
@@ -714,20 +729,43 @@ async function reopenSetup(item) {
   }
 }
 
-function timelineItem(it) {
-  switch (it.type) {
-    case 'day':
-      return h('div', { class: 'sx-stamp' }, museDayStamp(it.date, new Date()));
-    case 'me':
-      return h('div', { class: 'sx-me' }, it.text);
-    case 'app':
-      return h('div', { class: 'sx-app' }, it.text);
-    case 'summary':
-      return summaryCard(it);
-    case 'past':
-      return pastCard(it);
+const history = { oldest: null, more: false, loading: false };
+const historyBubble = (it) => h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app', 'data-history': String(it.seq) }, it.text);
+function showHistory(page) {
+  for (const it of page.items) {
+    const el = historyBubble(it);
+    stampFor(el, it.at);
+    chat.thread.append(el);
   }
-  return h('div');
+  history.oldest = page.items[0]?.seq ?? null;
+  history.more = page.more;
+  scrollToEnd();
+}
+const OLDER_PX = 240;
+async function loadOlder() {
+  if (history.loading || !history.more) return;
+  history.loading = true;
+  try {
+    const page = await call('chat.history', { before: history.oldest });
+    const older = document.createDocumentFragment();
+    let prev = null;
+    for (const it of page.items) {
+      if (startsStamp(prev?.at ?? null, it.at)) older.append(stampEl(it.at));
+      older.append(historyBubble(it));
+      prev = it;
+    }
+    const height = chat.scroll.scrollHeight;
+    const first = chat.thread.firstElementChild;
+    if (prev && first?.dataset.stamp && !startsStamp(prev.at, Number(first.dataset.stamp))) first.remove();
+    chat.thread.prepend(older);
+    chat.scroll.scrollTop += chat.scroll.scrollHeight - height;
+    history.oldest = page.items[0]?.seq ?? history.oldest;
+    history.more = page.more;
+  } catch (e) {
+    toast(human(e));
+  } finally {
+    history.loading = false;
+  }
 }
 
 function onSecretAsk(ev) {
@@ -786,21 +824,18 @@ function onSecretAsk(ev) {
 
 const STAMP_GAP_MS = 30 * 60 * 1000;
 const JOIN_MS = 2 * 60 * 1000;
-const clock = { at: null, day: null, side: null, el: null };
+const clock = { at: null, side: null, el: null };
+const startsStamp = (prevAt, at) => prevAt == null || new Date(prevAt).toDateString() !== new Date(at).toDateString() || at - prevAt > STAMP_GAP_MS;
+const stampEl = (at) => h('div', { class: 'sx-stamp', 'data-stamp': String(at) }, museStamp(at));
 const msgSide = (el) => (el.classList?.contains('sx-me') ? 'me' : el.classList?.contains('sx-app') && !el.dataset.agentProgress ? 'app' : null);
 function stampFor(el, at) {
   const side = msgSide(el);
   if (!side) return;
-  const day = new Date(at).toDateString();
-  if (clock.at == null || day !== clock.day || at - clock.at > STAMP_GAP_MS) {
-    const prev = chat.thread.lastElementChild;
-    if (prev?.classList.contains('sx-stamp') && !prev.dataset.stamp && new Date().toDateString() === day) prev.remove();
-    chat.thread.append(h('div', { class: 'sx-stamp', 'data-stamp': String(at) }, museStamp(at)));
-  } else if (side === clock.side && at - clock.at < JOIN_MS && clock.el?.isConnected && chat.thread.lastElementChild === clock.el) {
+  if (startsStamp(clock.at, at)) chat.thread.append(stampEl(at)); else if (side === clock.side && at - clock.at < JOIN_MS && clock.el?.isConnected && chat.thread.lastElementChild === clock.el) {
     clock.el.classList.add('is-joined-next');
     el.classList.add('is-joined-prev');
   }
-  Object.assign(clock, { at, day, side, el });
+  Object.assign(clock, { at, side, el });
 }
 
 function appendThread(el, scroll = true, mine = false) {
@@ -848,9 +883,7 @@ function prompts() {
 
 function lastAmount(name) {
   const run = [...state.runs.values()].reverse().find((r) => r.status === 'done' && r.counterparty.name === name);
-  if (run) return run.amount;
-  const past = [...state.boot.timeline].reverse().find((t) => t.type === 'past' && t.who === name);
-  return past ? past.supply : null;
+  return run ? run.amount : null;
 }
 const won = (n) => (n % 10000 === 0 ? `${n / 10000}만원` : `${num(n)}원`);
 
@@ -1044,12 +1077,8 @@ async function ask(text, vat) {
     if (r.text) appendThread(h('div', { class: 'sx-app', 'data-cert-reply': r.run.cert?.code ?? '' }, r.text));
     putRun(r.run);
   } else if (r.kind === 'g24') {
-    const id = `g24-${Date.now()}`;
-    const now = new Date();
-    const g = { id, doc: r.doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: localDate(now), candidates: [], picked: null, saving: false, interp: r.via, sent: r.sent };
-    state.g24.set(id, g);
-    appendThread(h('div', { class: 'sx-app' }, `${r.doc}은 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
-    renderG24(g);
+    appendThread(h('div', { class: 'sx-app' }, `${josa(r.doc, '은')} 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
+    startG24(r.doc, r.via, r.sent);
   } else {
     const box = h('div', { class: 'sx-app' }, r.text);
     if (r.addCp) box.append(h('div', { class: 'sx-actions' }, btn('거래처 추가', () => addCpFromAsk(r.addCp.name), 'sx-btn-primary', { 'data-act': 'ask-cp-add' })));
@@ -1062,7 +1091,7 @@ async function ask(text, vat) {
 const PROGRESS_TEXT = { thinking: '말씀을 읽고 있어요…', reading: '기록을 찾아보고 있어요…', drafting: '카드를 만들고 있어요…' };
 const AGENT_TABLE_ROWS = 10;
 
-const MAIL_TEXT = { sent: '메일 보냄', unconfirmed: '메일 확인 못 함' };
+const MAIL_TEXT = { sent: '메일 보냄', none: '메일 보내지 않음' };
 
 function agentIssued(x) {
   return [
@@ -1086,7 +1115,7 @@ const asOfText = (asOf) => {
 };
 
 function agentRows(t) {
-  const md = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : '');
+  const md = (d) => dayText(d) ?? '';
   const rows = t.rows.slice(0, AGENT_TABLE_ROWS);
   const issued = t.table === 'sales' || t.table === 'history';
   return [
@@ -1112,11 +1141,18 @@ function agentTable(t) {
   return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...agentRows(t));
 }
 
+function startG24(doc, via, sent) {
+  const now = new Date();
+  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: localDate(now), candidates: [], picked: null, saving: false, interp: via, sent };
+  state.g24.set(g.id, g);
+  renderG24(g);
+}
+
 function renderAgent(r) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
-  if (r.unknown) box.append(h('p', { class: 'sx-meta', 'data-unknown-name': r.unknown.name }, r.unknown.text), replyOptions([{ label: `${r.unknown.name}을(를) 거래처로 추가`, onPick: () => addCpFromAsk(r.unknown.name), act: 'ask-cp-add', lock: false }]));
+  if (r.unknown) box.append(h('p', { class: 'sx-meta', 'data-unknown-name': r.unknown.name }, r.unknown.text), replyOptions([{ label: `${josa(r.unknown.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.unknown.name), act: 'ask-cp-add', lock: false }]));
   if (r.ask) {
     const opts = r.ask.chips.map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-agent-chip': r.ask.kind } }));
     if (r.ask.kind === 'counterparty' && !r.unknown) opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
@@ -1126,6 +1162,7 @@ function renderAgent(r) {
   state.agentAsk = !!r.ask;
   const cards = r.show.filter((x) => x.type === 'card');
   for (const c of cards) putRun(c.run);
+  for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
   renderQuick();
 }
 
@@ -1560,17 +1597,8 @@ const DOC_SORTS = [
 ];
 const DOC_GROUP = { check: ['확인할 서류', 0], cert: ['증명서', 1], mine: ['직접 올린 서류', 2], tax: ['세금계산서', 3] };
 const DOC_GETS = ['사업자등록증명', '국세 납세증명서', '지방세 납세증명서', '부가세 과세표준증명', '표준재무제표증명'];
-const mdKo = (s) => (/^\d{4}-\d\d-\d\d/.test(s ?? '') ? `${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : '');
-const yearMd = (s) => (s.slice(0, 4) === String(state.today.getFullYear()) ? mdKo(s) : `${s.slice(0, 4)}년 ${mdKo(s)}`);
-const josaGa = (s) => {
-  const c = s.charCodeAt(s.length - 1) - 0xac00;
-  return c >= 0 && c < 11172 && c % 28 ? '이' : '가';
-};
+const mdKo = (s) => dayText(s) ?? '';
 
-const josaEul = (s) => {
-  const c = s.charCodeAt(s.length - 1) - 0xac00;
-  return c >= 0 && c < 11172 && c % 28 ? '을' : '를';
-};
 const refreshOf = (d) => (d ? state.docRefresh.rows.find((r) => r.docIds.includes(d.id)) ?? null : null);
 const olderCopy = (d) => (refreshOf(d)?.docIds.indexOf(d.id) ?? 0) > 0;
 
@@ -1596,7 +1624,7 @@ function expiry(e) {
   const n = dday(until, state.today);
   if (n < 0) return { n, text: '기한 지남', soon: true };
   if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 남음`, soon: true };
-  return { n, text: `${yearMd(until)}까지`, soon: false };
+  return { n, text: `${mdKo(until)}까지`, soon: false };
 }
 
 function pickDoc(key) {
@@ -1633,14 +1661,14 @@ function docStatus(e) {
   const x = e.issued;
   const ex = expiry(e);
   if (e.kind === 'tax' && x?.kind === 'unsure') return { text: '발급됐는지 확인이 필요해요.', warn: true };
-  if (e.kind === 'tax' && x) return x.mail === 'unconfirmed' ? { text: `${mdKo(e.on)}에 발급했어요. 받는 곳에 메일을 보내지 못했어요.`, warn: true } : { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
+  if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요.', warn: true };
   if (rf?.on && rf.due) return { text: '새로 발급할 때예요.', warn: true };
-  if (ex && ex.n < 0) return { text: `${yearMd(e.doc.expiresOn)}에 기한이 끝났어요.`, warn: true };
+  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 기한이 끝났어요.`, warn: true };
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
-  if (ex) return { text: `${yearMd(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
+  if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
   return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 발급했어요.`, warn: false };
 }
 
@@ -1658,19 +1686,19 @@ function docDetail(e) {
           ['작성일', mdKo(e.on)],
           ['합계', x?.total != null ? wonText(x.total) : null],
           ['승인번호', x?.approvalNo, { mono: true }],
-          ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, x?.mail === 'unconfirmed' ? { state: 'attention' } : {}],
+          ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, {}],
         ]
       : [
           ['발급처', e.kind === 'mine' ? '직접 올림' : e.issuer],
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${d.issuedAt}` : ''}` : null],
-          ['쓸 수 있는 날', d.expiresOn ? `${yearMd(d.expiresOn)}까지` : e.kind === 'cert' ? '정해진 날 없음' : null],
+          ['쓸 수 있는 날', d.expiresOn ? `${mdKo(d.expiresOn)}까지` : e.kind === 'cert' ? '정해진 날 없음' : null],
           ex?.soon ? ['남은 날', ex.n < 0 ? '기한 지남' : ex.n === 0 ? '오늘까지' : `${ex.n}일`, { state: 'attention' }] : null,
           ['용도', d.purpose || null],
           d.profile === 'personal' ? ['프로필', '개인'] : null,
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
         ];
   let acts;
-  if (e.kind === 'tax') acts = [...files, x?.mail === 'unconfirmed' ? btn('메일 다시 보내기', () => void call('run.resendMail', { id: x.runId }).then(() => toast('메일을 다시 보냈어요'), (err) => toast(human(err))), '', { 'data-act': 'doc-resend' }) : x ? btn('고치기', () => fillComposer(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => fillComposer(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
   else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
@@ -1689,7 +1717,7 @@ function refreshBand() {
   const rf = state.docRefresh.rows.find((r) => r.on && r.failure) ?? state.docRefresh.rows.find((r) => r.on && r.due && !state.docRefresh.auto);
   if (!rf) return null;
   const why = rf.failure ? rf.failure.split(/(?<=[.요])\s/)[0] : '';
-  const text = rf.failure ? `${rf.name}${josaEul(rf.name)} 새로 발급하지 못했어요. ${why}` : `${rf.name}${josaEul(rf.name)} 새로 발급할 때예요`;
+  const text = rf.failure ? `${josa(rf.name, '을')} 새로 발급하지 못했어요. ${why}` : `${josa(rf.name, '을')} 새로 발급할 때예요`;
   return h('div', { class: 'sx-note is-attention ls-note', 'data-doc-refresh-band': rf.code }, icon('warn'), h('span', {}, text.trim()), btn(rf.failure ? '다시 발급' : '새로 발급', () => sendPrompt(`${rf.name} 발급해 줘`), 'sx-btn-primary', { 'data-act': 'doc-refresh-band' }));
 }
 
@@ -1730,9 +1758,9 @@ function docsView() {
     { class: 'rail-screen ls-screen', 'data-view': 'docs' },
     pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), getMenu, btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy }), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
     refreshBand() ??
-    (soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${soon.e.name}${josaGa(soon.e.name)} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 발급', () => sendPrompt(`${soon.e.doc.docName} 발급해 줘`), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null),
+    (soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${josa(soon.e.name, '이')} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 발급', () => sendPrompt(`${soon.e.doc.docName} 발급해 줘`), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null),
     empty
-      ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요.', null, btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), 'sx-btn-primary', { 'data-act': 'doc-import', disabled: state.docBusy })))
+      ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요.'))
       : h(
           'div',
           { class: 'ls-split' },
@@ -1757,13 +1785,6 @@ const CP_SORTS = [
 ];
 const LATE_DAYS = 30;
 
-function cpYear() {
-  const year = String(state.today.getFullYear());
-  const m = new Map();
-  for (const x of state.issued ?? []) if (x.kind === 'issued' && x.who && x.day?.startsWith(year)) m.set(x.who, (m.get(x.who) ?? 0) + (x.total ?? 0));
-  return m;
-}
-
 function cpDue() {
   const m = new Map();
   for (const v of state.cpUnpaid ?? []) {
@@ -1780,7 +1801,7 @@ function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
   const closed = (c) => cpState(c.status)[1] === 'is-attention';
-  const year = cpYear();
+  const yearTotal = (c) => state.cpSales.get(c.id)?.yearTotal ?? 0;
   const due = cpDue();
   const late = (c) => !!due.get(c.id)?.late;
   const chip = state.cpChip;
@@ -1789,26 +1810,28 @@ function cpsView() {
   const list = state.cps.filter((c) => cpMatches(c, q) && CHIP_TEST[chip](c));
   if (sort === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   else if (sort === 'added') list.sort((a, b) => b.addedSeq - a.addedSeq);
-  else if (sort === 'big') list.sort((a, b) => (year.get(b.name) ?? 0) - (year.get(a.name) ?? 0) || a.name.localeCompare(b.name, 'ko'));
+  else if (sort === 'big') list.sort((a, b) => yearTotal(b) - yearTotal(a) || a.name.localeCompare(b.name, 'ko'));
   else list.sort((a, b) => (b.lastIssuedOn ?? '').localeCompare(a.lastIssuedOn ?? '') || a.name.localeCompare(b.name, 'ko'));
   const sel = list.find((c) => c.id === state.cpSel) ?? list[0] ?? null;
   const count = (k) => state.cps.filter(CHIP_TEST[k]).length;
   const rows = [];
-  if (chip !== 'all' || q.trim()) rows.push(h('span', { class: 'ls-head', role: 'presentation', 'data-cp-count': '' }, `${list.length}곳`));
+  if (chip !== 'all' || q.trim()) rows.push(listGroup('찾은 거래처', `${list.length}곳`, true));
   let prev = null;
   for (const c of list) {
     const g = sort === 'az' ? firstSound(c.name) : null;
-    if (g && g !== prev) rows.push(h('span', { class: 'ls-head', role: 'presentation' }, g));
+    if (g && g !== prev) rows.push(listGroup(g, '', !rows.length));
     prev = g;
     const [st, stCls] = cpState(c.status);
-    const end = sort === 'big' ? wonText(year.get(c.name) ?? 0) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
+    const end = sort === 'big' ? bigWon(yearTotal(c)) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
     rows.push(
-      h(
-        'button',
-        { type: 'button', role: 'listitem', class: `ls-item${c === sel ? ' is-on' : ''}`, 'aria-pressed': String(c === sel), 'data-cp-row': c.id, onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()) },
-        h('span', { class: 'ls-item-main' }, h('span', { class: 'ls-item-name' }, c.name), h('span', { class: 'ls-item-sub' }, fmtBiz(c.bizNo), stCls ? h('b', { class: 'is-attention' }, st) : late(c) ? h('b', { class: 'is-attention' }, `${LATE_DAYS}일 넘게 안 줌`) : null)),
-        h('span', { class: 'ls-item-end' }, end),
-      ),
+      listRow({
+        name: c.name,
+        sub: [fmtBiz(c.bizNo), stCls ? [st, 'attention'] : late(c) ? [`${LATE_DAYS}일 넘게 안 줌`, 'attention'] : null],
+        end,
+        on: c === sel,
+        onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()),
+        attrs: { role: 'listitem', 'data-cp-row': c.id },
+      }),
     );
   }
   const add = (name) => openPanel({ kind: 'cp-edit', id: null, name });
@@ -1816,93 +1839,86 @@ function cpsView() {
   const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', `${LATE_DAYS}일 넘게 안 준 곳`, 'is-attention'], ['closed', '휴폐업', 'is-attention']]
     .map(([k, label, cls]) => [k, label, count(k), cls])
     .filter(([k, , n]) => k === 'all' || k === 'month' || n > 0 || k === chip);
+  const lateN = count('late');
   return h(
     'section',
-    { class: 'rail-screen ls-screen', 'data-view': 'cps' },
-    railHead('거래처', state.cps.length ? `${state.cps.length}곳` : '', btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
-    state.onb?.step === 'counterparties'
-      ? h('div', { class: 'sx-note', 'data-onb-band': 'cps' }, h('div', {}, '거래처를 다 넣으면 대화로 돌아가 [다 했어요]를 눌러 주세요.'), btn('대화로 돌아가기', () => go('chat'), 'sx-btn-primary', { 'data-act': 'onb-back' }))
-      : null,
-    state.cps.length
-      ? h(
-          'div',
-          { class: 'ls-split' },
-          h(
-            'div',
-            { class: 'ls-col' },
-            chipRow(chips, chip, (k) => ((state.cpChip = k), render()), '거래처 거르기'),
-            h('div', { class: 'ls-tools' }, findBox({ value: q, placeholder: '상호, 사업자번호, 대표자, 전화번호', label: '거래처 찾기', field: 'cp-find', onInput: (v) => ((state.cpQ = v), renderFind('cp-find')) }), sortMenu({ name: 'cp-sort', value: sort, options: CP_SORTS, open: state.pop === 'cp-sort', onToggle: () => togglePop('cp-sort'), onPick: (k) => ((state.cpSort = k), togglePop(null)) })),
-            list.length
-              ? h('div', { class: 'ls-items', role: 'list' }, ...rows)
-              : typed
-                ? h('div', { class: 'ls-none' }, h('p', {}, icon('search'), `'${typed}' 거래처가 없어요.`), btn(`'${typed}' 추가`, () => add(/^\d[\d-]*$/.test(typed) ? '' : typed), 'sx-btn-primary', { 'data-act': 'cp-add-typed' }))
-                : h('p', { class: 'ls-none' }, icon('cps'), '이 조건의 거래처가 없어요.'),
-          ),
-          sel ? cpCard(sel, due.get(sel.id)) : null,
-        )
-      : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' }))),
+    { class: 'rail-screen pg-screen', 'data-view': 'cps' },
+    h(
+      'div',
+      { class: 'pg-col' },
+      pageTabs([['cps', '거래처']], 'cps', () => {}),
+      state.onb?.step === 'counterparties'
+        ? h('div', { class: 'sx-note', 'data-onb-band': 'cps' }, h('div', {}, '거래처를 다 넣으면 대화로 돌아가 [다 했어요]를 눌러 주세요.'), btn('대화로 돌아가기', () => go('chat'), 'sx-btn-primary', { 'data-act': 'onb-back' }))
+        : null,
+      state.cps.length
+        ? [
+            pageHero(`거래처 ${state.cps.length}곳`, [['이번 달 발급한 곳', `${count('month')}곳`], lateN ? [`${LATE_DAYS}일 넘게 안 준 곳`, `${lateN}곳`, 'attention'] : null].filter(Boolean), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            h(
+              'div',
+              { class: 'pg-split' },
+              h(
+                'div',
+                { class: 'pg-list' },
+                chipRow(chips, chip, (k) => ((state.cpChip = k), render()), '거래처 거르기'),
+                h('div', { class: 'ls-tools' }, findBox({ value: q, placeholder: '상호, 사업자번호, 대표자, 전화번호', label: '거래처 찾기', field: 'cp-find', onInput: (v) => ((state.cpQ = v), renderFind('cp-find')) }), sortMenu({ name: 'cp-sort', value: sort, options: CP_SORTS, open: state.pop === 'cp-sort', onToggle: () => togglePop('cp-sort'), onPick: (k) => ((state.cpSort = k), togglePop(null)) })),
+                list.length
+                  ? h('div', { class: 'pg-rows', role: 'list' }, ...rows)
+                  : typed
+                    ? h('div', { class: 'ls-none' }, h('p', {}, icon('search'), `'${typed}' 거래처가 없어요.`), btn(`'${typed}' 추가`, () => add(/^\d[\d-]*$/.test(typed) ? '' : typed), 'sx-btn-primary', { 'data-act': 'cp-add-typed' }))
+                    : h('p', { class: 'pg-none' }, '이 조건의 거래처가 없어요.'),
+              ),
+              sel ? cpCard(sel, due.get(sel.id)) : h('section', { class: 'pg-detail' }),
+            ),
+          ]
+        : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' }))),
+    ),
   );
 }
 
 function cpCard(c, due) {
-  const year = String(state.today.getFullYear());
-  const month = thisMonth();
-  const mine = (state.issued ?? []).filter((x) => x.kind === 'issued' && x.who === c.name).sort((a, b) => (b.day ?? '').localeCompare(a.day ?? ''));
-  const thisYear = mine.filter((x) => x.day?.startsWith(year));
+  const sales = state.cpSales.get(c.id) ?? { monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
   const [st, stCls] = cpState(c.status);
-  const docOf = (x) => x.documentId ?? state.docs.find((d) => d.runId === x.runId)?.id ?? null;
-  const shown = mine.slice(0, 8);
+  const runOf = (x) => (x.runId ? (state.issued ?? []).find((i) => i.runId === x.runId) : null);
+  const docOf = (x) => (x.runId ? (runOf(x)?.documentId ?? state.docs.find((d) => d.runId === x.runId)?.id ?? null) : null);
   const invRow = (x) => {
-    const open = state.cpInv === x.runId;
+    const open = state.cpInv === x.id;
     return [
-      h(
-        'button',
-        { type: 'button', class: `ls-line${open ? ' is-open' : ''}`, 'aria-expanded': String(open), 'data-cp-issued': x.runId, onclick: () => ((state.cpInv = open ? null : x.runId), render()) },
-        h('span', {}, mdKo(x.day)),
-        h('span', { class: 'is-num' }, x.total != null ? wonText(x.total) : ''),
-        icon('chevron'),
-      ),
+      listRow({ name: mdKo(x.day), end: x.total != null ? bigWon(x.total) : '', on: open, onclick: () => ((state.cpInv = open ? null : x.id), render()), attrs: { 'aria-expanded': String(open), 'data-cp-issued': x.id } }),
       open
         ? h(
             'div',
-            { class: 'ls-line-more' },
+            { class: 'pg-line-more' },
             kv([
-              ['공급가액', x.supply != null ? wonText(x.supply) : null],
-              ['부가세', x.tax != null ? wonText(x.tax) : null],
-              ['승인번호', x.approvalNo, { mono: true }],
-              ['받는 곳 메일', x.mail ? MAIL_TEXT[x.mail] : null],
+              ['공급가액', x.supply != null ? bigWon(x.supply) : null],
+              ['부가세', x.tax != null ? bigWon(x.tax) : null],
+              ['승인번호', x.approvalNo],
+              ['받는 곳 메일', runOf(x)?.mail ? MAIL_TEXT[runOf(x).mail] : null],
             ]),
-            docOf(x) ? h('div', { class: 'sx-actions' }, btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' })) : null,
+            docOf(x) ? btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' }) : null,
           )
         : null,
     ];
   };
   return h(
     'section',
-    { class: 'ls-card', 'data-panel-cp': c.id, 'aria-label': c.name },
-    h('div', { class: 'ls-card-hd' }, h('h2', {}, c.name), h('span', { class: `sx-chip ${stCls}`.trim() }, st)),
+    { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
+    detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급 ${sales.yearCount}장`, !!stCls),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
-      ['사업자번호', fmtBiz(c.bizNo), { mono: true, copy: () => act.copy(fmtBiz(c.bizNo)) }],
+      ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
       ['전화번호', c.phone],
       ['받는 메일', c.email],
       ['품목', c.item],
-    ].filter((r) => r[1])),
+      ['이번 달 발급', `${sales.monthCount}건`],
+      due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => go('bank') }, bigWon(due.left)), { state: due.late ? 'attention' : null }] : null,
+    ].filter((r) => r && r[1])),
     h(
       'div',
-      { class: 'ls-figs' },
-      h('div', {}, h('span', {}, '이번 달 발급'), h('b', {}, `${mine.filter((x) => x.day?.startsWith(month)).length}건`)),
-      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, wonText(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)) || '0원')),
-      due?.left ? h('div', { 'data-cp-due': '' }, h('span', {}, '받을 돈'), h('b', { class: due.late ? 'is-attention' : null }, wonText(due.left), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))) : null,
+      { class: 'pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
+      listGroup('발급한 세금계산서', sales.yearCount ? `올해 ${sales.yearCount}장` : '', true),
+      sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.'),
     ),
-    h(
-      'div',
-      { class: 'ls-sub' },
-      h('h3', {}, '발급한 세금계산서'),
-      shown.length ? shown.flatMap(invRow) : h('p', { class: 'ls-none' }, icon('receipt'), '아직 발급한 계산서가 없어요.'),
-      thisYear.length ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${thisYear.length}건`), h('span', { class: 'is-num' }, wonText(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)))) : null,
-    ),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), '', { 'data-act': 'cp-edit' })),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
   );
 }
@@ -2130,7 +2146,7 @@ function activityView() {
             ),
           ),
         )
-      : emptyState('아직 기록이 없어요.', '홈택스/정부24에서 한 일이 시각/결과와 함께 여기에 남아요.'),
+      : emptyState('아직 기록이 없어요.', '홈택스와 정부24에서 한 일이 여기에 남아요.'),
   );
 }
 
@@ -2598,9 +2614,9 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, railHead: (...a) => railHead(...a), bankAuto });
+const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, bankAuto });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => localDate(state.today), openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => fillComposer(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -2670,13 +2686,20 @@ async function go(v) {
       })
       .catch(() => {});
   }
-  if (v === 'cps' && state.profile === 'business')
+  if (v === 'cps' && state.profile === 'business') {
     call('bank.overview')
       .then((o) => {
         state.cpUnpaid = Array.isArray(o?.unpaid) ? o.unpaid : [];
         if (state.view === 'cps') render();
       })
       .catch(() => {});
+    call('bank.partnerSales')
+      .then((rows) => {
+        state.cpSales = new Map((Array.isArray(rows) ? rows : []).map((x) => [x.counterpartyId, x]));
+        if (state.view === 'cps') render();
+      })
+      .catch(() => {});
+  }
   if (v === 'cps' || v === 'bank') {
     render();
     await loadCps();
@@ -2742,7 +2765,7 @@ function refreshValue(rf) {
   return h(
     'span',
     { class: `doc-refresh-v${late ? ' is-attention' : ''}`, 'data-doc-refresh': rf.code },
-    rf.on && rf.dueOn ? `3개월마다, ${late ? '' : '다음 '}${yearMd(rf.dueOn)}` : '3개월마다',
+    rf.on && rf.dueOn ? `3개월마다, ${late ? '' : '다음 '}${mdKo(rf.dueOn)}` : '3개월마다',
     h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(rf.on), 'aria-label': '3개월마다 새로 발급', 'data-act': 'doc-refresh-switch', onclick: () => toggle(!rf.on) }),
   );
 }
@@ -2752,7 +2775,7 @@ function docHistory(rf) {
   if (!past.length) return null;
   return [
     h('h3', { class: 'ls-card-sec' }, '지난 것'),
-    kv(past.map((d) => [d.issuedOn ? yearMd(d.issuedOn) : '날짜 모름', h('span', { class: 'doc-refresh-v' }, d.expiresOn ? `${yearMd(d.expiresOn)}까지` : null, btn('열기', () => act.openDoc(d.id), 'sx-btn-text', { 'data-act': 'doc-past-open' }))])),
+    kv(past.map((d) => [d.issuedOn ? mdKo(d.issuedOn) : '날짜 모름', h('span', { class: 'doc-refresh-v' }, d.expiresOn ? `${mdKo(d.expiresOn)}까지` : null, btn('열기', () => act.openDoc(d.id), 'sx-btn-text', { 'data-act': 'doc-past-open' }))])),
   ];
 }
 
@@ -2814,7 +2837,10 @@ function renderModal() {
   const amendRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && state.amendMenu ? state.runs.get(state.amendMenu) : null;
   const am = amendRun?.amend ? amendWhatModal(amendRun, act) : null;
   if (state.amendMenu && !am) state.amendMenu = null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am;
+  const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
+  const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
+  if (state.certMenu && !cm) state.certMenu = null;
+  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
   const shake = pair && !!state.pairShake;
@@ -2848,13 +2874,13 @@ function renderModal() {
     } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus();
     return;
   }
-  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : []));
+  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : []));
   $('#app').inert = open;
   if (pk) {
     if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
     return;
   }
-  if (am) {
+  if (am || cm) {
     if (focus) root.querySelector('[role=dialog]')?.focus();
     return;
   }
@@ -3222,6 +3248,7 @@ function dismissModal() {
   else if (state.view === 'bundle' && packUi.modalOpen()) packUi.close();
   else if (state.updateAsk) closeUpdateAsk();
   else if (state.amendMenu) act.amendMenuToggle(null);
+  else if (state.certMenu) act.certMenuToggle(null);
   else cancelPassword();
 }
 $('#modal').addEventListener('mousedown', (e) => {

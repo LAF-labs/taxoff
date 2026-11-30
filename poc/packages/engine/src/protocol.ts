@@ -12,6 +12,7 @@ export const COMMANDS = [
   'counterparty.setItems', 'counterparty.getItems',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
+  'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
 ] as const;
 /**
@@ -21,8 +22,9 @@ export const COMMANDS = [
  * - document.file: 보관함 파일 경로를 돌려준다(main이 기본 뷰어로 열 때만, 렌더러에는 경로를 주지 않는다).
  * - consent.*·onboarding.*·profile.setPortalLoginId·profile.setCertName: 온보딩 저장소(db #53). 동의 기록·이어 하기 상태·금고 등록 결과의 포털 로그인 ID는
  *   main의 온보딩 흐름만 쓴다(렌더러가 동의 시각·출처를 지어 보낼 수 없다).
+ * - chat.*: 대화 기록(ADR-075). main이 오간 글을 넣고 쪽으로 읽는다(렌더러가 기록을 지어 넣지 못한다).
  * - simpleAuth.*: 리포트 홈택스 받기에 쓰는 간편인증 정보(인증 앱, 이름, 생년월일, 휴대폰). 이 PC의 암호화된 장부에만 두고 main의 받기 흐름만 읽는다.
- * - docRefresh.*: 증명서 3개월마다 새로 발급(ADR-074). 켜 둔 값이 routine 승인의 근거라 main만 쓰고 읽는다.
+ * - docRefresh.*: 증명서 3개월마다 새로 발급(ADR-077). 켜 둔 값으로 main이 발급을 시작하므로 main만 쓰고 읽는다.
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
@@ -32,6 +34,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
+  'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
 ];
 /**
@@ -136,7 +139,7 @@ export const SETTLEMENT_COMMANDS = ['settlement.store'] as const;
  */
 export const LEDGER_WRITES = ['payroll.confirm', 'payroll.revise', 'cash.put', 'cash.remove', 'cash.phonePut', 'receipt.confirm', 'receipt.phoneStore', 'receipt.pcStore', 'receipt.remove'] as const;
 
-export const BANK_READ_QUERIES = ['db.query.bank.accounts', 'db.query.bank.overview', 'db.query.bank.summary', 'db.query.bank.saleScale', 'db.query.bank.receivable', 'db.query.bank.counterparty', 'db.query.bank.format', 'db.query.bank.refreshStatus', 'db.query.bank.cashflow', 'db.query.bank.cashflowSeries', 'db.query.bank.report', 'db.query.bank.reportAll', 'db.query.bank.reportLines', 'db.query.bank.hometaxPlan', 'db.query.bank.invoices', 'db.query.bank.vat', 'db.query.bank.packRows', 'db.query.bank.lastSales'] as const;
+export const BANK_READ_QUERIES = ['db.query.bank.accounts', 'db.query.bank.overview', 'db.query.bank.summary', 'db.query.bank.saleScale', 'db.query.bank.receivable', 'db.query.bank.counterparty', 'db.query.bank.format', 'db.query.bank.refreshStatus', 'db.query.bank.cashflow', 'db.query.bank.cashflowSeries', 'db.query.bank.report', 'db.query.bank.reportAll', 'db.query.bank.reportLines', 'db.query.bank.hometaxPlan', 'db.query.bank.invoices', 'db.query.bank.vat', 'db.query.bank.packRows', 'db.query.bank.lastSales', 'db.query.bank.partnerSales'] as const;
 export const BANK_COMMANDS = [
   'bank.consent', 'bank.addAccount', 'bank.updateAccount', 'bank.deleteAccount', 'bank.revealAccount', 'bank.setLink', 'bank.refresh', 'bank.autoRefresh',
   'bank.importTxns', 'bank.importInvoices', 'bank.hometaxSync', 'bank.rematch',

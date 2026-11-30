@@ -1,7 +1,7 @@
 import type { AmendCard } from '@sax/chat-core';
-import { cleanItem, type Vat } from '@sax/chat-core';
+import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode, type CertPickKey } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -64,8 +64,6 @@ export interface Counterparty {
   checkedOn: string;
   lastIssuedOn: string | null;
   addedSeq: number;
-  /** 연결된 폰이 넣은 거래처(ADR-066). 처음 발급도 폰에서 승인한다. */
-  phoneAdded?: boolean;
 }
 
 export interface Doc {
@@ -142,7 +140,18 @@ export type Reply =
   | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; fill?: string; addCp?: { name: string } }
   | { kind: 'g24'; doc: G24Doc };
 
-export type G24Doc = '주민등록표 등본' | '주민등록표 초본';
+/** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
+export const G24_DOCS = [
+  { doc: '주민등록표 등본', match: /등본/ },
+  { doc: '주민등록표 초본', match: /초본/ },
+  { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납)/ },
+  { doc: '지방세 세목별 과세증명서', match: /세목별/ },
+  { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
+  { doc: '토지대장', match: /토지\s*대장/ },
+  { doc: '건축물대장', match: /건축물\s*대장/ },
+] as const;
+export type G24Doc = (typeof G24_DOCS)[number]['doc'];
+export const g24DocOf = (text: string): G24Doc | null => G24_DOCS.find((d) => d.match.test(text))?.doc ?? null;
 
 export interface Pending {
   cp: Counterparty | null;
@@ -223,7 +232,7 @@ export function cpNameFromAnswer(text: string): string | null {
   return t;
 }
 export const NO_CP_TEXT = '먼저 거래처를 추가해 주세요. 거래처를 넣으면 이어서 발급할게요.';
-export const UNKNOWN_CP_TEXT = (name: string) => `${name}은(는) 거래처 목록에 없어요. 거래처를 추가하면 이어서 발급할게요.`;
+export const UNKNOWN_CP_TEXT = (name: string) => `${name}${fixJosa(name, '은')} 거래처 목록에 없어요. 거래처를 추가하면 이어서 발급할게요.`;
 
 export function answersPending(parsed: Parsed, runs: Drafts, text?: string): boolean {
   const asked = runs.pending.asked;
@@ -321,6 +330,7 @@ interface CertRun {
   name: string;
   docType: string;
   inputs: Record<string, string>;
+  choices: Partial<Record<CertPickKey, readonly string[]>>;
 }
 
 export type RunView = RunViewBase & RunKind;
@@ -330,8 +340,8 @@ export interface RunViewBase {
   id: string;
   status: RunStatus;
   createdAt: string;
-  counterparty: { id: string; name: string; bizNo: string; first: boolean };
-  email: { value: string; first: boolean };
+  counterparty: { id: string; name: string; bizNo: string };
+  email: { value: string };
   amount: number;
   vat: Vat;
   vatGuessed: boolean;

@@ -51,7 +51,6 @@ export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; pa
   { name: 'keyEscrow.put', method: 'PUT', path: /^\/v1\/key-escrow$/ },
   { name: 'keyEscrow.claim', method: 'POST', path: /^\/v1\/key-escrow\/claim$/ },
   { name: 'keyEscrow.pub', method: 'GET', path: /^\/v1\/key-escrow\/pub$/ },
-  { name: 'keyEscrow.reset', method: 'POST', path: /^\/v1\/key-escrow\/reset$/ },
   { name: 'devices.join', method: 'POST', path: /^\/v1\/devices\/join$/ },
   { name: 'keyEscrow.off', method: 'POST', path: /^\/v1\/key-escrow\/off$/ },
   { name: 'recovery.get', method: 'GET', path: /^\/v1\/recovery$/ },

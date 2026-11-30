@@ -1,4 +1,4 @@
-import { bigWon, btn, detailHead, h, icon, kv, listGroup, listRow, monthStep, pageHero, pageTabs } from './shell-views.js';
+import { bigWon, btn, dayText, detailHead, h, icon, kv, listGroup, listRow, monthStep, pageHero, pageTabs } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 
 /*
@@ -7,7 +7,6 @@ import { actions, modal } from './shell-ui.js';
  * 줄에는 단추를 두지 않는다(금액 자리가 흔들리지 않게). 고치기와 빼기는 오른쪽 상세에 있다.
  */
 
-const md = (d) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 const monthText = (m) => `${m.slice(0, 4)}년 ${Number(m.slice(5))}월`;
 const addMonth = (m, n) => {
   const t = Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1 + n;
@@ -203,7 +202,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     const d = Number(b.coverTo.slice(8));
     return [d === 1 ? `${mm}월 1일만` : `${mm}월 1일부터 ${d}일까지`, [`${d + 1}일부터 없어요`, 'attention']];
   };
-  const evSub = (x) => [x.day ? md(x.day) : null, x.kind === 'receipt' ? KIND.receipt : `${KIND[x.kind]}${x.direction ? ` ${DIR[x.direction]}` : ''}`, x.check ? [CHECK[x.check][0], 'attention'] : null];
+  const evSub = (x) => [dayText(x.day), x.kind === 'receipt' ? KIND.receipt : `${KIND[x.kind]}${x.direction ? ` ${DIR[x.direction]}` : ''}`, x.check ? [CHECK[x.check][0], 'attention'] : null];
   const evName = (x) => x.name ?? KIND[x.kind];
 
   function rowsOf(d) {
@@ -314,9 +313,9 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       : h('div', { class: 'pg-acts' }, btn(label, () => startEdit(x), x.check ? 'sx-btn-primary' : '', { 'data-act': 'pack-edit' }), btn('꾸러미에서 빼기', () => ((s.ask = x.docId), rerender()), 'sx-btn-quiet', { 'data-act': 'pack-remove' }));
     const values =
       x.kind === 'receipt'
-        ? kv([['날짜', x.day ? md(x.day) : null], ['가게', x.name], ['금액', x.amount === null ? null : bigWon(x.amount), { state: x.check ? 'attention' : null }]])
+        ? kv([['날짜', dayText(x.day)], ['가게', x.name], ['금액', x.amount === null ? null : bigWon(x.amount), { state: x.check ? 'attention' : null }]])
         : kv([
-            ['작성일', x.day ? md(x.day) : null, { state: x.check === 'day' ? 'attention' : null }],
+            ['작성일', dayText(x.day), { state: x.check === 'day' ? 'attention' : null }],
             [other, x.name, { state: x.check === 'party' ? 'attention' : null }],
             ['공급가액', x.supply === null ? null : bigWon(x.supply)],
             ['세액', x.kind === 'tax_invoice' && x.vat !== null ? bigWon(x.vat) : null],
@@ -334,9 +333,9 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     return [
       pageHero(
         empty ? '아직 담을 것이 없어요' : d.gaps.length ? '거의 다 모였어요' : '다 모였어요',
-        [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
-        btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
-        btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),
+        empty ? [] : [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
+        empty ? null : btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
+        empty ? null : btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),
       ),
       h(
         'div',

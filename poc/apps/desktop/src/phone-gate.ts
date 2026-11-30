@@ -9,13 +9,12 @@ import { kstToday, summarize } from './approval-gate.ts';
 import { WAKE_APPROVE_AGAIN_MS, WAKE_DETACHED_MS, type WakeKind } from './phone-wake.ts';
 
 export const PHONE_GATE_TTL_MS = 120_000;
-export const REMOTE_PER_DAY = 5;
 export const BAD_SIG_MAX = 3;
 const LOG_KEEP = 200;
 const STEP_REF = /^s[0-9]{1,3}[a-z]?$/;
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
-type PcOnlyCode = 'pc_key' | 'pc_first' | 'pc_limit' | 'pc_only';
+type PcOnlyCode = 'pc_key' | 'pc_only';
 
 interface ApprovalRow {
   at: number;
@@ -55,10 +54,6 @@ export class ApprovalLog {
     );
     return this.#rows;
   }
-  async countOn(day: string): Promise<number> {
-    const rows = await this.#load();
-    return rows ? rows.filter((r) => r.day === day).length : Infinity;
-  }
   async put(row: ApprovalRow): Promise<void> {
     const rows = await this.#load();
     if (!rows) throw new Error('approval_log.unreadable');
@@ -84,11 +79,10 @@ export interface GateSink {
 interface PhoneGatePorts {
   px: (pairId: string) => { pub: Uint8Array; hw: PxHw; deviceId: string } | null;
   tracked: (shellRunId: string) => { pairId: string; runId: string } | null;
+  adopt?: (shellRunId: string) => { pairId: string; runId: string } | null;
+  release?: (shellRunId: string) => void;
   poke: (shellRunId: string) => void;
-  approvals: Pick<ApprovalLog, 'countOn' | 'put'>;
-  /** 이 등록번호가 연결된 폰이 장부에 넣은 거래처인가(ADR-066). 그런 곳은 처음 발급도 폰에서 승인한다. */
-  phoneAdded?: (bizNo: string) => boolean;
-  perDay?: number;
+  approvals: Pick<ApprovalLog, 'put'>;
   now?: () => number;
   random?: (n: number) => Uint8Array;
   log?: (name: string, data?: Record<string, string | number | boolean>) => void;
@@ -124,11 +118,12 @@ interface OpenGate {
   sent: boolean;
   wakes: number;
   again: unknown;
+  fromPc: boolean;
 }
 
 type AnswerResult =
   | 'approved' | 'denied'
-  | 'no_request' | 'wrong_gate' | 'sig_alg' | 'wrong_action' | 'expired' | 'no_key' | 'bad_sig' | 'limit' | 'log_failed';
+  | 'no_request' | 'wrong_gate' | 'sig_alg' | 'wrong_action' | 'expired' | 'no_key' | 'bad_sig' | 'log_failed';
 
 export class PhoneGate {
   #o: PhoneGatePorts;
@@ -144,17 +139,9 @@ export class PhoneGate {
   #log(result: string): void {
     this.#o.log?.('main.phone_gate', { result });
   }
-  #perDay(): number {
-    return Math.min(this.#o.perDay ?? REMOTE_PER_DAY, REMOTE_PER_DAY);
-  }
 
   canApprove(pairId: string): boolean {
     return this.#sinks.has(pairId) && !!this.#o.px(pairId);
-  }
-
-  async leftToday(): Promise<number> {
-    const used = await this.#o.approvals.countOn(kstToday(this.#now()));
-    return Math.max(0, this.#perDay() - used);
   }
 
   codeOf(shellRunId: string): PcOnlyCode | undefined {
@@ -184,14 +171,19 @@ export class PhoneGate {
   }
 
   async offer(shellRunId: string, req: GateRequest, on: GateHandlers): Promise<boolean> {
-    const t = this.#o.tracked(shellRunId);
+    const tracked = this.#o.tracked(shellRunId);
+    const t = tracked ?? (remotePresenceRefusal(req) ? null : (this.#o.adopt?.(shellRunId) ?? null));
     if (!t) return false;
-    const g: OpenGate = { shellRunId, req, pairId: t.pairId, runId: t.runId, reqId: ulid(this.#now()), on, refusal: null, pending: null, badSigs: 0, sent: false, wakes: 0, again: null };
+    const g: OpenGate = { shellRunId, req, pairId: t.pairId, runId: t.runId, reqId: ulid(this.#now()), on, refusal: null, pending: null, badSigs: 0, sent: false, wakes: 0, again: null, fromPc: !tracked };
     const prev = this.#open.get(shellRunId);
     if (prev) this.#stopAgain(prev);
+    g.refusal = this.#refusal(g);
+    if (g.refusal && g.fromPc) {
+      this.#o.release?.(shellRunId);
+      this.#log(g.refusal);
+      return false;
+    }
     this.#open.set(shellRunId, g);
-    g.refusal = await this.#refusal(g);
-    if (this.#open.get(shellRunId) !== g) return true;
     if (g.refusal) this.#log(g.refusal);
     else {
       this.#send(g);
@@ -223,15 +215,11 @@ export class PhoneGate {
     if (this.#open.get(g.shellRunId) === g) this.#open.delete(g.shellRunId);
   }
 
-  async #refusal(g: OpenGate): Promise<PcOnlyCode | null> {
+  #refusal(g: OpenGate): PcOnlyCode | null {
     if (!this.#o.px(g.pairId)) return 'pc_key';
-    const bizNo = g.req.fields.find((f) => f.fieldKey === 'counterpartBizNo')?.value ?? '';
-    const why = remotePresenceRefusal(g.req, !!bizNo && (this.#o.phoneAdded?.(bizNo) ?? false));
-    if (why === 'first') return 'pc_first';
-    if (why) return 'pc_only';
+    if (remotePresenceRefusal(g.req)) return 'pc_only';
     if (gateSelfCheck(g.req) !== null || !Array.isArray(summarize(g.req, kstToday(this.#now())))) return 'pc_only';
     if (!STEP_REF.test(g.req.gateStepId) || !ULID.test(g.req.cardHashInputs.intentId)) return 'pc_only';
-    if ((await this.#o.approvals.countOn(kstToday(this.#now()))) >= this.#perDay()) return 'pc_limit';
     return null;
   }
 
@@ -270,14 +258,24 @@ export class PhoneGate {
 
   refresh(pairId: string, body: GateRefreshBody): void {
     const g = [...this.#open.values()].find((x) => x.pairId === pairId && x.reqId === body.reqId && x.runId === body.runId);
-    if (!g || g.refusal) return;
+    if (!g) return this.#gone(pairId, body);
+    if (g.refusal) return;
     this.#send(g);
+  }
+
+  #gone(pairId: string, body: GateRefreshBody): void {
+    try {
+      this.#sinks.get(pairId)?.send('gate.resolved', { runId: body.runId, reqId: body.reqId, by: 'stopped' });
+    } catch {
+      this.#log('resolved_send_failed');
+    }
   }
 
   close(shellRunId: string, gateReqId?: string, by: GateResolvedBy = 'pc'): void {
     const g = this.#open.get(shellRunId);
     if (!g || (gateReqId !== undefined && g.req.reqId !== gateReqId)) return;
     this.#drop(g);
+    if (g.fromPc) this.#o.release?.(shellRunId);
     if (g.sent) this.#resolved(g, by);
   }
 
@@ -342,15 +340,8 @@ export class PhoneGate {
     }
     const challenge = g.pending.challenge;
     g.pending = null;
-    const day = kstToday(now);
-    if ((await this.#o.approvals.countOn(day)) >= this.#perDay()) {
-      g.refusal = 'pc_limit';
-      this.#o.poke(g.shellRunId);
-      return 'limit';
-    }
-    if (this.#open.get(g.shellRunId) !== g) return 'no_request';
     try {
-      await this.#o.approvals.put({ at: now, day, pairId, deviceId: key.deviceId, reqId: g.reqId, gateReqId: g.req.reqId, actionHash: g.req.actionHash, sig: b64(sig), challenge: b64(challenge) });
+      await this.#o.approvals.put({ at: now, day: kstToday(now), pairId, deviceId: key.deviceId, reqId: g.reqId, gateReqId: g.req.reqId, actionHash: g.req.actionHash, sig: b64(sig), challenge: b64(challenge) });
     } catch {
       g.refusal = 'pc_only';
       this.#o.poke(g.shellRunId);

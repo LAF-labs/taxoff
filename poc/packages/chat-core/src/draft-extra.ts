@@ -28,6 +28,25 @@ export function draftDate(today: string, monthOffset: unknown, day: unknown): st
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 
+const SAID_DATE = /(?<!\d)(?:(\d{4})\s?[-./년]\s?)?(\d{1,2})\s?(?:[-./]|월\s?)(\d{1,2})(?:일|(?![\d./-]))/gu;
+
+/**
+ * 사장님 말에 달력에 없는 날짜가 있는가("2026-02-29", "2월 30일", "4월 31일"). 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 그 달로 본다.
+ * 연도가 없으면 "몇 월 며칠"로 쓴 것만 본다("3/4", "2.30", "6월 31개"는 날짜가 아닐 수 있다).
+ */
+export function saidNoSuchDate(text: string, today: string): boolean {
+  const [ty, tm] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
+  for (const m of text.matchAll(SAID_DATE)) {
+    if (m[1] === undefined && !/월.*일$/u.test(m[0])) continue;
+    const mo = Number(m[2]);
+    const day = Number(m[3]);
+    if (mo < 1 || mo > 12 || day < 1 || day > 31) return true;
+    const y = m[1] !== undefined ? Number(m[1]) : mo <= tm ? ty : ty - 1;
+    if (day > daysIn(y, mo)) return true;
+  }
+  return false;
+}
+
 /**
  * 작성일자 규칙(ADR-049 결정 2). ok: 받는다. late: 받되 기한 경과 한 줄(국세청 안내 기준, 막지 않음, 2026-11-17 결정).
  * future: 받지 않는다. past_period: 그 날이 든 과세기간의 확정신고기한(1기 7월 25일, 2기 다음 해 1월 25일)이 지났다. 실화면 확인 전까지 받지 않는다.

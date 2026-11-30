@@ -242,8 +242,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.deepEqual(runs.answer(approval(req, { actionHash: '0'.repeat(64) })), { ok: false, code: 'wrong_action' });
     assert.deepEqual(runs.answer(approval(req, { exp: Date.now() - 1 })), { ok: false, code: 'expired' });
     assert.deepEqual(runs.answer(approval(req, { exp: Date.now() + 3_600_000 })), { ok: false, code: 'expired' });
-    assert.deepEqual(runs.answer(approval(req, { presence: 'click+waiver' })), { ok: false, code: 'presence_unsupported' });
-    assert.deepEqual(runs.answer(approval(req, { presence: 'remote+px' })), { ok: false, code: 'remote_not_allowed' });
+    assert.deepEqual(runs.answer(approval(req, { presence: 'click+hello' as never })), { ok: false, code: 'presence_unsupported' });
     assert.deepEqual(runs.answer({ ...approval(req), v: 1 }), { ok: false, code: 'bad_version' });
     assert.throws(() => runs.answerFromRelay('gate.answer'), /forbidden_channel/);
     assert.ok(log.lines.some((l) => l.includes('security.gate_answer_from_relay')));

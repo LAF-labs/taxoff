@@ -3,9 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { APPROVAL_SUMMARIES, FIXTURE_PORTAL, buildCfg, commitWindow, irreversibleSteps, loadPackage, validatePackage, type LoadedPackage, type LoaderContext, type PackageFiles, type Step } from '@sax/engine/core';
-import { FIELD_KEYS, type GateField } from '@sax/engine/gate';
+import { FIELD_KEYS } from '@sax/engine/gate';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { CARD_ROWS, CERT_IRREVERSIBLE_TEXT, CERT_SUMMARY_LABELS, certGateText, summarizeCert } from '../apps/desktop/src/approval-gate.ts';
 import { certOutputs } from '../scripts/gen-cert-playbooks.ts';
 import { CERT_DOCS, certPackage, LOOKUP_ID } from '../scripts/playbooks/hometax-certificate.ts';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
@@ -163,22 +162,6 @@ describe('승인 카드(팀장 결정 2026-11-09): 요약 표·fieldKey 닫힌 �
       const rb = (certPackage(d).playbook.steps.find((x) => x.id === 's19b') as { fields: string[] }).fields;
       for (const k of APPROVAL_SUMMARIES.get('cert.confirm')!) assert.ok(rb.includes(k), `${d.code} ${k}`);
     }
-  });
-
-  it('데스크톱 카드: 「서류」「사용 용도」「제출처」「주민번호 공개」 4줄(CARD_ROWS.cert), 비가역 한 줄, 빈 값·위험 문자·중복 키는 무장하지 않는다', () => {
-    const fields = [{ fieldKey: 'certDoc', value: '사업자등록증명' }, { fieldKey: 'certPurpose', value: '금융기관 제출용' }, { fieldKey: 'certSubmitTo', value: 'OO은행' }, { fieldKey: 'rrnDisclosure', value: '비공개' }] as GateField[];
-    const rows = summarizeCert({ fields });
-    assert.ok(Array.isArray(rows));
-    assert.deepEqual(rows.map((r) => [r.label, r.pieces.map((p) => p.text).join('')]), [['서류', '사업자등록증명'], ['사용 용도', '금융기관 제출용'], ['제출처', 'OO은행'], ['주민번호 공개', '비공개']]);
-    assert.equal(rows.length, CARD_ROWS.cert);
-    assert.deepEqual(CERT_SUMMARY_LABELS.map(([k]) => k), APPROVAL_SUMMARIES.get('cert.confirm'));
-    assert.equal(CERT_IRREVERSIBLE_TEXT, '발급하면 홈택스 발급 이력에 남습니다. 되돌릴 수 없어요.');
-    assert.deepEqual(certGateText('사업자등록증명', '승인하고 발급'), { title: '사업자등록증명', chip: '승인 대기', action: '승인하고 발급', irreversible: CERT_IRREVERSIBLE_TEXT, stop: '중지', noAmount: true });
-    assert.deepEqual(summarizeCert({ fields: fields.slice(1) }), { reason: 'missing', label: '서류' });
-    assert.deepEqual(summarizeCert({ fields: [fields[0]!, { fieldKey: 'certPurpose', value: '용도\u202e' }, ...fields.slice(2)] as GateField[] }), { reason: 'unsafe', label: '사용 용도' });
-    assert.deepEqual(summarizeCert({ fields: [...fields, fields[0]!] }), { reason: 'duplicate' });
-    const dup = summarizeCert({ fields: [...fields, { fieldKey: '$dup.businessKey', value: 'committed' }] as GateField[] });
-    assert.ok(Array.isArray(dup) && dup[0]!.flag === '이미 발급됨(승인번호 있음)' && dup[0]!.tone === 'attention');
   });
 });
 

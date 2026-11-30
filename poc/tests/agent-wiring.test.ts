@@ -7,7 +7,7 @@ import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
-  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890', first: false }, email: { value: CP.email, first: false }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', ...o }) as RunView;
+  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890' }, email: { value: CP.email }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', ...o }) as RunView;
 
 describe('issuedRows: 원장 이력 → 발급 행', () => {
   it('세금계산서 발급(hometax.invoice.issue)이고 승인번호 있는 실행만(민원증명 제외), 날짜는 끝난 시각의 KST, 합계는 공급가+세액, 승인번호·문서함 PDF·메일 상태를 싣는다', () => {
@@ -18,7 +18,7 @@ describe('issuedRows: 원장 이력 → 발급 행', () => {
       { playbookId: 'hometax.cert.biz_registration', approvalNo: '318-2026-2-1', counterpartyId: null, counterpartyName: null, supply: null, tax: null, startedAt: '2026-10-21T01:00:00Z', finishedAt: '2026-10-21T01:05:00Z' },
     ]);
     assert.deepEqual(rows, [
-      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-01', total: 1_100_000, approvalNo: '20261031-1', documentId: 'doc-1', mail: 'unconfirmed', issueDate: null, supply: 1_000_000, tax: 100_000, item: null, amend: null },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-01', total: 1_100_000, approvalNo: '20261031-1', documentId: 'doc-1', mail: 'sent', issueDate: null, supply: 1_000_000, tax: 100_000, item: null, amend: null },
       { counterpartyId: null, counterparty: '이름 모름', date: '2026-10-20', total: null, approvalNo: '20261020-2', documentId: null, mail: 'sent', issueDate: null, supply: null, tax: null, item: null, amend: null },
     ]);
   });

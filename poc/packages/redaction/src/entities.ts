@@ -52,9 +52,11 @@ export const PASSPORT_RE = /(?<![A-Za-z0-9])[A-Z]{1,2}\d{7,8}(?![0-9])/g;
 const COUNTER = '(?:명|건|개|장|회|번|곳|대|권|마리|가구|세대|평|분|시간|개월|년|km|킬로|미터)';
 export const AMOUNT_RE = new RegExp(
   [
+    `(?<![\\d,.])(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?조(?:\\s?\\d+(?:\\.\\d+)?(?:[천백십]?억|[천백십]?만|천|백))*(?:\\s*원|(?<=[억만천백]))`,
     '(?<![\\d,])(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(?:[천백십]?만|억|천)?\\s*원',
     `(?<![\\d,.])(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?(?:억|[천백십]?만)(?!큼)(?:\\s?\\d+(?:\\.\\d+)?(?:억|[천백십]?만|천|백))*(?!\\s?${COUNTER})(?:\\s*원)?`,
     '(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])',
+    '(?<![가-힣])(?!구조\\s*원)[일이삼사오육륙칠팔구십백천]+조(?:\\s?[영공일이삼사오육륙칠팔구십백천만억]+)?\\s*원',
     '[영공일이삼사오육륙칠팔구십백천만억]{2,}\\s*원',
   ].join('|'),
   'gu',
@@ -102,7 +104,9 @@ export interface Span {
   kind: EntityKind;
 }
 
-/** 숫자형 식별자 구간(겹치면 앞 규칙 우선). */
+const WON_AFTER = /^(?:원|\s원(?![가-힣]))/u;
+
+/** 숫자형 식별자 구간(겹치면 앞 규칙 우선). 구분자 없는 숫자에 원이 붙으면 금액이라 식별자로 보지 않는다. */
 export function numericSpans(text: string): Span[] {
   const out: Span[] = [];
   const dates = [...text.matchAll(DATE_RE)].map((m) => [m.index!, m.index! + m[0].length] as const);
@@ -114,7 +118,7 @@ export function numericSpans(text: string): Span[] {
     while ((m = re.exec(text))) {
       const start = m.index;
       const end = start + m[0].length;
-      if (r.reject?.(m[0]) || taken(start, end) || (!r.allowDates && inDate(start, end))) {
+      if (r.reject?.(m[0]) || (/^\d+$/.test(m[0]) && WON_AFTER.test(text.slice(end, end + 3))) || taken(start, end) || (!r.allowDates && inDate(start, end))) {
         re.lastIndex = start + 1;
         continue;
       }

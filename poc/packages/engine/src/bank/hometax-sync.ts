@@ -40,7 +40,7 @@ const monthStart = (iso: string) => `${iso.slice(0, 7)}-01`;
 const quarterStart = (iso: string) => `${iso.slice(0, 4)}-${String(Math.floor((Number(iso.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, '0')}-01`;
 const min = (a: string, b: string) => (a < b ? a : b);
 /** 끝난 시각(UTC ISO)의 한국 날짜 */
-const kstDayOf = (at: string) => day(Date.parse(at) + 9 * 3_600_000);
+export const kstDayOf = (at: string) => day(Date.parse(at) + 9 * 3_600_000);
 
 /**
  * 홈택스 화면마다 한 번에 고르는 기간(2026-11-25 실측, hometax-ref/report-probe.md).

@@ -102,7 +102,7 @@ describe('현금흐름 지표(11 §3.4, 순수 함수)', () => {
       receipts: [{ day: '2026-10-11', amount: 33_000, merchantBizNo: '1234567890' }, { day: '2026-10-15', amount: 7_000, merchantBizNo: null }],
       payroll: [{ month: '2026-10', gross: 3_000_000, net: 2_700_000 }],
     }));
-    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null });
+    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null, cardSalesKnown: false });
   });
 
   it('지금 모습: 잔액, 앞으로 30일(기한 정해진 것만, 기한 지난 받을 돈은 넣지 않음), 묵은 받을 돈', () => {
@@ -281,7 +281,10 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.deepEqual(r.sales.cashReceipts, { amount: 7_000, partial: false }, '취소거래는 그 금액만큼 빼고, 받은 구간이 기간을 덮는다');
     assert.ok(!r.notes.some((n) => n.kind === 'hometax_stale'), '오늘 받았으면 묵었다는 줄이 없다');
     assert.equal(r.series.length, 6);
-    assert.equal(r.from, '2026-09-01');
+    // 3개월은 달력 분기(대표 11-28): 11월을 고르면 4분기 10월부터 12월, 합계는 오늘이 든 달까지
+    assert.equal(r.from, '2026-10-01');
+    assert.equal(r.month, '2026-12');
+    assert.equal((await call<ReportResult>('db.query.bank.report', { month: '2026-11', months: 3, rolling: true })).from, '2026-09-01', '폰 사본의 12달은 고른 달에서 끝나는 n개월');
     await code(call('db.query.bank.report', { months: 2 }), 'bad_months');
     await code(call('db.query.bank.report', { month: '2026-12' }), 'bad_month');
     assert.ok(!JSON.stringify(r).includes('김비밀') && !JSON.stringify(r).includes('쿠팡'), '통장 표시 원문을 내지 않는다');
@@ -322,7 +325,9 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.equal(db.prepare('SELECT count(*) FROM receivables WHERE approval_no = ?').pluck().get(approval(31)), 1);
 
     const cr = (no: string, amount: number) => ({ approvalNo: no, day: '2026-11-10', amount, supply: Math.round(amount / 1.1), tax: amount - Math.round(amount / 1.1), cpBizNo: syntheticBizNo(65), cpName: '문구점' });
-    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000), cr('x', 5_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 1]);
+    assert.equal((await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('x', 5_000)] })).created, 0);
+    assert.equal(db.prepare(`SELECT code FROM hometax_syncs WHERE kind = 'cash_receipt_out' ORDER BY finished_at DESC, rowid DESC LIMIT 1`).pluck().get(), 'report.row_unusable', '읽을 수 없는 줄이 섞이면 그 줄만 빼지 않고 구간 전체를 넣지 않는다');
+    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 0]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 33_000)] }).then((x) => [x.created, x.merged]), [0, 1]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [{ ...cr('B000001', 7_000), day: '2026-11-11' }] }).then((x) => [x.created, x.merged]), [1, 0], '승인번호가 같아도 날짜가 다르면 다른 영수증이다');
     assert.equal(db.prepare(`SELECT sum(amount) FROM cash_receipts WHERE side = 'out' AND approval_no = 'B000001'`).pluck().get(), 40_000);
@@ -405,6 +410,9 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.equal(one.bankLines.in.other?.count, 1);
     assert.equal(three.series.filter((m) => m.inWindow).length, 3);
     assert.equal(analyzeReport(input, '2026-11', 12).series.length, 12);
+    // 왜 늘었을까: 앞 3개월(6월부터 8월)에는 매출이 없어 이 기간 거래처와 품목이 모두 늘어난 쪽이다
+    assert.ok(three.why.length > 0 && three.why.every((x) => x.delta > 0));
+    assert.deepEqual(three.why.filter((x) => x.kind === 'partner').map((x) => x.delta), [...three.partners.sale.top.map((p) => p.amount)].sort((a, b) => b - a).slice(0, three.why.filter((x) => x.kind === 'partner').length));
     assert.ok(!one.notes.some((n) => n.kind === 'hometax_stale'), '하루 안에 받았으면 묵지 않았다');
     assert.equal(itemKey('  자재  납품 외 3건 '), '자재 납품');
     assert.equal(itemKey(' '), null);
@@ -418,7 +426,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     const all = analyzeReport(input, '2026-11', 3, Infinity);
     assert.equal(all.partners.sale.rest, null);
     assert.equal(all.partners.sale.top.reduce((a, r) => a + r.amount, 0), three.partners.sale.total);
-    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-15' });
+    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-16' });
     // 거래처 줄은 기간과 상관없이 같은 12달의 달마다 금액과, 다 받은 계산서의 받기까지 날수를 싣는다(폰 거래처 시트)
     const a1 = one.partners.sale.top.find((p) => p.key === 'A')!;
     const a3 = three.partners.sale.top.find((p) => p.key === 'A')!;
@@ -456,6 +464,11 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.deepEqual(decodeEnvelope(encodeEnvelope(bigEnv))?.body, bigEnv.body);
     const old = copyReport(big, null, true)!;
     assert.equal(old.months.at(-1)!.sales.inv.a, null);
+    // report.v3: 작년 같은 달(받은 적 없으면 null)과 왜 늘었을까 줄을 싣고, 앞 폰에는 싣지 않는다
+    assert.deepEqual(v3.months.at(-1)!.ly, { s: { a: null, p: false }, p: { a: null, p: false } });
+    assert.ok(Array.isArray(v3.windows[0]!.why));
+    assert.equal(old.months.at(-1)!.ly, undefined);
+    assert.equal(old.windows[0]!.why, undefined);
   });
 });
 

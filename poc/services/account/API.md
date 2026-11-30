@@ -10,7 +10,7 @@
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류·한도 |
 |---|---|---|---|---|
-| `POST /v1/auth/code` | 없음 | `{email}` | `200 {loginId, expiresInSec:600}` | 이메일당 5회/시, IP당 30회/시 |
+| `POST /v1/auth/code` | 없음 | `{email}` | `200 {loginId, expiresInSec:600}` | 이메일당 5회/시·10회/일, IP당 30회/시 |
 | `POST /v1/auth/code/verify` | 없음 | `{loginId, code: 6자리, remember?}` | `200 {session, expiresInSec:3600, refreshToken?, refreshExpiresInSec?}` | `account.code_invalid`(틀림·만료·다른 loginId), 5회째 틀리면 `account.code_locked`(코드 폐기). IP당 60회/시. 첫 검증 때 계정 생성 |
 | `POST /v1/auth/passkey/options` | 없음 | — | `200 {challenge, rpId, userVerification:"required", timeout}` | |
 | `POST /v1/auth/passkey/verify` | 없음 | `{challenge, credentialId, clientDataJSON, authenticatorData, signature, userHandle?}`(b64u), `remember?` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?}` | `account.passkey_invalid`(origin·rpId·UV·카운터 되감기·챌린지 재사용/만료 5분) |
@@ -48,7 +48,7 @@
 | `DELETE /v1/unlock-email/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC에서 이메일 풀기를 끈다 |
 | `POST /v1/unlock-email/code` | 기기:devlist(활성 데스크톱) | `{}` | `200 {unlockId, expiresInSec:600}` | 계정 주소로 6자리 메일(`PC 잠금 풀기`). 이 PC에 조각이 없으면 `409 account.unlock_email_off`. 새로 받으면 이 PC의 옛 숫자는 지운다. 기기당 하루 5번 |
 | `POST /v1/unlock-email/verify` | 기기:devlist(숫자를 요청한 그 PC) | `{unlockId, code(6자리), Tx(b64 32B)}` | `200 {enc, ct}` | 맞으면 Se를 `Tx`(금고의 한 번용 X25519 공개키)로 봉인해 준다. `account.code_invalid`(틀림·만료·다른 PC·이미 씀), 5회째 틀리면 `account.code_locked`(숫자 폐기). 성공하면 알림 메일 `email_unlocked`. 기기당 시간당 5번 |
-| `POST /v1/key-escrow/off` | 기기:devlist(활성 데스크톱) | `{op:{op:"escrow.off", account_id, target:"key_escrow", ts}, aikSig}` | `204` | 맡긴 열쇠(ADR-050)를 지우고 다시 맡기지 못하게 한다(결정 10). AIK 계정 작업 서명(`SAX-acct-op-v1`, ts ±5분), 틀리면 `400 account.aik_signature_invalid`. 그 뒤 `PUT /v1/key-escrow`·`POST /v1/key-escrow/reset`은 `409 account.escrow_off`, `POST /v1/aik`의 `escrow`는 저장하지 않는다 |
+| `POST /v1/key-escrow/off` | 기기:devlist(활성 데스크톱) | `{op:{op:"escrow.off", account_id, target:"key_escrow", ts}, aikSig}` | `204` | 맡긴 열쇠(ADR-050)를 지우고 다시 맡기지 못하게 한다(결정 10). AIK 계정 작업 서명(`SAX-acct-op-v1`, ts ±5분), 틀리면 `400 account.aik_signature_invalid`. 그 뒤 `PUT /v1/key-escrow`는 `409 account.escrow_off`, `POST /v1/aik`의 `escrow`는 저장하지 않는다 |
 
 - 이메일 풀기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-email-seal-v1`, aad `SHA-256("SAX-unlock-email-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.
 - 이메일은 **쓰던 PC만** 연다. Se는 그 PC 디스크의 봉인문과 기기에 묶인 키가 함께 있어야 쓸모가 있고, 새 PC를 붙이는 데는 쓰이지 않는다.
@@ -70,7 +70,7 @@
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|
 | `POST /v1/passkeys/options` | 세션 | — | `200 {challenge, rp, user, pubKeyCredParams(ES256·EdDSA), attestation:"none", authenticatorSelection, excludeCredentials, timeout}` | |
-| `POST /v1/passkeys` | 세션 | `{challenge, clientDataJSON, attestationObject}` | `201 {credentialId}` | `account.passkey_invalid`(fmt none 아님, UV 없음, 챌린지 재사용) |
+| `POST /v1/passkeys` | 세션 | `{challenge, clientDataJSON, attestationObject}` | `201 {credentialId}` | `account.passkey_invalid`(fmt none 아님, UV 없음, 챌린지 재사용), `account.passkey_required`(패스키가 이미 있는 계정은 패스키 세션으로만 더한다, ADR-016) |
 
 패스키가 하나라도 있는 계정은 기기 추가(`/v1/aik`, `/v1/devices/enroll`)에 패스키 세션이 필요하다(`403 account.passkey_required`).
 
@@ -225,8 +225,7 @@ ADR-061로 새 판 PC는 맡기지 않는다. 옛 판 PC가 맡긴 열쇠는 기
 | `PUT /v1/key-escrow` | 기기:devlist(활성 데스크톱) | `{enc(b64 32B), ct(b64 48B)}` | `204` | aad는 `SHA-256("SAX-rk-escrow-store-v1" ‖ AIK_pub)`. 열어서 나온 AIK 공개키가 계정의 AIK와 다르면 `400 request.param_rejected`. 다시 올리면 바꾼다 |
 | `POST /v1/key-escrow/claim` | 세션 | `{deviceId(uuid4), Hx(b64 32B)}` | `200 {aikPub, enc, ct}` | `deviceId`는 내 계정의 신청 중이거나 활성인 데스크톱(`404 account.device_not_found`). 맡긴 줄이 없거나 열리지 않으면 `409 account.escrow_missing`. 패스키 계정은 `403 account.passkey_required`. 계정당 하루 6번. 응답은 `Hx`로 봉인한 RK이고 aad는 `SHA-256("SAX-rk-escrow-claim-v1" ‖ AIK_pub ‖ utf8(deviceId) ‖ Hx)` |
 | `POST /v1/key-escrow/join` | 세션 | `{deviceId(uuid4), deviceList}` | `200 {listVersion}` | `POST /v1/devices/join`과 같은 처리기(옛 판 PC용, 옮겨 가기 기한까지) |
-| `GET /v1/key-escrow/pub` | 세션 | — | `200 {pub}` | 보관 키 공개키. 아직 기기 토큰이 없는 PC(첫 등록, 열쇠 새로 걸기)가 자기 열쇠를 봉인하는 데 쓴다 |
-| `POST /v1/key-escrow/reset` | 세션 | `{deviceId(uuid4), aikPub, deviceList, enc, ct}` | `200 {listVersion}` | 개정 1: 맡긴 열쇠가 없는 계정에 이 PC의 열쇠를 새 계정 열쇠로 건다. 지금 보관 키로 열리는 맡긴 열쇠가 있으면 `409 account.aik_already_pinned`. 봉인을 연 AIK가 `aikPub`이 아니면 400. 목록은 새 AIK 서명, 버전 +1, 폐기 레코드 없음, 항목은 계정의 활성·정지 데스크톱 전부와 이 PC(빠지거나 폰이 있으면 400). 계정의 폰은 폐기하고 공유 기록 서버 사본(`share_rows`·`share_tasks`)과 PC 연결 신청을 지운다. 알림 메일 `aik_pinned`(폰이 있었으면 `device_revoked`). 한도는 claim과 같이 센다 |
+| `GET /v1/key-escrow/pub` | 세션 | — | `200 {pub}` | 보관 키 공개키. 아직 기기 토큰이 없는 PC(첫 등록)가 자기 열쇠를 봉인하는 데 쓴다 |
 
 `POST /v1/aik`는 `escrow {enc, ct}`를 함께 받는다(선택). 첫 PC가 등록과 같은 요청으로 열쇠를 맡긴다. 보관 기능이 꺼진 서버는 이 필드를 보지 않는다.
 

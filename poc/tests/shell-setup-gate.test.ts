@@ -92,7 +92,6 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.equal((views.match(/act\.prepare\(/g) ?? []).length, 3);
     assert.match(views, /btn\('발급하기', \(\) => act\.prepare\(run\.id\)/);
     assert.match(views, /btn\('수정', \(\) => act\.editFields\(run\.id, 'item'\)/);
-    assert.match(views, /btn\('홈택스에서 발급', \(\) => act\.prepare\(run\.id\)/);
     const src = fs.readFileSync(new URL('../apps/desktop/src/shell-app.ts', import.meta.url), 'utf8');
     assert.match(src, /'run\.prepare': async \(p\) => \{\s*needGesture\(2_000\);/);
   });

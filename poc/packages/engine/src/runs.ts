@@ -1122,8 +1122,8 @@ export class RunService extends EventEmitter {
     const now = Date.now();
     if (typeof ap.exp !== 'number' || ap.exp < now || ap.exp > now + LOCAL_APPROVAL_TTL_MS + 5_000) return reject('expired');
     if (now > g.deadline) return reject('gate_expired');
-    if (!PRESENCE_OK.has(String(ap.presence)) || (ap.presence === 'click+batch' && g.req.docType !== 'H-01') || (ap.presence === 'routine' && g.req.docType !== 'cert')) return reject('presence_unsupported');
-    if (ap.presence === 'remote+px' && remotePresenceRefusal(g.req, this.phoneAdded(g.req))) return reject('remote_not_allowed');
+    if (!PRESENCE_OK.has(String(ap.presence)) || (ap.presence === 'click+batch' && g.req.docType !== 'H-01')) return reject('presence_unsupported');
+    if (ap.presence === 'remote+px' && remotePresenceRefusal(g.req)) return reject('remote_not_allowed');
     if (typeof ap.mac !== 'string' || !ap.mac) return reject('no_mac');
     if (!this.gates.decide(g.req.reqId, 'approved', ap.presence === 'remote+px' ? 'remote' : 'local')) return reject('not_open');
     this.journal.append(a.runId, 'gate.approved', { reqId: g.req.reqId, presence: String(ap.presence) });
@@ -1144,23 +1144,12 @@ export class RunService extends EventEmitter {
     const now = Date.now();
     if (typeof ap.exp !== 'number' || ap.exp < now || ap.exp > now + LOCAL_APPROVAL_TTL_MS + 5_000) return reject('expired');
     if (now > run.gateDeadline) return reject('gate_expired');
-    if (!PRESENCE_OK.has(String(ap.presence)) || (ap.presence === 'click+batch' && req.docType !== 'H-01') || (ap.presence === 'routine' && req.docType !== 'cert')) return reject('presence_unsupported');
-    if (ap.presence === 'remote+px' && remotePresenceRefusal(req, this.phoneAdded(req))) return reject('remote_not_allowed');
+    if (!PRESENCE_OK.has(String(ap.presence)) || (ap.presence === 'click+batch' && req.docType !== 'H-01')) return reject('presence_unsupported');
+    if (ap.presence === 'remote+px' && remotePresenceRefusal(req)) return reject('remote_not_allowed');
     if (typeof ap.mac !== 'string' || !ap.mac) return reject('no_mac');
     const r = run.approve(req.reqId, req.actionHash, ap.presence === 'remote+px' ? 'remote' : 'local');
     if (r.ok) this.journal.append(a.runId, 'gate.presence', { reqId: req.reqId, presence: String(ap.presence) });
     return r.ok ? { ok: true } : reject('not_open');
-  }
-
-  /** 카드의 공급받는자 등록번호가 연결된 폰이 장부에 넣은 거래처인가(ADR-066). */
-  private phoneAdded(req: Pick<GateRequest, 'fields'>): boolean {
-    const bizNo = req.fields.find((f) => f.fieldKey === 'counterpartBizNo')?.value;
-    if (!bizNo) return false;
-    try {
-      return !!this.d.data.counterparties.byBizNo(bizNo)?.phoneAddedAt;
-    } catch {
-      return false;
-    }
   }
 
   answerFromRelay(method: string): never {

@@ -6,6 +6,7 @@ export const RELAY = {
   frameMax: 65_535,
   msgPerSecPerMailbox: 20,
   mailboxesPerDevice: 3,
+  mailboxCreatesPerAccountDay: 12,
   queueMaxEnvelopes: 160,
   queueMaxBytes: 6 * 1024 * 1024,
   queuePageMaxBytes: 3 * 1024 * 1024,

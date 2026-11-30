@@ -589,4 +589,20 @@ ALTER TABLE receipts ADD COLUMN vat_amount INTEGER;
 ALTER TABLE receipts ADD COLUMN approval_no TEXT;
 `,
   },
+  {
+    version: 25,
+    name: 'drop_own_bizno_counterparties',
+    sql: `
+DELETE FROM counterparties WHERE biz_no IN (SELECT replace(biz_no, '-', '') FROM profiles WHERE biz_no IS NOT NULL);
+`,
+  },
+  {
+    version: 26,
+    name: 'chat_messages',
+    sql: `
+CREATE TABLE chat_messages (
+  seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, side TEXT CHECK(side IN ('me','app')) NOT NULL, text TEXT NOT NULL
+);
+`,
+  },
 ];

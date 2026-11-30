@@ -67,8 +67,9 @@ export class RawEngine {
 
   async navigate(sessionId: string, url: string): Promise<void> {
     const before = this.events.length;
-    await this.send('Page.navigate', { url }, sessionId);
-    await this.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId, before);
+    const { loaderId } = await this.send<{ loaderId?: string }>('Page.navigate', { url }, sessionId);
+    const committed = await this.waitEvent((e) => e.method === 'Page.frameNavigated' && e.sessionId === sessionId && (e.params!.frame as Json).loaderId === loaderId, before);
+    await this.waitEvent((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId, this.events.indexOf(committed));
   }
 
   async waitEvent(pred: (e: RawMsg) => boolean, from = 0, timeoutMs = 10_000): Promise<RawMsg> {
