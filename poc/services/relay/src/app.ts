@@ -125,6 +125,7 @@ export class RelayHub {
       if (c.role !== 'desktop') fail('account.scope_denied');
       const b = V.mailbox(ctx.body);
       if (b.peer && !(await peerAlive(c.acc, b.peer))) fail('request.param_rejected');
+      await this.limit(`mbx-new:${await this.limitSalt.hash(c.acc)}`, RELAY.mailboxCreatesPerAccountDay, 24 * 3600_000);
       await svc.createMailbox(c.dev, b, (p) => peerAlive(c.acc, p));
       return json(201, { ok: true });
     });

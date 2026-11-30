@@ -188,7 +188,9 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('POST', '/v1/auth/code', async (ctx) => {
     const b = V.codeStart(ctx.body);
     await limit(`code-ip:${await ipKey(ctx)}`, ACCOUNT.loginCodeSendsPerIpHour, MS.H);
-    await limit(`code-email:${await emailSalt.hash(b.email.trim().toLowerCase())}`, ACCOUNT.loginCodeSendsPerEmailHour, MS.H);
+    const emailKey = await emailSalt.hash(b.email.trim().toLowerCase());
+    await limit(`code-email:${emailKey}`, ACCOUNT.loginCodeSendsPerEmailHour, MS.H);
+    await limit(`code-email-day:${emailKey}`, ACCOUNT.loginCodeSendsPerEmailDay, MS.D);
     return json(200, await svc.startEmailCode(b.email));
   });
   r.add('POST', '/v1/auth/code/verify', async (ctx) => {
