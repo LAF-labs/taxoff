@@ -48,6 +48,7 @@
 | `DELETE /v1/unlock-email/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC에서 이메일 풀기를 끈다 |
 | `POST /v1/unlock-email/code` | 기기:devlist(활성 데스크톱) | `{}` | `200 {unlockId, expiresInSec:600}` | 계정 주소로 6자리 메일(`PC 잠금 풀기`). 이 PC에 조각이 없으면 `409 account.unlock_email_off`. 새로 받으면 이 PC의 옛 숫자는 지운다. 기기당 하루 5번 |
 | `POST /v1/unlock-email/verify` | 기기:devlist(숫자를 요청한 그 PC) | `{unlockId, code(6자리), Tx(b64 32B)}` | `200 {enc, ct}` | 맞으면 Se를 `Tx`(금고의 한 번용 X25519 공개키)로 봉인해 준다. `account.code_invalid`(틀림·만료·다른 PC·이미 씀), 5회째 틀리면 `account.code_locked`(숫자 폐기). 성공하면 알림 메일 `email_unlocked`. 기기당 시간당 5번 |
+| `POST /v1/unlock-email/login` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 로그아웃한 채 잠긴 PC가 숫자 하나로 로그인하고 연다. `session`은 같은 계정이 5분 안에 이메일 숫자로 받은 세션이고, 쓰면 지운다. 아니면 `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_email_off`. 성공하면 알림 메일 `email_unlocked`. `verify`와 같은 한도를 쓴다 |
 | `POST /v1/key-escrow/off` | 기기:devlist(활성 데스크톱) | `{op:{op:"escrow.off", account_id, target:"key_escrow", ts}, aikSig}` | `204` | 맡긴 열쇠(ADR-050)를 지우고 다시 맡기지 못하게 한다(결정 10). AIK 계정 작업 서명(`SAX-acct-op-v1`, ts ±5분), 틀리면 `400 account.aik_signature_invalid`. 그 뒤 `PUT /v1/key-escrow`는 `409 account.escrow_off`, `POST /v1/aik`의 `escrow`는 저장하지 않는다 |
 
 - 이메일 풀기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-email-seal-v1`, aad `SHA-256("SAX-unlock-email-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.

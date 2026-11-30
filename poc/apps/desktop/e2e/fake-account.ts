@@ -91,6 +91,9 @@ export function fakeAccount() {
     finishUnlockEmail: async () => {
       throw fail('net.not_in_e2e');
     },
+    unlockEmailByLogin: async () => {
+      throw fail('net.not_in_e2e');
+    },
     joinDevice: async () => {},
     keyEscrowPub: async () => {
       throw Object.assign(new Error('escrow'), { code: 'request.not_found' });

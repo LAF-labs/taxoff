@@ -2312,8 +2312,10 @@ const LOCK_ACT = {
   emailStart: () => lockCall('lock.emailStart'),
   emailCode: (code) => lockCall('lock.emailCode', { code }),
   recovery: () => lockCall('lock.recoveryEnter'),
+  login: () => openLogin(),
   now: () => Date.now(),
 };
+const lockNeedsLogin = () => !!state.lock?.locked && !state.lock.local && !state.lock.phone && !!state.account && state.account.step !== 'signed_in' && state.account.step !== 'unavailable';
 async function lockCall(m, p = {}) {
   let ok = false;
   try {
@@ -2490,8 +2492,11 @@ async function accountStep(method, params) {
   if (!l || l.busy) return;
   l.busy = true;
   render();
+  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
+  l.resent = false;
   try {
     state.account = await call(method, params);
+    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
     if (method !== 'account.verify') l.draft.code = '';
   } catch (err) {
     state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
@@ -2503,6 +2508,10 @@ async function accountStep(method, params) {
     state.login = null;
     state.account = { ...state.account, error: null };
     toast('로그인했어요. 이 PC가 계정에 등록됐어요');
+    if (state.lock?.locked) {
+      state.lock = await call('lock.view', {});
+      if (state.lock.locked && state.lock.email) return lockCall('lock.emailStart');
+    }
   }
   render();
 }
@@ -2520,6 +2529,7 @@ const loginCtx = () => ({
   screen: state.login.screen,
   draft: state.login.draft,
   busy: state.login.busy,
+  resent: !!state.login.resent,
   now: () => Date.now(),
   onClose: loginGate() ? null : closeLogin,
   gate: loginGate(),
@@ -2820,11 +2830,23 @@ function renderModal() {
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
   if (locked) {
-    const key = JSON.stringify(state.lock);
     $('#app').inert = true;
+    if (state.login && lockNeedsLogin()) {
+      const a = document.activeElement;
+      const focus = !a || a === document.body || root.contains(a);
+      root.replaceChildren(loginScreen(loginCtx()));
+      const i = focus ? root.querySelector('.acct-code, .acct-email') : null;
+      if (i) {
+        i.focus();
+        if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
+      }
+      return;
+    }
+    const view = { ...state.lock, login: lockNeedsLogin() };
+    const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
     const had = root.firstChild?.dataset?.lock;
-    const el = lockScreen(state.lock, LOCK_ACT);
+    const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
     if (had !== state.lock.step) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
