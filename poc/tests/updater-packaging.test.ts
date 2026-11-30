@@ -61,7 +61,6 @@ test('설치 폴더: 원클릭 사용자별 NSIS가 고르는 폴더 이름이 i
   assert.equal(c.nsis.oneClick, true);
   assert.equal(c.nsis.perMachine, false);
   assert.equal(c.extraMetadata.name, identity.installDirName);
-  assert.equal(identity.installDirName, identity.productName, 'harden.ts는 Programs\\<productName>을 기대한다');
   const req = createRequire(createRequire(path.join(import.meta.dirname, '../apps/desktop/package.json')).resolve('electron-builder'));
   const lib = createRequire(req.resolve('app-builder-lib'));
   const { getWindowsInstallationDirName } = lib('./targets/targetUtil.js') as { getWindowsInstallationDirName: (a: object, b: boolean) => string };
@@ -75,8 +74,15 @@ test('제외 목록: 소스·지도·시험·다른 OS 네이티브', () => {
   assert.ok(!(EXCLUDE as string[]).some((p) => p === '!**/src/**' || p === '!node_modules/**/src/**'), 'node_modules 전체 src 제외 금지');
 });
 
+test('보이는 이름과 고정 이름: 앱 묶음·실행 파일·설치 파일은 TaxOff, 설치 폴더와 app.name(키체인 Safe Storage 항목 이름)은 SovereignAX 그대로', () => {
+  const c = makeConfig({ identity, version: '1.2.3', buildDir: BUILD, outDir: '/tmp/out', signing: signingFrom({}, 'darwin'), icon: null, target: { os: 'darwin', cpus: ['arm64', 'x64'], arch: 'universal' } });
+  assert.deepEqual([c.productName, c.nsis.shortcutName, c.nsis.uninstallDisplayName], ['TaxOff', 'TaxOff', 'TaxOff']);
+  assert.deepEqual([c.mac.artifactName, c.nsis.artifactName], ['TaxOff-${version}-universal.${ext}', 'TaxOff-Setup-${version}.${ext}']);
+  assert.deepEqual([c.appId, c.extraMetadata.name, c.extraMetadata.productName], ['com.laf.sovereignax', 'SovereignAX', 'SovereignAX']);
+});
+
 test('설치 경로: 설치 폴더 이름이 데이터 루트 이름과 같아도 경로는 Programs 아래로 나뉜다(installer.nsh가 데이터 루트 안 설치를 막는다)', () => {
-  assert.equal(identity.productName, identity.installDirName);
+  assert.equal(identity.installDirName, 'SovereignAX');
   const nsh = fs.readFileSync(path.join(BUILD, 'installer.nsh'), 'utf8');
   assert.match(nsh, /\$LOCALAPPDATA\\SovereignAX/);
   assert.match(nsh, /!macro customInit/);
@@ -133,8 +139,8 @@ test('macOS 설정: Developer ID면 접두어 없는 신원으로 서명, 하드
 });
 
 test('설치본 자기 점검: Developer ID 빌드는 "미서명 빌드" 배지가 없다, 애드혹은 있다', () => {
-  const base = { productName: 'SovereignAX', version: '0.1.9', channel: 'beta', commit: 'abc', devOnlyIncluded: [] as string[] };
-  const mac = { isPackaged: true, appPath: '/Applications/SovereignAX.app/Contents/Resources/app.asar', execPath: '/Applications/SovereignAX.app/Contents/MacOS/SovereignAX', localAppData: '', platform: 'darwin' as const };
+  const base = { productName: 'TaxOff', installDirName: 'SovereignAX', version: '0.1.9', channel: 'beta', commit: 'abc', devOnlyIncluded: [] as string[] };
+  const mac = { isPackaged: true, appPath: '/Applications/TaxOff.app/Contents/Resources/app.asar', execPath: '/Applications/TaxOff.app/Contents/MacOS/TaxOff', localAppData: '', platform: 'darwin' as const };
   assert.deepEqual(packagedProblems({ ...mac, buildInfo: { ...base, signing: 'developer_id' } }), []);
   assert.deepEqual(packagedProblems({ ...mac, buildInfo: { ...base, signing: 'unsigned' } }), ['warn:unsigned_build']);
   assert.deepEqual(packagedProblems({ ...mac, buildInfo: { ...base, signing: 'notarized' } }), ['fatal:build_info_missing'], '모르는 서명 값은 받지 않는다');
@@ -143,10 +149,10 @@ test('설치본 자기 점검: Developer ID 빌드는 "미서명 빌드" 배지�
 test('패키징 스크립트: 공증 프로필은 이름만 넘기고, dmg 서명·공증·스테이플 뒤에 해시를 잰다, 설치본 옆 .sha256', () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, '../scripts/package-win.mjs'), 'utf8');
   assert.match(src, /if \(signing\.mode === 'developer_id' && signing\.notarize\) process\.env\.APPLE_KEYCHAIN_PROFILE = signing\.notaryProfile/);
-  assert.match(src, /signing\.notarize \? notarizeDmg\(signing\) : verifySignedApp\(signing\)/, '공증 생략이면 서명·런타임만 확인');
+  assert.match(src, /signing\.notarize \? notarizeDmg\(signing, unpackedMacApp\(identity\)\) : verifySignedApp\(signing, unpackedMacApp\(identity\)\)/, '공증 생략이면 서명·런타임만 확인');
   assert.match(src, /'notarytool', 'submit', file, '--keychain-profile', signing\.notaryProfile, '--wait'/);
   assert.doesNotMatch(src, /--apple-id|--password|APPLE_APP_SPECIFIC_PASSWORD/, '자격 값은 스크립트에 없다');
-  assert.ok(src.indexOf('? notarizeDmg(signing)') < src.indexOf('const bytes = fs.readFileSync(exePath)'), '스테이플이 dmg를 바꾸므로 해시는 그 뒤');
+  assert.ok(src.indexOf('? notarizeDmg(signing,') < src.indexOf('const bytes = fs.readFileSync(exePath)'), '스테이플이 dmg를 바꾸므로 해시는 그 뒤');
   assert.match(src, /`\$\{exePath\}\.sha256`/);
   assert.doesNotMatch(src, /--arch/, 'Intel Mac 빌드 옵션 없음');
 });

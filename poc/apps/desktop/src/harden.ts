@@ -104,6 +104,7 @@ export function hardenWindow(win: BrowserWindow): void {
 
 interface BuildInfo {
   productName: string;
+  installDirName: string;
   version: string;
   channel: 'stable' | 'beta';
   signing: 'azure' | 'developer_id' | 'unsigned';
@@ -119,6 +120,8 @@ export function isBuildInfo(x: unknown): x is BuildInfo {
     typeof b === 'object' &&
     typeof b.productName === 'string' &&
     !!b.productName &&
+    typeof b.installDirName === 'string' &&
+    !!b.installDirName &&
     typeof b.version === 'string' &&
     (b.channel === 'stable' || b.channel === 'beta') &&
     (b.signing === 'azure' || b.signing === 'developer_id' || b.signing === 'unsigned') &&
@@ -155,7 +158,7 @@ export function packagedProblems(o: { isPackaged: boolean; appPath: string; exec
   if (o.localAppData && under(o.execPath, p.join(o.localAppData, 'SovereignAX'))) out.push('fatal:install_in_data_root');
   const info = isBuildInfo(o.buildInfo) ? o.buildInfo : null;
   if (!info) out.push('fatal:build_info_missing');
-  if (info && o.localAppData && !under(o.execPath, p.join(o.localAppData, 'Programs', info.productName))) out.push('warn:install_unexpected');
+  if (info && o.localAppData && !under(o.execPath, p.join(o.localAppData, 'Programs', info.installDirName))) out.push('warn:install_unexpected');
   if (info && info.signing === 'unsigned') out.push('warn:unsigned_build');
   if (info && info.devOnlyIncluded.length) out.push('warn:dev_code_included');
   if (info?.testBuild === true) out.push('warn:test_build');

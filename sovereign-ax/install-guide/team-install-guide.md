@@ -8,12 +8,12 @@
 - **본인 이메일**: 로그인 코드가 이 주소로 옵니다. **대표 이메일로 로그인하지 마세요.** 계정 하나는 PC 한 대에만 연결됩니다.
 
 ## 2. 받기
-https://tax.laf-co.com/download 를 열고 [Mac용 내려받기]를 누릅니다. `SovereignAX-<판>-universal.dmg`(약 265MB)가 내려받아집니다. 바로 받는 주소는 https://tax.laf-co.com/download/mac 이고, 늘 최신 판을 줍니다.
+https://tax.laf-co.com/download 를 열고 [Mac용 내려받기]를 누릅니다. `TaxOff-<판>-universal.dmg`(약 265MB)가 내려받아집니다. 바로 받는 주소는 https://tax.laf-co.com/download/mac 이고, 늘 최신 판을 줍니다.
 
 ## 3. 설치
-1. 받은 `.dmg`를 두 번 누릅니다. **SovereignAX**를 옆의 **Applications** 폴더로 끌어 놓습니다.
+1. 받은 `.dmg`를 두 번 누릅니다. **TaxOff**를 옆의 **Applications** 폴더로 끌어 놓습니다.
 2. Finder 왼쪽 디스크 옆 꺼내기(⏏)를 누릅니다.
-3. 응용 프로그램에서 **SovereignAX**를 엽니다. "인터넷에서 다운로드한 앱입니다" 창이 뜨면 [열기]를 누릅니다.
+3. 응용 프로그램에서 **TaxOff**를 엽니다. "인터넷에서 다운로드한 앱입니다" 창이 뜨면 [열기]를 누릅니다.
 
 새 판은 앱이 알아서 받아 다음 실행 때 바뀝니다. 다시 깔 필요가 없습니다.
 

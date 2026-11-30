@@ -152,7 +152,7 @@ const FILES: Record<string, string> = {
 
 let codefPage: () => string | null = () => null;
 
-/** 맥 보안칩 도우미(packages/vault/native/mac). 앱 묶음(touchid.app)이라 Touch ID 창에 택스오프 이름과 아이콘이 뜬다. 패키지된 앱은 Resources 안, 개발 실행은 build.sh로 만든 것. 없으면 Touch ID를 쓰지 않는다. */
+/** 맥 보안칩 도우미(packages/vault/native/mac). 앱 묶음(touchid.app)이라 Touch ID 창에 TaxOff 이름과 아이콘이 뜬다. 패키지된 앱은 Resources 안, 개발 실행은 build.sh로 만든 것. 없으면 Touch ID를 쓰지 않는다. */
 function touchIdHelper(packaged: boolean): string | null {
   if (process.platform !== 'darwin') return null;
   const bundle = packaged ? path.join(process.resourcesPath, 'touchid.app') : path.join(import.meta.dirname, '../../../packages/vault/native/mac/build/touchid.app');
@@ -3115,7 +3115,20 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { role: 'appMenu' },
+      {
+        role: 'appMenu',
+        submenu: [
+          { role: 'about', label: '택스오프 정보' },
+          { type: 'separator' },
+          { role: 'services', label: '서비스' },
+          { type: 'separator' },
+          { role: 'hide', label: '택스오프 가리기' },
+          { role: 'hideOthers', label: '기타 가리기' },
+          { role: 'unhide', label: '모두 보기' },
+          { type: 'separator' },
+          { role: 'quit', label: '택스오프 끝내기' },
+        ],
+      },
       { role: 'editMenu' },
       {
         label: '도구',

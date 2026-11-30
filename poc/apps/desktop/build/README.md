@@ -20,7 +20,7 @@ pnpm package:win            # 결과: poc/.tmp/package-win/
 ## 결정
 
 - **설치 경로**: 사용자별 `%LOCALAPPDATA%\Programs\SovereignAX`(관리자 권한 없음, `perMachine: false`, `allowElevation: false`). 데이터 루트 `%LOCALAPPDATA%\SovereignAX`(D07 §1.1)와 **나눈다**: 데이터 루트는 DACL 소유자 + SYSTEM·색인 제외를 앱이 매 기동 확인하는 곳이고, 설치·업데이트·제거는 그 폴더를 건드리지 않는다. `installer.nsh`가 `/D`로 데이터 루트 안에 설치하는 것을 막는다.
-- **이름**: `productName`·`installDirName` = `SovereignAX`(실행 파일·설치 폴더, 바꾸면 업데이트 경로가 바뀐다). 원클릭 사용자별 NSIS는 설치 폴더 이름을 `package.json` `name`에서 가져오므로 `extraMetadata.name`도 `installDirName`으로 둔다(2026-11-06, Windows 실기기 #166). 사용자에게 보이는 이름은 `displayName`(바로가기·프로그램 추가/제거).
+- **이름**: 보이는 이름은 `productName` = `TaxOff`(macOS 앱 묶음·메뉴 막대·dmg, Windows 실행 파일·설치 파일)와 `displayName`(Windows 바로가기·프로그램 추가/제거)이다. `installDirName` = `SovereignAX`는 바꾸지 않는다: 원클릭 사용자별 NSIS는 설치 폴더 이름을 `package.json` `name`에서 가져오므로 `extraMetadata.name`을 `installDirName`으로 두고(2026-11-06, Windows 실기기 #166), `extraMetadata.productName`도 같은 값이라 `app.name`이 그대로다. Electron은 `app.name`으로 키체인 항목 `SovereignAX Safe Storage`(로그인 토큰 봉인, 쿠키 암호화)를 찾으므로 이 값이 바뀌면 기존 설치의 로그인이 풀린다. 데이터 폴더(`@sax/platform` `APP_DIR_NAME`), 금고 키체인(`@sax/vault` `KEYCHAIN_SERVICE`), `appId`도 보이는 이름과 따로 고정이다. macOS 자동 업데이트(Squirrel.Mac)는 묶음 이름이 바뀐 판을 받으면 옛 `SovereignAX.app`을 치우고 같은 폴더에 `TaxOff.app`을 놓는다(2026-11-30 서명한 0.1.46 → 0.1.47 시험). 이때 옛 판의 ShipIt이 옛 경로에서 자신을 다시 띄우려다 실패해, 이름이 바뀌는 그 한 번은 설치 뒤 앱이 다시 열리지 않는다.
 - **asar + 무결성 + 퓨즈**(D11 §4): `RunAsNode` off, `EnableNodeOptionsEnvironmentVariable` off, `EnableNodeCliInspectArguments` off, `EnableEmbeddedAsarIntegrityValidation` on, `OnlyLoadAppFromAsar` on, `EnableCookieEncryption` on, `GrantFileProtocolExtraPrivileges` off. 스크립트가 만든 실행 파일의 퓨즈를 다시 읽어 다르면 실패한다. electron-builder 26은 asar 무결성 리소스를 쓰고 퓨즈를 뒤집은 다음 서명한다(둘 다 서명 전이고, 퓨즈는 asar를 바꾸지 않는다).
 - **포함·제외**(ADR-035 W-7): 앱 `dist`는 진입점(`app-identity.json` `entry`)에서 상대 import로 닿는 파일만 남긴다. 그래서 `demo-shell.js`·`demo-*.js`·`docparse-e2e.js`·`smoke-plan.js`는 빠진다(개발 콘솔 `main.js`는 W-1에서 지웠고, e2e·측정은 `apps/desktop/e2e`에서 `e2e-dist`로 따로 컴파일해 앱 `dist`에 없다). 닿는데 이름이 데모·e2e·fixture·mock인 파일은 `release-readiness.json`의 `dev_only_code_included`로 적는다(지금 셸 진입점이 목업 어댑터 `shell-mock`·`onboarding-mock`에 닿는다 — 실제 저장소로 바꾸면 없어진다). 모든 패키지에서 `.ts`·`.d.ts`·`.map`·`src/`·문서는 뺀다. 네이티브는 Windows x64만(`better-sqlite3-multiple-ciphers/prebuilds/win32-x64.node`, `@napi-rs/keyring-win32-x64-msvc`), `.node`는 `asar.unpacked`. pdfjs의 `@napi-rs/canvas`는 docparse가 렌더러 샌드박스라 쓰지 않아 뺀다.
 - **macOS에서 Windows 빌드**: `pnpm deploy --os=win32 --cpu=x64 --ignore-scripts`로 잠금 파일 그대로 Windows 선택 의존성을 받고, 네이티브는 미리 빌드된 바이너리를 쓴다(`npmRebuild: false`). 실행 파일 리소스는 resedit(순수 JS)라 Wine이 필요 없다. 빌드 때 electron-builder가 Electron zip·NSIS·7zip을 GitHub 릴리스에서 받는다(체크섬 확인은 electron-builder가 한다).
@@ -29,7 +29,7 @@ pnpm package:win            # 결과: poc/.tmp/package-win/
 
 ## 산출물(`poc/.tmp/package-win/`)
 
-- `dist/SovereignAX-Setup-<ver>.exe`, `dist/win-unpacked/`
+- `dist/TaxOff-Setup-<ver>.exe`, `dist/win-unpacked/`
 - `report.json`: 설치본 크기·sha512·sha256, asar 크기·파일 수·패키지별 크기, `asar.unpacked` 목록, 퓨즈 상태, 앱 dist 포함·제외 목록, 배포 판정
 - `release-readiness.json`: `betaDistributable`(막는 것 목록). 팀장 결정(2026-11-06): beta 채널에서는 `unsigned_build`가 블로커가 아니고 stable에서만 블로커다. `windows_run_unverified`는 실기기 보고서의 설치·첫 실행 통과(요약 표 `설치·첫 실행` ✅)가 있으면 빠진다. 판정은 `scripts/release-readiness.mjs`([SIGNING-SETUP.md §4](SIGNING-SETUP.md))
 - `asar-files.txt`: asar 안 파일 전체 목록
@@ -41,14 +41,14 @@ pnpm package:win            # 결과: poc/.tmp/package-win/
 
 ```ts
 /** 앱 안 build-info.json(scripts/package-win.mjs가 쓴다) */
-export interface BuildInfo { productName: string; version: string; channel: 'stable' | 'beta'; signing: 'azure' | 'unsigned'; commit: string; devOnlyIncluded: string[]; testBuild?: boolean }
+export interface BuildInfo { productName: string; installDirName: string; version: string; channel: 'stable' | 'beta'; signing: 'azure' | 'unsigned'; commit: string; devOnlyIncluded: string[]; testBuild?: boolean }
 
 /**
  * 패키지된 앱만(app.isPackaged). 빈 배열이면 통과. 'fatal:'로 시작하면 열지 않는다, 'warn:'은 배너.
  * - fatal:not_asar            app.getAppPath()가 resources\app.asar가 아니다(OnlyLoadAppFromAsar 퓨즈가 꺼졌거나 다른 실행 파일)
  * - fatal:install_in_data_root process.execPath가 %LOCALAPPDATA%\SovereignAX 아래다(D07 §1.1 DACL 루트와 섞임)
  * - fatal:build_info_missing  build-info.json이 없거나 모양이 틀리다
- * - warn:install_unexpected   %LOCALAPPDATA%\Programs\<productName> 밖(사용자 /D 설치·복사본)
+ * - warn:install_unexpected   %LOCALAPPDATA%\Programs\<installDirName> 밖(사용자 /D 설치·복사본)
  * - warn:unsigned_build       signing !== 'azure' → 화면 상단 "미서명 빌드" 표시(beta 채널은 미서명 배포, stable은 배포 불가)
  * - warn:dev_code_included    devOnlyIncluded가 비어 있지 않다
  * - warn:test_build           testBuild가 true다 → "실계정 시험 빌드" 배지

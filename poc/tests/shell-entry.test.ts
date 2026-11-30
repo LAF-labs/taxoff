@@ -40,13 +40,13 @@ describe('제품 진입점(W-7)', () => {
 
 describe('설치본 자기 점검(packagedProblems, #76 인계 ①)', () => {
   const LAD = 'C:\\Users\\kim\\AppData\\Local';
-  const info = { productName: 'SovereignAX', version: '0.1.0', channel: 'beta', signing: 'azure', commit: 'abc', devOnlyIncluded: [] as string[] };
-  const ok = { isPackaged: true, appPath: `${LAD}\\Programs\\SovereignAX\\resources\\app.asar`, execPath: `${LAD}\\Programs\\SovereignAX\\SovereignAX.exe`, localAppData: LAD, buildInfo: info, platform: 'win32' as const };
+  const info = { productName: 'TaxOff', installDirName: 'SovereignAX', version: '0.1.0', channel: 'beta', signing: 'azure', commit: 'abc', devOnlyIncluded: [] as string[] };
+  const ok = { isPackaged: true, appPath: `${LAD}\\Programs\\SovereignAX\\resources\\app.asar`, execPath: `${LAD}\\Programs\\SovereignAX\\TaxOff.exe`, localAppData: LAD, buildInfo: info, platform: 'win32' as const };
 
   it('macOS 시험 빌드(.app/Contents/Resources/app.asar)는 asar로 본다, LOCALAPPDATA가 없으니 설치 위치는 보지 않는다', () => {
-    const mac = { isPackaged: true, appPath: '/Applications/SovereignAX.app/Contents/Resources/app.asar', execPath: '/Applications/SovereignAX.app/Contents/MacOS/SovereignAX', localAppData: '', buildInfo: { ...info, signing: 'unsigned' }, platform: 'darwin' as const };
+    const mac = { isPackaged: true, appPath: '/Applications/TaxOff.app/Contents/Resources/app.asar', execPath: '/Applications/TaxOff.app/Contents/MacOS/TaxOff', localAppData: '', buildInfo: { ...info, signing: 'unsigned' }, platform: 'darwin' as const };
     assert.deepEqual(packagedProblems(mac), ['warn:unsigned_build']);
-    assert.deepEqual(packagedProblems({ ...mac, appPath: '/Applications/SovereignAX.app/Contents/Resources/app' }), ['fatal:not_asar', 'warn:unsigned_build']);
+    assert.deepEqual(packagedProblems({ ...mac, appPath: '/Applications/TaxOff.app/Contents/Resources/app' }), ['fatal:not_asar', 'warn:unsigned_build']);
   });
 
   it('정상 설치본은 문제 없음, 개발 실행은 늘 통과', () => {
@@ -57,16 +57,16 @@ describe('설치본 자기 점검(packagedProblems, #76 인계 ①)', () => {
 
   it('fatal: asar 밖 로드, 데이터 루트 안 설치, build-info 없음·모양 틀림', () => {
     assert.deepEqual(packagedProblems({ ...ok, appPath: `${LAD}\\Programs\\SovereignAX\\resources\\app` }), ['fatal:not_asar']);
-    const inData = `${LAD}\\SovereignAX\\bin\\SovereignAX.exe`;
+    const inData = `${LAD}\\SovereignAX\\bin\\TaxOff.exe`;
     assert.ok(packagedProblems({ ...ok, execPath: inData }).includes('fatal:install_in_data_root'));
-    assert.ok(!packagedProblems({ ...ok, execPath: `${LAD}\\SovereignAXOld\\SovereignAX.exe` }).includes('fatal:install_in_data_root'), '이름 앞부분만 같은 폴더는 아니다');
+    assert.ok(!packagedProblems({ ...ok, execPath: `${LAD}\\SovereignAXOld\\TaxOff.exe` }).includes('fatal:install_in_data_root'), '이름 앞부분만 같은 폴더는 아니다');
     assert.deepEqual(packagedProblems({ ...ok, buildInfo: null }), ['fatal:build_info_missing']);
     assert.deepEqual(packagedProblems({ ...ok, buildInfo: { ...info, signing: 'maybe' } }), ['fatal:build_info_missing']);
     assert.ok(!isBuildInfo({ ...info, devOnlyIncluded: [1] }));
   });
 
   it('warn: 예상 밖 설치 위치, 미서명, 개발용 코드 포함(배지 문구가 있다)', () => {
-    assert.deepEqual(packagedProblems({ ...ok, execPath: 'D:\\Apps\\SovereignAX\\SovereignAX.exe', appPath: 'D:\\Apps\\SovereignAX\\resources\\app.asar' }), ['warn:install_unexpected']);
+    assert.deepEqual(packagedProblems({ ...ok, execPath: 'D:\\Apps\\SovereignAX\\TaxOff.exe', appPath: 'D:\\Apps\\SovereignAX\\resources\\app.asar' }), ['warn:install_unexpected']);
     assert.deepEqual(packagedProblems({ ...ok, buildInfo: { ...info, signing: 'unsigned', devOnlyIncluded: ['dist/shell-mock.js'] } }), ['warn:unsigned_build', 'warn:dev_code_included']);
     for (const w of ['unsigned_build', 'dev_code_included', 'install_unexpected']) assert.ok(BUILD_WARN_TEXT[w], w);
     assert.equal(BUILD_WARN_TEXT.unsigned_build, '미서명 빌드');
