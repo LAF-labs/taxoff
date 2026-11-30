@@ -1,7 +1,7 @@
 {
   "name": "sax-poc",
   "private": true,
-  "description": "소버린 AX PoC 스파이크(폐기 전제, ADR-017)",
+  "description": "택스오프 PoC 스파이크(폐기 전제, ADR-017)",
   "type": "module",
   "packageManager": "pnpm@12.11.2",
   "engines": {
