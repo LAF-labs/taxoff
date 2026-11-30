@@ -1,4 +1,4 @@
-소버린 AX 데스크톱 앱 오픈소스 고지 (Third-party notices)
+택스오프 데스크톱 앱 오픈소스 고지 (Third-party notices)
 
 이 앱에 들어간 외부 오픈소스 소프트웨어와 그 라이선스 원문이다. 새 의존성을 앱에 넣을 때 여기에 더한다.
 (패키징은 node_modules의 LICENSE 파일을 빼므로 이 목록이 앱 안의 정본이다.)
