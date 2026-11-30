@@ -40,24 +40,38 @@ export function lockScreen(v, act) {
         ].filter(Boolean),
         { class: 'sx-replies lk-replies' },
       ),
+      wrongLine(v),
       textBtn('뒤로', () => act.step('start'), 'lock-back'),
     ];
   else if (v.step === 'email_code')
     body = [
       head('메일로 온 숫자 6자리', v.email),
       codeCells(v, act),
-      v.wrong ? h('p', { class: 'acct-err sx-body-sm', role: 'alert' }, icon('warn'), v.wrong === 'paused' ? '여러 번 틀려서 1시간 동안 막혔어요' : '숫자가 맞지 않아요') : null,
+      wrongLine(v),
+      v.resent ? h('p', { class: 'lk-sub', role: 'status', 'data-lock-resent': '' }, '숫자를 다시 보냈어요') : null,
       h('div', { class: 'lk-links' }, textBtn('다시 받기', () => act.emailStart(), 'lock-email-again'), textBtn('뒤로', () => act.step('other'), 'lock-back')),
     ];
   else
     body = [
       mark(),
       head('잠겨 있어요'),
-      col(v.local ? wide(`${josa(v.local, '로')} 열기`, () => act.openLocal(), 'sx-btn-primary', 'lock-local', v.busy) : null, v.phone ? wide('폰으로 열기', () => act.askPhone(), v.local ? '' : 'sx-btn-primary', 'lock-phone', v.busy) : null),
+      col(
+        v.local ? wide(`${josa(v.local, '로')} 열기`, () => act.openLocal(), 'sx-btn-primary', 'lock-local', v.busy) : null,
+        v.phone ? wide('폰으로 열기', () => act.askPhone(), v.local ? '' : 'sx-btn-primary', 'lock-phone', v.busy) : null,
+        v.login ? wide('이메일로 로그인', () => act.login(), 'sx-btn-primary', 'lock-login', v.busy) : null,
+      ),
       other,
     ];
   return h('div', { class: 'lk-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': '잠금', 'data-lock': v.step }, h('div', { class: 'lk-bar' }, '택스오프'), h('div', { class: 'lk-center' }, ...body));
 }
+
+const WRONG = {
+  code: '숫자가 맞지 않아요',
+  paused: '여러 번 틀려서 1시간 동안 막혔어요',
+  offline: '지금은 연결할 수 없어요. 잠시 뒤 다시 해 주세요',
+  broken: '숫자는 맞아요. 그런데 이 PC에 저장된 열쇠와 맞지 않아 열 수 없어요',
+};
+const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err sx-body-sm', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
 
 function codeCells(v, act) {
   let code = '';

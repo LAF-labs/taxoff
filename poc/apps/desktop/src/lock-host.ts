@@ -23,7 +23,8 @@ export interface LockView {
   email: string | null;
   recovery: boolean;
   busy: boolean;
-  wrong: 'code' | 'paused' | null;
+  wrong: 'code' | 'paused' | 'offline' | 'broken' | null;
+  resent: boolean;
 }
 
 export interface LockSettingsView {
@@ -113,6 +114,7 @@ export class LockHost {
   #wrong: LockView['wrong'] = null;
   #pending: Pending | null = null;
   #emailId: string | null = null;
+  #resent = false;
   #asked = false;
   #wantId: string | null = null;
   #idDone = false;
@@ -167,6 +169,7 @@ export class LockHost {
       recovery: !!s?.recovery && !!cloud,
       busy: this.#busy,
       wrong: this.#wrong,
+      resent: this.#resent,
     };
   }
 
@@ -271,6 +274,7 @@ export class LockHost {
     if (!this.locked) return;
     this.#step = step;
     this.#wrong = null;
+    this.#resent = false;
     this.#push();
   }
 
@@ -467,9 +471,13 @@ export class LockHost {
     await this.#run(async () => {
       try {
         this.#emailId = (await cloud.startEmail()).unlockId;
+        this.#resent = this.#step === 'email_code';
         this.#step = 'email_code';
+        this.#wrong = null;
         this.#o.log('main.lock_email', { step: 'code', result: 'sent' });
       } catch (e) {
+        this.#resent = false;
+        this.#wrong = 'offline';
         this.#o.log('main.lock_email', { step: 'code', result: (e as { code?: string }).code ?? 'error' });
       }
     });
@@ -480,19 +488,21 @@ export class LockHost {
     const unlockId = this.#emailId;
     if (!cloud || !unlockId || !/^\d{6}$/.test(code)) return false;
     const r = await this.#run(async () => {
+      this.#resent = false;
       const { tx } = (await this.#o.control('lock.emailBegin')) as { tx: string };
       let sealed: { enc: string; ct: string };
       try {
         sealed = await cloud.finishEmail({ unlockId, code, Tx: tx });
       } catch (e) {
-        this.#wrong = 'code';
-        this.#o.log('main.lock_email', { step: 'verify', result: (e as { code?: string }).code ?? 'error' });
+        const code = (e as { code?: string }).code ?? 'error';
+        this.#wrong = code === 'account.code_invalid' || code === 'account.code_locked' ? 'code' : 'offline';
+        this.#o.log('main.lock_email', { step: 'verify', result: code });
         return false;
       }
       const o = (await this.#o.control('lock.emailOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
       this.#o.log('main.lock_email', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
       if (!o.ok) {
-        this.#wrong = o.reason === 'paused' ? 'paused' : 'code';
+        this.#wrong = o.reason === 'paused' ? 'paused' : 'broken';
         return false;
       }
       this.#emailId = null;
