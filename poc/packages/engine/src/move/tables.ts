@@ -11,7 +11,8 @@ export type MoveRef =
   | 'receivable'
   | 'alloc'
   | 'employee'
-  | 'bundle_item';
+  | 'bundle_item'
+  | 'hometax_sync';
 
 export interface MovedTable {
   table: string;
@@ -100,8 +101,9 @@ export const MOVED: readonly MovedTable[] = [
   { table: 'bundle_entries', refs: { item_id: 'bundle_item' }, docIdsJson: ['doc_ids_json'], match: [['item_id', 'period']] },
   { table: 'schedules', refs: { profile_id: 'profile' }, clear: ['last_run_id'], match: [['id']] },
   { table: 'consents', refs: { profile_id: 'profile' }, autoSeq: { col: 'seq', self: [] }, order: 'seq', match: [['profile_id', 'kind', 'notice_key', 'notice_version', 'choice', 'at']] },
-  { table: 'cash_receipts', refs: { profile_id: 'profile' }, clear: ['sync_id'], match: [['profile_id', 'side', 'day', 'approval_no', 'canceled']] },
-  { table: 'card_sales', refs: { profile_id: 'profile' }, clear: ['sync_id'], match: [['profile_id', 'month', 'issuer']] },
+  { table: 'hometax_syncs', as: { ref: 'hometax_sync', col: 'id' }, refs: { profile_id: 'profile' }, match: [['id']] },
+  { table: 'cash_receipts', refs: { profile_id: 'profile', sync_id: 'hometax_sync' }, match: [['profile_id', 'side', 'day', 'approval_no', 'canceled']] },
+  { table: 'card_sales', refs: { profile_id: 'profile', sync_id: 'hometax_sync' }, match: [['profile_id', 'month', 'issuer']] },
   { table: 'validity_rules', match: [['doc_type']] },
 ];
 
@@ -135,7 +137,6 @@ export const STAYS: Readonly<Record<string, string>> = {
   share_in: 'shared record sync state',
   share_state: 'shared record sync state',
   share_party: 'shared record sync state',
-  hometax_syncs: 'new PC syncs from Hometax itself',
   schema_migrations: 'schema bookkeeping',
   sqlite_sequence: 'schema bookkeeping',
 };

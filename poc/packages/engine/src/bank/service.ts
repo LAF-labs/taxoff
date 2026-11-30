@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardsOnInvoices, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -816,16 +816,23 @@ export class BankService {
         // 받은 구간의 줄을 통째로 바꾼다(같은 날을 다시 받으면 새 회차가 이긴다, 결정 10)
         new CardRepo(this.db).replaceRange({ runId, profileId: pid, rangeFrom: from, rangeTo: to, completedAt: at }, ok);
         out.created = ok.length;
-      } else {
-        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달의 값으로 바꾼다
-        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, month, issuer) DO UPDATE SET count = excluded.count, amount = excluded.amount, sync_id = excluded.sync_id');
-        const had = this.db.prepare('SELECT 1 FROM card_sales WHERE profile_id = ? AND month = ? AND issuer = ?').pluck();
+      } else if (!code) {
+        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달은 이번 회차 값으로 통째로 바꾼다(같은 달, 같은 카드사 줄은 더한다)
+        const sums = new Map<string, { month: string; issuer: string; count: number; amount: number }>();
         for (const raw of rows) {
-          const month = salesMonth(raw);
-          const issuer = text(raw.issuer, 40);
-          const existed = !!had.get(pid, month, issuer);
-          put.run(pid, month, issuer, raw.count, won(raw.amount), syncId);
-          if (existed) out.merged++;
+          const month = salesMonth(raw)!;
+          const issuer = text(raw.issuer, 40)!;
+          const k = `${month} ${issuer}`;
+          const cur = sums.get(k) ?? sums.set(k, { month, issuer, count: 0, amount: 0 }).get(k)!;
+          cur.count += raw.count as number;
+          cur.amount += won(raw.amount)!;
+        }
+        const had = new Set((this.db.prepare('SELECT month, issuer FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').all(pid, from.slice(0, 7), to.slice(0, 7)) as Array<{ month: string; issuer: string }>).map((r) => `${r.month} ${r.issuer}`));
+        this.db.prepare('DELETE FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').run(pid, from.slice(0, 7), to.slice(0, 7));
+        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const [k, r] of sums) {
+          put.run(pid, r.month, r.issuer, r.count, r.amount, syncId);
+          if (had.has(k)) out.merged++;
           else out.created++;
         }
       }
@@ -1454,7 +1461,7 @@ export class BankService {
     const STATE: Record<ReceivableStatus, CfInvoice['state']> = { unpaid: 'open', partial: 'open', unknown: 'unknown', waiting: 'waiting', received: 'settled', excluded: 'excluded' };
     const invoices: CfInvoice[] = (['sale', 'purchase'] as const).flatMap((kind) =>
       this.views(pid, kind).list.map((v) => ({
-        id: v.id, kind, counterpartyKey: v.counterpartyId ?? (v.cpBizNo ? `biz:${v.cpBizNo}` : `r:${v.id}`), cpName: v.cpName, writtenOn: v.writtenOn, total: v.total, tax: v.tax, remaining: v.total < 0 ? v.total - v.received + v.credited : v.remaining, credited: v.credited, overdue: v.overdue,
+        id: v.id, kind, counterpartyKey: v.counterpartyId ?? (v.cpBizNo ? `biz:${v.cpBizNo}` : `r:${v.id}`), cpName: v.cpName, cpBizNo: v.cpBizNo, writtenOn: v.writtenOn, total: v.total, tax: v.tax, remaining: v.total < 0 ? v.total - v.received + v.credited : v.remaining, credited: v.credited, overdue: v.overdue,
         dueOn: v.promisedOn ?? v.dueOn, state: STATE[v.status], settledOn: v.status === 'received' ? (lastPaid.get(v.id) ?? null) : null,
         item: v.item, fromLedger: v.sources.includes('ledger'),
       })),
@@ -1491,7 +1498,7 @@ export class BankService {
     const hometaxLastAt = (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
     const kind = bizNoKind(profile?.bizNo);
     const corporate = !!profile?.corpNo || kind === 'corporate';
-    return { today, accounts, txns, invoices, cashSales, cardTxns, cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };
+    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };
   }
 
   /**
@@ -1514,7 +1521,7 @@ export class BankService {
       if (p.approvalNo && approvals.has(p.approvalNo.replace(/\D/g, ''))) return [];
       if (p.cpBizNo && same.has(`${kind} ${p.cpBizNo} ${p.writtenOn} ${p.total}`)) return [];
       return [{
-        id: `paper:${p.id}`, kind, counterpartyKey: (p.cpBizNo && cpIds.get(p.cpBizNo)) || (p.cpBizNo ? `biz:${p.cpBizNo}` : `paper:${p.id}`), cpName: p.cpName,
+        id: `paper:${p.id}`, kind, counterpartyKey: (p.cpBizNo && cpIds.get(p.cpBizNo)) || (p.cpBizNo ? `biz:${p.cpBizNo}` : `paper:${p.id}`), cpName: p.cpName, cpBizNo: p.cpBizNo,
         writtenOn: p.writtenOn, total: p.total, tax: p.tax, remaining: 0, overdue: false, dueOn: null, state: 'excluded', settledOn: null, item: null, fromLedger: false, paper: true,
       }];
     });
