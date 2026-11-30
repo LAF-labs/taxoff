@@ -75,7 +75,7 @@ export function issuedRows(rows: unknown): IssuedRow[] {
         total: isNum(r.supply) && isNum(r.tax) ? r.supply + r.tax : null,
         approvalNo: r.approvalNo,
         documentId: typeof r.documentId === 'string' ? r.documentId : null,
-        mail: r.mailConfirmed === true ? ('sent' as const) : r.mailConfirmed === false ? ('unconfirmed' as const) : null,
+        mail: 'sent' as const,
         issueDate: typeof r.issueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.issueDate) ? r.issueDate : null,
         supply: isNum(r.supply) ? r.supply : null,
         tax: isNum(r.tax) ? r.tax : null,

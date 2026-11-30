@@ -16,7 +16,8 @@ export interface PastRun {
   time: string | null;
   approvalNo: string | null;
   documentId: string | null;
-  mail: 'sent' | 'unconfirmed' | null;
+  /** 받는 곳 메일은 홈택스가 보낸다. 앱은 확인하지 않고 발급된 건을 보냄으로 둔다. */
+  mail: 'sent' | null;
   note: string | null;
   /** 이 발급분에 나간 수정세금계산서 상태 한 마디(ADR-058 결정 7): 취소됨, 고침, "550,000원 줄임". 없으면 null. */
   amend?: string | null;
@@ -70,7 +71,7 @@ export function pastRun(row: RunHistoryRow): PastRun {
     time: kst?.slice(11, 16) ?? null,
     approvalNo: kind === 'issued' ? row.approvalNo : null,
     documentId: kind === 'issued' ? row.documentId : null,
-    mail: kind === 'issued' ? (row.mailConfirmed === true ? 'sent' : row.mailConfirmed === false ? 'unconfirmed' : null) : null,
+    mail: kind === 'issued' ? 'sent' : null,
     note,
     ...(amend ? { amend } : {}),
     ...(row.amendOf ? { amendOf: row.amendOf } : {}),

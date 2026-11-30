@@ -2,7 +2,7 @@ import { normalizeForRedaction, type Redactor } from '@sax/redaction';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
 const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
-const BIG: Record<string, number> = { 만: 1e4, 억: 1e8 };
+const BIG: Record<string, number> = { 만: 1e4, 억: 1e8, 조: 1e12 };
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
 const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에서|으로|로|을|를|이|가|은|는|도|만|짜리|정도|쯤|씩|예요|이에요|였|이었))';
@@ -27,6 +27,11 @@ export function emailFragmentRes(emails: readonly string[]): RegExp[] {
 }
 
 const KO_AMOUNT_SPACED = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])+${NUM_TAIL}`, 'gu');
+const KO_JO_AMOUNT = new RegExp(`(?<![가-힣])[일이삼사오육륙칠팔구십백천]+조(?: ?[${SINO}](?: ?[${SINO}])*)?${NUM_TAIL}`, 'gu');
+const JO_AMOUNT = (m: string, after: string) => {
+  const rest = m.replace(/ /g, '').replace(/^.*?조/u, '');
+  return rest ? /[십백천억]/u.test(rest) : m !== '구조' && /^ ?원/u.test(after);
+};
 const NOT_AMOUNT = (m: string, after: string) => (m === '이만' && /^\s?(?:끝|줄|하|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after));
 
 /**
@@ -51,6 +56,7 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
   for (const m of t.matchAll(CURRENCY_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(BARE_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(SPLIT_AMOUNT)) push(m, 'AMT');
+  for (const m of t.matchAll(KO_JO_AMOUNT)) if (JO_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
   for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
   for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length))) push(m, 'AMT');
   return out;
@@ -81,8 +87,8 @@ function koNumberRun(t: string): boolean {
 }
 
 /**
- * 금액 토큰의 원값("110만원", "1,100,000원", "3백만", "1억 2천", "삼백삼십만원")을 원 단위 정수로 읽는다. 읽을 수 없으면 null.
- * 억 뒤에 만 없이 남은 수는 만 단위로 읽는다("1억 2천" = 1억 2천만, 말로 쓰는 금액).
+ * 금액 토큰의 원값("110만원", "1,100,000원", "3백만", "1억 2천", "삼백삼십만원", "일조이천억원")을 원 단위 정수로 읽는다. 읽을 수 없으면 null.
+ * 억 뒤에 만 없이 남은 수는 만 단위로, 조 뒤에 억 없이 남은 수는 억 단위로 읽는다("1억 2천" = 1억 2천만, "1조 2천" = 1조 2천억, 말로 쓰는 금액).
  */
 export function parseKrw(raw: string): number | null {
   const s = normalizeForRedaction(raw)
@@ -95,7 +101,7 @@ export function parseKrw(raw: string): number | null {
   let num: number | null = null;
   let lastBig = Infinity;
   let used = 0;
-  for (const m of s.matchAll(/\d+(?:\.\d+)?|[십백천]|[만억]/g)) {
+  for (const m of s.matchAll(/\d+(?:\.\d+)?|[십백천]|[만억조]/g)) {
     const x = m[0];
     used += x.length;
     if (/\d/.test(x[0]!)) {
@@ -116,6 +122,7 @@ export function parseKrw(raw: string): number | null {
   if (used !== s.length) return null;
   let tail = section + (num ?? 0);
   if (lastBig === BIG['억'] && tail) tail *= BIG['만']!;
+  if (lastBig === BIG['조'] && tail) tail *= BIG['억']!;
   total += tail;
   const n = Math.round(total);
   if (!(n > 0) || n > Number.MAX_SAFE_INTEGER || Math.abs(n - total) > 1e-6 * total) return null;
