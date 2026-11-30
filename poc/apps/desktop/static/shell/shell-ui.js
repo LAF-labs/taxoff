@@ -91,3 +91,21 @@ export function listModal({ id, title, onClose, tools = [], body, primary = null
     footer ?? (primary ? actions(primary) : null),
   );
 }
+
+/** 켜고 끄는 줄: 앞 체크 상자, 글, 뒤에 붙일 것(작은 미리보기 같은). 줄 어디를 눌러도 바뀐다 */
+export function checkRow(label, on, onToggle, tail = null, attrs = {}) {
+  const box = h('span', { class: 'sx-chk', 'aria-hidden': 'true' });
+  const row = h('button', { type: 'button', class: 'sx-check-row', role: 'checkbox', ...attrs }, box, h('span', { class: 'sx-check-t' }, label), tail);
+  const paint = (v) => {
+    row.setAttribute('aria-checked', String(v));
+    box.replaceChildren(v ? icon('check') : '');
+  };
+  let cur = on;
+  paint(cur);
+  row.addEventListener('click', () => {
+    cur = !cur;
+    paint(cur);
+    onToggle(cur);
+  });
+  return row;
+}

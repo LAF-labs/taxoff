@@ -320,6 +320,7 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       releaseIssueLock: [auth, 'L'.repeat(43)],
       wakePhone: [auth, uuid4(), 'approve'],
       sendInvoiceMail: [auth, { to: 'b@example.com', supplierEmail: null, supplierName: '가나다', buyerName: 'A상사', approvalNo: '20261123-41000012-00000123', issueDate: '2026-11-23', total: 1100, pdf: new TextEncoder().encode('%PDF-1.4') }],
+      sendFeedback: [auth, { appVersion: '0.1.42', note: '느려요', shot: null, logs: null }],
       putShareRow: [auth, { rowId: 'R'.repeat(22), kind: 'issue', epoch: 0, body: 'A'.repeat(728) }],
       shareRows: [auth, 7],
       shareTasks: [auth],

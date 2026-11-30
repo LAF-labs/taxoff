@@ -10,6 +10,7 @@ import { createBankScreen } from './shell-bank.js';
 import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
+import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
@@ -2269,6 +2270,7 @@ const SETTINGS_TABS = [
   ['billing', '구독'],
   ['general', '일반'],
 ];
+const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
   call,
@@ -2661,7 +2663,7 @@ const generalBody = () =>
     { class: 'set-body', 'data-set-general': '' },
     h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '일반')),
     vatDefaultRow(),
-    h('div', { class: 'sx-card set-links', 'data-legal-row': '' }, linkRow('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), linkRow('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
+    h('div', { class: 'sx-card set-links', 'data-legal-row': '' }, linkRow('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), linkRow('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' }), linkRow('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' })),
     versionLine(),
   );
 const vatDefaultRow = () => {
@@ -2790,6 +2792,7 @@ async function go(v) {
     state.boot.profiles = await call('profiles.list').catch(() => state.boot.profiles);
   }
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
+  if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
   void call('shell.view', { chat: v === 'chat' }).catch(() => {});
   const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'], activity: ['act'] }[v] ?? [];
@@ -2968,7 +2971,8 @@ function renderModal() {
   const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
   const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
   if (state.certMenu && !cm) state.certMenu = null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm;
+  const fb = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && !cm ? feedback.modal() : null;
+  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm || !!fb;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
   const shake = pair && !!state.pairShake;
@@ -2978,6 +2982,14 @@ function renderModal() {
     if (root.firstChild !== bk) {
       root.replaceChildren(bk);
       bk.querySelector('[role=dialog]')?.focus();
+    }
+    return;
+  }
+  if (fb) {
+    $('#app').inert = true;
+    if (root.firstChild !== fb) {
+      root.replaceChildren(fb);
+      fb.querySelector('[data-focus]')?.focus();
     }
     return;
   }
@@ -3386,6 +3398,7 @@ function dismissModal() {
   else if (state.updateAsk) closeUpdateAsk();
   else if (state.amendMenu) act.amendMenuToggle(null);
   else if (state.certMenu) act.certMenuToggle(null);
+  else if (feedback.modal()) feedback.close();
   else cancelPassword();
 }
 $('#modal').addEventListener('mousedown', (e) => {
