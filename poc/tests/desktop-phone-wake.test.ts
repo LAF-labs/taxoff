@@ -184,15 +184,12 @@ describe('PhoneGate: 승인 게이트를 열 때 폰이 없으면 approve로 깨
     assert.equal(w.wakes.length, 1);
   });
 
-  it('폰으로 못 보내는 게이트(처음 거래처, 승인 키 없음)는 approve로 깨우지 않는다(update는 PhoneIssue가 한다)', async () => {
-    const w = await gateWorld();
-    await w.gate.offer('run-1', gateReq(true), w.on);
-    assert.equal(w.gate.codeOf('run-1'), 'pc_first');
+  it('폰으로 못 보내는 게이트(승인 키 없음)는 approve로 깨우지 않는다(update는 PhoneIssue가 한다)', async () => {
     const nokey = await gateWorld({ px: false });
     await nokey.gate.offer('run-1', gateReq(), nokey.on);
     assert.equal(nokey.gate.codeOf('run-1'), 'pc_key');
-    assert.deepEqual([...w.wakes, ...nokey.wakes], []);
-    assert.equal(w.timers.length + nokey.timers.length, 0);
+    assert.deepEqual(nokey.wakes, []);
+    assert.equal(nokey.timers.length, 0);
   });
 
   it('PC가 시작한 실행은 깨우지 않는다', async () => {
@@ -257,7 +254,7 @@ describe('PhoneIssue: 폰이 맡긴 일에 새 소식이 생기면 update로 깨
     runs.set('run-1', waiting);
     p.update(waiting);
     assert.equal(wakes.length, 1, '폰 승인으로 가는 승인 단계는 phone-gate가 approve로 깨운다');
-    st.code = 'pc_first';
+    st.code = 'pc_key';
     p.poke('run-1');
     p.poke('run-1');
     assert.equal(wakes.length, 2, 'PC에서 승인해야 함, 같은 소식은 한 번');
@@ -306,7 +303,7 @@ describe('PhoneIssue: 폰이 맡긴 일에 새 소식이 생기면 update로 깨
     const ev = { runId: ulid(), cmdId: ulid(), at: NOW, status: 'x' };
     assert.equal(wakeWorthy({ ...ev, event: 'end', phase: 'stopped' } as never), true);
     assert.equal(wakeWorthy({ ...ev, event: 'turn', phase: 'login' } as never), true);
-    assert.equal(wakeWorthy({ ...ev, event: 'phase', phase: 'approve', code: 'pc_limit' } as never), true);
+    assert.equal(wakeWorthy({ ...ev, event: 'phase', phase: 'approve', code: 'pc_key' } as never), true);
     assert.equal(wakeWorthy({ ...ev, event: 'phase', phase: 'approve' } as never), false);
     assert.equal(wakeWorthy({ ...ev, event: 'phase', phase: 'verify' } as never), false);
   });

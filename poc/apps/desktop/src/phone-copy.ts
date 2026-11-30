@@ -97,7 +97,7 @@ export function copyCounterparties(cps: readonly Counterparty[], last: Map<strin
     .sort((a, b) => (recent(a) !== recent(b) ? (recent(a) < recent(b) ? 1 : -1) : many(b) - many(a) || a.name.localeCompare(b.name, 'ko')))
     .slice(0, 100)
     .map((c) => {
-      const row: CopyCounterparty = { ref: c.id, name: clip(c.name.trim(), 60), phoneApprovable: approver && (!!c.lastIssuedOn || last.has(c.id) || c.phoneAdded === true) };
+      const row: CopyCounterparty = { ref: c.id, name: clip(c.name.trim(), 60), phoneApprovable: approver };
       const b = bizNoOf(c.bizNo);
       if (b) row.bizNo = b;
       const e = maskEmail(c.email);
@@ -289,7 +289,7 @@ interface PhoneCopySource {
   counterparties: () => readonly Counterparty[];
   runs: () => readonly RunView[];
   bank: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-  approval?: () => Promise<{ approver: boolean; left: number }>;
+  approver?: () => boolean;
   issued?: () => ReadonlyArray<IssuedSrc> | Promise<ReadonlyArray<IssuedSrc>>;
   today?: () => string;
   /** 폰이 amend.v1이면 수정세금계산서 칸을 싣는다 */
@@ -316,9 +316,7 @@ interface OverviewLike {
 
 export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBody> {
   const now = (src.now ?? Date.now)();
-  const ap = (await src.approval?.().catch(() => null)) ?? null;
-  const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!ap?.approver, issueCounts(src.runs()), !!src.tel) };
-  if (ap?.approver) body.todayApprovalsLeft = ap.left;
+  const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!src.approver?.(), issueCounts(src.runs()), !!src.tel) };
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
     if (rows) body.issued = copyIssued(rows, src.today(), !!src.amend);

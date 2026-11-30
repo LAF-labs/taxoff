@@ -103,27 +103,16 @@ export interface GateRequest {
 }
 
 /**
- * remote+px(ADR-052): 폰의 하드웨어 승인 키(Px) 서명을 main이 검증했다(연결 기록의 키, 챌린지 1회용, 하루 한도).
- * 세금계산서 게이트에서만, 처음 거래처·처음 보내는 이메일이 아닐 때만 받는다(remotePresenceRefusal).
+ * remote+px(ADR-052): 폰의 하드웨어 승인 키(Px) 서명을 main이 검증했다(연결 기록의 키, 챌린지 1회용).
+ * 세금계산서 게이트에서만 받는다(remotePresenceRefusal).
  */
-export type Presence = 'click' | 'click+hello' | 'click+waiver' | 'click+batch' | 'remote+px';
+export type Presence = 'click' | 'click+batch' | 'remote+px';
 
-/** 엔진이 받는 presence. Hello·waiver는 PoC 범위 밖(ADR-021). */
 export const PRESENCE_ACCEPTED: ReadonlySet<string> = new Set<Presence>(['click', 'click+batch', 'remote+px']);
 
-/**
- * 폰 승인(remote+px)을 이 게이트에 받을 수 없는 이유. 받을 수 있으면 null. main과 엔진이 같은 규칙을 쓴다(D08 §6.1):
- * 세금계산서 카드만, $first.bizNo·$first.email이 참이면 PC에서만(remote.newCounterpartyRequiresLocal).
- * 단 연결된 폰이 장부에 넣은 거래처(phoneAdded)는 처음 발급도 폰에서 승인한다(ADR-066, 대표 결정 2026-11-24).
- */
-export function remotePresenceRefusal(req: Pick<GateRequest, 'docType' | 'fields'>, phoneAdded = false): 'doc' | 'first' | null {
-  if (req.docType !== 'H-01') return 'doc';
-  if (phoneAdded) return null;
-  const first = (k: FieldKey) => {
-    const v = req.fields.find((f) => f.fieldKey === k)?.value;
-    return v === undefined || (v !== '' && v !== 'false');
-  };
-  return first('$first.bizNo') || first('$first.email') ? 'first' : null;
+/** 폰 승인(remote+px)을 이 게이트에 받을 수 없는 이유. 받을 수 있으면 null. main과 엔진이 같은 규칙을 쓴다(D08 §6.1): 세금계산서 카드만. */
+export function remotePresenceRefusal(req: Pick<GateRequest, 'docType'>): 'doc' | null {
+  return req.docType === 'H-01' ? null : 'doc';
 }
 
 /** main 승인 바가 발급하는 근거(ADR-021 결정 1). HMAC 문맥 SAX-local-approval-v2, exp = 발급 + 120초. */
