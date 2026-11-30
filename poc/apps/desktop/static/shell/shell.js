@@ -62,6 +62,7 @@ const state = {
   cpSel: null,
   cpInv: null,
   cpUnpaid: [],
+  cpSales: new Map(),
   pop: null,
   docImport: null,
   docLocked: new Set(),
@@ -1736,13 +1737,6 @@ const CP_SORTS = [
 ];
 const LATE_DAYS = 30;
 
-function cpYear() {
-  const year = String(state.today.getFullYear());
-  const m = new Map();
-  for (const x of state.issued ?? []) if (x.kind === 'issued' && x.who && x.day?.startsWith(year)) m.set(x.who, (m.get(x.who) ?? 0) + (x.total ?? 0));
-  return m;
-}
-
 function cpDue() {
   const m = new Map();
   for (const v of state.cpUnpaid ?? []) {
@@ -1759,7 +1753,7 @@ function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
   const closed = (c) => cpState(c.status)[1] === 'is-attention';
-  const year = cpYear();
+  const yearTotal = (c) => state.cpSales.get(c.id)?.yearTotal ?? 0;
   const due = cpDue();
   const late = (c) => !!due.get(c.id)?.late;
   const chip = state.cpChip;
@@ -1768,7 +1762,7 @@ function cpsView() {
   const list = state.cps.filter((c) => cpMatches(c, q) && CHIP_TEST[chip](c));
   if (sort === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   else if (sort === 'added') list.sort((a, b) => b.addedSeq - a.addedSeq);
-  else if (sort === 'big') list.sort((a, b) => (year.get(b.name) ?? 0) - (year.get(a.name) ?? 0) || a.name.localeCompare(b.name, 'ko'));
+  else if (sort === 'big') list.sort((a, b) => yearTotal(b) - yearTotal(a) || a.name.localeCompare(b.name, 'ko'));
   else list.sort((a, b) => (b.lastIssuedOn ?? '').localeCompare(a.lastIssuedOn ?? '') || a.name.localeCompare(b.name, 'ko'));
   const sel = list.find((c) => c.id === state.cpSel) ?? list[0] ?? null;
   const count = (k) => state.cps.filter(CHIP_TEST[k]).length;
@@ -1780,7 +1774,7 @@ function cpsView() {
     if (g && g !== prev) rows.push(h('span', { class: 'ls-head', role: 'presentation' }, g));
     prev = g;
     const [st, stCls] = cpState(c.status);
-    const end = sort === 'big' ? bigWon(year.get(c.name) ?? 0) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
+    const end = sort === 'big' ? bigWon(yearTotal(c)) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
     rows.push(
       h(
         'button',
@@ -1824,19 +1818,16 @@ function cpsView() {
 }
 
 function cpCard(c, due) {
-  const year = String(state.today.getFullYear());
-  const month = thisMonth();
-  const mine = (state.issued ?? []).filter((x) => x.kind === 'issued' && x.who === c.name).sort((a, b) => (b.day ?? '').localeCompare(a.day ?? ''));
-  const thisYear = mine.filter((x) => x.day?.startsWith(year));
+  const sales = state.cpSales.get(c.id) ?? { monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
   const [st, stCls] = cpState(c.status);
-  const docOf = (x) => x.documentId ?? state.docs.find((d) => d.runId === x.runId)?.id ?? null;
-  const shown = mine.slice(0, 8);
+  const runOf = (x) => (x.runId ? (state.issued ?? []).find((i) => i.runId === x.runId) : null);
+  const docOf = (x) => (x.runId ? (runOf(x)?.documentId ?? state.docs.find((d) => d.runId === x.runId)?.id ?? null) : null);
   const invRow = (x) => {
-    const open = state.cpInv === x.runId;
+    const open = state.cpInv === x.id;
     return [
       h(
         'button',
-        { type: 'button', class: `ls-line${open ? ' is-open' : ''}`, 'aria-expanded': String(open), 'data-cp-issued': x.runId, onclick: () => ((state.cpInv = open ? null : x.runId), render()) },
+        { type: 'button', class: `ls-line${open ? ' is-open' : ''}`, 'aria-expanded': String(open), 'data-cp-issued': x.id, onclick: () => ((state.cpInv = open ? null : x.id), render()) },
         h('span', {}, mdKo(x.day)),
         h('span', { class: 'is-num' }, x.total != null ? bigWon(x.total) : ''),
         icon('chevron'),
@@ -1849,7 +1840,7 @@ function cpCard(c, due) {
               ['공급가액', x.supply != null ? bigWon(x.supply) : null],
               ['부가세', x.tax != null ? bigWon(x.tax) : null],
               ['승인번호', x.approvalNo, { mono: true }],
-              ['받는 곳 메일', x.mail ? MAIL_TEXT[x.mail] : null],
+              ['받는 곳 메일', runOf(x)?.mail ? MAIL_TEXT[runOf(x).mail] : null],
             ]),
             docOf(x) ? h('div', { class: 'sx-actions' }, btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' })) : null,
           )
@@ -1870,16 +1861,16 @@ function cpCard(c, due) {
     h(
       'div',
       { class: 'ls-figs' },
-      h('div', {}, h('span', {}, '이번 달 발급'), h('b', {}, `${mine.filter((x) => x.day?.startsWith(month)).length}건`)),
-      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, bigWon(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)) || '0원')),
+      h('div', {}, h('span', {}, '이번 달 발급'), h('b', {}, `${sales.monthCount}건`)),
+      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, bigWon(sales.yearTotal) || '0원')),
       due?.left ? h('div', { 'data-cp-due': '' }, h('span', {}, '받을 돈'), h('b', { class: due.late ? 'is-attention' : null }, bigWon(due.left), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))) : null,
     ),
     h(
       'div',
       { class: 'ls-sub' },
       h('h3', {}, '발급한 세금계산서'),
-      shown.length ? shown.flatMap(invRow) : h('p', { class: 'ls-none' }, icon('receipt'), '아직 발급한 계산서가 없어요.'),
-      thisYear.length ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${thisYear.length}건`), h('span', { class: 'is-num' }, bigWon(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)))) : null,
+      sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'ls-none' }, icon('receipt'), '아직 발급한 계산서가 없어요.'),
+      sales.yearCount ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${sales.yearCount}건`), h('span', { class: 'is-num' }, bigWon(sales.yearTotal))) : null,
     ),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), '', { 'data-act': 'cp-edit' })),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
@@ -2639,13 +2630,20 @@ async function go(v) {
       })
       .catch(() => {});
   }
-  if (v === 'cps' && state.profile === 'business')
+  if (v === 'cps' && state.profile === 'business') {
     call('bank.overview')
       .then((o) => {
         state.cpUnpaid = Array.isArray(o?.unpaid) ? o.unpaid : [];
         if (state.view === 'cps') render();
       })
       .catch(() => {});
+    call('bank.partnerSales')
+      .then((rows) => {
+        state.cpSales = new Map((Array.isArray(rows) ? rows : []).map((x) => [x.counterpartyId, x]));
+        if (state.view === 'cps') render();
+      })
+      .catch(() => {});
+  }
   if (v === 'cps' || v === 'bank') {
     render();
     await loadCps();
