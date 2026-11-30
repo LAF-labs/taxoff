@@ -54,6 +54,7 @@ const FRAME_MAX = 12;
 const CHIP_CP_MAX = 8;
 const RESULTS_MAX = 40;
 const PHONE_LOG_MAX = 600;
+const PHONE_ARCHIVE_PAGE = 200;
 const NAME_MAX = 40;
 
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
@@ -158,6 +159,7 @@ export interface PhoneDraft {
 export interface PhoneChatPorts {
   model: PhoneModel;
   store: { load(): Promise<string | null>; save(data: string): Promise<void> };
+  archive: { load(page: number): Promise<string | null>; save(page: number, data: string): Promise<void> };
   copy(): PhoneCopy | null;
   now(): number;
   newId(): string;
@@ -199,6 +201,7 @@ interface State {
   v: 1;
   seq: number;
   phone: ChatMessage[];
+  archived: number;
   fold: { summary: MaskedText | null; upto: string } | null;
   drafts: PhoneDraft[];
 }
@@ -277,7 +280,7 @@ function messageOf(v: unknown): ChatMessage | null {
   return { id: m.id, at: m.at, from: m.from, text: m.text, ...(m.ctx ? { ctx: m.ctx } : {}), ...(m.kind ? { kind: m.kind } : {}), ...(m.from === 'user' && isReaction(m.reaction) ? { reaction: m.reaction } : {}), ...(m.from === 'user' && typeof m.replyTo === 'string' ? { replyTo: m.replyTo } : {}), ...(m.hidden === true ? { hidden: true as const } : {}) };
 }
 
-const emptyState = (): State => ({ v: 1, seq: 0, phone: [], fold: null, drafts: [] });
+const emptyState = (): State => ({ v: 1, seq: 0, phone: [], archived: 0, fold: null, drafts: [] });
 
 /** 사본 → 가림 사전 레코드(PC 엔진 register와 같은 범위: 거래처 상호·대표자·이메일·사업자번호, 내 사업장 상호·대표자·사업자번호) */
 export function copyRecords(copy: PhoneCopy | null): ChatRecord[] {
@@ -313,6 +316,16 @@ export class PhoneChat {
 
   messages(): Promise<ChatMessage[]> {
     return this.queue(async () => (await this.load()).phone.map((m) => ({ ...m })));
+  }
+
+  archivedPages(): Promise<number> {
+    return this.queue(async () => (await this.load()).archived);
+  }
+
+  async archivedPage(page: number): Promise<ChatMessage[]> {
+    const raw = await this.ports.archive.load(page);
+    const v: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(v) ? v.map(messageOf).filter((m): m is ChatMessage => m !== null) : [];
   }
 
   subscribe(f: () => void): () => void {
@@ -361,7 +374,7 @@ export class PhoneChat {
     try {
       const raw = await this.ports.store.load();
       const v = raw ? (JSON.parse(raw) as Partial<State>) : null;
-      if (v && v.v === 1 && Number.isSafeInteger(v.seq) && Array.isArray(v.phone) && Array.isArray(v.drafts)) st = { v: 1, seq: v.seq!, phone: v.phone.map(messageOf).filter((m): m is ChatMessage => m !== null), fold: v.fold ?? null, drafts: v.drafts };
+      if (v && v.v === 1 && Number.isSafeInteger(v.seq) && Array.isArray(v.phone) && Array.isArray(v.drafts)) st = { v: 1, seq: v.seq!, phone: v.phone.map(messageOf).filter((m): m is ChatMessage => m !== null), archived: Number.isSafeInteger(v.archived) ? v.archived! : 0, fold: v.fold ?? null, drafts: v.drafts };
     } catch {
       // 읽지 못하면 빈 상태로 시작한다(봉인이 풀리지 않는 기기 등)
     }
@@ -370,7 +383,11 @@ export class PhoneChat {
   }
 
   private async save(st: State): Promise<void> {
-    if (st.phone.length > PHONE_LOG_MAX) st.phone.splice(0, st.phone.length - PHONE_LOG_MAX);
+    while (st.phone.length > PHONE_LOG_MAX) {
+      await this.ports.archive.save(st.archived, JSON.stringify(st.phone.slice(0, PHONE_ARCHIVE_PAGE)));
+      st.phone.splice(0, PHONE_ARCHIVE_PAGE);
+      st.archived++;
+    }
     if (st.drafts.length > 200) st.drafts = st.drafts.filter((d) => d.state !== 'discarded').slice(-200);
     await this.ports.store.save(JSON.stringify(st));
     for (const f of this.listeners) {

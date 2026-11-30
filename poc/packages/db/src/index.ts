@@ -1,5 +1,6 @@
 export * from './amend-repo.ts';
 export * from './bulk-repo.ts';
+export * from './chat-log-repo.ts';
 export * from './bank-repo.ts';
 export * from './bizno.ts';
 export * from './bundle-repo.ts';
