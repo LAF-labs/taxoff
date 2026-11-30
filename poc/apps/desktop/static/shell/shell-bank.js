@@ -451,7 +451,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       doneHere > 0 ? h('p', { class: 'bank-done', 'data-bank-cpcard': g.key }, `${sd.doneWord} ${won(doneHere)}`) : h('span', { hidden: '', 'data-bank-cpcard': g.key }),
       h(
         'div',
-        { class: 'bank-cp-lines', role: 'list', 'aria-label': '계산서' },
+        { class: 'pg-lines', role: 'list', 'aria-label': '계산서' },
         listGroup('계산서', `${g.items.length}장`, true),
         ...shown.map((v) => listRow({ name: v.item ?? '품목 없음', sub: [md(v.writtenOn), stat(v)], end: won(v.remaining), onclick: () => select(v.id, true), attrs: { role: 'listitem', 'data-bank-row': v.id, 'data-bank-status': v.status } })),
       ),

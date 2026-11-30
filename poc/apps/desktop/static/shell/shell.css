@@ -376,6 +376,8 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .cp-row > .sx-val-btn { margin: 0; padding: 7px 12px; border-radius: var(--radius-md); background: var(--surface-tint); flex: 1; }
 .cp-row > .sx-val-btn:hover { background: var(--surface-sunken); }
 .ls-card .cp-row > .sx-val-btn { background: var(--canvas); }
+.cp-detail .cp-row > .sx-val-btn { flex: 1; margin: 0; padding: 10px 0; border-radius: 0; background: none; font-weight: 600; }
+.cp-detail .cp-row > .sx-val-btn:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
 .cp-bank { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
 .cp-bank .sx-panel-sec:not(:first-child) { margin-top: var(--space-2); }
 .cp-bank .sx-replies { margin-top: 0; }
@@ -1582,14 +1584,17 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .pg-acts .bank-basis { align-self: center; color: var(--ink-3); font-size: 14px; line-height: 20px; }
 .pg-acts .bank-basis.is-attention { color: var(--attention); font-weight: 600; }
 .bank-done { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.bank-cp-lines { display: flex; flex-direction: column; }
-.bank-cp-lines .pg-group { margin-inline: 0; }
-.bank-cp-lines .pg-row { padding-inline: 0; border-radius: 0; }
-.bank-cp-lines .pg-row:hover { background: none; }
-.bank-cp-lines .pg-row:hover .pg-row-name { text-decoration: underline; }
+.pg-lines { display: flex; flex-direction: column; }
+.pg-lines .pg-group { margin-inline: 0; }
+.pg-lines .pg-row { padding-inline: 0; border-radius: 0; }
+.pg-lines .pg-row:hover { background: none; }
+.pg-lines .pg-row:hover .pg-row-name { text-decoration: underline; }
 .pg-detail > .sx-btn-text { align-self: flex-start; }
 .pg-detail .pg-group { margin-inline: 0; }
 .pg-detail .pg-none { padding-inline: 0; }
-.cp-detail [data-cp-due] .sx-btn-text { margin-left: 10px; font-size: 13px; }
-.cp-detail .ls-line { padding-inline: 0; }
 .cp-detail .cp-bank .sx-panel-sec { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); }
+.pg-line-more { display: grid; gap: 8px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.pg-line-more .sx-btn-text { justify-self: start; }
+.pg-lines .pg-row.is-on { background: none; }
+.pg-val-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pg-val-btn:hover { text-decoration: underline; text-underline-offset: 3px; }

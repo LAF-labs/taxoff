@@ -1835,24 +1835,18 @@ function cpCard(c, due) {
   const invRow = (x) => {
     const open = state.cpInv === x.id;
     return [
-      h(
-        'button',
-        { type: 'button', class: `ls-line${open ? ' is-open' : ''}`, 'aria-expanded': String(open), 'data-cp-issued': x.id, onclick: () => ((state.cpInv = open ? null : x.id), render()) },
-        h('span', {}, mdKo(x.day)),
-        h('span', { class: 'is-num' }, x.total != null ? bigWon(x.total) : ''),
-        icon('chevron'),
-      ),
+      listRow({ name: mdKo(x.day), end: x.total != null ? bigWon(x.total) : '', on: open, onclick: () => ((state.cpInv = open ? null : x.id), render()), attrs: { 'aria-expanded': String(open), 'data-cp-issued': x.id } }),
       open
         ? h(
             'div',
-            { class: 'ls-line-more' },
+            { class: 'pg-line-more' },
             kv([
               ['공급가액', x.supply != null ? bigWon(x.supply) : null],
               ['부가세', x.tax != null ? bigWon(x.tax) : null],
-              ['승인번호', x.approvalNo, { mono: true }],
+              ['승인번호', x.approvalNo],
               ['받는 곳 메일', runOf(x)?.mail ? MAIL_TEXT[runOf(x).mail] : null],
             ]),
-            docOf(x) ? h('div', { class: 'sx-actions' }, btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' })) : null,
+            docOf(x) ? btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' }) : null,
           )
         : null,
     ];
@@ -1863,17 +1857,17 @@ function cpCard(c, due) {
     detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급 ${sales.yearCount}장`, !!stCls),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
-      ['사업자번호', fmtBiz(c.bizNo), { mono: true, copy: () => act.copy(fmtBiz(c.bizNo)) }],
+      ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
       ['전화번호', c.phone],
       ['받는 메일', c.email],
       ['품목', c.item],
       ['이번 달 발급', `${sales.monthCount}건`],
-      due?.left ? ['받을 돈', h('span', { 'data-cp-due': '' }, h('span', { class: due.late ? 'is-attention' : null }, bigWon(due.left)), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))] : null,
+      due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => go('bank') }, bigWon(due.left)), { state: due.late ? 'attention' : null }] : null,
     ].filter((r) => r && r[1])),
     h(
       'div',
-      { class: 'ls-sub cp-issued' },
+      { class: 'pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
       listGroup('발급한 세금계산서', sales.yearCount ? `올해 ${sales.yearCount}장` : '', true),
       sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.'),
     ),
