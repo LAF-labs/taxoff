@@ -234,11 +234,12 @@ async function main() {
   await until('code', async () => js<boolean>(`!!document.querySelector('.acct-code')`));
   await type('.acct-code', '123456');
   check('로그인 끝: 연결된 폰 0대', await until('signed in', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '0'`)));
+  check('폰이 없으면 왼쪽 줄에 [폰 연결]', await until('rail pair', async () => js<boolean>(`!!document.querySelector('#rail [data-act=rail-pair]')`)));
 
   const windowsBefore = BrowserWindow.getAllWindows().length;
-  const step = () => js<string>(`document.querySelector('.pair-panel')?.dataset.pair ?? document.querySelector('[data-pair]')?.dataset.pair ?? ''`);
+  const step = () => js<string>(`document.querySelector('#modal [data-pair-modal]')?.dataset.pairModal ?? document.querySelector('[data-pair]')?.dataset.pair ?? ''`);
   await press('[data-act=pair-open]');
-  check('QR 단계(main이 만든 SVG data URL 이미지, 설정 화면 안)', await until('qr', async () => (await step()) === 'waiting_phone' && (await js<boolean>(`(() => { const i = document.querySelector('.pair-panel img.pair-qr-img'); return !!i && i.complete && i.naturalWidth > 0 && i.src.startsWith('data:image/svg+xml;base64,'); })()`))));
+  check('QR 단계(main이 만든 SVG data URL 이미지, 메인 창 안 모달)', await until('qr', async () => (await step()) === 'waiting_phone' && (await js<boolean>(`(() => { const i = document.querySelector('.pair-panel img.pair-qr-img'); return !!i && i.complete && i.naturalWidth > 0 && i.src.startsWith('data:image/svg+xml;base64,'); })()`))));
   check('따로 창이 뜨지 않는다', BrowserWindow.getAllWindows().length === windowsBefore);
   check('QR이 떠 있는 동안 창은 화면 캡처에서 가린다', S.win.isContentProtected());
   check('연결 칸에 SVG 요소를 넣지 않는다(이미지로만)', (await js<number>(`document.querySelectorAll('.pair-panel svg').length`)) === 0);
@@ -248,11 +249,11 @@ async function main() {
   check('그려진 QR을 다시 읽는다', !!qrText && qrText.length > 20);
   check('셸 렌더러에는 QR 글자가 없다(이미지만)', !!qrText && !(await js<string>(`document.documentElement.outerHTML`)).includes(qrText!));
 
-  await press('[data-act=pair-cancel]');
-  check('[취소]: 쉬는 자리로', await until('cancel', async () => (await step()) === 'idle' && !(await js<boolean>(`!!document.querySelector('.pair-panel')`))));
+  await press('[data-act=pair-close]');
+  check('[닫기]: 쉬는 자리로', await until('cancel', async () => (await step()) === 'idle' && !(await js<boolean>(`!!document.querySelector('.pair-panel')`))));
   check('취소하면 화면 캡처 가림을 푼다', !S.win.isContentProtected());
-  await press('[data-act=pair-open]');
-  check('다시 [폰 연결]: 새 QR', await until('qr2', async () => (await step()) === 'waiting_phone'));
+  await press('#rail [data-act=rail-pair]');
+  check('왼쪽 줄 [폰 연결]도 같은 QR 모달', await until('qr2', async () => (await step()) === 'waiting_phone' && (await js<boolean>(`!!document.querySelector('#modal [data-pair-modal] img.pair-qr-img')`))));
   const px2 = await js<{ w: number; d: number[] }>(`(() => { const i = document.querySelector('.pair-panel img.pair-qr-img'); const n = 400; const c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.imageSmoothingEnabled = false; g.drawImage(i, 0, 0, n, n); return { w: n, d: Array.from(g.getImageData(0, 0, n, n).data) }; })()`);
   const qrText2 = jsQR(Uint8ClampedArray.from(px2.d), px2.w, px2.w)?.data ?? null;
   check('새 QR은 앞 QR과 다르다', !!qrText2 && qrText2 !== qrText);
@@ -273,13 +274,14 @@ async function main() {
   check('틀린 6자리: 칸이 흔들리고 한 줄 안내(남은 횟수), 칸은 비우고 첫 칸에', await until('wrong', async () => (await js<string>(`document.querySelector('[data-pair-error]')?.dataset.pairError ?? ''`)) === 'pair.sas_wrong' && (await js<string>(`document.querySelector('[data-pair-error]').textContent`)).includes('2번 더') && (await js<boolean>(`!!document.querySelector('.sas-boxes.is-wrong') && [...document.querySelectorAll('.sas-box')].every((b) => b.value === '') && document.activeElement?.dataset.sasI === '0'`))));
   check('남은 시간 표시', /^남은 시간 \d:\d\d$/.test(await js<string>(`document.querySelector('[data-pair-left]')?.textContent ?? ''`)));
   await typeKeys('.sas-box', phone.sas!);
-  check('모달이 연결됐어요로', await until('paired', async () => (await step()) === 'paired' && (await js<string>(`document.querySelector('[data-pair-done]')?.textContent ?? ''`)) === '연결됐어요'));
+  check('모달이 연결됐어요로', await until('paired', async () => (await step()) === 'paired' && (await js<string>(`document.querySelector('[data-pair-done]')?.textContent ?? ''`)) === '폰과 연결됐어요'));
   check('연결을 마치면 화면 캡처 가림을 푼다', !S.win.isContentProtected());
   const m = await run;
   check('폰: 계정 서비스 서명 acctClaim 검증 → 저장 전 확인 화면에 계정 이메일', m?.identity.account.email === EMAIL, phone.failure);
   check('폰: 같은 AIK', !!m && b64(m.aikPub) === (await import('node:fs')).readFileSync(path.join(S.fixture!.root, 'userData', 'remote-identity.json'), 'utf8').match(/"aikPub":"([^"]+)"/)![1]);
   check('PC 7단계 순서(룸(취소한 첫 QR, 새 QR) → 대리 등록 → 목록 → 우편함 → acctClaim)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['code', 'room', 'room', 'enroll', 'devlist', 'mailbox', 'claim']), calls);
   check('셸 계정 줄: 연결된 폰 1대', await until('phones 1', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '1'`)));
+  check('연결하면 왼쪽 줄 [폰 연결]이 사라진다', await until('rail pair gone', async () => js<boolean>(`!document.querySelector('#rail [data-act=rail-pair]')`)));
   await press('[data-act=pair-close]');
   check('[닫기]: 쉬는 자리([폰 연결])로', await until('closed', async () => (await step()) === 'idle' && (await js<boolean>(`!!document.querySelector('[data-act=pair-open]')`))));
   check('끝까지 따로 창 없음', BrowserWindow.getAllWindows().length === windowsBefore);

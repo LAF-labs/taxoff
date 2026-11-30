@@ -224,7 +224,8 @@ export class PhoneGateway implements PhoneModel {
     if (!wasMinted(req.text)) return null;
     const r = await this.call('POST', '/v1/decide', { bundleId: CHAT_ROUTE_BUNDLE.id, bundleDigest: CHAT_ROUTE_BUNDLE.digest, input: req.text, runToken: req.runToken });
     if (!r.ok) {
-      if (phoneErrorOf(r.error).tokenInvalid) throw new PhoneChatError('chat.unavailable');
+      const e = phoneErrorOf(r.error);
+      if (e.tokenInvalid) throw new PhoneChatError(e.code);
       return null;
     }
     return isObj(r.value) ? routeAnswersOf(r.value.answers) : null;
