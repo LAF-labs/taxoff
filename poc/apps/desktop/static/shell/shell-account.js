@@ -55,7 +55,7 @@ function codeField(ctx, busy, onFull, onChange = () => {}) {
   const { draft } = ctx;
   const code = (draft.code ?? '').replace(/\D/g, '').slice(0, 6);
   const cells = h('div', { class: 'acct-cells', 'aria-hidden': 'true' }, ...Array.from({ length: 6 }, (_, i) => h('span', { class: `acct-cell${i === Math.min(code.length, 5) ? ' is-at' : ''}` }, code[i] ?? '')));
-  const i = h('input', { class: 'acct-code-in acct-code', inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', 'aria-label': '숫자 6자리', 'aria-describedby': 'acct-to' });
+  const i = h('input', { class: 'acct-code-in acct-code', inputmode: 'numeric', autocomplete: 'one-time-code', 'aria-label': '숫자 6자리', 'aria-describedby': 'acct-to' });
   i.value = code;
   i.addEventListener('input', () => {
     draft.code = i.value.replace(/\D/g, '').slice(0, 6);

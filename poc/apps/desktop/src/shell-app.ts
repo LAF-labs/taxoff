@@ -1856,7 +1856,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const stayAwake = new StayAwake(powerSaveBlocker, (on) => log.event('main.phone_stay_awake', { on }));
   const pairedPhones = () => phoneLink?.list().length ?? 0;
-  const syncAwake = () => stayAwake.set(shouldStayAwake({ phones: pairedPhones(), onBattery: powerMonitor.isOnBatteryPower() }));
+  const syncAwake = () => {
+    const n = pairedPhones();
+    stayAwake.set(shouldStayAwake({ phones: n, onBattery: powerMonitor.isOnBatteryPower() }));
+    send({ type: 'phones', paired: n > 0 });
+  };
   let quitting = false;
   let backgroundNoted = false;
   const onBeforeQuit = (e?: { preventDefault?: () => void }) => {
@@ -2250,6 +2254,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       update: updater?.ready() === true,
       past: await pastNow(),
       onboarding: await onbView(),
+      phonePaired: pairedPhones() > 0,
       profileEdits: editLog.list(),
       authReopen: !!onb,
     }),
@@ -2683,7 +2688,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return lockHost.view();
     },
     'lock.emailCode': async (p) => {
-      needGesture(3_000);
+      needTyping(3_000);
       await lockHost.finishEmail(p.code);
       return lockHost.view();
     },
