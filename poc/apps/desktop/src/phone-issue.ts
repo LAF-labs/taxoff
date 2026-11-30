@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { certChoices, certDocByCode, certInputsFor, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
-import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, ulid, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
+import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
 
@@ -137,6 +137,8 @@ export interface PhoneIssuePorts {
   /** 폰이 보낸 거래처 넣기, 고치기(ADR-066). 저장한 거래처 ID, 고칠 거래처가 없으면 'unknown', 값이 맞지 않으면 'invalid'. */
   putCounterparty?: (s: PhoneCounterpartySave) => Promise<string | 'unknown' | 'invalid'>;
   createDraft: (cp: Counterparty, supply: number, item: string) => RunView;
+  /** 폰에서 바꾼 금액 부가세 기본값(prefs.v1). 저장한 뒤 바뀐 사본이 폰에 간다. */
+  setVatDefault?: (vat: VatDefault) => Promise<void>;
   /** 폰이 고른 수정세금계산서(ADR-058 결정 8): 승인번호로 당초분을 찾아 사유와 값을 채운 수정 카드를 만든다. 당초분이 없으면 null. */
   createAmend?: (r: PhoneAmendRequest) => Promise<RunView | null>;
   createCert?: (code: CertCode, inputs: Record<string, string>) => RunView;
@@ -337,6 +339,12 @@ export class PhoneIssue {
   async #decide(pairId: string, body: CmdRunBody): Promise<CmdAckBody> {
     const reject = (reason: CmdRejectReason, runId?: string): CmdAckBody => ({ cmdId: body.cmdId, state: 'rejected', reason, ...(runId ? { runId } : {}) });
     if (body.playbookId === COUNTERPARTY_SAVE && this.#o.putCounterparty) return this.#save(body, reject);
+    if (body.playbookId === VAT_DEFAULT_PLAYBOOK && this.#o.setVatDefault) {
+      const vat = parseVatDefault(body.inputs);
+      if (!vat) return reject('input_invalid');
+      await this.#o.setVatDefault(vat);
+      return { cmdId: body.cmdId, state: 'saved' };
+    }
     if (body.playbookId === AMEND_PLAYBOOK && this.#o.createAmend) return this.#decideAmend(pairId, body, reject);
     if (CERT_PLAYBOOK.test(body.playbookId) && this.#o.createCert) return this.#decideCert(pairId, body, reject);
     if (body.playbookId !== ISSUE_PLAYBOOK) return reject('playbook_unavailable');
