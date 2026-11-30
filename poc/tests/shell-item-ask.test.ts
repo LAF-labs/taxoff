@@ -122,7 +122,7 @@ describe('카드에서 품목·받는 이메일 고치기, 품목 없이는 준�
   });
   it('그래도 엔진이 item_missing으로 멈추면 할 일을 말한다', () => {
     assert.match(NOTE.item_missing!, /품목/);
-    assert.match(NOTE.item_missing!, /거래처 화면에서 \[저장 품목\]을 넣거나/);
+    assert.match(NOTE.item_missing!, /거래처 화면에서 \[품목\]을 넣거나/);
     assert.match(NOTE.item_missing!, /다시 하면 품목을 물어볼게요/);
   });
 });
