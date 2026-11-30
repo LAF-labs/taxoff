@@ -46,7 +46,7 @@ if (mode === 'enter') {
   const msg = document.getElementById('msg');
   const inputs = Array.from({ length: 6 }, (_, i) => {
     const el = document.createElement('input');
-    Object.assign(el, { maxLength: 4, autocomplete: 'off', spellcheck: false });
+    Object.assign(el, { autocomplete: 'off', spellcheck: false });
     el.setAttribute('aria-label', `${i + 1}번째 묶음`);
     cells.append(el);
     return el;
@@ -54,18 +54,24 @@ if (mode === 'enter') {
   const clean = (s) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
   const full = () => inputs.map((x) => clean(x.value)).join('');
   const sync = () => (open.disabled = full().length !== 24);
+  const spread = (from, v) => {
+    const all = (inputs.slice(0, from).map((x) => clean(x.value)).join('') + v).slice(0, 24);
+    inputs.forEach((x, j) => (x.value = all.slice(j * 4, j * 4 + 4)));
+    inputs[Math.min(5, Math.floor(all.length / 4))].focus();
+    sync();
+  };
   inputs.forEach((el, i) => {
     el.addEventListener('input', () => {
       const v = clean(el.value);
-      if (v.length > 4) {
-        const all = (inputs.slice(0, i).map((x) => clean(x.value)).join('') + v).slice(0, 24);
-        inputs.forEach((x, j) => (x.value = all.slice(j * 4, j * 4 + 4)));
-        inputs[Math.min(5, Math.floor(all.length / 4))].focus();
-      } else {
-        el.value = v;
-        if (v.length === 4 && i < 5) inputs[i + 1].focus();
-      }
+      if (v.length > 4) return spread(i, v);
+      el.value = v;
+      if (v.length === 4 && i < 5) inputs[i + 1].focus();
       sync();
+    });
+    el.addEventListener('paste', (e) => {
+      const v = clean(e.clipboardData?.getData('text') ?? '');
+      e.preventDefault();
+      if (v) spread(v.length >= 24 ? 0 : i, v);
     });
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Backspace' && !el.value && i > 0) inputs[i - 1].focus();

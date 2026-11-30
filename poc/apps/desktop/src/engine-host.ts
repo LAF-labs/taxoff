@@ -4,6 +4,7 @@ import { MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityP
 import type { AttestRejectCode, AttestRequest, AttestWithdrawReason, GatePortMessage, GateRequest, LocalApproval, LocalAttestation } from '@sax/engine/gate';
 import type { EngineInit, EnginePortal } from '@sax/engine/protocol';
 import { wrapPort, type EventLog, type PortLike } from '@sax/platform';
+import type { CrashSink } from './crash-host.ts';
 import { childEnv } from './child-env.ts';
 import { authPortResponder, type GwAuthResult } from './gateway-auth.ts';
 import { isIssueLockMessage, issueLockResponder, type IssueLockResult } from './issue-lock-host.ts';
@@ -27,6 +28,7 @@ interface EngineHostOptions {
   embeddedBrowser?: boolean;
   /** 금고 프로세스 인자(맥 보안칩 도우미 경로 --touchid=). */
   vaultArgs?: string[];
+  crash?: CrashSink;
 }
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -112,7 +114,11 @@ export class EngineHost extends EventEmitter {
         else this.onReply(m);
       });
     });
-    this.ready.catch((e: Error) => opts.log.event('main.engine_fatal', { code: e.message.slice(0, 60).replace(/[^A-Za-z0-9_.:-]/g, '_') }));
+    this.ready.catch((e: Error) => {
+      const code = e.message.slice(0, 60).replace(/[^A-Za-z0-9_.:-]/g, '_');
+      opts.log.event('main.engine_fatal', { code });
+      if (!this.dead) opts.crash?.report('pc.engine.exit', null, `fatal:${code}`);
+    });
     const init: EngineInit & { appVersion?: string } = { t: 'init', root: opts.root, portal: opts.portal, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}) };
     this.engine.postMessage(init, [relay.port2, gate.port1, auth.port1]);
     this.engine.on('exit', (c) => this.exited('engine', c));
@@ -120,6 +126,7 @@ export class EngineHost extends EventEmitter {
 
   private exited(who: 'engine' | 'vault', code: number): void {
     this.opts.log.event(`main.${who}_exit`, { code });
+    if (this.dead === null) this.opts.crash?.report('pc.engine.exit', null, `${who}:${code}`);
     this.dead ??= `${who}_exit`;
     this.failReady?.(new Error(`${who}_exit`));
     if (who === 'vault') this.engine.kill();

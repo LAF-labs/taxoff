@@ -106,7 +106,7 @@ export function otherWayText(also, bank) {
 }
 
 const PHASE_TEXT = {
-  password: '금고 창에 공동인증서 비밀번호를 넣어 주세요.',
+  password: '새로 열린 창에 공동인증서 비밀번호를 넣어 주세요.',
   connecting: '은행에 연결하고 있어요.',
   next_banking: '기업 뱅킹으로도 연결해 보고 있어요.',
   accounts: '계좌 목록을 불러오고 있어요.',
@@ -349,7 +349,6 @@ export function createBankAuto(ctx) {
                       s.certs.map((c) => choice(s.certId === c.id, !c.usable, () => go({ certId: c.id }), h('span', { class: 'auth-name' }, c.owner), `${ymd(c.expiresOn)}까지${c.usable ? (c.issuance ? '  홈택스 발급에도 쓰는 인증서' : '') : c.why === 'expired' ? '  만료됨' : '  쓸 수 없어요'}`)),
                     ),
             h('div', { class: 'sx-actions' }, btn(`${b}에 연결`, connect, 'sx-btn-primary', { disabled: !s.certId, 'data-bank-next': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
-            foot('누르면 금고 창이 인증서 비밀번호를 물어요. 이 화면은 비밀번호를 받지 않아요.'),
           );
         }
         case 'working': {
@@ -374,7 +373,6 @@ export function createBankAuto(ctx) {
             input({ maxlength: '20', placeholder: '계좌번호', 'aria-label': '계좌번호', 'data-bank-withdraw': '', value: s.withdraw, oninput: (e) => (s.withdraw = e.target.value.replace(/[^\d-]/g, '')) }, connect),
             h('div', { class: 'sx-actions' }, btn('계속', connect, 'sx-btn-primary', { 'data-bank-withdraw-go': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
             otherWayText(s.also, s.bank) ? h('p', { class: 'ba-sub', 'data-bank-other-way': '' }, otherWayText(s.also, s.bank)) : null,
-            foot('누르면 금고 창이 인증서 비밀번호를 한 번 더 물어요.'),
           );
         case 'sms':
           return card(
@@ -413,12 +411,11 @@ export function createBankAuto(ctx) {
               'div',
               { class: 'ba-conn' },
               bankAv(st.bankName),
-              h('span', { class: 'ba-conn-main' }, h('b', {}, `${st.bankName || ''} 끝 ${st.last4 || ''}`), h('small', {}, [st.accountName, last ? `${last}에 가져왔어요` : '아직 가져오기 전이에요', typeof st.callsLeft === 'number' ? `오늘 ${st.callsLeft}번 더 가져올 수 있어요` : null].filter(Boolean).join('  '))),
+              h('span', { class: 'ba-conn-main' }, h('b', {}, `${st.bankName || ''} 끝 ${st.last4 || ''}`), h('small', {}, [st.accountName, last ? `${last}에 가져왔어요` : '아직 가져오기 전이에요'].filter(Boolean).join('  '))),
               h('span', { class: 'sx-chip is-done' }, '연결됨'),
             ),
             msgLine(),
             h('div', { class: 'sx-actions' }, btn('지금 가져오기', refresh, 'sx-btn-primary', { 'data-bank-refresh': '' }), bankLink(), btn('연결 끊기', disconnect, 'sx-btn-quiet', { 'data-bank-disconnect': '' })),
-            foot('가져올 때 금고 창이 비밀번호를 물어요. [이 PC에 기억]을 고르면 다음부터 묻지 않아요.'),
           );
         }
         case 'error': {

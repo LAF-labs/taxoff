@@ -94,10 +94,10 @@ describe('배선(main·렌더러)', () => {
     assert.doesNotMatch(chatPart, /interpret\(/);
     assert.match(send, /log\.event\('main\.chat', 'reply' in c \? \{ result: 'ok', kind: c\.reply\.kind, filtered: c\.reply\.filtered \?\? 'none', suggest: c\.reply\.suggest\.length \} : \{ result: c\.error \}\);/);
   });
-  it('렌더러: 답은 텍스트로, 칩은 입력창 채우기, 다시 시도는 retry일 때만. chat.respond는 렌더러 IPC 표에 없다', () => {
+  it('렌더러: 답은 텍스트로, 칩은 바로 보내기, 다시 시도는 retry일 때만. chat.respond는 렌더러 IPC 표에 없다', () => {
     const shell = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');
     assert.match(shell, /if \(r\.kind === 'chat'\) \{\s*const box = h\('div', \{ class: 'sx-app', 'data-chat-reply': r\.filtered \?\? '' \}, h\('p', \{\}, r\.text\)\);/);
-    assert.match(shell, /btn\(c\.label, \(\) => fillComposer\(c\.text\), '', \{ 'data-chat-suggest': c\.playbook \}\)/);
+    assert.match(shell, /btn\(c\.label, \(\) => sendPrompt\(c\.text\), '', \{ 'data-chat-suggest': c\.playbook \}\)/);
     assert.match(shell, /if \(r\.retry === false\) return;/);
     assert.doesNotMatch(shell, /innerHTML\s*=\s*r\./);
     const ipc = fs.readFileSync(new URL('../apps/desktop/src/ipc.ts', import.meta.url), 'utf8');

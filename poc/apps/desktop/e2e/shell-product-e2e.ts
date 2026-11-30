@@ -173,8 +173,8 @@ async function main() {
   const formOpen = await until('ask cp form', async () => js<boolean>(`!!document.querySelector('section[data-view=cps]') && !!document.querySelector('[data-panel-cp-edit=new] form')`), 5_000);
   await js(`(() => { const f = document.querySelector('[data-panel-cp-edit=new] form'); f.querySelector('[name=name]').value = '견본무품목상사'; f.querySelector('[name=bizNo]').value = '101-01-11113'; f.querySelector('[name=email]').value = 'noitem@gyeonbon-test.example'; })()`);
   await press('[data-panel-cp-edit=new] [data-act=cp-save]');
-  const back = await until('back to chat', async () => (await js<string>(`document.querySelector('#composer')?.value ?? ''`)) === '견본무품목상사', 8_000);
-  check('[거래처 추가] → 거래처 화면의 추가 폼 → [추가] → 대화로 돌아와 입력창에 그 이름(보내지 않음)', formOpen && back && (await runCount()) === 0, { formOpen, composer: await js<string>(`document.querySelector('#composer')?.value ?? ''`) });
+  const back = await until('back to chat', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '견본무품목상사', 8_000);
+  check('[거래처 추가] → 거래처 화면의 추가 폼 → [추가] → 대화로 돌아와 그 이름으로 바로 이어 간다(카드는 아직 없다)', formOpen && back && (await runCount()) === 0, { formOpen, me: await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`) });
   const saved = (await js<Array<{ id: string; name: string }>>(`window.sax.call('counterparties.list', {})`)).find((c) => c.name === '견본무품목상사');
   await say('견본무품목상사에 1000원 세금계산서 끊어 줘');
   check('품목 없는 거래처 → 카드 없이 "어떤 품목으로 발급할까요?"', !!saved?.id && (await until('ask item', async () => js<boolean>(`[...document.querySelectorAll('.sx-thread .sx-app')].pop()?.textContent.includes('어떤 품목으로 발급할까요') ?? false`))) && (await runCount()) === 0);
@@ -228,6 +228,8 @@ async function main() {
   await js(`document.querySelector('[data-set-tab=devices]').click()`);
   check('설정 > 계정: 로그인한 이메일과 [로그아웃]', await until('account card', async () => js<boolean>(`document.querySelector('[data-account-email]')?.textContent === 'owner@gyeonbon-test.example' && !!document.querySelector('[data-act=account-signout]')`), 10_000));
   await press('[data-act=account-signout]');
+  check('[로그아웃] → 확인 창', await until('signout confirm', async () => js<boolean>(`!!document.querySelector('[data-device-confirm=signout] [data-act=account-signout-go]')`), 5_000));
+  await press('[data-act=account-signout-go]');
   check('[로그아웃] → 닫을 수 없는 로그인 화면(이메일 칸은 채워져 있다)', await until('login again', async () => (await acctScreen()) === 'email' && js<boolean>(`document.querySelector('#app').inert && document.querySelector('.acct-email')?.value === 'owner@gyeonbon-test.example'`), 10_000));
   check('로그아웃 뒤 신원 파일이 없다', !existsSync(path.join(paths.userData, 'remote-identity.json')));
   check('로그아웃 뒤 대화는 main이 받지 않는다(account_required)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'account_required');
