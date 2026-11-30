@@ -595,8 +595,13 @@ export class Relay {
       case 'Network.webSocketWillSendHandshakeRequest':
         stripMessageHeaders(p.request as Json);
         return msg;
-      case 'Network.requestWillBeSent':
       case 'Fetch.requestPaused':
+        if (now.humanOnly) {
+          void this.conn.send('Fetch.continueRequest', { requestId: p.requestId }, msg.sessionId).catch(() => {});
+          return null;
+        }
+      // falls through
+      case 'Network.requestWillBeSent':
         if (this.commitGuard && (await this.commitBody(msg, t, p)) === 'drop') return null;
         stripMessageHeaders(p.request as Json);
         stripMessageHeaders(p.redirectResponse as Json);
