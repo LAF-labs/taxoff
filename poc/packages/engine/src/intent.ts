@@ -5,7 +5,7 @@ import type { Egress } from '@sax/net';
 import { CHAT_MAP_IDLE_MS, Redactor } from '@sax/redaction';
 import { Judge } from './l0/judge.ts';
 import { loadPromotions } from './l0/promotion.ts';
-import { CHAT_INPUT_MAX_BYTES, ChatError, chatRespond, chatSecretShaped, type ChatModel, type ChatReply } from './chat.ts';
+import { CHAT_INPUT_MAX_BYTES, ChatError, ChatScope, SCOPE_SPENT, chatRespond, chatSecretShaped, type ChatModel, type ChatReply } from './chat.ts';
 
 export const INTENT_BUNDLE = 'intent_route_v1';
 /** 입력창 문장 상한(계약 ≤ 2000자) */
@@ -41,7 +41,7 @@ export interface IntentResolverOptions {
 export class IntentResolver {
   private readonly db: Db;
   private readonly opts: IntentResolverOptions;
-  private session: { id: string; lastAt: number; token: RunToken | null } | null = null;
+  private session: { id: string; lastAt: number; scope: ChatScope } | null = null;
 
   constructor(db: Db, opts: IntentResolverOptions) {
     this.db = db;
@@ -73,16 +73,23 @@ export class IntentResolver {
       throw new ChatError('chat.unavailable');
     }
     if (Buffer.byteLength(input, 'utf8') > CHAT_INPUT_MAX_BYTES) throw new ChatError('chat.input_too_large');
+    const send = async () => {
+      let token: RunToken;
+      try {
+        token = await s.scope.runToken();
+      } catch {
+        throw new ChatError('chat.unavailable');
+      }
+      return chatRespond(chat, input, token, s.id);
+    };
     try {
-      s.token ??= await this.opts.model!.runToken(s.id);
-    } catch {
-      s.token = null;
-      throw new ChatError('chat.unavailable');
-    }
-    try {
-      return await chatRespond(chat, input, s.token, s.id);
+      return await send().catch((e: unknown) => {
+        if (!(e instanceof ChatError && e.code === 'chat.budget_exceeded')) throw e;
+        s.scope.renew();
+        return send();
+      });
     } catch (e) {
-      if (e instanceof ChatError && e.code === 'chat.unavailable') s.token = null;
+      if (e instanceof ChatError && e.code === 'chat.unavailable') s.scope.drop();
       throw e;
     }
   }
@@ -102,16 +109,19 @@ export class IntentResolver {
     if (Buffer.byteLength(input, 'utf8') > m.bundle.maxInputBytes) throw new IntentError('decide.unavailable');
     let r: DecideResult;
     try {
-      s.token ??= await m.runToken(s.id);
-      r = await m.judge.decide(INTENT_BUNDLE, { kind: 'intent', text }, input, s.token);
+      r = await m.judge.decide(INTENT_BUNDLE, { kind: 'intent', text }, input, await s.scope.runToken());
+      if (r.reason === SCOPE_SPENT) {
+        s.scope.renew();
+        r = await m.judge.decide(INTENT_BUNDLE, { kind: 'intent', text }, input, await s.scope.runToken());
+      }
     } catch {
-      s.token = null;
+      s.scope.drop();
       throw new IntentError('decide.unavailable');
     }
     return this.classify(r, m.bundle.playbooks, s);
   }
 
-  private classify(r: DecideResult, playbooks: readonly string[], s: { token: RunToken | null }): IntentResolution {
+  private classify(r: DecideResult, playbooks: readonly string[], s: { scope: ChatScope }): IntentResolution {
     const via = r.l0Only ? 'l0' : 'model';
     if (r.outcome === 'route') {
       const a = r.raw.playbook;
@@ -126,13 +136,13 @@ export class IntentResolver {
       return { outcome: 'refuse_advice', via: 'model' };
     }
     if (r.outcome === 'unknown' && r.reason && UNCERTAIN.has(r.reason)) return { outcome: 'unknown', via };
-    if (r.reason?.startsWith('gateway:')) s.token = null;
+    if (r.reason?.startsWith('gateway:')) s.scope.drop();
     throw new IntentError('decide.unavailable');
   }
 
   private chatSession() {
     const t = this.now();
-    if (!this.session || t - this.session.lastAt > CHAT_MAP_IDLE_MS) this.session = { id: `chat_${randomUUID()}`, lastAt: t, token: null };
+    if (!this.session || t - this.session.lastAt > CHAT_MAP_IDLE_MS) this.session = { id: `chat_${randomUUID()}`, lastAt: t, scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)) };
     this.session.lastAt = t;
     return this.session;
   }

@@ -373,7 +373,7 @@ const SCREEN = {
           : cta(btn('확인했어요', () => reply('ok'), 'sx-btn-primary', { 'data-onb': 'ok' })),
       ].filter(Boolean),
       right: art(
-        '대화창에 세금계산서 발급해 줘가 채워져 있어요',
+        '대화창에서 세금계산서 발급해 줘를 보내요',
         h(
           'div',
           { class: 'onb-win' },

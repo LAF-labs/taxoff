@@ -6,7 +6,6 @@ import {
   PHONE_FALLBACK_TEXT,
   PHONE_ASK_TEXT,
   PHONE_PREFIX_EST_TOKENS,
-  PHONE_SESSION_TURNS,
   PHONE_TURNS_MAX,
   PhoneChat,
   PhoneChatError,
@@ -356,9 +355,13 @@ describe('폰 대화: 도구와 카드', () => {
     assert.equal(b.kind === 'unavailable' && b.code, 'chat.subscription_required');
   });
 
-  it(`대화 세션은 ${PHONE_SESSION_TURNS}턴마다 새로 연다(게이트웨이 대화 예산 20에 닿기 전)`, async () => {
+  it('대화 범위는 게이트웨이가 예산을 다 썼다고 할 때만 바꾸고, 그 말은 새 범위로 한 번 더 보낸다', async () => {
     const t = rig();
-    for (let i = 0; i < PHONE_SESSION_TURNS + 1; i++) reply(await t.chat.send(`안녕 ${'가'.repeat(i + 1)}`));
+    for (let i = 0; i < 25; i++) reply(await t.chat.send(`안녕 ${'가'.repeat(i + 1)}`));
+    assert.equal(new Set(t.sessions).size, 1);
+    let spent = true;
+    t.setScript((_r, n) => (spent ? ((spent = false), { status: 'error', code: 'chat.budget_exceeded', tokenInvalid: true }) : say(n, 'smalltalk', '네.')));
+    reply(await t.chat.send('안녕'));
     assert.equal(new Set(t.sessions).size, 2);
   });
 });
