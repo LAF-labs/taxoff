@@ -149,6 +149,8 @@ export interface BankSummary {
   latestDay: string | null;
   stale: boolean;
   hasAccounts: boolean;
+  /** 마지막으로 홈택스 자료를 받은 시각(성공한 회차). 받은 적이 없으면 null */
+  hometaxAt: string | null;
   /** 통장으로 못 받은 것이 확인된 돈(못 받음, 일부 받음). 통장 기록 전이라 모르는 건(unknown)은 unconfirmed에 따로 센다 */
   unpaidCount: number;
   unpaidTotal: number;
@@ -1170,7 +1172,7 @@ export class BankService {
     const over = open.filter((v) => v.overdue).sort((a, b) => (a.dueIn ?? 0) - (b.dueIn ?? 0));
     const autoCount = this.db.prepare(`SELECT count(*) FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.removed_at IS NULL AND a.decided_by = 'auto'`).pluck().get(pid) as number;
     return {
-      today, latestDay, stale, hasAccounts: this.repo.accounts(pid).length > 0,
+      today, latestDay, stale, hasAccounts: this.repo.accounts(pid).length > 0, hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0),
@@ -1471,6 +1473,10 @@ export class BankService {
    * 장부 입력 하나(ADR-068 결정 10). 돈 흐름, 리포트, 폰 사본, 대화 도구가 모두 이것만 읽는다.
    * 맞춤(rematch)과 원장 옮기기를 먼저 해서 어느 화면이 먼저 열려도 같은 숫자다.
    */
+  private hometaxLastAt(pid: string): string | null {
+    return (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
+  }
+
   ledgerInput(pid: string): ReportInput {
     this.rematch(pid);
     this.backfillLedgerItems(pid);
@@ -1541,7 +1547,7 @@ export class BankService {
     const hometax = rows<{ kind: HometaxKind; from: string; to: string; at: string }>(
       'SELECT kind, range_from AS "from", range_to AS "to", finished_at AS at FROM hometax_syncs WHERE profile_id = ? AND code IS NULL',
     ).flatMap((h) => settle(h.kind, [h]).map((r) => ({ kind: h.kind, ...r })));
-    const hometaxLastAt = (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
+    const hometaxLastAt = this.hometaxLastAt(pid);
     const kind = bizNoKind(profile?.bizNo);
     const corporate = !!profile?.corpNo || kind === 'corporate';
     return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };

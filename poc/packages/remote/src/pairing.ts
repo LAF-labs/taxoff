@@ -424,7 +424,8 @@ export class MobilePairing {
     if (!desk) return 'desktop_unknown';
     if (!verifyKv(desk.signPub, fromB64Strict(b.kvPub), b.kvSig)) return 'pair_ok_invalid';
     this.#desktop = { deviceId: desk.deviceId, Vd: desk.signPub };
-    this.newDesktopWarning = this.#now() - desk.registeredAt < NEW_DESKTOP_WARN_MS;
+    const isNew = (d: { registeredAt: number }) => this.#now() - d.registeredAt < NEW_DESKTOP_WARN_MS;
+    this.newDesktopWarning = isNew(desk) && chk.devices.some((d) => d.role === 'desktop' && d.deviceId !== desk.deviceId && !isNew(d));
     return true;
   }
 }

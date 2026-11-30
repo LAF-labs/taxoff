@@ -523,6 +523,11 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       kv([comparable === false ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}], average(d, total)]),
     );
 
+  const vatWaiting = (v) => [
+    h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, '아직 계산하지 못했어요'), h('span', {}, v.waiting.length ? `${v.waiting.map((m) => `${monthNo(m)}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '세금계산서 세액을 다 읽지 못했어요')),
+    v.waiting.length && !s.sync ? h('div', { class: 'sx-actions' }, btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-vat-sync', disabled: s.syncing ? true : null })) : null,
+  ];
+
   function vatCard(d) {
     const v = d.vat;
     const due = v.due;
@@ -532,12 +537,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     return cardWith(
       h('span', { class: 'rp-title-i' }, `부가세 ${v.half}기${v.final === false ? ' 예정' : ''}`, info),
       h('span', { class: 'rp-due' }, md(v.deadline), left >= 0 ? h('span', { class: `rp-dday${left <= 14 ? ' is-near' : ''}` }, left ? `D-${left}` : 'D-DAY') : null),
-      h('span', { class: 'rp-strong' }, due !== null && due >= 0 ? `${won(due)} 낼 것 같아요` : due !== null ? `${won(-due)} 돌려받을 것 같아요` : v.saleAll !== null ? `매출 부가세 ${won(v.saleAll)}` : '확인 못 함'),
-      h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill),
-      kv([
-        ['매출 부가세', v.saleAll === null ? '확인 못 함' : won(v.saleAll), v.saleAll === null ? { state: 'unknown' } : {}],
-        ['매입 부가세', v.purchaseAll === null ? '확인 못 함' : won(v.purchaseAll), v.purchaseAll === null ? { state: 'unknown' } : {}],
-      ]),
+      ...(v.saleAll === null ? vatWaiting(v) : [h('span', { class: 'rp-strong' }, due !== null && due >= 0 ? `${won(due)} 낼 것 같아요` : due !== null ? `${won(-due)} 돌려받을 것 같아요` : `매출 부가세 ${won(v.saleAll)}`), h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill)]),
+      v.saleAll === null && v.purchaseAll === null ? null : kv([v.saleAll === null ? null : ['매출 부가세', won(v.saleAll)], v.purchaseAll === null ? null : ['매입 부가세', won(v.purchaseAll)]]),
     );
   }
 

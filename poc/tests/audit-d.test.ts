@@ -424,7 +424,7 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     assert.equal(runs.get(d.run.id)!.retry, undefined);
   });
 
-  it('확장 감지 거절: 진행 중 카드에 고정 문장과 retry, 발급 없이 끝난 카드만 [다시 시도](입력창 채우기만, [지난번과 같게]와 같은 길)', async () => {
+  it('확장 감지 거절: 진행 중 카드에 고정 문장과 retry, 발급 없이 끝난 카드만 [다시 시도](같은 요청을 바로 보냄, [지난번과 같게]와 같은 길)', async () => {
     const host = new FakeHost();
     const runs = new ShellRuns(host, { counterparties: () => CPS, auth: () => '' });
     const d = interpret('A상사에 10만원 세금계산서', null, 'business', runs);
@@ -439,6 +439,6 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     assert.ok(views.includes("if (run.retry && !run.result && !run.inDoubt && (st === 'stopped' || st === 'attention')) {"));
     assert.ok(views.includes("btn('다시 시도', () => act.again(run), 'sx-btn-primary', { 'data-act': 'retry' })"));
     const shell = fs.readFileSync(path.join(root, 'apps/desktop/static/shell/shell.js'), 'utf8');
-    assert.match(shell, /again: \(run\) => \{\n(?:\s+\/\/[^\n]*\n)?\s+if \(run\.cert\) return act\.restart\(run\.id\);\n\s+state\.vat = run\.vat;[^\n]*\n\s+fillComposer\(/);
+    assert.match(shell, /again: \(run\) => \{\n(?:\s+\/\/[^\n]*\n)?\s+if \(run\.cert\) return act\.restart\(run\.id\);\n\s+state\.vat = run\.vat;[^\n]*\n\s+sendPrompt\(/);
   });
 });
