@@ -32,7 +32,7 @@ describe('H-01 승인 경계(ADR-021)', () => {
     const onGate = between(src, "runs.on('gate',", 'const g24Doc');
     assert.ok(onGate.includes('bar.open(req, gr?.auth, offer)') && onGate.includes("o.decision === 'approve'") && onGate.includes('host.answerGate(approval)') && onGate.includes('await sendApproval(o.approval)'));
     assert.equal(count(onGate, 'issueLocalApproval('), 3);
-    assert.ok(between(onGate, "if (req.docType === 'cert') {", 'runs.batchAutoApprove').includes("if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');\n      return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);"));
+    assert.ok(between(onGate, "if (req.docType === 'cert' || req.docType === 'gov24') {", 'runs.batchAutoApprove').includes("if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');\n      return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);"));
     assert.ok(between(onGate, '.offer(runId, req, {', 'deny: async').includes("await sendApproval(issueLocalApproval(key, req, 'remote+px'), REMOTE_APPROVED_NOTE);"));
     assert.equal(count(src, "'remote+px'"), 1);
     assert.ok(onGate.includes('if (offer && o.batch === offer.count && !runs.batchApproved(runId, offer)) send({ type: \'say\', text: BATCH_CHANGED_NOTE });'));

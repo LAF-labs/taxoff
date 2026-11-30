@@ -201,8 +201,9 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       artifact: (bytes, o) => data!.documents.importRunArtifact(bytes, o),
     });
     const secret = { vault, targetId: () => slot.current?.targetId ?? '' };
+    const packagePortals = ir ? [GOV24_PORTAL] : [];
     runs = new RunService({
-      db, data, ledgerKey, portal, ...(ir ? { packagePortals: [GOV24_PORTAL] } : {}), engine: ir ? 'ir' : 'h01',
+      db, data, ledgerKey, portal, packagePortals, engine: ir ? 'ir' : 'h01',
       ...(ir && registry ? { irSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.h01, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? {
         certSource: (id: string) => PRODUCT_CERT_IDS.includes(id)
