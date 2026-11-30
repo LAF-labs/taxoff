@@ -66,6 +66,7 @@ export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; pa
   { name: 'issueLock.renew', method: 'POST', path: /^\/v1\/issue-lock\/renew$/ },
   { name: 'issueLock.release', method: 'POST', path: /^\/v1\/issue-lock\/release$/ },
   { name: 'push.wake', method: 'POST', path: /^\/v1\/wake$/ },
+  { name: 'crashReports', method: 'POST', path: /^\/v1\/crash-reports$/ },
   { name: 'invoiceMail', method: 'POST', path: /^\/v1\/invoice-mail$/, maxBody: CLOUD_INVOICE_MAIL_MAX_BODY },
   { name: 'share.put', method: 'PUT', path: new RegExp(`^/v1/share/rows/${ID22}$`) },
   { name: 'share.rows', method: 'GET', path: /^\/v1\/share\/rows$/, maxBytes: CLOUD_SHARE_PAGE_MAX_BYTES },

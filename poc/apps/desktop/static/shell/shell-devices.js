@@ -27,10 +27,13 @@ export const devicesErrText = (code) => ERR[code] ?? (String(code).startsWith('n
 
 const kindName = (d) => (d.role === 'desktop' ? (d.platform === 'macos' ? 'Mac' : d.platform === 'windows' ? 'Windows PC' : 'PC') : d.platform === 'ios' ? 'iPhone' : d.platform === 'android' ? 'Android 폰' : '폰');
 
-export const lastSeenText = (at) => {
-  if (!Number.isFinite(at)) return null;
+const dayText = (at, now) => {
   const t = new Date(at);
-  return `${t.getFullYear()}.${String(t.getMonth() + 1).padStart(2, '0')}.${String(t.getDate()).padStart(2, '0')} 마지막 접속`;
+  const n = new Date(now);
+  const ago = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / DAY);
+  if (ago === 0) return '오늘';
+  if (ago === 1) return '어제';
+  return `${t.getFullYear() === n.getFullYear() ? '' : `${t.getFullYear()}년 `}${t.getMonth() + 1}월 ${t.getDate()}일`;
 };
 
 export function deviceSub(d, now, linking = false) {
@@ -40,9 +43,10 @@ export function deviceSub(d, now, linking = false) {
     const days = Math.ceil((d.deleteAfter - now) / DAY);
     return days <= 0 ? '곧 목록에서 빠져요' : `연결을 끊었어요. ${days}일 뒤 목록에서 빠져요`;
   }
+  if (d.self) return d.name || kindName(d);
   if (d.live === 'on') return '지금 연결됨';
   if (d.live === 'relink') return '다시 연결 필요';
-  return lastSeenText(d.self ? now : d.lastSeenAt);
+  return Number.isFinite(d.lastSeenAt) ? `${dayText(d.lastSeenAt, now)} 마지막 접속` : `${dayText(d.registeredAt, now)} 연결`;
 }
 
 export const shownDevices = (list) => list.filter((d) => !(d.role === 'mobile' && d.state === 'suspended'));
@@ -131,7 +135,7 @@ export function createDevices(ctx) {
       try {
         s.list = (await ctx.call('devices.px', { deviceId: d.deviceId, on })).devices;
         s.pxConfirm = null;
-        s.msg = { text: on ? `${name}에서 다시 발급을 승인할 수 있어요.` : `${name}의 폰 승인을 껐어요. 연결은 그대로예요.`, bad: false };
+        s.msg = { text: on ? `${name}에서 발급을 승인할 수 있어요.` : `${name}의 발급 승인을 껐어요.`, bad: false };
       } catch (e) {
         s.pxConfirm = null;
         s.msg = { text: devicesErrText(code(e)), bad: true };
@@ -205,45 +209,54 @@ export function createDevices(ctx) {
       ...acts,
     );
 
-  function deviceRow(d, activePcs, pxPrimary = false) {
-    const name = d.name || kindName(d);
+  function pxSwitch(d, px) {
+    const on = px === 'on';
+    const sw = h('button', {
+      type: 'button',
+      class: 'sx-switch',
+      role: 'switch',
+      'aria-checked': String(on),
+      'aria-label': `${d.name || kindName(d)} 발급 승인`,
+      'data-act': on ? 'px-off-open' : 'px-on',
+      disabled: s.busy,
+      onclick: () => (on ? set({ pxConfirm: d.deviceId, confirm: null, msg: null }) : setPx(d, true)),
+    });
+    return h('span', { class: 'dev-px' }, h('span', { class: 'sx-body-sm', 'aria-hidden': 'true' }, '발급 승인'), sw);
+  }
+
+  function deviceRow(d, activePcs) {
+    const name = d.self ? '이 PC' : d.name || kindName(d);
     const linking = s.reqs.some((x) => x.deviceId === d.deviceId && x.stage !== 'done');
-    const sub = deviceSub(d, Date.now(), linking);
-    const attrs = { 'data-device': d.deviceId, 'data-device-state': linking ? 'linking' : d.state, ...(d.self ? { 'data-device-self': '' } : {}) };
     const px = d.role === 'mobile' && d.state === 'active' ? d.approval : undefined;
-    const pxAct =
-      px === 'on'
-        ? btn('승인 끄기', () => set({ pxConfirm: d.deviceId, confirm: null, msg: null }), 'sx-btn-quiet', { disabled: s.busy, 'data-act': 'px-off-open' })
-        : px === 'paused' || px === 'asked'
-          ? btn('다시 허용', () => setPx(d, true), pxPrimary ? 'sx-btn-primary' : 'sx-btn-quiet', { disabled: s.busy, 'data-act': 'px-on' })
-          : null;
+    const asked = px === 'asked';
+    const sub = [asked ? '발급 승인을 켜 달라고 해요' : null, deviceSub(d, Date.now(), linking)];
+    const attrs = { 'data-device': d.deviceId, 'data-device-state': linking ? 'linking' : d.state, ...(d.self ? { 'data-device-self': '' } : {}) };
+    const pxAct = px === 'on' || px === 'paused' || asked ? pxSwitch(d, px) : null;
     let act = null;
     if (d.self) {
-      act = activePcs > 1 ? btn('이 PC 연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null;
+      act = activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null;
     } else if (d.listed && d.state !== 'pending' && !linking) {
       act = btn('연결 끊기', () => set({ confirm: d.deviceId, pxConfirm: null, msg: null }), 'sx-btn-quiet', { 'data-act': 'device-unlink-open' });
     }
     if (px) attrs['data-px'] = px;
     if (d.live) attrs['data-live'] = d.live;
     const relink = d.live === 'relink' && ctx.openPair ? btn('다시 연결', () => ctx.openPair(), 'sx-btn-primary', { disabled: s.busy, 'data-act': 'device-relink' }) : null;
-    return row(attrs, name, sub, d.state === 'suspended' || d.live === 'relink', relink, pxAct, act);
+    return row(attrs, name, sub, asked || d.state === 'suspended' || d.live === 'relink', relink, pxAct, act);
   }
 
   function group(title, list, activePcs, role) {
     const full = list.length >= MAX_PER_ROLE;
-    const off = list.filter((d) => d.state === 'active' && (d.approval === 'paused' || d.approval === 'asked'));
-    const firstPaused = (off.find((d) => d.approval === 'asked') ?? off[0])?.deviceId;
     return h(
       'article',
       { class: 'sx-card dev-group', 'data-device-group': role, ...(full ? { 'data-device-full': '' } : {}) },
       h('div', { class: 'sx-card-hd', 'data-device-count': String(list.length) }, h('h2', { class: 'sx-card-title' }, title)),
-      list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs, d.deviceId === firstPaused))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요. 위의 [폰 연결]로 연결해요.' : '연결한 PC가 없어요.'),
+      list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요' : '연결한 PC가 없어요'),
       full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, FULL_NOTE) : null,
     );
   }
 
   function codeInput(r) {
-    const i = h('input', { class: 'doc-in dev-code', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', spellcheck: 'false', placeholder: '000000', 'aria-label': '새 PC 화면의 6자리', 'data-pclink-code': r.deviceId });
+    const i = h('input', { class: 'doc-in dev-code', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', placeholder: '000000', 'aria-label': '새 PC 화면의 6자리', 'data-pclink-code': r.deviceId });
     i.value = s.codes[r.deviceId] ?? '';
     i.addEventListener('input', () => {
       const v = i.value.replace(/\D/g, '').slice(0, 6);
@@ -317,14 +330,33 @@ export function createDevices(ctx) {
     return [requestsCard(), msg, group('PC', pcs, activePcs, 'desktop'), group('폰', phones, activePcs, 'mobile')];
   }
 
+  function signOutModal() {
+    const go = () =>
+      act(async () => {
+        await ctx.signOut();
+        s.confirm = null;
+      });
+    return confirmModal({
+      id: 'dev-m',
+      title: '로그아웃할까요?',
+      subtitle: h('p', { class: 'sx-body-sm', id: 'dev-m-body' }, '다시 쓰려면 이메일로 로그인해요.'),
+      acts: actions(btn(s.busy ? '로그아웃하는 중…' : '로그아웃', go, 'sx-btn-primary sx-btn-lg', { disabled: s.busy, 'data-act': 'account-signout-go' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'device-confirm-back' })),
+      onClose: close,
+      attrs: { class: 'dev-modal', 'data-device-confirm': 'signout' },
+      blur: true,
+      trap: true,
+    });
+  }
+
   function modal() {
+    if (s.confirm === 'signout') return signOutModal();
     const d = s.pxConfirm ? s.list?.find((x) => x.deviceId === s.pxConfirm) : s.confirm ? s.list?.find((x) => (s.confirm === 'self' ? x.self : x.deviceId === s.confirm)) : null;
     if (!d) return null;
     const name = d.name || kindName(d);
     const px = !!s.pxConfirm;
     const kind = px ? 'px' : d.self ? 'self' : 'unlink';
     const T = {
-      px: [`${name}의 발급 승인을 끌까요?`, '연결은 그대로 두고, 이 폰에서는 세금계산서 발급을 승인할 수 없게 돼요.', '언제든 [다시 허용]으로 켤 수 있어요.', '승인 끄기', 'px-off'],
+      px: [`${name}의 발급 승인을 끌까요?`, '이 폰으로는 세금계산서 발급을 승인할 수 없어요.', '연결은 그대로예요.', '끄기', 'px-off'],
       self: ['이 PC 연결을 끊을까요?', '이 PC는 로그아웃되고 목록에서 빠져요.', '다시 쓰려면 로그인한 뒤 다른 PC에서 승인해야 해요.', '연결 끊기', 'device-leave'],
       unlink: [`${name} 연결을 끊을까요?`, d.role === 'mobile' ? '이 폰은 바로 계정을 쓸 수 없고 목록에서 빠져요.' : '그 PC는 바로 계정을 쓸 수 없어요.', d.role === 'mobile' ? '다시 쓰려면 폰에서 [PC와 연결]로 QR을 다시 찍으면 돼요.' : '다시 쓰려면 그 PC에서 로그인한 뒤 이 PC에서 승인해 주세요.', '연결 끊기', 'device-unlink'],
     }[kind];
@@ -345,12 +377,13 @@ export function createDevices(ctx) {
   }
   function close() {
     if (s.busy || (!s.confirm && !s.pxConfirm)) return false;
-    const back = s.pxConfirm ? `[data-device="${s.pxConfirm}"] [data-act=px-off-open]` : s.confirm === 'self' ? '[data-act=device-leave-open]' : `[data-device="${s.confirm}"] [data-act=device-unlink-open]`;
+    const back = s.pxConfirm ? `[data-device="${s.pxConfirm}"] [data-act=px-off-open]` : s.confirm === 'self' ? '[data-act=device-leave-open]' : s.confirm === 'signout' ? '[data-act=account-signout]' : `[data-device="${s.confirm}"] [data-act=device-unlink-open]`;
     set({ confirm: null, pxConfirm: null });
     document.querySelector(back)?.focus();
     return true;
   }
 
   const gone = () => ctx.signedIn() && s.err === 'account.device_suspended';
-  return { load, view, gone, modal, close, state: s };
+  const askSignOut = () => set({ confirm: 'signout', pxConfirm: null, msg: null });
+  return { load, view, gone, modal, close, askSignOut, state: s };
 }

@@ -4,6 +4,7 @@ import type { KeyObject } from 'node:crypto';
 import type { ValidateFunction } from 'ajv';
 import { AGENT_TOOLSETS, BROWSER_AGENT, CHAT_AGENT, JEV_LATEST, COMPUTER_USE, DECISION_CHOICE_MAX_CHARS, DECISION_MAX_CHOICES, DECISION_PICK, DECISION_STATE_MAX_CHARS, MASKED_SHOT_MAX_BYTES, CHAT_DIGEST, CHAT_PHONE, CHAT_REPLY, PAGE_JUDGE, PHONE_ONLY_TOOLSETS, PHONE_TOOLSETS, QUERY_PARSE, canonicalJson, readReleasedToolsets, selectorRepair, toolsetVersion, versionDigest, type BundleCatalog, type LoadedBundle, type ReleasedToolsets, type ToolsetDef, type ToolsetVersion } from '@sax/model';
 import { piiTripwire } from '@sax/net';
+import { type CrashReport } from '@sax/redaction';
 import {
   b64u,
   canonical,
@@ -503,8 +504,27 @@ export class GatewayService {
     }
   }
 
+  async saveCrash(r: CrashReport): Promise<void> {
+    await this.d.db.run('INSERT INTO crash_reports (id, at, platform, build, app, os, kind, name, message, frames, code, install) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)', [
+      randomToken(16),
+      this.now(),
+      r.platform,
+      r.build,
+      r.app,
+      r.os,
+      r.kind,
+      r.name,
+      r.message,
+      r.frames.join('\n'),
+      r.code,
+      r.install,
+    ]);
+    this.event('gateway.crash_report');
+  }
+
   async sweep(): Promise<void> {
     const now = this.now();
+    await this.d.db.run('DELETE FROM crash_reports WHERE at <= $1', [now - GATEWAY.crashRetentionDays * 24 * 3600_000]);
     await this.d.db.run('DELETE FROM call_records WHERE at <= $1', [now - GATEWAY.callRecordRetentionDays * 24 * 3600_000]);
     await this.d.db.run('DELETE FROM run_scopes WHERE expires_at <= $1', [now]);
     await this.d.db.run('DELETE FROM usage_weekly WHERE week < $1', [limitWeek(now).week]);

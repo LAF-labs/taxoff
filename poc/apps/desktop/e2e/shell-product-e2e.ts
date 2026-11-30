@@ -228,6 +228,8 @@ async function main() {
   await js(`document.querySelector('[data-set-tab=devices]').click()`);
   check('설정 > 계정: 로그인한 이메일과 [로그아웃]', await until('account card', async () => js<boolean>(`document.querySelector('[data-account-email]')?.textContent === 'owner@gyeonbon-test.example' && !!document.querySelector('[data-act=account-signout]')`), 10_000));
   await press('[data-act=account-signout]');
+  check('[로그아웃] → 확인 창', await until('signout confirm', async () => js<boolean>(`!!document.querySelector('[data-device-confirm=signout] [data-act=account-signout-go]')`), 5_000));
+  await press('[data-act=account-signout-go]');
   check('[로그아웃] → 닫을 수 없는 로그인 화면(이메일 칸은 채워져 있다)', await until('login again', async () => (await acctScreen()) === 'email' && js<boolean>(`document.querySelector('#app').inert && document.querySelector('.acct-email')?.value === 'owner@gyeonbon-test.example'`), 10_000));
   check('로그아웃 뒤 신원 파일이 없다', !existsSync(path.join(paths.userData, 'remote-identity.json')));
   check('로그아웃 뒤 대화는 main이 받지 않는다(account_required)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'account_required');

@@ -32,12 +32,10 @@ export function accountCard(view, onLogin, pairRow, onSignOut) {
       ? [h('p', { class: 'sx-body-sm is-muted' }, '이 빌드에서는 아직 계정에 연결할 수 없어요.')]
       : v.step === 'signed_in'
         ? [
-            h('p', { class: 'sx-body-sm', 'data-account-email': '' }, v.email),
-            h('p', { class: 'sx-meta', 'data-account-phones': String(v.phones ?? 0) }, v.phones ? `이 PC가 계정에 등록됐어요. 연결된 폰 ${v.phones}대.` : '이 PC가 계정에 등록됐어요. 아직 연결된 폰이 없어요.'),
+            h('div', { class: 'auth-row' }, h('p', { class: 'sx-body-sm set-acct-email', 'data-account-email': '', 'data-account-phones': String(v.phones ?? 0) }, v.email), onSignOut ? btn('로그아웃', onSignOut, 'sx-btn-text', { 'data-act': 'account-signout' }) : null),
             v.pairable === false
               ? h('p', { class: 'sx-meta', 'data-pair-soon': '' }, '폰 앱은 곧 나와요. 나오면 여기서 폰을 연결할 수 있어요.')
               : pairRow(),
-            onSignOut ? h('div', { class: 'sx-actions' }, btn('로그아웃', onSignOut, 'sx-btn-quiet', { 'data-act': 'account-signout' }), h('span', { class: 'sx-meta' }, '로그아웃하면 다시 로그인할 때까지 앱을 쓸 수 없어요.')) : null,
           ]
         : [h('p', { class: 'sx-body-sm is-muted' }, '폰을 연결하려면 먼저 로그인해 주세요. 메일로 받은 숫자 6자리로 들어가요.'), h('div', { class: 'sx-actions' }, btn('로그인', onLogin, 'sx-btn-primary', { 'data-act': 'account-login' }))];
   return h('div', { class: 'sx-card', 'data-account': v.step }, h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '계정')), ...body);
