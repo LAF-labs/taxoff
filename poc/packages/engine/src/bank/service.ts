@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardsOnInvoices, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -1457,7 +1457,7 @@ export class BankService {
     const STATE: Record<ReceivableStatus, CfInvoice['state']> = { unpaid: 'open', partial: 'open', unknown: 'unknown', waiting: 'waiting', received: 'settled', excluded: 'excluded' };
     const invoices: CfInvoice[] = (['sale', 'purchase'] as const).flatMap((kind) =>
       this.views(pid, kind).list.map((v) => ({
-        id: v.id, kind, counterpartyKey: v.counterpartyId ?? (v.cpBizNo ? `biz:${v.cpBizNo}` : `r:${v.id}`), cpName: v.cpName, writtenOn: v.writtenOn, total: v.total, tax: v.tax, remaining: v.total < 0 ? v.total - v.received + v.credited : v.remaining, credited: v.credited, overdue: v.overdue,
+        id: v.id, kind, counterpartyKey: v.counterpartyId ?? (v.cpBizNo ? `biz:${v.cpBizNo}` : `r:${v.id}`), cpName: v.cpName, cpBizNo: v.cpBizNo, writtenOn: v.writtenOn, total: v.total, tax: v.tax, remaining: v.total < 0 ? v.total - v.received + v.credited : v.remaining, credited: v.credited, overdue: v.overdue,
         dueOn: v.promisedOn ?? v.dueOn, state: STATE[v.status], settledOn: v.status === 'received' ? (lastPaid.get(v.id) ?? null) : null,
         item: v.item, fromLedger: v.sources.includes('ledger'),
       })),
@@ -1494,7 +1494,7 @@ export class BankService {
     const hometaxLastAt = (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
     const kind = bizNoKind(profile?.bizNo);
     const corporate = !!profile?.corpNo || kind === 'corporate';
-    return { today, accounts, txns, invoices, cashSales, cardTxns, cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };
+    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };
   }
 
   /**
@@ -1517,7 +1517,7 @@ export class BankService {
       if (p.approvalNo && approvals.has(p.approvalNo.replace(/\D/g, ''))) return [];
       if (p.cpBizNo && same.has(`${kind} ${p.cpBizNo} ${p.writtenOn} ${p.total}`)) return [];
       return [{
-        id: `paper:${p.id}`, kind, counterpartyKey: (p.cpBizNo && cpIds.get(p.cpBizNo)) || (p.cpBizNo ? `biz:${p.cpBizNo}` : `paper:${p.id}`), cpName: p.cpName,
+        id: `paper:${p.id}`, kind, counterpartyKey: (p.cpBizNo && cpIds.get(p.cpBizNo)) || (p.cpBizNo ? `biz:${p.cpBizNo}` : `paper:${p.id}`), cpName: p.cpName, cpBizNo: p.cpBizNo,
         writtenOn: p.writtenOn, total: p.total, tax: p.tax, remaining: 0, overdue: false, dueOn: null, state: 'excluded', settledOn: null, item: null, fromLedger: false, paper: true,
       }];
     });
