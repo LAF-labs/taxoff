@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ReportResult } from '@sax/engine';
-import { bigWon, reportDocHtml, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
+import { bigWon, reportDocHtml, shortWon, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
 import { invoiceFonts, type HtmlToPdf } from './invoice-pdf.ts';
 import { writePrivateExport } from './private-exports.ts';
 
@@ -53,12 +53,6 @@ export function trendText(months: number, cur: Amount, prev: Amount, comparable:
   return `${label} ${sign}${bigWon(Math.abs(diff))} (${sign}${Math.abs(p)}%)`;
 }
 
-const shortWon = (v: number) => {
-  const a = Math.abs(v);
-  const [u, name] = a >= 1e12 ? [1e12, '조'] : a >= 1e8 ? [1e8, '억'] : [1e4, '만'];
-  const n = v / (u as number);
-  return `${(Math.abs(n) >= 100 || name === '만' ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('en-US')}${name}원`;
-};
 const spanText = (r: ReportResult) => spanName(r.month, r.months);
 
 /** 화면 달마다 카드의 한 줄(shell-report.js headline, 작년과 비교를 끈 모양) */
