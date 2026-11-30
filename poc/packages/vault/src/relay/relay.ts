@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { probeLookupPopup, type EventLog } from '@sax/platform';
-import { ACTIVE_WINDOW_DROP_EVENTS, PERSISTENT_HOOK_METHODS, RELAY_DROPPED_EVENTS } from '../constants.ts';
+import { ACTIVE_WINDOW_DROP_EVENTS, isPersistentHook, RELAY_DROPPED_EVENTS } from '../constants.ts';
 import type { CdpConnection, CdpMessage } from '../cdp/connection.ts';
 import type { CommitGuard } from './commit-guard.ts';
 import { checkSessionCommand, humanOnlyPortal, humanOnlyUrl, urlAllowed, type RelayPolicy, type SessionState, type Verdict } from './policy.ts';
@@ -178,7 +178,7 @@ export class Relay {
       this.reject(msg, { ok: false, reason: 'fetch_pattern_not_allowed' }, 'session');
       return;
     }
-    if (PERSISTENT_HOOK_METHODS.has(msg.method)) t.engineHooked = true;
+    if (isPersistentHook(msg.method, msg.params)) t.engineHooked = true;
     this.stat(msg.method, 'session', 'forwarded');
     const relayId = this.conn.allocId();
     this.pending.set(relayId, {

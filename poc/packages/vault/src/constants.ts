@@ -65,8 +65,13 @@ export const HUMAN_ONLY_ALLOWED_METHODS = new Set([
   'Inspector.enable', 'Inspector.disable', 'Network.enable', 'Network.disable', 'Fetch.disable', 'Target.setAutoAttach', 'Target.detachFromTarget',
 ]);
 
-/** 새 문서마다 도는 엔진 스크립트는 사람만 만지는 화면이 있는 포털의 탭에 둘 수 없다. 요청 가로채기는 그 화면에서 금고가 그대로 흘려보낸다. */
-export const PERSISTENT_HOOK_METHODS = new Set(['Page.addScriptToEvaluateOnNewDocument']);
+/**
+ * 새 문서마다 도는 엔진 스크립트는 사람만 만지는 화면이 있는 포털의 탭에 둘 수 없다. 내용이 빈 것은 뺀다: Playwright가 붙을 때
+ * 자기 격리 세계를 만들려고 source ""로 한 번 건다(playwright-core 1.64 crPage). 요청 가로채기는 그 화면에서 금고가 그대로 흘려보낸다.
+ */
+export function isPersistentHook(method: string, params: Record<string, unknown> | undefined): boolean {
+  return method === 'Page.addScriptToEvaluateOnNewDocument' && String(params?.source ?? '') !== '';
+}
 
 /**
  * 비밀 종류별 origin 허용 목록(D05 §3.7). 공동·금융인증서 비밀번호는 홈택스에서 금고 비밀 창으로 받고, 처음 넣은 값을 기억해

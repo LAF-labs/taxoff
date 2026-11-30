@@ -4,7 +4,7 @@ import {
   HUMAN_ONLY_ALLOWED_METHODS,
   HUMAN_ONLY_PAGES,
   type HumanOnlyPage,
-  PERSISTENT_HOOK_METHODS,
+  isPersistentHook,
   PORTAL_ETLD1,
   RELAY_DENIED_METHODS,
   RELAY_DOMAIN_METHOD_ALLOWLIST,
@@ -109,7 +109,7 @@ export function checkSessionCommand(
   if (!rule.includes(name)) return deny('method_not_allowed');
 
   if (state.humanOnly && !HUMAN_ONLY_ALLOWED_METHODS.has(method)) return deny('human_only_page');
-  if (state.humanOnlyPortal && PERSISTENT_HOOK_METHODS.has(method)) return deny('human_only_portal_hook');
+  if (state.humanOnlyPortal && isPersistentHook(method, params)) return deny('human_only_portal_hook');
 
   if (state.active && ACTIVE_WINDOW_DENY_PREFIXES.some((p) => method === p || method.startsWith(p))) return deny('secret_window_active');
 
