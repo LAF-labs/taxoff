@@ -1062,7 +1062,7 @@ async function ask(text, vat) {
 const PROGRESS_TEXT = { thinking: '말씀을 읽고 있어요…', reading: '기록을 찾아보고 있어요…', drafting: '카드를 만들고 있어요…' };
 const AGENT_TABLE_ROWS = 10;
 
-const MAIL_TEXT = { sent: '메일 보냄', unconfirmed: '메일 확인 못 함' };
+const MAIL_TEXT = { sent: '메일 보냄', none: '메일 보내지 않음' };
 
 function agentIssued(x) {
   return [
@@ -1626,7 +1626,7 @@ function docStatus(e) {
   const x = e.issued;
   const ex = expiry(e);
   if (e.kind === 'tax' && x?.kind === 'unsure') return { text: '발급됐는지 확인이 필요해요.', warn: true };
-  if (e.kind === 'tax' && x) return x.mail === 'unconfirmed' ? { text: `${mdKo(e.on)}에 발급했어요. 받는 곳에 메일을 보내지 못했어요.`, warn: true } : { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
+  if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
   if (ex && ex.n < 0) return { text: `${yearMd(e.doc.expiresOn)}에 기한이 끝났어요.`, warn: true };
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
@@ -1648,7 +1648,7 @@ function docDetail(e) {
           ['작성일', mdKo(e.on)],
           ['합계', x?.total != null ? wonText(x.total) : null],
           ['승인번호', x?.approvalNo, { mono: true }],
-          ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, x?.mail === 'unconfirmed' ? { state: 'attention' } : {}],
+          ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, {}],
         ]
       : [
           ['발급처', e.kind === 'mine' ? '직접 올림' : e.issuer],
@@ -1659,7 +1659,7 @@ function docDetail(e) {
           d.profile === 'personal' ? ['프로필', '개인'] : null,
         ];
   let acts;
-  if (e.kind === 'tax') acts = [...files, x?.mail === 'unconfirmed' ? btn('메일 다시 보내기', () => void call('run.resendMail', { id: x.runId }).then(() => toast('메일을 다시 보냈어요'), (err) => toast(human(err))), '', { 'data-act': 'doc-resend' }) : x ? btn('고치기', () => fillComposer(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => fillComposer(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
   else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 떼기', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 떼기', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
