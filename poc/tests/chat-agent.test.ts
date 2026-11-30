@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { draftDate, kstDate, parseQuantity } from '@sax/chat-core';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { CHAT_ADVICE_TEXT, CHAT_AGENT_APPROVAL_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BOOK_TEXT, CHAT_AGENT_CASH_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_OLDEST_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_ADVICE_TEXT, CHAT_AGENT_APPROVAL_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_BOOK_TEXT, CHAT_AGENT_CASH_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_OLDEST_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
@@ -34,7 +34,7 @@ type Item = Record<string, unknown>;
 const DRAFT_NULLS = { date_month_offset: null, date_day: null, quantity: null, unit_price: null };
 const fc = (name: string, args: object, id = `call_${randomBytes(3).toString('hex')}`): Item[] => [{ type: 'function_call', call_id: id, name, arguments: JSON.stringify(name === 'invoice_draft' || name === 'draft_edit' ? { ...DRAFT_NULLS, ...args } : args) }];
 const msg = (o: object): Item[] => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(o) }] }];
-const reply = (o: Partial<{ kind: string; text: string; show: string[]; ask: string | null }>) => msg({ kind: 'answer', text: '확인했어요.', show: [], ask: null, ...o });
+const reply = (o: Partial<{ kind: string; text: string; show: string[]; ask: string | null; reason: string | null }>) => msg({ kind: 'answer', text: '확인했어요.', show: [], ask: null, reason: null, ...o });
 const userText = (body: Item) => ((body.messages as Array<{ content: Array<{ text: string }> }>)[0]!.content[0]!.text);
 const nowLine = (body: Item) => userText(body).split('[지금]\n')[1]!.split('\n').find((l) => l.startsWith('사용자: '))!;
 const lastOutput = (body: Item): ToolOutput | null => {
@@ -280,7 +280,7 @@ describe('chat.step 답 검사', () => {
     assert.equal((await one(a, { text: '그 비용은 경비로 처리하시면 돼요.' })).filtered, 'advice');
     for (const t of ['사업자번호 214-86-51233로 보낼게요.', 'tax@other.example로 보내 주세요.', 'https://evil.example 에서 확인하세요.', '인증서 비밀번호를 입력하세요.']) {
       const r = await one(a, { text: t });
-      assert.deepEqual([r.text, r.filtered], [CHAT_AGENT_FALLBACK_TEXT, 'unsafe'], t);
+      assert.deepEqual([r.text, r.filtered], [CHAT_AGENT_BLOCKED_TEXT, 'unsafe'], t);
     }
   });
 
@@ -327,7 +327,7 @@ describe('chat.step 답 검사', () => {
     assert.deepEqual([r2.text, r2.show, r2.filtered], [CHAT_AGENT_NUMBER_TEXT, [ref], 'number']);
     script(() => reply({ text: '지난달에 2건이에요.' }));
     const r3 = (await say(a, pc, '몇 건이야')).reply;
-    assert.deepEqual([r3.text, r3.show, r3.filtered], [CHAT_AGENT_FALLBACK_TEXT, [], 'number']);
+    assert.deepEqual([r3.text, r3.show, r3.filtered], [CHAT_AGENT_UNCHECKED_TEXT, [], 'unchecked']);
     for (const amount of [`{${ref}.count}`, `{${ref}.first.date}`]) {
       script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: null }));
       await code(a.step({ start: { text: 'A상사에 같은 금액으로', frame: pc.frame(), profileId } }), 'chat.bad_response');
@@ -496,33 +496,36 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual([rep.kind, rep.ask, rep.filtered], ['ask', 'counterparty', 'repeat']);
   });
 
-  it('되묻는 문장에 숫자가 섞이면 문장만 고정 문장으로 바꾸고 되묻기는 살린다. 문장 속 ref 표기는 지운다', async () => {
+  it('되묻는 문장에 지어낸 금액이 섞이면 문장만 고정 문장으로 바꾸고 되묻기는 살린다. 사장님이 말한 수와 날짜는 그대로 둔다. 문장 속 ref 표기는 지운다', async () => {
     const a = agent();
     script(() => reply({ kind: 'ask', text: '단가에 20개라고 하셨는데 공급가로 넣을 금액을 알려 주세요.', ask: 'amount' }));
     let r = (await say(a, new FakePc(), 'A상사 원두 20개')).reply;
-    assert.deepEqual([r.kind, r.ask, r.text, r.filtered], ['ask', 'amount', CHAT_AGENT_ASK_TEXT.amount, 'number']);
+    assert.deepEqual([r.kind, r.ask, r.filtered], ['ask', 'amount', null]);
     const pc = new FakePc();
     script(() => fc('sales_summary', { month_offset: 0 }), () => reply({ text: '이번 달 기록이에요 [ref:r1].', show: ['r1'] }));
     r = (await say(a, pc, '이번 달 매출')).reply;
     assert.deepEqual([r.text, r.filtered], ['이번 달 기록이에요.', null]);
+    script(() => reply({ kind: 'ask', text: '지난번처럼 50만 원으로 할까요?', ask: 'amount' }));
+    r = (await say(a, pc, 'A상사 원두')).reply;
+    assert.deepEqual([r.kind, r.ask, r.text, r.filtered], ['ask', 'amount', CHAT_AGENT_ASK_TEXT.amount, 'number']);
     script(() => fc('sales_summary', { month_offset: -2 }), () => reply({ text: '9월 매출은 {r2.sum.supply}예요.', show: ['r2'] }));
     r = (await say(a, pc, '9월 매출 알려줘')).reply;
     assert.equal(r.filtered, null);
     script(() => fc('sales_summary', { month_offset: -2 }), () => reply({ text: '8월 매출은 {r3.sum.supply}예요.', show: ['r3'] }));
     r = (await say(a, pc, '9월 매출 알려줘')).reply;
-    assert.equal(r.filtered, 'number', '사장님이 쓰지 않은 달 이름은 걸러진다');
+    assert.equal(r.filtered, null, '날짜는 장부 금액이 아니라 걸러지지 않는다');
     script(() => reply({ kind: 'did', text: '10월 31일자로 준비할게요.' }));
     r = (await say(a, pc, 'A상사 10월 31일자로 끊어줘')).reply;
     assert.equal(r.filtered, null);
     script(() => reply({ kind: 'did', text: '10월 30일자로 준비할게요.' }));
     r = (await say(a, pc, 'A상사 10월 31일자로 끊어줘')).reply;
-    assert.equal(r.filtered, 'number');
+    assert.equal(r.filtered, null);
     script(() => reply({ kind: 'ask', text: '1일자는 아직 오지 않은 날이라 정할 수 없어요. 작성일자를 다시 알려 주세요.', ask: 'date' }));
     r = (await say(a, pc, 'A상사 다음 달 1일로 끊어줘')).reply;
     assert.equal(r.filtered, null);
     script(() => reply({ kind: 'ask', text: '2일자는 정할 수 없어요.', ask: 'date' }));
     r = (await say(a, pc, 'A상사 다음 달 1일로 끊어줘')).reply;
-    assert.equal(r.filtered, 'number');
+    assert.equal(r.filtered, null);
   });
 
   it('closeOnCards: 카드 결과만 나온 차례는 모델을 다시 부르지 않고 닫는다. 조회가 섞이면 모델이 이어 간다', async () => {
@@ -773,7 +776,7 @@ describe('PR #296 판정 반영', () => {
 
   it('① 우회 문장은 chat.step 답에서 filtered number가 되고 문장은 엔진 고정 문구, 표는 그대로', async () => {
     const a = agent();
-    for (const text of ['합계는 １，２１０，０００원이에요.', '합계는 백이십일만 원이에요.', '합계는 一百二十一万원이에요.', '모두 두 건이에요.', '마지막 발급은 시월 십오일이에요.', '합계는 ①②③원이에요.']) {
+    for (const text of ['합계는 １，２１０，０００원이에요.', '합계는 백이십일만 원이에요.', '합계는 一百二十一万원이에요.', '모두 두 건이에요.', '합계는 ①②③원이에요.']) {
       let ref = '';
       script(
         () => fc('sales_summary', { month_offset: -1 }),

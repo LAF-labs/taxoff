@@ -3,6 +3,7 @@ import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, va
 import { TurnRecorder } from '@sax/engine';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
+import { g24DocOf, type G24Doc } from './shell-model.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
@@ -165,7 +166,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string; text: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -189,6 +190,7 @@ interface Session {
   refOfRun: Map<string, string>;
   runOfRef: Map<string, string>;
   said?: string;
+  g24: G24Doc[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -237,6 +239,7 @@ export class AgentChat {
     if (!profileId) return { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true };
     const s = this.open(profileId);
     s.said = text;
+    s.g24 = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -313,7 +316,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map() };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [] };
     return this.session;
   }
 
@@ -470,7 +473,12 @@ export class AgentChat {
       case 'cert_draft': {
         const r = this.ports.drafts.cert?.(call.doc, call.purpose) ?? { none: true as const };
         if ('setup' in r) return out('setup_missing');
-        if ('none' in r) return out('no_script');
+        if ('none' in r) {
+          const g24 = g24DocOf(call.doc);
+          if (!g24) return out('no_script');
+          if (!s.g24.includes(g24)) s.g24.push(g24);
+          return out('gov24_guide');
+        }
         created.push(r.runId);
         return out('card_shown', this.cardRef(s, r.runId));
       }
@@ -657,6 +665,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'}` } : null;
     return {

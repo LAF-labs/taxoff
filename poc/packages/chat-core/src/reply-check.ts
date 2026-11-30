@@ -1,5 +1,5 @@
 import { EMAIL_RE, TOKEN_RE, normalizeForRedaction, numericSpans } from '@sax/redaction';
-import { numberShaped } from './rules.ts';
+import { ledgerFigures } from './rules.ts';
 import { AGENT_SHOW_MAX, CHAT_REPLY_MAX_CHARS, slotAnywhere } from './tables.ts';
 
 /** D04 §3 고정 문구(세무 판단 거절). 데스크톱·폰 화면 문구와 같다. */
@@ -27,7 +27,7 @@ export const CHAT_ADVICE_PATTERNS: readonly RegExp[] = [
   /공제/,
   /필요경비/,
   /(경비|비용)(으로|로)?(처리|인정|산입|넣)/,
-  /(환급|감면|가산세|세율)/,
+  /(환급|감면|가산세)/,
   /(신고|납부)(방법|안하)/,
   /(세금|부가세|부가가치세|종소세|종합소득세|법인세|소득세|원천세)(을|를|은|는|이|가)?(얼마|약|대략|\d|줄|아끼|덜)/,
 ];
@@ -47,6 +47,12 @@ export function unsafeText(text: string): boolean {
   const flat = n.replace(/\s+/g, '');
   if (/비밀번호|비번|패스워드|암호|입력하세요|OTP/i.test(flat)) return true;
   if (/인증서|보안카드/.test(flat) && /번호|비밀|입력|알려|보내|적어|불러|말해|말씀/.test(flat)) return true;
+  return contactShaped(n);
+}
+
+/** 링크·이메일·전화·계좌·사업자번호 같은 식별 번호 모양. 답 문장과, 홈택스 칸에 들어가는 자유 글 인자(품목)에 같이 쓴다. */
+export function contactShaped(text: string): boolean {
+  const n = normalizeForRedaction(text);
   if (numericSpans(n).length) return true;
   if (new RegExp(EMAIL_RE.source, 'u').test(n)) return true;
   return /https?:|www\.|\.(com|kr|net|org|io)\b/i.test(n);
@@ -59,7 +65,7 @@ export class ReplyShapeError extends Error {
   }
 }
 
-export type ReplyFilter = null | 'advice' | 'unsafe' | 'refusal' | 'number' | 'slot';
+export type ReplyFilter = null | 'advice' | 'unsafe' | 'refusal' | 'number' | 'slot' | 'cannot' | 'unchecked';
 
 /** 검사를 마친 답. filtered가 있으면 text는 고정 문구다. */
 export interface CheckedReply<K extends string = string, A extends string = string> {
@@ -78,6 +84,11 @@ export interface ReplyCheckCtx<K extends string, A extends string> {
   canShow(ref: string): boolean;
   fallbackText: string;
   numberText: string;
+  blockedText: string;
+  ledger: boolean;
+  ledgerAsked?: boolean;
+  uncheckedText: string;
+  cannotText?: Readonly<Record<string, string>>;
   userText?: string;
   askText?: (ask: A) => string;
   badSlot?: (kind: K, ask: A | null, show: string[]) => CheckedReply<K, A>;
@@ -102,20 +113,24 @@ const REF = /^[rd][1-9][0-9]{0,5}$/;
 
 /**
  * 대화 에이전트 답 검사. 채우기 전 문장에 돈다: 토큰·슬롯은 허용하되 맵에 있는 토큰, 이 세션 결과를 가리키는 슬롯만.
- * 세무 판단은 고정 문구, 식별자·이메일·링크·비밀 유도 말은 고정 안내, 슬롯·토큰 밖 숫자는 문장만 버린다(표·카드는 그대로).
- * 모양이 틀리면 ReplyShapeError.
+ * 세무 판단과 할 수 없는 일(cannot, 이유별)은 고정 문구, 식별자·이메일·링크·비밀 유도 말은 고정 안내다.
+ * 숫자는 장부 답(ledger)에서 모델이 직접 쓴 금액·건수만 문장을 버린다(표·카드는 그대로). 일상 답의 숫자는 그대로 둔다.
+ * 장부 물음에 도구 없이 금액·건수를 쓴 답(ledgerAsked)은 unchecked다. 모양이 틀리면 ReplyShapeError.
  */
 export function checkAgentReply<K extends string, A extends string>(out: unknown, ctx: ReplyCheckCtx<K, A>): CheckedReply<K, A> {
   const bad = () => new ReplyShapeError();
   const o = out as Record<string, unknown> | null | undefined;
   if (!o || typeof o !== 'object' || Array.isArray(o)) throw bad();
-  if (Object.keys(o).sort().join(',') !== 'ask,kind,show,text') throw bad();
+  const keys = Object.keys(o).sort().join(',');
+  if (keys !== 'ask,kind,show,text' && !(ctx.cannotText && keys === 'ask,kind,reason,show,text')) throw bad();
+  if (o.reason !== undefined && o.reason !== null && !(typeof o.reason === 'string' && ctx.cannotText && Object.hasOwn(ctx.cannotText, o.reason))) throw bad();
   const { kind, show, ask } = o;
   if (typeof kind !== 'string' || !ctx.kinds.has(kind as K) || typeof o.text !== 'string' || !Array.isArray(show) || show.length > AGENT_SHOW_MAX) throw bad();
   if (!show.every((r) => typeof r === 'string') || !(ask === null || (typeof ask === 'string' && ctx.asks.has(ask as A)))) throw bad();
   const k = kind as K;
   const a = ask as A | null;
   if (k === 'tax_advice') return { kind: k, text: CHAT_ADVICE_TEXT, show: [], ask: null, filtered: 'advice' };
+  if (k === 'cannot' && ctx.cannotText) return { kind: k, text: ctx.cannotText[typeof o.reason === 'string' ? o.reason : 'other']!, show: [], ask: null, filtered: 'cannot' };
   const text = braceTokens(o.text)
     .replace(REF_NOTE, '')
     .replace(/\s*[·ㆍ]\s*/g, ', ')
@@ -139,10 +154,14 @@ export function checkAgentReply<K extends string, A extends string>(out: unknown
     .replace(slotAnywhere(), ' ')
     .replace(DAY, (m) => (said.has(norm(m)) ? '그날' : m))
     .replace(SOLO_DAY, (m) => (saidDay.has(m) ? '그날' : m));
-  if (unsafeText(bare)) return { kind: k, text: SECRET_WORD.test(ctx.userText ?? '') ? CHAT_SECRET_HELP_TEXT : ctx.fallbackText, show: [], ask: null, filtered: 'unsafe' };
-  if (numberShaped(bare)) {
+  if (unsafeText(bare)) return { kind: k, text: SECRET_WORD.test(ctx.userText ?? '') ? CHAT_SECRET_HELP_TEXT : ctx.blockedText, show: [], ask: null, filtered: 'unsafe' };
+  const ledger = ctx.ledger || refs.length > 0;
+  const saidText = norm(ctx.userText ?? '');
+  const invented = ledgerFigures(bare).filter((f) => !saidText.includes(norm(f)));
+  if (invented.length && (ledger || ctx.ledgerAsked)) {
     if (k === 'ask' && a && ctx.askText) return { kind: k, text: ctx.askText(a), show: refs, ask: a, filtered: 'number' };
-    return { kind: k, text: refs.length ? ctx.numberText : ctx.fallbackText, show: refs, ask: null, filtered: 'number' };
+    if (refs.length) return { kind: k, text: ctx.numberText, show: refs, ask: null, filtered: 'number' };
+    return { kind: k, text: ctx.uncheckedText, show: [], ask: null, filtered: 'unchecked' };
   }
   return { kind: k, text, show: refs, ask: a, filtered: null };
 }
