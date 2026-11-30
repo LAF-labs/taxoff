@@ -14,7 +14,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText } from './shell-views.js';
+import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText, bigWon } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1711,7 +1711,7 @@ function docsView() {
     pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), getMenu, btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy }), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
     soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${soon.e.name}${josaGa(soon.e.name)} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 떼기', () => sendPrompt(`${soon.e.doc.docName} 떼 줘`), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null,
     empty
-      ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요.', null, btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), 'sx-btn-primary', { 'data-act': 'doc-import', disabled: state.docBusy })))
+      ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요.'))
       : h(
           'div',
           { class: 'ls-split' },
@@ -1780,7 +1780,7 @@ function cpsView() {
     if (g && g !== prev) rows.push(h('span', { class: 'ls-head', role: 'presentation' }, g));
     prev = g;
     const [st, stCls] = cpState(c.status);
-    const end = sort === 'big' ? wonText(year.get(c.name) ?? 0) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
+    const end = sort === 'big' ? bigWon(year.get(c.name) ?? 0) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
     rows.push(
       h(
         'button',
@@ -1838,7 +1838,7 @@ function cpCard(c, due) {
         'button',
         { type: 'button', class: `ls-line${open ? ' is-open' : ''}`, 'aria-expanded': String(open), 'data-cp-issued': x.runId, onclick: () => ((state.cpInv = open ? null : x.runId), render()) },
         h('span', {}, mdKo(x.day)),
-        h('span', { class: 'is-num' }, x.total != null ? wonText(x.total) : ''),
+        h('span', { class: 'is-num' }, x.total != null ? bigWon(x.total) : ''),
         icon('chevron'),
       ),
       open
@@ -1846,8 +1846,8 @@ function cpCard(c, due) {
             'div',
             { class: 'ls-line-more' },
             kv([
-              ['공급가액', x.supply != null ? wonText(x.supply) : null],
-              ['부가세', x.tax != null ? wonText(x.tax) : null],
+              ['공급가액', x.supply != null ? bigWon(x.supply) : null],
+              ['부가세', x.tax != null ? bigWon(x.tax) : null],
               ['승인번호', x.approvalNo, { mono: true }],
               ['받는 곳 메일', x.mail ? MAIL_TEXT[x.mail] : null],
             ]),
@@ -1871,15 +1871,15 @@ function cpCard(c, due) {
       'div',
       { class: 'ls-figs' },
       h('div', {}, h('span', {}, '이번 달 발급'), h('b', {}, `${mine.filter((x) => x.day?.startsWith(month)).length}건`)),
-      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, wonText(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)) || '0원')),
-      due?.left ? h('div', { 'data-cp-due': '' }, h('span', {}, '받을 돈'), h('b', { class: due.late ? 'is-attention' : null }, wonText(due.left), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))) : null,
+      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, bigWon(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)) || '0원')),
+      due?.left ? h('div', { 'data-cp-due': '' }, h('span', {}, '받을 돈'), h('b', { class: due.late ? 'is-attention' : null }, bigWon(due.left), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))) : null,
     ),
     h(
       'div',
       { class: 'ls-sub' },
       h('h3', {}, '발급한 세금계산서'),
       shown.length ? shown.flatMap(invRow) : h('p', { class: 'ls-none' }, icon('receipt'), '아직 발급한 계산서가 없어요.'),
-      thisYear.length ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${thisYear.length}건`), h('span', { class: 'is-num' }, wonText(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)))) : null,
+      thisYear.length ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${thisYear.length}건`), h('span', { class: 'is-num' }, bigWon(thisYear.reduce((t, x) => t + (x.total ?? 0), 0)))) : null,
     ),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), '', { 'data-act': 'cp-edit' })),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
@@ -2109,7 +2109,7 @@ function activityView() {
             ),
           ),
         )
-      : emptyState('아직 기록이 없어요.', '홈택스/정부24에서 한 일이 시각/결과와 함께 여기에 남아요.'),
+      : emptyState('아직 기록이 없어요.', '홈택스와 정부24에서 한 일이 여기에 남아요.'),
   );
 }
 

@@ -375,6 +375,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .cp-list .cp-row .sx-btn-quiet:hover { background: var(--canvas); }
 .cp-row > .sx-val-btn { margin: 0; padding: 7px 12px; border-radius: var(--radius-md); background: var(--surface-tint); flex: 1; }
 .cp-row > .sx-val-btn:hover { background: var(--surface-sunken); }
+.ls-card .cp-row > .sx-val-btn { background: var(--canvas); }
 .cp-bank { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
 .cp-bank .sx-panel-sec:not(:first-child) { margin-top: var(--space-2); }
 .cp-bank .sx-replies { margin-top: 0; }
@@ -1123,14 +1124,14 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-card-name { margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; }
 .bank-card-back { justify-self: start; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-tbl { display: grid; }
-.bank-tr { display: grid; grid-template-columns: 72px minmax(0, 1fr) 120px 100px; gap: 12px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
+.bank-tr { display: grid; grid-template-columns: 72px minmax(0, 1fr) 180px 100px; gap: 12px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
 .bank-tr > :first-child { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .bank-tr > :nth-child(3), .bank-tr > :nth-child(4) { text-align: right; }
 .bank-tr:not(.is-hd):hover { background: var(--canvas); }
 .bank-tr.is-hd { padding-top: 0; padding-bottom: 8px; font-size: 12px; color: var(--ink-3); cursor: default; }
 .bank-tr.is-hd > :first-child { color: var(--ink-3); }
 .bank-tr-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank-tr-amt { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bank-tr-amt { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bank-tr .is-attention { color: var(--attention); font-weight: 600; }
 .bank-more { justify-self: start; }
 .bank-day-v { font-size: 12px; text-align: right; }
@@ -1612,6 +1613,7 @@ section[data-view="docs"].ls-screen > * { width: 100%; max-width: 960px; align-s
 .ls-none { grid-auto-flow: row; }
 .ls-none > svg, .ls-none p > svg { width: 16px; height: 16px; color: var(--ink-3); vertical-align: -3px; margin-right: 6px; }
 p.ls-none { display: flex; align-items: center; gap: 6px; }
+.ls-sub > .ls-none { padding-inline: 0; }
 p.ls-none > svg { margin-right: 0; }
 button.ls-line { width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; grid-template-columns: 96px 1fr 24px; }
 button.ls-line svg { justify-self: end; width: 10px; height: 10px; color: var(--ink-3); transition: transform var(--motion-fast) var(--ease-out); }
