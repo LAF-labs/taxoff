@@ -173,8 +173,8 @@ async function main() {
   const formOpen = await until('ask cp form', async () => js<boolean>(`!!document.querySelector('section[data-view=cps]') && !!document.querySelector('[data-panel-cp-edit=new] form')`), 5_000);
   await js(`(() => { const f = document.querySelector('[data-panel-cp-edit=new] form'); f.querySelector('[name=name]').value = '견본무품목상사'; f.querySelector('[name=bizNo]').value = '101-01-11113'; f.querySelector('[name=email]').value = 'noitem@gyeonbon-test.example'; })()`);
   await press('[data-panel-cp-edit=new] [data-act=cp-save]');
-  const back = await until('back to chat', async () => (await js<string>(`document.querySelector('#composer')?.value ?? ''`)) === '견본무품목상사', 8_000);
-  check('[거래처 추가] → 거래처 화면의 추가 폼 → [추가] → 대화로 돌아와 입력창에 그 이름(보내지 않음)', formOpen && back && (await runCount()) === 0, { formOpen, composer: await js<string>(`document.querySelector('#composer')?.value ?? ''`) });
+  const back = await until('back to chat', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '견본무품목상사', 8_000);
+  check('[거래처 추가] → 거래처 화면의 추가 폼 → [추가] → 대화로 돌아와 그 이름으로 바로 이어 간다(카드는 아직 없다)', formOpen && back && (await runCount()) === 0, { formOpen, me: await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`) });
   const saved = (await js<Array<{ id: string; name: string }>>(`window.sax.call('counterparties.list', {})`)).find((c) => c.name === '견본무품목상사');
   await say('견본무품목상사에 1000원 세금계산서 끊어 줘');
   check('품목 없는 거래처 → 카드 없이 "어떤 품목으로 발급할까요?"', !!saved?.id && (await until('ask item', async () => js<boolean>(`[...document.querySelectorAll('.sx-thread .sx-app')].pop()?.textContent.includes('어떤 품목으로 발급할까요') ?? false`))) && (await runCount()) === 0);

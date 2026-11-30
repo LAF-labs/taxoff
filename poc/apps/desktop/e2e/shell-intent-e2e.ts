@@ -99,8 +99,7 @@ async function flow() {
   check('제안 칩 1개(세금계산서 발급), 카드는 생기지 않는다', JSON.stringify((await lastReply())!.chips) === JSON.stringify(['hometax.invoice.issue:세금계산서 발급']) && (await runs()) === n0);
   check('고정 문구(빈 요청 안내)가 기본 답이 아니다', !(await lastApp()).includes('세금계산서 발급이나 지난 발급, 매출을 말해 주세요'));
   await js(`[...document.querySelectorAll('[data-chat-suggest="hometax.invoice.issue"]')].pop().click()`);
-  check('칩을 누르면 입력창에 시작 문장만 채운다(보내지 않음, 실행 없음)', (await js<string>(`document.querySelector('#composer').value`)) === '세금계산서 ' && (await runs()) === n0);
-  await js(`(() => { const t = document.querySelector('#composer'); t.value = ''; t.dispatchEvent(new Event('input')); })()`);
+  check('칩을 누르면 시작 문장을 바로 보낸다(입력창은 비고, 실행 없음)', (await until('chip sent', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '세금계산서')) && (await js<string>(`document.querySelector('#composer').value`)) === '' && (await runs()) === n0);
   chatAnswer = () => ({ reply: '세무 판단은 하지 않아요. 세무 대리인과 상담해 주세요.', kind: 'tax_advice', suggest: [], filtered: 'advice' });
   await send('이거 경비로 넣어도 돼?');
   check('filtered(advice) → 엔진 고정 문구 그대로, 칩 없음', (await until('filtered', async () => (await lastReply())?.filtered === 'advice')) && (await lastReply())!.text === ADVICE && (await lastReply())!.chips.length === 0);
