@@ -209,7 +209,7 @@ describe('레지스트리 함수(api/registry·api/registry-cron)', () => {
     f.close();
   });
 
-  it('재서명 cron: GET + Bearer CRON_SECRET(32자 이상)만, 의식 전 503, 구성되면 대상별 결과', async () => {
+  it('재서명 cron: GET + Bearer CRON_SECRET(32자 이상)만, 의식 전 503, 구성되면 대상별 결과, status나 정책이 없으면 500', async () => {
     const off = await serve(registryCronFunction(env({ REGISTRY__TRUST_ROOT_JSON: undefined })));
     assert.equal((await off.req('GET', '/api/registry-cron')).status, 401);
     assert.equal((await off.req('GET', '/api/registry-cron', { headers: { authorization: `Bearer ${CRON}` } })).status, 503);
@@ -220,8 +220,8 @@ describe('레지스트리 함수(api/registry·api/registry-cron)', () => {
     const on = await serve(registryCronFunction(env()));
     assert.equal((await on.req('POST', '/api/registry-cron', { headers: { authorization: `Bearer ${CRON}` } })).status, 401);
     const r = await on.req('GET', '/api/registry-cron', { headers: { authorization: `Bearer ${CRON}` } });
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, revoked_keys: 'missing', status: 'missing', policy: 'missing', index: NOIX, release: NOIX, head: 'resigned' });
+    assert.equal(r.status, 500, 'status와 정책이 없으면 PC가 받을 것이 없으니 실패로 알린다');
+    assert.deepEqual(r.json, { ok: false, revoked_keys: 'missing', status: 'missing', policy: 'missing', index: NOIX, release: NOIX, head: 'resigned' });
     on.close();
   });
 });

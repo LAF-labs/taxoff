@@ -325,16 +325,13 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.equal(db.prepare('SELECT count(*) FROM receivables WHERE approval_no = ?').pluck().get(approval(31)), 1);
 
     const cr = (no: string, amount: number) => ({ approvalNo: no, day: '2026-11-10', amount, supply: Math.round(amount / 1.1), tax: amount - Math.round(amount / 1.1), cpBizNo: syntheticBizNo(65), cpName: '문구점' });
-    const lastCode = (kind: string) => db.prepare('SELECT code FROM hometax_syncs WHERE kind = ? ORDER BY finished_at DESC, rowid DESC LIMIT 1').pluck().get(kind);
     assert.equal((await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('x', 5_000)] })).created, 0);
-    assert.equal(lastCode('cash_receipt_out'), 'report.row_unusable', '넣을 수 없는 줄이 섞이면 현금영수증도 구간 전체를 넣지 않는다(줄을 조용히 빼면 합계가 틀린다)');
+    assert.equal(db.prepare(`SELECT code FROM hometax_syncs WHERE kind = 'cash_receipt_out' ORDER BY finished_at DESC, rowid DESC LIMIT 1`).pluck().get(), 'report.row_unusable', '읽을 수 없는 줄이 섞이면 그 줄만 빼지 않고 구간 전체를 넣지 않는다');
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 0]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 33_000)] }).then((x) => [x.created, x.merged]), [0, 1]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [{ ...cr('B000001', 7_000), day: '2026-11-11' }] }).then((x) => [x.created, x.merged]), [1, 0], '승인번호가 같아도 날짜가 다르면 다른 영수증이다');
     assert.equal(db.prepare(`SELECT sum(amount) FROM cash_receipts WHERE side = 'out' AND approval_no = 'B000001'`).pluck().get(), 40_000);
-    assert.equal((await sync({ kind: 'card_sales', rows: [{ month: '2026-11', issuer: '신한', count: 3, amount: 150_000 }, { month: '2026-07', issuer: '신한', count: 1, amount: 1 }] })).created, 0);
-    assert.equal(lastCode('card_sales'), 'report.row_unusable', '받은 구간 밖의 달이 섞이면 구간 전체를 넣지 않는다');
-    assert.deepEqual(await sync({ kind: 'card_sales', rows: [{ month: '2026-11', issuer: '신한', count: 3, amount: 150_000 }] }).then((x) => [x.created, x.skipped]), [1, 0]);
+    assert.deepEqual(await sync({ kind: 'card_sales', rows: [{ month: '2026-11', issuer: '신한', count: 3, amount: 150_000 }, { month: '2026-07', issuer: '신한', count: 1, amount: 1 }] }).then((x) => [x.created, x.skipped]), [1, 1], '받은 구간 밖의 달은 넣지 않는다');
     const r = await call<ReportResult>('db.query.bank.report', { month: '2026-11', months: 1 });
     assert.equal(r.sales.cardSales.amount, 150_000);
     assert.equal(r.sales.invoices.amount, 2_200_000 + 1_100_000);
@@ -348,10 +345,8 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
 
     db.prepare(`INSERT INTO runs (id, playbook_id, playbook_version, package_digest, profile_id, trigger, status, started_at, inputs_hash) VALUES ('sync-1', 'hometax.report.sync', '1', 'd', ?, 'local', 'done', '2026-11-16T00:30:00Z', 'i')`).run(pid);
     const card = (usedOn: string, amount: number) => ({ usedOn, merchant: '문구점', merchantBizNo: syntheticBizNo(66), cardLast4: '1234', approvalNo: '30001', amount, supplyAmount: null, vatAmount: null });
-    assert.equal((await sync({ kind: 'business_card', runId: 'sync-1', from: '2026-11-01', rows: [card('2026-11-06', 50_000), card('2026-10-30', 1)] })).created, 0);
-    assert.equal(lastCode('business_card'), 'report.row_unusable', '받은 구간 밖 카드 줄이 섞이면 구간 전체를 넣지 않는다');
-    const bc = await sync({ kind: 'business_card', runId: 'sync-1', from: '2026-11-01', rows: [card('2026-11-06', 50_000)] });
-    assert.deepEqual([bc.created, bc.skipped], [1, 0]);
+    const bc = await sync({ kind: 'business_card', runId: 'sync-1', from: '2026-11-01', rows: [card('2026-11-06', 50_000), card('2026-10-30', 1)] });
+    assert.deepEqual([bc.created, bc.skipped], [1, 1]);
     assert.deepEqual(db.prepare(`SELECT fetch_run_id AS run, amount FROM card_txns WHERE used_on BETWEEN '2026-11-01' AND '2026-11-16'`).all(), [{ run: 'sync-1', amount: 50_000 }], '받은 구간의 줄을 새 회차로 바꾼다');
     assert.equal((await call<CashFlowResult>('db.query.bank.cashflow', { month: '2026-11' })).month.accrual.card, null, '이번 달 카드는 다음 달 15일쯤까지 모른다');
     await code(sync({ kind: 'business_card', runId: 'sync-1', rows: [] }), 'already_synced');
