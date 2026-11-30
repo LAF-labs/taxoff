@@ -18,6 +18,7 @@ async function skippedBoth() {
     { step: 'terms', choice: 'agree' },
     { step: 'welcome', choice: 'later' },
     { step: 'auth', choice: 'later' },
+    { step: 'phone', choice: 'later' },
     { step: 'first', choice: 'later' },
   ]);
   assert.deepEqual(flow.state.skipped, ['biz']);

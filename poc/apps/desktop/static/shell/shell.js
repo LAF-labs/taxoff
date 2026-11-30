@@ -1,7 +1,7 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountCard, accountErrText, loginScreen } from './shell-account.js';
-import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairTtlText } from './shell-pair.js';
+import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
@@ -607,7 +607,9 @@ const ONB_ERR = {
   account_required: '먼저 로그인해 주세요.',
 };
 function applyOnb(r) {
+  const was = state.onb?.step;
   if (r.onboarding !== undefined) state.onb = r.onboarding;
+  onbPairStep(was);
   if (r.profiles) state.boot.profiles = r.profiles;
   renderOnboarding();
   renderTitlebar();
@@ -631,6 +633,12 @@ const onbAct = {
   toast,
   legal: (doc) => openLegal(doc),
   rerender: () => renderOnboarding(),
+  pair: () => {
+    const shake = !!state.pairShake;
+    state.pairShake = false;
+    return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
+  },
+  pairStage: () => pairStage(state.pair, state.phonePaired),
   get security() {
     return securityOps;
   },
@@ -663,6 +671,13 @@ function renderOnboarding() {
   target?.focus({ preventScroll: true });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
+/** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
+function onbPairStep(was) {
+  const now = state.onb?.step;
+  if (now === was) return;
+  if (now === 'phone' && !state.phonePaired && !pairOpen(state.pair)) void PAIR_ACT.start();
+  else if (was === 'phone' && pairOpen(state.pair) && !state.pairShown) void pairCall('pair.cancel');
+}
 
 function chromeGuide() {
   if (state.view !== 'chat') go('chat');
@@ -2427,6 +2442,7 @@ async function pairCall(method, params = {}) {
 }
 const PAIR_ACT = {
   open: () => ((state.pairCode = ''), (state.pairShown = true), pairCall('pair.open')),
+  start: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.open')),
   retry: () => ((state.pairCode = ''), pairCall('pair.retry')),
   cancel: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.cancel')),
   submit: (code) => pairCall('pair.submit', { code: String(code).slice(0, 6) }),
@@ -2439,6 +2455,7 @@ function pairRender(prevStep) {
     state.phonePaired = true;
     renderRail();
   }
+  if (state.onb?.step === 'phone' && !state.pairShown) return void renderOnboarding();
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
   if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
