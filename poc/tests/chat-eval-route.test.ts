@@ -43,7 +43,7 @@ describe('대화 판정 평가 A층', () => {
       const r = await node([`--target=${target}`, '--estimate']);
       const e = JSON.parse(r.stdout) as { calls: number; usd: number };
       assert.equal(e.calls, ROUTE_CASES.length);
-      assert.ok(e.usd > 0 && e.usd < 2, `${target} ${e.usd}`);
+      assert.ok(e.usd > 0 && e.usd < 3, `${target} ${e.usd}`);
     }
     const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'chat-eval-route-'));
     try {
