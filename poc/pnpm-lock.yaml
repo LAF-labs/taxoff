@@ -223,6 +223,9 @@ importers:
       '@sax/platform':
         specifier: workspace:*
         version: link:../../packages/platform
+      '@sax/redaction':
+        specifier: workspace:*
+        version: link:../../packages/redaction
       '@sax/remote':
         specifier: workspace:*
         version: link:../../packages/remote

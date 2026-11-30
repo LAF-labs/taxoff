@@ -16,6 +16,7 @@
     "@sax/engine": "workspace:*",
     "@sax/net": "workspace:*",
     "@sax/platform": "workspace:*",
+    "@sax/redaction": "workspace:*",
     "@sax/remote": "workspace:*",
     "@sax/updater": "workspace:*",
     "@sax/vault": "workspace:*",

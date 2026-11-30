@@ -92,7 +92,7 @@ export interface CrashContext {
 /** 잡은 오류(무엇이든)와 앱 정보로 보고 한 건을 만든다. code는 앱의 오류 코드처럼 안전한 토큰만 넣는다(아니면 빈칸). */
 export function crashReport(ctx: CrashContext, kind: CrashKind, err: unknown, code = ''): CrashReport {
   const e = err instanceof Error ? err : null;
-  const name = e && NAME.test(e.name) ? e.name : e ? 'Error' : typeof err;
+  const name = e ? e.name : err === null || err === undefined ? 'None' : typeof err;
   const message = e ? e.message : typeof err === 'string' ? err : '';
   return {
     v: 1,
