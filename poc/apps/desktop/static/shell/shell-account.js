@@ -160,6 +160,7 @@ export function loginScreen(ctx) {
         codeField(ctx, busy, verify, (c) => (ok.disabled = busy || !/^\d{6}$/.test(c))),
         ok,
         errNote(err === 'gesture_required' ? 'account.confirm_click' : err),
+        ctx.resent ? h('p', { class: 'sx-meta', role: 'status', 'data-acct-resent': '' }, '숫자를 다시 보냈어요') : null,
         codeFoot(v, ctx, busy, () => ctx.sendCode(v.email)),
       ),
     ];

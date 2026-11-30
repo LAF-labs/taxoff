@@ -2469,8 +2469,11 @@ async function accountStep(method, params) {
   if (!l || l.busy) return;
   l.busy = true;
   render();
+  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
+  l.resent = false;
   try {
     state.account = await call(method, params);
+    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
     if (method !== 'account.verify') l.draft.code = '';
   } catch (err) {
     state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
@@ -2503,6 +2506,7 @@ const loginCtx = () => ({
   screen: state.login.screen,
   draft: state.login.draft,
   busy: state.login.busy,
+  resent: !!state.login.resent,
   now: () => Date.now(),
   onClose: loginGate() ? null : closeLogin,
   gate: loginGate(),
