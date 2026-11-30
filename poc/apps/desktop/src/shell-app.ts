@@ -52,7 +52,7 @@ import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setup
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, fatalText, gateReadable, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, ReportResult, StepParams, StepResult } from '@sax/engine';
@@ -875,7 +875,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!r.ok) log.event('main.gate_answer_not_ok', { code: r.code ?? '', verdict: r.verdict });
       await runs.onAnswer(runId, r);
     };
-    if (req.docType === 'cert') return void sendApproval(issueLocalApproval(key, req, 'click'), CERT_ISSUE_NOTE);
+    if (req.docType === 'cert') {
+      if (!gateReadable(req, kstToday(Date.now()))) return void runs.abortGate(runId, 'gate.self_check');
+      return void sendApproval(issueLocalApproval(key, req, 'click'), CERT_ISSUE_NOTE);
+    }
     if (runs.batchAutoApprove(runId, req)) return void sendApproval(issueLocalApproval(key, req, 'click+batch'), BATCH_AUTO_NOTE);
     const gr = runs.get(runId);
     void phoneGateOf()

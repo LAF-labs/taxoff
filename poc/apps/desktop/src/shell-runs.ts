@@ -410,6 +410,14 @@ const WAKE_RESUME_MS = 5 * 60_000;
 const draftKey = (r: RunView) => JSON.stringify([r.counterparty.bizNo, String(r.supply), String(r.tax), String(r.total), r.item, r.email.value, r.writeDate]);
 const gateKey = (f: Map<string, string>) => JSON.stringify([f.get('counterpartBizNo'), f.get('supplyAmount'), f.get('taxAmount'), f.get('totalAmount'), f.get('itemName'), f.get('counterpartEmail') ?? '', f.get('issueDate')]);
 
+export function gateReadable(req: GateRequest, today: string): boolean {
+  try {
+    return req.v === 2 && Array.isArray(req.fields) && gateSelfCheck(req) === null && Array.isArray(summarize(req, today));
+  } catch {
+    return false;
+  }
+}
+
 export class ShellRuns extends EventEmitter implements Drafts {
   private readonly runs = new Map<string, RunView>();
   /** 승인 카드에 온 홈택스 되읽기 값(세금계산서). 발급 뒤 앱이 PDF를 만들 때 쓴다. 화면에는 보내지 않는다. */
@@ -938,13 +946,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!b?.approval || key === undefined) return false;
     b.approval.keys.delete(runId);
     const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
-    const shape = (() => {
-      try {
-        return req.v === 2 && Array.isArray(req.fields) && gateSelfCheck(req) === null && Array.isArray(summarize(req, kstToday(this.clock())));
-      } catch {
-        return false;
-      }
-    })();
+    const shape = gateReadable(req, kstToday(this.clock()));
     const ok =
       shape &&
       this.clock() - b.approval.at <= BATCH_APPROVAL_MAX_MS &&
