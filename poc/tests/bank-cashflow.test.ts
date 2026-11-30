@@ -102,7 +102,7 @@ describe('현금흐름 지표(11 §3.4, 순수 함수)', () => {
       receipts: [{ day: '2026-10-11', amount: 33_000, merchantBizNo: '1234567890' }, { day: '2026-10-15', amount: 7_000, merchantBizNo: null }],
       payroll: [{ month: '2026-10', gross: 3_000_000, net: 2_700_000 }],
     }));
-    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null });
+    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null, cardSalesKnown: false });
   });
 
   it('지금 모습: 잔액, 앞으로 30일(기한 정해진 것만, 기한 지난 받을 돈은 넣지 않음), 묵은 받을 돈', () => {
@@ -325,7 +325,9 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.equal(db.prepare('SELECT count(*) FROM receivables WHERE approval_no = ?').pluck().get(approval(31)), 1);
 
     const cr = (no: string, amount: number) => ({ approvalNo: no, day: '2026-11-10', amount, supply: Math.round(amount / 1.1), tax: amount - Math.round(amount / 1.1), cpBizNo: syntheticBizNo(65), cpName: '문구점' });
-    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000), cr('x', 5_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 1]);
+    assert.equal((await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('x', 5_000)] })).created, 0);
+    assert.equal(db.prepare(`SELECT code FROM hometax_syncs WHERE kind = 'cash_receipt_out' ORDER BY finished_at DESC, rowid DESC LIMIT 1`).pluck().get(), 'report.row_unusable', '읽을 수 없는 줄이 섞이면 그 줄만 빼지 않고 구간 전체를 넣지 않는다');
+    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 0]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 33_000)] }).then((x) => [x.created, x.merged]), [0, 1]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [{ ...cr('B000001', 7_000), day: '2026-11-11' }] }).then((x) => [x.created, x.merged]), [1, 0], '승인번호가 같아도 날짜가 다르면 다른 영수증이다');
     assert.equal(db.prepare(`SELECT sum(amount) FROM cash_receipts WHERE side = 'out' AND approval_no = 'B000001'`).pluck().get(), 40_000);
@@ -424,7 +426,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     const all = analyzeReport(input, '2026-11', 3, Infinity);
     assert.equal(all.partners.sale.rest, null);
     assert.equal(all.partners.sale.top.reduce((a, r) => a + r.amount, 0), three.partners.sale.total);
-    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-15' });
+    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-16' });
     // 거래처 줄은 기간과 상관없이 같은 12달의 달마다 금액과, 다 받은 계산서의 받기까지 날수를 싣는다(폰 거래처 시트)
     const a1 = one.partners.sale.top.find((p) => p.key === 'A')!;
     const a3 = three.partners.sale.top.find((p) => p.key === 'A')!;

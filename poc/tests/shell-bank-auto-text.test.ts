@@ -60,7 +60,7 @@ describe('계좌번호 카드: 덜 넣은 번호·다른 길', () => {
     const check = connect.indexOf('!withdrawOk(withdraw)) return go({ msg: WITHDRAW_LEN_TEXT })');
     assert.ok(check > 0, '길이 확인이 connect 안에 있다');
     assert.ok(check < connect.indexOf("go({ step: 'working', phase: 'password'"), '금고 창을 열기 전에 막는다');
-    assert.match(connect, /msg: withdrawOk\(withdraw\) \? `\$\{bankName\(s\.bank\)\}이 이 계좌번호를 받지 않았어요/);
+    assert.match(connect, /msg: withdrawOk\(withdraw\) \? `\$\{josa\(bankName\(s\.bank\), '이'\)\} 이 계좌번호를 받지 않았어요/);
   });
   it('기업 뱅킹이 본인인증을 요구하면 계좌번호 대신 은행에서 한 번 로그인하는 길도 한 줄로', () => {
     assert.match(otherWayText({ clientType: 'B', code: 'identity_required' }, '0020')!, /또는 우리은행 기업 인터넷뱅킹에 이 인증서로 한 번 로그인한 뒤, 칸을 비운 채 \[계속\]/);

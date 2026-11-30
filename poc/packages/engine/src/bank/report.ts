@@ -1,5 +1,5 @@
 import { analyzeCashFlow, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
-import { settledThrough, SYNC_KINDS } from './hometax-sync.ts';
+import { kstDayOf, settledThrough, SYNC_KINDS } from './hometax-sync.ts';
 
 /**
  * 월 리포트(ADR-068). 저장하지 않고 장부 입력(ledgerInput) 하나에서 다시 계산한다.
@@ -197,6 +197,10 @@ const invoiceLine = (ms: Array<{ v: number; known: boolean }>): Line => {
   const l = line(ms.map((m) => (m.known || m.v !== 0 ? m.v : null)));
   return { amount: l.amount, partial: l.partial || (l.amount !== null && ms.some((m) => !m.known)) };
 };
+const cardSalesLine = (a: Array<CashFlowMonth['accrual']>): Line => {
+  const l = line(a.map((x) => x.cardSales));
+  return { amount: l.amount, partial: l.partial || (l.amount !== null && a.some((x) => !x.cardSalesKnown)) };
+};
 const totalOf = (lines: Line[], strict: Line[]): Line => {
   const amount = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
   return { amount, partial: strict.some((l) => l.amount === null || l.partial) };
@@ -206,7 +210,7 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
   const a = ms.map((m) => m.accrual);
   const sInv = invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale })));
   const sCr = line(a.map((x) => x.cashReceiptsIn));
-  const sCard = line(a.map((x) => x.cardSales));
+  const sCard = cardSalesLine(a);
   const sCash = optional(a.map((x) => x.cashSales));
   const pInv = invoiceLine(a.map((x) => ({ v: x.purchaseInvoices, known: x.invoicesKnown.purchase })));
   const pCard = line(a.map((x) => x.card));
@@ -227,7 +231,7 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
 function coverage(ms: CashFlowMonth[]): { sales: number[]; purchase: number[] } {
   const n = (f: (a: CashFlowMonth['accrual']) => boolean) => ms.filter((m) => f(m.accrual)).length;
   return {
-    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSales !== null)],
+    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSalesKnown)],
     purchase: [n((a) => a.invoicesKnown.purchase), n((a) => a.card !== null), n((a) => a.cashReceiptsOut !== null)],
   };
 }
@@ -390,10 +394,10 @@ function vatEstimate(input: ReportInput, p: ReturnType<typeof vatPeriod>, throug
     return { tax: rows.reduce((t, x) => t + (all || x.deductible ? x.vat! : 0), 0), through: end };
   };
   const receipts = (side: 'in' | 'out') => (input.cashReceipts ?? []).filter((c) => c.side === side).map((c) => ({ ...c, vat: c.tax }));
-  const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns);
+  const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns.filter((c) => !c.onInvoice));
   const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out'));
   const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsIn !== null), receipts('in'), true);
-  const cardSalesEnd = knownUpTo((a) => a.cardSales !== null);
+  const cardSalesEnd = knownUpTo((a) => a.cardSalesKnown);
   const cardSales = taxOf(cardSalesEnd, (input.cardSales ?? []).map((c) => ({ day: `${c.month}-01`, vat: Math.round(c.amount / 11) })), true);
   const cash = input.cashSales.filter((c) => within(c.day));
   const middle = `${p.fromM.slice(0, 4)}-${p.half === 1 ? '04' : '10'}-25`;
@@ -549,7 +553,8 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const gaps = new Map<string, ReportNote>();
   for (const m of inWin) for (const g of m.missing) gaps.set(g.accountId, { kind: 'account_gap', accountId: g.accountId, bank: g.bank, last4: g.last4, coverTo: g.coverTo });
   notes.push(...gaps.values());
-  const days = input.hometaxLastAt ? daysBetween(input.hometaxLastAt.slice(0, 10), today) : null;
+  const hometaxDay = input.hometaxLastAt ? kstDayOf(input.hometaxLastAt) : null;
+  const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
   return {
@@ -558,13 +563,13 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable: { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) } },
     receivable,
     why: covers(prevCover.sales, curCover.sales) ? why : [],
-    vat: vatOf(input, month, to, purchaseKnown),
+    vat: vatOf(input, now, to, purchaseKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },
     bankLines,
     balance: last.snapshot.balance,
-    through: { bank: bankThrough(last.snapshot.balance.accounts, to), hometax: input.hometaxLastAt ? input.hometaxLastAt.slice(0, 10) : null },
+    through: { bank: bankThrough(last.snapshot.balance.accounts, to), hometax: hometaxDay },
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now),

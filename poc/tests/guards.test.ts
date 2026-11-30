@@ -248,7 +248,7 @@ describe('정적·구성 경계', () => {
     assert.equal(verifyLocalApproval(key, ap, now + 1), true);
     assert.equal(verifyLocalApproval(key, ap, now + 120_001), false, '만료');
     assert.equal(verifyLocalApproval(key, { ...ap, approvalNonce: 'x' }, now), false, 'nonce도 MAC에 들어간다');
-    assert.equal(verifyLocalApproval(key, { ...ap, presence: 'click+waiver' }, now), false, 'presence도 MAC에 들어간다');
+    assert.equal(verifyLocalApproval(key, { ...ap, presence: 'click+batch' }, now), false, 'presence도 MAC에 들어간다');
     assert.equal(verifyLocalApproval(new Uint8Array(32), ap, now), false);
   });
 

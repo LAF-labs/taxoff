@@ -1,4 +1,4 @@
-import { monthOf, newestFirst } from '@sax/chat-core';
+import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { periodEnd, type ReportResult, type ReportWindow } from '@sax/engine';
 import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
 import type { Counterparty, RunView } from './shell-model.ts';
@@ -97,7 +97,7 @@ export function copyCounterparties(cps: readonly Counterparty[], last: Map<strin
     .sort((a, b) => (recent(a) !== recent(b) ? (recent(a) < recent(b) ? 1 : -1) : many(b) - many(a) || a.name.localeCompare(b.name, 'ko')))
     .slice(0, 100)
     .map((c) => {
-      const row: CopyCounterparty = { ref: c.id, name: clip(c.name.trim(), 60), phoneApprovable: approver && (!!c.lastIssuedOn || last.has(c.id) || c.phoneAdded === true) };
+      const row: CopyCounterparty = { ref: c.id, name: clip(c.name.trim(), 60), phoneApprovable: approver };
       const b = bizNoOf(c.bizNo);
       if (b) row.bizNo = b;
       const e = maskEmail(c.email);
@@ -148,7 +148,7 @@ export function alertOf(a: CashFlowLike['alerts'][number]): NonNullable<CopyCash
     case 'slowdown':
       return { id: clip(a.id, 64), kind: 'slow_collection', text: clip(`${who} 입금이 평소보다 늦어지고 있어요(평균 ${count(a.priorDays)}일 → ${count(a.recentDays)}일)`, 200) };
     case 'concentration':
-      return { id: clip(a.id, 64), kind: 'concentration', text: clip(`지난 3개월 매출의 ${Math.round((a.share ?? 0) * 100)}%가 ${who}예요`, 200) };
+      return { id: clip(a.id, 64), kind: 'concentration', text: clip(`지난 3개월 매출의 ${Math.round((a.share ?? 0) * 100)}%가 ${who}${fixJosa(who, '예요')}`, 200) };
     case 'unknown_in':
       return won(a.total) === null ? null : { id: clip(a.id, 64), kind: 'unknown_inflow', text: `어디서 온 돈인지 모르는 입금이 ${fmtWon(a.total!)} 있어요. 확인해 둘까요?` };
     default:
@@ -297,7 +297,7 @@ interface PhoneCopySource {
   counterparties: () => readonly Counterparty[];
   runs: () => readonly RunView[];
   bank: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-  approval?: () => Promise<{ approver: boolean; left: number }>;
+  approver?: () => boolean;
   issued?: () => ReadonlyArray<IssuedSrc> | Promise<ReadonlyArray<IssuedSrc>>;
   today?: () => string;
   /** 폰이 amend.v1이면 수정세금계산서 칸을 싣는다 */
@@ -324,9 +324,7 @@ interface OverviewLike {
 
 export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBody> {
   const now = (src.now ?? Date.now)();
-  const ap = (await src.approval?.().catch(() => null)) ?? null;
-  const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!ap?.approver, issueCounts(src.runs()), !!src.tel) };
-  if (ap?.approver) body.todayApprovalsLeft = ap.left;
+  const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!src.approver?.(), issueCounts(src.runs()), !!src.tel) };
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
     if (rows) body.issued = copyIssued(rows, src.today(), !!src.amend);
