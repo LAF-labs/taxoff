@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import type { InvoiceMail, MailSender, NoticeKind } from './adapters.ts';
+import type { FeedbackMail, InvoiceMail, MailSender, NoticeKind } from './adapters.ts';
+import { FEEDBACK } from './constants.ts';
 
 /** 허용 리전. Phase 1은 서울만(D09 §1, 국내 처리 원칙) */
 export const SES_REGIONS = ['ap-northeast-2'] as const;
@@ -144,32 +145,42 @@ const b64 = (s: string | Uint8Array) => Buffer.from(s).toString('base64');
 const wrap = (s: string) => s.replace(/.{1,76}/g, '$&\r\n');
 const word = (s: string) => `=?UTF-8?B?${b64(s)}?=`;
 
-/** SES Raw로 보낼 MIME(multipart/mixed: 본문 + PDF 첨부). */
-export function invoiceMime(from: string, m: InvoiceMail, boundary = `sax-${randomBytes(12).toString('hex')}`): string {
-  const c = invoiceMailContent(m);
-  const head = [
-    `From: ${word('택스오프')} <${from}>`,
-    `To: <${m.to}>`,
-    `Subject: ${word(c.subject)}`,
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/mixed; boundary="${boundary}"`,
-  ];
+interface Attachment {
+  name: string;
+  type: string;
+  data: string | Uint8Array;
+}
+
+function mixedMime(from: string, to: string, subject: string, text: string, files: Attachment[], boundary: string): string {
+  const head = [`From: ${word('택스오프')} <${from}>`, `To: <${to}>`, `Subject: ${word(subject)}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`];
+  const part = (type: string, data: string | Uint8Array, extra: string[] = []) => [`--${boundary}`, `Content-Type: ${type}`, 'Content-Transfer-Encoding: base64', ...extra, '', wrap(b64(data))];
   const parts = [
-    `--${boundary}`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    wrap(b64(c.text)),
-    `--${boundary}`,
-    `Content-Type: application/pdf; name="${word(c.fileName)}"`,
-    'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; filename="${word(c.fileName)}"; filename*=UTF-8''${encodeURIComponent(c.fileName)}`,
-    '',
-    wrap(b64(m.pdf)),
+    ...part('text/plain; charset=UTF-8', text),
+    ...files.flatMap((f) => part(`${f.type}; name="${word(f.name)}"`, f.data, [`Content-Disposition: attachment; filename="${word(f.name)}"; filename*=UTF-8''${encodeURIComponent(f.name)}`])),
     `--${boundary}--`,
     '',
   ];
   return [...head, '', ...parts].join('\r\n');
+}
+
+const newBoundary = () => `sax-${randomBytes(12).toString('hex')}`;
+
+/** SES Raw로 보낼 MIME(multipart/mixed: 본문 + PDF 첨부). */
+export function invoiceMime(from: string, m: InvoiceMail, boundary = newBoundary()): string {
+  const c = invoiceMailContent(m);
+  return mixedMime(from, m.to, c.subject, c.text, [{ name: c.fileName, type: 'application/pdf', data: m.pdf }], boundary);
+}
+
+const FEEDBACK_FROM: Record<FeedbackMail['from'], string> = { pc: 'PC', phone: '폰' };
+
+/** 팀에 가는 의견 메일. 제목은 어느 앱의 어느 판인지, 본문은 사장님이 쓴 글과 답장할 계정 주소 */
+export function feedbackMime(from: string, to: string, m: FeedbackMail, boundary = newBoundary()): string {
+  const subject = `[택스오프 의견] ${FEEDBACK_FROM[m.from]} ${oneLine(m.appVersion, 40)}`;
+  const text = `${m.note}\n\n계정: ${m.account}`;
+  const files: Attachment[] = [];
+  if (m.shot) files.push({ name: `screen.${m.shot.type === 'png' ? 'png' : 'jpg'}`, type: `image/${m.shot.type}`, data: m.shot.bytes });
+  if (m.logs) files.push({ name: 'app-logs.txt', type: 'text/plain; charset=UTF-8', data: m.logs });
+  return mixedMime(from, to, subject, text, files, boundary);
 }
 
 export interface SesOptions {
@@ -233,6 +244,13 @@ export class SesMailSender implements MailSender {
     await this.post(
       JSON.stringify({ FromEmailAddress: this.#o.from, Destination: { ToAddresses: [m.to] }, Content: { Raw: { Data: b64(invoiceMime(this.#o.from, m)) } } }),
       'account.mail_invoice',
+    );
+  }
+
+  async sendFeedback(m: FeedbackMail): Promise<void> {
+    await this.post(
+      JSON.stringify({ FromEmailAddress: this.#o.from, Destination: { ToAddresses: [FEEDBACK.to] }, Content: { Raw: { Data: b64(feedbackMime(this.#o.from, FEEDBACK.to, m)) } } }),
+      'account.mail_feedback',
     );
   }
 

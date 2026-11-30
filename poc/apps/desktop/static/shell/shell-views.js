@@ -362,6 +362,7 @@ const vatText = (run) => (run.vat === 'separate' ? (run.status === 'draft' && ru
 const nowStep = (run) => runSteps(run).find((s) => s.state === 'now' || s.state === 'attention');
 const line = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' : ''}` }, text);
 
+export const GESTURE_TEXT = '안전을 위해 직접 누른 것만 받아요. 한 번 더 눌러 주세요.';
 export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있어요. Chrome을 설치한 뒤 [발급하기]를 다시 눌러 주세요. 아직 아무것도 보내지 않았어요.';
 export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치한 뒤 [다시 확인]을 눌러 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
