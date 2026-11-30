@@ -12,7 +12,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | 경로(공개 origin `https://tax.laf-co.com`) | 어디서 | 비고 |
 |---|---|---|
 | `/v1/auth/*` `/v1/oauth/*` `/v1/passkeys*` `/v1/me` `/v1/consents` `/v1/billing/*` `/v1/devices*` `/v1/device-tokens` `/v1/device-list` `/v1/acct-claim` `/v1/aik` `/v1/slots*` | Vercel 함수 `api/sax`(계정 라우터) | |
-| `/v1/run-tokens` `/v1/decide` `/v1/respond` `/v1/biz/status` `/v1/codef/token` | Vercel 함수 `api/sax`(게이트웨이 라우터) | 최대 60초 |
+| `/v1/run-tokens` `/v1/decide` `/v1/respond` `/v1/biz/status` `/v1/codef/token` `/v1/crash-reports` | Vercel 함수 `api/sax`(게이트웨이 라우터) | 최대 60초 |
 | `/v1/mailboxes*`(HTTPS 큐만) | Vercel 함수 `api/sax`(릴레이 라우터) | 라이브 WSS 꺼짐(D08 §8 Phase 1) |
 | `/v1/push-token` `/v1/wake` | Vercel 함수 `api/sax`(푸시 라우터) | 푸시 공급사는 모의(Phase 1) |
 | `/v1/rooms`(룸 발급) | Vercel 외부 재작성 → **룸 호스트** `https://rooms.tax.laf-co.com` | |
