@@ -111,6 +111,8 @@ export interface ReportVat {
   due: number | null;
   /** 면세사업자(사업자번호 90~99)는 부가세 신고가 없다. PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
   exempt: boolean;
+  /** 홈택스 매출이나 매입 세금계산서 목록을 아직 다 받지 못한 달(YYYY-MM). 이 달이 있으면 세액 합을 모른다 */
+  waiting: string[];
 }
 
 export type ReportNote =
@@ -307,11 +309,12 @@ function vatPeriod(month: string, corporate: boolean) {
   return { fromM, lastM, deadline: filingDeadline(lastM), half: (first <= 6 ? 1 : 2) as 1 | 2, final: Number(lastM.slice(5, 7)) % 6 === 0 };
 }
 
-function vatOf(input: ReportInput, month: string, to: string, known: (m: string) => boolean): ReportVat {
+function vatOf(input: ReportInput, month: string, to: string, known: (m: string) => { sale: boolean; purchase: boolean }): ReportVat {
   const p = vatPeriod(month, !!input.corporate);
   const from = `${p.fromM}-01`;
   const end = [to, lastDay(p.lastM)].sort()[0]!;
-  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, known), deadline: p.deadline, ...vatTotals(vatEstimate(input, p, end)), exempt: !!input.exempt };
+  const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
+  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(vatEstimate(input, p, end)), exempt: !!input.exempt, waiting };
 }
 
 /**
@@ -543,7 +546,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     left: [...owedByCp.values()].reduce((s, x) => s + Math.max(0, x), 0),
     late: { count: lateSales.length, amount: lateSales.reduce((s, v) => s + v.remaining, 0) },
   };
-  const purchaseKnown = (m: string) => (results.get(m)?.month ?? analyzeCashFlow({ ...input, month: m }).month).accrual.invoicesKnown.purchase;
+  const invoicesKnown = (m: string) => (results.get(m)?.month ?? analyzeCashFlow({ ...input, month: m }).month).accrual.invoicesKnown;
 
   const notes: ReportNote[] = [];
   // 이번 기간의 끝 달이 오늘보다 뒤면 잔액, 자료 도착은 오늘이 든 달로 본다
@@ -563,7 +566,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable: { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) } },
     receivable,
     why: covers(prevCover.sales, curCover.sales) ? why : [],
-    vat: vatOf(input, now, to, purchaseKnown),
+    vat: vatOf(input, now, to, invoicesKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },
