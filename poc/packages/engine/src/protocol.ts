@@ -12,6 +12,7 @@ export const COMMANDS = [
   'counterparty.setItems', 'counterparty.getItems',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
+  'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
 ] as const;
 /**
@@ -23,6 +24,7 @@ export const COMMANDS = [
  *   main의 온보딩 흐름만 쓴다(렌더러가 동의 시각·출처를 지어 보낼 수 없다).
  * - chat.*: 대화 기록(ADR-075). main이 오간 글을 넣고 쪽으로 읽는다(렌더러가 기록을 지어 넣지 못한다).
  * - simpleAuth.*: 리포트 홈택스 받기에 쓰는 간편인증 정보(인증 앱, 이름, 생년월일, 휴대폰). 이 PC의 암호화된 장부에만 두고 main의 받기 흐름만 읽는다.
+ * - vatDefault.*: 말한 금액을 부가세 별도로 볼지 포함으로 볼지. main이 설정 화면, 대화, 폰에서 받은 바꿈을 한곳에서 적는다.
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
@@ -32,6 +34,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
+  'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
 ];
 /**

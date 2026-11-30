@@ -227,18 +227,18 @@ describe('audit-d: D6 중복 경고 상태별 표시(N-22·N-02)', () => {
 });
 
 describe('audit-d: D7 작성일자 줄·가짜 H-01 KST(N-26·I-8)', () => {
-  const dateRow = (r: ReturnType<typeof summarize>) => (r as SummaryLine[]).find((l) => l.label === '작성일자')!;
+  const dateRow = (r: ReturnType<typeof summarize>) => (r as SummaryLine[]).find((l) => l.label === '작성일')!;
   it('issueDate equal to KST today: 작성일자 줄에 표시 없음', () => {
     const l = dateRow(summarize(base({ issueDate: '2026-11-03' }), '2026-11-03'));
-    assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['2026-11-03', undefined]);
+    assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['11월 3일', undefined]);
   });
   it('different issueDate: "오늘 아님" 표시, 날짜는 줄이지 않는 조각', () => {
     const l = dateRow(summarize(base({ issueDate: '2026-11-02' }), '2026-11-03'));
-    assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['2026-11-02', '오늘 아님']);
+    assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['11월 2일', '오늘 아님']);
     assert.equal(l.pieces.at(-1)!.shrink, undefined);
   });
   it('malformed issueDate refuses arming', () => {
-    for (const bad of ['2026-11-3', '2026/11/03', '20261103', '2026-11-03 ']) assert.deepEqual(summarize(base({ issueDate: bad }), '2026-11-03'), { reason: 'unsafe', label: '작성일자' }, bad);
+    for (const bad of ['2026-11-3', '2026/11/03', '20261103', '2026-11-03 ']) assert.deepEqual(summarize(base({ issueDate: bad }), '2026-11-03'), { reason: 'unsafe', label: '작성일' }, bad);
   });
   it('fixture today() is the KST day at 14:30Z (and kstToday agrees)', () => {
     const t = Date.parse('2026-11-02T14:30:00Z');

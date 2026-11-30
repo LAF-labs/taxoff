@@ -310,6 +310,8 @@ interface PhoneCopySource {
   /** report.v2 폰에만 지난 기간, 받을 돈, 부가세 칸을 싣는다 */
   reportV2?: boolean;
   reportV3?: boolean;
+  /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
+  vatDefault?: () => 'separate' | 'included';
   /** 폰 PDF 머리에 쓰는 사업장 이름과 번호 */
   biz?: () => { name: string; bizNo?: string | null } | null;
   /** 리포트를 싣지 못한 까닭(main.phone_copy_report). 값은 남기지 않고 기간과 오류 글 앞 60자만 */
@@ -325,6 +327,7 @@ interface OverviewLike {
 export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBody> {
   const now = (src.now ?? Date.now)();
   const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!src.approver?.(), issueCounts(src.runs()), !!src.tel) };
+  if (src.vatDefault) body.vatDefault = src.vatDefault();
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
     if (rows) body.issued = copyIssued(rows, src.today(), !!src.amend);

@@ -36,7 +36,7 @@ const stepsOf = (doc: RunView['doc']) => STEP_LABELS[doc].map((label) => ({ labe
 
 export const REGATE_NOTE = {
   paused: '멈췄던 작업을 이어서 하려면 새로 승인해야 해요. 앞의 승인은 쓰지 않아요.',
-  date_changed: '준비한 날과 오늘(한국 시간) 날짜가 달라요. 작성일자를 다시 확인하고 새로 승인해 주세요.',
+  date_changed: '준비한 날과 오늘(한국 시간) 날짜가 달라요. 작성일을 다시 확인하고 새로 승인해 주세요.',
   value_changed: '홈택스 값을 다시 읽었어요. 바뀐 값으로 새로 승인해야 해요. 앞의 승인은 쓰지 않아요.',
 } as const;
 type RegateReason = keyof typeof REGATE_NOTE;
@@ -177,7 +177,7 @@ export const NOTE: Record<string, string> = {
   profile_missing: '사업자 정보(사업자번호)가 등록되지 않아 시작하지 않았어요. 대화에서 [사업자 등록 마치기]로 등록해 주세요. 아무것도 발급하지 않았어요.',
   counterparty_missing: '거래처 정보를 찾지 못해 시작하지 않았어요. 거래처 화면에서 확인한 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
   bad_amount: '금액을 확인하지 못해 시작하지 않았어요. 카드에서 금액을 고친 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
-  bad_issue_date: '작성일자를 확인하지 못해 시작하지 않았어요. 카드에서 작성일자를 오늘이나 지난 날로 고친 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
+  bad_issue_date: '작성일을 확인하지 못해 시작하지 않았어요. 카드에서 작성일을 오늘이나 지난 날로 고친 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
   item_missing: '품목이 비어 있어 시작하지 않았어요. 아무것도 발급하지 않았어요. 거래처 화면에서 [저장 품목]을 넣거나, 대화에서 같은 요청을 다시 하면 품목을 물어볼게요.',
   'input.missing': '발급에 필요한 값이 비어 있어 시작하지 않았어요. 아무것도 발급하지 않았어요.',
   'cert.input_invalid': '증명서 신청 값(용도/제출처)이 홈택스 작업 정보의 선택지와 맞지 않아 시작하지 않았어요. 앱을 업데이트한 뒤 다시 해 주세요. 아무것도 발급하지 않았어요.',
@@ -321,7 +321,10 @@ interface ShellRunsSource {
   prepare?(id: string): Promise<unknown>;
   /** 최근 2년 매출 세금계산서 건수와 가장 큰 합계(엔진 db.query.bank.saleScale). 모르면 null */
   saleScale?(): { count: number; max: number } | null;
+  vatDefault?(): Vat;
 }
+
+const draftSplit = (amount: number, vat: Vat) => ({ ...splitVat(amount, vat), otherTotal: splitVat(amount, vat === 'separate' ? 'included' : 'separate').total });
 
 /** 평소보다 훨씬 큰 금액: 매출 3건 이상이면 가장 큰 합계의 10배 넘게, 기록이 그보다 적으면 10억원 이상(대형 사업자 시험 11-28, 350억 오타) */
 const SCALE_MIN_COUNT = 3;
@@ -524,7 +527,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   createDraft(cp: Counterparty, amount: number, vat: Vat | null, item?: string | null, extra: DraftExtraValues = {}): RunView {
-    const s = splitVat(amount, vat ?? 'separate');
+    const v = vat ?? this.src.vatDefault?.() ?? 'separate';
+    const s = draftSplit(amount, v);
     const run: RunView = {
       id: `run-${randomUUID().slice(0, 8)}`,
       doc: 'H-01',
@@ -534,7 +538,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo },
       email: { value: cp.email },
       amount,
-      vat: vat ?? 'separate',
+      vat: v,
       vatGuessed: vat === null,
       ...s,
       item: cleanItem(item ?? '') ?? cleanItem(cp.item ?? '') ?? '',
@@ -762,7 +766,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (!emailOk(v)) throw new Error('bad_email');
       r.email = { ...r.email, value: v };
     }
-    Object.assign(r, splitVat(r.amount, r.vat));
+    Object.assign(r, draftSplit(r.amount, r.vat));
     this.markDup(r);
     this.markScale(r);
     this.markDate(r);
@@ -1599,7 +1603,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.gateOpened(r, req);
   }
 
-  private gateOpened(r: RunView, req: GateRequest, note = '아래 [승인하고 발급]을 기다려요'): void {
+  private gateOpened(r: RunView, req: GateRequest, note = '아래 승인 카드에서 [승인하고 발급]을 눌러 주세요'): void {
     r.confirmed = true;
     r.action = actionText(req);
     this.to(r, 'waiting');

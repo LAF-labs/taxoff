@@ -173,7 +173,7 @@ describe('배선', () => {
   });
   it('카드: 품목·이메일을 값으로 보이고(누르면 고침), 품목이 비면 [발급하기]가 꺼지고 품목 값이 빈칸 표시다', () => {
     const v = read('apps/desktop/static/shell/shell-views.js');
-    assert.match(v, /btn\('발급하기', \(\) => act\.prepare\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'prepare', disabled: noItem \|\| noAmount \|\| !!run\.issueDateHeld \}\)/);
+    assert.match(v, /btn\(noAmount \? '발급하기' : `\$\{won\(run\.total\)\} 발급하기`, \(\) => act\.prepare\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'prepare', disabled: noItem \|\| noAmount \|\| !!run\.issueDateHeld \}\)/);
     assert.match(v, /valBtn\('품목', `\$\{noItem \? '비어 있음' : run\.item\}`, \(\) => act\.editFields\(run\.id, 'item'\), \{ act: 'fields-edit', cls: noItem \? 'is-missing'/);
     const shell = read('apps/desktop/static/shell/shell.js');
     assert.match(shell, /putRun\(await call\('draft\.update', \{ id, item: String\(item\), email: String\(email\) \}\)\);/);

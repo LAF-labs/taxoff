@@ -267,6 +267,10 @@ body.bar-active .sx-input textarea { max-height: 66px; }
 .sx-val-btn.is-guessed { color: var(--ink-2); text-decoration: underline dotted var(--line-strong); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
 .sx-val-btn.is-none { color: var(--ink-3); }
 .sx-draft dd { align-items: center; min-height: 28px; }
+.sx-vat-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sx-vat-pick .sx-opt { flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.sx-vat-pick .sx-opt.is-on { cursor: default; }
+.sx-vat-total { font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sx-draft dt { line-height: 28px; }
 .sx-kv.is-split.sx-draft { row-gap: 2px; }
 /* 고치는 줄: dt는 칸 라벨, dd는 칸(+ 단추)·도움말·오류를 위아래로 */
@@ -396,6 +400,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-link + .set-link { border-top: 1px solid var(--line); }
 .set-link svg { width: 16px; height: 16px; color: var(--ink-3); transform: rotate(-90deg); }
 .set-link:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 12px 20px; }
 .set-version { margin: 24px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .set-body { flex: 1 1 480px; min-width: 0; max-width: 640px; display: flex; flex-direction: column; gap: var(--space-4); }
 .set-body > .rs-waiting { align-self: flex-end; }
