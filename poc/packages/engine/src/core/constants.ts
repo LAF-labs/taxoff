@@ -2,7 +2,7 @@ import type { CaptchaRelay, Portal, PortalMode } from './types.ts';
 
 export const PORTAL_MODE_CEILING: Readonly<Record<Portal, PortalMode>> = Object.freeze({
   hometax: 'auto',
-  gov24: 'postprocess',
+  gov24: 'auto',
   wetax: 'postprocess',
   sminfo: 'postprocess',
   insure4: 'postprocess',

@@ -66,7 +66,7 @@ describe('요청률 정책(D03 §7)', () => {
     assert.deepEqual({ ...FIXTURE_POLICY, pace: HOMETAX_POLICY.pace, limits: { ...FIXTURE_POLICY.limits, navigationsPerMin: 12 } }, HOMETAX_POLICY);
     assert.equal(policyFor('hometax'), HOMETAX_POLICY);
     assert.equal(policyFor('fixture'), FIXTURE_POLICY);
-    for (const kind of ['gov24', 'wetax', 'Hometax', '']) assert.throws(() => policyFor(kind), /policy\.portal_mode_denied/, `${kind}: 내장 정책이 없는 포털은 자동화하지 않는다`);
+    for (const kind of ['wetax', 'sminfo', 'Hometax', '']) assert.throws(() => policyFor(kind), /policy\.portal_mode_denied/, `${kind}: 내장 정책이 없는 포털은 자동화하지 않는다`);
   });
 
   it('하루 실행 상한은 KST 날짜 기준: 23:59에 100회 차면 거부, 00:00(KST)이면 다시 된다. 증가는 커밋된 뒤 남는다', () => {

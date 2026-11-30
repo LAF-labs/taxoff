@@ -41,10 +41,10 @@ describe('verify 타이밍: 받은 정책과 내장 값 가운데 엄격한 쪽(
   });
   it('RunService가 시작 때 한 번 정한 포털 설정을 두 실행기(H01·IR)와 RunPolicy에 준다(실행 중 바꾸지 않음: verify는 커밋 구간 안)', () => {
     const src = fs.readFileSync(path.join(SRC, 'runs.ts'), 'utf8');
-    assert.match(src, /const startPolicy = this\.d\.portal\.kind === 'hometax' \? \(this\.d\.receivedPolicy\?\.\(\) \?\? null\) : null;\n\s*const portal = runPortalConfig\(this\.d\.portal, startPolicy\);/);
+    assert.match(src, /const startPolicy = kind === 'hometax' \? \(this\.d\.receivedPolicy\?\.\(\) \?\? null\) : null;\n\s*const portal = runPortalConfig\(site\.portal, startPolicy\);/);
     assert.match(src, /new H01Runner\(page, a\.portal,/);
-    assert.match(src, /new RunPolicy\(page, this\.rate, a\.portal, \{\n\s*profileId: profile\.id,\n\s*signals: a\.signals,/);
-    assert.match(src, /portal: a\.portal, signals: a\.signals, rate: this\.rate,/);
+    assert.match(src, /new RunPolicy\(page, a\.rate, a\.portal, \{\n\s*profileId: profile\.id,\n\s*signals: a\.signals,/);
+    assert.match(src, /portal: a\.portal, signals: a\.signals, rate: a\.rate,/);
     assert.doesNotMatch(src, /new H01Runner\(page, this\.d\.portal|portal: this\.d\.portal, rate/);
   });
 });
@@ -87,8 +87,8 @@ describe('blockSignalsAdd: 앱 내장 사전에 더하기만(D03 §7 (d), C-24)'
   });
   it('RunService: 받은 정책은 홈택스만, 커밋 구간 = 이 실행의 원장 행이 armed·dispatched', () => {
     const src = fs.readFileSync(path.join(SRC, 'runs.ts'), 'utf8');
-    assert.match(src, /if \(this\.d\.portal\.kind !== 'hometax' \|\| !received\) return builtIn;/);
-    assert.match(src, /this\.runSignals\(\(\) => this\.ledger\.statesByRun\((?:p\.)?runId\)\.some\(\(st\) => st === 'armed' \|\| st === 'dispatched'\), startPolicy\)/);
+    assert.match(src, /if \(kind !== 'hometax' \|\| !received\) return builtIn;/);
+    assert.match(src, /this\.runSignals\(kind, \(\) => this\.ledger\.statesByRun\((?:p\.)?runId\)\.some\(\(st\) => st === 'armed' \|\| st === 'dispatched'\), startPolicy\)/);
     assert.match(src, /return runSignalDict\(\{[\s\S]*?\n\s+inCommit,\n/);
     assert.match(fs.readFileSync(path.join(SRC, 'run/service-ir.ts'), 'utf8'), /dict: i\.signals \?\? SIGNAL_DICT\[i\.portal\.kind\]/);
     assert.match(fs.readFileSync(path.join(SRC, 'policy.ts'), 'utf8'), /dict: o\.signals \?\? SIGNAL_DICT\[portal\.kind\]/);

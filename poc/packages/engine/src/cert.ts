@@ -79,4 +79,10 @@ export const INSTANT_CERTS = [
   { code: 'H-44', id: 'hometax.cert.income_youth_hope', docType: 'income_youth_hope_cert', menuCode: '4315011500', name: '소득확인증명서(청년희망적금 가입 및 과세특례 신청용)', label: '소득확인증명서(청년희망적금)' },
   { code: 'H-45', id: 'hometax.cert.income_youth_future', docType: 'income_youth_future_cert', menuCode: '4315012100', name: '소득확인증명서(청년미래적금 가입 및 과세특례 신청용)', label: '소득확인증명서(청년미래적금)' },
 ] as const;
+/** 정부24 서류(ADR-077). 신청 화면 주소의 민원 번호는 2026-11-30 공개 민원안내에서 읽었다. */
+export const GOV24_CERTS = [
+  { code: 'G-01', id: 'gov24.resident.copy', docType: 'resident_copy', cappBizCd: '13100000015', name: '주민등록표 등본', label: '주민등록표 등본' },
+] as const;
+
+export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];
 export type InstantCertDocType = (typeof INSTANT_CERTS)[number]['docType'];

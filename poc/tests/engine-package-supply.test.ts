@@ -141,8 +141,8 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
     const AMEND = 'hometax.invoice.amend';
     const BULK = 'hometax.invoice.bulk';
     const REPORT = 'hometax.report.sync';
-    assert.deepEqual([...dist.PRODUCT_PACKAGE_IDS], [ID, AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS]);
-    assert.deepEqual([...Object.values(PRODUCT_PACKAGES), ...dist.MORE_CERT_IDS], [...dist.PRODUCT_PACKAGE_IDS]);
+    assert.deepEqual([...dist.PRODUCT_PACKAGE_IDS], [ID, AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS]);
+    assert.deepEqual([...Object.values(PRODUCT_PACKAGES), ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS], [...dist.PRODUCT_PACKAGE_IDS]);
     for (const id of dist.PRODUCT_PACKAGE_IDS) {
       const m = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, `../packages/engine/playbooks/${id}/manifest.json`), 'utf8')) as { kind: string; lookupsUsed: Array<{ id: string }> };
       assert.equal(m.kind, 'playbook', id);

@@ -113,10 +113,10 @@ describe('acceptPolicy (C-26, E-04, E-05)', () => {
     return r.accepted;
   };
   it('정책 키 2-of-3이면 받고 상한 밖 필드는 클램프(CE-16)', () => {
-    const r = run(policy((p) => (p.portalMode.gov24 = 'auto')));
+    const r = run(policy((p) => (p.portalMode.sminfo = 'auto')));
     assert.ok(r.ok);
-    assert.equal(r.accepted.policy.portalMode.gov24, 'postprocess');
-    assert.equal(r.accepted.raw.portalMode.gov24, 'auto');
+    assert.equal(r.accepted.policy.portalMode.sminfo, 'postprocess');
+    assert.equal(r.accepted.raw.portalMode.sminfo, 'auto');
     assert.deepEqual(r.events, ['policy.clamped']);
   });
   it('서명 1개(긴급 키 아님)·패키지 키 서명은 registry.signature_insufficient', () => {

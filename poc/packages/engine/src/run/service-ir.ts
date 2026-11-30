@@ -3,7 +3,7 @@ import type { RunToken } from '@sax/model';
 import { Redactor } from '@sax/redaction';
 import type { Page } from 'playwright-core';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { oacxComplete, oacxRequest } from './simple-auth.ts';
+import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
 import { isFixtureGrant, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
 import { systemClock, type ActResult, type Clock } from '../core/page.ts';
 import type { PdfPort } from '../core/savepdf.ts';
@@ -74,6 +74,7 @@ export interface IrPackage {
   report?: ReportPort;
   secret?: { vault: SecretVault; targetId(): string };
   locate?: LocateResponder;
+  simpleAuth?: SimpleAuthPort;
 }
 
 /** 실행 시작 패키지 공급 결과(RunServiceDeps.irSource). */
@@ -362,13 +363,14 @@ export class IrRun {
 
   async simpleAuth(op: 'request' | 'complete', d?: SimpleAuthIdentity): Promise<{ ok: boolean; code?: string }> {
     if (this.waitingState !== 'HandedOff' || this.waitingCode !== 'login.simple_auth' || !this.cmdWake) return { ok: false, code: 'not_simple_turn' };
+    const port = this.i.ir.simpleAuth ?? pageSimpleAuth(this.i.page);
     if (op === 'request') {
       if (!d) return { ok: false, code: 'simple.input' };
-      const r = await oacxRequest(this.i.page, d);
+      const r = await port.request(d);
       this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
       return r;
     }
-    const r = await oacxComplete(this.i.page);
+    const r = await port.complete();
     this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
     if (!r.ok) return r;
     return this.command('resume');

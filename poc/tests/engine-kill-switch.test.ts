@@ -27,8 +27,8 @@ describe('runPermit: 실효 수준(내장 상한 ∧ status 상한)과 killPlayb
   it('status 상한은 하향만: postprocess면 거부·hardStop, assisted면 거부(Chrome은 닫지 않음), auto여도 내장 postprocess 포털은 못 올린다', () => {
     assert.deepEqual(runPermit(st({ portalModeCeiling: { hometax: 'postprocess' } }), 'hometax', 'x.y'), { ok: false, code: 'policy.portal_mode_denied', mode: 'postprocess', hardStop: true });
     assert.deepEqual(runPermit(st({ portalModeCeiling: { hometax: 'assisted' } }), 'hometax', 'x.y'), { ok: false, code: 'policy.portal_mode_denied', mode: 'assisted', hardStop: false });
-    assert.equal(effectiveMode(st({ portalModeCeiling: { gov24: 'auto' } }), 'gov24'), 'postprocess');
-    assert.equal(runPermit(st({ portalModeCeiling: { gov24: 'auto' } }), 'gov24', 'gov24.x').ok, false);
+    assert.equal(effectiveMode(st({ portalModeCeiling: { wetax: 'auto' } }), 'wetax'), 'postprocess');
+    assert.equal(runPermit(st({ portalModeCeiling: { wetax: 'auto' } }), 'wetax', 'wetax.x').ok, false);
   });
   it('다른 포털의 상한은 이 포털에 영향이 없다', () => {
     assert.equal(runPermit(st({ portalModeCeiling: { wetax: 'postprocess' } }), 'hometax', 'x.y').ok, true);
@@ -48,7 +48,7 @@ describe('runPermit: 실효 수준(내장 상한 ∧ status 상한)과 killPlayb
       assert.equal(runPermit(st(), 'hometax', 'x.y', { freshness: 'fresh', policy: pol({}) }).ok, false);
       assert.deepEqual(runPermit(st(), 'hometax', 'x.y', { freshness: 'fresh', policy: pol({ hometax: 'assisted' }) }), { ok: false, code: 'policy.portal_mode_denied', mode: 'assisted', hardStop: false });
       assert.equal(effectiveMode(st({ portalModeCeiling: { hometax: 'postprocess' } }), 'hometax', { freshness: 'fresh', policy: AUTO }), 'postprocess', 'status 상한이 이긴다');
-      assert.equal(effectiveMode(st(), 'gov24', { freshness: 'fresh', policy: pol({ gov24: 'auto' }) }), 'postprocess', '내장 상한이 이긴다');
+      assert.equal(effectiveMode(st(), 'wetax', { freshness: 'fresh', policy: pol({ wetax: 'auto' }) }), 'postprocess', '내장 상한이 이긴다');
     });
     it('kill은 정책과 무관하게 policy.playbook_killed', () => {
       assert.equal((runPermit(st({ killPlaybooks: ['x.y'] }), 'hometax', 'x.y', { freshness: 'none', policy: null }) as { code: string }).code, 'policy.playbook_killed');
@@ -317,7 +317,7 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
 describe('제품 entry 배선(서버 긴급 정지)', () => {
   it('RunService에 레지스트리 status 허가·Chrome 닫기를 주고, 레지스트리 명령(동기화) 뒤 진행 중 실행을 다시 본다', async () => {
     const src = await fs.readFile(new URL('../packages/engine/src/entry.ts', import.meta.url), 'utf8');
-    assert.match(src, /permit: \(id\) => runPermit\(registry\?\.status\(\) \?\? null, 'hometax', id, portal\.kind === 'hometax' \? \(registry\?\.policy\(\) \?\? \{ freshness: 'none', policy: null \}\) : undefined\)/);
+    assert.match(src, /permit: \(id\) => runPermit\(registry\?\.status\(\) \?\? null, GOV24_CERT_IDS\.includes\(id\) \? 'gov24' : 'hometax', id, portal\.kind === 'hometax' \? \(registry\?\.policy\(\) \?\? \{ freshness: 'none', policy: null \}\) : undefined\)/);
     assert.match(src, /closeBrowser: \(\) => slot\.close\(\)/);
     assert.match(src, /receivedPolicy: \(\) => registry\?\.policy\(\)\.policy \?\? null/);
     assert.match(src, /const r = await registry\.handle\(method\);\s*runs\?\.recheckPermit\(\);/);

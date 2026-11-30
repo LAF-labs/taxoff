@@ -109,7 +109,7 @@ export class OacxLogin {
     const sid = t.vaultSession;
     const end = Date.now() + OPEN_WAIT_MS;
     for (let clicked = false; ; ) {
-      const r = clicked ? await this.ev(sid, OACX_READY_SCRIPT) : await this.ev(sid, OACX_OPEN_SCRIPT);
+      const r: Json = await this.ev(sid, clicked ? OACX_READY_SCRIPT : OACX_OPEN_SCRIPT);
       if (r.open === true) break;
       clicked ||= r.ok === true;
       if (Date.now() > end) return this.refuse(clicked ? 'simple.no_window' : 'simple.no_open_button');
