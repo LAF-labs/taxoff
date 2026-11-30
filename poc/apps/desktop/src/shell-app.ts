@@ -271,7 +271,6 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     checkedOn: c.verifiedAt?.slice(0, 10) ?? '',
     lastIssuedOn: c.lastUsedAt?.slice(0, 10) ?? null,
     addedSeq: c.addedSeq,
-    ...(c.phoneAddedAt ? { phoneAdded: true } : {}),
   };
 }
 
@@ -1626,7 +1625,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
       approvals: new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json')),
-      phoneAdded: (bizNo) => cps.some((c) => c.phoneAdded === true && c.bizNo.replace(/\D/g, '') === bizNo.replace(/\D/g, '')),
       log: (n, d) => log.event(n, d ?? {}),
     });
     return phoneGate;
@@ -1696,7 +1694,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             counterparties: () => cps,
             runs: () => runs.list(),
             bank: (m, p) => bank.call(m, p ?? {}),
-            approval: async () => ({ approver: !!phoneLink?.px(pairId), left: await phoneGateOf().leftToday() }),
+            approver: () => !!phoneLink?.px(pairId),
             ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend } : {}),
             tel: !!want.tel,
             report: want.report,
