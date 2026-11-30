@@ -523,6 +523,20 @@ export class BankRepo {
     return r ? toReceivable(r) : null;
   }
 
+  /**
+   * 승인번호 없이 원장에서 온 줄(사장님이 홈택스에서 직접 발급한 observed_manual 등)과 홈택스 목록의 한 장은 어느 쪽이 먼저 와도 한 줄로 본다.
+   * 거래처 사업자번호, 작성일자, 합계가 같고 아직 짝이 없는 줄이 같은 발급이다(파이프라인 점검 11-28 F19, 두 번 세지 않게).
+   */
+  private sameIssue(profileId: string, input: ReceivableInput): Receivable | null {
+    const other = input.from === 'hometax' ? (input.approvalNo ? 'approval_no IS NULL AND from_ledger = 1 AND from_hometax = 0' : null)
+      : !input.approvalNo && input.runId ? 'run_id IS NULL AND from_ledger = 0 AND from_hometax = 1' : null;
+    if (!other || !input.cpBizNo) return null;
+    const r = this.db
+      .prepare(`SELECT * FROM receivables WHERE profile_id = ? AND kind = ? AND ${other} AND cp_biz_no = ? AND written_on = ? AND total = ? ORDER BY created_at, id LIMIT 1`)
+      .get(profileId, input.kind ?? 'sale', input.cpBizNo, input.writtenOn, input.total) as Row | undefined;
+    return r ? toReceivable(r) : null;
+  }
+
   byRun(runId: string): Receivable | null {
     const r = this.db.prepare('SELECT * FROM receivables WHERE run_id = ?').get(runId) as Row | undefined;
     return r ? toReceivable(r) : null;
@@ -532,7 +546,7 @@ export class BankRepo {
     if (!Number.isSafeInteger(input.total) || input.total === 0 || Math.abs(input.total) > AMOUNT_MAX || (input.total < 0 && input.from !== 'hometax')) throw new ValidationError('bad_amount');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.writtenOn)) throw new ValidationError('bad_date');
     return this.db.transaction(() => {
-      const prev = (input.approvalNo ? this.byApproval(profileId, input.approvalNo) : null) ?? (input.runId ? this.byRun(input.runId) : null);
+      const prev = (input.approvalNo ? this.byApproval(profileId, input.approvalNo) : null) ?? (input.runId ? this.byRun(input.runId) : null) ?? this.sameIssue(profileId, input);
       if (prev) {
         if (prev.kind !== (input.kind ?? 'sale')) throw new ValidationError('kind_mismatch');
         const ledger = input.from === 'ledger';

@@ -18,7 +18,7 @@ describe('issuedRows: 원장 이력 → 발급 행', () => {
       { playbookId: 'hometax.cert.biz_registration', approvalNo: '318-2026-2-1', counterpartyId: null, counterpartyName: null, supply: null, tax: null, startedAt: '2026-10-21T01:00:00Z', finishedAt: '2026-10-21T01:05:00Z' },
     ]);
     assert.deepEqual(rows, [
-      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-01', total: 1_100_000, approvalNo: '20261031-1', documentId: 'doc-1', mail: 'unconfirmed', issueDate: null, supply: 1_000_000, tax: 100_000, item: null, amend: null },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-01', total: 1_100_000, approvalNo: '20261031-1', documentId: 'doc-1', mail: 'sent', issueDate: null, supply: 1_000_000, tax: 100_000, item: null, amend: null },
       { counterpartyId: null, counterparty: '이름 모름', date: '2026-10-20', total: null, approvalNo: '20261020-2', documentId: null, mail: 'sent', issueDate: null, supply: null, tax: null, item: null, amend: null },
     ]);
   });

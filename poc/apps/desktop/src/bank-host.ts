@@ -325,6 +325,7 @@ export function bankShellHandlers(b: BankHost, after: () => void): Handlers {
   };
   return {
     'bank.overview': () => b.call('db.query.bank.overview'),
+    'bank.partnerSales': () => b.call('db.query.bank.partnerSales'),
     'bank.receivable': (p) => b.call('db.query.bank.receivable', { id: p.id }),
     'bank.consent': () => b.call('bank.consent', { version: BANK_CONSENT_VERSION }),
     'bank.addAccount': (p) => b.call('bank.addAccount', { bank: p.bank, number: p.number, alias: p.alias }),

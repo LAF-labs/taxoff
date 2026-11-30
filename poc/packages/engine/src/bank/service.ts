@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
+  AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
@@ -115,6 +115,16 @@ export interface ReceivableView {
   offAccount: AllocMethod | null;
   sources: Array<'ledger' | 'hometax'>;
   excludedReason: string | null;
+}
+
+const PARTNER_RECENT = 8;
+
+export interface PartnerSales {
+  counterpartyId: string;
+  monthCount: number;
+  yearCount: number;
+  yearTotal: number;
+  recent: Array<{ id: string; runId: string | null; day: string; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
 }
 
 export interface TxnView {
@@ -316,6 +326,8 @@ export class BankService {
         return this.monthInvoices(this.profile(p.profileId), p.kind, p.month);
       case 'db.query.bank.lastSales':
         return this.lastSales(this.profile(p.profileId));
+      case 'db.query.bank.partnerSales':
+        return this.partnerSales(this.profile(p.profileId));
       case 'db.query.bank.vat':
         return this.vat(this.profile(p.profileId));
       case 'db.query.bank.packRows':
@@ -736,7 +748,7 @@ export class BankService {
 
   /**
    * 홈택스 받기 한 구간의 결과를 넣는다(ADR-068 결정 10 받기 층). 줄은 자연 키로 넣거나 합쳐 두 번 받아도 늘지 않는다.
-   * 실패(code)도 기록하되 덮음으로 치지 않는다. 받은 줄이 하나라도 형식이 틀리면 그 줄만 빼고 센다(skipped).
+   * 실패(code)도 기록하되 덮음으로 치지 않는다. 받은 줄이 하나라도 형식이 틀리면 그 구간 전체를 넣지 않고 report.row_unusable로 남긴다(줄을 조용히 빼면 모자란 합계가 다 받은 것처럼 보인다). 세금계산서 밖의 자료는 받은 구간 밖의 날짜 줄만 빼고 센다(skipped).
    */
   private hometaxSync(p: Params): { syncId: string; rows: number; created: number; merged: number; skipped: number } {
     const pid = this.profile(p.profileId);
@@ -752,7 +764,16 @@ export class BankService {
     const listKind: Kind | null = kind === 'sale_invoice' ? 'sale' : kind === 'purchase_invoice' ? 'purchase' : null;
     const me = listKind ? (new ProfileRepo(this.db).get(pid)?.bizNo?.replace(/\D/g, '') || fail('profile_missing')) : null;
     const inRange = (d: unknown): d is string => typeof d === 'string' && ISO.test(d) && d >= from && d <= to;
-    const code = given ?? (!listKind ? null : read.some((r) => !mineRow(listKind, me!, r)) ? 'report.not_mine' : read.some((r) => !usableInvoice(r) || !inRange(r.writtenOn)) ? 'report.row_unusable' : null);
+    const won = (x: unknown) => (Number.isSafeInteger(x) && Math.abs(x as number) <= AMOUNT_MAX ? (x as number) : null);
+    const text = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
+    const receiptNo = (x: unknown) => (typeof x === 'string' ? x.replace(/[^0-9A-Za-z]/g, '').slice(0, 40) : '');
+    const usable = (r: Record<string, unknown>): boolean => {
+      if (listKind) return usableInvoice(r) && inRange(r.writtenOn);
+      if (kind === 'cash_receipt_in' || kind === 'cash_receipt_out') return typeof r.day === 'string' && ISO.test(r.day) && receiptNo(r.approvalNo).length >= 6 && (won(r.amount) ?? -1) >= 0;
+      if (kind === 'business_card') return typeof r.usedOn === 'string' && ISO.test(r.usedOn) && won(r.amount) !== null;
+      return typeof r.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.month) && !!text(r.issuer, 40) && (won(r.amount) ?? -1) >= 0 && Number.isSafeInteger(r.count) && (r.count as number) >= 0;
+    };
+    const code = given ?? (listKind && read.some((r) => !mineRow(listKind, me!, r)) ? 'report.not_mine' : read.some((r) => !usable(r)) ? 'report.row_unusable' : null);
     const rows = code ? [] : read;
     // 사업용 카드는 card_fetches(실행마다 한 줄)에 남긴다. 한 실행에서 여러 구간을 받았으면 모아 한 번에 넣는다
     const runId = kind === 'business_card' && !code ? (typeof p.runId === 'string' && this.db.prepare('SELECT 1 FROM runs WHERE id = ? AND profile_id = ?').get(p.runId, pid) ? p.runId : fail('bad_run')) : null;
@@ -760,8 +781,6 @@ export class BankService {
     const syncId = randomUUID();
     const at = this.at();
     const out = { syncId, rows: rows.length, created: 0, merged: 0, skipped: 0 };
-    const won = (x: unknown) => (Number.isSafeInteger(x) && Math.abs(x as number) <= 100_000_000_000 ? (x as number) : null);
-    const text = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
     if (listKind) this.syncLedger(pid);
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO hometax_syncs (id, profile_id, kind, range_from, range_to, row_count, trigger, finished_at, code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(syncId, pid, kind, from, to, rows.length, trigger, at, code);
@@ -784,15 +803,14 @@ export class BankService {
           ON CONFLICT(profile_id, side, day, approval_no, canceled) DO UPDATE SET amount = excluded.amount, supply = excluded.supply, tax = excluded.tax, cp_biz_no = excluded.cp_biz_no, cp_name = excluded.cp_name, deductible = excluded.deductible, sync_id = excluded.sync_id`);
         const had = this.db.prepare('SELECT 1 FROM cash_receipts WHERE profile_id = ? AND side = ? AND day = ? AND approval_no = ? AND canceled = ?').pluck();
         for (const raw of rows) {
-          const approval = typeof raw.approvalNo === 'string' ? raw.approvalNo.replace(/[^0-9A-Za-z]/g, '').slice(0, 40) : '';
-          const amount = won(raw.amount);
-          if (!inRange(raw.day) || approval.length < 6 || amount === null || amount <= 0) {
+          if (!inRange(raw.day)) {
             out.skipped++;
             continue;
           }
+          const approval = receiptNo(raw.approvalNo);
           const biz = typeof raw.cpBizNo === 'string' ? raw.cpBizNo.replace(/\D/g, '') : '';
           const existed = !!had.get(pid, side, raw.day, approval, raw.canceled === true ? 1 : 0);
-          put.run(randomUUID(), pid, side, raw.day, approval, amount, won(raw.supply), won(raw.tax), biz.length === 10 ? biz : null, text(raw.cpName, 120), raw.canceled === true ? 1 : 0, typeof raw.deductible === 'boolean' ? (raw.deductible ? 1 : 0) : null, syncId);
+          put.run(randomUUID(), pid, side, raw.day, approval, raw.amount, won(raw.supply), won(raw.tax), biz.length === 10 ? biz : null, text(raw.cpName, 120), raw.canceled === true ? 1 : 0, typeof raw.deductible === 'boolean' ? (raw.deductible ? 1 : 0) : null, syncId);
           if (existed) out.merged++;
           else out.created++;
         }
@@ -802,13 +820,12 @@ export class BankService {
         for (const raw of rows) {
           const biz = typeof raw.merchantBizNo === 'string' ? raw.merchantBizNo.replace(/\D/g, '') : '';
           const last4 = typeof raw.cardLast4 === 'string' ? raw.cardLast4.replace(/\D/g, '').slice(-4) : '';
-          const amount = won(raw.amount);
-          if (!inRange(raw.usedOn) || amount === null) {
+          if (!inRange(raw.usedOn)) {
             out.skipped++;
             continue;
           }
           ok.push({ usedOn: raw.usedOn, merchant: text(raw.merchant, 120), merchantBizNo: biz.length === 10 ? biz : null, cardLast4: last4.length === 4 ? last4 : null,
-            approvalNo: text(raw.approvalNo, 40), amount, supplyAmount: won(raw.supplyAmount), vatAmount: won(raw.vatAmount), canceled: raw.canceled === true, deductible: typeof raw.deductible === 'boolean' ? raw.deductible : null });
+            approvalNo: text(raw.approvalNo, 40), amount: raw.amount as number, supplyAmount: won(raw.supplyAmount), vatAmount: won(raw.vatAmount), canceled: raw.canceled === true, deductible: typeof raw.deductible === 'boolean' ? raw.deductible : null });
         }
         // 받은 구간의 줄을 통째로 바꾼다(같은 날을 다시 받으면 새 회차가 이긴다, 결정 10)
         new CardRepo(this.db).replaceRange({ runId, profileId: pid, rangeFrom: from, rangeTo: to, completedAt: at }, ok);
@@ -945,6 +962,32 @@ export class BankService {
     return this.db
       .prepare(`SELECT counterparty_id AS counterpartyId, max(written_on) AS day FROM receivables WHERE profile_id = ? AND kind = 'sale' AND counterparty_id IS NOT NULL GROUP BY counterparty_id`)
       .all(pid) as Array<{ counterpartyId: string; day: string }>;
+  }
+
+  /**
+   * 거래처마다 낸 매출 세금계산서: 이번 달 건수, 올해 건수와 합계, 최근 여덟 건. 리포트와 같은 장부 줄이라(ADR-072 결정 1)
+   * 앱에서 발급한 것, 홈택스에서 받은 것(앱 밖 발급), 수정분, 확인한 종이 세금계산서를 모두 센다. 거래처 화면이 읽는다.
+   */
+  private partnerSales(pid: string): PartnerSales[] {
+    const invoices = this.ledgerInput(pid).invoices;
+    const rows = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const today = this.today();
+    const by = new Map<string, PartnerSales>();
+    for (const v of invoices) {
+      if (v.kind !== 'sale' || v.counterpartyKey.includes(':')) continue;
+      const cur = by.get(v.counterpartyKey) ?? { counterpartyId: v.counterpartyKey, monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
+      if (v.writtenOn.startsWith(today.slice(0, 7))) cur.monthCount++;
+      if (v.writtenOn.startsWith(today.slice(0, 4))) {
+        cur.yearCount++;
+        cur.yearTotal += v.total;
+      }
+      const r = rows.get(v.id);
+      const tax = v.tax ?? null;
+      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, approvalNo: r?.approvalNo ?? null });
+      by.set(v.counterpartyKey, cur);
+    }
+    for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, PARTNER_RECENT);
+    return [...by.values()];
   }
 
   private remainingOf(pid: string): Map<string, number> {
