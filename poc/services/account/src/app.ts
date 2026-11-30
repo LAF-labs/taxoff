@@ -97,9 +97,6 @@ const V = {
     obj({ grant: obj({ v: { const: 1 }, cert: signedCertSchema, deviceList: deviceListSchema, enc: S.b64key32, ct: { type: 'string', pattern: '^[A-Za-z0-9+/]{64}$' } }) }),
   ),
   keyEscrowPut: validator<{ enc: string; ct: string }>(obj({ enc: S.b64key32, ct: SEALED_KEY })),
-  keyEscrowReset: validator<{ deviceId: string; aikPub: string; deviceList: DeviceList; enc: string; ct: string }>(
-    obj({ deviceId: S.uuid4, aikPub: S.b64key32, deviceList: deviceListSchema, enc: S.b64key32, ct: SEALED_KEY }),
-  ),
   keyEscrowClaim: validator<{ deviceId: string; Hx: string }>(obj({ deviceId: S.uuid4, Hx: S.b64key32 })),
   deviceJoin: validator<{ deviceId: string; deviceList: DeviceList }>(obj({ deviceId: S.uuid4, deviceList: deviceListSchema })),
   recoveryPut: validator<{ blob: string }>(obj({ blob: { type: 'string', minLength: 44, maxLength: Math.ceil(RECOVERY.maxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' } })),
@@ -471,12 +468,6 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('GET', '/v1/key-escrow/pub', async (ctx) => {
     await escrowNew(ctx);
     return json(200, svc.keyEscrowPub());
-  });
-  r.add('POST', '/v1/key-escrow/reset', async (ctx) => {
-    const s = await escrowNew(ctx);
-    const b = V.keyEscrowReset(ctx.body);
-    await limit(`escrow:c:${await accSalt.hash(s.accountId)}`, KEY_ESCROW.claimsPerAccountDay, MS.D);
-    return json(200, await svc.resetByKeyEscrow(s, b.deviceId, b));
   });
   r.add('POST', '/v1/key-escrow/off', async (ctx) => {
     const c = await desktop(ctx);
