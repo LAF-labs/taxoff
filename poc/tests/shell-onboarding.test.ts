@@ -157,7 +157,7 @@ describe('온보딩: 한 번에 하나씩', () => {
       { step: 'welcome', choice: 'later' },
       { step: 'auth', choice: 'unsure' },
     ]);
-    assert.equal(unsure.flow.state.step, 'first');
+    assert.equal(unsure.flow.state.step, 'phone');
     assert.equal(unsure.flow.state.auth, 'cert');
     assert.ok(unsure.flow.state.certId);
 
@@ -169,7 +169,7 @@ describe('온보딩: 한 번에 하나씩', () => {
     assert.equal(flow.state.step, 'auth');
     assert.equal(await code(flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-x' })), 'bad_cert');
     await flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-1' });
-    assert.equal(flow.state.step, 'first', '모델 동의는 약관 화면에서 받았으니 바로 첫 작업 제안(B4)');
+    assert.equal(flow.state.step, 'phone', '모델 동의는 약관 화면에서 받았으니 바로 첫 작업 제안(B4)');
     assert.equal(flow.state.certId, 'npki-1');
     assert.equal(flow.state.log.at(-1)?.text, '공동인증서, 가나다컴퍼니');
   });
@@ -261,7 +261,7 @@ describe('동의 화면 4종', () => {
     assert.equal(v.consent, null, '① 위임 동의 고지를 보이지 않는다');
     assert.doesNotMatch(JSON.stringify(v), /대신 입력|알아서 입력|금고에 한 번 등록/);
     await resumed.answer({ step: 'auth', choice: 'simple' });
-    assert.equal(resumed.state.step, 'first', '다른 인증을 고르면 ①을 거치지 않는다');
+    assert.equal(resumed.state.step, 'phone', '다른 인증을 고르면 ①을 거치지 않는다');
     const parked = parseOnbState({ ...JSON.parse(JSON.stringify(a.flow.state)), step: 'model', resumeStep: 'delegation', auth: 'card' });
     assert.equal(parked?.resumeStep, 'auth');
     assert.equal(parked?.auth, null);
@@ -274,6 +274,7 @@ describe('동의 화면 4종', () => {
       { step: 'welcome', choice: 'upload' },
       { step: 'biz-confirm', choice: 'confirm' },
       { step: 'auth', choice: 'simple' },
+      { step: 'phone', choice: 'later' },
       { step: 'first', choice: 'later' },
     ]);
     assert.equal(a.flow.state.step, 'done');
@@ -308,14 +309,14 @@ describe('동의 화면 4종', () => {
       ],
     );
     assert.equal(flow.modelAllowed(), true);
-    assert.equal(flow.state.step, 'first');
+    assert.equal(flow.state.step, 'phone');
     const old = make();
     const s0 = parseOnbState({ step: 'auth', tasks: [], skipped: ['biz'], log: [], consents: { terms: { version: 'f06-pre.1', choice: 'agreed', at: 'x' } } })!;
     const f = new OnboardingFlow(old.ports, s0, NOW);
     await f.answer({ step: 'auth', choice: 'simple' });
     assert.equal(f.state.step, 'model');
     await f.answer({ step: 'model', choice: 'agree' });
-    assert.equal(f.state.step, 'first');
+    assert.equal(f.state.step, 'phone');
   });
 
   it('모델 거절이 저장된 프로필은 ②를 다시 묻고, 동의하면 있던 단계로 돌아간다(끝낸 온보딩 포함)', async () => {
@@ -350,12 +351,12 @@ describe('요약·첫 작업·이어 하기', () => {
       { step: 'welcome', choice: 'later' },
       { step: 'auth', choice: 'later' },
     ]);
-    assert.equal(flow.state.step, 'first');
+    assert.equal(flow.state.step, 'phone');
     assert.deepEqual(flow.state.tasks, ['H-01', 'H-03', 'H-04']);
     const old = make();
     const f = new OnboardingFlow(old.ports, { ...flow.state, step: 'summary' }, NOW);
     await f.answer({ step: 'summary', choice: 'ok' });
-    assert.equal(f.state.step, 'first');
+    assert.equal(f.state.step, 'phone');
   });
 
   it('마칠 때 프로필을 저장하고(건너뛴 사업자는 저장하지 않음, 고른 인증서 id 포함), 첫 작업은 입력창에 채우기만', async () => {
@@ -367,6 +368,7 @@ describe('요약·첫 작업·이어 하기', () => {
       { step: 'auth', choice: 'cert', certId: 'npki-1' },
     ]);
     assert.deepEqual(saved, [{ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', repName: '김가나', bizType: '서비스업', bizItem: '경영 컨설팅', address: '서울특별시 가나구 다라로 12, 3층', email: 'office@ganada.example', signMethod: 'cert', certId: 'npki-1' }]);
+    await flow.answer({ step: 'phone', choice: 'later' });
     assert.equal(await code(flow.answer({ step: 'first', choice: 'invoice' as never })), 'bad_choice', '첫 작업 선택지는 [지금 해 보기]·[나중에] 둘');
     const r = await flow.answer({ step: 'first', choice: 'try' });
     assert.equal(r.request, '세금계산서 발급해 줘', 'F-13: 지금 되는 일(세금계산서)을 바로 요청한다');

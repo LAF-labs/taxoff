@@ -60,6 +60,7 @@ export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; pa
   { name: 'unlockEmail.shareDelete', method: 'DELETE', path: /^\/v1\/unlock-email\/share$/ },
   { name: 'unlockEmail.code', method: 'POST', path: /^\/v1\/unlock-email\/code$/ },
   { name: 'unlockEmail.verify', method: 'POST', path: /^\/v1\/unlock-email\/verify$/ },
+  { name: 'unlockEmail.login', method: 'POST', path: /^\/v1\/unlock-email\/login$/ },
   { name: 'issueLock.get', method: 'GET', path: /^\/v1\/issue-lock$/ },
   { name: 'issueLock.acquire', method: 'POST', path: /^\/v1\/issue-lock\/acquire$/ },
   { name: 'issueLock.renew', method: 'POST', path: /^\/v1\/issue-lock\/renew$/ },

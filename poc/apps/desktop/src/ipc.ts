@@ -65,6 +65,7 @@ export const SHELL_METHODS = {
   'shell.bootstrap': {},
   'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
+  'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'run.redraft': { id: ID },
@@ -261,6 +262,7 @@ export type ShellEvent =
   | { type: 'browser'; shown: boolean; available: boolean; runId: string | null; focus?: boolean; embedded?: boolean; width?: number }
   | { type: 'doc'; doc: unknown }
   | { type: 'docs-reload' }
+  | { type: 'vat-default'; vat: 'separate' | 'included' }
   | { type: 'past'; past: unknown[] }
   | { type: 'board'; board: unknown }
   | { type: 'onboarding'; onboarding: unknown }

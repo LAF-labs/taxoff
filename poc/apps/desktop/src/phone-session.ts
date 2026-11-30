@@ -4,12 +4,12 @@ import type { PhoneSessionHook } from './phone-link.ts';
 import type { GateSink, PhoneGate } from './phone-gate.ts';
 import type { CmdResumeBody, PhoneIssue, PhoneSink } from './phone-issue.ts';
 
-export const SESSION_CAPS: readonly string[] = Object.freeze([CAP.issue, CAP.copy, CAP.sync, CAP.issued, CAP.book, CAP.unlock, CAP.amend, CAP.docs]);
+export const SESSION_CAPS: readonly string[] = Object.freeze([CAP.issue, CAP.copy, CAP.sync, CAP.issued, CAP.book, CAP.unlock, CAP.amend, CAP.docs, CAP.prefs]);
 export const APPROVE_CAPS: readonly string[] = Object.freeze([CAP.approve]);
 
 interface PhoneSessionOptions {
   issue: PhoneIssue;
-  copy: (pairId: string, want: { issued: boolean; amend?: boolean; report: boolean; reportV2?: boolean; reportV3?: boolean; tel?: boolean }) => Promise<PhoneCopyBody>;
+  copy: (pairId: string, want: { issued: boolean; amend?: boolean; report: boolean; reportV2?: boolean; reportV3?: boolean; tel?: boolean; prefs?: boolean }) => Promise<PhoneCopyBody>;
   approve?: {
     gate: PhoneGate;
     enroll: (pairId: string, body: PxEnrollBody) => Promise<PxAckBody>;
@@ -57,7 +57,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
   const unlocks = (ch: Channel) => !!o.lock && !!caps.get(ch)?.has(CAP.unlock);
   const running = new WeakMap<Channel, Promise<void>>();
   const sendCopy = async (pairId: string, ch: Channel, have: ReadonlySet<string>): Promise<void> => {
-    const body = await o.copy(pairId, { issued: have.has(CAP.issued), amend: have.has(CAP.amend), report: have.has(CAP.report), reportV2: have.has(CAP.reportV2), reportV3: have.has(CAP.reportV3), tel: have.has(CAP.cpTel) });
+    const body = await o.copy(pairId, { issued: have.has(CAP.issued), amend: have.has(CAP.amend), report: have.has(CAP.report), reportV2: have.has(CAP.reportV2), reportV3: have.has(CAP.reportV3), tel: have.has(CAP.cpTel), prefs: have.has(CAP.prefs) });
     const fit = fitPhoneCopy(body, { pairId, from: 'desktop', seq: 0xffffffff });
     if (!fit) {
       log('main.phone_copy', { result: 'too_large' });
@@ -67,7 +67,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
     ch.send('phone.copy', fit.body);
     log('main.phone_copy', { result: 'sent', counterparties: fit.body.counterparties.length, dropped: fit.dropped, money: !!fit.body.money, issued: fit.body.issued?.length ?? -1, report: !!fit.body.report });
   };
-  /** 폰이 맡긴 일 하나: 잠겼으면 원격 풀기 답을 기다린 뒤 맡기고, 거래처를 넣거나 고쳤으면 바뀐 사본을 같은 연결로 바로 보낸다(ADR-066). */
+  /** 폰이 맡긴 일 하나: 잠겼으면 원격 풀기 답을 기다린 뒤 맡기고, 거래처나 설정을 저장했으면 바뀐 사본을 같은 연결로 바로 보낸다(ADR-066). */
   const runCmd = async (pairId: string, ch: Channel, body: CmdRunBody): Promise<void> => {
     if (unlocks(ch)) await o.lock!.remote(pairId);
     const ack = await o.issue.handle(pairId, sinks.get(ch) ?? ch, body);
