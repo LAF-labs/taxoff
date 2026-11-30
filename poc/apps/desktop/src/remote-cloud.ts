@@ -330,9 +330,6 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (!isObj(b) || !str(b.pub, 44) || !B64_KEY32.test(b.pub)) shape();
       return { pub: (b as { pub: string }).pub };
     },
-    async resetByKeyEscrow(session, x) {
-      await call('POST', `${accountOrigin}/v1/key-escrow/reset`, [200], { headers: bearer(session), body: { deviceId: x.deviceId, aikPub: x.aikPub, deviceList: x.deviceList, enc: x.enc, ct: x.ct } });
-    },
     async pcLinks(auth) {
       const url = `${accountOrigin}/v1/pc-links`;
       const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });

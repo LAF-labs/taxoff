@@ -1,5 +1,5 @@
 import { amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
-import { draftDate, issueDateRule, lineSupply, parseQuantity, vatNet } from '@sax/engine';
+import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, vatNet } from '@sax/engine';
 import { TurnRecorder } from '@sax/engine';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
@@ -448,7 +448,7 @@ export class AgentChat {
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
         const ex = this.extra(s, call);
-        if (ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'future' ? 'date_future' : 'date_closed');
+        if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);
         const item = call.item === null ? null : cleanItem(call.item);
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item || cleanItem(cp.item ?? '') ? [] : ['item' as const]), ...(ex.date === 'bad' ? ['date' as const] : [])];
@@ -492,7 +492,7 @@ export class AgentChat {
         const patch: DraftPatch = {};
         const needs: ToolNeed[] = [];
         const ex = this.extra(s, call);
-        if (ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'future' ? 'date_future' : 'date_closed', ref);
+        if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed', ref);
         if (ex.date === 'bad') needs.push('date');
         else if (ex.date) patch.writeDate = ex.date;
         if (ex.line === 'bad') needs.push('amount');
@@ -577,12 +577,13 @@ export class AgentChat {
     return said;
   }
 
-  private extra(s: Session, call: Extract<DomainCall, { tool: 'invoice_draft' | 'draft_edit' }>): { date: string | null | 'bad' | 'future' | 'closed'; line: { supply: number; quantity: number; unitPrice: number; vat: Vat | null } | null | 'bad' } {
+  private extra(s: Session, call: Extract<DomainCall, { tool: 'invoice_draft' | 'draft_edit' }>): { date: string | null | 'bad' | 'none' | 'future' | 'closed'; line: { supply: number; quantity: number; unitPrice: number; vat: Vat | null } | null | 'bad' } {
     const today = this.ports.today();
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     const rule = d === null || d === 'bad' ? null : issueDateRule(d, today);
     const futureSaid = FUTURE_DATE_SAID.test(s.said ?? '') && (call.tool === 'invoice_draft' || call.date);
-    const date = rule === 'future' || futureSaid ? 'future' : rule === 'past_period' ? 'closed' : d;
+    const noneSaid = saidNoSuchDate(s.said ?? '', today) && (call.tool === 'invoice_draft' || call.date);
+    const date = noneSaid ? 'none' : rule === 'future' || futureSaid ? 'future' : rule === 'past_period' ? 'closed' : d;
     const q = (call as DraftExtra).quantity ?? null;
     const u = (call as DraftExtra).unitPrice ?? null;
     if (q === null && u === null) return { date, line: null };

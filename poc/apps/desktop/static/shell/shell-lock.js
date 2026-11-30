@@ -1,11 +1,7 @@
 // PC 잠금 화면(ADR-061, 승인 캔버스 PC 1~5). 잠기면 본체 창은 이 화면만 보인다.
-import { btn, h, icon, replyOptions } from './shell-views.js';
+import { btn, h, icon, josa, replyOptions } from './shell-views.js';
 
 const device = (v) => (v.phoneKind === 'ios' ? 'iPhone' : '폰');
-const josa = (word, withBatchim, without) => {
-  const c = word.charCodeAt(word.length - 1);
-  return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? withBatchim : without;
-};
 
 const head = (title, sub) => h('div', { class: 'lk-stack' }, h('h1', { class: 'title-screen' }, title), sub ? h('p', { class: 'lk-sub' }, ...[sub].flat()) : null);
 const mark = () => h('div', { class: 'lk-icon', 'aria-hidden': 'true' }, icon('lock'));
@@ -30,7 +26,7 @@ export function lockScreen(v, act) {
     const wait = declined && v.declinedUntil > act.now();
     body = [
       mark(),
-      head(declined ? `${device(v)}에서 거절했어요` : `${device(v)}${josa(device(v), '이', '가')} 답하지 않아요`, declined ? (wait ? '5분 뒤에 다시 보낼 수 있어요' : null) : '폰이 인터넷에 연결돼 있으면 다시 보내 주세요'),
+      head(declined ? `${device(v)}에서 거절했어요` : `${josa(device(v), '이')} 답하지 않아요`, declined ? (wait ? '5분 뒤에 다시 보낼 수 있어요' : null) : '폰이 인터넷에 연결돼 있으면 다시 보내 주세요'),
       col(wide('다시 보내기', () => act.askPhone(), 'sx-btn-primary', 'lock-resend', wait || v.busy)),
       links(other, back),
     ];
@@ -57,7 +53,7 @@ export function lockScreen(v, act) {
     body = [
       mark(),
       head('잠겨 있어요'),
-      col(v.local ? wide(`${v.local}로 열기`, () => act.openLocal(), 'sx-btn-primary', 'lock-local', v.busy) : null, v.phone ? wide('폰으로 열기', () => act.askPhone(), v.local ? '' : 'sx-btn-primary', 'lock-phone', v.busy) : null),
+      col(v.local ? wide(`${josa(v.local, '로')} 열기`, () => act.openLocal(), 'sx-btn-primary', 'lock-local', v.busy) : null, v.phone ? wide('폰으로 열기', () => act.askPhone(), v.local ? '' : 'sx-btn-primary', 'lock-phone', v.busy) : null),
       other,
     ];
   return h('div', { class: 'lk-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': '잠금', 'data-lock': v.step }, h('div', { class: 'lk-bar' }, '택스오프'), h('div', { class: 'lk-center' }, ...body));
@@ -93,8 +89,8 @@ export function lockSettings(s, act) {
   const intro = h('div', { class: 'set-intro lk-intro' }, h('h2', { class: 'sx-card-title' }, '잠금'), btn('지금 잠그기', () => act.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' }));
   if (!s) return h('div', { class: 'set-body', 'data-lock-settings': '' }, intro);
   const openers = [
-    s.local ? row({ 'data-lock-local': '' }, 'pc', `이 ${s.local.name === 'Touch ID' ? 'Mac' : 'PC'}`, s.local.name, sw(s.local.on, `이 PC ${s.local.name}로 열기`, (on) => act.setLocal(on), 'lock-local-switch', act.busy)) : null,
-    ...s.phones.map((p) => row({ 'data-lock-phone': p.pairId }, 'phone', p.name, p.kind, sw(p.on, `${p.name}으로 열기`, (on) => act.setPhone(p.pairId, on), 'lock-phone-switch', act.busy))),
+    s.local ? row({ 'data-lock-local': '' }, 'pc', `이 ${s.local.name === 'Touch ID' ? 'Mac' : 'PC'}`, s.local.name, sw(s.local.on, `이 PC ${josa(s.local.name, '로')} 열기`, (on) => act.setLocal(on), 'lock-local-switch', act.busy)) : null,
+    ...s.phones.map((p) => row({ 'data-lock-phone': p.pairId }, 'phone', p.name, p.kind, sw(p.on, `${josa(p.name, '로')} 열기`, (on) => act.setPhone(p.pairId, on), 'lock-phone-switch', act.busy))),
   ].filter(Boolean);
   const fallback = [
     s.email === null ? null : row({ 'data-lock-email': '' }, null, '이메일로 열기', null, sw(s.email, '이메일로 열기', (on) => act.setEmail(on), 'lock-email-switch', act.busy)),

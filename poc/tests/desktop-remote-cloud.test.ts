@@ -27,7 +27,6 @@ import {
   deviceAuthHeaders,
   ed25519Keygen,
   addDevice,
-  rekeyedDeviceList,
   initialDeviceList,
   issueCert,
   jcsBytes,
@@ -313,7 +312,6 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       startUnlockEmail: [auth],
       finishUnlockEmail: [auth, { unlockId: 'U'.repeat(43), code: '123456', Tx: 'A'.repeat(43) + '=' }],
       keyEscrowPub: ['sxs1.s'],
-      resetByKeyEscrow: ['sxs1.s', { deviceId: uuid4(), aikPub: 'a', deviceList: list, enc: 'e', ct: 'c' }],
       issueLock: [auth],
       acquireIssueLock: [auth],
       renewIssueLock: [auth, 'L'.repeat(43)],
@@ -793,11 +791,6 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       await assert.rejects(account.joinDevice(session, bDev.deviceId, kicked), { code: 'request.param_rejected' });
       await assert.rejects(account.claimKeyEscrow(session, { deviceId: uuid4(), Hx: b64(x25519Keygen().publicKey) }), { code: 'account.device_not_found' });
 
-      const oKeys = await other.keys();
-      const mineSealed = await oKeys.link.sealRk(fromB64(st.pub), utf8(CTX.rkEscrow), escrowStoreAad(oKeys.aik.publicKey));
-      const oList = await rekeyedDeviceList(oKeys.aik, bDev.deviceList.listVersion + 1, [{ deviceId: bDev.deviceId, role: 'desktop', noisePub: oKeys.noise.publicKey, signPub: oKeys.vd.publicKey, registeredAt: Date.now() }]);
-      await assert.rejects(account.resetByKeyEscrow(session, { deviceId: bDev.deviceId, aikPub: b64(oKeys.aik.publicKey), deviceList: oList, enc: b64(mineSealed.enc), ct: b64(mineSealed.ct) }), { code: 'account.aik_already_pinned' });
-
       const lmail = 'escrow-legacy@example.com';
       const old = await pc('옛 PC', lmail, true);
       assert.equal((await old.login()).step, 'signed_in');
@@ -816,56 +809,14 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       assert.deepEqual(await account.putShareRow(oldDev.auth, await sealShareRow(new Uint8Array(randomBytes(32)), oldRow, async () => new Uint8Array(64))), { seq: 1 });
 
       const n = await pc('새 PC', lmail);
-      {
-        const nk = await n.keys();
-        const nid = uuid4();
-        await account.enrollDesktop(ls, { deviceId: nid, platform: 'macos', name: '새 PC', Sx: b64(nk.noise.publicKey), Vx: b64(nk.vd.publicKey) });
-        const pub = fromB64((await account.keyEscrowPub(ls)).pub);
-        const good = await nk.link.sealRk(pub, utf8(CTX.rkEscrow), escrowStoreAad(nk.aik.publicKey));
-        const me = { deviceId: nid, role: 'desktop' as const, noisePub: nk.noise.publicKey, signPub: nk.vd.publicKey, registeredAt: Date.now() };
-        const body = (deviceList: Awaited<ReturnType<typeof rekeyedDeviceList>>, sealed = good) => ({ deviceId: nid, aikPub: b64(nk.aik.publicKey), deviceList, enc: b64(sealed.enc), ct: b64(sealed.ct) });
-        const v = withPhone.listVersion + 1;
-        await assert.rejects(account.resetByKeyEscrow(ls, body(await rekeyedDeviceList(nk.aik, v, [me]))), { code: 'request.param_rejected' }, '쓰던 PC를 빼지 못한다');
-        const oldEntry = withPhone.entries.find((e) => e.entry.device_id === oldId)!.entry;
-        const oldInfo = { deviceId: oldId, role: 'desktop' as const, noisePub: fromB64(oldEntry.Sx), signPub: fromB64(oldEntry.Vx), registeredAt: oldEntry.registered_at };
-        await assert.rejects(account.resetByKeyEscrow(ls, body(await rekeyedDeviceList(nk.aik, v + 1, [oldInfo, me]))), { code: 'request.param_rejected' }, '버전은 하나만 오른다');
-        const foreignSeal = await (await (await pc('다른 금고', lmail)).keys()).link.sealRk(pub, utf8(CTX.rkEscrow), escrowStoreAad(nk.aik.publicKey));
-        await assert.rejects(account.resetByKeyEscrow(ls, body(await rekeyedDeviceList(nk.aik, v, [oldInfo, me]), foreignSeal)), { code: 'request.param_rejected' }, '맡기는 열쇠의 AIK가 새 AIK여야 한다');
-        assert.equal((await account.deviceList(ls)).aikPub, oldAik);
-      }
+      const reset = await fetch(`${s.origin}/v1/key-escrow/reset`, { method: 'POST', headers: { authorization: `Bearer ${ls}`, 'content-type': 'application/json' }, body: '{}' });
+      assert.equal(reset.status, 404);
       const nv = await n.login();
-      assert.deepEqual([nv.step, nv.email, nv.linkCode], ['signed_in', lmail, undefined]);
-      assert.ok(n.events.includes('main.account_escrow:account.escrow_missing') && n.events.includes('main.account_escrow:reset'));
-      assert.ok(!n.vlog.lines.some((l) => l.includes('vault.rk_imported')), '새 PC는 자기 열쇠를 그대로 쓴다');
-      const nAik = b64((await n.keys()).aik.publicKey);
-      assert.notEqual(nAik, oldAik);
-      assert.equal(n.acct.identity!.aikPub, nAik);
-      const nl = n.acct.identity!.deviceList;
-      assert.deepEqual([nl.listVersion, nl.revoked.length, nl.entries.map((e) => e.entry.role)], [withPhone.listVersion + 1, 0, ['desktop', 'desktop']], '옛 PC는 목록에 남고 폰은 빠진다');
-      assert.ok(verifyDeviceList(nl, (await n.keys()).aik.publicKey).ok);
-      assert.deepEqual((await n.mgr().list()).filter((d) => d.state !== 'revoked').map((d) => [d.name, d.state, d.self, d.listed]), [['옛 PC', 'active', false, true], ['새 PC', 'active', true, true]]);
-      assert.equal((await account.devicesBySession(ls)).find((d) => d.deviceId === ph.id)!.state, 'revoked', '폰은 옛 열쇠를 기억하므로 다시 연결해야 한다');
-      assert.equal(await n.acct.depositKey(), 'already', '새로 건 열쇠는 같은 요청으로 맡겨졌다');
-      const wiped = await account.shareRows(n.acct.device()!.auth, 0);
-      assert.deepEqual([wiped.rows.length, wiped.head, wiped.epoch], [0, 1, 0]);
-      await n.acct.signOut();
-      assert.equal((await n.login()).step, 'signed_in');
-      assert.equal(n.events.filter((e) => e === 'main.account_escrow:reset').length, 1);
-
-      const old2 = new DesktopAccount({
-        client: account, keys: old.keys, identity: new RemoteIdentityFile(old.dir), platform: 'macos', deviceName: '옛 PC',
-        linkVault: async () => (await old.keys()).link, resetKeys: () => void 0, log: (nm, d) => void old.events.push(`${nm}:${String(d.result ?? '')}`),
-      });
-      assert.equal((await old2.init()).step, 'signed_in');
-      assert.equal(await old2.depositKey(), 'account.cert_invalid');
-      assert.deepEqual([old2.view().step, old2.view().error, old2.view().email], ['signed_out', 'account.key_changed', lmail]);
-      old.acct.device()?.clearToken();
-      await old.acct.signOut();
-      const ov = await old.login();
-      assert.equal(ov.step, 'signed_in');
-      assert.ok(old.events.includes('main.account_escrow:joined') && old.vlog.lines.some((l) => l.includes('vault.rk_imported')));
-      assert.deepEqual([old.acct.identity!.aikPub, old.acct.identity!.deviceId, old.rekeyed.length], [nAik, oldId, 1]);
-      assert.deepEqual((await old.mgr().list()).filter((d) => d.state !== 'revoked').map((d) => [d.name, d.state, d.self, d.listed]), [['옛 PC', 'active', true, true], ['새 PC', 'active', false, true]]);
+      assert.deepEqual([nv.step, nv.email], ['link_wait', lmail]);
+      assert.ok(n.events.includes('main.account_escrow:account.escrow_missing') && !n.events.includes('main.account_escrow:reset'));
+      assert.equal((await account.deviceList(ls)).aikPub, oldAik, '이메일 로그인만으로는 계정 열쇠가 바뀌지 않는다');
+      assert.notEqual((await account.devicesBySession(ls)).find((d) => d.deviceId === ph.id)!.state, 'revoked');
+      assert.equal((await account.shareRows(oldDev.auth, 0)).rows.length, 1);
     } finally {
       for (const d of dirs) await fs.rm(d, { recursive: true, force: true });
     }

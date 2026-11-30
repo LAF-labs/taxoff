@@ -2,11 +2,11 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { btn, emptyState, h, icon, note, num, replyOptions } from './shell-views.js';
+import { btn, dayText, emptyState, h, icon, josa, note, num, replyOptions } from './shell-views.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
 const won = (n) => `${num(n)}원`;
-const md = (iso) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일` : '—');
+const md = (iso) => dayText(iso) ?? '—';
 const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', '카카오뱅크', '토스뱅크', '케이뱅크', '새마을금고', '우체국', '수협', '부산', '아이엠뱅크', '경남', '광주', '전북', '제주', 'SC제일', '씨티', '신협', '기타'];
 const ROLE_LABEL = { date: '거래일(시)', time: '시간', in: '입금', out: '출금', amount: '금액(한 칸)', kind: '입출 구분', balance: '잔액', payer: '입금자/보낸분', memo: '적요', counter_account: '상대 계좌' };
 const METHOD_LABEL = { account: '계좌', cash: '현금', other_account: '다른 계좌', offset: '상계', other: '기타', fee: '수수료' };
@@ -580,7 +580,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     if (!o) return null;
     const close = () => ((s.offer = null), rerender());
     if (o.conflict) return bar(`'${o.name}'는 다른 거래처 입금자 이름이기도 해서 기억하지 않았어요.`, { action: btn('닫기', close, 'sx-btn-quiet'), attrs: { 'data-bank-offer': '' } });
-    return bar(`다음부터 '${o.name}' 입금은 ${o.cpName ?? '이 거래처'}로 볼까요?`, {
+    return bar(`다음부터 '${o.name}' 입금은 ${josa(o.cpName ?? '이 거래처', '로')} 볼까요?`, {
       attrs: { 'data-bank-offer': '' },
       action: [
         btn('기억하기', async () => {

@@ -106,6 +106,24 @@ export const bigWon = (n) => {
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
   return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
 };
+const DIGIT_FINAL = { 0: 'other', 1: 'rieul', 2: 'none', 3: 'other', 4: 'none', 5: 'none', 6: 'other', 7: 'rieul', 8: 'rieul', 9: 'none' };
+const finalOf = (word) => {
+  const t = String(word).trimEnd();
+  const c = t.at(-1) ?? '';
+  if (c in DIGIT_FINAL) return DIGIT_FINAL[c];
+  const code = c.charCodeAt(0) - 0xac00;
+  if (code >= 0 && code < 11172) return code % 28 === 0 ? 'none' : code % 28 === 8 ? 'rieul' : 'other';
+  if (/le?$/i.test(t)) return 'rieul';
+  return /(m|n|ng|ck|k|c|b)e?$/i.test(t) ? 'other' : 'none';
+};
+const JOSA = [['이에요', '예요'], ['으로', '로'], ['은', '는'], ['이', '가'], ['을', '를'], ['과', '와']];
+/** word 뒤에 끝소리에 맞는 조사를 붙인다. form은 짝 중 아무 꼴: josa('일호유통', '로') → '일호유통으로', josa('카카오뱅크', '이') → '카카오뱅크가' */
+export const josa = (word, form) => {
+  const pair = JOSA.find((p) => p.includes(form));
+  const f = finalOf(word);
+  const pick = pair[0] === '으로' ? (f === 'other' ? pair[0] : pair[1]) : f === 'none' ? pair[1] : pair[0];
+  return `${word}${pick}`;
+};
 /** 빈 조각은 빼고 ", "로 잇는다. */
 export const joinShown = (...xs) => xs.map(shown).filter((x) => x !== null).join(', ');
 /** dl 한 줄(dt, dd). 값이 비면 줄째 그리지 않는다. */
@@ -321,7 +339,8 @@ export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있�
 export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치한 뒤 [다시 확인]을 눌러 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
 export const ISSUE_DATE_HELD_TEXT = '작성일자를 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일자를 오늘로 바꿔 주세요.';
-export const writeDateText = (d) => {
+/** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
+export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
   const y = Number(String(d).slice(0, 4));
   const md = `${Number(String(d).slice(5, 7))}월 ${Number(String(d).slice(8, 10))}일`;
@@ -370,7 +389,7 @@ export const fileBtns = (open, reveal, act = '') => [btn('열기', open, 'sx-btn
 export const docDate = (doc) => (doc.issuedOn ? (doc.issuedAt ? `${doc.issuedOn} ${doc.issuedAt}` : doc.issuedOn) : null);
 
 export const runTitle = (run) => (run.cert ? shown(run.cert.name) ?? '민원서류' : run.amend ? shown(run.amend.view.title) ?? '세금계산서 고치기' : [shown(run.counterparty?.name), '세금계산서'].filter(Boolean).join(' '));
-const md = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : d ?? '');
+const md = (d) => dayText(d) ?? d ?? '';
 /**
  * 카드 제목(기준판 PC 부품, v3.0 확정 기준 2): 테두리 대신 제목 앞 아이콘으로 종류와 상태를 가른다.
  * 발급은 문서, 고치기는 연필, 취소는 동그라미 X(늘 danger), 완료는 동그라미 체크, 실패는 동그라미 느낌표(색 없음),
@@ -593,7 +612,7 @@ export function taskCard(run, act) {
         h('dt', {}, '거래처'),
         h('dd', {}, valBtn('거래처', shown(run.counterparty.name) ?? '거래처 없음', () => act.editCp(run.id), { act: 'draft-cp', cls: shown(run.counterparty.name) ? '' : 'is-missing' })),
         h('dt', {}, '작성일'),
-        h('dd', { 'data-draft-date': run.writeDate ?? '' }, writeDateText(run.writeDate)),
+        h('dd', { 'data-draft-date': run.writeDate ?? '' }, dayText(run.writeDate)),
         h('dt', {}, '공급가액'),
         h('dd', {}, byTotal ? h('span', { class: 'sx-val' }, won(run.supply)) : amountBtn(won(run.supply), '')),
         h('dt', {}, '부가세'),
@@ -676,7 +695,7 @@ export function taskCard(run, act) {
       h(
         'dl',
         { class: 'sx-kv is-split', 'data-done-rows': '' },
-        kvPair('작성일', writeDateText(run.writeDate)),
+        kvPair('작성일', dayText(run.writeDate)),
         r.approvalNo ? [h('dt', {}, run.cert ? '접수번호' : '승인번호'), h('dd', {}, h('span', { class: 'sx-val sx-id', 'data-approval-no': '' }, r.approvalNo))] : null,
         run.cert ? null : [h('dt', {}, '받는 이메일'), h('dd', { 'data-done-mail': mail }, DONE_MAIL_TEXT[mail])],
         run.cert || !won(run.total) ? null : [h('dt', {}, '합계'), h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(run.total)))],

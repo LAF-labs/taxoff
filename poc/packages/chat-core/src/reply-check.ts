@@ -5,6 +5,10 @@ import { AGENT_SHOW_MAX, CHAT_REPLY_MAX_CHARS, slotAnywhere } from './tables.ts'
 /** D04 §3 고정 문구(세무 판단 거절). 데스크톱·폰 화면 문구와 같다. */
 export const CHAT_ADVICE_TEXT = '세무 판단은 하지 않아요. 세무 대리인과 상담해 주세요.';
 
+/** 사장님이 비밀번호를 물었는데 답이 비밀 유도 말로 걸렸을 때. 비밀번호는 어디에도 보여 주지 않는다. */
+export const CHAT_SECRET_HELP_TEXT = '비밀번호는 보여 드릴 수 없어요. 공동인증서 비밀번호를 잊으셨다면 인증서를 받은 은행이나 기관에서 인증서를 다시 발급받아 주세요.';
+const SECRET_WORD = /비밀\s?번호|비번|패스워드|암호|password/i;
+
 /**
  * 대화창 비밀 DLP(D04 §4 B-15, 최소판): "비밀번호는 abcd1234"처럼 비밀 값을 적은 문장은 모델로 보내지 않는다(chat.secret_rejected,
  * 화면은 "비밀번호는 대화창에 입력하지 마세요"). "비밀번호 잊어버렸어" 같은 말은 값이 없어 걸리지 않는다.
@@ -135,7 +139,7 @@ export function checkAgentReply<K extends string, A extends string>(out: unknown
     .replace(slotAnywhere(), ' ')
     .replace(DAY, (m) => (said.has(norm(m)) ? '그날' : m))
     .replace(SOLO_DAY, (m) => (saidDay.has(m) ? '그날' : m));
-  if (unsafeText(bare)) return { kind: k, text: ctx.fallbackText, show: [], ask: null, filtered: 'unsafe' };
+  if (unsafeText(bare)) return { kind: k, text: SECRET_WORD.test(ctx.userText ?? '') ? CHAT_SECRET_HELP_TEXT : ctx.fallbackText, show: [], ask: null, filtered: 'unsafe' };
   if (numberShaped(bare)) {
     if (k === 'ask' && a && ctx.askText) return { kind: k, text: ctx.askText(a), show: refs, ask: a, filtered: 'number' };
     return { kind: k, text: refs.length ? ctx.numberText : ctx.fallbackText, show: refs, ask: null, filtered: 'number' };
