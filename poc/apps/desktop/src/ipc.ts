@@ -63,6 +63,7 @@ const G24_DOC = { t: 'enum', of: G24_DOCS.map((d) => d.doc), required: true } as
 
 export const SHELL_METHODS = {
   'shell.bootstrap': {},
+  'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true } },
   'run.redraft': { id: ID },

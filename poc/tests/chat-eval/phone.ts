@@ -177,7 +177,7 @@ async function runCase(c: Case): Promise<TurnLog[]> {
   let saved: string | null = null;
   const chat = new PhoneChat({
     model: new PhoneGateway({ origin: 'http://127.0.0.1', fetch: gatewayFetch(sink), authHeaders: async () => ({}) }),
-    store: { load: async () => saved, save: async (d) => void (saved = d) },
+    store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
     now: () => now,
     newId: () => ulid(now),
