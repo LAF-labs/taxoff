@@ -15,6 +15,7 @@ const BANK_METHODS_LIST = ['account', 'cash', 'other_account', 'offset', 'other'
 
 export const BANK_SHELL_METHODS = {
   'bank.overview': {},
+  'bank.partnerSales': {},
   'bank.receivable': { id: ID },
   'bank.consent': {},
   'bank.addAccount': { bank: { t: 'string', max: 40, required: true }, number: { t: 'string', max: 40, required: true }, alias: { t: 'string', max: 60 } },
