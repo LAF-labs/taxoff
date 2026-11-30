@@ -42,6 +42,7 @@ interface VaultLockState {
   localOff: boolean;
   localAvailable: boolean;
   email: boolean;
+  emailConfirmed: boolean;
   recovery: boolean;
   guarded: boolean;
   declinedUntil: number;
@@ -116,6 +117,8 @@ export class LockHost {
   #wantId: string | null = null;
   #idDone = false;
   #emailRetryAt = 0;
+  #emailJob: Promise<unknown> = Promise.resolve();
+  #unconfirmedShare: string | null = null;
   readonly #live = new Map<string, (type: 'unlock.request', body: object) => void>();
 
   constructor(o: LockHostPorts) {
@@ -225,13 +228,16 @@ export class LockHost {
     if (r?.result === 'needs_open') return;
     this.#idDone = !!r?.result;
     this.#o.log('main.lock_identity', { result: r?.result ?? 'error' });
-    if (r?.result === 'set' || r?.result === 'replaced') await this.#shareEmail();
-    else this.#ensureEmail();
+    if (r?.result === 'set' || r?.result === 'replaced') {
+      this.#emailRetryAt = 0;
+      this.#unconfirmedShare = null;
+    }
+    await this.refresh();
   }
 
   #ensureEmail(): void {
     const s = this.#s;
-    if (!this.#idDone || !s?.open || s.scope !== 'screen' || s.email || this.#o.emailOff?.get() || !this.#o.cloud()) return;
+    if (!this.#idDone || !s?.open || s.scope !== 'screen' || s.emailConfirmed || this.#o.emailOff?.get() || !this.#o.cloud()) return;
     const now = this.#now();
     if (now < this.#emailRetryAt) return;
     this.#emailRetryAt = now + EMAIL_SHARE_RETRY_MS;
@@ -384,27 +390,45 @@ export class LockHost {
     return !!r.ok;
   }
 
-  async #shareEmail(): Promise<boolean> {
-    const cloud = this.#o.cloud();
-    if (!cloud) return false;
-    const r = (await this.#o.control('lock.emailShare')) as { ok: boolean; se?: string };
-    if (!r.ok || !r.se) return false;
+  #emailSerial<T>(job: () => Promise<T>): Promise<T> {
+    const p = this.#emailJob.then(job, job);
+    this.#emailJob = p.catch(() => null);
+    return p;
+  }
+
+  async #upload(cloud: UnlockCloud, se: string, step: 'share' | 'reshare'): Promise<boolean> {
+    this.#unconfirmedShare = se;
     try {
-      await cloud.putShare(r.se);
-      this.#o.log('main.lock_email', { step: 'share', result: 'ok' });
-      return true;
+      await cloud.putShare(se);
     } catch (e) {
-      await this.#o.control('lock.emailClear');
-      this.#o.log('main.lock_email', { step: 'share', result: (e as { code?: string }).code ?? 'error' });
+      this.#o.log('main.lock_email', { step, result: (e as { code?: string }).code ?? 'error' });
       return false;
     }
+    this.#unconfirmedShare = null;
+    const r = (await this.#o.control('lock.emailCommit')) as ControlResult;
+    this.#o.log('main.lock_email', { step, result: r.ok ? 'ok' : 'no_copy' });
+    return !!r.ok;
+  }
+
+  #shareEmail(): Promise<boolean> {
+    return this.#emailSerial(async () => {
+      const cloud = this.#o.cloud();
+      if (!cloud) return false;
+      if (((await this.#o.control('lock.state')) as VaultLockState).emailConfirmed) return true;
+      if (this.#unconfirmedShare) return this.#upload(cloud, this.#unconfirmedShare, 'share');
+      const r = (await this.#o.control('lock.emailShare')) as { ok: boolean; se?: string };
+      if (!r.ok || !r.se) return false;
+      return this.#upload(cloud, r.se, 'share');
+    });
   }
 
   async setEmail(on: boolean): Promise<boolean> {
     this.#o.emailOff?.set(!on);
     const ok = on
       ? await this.#shareEmail()
-      : await this.#o.control('lock.emailClear').then(async () => {
+      : await this.#emailSerial(async () => {
+          this.#unconfirmedShare = null;
+          await this.#o.control('lock.emailClear');
           await this.#o.cloud()?.deleteShare().catch(() => this.#o.log('main.lock_email', { step: 'delete', result: 'error' }));
           return true;
         });
@@ -472,7 +496,8 @@ export class LockHost {
         return false;
       }
       this.#emailId = null;
-      if (o.nextShare) await cloud.putShare(o.nextShare).catch(() => this.#o.log('main.lock_email', { step: 'reshare', result: 'error' }));
+      const next = o.nextShare;
+      if (next) await this.#emailSerial(() => this.#upload(cloud, next, 'reshare'));
       return true;
     });
     return !!r;

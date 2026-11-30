@@ -3,6 +3,7 @@ import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
+import { G24_DOCS } from './shell-model.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
 export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
@@ -58,15 +59,17 @@ const ONB_ANSWER = {
   certId: { t: 'string', max: 64 },
   tasks: { t: 'object', fields: Object.fromEntries(ONB_TASKS.map((x) => [x.id, { t: 'boolean' }])) as Record<string, { t: 'boolean' }> },
 } as const;
-const G24_DOC = { t: 'enum', of: ['주민등록표 등본', '주민등록표 초본'], required: true } as const;
+const G24_DOC = { t: 'enum', of: G24_DOCS.map((d) => d.doc), required: true } as const;
 
 export const SHELL_METHODS = {
   'shell.bootstrap': {},
+  'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'request.send': { text: { t: 'string', max: 10_000, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true } },
   'run.redraft': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, counterpartyId: { t: 'string', max: 128 } },
   'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
+  'cert.update': { id: ID, key: { t: 'enum', of: ['purpose', 'submitTo', 'rrnDisclosure'], required: true }, value: { t: 'string', max: 100, required: true } },
   'amend.preview': { id: ID, field: { t: 'enum', of: ['supply', 'tax', 'total'], required: true }, value: { t: 'string', max: 200, required: true } },
   'run.prepare': { id: ID },
   'run.stop': { id: ID },
@@ -110,6 +113,8 @@ export const SHELL_METHODS = {
   'bulk.template': {},
   'bulk.issue': { rows: { t: 'string', max: BULK_ROWS_MAX, required: true } },
   'docs.list': {},
+  'docs.refresh': {},
+  'docs.refreshSet': { code: { t: 'string', max: 8, required: true }, on: { t: 'boolean', required: true } },
   'issued.list': {},
   'docs.import': { pick: { t: 'boolean' }, pickId: { t: 'string', max: 128 }, password: { t: 'string', max: 4096 } },
   'docs.importCancel': { pickId: { t: 'string', max: 128, required: true } },
@@ -196,7 +201,7 @@ export const SHELL_METHODS = {
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
-export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.sendCode': 3_000, 'account.verify': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.openLocal': 2_000, 'lock.askPhone': 2_000, 'lock.emailStart': 3_000, 'lock.emailCode': 3_000, 'lock.recoveryEnter': 3_000, 'lock.now': 3_000, 'lock.setLocal': 3_000, 'lock.setPhone': 3_000, 'lock.setEmail': 3_000, 'lock.recoveryMake': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'account.linkAccept': 3_000, 'account.linkCancel': 3_000, 'pclink.begin': 3_000, 'pclink.confirm': 3_000, 'pclink.reject': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankAuto.consent': 3_000, 'bankAuto.connect': 3_000, 'bankAuto.choose': 3_000, 'bankAuto.sms': 3_000, 'bankAuto.refresh': 3_000, 'bankAuto.disconnect': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000 };
+export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.sendCode': 3_000, 'account.verify': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.openLocal': 2_000, 'lock.askPhone': 2_000, 'lock.emailStart': 3_000, 'lock.emailCode': 3_000, 'lock.recoveryEnter': 3_000, 'lock.now': 3_000, 'lock.setLocal': 3_000, 'lock.setPhone': 3_000, 'lock.setEmail': 3_000, 'lock.recoveryMake': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'account.linkAccept': 3_000, 'account.linkCancel': 3_000, 'pclink.begin': 3_000, 'pclink.confirm': 3_000, 'pclink.reject': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankAuto.consent': 3_000, 'bankAuto.connect': 3_000, 'bankAuto.choose': 3_000, 'bankAuto.sms': 3_000, 'bankAuto.refresh': 3_000, 'bankAuto.disconnect': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000 };
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
@@ -261,6 +266,7 @@ export type ShellEvent =
   | { type: 'account'; account: unknown }
   | { type: 'lock'; lock: unknown; settings: unknown }
   | { type: 'pair'; pair: unknown }
+  | { type: 'phones'; paired: boolean }
   | { type: 'chat-progress'; phase: 'thinking' | 'reading' | 'drafting' }
   | { type: 'chat-reaction'; reaction: 'thumbs_up' | 'eyes' | 'check' | 'pray' }
   | { type: 'open-screen'; screen: string }

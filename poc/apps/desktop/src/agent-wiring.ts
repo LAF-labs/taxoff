@@ -2,7 +2,7 @@ import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, S
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, OpenScreen, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
 import type { Counterparty, RunView } from './shell-model.ts';

@@ -1,7 +1,7 @@
 import type { AmendCard } from '@sax/chat-core';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode, type CertPickKey } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -37,7 +37,7 @@ export function setupMissing(b: Profile): Array<'biz' | 'auth'> {
 export const SETUP_LABEL = { biz: '사업자 등록 마치기', auth: '발급 인증 고르기', chrome: 'Chrome 설치하기', security: '보안 프로그램 설치하기' } as const;
 export type SetupItem = keyof typeof SETUP_LABEL;
 export function setupText(work: 'invoice' | 'cert', missing: ReadonlyArray<SetupItem>): string {
-  const what = work === 'invoice' ? '세금계산서를 발급하려면' : '증명서를 떼려면';
+  const what = work === 'invoice' ? '세금계산서를 발급하려면' : '증명서를 발급하려면';
   const chrome = missing.includes('chrome');
   const head =
     missing.includes('biz') && missing.includes('auth')
@@ -95,8 +95,8 @@ export interface Doc {
 
 export const QUICK: Array<{ label: string; text: string; soon?: boolean; cert?: CertCode }> = [
   { label: '세금계산서 발급', text: '세금계산서 ' },
-  { label: '주민등록등본(직접 발급)', text: '주민등록등본 떼 줘' },
-  ...CERT_DOCS_SHOWN.map((d) => ({ label: d.label, text: `${d.name} 떼 줘`, cert: d.code })),
+  { label: '주민등록등본(직접 발급)', text: '주민등록등본 발급해 줘' },
+  ...CERT_DOCS_SHOWN.map((d) => ({ label: d.label, text: `${d.name} 발급해 줘`, cert: d.code })),
 ];
 
 const SMALL: Record<string, number> = { 천: 1e3, 백: 1e2, 십: 10 };
@@ -137,10 +137,21 @@ export function parseAmount(t: string): number | null {
 
 export type Reply =
   | { kind: 'draft'; run: RunView; text?: string }
-  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; fill?: string; addCp?: { name: string } }
+  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string } }
   | { kind: 'g24'; doc: G24Doc };
 
-export type G24Doc = '주민등록표 등본' | '주민등록표 초본';
+/** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
+export const G24_DOCS = [
+  { doc: '주민등록표 등본', match: /등본/ },
+  { doc: '주민등록표 초본', match: /초본/ },
+  { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납)/ },
+  { doc: '지방세 세목별 과세증명서', match: /세목별/ },
+  { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
+  { doc: '토지대장', match: /토지\s*대장/ },
+  { doc: '건축물대장', match: /건축물\s*대장/ },
+] as const;
+export type G24Doc = (typeof G24_DOCS)[number]['doc'];
+export const g24DocOf = (text: string): G24Doc | null => G24_DOCS.find((d) => d.match.test(text))?.doc ?? null;
 
 export interface Pending {
   cp: Counterparty | null;
@@ -231,7 +242,7 @@ export function answersPending(parsed: Parsed, runs: Drafts, text?: string): boo
 }
 
 export const EMPTY_REQUEST_TEXT = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요.';
-export const CERT_OTHER_TEXT = '그 서류는 홈택스 밖에서 떼는 거라 아직 준비 중이에요. 홈택스 증명서는 이름만 말하면 바로 떼요.';
+export const CERT_OTHER_TEXT = '그 서류는 홈택스 밖에서 발급하는 거라 아직 준비 중이에요. 홈택스 증명서는 이름만 말하면 바로 발급해요.';
 const objectJosa = (w: string) => ((w.charCodeAt(w.length - 1) - 0xac00) % 28 > 0 ? '을' : '를');
 
 export function interpret(text: string, vat: Vat | null, profile: Profile['kind'], runs: Drafts, parsed: Parsed = parseRegex(text, runs.counterparties)): Reply {
@@ -247,7 +258,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     const name = cpNameFromAnswer(text);
     if (name) {
       pending.asked = 'counterparty';
-      return { kind: 'say', text: UNKNOWN_CP_TEXT(name), chips: runs.counterparties.map((c) => ({ label: c.name, text: c.name })), addCp: { name } };
+      return { kind: 'say', text: UNKNOWN_CP_TEXT(name), chips: runs.counterparties.map((c) => ({ label: c.name, text: c.name })), ask: 'counterparty', addCp: { name } };
     }
   }
   const invoice = parsed.intent === 'invoice' || (asked === 'amount' && amountNamed !== null) || (asked === 'counterparty' && cpNamed !== null) || (asked === 'item' && parsed.item !== null);
@@ -260,16 +271,16 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     const vatSaid = parsed.vat ?? (cont ? pending.vat : null);
     if (!cp) {
       Object.assign(pending, { cp: null, asked: 'counterparty', amount, item, vat: vatSaid });
-      if (!runs.counterparties.length) return { kind: 'say', text: NO_CP_TEXT, addCp: { name: '' } };
-      return { kind: 'say', text: '어느 거래처에 발급할까요?', chips: (named.length > 1 ? named : runs.counterparties).map((c) => ({ label: c.name, text: c.name })) };
+      if (!runs.counterparties.length) return { kind: 'say', text: NO_CP_TEXT, ask: 'counterparty', addCp: { name: '' } };
+      return { kind: 'say', text: '어느 거래처에 발급할까요?', chips: (named.length > 1 ? named : runs.counterparties).map((c) => ({ label: c.name, text: c.name })), ask: 'counterparty' };
     }
     if (!amount) {
       Object.assign(pending, { cp, asked: 'amount', amount: null, item, vat: vatSaid });
-      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 330만원` };
+      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 330만원`, ask: 'amount' };
     }
     if (!item && !cleanItem(cp.item ?? '')) {
       Object.assign(pending, { cp, asked: 'item', amount, item: null, vat: vatSaid });
-      return { kind: 'say', text: ASK_ITEM_TEXT(cp.name) };
+      return { kind: 'say', text: ASK_ITEM_TEXT(cp.name), ask: 'item' };
     }
     Object.assign(pending, emptyPending());
     return { kind: 'draft', run: runs.createDraft(cp, amount, vat ?? vatSaid, item) };
@@ -277,9 +288,9 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   if (parsed.intent === 'cert') {
     const doc = parsed.cert ? certDocByCode(parsed.cert) : null;
     if (!doc) return { kind: 'say', text: CERT_OTHER_TEXT };
-    if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 떼요. 위에서 사업자로 바꿔 주세요.' };
+    if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 발급해요. 위에서 사업자로 바꿔 주세요.' };
     const inputs = certInputsFor(doc, text, kstToday(Date.now()));
-    return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} 홈택스에서 떼요.` };
+    return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} 홈택스에서 발급해요.` };
   }
   return { kind: 'say', text: EMPTY_REQUEST_TEXT, chips: QUICK.filter((q) => !q.soon) };
 }
@@ -319,6 +330,7 @@ interface CertRun {
   name: string;
   docType: string;
   inputs: Record<string, string>;
+  choices: Partial<Record<CertPickKey, readonly string[]>>;
 }
 
 export type RunView = RunViewBase & RunKind;
@@ -328,8 +340,8 @@ export interface RunViewBase {
   id: string;
   status: RunStatus;
   createdAt: string;
-  counterparty: { id: string; name: string; bizNo: string; first: boolean };
-  email: { value: string; first: boolean };
+  counterparty: { id: string; name: string; bizNo: string };
+  email: { value: string };
   amount: number;
   vat: Vat;
   vatGuessed: boolean;

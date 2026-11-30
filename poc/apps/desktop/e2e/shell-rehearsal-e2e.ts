@@ -282,7 +282,7 @@ async function mainPhase(): Promise<void> {
   await enter();
   await until('ask cp 0', async () => /어느 거래처|거래처를 추가/.test(await lastApp()), 8_000);
   const noCpAsk = await lastApp();
-  const chips0 = await js<number>(`document.querySelectorAll('#quick [data-fill]').length`);
+  const chips0 = await js<number>(`document.querySelectorAll('.sx-thread > :last-child [data-ask-chip]').length`);
   repro('F-no-cp-ask: 거래처가 하나도 없는데 "어느 거래처에 발급할까요?"만 묻고 거래처를 추가하라는 말·버튼이 없다', chips0 === 0 && !/추가|등록/.test(noCpAsk), { noCpAsk, chips0 });
   await human();
   await say('인스피릿');
@@ -329,10 +329,9 @@ async function mainPhase(): Promise<void> {
   await say('세금계산서 발급해 줘');
   check('되묻기: 어느 거래처', await until('ask cp', async () => (await lastApp()).includes('어느 거래처')), await lastApp());
   await human();
-  await tap(`#quick [data-fill="${CERT_CP.name}"]`);
-  await human(0.5);
-  await enter();
-  check('거래처 칩 → Enter → 금액 되묻기', await until('ask amount', async () => (await lastApp()).includes('얼마를')), await lastApp());
+  const cpChip = await js<number>(`[...document.querySelectorAll('.sx-thread > :last-child .sx-reply')].findIndex((b) => b.textContent === ${JSON.stringify(CERT_CP.name)})`);
+  await tap(`.sx-thread > :last-child .sx-reply:nth-child(${cpChip + 1})`);
+  check('거래처 답 후보를 누르면 바로 금액 되묻기', await until('ask amount', async () => (await lastApp()).includes('얼마를')), await lastApp());
   await human();
   const before = await lastRunId();
   await say('55만원');

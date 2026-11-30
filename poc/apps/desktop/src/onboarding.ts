@@ -1,6 +1,6 @@
 
 import { isValidBizNo } from '@sax/db';
-import { certDocByCode } from './cert-docs.ts';
+import { certDocByCode } from '@sax/chat-core';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
@@ -21,7 +21,7 @@ export const ONB_CHOICES = {
 type OnbChoice = (typeof ONB_CHOICES)[keyof typeof ONB_CHOICES][number];
 export const ONB_ALL_CHOICES = [...new Set(Object.values(ONB_CHOICES).flat())] as OnbChoice[];
 
-export const TRY_FIRST_FILL = '세금계산서 발급해 줘';
+export const TRY_FIRST_REQUEST = '세금계산서 발급해 줘';
 
 export const CONSENT_KINDS = ['terms', 'model', 'telemetry'] as const;
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
@@ -247,7 +247,7 @@ export interface OnbAnswer {
 
 interface OnbResult {
   state: OnbState;
-  fill?: string;
+  request?: string;
 }
 
 const onlyDigits = (s: string) => s.replace(/[^0-9]/g, '');
@@ -339,9 +339,9 @@ export class OnboardingFlow {
     this.busy = true;
     const before = structuredClone(this.s);
     try {
-      const fill = await this.apply(a);
+      const request = await this.apply(a);
       await this.ports.save(this.state);
-      return { state: this.state, fill };
+      return { state: this.state, request };
     } catch (e) {
       this.s = before;
       throw e;
@@ -597,7 +597,7 @@ export class OnboardingFlow {
       case 'first':
         this.say(a.choice === 'try' ? '지금 해 볼게요' : '나중에 할게요');
         s.step = 'done';
-        return a.choice === 'try' ? TRY_FIRST_FILL : undefined;
+        return a.choice === 'try' ? TRY_FIRST_REQUEST : undefined;
     }
     return;
   }

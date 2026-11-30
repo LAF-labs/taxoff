@@ -1,5 +1,5 @@
 import { CHAT_ADVICE_TEXT, fixJosa } from '@sax/chat-core';
-import type { CertCode } from './cert-docs.ts';
+import type { CertCode } from '@sax/chat-core';
 import type { Parsed } from './shell-model.ts';
 
 export const INTENT_PLAYBOOKS = [

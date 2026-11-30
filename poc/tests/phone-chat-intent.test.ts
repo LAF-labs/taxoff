@@ -55,7 +55,7 @@ function rig(o: { pc?: boolean; reply?: (n: number) => PhoneRespondResult }) {
   };
   const ports: PhoneChatPorts = {
     model,
-    store: { load: async () => saved, save: async (d) => void (saved = d) },
+    store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
     now: () => T0,
     newId: () => `01KA${String(++id).padStart(22, '0')}`,

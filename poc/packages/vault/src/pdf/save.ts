@@ -86,7 +86,7 @@ export function isOriginalViewer(url: string): boolean {
 
 /**
  * 정부24 문서출력 창(ezPDF 웹뷰어, 2026-11-30 실측). PDF 파일을 주지 않고 안쪽 틀의 캔버스에 그리므로, 다 그려진 뒤 그 창을 PDF로 인쇄해 받는다
- * (사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-077).
+ * (사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-078).
  */
 export function isPrintedViewer(url: string): boolean {
   try {

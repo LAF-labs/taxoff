@@ -142,7 +142,7 @@ export const HOMETAX_PORTAL: PortalConfig = {
 };
 
 /**
- * 정부24(ADR-077). 실행은 서명 패키지 IR로만 돈다. H-01 화면 칸(selectors, 조회 정의)은 홈택스처럼 자리표시이고 IR 실행은 읽지 않는다.
+ * 정부24(ADR-078). 실행은 서명 패키지 IR로만 돈다. H-01 화면 칸(selectors, 조회 정의)은 홈택스처럼 자리표시이고 IR 실행은 읽지 않는다.
  * origin을 gov.kr로 두어 www.gov.kr과 plus.gov.kr의 경로를 모두 기대 경로로 판정한다(2026-11-30 실측 경로).
  */
 export const GOV24_PORTAL: PortalConfig = {

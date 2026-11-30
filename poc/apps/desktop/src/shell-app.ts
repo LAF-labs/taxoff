@@ -3,9 +3,10 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
+import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
@@ -20,7 +21,8 @@ import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSo
 import { packPaper } from './pack-paper.ts';
 import { prepareExistingExports } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certInputsFor, type CertDocDef } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certDocByCode, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
@@ -48,14 +50,14 @@ import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
-import { agentPorts } from './agent-wiring.ts';
-import type { DocPhoneRow, ReportResult, StepParams, StepResult } from '@sax/engine';
+import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
+import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
 import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
@@ -86,6 +88,7 @@ import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
 import { htmlToPdf } from './pdf-render.ts';
 import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import type { CrashSink } from './crash-host.ts';
 
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
@@ -179,6 +182,7 @@ function serve(): void {
 
 export interface ShellOptions {
   daemon?: boolean;
+  crash?: CrashSink;
   /** 여러 건 발급 양식을 저장할 폴더(시험용). 주면 폴더를 열지 않는다. */
   downloadsDir?: string;
   width?: number;
@@ -208,6 +212,7 @@ export interface ShellOptions {
 }
 
 const CHAT_REACTIONS_ON = true;
+const CHAT_PAGE = 40;
 
 export interface RemoteWiring {
   cloud: CloudPorts | null;
@@ -307,7 +312,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   await Promise.all([prepareExistingExports(ownPdfDir, exportCleanupFailed), prepareExistingExports(packDir, exportCleanupFailed)]);
   const embedded = opts.externalChrome !== true;
   const touchId = touchIdHelper(app.isPackaged);
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [] });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [], crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -347,7 +352,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
   const listDocs = async () => {
@@ -448,7 +453,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
   const bar: ApprovalBar = new ApprovalBar(win, key, (w, h, wide, height) => barBounds(w, h, wide, height, panelNow()), { log });
+  const keepChat = (side: ChatSide, text: string) => {
+    if (!text.trim()) return;
+    host.rpc('chat.append', { side, text, at: Date.now() }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
+  };
+  const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
+    if (ev.type === 'say') keepChat('app', ev.text);
     if (!win.isDestroyed()) wc.send(IPC.event, ev);
   };
   let pageNow: { url: string; title: string } | null = null;
@@ -875,10 +886,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!r.ok) log.event('main.gate_answer_not_ok', { code: r.code ?? '', verdict: r.verdict });
       await runs.onAnswer(runId, r);
     };
+    if (req.docType === 'cert') {
+      if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');
+      return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);
+    }
     if (runs.batchAutoApprove(runId, req)) return void sendApproval(issueLocalApproval(key, req, 'click+batch'), BATCH_AUTO_NOTE);
     const gr = runs.get(runId);
-    void phoneGate
-      ?.offer(runId, req, {
+    void phoneGateOf()
+      .offer(runId, req, {
         approve: async () => {
           bar.close('remote_approved', req.reqId);
           const name = runs.get(runId)?.counterparty.name ?? '';
@@ -894,7 +909,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const offer = runs.batchOffer(runId);
     const manyShown = !!offer && actionText(req) === ACTION_TEXT;
     if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
-    void bar.open(req, gr?.auth, offer, runs.get(runId)?.cert?.name).then(async (o) => {
+    void bar.open(req, gr?.auth, offer).then(async (o) => {
       if (o.decision === 'approve') {
         if (!verifyLocalApproval(key, o.approval)) return runs.abortGate(runId, 'answer.rejected');
         if (offer && o.batch === offer.count && !runs.batchApproved(runId, offer)) send({ type: 'say', text: BATCH_CHANGED_NOTE });
@@ -944,8 +959,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
 
   const g24Doc = (v: unknown): G24Doc => {
-    if (v !== '주민등록표 등본' && v !== '주민등록표 초본') throw new Error('bad_doc');
-    return v;
+    const doc = G24_DOCS.find((d) => d.doc === v)?.doc;
+    if (!doc) throw new Error('bad_doc');
+    return doc;
   };
   let daemon: DaemonHost | null = null;
   const liveNotices = new Set<Notification>();
@@ -1041,6 +1057,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const UPDATE_QUIT_GRACE_MS = 2 * 60_000;
   const REGISTRY_EVERY_MS = 15 * 60_000;
   const HOMETAX_KEEPALIVE_MS = 10 * 60_000;
+  const DOC_REFRESH_EVERY_MS = 60 * 60_000;
   let registryAt = 0;
   /** 레지스트리 동기화가 알려 준, 이 PC에 받아 둔 제품 플레이북. 첫 동기화 전에는 모른다(null). */
   let installedPkgs: ReadonlySet<string> | null = null;
@@ -1576,6 +1593,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return r.id;
       },
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -1621,6 +1639,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
+      adopt: (id) => {
+        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
+      },
+      release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
@@ -1835,7 +1858,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const stayAwake = new StayAwake(powerSaveBlocker, (on) => log.event('main.phone_stay_awake', { on }));
   const pairedPhones = () => phoneLink?.list().length ?? 0;
-  const syncAwake = () => stayAwake.set(shouldStayAwake({ phones: pairedPhones(), onBattery: powerMonitor.isOnBatteryPower() }));
+  const syncAwake = () => {
+    const n = pairedPhones();
+    stayAwake.set(shouldStayAwake({ phones: n, onBattery: powerMonitor.isOnBatteryPower() }));
+    send({ type: 'phones', paired: n > 0 });
+  };
   let quitting = false;
   let backgroundNoted = false;
   const onBeforeQuit = (e?: { preventDefault?: () => void }) => {
@@ -2162,6 +2189,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   host.on('run', (e: { type?: string; code?: string }) => {
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
+  const certLoginReady = async () => !fixture && profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && setupMissing(profiles().business).length === 0 && chromeReady() && !securityMissing() && (await certMemory.has());
   reportSync = new ReportSync({
     ready: () => host.ready,
     rpc: (m, p) => host.rpc(m, p),
@@ -2175,7 +2203,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     login: async () => {
       if (fixture || profile !== 'business') return 'not_ready';
       if (profiles().business.auth === SIGN_LABEL.simple_auth) return 'simple_auth';
-      return profiles().business.auth === SIGN_LABEL.cert && setupMissing(profiles().business).length === 0 && chromeReady() && !securityMissing() && (await certMemory.has()) ? 'ready' : 'not_ready';
+      return (await certLoginReady()) ? 'ready' : 'not_ready';
     },
     busy: () => runs.anyActive() || !!warming || !!reverifying || screenLocked,
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
@@ -2184,6 +2212,75 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     progress: (sync) => send({ type: 'report-sync', sync }),
   });
   if (screenOpenedEarly) void reportSync.screenOpened();
+  let refreshList: DocRefresh[] = [];
+  const refreshRuns = new Set<string>();
+  const refreshEnded = new Map<string, string>();
+  const vaultDocs = async () => (await host.rpc('db.query.documents.list', {})) as DocumentView[];
+  const refreshNow = async () => certRows(refreshList, await vaultDocs(), kstToday(Date.now()));
+  const saveRefresh = async (list: DocRefresh[]) => {
+    await host.rpc('docRefresh.save', { list });
+    refreshList = list;
+    send({ type: 'docs-reload' });
+  };
+  const refreshFor = (code: string) => refreshList.find((x) => x.code === code);
+  const lastCertInputs = async (code: string): Promise<{ purpose: string; submitTo: string }> => {
+    const def = certDocByCode(code)!;
+    const newest = (await refreshNow()).find((x) => x.code === code)?.docIds[0];
+    const rows = newest ? ((await host.rpc('db.query.runs.history', { limit: AGENT_HISTORY_LIMIT })) as RunHistoryRow[]) : [];
+    const last = rows.find((x) => x.documentId === newest)?.certInputs;
+    const base = certInputsFor(def, '', kstToday(Date.now()));
+    return {
+      purpose: last?.purpose && def.purposes.includes(last.purpose) ? last.purpose : base.purpose!,
+      submitTo: last?.submitTo && def.submitTo.includes(last.submitTo) ? last.submitTo : base.submitTo!,
+    };
+  };
+  const setRefresh = async (code: string, on: boolean) => {
+    if (!certDocByCode(code)) throw new Error('cert.unknown_doc');
+    const rest = refreshList.filter((x) => x.code !== code);
+    await saveRefresh(on ? [...rest, { code, ...(await lastCertInputs(code)) }] : rest);
+    log.event('main.doc_refresh_set', { code, on });
+    if (on) setTimeout(() => void refreshTick('set'), 5_000).unref();
+    return { rows: await refreshNow(), auto: await certLoginReady() };
+  };
+  let refreshing = false;
+  const refreshTick = async (why: string) => {
+    if (refreshing || !refreshList.length) return;
+    if (runs.anyActive() || warming || reverifying || screenLocked || reportSync?.running) return;
+    refreshing = true;
+    try {
+      const next = nextToRun(await refreshNow());
+      if (!next || !(await certLoginReady()) || runs.anyActive()) return;
+      const want = refreshFor(next.code)!;
+      const def = certDocByCode(next.code)!;
+      const run = runs.createCertDraft(def.code, { ...certInputsFor(def, '', kstToday(Date.now())), purpose: want.purpose, submitTo: want.submitTo });
+      refreshRuns.add(run.id);
+      log.event('main.doc_refresh_start', { why, code: def.code });
+      send({ type: 'run', run });
+      await prepareNow(run.id).catch((e: Error) => log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) }));
+    } catch (e) {
+      log.event('main.doc_refresh_failed', { why, error: String((e as Error)?.message ?? e).slice(0, 80) });
+    } finally {
+      refreshing = false;
+    }
+  };
+  runs.on('update', (r: RunView) => {
+    if (r.certRetryOf && refreshRuns.has(r.certRetryOf)) refreshRuns.add(r.id);
+    if (!refreshRuns.has(r.id) || !r.cert || r.replaced || !['done', 'attention', 'stopped'].includes(r.status) || r.inDoubt || refreshEnded.get(r.id) === r.status) return;
+    refreshEnded.set(r.id, r.status);
+    const code = r.cert.code;
+    const ok = r.status === 'done';
+    log.event('main.doc_refresh_end', { code, ok });
+    const list = refreshList.map((x) => (x.code !== code ? x : ok ? { code, purpose: x.purpose, submitTo: x.submitTo } : { ...x, failedOn: kstToday(Date.now()), failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped' }));
+    void saveRefresh(list).catch((e: Error) => log.event('main.doc_refresh_save_failed', { error: e.message.slice(0, 80) }));
+  });
+  void host.ready
+    .then(async () => {
+      refreshList = (await host.rpc('docRefresh.load', {})) as DocRefresh[];
+      setTimeout(() => void refreshTick('start'), 60_000).unref();
+    })
+    .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
+  const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
+  refreshTimer.unref();
   const handlers: ShellHandlers = {
     'bankAuto.status': () => bankAutoH['bankAuto.status'](),
     'bankAuto.certs': () => bankAutoH['bankAuto.certs'](),
@@ -2221,7 +2318,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profile,
       counterparties: cps,
       docs: await listDocs(),
-      timeline: [],
+      chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       platform: process.platform,
       loginRequired,
@@ -2229,9 +2326,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       update: updater?.ready() === true,
       past: await pastNow(),
       onboarding: await onbView(),
+      phonePaired: pairedPhones() > 0,
       profileEdits: editLog.list(),
       authReopen: !!onb,
     }),
+    'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
       profile = p.kind;
@@ -2266,7 +2365,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);
@@ -2315,6 +2414,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         email: typeof p.email === 'string' ? p.email : undefined,
         counterpartyId: typeof p.counterpartyId === 'string' ? p.counterpartyId : undefined,
       }),
+    'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
     'amend.preview': (p) => {
       const raw = String(p.value ?? '').trim();
       const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
@@ -2445,6 +2545,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { kind: 'started', route, runs: made, batchId: batched };
     },
     'docs.list': () => listDocs(),
+    'docs.refresh': async () => ({ rows: await refreshNow(), auto: await certLoginReady() }),
+    'docs.refreshSet': (p) => {
+      needGesture(3_000);
+      return setRefresh(String(p.code), p.on === true);
+    },
     'issued.list': () => pastNow(),
     'pack.make': (p) => pack.make(packMonth(p.month)),
     'pack.paperAdd': async (p) => {
@@ -2660,7 +2765,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return lockHost.view();
     },
     'lock.emailCode': async (p) => {
-      needGesture(3_000);
+      needTyping(3_000);
       await lockHost.finishEmail(p.code);
       return lockHost.view();
     },
@@ -2784,7 +2889,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (p.step !== 'terms') await needLogin();
       const r = await onb.answer({ step: p.step, choice: p.choice, fields: p.fields, certId: p.certId, tasks: p.tasks } as Parameters<OnboardingFlow['answer']>[0]);
       if (onb.done) pushBoard();
-      return { onboarding: await onbView(), fill: r.fill ?? null, profiles: profiles() };
+      return { onboarding: await onbView(), request: r.request ?? null, profiles: profiles() };
     },
     'certMemory.status': async () => ({ remembered: await certMemory.has() }),
     'certName.status': () => certNameStatus(),
@@ -2931,6 +3036,22 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return {};
     },
   };
+  const answerRequest = handlers['request.send'];
+  handlers['request.send'] = async (p) => {
+    const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
+    keepChat('me', String(p.text ?? '').slice(0, 2000));
+    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    return reply;
+  };
+
+  wc.on('console-message', (ev) => {
+    const m = ev.level === 'error' ? /^Uncaught (?:\(in promise\) )?(?:([A-Za-z][A-Za-z0-9_]*): )?([\s\S]*)$/.exec(ev.message) : null;
+    if (!m || !opts.crash) return;
+    const err = new Error(m[2]);
+    err.name = m[1] ?? 'Error';
+    err.stack = `    at ${ev.sourceId}:${ev.lineNumber}:0`;
+    opts.crash.report('pc.renderer.error', err);
+  });
 
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');

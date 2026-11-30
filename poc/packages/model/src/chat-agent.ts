@@ -1,4 +1,4 @@
-import { AGENT_ASKS, AGENT_REPLY_KINDS, AGENT_SHOW_MAX, CHAT_AGENT_TOOLS } from '@sax/chat-core';
+import { AGENT_ASKS, AGENT_REPLY_KINDS, AGENT_SHOW_MAX, CANNOT_REASONS, CHAT_AGENT_TOOLS } from '@sax/chat-core';
 import type { ToolDef, ToolsetDef } from './toolsets.ts';
 
 export {
@@ -38,6 +38,7 @@ export const CHAT_AGENT: ToolsetDef = {
       text: { type: 'string' },
       show: { type: 'array', maxItems: AGENT_SHOW_MAX, items: { type: 'string' } },
       ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] },
+      reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] },
     }),
   },
 };

@@ -175,9 +175,9 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
     const src = read('apps/desktop/src/shell-app.ts');
     assert.match(src, /'account\.signOut': async \(\) => \{\s*needGesture\(3_000\);\s*await accountInit\(\);\s*if \(runs\.anyActive\(\)\) throw new Error\('run_active'\);\s*pairReset\(\);/);
     const acct = read('apps/desktop/static/shell/shell-account.js');
-    assert.match(acct, /onSignOut \? h\('div', \{ class: 'sx-actions' \}, btn\('로그아웃', onSignOut, 'sx-btn-quiet', \{ 'data-act': 'account-signout' \}\)/);
+    assert.match(acct, /onSignOut \? btn\('로그아웃', onSignOut, 'sx-btn-text', \{ 'data-act': 'account-signout' \}\)/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /accountCard\(state\.account, openLogin, pairRow, signOut\)/);
+    assert.match(shell, /accountCard\(state\.account, openLogin, pairRow, devices\.askSignOut\)/);
     assert.match(shell, /state\.account = await call\('account\.signOut', \{\}\);\s*state\.login = null;\s*render\(\);/);
   });
 
@@ -250,7 +250,8 @@ describe('셸 배선(소스 검사)', () => {
     assert.match(src, /'account\.sendCode': async \(p\) => \{\s*needGesture\(3_000\);/);
     assert.match(src, /'account\.verify': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
     assert.match(src, /'pair\.submit': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
-    assert.equal((src.match(/needTyping\(/g) ?? []).length, 2, 'account.verify·pair.submit 둘뿐');
+    assert.match(src, /'lock\.emailCode': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
+    assert.equal((src.match(/needTyping\(/g) ?? []).length, 3, 'account.verify·pair.submit·lock.emailCode 셋뿐');
     assert.match(src, /if \(isTypingKey\(i\)\) typing\.note\(performance\.now\(\)\);/);
     assert.match(src, /if \(isGestureKey\(i\)\) gesture\.note\(performance\.now\(\)\);/);
   });

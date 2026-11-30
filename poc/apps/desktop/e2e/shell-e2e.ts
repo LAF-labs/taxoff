@@ -164,11 +164,9 @@ async function flow(): Promise<void> {
   const board = await js<{ title: string; cards: string[]; approve: boolean }>(`(() => { document.querySelector('[data-act=board-toggle][aria-expanded=false]')?.click(); const b = document.querySelector('[data-board-panel]'); return { title: document.querySelector('[data-board] .board-title')?.textContent ?? '', cards: [...b.querySelectorAll('[data-board-card]')].map((c) => c.dataset.boardCard), approve: [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
   check('홈 = 이번 달 판: "N월 할 일", 카드는 4종 안에서만, 승인 버튼 없음', /^\d+월 할 일$/.test(board.title) && board.cards.every((k) => ['invoice', 'receipt', 'accountant', 'expiring'].includes(k)) && !board.approve, board);
   if (await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)) {
-    const threadLen = await js<number>(`document.querySelector('.sx-thread').childElementCount`);
     await click('[data-board-item^="cp:"]');
-    const composed = await js<string>(`document.querySelector('#composer').value`);
-    check('판의 "지난달처럼" 줄은 입력창에 채우기만 하고 보내지 않는다', /에 지난달처럼 세금계산서 끊어 줘$/.test(composed) && (await js<number>(`document.querySelector('.sx-thread').childElementCount`)) === threadLen && S.runs.list().length === 0, composed);
-    await js(`(() => { const t = document.querySelector('#composer'); t.value = ''; t.dispatchEvent(new Event('input')); t.blur(); })()`);
+    const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
+    check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /에 지난달처럼 세금계산서 끊어 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
   } else check('판의 "지난달처럼" 줄(지난달 발급 없음 → 줄 없음)', true, 'no-cp-item');
 
   await type('A상사에 330만원 세금계산서 끊고 메일 보내 줘');
@@ -211,7 +209,7 @@ async function flow(): Promise<void> {
   check('승인 카드 줄 = 합계(공급가액·세액)·공급받는자·품목·작성일자·받는 이메일, 값은 게이트 요청 fields 그대로', firstRows.map((l) => l.label).join() === '합계,공급받는자,품목,작성일자,받는 이메일' && firstRows[0]!.pieces.map((x) => x.text).join(' / ') === '3,630,000원 / 공급가액 3,300,000원, 세액 330,000원' && firstRows[2]!.pieces[0]!.text === f.get('itemName'), firstRows);
   check('작성일자 = KST 오늘이면 "오늘 아님" 표시가 없다(가짜 H-01도 KST)', f.get('issueDate') === kstToday(Date.now()) && dateRow?.pieces[0]?.text === f.get('issueDate') && !dateRow?.flag, { issueDate: f.get('issueDate'), dateRow });
   const folded = await js<string>(`document.querySelector('[data-run="${id}"]').textContent`);
-  check('대화의 작성 카드는 제목 한 줄(서류·거래처·합계)로 접히고 되읽은 값 전체·승인·[중지] 버튼을 그리지 않는다(결정 7)', S.runs.get(id)!.confirmed && S.runs.get(id)!.counterparty.first && folded.includes('A상사 세금계산서, 3,630,000원') && !/tax@asangsa|214-86-51233|경영 컨설팅|공급가액|승인하고 발급|승인 카드|승인 바/.test(folded) && (await js<number>(`document.querySelectorAll('[data-run="${id}"] button').length`)) === 0, folded);
+  check('대화의 작성 카드는 제목 한 줄(서류·거래처·합계)로 접히고 되읽은 값 전체·승인·[중지] 버튼을 그리지 않는다(결정 7)', S.runs.get(id)!.confirmed && folded.includes('A상사 세금계산서, 3,630,000원') && !/tax@asangsa|214-86-51233|경영 컨설팅|공급가액|승인하고 발급|승인 카드|승인 바/.test(folded) && (await js<number>(`document.querySelectorAll('[data-run="${id}"] button').length`)) === 0, folded);
   const snap = S.bar.snapshot();
   const [cw, ch] = S.win.getContentSize() as [number, number];
   const exp = barBounds(cw, ch, false, SHELL.barHeight, browserPanelWidth(cw, null, false, true));
@@ -400,13 +398,11 @@ async function flow(): Promise<void> {
 
   await sendText('세금계산서');
   await until('ask cp', async () => (await js<string>(`document.querySelector('.sx-thread').lastElementChild.textContent`)).includes('어느 거래처'));
-  check('되묻기 칩은 채우기 칩(거래처 후보)', await js<boolean>(`!!document.querySelector('#quick [data-fill="A상사"]')`));
-  await click('#quick [data-fill="A상사"]');
-  const filled = await js<string>(`document.querySelector('#composer').value`);
-  check('채우기 칩은 입력창에만 채우고 보내지 않는다', filled.startsWith('A상사') && (await js<string>(`document.querySelector('.sx-thread').lastElementChild.textContent`)).includes('어느 거래처'), filled);
-  check('입력창에 글이 있으면 칩을 숨긴다', (await js<number>(`document.querySelectorAll('#quick [data-fill], #quick [data-prompt]').length`)) === 0);
-  await sendText('A상사');
-  await until('ask amount', async () => (await js<string>(`document.querySelector('.sx-thread').lastElementChild.textContent`)).includes('얼마를'));
+  const cpAsk = await js<string[]>(`[...document.querySelector('.sx-thread').lastElementChild.querySelectorAll('.sx-reply')].map((b) => b.textContent)`);
+  check('되묻기 답 후보: 거래처 이름들과 [새 거래처 추가], 입력창 위 칩은 없다', cpAsk.includes('A상사') && cpAsk.at(-1) === '새 거래처 추가' && (await js<number>(`document.querySelector('#quick').children.length`)) === 0, cpAsk);
+  await click('.sx-thread > :last-child [data-ask-chip]');
+  check('답 후보를 누르면 바로 보내고 다음 질문으로 간다', await until('ask amount', async () => (await js<string>(`document.querySelector('.sx-thread').lastElementChild.textContent`)).includes('얼마를')));
+  check('금액을 묻는 동안 입력창 위 빠른 실행 칩을 숨긴다', (await js<number>(`document.querySelector('#quick').children.length`)) === 0);
   const before = await lastRunId();
   await sendText('77만원');
   await until('draft from answers', async () => (await lastRunId()) !== before);
@@ -532,7 +528,7 @@ async function flow(): Promise<void> {
 
   const id3 = await toWaiting('C테크에 120만원 세금계산서 메일로');
   const lines = summarize(gates.get(id3)!) as SummaryLine[];
-  check('처음 거래·처음 보내는 주소 표시는 엔진 원장 판정(fields)에서 나온다', lines[1]?.flag === '처음 거래' && lines[4]?.flag === '처음 보내는 주소');
+  check('처음 거래처, 처음 보내는 주소여도 승인 카드 줄에 표시를 붙이지 않는다(ADR-074)', !lines[1]?.flag && !lines[4]?.flag, lines);
   await waitArmed();
   await shot('18-first-trade');
   const postsBeforeKey = fx().fixture.posts();

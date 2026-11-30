@@ -72,7 +72,7 @@ export const pageSimpleAuth = (page: Page): SimpleAuthPort => ({ request: (d) =>
 
 const VAULT_REASON = /^simple\.[a-z_]{1,40}$/;
 
-/** 로그인 화면을 엔진이 만질 수 없는 포털(정부24, ADR-077): 금고의 고정 스크립트가 간편인증 창을 채우고 누른다. */
+/** 로그인 화면을 엔진이 만질 수 없는 포털(정부24, ADR-078): 금고의 고정 스크립트가 간편인증 창을 채우고 누른다. */
 export function vaultSimpleAuth(i: { vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> }; targetId(): string }): SimpleAuthPort {
   const call = async (method: 'oacx.request' | 'oacx.complete', params: Record<string, unknown>): Promise<SimpleAuthResult> => {
     const r = await i.vault.rpc<{ ok?: unknown; reason?: unknown }>(method, { targetId: i.targetId(), ...params }).catch(() => ({ ok: false, reason: 'simple.vault_failed' }));

@@ -127,8 +127,10 @@ export class LockControl {
       }
       case 'lock.emailShare': {
         if (!this.openScreen()) return { ok: false, reason: 'needs_open' };
-        return { ok: true, se: b64(await this.lk.setEmail()) };
+        return { ok: true, se: b64(await this.lk.prepareEmail()) };
       }
+      case 'lock.emailCommit':
+        return { ok: await this.lk.commitEmail() };
       case 'lock.emailClear':
         await this.lk.clearEmail();
         return { ok: true };

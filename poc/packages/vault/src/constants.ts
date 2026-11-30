@@ -43,7 +43,7 @@ export const CHROME_ENV_ALLOWLIST = [
   'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'COMPUTERNAME', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
 ];
 
-/** 엔진이 갈 수 있는 포털 eTLD+1(D05 §3.7). gov.kr은 정부24 보조 수준용이다(ADR-077). */
+/** 엔진이 갈 수 있는 포털 eTLD+1(D05 §3.7). gov.kr은 정부24 보조 수준용이다(ADR-078). */
 export const PORTAL_ETLD1 = ['hometax.go.kr', 'gov.kr'];
 
 export interface HumanOnlyPage {
@@ -51,7 +51,7 @@ export interface HumanOnlyPage {
   pathPrefix: string;
 }
 
-/** 사람만 만지는 화면(ADR-077): 정부24 로그인. 주소는 2026-11-30 공개 화면에서 읽었다(www.gov.kr/nlogin → plus.gov.kr/login). */
+/** 사람만 만지는 화면(ADR-078): 정부24 로그인. 주소는 2026-11-30 공개 화면에서 읽었다(www.gov.kr/nlogin → plus.gov.kr/login). */
 export const HUMAN_ONLY_PAGES: readonly HumanOnlyPage[] = [
   { host: 'gov.kr', pathPrefix: '/nlogin' },
   { host: 'gov.kr', pathPrefix: '/login' },

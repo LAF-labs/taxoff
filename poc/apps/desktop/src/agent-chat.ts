@@ -1,8 +1,9 @@
-import { amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
+import { OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, vatNet } from '@sax/engine';
 import { TurnRecorder } from '@sax/engine';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
+import { g24DocOf, type G24Doc } from './shell-model.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
@@ -152,7 +153,7 @@ export interface AgentChatPorts {
   now?: () => number;
 }
 
-type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
+type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact';
 interface TableRow {
   date: string;
   counterparty: string;
@@ -165,7 +166,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string; text: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -179,6 +180,8 @@ interface Result {
   book?: InvoiceBook;
   vat?: Record<VatField, string | number | null>;
   sources?: { list: TableSource[]; month: string; asOf: string | null };
+  compareTo?: number | null;
+  contact?: Record<ContactField, string>;
 }
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
@@ -189,6 +192,7 @@ interface Session {
   refOfRun: Map<string, string>;
   runOfRef: Map<string, string>;
   said?: string;
+  g24: G24Doc[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -207,11 +211,18 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   invoice_amend: 'drafting',
   open_screen: 'reading',
   cert_draft: 'drafting',
+  official_contact: 'reading',
 };
 
 
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
 const validAmount = (n: number) => Number.isInteger(n) && n > 0 && n <= AMOUNT_MAX;
+
+const compareText = (total: number | null, said: number | null): string | null => {
+  if (total === null || said === null) return null;
+  if (total === said) return '말씀하신 금액과 같아요';
+  return `말씀하신 ${won(said)}보다 ${won(Math.abs(total - said))} ${total > said ? '많아요' : '적어요'}`;
+};
 
 export const tableRow = (x: IssuedRow): TableRow => {
   const amend = x.amendOf ? '수정분' : amendStateText(x.amend);
@@ -237,6 +248,7 @@ export class AgentChat {
     if (!profileId) return { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true };
     const s = this.open(profileId);
     s.said = text;
+    s.g24 = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -313,7 +325,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map() };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [] };
     return this.session;
   }
 
@@ -375,8 +387,13 @@ export class AgentChat {
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(book.total.amount ?? 0)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null } });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(book.total.amount ?? 0)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, compareTo: call.compareTo });
         return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
+      }
+      case 'official_contact': {
+        const ref = this.ref('r');
+        s.results.set(ref, { kind: 'contact', title: OFFICIAL_CONTACTS[call.org].name, rows: [], contact: OFFICIAL_CONTACTS[call.org] });
+        return { ref, status: 'ok', fields: null, needs: null };
       }
       case 'vat_summary': {
         const v = await (this.ports.vat?.() ?? null);
@@ -470,7 +487,12 @@ export class AgentChat {
       case 'cert_draft': {
         const r = this.ports.drafts.cert?.(call.doc, call.purpose) ?? { none: true as const };
         if ('setup' in r) return out('setup_missing');
-        if ('none' in r) return out('no_script');
+        if ('none' in r) {
+          const g24 = g24DocOf(call.doc);
+          if (!g24) return out('no_script');
+          if (!s.g24.includes(g24)) s.g24.push(g24);
+          return out('gov24_guide');
+        }
         created.push(r.runId);
         return out('card_shown', this.cardRef(s, r.runId));
       }
@@ -610,6 +632,8 @@ export class AgentChat {
     if (path.startsWith('cash.')) return res?.cash ? res.cash[CASH_KEY[path.slice(5) as CashField]] : null;
     if (path.startsWith('vat.')) return res?.vat?.[path.slice(4) as VatField] ?? null;
     if (path === 'book.total') return res?.book?.total.amount ?? null;
+    if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
+    if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
     const rows = res && !res.cash && !res.vat ? res.rows : undefined;
     if (!rows) return null;
     if (path === 'count') return rows.length;
@@ -650,6 +674,7 @@ export class AgentChat {
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
+      if (res?.kind === 'contact') continue;
       if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
@@ -657,6 +682,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'}` } : null;
     return {

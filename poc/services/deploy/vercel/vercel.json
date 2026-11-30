@@ -153,6 +153,10 @@
       "destination": "/api/sax?__p=/v1/usage"
     },
     {
+      "source": "/v1/crash-reports",
+      "destination": "/api/sax?__p=/v1/crash-reports"
+    },
+    {
       "source": "/v1/biz/status",
       "destination": "/api/sax?__p=/v1/biz/status"
     },
@@ -182,7 +186,7 @@
     },
     {
       "source": "/download",
-      "destination": "/download/index.html"
+      "destination": "/index.html"
     },
     {
       "source": "/guide",

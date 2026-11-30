@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certDocByCode, type CertCode } from './cert-docs.ts';
+import { certChoices, certDocByCode, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -11,6 +11,7 @@ import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { issueDateRule } from '@sax/engine';
+import type { CrashSink } from './crash-host.ts';
 
 
 export const REPLACING_NOTE = '앞 준비를 멈추고 이 값으로 준비해요';
@@ -118,7 +119,7 @@ export const NOTE: Record<string, string> = {
   'run.handoff_timeout': '홈택스 창에서 할 일을 30분 동안 기다렸지만 끝나지 않아 멈췄어요.',
   'chrome.not_installed': 'Chrome이 설치돼 있어야 해요. Chrome을 설치한 뒤 [다시 준비]를 눌러 주세요. 아무것도 발급하지 않았어요.',
   'portal.unobservable': '홈택스 화면을 확인하지 못해 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
-  'portal.personal_login_required': '이 서류는 개인사업자 로그인으로는 뗄 수 없어요. 홈택스에서 로그아웃하고 대표자 개인 인증서로 다시 로그인해 주세요. 아무것도 발급하지 않았어요.',
+  'portal.personal_login_required': '이 서류는 개인사업자 로그인으로는 발급할 수 없어요. 홈택스에서 로그아웃하고 대표자 개인 인증서로 다시 로그인해 주세요. 아무것도 발급하지 않았어요.',
   'assert.bulk_count_mismatch': '홈택스가 읽은 건수가 올린 건수와 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'bulk.not_issued': '홈택스가 일괄발급을 받지 않았어요. 아무것도 발급하지 않았어요.',
   'bulk.grid_count_mismatch': '홈택스가 읽은 건수가 올린 파일과 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
@@ -182,7 +183,7 @@ export const NOTE: Record<string, string> = {
   'input.missing': '발급에 필요한 값이 비어 있어 시작하지 않았어요. 아무것도 발급하지 않았어요.',
   'cert.input_invalid': '증명서 신청 값(용도/제출처)이 홈택스 작업 정보의 선택지와 맞지 않아 시작하지 않았어요. 앱을 업데이트한 뒤 다시 해 주세요. 아무것도 발급하지 않았어요.',
   'cert.input_unknown': '홈택스 작업 정보가 받지 않는 신청 값이 있어 시작하지 않았어요. 앱을 업데이트한 뒤 다시 해 주세요. 아무것도 발급하지 않았어요.',
-  'cert.unknown_doc': '이 증명서를 떼는 홈택스 작업 정보가 없어 시작하지 않았어요. 아무것도 발급하지 않았어요.',
+  'cert.unknown_doc': '이 증명서를 발급하는 홈택스 작업 정보가 없어 시작하지 않았어요. 아무것도 발급하지 않았어요.',
   'cert.already_issued_today': '오늘 같은 내용으로 이미 받은 서류예요. 문서함에서 볼 수 있어요.',
   busy: '다른 작업이 진행 중이라 시작하지 않았어요. 그 작업이 끝난 뒤 다시 준비해 주세요.',
   already_issuing: '이미 발급을 시작한 건이라 다시 시작하지 않았어요.',
@@ -224,7 +225,7 @@ export const UNKNOWN_STOP_NOTE = '멈췄어요. 아무것도 발급하지 않았
 const BLOCK_CODES = new Set(['portal.blocked', 'policy.cooldown']);
 const IN_DOUBT_NOTE = new Set(['verify.unknown', 'engine.exit']);
 export const CERT_NOTE: Record<string, string> = {
-  'package.not_loaded': '이 증명서는 아직 준비 중이라 시작하지 않았어요. 준비되면 업데이트 없이 뗄 수 있어요. 아무것도 발급하지 않았어요.',
+  'package.not_loaded': '이 증명서는 아직 준비 중이라 시작하지 않았어요. 준비되면 업데이트 없이 발급할 수 있어요. 아무것도 발급하지 않았어요.',
   'save_pdf.failed': '발급은 완료되었어요. 증명서 PDF는 받지 못했어요. 홈택스 민원증명 발급 내역에서 다시 출력할 수 있어요.',
 };
 /** 수정세금계산서 시작 거절(엔진 startAmend가 막는 조건 amend.<막는 것>, ADR-058). 문장은 카드와 같은 chat-core 문장이다. */
@@ -251,10 +252,10 @@ function dupWarnings(req: GateRequest, text: Record<keyof typeof DUP_NOTE, strin
   return out;
 }
 const CERT_DUP_NOTE: Record<keyof typeof DUP_NOTE, string> = {
-  committed: '오늘 같은 서류를 같은 용도로 이미 뗐어요. 한 번 더 떼면 같은 증명서가 하나 더 생겨요.',
+  committed: '오늘 같은 서류를 같은 용도로 이미 발급했어요. 한 번 더 발급하면 같은 증명서가 하나 더 생겨요.',
   unknown: '오늘 같은 서류가 발급됐는지 아직 확인하지 못했어요. 홈택스 민원증명 발급 내역을 먼저 확인해 주세요.',
   notCommitted: '이전 시도는 발급되지 않았어요.',
-  other: '오늘 같은 서류를 같은 용도로 뗀 기록이 있어요.',
+  other: '오늘 같은 서류를 같은 용도로 발급한 기록이 있어요.',
 };
 
 const EXTENSION_REFUSED_TEXT = 'Chrome 확장이 감지돼 안전을 위해 멈췄어요. 다시 시도해 주세요.';
@@ -319,6 +320,7 @@ interface ShellRunsSource {
   chromeReady?(): boolean;
   issueDateFill?(): boolean;
   log?(name: string, data: Record<string, string>): void;
+  crash?: CrashSink;
   prepare?(id: string): Promise<unknown>;
   /** 최근 2년 매출 세금계산서 건수와 가장 큰 합계(엔진 db.query.bank.saleScale). 모르면 null */
   saleScale?(): { count: number; max: number } | null;
@@ -380,8 +382,10 @@ export const BATCH_MAX = 10;
 const BATCH_BUSY_RETRY_MS = 15_000;
 const BATCH_BUSY_TRIES = 8;
 const BATCH_SKIPPED_NOTE = '이 건은 시작하지 못해 건너뛰었어요. 값을 고친 뒤 [발급하기]를 누르면 승인 카드를 다시 띄워요. 아무것도 발급하지 않았어요.';
+export const CERT_ISSUE_NOTE = '발급해요. 2초 안에 [중지]하면 발급하지 않아요';
 export const BATCH_AUTO_NOTE = '묶음 승인으로 이어서 발급해요. 2초 안에 [중지]하면 발급하지 않아요';
-const BATCH_REASK_NOTE = '이 건은 승인 카드에서 따로 승인해 주세요(홈택스 값이 처음 승인 때와 다르거나 처음 거래/처음 보내는 주소예요)';
+export const DOC_REFRESH_NOTE = '3개월마다 새로 발급을 켜 두셔서 이어서 발급해요';
+const BATCH_REASK_NOTE = '이 건은 승인 카드에서 따로 승인해 주세요(홈택스 값이 처음 승인 때와 달라요)';
 export const BATCH_CHANGED_NOTE = '승인 카드를 띄운 뒤 묶음 값이 바뀌어 묶음 승인으로 받지 않았어요. 남은 건은 하나씩 승인해 주세요.';
 interface BatchOffer {
   batchId: string;
@@ -518,7 +522,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   rehearsalDraft(cp: Counterparty): RunView {
     const d = this.createDraft(cp, REHEARSAL.supply, 'separate', REHEARSAL.item);
-    d.email = { value: '', first: false };
+    d.email = { value: '' };
     d.rehearsal = true;
     return d;
   }
@@ -531,8 +535,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false },
-      email: { value: cp.email, first: false },
+      counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo },
+      email: { value: cp.email },
       amount,
       vat: vat ?? 'separate',
       vatGuessed: vat === null,
@@ -567,8 +571,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: first.counterpartyId, name: first.counterpartName, bizNo: first.counterpartBizNo, first: false },
-      email: { value: cp?.email ?? '', first: false },
+      counterparty: { id: first.counterpartyId, name: first.counterpartName, bizNo: first.counterpartBizNo },
+      email: { value: cp?.email ?? '' },
       amount: 0,
       vat: 'separate',
       vatGuessed: false,
@@ -625,8 +629,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const o = amendOriginal(c);
     if (o) {
       const cp = this.src.counterparties().find((x) => x.id === o.counterpartyId);
-      r.counterparty = { id: o.counterpartyId, name: o.counterpartName, bizNo: c.what === 'wrong_entry' && c.values ? c.values.counterpartBizNo : o.counterpartBizNo, first: false };
-      r.email = { value: cp?.email ?? '', first: false };
+      r.counterparty = { id: o.counterpartyId, name: o.counterpartName, bizNo: c.what === 'wrong_entry' && c.values ? c.values.counterpartBizNo : o.counterpartBizNo };
+      r.email = { value: cp?.email ?? '' };
       r.item = c.what === 'wrong_entry' && c.values ? c.values.item : o.item;
     }
     const plan = amendCardPlan(c);
@@ -657,11 +661,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const run: RunView = {
       id: `run-${randomUUID().slice(0, 8)}`,
       doc: 'cert',
-      cert: { code: def.code, playbookId: def.playbookId, name: def.name, docType: def.docType, inputs: { ...inputs } },
+      cert: { code: def.code, playbookId: def.playbookId, name: def.name, docType: def.docType, inputs: { ...inputs }, choices: certChoices(def) },
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: '', name: '', bizNo: '', first: false },
-      email: { value: '', first: false },
+      counterparty: { id: '', name: '', bizNo: '' },
+      email: { value: '' },
       amount: 0,
       vat: 'separate',
       vatGuessed: false,
@@ -681,6 +685,14 @@ export class ShellRuns extends EventEmitter implements Drafts {
     };
     this.runs.set(run.id, run);
     return run;
+  }
+
+  updateCert(id: string, key: CertPickKey, value: string): RunView {
+    const r = this.mustDraft(id);
+    if (!r.cert?.choices[key]?.includes(value)) throw new Error('bad_params');
+    r.cert = { ...r.cert, inputs: { ...r.cert.inputs, [key]: value } };
+    this.emit('update', r);
+    return r;
   }
 
   startCert(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): Promise<RunView> {
@@ -715,8 +727,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (patch.counterpartyId !== undefined && patch.counterpartyId !== r.counterparty.id) {
       const cp = this.src.counterparties().find((c) => c.id === patch.counterpartyId);
       if (!cp) throw new Error('no_counterparty');
-      r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false };
-      r.email = { value: cp.email, first: false };
+      r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo };
+      r.email = { value: cp.email };
       if (r.itemGuessed || !cleanItem(r.item)) {
         r.item = cleanItem(cp.item ?? '') ?? '';
         r.itemGuessed = true;
@@ -941,8 +953,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
       shape &&
       this.clock() - b.approval.at <= BATCH_APPROVAL_MAX_MS &&
       ![...f.keys()].some((k) => k.startsWith('$dup.')) &&
-      f.get('$first.bizNo') !== 'true' &&
-      f.get('$first.email') !== 'true' &&
       gateKey(f) === key;
     if (!ok) {
       const r = this.runs.get(runId)!;
@@ -1003,7 +1013,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const cp = this.src.counterparties().find((c) => c.id === it.counterpartyId);
       if (!cp) continue;
       const d = this.createDraft(cp, it.amount, it.vat, it.item);
-      if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email, first: false };
+      if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
       d.resumedFrom = it.from;
       d.info = RESUMED_NOTE;
       made.push({ d, it });
@@ -1134,7 +1144,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
     const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item);
-    if (emailOk(r.email.value)) d.email = { value: r.email.value, first: false };
+    if (emailOk(r.email.value)) d.email = { value: r.email.value };
     return this.markRestarted(r, d);
   }
 
@@ -1513,6 +1523,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
+    if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
     if ((e.status === 'success' || e.status === 'completed_with_issues') && (e.approvalNo || r.cert)) {
       const doc = issuedDoc(r);
       this.to(r, 'done');
@@ -1574,17 +1585,14 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!r || !['preparing', 'turn'].includes(r.status)) return;
     const f = new Map(req.fields.map((x) => [x.fieldKey, x.value]));
     if (r.cert) {
-      const before = `${r.cert.inputs.purpose}|${r.cert.inputs.submitTo}`;
-      r.cert = { ...r.cert, inputs: { ...r.cert.inputs, purpose: f.get('certPurpose') ?? '', submitTo: f.get('certSubmitTo') ?? '' } };
-      r.readbackDiffers = before !== `${r.cert.inputs.purpose}|${r.cert.inputs.submitTo}`;
       r.warnings = dupWarnings(req, CERT_DUP_NOTE);
-      return this.gateOpened(r, req);
+      return this.gateOpened(r, req, CERT_ISSUE_NOTE);
     }
     this.readbacks.set(r.id, new Map(req.fields.map((x) => [String(x.fieldKey), String(x.value)])));
     const num = (k: string) => Number(f.get(k as never) ?? NaN);
     const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
-    r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '', first: f.get('$first.bizNo') === 'true' };
-    r.email = { value: f.get('counterpartEmail') ?? '', first: f.get('$first.email') === 'true' };
+    r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '' };
+    r.email = { value: f.get('counterpartEmail') ?? '' };
     r.supply = num('supplyAmount');
     r.tax = num('taxAmount');
     r.total = num('totalAmount');
@@ -1596,12 +1604,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.gateOpened(r, req);
   }
 
-  private gateOpened(r: RunView, req: GateRequest): void {
+  private gateOpened(r: RunView, req: GateRequest, note = '아래 [승인하고 발급]을 기다려요'): void {
     r.confirmed = true;
     r.action = actionText(req);
     this.to(r, 'waiting');
     for (const p of ['login', 'form', 'input', 'readback'] as const) if (r.steps[PHASES.indexOf(p)]!.state !== 'done') this.step(r, p, 'done');
-    this.step(r, 'gate', 'now', '아래 [승인하고 발급]을 기다려요');
+    this.step(r, 'gate', 'now', note);
     this.emit('update', r);
     this.emit('gate', r.id, req);
   }

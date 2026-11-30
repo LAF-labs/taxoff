@@ -1,6 +1,7 @@
 import { DailySalt, DeviceAuth, Router, fail, json, validator, type Ctx, type DeviceDirectory, type TokenVerifier } from '@sax/svc-shared';
 import { CodefUnavailable, type CodefTokenSource } from './codef.ts';
 import { AGENT_TOOLSETS } from '@sax/model';
+import { CRASH_LIMITS, isCrashReport } from '@sax/redaction';
 import { GATEWAY } from './constants.ts';
 import { decideAllowed, toolsetAllowed, type GatewayService } from './service.ts';
 
@@ -108,6 +109,21 @@ export function gatewayRouter(o: GatewayAppOpts): Router {
     }
     return json(200, { accessToken: t.accessToken, expiresAt: new Date(t.expiresAt).toISOString(), env: o.codef.env, publicKey: o.codef.publicKey });
   });
+  const crashIpSalt = svc.limits.salt('crash-ip');
+  r.add(
+    'POST',
+    '/v1/crash-reports',
+    async (ctx) => {
+      if (!isCrashReport(ctx.body)) fail('gateway.param_rejected');
+      for (const [key, n, ms] of [[`crash-ip:${await crashIpSalt.hash(ctx.ip)}`, GATEWAY.crashPerIpHour, 60 * MIN], ['crash-all', GATEWAY.crashPerDay, 24 * 60 * MIN]] as const) {
+        const h = await svc.limits.limiter.hit(key, n, ms);
+        if (!h.ok) fail('policy.rate_limited', { retryAfterSec: h.retryAfterSec });
+      }
+      await svc.saveCrash(ctx.body);
+      return json(202, {});
+    },
+    { maxBodyBytes: CRASH_LIMITS.bodyBytes },
+  );
   r.add('GET', '/healthz', () => json(200, { ok: true }));
   return r;
 }

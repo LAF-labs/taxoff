@@ -6,7 +6,6 @@ import {
   PHONE_FALLBACK_TEXT,
   PHONE_ASK_TEXT,
   PHONE_PREFIX_EST_TOKENS,
-  PHONE_SESSION_TURNS,
   PHONE_TURNS_MAX,
   PhoneChat,
   PhoneChatError,
@@ -80,7 +79,7 @@ function rig(o: { copy?: PhoneCopy | null; script?: Script; stored?: string | nu
   };
   const ports: PhoneChatPorts = {
     model,
-    store: { load: async () => saved, save: async (d) => void (saved = d) },
+    store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => copy,
     now: () => now,
     newId: () => ULID(++id),
@@ -305,7 +304,7 @@ describe('폰 대화: 도구와 카드', () => {
     const a = reply(await t.chat.send('한빛전자 9월 발급 기록'));
     assert.deepEqual([a.text, a.filtered, a.show.length], ['9월 기록을 표로 보여 드릴게요.', null, 1]);
     t.setScript((_r, n) => say(n, 'answer', '10월 기록을 표로 보여 드릴게요.', ['r1']));
-    assert.deepEqual([reply(await t.chat.send('한빛전자 9월 발급 기록')).filtered], ['number']);
+    assert.deepEqual([reply(await t.chat.send('한빛전자 9월 발급 기록')).filtered], [null]);
     t.setScript((_r, n) => say(n, 'ask', '금액은 550000원이 맞나요, 아니면 다른 금액인가요?', [], 'amount'));
     const b = reply(await t.chat.send('서울상사에 끊어줘'));
     assert.deepEqual([b.text, b.filtered, b.ask?.kind], [PHONE_ASK_TEXT.amount, 'number', 'amount']);
@@ -356,9 +355,13 @@ describe('폰 대화: 도구와 카드', () => {
     assert.equal(b.kind === 'unavailable' && b.code, 'chat.subscription_required');
   });
 
-  it(`대화 세션은 ${PHONE_SESSION_TURNS}턴마다 새로 연다(게이트웨이 대화 예산 20에 닿기 전)`, async () => {
+  it('대화 범위는 게이트웨이가 예산을 다 썼다고 할 때만 바꾸고, 그 말은 새 범위로 한 번 더 보낸다', async () => {
     const t = rig();
-    for (let i = 0; i < PHONE_SESSION_TURNS + 1; i++) reply(await t.chat.send(`안녕 ${'가'.repeat(i + 1)}`));
+    for (let i = 0; i < 25; i++) reply(await t.chat.send(`안녕 ${'가'.repeat(i + 1)}`));
+    assert.equal(new Set(t.sessions).size, 1);
+    let spent = true;
+    t.setScript((_r, n) => (spent ? ((spent = false), { status: 'error', code: 'chat.budget_exceeded', tokenInvalid: true }) : say(n, 'smalltalk', '네.')));
+    reply(await t.chat.send('안녕'));
     assert.equal(new Set(t.sessions).size, 2);
   });
 });

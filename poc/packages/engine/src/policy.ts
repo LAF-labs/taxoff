@@ -41,7 +41,7 @@ export const FIXTURE_POLICY: RatePolicy = freeze({
   limits: { ...HOMETAX_POLICY.limits, navigationsPerMin: 600 },
 });
 
-/** 정부24(ADR-077): 사람 한 명이 하루에 떼는 서류 수에 맞춘 상한. 걸음 간격과 차단 뒤 쉬는 시간은 홈택스와 같다. */
+/** 정부24(ADR-078): 사람 한 명이 하루에 떼는 서류 수에 맞춘 상한. 걸음 간격과 차단 뒤 쉬는 시간은 홈택스와 같다. */
 export const GOV24_POLICY: RatePolicy = freeze({
   ...HOMETAX_POLICY,
   limits: { runsPerDayPerProfile: 20, irreversiblePerDayPerProfile: 10, runsPerLoginSession: 10, navigationsPerMin: 12, loginsPerDay: 6, concurrent: 1 },

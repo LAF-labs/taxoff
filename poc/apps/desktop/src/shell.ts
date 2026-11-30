@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, prepareLayout, type PreparedLayout } from '@sax/platform';
-import { Egress, REGISTRY_ORIGIN } from '@sax/net';
+import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
 import { app, dialog } from 'electron';
+import { CrashHost } from './crash-host.ts';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from './harden.ts';
 import { productRemote } from './remote-wiring.ts';
 import { registerShellSchemes, startShell, type Shell, type UpdateWiring } from './shell-app.ts';
@@ -56,6 +57,27 @@ if (refused) {
   app.setPath('logs', paths.logs);
   app.setPath('crashDumps', paths.crashDumps);
 }
+const betaCrash = (): CrashHost | null => {
+  const info = readBuildInfo();
+  if (refused || !prepared || !app.isPackaged || !isBuildInfo(info) || info.channel !== 'beta' || isTestBuild(info)) return null;
+  const egress = new Egress({ env: process.env });
+  const log = new FileEventLog(prepared.paths.logs, 'main');
+  const crash = new CrashHost({
+    ctx: { platform: process.platform === 'win32' ? 'win' : 'mac', build: 'beta', app: app.getVersion(), os: `${process.platform === 'win32' ? 'Windows' : 'macOS'} ${process.getSystemVersion()}` },
+    installFile: path.join(prepared.paths.logs, 'crash-install.json'),
+    post: async (body) => (await egress.cloud({ method: 'POST', url: `${CLOUD_ORIGIN}/v1/crash-reports`, body })).status,
+    log: (code, fields) => log.event(code, fields),
+  });
+  process.on('uncaughtExceptionMonitor', (e) => crash.report('pc.main.uncaught', e));
+  process.on('unhandledRejection', (e) => crash.report('pc.main.unhandled', e));
+  let quitting = false;
+  app.on('window-all-closed', () => (quitting = true));
+  app.on('before-quit', () => (quitting = true));
+  app.on('render-process-gone', (_e, _wc, d) => !quitting && d.reason !== 'clean-exit' && crash.report('pc.renderer.gone', null, `${d.reason}:${d.exitCode}`));
+  app.on('child-process-gone', (_e, d) => !quitting && d.reason !== 'clean-exit' && crash.report('pc.child.gone', null, `${d.type}:${d.reason}:${d.exitCode}`));
+  return crash;
+};
+const crash = betaCrash();
 if (!refused && !app.requestSingleInstanceLock()) {
   refused = true;
   app.exit(0);
@@ -74,7 +96,7 @@ app.on('window-all-closed', () => {
 void app.whenReady().then(async () => {
   if (refused) return;
   try {
-    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1' });
+    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1' });
     await shell.ready;
   } catch (e) {
     console.error('shell start failed:', (e as Error).message);

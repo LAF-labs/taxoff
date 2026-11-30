@@ -82,11 +82,11 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
       live.set(pairId, ch);
       const sink = sinkFor(ch, have);
       sinks.set(ch, sink);
+      if (have.has(CAP.issue)) o.issue.attach(pairId, sink);
       if (approves(ch)) o.approve!.gate.attach(pairId, sink);
       if (unlocks(ch)) o.lock!.attach(pairId, (type, body) => {
           if (!ch.closed) ch.send(type, body as never);
         });
-      if (have.has(CAP.issue)) o.issue.attach(pairId, sink);
       if (have.has(CAP.copy)) await sendCopy(pairId, ch, have);
       if (o.docs && have.has(CAP.docs)) void o.docs.open(ch);
     },

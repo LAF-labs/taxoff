@@ -1,4 +1,4 @@
-import { ConsentRepo, CounterpartyRepo, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
+import { ChatLogRepo, ConsentRepo, CounterpartyRepo, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ChatSide, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
 import { appPaths, defaultAppRoot } from '@sax/platform';
 import { parseBizCert } from './bizcert.ts';
 import { BizVerifier, BizVerifyError } from './bizverify.ts';
@@ -18,6 +18,30 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
   return checkIdentity(d) === null ? d : null;
 }
 const RESUME_MAX_CHARS = 64 * 1024;
+const DOC_REFRESH_KEY = 'docs.refresh';
+const DOC_REFRESH_MAX = 40;
+
+export interface DocRefresh {
+  code: string;
+  purpose: string;
+  submitTo: string;
+  failedOn?: string;
+  failure?: string;
+}
+
+const shortText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 80;
+
+function docRefreshList(v: unknown): DocRefresh[] | null {
+  if (!Array.isArray(v) || v.length > DOC_REFRESH_MAX) return null;
+  const out: DocRefresh[] = [];
+  for (const x of v as Record<string, unknown>[]) {
+    if (!x || typeof x.code !== 'string' || !/^H-\d{2}$/.test(x.code) || !shortText(x.purpose) || !shortText(x.submitTo)) return null;
+    if (out.some((o) => o.code === x.code)) return null;
+    const failed = typeof x.failedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.failedOn) ? { failedOn: x.failedOn, failure: typeof x.failure === 'string' && x.failure.length > 0 && x.failure.length <= 200 ? x.failure : 'unknown' } : {};
+    out.push({ code: x.code, purpose: x.purpose, submitTo: x.submitTo, ...failed });
+  }
+  return out;
+}
 
 export type DataMethod = (typeof READ_QUERIES)[number] | (typeof COMMANDS)[number];
 
@@ -80,6 +104,7 @@ export class DataService {
   readonly documents: DocumentService;
   readonly consents: ConsentRepo;
   readonly onboarding: OnboardingRepo;
+  private readonly chatLog: ChatLogRepo;
   private readonly verifier: BizVerifier;
   private readonly db: Db;
 
@@ -89,6 +114,7 @@ export class DataService {
     this.documents = new DocumentService(db, () => opts.vaultDir ?? appPaths(defaultAppRoot()).vault, opts.now);
     this.consents = new ConsentRepo(db);
     this.onboarding = new OnboardingRepo(db);
+    this.chatLog = new ChatLogRepo(db);
     this.verifier = verifier;
     this.db = db;
   }
@@ -175,6 +201,10 @@ export class DataService {
           this.db.prepare('DELETE FROM settings WHERE key = ?').run(RESUME_KEY);
           return v ?? null;
         })();
+      case 'chat.append':
+        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number);
+      case 'chat.page':
+        return this.chatLog.page(p.before === null || p.before === undefined ? null : (p.before as number), p.limit as number);
       case 'simpleAuth.save': {
         if (p.value === null) return void this.db.prepare('DELETE FROM settings WHERE key = ?').run(SIMPLE_AUTH_KEY);
         const d = simpleIdentity(p.value);
@@ -184,6 +214,15 @@ export class DataService {
       case 'simpleAuth.load': {
         const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(SIMPLE_AUTH_KEY) as string | undefined;
         return v ? simpleIdentity(JSON.parse(v)) : null;
+      }
+      case 'docRefresh.save': {
+        const list = docRefreshList(p.list);
+        if (!list) throw new DataError('bad_doc_refresh');
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(DOC_REFRESH_KEY, JSON.stringify(list));
+      }
+      case 'docRefresh.load': {
+        const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(DOC_REFRESH_KEY) as string | undefined;
+        return (v && docRefreshList(JSON.parse(v))) || [];
       }
       case 'onboarding.load':
         return this.onboarding.load(profileKind(p.profileKind));
