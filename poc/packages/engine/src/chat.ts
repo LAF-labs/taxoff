@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { CHAT_CAPABILITIES, CHAT_REPLY, CHAT_REPLY_KINDS, CHAT_REPLY_MAX_CHARS, CHAT_SUGGEST_MAX, type RedactedText, type RespondRequest, type RespondResult, type RunToken } from '@sax/model';
 import { CHAT_ADVICE_TEXT, chatAdviceMentioned, unsafeText } from '@sax/chat-core';
 import { TOKEN_RE, normalizeForRedaction, utf8Length } from '@sax/redaction';
@@ -56,9 +57,38 @@ export class ChatError extends Error {
   }
 }
 
+export const SCOPE_SPENT = 'gateway:run_budget_exceeded';
+
+/**
+ * 게이트웨이 대화 예산 범위(chatSessionId 실행 토큰). 예산은 범위마다 서버에 쌓이고 토큰을 다시 받아도 그대로다.
+ * 사용자 턴의 첫 호출이 SCOPE_SPENT로 거절되면 renew로 새 범위를 열어 그 호출을 한 번 더 보낸다. 토큰 맵과 대화록은 범위와 따로 산다.
+ */
+export class ChatScope {
+  private readonly issue: (chatSessionId: string) => Promise<RunToken>;
+  private id = `chat_${randomUUID()}`;
+  private token: RunToken | null = null;
+
+  constructor(issue: (chatSessionId: string) => Promise<RunToken>) {
+    this.issue = issue;
+  }
+
+  async runToken(): Promise<RunToken> {
+    return (this.token ??= await this.issue(this.id));
+  }
+
+  renew(): void {
+    this.id = `chat_${randomUUID()}`;
+    this.token = null;
+  }
+
+  drop(): void {
+    this.token = null;
+  }
+}
+
 /** 어댑터 실패 이유 → 오류 코드. 응답 모양 문제는 bad_response, 예산·월 한도는 따로, 나머지는 경로 실패다. */
 export function errorOf(reason: string | undefined): ChatErrorCode {
-  if (reason === 'gateway:run_budget_exceeded' || reason === 'turn_limit') return 'chat.budget_exceeded';
+  if (reason === SCOPE_SPENT || reason === 'turn_limit') return 'chat.budget_exceeded';
   if (reason === 'gateway:quota_exceeded') return 'chat.quota_exceeded';
   if (reason === 'gateway:weekly_limit') return 'chat.weekly_limit';
   if (reason === 'gateway:scope_denied') return 'chat.subscription_required';
