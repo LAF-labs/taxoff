@@ -737,7 +737,7 @@ async function flow(): Promise<void> {
     await prepare(idItem);
     await until('waiting item', () => runStatus(idItem) === 'waiting', 15_000);
     const cpsNow = (await js<Array<{ name: string; item: string }>>(`window.sax.call('counterparties.list', {})`)).find((c) => c.name === 'C테크');
-    check('[홈택스에서 준비] → 고친 품목으로 승인 대기까지(엔진이 품목을 받았다), 처음 쓴 품목은 저장 품목으로 남고 카드가 알린다', runStatus(idItem) === 'waiting' && S.runs.get(idItem)!.item === '디자인 용역' && cpsNow?.item === '디자인 용역' && !!S.runs.get(idItem)!.info?.includes('저장 품목으로 남겼어요'), { status: runStatus(idItem), note: S.runs.get(idItem)!.stoppedNote, cpsNow, info: S.runs.get(idItem)!.info });
+    check('[홈택스에서 준비] → 고친 품목으로 승인 대기까지(엔진이 품목을 받았다), 처음 쓴 품목은 저장 품목으로 남고 카드가 알린다', runStatus(idItem) === 'waiting' && S.runs.get(idItem)!.item === '디자인 용역' && cpsNow?.item === '디자인 용역' && !!S.runs.get(idItem)!.info?.includes('품목으로 남겼어요'), { status: runStatus(idItem), note: S.runs.get(idItem)!.stoppedNote, cpsNow, info: S.runs.get(idItem)!.info });
     await stopRun(idItem);
     await until('item run stopped', () => runStatus(idItem) === 'stopped' && !S.bar.snapshot().visible, 20_000);
 

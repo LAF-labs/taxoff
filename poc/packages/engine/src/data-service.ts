@@ -12,6 +12,7 @@ type Params = Record<string, unknown>;
 
 const RESUME_KEY = 'shell.run_resume';
 const SIMPLE_AUTH_KEY = 'report.simple_auth';
+const VAT_DEFAULT_KEY = 'issue.vat_default';
 function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
   const r = (v ?? {}) as Record<string, unknown>;
   const d = { provider: r.provider, name: typeof r.name === 'string' ? r.name.trim() : r.name, birth: r.birth, phone: r.phone, ...(r.carrier === undefined ? {} : { carrier: r.carrier }) } as SimpleAuthIdentity;
@@ -214,6 +215,14 @@ export class DataService {
       case 'simpleAuth.load': {
         const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(SIMPLE_AUTH_KEY) as string | undefined;
         return v ? simpleIdentity(JSON.parse(v)) : null;
+      }
+      case 'vatDefault.save': {
+        if (p.vat !== 'separate' && p.vat !== 'included') throw new DataError('bad_vat_default');
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(VAT_DEFAULT_KEY, JSON.stringify(p.vat));
+      }
+      case 'vatDefault.load': {
+        const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(VAT_DEFAULT_KEY) as string | undefined;
+        return v === '"included"' ? 'included' : 'separate';
       }
       case 'docRefresh.save': {
         const list = docRefreshList(p.list);

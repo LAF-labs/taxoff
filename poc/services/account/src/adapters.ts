@@ -129,6 +129,16 @@ export interface MailSender {
   sendNotice(to: string, kind: NoticeKind): Promise<void>;
   /** 거래처에게 세금계산서 PDF를 붙여 보낸다(대표 결정 2026-11-24). 본문은 고정 문구에 값만 넣는다. */
   sendInvoice(m: InvoiceMail): Promise<void>;
+  sendFeedback(m: FeedbackMail): Promise<void>;
+}
+
+export interface FeedbackMail {
+  from: 'pc' | 'phone';
+  account: string;
+  appVersion: string;
+  note: string;
+  shot: { type: 'png' | 'jpeg'; bytes: Uint8Array } | null;
+  logs: string | null;
 }
 
 /** 세금계산서 PDF 메일 한 통. 값은 라우터가 검사를 마친 것이다. */
@@ -147,8 +157,12 @@ export interface InvoiceMail {
 export class MockMailSender implements MailSender {
   readonly outbox: Array<{ to: string; kind: 'code' | 'unlock_code' | NoticeKind; code?: string }> = [];
   readonly invoices: InvoiceMail[] = [];
+  readonly feedback: FeedbackMail[] = [];
   async sendInvoice(m: InvoiceMail): Promise<void> {
     this.invoices.push(m);
+  }
+  async sendFeedback(m: FeedbackMail): Promise<void> {
+    this.feedback.push(m);
   }
   async sendLoginCode(to: string, code: string): Promise<void> {
     this.outbox.push({ to, kind: 'code', code });

@@ -194,7 +194,7 @@ describe('셸 배선(소스 검사)', () => {
     assert.match(panel, /form\.elements\.name\.value = r\.name/);
     assert.doesNotMatch(panel, /innerHTML|insertAdjacentHTML/);
     assert.match(panel, /item: textInput\(\{ name: 'item', value: c\?\.item, max: LIMITS\.item/);
-    assert.match(panel, /field\(\{ label: '저장 품목', input: inputs\.item/);
+    assert.match(panel, /field\(\{ label: '품목', input: inputs\.item/);
     const { LIMITS } = (await import('../apps/desktop/static/shell/fields.js')) as unknown as { LIMITS: Record<string, number> };
     for (const k of ['name', 'rep', 'email', 'item'] as const) assert.equal(LIMITS[k], CP_FIELD_MAX[k], k);
     assert.match(panel, /item: f\.get\('item'\), certHold \}\)/);

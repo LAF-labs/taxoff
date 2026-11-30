@@ -1,4 +1,4 @@
-import { bigWon, btn, dayText, detailHead, h, icon, kv, listGroup, listRow, monthStep, pageHero, pageTabs } from './shell-views.js';
+import { bigWon, btn, dayText, detailHead, GESTURE_TEXT, h, icon, kv, listGroup, listRow, monthStep, pageHero, pageTabs } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 
 /*
@@ -14,7 +14,7 @@ const addMonth = (m, n) => {
 };
 const ERR = {
   pack_missing: '꾸러미를 다시 만들었어요. 한 번 더 눌러 주세요.',
-  gesture_required: '버튼을 직접 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   bad_format: '사진이나 PDF만 넣을 수 있어요.',
   format_mismatch: '사진이나 PDF만 넣을 수 있어요.',
   input_size: '15MB보다 작은 파일만 넣을 수 있어요.',
@@ -332,7 +332,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     const empty = !all.length;
     return [
       pageHero(
-        empty ? '아직 담을 것이 없어요' : d.gaps.length ? '거의 다 모였어요' : '다 모였어요',
+        empty ? '세무사에게 보낼 자료가 아직 없어요' : d.gaps.length ? '세무사에게 보낼 자료가 거의 다 모였어요' : '세무사에게 보낼 자료가 다 모였어요',
         empty ? [] : [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
         empty ? null : btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
         empty ? null : btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),

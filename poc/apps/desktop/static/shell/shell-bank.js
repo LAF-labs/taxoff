@@ -351,7 +351,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-menu', role: 'menu', hidden: s.menu ? null : '', onkeydown: keys(null, closeMenu) },
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일'), h('small', {}, '엑셀이나 CSV')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일'), h('small', {}, '앱 밖에서 발급한 세금계산서')),
-      h('div', { class: 'bank-menu-sep' }),
+      h('div', { class: 'menu-sep', role: 'separator' }),
       h('button', { type: 'button', role: 'menuitem', 'data-bank-tab': 'accounts', onclick: () => ((s.menu = false), (s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender()) }, h('b', {}, '계좌 관리')),
     );
     const right = !d
@@ -1163,16 +1163,14 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const aliases = info?.aliases ?? [];
       const terms = info?.terms;
       const termsKey = terms ? (terms.kind === 'days' ? `days:${terms.n}` : terms.kind === 'next_month_day' ? `next_month_day:${terms.d}` : terms.kind) : 'default';
-      // 받기로 한 날: 값은 글자, 누르면 그 자리에 답 후보 줄(v2.0, 같은 일에 select를 섞지 않는다). 고르면 곧 저장이다.
-      const TERMS = [['default', '작성일 + 30일'], ['days:60', '작성일 + 60일'], ['days:15', '작성일 + 15일'], ['next_month_day:10', '다음 달 10일'], ['month_end', '다음 달 말일'], ['none', '기한 없음']];
+      const TERMS = [['default', '발급하고 30일 안'], ['days:60', '발급하고 60일 안'], ['days:15', '발급하고 15일 안'], ['next_month_day:10', '다음 달 10일까지'], ['month_end', '다음 달 말일까지'], ['none', '정하지 않음']];
       const termsLabel = (TERMS.find(([k]) => k === termsKey) ?? TERMS[0])[1];
       const pickTerms = async (key) => {
         const [kind, n] = key.split(':');
         const ok = await call('bank.setPayTerms', { counterpartyId: c.id, kind, n: n ? Number(n) : undefined }).then(() => true, (e) => (say(e), false));
         pickingTerms = false;
         if (!ok) return draw(info);
-        toast('결제 조건을 바꿨어요');
-        // 저장한 값을 다시 읽어 캐시와 화면을 함께 맞춘다(처음 읽기 전에 고른 경우도).
+        toast('받기로 한 날을 바꿨어요');
         void reload();
       };
       const termsRow = pickingTerms

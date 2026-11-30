@@ -25,7 +25,7 @@ import {
   type Sql,
 } from '@sax/svc-shared';
 import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
-import { PLAN, type DeviceStopHook, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
+import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
 import { certSigOk, entrySigOk, opSigOk, revokeSigOk, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PC_LINK, PC_MOVE, PROFILE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
 import type { KeyEscrow } from './escrow.ts';
@@ -170,6 +170,16 @@ export class AccountService {
   async sendInvoiceMail(m: InvoiceMail): Promise<void> {
     try {
       await this.d.mail.sendInvoice(m);
+    } catch (e) {
+      fail((e as { retryable?: unknown } | null)?.retryable === true ? 'account.mail_unavailable' : 'account.mail_rejected');
+    }
+  }
+
+  /** 의견을 팀 메일로 넘긴다. 글, 사진, 기록은 남기지 않는다. 답장할 수 있게 계정 주소를 같이 적는다. */
+  async sendFeedback(accountId: string, m: Omit<FeedbackMail, 'account'>): Promise<void> {
+    const account = await this.accountEmail(accountId);
+    try {
+      await this.d.mail.sendFeedback({ ...m, account });
     } catch (e) {
       fail((e as { retryable?: unknown } | null)?.retryable === true ? 'account.mail_unavailable' : 'account.mail_rejected');
     }
