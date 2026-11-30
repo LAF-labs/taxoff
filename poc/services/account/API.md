@@ -166,6 +166,14 @@ PC 앱이 발급 데이터로 만든 세금계산서 PDF를 거래처 메일로 
 |---|---|---|---|---|
 | `POST /v1/invoice-mail` | 기기:devlist, 데스크톱만 | `{to, supplierEmail?, supplierName(1~70자), buyerName(~70자), approvalNo(24자리, 8-8-8 하이픈 허용), issueDate(YYYY-MM-DD), total(정수), pdf(base64, 1MiB 이하, %PDF-로 시작)}` | `202 {sent:true}` | `request.param_rejected`(모양, PDF 아님), `account.scope_denied`(폰), `429 policy.rate_limited`(기기당 120통/시, 계정당 300통/일), `422 account.mail_rejected`(SES가 거절, 다시 보내지 않는다), `503 account.mail_unavailable`(잠시 뒤 다시). 본문 상한 1,500,000바이트 |
 
+## 의견 보내기
+
+설정 > 일반 > 의견 보내기. 받은 것을 SES 메일 한 통으로 팀 주소(`FEEDBACK.to`, contact@laf-co.com)에 넘기고 아무것도 저장하지 않는다. 메일 본문은 사장님이 쓴 글과 답장할 계정 이메일, 제목은 `[택스오프 의견] PC|폰 <appVersion>`. 화면 사진과 앱 기록은 사장님이 고른 때만 오고, 앱 기록은 보내는 PC가 사업자번호·주민번호·이메일·긴 토큰을 지운 뒤 보낸다.
+
+| 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
+|---|---|---|---|---|
+| `POST /v1/feedback` | 기기:devlist(PC) 또는 devices(폰) | `{appVersion(1~40자, 영숫자 . ( ) + - 빈칸), note(1~2,000자, 빈칸만은 안 됨), shot?(base64 PNG·JPEG, 1,500,000바이트 이하), logs?(1~200,000자)}` | `202 {sent:true}` | `request.param_rejected`(모양, 사진이 PNG·JPEG 아님), `429 policy.rate_limited`(기기당 5통/시, 계정당 20통/일), `422 account.mail_rejected`, `503 account.mail_unavailable`. 본문 상한 2,400,000바이트 |
+
 ## 계정 공유 기록(ADR-048 결정 5, D07 §10)
 
 계정의 PC와 폰이 발급 기록·거래처·내 사업자·받을 돈과 낼 돈 요약·맡긴 일을 같이 쓴다. 줄의 내용과 서명은 계정 열쇠에서 나온 키로 봉인한 암호문 안에 있어서, 서버는 모양(b64url)과 크기만 본다. 서버가 아는 것은 줄의 종류·순번·받은 시각·크기·올린 기기·세대와 맡긴 일의 상태다. 활성 기기가 2대 이상인 계정만 올린다.

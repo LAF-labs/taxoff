@@ -412,6 +412,12 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
       if (!isObj(b) || b.sent !== true) shape();
     },
+    async sendFeedback(auth, m) {
+      const url = `${accountOrigin}/v1/feedback`;
+      const body = { appVersion: m.appVersion, note: m.note, ...(m.shot ? { shot: Buffer.from(m.shot).toString('base64') } : {}), ...(m.logs ? { logs: m.logs } : {}) };
+      const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
+      if (!isObj(b) || b.sent !== true) shape();
+    },
     async putShareRow(auth, row) {
       const url = `${accountOrigin}/v1/share/rows/${shareId(row.rowId)}`;
       const body = { kind: row.kind, epoch: row.epoch, body: row.body, ...(row.taskId === undefined ? {} : { taskId: shareId(row.taskId) }) };

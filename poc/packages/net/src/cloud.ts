@@ -12,6 +12,8 @@ export const CLOUD_SHARE_PAGE_MAX_BYTES = 1_000_000 + 256 * 1024;
 export const CLOUD_MAX_BODY = 64 * 1024;
 /** 세금계산서 PDF 메일 요청 본문 상한(서버 INVOICE_MAIL.bodyMaxBytes와 같다, PDF 1MiB의 base64 + 겉) */
 export const CLOUD_INVOICE_MAIL_MAX_BODY = 1_500_000;
+/** 의견 보내기 요청 본문 상한(서버 FEEDBACK.bodyMaxBytes와 같다, 화면 사진 base64 + 앱 기록 + 겉) */
+export const CLOUD_FEEDBACK_MAX_BODY = 2_400_000;
 
 const ID22 = '[A-Za-z0-9_-]{22}';
 const ID43 = '[A-Za-z0-9_-]{43}';
@@ -66,6 +68,7 @@ export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; pa
   { name: 'issueLock.release', method: 'POST', path: /^\/v1\/issue-lock\/release$/ },
   { name: 'push.wake', method: 'POST', path: /^\/v1\/wake$/ },
   { name: 'invoiceMail', method: 'POST', path: /^\/v1\/invoice-mail$/, maxBody: CLOUD_INVOICE_MAIL_MAX_BODY },
+  { name: 'feedback', method: 'POST', path: /^\/v1\/feedback$/, maxBody: CLOUD_FEEDBACK_MAX_BODY },
   { name: 'share.put', method: 'PUT', path: new RegExp(`^/v1/share/rows/${ID22}$`) },
   { name: 'share.rows', method: 'GET', path: /^\/v1\/share\/rows$/, maxBytes: CLOUD_SHARE_PAGE_MAX_BYTES },
   { name: 'share.rowsAfter', method: 'GET', path: /^\/v1\/share\/rows\/after\/(0|[1-9][0-9]{0,15})$/, maxBytes: CLOUD_SHARE_PAGE_MAX_BYTES },

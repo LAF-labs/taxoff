@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { runVersion } from './run-version.ts';
+import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
 import { prepareExistingExports } from './private-exports.ts';
@@ -148,6 +149,7 @@ const FILES: Record<string, string> = {
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
+  '/shell-feedback.js': 'text/javascript',
 };
 
 let codefPage: () => string | null = () => null;
@@ -562,6 +564,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     void sendInvoiceMail(run, form, pdf).catch((e) => log.event('main.invoice_mail_failed', { error: (e as Error).message.slice(0, 120) }));
   };
   /** 거래처에 PDF를 붙여 택스오프 메일로 보낸다(대표 결정 2026-11-24). 잠깐 안 된 것이면 30초, 5분 뒤 두 번 더 해 본다. */
+  let lastScreen: Uint8Array | null = null;
   const mailDeps = () => ({
     files: invoiceFiles,
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
@@ -2839,6 +2842,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await (opts.security?.install ?? openExternalKey)(st.installKey);
       log.event('main.security_install_open', { platform: process.platform === 'darwin' ? 1 : 0 });
       return { opened: true };
+    },
+    'feedback.capture': async () => {
+      const img = await win.webContents.capturePage();
+      const sized = img.getSize().width > 1600 ? img.resize({ width: 1600 }) : img;
+      lastScreen = new Uint8Array(sized.toJPEG(80));
+      return { preview: sized.resize({ width: 240 }).toDataURL() };
+    },
+    'feedback.send': async (p) => {
+      needGesture(3_000);
+      const note = p.note.trim().slice(0, FEEDBACK_NOTE_MAX);
+      if (!note) throw new Error('bad_note');
+      const result = await sendFeedback(
+        { client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null, device: mailDeps().device, log: (n, d) => log.event(n, d) },
+        { appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), note, shot: p.shot ? lastScreen : null, logs: p.logs ? await recentLogs(paths.logs) : null },
+      );
+      if (result === 'sent') lastScreen = null;
+      return { result };
     },
     'legal.open': async (p) => {
       needGesture(3_000);

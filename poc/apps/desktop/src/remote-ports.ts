@@ -26,6 +26,13 @@ export interface InvoiceMailRequest {
   pdf: Uint8Array;
 }
 
+export interface FeedbackRequest {
+  appVersion: string;
+  note: string;
+  shot: Uint8Array | null;
+  logs: string | null;
+}
+
 export interface AccountClient {
   startEmailCode(email: string): Promise<{ loginId: string; expiresInSec: number }>;
   verifyEmailCode(loginId: string, code: string, remember?: boolean): Promise<AccountLogin>;
@@ -84,6 +91,7 @@ export interface AccountClient {
   releaseIssueLock(auth: DeviceAuth, lockId: string): Promise<void>;
   wakePhone(auth: DeviceAuth, deviceId: string, kind: 'approve' | 'update' | 'unlock'): Promise<{ sent: boolean }>;
   sendInvoiceMail(auth: DeviceAuth, m: InvoiceMailRequest): Promise<void>;
+  sendFeedback(auth: DeviceAuth, m: FeedbackRequest): Promise<void>;
   putShareRow(auth: DeviceAuth, row: ShareRowWire & { taskId?: string }): Promise<{ seq: number }>;
   shareRows(auth: DeviceAuth, after: number): Promise<SharePage>;
   shareTasks(auth: DeviceAuth): Promise<ShareTaskState[]>;

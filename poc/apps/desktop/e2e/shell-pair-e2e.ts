@@ -177,6 +177,7 @@ function fakeCloud() {
     releaseIssueLock: async () => {},
     wakePhone: async () => ({ sent: false }),
     sendInvoiceMail: async () => undefined,
+    sendFeedback: async () => undefined,
     putShareRow: async () => ({ seq: 1 }),
     shareRows: async () => ({ rows: [], head: 0, epoch: 0, more: false }),
     shareTasks: async () => [],
