@@ -674,7 +674,8 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
     const rt = await e.runToken(phone, chatId());
     const call = { type: 'function_call', call_id: 'call_p1', name: 'invoice_draft', arguments: '{"counterparty":"[NAME_1]","amount":null,"vat":null,"item":null,"date_month_offset":null,"date_day":null,"quantity":null,"unit_price":null}' };
     e.provider.respondOutput = [call];
-    const r = await e.call('/v1/respond', phoneBody(rt), phone);
+    const digest = { toolsetDigest: toolsetDigest(CHAT_PHONE) };
+    const r = await e.call('/v1/respond', phoneBody(rt, digest), phone);
     assert.equal(r.status, 200, r.text);
     assert.equal(r.json.toolsetDigest, toolsetDigest(CHAT_PHONE));
     const sent = e.provider.responds[0]!;
@@ -686,7 +687,7 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
     assert.match(JSON.stringify((sent.input as unknown[])[0]), /PC: 꺼짐/);
     const tagged = (r.json.output as Array<{ item: Record<string, unknown>; tag: string }>)[0]!;
     e.provider.respondOutput = [{ type: 'message', content: [{ type: 'output_text', text: '{"kind":"ask","text":"금액을 알려 주세요.","show":["d1"],"ask":"amount"}' }] }];
-    const turn = await e.call('/v1/respond', phoneBody(rt, { replay: [tagged, { type: 'function_call_output', call_id: 'call_p1', output: '{"ref":"d1","status":"needs_input","fields":null,"needs":["amount"]}' }] }), phone);
+    const turn = await e.call('/v1/respond', phoneBody(rt, { ...digest, replay: [tagged, { type: 'function_call_output', call_id: 'call_p1', output: '{"ref":"d1","status":"needs_input","fields":null,"needs":["amount"]}' }] }), phone);
     assert.equal(turn.status, 200, turn.text);
     const pcRt = await e.runToken(e.pc, chatId());
     const stolen = await e.call('/v1/respond', { toolset: 'chat_digest', messages: phoneBody(rt).messages, runToken: pcRt, replay: [tagged] });

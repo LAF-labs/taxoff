@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
+import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
@@ -20,7 +21,7 @@ import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSo
 import { packPaper } from './pack-paper.ts';
 import { prepareExistingExports } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certInputsFor, type CertDocDef } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
@@ -52,7 +53,7 @@ import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setup
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, ReportResult, StepParams, StepResult } from '@sax/engine';
@@ -882,10 +883,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!r.ok) log.event('main.gate_answer_not_ok', { code: r.code ?? '', verdict: r.verdict });
       await runs.onAnswer(runId, r);
     };
+    if (req.docType === 'cert') {
+      if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');
+      return void sendApproval(issueLocalApproval(key, req, 'click'), CERT_ISSUE_NOTE);
+    }
     if (runs.batchAutoApprove(runId, req)) return void sendApproval(issueLocalApproval(key, req, 'click+batch'), BATCH_AUTO_NOTE);
     const gr = runs.get(runId);
-    void phoneGate
-      ?.offer(runId, req, {
+    void phoneGateOf()
+      .offer(runId, req, {
         approve: async () => {
           bar.close('remote_approved', req.reqId);
           const name = runs.get(runId)?.counterparty.name ?? '';
@@ -901,7 +906,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const offer = runs.batchOffer(runId);
     const manyShown = !!offer && actionText(req) === ACTION_TEXT;
     if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
-    void bar.open(req, gr?.auth, offer, runs.get(runId)?.cert?.name).then(async (o) => {
+    void bar.open(req, gr?.auth, offer).then(async (o) => {
       if (o.decision === 'approve') {
         if (!verifyLocalApproval(key, o.approval)) return runs.abortGate(runId, 'answer.rejected');
         if (offer && o.batch === offer.count && !runs.batchApproved(runId, offer)) send({ type: 'say', text: BATCH_CHANGED_NOTE });
@@ -1583,6 +1588,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return r.id;
       },
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -1628,6 +1634,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
+      adopt: (id) => {
+        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
+      },
+      release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
@@ -2323,6 +2334,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         email: typeof p.email === 'string' ? p.email : undefined,
         counterpartyId: typeof p.counterpartyId === 'string' ? p.counterpartyId : undefined,
       }),
+    'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
     'amend.preview': (p) => {
       const raw = String(p.value ?? '').trim();
       const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);

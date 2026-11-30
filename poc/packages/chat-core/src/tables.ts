@@ -106,7 +106,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'cert_draft'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply'] as const;
 /** 폰 앱 화면(말 한마디로 여는 곳). capture: 영수증·종이 증빙 찍기, cash: 현금 매출 적기, bizreg: 사업자등록증으로 거래처 추가, issue: 발급 작성(카드 없이) */
 export const PHONE_SCREENS = ['capture', 'cash', 'bizreg', 'issue'] as const;
 export type PhoneScreen = (typeof PHONE_SCREENS)[number];
@@ -125,7 +125,7 @@ export const PHONE_REPLY_KINDS = [...AGENT_REPLY_KINDS, 'defer'] as const;
 export type PhoneReplyKind = (typeof PHONE_REPLY_KINDS)[number];
 
 /** 폰 도구 결과의 status(폰 코어가 만들고 머리말이 뜻을 적는다. 시험이 머리말과 대조한다). */
-export const PHONE_TOOL_STATUSES = ['ok', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left'] as const;
+export const PHONE_TOOL_STATUSES = ['ok', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left', 'no_script'] as const;
 export type PhoneToolStatus = (typeof PHONE_TOOL_STATUSES)[number];
 
 /** 사본 상태([사실]의 "사본:" 줄): fresh(받은 지 하루 안), stale(그보다 오래됨), none(아직 받은 적 없음) */

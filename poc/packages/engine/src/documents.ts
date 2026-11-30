@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { docFileName, DocumentRepo, ProfileRepo, ValidationError, type Db, type DocumentRow } from '@sax/db';
 import { DOC_TYPES, VALIDITY_RULES, addDays, decideExpiry, daysLeft, extractDocMeta, kstToday, readScore, validateDocMeta, validityCandidate, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type ExpirySource, type Field } from './docmeta/index.ts';
-import { INSTANT_CERTS, type InstantCertDocType } from './cert.ts';
+import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 
 /** docparse 추출 결과(D17 §3 extract + OCR 폴백 정보). main이 검증한 값이고, 엔진도 모양을 다시 본다. */
 export interface PdfText {

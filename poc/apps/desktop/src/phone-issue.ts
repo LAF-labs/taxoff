@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
-import { AMEND_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, ulid, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
+import { certChoices, certDocByCode, certInputsFor, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
+import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, ulid, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
 
@@ -32,6 +33,19 @@ export function parseIssueInputs(inputs: unknown): PhoneIssueRequest | null {
   const line = inputs.items[0];
   if (line.supply !== req.supply || line.tax !== req.tax) return null;
   return req;
+}
+
+/** 폰이 고른 증명서 값: 고를 수 있는 칸은 그 서류의 선택지 안, 나머지 칸은 PC가 정하는 값과 같아야 한다. */
+export function certPhoneInputs(def: NonNullable<ReturnType<typeof certDocByCode>>, given: unknown, today: string): Record<string, string> | null {
+  if (!isObj(given)) return null;
+  const base = certInputsFor(def, '', today);
+  const choices = certChoices(def);
+  for (const [k, v] of Object.entries(given)) {
+    if (typeof v !== 'string') return null;
+    const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? choices[k as (typeof CERT_PICK_KEYS)[number]] : undefined;
+    if (pick ? !pick.includes(v) : base[k] !== v) return null;
+  }
+  return { ...base, ...(given as Record<string, string>) };
 }
 
 export function phaseOf(r: RunView): RunPhase {
@@ -124,6 +138,7 @@ export interface PhoneIssuePorts {
   createDraft: (cp: Counterparty, supply: number, item: string) => RunView;
   /** 폰이 고른 수정세금계산서(ADR-058 결정 8): 승인번호로 당초분을 찾아 사유와 값을 채운 수정 카드를 만든다. 당초분이 없으면 null. */
   createAmend?: (r: PhoneAmendRequest) => Promise<RunView | null>;
+  createCert?: (code: CertCode, inputs: Record<string, string>) => RunView;
   prepare: (id: string) => Promise<unknown>;
   anyActive: () => boolean;
   retryCert?: (id: string) => Promise<unknown>;
@@ -158,6 +173,7 @@ interface Tracked {
   deniedByPhone?: boolean;
   /** 끝(완료·멈춤)을 이미 알렸다. 뒤이어 오는 메일 결과로는 다시 깨우지 않는다. */
   doneTold?: boolean;
+  fromPc?: boolean;
 }
 
 export class PhoneIssue {
@@ -204,6 +220,16 @@ export class PhoneIssue {
   trackedOf(shellRunId: string): { pairId: string; runId: string } | null {
     const t = this.#runs.get(shellRunId);
     return t ? { pairId: t.pairId, runId: t.runId } : null;
+  }
+
+  adopt(shellRunId: string, pairId: string): { pairId: string; runId: string } {
+    const t: Tracked = { pairId, cmdId: ulid(this.#now()), runId: ulid(this.#now()), last: '', rev: 0, fromPc: true };
+    this.#runs.set(shellRunId, t);
+    return { pairId, runId: t.runId };
+  }
+
+  release(shellRunId: string): void {
+    if (this.#runs.get(shellRunId)?.fromPc) this.#runs.delete(shellRunId);
   }
 
   deniedByPhone(shellRunId: string): void {
@@ -311,6 +337,7 @@ export class PhoneIssue {
     const reject = (reason: CmdRejectReason, runId?: string): CmdAckBody => ({ cmdId: body.cmdId, state: 'rejected', reason, ...(runId ? { runId } : {}) });
     if (body.playbookId === COUNTERPARTY_SAVE && this.#o.putCounterparty) return this.#save(body, reject);
     if (body.playbookId === AMEND_PLAYBOOK && this.#o.createAmend) return this.#decideAmend(pairId, body, reject);
+    if (CERT_PLAYBOOK.test(body.playbookId) && this.#o.createCert) return this.#decideCert(pairId, body, reject);
     if (body.playbookId !== ISSUE_PLAYBOOK) return reject('playbook_unavailable');
     const seen = await this.#o.cmds.get(body.cmdId);
     if (seen) return reject('duplicate', seen);
@@ -349,6 +376,19 @@ export class PhoneIssue {
     return this.#start(pairId, body, runId, draft);
   }
 
+  async #decideCert(pairId: string, body: CmdRunBody, reject: (reason: CmdRejectReason, runId?: string) => CmdAckBody): Promise<CmdAckBody> {
+    const seen = await this.#o.cmds.get(body.cmdId);
+    if (seen) return reject('duplicate', seen);
+    const def = certDocByCode(body.playbookId);
+    if (!def) return reject('playbook_unavailable');
+    const inputs = certPhoneInputs(def, body.inputs, kstToday(this.#now()));
+    if (!inputs) return reject('input_invalid');
+    if (this.#o.anyActive()) return reject('pc_busy');
+    const runId = ulid(this.#now());
+    await this.#o.cmds.put(body.cmdId, runId, this.#now());
+    return this.#start(pairId, body, runId, this.#o.createCert!(def.code, inputs));
+  }
+
   #start(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {
     const t: Tracked = { pairId, cmdId: body.cmdId, runId, last: '', rev: 0 };
     this.#runs.set(draft.id, t);
@@ -360,7 +400,7 @@ export class PhoneIssue {
         if (r) this.#emit(r, t, true);
       });
     });
-    return { cmdId: body.cmdId, state: this.#o.approver?.(pairId) ? 'accepted' : 'pc_only', runId };
+    return { cmdId: body.cmdId, state: draft.cert || this.#o.approver?.(pairId) ? 'accepted' : 'pc_only', runId };
   }
 
   /** 거래처 넣기, 고치기. 같은 명령이 실시간과 큐로 두 번 와도 같은 거래처 ID를 돌려준다(등록번호로 찾는다). */

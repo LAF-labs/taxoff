@@ -204,7 +204,7 @@ const LABELS = ['홈택스 로그인', '세금계산서 화면 열기', '내용 
 const steps = (at: number) => LABELS.map((label, i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'todo' }));
 const baseRun = (id: string): RunView =>
   ({
-    id, doc: 'H-01', cert: null, status: 'draft', createdAt: '10:00', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo, first: false }, email: { value: CP.email, first: false },
+    id, doc: 'H-01', cert: null, status: 'draft', createdAt: '10:00', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo }, email: { value: CP.email },
     amount: 800_000, vat: 'separate', vatGuessed: false, supply: 800_000, tax: 80_000, total: 880_000, item: '과일', itemGuessed: false, writeDate: TODAY, auth: '공동인증서',
     steps: steps(-1), turn: null, confirmed: false, result: null, warnings: [],
   }) as unknown as RunView;

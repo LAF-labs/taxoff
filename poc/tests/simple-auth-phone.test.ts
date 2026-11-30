@@ -53,7 +53,7 @@ describe('PhoneIssue 간편인증', () => {
     const runs = new Map<string, RunView>();
     const calls: Array<[string, string, unknown]> = [];
     let fail = false;
-    const base = (o: Partial<RunView>) => ({ id: 'run-1', doc: 'H-01', cert: null, status: 'preparing', createdAt: '', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo, first: false }, email: { value: '', first: false }, amount: 1, vat: 'separate', vatGuessed: false, supply: 100_000, tax: 10_000, total: 110_000, item: '과일', itemGuessed: false, writeDate: '', auth: '', steps: [{ label: '로그인', state: 'now' }], turn: null, confirmed: false, result: null, warnings: [], ...o }) as RunView;
+    const base = (o: Partial<RunView>) => ({ id: 'run-1', doc: 'H-01', cert: null, status: 'preparing', createdAt: '', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo }, email: { value: '' }, amount: 1, vat: 'separate', vatGuessed: false, supply: 100_000, tax: 10_000, total: 110_000, item: '과일', itemGuessed: false, writeDate: '', auth: '', steps: [{ label: '로그인', state: 'now' }], turn: null, confirmed: false, result: null, warnings: [], ...o }) as RunView;
     const p = new PhoneIssue({
       counterparty: () => CP,
       createDraft: () => (runs.set('run-1', base({ status: 'draft' })), runs.get('run-1')!),

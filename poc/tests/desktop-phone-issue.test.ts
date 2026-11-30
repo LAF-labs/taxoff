@@ -40,8 +40,8 @@ function run(over: Partial<RunView> & { at?: number } = {}): RunView {
     cert: null,
     status: 'preparing',
     createdAt: '10:00',
-    counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo, first: false },
-    email: { value: CP.email, first: false },
+    counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo },
+    email: { value: CP.email },
     amount: 800_000,
     vat: 'separate',
     vatGuessed: false,
@@ -82,7 +82,7 @@ async function issueWorld(over: Partial<PhoneIssuePorts> = {}) {
     counterparty: (ref) => (ref === CP.id ? CP : null),
     createDraft: (cp, supply, item) => {
       drafts.push({ supply, item });
-      const r = run({ id: `run-${drafts.length}`, status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false }, item, supply });
+      const r = run({ id: `run-${drafts.length}`, status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo }, item, supply });
       runs.set(r.id, r);
       return r;
     },
