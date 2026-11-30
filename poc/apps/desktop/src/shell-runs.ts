@@ -205,6 +205,7 @@ export const NOTE: Record<string, string> = {
   'token.invalid': '실행 확인 값이 맞지 않아 멈췄어요. 아무것도 발급하지 않았어요. 다시 준비해 주세요.',
   'step.commit_shadow': '발급 버튼 주변 화면이 예상과 달라 누르지 않았어요. 아무것도 발급하지 않았어요.',
   'step.fill_mismatch': '홈택스 칸에 넣은 값이 준비한 값과 달라 멈췄어요. 아무것도 발급하지 않았어요.',
+  'package.portal_mismatch': BAD_PACKAGE,
   'ir.bad_edge': BAD_PACKAGE,
   'ir.bad_ref': BAD_PACKAGE,
   'ir.no_end': BAD_PACKAGE,
