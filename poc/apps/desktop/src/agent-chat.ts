@@ -75,7 +75,7 @@ export interface IssuedAmend {
   adjusted: { supply: number; tax: number };
 }
 
-export type MailState = 'sent' | null;
+export type MailState = 'sent' | 'none' | null;
 
 export interface IssuedRow {
   counterpartyId: string | null;

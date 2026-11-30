@@ -1062,7 +1062,7 @@ async function ask(text, vat) {
 const PROGRESS_TEXT = { thinking: '말씀을 읽고 있어요…', reading: '기록을 찾아보고 있어요…', drafting: '카드를 만들고 있어요…' };
 const AGENT_TABLE_ROWS = 10;
 
-const MAIL_TEXT = { sent: '메일 보냄' };
+const MAIL_TEXT = { sent: '메일 보냄', none: '메일 보내지 않음' };
 
 function agentIssued(x) {
   return [

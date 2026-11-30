@@ -31,6 +31,8 @@ export interface RunHistoryRow {
   ledger: string | null;
   approvalNo: string | null;
   mailConfirmed: boolean | null;
+  /** 발급 전 기록(irreversible_log)에 받는 이메일이 있었는가. 기록이 없으면 null. */
+  recipientEmail: boolean | null;
   documentId: string | null;
   gated: boolean;
   counterpartyId: string | null;
@@ -110,7 +112,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): Run
     .all(n) as Array<Record<string, unknown>>;
   const ended = db.prepare(`SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'run.ended' ORDER BY seq DESC LIMIT 1`).pluck();
   const gated = db.prepare(`SELECT 1 FROM run_events WHERE run_id = ? AND type = 'gate.requested' LIMIT 1`).pluck();
-  const ledger = db.prepare('SELECT state, verify_ref FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
+  const ledger = db.prepare('SELECT state, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
   const doc = db.prepare('SELECT id FROM documents WHERE run_id = ? ORDER BY created_at DESC LIMIT 1').pluck();
   const cpName = db.prepare('SELECT name FROM counterparties WHERE id = ?').pluck();
   const amends = new Map<string, RunHistoryAmend>();
@@ -135,7 +137,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): Run
         code = null;
       }
     }
-    const l = ledger.get(runId) as { state: string; verify_ref: string | null } | undefined;
+    const l = ledger.get(runId) as { state: string; verify_ref: string | null; recipient_email_hmac: string | null } | undefined;
     const opened = openInputs(cipher, runId, r.inputs_json_enc);
     const inputs = opened?.kind === 'invoice' ? opened.s : null;
     const name = inputs ? cpName.get(inputs.counterpartyId) : undefined;
@@ -151,6 +153,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): Run
       ledger: l?.state ?? null,
       approvalNo,
       mailConfirmed,
+      recipientEmail: l ? !!l.recipient_email_hmac : null,
       documentId: typeof d === 'string' ? d : null,
       gated: gated.get(runId) !== undefined,
       counterpartyId: inputs?.counterpartyId ?? null,
