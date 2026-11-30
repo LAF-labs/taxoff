@@ -322,7 +322,9 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.equal(db.prepare('SELECT count(*) FROM receivables WHERE approval_no = ?').pluck().get(approval(31)), 1);
 
     const cr = (no: string, amount: number) => ({ approvalNo: no, day: '2026-11-10', amount, supply: Math.round(amount / 1.1), tax: amount - Math.round(amount / 1.1), cpBizNo: syntheticBizNo(65), cpName: '문구점' });
-    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000), cr('x', 5_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 1]);
+    assert.equal((await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('x', 5_000)] })).created, 0);
+    assert.equal(db.prepare(`SELECT code FROM hometax_syncs WHERE kind = 'cash_receipt_out' ORDER BY finished_at DESC, rowid DESC LIMIT 1`).pluck().get(), 'report.row_unusable', '읽을 수 없는 줄이 섞이면 그 줄만 빼지 않고 구간 전체를 넣지 않는다');
+    assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 22_000), cr('B000002', 11_000)] }).then((x) => [x.created, x.merged, x.skipped]), [2, 0, 0]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [cr('B000001', 33_000)] }).then((x) => [x.created, x.merged]), [0, 1]);
     assert.deepEqual(await sync({ kind: 'cash_receipt_out', rows: [{ ...cr('B000001', 7_000), day: '2026-11-11' }] }).then((x) => [x.created, x.merged]), [1, 0], '승인번호가 같아도 날짜가 다르면 다른 영수증이다');
     assert.equal(db.prepare(`SELECT sum(amount) FROM cash_receipts WHERE side = 'out' AND approval_no = 'B000001'`).pluck().get(), 40_000);
