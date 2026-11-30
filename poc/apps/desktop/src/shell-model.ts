@@ -127,6 +127,15 @@ function parseSegment(seg: string): number | null {
   return Number.isFinite(total) && total > 0 && total <= 1e12 ? Math.round(total) : null;
 }
 
+const FROM_NOW_ON = /앞으로|이제부터|다음부터|기본|항상|늘|매번/;
+/** "앞으로 금액은 부가세 포함으로 해 줘"처럼 말한 금액을 볼 방식을 바꾸는 말. 금액이 든 말은 발급 요청이라 아니다. */
+export function vatDefaultSaid(text: string): Vat | null {
+  const m = /(?:부가세|VAT)\s*(포함|별도)/i.exec(text);
+  if (!m || !FROM_NOW_ON.test(text) || parseAmount(text) !== null) return null;
+  return m[1] === '포함' ? 'included' : 'separate';
+}
+export const VAT_DEFAULT_SET_TEXT = (vat: Vat) => `네, 앞으로 말씀하신 금액은 부가세 ${vat === 'included' ? '포함' : '별도'}으로 볼게요.`;
+
 export function parseAmount(t: string): number | null {
   for (const m of t.matchAll(/\d[\d,.\s억천백십만]*원?/g)) {
     const v = parseSegment(m[0]);
@@ -137,7 +146,7 @@ export function parseAmount(t: string): number | null {
 
 export type Reply =
   | { kind: 'draft'; run: RunView; text?: string }
-  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string } }
+  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string }; vatDefault?: Vat }
   | { kind: 'g24'; doc: G24Doc };
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
@@ -276,7 +285,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
     }
     if (!amount) {
       Object.assign(pending, { cp, asked: 'amount', amount: null, item, vat: vatSaid });
-      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 330만원`, ask: 'amount' };
+      return { kind: 'say', text: `${cp.name}에 얼마를 발급할까요? 예: 부가세 별도 300만원`, ask: 'amount' };
     }
     if (!item && !cleanItem(cp.item ?? '')) {
       Object.assign(pending, { cp, asked: 'item', amount, item: null, vat: vatSaid });
@@ -348,6 +357,7 @@ export interface RunViewBase {
   supply: number;
   tax: number;
   total: number;
+  otherTotal?: number;
   item: string;
   itemGuessed: boolean;
   redo?: boolean;
