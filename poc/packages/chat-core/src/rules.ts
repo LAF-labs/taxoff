@@ -1,4 +1,4 @@
-import { normalizeForRedaction, type Redactor } from '@sax/redaction';
+import { AMOUNT_RE, normalizeForRedaction, type Redactor } from '@sax/redaction';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
 const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
@@ -75,6 +75,24 @@ export function numberShaped(raw: string): boolean {
   const bare = raw.replace(/천만(?:에요|에\s*말씀|의\s*말씀)/gu, ' ');
   const t = normalizeForRedaction(bare).normalize('NFKC');
   return /\p{N}/u.test(bare) || /\p{N}/u.test(t) || NUMBER_SHAPES.some((re) => re.test(t)) || koNumberRun(t);
+}
+
+const LEDGER_FIGURES: readonly RegExp[] = [
+  AMOUNT_RE,
+  KO_AMOUNT,
+  /(?<![\d.,])\d+\s?(?:건|장)/gu,
+  /(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\s?(?:건|장)(?!물|강|설|축|너|전|소|부|난|면|기|단)/gu,
+  /(?<![\d.,])\d{4,}(?![\d.,]|\s?년|\s?%|\s?퍼센트)/gu,
+  /[〇一二三四五六七八九十百千万萬億兆]{2,}/gu,
+];
+
+/**
+ * 답 문장(슬롯·토큰을 뺀 것)에서 장부 숫자로 읽히는 조각: 금액 모양과 계산서 건수 모양. 날짜, 퍼센트, 그 밖의 수는 넣지 않는다.
+ * 모델은 장부 값을 보지 못하므로 장부 답에 모델이 직접 쓴 이런 수는 지어낸 것이다(ADR-072).
+ */
+export function ledgerFigures(raw: string): string[] {
+  const t = normalizeForRedaction(raw).normalize('NFKC');
+  return LEDGER_FIGURES.flatMap((re) => [...t.matchAll(new RegExp(re.source, re.flags))].map((m) => m[0].trim()));
 }
 
 const KO_NUM_RUN = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])*${NUM_TAIL}`, 'gu');

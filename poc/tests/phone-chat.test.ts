@@ -305,7 +305,7 @@ describe('폰 대화: 도구와 카드', () => {
     const a = reply(await t.chat.send('한빛전자 9월 발급 기록'));
     assert.deepEqual([a.text, a.filtered, a.show.length], ['9월 기록을 표로 보여 드릴게요.', null, 1]);
     t.setScript((_r, n) => say(n, 'answer', '10월 기록을 표로 보여 드릴게요.', ['r1']));
-    assert.deepEqual([reply(await t.chat.send('한빛전자 9월 발급 기록')).filtered], ['number']);
+    assert.deepEqual([reply(await t.chat.send('한빛전자 9월 발급 기록')).filtered], [null]);
     t.setScript((_r, n) => say(n, 'ask', '금액은 550000원이 맞나요, 아니면 다른 금액인가요?', [], 'amount'));
     const b = reply(await t.chat.send('서울상사에 끊어줘'));
     assert.deepEqual([b.text, b.filtered, b.ask?.kind], [PHONE_ASK_TEXT.amount, 'number', 'amount']);

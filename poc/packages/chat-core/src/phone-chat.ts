@@ -59,6 +59,8 @@ const NAME_MAX = 40;
 
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
+export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
+export const PHONE_UNCHECKED_TEXT = '제가 장부에서 확인하지 못했어요.';
 /**
  * 폰이 직접 되묻는 고정 문장(되묻기 칸별). 모델이 되묻는 문장에 숫자를 섞었거나 틀린 슬롯을 썼을 때 쓴다(PC의 CHAT_AGENT_ASK_TEXT와 같은 쓰임).
  * 화면은 이 문장 아래 그 칸의 선택지를 붙인다.
@@ -251,6 +253,7 @@ interface Turn {
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
   text: string;
   frameRefs: Set<string>;
+  facts: boolean;
   unknownName?: string;
   intent: IssueIntent;
   screens: PhoneScreen[];
@@ -519,8 +522,9 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
+    turn.facts = facts.length > 0;
     const message = this.compose(st, s, copy, now, turn, facts, cards);
     s.turns++;
     let reply = await this.advance(st, s, copy, now, turn, message);
@@ -915,6 +919,9 @@ export class PhoneChat {
         canShow: (ref) => this.results.has(ref) || turn.frameRefs.has(ref) || st.drafts.some((d) => d.ref === ref && d.state !== 'discarded'),
         fallbackText: PHONE_FALLBACK_TEXT,
         numberText: PHONE_NUMBER_TEXT,
+        blockedText: PHONE_BLOCKED_TEXT,
+        ledger: turn.done.size > 0 || turn.frameRefs.size > 0 || turn.facts || this.results.size > 0,
+        uncheckedText: PHONE_UNCHECKED_TEXT,
         userText: turn.user,
         askText: (a) => PHONE_ASK_TEXT[a],
         badSlot: (k, a, refs) => {

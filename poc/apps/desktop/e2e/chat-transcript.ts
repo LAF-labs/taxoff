@@ -59,7 +59,7 @@ const cpIn = (t: string): Cp | null => BOOK.find((c) => t.includes(c.name)) ?? B
 const tok = (cp: Cp) => ({ '[NAME_1]': cp.name });
 const AGENT_STUB: Array<[RegExp, (t: string, p: Extract<StepParams, { start: unknown }>['start']) => StepResult]> = [
   [/비용\s*처리|경비/, () => R({ kind: 'tax_advice', text: '세무 판단은 하지 않아요. 세무 대리인과 상담해 주세요.', filtered: 'advice' })],
-  [/매출/, () => ((pending = (o) => R({ text: o.ref ? `지난달 매출은 {${o.ref}.count}건, 공급가 합계 {${o.ref}.sum.supply}예요.` : '지난달에는 발급한 세금계산서가 없어요.', show: o.ref ? [o.ref] : [] })), call({ tool: 'sales_summary', monthOffset: -1 }))],
+  [/매출/, () => ((pending = (o) => R({ text: o.ref ? `지난달 매출은 {${o.ref}.count}건, 공급가 합계 {${o.ref}.sum.supply}예요.` : '지난달에는 발급한 세금계산서가 없어요.', show: o.ref ? [o.ref] : [] })), call({ tool: 'sales_summary', monthOffset: -1, compareTo: null }))],
   [/부가세\s*별도/, (_t, p) => ((pending = (o) => R({ kind: 'did', text: '네, 부가세 별도로 확정했어요. 공급가에 세액을 더한 금액으로 바뀌었어요.', show: o.ref ? [o.ref] : [] })), call({ tool: 'draft_edit', draft: p.frame.cards.at(-1)!.ref, amount: null, vat: 'separate', item: null }))],
   [/못\s*받은\s*돈/, () => ((pending = (o) => R({ text: o.status === 'not_set_up' ? '계좌 연결이 아직이라 받을 돈은 볼 수 없어요. 발급 기록은 바로 보여 드릴 수 있어요.' : '아직 입금이 확인되지 않은 건이에요.', show: o.ref ? [o.ref] : [] })), call({ tool: 'receivables', counterpartyId: null }))],
   [/취소/, (_t, p) => ((pending = () => R({ kind: 'did', text: '방금 만든 카드를 취소했어요. 다른 카드였으면 말씀해 주세요.' })), call({ tool: 'draft_discard', draft: p.frame.cards.at(-1)!.ref }))],

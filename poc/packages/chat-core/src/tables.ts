@@ -1,4 +1,6 @@
 
+import { OFFICIAL_ORGS } from './contacts.ts';
+
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const VAT = { type: ['string', 'null'], enum: ['separate', 'included', null] };
 const NULLABLE_STRING = { type: ['string', 'null'] };
@@ -24,6 +26,9 @@ export type OpenScreen = (typeof OPEN_SCREENS)[number];
 
 export const AGENT_REPLY_KINDS = ['answer', 'did', 'ask', 'cannot', 'tax_advice', 'smalltalk'] as const;
 export const AGENT_ASKS = ['counterparty', 'amount', 'item', 'vat', 'which_card', 'date'] as const;
+/** 할 수 없는 일의 이유(reply kind cannot). 문장은 앱이 이유별 고정 문구로 쓴다. */
+export const CANNOT_REASONS = ['local_files', 'other_program', 'other_site', 'secret', 'other'] as const;
+export type CannotReason = (typeof CANNOT_REASONS)[number];
 
 /**
  * 도구 표. counterparty는 거래처 토큰, amount는 금액 토큰이나 결과 슬롯, draft는 카드 ref(d#)다.
@@ -43,7 +48,8 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'invoice_amend', parameters: obj({ invoice: NULLABLE_STRING, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, date_month_offset: DRAFT_EXTRA.date_month_offset, date_day: NULLABLE_STRING, counterparty: NULLABLE_STRING }) },
   { name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: OPEN_SCREENS }, say: { type: 'string' } }) },
   { name: 'cert_draft', parameters: obj({ doc: { type: 'string' }, purpose: NULLABLE_STRING }) },
-  { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] } }) },
+  { name: 'official_contact', parameters: obj({ org: { type: 'string', enum: OFFICIAL_ORGS } }) },
+  { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
 
@@ -67,7 +73,10 @@ export type CashField = (typeof CASH_FIELDS)[number];
  * 매출·매입 결과(sales_summary·purchase_summary)의 그달 합계 `{r<N>.book.total}`: 리포트의 그달 매출이나 매입 합계(세금계산서, 카드, 현금영수증 등을 다 더한 것, ADR-072).
  * sum·count는 세금계산서 줄만이다.
  */
-export const BOOK_FIELDS = ['total'] as const;
+export const BOOK_FIELDS = ['total', 'compare'] as const;
+/** 공공기관 상담 번호 결과(official_contact)의 칸 `{r<N>.contact.<칸>}`. 값은 앱의 표(OFFICIAL_CONTACTS)에서 채운다. */
+export const CONTACT_FIELDS = ['name', 'phone', 'hours'] as const;
+export type ContactField = (typeof CONTACT_FIELDS)[number];
 /**
  * 부가세 결과(vat_summary)의 칸 `{r<N>.vat.<칸>}`. deadline·from·to는 날짜, sale·purchase는 그 기간 세금계산서의 매출·매입 세액,
  * due는 sale - purchase(돌려받을 때는 그 크기)다. 앱이 계산하고 모델은 산수를 하지 않는다.
@@ -84,6 +93,7 @@ export const SLOT_PATHS: readonly string[] = [
   'count',
   ...CASH_FIELDS.map((f) => `cash.${f}`),
   ...BOOK_FIELDS.map((f) => `book.${f}`),
+  ...CONTACT_FIELDS.map((f) => `contact.${f}`),
   ...VAT_FIELDS.map((f) => `vat.${f}`),
 ];
 /** 금액 인자로 쓸 수 있는 경로(돈인 칸만) */
@@ -106,7 +116,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact'] as const;
 /** 폰 앱 화면(말 한마디로 여는 곳). capture: 영수증·종이 증빙 찍기, cash: 현금 매출 적기, bizreg: 사업자등록증으로 거래처 추가, issue: 발급 작성(카드 없이) */
 export const PHONE_SCREENS = ['capture', 'cash', 'bizreg', 'issue'] as const;
 export type PhoneScreen = (typeof PHONE_SCREENS)[number];

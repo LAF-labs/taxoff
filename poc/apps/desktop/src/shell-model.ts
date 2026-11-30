@@ -140,7 +140,18 @@ export type Reply =
   | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; fill?: string; addCp?: { name: string } }
   | { kind: 'g24'; doc: G24Doc };
 
-export type G24Doc = '주민등록표 등본' | '주민등록표 초본';
+/** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
+export const G24_DOCS = [
+  { doc: '주민등록표 등본', match: /등본/ },
+  { doc: '주민등록표 초본', match: /초본/ },
+  { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납)/ },
+  { doc: '지방세 세목별 과세증명서', match: /세목별/ },
+  { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
+  { doc: '토지대장', match: /토지\s*대장/ },
+  { doc: '건축물대장', match: /건축물\s*대장/ },
+] as const;
+export type G24Doc = (typeof G24_DOCS)[number]['doc'];
+export const g24DocOf = (text: string): G24Doc | null => G24_DOCS.find((d) => d.match.test(text))?.doc ?? null;
 
 export interface Pending {
   cp: Counterparty | null;

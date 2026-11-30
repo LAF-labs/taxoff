@@ -1076,12 +1076,8 @@ async function ask(text, vat) {
     if (r.text) appendThread(h('div', { class: 'sx-app', 'data-cert-reply': r.run.cert?.code ?? '' }, r.text));
     putRun(r.run);
   } else if (r.kind === 'g24') {
-    const id = `g24-${Date.now()}`;
-    const now = new Date();
-    const g = { id, doc: r.doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: localDate(now), candidates: [], picked: null, saving: false, interp: r.via, sent: r.sent };
-    state.g24.set(id, g);
-    appendThread(h('div', { class: 'sx-app' }, `${r.doc}은 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
-    renderG24(g);
+    appendThread(h('div', { class: 'sx-app' }, `${josa(r.doc, '은')} 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
+    startG24(r.doc, r.via, r.sent);
   } else {
     const box = h('div', { class: 'sx-app' }, r.text);
     if (r.addCp) box.append(h('div', { class: 'sx-actions' }, btn('거래처 추가', () => addCpFromAsk(r.addCp.name), 'sx-btn-primary', { 'data-act': 'ask-cp-add' })));
@@ -1144,6 +1140,13 @@ function agentTable(t) {
   return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...agentRows(t));
 }
 
+function startG24(doc, via, sent) {
+  const now = new Date();
+  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: localDate(now), candidates: [], picked: null, saving: false, interp: via, sent };
+  state.g24.set(g.id, g);
+  renderG24(g);
+}
+
 function renderAgent(r) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
@@ -1158,6 +1161,7 @@ function renderAgent(r) {
   state.agentAsk = !!r.ask;
   const cards = r.show.filter((x) => x.type === 'card');
   for (const c of cards) putRun(c.run);
+  for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
   renderQuick();
 }
 

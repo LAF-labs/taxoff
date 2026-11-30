@@ -11,4 +11,5 @@ export * from './phone-chat.ts';
 export * from './turn.ts';
 export * from './amend.ts';
 export * from './amend-card.ts';
+export * from './contacts.ts';
 export * from './cert-docs.ts';
