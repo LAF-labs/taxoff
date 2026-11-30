@@ -33,17 +33,27 @@
     }
   }
 
-  for (const wrap of document.querySelectorAll('.stage-wrap')) {
-    const stage = wrap.querySelector('.stage');
-    const fit = () => {
-      wrap.style.setProperty('--s', String(Math.min(1, wrap.clientWidth / stage.offsetWidth)));
-      wrap.style.setProperty('--sh', `${stage.offsetHeight}px`);
+  // 장면은 화면 한 칸에 맞춰 줄인다. 같은 칸의 제목과 단추가 쓰고 남은 높이와 폭 중 좁은 쪽을 따른다.
+  const px = (el, k) => parseFloat(getComputedStyle(el)[k]) || 0;
+  const fits = [...document.querySelectorAll('.stage-wrap, .phone-wrap')].map((wrap) => {
+    const box = wrap.firstElementChild;
+    const band = wrap.closest('.band');
+    return () => {
+      const w = box.offsetWidth;
+      const h = box.offsetHeight;
+      const side = getComputedStyle(band).gridTemplateColumns.split(' ').length > 1;
+      const used = side ? 0 : [...band.children].filter((c) => c !== wrap).reduce((n, c) => n + c.offsetHeight + px(c, 'marginTop') + px(band, 'rowGap'), px(wrap, 'marginTop'));
+      const roomH = band.clientHeight - px(band, 'paddingTop') - px(band, 'paddingBottom') - used;
+      const roomW = band.clientWidth - px(band, 'paddingLeft') - px(band, 'paddingRight');
+      wrap.style.setProperty('--sw', `${w}px`);
+      wrap.style.setProperty('--sh', `${h}px`);
+      wrap.style.setProperty('--s', String(Math.max(0.3, Math.min(1, roomW / w, roomH / h))));
     };
-    const ro = new ResizeObserver(fit);
-    ro.observe(wrap);
-    ro.observe(stage);
-    fit();
-  }
+  });
+  const fitAll = () => fits.forEach((f) => f());
+  new ResizeObserver(fitAll).observe(document.documentElement);
+  document.fonts?.ready.then(fitAll);
+  fitAll();
 
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
