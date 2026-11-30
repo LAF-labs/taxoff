@@ -62,7 +62,7 @@ export function lockScreen(v, act) {
 function codeCells(v, act) {
   let code = '';
   const cells = h('div', { class: 'acct-cells lk-cells', 'aria-hidden': 'true' }, ...Array.from({ length: 6 }, (_, i) => h('span', { class: `acct-cell${i === 0 ? ' is-at' : ''}` })));
-  const input = h('input', { class: 'acct-code-in lock-code', inputmode: 'numeric', maxlength: 6, autocomplete: 'one-time-code', 'aria-label': '숫자 6자리' });
+  const input = h('input', { class: 'acct-code-in lock-code', inputmode: 'numeric', autocomplete: 'one-time-code', 'aria-label': '숫자 6자리' });
   input.addEventListener('input', () => {
     code = input.value.replace(/\D/g, '').slice(0, 6);
     if (input.value !== code) input.value = code;
@@ -72,6 +72,7 @@ function codeCells(v, act) {
     });
     if (code.length === 6 && !v.busy) act.emailCode(code);
   });
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && code.length === 6 && !v.busy && act.emailCode(code));
   return h('div', { class: 'acct-code-box lk-code' }, cells, input);
 }
 

@@ -47,6 +47,7 @@ const P256_POINT = 65;
 const ITEM_META = 'lk/meta';
 const ITEM_LOCAL = 'lk/local';
 const ITEM_EMAIL = 'lk/email';
+const ITEM_EMAIL_NEXT = 'lk/email-next';
 const ITEM_RECOVERY = 'lk/recovery';
 const ITEM_DEVICE = 'lk/device';
 const phoneItem = (id: string) => `lk/phone/${id}`;
@@ -205,6 +206,7 @@ interface Meta {
   aik?: string;
   /** 설정에서 이 PC 생체인식을 껐다. */
   localOff?: boolean;
+  emailConfirmed?: boolean;
 }
 
 interface Pending {
@@ -225,6 +227,7 @@ export interface LockKeyState {
   local: boolean;
   localOff: boolean;
   email: boolean;
+  emailConfirmed: boolean;
   recovery: boolean;
   /** 사본이 하나라도 있어 잠글 수 있다(첫 사본만 있으면 false). */
   guarded: boolean;
@@ -288,7 +291,7 @@ export class LockKeyStore {
     const phones = m?.phones ?? [];
     this.guardedNow = phones.length > 0 || local || email || recovery;
     const pause = this.declinedAt + UNLOCK_DECLINE_PAUSE_MS;
-    return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, recovery, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
+    return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, emailConfirmed: email && m?.emailConfirmed === true, recovery, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
   }
 
   /** LK를 처음 만든다. 만든 직후는 열려 있고, 다른 사본이 생길 때까지 첫 사본(기기 결박)으로 다시 연다. */
@@ -346,8 +349,10 @@ export class LockKeyStore {
     if (had) {
       for (const id of m.phones) await this.b.items.delete(phoneItem(id));
       await this.b.items.delete(ITEM_EMAIL);
+      await this.b.items.delete(ITEM_EMAIL_NEXT);
       await this.b.items.delete(ITEM_RECOVERY);
       m.phones = [];
+      m.emailConfirmed = false;
     }
     m.pc = pcDeviceId;
     m.aik = aik;
@@ -585,22 +590,39 @@ export class LockKeyStore {
 
   /* 이메일 사본: 서버가 가진 조각 Se로 봉인하고 그 위를 기기 결박으로 감싼다. Se는 금고에 남기지 않는다. */
 
-  /** 새 조각을 만들어 사본을 다시 쓴다. 돌려준 Se는 서버에 맡기고 버린다. */
-  async setEmail(): Promise<Uint8Array> {
-    const lk = this.need();
+  private async emailKey(se: Uint8Array): Promise<Uint8Array> {
     const { pc } = await this.identity();
+    return new Uint8Array(hkdfSync('sha256', se, enc.encode(pc), UNLOCK_EMAIL_INFO, 32));
+  }
+
+  /** 새 조각으로 다음 사본을 만든다. 돌려준 Se는 서버에 맡기고 버린다. 서버가 받은 뒤 commitEmail이 쓰던 사본과 바꾼다. */
+  async prepareEmail(): Promise<Uint8Array> {
+    const lk = this.need();
     const se = new Uint8Array(randomBytes(32));
-    const k = new Uint8Array(hkdfSync('sha256', se, enc.encode(pc), UNLOCK_EMAIL_INFO, 32));
+    const k = await this.emailKey(se);
     try {
-      await this.b.items.set(ITEM_EMAIL, await this.b.wrapper.wrap(seal(k, lk, 'lk-email'), 'lk|email'));
+      await this.b.items.set(ITEM_EMAIL_NEXT, await this.b.wrapper.wrap(seal(k, lk, 'lk-email'), 'lk|email'));
     } finally {
       k.fill(0);
     }
-    await this.copyAdded('email');
     return se;
   }
 
+  async commitEmail(): Promise<boolean> {
+    const next = await this.b.items.get(ITEM_EMAIL_NEXT);
+    if (!next) return false;
+    await this.b.items.set(ITEM_EMAIL, next);
+    await this.b.items.delete(ITEM_EMAIL_NEXT);
+    const m = await this.meta();
+    if (!m.emailConfirmed) await this.saveMeta({ ...m, emailConfirmed: true });
+    await this.copyAdded('email');
+    return true;
+  }
+
   async clearEmail(): Promise<void> {
+    await this.b.items.delete(ITEM_EMAIL_NEXT);
+    const m = await this.meta();
+    if (m.emailConfirmed) await this.saveMeta({ ...m, emailConfirmed: false });
     if (await this.b.items.delete(ITEM_EMAIL)) await this.copyRemoved('email');
   }
 
@@ -636,22 +658,29 @@ export class LockKeyStore {
   /** 서버가 이메일 숫자를 확인하고 내준 조각으로 연다. 열리면 조각을 새로 만들어 돌려준다(다시 맡긴다). */
   async unlockEmail(se: Uint8Array): Promise<UnlockResult & { nextShare?: Uint8Array }> {
     if (this.paused()) return { ok: false, reason: 'paused' };
-    const blob = await this.b.items.get(ITEM_EMAIL);
-    if (!blob) return { ok: false, reason: 'no_copy' };
+    const current = await this.b.items.get(ITEM_EMAIL);
+    const next = await this.b.items.get(ITEM_EMAIL_NEXT);
+    if (!current && !next) return { ok: false, reason: 'no_copy' };
     if (!(se instanceof Uint8Array) || se.length !== 32) return this.miss('email');
-    const { pc } = await this.identity();
-    const k = new Uint8Array(hkdfSync('sha256', se, enc.encode(pc), UNLOCK_EMAIL_INFO, 32));
-    let lk: Uint8Array;
+    const k = await this.emailKey(se);
+    let lk: Uint8Array | null = null;
     try {
-      lk = open(k, await this.b.wrapper.unwrap(blob, 'lk|email'), 'lk-email');
-    } catch {
-      return this.miss('email');
+      for (const blob of [current, next]) {
+        if (!blob || lk) continue;
+        try {
+          lk = open(k, await this.b.wrapper.unwrap(blob, 'lk|email'), 'lk-email');
+          if (blob === next) await this.commitEmail();
+        } catch {
+          lk = null;
+        }
+      }
     } finally {
       k.fill(0);
     }
+    if (!lk) return this.miss('email');
     const r = this.opened(lk, 'email', 'screen');
     await this.resealPhones(lk);
-    return { ...r, nextShare: await this.setEmail() };
+    return { ...r, nextShare: await this.prepareEmail() };
   }
 
   /* 복구 코드 사본: RK에서 뽑은 키로 봉인한다. */

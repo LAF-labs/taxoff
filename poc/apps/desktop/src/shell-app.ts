@@ -2688,7 +2688,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return lockHost.view();
     },
     'lock.emailCode': async (p) => {
-      needGesture(3_000);
+      needTyping(3_000);
       await lockHost.finishEmail(p.code);
       return lockHost.view();
     },
