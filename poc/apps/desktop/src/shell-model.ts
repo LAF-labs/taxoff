@@ -1,5 +1,5 @@
 import type { AmendCard } from '@sax/chat-core';
-import { cleanItem, type Vat } from '@sax/chat-core';
+import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
 
@@ -221,7 +221,7 @@ export function cpNameFromAnswer(text: string): string | null {
   return t;
 }
 export const NO_CP_TEXT = '먼저 거래처를 추가해 주세요. 거래처를 넣으면 이어서 발급할게요.';
-export const UNKNOWN_CP_TEXT = (name: string) => `${name}은(는) 거래처 목록에 없어요. 거래처를 추가하면 이어서 발급할게요.`;
+export const UNKNOWN_CP_TEXT = (name: string) => `${name}${fixJosa(name, '은')} 거래처 목록에 없어요. 거래처를 추가하면 이어서 발급할게요.`;
 
 export function answersPending(parsed: Parsed, runs: Drafts, text?: string): boolean {
   const asked = runs.pending.asked;

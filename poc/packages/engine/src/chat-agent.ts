@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
-import { CounterpartyRepo, ProfileRepo, type Db } from '@sax/db';
+import { CounterpartyRepo, ProfileRepo, isValidBizNo, type Db } from '@sax/db';
 import {
   AGENT_ASKS,
   AGENT_REPLY_KINDS,
@@ -56,6 +56,8 @@ export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
   which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
   date: '작성일은 며칠로 할까요?',
 };
+/** 거래처를 못 찾았고 사장님이 적은 사업자번호가 번호 규칙(끝자리 검사)에 맞지 않을 때 */
+export const CHAT_AGENT_BAD_BIZNO_TEXT = '말씀하신 사업자번호는 없는 번호예요. 숫자 10자리를 다시 확인해 주시거나 아래에서 거래처를 골라 주세요.';
 /**
  * 작성일을 받을 수 없을 때(main의 date_future, date_closed, date_invalid: 사장님이 달력에 없는 날짜를 말했다). 세금계산서는 공급한 달의 다음 달 10일까지 발급하고, 늦어도 그 과세기간 확정신고 기한까지만
  * 늦게(가산세를 물고) 발급할 수 있다(부가가치세법 34조, 60조). 그 기한이 지난 날짜로는 홈택스가 받지 않는다(ADR-049 결정 2).
@@ -330,6 +332,12 @@ function typedName(s: { red: { map: { valueOf(tok: string): string | undefined; 
   }
   return t && !/[[\]]/.test(t) && [...t].length <= NAME_MAX && turn.user.includes(t) ? t : null;
 }
+function typedBadBizNo(s: { red: { map: { valueOf(tok: string): string | undefined; recordOf(tok: string): string | undefined } } }, turn: { user: string }): boolean {
+  return [...turn.user.matchAll(/\[BIZNO_\d+\]/g)].some(([tok]) => {
+    const raw = s.red.map.recordOf(tok) ? undefined : s.red.map.valueOf(tok);
+    return raw !== undefined && !isValidBizNo(raw);
+  });
+}
 const KINDS: ReadonlySet<AgentReplyKind> = new Set(AGENT_REPLY_KINDS);
 const ASKS: ReadonlySet<AgentAsk> = new Set(AGENT_ASKS);
 const VAT_LABEL = { separate: '별도', included: '포함' } as const;
@@ -602,7 +610,9 @@ export class ChatAgent {
         calls.push({ callId, ...one.p });
       }
       if (calls.length) return { kind: 'tools', calls };
+      const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
       this.answer(s, turn);
+      if (badBizNo) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_BAD_BIZNO_TEXT, show: [], ask: 'counterparty', filtered: 'closed' });
     }
   }
 

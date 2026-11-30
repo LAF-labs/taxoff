@@ -1,3 +1,4 @@
+import { fixJosa } from '@sax/chat-core';
 import type { NpkiCert } from './onboarding.ts';
 
 export interface CodefNeeded {
@@ -30,7 +31,7 @@ ${
       ? `<form id="f"><label for="v">${esc(ctx.bankName ?? '은행')} 출금계좌 비밀번호 4자리</label><input id="v" type="password" inputmode="numeric" maxlength="4" autocomplete="off" spellcheck="false" autofocus>
 <label class="set-check"><input id="remember" type="checkbox" checked><span>이 PC에 기억(다음 [최신화]부터 묻지 않아요)</span></label>
 <button>금고에 넘기기</button></form>
-<p class="note">${esc(ctx.bankName ?? '은행')}이 이 인증서로 조회할 때 계좌 비밀번호를 함께 확인해요. 이 창의 입력은 금고로 바로 가고, 금고가 CODEF 공개키로 감싸 보내요.</p>`
+<p class="note">${esc(ctx.bankName ?? '은행')}${fixJosa(ctx.bankName ?? '은행', '이')} 이 인증서로 조회할 때 계좌 비밀번호를 함께 확인해요. 이 창의 입력은 금고로 바로 가고, 금고가 CODEF 공개키로 감싸 보내요.</p>`
       : `<form id="f"><label for="v">공동인증서 비밀번호</label><input id="v" type="password" autocomplete="off" spellcheck="false" autofocus>
 <label class="set-check"><input id="remember" type="checkbox" checked><span>이 PC에 기억(다음 [최신화]부터 묻지 않아요)</span></label>
 <button>금고에 넘기기</button></form>

@@ -210,7 +210,7 @@ describe('발급 카드 글자에 빈 값이 새지 않는다', () => {
     assert.equal(V.won(440000), '440,000원');
     assert.equal(V.joinShown('홈택스에서 다시 읽음', null, undefined, ''), '홈택스에서 다시 읽음');
     assert.equal(V.kvPair('작성일', null), null);
-    assert.equal(V.writeDateText(null), null);
+    assert.equal(V.dayText(null), null);
     const dl = V.kv([['품목', null], ['공급가', '400,000원']]) as FakeNode;
     assert.deepEqual(shownText(dl), ['공급가', '400,000원']);
     assert.equal(V.runTitle({ cert: null, amend: null, counterparty: { name: null } }), '세금계산서');
