@@ -1,7 +1,7 @@
 import type { AmendCard } from '@sax/chat-core';
 import { cleanItem, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertCode, type CertPickKey } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -319,6 +319,7 @@ interface CertRun {
   name: string;
   docType: string;
   inputs: Record<string, string>;
+  choices: Partial<Record<CertPickKey, readonly string[]>>;
 }
 
 export type RunView = RunViewBase & RunKind;
@@ -328,8 +329,8 @@ export interface RunViewBase {
   id: string;
   status: RunStatus;
   createdAt: string;
-  counterparty: { id: string; name: string; bizNo: string; first: boolean };
-  email: { value: string; first: boolean };
+  counterparty: { id: string; name: string; bizNo: string };
+  email: { value: string };
   amount: number;
   vat: Vat;
   vatGuessed: boolean;

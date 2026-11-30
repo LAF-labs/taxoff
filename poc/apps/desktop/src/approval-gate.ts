@@ -72,7 +72,7 @@ export function kstToday(nowMs: number): string {
 const AMOUNT = /^(0|[1-9]\d{0,14})$/;
 const SIGNED = /^(0|-?[1-9]\d{0,14})$/;
 
-export const CARD_ROWS = { 'H-01': 4, cert: 4 } as const;
+export const CARD_ROWS = { 'H-01': 4 } as const;
 
 /** 수정세금계산서 승인(ADR-058): 예약 칸 $amend.what이 있으면 사장님이 고른 사유다. 금액은 부호가 있다. */
 export function amendOf(req: Pick<GateRequest, 'fields'>): { what: AmendWhat; original: string } | null {
@@ -115,7 +115,7 @@ export function summarize(req: Pick<GateRequest, 'fields'>, todayKst: string = k
   }
   const rows: SummaryLine[] = [
     { label: '합계', amount: true, pieces: [{ text: won(f.get('totalAmount')!) }, { text: `공급가액 ${won(f.get('supplyAmount')!)}, 세액 ${won(f.get('taxAmount')!)}` }], flag: dup?.flag, tone: dup?.tone },
-    { label: '공급받는자', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }], flag: f.get('$first.bizNo') === 'true' ? '처음 거래' : undefined },
+    { label: '공급받는자', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }] },
     { label: '품목', pieces: [{ text: f.get('itemName')!, shrink: true }, ...(count && count !== '1' ? [{ text: `, ${count}개 품목` }] : [])] },
     { label: '작성일자', pieces: [{ text: issueDate }], flag: issueDate !== todayKst ? '오늘 아님' : undefined },
   ];
@@ -126,27 +126,7 @@ export function summarize(req: Pick<GateRequest, 'fields'>, todayKst: string = k
   if (at <= 0) return { reason: 'unsafe', label: '받는 이메일' };
   const domain = domainToASCII(email.slice(at + 1));
   if (!domain) return { reason: 'unsafe', label: '받는 이메일' };
-  return [...rows, { label: '받는 이메일', pieces: [{ text: email.slice(0, at), shrink: true }, { text: `@${domain}` }], flag: f.get('$first.email') === 'true' ? '처음 보내는 주소' : undefined }];
-}
-
-export const CERT_SUMMARY_LABELS = [
-  ['certDoc', '서류'],
-  ['certPurpose', '사용 용도'],
-  ['certSubmitTo', '제출처'],
-  ['rrnDisclosure', '주민번호 공개'],
-] as const;
-
-export function summarizeCert(req: Pick<GateRequest, 'fields'>): SummaryLine[] | ArmRefusal {
-  const f = new Map(req.fields.map((x) => [x.fieldKey, x.value]));
-  if (f.size !== req.fields.length) return { reason: 'duplicate' };
-  for (const [k, label] of CERT_SUMMARY_LABELS) if (!f.get(k)) return { reason: 'missing', label };
-  for (const [k, label] of CERT_SUMMARY_LABELS) if (UNSAFE_CHARS.test(f.get(k)!)) return { reason: 'unsafe', label };
-  const dup = dupState(f);
-  return CERT_SUMMARY_LABELS.map(([k, label], i) => ({
-    label,
-    pieces: [{ text: f.get(k)!, shrink: k !== 'rrnDisclosure' }],
-    ...(i === 0 && dup ? { flag: dup.flag, tone: dup.tone } : {}),
-  }));
+  return [...rows, { label: '받는 이메일', pieces: [{ text: email.slice(0, at), shrink: true }, { text: `@${domain}` }] }];
 }
 
 export const ATTEST_ACTION_TEXT = '홈택스 발급목록에 없음을 확인했어요';
@@ -262,7 +242,6 @@ export const ACTION_TEXT_DUP = '같은 건 기록을 확인했고 발급';
 export const IRREVERSIBLE_TEXT = '승인하면 바로 발급되고 메일로 가요. 되돌릴 수 없어요.';
 export const IRREVERSIBLE_TEXT_NO_MAIL = '승인하면 바로 발급돼요. 메일은 보내지 않아요. 되돌릴 수 없어요.';
 const ATTEST_IRREVERSIBLE_TEXT = '확인하면 이 건을 발급 안 됨으로 기록해요. 되돌릴 수 없어요.';
-export const CERT_IRREVERSIBLE_TEXT = '발급하면 홈택스 발급 이력에 남습니다. 되돌릴 수 없어요.';
 const STOP_TEXT = '중지';
 export const ATTEST_STOP_TEXT = '닫기';
 const DOC_TITLE = '세금계산서';
@@ -290,7 +269,6 @@ export const irreversibleText = (auth: string | undefined, mail: boolean): strin
   `${(auth && Object.hasOwn(SIGN_AFTER, auth) ? SIGN_AFTER[auth] : null) ?? SIGN_AFTER_DEFAULT} ${mail ? '발급/메일 전송' : '발급'}돼요. 되돌릴 수 없어요.`;
 export const gateText = (action: string, name?: string, mail = true, auth?: string): CardText => ({ ...GATE_TEXT, title: title(name), action, irreversible: auth === undefined ? (mail ? IRREVERSIBLE_TEXT : IRREVERSIBLE_TEXT_NO_MAIL) : irreversibleText(auth, mail) });
 export const attestText = (name?: string): CardText => ({ ...ATTEST_TEXT, title: title(name) });
-export const certGateText = (docName: string, action: string): CardText => ({ title: docName, chip: '승인 대기', action, irreversible: CERT_IRREVERSIBLE_TEXT, stop: STOP_TEXT, noAmount: true });
 
 const ICON_PATHS: Record<CardIcon, string> = {
   doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',

@@ -21,7 +21,6 @@ import {
   CARD_ROWS,
   cardHeight,
   cardTargets,
-  certGateText,
   GATE_TEXT,
   gateText,
   issueLocalApproval,
@@ -32,7 +31,6 @@ import {
   refusalText,
   amendOf,
   summarize,
-  summarizeCert,
   STOP_KEYS,
   summarizeAttest,
   type AttestRequest,
@@ -253,7 +251,7 @@ export class ApprovalBar extends EventEmitter {
     return { visible: this.shown, kind: this.kind, runId: this.runId, reqId: this.req?.id ?? null, mode: this.mode, msg: this.msg, committed: c, bounds: { ...this.bounds }, band: this.band, armed: this.armedNow(), refusal: this.refusal, action: this.text.action, stop: this.text.stop, irreversible: this.text.irreversible, targets: { approve: { ...t.approve }, stop: { ...t.stop } } };
   }
 
-  open(req: GateRequest, auth?: string, batch?: BarBatch | null, certName?: string): Promise<BarOutcome> {
+  open(req: GateRequest, auth?: string, batch?: BarBatch | null): Promise<BarOutcome> {
     if (this.win.isDestroyed()) return Promise.resolve({ decision: 'closed', reason: 'window_closed' });
     if (this.req?.kind === 'gate') return Promise.resolve({ decision: 'closed', reason: 'busy' });
     if (this.req) this.finish({ decision: 'closed', reason: 'gate' });
@@ -263,17 +261,16 @@ export class ApprovalBar extends EventEmitter {
     } catch {
       // 모양이 다르면 field_key로 둔다
     }
-    const cert = req.docType === 'cert';
-    const summary = bad ? null : cert ? summarizeCert(req) : summarize(req, kstToday(Date.now()));
+    const summary = bad ? null : summarize(req, kstToday(Date.now()));
     this.lines = Array.isArray(summary) ? summary : [];
     const f = Array.isArray(summary) ? new Map(req.fields.map((x) => [x.fieldKey, x.value])) : null;
     const action = bad ? ACTION_TEXT : actionText(req);
-    const many = !cert && !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && action === ACTION_TEXT && !!f;
+    const many = !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && action === ACTION_TEXT && !!f;
     this.batchShown = many ? batch.count : 0;
     if (many) this.lines.push(...batch.lines.map((l, i) => ({ label: `${i + 2}번째`, pieces: [{ text: l.name, shrink: true }, { text: `, ${Number(l.total).toLocaleString('en-US')}원` }] })));
-    const amend = cert ? null : amendOf(req);
-    this.text = amend && f ? { ...gateText(action, undefined, !!f.get('counterpartEmail'), auth), icon: AMEND_FULL_CANCEL.has(amend.what) ? 'cancel' : 'amend', title: amendTitle(f.get('counterpartName') ?? '', amend.what).trim() } : cert ? certGateText(certName ?? '증명서', action) : gateText(many ? batchActionText(batch.count) : action, many ? `${f.get('counterpartName') ?? ''} 외 ${batch.count - 1}건` : f?.get('counterpartName'), !!f?.get('counterpartEmail'), auth);
-    this.height = cardHeight(cert ? CARD_ROWS.cert : CARD_ROWS['H-01'] + (many ? batch.count - 1 : 0), !this.text.noAmount);
+    const amend = amendOf(req);
+    this.text = amend && f ? { ...gateText(action, undefined, !!f.get('counterpartEmail'), auth), icon: AMEND_FULL_CANCEL.has(amend.what) ? 'cancel' : 'amend', title: amendTitle(f.get('counterpartName') ?? '', amend.what).trim() } : gateText(many ? batchActionText(batch.count) : action, many ? `${f.get('counterpartName') ?? ''} 외 ${batch.count - 1}건` : f?.get('counterpartName'), !!f?.get('counterpartEmail'), auth);
+    this.height = cardHeight(CARD_ROWS['H-01'] + (many ? batch.count - 1 : 0), !this.text.noAmount);
     this.baseRefusal = bad ? (bad === 'duplicate' ? REFUSAL_TEXT.duplicate() : REFUSAL_TEXT.hash()) : Array.isArray(summary) ? null : refusalText(summary!);
     return new Promise<BarOutcome>((done) => {
       this.req = { kind: 'gate', id: req.reqId, runId: req.runId, gate: req, done };

@@ -419,6 +419,33 @@ const cardTitle = (run, prefix = '', suffix = '') => {
 };
 /** 머리 줄 칩은 진행 상태(준비 중, 발급 중, 확인 중)뿐이다. 승인 대기, 내 차례, 확인 필요, 완료, 실패는 아이콘이 말한다(README v3.0 규칙 3). */
 const progressChip = (run) => (['preparing', 'issuing', 'checking'].includes(shownStatus(run)) ? chip(shownStatus(run)) : null);
+const CERT_PICKS = [['purpose', '사용 용도'], ['submitTo', '제출처'], ['rrnDisclosure', '주민번호 공개']];
+const RRN_TEXT = { 비공개: '뒷자리 가림', 공개: '모두 보임' };
+const certPickText = (key, value) => (key === 'rrnDisclosure' ? (RRN_TEXT[value] ?? value) : value);
+const certPickRows = (run, act) =>
+  h(
+    'div',
+    { class: 'sx-amend-rows', 'data-cert-picks': '' },
+    ...CERT_PICKS.filter(([k]) => run.cert.choices?.[k]).map(([k, label]) => {
+      const text = certPickText(k, run.cert.inputs[k] ?? '');
+      return h(
+        'div',
+        { class: 'sx-amend-kv', 'data-cert-row': k },
+        h('span', { class: 'k' }, label),
+        h('button', { type: 'button', class: 'v is-pick sx-amend-tap', 'data-act': 'cert-pick', 'aria-haspopup': 'dialog', 'aria-label': `${label}: ${text}. 눌러서 바꾸기`, onclick: () => act.certMenuToggle(run.id, k) }, text, icon('chevronRight')),
+      );
+    }),
+  );
+
+/** 증명서 값 고르기: 사용 용도, 제출처, 주민번호 공개를 수정세금계산서 사유와 같은 고르기 모달로 바꾼다. */
+export function certPickModal(run, key, act) {
+  const label = CERT_PICKS.find(([k]) => k === key)?.[1];
+  const values = run.cert.choices?.[key];
+  if (!label || !values) return null;
+  const cur = run.cert.inputs[key];
+  const pick = (v) => (act.certMenuToggle(null), v !== cur && act.certPick(run.id, key, v));
+  return pickModal({ title: label, id: 'cert-pick', onClose: () => act.certMenuToggle(null), attrs: { 'data-cert-menu': key } }, ...pickList([{ items: values.map((v) => ({ value: v, label: certPickText(key, v) })) }], cur, pick));
+}
 const certLine = (run) => h('div', { class: 'sx-meta', 'data-cert-inputs': '' }, `사용 용도 ${run.cert.inputs.purpose ?? ''}, 제출처 ${run.cert.inputs.submitTo ?? ''}`);
 
 const showBrowserBtn = (run, act, primary = false) => btn('홈택스 창 보기', () => act.showBrowser(run.id), primary ? 'sx-btn-primary' : '', { 'data-act': 'show-browser' });
@@ -499,7 +526,7 @@ export function taskCard(run, act) {
   card.addEventListener('click', (e) => {
     if (!e.target.closest('button, input, select, dl, .sx-where')) act.open(run.id);
   });
-  card.append(h('div', { class: 'sx-card-hd' }, cardTitle(run), progressChip(run)), run.cert ? certLine(run) : null);
+  card.append(h('div', { class: 'sx-card-hd' }, cardTitle(run), progressChip(run)), run.cert && st !== 'draft' ? certLine(run) : null);
   const now = nowStep(run);
 
   if (st === 'draft' && run.starting) {
@@ -507,8 +534,9 @@ export function taskCard(run, act) {
     fold(card, run, act, run.info || '곧 시작해요', stopBtn(run, act));
   } else if (st === 'draft' && run.cert) {
     card.append(
+      certPickRows(run, act),
       noteGroup([run.noChrome ? [NO_CHROME_TEXT, { 'data-no-chrome': '' }] : null, ...(run.notices ?? [])]),
-      h('div', { class: 'sx-actions' }, btn('홈택스에서 떼기', () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare' }), btn('취소', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'cancel' })),
+      h('div', { class: 'sx-actions' }, btn('발급하기', () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare' })),
     );
   } else if (st === 'draft') {
     const noItem = !String(run.item ?? '').trim();
@@ -638,7 +666,7 @@ export function taskCard(run, act) {
       ...[
         h('div', { class: 'sx-card-hd', 'data-folded': '' }, cardTitle(run, '', run.cert ? '' : `, ${won(run.total)}`), chip(shownStatus(run))),
         run.regate ? tagged(note(run.regate.note, true), 'regate', run.regate.reason) : null,
-        run.approvedPending ? h('div', { class: 'sx-actions' }, note('승인했어요. 2초 안에 [중지]하면 발급하지 않아요'), btn('중지', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'stop' })) : null,
+        run.approvedPending ? h('div', { class: 'sx-actions' }, note(run.cert ? '발급해요. 2초 안에 [중지]하면 발급하지 않아요' : '승인했어요. 2초 안에 [중지]하면 발급하지 않아요'), btn('중지', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'stop' })) : null,
       ].filter(Boolean),
     );
   } else if (st === 'done') {
@@ -911,7 +939,6 @@ export function runPanel(run, act) {
   const st = run.status;
   const confirmed = run.confirmed;
   const r = run.result;
-  const firstOnly = (text, on) => (on && st !== 'done' ? { flag: text } : {});
   const rows = run.cert
     ? [
         st === 'done' && r?.approvalNo ? ['접수번호', r.approvalNo, { mono: true }] : null,
@@ -926,14 +953,14 @@ export function runPanel(run, act) {
         run.amend ? ['사유', run.amend.view.label] : null,
         run.amend?.view.original ? ['원래 계산서', `${md(run.amend.view.original.date)}, ${won(run.amend.view.original.total)}`] : null,
         ['공급자', act.supplier()],
-        ['공급받는자', run.counterparty.name, firstOnly('처음 거래', run.counterparty.first)],
+        ['공급받는자', run.counterparty.name],
         ['사업자번호', fmtBiz(run.counterparty.bizNo), { mono: true }],
         st === 'draft' && !run.amend ? ['부가세', run.vat === 'separate' ? '별도' : '포함'] : null,
         ['공급가', won(run.supply)],
         ['세액', won(run.tax)],
         ['품목', run.item || null],
         ['작성일자', run.writeDate],
-        ['받는 이메일', run.email.value, firstOnly('처음 보내는 주소', run.email.first)],
+        ['받는 이메일', run.email.value],
         ['발급 인증', run.auth],
       ];
   const guessed = [run.vatGuessed ? '부가세' : null, run.itemGuessed ? '품목' : null].filter(Boolean);

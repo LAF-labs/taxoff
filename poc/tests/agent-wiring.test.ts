@@ -7,7 +7,7 @@ import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
-  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890', first: false }, email: { value: CP.email, first: false }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', ...o }) as RunView;
+  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890' }, email: { value: CP.email }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', ...o }) as RunView;
 
 describe('issuedRows: 원장 이력 → 발급 행', () => {
   it('세금계산서 발급(hometax.invoice.issue)이고 승인번호 있는 실행만(민원증명 제외), 날짜는 끝난 시각의 KST, 합계는 공급가+세액, 승인번호·문서함 PDF·메일 상태를 싣는다', () => {

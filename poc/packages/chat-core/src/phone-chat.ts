@@ -28,6 +28,7 @@ import {
 import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
+import { certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
 import { amendCardNew, amendSaidDelta, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { splitVat } from './fill.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
@@ -172,7 +173,12 @@ export interface PhoneTableRow {
   total: number | null;
   approvalNo: string | null;
 }
-export type PhoneShow = { type: 'card'; draft: PhoneDraft; counterparty: string } | { type: 'amend'; id: string; card: AmendCard } | { type: 'screen'; screen: PhoneScreen } | { type: 'table'; table: 'sales' | 'history' | 'receivables'; title: string; rows: PhoneTableRow[]; copy: PhoneCopyState };
+export interface PhoneCertDraft {
+  id: string;
+  code: CertCode;
+  inputs: Record<string, string>;
+}
+export type PhoneShow = { type: 'card'; draft: PhoneDraft; counterparty: string } | { type: 'amend'; id: string; card: AmendCard } | { type: 'cert'; cert: PhoneCertDraft } | { type: 'screen'; screen: PhoneScreen } | { type: 'table'; table: 'sales' | 'history' | 'receivables'; title: string; rows: PhoneTableRow[]; copy: PhoneCopyState };
 
 export type PhoneTurnResult =
   | {
@@ -228,6 +234,7 @@ type DomainCall =
   | { tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null }
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: PhoneScreen }
+  | { tool: 'cert_draft'; doc: string; purpose: string | null }
   | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: { monthOffset: number | null; day: string | null } | null };
 
 interface Turn {
@@ -237,6 +244,7 @@ interface Turn {
   made: string[];
   created: string[];
   amends: Array<{ id: string; card: AmendCard }>;
+  certs: PhoneCertDraft[];
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
   text: string;
   frameRefs: Set<string>;
@@ -494,7 +502,7 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], text, frameRefs: new Set(cards.map((c) => c.ref)), intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     const message = this.compose(st, s, copy, now, turn, facts, cards);
     s.turns++;
@@ -707,6 +715,7 @@ export class PhoneChat {
         return d ? { tool: 'draft_discard', draft: d } : out('no_such_draft');
       },
       open_screen: () => ({ tool: 'open_screen', screen: a.screen as PhoneScreen }),
+      cert_draft: () => ({ tool: 'cert_draft', doc: item(a.doc) ?? '', purpose: a.purpose === null ? null : item(a.purpose) }),
       invoice_amend: () => {
         const ref = a.invoice === null || a.invoice === undefined ? null : String(a.invoice).trim();
         if (ref !== null && !/^r[1-9]\d{0,5}$/.test(ref)) throw bad();
@@ -782,6 +791,12 @@ export class PhoneChat {
       }
       case 'invoice_amend':
         return this.amend(copy, now, call, turn);
+      case 'cert_draft': {
+        const def = certDocOf(call.doc);
+        if (!def) return out('no_script');
+        turn.certs.push({ id: this.ports.newId(), code: def.code, inputs: certInputsFor(def, call.purpose ?? '', kstDate(now)) });
+        return out('card_shown');
+      }
       case 'draft_edit':
       case 'draft_discard': {
         const d = st.drafts.find((x) => x.ref === call.draft && x.state !== 'discarded');
@@ -946,6 +961,7 @@ export class PhoneChat {
     }
     for (const ref of turn.created) card(ref);
     for (const a of turn.amends) show.push({ type: 'amend', id: a.id, card: a.card });
+    for (const cert of turn.certs) show.push({ type: 'cert', cert });
     for (const screen of turn.screens) show.push({ type: 'screen', screen });
     const name = reply.filtered ? undefined : turn.unknownName?.trim();
     const unknown = name && !copy?.counterparties.some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 폰에 받아 둔 거래처 목록에 없어요.') : '은(는) 폰에 받아 둔 거래처 목록에 없어요.'}` } : undefined;

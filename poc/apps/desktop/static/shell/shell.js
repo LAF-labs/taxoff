@@ -14,7 +14,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText } from './shell-views.js';
+import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, certPickModal, won as wonText } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -246,6 +246,19 @@ const act = {
     state.amendMenu = id && prev !== id ? id : null;
     renderModal();
     if (!state.amendMenu && prev) $(`[data-run="${prev}"] [data-act=amend-repick]`)?.focus();
+  },
+  certPick: async (id, key, value) => {
+    try {
+      putRun(await call('cert.update', { id, key, value }));
+    } catch (e) {
+      toast(human(e));
+    }
+  },
+  certMenuToggle: (id, key) => {
+    const prev = state.certMenu;
+    state.certMenu = id && !(prev?.id === id && prev.key === key) ? { id, key } : null;
+    renderModal();
+    if (!state.certMenu && prev) $(`[data-run="${prev.id}"] [data-cert-row="${prev.key}"] [data-act=cert-pick]`)?.focus();
   },
   amendEditOn: (id, field) => {
     state.amendEdit = { id, field };
@@ -2754,7 +2767,10 @@ function renderModal() {
   const amendRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && state.amendMenu ? state.runs.get(state.amendMenu) : null;
   const am = amendRun?.amend ? amendWhatModal(amendRun, act) : null;
   if (state.amendMenu && !am) state.amendMenu = null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am;
+  const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
+  const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
+  if (state.certMenu && !cm) state.certMenu = null;
+  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
   const shake = pair && !!state.pairShake;
@@ -2788,13 +2804,13 @@ function renderModal() {
     } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus();
     return;
   }
-  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : []));
+  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : []));
   $('#app').inert = open;
   if (pk) {
     if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
     return;
   }
-  if (am) {
+  if (am || cm) {
     if (focus) root.querySelector('[role=dialog]')?.focus();
     return;
   }
@@ -3161,6 +3177,7 @@ function dismissModal() {
   else if (state.view === 'bundle' && packUi.modalOpen()) packUi.close();
   else if (state.updateAsk) closeUpdateAsk();
   else if (state.amendMenu) act.amendMenuToggle(null);
+  else if (state.certMenu) act.certMenuToggle(null);
   else cancelPassword();
 }
 $('#modal').addEventListener('mousedown', (e) => {

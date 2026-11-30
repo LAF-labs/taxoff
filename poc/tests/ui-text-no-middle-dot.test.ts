@@ -25,7 +25,7 @@ const SKIP_FILES: Record<string, string> = {
 };
 
 const ALLOW_LINE: Array<{ file: string; re: RegExp; why: string }> = [
-  { file: 'apps/desktop/src/cert-docs.ts', re: /건강보험·국민연금공단제출용/, why: '홈택스가 주는 용도 선택지 값' },
+  { file: 'packages/chat-core/src/cert-docs.ts', re: /건강보험·국민연금공단제출용|소득·세액 공제확인서|출자금·예탁금 과세특례/, why: '홈택스가 주는 용도 선택지 값과 서류 정식 이름' },
   { file: 'apps/desktop/src/counterparty-book.ts', re: /split\(\/\[/, why: '거래처 이름 구분 문자를 읽는 정규식' },
   { file: 'packages/chat-core/src/reply-check.ts', re: /\[·ㆍ\]/, why: '모델이 쓴 가운데점을 쉼표로 바꾸는 정규식' },
   { file: 'packages/bundle/src/request-paste.ts', re: /PATTERN = new RegExp|\.split\(\/\\r\?\\n/, why: '붙여 넣은 글을 읽는 정규식' },

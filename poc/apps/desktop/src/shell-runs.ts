@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certDocByCode, type CertCode } from './cert-docs.ts';
+import { certChoices, certDocByCode, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -379,8 +379,9 @@ export const BATCH_MAX = 10;
 const BATCH_BUSY_RETRY_MS = 15_000;
 const BATCH_BUSY_TRIES = 8;
 const BATCH_SKIPPED_NOTE = '이 건은 시작하지 못해 건너뛰었어요. 값을 고친 뒤 [발급하기]를 누르면 승인 카드를 다시 띄워요. 아무것도 발급하지 않았어요.';
+export const CERT_ISSUE_NOTE = '발급해요. 2초 안에 [중지]하면 발급하지 않아요';
 export const BATCH_AUTO_NOTE = '묶음 승인으로 이어서 발급해요. 2초 안에 [중지]하면 발급하지 않아요';
-const BATCH_REASK_NOTE = '이 건은 승인 카드에서 따로 승인해 주세요(홈택스 값이 처음 승인 때와 다르거나 처음 거래/처음 보내는 주소예요)';
+const BATCH_REASK_NOTE = '이 건은 승인 카드에서 따로 승인해 주세요(홈택스 값이 처음 승인 때와 달라요)';
 export const BATCH_CHANGED_NOTE = '승인 카드를 띄운 뒤 묶음 값이 바뀌어 묶음 승인으로 받지 않았어요. 남은 건은 하나씩 승인해 주세요.';
 interface BatchOffer {
   batchId: string;
@@ -517,7 +518,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   rehearsalDraft(cp: Counterparty): RunView {
     const d = this.createDraft(cp, REHEARSAL.supply, 'separate', REHEARSAL.item);
-    d.email = { value: '', first: false };
+    d.email = { value: '' };
     d.rehearsal = true;
     return d;
   }
@@ -530,8 +531,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false },
-      email: { value: cp.email, first: false },
+      counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo },
+      email: { value: cp.email },
       amount,
       vat: vat ?? 'separate',
       vatGuessed: vat === null,
@@ -566,8 +567,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: first.counterpartyId, name: first.counterpartName, bizNo: first.counterpartBizNo, first: false },
-      email: { value: cp?.email ?? '', first: false },
+      counterparty: { id: first.counterpartyId, name: first.counterpartName, bizNo: first.counterpartBizNo },
+      email: { value: cp?.email ?? '' },
       amount: 0,
       vat: 'separate',
       vatGuessed: false,
@@ -624,8 +625,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const o = amendOriginal(c);
     if (o) {
       const cp = this.src.counterparties().find((x) => x.id === o.counterpartyId);
-      r.counterparty = { id: o.counterpartyId, name: o.counterpartName, bizNo: c.what === 'wrong_entry' && c.values ? c.values.counterpartBizNo : o.counterpartBizNo, first: false };
-      r.email = { value: cp?.email ?? '', first: false };
+      r.counterparty = { id: o.counterpartyId, name: o.counterpartName, bizNo: c.what === 'wrong_entry' && c.values ? c.values.counterpartBizNo : o.counterpartBizNo };
+      r.email = { value: cp?.email ?? '' };
       r.item = c.what === 'wrong_entry' && c.values ? c.values.item : o.item;
     }
     const plan = amendCardPlan(c);
@@ -656,11 +657,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const run: RunView = {
       id: `run-${randomUUID().slice(0, 8)}`,
       doc: 'cert',
-      cert: { code: def.code, playbookId: def.playbookId, name: def.name, docType: def.docType, inputs: { ...inputs } },
+      cert: { code: def.code, playbookId: def.playbookId, name: def.name, docType: def.docType, inputs: { ...inputs }, choices: certChoices(def) },
       status: 'draft',
       createdAt: hm(),
-      counterparty: { id: '', name: '', bizNo: '', first: false },
-      email: { value: '', first: false },
+      counterparty: { id: '', name: '', bizNo: '' },
+      email: { value: '' },
       amount: 0,
       vat: 'separate',
       vatGuessed: false,
@@ -680,6 +681,14 @@ export class ShellRuns extends EventEmitter implements Drafts {
     };
     this.runs.set(run.id, run);
     return run;
+  }
+
+  updateCert(id: string, key: CertPickKey, value: string): RunView {
+    const r = this.mustDraft(id);
+    if (!r.cert?.choices[key]?.includes(value)) throw new Error('bad_params');
+    r.cert = { ...r.cert, inputs: { ...r.cert.inputs, [key]: value } };
+    this.emit('update', r);
+    return r;
   }
 
   startCert(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): Promise<RunView> {
@@ -714,8 +723,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (patch.counterpartyId !== undefined && patch.counterpartyId !== r.counterparty.id) {
       const cp = this.src.counterparties().find((c) => c.id === patch.counterpartyId);
       if (!cp) throw new Error('no_counterparty');
-      r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo, first: false };
-      r.email = { value: cp.email, first: false };
+      r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo };
+      r.email = { value: cp.email };
       if (r.itemGuessed || !cleanItem(r.item)) {
         r.item = cleanItem(cp.item ?? '') ?? '';
         r.itemGuessed = true;
@@ -940,8 +949,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
       shape &&
       this.clock() - b.approval.at <= BATCH_APPROVAL_MAX_MS &&
       ![...f.keys()].some((k) => k.startsWith('$dup.')) &&
-      f.get('$first.bizNo') !== 'true' &&
-      f.get('$first.email') !== 'true' &&
       gateKey(f) === key;
     if (!ok) {
       const r = this.runs.get(runId)!;
@@ -1002,7 +1009,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const cp = this.src.counterparties().find((c) => c.id === it.counterpartyId);
       if (!cp) continue;
       const d = this.createDraft(cp, it.amount, it.vat, it.item);
-      if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email, first: false };
+      if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
       d.resumedFrom = it.from;
       d.info = RESUMED_NOTE;
       made.push({ d, it });
@@ -1133,7 +1140,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
     const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item);
-    if (emailOk(r.email.value)) d.email = { value: r.email.value, first: false };
+    if (emailOk(r.email.value)) d.email = { value: r.email.value };
     return this.markRestarted(r, d);
   }
 
@@ -1573,17 +1580,14 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!r || !['preparing', 'turn'].includes(r.status)) return;
     const f = new Map(req.fields.map((x) => [x.fieldKey, x.value]));
     if (r.cert) {
-      const before = `${r.cert.inputs.purpose}|${r.cert.inputs.submitTo}`;
-      r.cert = { ...r.cert, inputs: { ...r.cert.inputs, purpose: f.get('certPurpose') ?? '', submitTo: f.get('certSubmitTo') ?? '' } };
-      r.readbackDiffers = before !== `${r.cert.inputs.purpose}|${r.cert.inputs.submitTo}`;
       r.warnings = dupWarnings(req, CERT_DUP_NOTE);
-      return this.gateOpened(r, req);
+      return this.gateOpened(r, req, CERT_ISSUE_NOTE);
     }
     this.readbacks.set(r.id, new Map(req.fields.map((x) => [String(x.fieldKey), String(x.value)])));
     const num = (k: string) => Number(f.get(k as never) ?? NaN);
     const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
-    r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '', first: f.get('$first.bizNo') === 'true' };
-    r.email = { value: f.get('counterpartEmail') ?? '', first: f.get('$first.email') === 'true' };
+    r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '' };
+    r.email = { value: f.get('counterpartEmail') ?? '' };
     r.supply = num('supplyAmount');
     r.tax = num('taxAmount');
     r.total = num('totalAmount');
@@ -1595,12 +1599,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.gateOpened(r, req);
   }
 
-  private gateOpened(r: RunView, req: GateRequest): void {
+  private gateOpened(r: RunView, req: GateRequest, note = '아래 [승인하고 발급]을 기다려요'): void {
     r.confirmed = true;
     r.action = actionText(req);
     this.to(r, 'waiting');
     for (const p of ['login', 'form', 'input', 'readback'] as const) if (r.steps[PHASES.indexOf(p)]!.state !== 'done') this.step(r, p, 'done');
-    this.step(r, 'gate', 'now', '아래 [승인하고 발급]을 기다려요');
+    this.step(r, 'gate', 'now', note);
     this.emit('update', r);
     this.emit('gate', r.id, req);
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { INSTANT_CERTS } from '@sax/engine';
+import { INSTANT_CERTS } from '@sax/chat-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';

@@ -117,14 +117,13 @@ describe('셸 목업', () => {
     assert.match(r.stoppedNote!, /셀렉터/);
   });
 
-  it('게이트 요청: 카드는 엔진이 되읽은 값으로 바뀌고, 처음 거래·중복 경고는 fields에서만 온다', async () => {
+  it('게이트 요청: 카드는 엔진이 되읽은 값으로 바뀌고, 중복 경고는 fields에서만 온다', async () => {
     const { host, runs } = shellRuns();
     const gates: unknown[] = [];
     runs.on('gate', (id, req) => gates.push([id, req]));
     const a = interpret('A상사에 10만원 세금계산서', null, 'business', runs);
     assert.ok(a.kind === 'draft');
     await runs.prepare(a.run.id);
-    assert.ok(!a.run.counterparty.first, '초안에서는 처음 거래를 모른다');
     host.emit('gate', gateFor('run-other', {}));
     assert.equal(gates.length, 0);
     const req = gateFor(a.run.id, { counterpartEmail: 'new@asangsa.example' }, [
@@ -136,7 +135,6 @@ describe('셸 목업', () => {
     const r = runs.get(a.run.id)!;
     assert.equal(r.status, 'waiting');
     assert.equal(r.email.value, 'new@asangsa.example');
-    assert.ok(r.email.first && !r.counterparty.first);
     assert.equal(r.readbackDiffers, true, '이메일이 초안과 달라졌다');
     assert.equal(r.warnings.length, 1);
     assert.match(r.warnings[0]!, /이미 발급돼 있어요\(승인번호 있음\)/);
@@ -485,11 +483,11 @@ describe('셸 목업', () => {
     const { host, runs } = shellRuns();
     const a = interpret('A상사에 20만원 세금계산서', null, 'business', runs);
     assert.ok(a.kind === 'draft');
-    runs.get(a.run.id)!.email = { value: 'tax at asangsa', first: false };
+    runs.get(a.run.id)!.email = { value: 'tax at asangsa' };
     await assert.rejects(runs.prepare(a.run.id), /bad_email/);
     assert.equal(runs.get(a.run.id)!.status, 'draft');
     assert.ok(!host.calls.some(([m]) => m === 'run.start'));
-    runs.get(a.run.id)!.email = { value: '', first: false };
+    runs.get(a.run.id)!.email = { value: '' };
     await runs.prepare(a.run.id);
     assert.ok(host.calls.some(([m, p]) => m === 'run.start' && (p as { email: unknown }).email === null), '이메일이 없으면 null(메일 칸은 비운다)');
   });
