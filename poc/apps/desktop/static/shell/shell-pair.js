@@ -1,4 +1,4 @@
-import { btn, h, icon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { actions, pickModal } from './shell-ui.js';
 
 const QR_PREFIX = 'data:image/svg+xml;base64,';
@@ -12,7 +12,7 @@ const ERR = {
   'account.device_limit': '이 계정에는 폰을 3대까지 연결할 수 있어요. 아래 목록에서 안 쓰는 폰을 끊은 뒤 다시 해 주세요.',
   account_required: '먼저 로그인해 주세요.',
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요.',
-  gesture_required: '버튼을 한 번 더 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
 };
 export const pairErrText = (c) => (c ? (ERR[c] ?? (c.startsWith('net.') ? '인터넷에 연결되지 않았어요. 연결을 확인하고 다시 해 주세요.' : '잠깐 문제가 생겼어요. [다시 시도]를 눌러 주세요.')) : '');
 

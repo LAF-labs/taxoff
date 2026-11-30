@@ -86,7 +86,7 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; padding: 6px; display: grid; gap: 2px; background: var(--surface-overlay); border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); transform-origin: top left; }
 @media (prefers-reduced-motion: no-preference) { .menu { animation: sx-pop var(--motion-base) var(--ease-out); } }
 @keyframes sx-pop { from { opacity: 0; transform: scale(0.97); } }
-.menu-label { font-size: 12px; line-height: 16px; color: var(--ink-3); padding: 6px 8px 4px; }
+.menu-sep { display: block; height: 1px; margin: 4px 6px; background: var(--line); }
 .menu-item { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 6px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--surface-tint); }
 .menu-check { width: 16px; display: grid; place-items: center; color: var(--ink); }
@@ -895,7 +895,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-menu button:hover, .bank-menu button:focus-visible { background: var(--surface-tint); outline: none; }
 .bank-menu b { font-size: 13px; line-height: 20px; font-weight: 500; }
 .bank-menu small { font-size: 12px; line-height: 16px; color: var(--ink-3); }
-.bank-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 /* 숫자 셋: 글자만, 아래 선 */
 .bank-figs { display: flex; flex-wrap: wrap; gap: 8px 48px; padding: 4px 0 18px; border-bottom: 1px solid var(--line); }
 .bank-fig { display: grid; gap: 2px; }
