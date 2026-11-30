@@ -17,6 +17,7 @@
   "dependencies": {
     "@sax/model": "workspace:*",
     "@sax/net": "workspace:*",
+    "@sax/redaction": "workspace:*",
     "@sax/svc-shared": "workspace:*",
     "ajv": "8.20.0"
   }

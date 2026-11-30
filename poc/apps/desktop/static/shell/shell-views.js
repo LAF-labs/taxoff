@@ -106,6 +106,19 @@ export const bigWon = (n) => {
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
   return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
 };
+/** 차트와 한 줄 글의 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
+export const shortWon = (v) => {
+  const a = Math.abs(v);
+  if (a < 1e4) return won(v);
+  const at = (i) => {
+    const [u, name] = WON_UNITS[i];
+    const n = a / u;
+    return [n >= 100 || name === '만' ? Math.round(n) : Math.round(n * 10) / 10, name];
+  };
+  const i = WON_UNITS.findIndex(([u]) => a >= u);
+  const [n, name] = i > 0 && at(i)[0] >= 1e4 ? at(i - 1) : at(i);
+  return `${v < 0 ? '−' : ''}${n.toLocaleString('en-US')}${name}원`;
+};
 const DIGIT_FINAL = { 0: 'other', 1: 'rieul', 2: 'none', 3: 'other', 4: 'none', 5: 'none', 6: 'other', 7: 'rieul', 8: 'rieul', 9: 'none' };
 const finalOf = (word) => {
   const t = String(word).trimEnd();
