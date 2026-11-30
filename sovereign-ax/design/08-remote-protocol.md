@@ -264,11 +264,10 @@ pad   = ISO/IEC 7816-4, 버킷 {256, 512, 1K, 4K, 16K, 64K−오버헤드}
 - **`Px` 하드웨어 생성 검증**(E-10): Android는 폰 등록 시 **Key Attestation 인증서 체인**(`securityLevel` = StrongBox 또는 TEE, `userAuthenticationRequired`)을 서버 경유로 받아 PC가 검증하고, 검증하지 못한 기기는 비가역 원격 승인을 받지 않는다. iOS는 App Attest로 **앱 무결성만** 확인할 수 있고 Secure Enclave 키 생성 자체를 증명하는 수단은 없다. iOS의 "하드웨어 키"는 정직한 앱을 전제로 한 약속이다(잔여 위험, ADR-016). PC는 `requiredSigAlg=p256` 응답을 `hw_attest_state ∈ {verified_strongbox, verified_tee, ios_app_attest}`인 기기에서 받는다(2026-11-17 개정, ADR-046 결정 4 채택). `ios_app_attest`는 '앱 무결성만 확인됨'으로 표시하고, 하루 한도(`remote.irreversiblePerDay`)·처음 거래처 PC 승인(`remote.newCounterpartyRequiresLocal`)·비가역 알림(`remote.notifyOnIrreversible`)을 Android와 똑같이 건다. 잔여 위험(침해된 iOS 앱이 키를 소프트웨어로 만들었을 가능성)은 대표가 받아들였다. `rotate.static`·재페어링 때 다시 검증한다(ADR-029, D-36(N-55)).
 - 하드웨어 키가 없는(또는 검증되지 않은) 폰은 **조회·캡차·시작 동의**만 하고, 비가역 승인은 PC 로컬에서만 한다. 이때 PC의 main 승인 바(ADR-021)는 **자동으로 뜨지 않는다**. 실행은 "PC에서 승인 필요" 상태로 대기하고, 폰에는 시작 시점에 "PC 앞에서 승인해야 합니다"를 알리며, 사용자가 PC에서 그 작업 카드를 열면 바가 뜬다(무인 PC의 제3자 승인 방지, E-06, D03 §3). `trigger=local`이 아닌 실행(원격·데몬)의 게이트도 PC 바를 자동으로 띄우지 않는다. 폰이 먼저 결정하면 PC 바는 "폰에서 이미 승인했어요"를 2초 보인 뒤 내려간다.
 - 정책 `remote` 블록(스키마는 policy.schema)의 의미:
-  - `remote.irreversiblePerDay`(기본 5): 원격 승인으로 일어난 비가역 행위의 KST 일일 상한. 넘으면 그날은 로컬 승인만.
-  - `remote.newCounterpartyRequiresLocal`(기본 true): 처음 쓰는 거래처·이메일 수신자(원장 `irreversible_log`의 `committed` 행에 그 사업자번호·이메일 HMAC이 없는 것, ADR-021. 렌더러가 고칠 수 있는 `counterparties.local_approved_at`은 쓰지 않는다)는 원격 승인 불가.
+  - `remote.irreversiblePerDay`, `remote.newCounterpartyRequiresLocal`: 2026-11-30 없앰([ADR-074](adr/ADR-074-approvals-phone-everywhere-fewer-gates.md) 결정 1). 폰 승인에 하루 한도와 처음 거래처 조건이 없다. 정책 스키마의 칸은 다음 정책 게시 때 지우고, 앱은 값을 쓰지 않는다.
   - `remote.notifyOnIrreversible`(기본 `["desktop","email"]`): 원격 승인으로 비가역 행위가 일어나면 PC 화면 알림과 계정 이메일로 알린다.
   - 정책은 이 값들을 **더 엄격하게만** 바꿀 수 있다(앱 내장 하한).
-- **구현(ADR-052, 2026-11-19)**: 등록은 라이브 세션의 `px.enroll`로 자동이다(대표 결정). iPhone은 `hw = ios_se`(App Attest 없음)로 받고 Android는 Key Attestation 검증기 전까지 받지 않는다. 폰 승인은 그 폰이 `cmd.run`으로 맡긴 세금계산서 발급에만 열리고, 검증자는 PC main이다(챌린지 1회용, 하루 한도, 승인 기록 `remote-approvals.json`). PC 승인 바는 폰 발급 명령에도 저절로 뜬다(위 "자동으로 뜨지 않는다"는 아직 구현 전). 이메일 알림은 다음 PR이다.
+- **구현(ADR-052, 2026-11-19)**: 등록은 라이브 세션의 `px.enroll`로 자동이다(대표 결정). iPhone은 `hw = ios_se`(App Attest 없음)로 받고 Android는 Key Attestation 검증기 전까지 받지 않는다. 폰 승인은 그 폰이 `cmd.run`으로 맡긴 세금계산서 발급에만 열리고, 검증자는 PC main이다(챌린지 1회용, 승인 기록 `remote-approvals.json`. 하루 한도는 ADR-074로 없앰). PC 승인 바는 폰 발급 명령에도 저절로 뜬다(위 "자동으로 뜨지 않는다"는 아직 구현 전). 이메일 알림은 다음 PR이다.
 - 폰 분실·PC 꺼짐 상황의 긴급 정지는 계정 웹의 '기기 긴급 정지'(§9.3)다.
 - SP-2: 국내 대상 기기의 SE/StrongBox P-256 커버리지(특히 중저가 Android의 StrongBox 유무, TEE 대체 허용 여부)를 측정해 90% 미만이면 미지원 기기 UX를 확정한다.
 
