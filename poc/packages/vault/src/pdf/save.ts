@@ -85,6 +85,30 @@ export function isOriginalViewer(url: string): boolean {
 }
 
 /**
+ * 정부24 문서출력 창(ezPDF 웹뷰어, 2026-11-30 실측). PDF 파일을 주지 않고 안쪽 틀의 캔버스에 그리므로, 다 그려진 뒤 그 창을 PDF로 인쇄해 받는다
+ * (사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-077).
+ */
+export function isPrintedViewer(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.hostname === '127.0.0.1') && u.pathname === '/ezpdfwv/viewer';
+  } catch {
+    return false;
+  }
+}
+
+/** 문서출력 창이 다 그렸는가: 안쪽 틀에 캔버스가 있고 전체 쪽수 칸이 1 이상이다. */
+export const PRINTED_VIEWER_READY_SCRIPT = `(() => {
+  const frame = document.getElementById('viewerFrame');
+  const total = Number((document.getElementById('tbTotalPages') || {}).value);
+  let canvases = 0;
+  try { canvases = frame && frame.contentDocument ? frame.contentDocument.querySelectorAll('canvas').length : 0; } catch (e) {}
+  return canvases > 0 && Number.isSafeInteger(total) && total >= 1;
+})()`;
+const PRINTED_VIEWER_SETTLE_MS = 1_500;
+const A4_INCHES = { paperWidth: 8.27, paperHeight: 11.69 };
+
+/**
  * 뷰어 창에서 원본 PDF를 받는 고정 스크립트. 뷰어가 인쇄 때 보내는 요청(ClipID=R08, 실측 2026-11-24)과 같은 것을 같은 창에서 보낸다.
  * 리포트 키와 쪽수는 뷰어의 m_reportHashMap(ClipReport4 clipreport.js에서는 함수 객체, 값은 Report: m_uid, getTotalPageCount())에서 읽는다. 결과는 {ok, b64} 또는 {ok:false, reason}. 바이트 상한은 인자.
  */
@@ -234,13 +258,14 @@ export class PdfSaver {
       const until = Date.now() + waitMs;
       let v: TargetState | undefined;
       for (;;) {
-        v = (this.o.popupsOf?.(p.targetId) ?? []).filter((t) => isOriginalViewer(t.url)).at(-1);
+        v = (this.o.popupsOf?.(p.targetId) ?? []).filter((t) => isOriginalViewer(t.url) || isPrintedViewer(t.url)).at(-1);
         if (v || Date.now() >= until || this.closed) break;
         await new Promise((r) => setTimeout(r, 200));
       }
       if (!v) return this.refuse('viewer_not_found', 'original');
       if (v.win) return this.refuse('secret_window_open', 'original');
       const left = Math.max(1_000, until - Date.now());
+      if (isPrintedViewer(v.url)) return await this.printViewer(v, until);
       let out: { ok?: unknown; b64?: unknown; reason?: unknown; pagesKnown?: unknown } | undefined;
       try {
         const r = await this.o.send<{ result?: { value?: typeof out }; exceptionDetails?: unknown }>('Runtime.evaluate', {
@@ -268,9 +293,33 @@ export class PdfSaver {
     }
   }
 
-  private async printStream(sid: string, landscape: boolean): Promise<Uint8Array | 'too_large'> {
+  private async printViewer(v: TargetState, until: number): Promise<PdfPrintResult> {
+    for (;;) {
+      const r = await this.o.send<{ result?: { value?: unknown } }>('Runtime.evaluate', { expression: PRINTED_VIEWER_READY_SCRIPT, returnByValue: true }, v.vaultSession).catch(() => null);
+      if (r?.result?.value === true) break;
+      if (Date.now() >= until || this.closed) return this.refuse('viewer_not_ready', 'original');
+      await new Promise((done) => setTimeout(done, 250));
+    }
+    await new Promise((done) => setTimeout(done, PRINTED_VIEWER_SETTLE_MS));
+    let bytes: Uint8Array | 'too_large';
+    try {
+      bytes = await this.printStream(v.vaultSession, false, A4_INCHES);
+    } catch {
+      return this.refuse('viewer_failed', 'original');
+    }
+    if (bytes === 'too_large') return this.refuse('too_large', 'original');
+    const verdict = checkPdfBytes(bytes, this.max);
+    if (verdict !== 'ok') return this.refuse(verdict === 'empty' ? 'not_pdf' : verdict, 'original');
+    const fileId = await this.writeStaged(bytes);
+    this.o.log.event('vault.pdf_saved', { via: 'viewer_print', bytes: bytes.length });
+    this.o.emit('download.completed', { fileId });
+    await this.o.send('Target.closeTarget', { targetId: v.targetId }).catch(() => {});
+    return { ok: true, fileId };
+  }
+
+  private async printStream(sid: string, landscape: boolean, paper?: { paperWidth: number; paperHeight: number }): Promise<Uint8Array | 'too_large'> {
     const { stream } = await this.o.send<{ stream?: string }>('Page.printToPDF', {
-      printBackground: true, preferCSSPageSize: true, landscape, transferMode: 'ReturnAsStream',
+      printBackground: true, preferCSSPageSize: !paper, landscape, transferMode: 'ReturnAsStream', ...paper,
     }, sid);
     if (typeof stream !== 'string') throw new Error('no stream');
     const chunks: Buffer[] = [];
