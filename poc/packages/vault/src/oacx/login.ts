@@ -9,47 +9,55 @@ const TARGET_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const OPEN_WAIT_MS = 15_000;
 const POLL_MS = 300;
 
-const script = (body: string) => `((a) => { const shown = (e) => !!e && e.getClientRects().length > 0; try { ${body} } catch (e) { return { ok: false, reason: 'simple.script_error' }; } })`;
+const script = (body: string) => `((a) => { const shown = (e) => !!e && e.getClientRects().length > 0;
+  const docs = [document, ...[...document.querySelectorAll('iframe')].map((f) => { try { return f.contentDocument; } catch (e) { return null; } }).filter(Boolean)];
+  const D = docs.find((d) => shown(d.getElementById('oacx_name'))) ?? null;
+  try { ${body} } catch (e) { return { ok: false, reason: 'simple.script_error' }; } })`;
 
-/** 정부24 로그인 화면(2026-11-30 실측): 수단 목록의 a.login-link 가운데 제목이 간편인증인 것을 누르면 같은 문서에 간편인증 창이 뜬다. */
-export const OACX_OPEN_SCRIPT = script(`if (shown(document.getElementById('oacx_name'))) return { ok: true, open: true };
-  const link = [...document.querySelectorAll('a.login-link')].find((x) => (x.querySelector('.type-tit')?.textContent ?? '').trim() === '간편인증');
+/**
+ * 정부24 로그인 화면(2026-11-30 실측). 수단 단추는 화면 판에 따라 a.login-link > .type-tit 이거나 button.login-type > .tit 이고, 글자는 둘 다 간편인증이다.
+ * 누르면 간편인증 창이 같은 문서나 같은 출처의 iframe(plus.gov.kr/simpleCert.html)에 뜬다.
+ */
+export const OACX_OPEN_SCRIPT = script(`if (D) return { ok: true, open: true };
+  const link = [...document.querySelectorAll('a, button')].find((c) => shown(c) && [...c.querySelectorAll('*')].some((x) => x.children.length === 0 && (x.textContent ?? '').trim() === '간편인증'));
   if (!link) return { ok: false, reason: 'simple.no_open_button' };
   link.click(); return { ok: true, open: false };`);
 
-export const OACX_READY_SCRIPT = script(`return { ok: true, open: shown(document.getElementById('oacx_name')) };`);
+export const OACX_READY_SCRIPT = script(`return { ok: true, open: !!D };`);
 
-export const OACX_FILL_SCRIPT = script(`const set = (el, v) => {
+export const OACX_FILL_SCRIPT = script(`if (!D) return { ok: false, reason: 'simple.no_window' };
+  const set = (el, v) => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v);
     for (const t of ['input', 'change', 'keyup']) el.dispatchEvent(new Event(t, { bubbles: true }));
   };
-  const name = document.getElementById('oacx_name'), birth = document.getElementById('oacx_birth'), phone = document.getElementById('oacx_phone2');
-  if (!shown(name) || !birth || !phone) return { ok: false, reason: 'simple.no_window' };
-  const tile = [...document.querySelectorAll('label, p, span, a, button, li')].find((x) => shown(x) && x.children.length <= 2 && (x.textContent ?? '').trim() === a.providerName && !x.querySelector('input[type=text]'));
+  const name = D.getElementById('oacx_name'), birth = D.getElementById('oacx_birth'), phone = D.getElementById('oacx_phone2');
+  if (!birth || !phone) return { ok: false, reason: 'simple.no_window' };
+  const tile = [...D.querySelectorAll('label, p, span, a, button, li')].find((x) => shown(x) && x.children.length <= 2 && (x.textContent ?? '').trim() === a.providerName && !x.querySelector('input[type=text]'));
   if (!tile) return { ok: false, reason: 'simple.provider' };
   (tile.closest('label, a, button, li') ?? tile).click();
   set(name, a.name); set(birth, a.birth);
-  const prefix = [...document.querySelectorAll('select')].find((s) => shown(s) && [...s.options].some((o) => o.value === '010'));
+  const prefix = [...D.querySelectorAll('select')].find((s) => shown(s) && [...s.options].some((o) => o.value === '010'));
   if (!prefix || ![...prefix.options].some((o) => o.value === a.prefix)) return { ok: false, reason: 'simple.phone' };
   set(prefix, a.prefix); set(phone, a.rest);
   if (a.carrier) {
-    const carrier = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'SA'));
+    const carrier = [...D.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'SA'));
     if (!carrier) return { ok: false, reason: 'simple.carrier' };
     set(carrier, a.carrier);
   }
-  const all = document.getElementById('totalAgree');
+  const all = D.getElementById('totalAgree');
   if (!all) return { ok: false, reason: 'simple.agree' };
-  if (!all.checked) (document.querySelector('label[for="totalAgree"]') ?? all).click();
+  if (!all.checked) (D.querySelector('label[for="totalAgree"]') ?? all).click();
   if (!all.checked) return { ok: false, reason: 'simple.agree' };
   if (name.value !== a.name || birth.value !== a.birth || phone.value !== a.rest || prefix.value !== a.prefix) return { ok: false, reason: 'simple.fill_failed' };
   return { ok: true };`);
 
-export const OACX_REQUEST_SCRIPT = script(`const b = document.getElementById('oacx-request-btn-pc');
+export const OACX_REQUEST_SCRIPT = script(`const b = D && D.getElementById('oacx-request-btn-pc');
   if (!shown(b)) return { ok: false, reason: 'simple.no_window' };
   b.click(); return { ok: true };`);
 
-export const OACX_COMPLETE_SCRIPT = script(`if (!shown(document.getElementById('oacx_name')) && !document.querySelector('[id^="oacx"]')) return { ok: true };
-  const b = [...document.querySelectorAll('button')].find((x) => shown(x) && /인증\\s*완료/.test(x.textContent ?? ''));
+export const OACX_COMPLETE_SCRIPT = script(`const open = docs.find((d) => d.querySelector('[id^="oacx"]'));
+  if (!open) return { ok: true };
+  const b = [...open.querySelectorAll('button')].find((x) => shown(x) && /인증\\s*완료/.test(x.textContent ?? ''));
   if (!b) return { ok: false, reason: 'simple.no_complete_button' };
   b.click(); return { ok: true };`);
 
