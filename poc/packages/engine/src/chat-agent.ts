@@ -94,7 +94,7 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   not_amendable: '이 계산서는 고칠 수 없어요. 이미 취소했거나 승인번호가 없는 건이에요.',
   nothing_left: '이 계산서는 남은 금액이 없어요.',
   amend_not_ready: '수정세금계산서는 이 PC에서 아직 발급할 수 없어요. 앱이 홈택스 작업 정보를 받으면 바로 쓸 수 있어요.',
-  gov24_guide: '정부24에서 떼는 서류라 안내를 띄웠어요.',
+  gov24_guide: '정부24에서 발급하는 서류라 안내를 띄웠어요.',
 };
 /** 엔진이 조회 되풀이로 턴을 닫을 때의 문장. 슬롯은 main이 결과 값으로 채운다. */
 export const CHAT_AGENT_LOOKUP_TEXT = (ref: string): string => `{${ref}.count}건, 합계 {${ref}.sum.total}이에요. 가장 최근은 {${ref}.first.date} {${ref}.first.counterparty} 건이에요.`;

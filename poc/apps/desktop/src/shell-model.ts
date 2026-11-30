@@ -140,7 +140,7 @@ export type Reply =
   | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; fill?: string; addCp?: { name: string } }
   | { kind: 'g24'; doc: G24Doc };
 
-/** 정부24에서 떼는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
+/** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
 export const G24_DOCS = [
   { doc: '주민등록표 등본', match: /등본/ },
   { doc: '주민등록표 초본', match: /초본/ },
