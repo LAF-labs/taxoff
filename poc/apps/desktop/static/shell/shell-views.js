@@ -191,7 +191,7 @@ export function amount(total, supply, tax, note, split = true) {
     'div',
     { class: 'sx-amount' },
     h('div', { class: 'sx-amount-total' }, num(total), h('span', { class: 'sx-unit' }, '원')),
-    split && num(supply) && num(tax) ? h('div', { class: 'sx-amount-split' }, joinShown(`공급가 ${num(supply)} + 세액 ${num(tax)}`, note)) : null,
+    split && num(supply) && num(tax) ? h('div', { class: 'sx-amount-split' }, joinShown(`공급가액 ${num(supply)} + 부가세 ${num(tax)}`, note)) : null,
   );
 }
 
@@ -353,14 +353,31 @@ export function detailHead(who, big, status, attention = false) {
   return h('div', { class: 'pg-detail-hd' }, h('span', { class: 'who' }, who), big ? h('span', { class: 'big' }, big) : null, status ? h('b', { class: attention ? 'st is-attention' : 'st' }, status) : null);
 }
 
+const VAT_PICK_LABEL = { separate: (amount) => `${won(amount)} + 부가세`, included: (amount) => `${won(amount)}에 부가세 포함` };
+function vatPick(run, act) {
+  return h(
+    'div',
+    { class: 'sx-vat-pick', role: 'group', 'aria-label': '부가세' },
+    ...['separate', 'included'].map((v) => {
+      const on = run.vat === v;
+      return h(
+        'button',
+        { type: 'button', class: `sx-opt${on ? ' is-on' : ''}`, 'aria-pressed': String(on), 'data-vat': v, 'data-act': on ? null : 'vat', onclick: on ? null : () => act.vat(run.id, v) },
+        h('span', { class: 'sx-meta' }, VAT_PICK_LABEL[v](run.amount)),
+        h('span', { class: 'sx-vat-total' }, won(on ? run.total : run.otherTotal)),
+      );
+    }),
+  );
+}
 const vatText = (run) => (run.vat === 'separate' ? (run.status === 'draft' && run.vatGuessed ? '부가세 별도로 계산했어요' : '부가세 별도') : '부가세 포함');
 const nowStep = (run) => runSteps(run).find((s) => s.state === 'now' || s.state === 'attention');
 const line = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' : ''}` }, text);
 
+export const GESTURE_TEXT = '안전을 위해 직접 누른 것만 받아요. 한 번 더 눌러 주세요.';
 export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있어요. 아직 아무것도 보내지 않았어요.';
 export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치해 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
-export const ISSUE_DATE_HELD_TEXT = '작성일자를 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일자를 오늘로 바꿔 주세요.';
+export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
 export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
@@ -612,7 +629,7 @@ export function taskCard(run, act) {
       const save = () => checkFields([input]) && act.saveAmount(run.id, input.value);
       const cancel = () => act.editAmount(null);
       input.addEventListener('keydown', keys(save, cancel));
-      rows = kvField({ label: run.vat === 'separate' ? '공급가액' : '합계', input, error: errAt('amount'), after: [btn('바꾸기', save, 'sx-btn-primary'), btn('그만두기', cancel, 'sx-btn-quiet')] });
+      rows = kvField({ label: run.vat === 'separate' ? '공급가액' : '합계 금액', input, error: errAt('amount'), after: [btn('바꾸기', save, 'sx-btn-primary'), btn('그만두기', cancel, 'sx-btn-quiet')] });
       setTimeout(() => (input.focus(), input.select()), 0);
     } else if (act.editingFields === run.id) {
       const item = textInput({ name: 'item', value: kept.item ?? run.item, max: LIMITS.item, required: '품목을 넣어 주세요. 예: 컨설팅 용역', placeholder: '예: 컨설팅 용역', compact: true });
@@ -628,31 +645,20 @@ export function taskCard(run, act) {
       ];
       setTimeout(() => (act.editingFocus === 'email' ? email : item).focus(), 0);
     } else {
-      const vatSeg = h(
-        'div',
-        { class: 'sx-seg', role: 'group', 'aria-label': '부가세' },
-        ...[['separate', '별도', 'included'], ['included', '포함', 'separate']].map(([v, label]) =>
-          h('button', { type: 'button', class: run.vat === v ? 'is-on' : null, 'aria-pressed': String(run.vat === v), 'data-act': run.vat === v ? null : 'vat', onclick: run.vat === v ? null : () => act.vat(run.id, v) }, label),
-        ),
-      );
-      // 기준판 PC 부품 "발급, 작성 중": 줄마다 이름 왼쪽, 값 오른쪽. 고칠 수 있는 값은 눌러서 그 자리에서 고친다. 추정 값도 회색 꼬리표 없이 값만 보인다.
-      const byTotal = run.vat === 'included';
-      const amountBtn = (text, cls) => valBtn('금액', text, () => act.editAmount(run.id), { act: 'amount-edit', cls: [cls, noAmount ? 'is-missing' : ''].filter(Boolean).join(' ') });
+      const amountBtn = valBtn('금액', won(run.supply) || '0원', () => act.editAmount(run.id), { act: 'amount-edit', cls: noAmount ? 'is-missing' : '' });
       rows = [
+        h('dt', {}, '공급가액'),
+        h('dd', { 'data-draft-amount': '' }, amountBtn),
+        h('dt', {}, '부가세'),
+        h('dd', {}, h('span', { class: 'sx-val' }, won(run.tax) || '0원')),
         h('dt', {}, '거래처'),
         h('dd', {}, valBtn('거래처', shown(run.counterparty.name) ?? '거래처 없음', () => act.editCp(run.id), { act: 'draft-cp', cls: shown(run.counterparty.name) ? '' : 'is-missing' })),
         h('dt', {}, '작성일'),
         h('dd', { 'data-draft-date': run.writeDate ?? '' }, dayText(run.writeDate)),
-        h('dt', {}, '공급가액'),
-        h('dd', {}, byTotal ? h('span', { class: 'sx-val' }, won(run.supply)) : amountBtn(won(run.supply), '')),
-        h('dt', {}, '부가세'),
-        h('dd', { class: 'is-vat' }, vatSeg, h('span', { class: 'sx-val' }, won(run.tax))),
         h('dt', {}, '품목'),
         h('dd', { 'data-draft-item': run.item ?? '' }, valBtn('품목', `${noItem ? '비어 있음' : run.item}`, () => act.editFields(run.id, 'item'), { act: 'fields-edit', cls: noItem ? 'is-missing' : run.itemGuessed ? 'is-guessed' : '' })),
         h('dt', {}, '받는 이메일'),
         h('dd', { 'data-draft-email': run.email.value ?? '' }, valBtn('받는 이메일', run.email.value || '보내지 않아요', () => act.editFields(run.id, 'email'), { act: 'email-edit', cls: run.email.value ? '' : 'is-none' })),
-        h('dt', {}, '합계'),
-        h('dd', { class: 'is-total', 'data-draft-amount': '' }, byTotal ? amountBtn(won(run.total), 'is-total') : h('span', { class: 'sx-val' }, won(run.total))),
       ];
     }
     const editing = act.editingCp === run.id || act.editing === run.id || act.editingFields === run.id;
@@ -664,6 +670,7 @@ export function taskCard(run, act) {
         run.issueDateHeld ? [ISSUE_DATE_HELD_TEXT, { 'data-issue-date-held': '' }] : run.issueDateLate ? [ISSUE_DATE_LATE_TEXT, { 'data-issue-date-late': '' }] : null,
         ...(run.notices ?? []),
       ]),
+      noAmount ? null : vatPick(run, act),
       h('dl', { class: 'sx-kv is-split sx-draft', 'data-draft-fields': '', 'data-draft-edit': act.editingFields === run.id ? '' : null }, ...rows),
       err,
       editing || !(noAmount || noItem) ? null : h('p', { class: 'sx-card-now', 'data-draft-missing': '' }, noAmount ? '합계가 0원이에요. 금액을 눌러 고치면 발급할 수 있어요.' : '품목을 넣으면 발급할 수 있어요.'),
@@ -672,7 +679,7 @@ export function taskCard(run, act) {
         : h(
             'div',
             { class: 'sx-actions' },
-            btn('발급하기', () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare', disabled: noItem || noAmount || !!run.issueDateHeld }),
+            btn(noAmount ? '발급하기' : `${won(run.total)} 발급하기`, () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare', disabled: noItem || noAmount || !!run.issueDateHeld }),
             btn('수정', () => act.editFields(run.id, 'item'), '', { 'data-act': 'draft-edit' }),
             btn('취소', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'cancel' }),
           ),
@@ -980,7 +987,7 @@ export function whereRows(run) {
 /** 발급 끝 카드의 [자세히]: 값만. 홈택스/보관/AI/서버 줄은 넣지 않는다(대표 11-23). */
 export function doneRows(run) {
   if (run.cert) return [['서류', run.cert.name], ['사용 용도', run.cert.inputs.purpose || null], ['제출처', run.cert.inputs.submitTo || null]];
-  return [['공급가', won(run.supply)], ['세액', won(run.tax)], ['품목', run.item || null], ['작성일자', run.writeDate || null], ['받는 메일', run.result.mailTo || null]];
+  return [['공급가액', won(run.supply)], ['부가세', won(run.tax)], ['품목', run.item || null], ['작성일', dayText(run.writeDate)], ['받는 이메일', run.result.mailTo || null]];
 }
 const panelX = (act) => h('button', { type: 'button', class: 'panel-x', 'aria-label': '패널 닫기', onclick: act.closePanel }, icon('close'));
 
@@ -1001,14 +1008,14 @@ export function runPanel(run, act) {
         st === 'done' && r ? ['승인번호', r.approvalNo, { mono: true }] : null,
         run.amend ? ['사유', run.amend.view.label] : null,
         run.amend?.view.original ? ['원래 계산서', `${md(run.amend.view.original.date)}, ${won(run.amend.view.original.total)}`] : null,
-        ['공급자', act.supplier()],
-        ['공급받는자', run.counterparty.name],
+        ['내 사업장', act.supplier()],
+        ['거래처', run.counterparty.name],
         ['사업자번호', fmtBiz(run.counterparty.bizNo), { mono: true }],
         st === 'draft' && !run.amend ? ['부가세', run.vat === 'separate' ? '별도' : '포함'] : null,
-        ['공급가', won(run.supply)],
-        ['세액', won(run.tax)],
+        ['공급가액', won(run.supply)],
+        ['부가세', won(run.tax)],
         ['품목', run.item || null],
-        ['작성일자', run.writeDate],
+        ['작성일', dayText(run.writeDate)],
         ['받는 이메일', run.email.value],
         ['발급 인증', run.auth],
       ];

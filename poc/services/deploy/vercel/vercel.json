@@ -73,6 +73,10 @@
       "destination": "/api/sax?__p=/v1/invoice-mail"
     },
     {
+      "source": "/v1/feedback",
+      "destination": "/api/sax?__p=/v1/feedback"
+    },
+    {
       "source": "/v1/pc-links",
       "destination": "/api/sax?__p=/v1/pc-links"
     },

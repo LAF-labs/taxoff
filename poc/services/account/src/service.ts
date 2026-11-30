@@ -25,7 +25,7 @@ import {
   type Sql,
 } from '@sax/svc-shared';
 import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
-import { PLAN, type DeviceStopHook, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
+import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
 import { certSigOk, entrySigOk, opSigOk, revokeSigOk, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PC_LINK, PC_MOVE, PROFILE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
 import type { KeyEscrow } from './escrow.ts';
@@ -170,6 +170,16 @@ export class AccountService {
   async sendInvoiceMail(m: InvoiceMail): Promise<void> {
     try {
       await this.d.mail.sendInvoice(m);
+    } catch (e) {
+      fail((e as { retryable?: unknown } | null)?.retryable === true ? 'account.mail_unavailable' : 'account.mail_rejected');
+    }
+  }
+
+  /** 의견을 팀 메일로 넘긴다. 글, 사진, 기록은 남기지 않는다. 답장할 수 있게 계정 주소를 같이 적는다. */
+  async sendFeedback(accountId: string, m: Omit<FeedbackMail, 'account'>): Promise<void> {
+    const account = await this.accountEmail(accountId);
+    try {
+      await this.d.mail.sendFeedback({ ...m, account });
     } catch (e) {
       fail((e as { retryable?: unknown } | null)?.retryable === true ? 'account.mail_unavailable' : 'account.mail_rejected');
     }
@@ -1401,18 +1411,46 @@ export class AccountService {
         return 'invalid' as const;
       }
       await q.run('DELETE FROM unlock_codes WHERE unlock_id_hash = $1', [h]);
-      const share = await q.one<{ se: string }>('SELECT se FROM unlock_email_shares WHERE device_id = $1 AND account_id = $2', [requester.deviceId, requester.accountId]);
-      if (!share) return 'off' as const;
-      await this.enqueueNotice(q, requester.accountId, 'email_unlocked', this.now());
-      return share.se;
+      return this.takeUnlockShare(q, requester);
     });
     if (outcome === 'invalid') fail('account.code_invalid');
     if (outcome === 'locked') fail('account.code_locked');
     if (outcome === 'off') fail('account.unlock_email_off');
+    return this.sealUnlockShare(requester.deviceId, tx!, outcome);
+  }
+
+  /**
+   * 방금 이메일 숫자로 로그인한 세션으로 그 PC의 Se를 내준다. 로그아웃한 채 잠긴 PC가 숫자 하나로 로그인하고 연다.
+   * 요청은 그 PC의 기기 키(DPoP)로만 오고, 세션은 같은 계정의 이메일 숫자 세션이며 한 번 쓰면 지운다.
+   */
+  async unlockEmailByLogin(requester: { accountId: string; deviceId: string }, session: string, txPub: string): Promise<{ enc: string; ct: string }> {
+    const tx = fromB64(txPub, 32);
+    if (!tx) fail('request.param_rejected');
+    await this.requireActiveDesktop(this.db, requester);
+    const h = sha256hex(session);
+    const outcome = await this.db.tx(async (q) => {
+      const row = await q.one<{ account_id: string; auth_method: AuthMethod; auth_at: number }>(`SELECT account_id, auth_method, auth_at FROM sessions WHERE token_hash = $1${q.forUpdate}`, [h]);
+      if (!row || row.account_id !== requester.accountId || row.auth_method !== 'email_code' || Number(row.auth_at) + UNLOCK_EMAIL.loginFreshMs <= this.now()) return 'stale' as const;
+      await q.run('DELETE FROM sessions WHERE token_hash = $1', [h]);
+      return this.takeUnlockShare(q, requester);
+    });
+    if (outcome === 'stale') fail('account.unauthorized');
+    if (outcome === 'off') fail('account.unlock_email_off');
+    return this.sealUnlockShare(requester.deviceId, tx!, outcome);
+  }
+
+  private async takeUnlockShare(q: Sql, requester: { accountId: string; deviceId: string }): Promise<string> {
+    const share = await q.one<{ se: string }>('SELECT se FROM unlock_email_shares WHERE device_id = $1 AND account_id = $2', [requester.deviceId, requester.accountId]);
+    if (!share) return 'off';
+    await this.enqueueNotice(q, requester.accountId, 'email_unlocked', this.now());
+    return share.se;
+  }
+
+  private sealUnlockShare(deviceId: string, tx: Uint8Array, share: string): { enc: string; ct: string } {
     this.kickNotices();
-    const se = fromB64(outcome, 32)!;
+    const se = fromB64(share, 32)!;
     try {
-      const out = hpkeSeal(tx!, Buffer.from(UNLOCK_EMAIL_INFO), unlockEmailAad(requester.deviceId, tx!), se);
+      const out = hpkeSeal(tx, Buffer.from(UNLOCK_EMAIL_INFO), unlockEmailAad(deviceId, tx), se);
       this.d.onEvent?.('account.unlock_email_ok');
       return { enc: out.enc.toString('base64'), ct: out.ct.toString('base64') };
     } finally {

@@ -17,11 +17,12 @@ import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { runVersion } from './run-version.ts';
+import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
 import { prepareExistingExports } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
@@ -50,7 +51,7 @@ import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
@@ -150,6 +151,7 @@ const FILES: Record<string, string> = {
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
+  '/shell-feedback.js': 'text/javascript',
 };
 
 let codefPage: () => string | null = () => null;
@@ -318,6 +320,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let businessId: string | null = null;
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
+  let vatDefault: Vat = 'separate';
   const refresh = async () => {
     const ps = (await host.rpc('db.query.profiles.list')) as DbProfile[];
     const b = ps.find((p) => p.kind === 'business');
@@ -331,6 +334,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const latest = (...ds: Array<string | null | undefined>) => ds.reduce<string | null>((m, d) => (d && (!m || d > m) ? d : m), null);
     cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDoc(c.name), sold.get(c.id)) }));
     saleScale = businessId ? ((await host.rpc('db.query.bank.saleScale', { profileId: businessId })) as { count: number; max: number }) : null;
+    vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
     runs.syncAuth();
   };
   const bank = new BankHost({
@@ -352,7 +356,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
   const listDocs = async () => {
@@ -509,6 +513,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   let boardQueued = false;
   let boardGen = 0;
+  // 설정, 말, 폰 어디서 바꿔도 여기로 온다. 폰에서 바꾼 것은 그 연결에 사본이 따로 가므로 다시 보내지 않는다.
+  const setVatDefault = async (vat: Vat, from: 'pc' | 'phone' = 'pc') => {
+    await host.rpc('vatDefault.save', { vat });
+    vatDefault = vat;
+    log.event('main.vat_default', { vat, from });
+    send({ type: 'vat-default', vat });
+    if (from === 'pc') void phoneSess?.refreshCopy?.();
+  };
   const pushBoard = () => {
     if (boardQueued) return;
     boardQueued = true;
@@ -565,6 +577,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     void sendInvoiceMail(run, form, pdf).catch((e) => log.event('main.invoice_mail_failed', { error: (e as Error).message.slice(0, 120) }));
   };
   /** 거래처에 PDF를 붙여 택스오프 메일로 보낸다(대표 결정 2026-11-24). 잠깐 안 된 것이면 30초, 5분 뒤 두 번 더 해 본다. */
+  let lastScreen: Uint8Array | null = null;
   const mailDeps = () => ({
     files: invoiceFiles,
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
@@ -768,6 +781,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       deleteShare: () => c.deleteUnlockShare(d.auth),
       startEmail: () => c.startUnlockEmail(d.auth),
       finishEmail: (x) => c.finishUnlockEmail(d.auth, x),
+      openByLogin: (x) => c.unlockEmailByLogin(d.auth, x),
       putRecovery: (blob) => c.putRecovery(d.auth, blob),
       recovery: () => c.recovery(d.auth),
     };
@@ -1238,7 +1252,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     try {
       await cpBook.setFirstItem(cp.id, r.item);
       await refresh();
-      runs.say(r.id, `이 품목을 ${cp.name} 저장 품목으로 남겼어요`);
+      runs.say(r.id, `이 품목을 ${cp.name} 품목으로 남겼어요`);
       log.event('main.item_kept', { result: 'ok' });
     } catch (e) {
       log.event('main.item_kept', { result: (e as Error).message === 'bad_item_name' ? 'bad_item_name' : 'failed' });
@@ -1424,7 +1438,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
     return remoteKeys;
   };
-  const account = new DesktopAccount({
+  const account: DesktopAccount = new DesktopAccount({
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
     keys: keysOf,
     identity: new RemoteIdentityFile(appPaths(root ?? defaultAppRoot()).userData),
@@ -1438,6 +1452,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       remoteKeys = null;
     },
     onRekey: () => void host.rpc('share.resend').catch(() => undefined),
+    onEmailLogin: (session) => lockHost.openByLogin(session).catch(() => log.event('main.lock_email', { step: 'login', result: 'error' })),
     log: (n, d) => log.event(n, d),
   });
   let linkTimer: ReturnType<typeof setInterval> | null = null;
@@ -1593,6 +1608,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return r.id;
       },
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
@@ -1720,6 +1736,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             approver: () => !!phoneLink?.px(pairId),
             ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend } : {}),
             tel: !!want.tel,
+            ...(want.prefs ? { vatDefault: () => vatDefault } : {}),
             report: want.report,
             reportV2: want.reportV2,
             reportV3: want.reportV3,
@@ -2323,18 +2340,24 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       platform: process.platform,
       loginRequired,
       build: opts.buildBadges ?? [],
+      version: { app: runVersion(app.isPackaged, process.env, () => app.getVersion()), channel: opts.update?.channel ?? null },
       update: updater?.ready() === true,
       past: await pastNow(),
       onboarding: await onbView(),
       phonePaired: pairedPhones() > 0,
       profileEdits: editLog.list(),
       authReopen: !!onb,
+      vatDefault,
     }),
     'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
       profile = p.kind;
       return { profile };
+    },
+    'vatDefault.set': async (p) => {
+      await setVatDefault(p.vat as Vat);
+      return { vatDefault };
     },
     'request.send': async (p) => {
       sendByUser = gesture.within(performance.now(), 2_000);
@@ -2343,6 +2366,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await needLogin();
       const text = String(p.text ?? '').slice(0, 2000);
       const t0 = performance.now();
+      const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
+      if (vatSaid) {
+        await setVatDefault(vatSaid);
+        return { kind: 'say', text: VAT_DEFAULT_SET_TEXT(vatSaid), vatDefault: vatSaid, via: 'l0', note: null, sent: [] };
+      }
       const local = parseRegex(text, runs.counterparties);
       if (profile === 'business' && local.cert) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
       const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
@@ -2399,6 +2427,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const gate = setupGate(to.parsed);
       if (gate) return { ...gate, via, note: to.note, sent };
       return finishReply(interpret(text, vat, profile, runs, to.parsed), via, to.note, sent);
+    },
+    'doc.request': async (p) => {
+      needGesture(3_000);
+      if (!termsOk()) throw new Error('onboarding_terms');
+      await needLogin();
+      const name = String(p.doc);
+      const g24 = g24DocOf(name);
+      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
+      const cert = certDocOf(name);
+      if (!cert) throw new Error('bad_doc');
+      sendByUser = true;
+      const parsed: Parsed = { intent: 'cert', cert: cert.code, counterparties: [], amount: null, vat: null, item: null };
+      return setupGate(parsed) ?? finishReply(interpret(name, null, profile, runs, parsed), 'offline', null, []);
     },
     'run.redraft': (p) => {
       const d = runs.redraft(String(p.id));
@@ -2923,6 +2964,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.security_install_open', { platform: process.platform === 'darwin' ? 1 : 0 });
       return { opened: true };
     },
+    'feedback.capture': async () => {
+      const img = await win.webContents.capturePage();
+      const sized = img.getSize().width > 1600 ? img.resize({ width: 1600 }) : img;
+      lastScreen = new Uint8Array(sized.toJPEG(80));
+      return { preview: sized.resize({ width: 240 }).toDataURL() };
+    },
+    'feedback.send': async (p) => {
+      needGesture(3_000);
+      const note = p.note.trim().slice(0, FEEDBACK_NOTE_MAX);
+      if (!note) throw new Error('bad_note');
+      const result = await sendFeedback(
+        { client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null, device: mailDeps().device, log: (n, d) => log.event(n, d) },
+        { appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), note, shot: p.shot ? lastScreen : null, logs: p.logs ? await recentLogs(paths.logs) : null },
+      );
+      if (result === 'sent') lastScreen = null;
+      return { result };
+    },
     'legal.open': async (p) => {
       needGesture(3_000);
       await openExternalKey(p.doc === 'privacy' ? 'legal.privacy' : 'legal.terms');
@@ -3041,6 +3099,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
     keepChat('me', String(p.text ?? '').slice(0, 2000));
     if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    return reply;
+  };
+  const answerDoc = handlers['doc.request'];
+  handlers['doc.request'] = async (p) => {
+    const reply = (await answerDoc(p)) as { text?: unknown };
+    if (typeof reply.text === 'string') keepChat('app', reply.text);
     return reply;
   };
 

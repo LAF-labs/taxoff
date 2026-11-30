@@ -1,4 +1,4 @@
-import { btn, h, icon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { actions, pickModal } from './shell-ui.js';
 
 const QR_PREFIX = 'data:image/svg+xml;base64,';
@@ -12,7 +12,7 @@ const ERR = {
   'account.device_limit': '이 계정에는 폰을 3대까지 연결할 수 있어요. 아래 목록에서 안 쓰는 폰을 끊은 뒤 다시 해 주세요.',
   account_required: '먼저 로그인해 주세요.',
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요.',
-  gesture_required: '버튼을 한 번 더 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
 };
 export const pairErrText = (c) => (c ? (ERR[c] ?? (c.startsWith('net.') ? '인터넷에 연결되지 않았어요. 연결을 확인하고 다시 해 주세요.' : '잠깐 문제가 생겼어요. [다시 시도]를 눌러 주세요.')) : '');
 
@@ -24,7 +24,7 @@ export const pairTtlText = (expiresAt, now) => `${pairLeft(expiresAt, now)} 안�
 
 export const pairOpen = (v) => !!v && v.step !== 'idle';
 
-function qrImg(src) {
+export function qrImg(src) {
   if (typeof src !== 'string' || !src.startsWith(QR_PREFIX)) return null;
   const i = h('img', { class: 'pair-qr-img', alt: '폰으로 찍을 QR', draggable: 'false' });
   i.src = src;
@@ -42,6 +42,8 @@ function qrTile(v, act, busy) {
 
 const mark = (kind) => h('span', { class: `pair-mk${kind ? ` is-${kind}` : ''}`, 'aria-hidden': 'true' }, icon(kind === 'done' ? 'check' : kind === 'attention' ? 'warn' : 'phone'));
 
+/** 처음 설정의 폰 단계가 지금 보여 줄 화면 */
+export const pairStage = (v, paired) => (v?.step === 'paired' ? 'done' : v?.step === 'awaiting_sas' || v?.step === 'checking' ? 'sas' : pairOnQr(v) ? 'qr' : v?.step === 'failed' ? 'failed' : paired ? 'has' : 'idle');
 export const pairOnQr = (v) => !!v && (v.step === 'opening' || v.step === 'waiting_phone' || (v.step === 'failed' && v.error === 'pair.expired' && !v.phoneName));
 
 export function pairButton(act, busy = false) {
@@ -51,7 +53,7 @@ export const SAS_LEN = 6;
 export const sasDigits = (s) => String(s ?? '').replace(/\D/g, '').slice(0, SAS_LEN);
 export const pairLeftText = (expiresAt, now) => `남은 시간 ${pairLeft(expiresAt, now)}`;
 
-function sasBoxes(act, { disabled, wrong, shake, onFull }) {
+export function sasBoxes(act, { disabled, wrong, shake, onFull }) {
   const boxes = [];
   const code = () => boxes.map((b) => b.value).join('');
   const put = (i, digits) => {

@@ -167,6 +167,9 @@ function fakeCloud() {
     finishUnlockEmail: async () => {
       throw fail('net.not_in_e2e');
     },
+    unlockEmailByLogin: async () => {
+      throw fail('net.not_in_e2e');
+    },
     joinDevice: async () => {},
     keyEscrowPub: async () => {
       throw Object.assign(new Error('escrow'), { code: 'request.not_found' });
@@ -177,6 +180,7 @@ function fakeCloud() {
     releaseIssueLock: async () => {},
     wakePhone: async () => ({ sent: false }),
     sendInvoiceMail: async () => undefined,
+    sendFeedback: async () => undefined,
     putShareRow: async () => ({ seq: 1 }),
     shareRows: async () => ({ rows: [], head: 0, epoch: 0, more: false }),
     shareTasks: async () => [],

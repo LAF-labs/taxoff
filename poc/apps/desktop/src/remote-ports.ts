@@ -26,6 +26,13 @@ export interface InvoiceMailRequest {
   pdf: Uint8Array;
 }
 
+export interface FeedbackRequest {
+  appVersion: string;
+  note: string;
+  shot: Uint8Array | null;
+  logs: string | null;
+}
+
 export interface AccountClient {
   startEmailCode(email: string): Promise<{ loginId: string; expiresInSec: number }>;
   verifyEmailCode(loginId: string, code: string, remember?: boolean): Promise<AccountLogin>;
@@ -77,6 +84,7 @@ export interface AccountClient {
   startUnlockEmail(auth: DeviceAuth): Promise<{ unlockId: string; expiresInSec: number }>;
   /** Tx는 금고의 한 번용 X25519 공개키. 돌아온 {enc, ct}는 HPKE(Tx, Se), info 'SAX-unlock-email-seal-v1' */
   finishUnlockEmail(auth: DeviceAuth, x: { unlockId: string; code: string; Tx: string }): Promise<{ enc: string; ct: string }>;
+  unlockEmailByLogin(auth: DeviceAuth, x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
   keyEscrowPub(session: string): Promise<{ pub: string }>;
   issueLock(auth: DeviceAuth): Promise<{ held: boolean; deviceId: string | null; expiresAt: number | null; mine: boolean }>;
   acquireIssueLock(auth: DeviceAuth): Promise<{ lockId: string; expiresAt: number }>;
@@ -84,6 +92,7 @@ export interface AccountClient {
   releaseIssueLock(auth: DeviceAuth, lockId: string): Promise<void>;
   wakePhone(auth: DeviceAuth, deviceId: string, kind: 'approve' | 'update' | 'unlock'): Promise<{ sent: boolean }>;
   sendInvoiceMail(auth: DeviceAuth, m: InvoiceMailRequest): Promise<void>;
+  sendFeedback(auth: DeviceAuth, m: FeedbackRequest): Promise<void>;
   putShareRow(auth: DeviceAuth, row: ShareRowWire & { taskId?: string }): Promise<{ seq: number }>;
   shareRows(auth: DeviceAuth, after: number): Promise<SharePage>;
   shareTasks(auth: DeviceAuth): Promise<ShareTaskState[]>;

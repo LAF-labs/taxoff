@@ -1,7 +1,7 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountCard, accountErrText, loginScreen } from './shell-account.js';
-import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairTtlText } from './shell-pair.js';
+import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
@@ -10,11 +10,12 @@ import { createBankScreen } from './shell-bank.js';
 import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
+import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -96,7 +97,7 @@ function toast(text) {
 }
 const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (Error: )?/, '');
 const COMMON_ERR = {
-  gesture_required: '버튼을 직접 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
   busy: '처리 중이에요. 잠시 뒤에 다시 해 주세요.',
   throttled: '잠시 뒤 다시 눌러 주세요.',
@@ -121,7 +122,7 @@ const DOC_ERR = {
   worker_failed: '읽는 창을 준비하지 못했어요. 다시 해 주세요', parse_failed: 'PDF를 읽지 못했어요', render_failed: 'PDF 쪽을 그리지 못했어요',
   ocr_failed: '그림 글자를 읽지 못했어요', bad_extract: '읽은 결과를 확인하지 못했어요',
   pick_password_tries: '암호가 5번 틀려 이 파일은 닫았어요. 파일을 다시 골라 주세요.',
-  gesture_required: '잠시 뒤 다시 눌러 주세요.', throttled: '잠시 뒤 다시 눌러 주세요.',
+  throttled: '잠시 뒤 다시 눌러 주세요.',
 };
 const docErr = (e) => human(e, DOC_ERR);
 const DOC_ERR_FIELD = { issued_in_future: 'issuedOn', invalid_issued_on: 'issuedOn', expires_before_issued: 'expiresOn', expires_after_legal_max: 'expiresOn', invalid_expires_on: 'expiresOn', invalid_doc_type: 'docType' };
@@ -238,7 +239,7 @@ const act = {
       openPanel({ kind: 'run', id });
     } catch (e) {
       const c = errText(e);
-      toast(c === 'amend.not_ready' ? '카드의 값을 먼저 확인해 주세요.' : c === 'busy' ? '진행 중인 작업이 끝난 뒤에 시작할 수 있어요' : c === 'item_required' ? '품목이 비어 있어요. 카드의 품목을 눌러 넣고 다시 준비해 주세요.' : c === 'amount_zero' ? '합계가 0원이에요. 카드의 금액을 눌러 고치고 다시 준비해 주세요.' : c === 'issue_date.not_supported' ? '작성일자를 오늘이 아닌 날로 정한 카드는 아직 준비할 수 없어요. 대화로 작성일자를 오늘로 바꿔 주세요.' : c === 'issue_date.out_of_range' ? '이 작성일자로는 발급할 수 없어요. 대화로 작성일자를 다시 정해 주세요.' : c === 'bad_email' ? '받는 이메일 모양이 맞지 않아요. 카드의 받는 이메일을 눌러 고치고 다시 준비해 주세요.' : c === 'chrome.not_installed' ? 'Chrome을 찾지 못했어요. Chrome을 설치한 뒤 다시 눌러 주세요.' : prepareRefusal(c) ?? human(e));
+      toast(c === 'amend.not_ready' ? '카드의 값을 먼저 확인해 주세요.' : c === 'busy' ? '진행 중인 작업이 끝난 뒤에 시작할 수 있어요' : c === 'item_required' ? '품목이 비어 있어요. 카드의 품목을 눌러 넣고 다시 준비해 주세요.' : c === 'amount_zero' ? '합계가 0원이에요. 카드의 금액을 눌러 고치고 다시 준비해 주세요.' : c === 'issue_date.not_supported' ? '작성일을 오늘이 아닌 날로 정한 카드는 아직 준비할 수 없어요. 대화로 작성일을 오늘로 바꿔 주세요.' : c === 'issue_date.out_of_range' ? '이 작성일로는 발급할 수 없어요. 대화로 작성일을 다시 정해 주세요.' : c === 'bad_email' ? '받는 이메일 모양이 맞지 않아요. 카드의 받는 이메일을 눌러 고치고 다시 준비해 주세요.' : c === 'chrome.not_installed' ? 'Chrome을 찾지 못했어요. Chrome을 설치한 뒤 다시 눌러 주세요.' : prepareRefusal(c) ?? human(e));
     }
   },
   amendPick: (id, pick) => amendCall({ id, pick }),
@@ -453,7 +454,16 @@ function renderTitlebar() {
       'div',
       { class: 'tb-profile' },
       h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: () => toggleMenu() }, cur.name, icon('chevron')),
-      state.menu ? h('div', { class: 'menu', role: 'menu', 'aria-label': '프로필' }, h('div', { class: 'menu-label' }, '새 요청에 쓸 프로필'), item('business', `사업자 ${p.business.name}`), p.personal && !p.personal.placeholder ? item('personal', `개인 ${p.personal.name}`) : null) : null,
+      state.menu
+        ? h(
+            'div',
+            { class: 'menu', role: 'menu', 'aria-label': '프로필' },
+            item('business', `사업자 ${p.business.name}`),
+            p.personal && !p.personal.placeholder ? item('personal', `개인 ${p.personal.name}`) : null,
+            h('i', { class: 'menu-sep', role: 'separator' }),
+            h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-act': 'profile-biz', onclick: () => (toggleMenu(false), go('biz')) }, h('span', { class: 'menu-check' }), h('span', {}, '내 사업장 정보')),
+          )
+        : null,
     ),
     state.browser.available ? h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(state.browser.shown), title: state.browser.shown ? '브라우저 패널 작게' : '브라우저 패널 크게', onclick: () => void showBrowser(!state.browser.shown || state.view !== 'chat') }, '홈택스 화면') : null,
     ...(state.boot?.build ?? []).map((t) => h('span', { class: 'mock-badge', 'data-build-badge': '' }, t)),
@@ -607,11 +617,13 @@ const ONB_ERR = {
   name_required: '상호를 넣어 주세요. [고칠게요]에서 채울 수 있어요.',
   no_tasks: '지금 되는 일 중 하나 이상 골라 주세요.',
   stale_step: '이미 답한 질문이에요.',
-  gesture_required: '버튼을 직접 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
 };
 function applyOnb(r) {
+  const was = state.onb?.step;
   if (r.onboarding !== undefined) state.onb = r.onboarding;
+  onbPairStep(was);
   if (r.profiles) state.boot.profiles = r.profiles;
   renderOnboarding();
   renderTitlebar();
@@ -635,6 +647,12 @@ const onbAct = {
   toast,
   legal: (doc) => openLegal(doc),
   rerender: () => renderOnboarding(),
+  pair: () => {
+    const shake = !!state.pairShake;
+    state.pairShake = false;
+    return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
+  },
+  pairStage: () => pairStage(state.pair, state.phonePaired),
   get security() {
     return securityOps;
   },
@@ -667,6 +685,13 @@ function renderOnboarding() {
   target?.focus({ preventScroll: true });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
+/** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
+function onbPairStep(was) {
+  const now = state.onb?.step;
+  if (now === was) return;
+  if (now === 'phone' && !state.phonePaired && !pairOpen(state.pair)) void PAIR_ACT.start();
+  else if (was === 'phone' && pairOpen(state.pair) && !state.pairShown) void pairCall('pair.cancel');
+}
 
 function chromeGuide() {
   if (state.view !== 'chat') go('chat');
@@ -913,7 +938,7 @@ function sendPrompt(text) {
 }
 
 function prepareRefusal(c) {
-  if (c === 'gesture_required') return '버튼 클릭을 확인하지 못했어요. [발급하기]를 한 번 더 눌러 주세요.';
+  if (c === 'gesture_required') return GESTURE_TEXT;
   const m = /^throttled\.rate:(\d{1,3})$/.exec(c);
   if (m) return `너무 빨리 눌렀어요. ${m[1]}초 뒤에 다시 눌러 주세요.`;
   return c === 'throttled' ? '조금 뒤에 다시 눌러 주세요.' : null;
@@ -1018,6 +1043,26 @@ async function ask(text, vat) {
     state.waitEl = null;
     state.sending = false;
   }
+  showReply(r, () => void ask(text, vat));
+}
+
+async function getDoc(name) {
+  if (state.view !== 'chat') await go('chat');
+  if (state.sending) return;
+  state.sending = true;
+  let r;
+  try {
+    r = await call('doc.request', { doc: name });
+  } catch (e) {
+    toast(human(e));
+    return;
+  } finally {
+    state.sending = false;
+  }
+  showReply(r, () => void getDoc(name));
+}
+
+function showReply(r, again) {
   if (r.kind === 'unavailable') {
     const box = h('div', { class: 'sx-app', 'data-intent-unavailable': '' }, h('p', {}, r.text));
     appendThread(box);
@@ -1027,7 +1072,7 @@ async function ask(text, vat) {
       () => {
         if (state.sending) return;
         box.remove();
-        void ask(text, vat);
+        again();
       },
       'sx-btn-primary',
       { 'data-act': 'intent-retry' },
@@ -1061,6 +1106,7 @@ async function ask(text, vat) {
     appendThread(h('div', { class: 'sx-app' }, `${josa(r.doc, '은')} 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
     startG24(r.doc, r.via, r.sent);
   } else {
+    if (r.vatDefault) state.boot.vatDefault = r.vatDefault;
     const box = h('div', { class: 'sx-app' }, h('p', {}, r.text));
     const opts = (r.chips ?? []).map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-ask-chip': r.ask ?? '' } }));
     if (r.addCp?.name) opts.push({ label: `${josa(r.addCp.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.addCp.name), act: 'ask-cp-add', lock: false });
@@ -1157,7 +1203,7 @@ async function handoffCall(method, id) {
     const c = errText(e);
     toast(
       c === 'gesture_required'
-        ? '버튼을 직접 눌러 주세요.'
+        ? GESTURE_TEXT
         : c === 'not_handed_off'
           ? '이미 이어서 진행하고 있어요'
           : c === 'simple.no_complete_button' || c === 'simple.complete_failed'
@@ -1496,7 +1542,7 @@ function paintScreen() {
   };
   if (s.gone) mark('gone', '연결 끊김');
   else if (s.paused) mark('paused', '비밀번호 입력 중');
-  else if (s.frame || (state.browser.embedded && s.url)) mark('live', '직접 조작');
+  else if (s.frame || (state.browser.embedded && s.url)) mark('live', '실시간');
   if (state.browser.embedded) {
     box.dataset.state = s.gone ? 'gone' : s.paused ? 'paused' : 'live';
     if (s.gone) box.replaceChildren(h('p', { class: 'sx-meta' }, '연결 끊김, 브라우저가 닫혔어요'));
@@ -1674,7 +1720,7 @@ function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
   const ex = expiry(e);
-  const again = () => sendPrompt(`${d?.docName ?? e.name} 발급해 줘`);
+  const again = () => getDoc(d?.docName ?? e.name);
   const rf = e.kind === 'cert' ? refreshOf(d) : null;
   const files = d && !d.noFile ? fileBtns(() => act.openDoc(d.id), () => act.revealDoc(d.id), 'doc-') : [];
   const rows =
@@ -1742,7 +1788,7 @@ function docsView() {
     { class: 'ls-pop', 'data-pop': 'doc-get' },
     h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'aria-haspopup': 'menu', 'aria-expanded': String(pop === 'doc-get'), 'data-act': 'doc-get', onclick: () => togglePop('doc-get') }, '서류 발급', icon('chevron')),
     pop === 'doc-get'
-      ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), sendPrompt(`${n} 발급해 줘`)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
+      ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-doc-get': n, onclick: () => (togglePop(null), getDoc(n)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
       : null,
   );
   const importBtn = btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
@@ -1874,7 +1920,7 @@ function cpsView() {
 }
 
 function cpCard(c, due) {
-  const sales = state.cpSales.get(c.id) ?? { monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
+  const sales = state.cpSales.get(c.id) ?? { yearCount: 0, yearTotal: 0, recent: [] };
   const [st, stCls] = cpState(c.status);
   const runOf = (x) => (x.runId ? (state.issued ?? []).find((i) => i.runId === x.runId) : null);
   const docOf = (x) => (x.runId ? (runOf(x)?.documentId ?? state.docs.find((d) => d.runId === x.runId)?.id ?? null) : null);
@@ -1900,7 +1946,7 @@ function cpCard(c, due) {
   return h(
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
-    detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급 ${sales.yearCount}장`, !!stCls),
+    detailHead(c.name, sales.yearCount ? bigWon(sales.yearTotal) : null, stCls ? st : sales.yearCount ? `올해 발급한 ${sales.yearCount}장 합계` : null, !!stCls),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
@@ -1908,21 +1954,27 @@ function cpCard(c, due) {
       ['전화번호', c.phone],
       ['받는 메일', c.email],
       ['품목', c.item],
-      ['이번 달 발급', `${sales.monthCount}건`],
       due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => go('bank') }, bigWon(due.left)), { state: due.late ? 'attention' : null }] : null,
     ].filter((r) => r && r[1])),
     h(
       'div',
       { class: 'pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
-      listGroup('발급한 세금계산서', sales.yearCount ? `올해 ${sales.yearCount}장` : '', true),
+      listGroup('발급한 세금계산서', '', true),
       sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.'),
     ),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
   );
 }
 
-const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '저장 품목은 20개까지예요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 사업자번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요', gesture_required: '버튼을 다시 눌러 주세요' };
+const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '품목은 20개까지 넣을 수 있어요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 거래처 번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요' };
 const CP_ERR_FIELD = { invalid_biz_no: 'bizNo', duplicate_biz_no: 'bizNo', own_biz_no: 'bizNo', name_required: 'name', invalid_email: 'email', bad_item_name: 'item', too_many_items: 'item' };
+
+async function showCp(id) {
+  state.cpChip = 'all';
+  state.cpQ = '';
+  if (state.view !== 'cps') await go('cps');
+  openPanel({ kind: 'cp', id });
+}
 
 function cpEditPanel(c, add = null) {
   const inputs = {
@@ -1961,7 +2013,7 @@ function cpEditPanel(c, add = null) {
       const itemFilled = !!r.item && !!itemIn && !String(itemIn.value).trim();
       if (itemFilled) itemIn.value = r.item;
       for (const i of Object.values(inputs)) fieldError(i, null);
-      say(!r.bizNo ? '등록증에서 읽었어요. 사업자번호는 읽지 못했으니 직접 넣어 주세요' : itemFilled ? '등록증에서 읽었어요. 저장 품목은 등록증의 종목이에요. 발급할 품목과 다르면 고친 뒤 추가해 주세요' : '등록증에서 읽었어요. 맞는지 보고 추가해 주세요', !r.bizNo);
+      say(!r.bizNo ? '등록증에서 읽었어요. 사업자번호는 읽지 못했으니 직접 넣어 주세요' : itemFilled ? '등록증에서 읽었어요. 품목은 등록증의 종목으로 채웠어요. 발급할 품목과 다르면 고친 뒤 추가해 주세요' : '등록증에서 읽었어요. 맞는지 보고 추가해 주세요', !r.bizNo);
     } catch (err) {
       say(human(err, CP_ERR), true);
     } finally {
@@ -1995,8 +2047,14 @@ function cpEditPanel(c, add = null) {
           openPanel({ kind: 'cp', id: r.id });
           toast(c ? '저장했어요' : '거래처를 추가했어요');
         } catch (err) {
+          const same = errText(err) === 'duplicate_biz_no' ? state.cps.find((x) => x.bizNo === bizDigits(no)) : null;
           const at = inputs[CP_ERR_FIELD[errText(err)]];
-          if (at && !at.disabled) fieldError(at, human(err, CP_ERR));
+          if (same) {
+            fieldError(at, `${josa(same.name, '으로')} 이미 있는 번호예요`);
+            msg.replaceChildren(btn(`${same.name} 보기`, () => showCp(same.id), 'sx-btn-text', { 'data-act': 'cp-dup-open' }));
+            msg.className = 'form-msg';
+            msg.hidden = false;
+          } else if (at && !at.disabled) fieldError(at, human(err, CP_ERR));
           else say(human(err, CP_ERR), true);
         } finally {
           saving = false;
@@ -2009,7 +2067,7 @@ function cpEditPanel(c, add = null) {
     field({ label: '대표자', input: inputs.rep }),
     field({ label: '전화번호', input: inputs.phone }),
     field({ label: '받는 이메일', input: inputs.email }),
-    field({ label: '저장 품목', input: inputs.item, help: '발급할 때 품목 후보로 채워요' }),
+    field({ label: '품목', input: inputs.item }),
     msg,
     h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'cp-save' }, c ? '저장' : '추가'), btn('취소', cancel, 'sx-btn-quiet')),
   );
@@ -2195,7 +2253,9 @@ const SETTINGS_TABS = [
   ['lock', '잠금'],
   ['bank', '계좌 연결'],
   ['billing', '구독'],
+  ['general', '일반'],
 ];
+const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
   call,
@@ -2298,8 +2358,10 @@ const LOCK_ACT = {
   emailStart: () => lockCall('lock.emailStart'),
   emailCode: (code) => lockCall('lock.emailCode', { code }),
   recovery: () => lockCall('lock.recoveryEnter'),
+  login: () => openLogin(),
   now: () => Date.now(),
 };
+const lockNeedsLogin = () => !!state.lock?.locked && !state.lock.local && !state.lock.phone && !!state.account && state.account.step !== 'signed_in' && state.account.step !== 'unavailable';
 async function lockCall(m, p = {}) {
   let ok = false;
   try {
@@ -2438,6 +2500,7 @@ async function pairCall(method, params = {}) {
 }
 const PAIR_ACT = {
   open: () => ((state.pairCode = ''), (state.pairShown = true), pairCall('pair.open')),
+  start: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.open')),
   retry: () => ((state.pairCode = ''), pairCall('pair.retry')),
   cancel: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.cancel')),
   submit: (code) => pairCall('pair.submit', { code: String(code).slice(0, 6) }),
@@ -2450,6 +2513,7 @@ function pairRender(prevStep) {
     state.phonePaired = true;
     renderRail();
   }
+  if (state.onb?.step === 'phone' && !state.pairShown) return void renderOnboarding();
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
   if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
@@ -2476,8 +2540,11 @@ async function accountStep(method, params) {
   if (!l || l.busy) return;
   l.busy = true;
   render();
+  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
+  l.resent = false;
   try {
     state.account = await call(method, params);
+    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
     if (method !== 'account.verify') l.draft.code = '';
   } catch (err) {
     state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
@@ -2489,6 +2556,10 @@ async function accountStep(method, params) {
     state.login = null;
     state.account = { ...state.account, error: null };
     toast('로그인했어요. 이 PC가 계정에 등록됐어요');
+    if (state.lock?.locked) {
+      state.lock = await call('lock.view', {});
+      if (state.lock.locked && state.lock.email) return lockCall('lock.emailStart');
+    }
   }
   render();
 }
@@ -2506,6 +2577,7 @@ const loginCtx = () => ({
   screen: state.login.screen,
   draft: state.login.draft,
   busy: state.login.busy,
+  resent: !!state.login.resent,
   now: () => Date.now(),
   onClose: loginGate() ? null : closeLogin,
   gate: loginGate(),
@@ -2570,8 +2642,45 @@ function authCard() {
   ];
 }
 
-const legalRow = () =>
-  h('p', { class: 'onb-links', 'data-legal-row': '' }, btn('이용약관', () => openLegal('terms'), 'sx-btn-quiet', { 'data-legal': 'terms' }), btn('개인정보 처리방침', () => openLegal('privacy'), 'sx-btn-quiet', { 'data-legal': 'privacy' }));
+const linkRow = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-link', onclick, ...attrs }, h('span', {}, label), icon('chevron'));
+const generalBody = () =>
+  h(
+    'div',
+    { class: 'set-body', 'data-set-general': '' },
+    h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '일반')),
+    vatDefaultRow(),
+    h('div', { class: 'sx-card set-links', 'data-legal-row': '' }, linkRow('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), linkRow('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' }), linkRow('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' })),
+    versionLine(),
+  );
+const vatDefaultRow = () => {
+  const cur = state.boot?.vatDefault ?? 'separate';
+  const pick = async (vat) => {
+    try {
+      state.boot.vatDefault = (await call('vatDefault.set', { vat })).vatDefault;
+    } catch (e) {
+      toast(human(e));
+    }
+    render();
+  };
+  return h(
+    'div',
+    { class: 'sx-card set-row', 'data-set-vat': cur },
+    h('span', {}, '세금계산서 금액'),
+    h(
+      'div',
+      { class: 'sx-seg', role: 'group', 'aria-label': '세금계산서 금액' },
+      ...[['separate', '부가세 별도'], ['included', '부가세 포함']].map(([v, label]) =>
+        h('button', { type: 'button', class: cur === v ? 'is-on' : null, 'aria-pressed': String(cur === v), 'data-vat-default': v, onclick: cur === v ? null : () => pick(v) }, label),
+      ),
+    ),
+  );
+};
+const CHANNEL_TEXT = { beta: '베타', hotfix: '긴급 수정판' };
+const versionLine = () => {
+  const v = state.boot?.version;
+  return v?.app ? h('p', { class: 'set-version', 'data-app-version': '' }, [`택스오프 ${v.app}`, CHANNEL_TEXT[v.channel]].filter(Boolean).join(' ')) : null;
+};
+
 function settingsView() {
   return h(
     'section',
@@ -2585,7 +2694,9 @@ function settingsView() {
         return h('button', { type: 'button', class: on ? 'is-on' : null, 'aria-current': on ? 'page' : null, 'data-set-tab': tab, onclick: () => setTab(tab) }, label);
       }),
     ),
-    state.setTab === 'biz'
+    state.setTab === 'general'
+      ? generalBody()
+      : state.setTab === 'biz'
       ? bizBody()
       : state.setTab === 'billing'
       ? billing.view()
@@ -2594,7 +2705,7 @@ function settingsView() {
       : state.setTab === 'lock'
       ? lockSettings(state.lockSet, lockSetAct())
       : state.setTab === 'devices'
-      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow(), legalRow())
+      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
   );
 }
@@ -2667,6 +2778,7 @@ async function go(v) {
     state.boot.profiles = await call('profiles.list').catch(() => state.boot.profiles);
   }
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
+  if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
   void call('shell.view', { chat: v === 'chat' }).catch(() => {});
   const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'] }[v] ?? [];
@@ -2809,11 +2921,23 @@ function renderModal() {
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
   if (locked) {
-    const key = JSON.stringify(state.lock);
     $('#app').inert = true;
+    if (state.login && lockNeedsLogin()) {
+      const a = document.activeElement;
+      const focus = !a || a === document.body || root.contains(a);
+      root.replaceChildren(loginScreen(loginCtx()));
+      const i = focus ? root.querySelector('.acct-code, .acct-email') : null;
+      if (i) {
+        i.focus();
+        if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
+      }
+      return;
+    }
+    const view = { ...state.lock, login: lockNeedsLogin() };
+    const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
     const had = root.firstChild?.dataset?.lock;
-    const el = lockScreen(state.lock, LOCK_ACT);
+    const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
     if (had !== state.lock.step) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
@@ -2835,7 +2959,8 @@ function renderModal() {
   const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
   const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
   if (state.certMenu && !cm) state.certMenu = null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm;
+  const fb = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && !cm ? feedback.modal() : null;
+  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm || !!fb;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
   const shake = pair && !!state.pairShake;
@@ -2845,6 +2970,14 @@ function renderModal() {
     if (root.firstChild !== bk) {
       root.replaceChildren(bk);
       bk.querySelector('[role=dialog]')?.focus();
+    }
+    return;
+  }
+  if (fb) {
+    $('#app').inert = true;
+    if (root.firstChild !== fb) {
+      root.replaceChildren(fb);
+      fb.querySelector('[data-focus]')?.focus();
     }
     return;
   }
@@ -3224,6 +3357,9 @@ window.sax.onEvent((ev) => {
   } else if (ev.type === 'past') {
     if (state.boot) state.boot.past = ev.past;
     if (state.view !== 'chat') render();
+  } else if (ev.type === 'vat-default') {
+    if (state.boot) state.boot.vatDefault = ev.vat;
+    if (state.view === 'settings') render();
   } else if (ev.type === 'docs-reload') {
     const rev = ++state.docsRev;
     void loadRefresh();
@@ -3250,6 +3386,7 @@ function dismissModal() {
   else if (state.updateAsk) closeUpdateAsk();
   else if (state.amendMenu) act.amendMenuToggle(null);
   else if (state.certMenu) act.certMenuToggle(null);
+  else if (feedback.modal()) feedback.close();
   else cancelPassword();
 }
 $('#modal').addEventListener('mousedown', (e) => {

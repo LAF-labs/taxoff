@@ -21,6 +21,8 @@ export interface SummaryLine {
 
 const won = (v: string) => `${v.replace(/^-/, '−').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
 const bizNo = (v: string) => `${v.slice(0, 3)}-${v.slice(3, 5)}-${v.slice(5)}`;
+const dayText = (day: string, todayKst: string) => `${day.slice(0, 4) === todayKst.slice(0, 4) ? '' : `${day.slice(0, 4)}년 `}${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일`;
+const amountParts = (f: Map<string, string>): Piece[] => [{ text: won(f.get('totalAmount')!) }, { text: `공급가액 ${won(f.get('supplyAmount')!)} + 부가세 ${won(f.get('taxAmount')!)}` }];
 
 export const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
 
@@ -89,35 +91,35 @@ export function summarize(req: Pick<GateRequest, 'fields'>, todayKst: string = k
     ['totalAmount', '합계'],
     ['supplyAmount', '합계'],
     ['taxAmount', '합계'],
-    ['counterpartName', '공급받는자'],
-    ['counterpartBizNo', '공급받는자'],
+    ['counterpartName', '거래처'],
+    ['counterpartBizNo', '거래처'],
     ['itemName', '품목'],
-    ['issueDate', '작성일자'],
+    ['issueDate', '작성일'],
   ] as const;
   for (const [k, label] of need) if (!f.get(k)) return { reason: 'missing', label };
   for (const [k, label] of need) if (UNSAFE_CHARS.test(f.get(k)!)) return { reason: 'unsafe', label };
   for (const k of ['totalAmount', 'supplyAmount', 'taxAmount'] as const) if (!(amend ? SIGNED : AMOUNT).test(f.get(k)!)) return { reason: 'unsafe', label: '합계' };
-  if (!/^\d{10}$/.test(f.get('counterpartBizNo')!)) return { reason: 'unsafe', label: '공급받는자' };
+  if (!/^\d{10}$/.test(f.get('counterpartBizNo')!)) return { reason: 'unsafe', label: '거래처' };
   const issueDate = f.get('issueDate')!;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return { reason: 'unsafe', label: '작성일자' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return { reason: 'unsafe', label: '작성일' };
   const count = f.get('itemCount');
   if (count !== undefined && !/^[1-9]\d{0,3}$/.test(count)) return { reason: 'unsafe', label: '품목' };
   const dup = dupState(f);
   if (amend) {
     if (!/^\d{8}-\d{8}-\d{8}$/.test(amend.original)) return { reason: 'unsafe', label: '원래 계산서' };
     return [
-      { label: '합계', amount: true, pieces: [{ text: won(f.get('totalAmount')!) }, { text: `공급가액 ${won(f.get('supplyAmount')!)}, 세액 ${won(f.get('taxAmount')!)}` }], flag: dup?.flag, tone: dup?.tone },
+      { label: '합계', amount: true, pieces: [...amountParts(f)], flag: dup?.flag, tone: dup?.tone },
       { label: '사유', pieces: [{ text: AMEND_LABEL[amend.what] }] },
       { label: '원래 계산서', pieces: [{ text: amend.original }] },
-      { label: '공급받는자', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }] },
-      { label: '작성일자', pieces: [{ text: issueDate }], flag: issueDate !== todayKst ? '오늘 아님' : undefined },
+      { label: '거래처', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }] },
+      { label: '작성일', pieces: [{ text: dayText(issueDate, todayKst) }], flag: issueDate !== todayKst ? '오늘 아님' : undefined },
     ];
   }
   const rows: SummaryLine[] = [
-    { label: '합계', amount: true, pieces: [{ text: won(f.get('totalAmount')!) }, { text: `공급가액 ${won(f.get('supplyAmount')!)}, 세액 ${won(f.get('taxAmount')!)}` }], flag: dup?.flag, tone: dup?.tone },
-    { label: '공급받는자', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }] },
+    { label: '합계', amount: true, pieces: [...amountParts(f)], flag: dup?.flag, tone: dup?.tone },
+    { label: '거래처', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }] },
     { label: '품목', pieces: [{ text: f.get('itemName')!, shrink: true }, ...(count && count !== '1' ? [{ text: `, ${count}개 품목` }] : [])] },
-    { label: '작성일자', pieces: [{ text: issueDate }], flag: issueDate !== todayKst ? '오늘 아님' : undefined },
+    { label: '작성일', pieces: [{ text: dayText(issueDate, todayKst) }], flag: issueDate !== todayKst ? '오늘 아님' : undefined },
   ];
   const email = f.get('counterpartEmail') ?? '';
   if (!email) return [...rows, { label: '받는 이메일', pieces: [{ text: '없음, 메일을 보내지 않아요' }] }];
@@ -140,17 +142,17 @@ export function summarizeAttest(req: Pick<AttestRequest, 'fields' | 'manualCheck
   const f = new Map(req.fields.map((x) => [x.fieldKey, x.value]));
   if (f.size !== req.fields.length) return { reason: 'duplicate' };
   const need = [
-    ['counterpartName', '공급받는자'],
-    ['counterpartBizNo', '공급받는자'],
+    ['counterpartName', '거래처'],
+    ['counterpartBizNo', '거래처'],
     ['totalAmount', '합계'],
   ] as const;
   for (const [k, label] of need) if (!f.get(k)) return { reason: 'missing', label };
   for (const [k, label] of need) if (UNSAFE_CHARS.test(f.get(k)!)) return { reason: 'unsafe', label };
-  if (!/^\d{10}$/.test(f.get('counterpartBizNo')!)) return { reason: 'unsafe', label: '공급받는자' };
+  if (!/^\d{10}$/.test(f.get('counterpartBizNo')!)) return { reason: 'unsafe', label: '거래처' };
   if (!AMOUNT.test(f.get('totalAmount')!)) return { reason: 'unsafe', label: '합계' };
   const lines: SummaryLine[] = [
     { label: '합계', amount: true, pieces: [{ text: won(f.get('totalAmount')!) }], tone: 'attention' },
-    { label: '공급받는자', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }], tone: 'attention' },
+    { label: '거래처', pieces: [{ text: f.get('counterpartName')!, shrink: true }, { text: `, ${bizNo(f.get('counterpartBizNo')!)}` }], tone: 'attention' },
     { label: '', pieces: [{ text: ATTEST_FIXED }], tone: 'attention', note: true },
   ];
   if (req.manualCheck === true) lines.push({ label: '', pieces: [{ text: attestManualText(req.portal) }], tone: 'attention', note: true });

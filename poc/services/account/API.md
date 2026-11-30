@@ -48,6 +48,7 @@
 | `DELETE /v1/unlock-email/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC에서 이메일 풀기를 끈다 |
 | `POST /v1/unlock-email/code` | 기기:devlist(활성 데스크톱) | `{}` | `200 {unlockId, expiresInSec:600}` | 계정 주소로 6자리 메일(`PC 잠금 풀기`). 이 PC에 조각이 없으면 `409 account.unlock_email_off`. 새로 받으면 이 PC의 옛 숫자는 지운다. 기기당 하루 5번 |
 | `POST /v1/unlock-email/verify` | 기기:devlist(숫자를 요청한 그 PC) | `{unlockId, code(6자리), Tx(b64 32B)}` | `200 {enc, ct}` | 맞으면 Se를 `Tx`(금고의 한 번용 X25519 공개키)로 봉인해 준다. `account.code_invalid`(틀림·만료·다른 PC·이미 씀), 5회째 틀리면 `account.code_locked`(숫자 폐기). 성공하면 알림 메일 `email_unlocked`. 기기당 시간당 5번 |
+| `POST /v1/unlock-email/login` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 로그아웃한 채 잠긴 PC가 숫자 하나로 로그인하고 연다. `session`은 같은 계정이 5분 안에 이메일 숫자로 받은 세션이고, 쓰면 지운다. 아니면 `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_email_off`. 성공하면 알림 메일 `email_unlocked`. `verify`와 같은 한도를 쓴다 |
 | `POST /v1/key-escrow/off` | 기기:devlist(활성 데스크톱) | `{op:{op:"escrow.off", account_id, target:"key_escrow", ts}, aikSig}` | `204` | 맡긴 열쇠(ADR-050)를 지우고 다시 맡기지 못하게 한다(결정 10). AIK 계정 작업 서명(`SAX-acct-op-v1`, ts ±5분), 틀리면 `400 account.aik_signature_invalid`. 그 뒤 `PUT /v1/key-escrow`는 `409 account.escrow_off`, `POST /v1/aik`의 `escrow`는 저장하지 않는다 |
 
 - 이메일 풀기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-email-seal-v1`, aad `SHA-256("SAX-unlock-email-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.
@@ -165,6 +166,14 @@ PC 앱이 발급 데이터로 만든 세금계산서 PDF를 거래처 메일로 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|
 | `POST /v1/invoice-mail` | 기기:devlist, 데스크톱만 | `{to, supplierEmail?, supplierName(1~70자), buyerName(~70자), approvalNo(24자리, 8-8-8 하이픈 허용), issueDate(YYYY-MM-DD), total(정수), pdf(base64, 1MiB 이하, %PDF-로 시작)}` | `202 {sent:true}` | `request.param_rejected`(모양, PDF 아님), `account.scope_denied`(폰), `429 policy.rate_limited`(기기당 120통/시, 계정당 300통/일), `422 account.mail_rejected`(SES가 거절, 다시 보내지 않는다), `503 account.mail_unavailable`(잠시 뒤 다시). 본문 상한 1,500,000바이트 |
+
+## 의견 보내기
+
+설정 > 일반 > 의견 보내기. 받은 것을 SES 메일 한 통으로 팀 주소(`FEEDBACK.to`, contact@laf-co.com)에 넘기고 아무것도 저장하지 않는다. 메일 본문은 사장님이 쓴 글과 답장할 계정 이메일, 제목은 `[택스오프 의견] PC|폰 <appVersion>`. 화면 사진과 앱 기록은 사장님이 고른 때만 오고, 앱 기록은 보내는 PC가 사업자번호·주민번호·이메일·긴 토큰을 지운 뒤 보낸다.
+
+| 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
+|---|---|---|---|---|
+| `POST /v1/feedback` | 기기:devlist(PC) 또는 devices(폰) | `{appVersion(1~40자, 영숫자 . ( ) + - 빈칸), note(1~2,000자, 빈칸만은 안 됨), shot?(base64 PNG·JPEG, 1,500,000바이트 이하), logs?(1~200,000자)}` | `202 {sent:true}` | `request.param_rejected`(모양, 사진이 PNG·JPEG 아님), `429 policy.rate_limited`(기기당 5통/시, 계정당 20통/일), `422 account.mail_rejected`, `503 account.mail_unavailable`. 본문 상한 2,400,000바이트 |
 
 ## 계정 공유 기록(ADR-048 결정 5, D07 §10)
 

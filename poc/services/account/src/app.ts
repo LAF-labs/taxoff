@@ -17,7 +17,7 @@ import {
   type Limits,
 } from '@sax/svc-shared';
 import { deviceListSchema, signedCertSchema, signedOpSchema, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
-import { ACCOUNT, DEVICE, INVOICE_MAIL, ISSUE_LOCK, MS, KEY_ESCROW, PC_LINK, PC_MOVE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
+import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, KEY_ESCROW, PC_LINK, PC_MOVE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
 import type { AccountService, AuthMethod, BillingCaller, Session, ShareKind } from './service.ts';
 
@@ -35,7 +35,21 @@ const NAME70 = { type: 'string', minLength: 1, maxLength: 70 } as const;
 
 type InvoiceMailBody = { to: string; supplierEmail?: string; supplierName: string; buyerName: string; approvalNo: string; issueDate: string; total: number; pdf: string };
 
+type FeedbackBody = { appVersion: string; note: string; shot?: string; logs?: string };
+const B64 = '^[A-Za-z0-9+/]+={0,2}$';
+
 const V = {
+  feedback: validator<FeedbackBody>(
+    obj(
+      {
+        appVersion: { type: 'string', pattern: '^[0-9A-Za-z.() +-]{1,40}$' },
+        note: { type: 'string', minLength: 1, maxLength: FEEDBACK.noteMaxChars },
+        shot: { type: 'string', minLength: 8, maxLength: Math.ceil(FEEDBACK.shotMaxBytes / 3) * 4, pattern: B64 },
+        logs: { type: 'string', minLength: 1, maxLength: FEEDBACK.logsMaxChars },
+      },
+      ['appVersion', 'note'],
+    ),
+  ),
   invoiceMail: validator<InvoiceMailBody>(
     obj(
       {
@@ -101,6 +115,7 @@ const V = {
   deviceJoin: validator<{ deviceId: string; deviceList: DeviceList }>(obj({ deviceId: S.uuid4, deviceList: deviceListSchema })),
   recoveryPut: validator<{ blob: string }>(obj({ blob: { type: 'string', minLength: 44, maxLength: Math.ceil(RECOVERY.maxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' } })),
   unlockShare: validator<{ se: string }>(obj({ se: S.b64key32 })),
+  unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
   unlockVerify: validator<{ unlockId: string; code: string; Tx: string }>(obj({ unlockId: S.token, code: { type: 'string', pattern: '^[0-9]{6}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
   shareRowId: validator<{ id: string }>(obj({ id: SHARE_ROW_ID })),
@@ -112,6 +127,14 @@ const V = {
   ),
   bindBiz: validator<{ bizHmac: string; rkOp?: { op: AcctOp; aikSig: string } }>(obj({ bizHmac: S.hex32, rkOp: signedOpSchema }, ['bizHmac'])),
 } as const;
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const imageOf = (bytes: Buffer): { type: 'png' | 'jpeg'; bytes: Buffer } | null => {
+  if (bytes.length > FEEDBACK.shotMaxBytes) return null;
+  if (bytes.subarray(0, 8).equals(PNG_MAGIC)) return { type: 'png', bytes };
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { type: 'jpeg', bytes };
+  return null;
+};
 
 const PLATFORM_ROLE: Record<string, 'desktop' | 'mobile'> = { windows: 'desktop', macos: 'desktop', ios: 'mobile', android: 'mobile' };
 
@@ -502,7 +525,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(204, undefined);
   });
 
-  // 이메일로 PC 잠금 풀기(ADR-061 결정 7). 모두 그 PC의 기기 키로만 부른다. 계정 세션으로는 부를 수 없다(새 PC는 이 길로 열쇠를 받지 못한다)
+  // 이메일로 PC 잠금 풀기(ADR-061 결정 7). 모두 그 PC의 기기 키로만 부른다. 계정 세션만으로는 부를 수 없다(새 PC는 이 길로 열쇠를 받지 못한다)
   r.add('PUT', '/v1/unlock-email/share', async (ctx) => {
     const c = await desktop(ctx);
     await limit(`unlock:p:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.sharePutsPerDeviceHour, MS.H);
@@ -524,6 +547,12 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.unlockVerify(ctx.body);
     await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
     return json(200, await svc.finishUnlockEmail({ accountId: c.acc, deviceId: c.dev }, b.unlockId, b.code, b.Tx));
+  });
+  r.add('POST', '/v1/unlock-email/login', async (ctx) => {
+    const c = await desktop(ctx);
+    const b = V.unlockLogin(ctx.body);
+    await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
+    return json(200, await svc.unlockEmailByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
   });
 
   const issueLock = async (ctx: Ctx) => {
@@ -562,6 +591,23 @@ export function accountRouter(o: AccountAppOpts): Router {
       return json(202, { sent: true });
     },
     { maxBodyBytes: INVOICE_MAIL.bodyMaxBytes },
+  );
+
+  r.add(
+    'POST',
+    '/v1/feedback',
+    async (ctx) => {
+      const c = await deviceMgmt(ctx);
+      const b = V.feedback(ctx.body);
+      if (!b.note.trim()) fail('request.param_rejected');
+      const shot = b.shot === undefined ? null : imageOf(Buffer.from(b.shot, 'base64'));
+      if (b.shot !== undefined && !shot) fail('request.param_rejected');
+      await limit(`feedback:d:${await devSalt.hash(c.dev)}`, FEEDBACK.perDeviceHour, MS.H);
+      await limit(`feedback:a:${await devSalt.hash(c.acc)}`, FEEDBACK.perAccountDay, MS.D);
+      await svc.sendFeedback(c.acc, { from: c.role === 'desktop' ? 'pc' : 'phone', appVersion: b.appVersion, note: b.note, shot, logs: b.logs ?? null });
+      return json(202, { sent: true });
+    },
+    { maxBodyBytes: FEEDBACK.bodyMaxBytes },
   );
 
   const share = async (ctx: Ctx, kind: 'r' | 'w') => {

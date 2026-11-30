@@ -195,6 +195,7 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
     ['DELETE', '/v1/unlock-email/share', 'unlockEmail.shareDelete'],
     ['POST', '/v1/unlock-email/code', 'unlockEmail.code'],
     ['POST', '/v1/unlock-email/verify', 'unlockEmail.verify'],
+    ['POST', '/v1/unlock-email/login', 'unlockEmail.login'],
   ];
 
   it('12개는 메서드·경로 정확히 일치로 열린다(운영·개발 origin)', () => {
@@ -311,6 +312,7 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       deleteUnlockShare: [auth],
       startUnlockEmail: [auth],
       finishUnlockEmail: [auth, { unlockId: 'U'.repeat(43), code: '123456', Tx: 'A'.repeat(43) + '=' }],
+      unlockEmailByLogin: [auth, { session: 'sxs1.' + 'S'.repeat(43), Tx: 'A'.repeat(43) + '=' }],
       keyEscrowPub: ['sxs1.s'],
       issueLock: [auth],
       acquireIssueLock: [auth],
@@ -318,6 +320,7 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       releaseIssueLock: [auth, 'L'.repeat(43)],
       wakePhone: [auth, uuid4(), 'approve'],
       sendInvoiceMail: [auth, { to: 'b@example.com', supplierEmail: null, supplierName: '가나다', buyerName: 'A상사', approvalNo: '20261123-41000012-00000123', issueDate: '2026-11-23', total: 1100, pdf: new TextEncoder().encode('%PDF-1.4') }],
+      sendFeedback: [auth, { appVersion: '0.1.42', note: '느려요', shot: null, logs: null }],
       putShareRow: [auth, { rowId: 'R'.repeat(22), kind: 'issue', epoch: 0, body: 'A'.repeat(728) }],
       shareRows: [auth, 7],
       shareTasks: [auth],

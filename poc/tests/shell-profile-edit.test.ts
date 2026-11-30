@@ -197,6 +197,7 @@ async function onboarded(skipBiz: boolean) {
     { step: 'terms', choice: 'agree' },
     ...(skipBiz ? [{ step: 'welcome', choice: 'later' } as OnbAnswer] : [{ step: 'welcome', choice: 'upload' } as OnbAnswer, { step: 'biz-confirm', choice: 'confirm' } as OnbAnswer]),
     { step: 'auth', choice: 'simple' },
+    { step: 'phone', choice: 'later' },
     { step: 'first', choice: 'later' },
   ]);
   return { ports, flow };

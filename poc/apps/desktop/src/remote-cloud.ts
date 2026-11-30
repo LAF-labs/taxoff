@@ -107,6 +107,12 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     return { authorization: `Bearer ${session}` };
   };
   const authed = async (auth: DeviceAuth, method: CloudMethod, url: string): Promise<Record<string, string>> => ({ ...(await auth(method, url)) });
+  const sealedShare = async (auth: DeviceAuth, url: string, body: Record<string, string>): Promise<{ enc: string; ct: string }> => {
+    const b = await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body });
+    if (!isObj(b) || !str(b.enc, 44) || !B64_KEY32.test(b.enc) || !str(b.ct, 64) || !/^[A-Za-z0-9+/]{64}$/.test(b.ct)) shape();
+    const r = b as { enc: string; ct: string };
+    return { enc: r.enc, ct: r.ct };
+  };
   const bytes = (b: Uint8Array, n: number) => {
     if (!(b instanceof Uint8Array) || b.length !== n) throw new CloudPortError('request.param_rejected');
     return b64url(b);
@@ -319,11 +325,10 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       return { unlockId: r.unlockId, expiresInSec: r.expiresInSec };
     },
     async finishUnlockEmail(auth, x) {
-      const url = `${accountOrigin}/v1/unlock-email/verify`;
-      const b = await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: { unlockId: x.unlockId, code: x.code, Tx: x.Tx } });
-      if (!isObj(b) || !str(b.enc, 44) || !B64_KEY32.test(b.enc) || !str(b.ct, 64) || !/^[A-Za-z0-9+/]{64}$/.test(b.ct)) shape();
-      const r = b as { enc: string; ct: string };
-      return { enc: r.enc, ct: r.ct };
+      return sealedShare(auth, `${accountOrigin}/v1/unlock-email/verify`, { unlockId: x.unlockId, code: x.code, Tx: x.Tx });
+    },
+    async unlockEmailByLogin(auth, x) {
+      return sealedShare(auth, `${accountOrigin}/v1/unlock-email/login`, { session: x.session, Tx: x.Tx });
     },
     async keyEscrowPub(session) {
       const b = await call('GET', `${accountOrigin}/v1/key-escrow/pub`, [200], { headers: bearer(session) });
@@ -409,6 +414,12 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (!(m.pdf instanceof Uint8Array) || !m.pdf.length) throw new CloudPortError('request.param_rejected');
       const url = `${accountOrigin}/v1/invoice-mail`;
       const body = { to: m.to, ...(m.supplierEmail ? { supplierEmail: m.supplierEmail } : {}), supplierName: m.supplierName, buyerName: m.buyerName, approvalNo: m.approvalNo, issueDate: m.issueDate, total: m.total, pdf: Buffer.from(m.pdf).toString('base64') };
+      const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
+      if (!isObj(b) || b.sent !== true) shape();
+    },
+    async sendFeedback(auth, m) {
+      const url = `${accountOrigin}/v1/feedback`;
+      const body = { appVersion: m.appVersion, note: m.note, ...(m.shot ? { shot: Buffer.from(m.shot).toString('base64') } : {}), ...(m.logs ? { logs: m.logs } : {}) };
       const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
       if (!isObj(b) || b.sent !== true) shape();
     },

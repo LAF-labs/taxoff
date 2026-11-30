@@ -1,4 +1,4 @@
-import { btn, h, icon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { stage } from './shell-onboarding.js';
 
 const ERR = {
@@ -17,7 +17,7 @@ const ERR = {
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요',
   'account.keys_unavailable': '금고가 열려 있지 않아요. 앱을 다시 켠 뒤 해 주세요',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요',
-  gesture_required: '버튼을 다시 눌러 주세요',
+  gesture_required: GESTURE_TEXT,
   'account.confirm_click': '[확인]을 눌러 주세요',
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요',
   run_active: '발급이 진행 중이라 지금은 로그아웃할 수 없어요. 끝난 뒤에 해 주세요.',
@@ -203,6 +203,7 @@ export function loginScreen(ctx) {
         codeField(ctx, busy, verify, (c) => (ok.disabled = busy || !/^\d{6}$/.test(c))),
         ok,
         errNote(err === 'gesture_required' ? 'account.confirm_click' : err),
+        ctx.resent ? h('p', { class: 'sx-meta', role: 'status', 'data-acct-resent': '' }, '숫자를 다시 보냈어요') : null,
         codeFoot(v, ctx, busy, () => ctx.sendCode(v.email)),
       ),
     ];

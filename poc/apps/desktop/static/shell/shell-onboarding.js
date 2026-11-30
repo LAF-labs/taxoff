@@ -1,8 +1,9 @@
 import { btn, fmtBiz, h, icon, kv, noteGroup, securityBox } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
+import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
-const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'ready'];
-const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', summary: 'ready', first: 'ready' };
+const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'phone', 'ready'];
+const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', summary: 'ready', phone: 'phone', first: 'ready' };
 const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
 const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
 const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
@@ -65,7 +66,7 @@ const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}�
 export function onboardingView(o, act) {
   const key = o.step === 'terms' ? SCREENS[Math.min(intro, 3)] : (STEP_SCREEN[o.step] ?? 'ready');
   const u = uiFor(o.step);
-  const screenId = `${o.step}:${key}:${u.editing ? 'edit' : ''}`;
+  const screenId = `${o.step}:${key}:${u.editing ? 'edit' : ''}:${key === 'phone' ? (act.pairStage?.() ?? '') : ''}`;
   const still = shown === screenId;
   shown = screenId;
   const { left, right } = SCREEN[key](o, u, act);
@@ -349,6 +350,74 @@ const SCREEN = {
             h('div', {}, ic('doneCircle'), '세금계산서 서명'),
             picked ? h('div', {}, ic('lock'), '비밀번호는 이 PC 금고에') : h('div', {}, ic('phone'), '승인은 휴대폰 앱에서'),
           ),
+        ),
+      ),
+    };
+  },
+
+  phone: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const { view: v, act: pa, busy, shake, paired } = act.pair();
+    const stage = pairStage(v, paired);
+    const name = v?.phoneName || '폰';
+    const later = btn('나중에 할게요', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' });
+    const glow = [h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' })];
+    const devices = () =>
+      h('div', { class: 'onb-art', role: 'img', 'aria-label': 'PC와 폰이 이어졌어요' }, ...glow, h('div', { class: 'pq-done' }, h('span', { class: 'pq-dev' }, ic('pc')), h('span', { class: 'pq-link' }, ic('check')), h('span', { class: 'pq-dev' }, ic('phone'))));
+    if (stage === 'done' || stage === 'has')
+      return {
+        left: [
+          title(stage === 'done' ? '폰과 연결됐어요' : '이 PC에는 이미 폰이 연결돼 있어요'),
+          stage === 'done' ? line(v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급을 승인하고, 영수증을 찍어 보낼 수 있어요.`) : null,
+          cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'next' })),
+        ].filter(Boolean),
+        right: devices(),
+      };
+    if (stage === 'sas') {
+      const checking = v.step === 'checking';
+      const submit = (c) => !busy && !checking && sasDigits(c).length === SAS_LEN && pa.submit(sasDigits(c));
+      const wrong = (v.error === 'pair.sas_wrong' || v.error === 'pair.sas_shape') && !pa.codeOf();
+      const msg = v.error
+        ? h('p', { class: 'pq-meta is-err', role: 'alert', 'data-pair-error': v.error }, v.error === 'pair.sas_wrong' ? `숫자가 달라요. 폰 화면을 다시 보고 넣어 주세요.${v.triesLeft ? ` ${v.triesLeft}번 더 넣을 수 있어요.` : ''}` : pairErrText(v.error))
+        : h('p', { class: 'pq-meta' }, checking ? '폰과 맞춰 보는 중이에요…' : '다 넣으면 바로 확인해요. ', checking || !v.expiresAt ? null : h('span', { 'data-pair-left': String(v.expiresAt) }, pairLeftText(v.expiresAt)));
+      return {
+        left: [
+          title('폰에 뜬 6자리를', '넣어 주세요'),
+          line(`${name} 화면에 뜬 숫자예요.`),
+          sasBoxes(pa, { disabled: checking || busy, wrong, shake: wrong && shake, onFull: submit }),
+          msg,
+          cta(btn(checking ? '확인하는 중…' : '연결', () => submit(pa.codeOf()), 'sx-btn-primary', { 'data-act': 'pair-submit', disabled: busy || checking }), btn('취소', pa.retry, 'sx-btn-quiet', { 'data-act': 'pair-cancel', disabled: busy })),
+        ],
+        right: h('div', { class: 'onb-art', role: 'img', 'aria-label': '폰 화면에 6자리 숫자가 떠 있어요' }, ...glow, h('div', { class: 'pq-phone' }, h('b', {}, 'PC 화면에 이 숫자를 넣어 주세요'), h('div', { class: 'pq-sas', 'aria-hidden': 'true' }, '••• •••'), h('span', {}, '이 숫자는 PC 화면에만 넣어 주세요. 전화나 문자로 묻는 사람에게는 알려 주지 마세요.'))),
+      };
+    }
+    if (stage === 'failed')
+      return {
+        left: [
+          title('연결이 멈췄어요'),
+          line(v.error === 'pair.expired' ? '6자리는 QR을 띄운 뒤 2분 안에 넣어야 해요.' : pairErrText(v.error)),
+          cta(btn('새 QR로 다시', pa.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }), later),
+        ],
+        right: devices(),
+      };
+    const expired = v?.step === 'failed';
+    const qr = v?.step === 'waiting_phone' ? qrImg(v.qr) : null;
+    return {
+      left: [
+        title('폰과 연결해요'),
+        line('폰에서 발급을 승인하고, 영수증을 찍어 이 PC로 보낼 수 있어요.'),
+        h('ol', { class: 'pq-steps' }, ...['폰에서 택스오프를 열어요', '오른쪽 QR을 폰으로 비춰요', '폰에 뜬 6자리를 여기에 넣어요'].map((t, i) => h('li', {}, h('span', { class: 'pq-n', 'aria-hidden': 'true' }, String(i + 1)), h('span', {}, t)))),
+        h('div', {}, cta(stage === 'idle' ? btn('QR 띄우기', () => void pa.start(), 'sx-btn-primary', { 'data-act': 'pair-start', disabled: busy }) : null, later), h('p', { class: 'pq-meta' }, '폰에 택스오프가 없으면 App Store에서 받아 주세요.')),
+      ],
+      right: h(
+        'div',
+        { class: 'onb-art is-form', 'data-pair': v?.step ?? 'idle' },
+        ...glow,
+        h(
+          'div',
+          { class: 'pq-card' },
+          qr ? h('div', { class: 'pq-qr' }, qr) : h('div', { class: 'pq-qr is-empty' }, expired ? btn('새 QR', pa.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }) : stage === 'qr' || busy ? h('span', { class: 'pair-spin', 'aria-hidden': 'true' }) : null),
+          expired ? h('span', { class: 'pq-ttl' }, 'QR 시간이 지났어요') : qr && v.expiresAt ? h('span', { class: 'pq-ttl', 'data-pair-ttl': String(v.expiresAt) }, pairTtlText(v.expiresAt)) : null,
         ),
       ),
     };
