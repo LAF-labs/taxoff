@@ -6,8 +6,9 @@ export type LedgerState = 'armed' | 'dispatched' | 'committed' | 'not_committed'
 /**
  * signal: 무장 뒤 클릭 직전에 차단 신호가 걸려 누르지 않았다(D03 §7).
  * attested: 증언 바에서 사람이 "실행되지 않았다"고 증언했다(ADR-021 결정 5, 저널 gate.attested).
+ * sale_list: 발급한 다음 날 이후 받은 매출 목록에 그 건이 없었다(ADR-027 결정 4 개정).
  */
-export type NotCommittedReason = 'pre_dispatch_mismatch' | 'identity_mismatch' | 'payload_mismatch' | 'signal' | 'verify' | 'attested';
+export type NotCommittedReason = 'pre_dispatch_mismatch' | 'identity_mismatch' | 'payload_mismatch' | 'signal' | 'verify' | 'attested' | 'sale_list';
 /** committed의 사유. 실행 중 verify 판정은 사유가 없다(null). reverify: 재시작 뒤 새 프로세스가 발급목록 조회로 in_doubt를 committed로 확정했다(run.reverify). */
 export type CommittedReason = 'reverify' | 'sale_list';
 

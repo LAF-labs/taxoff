@@ -7,7 +7,7 @@ import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen } from './shell-bank.js';
-import { createReportScreen } from './shell-report.js';
+import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
@@ -55,6 +55,7 @@ const state = {
   docQ: '',
   docSort: 'recent',
   docSel: null,
+  docChecking: false,
   cpQ: '',
   cpSort: 'recent',
   cpChip: 'all',
@@ -1622,7 +1623,7 @@ const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' 
 function docRow(e, on) {
   const ex = expiry(e);
   const flag = e.doc?.vault?.needsUser || e.issued?.kind === 'unsure';
-  const sub = [e.kind === 'mine' ? '직접 올림' : e.issuer, mdKo(e.on), flag ? '확인 필요' : ex?.soon ? ex.text : null, e.doc?.profile === 'personal' ? '개인' : null].filter(Boolean).join(', ');
+  const sub = [e.kind === 'mine' ? '직접 올림' : e.issuer, mdKo(e.on), flag ? (e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요') : ex?.soon ? ex.text : null, e.doc?.profile === 'personal' ? '개인' : null].filter(Boolean).join(', ');
   return h(
     'button',
     {
@@ -1645,7 +1646,7 @@ function docRow(e, on) {
 function docStatus(e) {
   const x = e.issued;
   const ex = expiry(e);
-  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: '발급됐는지 확인이 필요해요.', warn: true };
+  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요.' : '발급됐는지 확인하고 있어요.', warn: true };
   if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
@@ -1655,6 +1656,22 @@ function docStatus(e) {
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
   if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
   return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 발급했어요.`, warn: false };
+}
+
+async function checkUnsure(x) {
+  if (state.docChecking) return;
+  state.docChecking = true;
+  render();
+  const result = await call('bank.reportSync', {}).then((r) => r?.result ?? 'failed', () => 'failed');
+  state.issued = await call('issued.list').then((rows) => (Array.isArray(rows) ? rows : state.issued), () => state.issued);
+  state.docChecking = false;
+  const kind = (state.issued ?? []).find((r) => r.runId === x.runId)?.kind;
+  const what = `${x.who ?? ''} ${wonText(x.total)} 세금계산서는`;
+  if (kind === 'not_issued') toast(`${what} 발급되지 않았어요. 필요하면 다시 발급해 주세요.`);
+  else if (kind === 'issued') toast(`${what} 발급된 것으로 확인했어요.`);
+  else if (result === 'done' || result === 'not_due') toast('아직 확인하지 못했어요. 앱이 계속 확인할게요.');
+  else toast(SYNC_ERR[result] ?? SYNC_ERR.failed);
+  if (state.view === 'docs') render();
 }
 
 function docDetail(e) {
@@ -1683,7 +1700,8 @@ function docDetail(e) {
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
         ];
   let acts;
-  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  if (e.kind === 'tax' && x?.kind === 'unsure') acts = [btn(state.docChecking ? '확인하는 중' : '지금 확인', () => void checkUnsure(x), 'sx-btn-primary', { 'data-act': 'doc-check', disabled: state.docChecking ? true : null })];
+  else if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
   else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
@@ -3108,6 +3126,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
     reportUi.onSync(ev.sync);
+    if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
     return renderRail();
   }
   // 장부가 바뀌면 열려 있는 돈 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다
