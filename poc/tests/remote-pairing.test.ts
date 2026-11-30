@@ -55,13 +55,19 @@ describe('페어링 정상 흐름', () => {
     assert.match(deriveSas(h), /^\d{6}$/);
   });
 
-  it('24시간 안에 등록된 PC면 PAIR_OK 검사 뒤(저장 전) 전면 경고 표시', async () => {
-    const desk = await mockDesktop(Date.now() - 2 * 3_600_000);
-    const w = await pairWorld({ desk });
+  it('원래 PC가 있는 계정에 24시간 안에 생긴 PC면 PAIR_OK 검사 뒤(저장 전) 경고, 처음 설치한 PC는 경고 없음', async () => {
+    const first = await mockDesktop(Date.now() - 2 * 3_600_000);
+    const w = await pairWorld({ desk: first });
     const { qr } = w.pc.offer();
     assert.ok(w.mob.scan(qr));
     assert.equal(w.mob.newDesktopWarning, false, '스캔만으로는 알 수 없다(서버 목록을 받지 않는다)');
-    const w2 = await pairWorld({ desk });
+    const w1 = await pairWorld({ desk: first });
+    await pairOnce(w1);
+    assert.equal(w1.mob.newDesktopWarning, false);
+
+    const old = { deviceId: randomUUID(), role: 'desktop' as const, noisePub: ed25519Keygen().publicKey, signPub: ed25519Keygen().publicKey, registeredAt: Date.now() - 40 * DAY };
+    const added = { ...first, deviceList: await addDevice(first.keys.aik, first.deviceList, old) };
+    const w2 = await pairWorld({ desk: added });
     await pairOnce(w2);
     assert.equal(w2.mob.newDesktopWarning, true);
   });

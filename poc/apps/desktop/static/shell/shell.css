@@ -816,6 +816,8 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .pair-m-line.is-err { color: var(--attention); font-weight: 500; }
 .pair-m-ttl { margin: -8px 0 0; font-size: 12px; line-height: 18px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .pair-modal .modal-acts { margin-top: 4px; }
+.pair-modal.is-qr { max-width: 560px; text-align: left; }
+.pair-modal.is-qr .pair-m-hd { justify-items: start; }
 @media (max-width: 480px) { .sas-box { width: 40px; height: 50px; font-size: 22px; line-height: 50px; } .sas-boxes { gap: 6px; } }
 
 /* 계좌 연결(설정, shell-bank-auto.js): 한 카드에 한 단계. 머리 15/600 + 작은 글, 고르는 것은 큰 칸, 안내는 맨 아래 작은 글 */
