@@ -391,6 +391,12 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-nav button { height: 36px; text-align: left; padding: 0 12px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-2); font-size: 14px; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
 .set-nav button:hover { color: var(--ink); background: var(--surface-tint); }
 .set-nav button.is-on { background: var(--surface-tint); color: var(--ink); font-weight: 600; }
+.set-links { padding: 4px 20px; gap: 0; }
+.set-link { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.set-link + .set-link { border-top: 1px solid var(--line); }
+.set-link svg { width: 16px; height: 16px; color: var(--ink-3); transform: rotate(-90deg); }
+.set-link:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.set-version { margin: 24px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .set-body { flex: 1 1 480px; min-width: 0; max-width: 640px; display: flex; flex-direction: column; gap: var(--space-4); }
 .set-body > .rs-waiting { align-self: flex-end; }
 .set-intro { display: grid; gap: 2px; }

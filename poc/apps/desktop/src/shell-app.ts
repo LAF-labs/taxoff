@@ -2245,6 +2245,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       platform: process.platform,
       loginRequired,
       build: opts.buildBadges ?? [],
+      version: { app: runVersion(app.isPackaged, process.env, () => app.getVersion()), channel: opts.update?.channel ?? null },
       update: updater?.ready() === true,
       past: await pastNow(),
       onboarding: await onbView(),

@@ -2189,6 +2189,7 @@ const SETTINGS_TABS = [
   ['lock', '잠금'],
   ['bank', '계좌 연결'],
   ['billing', '구독'],
+  ['general', '일반'],
 ];
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
@@ -2560,8 +2561,21 @@ function authCard() {
   ];
 }
 
-const legalRow = () =>
-  h('p', { class: 'onb-links', 'data-legal-row': '' }, btn('이용약관', () => openLegal('terms'), 'sx-btn-quiet', { 'data-legal': 'terms' }), btn('개인정보 처리방침', () => openLegal('privacy'), 'sx-btn-quiet', { 'data-legal': 'privacy' }));
+const linkRow = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-link', onclick, ...attrs }, h('span', {}, label), icon('chevron'));
+const generalBody = () =>
+  h(
+    'div',
+    { class: 'set-body', 'data-set-general': '' },
+    h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '일반')),
+    h('div', { class: 'sx-card set-links', 'data-legal-row': '' }, linkRow('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), linkRow('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
+    versionLine(),
+  );
+const CHANNEL_TEXT = { beta: '베타', hotfix: '긴급 수정판' };
+const versionLine = () => {
+  const v = state.boot?.version;
+  return v?.app ? h('p', { class: 'set-version', 'data-app-version': '' }, [`택스오프 ${v.app}`, CHANNEL_TEXT[v.channel]].filter(Boolean).join(' ')) : null;
+};
+
 function settingsView() {
   return h(
     'section',
@@ -2575,7 +2589,9 @@ function settingsView() {
         return h('button', { type: 'button', class: on ? 'is-on' : null, 'aria-current': on ? 'page' : null, 'data-set-tab': tab, onclick: () => setTab(tab) }, label);
       }),
     ),
-    state.setTab === 'biz'
+    state.setTab === 'general'
+      ? generalBody()
+      : state.setTab === 'biz'
       ? bizBody()
       : state.setTab === 'billing'
       ? billing.view()
@@ -2584,7 +2600,7 @@ function settingsView() {
       : state.setTab === 'lock'
       ? lockSettings(state.lockSet, lockSetAct())
       : state.setTab === 'devices'
-      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결'), h('p', { class: 'sx-body-sm is-muted' }, '계정에 연결한 PC와 폰을 보고 끊어요. PC와 폰은 3대씩 연결할 수 있어요.')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, signOut), ...devices.view(), deletionRow(), legalRow())
+      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결'), h('p', { class: 'sx-body-sm is-muted' }, '계정에 연결한 PC와 폰을 보고 끊어요. PC와 폰은 3대씩 연결할 수 있어요.')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, signOut), ...devices.view(), deletionRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증'), h('p', { class: 'sx-body-sm is-muted' }, '세금계산서를 발급할 때 쓰는 인증이에요.')), authCard()),
   );
 }
