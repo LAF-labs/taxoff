@@ -2291,6 +2291,8 @@ const LOCK_ACT = {
   emailStart: () => lockCall('lock.emailStart'),
   emailCode: (code) => lockCall('lock.emailCode', { code }),
   recovery: () => lockCall('lock.recoveryEnter'),
+  resetStart: () => lockCall('lock.resetStart'),
+  resetCode: (code) => lockCall('lock.resetCode', { code }),
   login: () => openLogin(),
   now: () => Date.now(),
 };

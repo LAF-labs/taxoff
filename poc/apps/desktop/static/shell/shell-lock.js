@@ -15,7 +15,7 @@ const textBtn = (label, onClick, act) => btn(label, onClick, 'sx-btn-quiet', { '
  * @param {{ openLocal: Function, askPhone: Function, step: Function, emailStart: Function, emailCode: Function, recovery: Function, now: () => number }} act
  */
 export function lockScreen(v, act) {
-  const other = v.email || v.recovery ? textBtn('다른 방법', () => act.step('other'), 'lock-other') : null;
+  const other = v.email || v.recovery || v.reset ? textBtn('다른 방법', () => act.step('other'), 'lock-other') : null;
   const links = (...kids) => h('div', { class: 'lk-links' }, ...kids.filter(Boolean));
   const back = v.local ? textBtn('뒤로', () => act.step('start'), 'lock-back') : null;
   let body;
@@ -37,6 +37,7 @@ export function lockScreen(v, act) {
         [
           v.email ? { label: [h('b', {}, '이메일로 열기'), h('span', {}, '메일로 온 숫자 6자리를 넣어요')], act: 'lock-email', lock: false, onPick: () => act.emailStart() } : null,
           v.recovery ? { label: [h('b', {}, '복구 코드로 열기'), h('span', {}, '적어 둔 코드를 넣어요')], act: 'lock-recovery', lock: false, onPick: () => act.recovery() } : null,
+          v.reset ? { label: [h('b', {}, '잠금 초기화'), h('span', {}, '어느 것으로도 열 수 없을 때')], act: 'lock-reset', lock: false, onPick: () => act.step('reset') } : null,
         ].filter(Boolean),
         { class: 'sx-replies lk-replies' },
       ),
@@ -46,10 +47,25 @@ export function lockScreen(v, act) {
   else if (v.step === 'email_code')
     body = [
       head('메일로 온 숫자 6자리', v.email),
-      codeCells(v, act),
+      codeCells(v, (code) => act.emailCode(code)),
       wrongLine(v),
       v.resent ? h('p', { class: 'lk-sub', role: 'status', 'data-lock-resent': '' }, '숫자를 다시 보냈어요') : null,
       h('div', { class: 'lk-links' }, textBtn('다시 받기', () => act.emailStart(), 'lock-email-again'), textBtn('뒤로', () => act.step('other'), 'lock-back')),
+    ];
+  else if (v.step === 'reset')
+    body = [
+      head('이 PC 잠금을 초기화할까요?', ['이 PC에 기억한 인증서, 홈택스, 은행 비밀번호를 지워요.', h('br'), '거래처, 발급 기록, 문서함은 그대로예요.']),
+      col(wide('메일 숫자 받고 초기화', () => act.resetStart(), 'sx-btn-primary', 'lock-reset-start', v.busy)),
+      wrongLine(v),
+      textBtn('뒤로', () => act.step('other'), 'lock-back'),
+    ];
+  else if (v.step === 'reset_code')
+    body = [
+      head('메일로 온 숫자 6자리', v.email ?? '숫자가 맞으면 바로 초기화해요'),
+      codeCells(v, (code) => act.resetCode(code)),
+      wrongLine(v),
+      v.resent ? h('p', { class: 'lk-sub', role: 'status', 'data-lock-resent': '' }, '숫자를 다시 보냈어요') : null,
+      h('div', { class: 'lk-links' }, textBtn('다시 받기', () => act.resetStart(), 'lock-reset-again'), textBtn('뒤로', () => act.step('reset'), 'lock-back')),
     ];
   else
     body = [
@@ -73,7 +89,7 @@ const WRONG = {
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err sx-body-sm', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
 
-function codeCells(v, act) {
+function codeCells(v, onFull) {
   let code = '';
   const cells = h('div', { class: 'acct-cells lk-cells', 'aria-hidden': 'true' }, ...Array.from({ length: 6 }, (_, i) => h('span', { class: `acct-cell${i === 0 ? ' is-at' : ''}` })));
   const input = h('input', { class: 'acct-code-in lock-code', inputmode: 'numeric', autocomplete: 'one-time-code', 'aria-label': '숫자 6자리' });
@@ -84,9 +100,9 @@ function codeCells(v, act) {
       c.textContent = code[k] ?? '';
       c.classList.toggle('is-at', k === Math.min(code.length, 5));
     });
-    if (code.length === 6 && !v.busy) act.emailCode(code);
+    if (code.length === 6 && !v.busy) onFull(code);
   });
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && code.length === 6 && !v.busy && act.emailCode(code));
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && code.length === 6 && !v.busy && onFull(code));
   return h('div', { class: 'acct-code-box lk-code' }, cells, input);
 }
 
