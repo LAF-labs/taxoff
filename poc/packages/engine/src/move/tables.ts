@@ -105,6 +105,7 @@ export const MOVED: readonly MovedTable[] = [
   { table: 'cash_receipts', refs: { profile_id: 'profile', sync_id: 'hometax_sync' }, match: [['profile_id', 'side', 'day', 'approval_no', 'canceled']] },
   { table: 'card_sales', refs: { profile_id: 'profile', sync_id: 'hometax_sync' }, match: [['profile_id', 'month', 'issuer']] },
   { table: 'validity_rules', match: [['doc_type']] },
+  { table: 'chat_messages', autoSeq: { col: 'seq', self: [] }, order: 'seq', match: [['at', 'side', 'text']] },
 ];
 
 /** 설정 중 사업자에 딸린 것만 옮긴다. 열쇠 안의 사업자 ID를 새 PC의 것으로 바꾼다. */

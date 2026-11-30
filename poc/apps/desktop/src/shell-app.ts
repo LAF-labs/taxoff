@@ -453,6 +453,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!text.trim()) return;
     host.rpc('chat.append', { side, text, at: Date.now() }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
   };
+  const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
     if (ev.type === 'say') keepChat('app', ev.text);
     if (!win.isDestroyed()) wc.send(IPC.event, ev);
@@ -2190,70 +2191,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     progress: (sync) => send({ type: 'report-sync', sync }),
   });
   if (screenOpenedEarly) void reportSync.screenOpened();
-  const answerRequest = async (p: { text?: unknown; vat?: unknown }) => {
-    sendByUser = gesture.within(performance.now(), 2_000);
-    const vat = p.vat === 'separate' || p.vat === 'included' ? (p.vat as Vat) : null;
-    if (!termsOk()) throw new Error('onboarding_terms');
-    await needLogin();
-    const text = String(p.text ?? '').slice(0, 2000);
-    const t0 = performance.now();
-    const local = parseRegex(text, runs.counterparties);
-    if (profile === 'business' && local.cert) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
-    const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
-    if (packFor) return { kind: 'pack', pack: await pack.make(packFor), via: 'l0', note: null, sent: [] };
-    const g24Ask = local.intent === 'resident_copy' || local.intent === 'resident_abstract';
-    if (profile === 'business' && (!fixture || opts.agent) && !g24Ask) {
-      if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
-      if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
-      const mark = gwSeq;
-      agentCreated = [];
-      const r = await agent.turn(text);
-      const sent = sentFromGateway(gwIssuedSince(mark));
-      for (const run of agentCreated) {
-        run.interp = 'model';
-        run.sent = sent;
-      }
-      if (agentCreated.length) pushBoard();
-      const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-      if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) autoPrepare(run.id);
-      log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
-      if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
-      if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-      type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' }>;
-      const show = r.show.flatMap((x): Shown[] => {
-        if (x.type !== 'card') return [x];
-        const run = runs.get(x.runId);
-        return run ? [{ type: 'card', run }] : [];
-      });
-      const missing: SetupItem[] = r.setup ? [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])] : [];
-      return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
-    }
-    if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
-    if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
-    if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
-    const mark = gwSeq;
-    const r = await intent.resolve(text);
-    log.event('main.interpret', { path: r.route ? `engine.${r.route.via}` : `unavailable.${r.fallback ?? 'none'}`, outcome: r.route?.outcome ?? 'unavailable', ms: Math.round(performance.now() - t0) });
-    if (!r.route) return { kind: 'unavailable', text: INTENT_UNAVAILABLE_TEXT, retry: true, via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
-    const via = 'model';
-    if (r.route.outcome === 'unknown' && !answersPending(local, runs, text)) {
-      const c = await chatReply.respond(text);
-      const sent = sentFromGateway(gwIssuedSince(mark));
-      log.event('main.chat', 'reply' in c ? { result: 'ok', kind: c.reply.kind, filtered: c.reply.filtered ?? 'none', suggest: c.reply.suggest.length } : { result: c.error });
-      if ('error' in c) return { kind: 'unavailable', ...CHAT_ERROR_TEXT[c.error], via, note: null, sent };
-      runs.pending.asked = null;
-      return { kind: 'chat', text: c.reply.reply, suggest: suggestChips(c.reply.suggest), filtered: c.reply.filtered, via, note: null, sent };
-    }
-    const sent = sentFromGateway(gwIssuedSince(mark));
-    const to = routed(r.route, local);
-    if ('say' in to) {
-      runs.pending.asked = null;
-      return { kind: 'say', text: to.say, via, note: null, sent };
-    }
-    const gate = setupGate(to.parsed);
-    if (gate) return { ...gate, via, note: to.note, sent };
-    return finishReply(interpret(text, vat, profile, runs, to.parsed), via, to.note, sent);
-  };
   const handlers: ShellHandlers = {
     'bankAuto.status': () => bankAutoH['bankAuto.status'](),
     'bankAuto.certs': () => bankAutoH['bankAuto.certs'](),
@@ -2291,7 +2228,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profile,
       counterparties: cps,
       docs: await listDocs(),
-      chat: (await host.rpc('chat.page', { before: null, limit: CHAT_PAGE })) as ChatLogPage,
+      chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       platform: process.platform,
       loginRequired,
@@ -2302,17 +2239,75 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profileEdits: editLog.list(),
       authReopen: !!onb,
     }),
-    'chat.history': async (p) => (await host.rpc('chat.page', { before: p.before, limit: CHAT_PAGE })) as ChatLogPage,
+    'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
       profile = p.kind;
       return { profile };
     },
     'request.send': async (p) => {
-      const reply = await answerRequest(p);
-      keepChat('me', String(p.text ?? '').slice(0, 2000));
-      if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && 'text' in reply && typeof reply.text === 'string') keepChat('app', reply.text);
-      return reply;
+      sendByUser = gesture.within(performance.now(), 2_000);
+      const vat = p.vat === 'separate' || p.vat === 'included' ? (p.vat as Vat) : null;
+      if (!termsOk()) throw new Error('onboarding_terms');
+      await needLogin();
+      const text = String(p.text ?? '').slice(0, 2000);
+      const t0 = performance.now();
+      const local = parseRegex(text, runs.counterparties);
+      if (profile === 'business' && local.cert) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
+      const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
+      if (packFor) return { kind: 'pack', pack: await pack.make(packFor), via: 'l0', note: null, sent: [] };
+      const g24Ask = local.intent === 'resident_copy' || local.intent === 'resident_abstract';
+      if (profile === 'business' && (!fixture || opts.agent) && !g24Ask) {
+        if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
+        if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
+        const mark = gwSeq;
+        agentCreated = [];
+        const r = await agent.turn(text);
+        const sent = sentFromGateway(gwIssuedSince(mark));
+        for (const run of agentCreated) {
+          run.interp = 'model';
+          run.sent = sent;
+        }
+        if (agentCreated.length) pushBoard();
+        const batched = runs.makeBatch(agentCreated.map((x) => x.id));
+        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) autoPrepare(run.id);
+        log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
+        if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
+        if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' }>;
+        const show = r.show.flatMap((x): Shown[] => {
+          if (x.type !== 'card') return [x];
+          const run = runs.get(x.runId);
+          return run ? [{ type: 'card', run }] : [];
+        });
+        const missing: SetupItem[] = r.setup ? [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])] : [];
+        return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
+      }
+      if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
+      if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
+      if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
+      const mark = gwSeq;
+      const r = await intent.resolve(text);
+      log.event('main.interpret', { path: r.route ? `engine.${r.route.via}` : `unavailable.${r.fallback ?? 'none'}`, outcome: r.route?.outcome ?? 'unavailable', ms: Math.round(performance.now() - t0) });
+      if (!r.route) return { kind: 'unavailable', text: INTENT_UNAVAILABLE_TEXT, retry: true, via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
+      const via = 'model';
+      if (r.route.outcome === 'unknown' && !answersPending(local, runs, text)) {
+        const c = await chatReply.respond(text);
+        const sent = sentFromGateway(gwIssuedSince(mark));
+        log.event('main.chat', 'reply' in c ? { result: 'ok', kind: c.reply.kind, filtered: c.reply.filtered ?? 'none', suggest: c.reply.suggest.length } : { result: c.error });
+        if ('error' in c) return { kind: 'unavailable', ...CHAT_ERROR_TEXT[c.error], via, note: null, sent };
+        runs.pending.asked = null;
+        return { kind: 'chat', text: c.reply.reply, suggest: suggestChips(c.reply.suggest), filtered: c.reply.filtered, via, note: null, sent };
+      }
+      const sent = sentFromGateway(gwIssuedSince(mark));
+      const to = routed(r.route, local);
+      if ('say' in to) {
+        runs.pending.asked = null;
+        return { kind: 'say', text: to.say, via, note: null, sent };
+      }
+      const gate = setupGate(to.parsed);
+      if (gate) return { ...gate, via, note: to.note, sent };
+      return finishReply(interpret(text, vat, profile, runs, to.parsed), via, to.note, sent);
     },
     'run.redraft': (p) => {
       const d = runs.redraft(String(p.id));
@@ -2943,6 +2938,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       clipboard.writeText(String(p.text ?? '').slice(0, 200));
       return {};
     },
+  };
+  const answerRequest = handlers['request.send'];
+  handlers['request.send'] = async (p) => {
+    const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
+    keepChat('me', String(p.text ?? '').slice(0, 2000));
+    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    return reply;
   };
 
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
