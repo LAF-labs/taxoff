@@ -2,7 +2,7 @@
 // 값은 main이 엔진 리포트 조회(db.query.bank.report)로 준 것을 그대로 그린다. 합계와 판정은 엔진 몫이다.
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
-import { bigWon, btn, h, icon, josa, kv, num } from './shell-views.js';
+import { bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
 import { selectInput, textInput } from './fields.js';
 import { actions, listModal, modal, pickModal } from './shell-ui.js';
 
@@ -552,13 +552,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     );
   }
 
-  const shortWon = (v) => {
-    const a = Math.abs(v);
-    const unit = a >= 1e12 ? [1e12, '조'] : a >= 1e8 ? [1e8, '억'] : [1e4, '만'];
-    const n = v / unit[0];
-    return `${(Math.abs(n) >= 100 || unit[1] === '만' ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('en-US')}${unit[1]}원`;
-  };
-
   /** 눈금 간격: 1, 2, 2.5, 5, 10 x 10^n 가운데 다섯 칸 안에 드는 가장 작은 것 */
   const niceStep = (max) => {
     const raw = max / 5;
@@ -566,7 +559,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const n = raw / mag;
     return Math.max(10_000, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag);
   };
-  const tickText = (v) => (v ? shortWon(v).replace(/원$/, '') : '0');
+  const tickText = (v) => (v ? shortWon(v).replace(/([만억조])원$/, '$1') : '0');
 
   function chart(d) {
     const H = 168;
@@ -614,7 +607,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const amt = (m, l) => (future(m) ? null : l.amount);
     const row = (sw, label, vals) =>
       h('div', { class: 'rp-trow' }, h('span', { class: 'k' }, sw, label), ...vals.map((v, i) => h('span', { class: d.series[i].month === onM ? 'is-on' : null }, v)));
-    const tableCell = (v) => (v === null ? '-' : shortWon(v).replace(/원$/, ''));
+    const tableCell = (v) => (v === null ? '-' : tickText(v));
     const table = sized(
       h(
         'div',

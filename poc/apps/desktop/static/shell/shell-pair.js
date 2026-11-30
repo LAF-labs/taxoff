@@ -45,7 +45,7 @@ const mark = (kind) => h('span', { class: `pair-mk${kind ? ` is-${kind}` : ''}`,
 export const pairOnQr = (v) => !!v && (v.step === 'opening' || v.step === 'waiting_phone' || (v.step === 'failed' && v.error === 'pair.expired' && !v.phoneName));
 
 export function pairButton(act, busy = false) {
-  return h('div', { class: 'sx-actions', 'data-pair': 'idle' }, btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }), h('span', { class: 'sx-meta' }, 'QR이 뜨면 폰으로 찍어요.'));
+  return h('div', { class: 'sx-actions', 'data-pair': 'idle' }, btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }));
 }
 export const SAS_LEN = 6;
 export const sasDigits = (s) => String(s ?? '').replace(/\D/g, '').slice(0, SAS_LEN);
