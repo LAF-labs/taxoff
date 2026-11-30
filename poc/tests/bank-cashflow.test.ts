@@ -102,7 +102,7 @@ describe('현금흐름 지표(11 §3.4, 순수 함수)', () => {
       receipts: [{ day: '2026-10-11', amount: 33_000, merchantBizNo: '1234567890' }, { day: '2026-10-15', amount: 7_000, merchantBizNo: null }],
       payroll: [{ month: '2026-10', gross: 3_000_000, net: 2_700_000 }],
     }));
-    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null });
+    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null, cardSalesKnown: false });
   });
 
   it('지금 모습: 잔액, 앞으로 30일(기한 정해진 것만, 기한 지난 받을 돈은 넣지 않음), 묵은 받을 돈', () => {

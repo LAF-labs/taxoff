@@ -813,10 +813,9 @@ export class BankService {
         // 받은 구간의 줄을 통째로 바꾼다(같은 날을 다시 받으면 새 회차가 이긴다, 결정 10)
         new CardRepo(this.db).replaceRange({ runId, profileId: pid, rangeFrom: from, rangeTo: to, completedAt: at }, ok);
         out.created = ok.length;
-      } else {
-        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달의 값으로 바꾼다
-        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, month, issuer) DO UPDATE SET count = excluded.count, amount = excluded.amount, sync_id = excluded.sync_id');
-        const had = this.db.prepare('SELECT 1 FROM card_sales WHERE profile_id = ? AND month = ? AND issuer = ?').pluck();
+      } else if (!code) {
+        // 카드 매출은 카드사별 달 합계다. 받은 구간이 덮은 달은 이번 회차 값으로 통째로 바꾼다(같은 달, 같은 카드사 줄은 더한다)
+        const sums = new Map<string, { month: string; issuer: string; count: number; amount: number }>();
         for (const raw of rows) {
           const month = typeof raw.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw.month) && raw.month >= from.slice(0, 7) && raw.month <= to.slice(0, 7) ? raw.month : null;
           const issuer = text(raw.issuer, 40);
@@ -826,9 +825,17 @@ export class BankService {
             out.skipped++;
             continue;
           }
-          const existed = !!had.get(pid, month, issuer);
-          put.run(pid, month, issuer, count, amount, syncId);
-          if (existed) out.merged++;
+          const k = `${month} ${issuer}`;
+          const cur = sums.get(k) ?? sums.set(k, { month, issuer, count: 0, amount: 0 }).get(k)!;
+          cur.count += count;
+          cur.amount += amount;
+        }
+        const had = new Set((this.db.prepare('SELECT month, issuer FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').all(pid, from.slice(0, 7), to.slice(0, 7)) as Array<{ month: string; issuer: string }>).map((r) => `${r.month} ${r.issuer}`));
+        this.db.prepare('DELETE FROM card_sales WHERE profile_id = ? AND month BETWEEN ? AND ?').run(pid, from.slice(0, 7), to.slice(0, 7));
+        const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const [k, r] of sums) {
+          put.run(pid, r.month, r.issuer, r.count, r.amount, syncId);
+          if (had.has(k)) out.merged++;
           else out.created++;
         }
       }
