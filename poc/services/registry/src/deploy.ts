@@ -94,7 +94,7 @@ export function registryCronFunction(rawEnv: NodeJS.ProcessEnv = process.env, de
     const b = await get();
     if (!b) return reply(res, 503, { error: 'registry.unavailable' });
     const report = await b.resign();
-    const rejected = [report.revoked_keys, report.status, report.policy, ...Object.values(report.index), ...Object.values(report.release)].some((x) => x.startsWith('rejected:'));
-    return reply(res, rejected ? 500 : 200, { ok: !rejected, ...report });
+    const failed = [report.revoked_keys, report.status, report.policy, ...Object.values(report.index), ...Object.values(report.release)].some((x) => x.startsWith('rejected:')) || report.status === 'missing' || report.policy === 'missing';
+    return reply(res, failed ? 500 : 200, { ok: !failed, ...report });
   };
 }
