@@ -168,7 +168,10 @@ describe('잠금 열쇠(LockKeyStore)', () => {
     const wrapper = new MemoryWrapper();
     const { s, create, items } = setup({ wrapper });
     await create();
-    const se = await s.setEmail();
+    const se = await s.prepareEmail();
+    assert.equal((await s.state()).email, false, '서버가 조각을 받기 전에는 이메일 사본으로 잠그지 않는다');
+    assert.equal(await s.commitEmail(), true);
+    assert.equal((await s.state()).emailConfirmed, true);
     await s.lock();
     assert.deepEqual(await s.unlockEmail(new Uint8Array(32)), { ok: false, reason: 'wrong' });
     const stolen = new MemoryItemStore();
@@ -179,8 +182,17 @@ describe('잠금 열쇠(LockKeyStore)', () => {
     assert.equal(r.ok, true);
     assert.equal(r.nextShare?.length, 32);
     await s.lock();
-    assert.equal((await s.unlockEmail(se)).ok, false);
-    assert.equal((await s.unlockEmail(r.nextShare!)).ok, true);
+    const again = await s.unlockEmail(se);
+    assert.equal(again.ok, true, '새 조각을 서버가 받기 전에는 쓰던 조각으로 열린다');
+    await s.lock();
+    const viaNext = await s.unlockEmail(again.nextShare!);
+    assert.equal(viaNext.ok, true, '서버가 받고 답이 닿지 않은 새 조각으로도 열린다');
+    await s.lock();
+    assert.equal((await s.unlockEmail(se)).ok, false, '새 조각으로 열린 뒤에는 옛 조각이 통하지 않는다');
+    assert.equal(await s.commitEmail(), true);
+    await s.lock();
+    assert.equal((await s.unlockEmail(again.nextShare!)).ok, false);
+    assert.equal((await s.unlockEmail(viaNext.nextShare!)).ok, true);
   });
 
   it('복구 코드로 연 계정 열쇠로 열리고, 5번 틀리면 1시간 막는다', async () => {
@@ -201,7 +213,8 @@ describe('잠금 열쇠(LockKeyStore)', () => {
     await create();
     await s.addPhone(p.id, p.uxPub);
     await s.setLocal(true);
-    await s.setEmail();
+    await s.prepareEmail();
+    await s.commitEmail();
     await s.setRecovery(new Uint8Array(randomBytes(32)));
     const kek = new Uint8Array(randomBytes(32));
     const wrapped = await s.wrapKek(kek, 'cert/business');
@@ -236,7 +249,8 @@ describe('잠금 열쇠: 첫 사본, 계정 신원, 이메일 숫자, 복구 코
     await create();
     await s.setLocal(true);
     await s.addPhone(p.id, p.uxPub);
-    await s.setEmail();
+    await s.prepareEmail();
+    await s.commitEmail();
     assert.equal(await s.setIdentity(PC, aik), 'same');
     assert.equal(await s.setIdentity('pc-device-2', new Uint8Array(randomBytes(32))), 'replaced');
     const st = await s.state();
@@ -255,7 +269,8 @@ describe('잠금 열쇠: 첫 사본, 계정 신원, 이메일 숫자, 복구 코
   it('이메일 숫자: 서버가 이 PC와 한 번용 키에 묶어 봉인한 Se로만 열린다', async () => {
     const { s, create } = setup();
     await create();
-    const se = await s.setEmail();
+    const se = await s.prepareEmail();
+    await s.commitEmail();
     await s.lock();
     const tx = s.emailBegin();
     const other = hpkeSealBase(tx, enc.encode(UNLOCK_EMAIL_SEAL_INFO), unlockEmailSealAad('pc-other', tx), se);
