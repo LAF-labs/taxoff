@@ -1629,3 +1629,15 @@ section[data-view="report"] .rp-card { padding: 0; border-radius: 0; background:
 section[data-view="report"] .rp-grid2, section[data-view="report"] .rp-grid3 { gap: 40px; }
 section[data-view="report"] .rp-table { padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--surface-tint) 50%, transparent); }
 section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--surface-tint) 50%, transparent); }
+.bank-screen > .pg-col { max-width: 960px; }
+.bank-list.pg-list { display: flex; }
+.bank-list .pg-rows { margin: 0; }
+.pg-detail > .bank-card { padding: 0; border-radius: 0; background: none; position: static; }
+.pg-acts .bank-basis { align-self: center; color: var(--ink-3); font-size: 14px; line-height: 20px; }
+.pg-acts .bank-basis.is-attention { color: var(--attention); font-weight: 600; }
+.bank-done { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bank-cp-lines { display: flex; flex-direction: column; }
+.bank-cp-lines .pg-group { margin-inline: 0; }
+.bank-cp-lines .pg-row { padding-inline: 0; border-radius: 0; }
+.bank-cp-lines .pg-row:hover { background: none; }
+.bank-cp-lines .pg-row:hover .pg-row-name { text-decoration: underline; }
