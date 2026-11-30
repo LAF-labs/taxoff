@@ -15,7 +15,7 @@ import { decodeSxp } from './core/sxp.ts';
 import { policyFreshness, type PolicyFreshness } from './core/policy.ts';
 import type { Manifest, Policy, Signature } from './core/types.ts';
 import type { BundleOutcomes } from './core/validate.ts';
-import { INSTANT_CERTS } from './cert.ts';
+import { INSTANT_CERTS } from '@sax/chat-core';
 
 /** 앱에 핀 고정한 키 한 세대(tests/fixtures/registry/trust.json·services/registry TrustRoot·@sax/updater TrustRoot와 같은 모양). 값 = Ed25519 공개키 32바이트 표준 base64. */
 export interface TrustPin {

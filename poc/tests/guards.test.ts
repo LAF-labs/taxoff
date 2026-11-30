@@ -175,7 +175,7 @@ describe('정적·구성 경계', () => {
     assert.ok(Array.isArray(lines));
     assert.deepEqual(lines.map((l) => l.label), ['합계', '공급받는자', '품목', '작성일자', '받는 이메일'], '금액 먼저, 되읽은 값 전체(결정 7)');
     assert.equal(lines.filter((l) => !l.amount).length, CARD_ROWS['H-01'], '값 줄 수는 서류 종류별 표 그대로');
-    assert.equal(lines[1]!.flag, '처음 거래');
+    assert.equal(lines[1]!.flag, undefined, '처음 거래처여도 표시하지 않는다(ADR-074)');
     assert.deepEqual([lines[0]!.amount, ...lines[0]!.pieces.map((p) => p.text)], [true, '3,630,000원', '공급가액 3,300,000원, 세액 330,000원']);
     assert.equal(lines[2]!.pieces.map((p) => p.text).join(''), '경영 컨설팅');
     assert.equal((summarize(base({ itemCount: '3' }), '2026-11-03') as SummaryLine[])[2]!.pieces.map((p) => p.text).join(''), '경영 컨설팅, 3개 품목');
@@ -195,7 +195,7 @@ describe('정적·구성 경계', () => {
     assert.deepEqual(summarize(base({}, [{ fieldKey: 'counterpartName', value: 'B상사' }])), { reason: 'duplicate' });
     assert.equal(overflowLine(lines, 600), null);
     assert.equal(overflowLine(lines, 420), '안내', '비가역 한 줄도 폭 어림에 든다');
-    const long = summarize(base({ counterpartEmail: 'a@회사이름이긴곳.한국', '$first.email': 'true', totalAmount: '1100000000', supplyAmount: '1000000000', taxAmount: '100000000' }), '2026-11-03') as SummaryLine[];
+    const long = summarize(base({ counterpartEmail: 'a@회사이름이아주아주아주긴곳.한국', totalAmount: '1100000000', supplyAmount: '1000000000', taxAmount: '100000000' }), '2026-11-03') as SummaryLine[];
     assert.equal(overflowLine(long, barBounds(1280, 820).width), '받는 이메일');
     assert.equal(overflowLine(long, barBounds(1280, 820, true).width), null);
     assert.equal(overflowLine(summarize(base({ '$dup.businessKey': 'committed' })) as SummaryLine[], 600, gateText(ACTION_TEXT)), null, '중복 경고(표시·동작 글자)도 대화 열 폭에 들어간다');

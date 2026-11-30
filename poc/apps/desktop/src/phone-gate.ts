@@ -79,6 +79,8 @@ export interface GateSink {
 interface PhoneGatePorts {
   px: (pairId: string) => { pub: Uint8Array; hw: PxHw; deviceId: string } | null;
   tracked: (shellRunId: string) => { pairId: string; runId: string } | null;
+  adopt?: (shellRunId: string) => { pairId: string; runId: string } | null;
+  release?: (shellRunId: string) => void;
   poke: (shellRunId: string) => void;
   approvals: Pick<ApprovalLog, 'put'>;
   now?: () => number;
@@ -116,6 +118,7 @@ interface OpenGate {
   sent: boolean;
   wakes: number;
   again: unknown;
+  fromPc: boolean;
 }
 
 type AnswerResult =
@@ -168,13 +171,19 @@ export class PhoneGate {
   }
 
   async offer(shellRunId: string, req: GateRequest, on: GateHandlers): Promise<boolean> {
-    const t = this.#o.tracked(shellRunId);
+    const tracked = this.#o.tracked(shellRunId);
+    const t = tracked ?? (remotePresenceRefusal(req) ? null : (this.#o.adopt?.(shellRunId) ?? null));
     if (!t) return false;
-    const g: OpenGate = { shellRunId, req, pairId: t.pairId, runId: t.runId, reqId: ulid(this.#now()), on, refusal: null, pending: null, badSigs: 0, sent: false, wakes: 0, again: null };
+    const g: OpenGate = { shellRunId, req, pairId: t.pairId, runId: t.runId, reqId: ulid(this.#now()), on, refusal: null, pending: null, badSigs: 0, sent: false, wakes: 0, again: null, fromPc: !tracked };
     const prev = this.#open.get(shellRunId);
     if (prev) this.#stopAgain(prev);
-    this.#open.set(shellRunId, g);
     g.refusal = this.#refusal(g);
+    if (g.refusal && g.fromPc) {
+      this.#o.release?.(shellRunId);
+      this.#log(g.refusal);
+      return false;
+    }
+    this.#open.set(shellRunId, g);
     if (g.refusal) this.#log(g.refusal);
     else {
       this.#send(g);
@@ -249,14 +258,24 @@ export class PhoneGate {
 
   refresh(pairId: string, body: GateRefreshBody): void {
     const g = [...this.#open.values()].find((x) => x.pairId === pairId && x.reqId === body.reqId && x.runId === body.runId);
-    if (!g || g.refusal) return;
+    if (!g) return this.#gone(pairId, body);
+    if (g.refusal) return;
     this.#send(g);
+  }
+
+  #gone(pairId: string, body: GateRefreshBody): void {
+    try {
+      this.#sinks.get(pairId)?.send('gate.resolved', { runId: body.runId, reqId: body.reqId, by: 'stopped' });
+    } catch {
+      this.#log('resolved_send_failed');
+    }
   }
 
   close(shellRunId: string, gateReqId?: string, by: GateResolvedBy = 'pc'): void {
     const g = this.#open.get(shellRunId);
     if (!g || (gateReqId !== undefined && g.req.reqId !== gateReqId)) return;
     this.#drop(g);
+    if (g.fromPc) this.#o.release?.(shellRunId);
     if (g.sent) this.#resolved(g, by);
   }
 
