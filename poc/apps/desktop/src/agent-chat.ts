@@ -1,4 +1,4 @@
-import { amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
+import { OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, vatNet } from '@sax/engine';
 import { TurnRecorder } from '@sax/engine';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -153,7 +153,7 @@ export interface AgentChatPorts {
   now?: () => number;
 }
 
-type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
+type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact';
 interface TableRow {
   date: string;
   counterparty: string;
@@ -180,6 +180,8 @@ interface Result {
   book?: InvoiceBook;
   vat?: Record<VatField, string | number | null>;
   sources?: { list: TableSource[]; month: string; asOf: string | null };
+  compareTo?: number | null;
+  contact?: Record<ContactField, string>;
 }
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
@@ -209,11 +211,18 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   invoice_amend: 'drafting',
   open_screen: 'reading',
   cert_draft: 'drafting',
+  official_contact: 'reading',
 };
 
 
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
 const validAmount = (n: number) => Number.isInteger(n) && n > 0 && n <= AMOUNT_MAX;
+
+const compareText = (total: number | null, said: number | null): string | null => {
+  if (total === null || said === null) return null;
+  if (total === said) return '말씀하신 금액과 같아요';
+  return `말씀하신 ${won(said)}보다 ${won(Math.abs(total - said))} ${total > said ? '많아요' : '적어요'}`;
+};
 
 export const tableRow = (x: IssuedRow): TableRow => {
   const amend = x.amendOf ? '수정분' : amendStateText(x.amend);
@@ -378,8 +387,13 @@ export class AgentChat {
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(book.total.amount ?? 0)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null } });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(book.total.amount ?? 0)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, compareTo: call.compareTo });
         return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
+      }
+      case 'official_contact': {
+        const ref = this.ref('r');
+        s.results.set(ref, { kind: 'contact', title: OFFICIAL_CONTACTS[call.org].name, rows: [], contact: OFFICIAL_CONTACTS[call.org] });
+        return { ref, status: 'ok', fields: null, needs: null };
       }
       case 'vat_summary': {
         const v = await (this.ports.vat?.() ?? null);
@@ -618,6 +632,8 @@ export class AgentChat {
     if (path.startsWith('cash.')) return res?.cash ? res.cash[CASH_KEY[path.slice(5) as CashField]] : null;
     if (path.startsWith('vat.')) return res?.vat?.[path.slice(4) as VatField] ?? null;
     if (path === 'book.total') return res?.book?.total.amount ?? null;
+    if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
+    if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
     const rows = res && !res.cash && !res.vat ? res.rows : undefined;
     if (!rows) return null;
     if (path === 'count') return rows.length;
@@ -658,6 +674,7 @@ export class AgentChat {
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
+      if (res?.kind === 'contact') continue;
       if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
