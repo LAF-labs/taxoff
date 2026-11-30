@@ -355,6 +355,10 @@ export class RunService extends EventEmitter {
     const intentId = ulid();
     const inputsHash = sha256hex(jcs({ playbookId: p.playbookId, inputs }));
     const businessKey = certBusinessKey({ playbookId: p.playbookId, bizNo: profile.bizNo, day: kstDay(this.rate.clock().now), inputs });
+    if (site.portal.kind === 'gov24' && this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates.includes('committed')) {
+      this.d.log.event('run.cert_already_issued_today', { playbook: p.playbookId });
+      throw new RunEnd('failed', 'cert.already_issued_today');
+    }
     const a = this.launch({
       runId: p.runId, intentId, inputsHash, irPkg, playbookId: files.manifest.id, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
       issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey },
