@@ -121,7 +121,6 @@ const PARTNER_RECENT = 8;
 
 export interface PartnerSales {
   counterpartyId: string;
-  monthCount: number;
   yearCount: number;
   yearTotal: number;
   recent: Array<{ id: string; runId: string | null; day: string; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
@@ -977,8 +976,7 @@ export class BankService {
     const by = new Map<string, PartnerSales>();
     for (const v of invoices) {
       if (v.kind !== 'sale' || v.counterpartyKey.includes(':')) continue;
-      const cur = by.get(v.counterpartyKey) ?? { counterpartyId: v.counterpartyKey, monthCount: 0, yearCount: 0, yearTotal: 0, recent: [] };
-      if (v.writtenOn.startsWith(today.slice(0, 7))) cur.monthCount++;
+      const cur = by.get(v.counterpartyKey) ?? { counterpartyId: v.counterpartyKey, yearCount: 0, yearTotal: 0, recent: [] };
       if (v.writtenOn.startsWith(today.slice(0, 4))) {
         cur.yearCount++;
         cur.yearTotal += v.total;

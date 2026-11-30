@@ -93,6 +93,17 @@ export const INVOICE_MAIL = {
   perDeviceHour: 120,
 } as const;
 
+/** 의견 보내기. 메일로 팀에 넘기고 저장하지 않는다. 화면 사진은 PNG·JPEG, 앱 기록은 보낸 기기가 거른 글 */
+export const FEEDBACK = {
+  to: 'contact@laf-co.com',
+  noteMaxChars: 2000,
+  shotMaxBytes: 1_500_000,
+  logsMaxChars: 200_000,
+  bodyMaxBytes: 2_400_000,
+  perDeviceHour: 5,
+  perAccountDay: 20,
+} as const;
+
 /** 계정 공유 기록(ADR-048 결정 5, D07 §10). 값은 @sax/remote share.ts와 같아야 한다(시험이 대조한다). */
 export const SHARE = {
   kinds: ['issue', 'party', 'self', 'money', 'task', 'task_result'],

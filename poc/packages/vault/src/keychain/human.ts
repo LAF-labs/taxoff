@@ -124,6 +124,7 @@ export class HumanSecretVault implements SlotKeks {
     this.lock.opened(r.scope);
     await this.migrateLegacy().catch(() => this.log.event('vault.kek_migrate_failed', { why: 'index' }));
     await this.lk.ensureLocal().catch(() => this.log.event('vault.lock_local_failed'));
+    await this.lk.ensureDevice().catch(() => this.log.event('vault.lock_device_failed'));
     return r;
   }
 

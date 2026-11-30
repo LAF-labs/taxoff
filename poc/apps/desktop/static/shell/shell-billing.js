@@ -1,4 +1,4 @@
-import { btn, h, kv } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, kv } from './shell-views.js';
 
 const ERR = {
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
@@ -6,7 +6,7 @@ const ERR = {
   'account.refund_unavailable': '청약철회 기간(결제 후 7일)이 지났거나 환불할 결제가 없어요.',
   'account.refund_failed': '환불을 처리하지 못했어요. 잠시 뒤 다시 해 주세요. 계속 안 되면 contact@laf-co.com으로 알려 주세요.',
   'account.billing_unavailable': '지금은 구독을 받을 수 없어요. 잠시 뒤 다시 해 주세요.',
-  gesture_required: '버튼을 다시 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요.',
 };
 export const billingErrText = (code) => ERR[code] ?? (String(code).startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' : '잠시 뒤에 다시 해 주세요.');
