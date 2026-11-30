@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <title>택스오프</title>
-<meta name="description" content="말 한 줄로 세금계산서를 발급하는 Mac 앱">
+<meta name="description" content="말 한마디로 세금계산서 발급">
+<meta name="theme-color" content="#F6F7FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E0F11" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="택스오프">
 <meta property="og:title" content="택스오프">
-<meta property="og:description" content="말 한 줄로 세금계산서를 발급하는 Mac 앱">
+<meta property="og:description" content="말 한마디로 세금계산서 발급">
 <meta property="og:url" content="https://tax.laf-co.com/">
 <meta property="og:image" content="https://tax.laf-co.com/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +21,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/site.css">
-<script src="/download.js" defer></script>
+<script src="/site.js" defer></script>
 </head>
 <body class="home">
 <header class="top">
@@ -30,10 +32,9 @@
 </header>
 
 <main>
-  <section class="hero">
-    <img class="app-icon" src="/favicon.svg" alt="" width="88" height="88">
-    <h1>택스오프</h1>
-    <p class="tag">세금계산서, 말 한 줄이면 끝나요</p>
+  <section class="band hero">
+    <p class="eyebrow">택스오프</p>
+    <h1>말 한마디로<br>세금계산서 발급</h1>
     <div class="get">
       <a class="dl" href="/download/mac" download data-dl>
         <svg class="dl-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
@@ -43,61 +44,196 @@
       <p class="req" data-dl-note>macOS 13 이상</p>
     </div>
 
-  </section>
-
-  <section class="shot" aria-hidden="true">
-    <div class="mac">
-      <div class="mac-bar"><i></i><i></i><i></i></div>
-      <div class="mac-body">
-        <nav class="rail">
-          <span class="is-on"><b><svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg></b>대화</span>
-          <span><b><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></b>문서함</span>
-          <span><b><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 6a3 3 0 0 1 0 6M18 14c2 1 3 3 3 5"/></svg></b>거래처</span>
-          <span><b><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1"/><circle cx="12" cy="12" r="2"/></svg></b>받을 돈</span>
-          <span><b><svg viewBox="0 0 24 24"><path d="M6 19V11M12 19V6M18 19v-5"/></svg></b>리포트</span>
-        </nav>
-        <div class="chat">
-          <p class="me">가나상사에 디자인 용역 300만 원 세금계산서 발급해 줘</p>
-          <div class="card">
-            <div class="card-hd">
-              <svg class="is-accent" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
-              <span>가나상사 세금계산서</span>
-              <em>승인 대기</em>
+    <div class="stage-wrap" aria-hidden="true">
+      <div class="stage scene h-hero" data-loop="11000">
+        <div class="win">
+          <div class="win-bar"><i></i><i></i><i></i><b>온결디자인</b></div>
+          <div class="win-body">
+            <nav class="rail">
+              <span class="is-on"><b><svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg></b>대화</span>
+              <span><b><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></b>문서함</span>
+              <span><b><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 6a3 3 0 0 1 0 6M18 14c2 1 3 3 3 5"/></svg></b>거래처</span>
+              <span><b><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1"/><circle cx="12" cy="12" r="2"/></svg></b>받을 돈</span>
+              <span><b><svg viewBox="0 0 24 24"><path d="M6 19V11M12 19V6M18 19v-5"/></svg></b>리포트</span>
+            </nav>
+            <div class="chat">
+              <p class="me" data-at="300">한빛소프트랩에 550만원 세금계산서 발급해 줘</p>
+              <p class="bot" data-at="1100">네, 한빛소프트랩 세금계산서를 준비할게요.</p>
+              <div class="card" data-at="3900">
+                <div class="card-hd" data-out="6300">
+                  <svg class="is-accent" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+                  <span>한빛소프트랩 세금계산서</span><em>승인 대기</em>
+                </div>
+                <div class="card-hd is-later" data-at="6300">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.5"/></svg>
+                  <span>한빛소프트랩 세금계산서 발급 완료</span>
+                </div>
+                <strong class="amt">6,050,000원</strong>
+                <dl class="kv">
+                  <div><dt>공급가액</dt><dd>5,500,000원</dd></div>
+                  <div><dt>부가세</dt><dd>550,000원</dd></div>
+                  <div><dt>품목</dt><dd>패키지 디자인</dd></div>
+                </dl>
+                <div class="card-act" data-out="6300"><span class="b">중지</span><span class="b-approve" data-at="5500" data-press>승인하고 발급</span></div>
+              </div>
+              <div class="compose"><span>무엇이든 말해 주세요</span><i><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></i></div>
             </div>
-            <strong class="amt">3,300,000원</strong>
-            <dl class="kv">
-              <div><dt>공급가액</dt><dd>3,000,000원</dd></div>
-              <div><dt>부가세</dt><dd>300,000원</dd></div>
-              <div><dt>품목</dt><dd>디자인 용역</dd></div>
-            </dl>
-            <div class="card-act"><span class="b-approve">승인하고 발급</span><span class="b">수정</span></div>
+            <aside class="ht">
+              <div class="ht-hd"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>홈택스<em data-at="1600" data-out="6300">채우는 중</em><em class="is-later is-done" data-at="6300">발급 완료</em></div>
+              <div class="ht-form">
+                <p class="ht-title">전자세금계산서 발급</p>
+                <div class="ht-row"><span>상호</span><b data-at="1900" data-type>한빛소프트랩</b></div>
+                <div class="ht-row"><span>작성일자</span><b data-at="2400" data-type>2026-11-28</b></div>
+                <div class="ht-row"><span>품목</span><b data-at="2900" data-type>패키지 디자인</b></div>
+                <div class="ht-row"><span>공급가액</span><b data-at="3300" data-type>5,500,000</b></div>
+                <div class="ht-row"><span>세액</span><b data-at="3600" data-type>550,000</b></div>
+                <div class="ht-stamp" data-at="6400"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>발급했어요</div>
+              </div>
+            </aside>
           </div>
-          <div class="compose"><span>무엇이든 말해 주세요</span><i><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></i></div>
         </div>
-      </div>
-    </div>
-
-    <div class="phone">
-      <div class="phone-in">
-        <div class="island"></div>
-        <p class="ph-head">가나다컴퍼니</p>
-        <div class="ph-card">
-          <div class="card-hd">
-            <svg class="is-accent" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
-            <span>가나상사</span>
-          </div>
-          <strong class="amt">3,300,000원</strong>
-          <span class="b-approve is-wide"><svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16c1.5 1 3.5 1 5 0"/></svg>승인</span>
-        </div>
-        <div class="ph-tab"><span class="is-on"><svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg></span><span><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg></span><span><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="1"/><circle cx="12" cy="12" r="2"/></svg></span></div>
       </div>
     </div>
   </section>
-  <section class="gallery" aria-label="화면">
-    <img class="is-wide" src="/shots/report.webp" width="2400" height="1800" alt="리포트 화면. 이번 달 매출과 매입, 부가세 예상, 달마다 흐름" loading="lazy" decoding="async">
-    <img src="/shots/money.webp" width="2400" height="1800" alt="받을 돈 화면. 거래처별 남은 돈과 기한 지난 돈" loading="lazy" decoding="async">
-    <img src="/shots/docs.webp" width="2400" height="1800" alt="문서함 화면. 발급한 증명서와 세금계산서" loading="lazy" decoding="async">
-    <img class="is-wide" src="/shots/phone.webp" width="2400" height="1800" alt="폰 대화 화면. 매출을 묻고 세금계산서를 발급" loading="lazy" decoding="async">
+
+  <section class="band">
+    <p class="eyebrow">리포트</p>
+    <h2>이번 달 장사를 한 장으로</h2>
+    <div class="stage-wrap" aria-hidden="true">
+      <div class="stage scene">
+        <div class="win">
+          <div class="win-bar"><i></i><i></i><i></i><b>온결디자인</b></div>
+          <div class="win-body rp">
+            <div class="rp-top"><span class="rp-month">2026년 11월</span><span class="seg"><i class="is-on">1개월</i><i>3개월</i><i>6개월</i><i>1년</i></span></div>
+            <div class="rp-stats">
+              <div data-at="200"><span>매출</span><b data-count>5,267만 6,000원</b><small>지난달보다 +4%</small></div>
+              <div data-at="350"><span>매입</span><b data-count>830만 5,000원</b><small>지난달보다 +15%</small></div>
+              <div data-at="500"><span>부가세 2기 예상</span><b data-count>1,922만 6,635원</b><small class="rp-bar"><i data-at="700"></i></small></div>
+            </div>
+            <p class="rp-line" data-at="900">11월 매출은 5,268만원, 지난달보다 4% 많아요</p>
+            <div class="chart">
+              <div class="col"><span class="v">4,201만</span><i class="s" data-at="1100"></i><i class="p" data-at="1150"></i><em>6월</em></div>
+              <div class="col"><span class="v">3,088만</span><i class="s" data-at="1200"></i><i class="p" data-at="1250"></i><em>7월</em></div>
+              <div class="col"><span class="v">5,621만</span><i class="s" data-at="1300"></i><i class="p" data-at="1350"></i><em>8월</em></div>
+              <div class="col"><span class="v">5,402만</span><i class="s" data-at="1400"></i><i class="p" data-at="1450"></i><em>9월</em></div>
+              <div class="col"><span class="v">5,087만</span><i class="s" data-at="1500"></i><i class="p" data-at="1550"></i><em>10월</em></div>
+              <div class="col is-now"><span class="v">5,268만</span><i class="s" data-at="1700"></i><i class="p" data-at="1750"></i><em>11월</em></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <p class="eyebrow">받을 돈</p>
+    <h2>받을 돈을 거래처별로 한눈에</h2>
+    <div class="stage-wrap" aria-hidden="true">
+      <div class="stage scene h-530">
+        <div class="win">
+          <div class="win-bar"><i></i><i></i><i></i><b>온결디자인</b></div>
+          <div class="win-body mn">
+            <div class="mn-sum">
+              <div data-at="100"><span>남은 돈</span><b data-count>60,610,000원</b></div>
+              <div data-at="250"><span>그중 기한 지남</span><b class="is-late" data-count>12,760,000원</b></div>
+              <div data-at="400"><span>이번 달 받은 돈</span><b data-count>25,960,000원</b></div>
+            </div>
+            <div class="mn-split">
+              <ul class="mn-list">
+                <li class="is-on" data-at="700"><span>다온로지스(주)<small class="is-late">41일 지남</small></span><b>17,600,000원</b></li>
+                <li data-at="800"><span>한빛소프트랩<small>12월 7일까지</small></span><b>7,150,000원</b></li>
+                <li data-at="900"><span>(주)새봄푸드<small>12월 10일까지</small></span><b>25,850,000원</b></li>
+                <li data-at="1000"><span>그린하우스카페<small>12월 19일까지</small></span><b>1,540,000원</b></li>
+                <li data-at="1100"><span>라온교육(주)<small>12월 21일까지</small></span><b>6,380,000원</b></li>
+              </ul>
+              <div class="mn-detail" data-at="1300">
+                <p class="mn-name">다온로지스(주)</p>
+                <div class="mn-two"><div><span>남은 돈</span><b>17,600,000원</b></div><div><span>받은 돈</span><b>64,350,000원</b></div></div>
+                <div class="mn-rows">
+                  <div data-at="1500"><span>9월 18일</span><span>패키지 디자인</span><b>3,300,000원</b><em class="is-late">41일 지남</em></div>
+                  <div data-at="1600"><span>9월 20일</span><span>패키지 디자인</span><b>5,720,000원</b><em class="is-late">39일 지남</em></div>
+                  <div data-at="1700"><span>10월 12일</span><span>패키지 디자인</span><b>3,740,000원</b><em class="is-late">17일 지남</em></div>
+                  <div data-at="1800"><span>11월 6일</span><span>패키지 디자인</span><b>4,840,000원</b><em>12월 6일까지</em></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <p class="eyebrow">문서함</p>
+    <h2>필요한 서류는 발급하고, 모아 두고</h2>
+    <div class="stage-wrap" aria-hidden="true">
+      <div class="stage scene h-460">
+        <div class="win">
+          <div class="win-bar"><i></i><i></i><i></i><b>온결디자인</b></div>
+          <div class="win-body dc">
+            <div class="dc-list">
+              <p class="dc-group">증명서</p>
+              <div class="dc-item is-on is-new" data-at="900"><i class="dc-ic is-cert"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/></svg></i><span>납세증명서<small>홈택스, 11월 27일</small></span><em>12월 27일까지</em></div>
+              <div class="dc-item" data-at="200"><i class="dc-ic is-cert"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/></svg></i><span>사업자등록증명<small>홈택스, 11월 20일</small></span></div>
+              <div class="dc-item" data-at="300"><i class="dc-ic is-cert"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/></svg></i><span>지방세 납세증명서<small>위택스, 11월 12일</small></span><em>12월 12일까지</em></div>
+              <p class="dc-group">세금계산서</p>
+              <div class="dc-item" data-at="400"><i class="dc-ic"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i><span>한빛소프트랩 세금계산서<small>11월 28일</small></span></div>
+              <div class="dc-item" data-at="500"><i class="dc-ic"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg></i><span>(주)새봄푸드 세금계산서<small>11월 26일</small></span></div>
+            </div>
+            <div class="dc-detail" data-at="1300">
+              <div class="dc-head"><i class="dc-ic is-cert is-lg"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/></svg></i><span>납세증명서<small>12월 27일까지 쓸 수 있어요</small></span></div>
+              <dl class="kv">
+                <div><dt>발급처</dt><dd>홈택스</dd></div>
+                <div><dt>발급일</dt><dd>11월 27일 14:12</dd></div>
+                <div><dt>쓸 수 있는 날</dt><dd>12월 27일까지</dd></div>
+                <div><dt>용도</dt><dd>대금 수령</dd></div>
+              </dl>
+              <div class="card-act"><span class="b-dark">열기</span><span class="b">폴더에서 보기</span><span class="b">다시 발급</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band split">
+    <div class="split-text">
+      <p class="eyebrow">모바일</p>
+      <h2>밖에서도<br>폰으로 묻고 시키기</h2>
+    </div>
+    <div class="phone-wrap" aria-hidden="true">
+      <div class="phone scene" data-loop="12000">
+        <div class="phone-in">
+          <div class="island"></div>
+          <div class="ph-top"><span class="ph-pc">PC 켜짐</span></div>
+          <div class="ph-chat">
+            <p class="me" data-at="300">이번 달 매출 얼마야?</p>
+            <div class="card is-sm" data-at="1100">
+              <div class="card-hd"><svg viewBox="0 0 24 24"><path d="M6 19V11M12 19V6M18 19v-5"/></svg><span>11월 매출 5,267만 원</span></div>
+              <dl class="kv"><div><dt>세금계산서 10건</dt><dd>5,016만 원</dd></div><div><dt>카드와 현금</dt><dd>251만 원</dd></div></dl>
+            </div>
+            <p class="me" data-at="2600">다온로지스 돈 들어왔어?</p>
+            <p class="bot" data-at="3400">아직이에요. 3건, 1,276만 원이 밀렸어요.</p>
+            <p class="me" data-at="4900">한빛소프트랩에 550만원 계산서 발급해 줘</p>
+            <div class="card is-sm" data-at="5900">
+              <div class="card-hd"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16 9.5"/></svg><span>한빛소프트랩 세금계산서</span></div>
+              <dl class="kv"><div><dt>공급가액</dt><dd>5,500,000원</dd></div><div><dt>합계</dt><dd><b>6,050,000원</b></dd></div></dl>
+            </div>
+          </div>
+          <div class="ph-compose"><span>궁금한 것이나 시킬 일</span><i><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></i></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band end">
+    <img class="app-icon" src="/favicon.svg" alt="" width="80" height="80">
+    <h2>택스오프</h2>
+    <a class="dl" href="/download/mac" download data-dl>
+      <svg class="dl-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+      <svg class="dl-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      <span data-dl-label>Mac용 내려받기</span>
+    </a>
   </section>
 </main>
 
