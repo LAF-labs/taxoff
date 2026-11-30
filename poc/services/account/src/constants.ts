@@ -5,6 +5,7 @@ export const ACCOUNT = {
   loginCodeTtlMs: 10 * 60_000,
   loginCodeMaxAttempts: 5,
   loginCodeSendsPerEmailHour: 5,
+  loginCodeSendsPerEmailDay: 10,
   loginCodeSendsPerIpHour: 30,
   authAttemptsPerIpHour: 60,
   sessionTtlMs: H,

@@ -392,6 +392,7 @@ export class AccountService {
 
   async passkeyRegister(s: Session, challenge: string, inp: RegistrationInput): Promise<{ credentialId: string }> {
     await this.takeChallenge(challenge, 'register', s.accountId);
+    await this.requireStrongSessionIfPasskeys(this.db, s);
     let c;
     try {
       c = verifyRegistration(inp, challenge, this.d.rp);
