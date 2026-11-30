@@ -52,7 +52,7 @@ describe('품목이 없으면 카드 전에 묻는다', () => {
   it('저장 품목이 없는 거래처 → "어떤 품목으로…" → 답 → 카드(추정 아님)', () => {
     const { runs } = make();
     const r1 = say(runs, '일호유통에 1000원 세금계산서 끊어 줘');
-    assert.deepEqual(r1, { kind: 'say', text: ASK_ITEM_TEXT('일호유통') });
+    assert.deepEqual(r1, { kind: 'say', text: ASK_ITEM_TEXT('일호유통'), ask: 'item' });
     assert.equal(runs.pending.asked, 'item');
     assert.equal(answersPending(parseRegex('컨설팅 용역', CPS), runs), true, '모델이 unknown이어도 대화 응대로 보내지 않는다');
     const r2 = say(runs, '컨설팅 용역');
