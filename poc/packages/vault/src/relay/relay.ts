@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { probeLookupPopup, type EventLog } from '@sax/platform';
-import { ACTIVE_WINDOW_DROP_EVENTS, RELAY_DROPPED_EVENTS } from '../constants.ts';
+import { ACTIVE_WINDOW_DROP_EVENTS, PERSISTENT_HOOK_METHODS, RELAY_DROPPED_EVENTS } from '../constants.ts';
 import type { CdpConnection, CdpMessage } from '../cdp/connection.ts';
 import type { CommitGuard } from './commit-guard.ts';
-import { checkSessionCommand, urlAllowed, type RelayPolicy, type Verdict } from './policy.ts';
+import { checkSessionCommand, humanOnlyPortal, humanOnlyUrl, urlAllowed, type RelayPolicy, type SessionState, type Verdict } from './policy.ts';
 import { scrubAxNodes, scrubDomNode, scrubDomSnapshot, scrubKnownValues, stripAuthHeaders, stripMessageHeaders, stripRequestBody, type SecretNodes } from './sanitize.ts';
 
 type Json = Record<string, unknown>;
@@ -20,6 +20,8 @@ export interface TargetState {
   targetId: string;
   type: string;
   url: string;
+  navigatingTo?: string;
+  engineHooked?: boolean;
   openerId?: string;
   vaultSession: string;
   paused: boolean;
@@ -176,6 +178,7 @@ export class Relay {
       this.reject(msg, { ok: false, reason: 'fetch_pattern_not_allowed' }, 'session');
       return;
     }
+    if (PERSISTENT_HOOK_METHODS.has(msg.method)) t.engineHooked = true;
     this.stat(msg.method, 'session', 'forwarded');
     const relayId = this.conn.allocId();
     this.pending.set(relayId, {
@@ -402,7 +405,7 @@ export class Relay {
     void this.revokeTarget(t, 'vault.popup_hidden');
   }
 
-  private async revokeTarget(t: TargetState, code: 'vault.popup_hidden' | 'vault.origin_left'): Promise<void> {
+  private async revokeTarget(t: TargetState, code: 'vault.popup_hidden' | 'vault.origin_left' | 'vault.hooked_tab_refused'): Promise<void> {
     const first = !t.revoked;
     t.revoked = true;
     t.pendingPopup = false;
@@ -462,21 +465,34 @@ export class Relay {
       const frame = p.frame as Json;
       if (!frame.parentId) {
         t.url = String(frame.url ?? '');
+        t.navigatingTo = undefined;
+        if (this.hookedOnHumanOnlyPortal(t, t.url)) return void this.revokeTarget(t, 'vault.hooked_tab_refused');
         if (t.pendingPopup) void this.confirmPopup(t, t.url);
         else if ((t.exposed || t.exposing) && !urlAllowed(t.url, this.policy.allowedHosts)) void this.originLeft(t);
       }
       if (t.win && (frame.id === t.win.frameId || !frame.parentId)) this.endWindow(t, 'commit');
     } else if (msg.method === 'Page.frameStartedNavigating') {
-      const offsite = !urlAllowed(String(p.url ?? ''), this.policy.allowedHosts);
-      if (offsite && this.isMainFrame(t, p.frameId)) {
-        if (t.pendingPopup) this.revokePopup(t);
-        else if (t.exposed || t.exposing) void this.originLeft(t);
+      const url = String(p.url ?? '');
+      const offsite = !urlAllowed(url, this.policy.allowedHosts);
+      if (this.isMainFrame(t, p.frameId)) {
+        t.navigatingTo = url;
+        if (this.hookedOnHumanOnlyPortal(t, url)) void this.revokeTarget(t, 'vault.hooked_tab_refused');
+        else if (offsite && t.pendingPopup) this.revokePopup(t);
+        else if (offsite && (t.exposed || t.exposing)) void this.originLeft(t);
       }
+    } else if (msg.method === 'Page.navigatedWithinDocument') {
+      if (this.isMainFrame(t, p.frameId)) t.url = String(p.url ?? '');
+    } else if (msg.method === 'Page.frameStoppedLoading') {
+      if (this.isMainFrame(t, p.frameId)) t.navigatingTo = undefined;
     } else if (msg.method === 'Page.frameDetached') {
       if (t.win && p.frameId === t.win.frameId) this.endWindow(t, 'detached');
     } else if (msg.method === 'Page.screencastFrame') {
       this.onScreencastFrame?.(t, p);
     }
+  }
+
+  private hookedOnHumanOnlyPortal(t: TargetState, url: string): boolean {
+    return !!t.engineHooked && humanOnlyPortal(url, this.policy.humanOnlyPages);
   }
 
   private async originLeft(t: TargetState): Promise<void> {
@@ -511,8 +527,15 @@ export class Relay {
     return es ? this.targets.get(es.targetId) : undefined;
   }
 
-  stateOf(t: TargetState): { active: boolean; tainted: boolean } {
-    return { active: t.win?.phase === 'active', tainted: !!t.win };
+  stateOf(t: TargetState): SessionState {
+    const pages = this.policy.humanOnlyPages;
+    const urls = [t.url, t.navigatingTo ?? ''];
+    return {
+      active: t.win?.phase === 'active',
+      tainted: !!t.win,
+      humanOnly: urls.some((u) => humanOnlyUrl(u, pages)),
+      humanOnlyPortal: urls.some((u) => humanOnlyPortal(u, pages)),
+    };
   }
 
   private async sanitizeEvent(msg: CdpMessage, at?: { active: boolean; tainted: boolean; secretIds?: number[] }): Promise<CdpMessage | null> {
@@ -522,7 +545,7 @@ export class Relay {
     if (RELAY_DROPPED_EVENTS.has(String(msg.method))) return null;
     const p = (msg.params ?? {}) as Json;
     const now = this.stateOf(t);
-    const st = { active: now.active || !!at?.active, tainted: now.tainted || !!at?.tainted };
+    const st = { active: now.active || now.humanOnly || !!at?.active, tainted: now.tainted || now.humanOnly || !!at?.tainted };
     if (now.active && t.win?.kind !== 'typist') await this.activeValueHook?.(t.targetId).catch(() => {});
     if (es.child && msg.method === 'Page.frameStartedNavigating') {
       if (p.frameId === es.childTargetId && !urlAllowed(String(p.url ?? ''), this.policy.allowedHosts)) {
