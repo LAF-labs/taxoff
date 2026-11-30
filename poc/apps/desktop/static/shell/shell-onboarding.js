@@ -1,37 +1,18 @@
-import { btn, fmtBiz, h, icon, kv, note, noteGroup, replyOptions, securityBox } from './shell-views.js';
+import { btn, fmtBiz, h, icon, kv, noteGroup, securityBox } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
+import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
-const Q = {
-  terms: '시작하기 전에 약관과 AI 모델 이용을 한 번 확인해 주세요.',
-  welcome: '반가워요. 세금계산서 발급을 맡아 드릴게요. 먼저 사업자부터 확인할게요.',
-  'biz-number': '상호와 사업자번호를 알려 주세요. 홈택스에 등록된 것과 같아야 해요.',
-  'biz-confirm': '이렇게 등록할게요. 맞는지 봐 주세요.',
-  auth: '홈택스 로그인과 서명에 쓸 인증서를 골라 주세요. 비밀번호는 첫 발급 때 한 번만 여쭤봐요.',
-  model: '말씀을 알아듣는 데 AI 모델을 써요. 아래 내용을 보고 동의해 주세요.',
-  telemetry: '앱을 고치는 데 쓸 사용 기록을 보내 주실래요? 안 보내도 다 쓸 수 있어요.',
-  tasks: '어떤 일을 맡기고 싶으세요? 나중에 바꿀 수 있어요.',
-  counterparties: '세금계산서를 자주 보내는 거래처가 있으면 지금 등록해 둘까요?',
-  summary: '다 됐어요. 등록한 내용이에요.',
-  first: '세금계산서 하나를 같이 발급해 볼까요?',
-};
+const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'phone', 'ready'];
+const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', summary: 'ready', phone: 'phone', first: 'ready' };
+const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
+const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
+const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
 
-const AUTH = [
-  ['cert', '공동인증서', '홈택스 로그인에 쓰는 그 인증서예요. 비밀번호를 처음 한 번 넣으면 다음부터는 앱이 넣어요.'],
-  ['fincert', '금융인증서', '발급할 때마다 6자리 인증서 비밀번호를 직접 넣어요.'],
-  ['simple', '사업자 간편인증', '발급할 때마다 휴대폰(카카오뱅크/IBK/KB 앱)에서 승인해요.'],
-];
-const AUTH_LABEL = Object.fromEntries(AUTH.map(([k, l]) => [k, l]));
-
-const scopeLines = (catalog) => [
-  `지금 되는 일: ${catalog.filter((t) => t.now).map((t) => t.label).join(', ')}`,
-  '정부24 서류는 직접 발급을 안내하고, 저장한 파일만 문서함에 정리해요',
-  '신고와 세금 판단은 하지 않아요',
-  '홈택스 화면이 달라지거나 값을 확실히 읽지 못하면 발급하지 않고 멈춰요',
-];
-
-let ui = { step: null, editing: false, showCerts: false, tasks: null, busy: false };
+let intro = 0;
+let shown = null;
+let ui = { step: null, editing: false, pick: null, busy: false };
 const uiFor = (step) => {
-  if (ui.step !== step) ui = { step, editing: false, showCerts: false, tasks: null, busy: false };
+  if (ui.step !== step) ui = { step, editing: false, pick: null, busy: false };
   return ui;
 };
 
@@ -43,33 +24,67 @@ export function showOnbError(step, text, code) {
 const ERR_FIELD = { bad_biz_no: 'bizNo', biz_inactive: 'bizNo', name_required: 'name', bad_email: 'email' };
 const errFor = (u, name) => (u.error && u.errorField === name ? u.error : null);
 
-const p = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' : ''}` }, text);
+const SVG = 'http://www.w3.org/2000/svg';
+const draw = (box, ...parts) => {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', `0 0 ${box} ${box}`);
+  s.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of parts) {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    s.append(el);
+  }
+  return s;
+};
+const mark = () => draw(24, ['rect', { class: 'onb-mark-bg', width: 24, height: 24, rx: 6.5 }], ['path', { class: 'onb-mark-doc', d: 'M8.6 5.8h4.6l2.6 2.6v8.8a1 1 0 0 1-1 1H8.6a1 1 0 0 1-1-1V6.8a1 1 0 0 1 1-1z' }], ['path', { class: 'onb-mark-tick', d: 'M9.8 12.9l1.6 1.6 2.9-3' }]);
+const pointer = () => {
+  const s = draw(24, ['path', { d: 'M5 3l14 8-6 1.6L10 19z' }]);
+  s.classList.add('onb-cursor');
+  return s;
+};
+const spinner = () => {
+  const s = draw(24, ['circle', { class: 'onb-spin-track', cx: 12, cy: 12, r: 9 }], ['path', { class: 'onb-spin-arc', d: 'M12 3a9 9 0 0 1 9 9' }]);
+  s.classList.add('onb-spin');
+  return s;
+};
+const ic = (name, cls) => {
+  const s = icon(name);
+  if (cls) s.classList.add(cls);
+  return s;
+};
+
+const title = (a, b) => h('h1', { class: 'onb-h' }, a, b ? [h('br'), b] : null);
+const line = (text) => h('p', { class: 'onb-line' }, text);
+const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
+const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
+const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
+const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
+const tile = (name, cls = '') => h('span', { class: `onb-tile ${cls}`.trim() }, ic(name));
+export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, tile };
+const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
 
 export function onboardingView(o, act) {
-  const items = [];
-  let last = null;
-  for (const l of o.redoFrom != null ? o.log.slice(o.redoFrom) : o.log) {
-    if (l.step !== last) items.push(h('div', { class: 'sx-app' }, Q[l.step] ?? ''));
-    last = l.step;
-    items.push(h('div', { class: 'sx-me' }, l.text));
-  }
-  if (o.step !== 'done') {
-    if (o.step !== last) items.push(h('div', { class: 'sx-app' }, Q[o.step] ?? ''));
-    items.push(stepCard(o, act));
-  }
-  return h('section', { class: 'onb', 'data-onboarding': o.step }, ...items);
+  const key = o.step === 'terms' ? SCREENS[Math.min(intro, 3)] : (STEP_SCREEN[o.step] ?? 'ready');
+  const u = uiFor(o.step);
+  const screenId = `${o.step}:${key}:${u.editing ? 'edit' : ''}:${key === 'phone' ? (act.pairStage?.() ?? '') : ''}`;
+  const still = shown === screenId;
+  shown = screenId;
+  const { left, right } = SCREEN[key](o, u, act);
+  const err = u.error && !u.errorField ? h('p', { class: 'form-msg is-bad', role: 'status', 'data-onb-error': '' }, u.error) : null;
+  if (err) left.splice(Math.max(1, left.length - 1), 0, err);
+  const isIntro = o.step === 'terms' && intro < 3;
+  const at = SCREENS.indexOf(key);
+  return h(
+    'section',
+    { class: `onb${still ? ' is-still' : ''}`, 'data-onboarding': o.step, 'data-onb-step': o.step, 'data-onb-screen': key, 'aria-label': '처음 설정' },
+    h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), isIntro ? btn('건너뛰기', () => ((intro = 3), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'skip' }) : null),
+    h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
+    o.redo ? null : h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SCREENS.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null }))),
+  );
 }
 
-function stepCard(o, act) {
-  const el = stepBody(o, act);
-  const u = uiFor(o.step);
-  if (u.error && !el.querySelector('.sx-field-error:not([hidden])')) el.append(h('p', { class: 'form-msg is-bad', role: 'status', 'data-onb-error': '' }, u.error));
-  return el;
-}
-
-function stepBody(o, act) {
-  const u = uiFor(o.step);
-  const reply = async (choice, extra = {}) => {
+function replyWith(o, u, act) {
+  return async (choice, extra = {}) => {
     if (u.busy) return false;
     u.busy = true;
     u.error = null;
@@ -79,248 +94,407 @@ function stepBody(o, act) {
       u.busy = false;
     }
   };
-  const row = (...kids) => h('div', { class: 'sx-actions' }, ...kids);
-  const answer = (label, choice, extra) => ({ label, onPick: () => reply(choice, extra), attrs: { 'data-onb': choice } });
-  const card = (title, ...kids) => h('section', { class: 'sx-card onb-card', 'data-onb-step': o.step }, h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, title)), ...kids);
-  const notice = o.notice ? note(o.notice, true) : null;
+}
 
-  switch (o.step) {
-    case 'terms':
-    case 'model':
-    case 'telemetry':
-      return consentCard(o, reply, act);
-    case 'welcome':
-      return replyOptions([answer('사업자번호로 입력할게요', 'number'), answer('사업자등록증 올리기', 'upload'), answer('나중에 할게요', 'later')], { 'data-onb-step': o.step });
-    case 'biz-number': {
-      const name = textInput({ name: 'name', max: LIMITS.name, value: u.vals?.name });
-      const input = bizNoInput({ name: 'bizNo', required: true, value: u.vals?.bizNo });
-      const submit = (e) => {
-        e.preventDefault();
-        if (!checkFields(form)) return;
-        u.vals = { name: name.value, bizNo: bizDigits(input.value) };
-        reply('submit', { fields: { ...u.vals } });
+const introNav = (act, first) => cta(btn('다음', () => ((intro += 1), act.rerender()), 'sx-btn-primary', { 'data-onb': 'next' }), first ? null : btn('이전', () => ((intro -= 1), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'prev' }));
+
+const SCREEN = {
+  talk: (o, u, act) => ({
+    left: [title('말로 시키면', '세금계산서가 발급돼요'), line('내용을 확인하고 승인만 누르면 끝이에요'), introNav(act, true)],
+    right: art(
+      '동네마트에 32만원 발급해 달라고 말하면 세금계산서가 만들어지고, 승인하면 발급돼요',
+      h(
+        'div',
+        { class: 'onb-mock is-talk' },
+        h('div', { class: 'sx-me onb-say k-b1' }, '동네마트에 32만원 발급해 줘'),
+        h(
+          'div',
+          { class: 'onb-swap' },
+          mcard(
+            'k-pend',
+            hd('doc', '동네마트 세금계산서', 'is-accent'),
+            kv([['작성일', '11월 30일'], ['공급가액', '320,000원'], ['부가세', '32,000원'], ['합계', '352,000원', { total: true }]]),
+            h('div', { class: 'sx-actions' }, h('span', { class: 'sx-btn sx-btn-approve k-press' }, '승인하고 발급', pointer()), h('span', { class: 'sx-btn' }, '자세히')),
+          ),
+          mcard('k-done', hd('doneCircle', '동네마트 세금계산서 발급 완료'), kv([['작성일', '11월 30일'], ['합계', '352,000원', { total: true }], ['메일', '보냄']]), h('div', { class: 'sx-actions' }, h('span', { class: 'sx-btn' }, '자세히'))),
+        ),
+      ),
+    ),
+  }),
+
+  money: (o, u, act) => {
+    const bars = [['6월', 70, 38], ['7월', 84, 48], ['8월', 76, 44], ['9월', 96, 58], ['10월', 108, 60], ['11월', 124, 56]].map(([m, sale, buy], n, all) => {
+      const last = n === all.length - 1;
+      const bar = (hgt, cls) => {
+        const el = h('i', { class: `${cls}${last ? ' is-now' : ''}` });
+        el.style.height = `${hgt}px`;
+        el.style.animationDelay = `${0.35 + n * 0.1 + (cls === 'is-buy' ? 0.05 : 0)}s`;
+        return el;
       };
-      const form = h(
-        'form',
-        { class: 'cp-form', novalidate: true, onkeydown: keys(() => form.requestSubmit(), () => reply('back')), onsubmit: submit },
-        field({ label: '상호', input: name, help: '사업자등록증에 적힌 상호', error: errFor(u, 'name') }),
-        field({ label: '사업자번호(10자리)', input, error: errFor(u, 'bizNo') }),
-        row(h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-onb': 'submit' }, '확인'), btn('뒤로', () => reply('back'), 'sx-btn-quiet', { 'data-onb': 'back' })),
-      );
-      return card('사업자번호로 등록', notice, p('대표자/주소 등은 나중에 내 사업장에서 채워도 돼요.', true), form);
-    }
-    case 'biz-confirm':
-      return bizCard(o, u, reply, answer, act);
-    case 'auth':
-      return authCard(o, u, reply, answer, act);
-    case 'tasks':
-      return tasksCard(o, u, reply, act);
-    case 'counterparties':
-      return card(
-        '거래처 등록',
-        p('받는 이메일과 품목을 저장해 두면 발급할 때 다시 묻지 않아요.'),
-        replyOptions([{ label: '거래처를 추가할게요', lock: false, onPick: () => act.go('cps'), attrs: { 'data-onb': 'go-cps' } }, answer('다 했어요', 'done'), answer('나중에 할게요', 'later')]),
-      );
-    case 'summary':
-      return summaryCard(o, answer);
-    case 'first':
-      return replyOptions([answer('지금 해 볼게요', 'try'), answer('나중에 할게요', 'later')], { 'data-onb-step': o.step });
-  }
-  return h('div');
-}
+      return h('div', {}, h('div', { class: 'onb-bar2' }, bar(sale, 'is-sale'), bar(buy, 'is-buy')), h('span', { class: last ? 'is-on' : null }, m));
+    });
+    return {
+      left: [title('매출과 받을 돈을', '한눈에 보여 드려요'), line('홈택스 자료를 달마다 정리해요'), introNav(act)],
+      right: art(
+        '11월 매출 1,240만원, 달마다 매출과 매입 막대, 받을 돈 420만원',
+        h(
+          'div',
+          { class: 'onb-mock is-money' },
+          mcard('is-roomy', h('div', { class: 'onb-big' }, h('span', {}, '11월 매출'), h('b', {}, '1,240만원'), h('span', {}, '10월보다 132만원 늘었어요')), h('div', { class: 'onb-bars' }, ...bars)),
+          mcard('is-row k-late', tile('money', 'is-accent'), h('span', { class: 'onb-grow' }, h('b', {}, '받을 돈'), h('span', {}, '3곳에서 아직 안 들어왔어요')), h('b', { class: 'onb-amt' }, '420만원')),
+        ),
+      ),
+    };
+  },
 
-function consentCard(o, reply, act) {
-  const n = o.consent;
-  const buttons = {
-    terms: [btn('동의하고 시작', () => reply('agree'), 'sx-btn-primary', { 'data-onb': 'agree' })],
-    model: [btn('동의하고 계속', () => reply('agree'), 'sx-btn-primary', { 'data-onb': 'agree' })],
-    telemetry: [btn('끄고 계속', () => reply('off'), 'sx-btn-primary', { 'data-onb': 'off' }), btn('켜기', () => reply('on'), '', { 'data-onb': 'on' })],
-  }[o.step];
-  const table =
-    (o.step === 'model' || o.step === 'terms') && o.config
-      ? h(
-          'table',
-          { class: 'onb-table', 'data-processors': o.config.processorsVersion },
-          h('thead', {}, h('tr', {}, h('th', {}, '처리하는 곳'), h('th', {}, '하는 일'), h('th', {}, '나라'), h('th', {}, '보관'))),
-          h('tbody', {}, ...o.config.processors.map((x) => h('tr', {}, h('td', {}, x.name), h('td', {}, x.role), h('td', {}, x.country), h('td', {}, x.retention)))),
-        )
-      : null;
-  return h(
-    'section',
-    { class: 'sx-card onb-card onb-consent', 'data-onb-step': o.step, 'data-consent': n.key, 'data-consent-version': n.version },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, n.title)),
-    o.notice ? note(o.notice, true) : null,
-    h('ul', { class: 'onb-lines' }, ...n.lines.map((l) => h('li', {}, l))),
-    table,
-    n.links?.length ? h('p', { class: 'onb-links' }, ...n.links.map((x) => btn(x.label, () => act.legal(x.doc), 'sx-btn-quiet', { 'data-legal': x.doc }))) : null,
-    h('div', { class: 'sx-actions' }, ...buttons),
-  );
-}
+  docs: (o, u, act) => ({
+    left: [title('증명서도 말하면', '폰으로 보내 드려요'), line('사업자등록증명, 납세증명서를 바로 발급해요'), introNav(act)],
+    right: art(
+      'PC에서 발급한 사업자등록증명이 폰 문서함에 바로 들어와요',
+      h(
+        'div',
+        { class: 'onb-mock is-docs' },
+        mcard('is-pc', hd('doneCircle', '사업자등록증명 발급 완료'), kv([['발급일', '11월 30일'], ['보낸 곳', '내 폰']])),
+        h('div', { class: 'onb-wire' }, h('i', { class: 'onb-travel' })),
+        h(
+          'div',
+          { class: 'onb-phone' },
+          h('div', { class: 'onb-phone-h' }, '문서함'),
+          ...[['사업자등록증명', '11월 30일', true], ['납세증명서', '11월 12일'], ['동네마트 세금계산서', '11월 8일'], ['부가세 과세표준증명', '10월 28일']].map(([name, d, fresh]) => h('div', { class: `onb-prow${fresh ? ' k-new' : ''}` }, ic('doc'), h('span', {}, fresh ? h('b', {}, name) : h('span', {}, name), h('span', { class: 'd' }, d)))),
+        ),
+      ),
+    ),
+  }),
 
-function bizCard(o, u, reply, answer, act) {
-  const b = o.biz ?? {};
-  const active = o.check?.status === 'active';
-  const rows = [
-    ['상호', b.name || '—'],
-    ['사업자번호', fmtBiz(b.bizNo), { mono: true }],
-    ['대표자', b.rep || '—'],
-    ['업태/종목', [b.bizType, b.bizItem].filter(Boolean).join(', ') || '—'],
-    ['사업장 주소', b.address || '—'],
-    ['사업자 이메일', b.email || '—'],
-    ['상태', o.check?.label ?? '—', { tag: o.check?.source, state: active ? null : 'attention' }],
-  ];
-  const head = h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '사업자 등록'));
-  const privacy = p('등록증 파일은 이 PC 안에서만 읽어요', true);
-  if (u.editing) {
-    const cancel = () => ((u.editing = false), (u.fields = null), (u.error = null), act.rerender());
-    const v = (name, value) => u.fields?.[name] ?? value ?? '';
-    const text = (label, name, value) => field({ label, input: textInput({ name, value: v(name, value), max: LIMITS[name] }), error: errFor(u, name) });
+  terms: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const n = o.consent;
+    const rows = (n?.rows ?? []).map((r, i) => h('li', {}, tile(TERMS_ICONS[i] ?? 'info', i === 0 ? 'is-accent' : ''), h('span', {}, h('b', {}, r.title), h('br'), r.text)));
+    const procs = o.config?.processors ?? [];
+    return {
+      left: [
+        title('내 정보는', '이 PC에만 둬요'),
+        h('ul', { class: 'onb-rows', 'data-consent': n?.key, 'data-consent-version': n?.version }, ...rows),
+        n?.links?.length ? h('div', { class: 'onb-links' }, ...n.links.map((x) => btn(x.label, () => act.legal(x.doc), 'sx-btn-quiet', { 'data-legal': x.doc }))) : null,
+        cta(btn(o.step === 'model' ? '동의하고 계속' : '동의하고 시작', () => reply('agree'), 'sx-btn-primary', { 'data-onb': 'agree' }), o.step === 'terms' ? btn('이전', () => ((intro = 2), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'prev' }) : null),
+      ],
+      right: art(
+        '비밀번호, 인증서, 거래처, 서류는 이 PC에 남고, 이름을 가린 문장만 AI로 가요',
+        h(
+          'div',
+          { class: 'onb-mock is-terms' },
+          mcard('', hd('pc', '이 PC'), h('div', { class: 'onb-chips k-seq' }, ...['홈택스 비밀번호', '인증서', '거래처와 서류'].map((t) => h('span', { class: 'onb-chipq' }, ic('lock'), t)))),
+          h('div', { class: 'onb-link' }, h('span', {}, '○○에 32만원 발급해 줘')),
+          mcard(
+            'is-tight',
+            hd('chat', '문장을 읽는 AI'),
+            h(
+              'table',
+              { class: 'onb-tbl', 'data-processors': o.config?.processorsVersion },
+              h('thead', {}, h('tr', {}, h('th', {}, '처리하는 곳'), h('th', {}, '나라'), h('th', {}, '보관'))),
+              h('tbody', {}, ...procs.map((x) => h('tr', {}, h('td', {}, x.name), h('td', {}, x.country), h('td', {}, x.retention)))),
+            ),
+          ),
+        ),
+      ),
+    };
+  },
+
+  biz: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const no = bizNoInput({ name: 'bizNo', required: true, value: u.vals?.bizNo });
+    const name = textInput({ name: 'name', max: LIMITS.name, value: u.vals?.name });
+    const showNo = h('span', { class: 'v' });
+    const showName = h('span', { class: 'sx-card-title' });
+    const checking = h('div', { class: 'onb-checking', hidden: true }, spinner(), '확인하는 중');
+    const mirror = () => {
+      showNo.textContent = no.value || '000-00-00000';
+      showName.textContent = name.value.trim() || '상호';
+      showName.classList.toggle('is-empty', !name.value.trim());
+      showNo.classList.toggle('is-empty', !no.value);
+    };
+    no.addEventListener('input', mirror);
+    name.addEventListener('input', mirror);
+    mirror();
     const form = h(
       'form',
       {
-        class: 'cp-form',
+        class: 'onb-form',
         novalidate: true,
-        onkeydown: keys(() => form.requestSubmit(), cancel),
+        onkeydown: keys(() => form.requestSubmit()),
         onsubmit: async (e) => {
           e.preventDefault();
           if (!checkFields(form)) return;
-          const f = new FormData(form);
-          const fields = Object.fromEntries(['name', 'bizNo', 'rep', 'bizType', 'bizItem', 'address', 'email'].map((k) => [k, String(f.get(k) ?? '')]));
-          fields.bizNo = bizDigits(fields.bizNo);
-          u.editing = false;
-          u.fields = fields;
-          if (!(await reply('edit', { fields }))) {
-            u.editing = true;
-            act.rerender();
-          }
+          u.vals = { name: name.value, bizNo: bizDigits(no.value) };
+          checking.hidden = false;
+          if (!(await reply('submit', { fields: { ...u.vals } }))) checking.hidden = true;
         },
       },
-      text('상호', 'name', b.name),
-      field({ label: '사업자번호', input: bizNoInput({ name: 'bizNo', required: true, value: v('bizNo', b.bizNo) }), error: errFor(u, 'bizNo') }),
-      text('대표자', 'rep', b.rep),
-      text('업태', 'bizType', b.bizType),
-      text('종목', 'bizItem', b.bizItem),
-      text('사업장 주소', 'address', b.address),
-      field({ label: '사업자 이메일', input: emailInput({ name: 'email', value: v('email', b.email) }), error: errFor(u, 'email') }),
-      h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-onb': 'save' }, '저장'), btn('취소', cancel, 'sx-btn-quiet', { 'data-onb': 'cancel-edit' })),
+      field({ label: '사업자번호', input: no, error: errFor(u, 'bizNo'), attrs: { class: 'onb-big-field' } }),
+      field({ label: '상호', input: name, error: errFor(u, 'name') }),
     );
-    return h('section', { class: 'sx-card onb-card', 'data-onb-step': o.step }, head, form, privacy);
-  }
-  const unknown = o.check?.status === 'unknown';
-  const named = !!(b.name ?? '').trim();
-  const stop = !active && o.check ? (unknown ? '국세청 확인을 하지 못했어요. 번호가 맞는지 확인해 주세요.' : `${o.check.label} 상태라 등록을 멈췄어요. 번호가 맞는지 확인해 주세요.`) : null;
-  return h(
-    'section',
-    { class: 'sx-card onb-card', 'data-onb-step': o.step },
-    head,
-    kv(rows, true),
-    noteGroup([o.notice, stop]),
-    privacy,
-    p('계정마다 사업자 1곳만 등록하고, 바꾸면 90일 뒤에 다시 바꿀 수 있어요.', true),
-    replyOptions(
-      [
-        active && named ? answer('맞아요', 'confirm') : null,
-        unknown && named ? { ...answer('맞습니다', 'confirm_unverified'), attrs: { 'data-onb': 'confirm-unverified' } } : null,
-        { label: '고칠게요', lock: false, onPick: () => ((u.editing = true), act.rerender()), attrs: { 'data-onb': 'edit' } },
-        unknown ? answer('다시 조회해 주세요', 'recheck') : null,
-        answer('나중에 할게요', 'later'),
-      ].filter(Boolean),
-    ),
-  );
-}
+    return {
+      left: [
+        title('사업자번호를', '알려 주세요'),
+        noteGroup([o.notice]),
+        form,
+        cta(
+          h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'data-onb': 'submit', onclick: () => form.requestSubmit() }, '확인'),
+          o.step === 'welcome' ? btn('등록증으로 할게요', () => reply('upload'), 'sx-btn-quiet', { 'data-onb': 'upload' }) : null,
+          btn('나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
+        ),
+      ],
+      right: art('입력한 사업자를 국세청에서 확인해요', h('div', { class: 'onb-mock is-biz' }, mcard('is-roomy', h('div', { class: 'sx-card-hd' }, ic('biz'), showName), h('div', { class: 'onb-pairs' }, h('div', {}, h('span', { class: 'k' }, '사업자번호'), showNo)), checking, h('i', { class: 'onb-skel k-shimmer' }), h('i', { class: 'onb-skel is-short k-shimmer' })))),
+    };
+  },
 
-function authCard(o, u, reply, answer, act) {
-  const today = new Date();
-  const soon = (c) => (new Date(`${c.expiresOn}T00:00:00`) - today) / 86_400_000 <= 30;
-  const usable = (c) => c.usable !== false;
-  const WHY = { no_key: '이 PC에 개인키 파일이 없어 쓸 수 없어요', expired: '만료되어 쓸 수 없어요' };
-  const twoLines = (name, meta, attention) => h('span', { class: 'opt-main' }, h('span', {}, name), h('span', { class: `sx-meta${attention ? ' is-attention' : ''}` }, meta));
-  const certs = [...o.certs]
-    .sort((a, b) => usable(b) - usable(a))
-    .map((c) => ({
-      label: twoLines(`${c.owner}, ${c.usage}`, usable(c) ? `만료 ${c.expiresOn}${soon(c) ? ', 30일 안에 만료돼요' : ''}` : `만료 ${c.expiresOn}, ${WHY[c.why] ?? '쓸 수 없어요'}`, !usable(c) || soon(c)),
-      onPick: () => reply('cert', { certId: c.id }),
-      attrs: { 'data-cert': c.id, disabled: !usable(c) },
-    }));
-  const others = u.showCerts ? AUTH.filter(([k]) => k !== 'cert').map(([k, label, line]) => answer(twoLines(label, line), k)) : [];
-  const replies = replyOptions(
-    [
-      ...certs,
-      ...others,
-      { label: u.showCerts ? '다른 방법 접기' : '다른 방법으로 할게요', lock: false, onPick: () => ((u.showCerts = !u.showCerts), act.rerender()), attrs: { 'data-onb': 'other', 'aria-expanded': String(!!u.showCerts) } },
-      answer('나중에 할게요', 'later'),
-    ],
-    { 'data-onb-certs': '' },
-  );
-  const noCert = o.certs.length
-    ? null
-    : h(
-        'div',
-        { class: 'sx-note is-attention', role: 'status', 'data-onb-nocert': '' },
-        icon('warn'),
-        h('div', { class: 'sx-note-body' }, h('b', { class: 'sx-note-title' }, '이 PC에서 공동인증서를 찾지 못했어요'), h('p', {}, '인증서를 이 PC로 옮긴 뒤 [다시 찾기]를 눌러 주세요. 인증서가 없으면 아래에서 다른 방법을 고를 수 있어요.'), h('div', { class: 'sx-actions' }, btn('다시 찾기', () => reply('rescan'), 'sx-btn-primary', { 'data-onb': 'rescan' }))),
+  confirm: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const answer = (label, choice, extra) => ({ label, onPick: () => reply(choice, extra), attrs: { 'data-onb': choice } });
+    const b = o.biz ?? {};
+    if (u.editing) return confirmEdit(o, u, act, reply);
+    const active = o.check?.status === 'active';
+    const unknown = o.check?.status === 'unknown';
+    const named = !!(b.name ?? '').trim();
+    const stop = !active && o.check ? (unknown ? '국세청 확인을 하지 못했어요. 번호가 맞는지 확인해 주세요.' : `${o.check.label} 상태라 등록을 멈췄어요. 번호가 맞는지 확인해 주세요.`) : null;
+    const picks = [
+      active && named ? answer('맞아요', 'confirm') : null,
+      unknown && named ? { ...answer('맞습니다', 'confirm_unverified'), attrs: { 'data-onb': 'confirm-unverified' } } : null,
+      { label: '고칠게요', onPick: () => ((u.editing = true), (u.error = null), act.rerender()), attrs: { 'data-onb': 'edit' } },
+      unknown ? answer('다시 조회해 주세요', 'recheck') : null,
+      { ...answer('나중에', 'later'), quiet: true },
+    ].filter(Boolean);
+    const status = o.check ? STATUS[o.check.status] : null;
+    return {
+      left: [title('이 사업자가', '맞나요?'), noteGroup([o.notice, stop]), cta(...picks.map((x, i) => btn(x.label, x.onPick, i === 0 ? 'sx-btn-primary' : x.quiet ? 'sx-btn-quiet' : '', x.attrs)))],
+      right: art(
+        [b.name, fmtBiz(b.bizNo), o.check?.taxType, status].filter(Boolean).join(', '),
+        h(
+          'div',
+          { class: 'onb-mock is-biz' },
+          mcard(
+            'is-roomy is-stamped',
+            active ? h('span', { class: 'onb-stamp' }, ic('check')) : null,
+            h('div', { class: 'sx-card-hd' }, ic('biz'), h('span', { class: `sx-card-title${named ? '' : ' is-empty'}` }, named ? b.name : '상호')),
+            h(
+              'div',
+              { class: 'onb-pairs k-seq' },
+              h('div', {}, h('span', { class: 'k' }, '사업자번호'), h('span', { class: 'v' }, fmtBiz(b.bizNo))),
+              b.rep ? h('div', {}, h('span', { class: 'k' }, '대표자'), h('span', { class: 'v' }, b.rep)) : null,
+              o.check?.taxType ? h('div', {}, h('span', { class: 'k' }, '과세 유형'), h('span', { class: 'v' }, o.check.taxType)) : null,
+              status ? h('div', {}, h('span', { class: 'k' }, '상태'), h('span', { class: 'v' }, h('span', { class: `sx-chip${active ? ' is-on' : ' is-attention'}` }, status))) : null,
+            ),
+          ),
+        ),
+      ),
+    };
+  },
+
+  cert: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const today = new Date();
+    const soon = (c) => (new Date(`${c.expiresOn}T00:00:00`) - today) / 86_400_000 <= 30;
+    const usable = (c) => c.usable !== false;
+    const WHY = { no_key: '이 PC에 개인키 파일이 없어 쓸 수 없어요', expired: '만료되어 쓸 수 없어요' };
+    u.pick ??= o.certs.find(usable)?.id ?? 'simple';
+    const opt = (id, name, meta, warn, attrs) =>
+      h(
+        'button',
+        { type: 'button', class: `onb-opt${u.pick === id ? ' is-on' : ''}`, 'aria-pressed': String(u.pick === id), onclick: () => ((u.pick = id), act.rerender()), ...attrs },
+        h('span', { class: 'tx' }, h('span', { class: 't' }, name), h('span', { class: `m${warn ? ' is-soon' : ''}` }, meta)),
+        h('span', { class: 'onb-radio' }, u.pick === id ? ic('check') : null),
       );
-  const sec = h('div', { 'data-onb-security': '' });
-  if (act.security)
-    act.security
-      .check()
-      .then((st) => {
-        if (st.state !== 'missing' && st.state !== 'stopped') return;
-        if (noCert) noCert.hidden = true;
-        sec.append(
-          securityBox(st, act.security, () => {
-            act.toast('보안 프로그램이 준비됐어요');
-            if (noCert) noCert.hidden = false;
-          }),
-        );
-      })
-      .catch(() => {});
-  return h(
-    'section',
-    { class: 'sx-card onb-card', 'data-onb-step': o.step },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '홈택스 인증서')),
-    sec,
-    noCert,
-    replies,
-  );
-}
+    const certs = [...o.certs]
+      .sort((a, b) => usable(b) - usable(a))
+      .map((c) => opt(c.id, AUTH_NAME.cert, usable(c) ? `${c.owner}, ${dateKo(c.expiresOn)}${soon(c) ? '에 만료돼요' : '까지'}` : `${c.owner}, ${WHY[c.why] ?? '쓸 수 없어요'}`, !usable(c) || soon(c), { 'data-cert': c.id, disabled: !usable(c) }));
+    const noCert = o.certs.length
+      ? null
+      : h('div', { class: 'sx-note is-attention', role: 'status', 'data-onb-nocert': '' }, icon('warn'), h('div', { class: 'sx-note-body' }, h('b', { class: 'sx-note-title' }, '이 PC에서 공동인증서를 찾지 못했어요'), h('p', {}, '인증서를 이 PC로 옮긴 뒤 다시 찾아 주세요.'), h('div', { class: 'sx-actions' }, btn('다시 찾기', () => reply('rescan'), 'sx-btn-primary', { 'data-onb': 'rescan' }))));
+    const sec = h('div', { 'data-onb-security': '' });
+    if (act.security)
+      act.security
+        .check()
+        .then((st) => {
+          if (st.state !== 'missing' && st.state !== 'stopped') return;
+          if (noCert) noCert.hidden = true;
+          sec.append(
+            securityBox(st, act.security, () => {
+              act.toast('보안 프로그램이 준비됐어요');
+              if (noCert) noCert.hidden = false;
+            }),
+          );
+        })
+        .catch(() => {});
+    const picked = o.certs.find((c) => c.id === u.pick);
+    const go = () => (picked ? reply('cert', { certId: picked.id }) : reply('simple'));
+    const keep = o.redo === 'auth' && o.redoPrev;
+    return {
+      left: [
+        title('홈택스에 들어갈', '방법을 골라 주세요'),
+        line(picked ? '비밀번호는 첫 발급 때 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
+        sec,
+        noCert,
+        h('div', { class: 'onb-opts', role: 'group', 'aria-label': '홈택스 인증', 'data-onb-certs': '' }, ...certs, opt('simple', AUTH_NAME.simple, '발급할 때마다 휴대폰 앱에서 승인해요', false, { 'data-auth': 'simple' })),
+        cta(btn('다음', go, 'sx-btn-primary', { 'data-onb': 'next-auth' }), btn(keep ? '그대로 둘게요' : '나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' })),
+      ],
+      right: art(
+        '고른 방법으로 홈택스에 로그인하고 세금계산서에 서명해요',
+        h(
+          'div',
+          { class: 'onb-mock is-cert' },
+          mcard('is-roomy is-key', h('div', { class: 'onb-key-top' }, tile('key', 'is-ink'), h('span', {}, picked ? AUTH_NAME.cert : AUTH_NAME.simple)), h('b', { class: 'onb-key-name' }, picked ? picked.owner : '휴대폰 앱에서 승인')),
+          h(
+            'div',
+            { class: 'onb-checks k-seq' },
+            h('div', {}, ic('doneCircle'), '홈택스 로그인'),
+            h('div', {}, ic('doneCircle'), '세금계산서 서명'),
+            picked ? h('div', {}, ic('lock'), '비밀번호는 이 PC 금고에') : h('div', {}, ic('phone'), '승인은 휴대폰 앱에서'),
+          ),
+        ),
+      ),
+    };
+  },
 
-function tasksCard(o, u, reply, act) {
-  const now = o.tasksCatalog.filter((t) => t.now);
-  u.tasks ??= Object.fromEntries(now.map((t) => [t.id, true]));
-  const rows = now.map((t) => h('button', { type: 'button', class: 'sx-reply', 'aria-pressed': String(!!u.tasks[t.id]), 'data-task': t.id, onclick: () => ((u.tasks[t.id] = !u.tasks[t.id]), act.rerender()) }, h('span', {}, t.label), u.tasks[t.id] ? icon('check') : null));
-  const any = Object.values(u.tasks).some(Boolean);
-  return h(
-    'section',
-    { class: 'sx-card onb-card', 'data-onb-step': o.step },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '맡길 업무')),
-    h('div', { class: 'sx-replies', role: 'group', 'aria-label': '맡길 업무' }, ...rows),
-    h('div', { class: 'sx-actions' }, btn('다음', () => reply('submit', { tasks: { ...u.tasks } }), 'sx-btn-primary', { 'data-onb': 'submit', disabled: !any }), btn('나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' })),
-  );
-}
+  phone: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const { view: v, act: pa, busy, shake, paired } = act.pair();
+    const stage = pairStage(v, paired);
+    const name = v?.phoneName || '폰';
+    const later = btn('나중에 할게요', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' });
+    const glow = [h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' })];
+    const devices = () =>
+      h('div', { class: 'onb-art', role: 'img', 'aria-label': 'PC와 폰이 이어졌어요' }, ...glow, h('div', { class: 'pq-done' }, h('span', { class: 'pq-dev' }, ic('pc')), h('span', { class: 'pq-link' }, ic('check')), h('span', { class: 'pq-dev' }, ic('phone'))));
+    if (stage === 'done' || stage === 'has')
+      return {
+        left: [
+          title(stage === 'done' ? '폰과 연결됐어요' : '이 PC에는 이미 폰이 연결돼 있어요'),
+          stage === 'done' ? line(v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급을 승인하고, 영수증을 찍어 보낼 수 있어요.`) : null,
+          cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'next' })),
+        ].filter(Boolean),
+        right: devices(),
+      };
+    if (stage === 'sas') {
+      const checking = v.step === 'checking';
+      const submit = (c) => !busy && !checking && sasDigits(c).length === SAS_LEN && pa.submit(sasDigits(c));
+      const wrong = (v.error === 'pair.sas_wrong' || v.error === 'pair.sas_shape') && !pa.codeOf();
+      const msg = v.error
+        ? h('p', { class: 'pq-meta is-err', role: 'alert', 'data-pair-error': v.error }, v.error === 'pair.sas_wrong' ? `숫자가 달라요. 폰 화면을 다시 보고 넣어 주세요.${v.triesLeft ? ` ${v.triesLeft}번 더 넣을 수 있어요.` : ''}` : pairErrText(v.error))
+        : h('p', { class: 'pq-meta' }, checking ? '폰과 맞춰 보는 중이에요…' : '다 넣으면 바로 확인해요. ', checking || !v.expiresAt ? null : h('span', { 'data-pair-left': String(v.expiresAt) }, pairLeftText(v.expiresAt)));
+      return {
+        left: [
+          title('폰에 뜬 6자리를', '넣어 주세요'),
+          line(`${name} 화면에 뜬 숫자예요.`),
+          sasBoxes(pa, { disabled: checking || busy, wrong, shake: wrong && shake, onFull: submit }),
+          msg,
+          cta(btn(checking ? '확인하는 중…' : '연결', () => submit(pa.codeOf()), 'sx-btn-primary', { 'data-act': 'pair-submit', disabled: busy || checking }), btn('취소', pa.retry, 'sx-btn-quiet', { 'data-act': 'pair-cancel', disabled: busy })),
+        ],
+        right: h('div', { class: 'onb-art', role: 'img', 'aria-label': '폰 화면에 6자리 숫자가 떠 있어요' }, ...glow, h('div', { class: 'pq-phone' }, h('b', {}, 'PC 화면에 이 숫자를 넣어 주세요'), h('div', { class: 'pq-sas', 'aria-hidden': 'true' }, '••• •••'), h('span', {}, '이 숫자는 PC 화면에만 넣어 주세요. 전화나 문자로 묻는 사람에게는 알려 주지 마세요.'))),
+      };
+    }
+    if (stage === 'failed')
+      return {
+        left: [
+          title('연결이 멈췄어요'),
+          line(v.error === 'pair.expired' ? '6자리는 QR을 띄운 뒤 2분 안에 넣어야 해요.' : pairErrText(v.error)),
+          cta(btn('새 QR로 다시', pa.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }), later),
+        ],
+        right: devices(),
+      };
+    const expired = v?.step === 'failed';
+    const qr = v?.step === 'waiting_phone' ? qrImg(v.qr) : null;
+    return {
+      left: [
+        title('폰과 연결해요'),
+        line('폰에서 발급을 승인하고, 영수증을 찍어 이 PC로 보낼 수 있어요.'),
+        h('ol', { class: 'pq-steps' }, ...['폰에서 택스오프를 열어요', '오른쪽 QR을 폰으로 비춰요', '폰에 뜬 6자리를 여기에 넣어요'].map((t, i) => h('li', {}, h('span', { class: 'pq-n', 'aria-hidden': 'true' }, String(i + 1)), h('span', {}, t)))),
+        h('div', {}, cta(stage === 'idle' ? btn('QR 띄우기', () => void pa.start(), 'sx-btn-primary', { 'data-act': 'pair-start', disabled: busy }) : null, later), h('p', { class: 'pq-meta' }, '폰에 택스오프가 없으면 App Store에서 받아 주세요.')),
+      ],
+      right: h(
+        'div',
+        { class: 'onb-art is-form', 'data-pair': v?.step ?? 'idle' },
+        ...glow,
+        h(
+          'div',
+          { class: 'pq-card' },
+          qr ? h('div', { class: 'pq-qr' }, qr) : h('div', { class: 'pq-qr is-empty' }, expired ? btn('새 QR', pa.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }) : stage === 'qr' || busy ? h('span', { class: 'pair-spin', 'aria-hidden': 'true' }) : null),
+          expired ? h('span', { class: 'pq-ttl' }, 'QR 시간이 지났어요') : qr && v.expiresAt ? h('span', { class: 'pq-ttl', 'data-pair-ttl': String(v.expiresAt) }, pairTtlText(v.expiresAt)) : null,
+        ),
+      ),
+    };
+  },
 
-function summaryCard(o, answer) {
-  const b = o.biz;
-  const skipped = new Set(o.skipped);
-  const tasks = o.tasksCatalog.filter((t) => o.tasks.includes(t.id)).map((t) => t.label);
-  const rows = [
-    ['사업자', b && !skipped.has('biz') ? `${b.name || '이름 미입력'}, ${fmtBiz(b.bizNo)}` : '나중에 등록'],
-    ['발급 인증', o.auth ? AUTH_LABEL[o.auth] : '나중에 고르기'],
-    ['맡긴 업무', tasks.length ? tasks.join(', ') : '나중에 고르기'],
-    ['서류 보관', '이 PC 앱 폴더 안 보관함(기본)'],
-  ];
-  return h(
-    'section',
-    { class: 'sx-card onb-card', 'data-onb-step': o.step },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '등록 내용')),
-    kv(rows, true),
-    h(
-      'div',
-      { class: 'onb-scope', 'data-onb-scope': '' },
-      h('div', { class: 'onb-sub' }, '이 앱이 하는 일과 하지 않는 일'),
-      h('ul', { class: 'onb-lines' }, ...scopeLines(o.tasksCatalog).map((l) => h('li', {}, l))),
-    ),
-    skipped.size ? p('건너뛴 항목은 이번 달 할 일에 남겨 둘게요.', true) : null,
-    replyOptions([answer('확인했어요', 'ok')]),
+  ready: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const skipped = new Set(o.skipped);
+    const b = o.biz;
+    const rows = [
+      ['사업자', b && !skipped.has('biz') ? b.name || fmtBiz(b.bizNo) : '나중에 등록'],
+      ['인증', o.auth && !skipped.has('auth') ? (AUTH_NAME[o.auth] ?? '공동인증서') : '나중에 고르기'],
+    ];
+    const first = o.step === 'first';
+    return {
+      left: [
+        title('준비됐어요'),
+        first ? line('첫 세금계산서를 같이 발급해 볼까요?') : null,
+        h('div', { class: 'onb-sum' }, kv(rows, true)),
+        first
+          ? cta(btn('발급해 보기', () => reply('try'), 'sx-btn-primary', { 'data-onb': 'try' }), btn('둘러볼게요', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }))
+          : cta(btn('확인했어요', () => reply('ok'), 'sx-btn-primary', { 'data-onb': 'ok' })),
+      ].filter(Boolean),
+      right: art(
+        '대화창에서 세금계산서 발급해 줘를 보내요',
+        h(
+          'div',
+          { class: 'onb-win' },
+          h('div', { class: 'onb-win-rail' }, h('i', { class: 'is-on' }), h('i'), h('i'), h('i')),
+          h(
+            'div',
+            { class: 'onb-win-main' },
+            h('div', { class: 'onb-chips' }, ...['이번 달 매출', '받을 돈', '증명서 발급'].map((t) => h('span', { class: 'onb-chipq' }, t))),
+            h('div', { class: 'sx-input onb-win-input' }, h('span', {}, h('span', { class: 'onb-type' }, '세금계산서 발급해 줘')), h('span', { class: 'onb-send' }, ic('send'))),
+          ),
+        ),
+      ),
+    };
+  },
+};
+
+function confirmEdit(o, u, act, reply) {
+  const b = o.biz ?? {};
+  const cancel = () => ((u.editing = false), (u.fields = null), (u.error = null), act.rerender());
+  const v = (name, value) => u.fields?.[name] ?? value ?? '';
+  const text = (label, name, value, cls) => field({ label, input: textInput({ name, value: v(name, value), max: LIMITS[name] }), error: errFor(u, name), attrs: cls ? { class: cls } : {} });
+  const form = h(
+    'form',
+    {
+      id: 'onb-edit',
+      class: 'onb-edit',
+      novalidate: true,
+      onkeydown: keys(() => form.requestSubmit(), cancel),
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (!checkFields(form)) return;
+        const f = new FormData(form);
+        const fields = Object.fromEntries(['name', 'bizNo', 'rep', 'bizType', 'bizItem', 'address', 'email'].map((k) => [k, String(f.get(k) ?? '')]));
+        fields.bizNo = bizDigits(fields.bizNo);
+        u.editing = false;
+        u.fields = fields;
+        if (!(await reply('edit', { fields }))) {
+          u.editing = true;
+          act.rerender();
+        }
+      },
+    },
+    text('상호', 'name', b.name),
+    field({ label: '사업자번호', input: bizNoInput({ name: 'bizNo', required: true, value: v('bizNo', b.bizNo) }), error: errFor(u, 'bizNo') }),
+    text('대표자', 'rep', b.rep),
+    field({ label: '사업자 이메일', input: emailInput({ name: 'email', value: v('email', b.email) }), error: errFor(u, 'email') }),
+    text('업태', 'bizType', b.bizType),
+    text('종목', 'bizItem', b.bizItem),
+    text('사업장 주소', 'address', b.address, 'is-wide'),
   );
+  return {
+    left: [title('고칠 곳을', '바꿔 주세요'), cta(h('button', { type: 'submit', form: 'onb-edit', class: 'sx-btn sx-btn-primary', 'data-onb': 'save' }, '저장'), btn('취소', cancel, 'sx-btn-quiet', { 'data-onb': 'cancel-edit' }))],
+    right: h('div', { class: 'onb-art is-form' }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), h('div', { class: 'onb-mock is-edit' }, mcard('is-roomy', h('div', { class: 'sx-card-hd' }, ic('biz'), h('span', { class: 'sx-card-title' }, '사업자 정보')), form))),
+  };
 }

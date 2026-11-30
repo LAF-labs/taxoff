@@ -152,7 +152,7 @@ export interface CmdAckBody {
   cmdId: string;
   state: CmdAckState;
   runId?: string;
-  /** saved일 때 PC 거래처 ID(ADR-066). */
+  /** 거래처를 저장한 saved일 때 PC 거래처 ID(ADR-066). 설정을 저장한 saved(prefs.v1)에는 없다. */
   ref?: string;
   reason?: CmdRejectReason;
 }
@@ -373,6 +373,8 @@ export interface PhoneCopyBody {
   todayApprovalsLeft?: number;
   /** v1.16, report.v1 폰에만 */
   report?: CopyReport;
+  /** v1.22, prefs.v1 폰에만: 말로 한 금액을 부가세 별도(separate)로 볼지 포함(included)으로 볼지 */
+  vatDefault?: 'separate' | 'included';
 }
 type Empty = Record<string, never>;
 
