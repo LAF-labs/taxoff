@@ -122,6 +122,12 @@ describe('AgentChat: 작성일자·수량×단가', () => {
       assert.equal(d.creates.length, 0);
     }
     for (const say of ['다음 달에 또 할게요, 이번 건 끊어줘', '내일 끊어줘']) assert.equal((await run(draft({ amount: { value: 1_000_000 } }), new Drafts(), say)).out.status, 'card_shown', say);
+    for (const [date, say] of [[{ monthOffset: 0, day: '1' }, '한빛상사 110만원 2026-02-29자로 끊어줘'], [undefined, '2월 30일로 끊어줘'], [{ monthOffset: -2, day: '30' }, '9월 31일자로 해줘']] as const) {
+      const { out, d } = await run(draft({ amount: { value: 1_000_000 }, ...(date ? { date } : {}) }), new Drafts(), say);
+      assert.deepEqual([out.status, out.needs], ['date_invalid', null], say);
+      assert.equal(d.creates.length, 0);
+    }
+    assert.equal((await run(draft({ amount: { value: 1_000_000 }, date: { monthOffset: -1, day: '31' } }), new Drafts(), '10월 31일자로 끊어줘')).out.status, 'card_shown');
   });
   it('고치기: 작성일자만, 수량×단가로 금액까지', async () => {
     const d = new Drafts();

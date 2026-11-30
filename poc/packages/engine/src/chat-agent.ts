@@ -57,15 +57,16 @@ export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
   date: '작성일은 며칠로 할까요?',
 };
 /**
- * 작성일을 받을 수 없을 때(main의 date_future, date_closed). 세금계산서는 공급한 달의 다음 달 10일까지 발급하고, 늦어도 그 과세기간 확정신고 기한까지만
+ * 작성일을 받을 수 없을 때(main의 date_future, date_closed, date_invalid: 사장님이 달력에 없는 날짜를 말했다). 세금계산서는 공급한 달의 다음 달 10일까지 발급하고, 늦어도 그 과세기간 확정신고 기한까지만
  * 늦게(가산세를 물고) 발급할 수 있다(부가가치세법 34조, 60조). 그 기한이 지난 날짜로는 홈택스가 받지 않는다(ADR-049 결정 2).
  */
 export const CHAT_AGENT_DATE_TEXT = {
+  date_invalid: '없는 날짜예요. 작성일은 며칠로 할까요?',
   date_future: '작성일은 앞날로 잡을 수 없어요. 오늘이나 지난 날 중 언제로 할까요?',
   date_closed: '그날이 든 기간의 부가세 신고 기한이 지나서 그 날짜로는 발급할 수 없어요. 세금계산서는 다음 달 10일까지 발급하고, 늦어도 1기는 7월 25일, 2기는 다음 해 1월 25일까지만 늦게 발급할 수 있어요. 언제로 할까요?',
 } as const;
 type DateRefusal = keyof typeof CHAT_AGENT_DATE_TEXT;
-const dateRefusal = (status: ToolStatus): DateRefusal | null => (status === 'date_future' || status === 'date_closed' ? status : null);
+const dateRefusal = (status: ToolStatus): DateRefusal | null => (status === 'date_future' || status === 'date_closed' || status === 'date_invalid' ? status : null);
 /** 엔진이 도구 결과로 턴을 닫을 때의 고정 문장(마지막 결과 status별). 없으면 CHAT_AGENT_NUMBER_TEXT. */
 export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   card_shown: '네, 세금계산서 준비할게요.',
@@ -103,6 +104,16 @@ export const CHAT_AGENT_OLDEST_TEXT = (ref: string): string => `가장 오래된
 const OLDEST_ASK = /늦게|오래\s*(?:된|못|안)|제일\s*오래|밀린|연체|제일\s*먼저/;
 /** 승인번호를 물은 조회 되풀이(chat-eval look-approval: 건수·합계만 말하고 물은 승인번호가 빠짐) */
 export const CHAT_AGENT_APPROVAL_TEXT = (ref: string): string => `가장 최근 건({${ref}.first.date})의 승인번호는 {${ref}.first.approvalNo}예요.`;
+const MANY_WORD: Record<string, number> = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+const MANY_N = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)\\s?(?:장|건)';
+const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩|을|를)?\\s*(?:발급|발행|끊|떼|준비|만들)`, 'u');
+const MANY_MAX = 10;
+/** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 수량("전단지 두 장")은 세지 않는다. 말하지 않았으면 1. */
+const saidCount = (text: string): number => {
+  const m = MANY_SAID.exec(text);
+  const w = m?.[1] ?? m?.[2];
+  return w === undefined ? 1 : (MANY_WORD[w] ?? Number(w));
+};
 const cardKey = (c: { counterpartyId: string; amount: DraftAmount; quantity?: string | null; unitPrice?: DraftAmount }): string =>
   `${c.counterpartyId}:${JSON.stringify(c.amount)}${c.quantity || c.unitPrice ? `:${c.quantity ?? ''}x${JSON.stringify(c.unitPrice ?? null)}` : ''}`;
 const dateWords = (date: string, today: string): string => {
@@ -111,13 +122,13 @@ const dateWords = (date: string, today: string): string => {
   const month = mo === 0 ? '이번 달' : mo === -1 ? '지난달' : `${-mo}달 전`;
   return `${month} ${d === new Date(Date.UTC(y, m, 0)).getUTCDate() ? '말일' : `${d}일`}`;
 };
-const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready']);
+const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready']);
 const RETRY_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed'] as const;
+export const TOOL_STATUSES = ['ok', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
-export { draftDate, issueDateRule, lineSupply, parseQuantity, shortDate, type IssueDateRule } from '@sax/chat-core';
+export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
 export { TOOL_NEEDS, chatInput, chatMaskSpans, emailFragmentRes, gluedName, numberShaped, parseKrw, typoAliases, type ToolNeed } from '@sax/chat-core';
 
@@ -345,7 +356,7 @@ interface Turn {
   message: RedactedText;
   frameRefs: Set<string>;
   replay: RedactedReplayItem[];
-  pending: Array<{ callId: string; tool: ChatAgentToolName; key: string; call: DomainCall | null; args: Record<string, unknown>; answer: ToolOutput | null; dupOf?: string }> | null;
+  pending: Array<{ callId: string; tool: ChatAgentToolName; key: string; call: DomainCall | null; args: Record<string, unknown>; answer: ToolOutput | null; dupOf?: string; extra?: true }> | null;
   done: Map<string, ToolOutput>;
   cardResults: Map<string, { shown: boolean; card?: DraftResultCard }>;
   made: string[];
@@ -582,6 +593,14 @@ export class ChatAgent {
       }
       turn.pending = parsed.map(({ c, p }) => ({ callId: c.callId, tool: c.name as ChatAgentToolName, key: key(c), call: 'status' in p ? null : p, args: c.arguments as Record<string, unknown>, answer: 'status' in p ? p : null, ...(dupOf.has(c.callId) ? { dupOf: dupOf.get(c.callId)! } : {}) }));
       const calls = parsed.flatMap(({ c, p }) => ('status' in p || dupOf.has(c.callId) ? [] : [{ callId: c.callId, ...p }]));
+      const many = saidCount(turn.user);
+      const one = first.size === 1 && !turn.cards.size && many > 1 && many <= MANY_MAX ? [...first.values()][0]! : null;
+      const src = one && turn.pending.find((c) => c.callId === one.callId)!;
+      for (let i = 2; one && src && i <= many; i++) {
+        const callId = `${one.callId}#${i}`;
+        turn.pending.push({ callId, tool: 'invoice_draft', key: `${src.key}#${i}`, call: one.p, args: src.args, answer: null, extra: true });
+        calls.push({ callId, ...one.p });
+      }
       if (calls.length) return { kind: 'tools', calls };
       this.answer(s, turn);
     }
@@ -656,6 +675,7 @@ export class ChatAgent {
       : whats.length && whats.every(Boolean)
         ? `네, ${whats.join(', ')} 세금계산서${shown.length > 1 ? ' 차례로' : ''} 준비할게요.${note}`
         : `네, 세금계산서 ${shown.length}장 차례로 준비할게요.${note}`;
+    const oneOfMany = shown.length === 1 && !edited.length && saidCount(turn.user) > 1 ? ' 같은 내용은 한 번에 한 장만 준비해요.' : '';
     const card = edited.length === 1 ? edited[0] : undefined;
     const changes = card?.changes ?? [];
     const when = card && changes.includes('writeDate') ? dateWords(card.writeDate, today) : null;
@@ -671,7 +691,7 @@ export class ChatAgent {
       : `${vals.join(', ')}${fixJosa(vals.at(-1)!, '으로')} 고쳤어요.${item ? ' 품목도 바꿨어요.' : ''}`;
     const text =
       round.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
-      : cards.length && round.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? [fixed, made].filter((x) => x).join(' ')
+      : cards.length && round.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? `${[fixed, made].filter((x) => x).join(' ')}${oneOfMany}`
       : (CHAT_AGENT_DONE_TEXT[round.at(-1)!.o.status] ?? CHAT_AGENT_NUMBER_TEXT);
     return { kind: 'did', text, show, ask: null, filtered: 'closed' };
   }
@@ -688,7 +708,7 @@ export class ChatAgent {
       }
       turn.done.set(c.key, o);
       if (o.status === 'card_shown' && o.ref && c.call?.tool === 'invoice_draft') turn.cards.set(cardKey(c.call), o.ref);
-      turn.replay.push({ kind: 'function_call_output', callId: c.callId, output: s.red.apply(JSON.stringify(o), { frame: 'none' }).redacted });
+      if (!c.extra) turn.replay.push({ kind: 'function_call_output', callId: c.callId, output: s.red.apply(JSON.stringify(o), { frame: 'none' }).redacted });
     }
     turn.pending = null;
   }
