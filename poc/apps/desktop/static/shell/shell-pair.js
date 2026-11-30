@@ -31,7 +31,7 @@ function qrImg(src) {
   return i;
 }
 
-const STEPS = ['폰에서 택스오프를 열고', 'PC와 연결 화면에서', '이 QR을 찍어 주세요'];
+const STEPS = ['폰에서 택스오프를 열어요', '이 QR을 폰으로 비춰요', '폰에 뜬 6자리를 여기에 넣어요'];
 const steps = () => h('ol', { class: 'pair-steps' }, ...STEPS.map((t, i) => h('li', {}, h('span', { class: 'pair-step-n', 'aria-hidden': 'true' }, String(i + 1)), h('span', {}, t))));
 
 function qrTile(v, act, busy) {
@@ -42,46 +42,11 @@ function qrTile(v, act, busy) {
 
 const mark = (kind) => h('span', { class: `pair-mk${kind ? ` is-${kind}` : ''}`, 'aria-hidden': 'true' }, icon(kind === 'done' ? 'check' : kind === 'attention' ? 'warn' : 'phone'));
 
-export function pairSection(v, act, busy = false, now = Date.now(), inModal = false) {
-  if (!pairOpen(v))
-    return h(
-      'div',
-      { class: 'sx-actions', 'data-pair': 'idle' },
-      btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }),
-    );
-  const cancel = (label = '취소') => btn(label, act.cancel, 'sx-btn-quiet', { 'data-act': label === '닫기' ? 'pair-close' : 'pair-cancel', disabled: busy && label !== '닫기' });
-  const panel = (attrs, ...kids) => h('section', { class: 'pair-panel', 'data-pair': v.step, 'aria-live': 'polite', 'aria-label': '폰 연결', ...attrs }, ...kids);
+export const pairOnQr = (v) => !!v && (v.step === 'opening' || v.step === 'waiting_phone' || (v.step === 'failed' && v.error === 'pair.expired' && !v.phoneName));
 
-  if (v.step === 'opening' || v.step === 'waiting_phone' || (v.step === 'failed' && v.error === 'pair.expired'))
-    return panel(
-      { class: 'pair-panel is-qr' },
-      qrTile(v, act, busy),
-      h(
-        'div',
-        { class: 'pair-side' },
-        h('p', { class: 'pair-title' }, v.step === 'failed' ? 'QR 시간이 지났어요' : v.step === 'opening' ? 'QR을 만들고 있어요' : '폰으로 QR을 찍어 주세요'),
-        v.step === 'failed' ? h('p', { class: 'pair-text', 'data-pair-error': v.error }, 'QR은 2분 동안만 쓸 수 있어요. [새 QR]을 눌러 다시 찍어 주세요.') : steps(),
-        v.step === 'waiting_phone' && v.expiresAt ? h('p', { class: 'sx-meta', 'data-pair-ttl': String(v.expiresAt) }, pairTtlText(v.expiresAt, now)) : null,
-        h('div', { class: 'sx-actions' }, cancel()),
-      ),
-    );
-
-  if (inModal) return h('div', { class: 'sx-actions', 'data-pair': v.step }, h('span', { class: 'sx-meta' }, '열린 창에서 폰 연결을 마무리해 주세요.'));
-
-  if (v.step === 'paired')
-    return panel(
-      {},
-      h('div', { class: 'pair-head' }, mark('done'), h('div', { class: 'pair-head-t' }, h('p', { class: 'pair-title', 'data-pair-done': '' }, v.again ? '다시 연결했어요' : '연결됐어요'), h('p', { class: 'sx-meta' }, h('span', { 'data-pair-phone': '' }, v.phoneName || '폰'), h('br'), v.again ? '예전 연결은 지웠어요.' : '폰에서 계정 이메일을 확인하고 저장하면 끝나요.'))),
-      h('div', { class: 'sx-actions' }, cancel('닫기')),
-    );
-
-  return panel(
-    { class: 'pair-panel is-attention' },
-    h('div', { class: 'pair-head' }, mark('attention'), h('div', { class: 'pair-head-t' }, h('p', { class: 'pair-title' }, '연결이 멈췄어요'), h('p', { class: 'pair-text', 'data-pair-error': v.error ?? '' }, pairErrText(v.error)))),
-    h('div', { class: 'sx-actions' }, btn('다시 시도', act.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }), cancel('닫기')),
-  );
+export function pairButton(act, busy = false) {
+  return h('div', { class: 'sx-actions', 'data-pair': 'idle' }, btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }));
 }
-
 export const SAS_LEN = 6;
 export const sasDigits = (s) => String(s ?? '').replace(/\D/g, '').slice(0, SAS_LEN);
 export const pairLeftText = (expiresAt, now) => `남은 시간 ${pairLeft(expiresAt, now)}`;
@@ -149,14 +114,33 @@ function sasBoxes(act, { disabled, wrong, shake, onFull }) {
   return h('div', { class: `sas-boxes${wrong ? ' is-wrong' : ''}${shake ? ' is-shake' : ''}`, role: 'group', 'aria-label': '폰에 보이는 6자리', id: 'pair-sas' }, ...boxes.slice(0, 3), h('span', { class: 'sas-gap', 'aria-hidden': 'true' }), ...boxes.slice(3));
 }
 
-export const pairInModal = (v, sasSeen) => !!v && (v.step === 'awaiting_sas' || v.step === 'checking' || v.step === 'paired' || (v.step === 'failed' && sasSeen));
+const doneLine = (v, name) => (v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급을 승인하고, 영수증을 찍어 보낼 수 있어요.`);
 
 export function pairModal(v, act, busy = false, now = Date.now(), shake = false) {
   const name = v.phoneName || '폰';
   const phone = () => h('span', { 'data-pair-phone': '' }, name);
   const head = (kind, title, ...sub) =>
-    h('div', { class: 'pair-m-hd' }, mark(kind), h('h2', { class: 'pair-m-title', id: 'pair-m-title', ...(kind === 'done' ? { 'data-pair-done': '' } : {}) }, title), sub.length ? h('p', { class: 'pair-m-sub' }, ...sub) : null);
-  const dialog = (head, ...body) => pickModal({ id: 'pair-m', head, blur: true, trap: true, attrs: { class: 'pair-modal', tabindex: null, 'data-pair-modal': v.step } }, ...body);
+    h('div', { class: 'pair-m-hd' }, kind === 'qr' ? null : mark(kind), h('h2', { class: 'pair-m-title', id: 'pair-m-title', ...(kind === 'done' ? { 'data-pair-done': '' } : {}) }, title), sub.length ? h('p', { class: 'pair-m-sub' }, ...sub) : null);
+  const dialog = (head, ...body) => pickModal({ id: 'pair-m', head, blur: true, trap: true, attrs: { class: `pair-modal${pairOnQr(v) ? ' is-qr' : ''}`, tabindex: null, 'data-pair-modal': v.step } }, ...body);
+  const close = (label = '닫기', primary = false) => btn(label, act.cancel, `${primary ? 'sx-btn-primary ' : ''}sx-btn-lg`, { 'data-act': label === '닫기' ? 'pair-close' : 'pair-cancel' });
+  if (pairOnQr(v)) {
+    const expired = v.step === 'failed';
+    return dialog(
+      head('qr', expired ? 'QR 시간이 지났어요' : '폰으로 QR을 찍어 주세요'),
+      h(
+        'section',
+        { class: 'pair-panel is-qr', 'data-pair': v.step, 'aria-live': 'polite' },
+        qrTile(v, act, busy),
+        h(
+          'div',
+          { class: 'pair-side' },
+          expired ? h('p', { class: 'pair-text', 'data-pair-error': v.error }, 'QR은 2분 동안만 쓸 수 있어요. [새 QR]을 눌러 다시 찍어 주세요.') : steps(),
+          v.step === 'waiting_phone' && v.expiresAt ? h('p', { class: 'sx-meta', 'data-pair-ttl': String(v.expiresAt) }, pairTtlText(v.expiresAt, now)) : null,
+        ),
+      ),
+      actions(close()),
+    );
+  }
   if (v.step === 'awaiting_sas' || v.step === 'checking') {
     const checking = v.step === 'checking';
     const submit = (c) => !busy && !checking && sasDigits(c).length === SAS_LEN && act.submit(sasDigits(c));
@@ -164,26 +148,19 @@ export function pairModal(v, act, busy = false, now = Date.now(), shake = false)
     const boxes = sasBoxes(act, { disabled: checking || busy, wrong, shake: wrong && shake, onFull: submit });
     const line = v.error
       ? h('p', { class: 'pair-m-line is-err', role: 'alert', 'data-pair-error': v.error }, v.error === 'pair.sas_wrong' ? `숫자가 달라요. 폰 화면을 다시 보고 넣어 주세요.${v.triesLeft ? ` ${v.triesLeft}번 더 넣을 수 있어요.` : ''}` : pairErrText(v.error))
-      : h('p', { class: 'pair-m-line' }, checking ? '폰과 맞춰 보는 중이에요…' : '숫자를 다 넣으면 바로 확인해요.');
+      : h('p', { class: 'pair-m-line' }, checking ? '폰과 맞춰 보는 중이에요…' : '다 넣으면 바로 확인해요.');
     return dialog(
-      head(null, '폰에 보이는 6자리를 넣어 주세요', phone(), ' 화면에 뜬 숫자예요. 이 PC에만 넣으면 돼요.'),
+      head(null, '폰에 뜬 6자리를 넣어 주세요', phone(), ' 화면에 뜬 숫자예요.'),
       boxes,
       line,
       v.expiresAt ? h('p', { class: 'pair-m-ttl', 'data-pair-left': String(v.expiresAt) }, pairLeftText(v.expiresAt, now)) : null,
-      actions(
-        btn(checking ? '확인하는 중…' : '연결', () => submit(act.codeOf()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-submit', disabled: busy || checking }),
-        btn('취소', act.cancel, 'sx-btn-lg', { 'data-act': 'pair-cancel' }),
-      ),
+      actions(btn(checking ? '확인하는 중…' : '연결', () => submit(act.codeOf()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-submit', disabled: busy || checking }), close('취소')),
     );
   }
-  if (v.step === 'paired')
-    return dialog(
-      head('done', v.again ? '다시 연결했어요' : '연결됐어요', phone(), h('br'), v.again ? '예전 연결은 지웠어요.' : '폰에서 계정 이메일을 확인하고 저장하면 끝나요.'),
-      actions(btn('닫기', act.cancel, 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-close' })),
-    );
+  if (v.step === 'paired') return dialog(head('done', v.again ? '다시 연결했어요' : '폰과 연결됐어요', doneLine(v, name)), actions(close('닫기', true)));
   const expired = v.error === 'pair.expired';
   return dialog(
     head('attention', expired ? '시간이 지났어요' : '연결이 멈췄어요', h('span', { 'data-pair-error': v.error ?? '' }, expired ? '6자리는 QR을 띄운 뒤 2분 안에 넣어야 해요. 새 QR로 다시 해 주세요.' : pairErrText(v.error))),
-    actions(btn('새 QR로 다시', act.retry, 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-retry', disabled: busy }), btn('닫기', act.cancel, 'sx-btn-lg', { 'data-act': 'pair-close' })),
+    actions(btn('새 QR로 다시', act.retry, 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-retry', disabled: busy }), close()),
   );
 }

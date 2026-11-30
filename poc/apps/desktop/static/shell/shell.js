@@ -1,7 +1,7 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountCard, accountErrText, loginScreen } from './shell-account.js';
-import { pairErrText, pairInModal, pairLeftText, pairModal, pairSection, pairTtlText } from './shell-pair.js';
+import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
@@ -373,7 +373,7 @@ const act = {
   again: (run) => {
     if (run.cert) return act.restart(run.id);
     state.vat = run.vat;
-    fillComposer(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
+    sendPrompt(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
   },
   go: (v) => go(v),
   g24Saved: async (id) => {
@@ -534,7 +534,10 @@ function renderRail() {
   const update = state.update
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'update-install', title: '업데이트', onclick: () => void installUpdate() }, h('span', { class: 'rail-ic' }, icon('update')), h('span', { class: 'rail-label' }, '업데이트'))
     : null;
-  $('#rail').replaceChildren(...[h('i'), ...RAIL.filter((r) => !r[3] || r[3]()).map(item), h('i'), update, item(['settings', '설정', 'settings'])].filter(Boolean));
+  const pair = state.account?.step === 'signed_in' && !state.phonePaired && !onbActive()
+    ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'rail-pair', title: '폰 연결', onclick: () => PAIR_ACT.open() }, h('span', { class: 'rail-ic' }, icon('phone')), h('span', { class: 'rail-label' }, '폰 연결'))
+    : null;
+  $('#rail').replaceChildren(...[h('i'), ...RAIL.filter((r) => !r[3] || r[3]()).map(item), h('i'), update, pair, item(['settings', '설정', 'settings'])].filter(Boolean));
 }
 
 /** 입력창 안내는 물어볼 만한 말 하나. 보낼 때마다 다음 것으로 바뀐다 */
@@ -619,6 +622,7 @@ function applyOnb(r) {
   if (r.profiles) state.boot.profiles = r.profiles;
   renderOnboarding();
   renderTitlebar();
+  renderRail();
   renderToday();
   if (loginGate()) renderModal();
   if (r.request) sendPrompt(r.request);
@@ -932,16 +936,6 @@ async function runDoc(run) {
 async function addCpFromAsk(name) {
   await go('cps');
   openPanel({ kind: 'cp-edit', id: null, name: String(name ?? ''), ask: true });
-}
-
-function fillComposer(text) {
-  if (state.view !== 'chat') go('chat');
-  state.composing = true;
-  chat.input.value = text;
-  autoGrow();
-  renderQuick();
-  chat.input.focus();
-  chat.input.setSelectionRange(text.length, text.length);
 }
 
 async function send() {
@@ -1402,7 +1396,7 @@ async function boardGo(t) {
     openPanel({ kind: 'doc', id: t.id });
   } else if (t.to === 'compose') {
     if (state.view !== 'chat') await go('chat');
-    fillComposer(t.text);
+    sendPrompt(t.text);
   } else if (t.to === 'view') {
     if (t.filter) state.docFilter = t.filter;
     await go(t.view);
@@ -1901,7 +1895,7 @@ function cpCard(c, due) {
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
     detailHead(c.name, sales.yearCount ? bigWon(sales.yearTotal) : null, stCls ? st : sales.yearCount ? `올해 발급한 ${sales.yearCount}장 합계` : null, !!stCls),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
@@ -2096,7 +2090,7 @@ function bizView() {
         'section',
         { class: 'rs-sec', 'aria-labelledby': 'biz-tasks' },
         h('h2', { class: 'sx-panel-sec', id: 'biz-tasks' }, '맡긴 업무'),
-        h('div', { class: 'sx-quick' }, state.boot.quick.filter((q) => !q.soon).map((q) => h('button', { type: 'button', 'data-quick-cert': q.cert ?? null, onclick: () => (q.cert ? sendPrompt(q.text) : fillComposer(q.text)) }, q.label))),
+        h('div', { class: 'sx-quick' }, state.boot.quick.filter((q) => !q.soon).map((q) => h('button', { type: 'button', 'data-quick-cert': q.cert ?? null, onclick: () => sendPrompt(q.text) }, q.label))),
       ),
     ),
   );
@@ -2433,13 +2427,10 @@ async function signOut() {
 }
 
 function pairRow() {
-  return pairSection(state.pair, PAIR_ACT, state.pairBusy, Date.now(), pairModalOpen());
+  return pairButton(PAIR_ACT, state.pairBusy);
 }
 function pairModalOpen() {
-  const step = state.pair?.step;
-  if (step === 'awaiting_sas' || step === 'checking') state.pairSas = true;
-  else if (step !== 'paired' && step !== 'failed') state.pairSas = false;
-  return state.view === 'settings' && state.setTab === 'devices' && pairInModal(state.pair, state.pairSas);
+  return state.pairShown && pairOpen(state.pair);
 }
 async function pairCall(method, params = {}) {
   if (state.pairBusy) return;
@@ -2453,6 +2444,7 @@ async function pairCall(method, params = {}) {
       state.pairShake = true;
     }
   } catch (err) {
+    if (method === 'pair.open') state.pairShown = false;
     toast(pairErrText(errText(err)));
   } finally {
     state.pairBusy = false;
@@ -2460,18 +2452,22 @@ async function pairCall(method, params = {}) {
   }
 }
 const PAIR_ACT = {
-  open: () => ((state.pairCode = ''), pairCall('pair.open')),
+  open: () => ((state.pairCode = ''), (state.pairShown = true), pairCall('pair.open')),
   retry: () => ((state.pairCode = ''), pairCall('pair.retry')),
-  cancel: () => ((state.pairCode = ''), pairCall('pair.cancel')),
+  cancel: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.cancel')),
   submit: (code) => pairCall('pair.submit', { code: String(code).slice(0, 6) }),
   codeOf: () => state.pairCode,
   setCode: (v) => (state.pairCode = v),
 };
 function pairRender(prevStep) {
-  if (state.view !== 'settings' || state.setTab !== 'devices') return;
-  render();
   const step = state.pair?.step;
-  if (prevStep && prevStep !== step && (step === 'idle' || !step)) $('[data-act=pair-open]')?.focus();
+  if (step === 'paired' && !state.phonePaired) {
+    state.phonePaired = true;
+    renderRail();
+  }
+  if (state.view === 'settings' && state.setTab === 'devices') render();
+  else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
+  if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
 }
 setInterval(() => {
   const t = document.querySelector('[data-pair-ttl]');
@@ -2627,7 +2623,7 @@ const laterView = (v) => () => {
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, bankAuto, goReport: () => go('report') });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => localDate(state.today), openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => fillComposer(text) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -3101,6 +3097,10 @@ window.sax.onEvent((ev) => {
     if (state.view === 'report') void reportUi.load();
     return;
   }
+  if (ev.type === 'phones') {
+    state.phonePaired = !!ev.paired;
+    return void renderRail();
+  }
   if (ev.type === 'pair') {
     const prev = state.pair?.step;
     state.pair = ev.pair;
@@ -3116,6 +3116,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'account') {
     state.account = ev.account;
     if (state.view === 'settings' || loginGate()) render();
+    else renderRail();
     return;
   }
   if (ev.type === 'open-screen' && typeof ev.screen === 'string') return void openScreen(ev.screen);
@@ -3291,6 +3292,7 @@ async function boot() {
   state.board = state.boot.board ?? null;
   state.move = (await call('move.view').catch(() => null)) ?? { step: 'none' };
   state.onb = state.boot.onboarding ?? null;
+  state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
