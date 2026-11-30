@@ -1,4 +1,4 @@
-import { ConsentRepo, CounterpartyRepo, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
+import { ChatLogRepo, ConsentRepo, CounterpartyRepo, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ChatSide, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
 import { appPaths, defaultAppRoot } from '@sax/platform';
 import { parseBizCert } from './bizcert.ts';
 import { BizVerifier, BizVerifyError } from './bizverify.ts';
@@ -80,6 +80,7 @@ export class DataService {
   readonly documents: DocumentService;
   readonly consents: ConsentRepo;
   readonly onboarding: OnboardingRepo;
+  private readonly chatLog: ChatLogRepo;
   private readonly verifier: BizVerifier;
   private readonly db: Db;
 
@@ -89,6 +90,7 @@ export class DataService {
     this.documents = new DocumentService(db, () => opts.vaultDir ?? appPaths(defaultAppRoot()).vault, opts.now);
     this.consents = new ConsentRepo(db);
     this.onboarding = new OnboardingRepo(db);
+    this.chatLog = new ChatLogRepo(db);
     this.verifier = verifier;
     this.db = db;
   }
@@ -175,6 +177,10 @@ export class DataService {
           this.db.prepare('DELETE FROM settings WHERE key = ?').run(RESUME_KEY);
           return v ?? null;
         })();
+      case 'chat.append':
+        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number);
+      case 'chat.page':
+        return this.chatLog.page(p.before === null || p.before === undefined ? null : (p.before as number), p.limit as number);
       case 'simpleAuth.save': {
         if (p.value === null) return void this.db.prepare('DELETE FROM settings WHERE key = ?').run(SIMPLE_AUTH_KEY);
         const d = simpleIdentity(p.value);

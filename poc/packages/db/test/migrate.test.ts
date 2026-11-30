@@ -19,7 +19,7 @@ const tables = (db: ReturnType<typeof openDatabase>): string[] =>
 
 const D07_TABLES = [
   'bank_accounts', 'bank_imports', 'bank_txns',
-  'bundle_entries', 'bundle_exports', 'bundle_items', 'card_fetches', 'card_sales', 'card_txn_memos', 'card_txns', 'cash_receipts', 'cash_sales', 'clock_guard', 'consents', 'cooldowns', 'counterparties', 'cp_bank_accounts', 'cp_payer_aliases',
+  'bundle_entries', 'bundle_exports', 'bundle_items', 'card_fetches', 'card_sales', 'card_txn_memos', 'card_txns', 'cash_receipts', 'cash_sales', 'chat_messages', 'clock_guard', 'consents', 'cooldowns', 'counterparties', 'cp_bank_accounts', 'cp_payer_aliases',
   'documents', 'employees', 'gate_requests', 'hometax_syncs', 'invoice_amends', 'invoice_bulk_rows', 'irreversible_log', 'match_rejects', 'onboarding_state', 'payroll_lines', 'payroll_months', 'playbook_packages', 'policy', 'profiles', 'rate_counters',
   'rate_tables', 'receipts', 'receivable_adjusts', 'receivable_allocs', 'receivable_events', 'receivables', 'registry_state', 'remote_cmd_seen', 'remote_devices', 'remote_pair_state', 'run_events', 'runs', 'schedules', 'settings', 'share_in', 'share_out', 'share_party', 'share_state', 'shifts',
   'temp_previews', 'txn_category_rules', 'usage_local', 'validity_rules',
@@ -179,6 +179,7 @@ describe('스키마 마이그레이션(D07 §7)', () => {
       [22, 'purchase_deductible', 'd29836e764c7045e008d3e8f8542821ee9640c2164b4ed1355476e48298f3cfc'],
       [23, 'cash_receipt_key_day', 'f2bb8287098b71c97b8b131047af8e29707d6f9de599a0692e7a70d290c12448'],
       [24, 'receipt_paper_invoice', 'f32c1feaba02e039f7207cb093b2c838c5567c57e99d72b764eab540b6a36605'],
+      [25, 'chat_messages', '94d08df0e8f01767b3379bb2176e51f56a546530f46375b35429ef64ad223cd1'],
     ], '합쳐진 마이그레이션은 고치지 않는다. 새 판은 끝에 더하고 이 표에 한 줄을 더한다');
     for (let n = 1; n <= MIGRATIONS.length; n++) {
       const db = openDatabase(file, k, { migrations: MIGRATIONS.slice(0, n) });

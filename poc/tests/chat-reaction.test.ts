@@ -183,7 +183,7 @@ function phone(first: Record<string, RouteAnswer> | null | 'throw') {
         return answers;
       },
     },
-    store: { load: async () => saved, save: async (d) => void (saved = d) },
+    store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
     now: () => T0,
     newId: () => `01KA${String(++id).padStart(22, '0')}`,
@@ -214,7 +214,7 @@ describe('폰 대화(PhoneChat): PC와 같은 판정 → 반응', () => {
     });
     let id = 0;
     let saved: string | null = null;
-    const chat = new PhoneChat({ model: gw, store: { load: async () => saved, save: async (d) => void (saved = d) }, copy: () => COPY, now: () => T0, newId: () => `01KB${String(++id).padStart(22, '0')}`, randomHex: () => '0'.repeat(32) });
+    const chat = new PhoneChat({ model: gw, store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined }, copy: () => COPY, now: () => T0, newId: () => `01KB${String(++id).padStart(22, '0')}`, randomHex: () => '0'.repeat(32) });
     const r = await chat.send('고마워');
     assert.deepEqual([r.kind, r.kind === 'reaction' && r.reaction], ['reaction', 'pray']);
     assert.deepEqual(paths, ['/v1/run-tokens', '/v1/decide']);

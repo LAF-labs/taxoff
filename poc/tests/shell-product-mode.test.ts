@@ -9,7 +9,7 @@ describe('제품 모드: 견본 데이터 없음', () => {
   it('견본 데이터 갈래가 없다: 가짜 홈택스로 띄워도 빈 저장소, 빈 대화, 견본 표시 없음(2026-11-27 대표)', () => {
     assert.doesNotMatch(src, /\bsample\b|demoSeed|DemoModel/);
     assert.match(src, /const store: DocStore = emptyDocStore\(\);/);
-    assert.match(src, /timeline: \[\],/);
+    assert.match(src, /chat: \(await host\.rpc\('chat\.page', \{ before: null, limit: CHAT_PAGE \}\)\) as ChatLogPage,/);
     assert.match(src, /'g24\.candidates': \(\) => \[\],/);
     assert.match(src, /bundle: null,/);
     assert.match(src, /cardEnabled: false,/);

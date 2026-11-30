@@ -14,7 +14,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText } from './shell-views.js';
+import { dayText, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -536,6 +536,7 @@ function buildChat() {
   chat.newReply = h('button', { type: 'button', class: 'sx-new-reply', 'data-act': 'new-reply', hidden: '', onclick: () => scrollToEnd(true) }, icon('chevron'), '새 답');
   chat.scroll.addEventListener('scroll', () => {
     if (nearEnd()) chat.newReply.hidden = true;
+    if (chat.scroll.scrollTop < OLDER_PX) void loadOlder();
   }, { passive: true });
   chat.today = h('section', { class: 'col sx-board', 'aria-label': '이번 달 판', 'data-board': '' });
   chat.handoff = h('div', { class: 'col sx-handoff', role: 'status', 'data-handoff-band': '', hidden: '' });
@@ -576,7 +577,7 @@ function buildChat() {
   if (state.onb) {
     appendThread(h('div', { 'data-onboarding': '' }), false);
     renderOnboarding();
-  } else for (const item of state.boot.timeline) appendThread(timelineItem(item), false);
+  } else showHistory(state.boot.chat);
   renderQuick();
   renderToday();
 }
@@ -714,20 +715,43 @@ async function reopenSetup(item) {
   }
 }
 
-function timelineItem(it) {
-  switch (it.type) {
-    case 'day':
-      return h('div', { class: 'sx-stamp' }, museDayStamp(it.date, new Date()));
-    case 'me':
-      return h('div', { class: 'sx-me' }, it.text);
-    case 'app':
-      return h('div', { class: 'sx-app' }, it.text);
-    case 'summary':
-      return summaryCard(it);
-    case 'past':
-      return pastCard(it);
+const history = { oldest: null, more: false, loading: false };
+const historyBubble = (it) => h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app', 'data-history': String(it.seq) }, it.text);
+function showHistory(page) {
+  for (const it of page.items) {
+    const el = historyBubble(it);
+    stampFor(el, it.at);
+    chat.thread.append(el);
   }
-  return h('div');
+  history.oldest = page.items[0]?.seq ?? null;
+  history.more = page.more;
+  scrollToEnd();
+}
+const OLDER_PX = 240;
+async function loadOlder() {
+  if (history.loading || !history.more) return;
+  history.loading = true;
+  try {
+    const page = await call('chat.history', { before: history.oldest });
+    const older = document.createDocumentFragment();
+    let prev = null;
+    for (const it of page.items) {
+      if (startsStamp(prev?.at ?? null, it.at)) older.append(stampEl(it.at));
+      older.append(historyBubble(it));
+      prev = it;
+    }
+    const height = chat.scroll.scrollHeight;
+    const first = chat.thread.firstElementChild;
+    if (prev && first?.dataset.stamp && !startsStamp(prev.at, Number(first.dataset.stamp))) first.remove();
+    chat.thread.prepend(older);
+    chat.scroll.scrollTop += chat.scroll.scrollHeight - height;
+    history.oldest = page.items[0]?.seq ?? history.oldest;
+    history.more = page.more;
+  } catch (e) {
+    toast(human(e));
+  } finally {
+    history.loading = false;
+  }
 }
 
 function onSecretAsk(ev) {
@@ -786,21 +810,18 @@ function onSecretAsk(ev) {
 
 const STAMP_GAP_MS = 30 * 60 * 1000;
 const JOIN_MS = 2 * 60 * 1000;
-const clock = { at: null, day: null, side: null, el: null };
+const clock = { at: null, side: null, el: null };
+const startsStamp = (prevAt, at) => prevAt == null || new Date(prevAt).toDateString() !== new Date(at).toDateString() || at - prevAt > STAMP_GAP_MS;
+const stampEl = (at) => h('div', { class: 'sx-stamp', 'data-stamp': String(at) }, museStamp(at));
 const msgSide = (el) => (el.classList?.contains('sx-me') ? 'me' : el.classList?.contains('sx-app') && !el.dataset.agentProgress ? 'app' : null);
 function stampFor(el, at) {
   const side = msgSide(el);
   if (!side) return;
-  const day = new Date(at).toDateString();
-  if (clock.at == null || day !== clock.day || at - clock.at > STAMP_GAP_MS) {
-    const prev = chat.thread.lastElementChild;
-    if (prev?.classList.contains('sx-stamp') && !prev.dataset.stamp && new Date().toDateString() === day) prev.remove();
-    chat.thread.append(h('div', { class: 'sx-stamp', 'data-stamp': String(at) }, museStamp(at)));
-  } else if (side === clock.side && at - clock.at < JOIN_MS && clock.el?.isConnected && chat.thread.lastElementChild === clock.el) {
+  if (startsStamp(clock.at, at)) chat.thread.append(stampEl(at)); else if (side === clock.side && at - clock.at < JOIN_MS && clock.el?.isConnected && chat.thread.lastElementChild === clock.el) {
     clock.el.classList.add('is-joined-next');
     el.classList.add('is-joined-prev');
   }
-  Object.assign(clock, { at, day, side, el });
+  Object.assign(clock, { at, side, el });
 }
 
 function appendThread(el, scroll = true, mine = false) {
@@ -848,9 +869,7 @@ function prompts() {
 
 function lastAmount(name) {
   const run = [...state.runs.values()].reverse().find((r) => r.status === 'done' && r.counterparty.name === name);
-  if (run) return run.amount;
-  const past = [...state.boot.timeline].reverse().find((t) => t.type === 'past' && t.who === name);
-  return past ? past.supply : null;
+  return run ? run.amount : null;
 }
 const won = (n) => (n % 10000 === 0 ? `${n / 10000}만원` : `${num(n)}원`);
 
