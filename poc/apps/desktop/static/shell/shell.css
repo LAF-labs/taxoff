@@ -884,8 +884,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
    면(surface-tint)은 고른 줄과 할 일(추천 입금)에만 쓴다. 카드·그림자·둥근 상자를 겹치지 않는다. */
 .bank-screen > * { max-width: 1240px; }
 .rs-right { position: relative; }
-.bank-sync { font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: pre; margin-right: 4px; }
-.bank-sync.is-attention { color: var(--attention); }
 .bank-menu-wrap { position: relative; }
 .bank-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 240px; display: grid; padding: 6px; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--shadow-overlay); transform-origin: top right; animation: bank-menu-in 160ms var(--ease-out); }
 .bank-menu[hidden] { display: none; }
@@ -937,21 +935,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-pane-amt { font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 세금계산서 표: 머리 줄 + 선으로 나눈 줄. 숫자는 오른쪽 정렬 */
 .bank-table { display: grid; }
-.bank-tr { display: grid; grid-template-columns: 88px 150px minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 10px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
-.bank-tr.has-cp { grid-template-columns: 88px minmax(0, 1fr) 150px minmax(0, 0.9fr); }
-.bank-tr.is-head { cursor: default; padding-top: 0; padding-bottom: 8px; }
-.bank-tr.is-head .bank-td { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-3); }
-.bank-tr:not(.is-head):hover, .bank-tr.is-on { background: var(--surface-tint); }
-.bank-tr.is-on { border-bottom-color: transparent; }
-.bank-tr:focus { outline: none; }
-.bank-tr:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.bank-td { font-size: 13px; line-height: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.bank-td.is-date { color: var(--ink-2); }
-.bank-td.is-name { font-weight: 600; }
-.bank-td.is-item { color: var(--ink-2); }
-.bank-td.is-num { text-align: right; }
-.bank-td.is-strong { font-weight: 600; }
-.bank-td.is-state { display: flex; align-items: center; gap: 8px; padding-left: 24px; }
 .bank-due { font-size: 12px; color: var(--ink-3); }
 .bank-due.is-attention { color: var(--attention); font-weight: 600; }
 .bank-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--ink-2); white-space: pre; }
@@ -998,10 +981,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-connect > .set-body { max-width: none; width: 100%; }
 /* 펼친 건 v5: 표와 같은 칸에 맞춘 하위 줄(입금, 붙일 입금, 기록) + 한 줄 할 일. 따로 상자를 그리지 않는다 */
 .bank-table .bank-open { display: grid; margin: 0; padding: 0 0 6px; border-radius: 0; background: var(--surface-tint); border-bottom: 1px solid var(--line); animation: none; }
-.bank-tr.is-sub { cursor: default; border-bottom: 0; padding-top: 6px; padding-bottom: 6px; }
-.bank-tr.is-sub:hover { background: transparent; }
-.bank-tr.is-sub .bank-td { font-size: 12px; color: var(--ink-3); }
-.bank-tr.is-sub .bank-td.is-num.is-in { color: var(--accent); font-weight: 600; font-size: 13px; }
 .bank-sub-text { font-size: 12px; line-height: 16px; color: var(--ink-2); }
 .bank-sub-btn { height: 24px; padding: 0 8px; font-size: 12px; margin-left: auto; }
 .bank-sub-btn:hover { background: var(--canvas); }
@@ -1011,7 +990,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-sub-form { padding: 8px 8px 8px 108px; }
 .bank-sub-form .bank-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .bank-sub-form .bank-pick .sx-reply { min-height: 32px; padding: 4px 12px; border-radius: var(--radius-full); background: var(--canvas); }
-.bank-tr.is-on:has(+ .bank-open) { border-bottom: 0; }
 .bank-sub-acts { padding: 8px 8px 6px; }
 .bank-sub-form { padding: 8px 8px 10px; }
 /* 계좌 연결 흐름도 상자를 겹치지 않는다(대표 11-20): 바깥 카드 면을 걷고, 고르는 칸만 면 하나 */
@@ -1030,7 +1008,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-seg button { height: 28px; padding: 0 14px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-3); font: inherit; font-size: 13px; cursor: pointer; }
 .bank-seg button.is-on { background: var(--canvas); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
 .bank-screen > * { max-width: 1200px; }
-.bank-split2 { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 40px; align-items: start; }
 .bank-list { display: grid; gap: 10px; align-content: start; }
 .bank-list-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .bank-list-hd h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
@@ -1039,14 +1016,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-list .bank-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .bank-list .bank-find { width: 100%; box-sizing: border-box; }
 .bank-items { display: grid; max-height: calc(100vh - 290px); overflow-y: auto; }
-.bank-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 13px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-.bank-item:hover { background: var(--surface-tint); }
-.bank-item.is-on { background: var(--surface-tint); border-bottom-color: transparent; border-radius: var(--radius-md); }
-.bank-item-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.bank-item-name { font-size: 14px; line-height: 20px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank-item-sub { font-size: 12px; line-height: 16px; color: var(--ink-3); }
-.bank-item-sub.is-attention { color: var(--attention); font-weight: 600; }
-.bank-item-amt { font-size: 14px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bank-items-empty { padding: 16px 12px; }
 .bank-list .bank-review { gap: 0; }
 .bank-card { display: grid; gap: 14px; padding: 26px 30px; border-radius: var(--radius-xl); background: var(--surface-tint); position: sticky; top: 0; }
@@ -1107,9 +1076,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-side-cta span { flex: 1; }
 .bank-day { text-align: left; } .bank-day-n { margin-bottom: 6px; }
 /* 받을 돈 v7(대표 11-23 고친 판): [받을 돈][낼 돈] 제목, 면 없는 큰 숫자 셋, 거래처 단위 목록, 거래처 표 */
-.bank-sides { display: inline-flex; gap: 20px; }
-.bank-sides button { padding: 0; border: 0; background: transparent; font: inherit; font-size: 18px; line-height: 26px; font-weight: 600; color: var(--ink-3); cursor: pointer; }
-.bank-sides button.is-on { color: var(--ink); font-weight: 700; }
 .bank-figs { display: flex; align-items: flex-end; gap: 56px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .bank-fig { display: grid; gap: 4px; }
 .bank-fig-k { font-size: 13px; line-height: 18px; color: var(--ink-3); }
@@ -1119,20 +1085,7 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-figs.is-small .bank-fig-k { font-size: 12px; line-height: 16px; }
 .bank-figs.is-small .bank-fig-v { font-size: 22px; line-height: 30px; }
 .bank-figs .bank-month { margin-right: -16px; align-self: center; }
-.bank-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; padding: 11px 12px; }
-.bank-item-n { font-size: 12px; line-height: 16px; color: var(--ink-3); text-align: right; }
-.bank-card-name { margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; }
 .bank-card-back { justify-self: start; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank-tbl { display: grid; }
-.bank-tr { display: grid; grid-template-columns: 72px minmax(0, 1fr) 180px 100px; gap: 12px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
-.bank-tr > :first-child { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.bank-tr > :nth-child(3), .bank-tr > :nth-child(4) { text-align: right; }
-.bank-tr:not(.is-hd):hover { background: var(--canvas); }
-.bank-tr.is-hd { padding-top: 0; padding-bottom: 8px; font-size: 12px; color: var(--ink-3); cursor: default; }
-.bank-tr.is-hd > :first-child { color: var(--ink-3); }
-.bank-tr-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank-tr-amt { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
-.bank-tr .is-attention { color: var(--attention); font-weight: 600; }
 .bank-more { justify-self: start; }
 .bank-day-v { font-size: 12px; text-align: right; }
 .bank-cal-key { display: flex; gap: 16px; padding-top: 8px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
@@ -1595,10 +1548,6 @@ section[data-view="docs"].ls-screen > * { width: 100%; max-width: 960px; align-s
 .ls-card .sx-actions { justify-content: flex-end; gap: 8px; }
 .ls-card .sx-btn:not(.sx-btn-primary):not(.sx-btn-quiet):not(.sx-btn-text) { background: var(--canvas); }
 .ls-card-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-2); }
-.ls-figs { display: flex; gap: 48px; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.ls-figs > div { display: grid; gap: 2px; }
-.ls-figs span { font-size: 12px; line-height: 16px; color: var(--ink-3); }
-.ls-figs b { font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ls-sub { display: grid; }
 .ls-sub h3 { margin: 0 0 4px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink-2); }
 .ls-line { display: grid; grid-template-columns: 96px 1fr 48px; align-items: center; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -1620,9 +1569,6 @@ button.ls-line svg { justify-self: end; width: 10px; height: 10px; color: var(--
 button.ls-line.is-open svg { transform: rotate(180deg); }
 .ls-line-more { display: grid; gap: 8px; padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
 .ls-line-more .sx-kv { grid-template-columns: 96px minmax(0, 1fr); }
-.ls-total { position: sticky; bottom: 0; display: flex; justify-content: space-between; padding: 12px 0 0; background: var(--surface-tint); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ls-figs b .sx-btn-text { margin-left: 10px; font-size: 13px; font-weight: 400; }
-.ls-figs b.is-attention { color: var(--attention); }
 /* 리포트는 섹션을 카드로 가두지 않는다(2026-11-28 대표: 너무 어둡다, 토스처럼 표에만 아주 옅은 면). 섹션은 제목과 여백으로 나눈다 */
 section[data-view="report"] .rs-col { gap: 40px; }
 section[data-view="report"] .rp-card { padding: 0; border-radius: 0; background: transparent; box-shadow: none; }

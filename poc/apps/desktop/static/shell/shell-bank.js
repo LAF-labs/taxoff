@@ -300,7 +300,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return [...m.values()];
   };
   /** 만 원 단위 짧은 금액(달력 칸) */
-  const man = (n) => (n >= 1e8 ? `${(Math.round(n / 1e7) / 10).toString()}억` : n >= 1e4 ? `${num(Math.round(n / 1e4))}만` : num(n));
+  const man = (n) => (n >= 1e8 ? `${(Math.round(n / 1e7) / 10).toLocaleString('en-US')}억` : n >= 1e4 ? `${num(Math.round(n / 1e4))}만` : num(n));
   /** 연결된 금액(입금에서 아직 안 붙은 것을 뺀 것) */
   const used = (t) => t.amount - (t.unallocated ?? 0);
 
@@ -484,11 +484,12 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     const monthDue = sd.unpaid.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
     const lead0 = h('div', { class: 'bank-month' }, btn('<', shift(-1), 'sx-btn-quiet bank-mnav', { 'aria-label': '이전 달' }), h('h2', {}, `${m}월`), btn('>', shift(1), 'sx-btn-quiet bank-mnav', { 'aria-label': '다음 달' }));
+    const lateSum = sd.unpaid.filter((v) => v.overdue).reduce((t, v) => t + v.remaining, 0);
     const figs = figures(
       [
         [`${m}월에 ${sd.pay ? '낼' : '받을'} 돈`, won(monthDue)],
         [sd.doneWord, won([...inMap.values()].reduce((a, b) => a + b, 0))],
-        ['기한 지남', won(sd.unpaid.filter((v) => v.overdue).reduce((t, v) => t + v.remaining, 0)), 'is-attention', { 'data-bank-overdue': '' }],
+        ['기한 지남', won(lateSum), lateSum > 0 ? 'is-attention' : '', { 'data-bank-overdue': '' }],
       ],
       lead0,
     );
@@ -1117,8 +1118,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       d && s.tab === 'accounts' ? accountsTab() : null,
       s.tab === 'import' ? importTab() : null,
     ];
-    const listHome = home && s.view !== 'cal';
-    return h('section', { class: `rail-screen bank-screen${listHome ? ' pg-screen' : ''}`, 'data-view': 'bank', 'data-screen': 'D-09' }, listHome ? h('div', { class: 'pg-col' }, ...body) : body);
+    return h('section', { class: `rail-screen bank-screen${home ? ' pg-screen' : ''}`, 'data-view': 'bank', 'data-screen': 'D-09' }, home ? h('div', { class: 'pg-col' }, ...body) : body);
   }
 
   // ---- 거래처 상세: 계좌·입금자 이름·결제 조건 ----
