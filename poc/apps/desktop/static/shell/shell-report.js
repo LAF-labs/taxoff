@@ -2,7 +2,7 @@
 // 값은 main이 엔진 리포트 조회(db.query.bank.report)로 준 것을 그대로 그린다. 합계와 판정은 엔진 몫이다.
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
-import { bigWon, btn, h, icon, kv, num } from './shell-views.js';
+import { bigWon, btn, h, icon, josa, kv, num } from './shell-views.js';
 import { selectInput, textInput } from './fields.js';
 import { actions, listModal, modal, pickModal } from './shell-ui.js';
 
@@ -125,17 +125,6 @@ const spanTitle = (month, months) => (months === 12 ? `${month.slice(0, 4)}년` 
 const PREV = { 1: '지난달', 3: '앞 분기', 6: '앞 반기', 12: '작년' };
 /** 기간 끝 달(엔진 periodEnd와 같다) */
 const periodEnd = (month, months) => (months === 1 ? month : `${month.slice(0, 4)}-${String(Math.ceil(monthNo(month) / months) * months).padStart(2, '0')}`);
-const jongOf = (word) => {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  return c >= 0 && c < 11172 ? c % 28 : 0;
-};
-const eun = (word) => (jongOf(word) ? '은' : '는');
-/** 받침이 있으면 "으로"(ㄹ 받침은 "로") */
-const ro = (word) => {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  const jong = c >= 0 && c < 11172 ? c % 28 : 0;
-  return `${word}${jong && jong !== 8 ? '으로' : '로'}`;
-};
 
 function tipBox(title, rows) {
   return h(
@@ -469,7 +458,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const stale = d.notes.find((n) => n.kind === 'hometax_stale');
     const gap = d.notes.find((n) => n.kind === 'account_gap');
     const text = missing.length
-      ? `${missing.join(', ')}${eun(missing.at(-1))} 아직 몰라요`
+      ? `${josa(missing.join(', '), '은')} 아직 몰라요`
       : stale
         ? stale.lastAt ? `홈택스 자료를 받은 지 ${stale.days}일 됐어요` : '홈택스 자료를 아직 받지 않았어요'
         : gap
@@ -1029,7 +1018,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   function linesModal(m) {
     const d = s.data;
     const verb = m.side === 'out' ? '나간 돈' : '들어온 돈';
-    const title = `${period(d)} ${ro(m.label)} ${verb}${m.rows ? ` ${num(m.rows.length)}건` : ''}`;
+    const title = `${period(d)} ${josa(m.label, '로')} ${verb}${m.rows ? ` ${num(m.rows.length)}건` : ''}`;
     const editable = m.category !== 'receivable' && m.category !== 'payable';
     const rows = (m.rows ?? []).map((x) => {
       const cur = m.picks[x.id] ?? x.human ?? x.category;
