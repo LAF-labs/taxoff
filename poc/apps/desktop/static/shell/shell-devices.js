@@ -243,7 +243,7 @@ export function createDevices(ctx) {
   }
 
   function codeInput(r) {
-    const i = h('input', { class: 'doc-in dev-code', inputmode: 'numeric', maxlength: 6, autocomplete: 'off', spellcheck: 'false', placeholder: '000000', 'aria-label': '새 PC 화면의 6자리', 'data-pclink-code': r.deviceId });
+    const i = h('input', { class: 'doc-in dev-code', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', placeholder: '000000', 'aria-label': '새 PC 화면의 6자리', 'data-pclink-code': r.deviceId });
     i.value = s.codes[r.deviceId] ?? '';
     i.addEventListener('input', () => {
       const v = i.value.replace(/\D/g, '').slice(0, 6);
