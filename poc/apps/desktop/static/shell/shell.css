@@ -396,7 +396,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-intro { display: grid; gap: 2px; }
 .set-intro h2 { margin: 0; }
 .auth-row { display: flex; align-items: center; gap: 12px; }
-.auth-row .opt-main { flex: 1; min-width: 0; }
+.auth-row .opt-main, .set-acct-email { flex: 1; min-width: 0; }
 .auth-name { font-size: 14px; font-weight: 600; }
 
 /* 토스트: 반전 알약 하나 */
@@ -730,6 +730,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .dev-row { min-height: 52px; padding: 6px 0; }
 .dev-row .opt-main { display: grid; gap: 2px; }
 .dev-row .sx-btn { flex: none; }
+.dev-px { flex: none; display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
 .dev-req { display: grid; gap: var(--space-2); padding-bottom: 8px; }
 .dev-confirm { display: grid; gap: var(--space-2); padding: 10px 0; }
 .dev-code-row { display: flex; align-items: center; gap: var(--space-2); }

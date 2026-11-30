@@ -2207,6 +2207,7 @@ const devices = createDevices({
     if (state.account?.step !== 'signed_in' && !state.login) openLogin();
   },
   openPair: () => PAIR_ACT.open(),
+  signOut,
 });
 function renderKeepCode() {
   const a = document.activeElement;
@@ -2584,7 +2585,7 @@ function settingsView() {
       : state.setTab === 'lock'
       ? lockSettings(state.lockSet, lockSetAct())
       : state.setTab === 'devices'
-      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결'), h('p', { class: 'sx-body-sm is-muted' }, '계정에 연결한 PC와 폰을 보고 끊어요. PC와 폰은 3대씩 연결할 수 있어요.')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, signOut), ...devices.view(), deletionRow(), legalRow())
+      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow(), legalRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증'), h('p', { class: 'sx-body-sm is-muted' }, '세금계산서를 발급할 때 쓰는 인증이에요.')), authCard()),
   );
 }
