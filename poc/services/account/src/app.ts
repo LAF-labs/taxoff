@@ -101,6 +101,7 @@ const V = {
   deviceJoin: validator<{ deviceId: string; deviceList: DeviceList }>(obj({ deviceId: S.uuid4, deviceList: deviceListSchema })),
   recoveryPut: validator<{ blob: string }>(obj({ blob: { type: 'string', minLength: 44, maxLength: Math.ceil(RECOVERY.maxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' } })),
   unlockShare: validator<{ se: string }>(obj({ se: S.b64key32 })),
+  unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
   unlockVerify: validator<{ unlockId: string; code: string; Tx: string }>(obj({ unlockId: S.token, code: { type: 'string', pattern: '^[0-9]{6}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
   shareRowId: validator<{ id: string }>(obj({ id: SHARE_ROW_ID })),
@@ -502,7 +503,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(204, undefined);
   });
 
-  // 이메일로 PC 잠금 풀기(ADR-061 결정 7). 모두 그 PC의 기기 키로만 부른다. 계정 세션으로는 부를 수 없다(새 PC는 이 길로 열쇠를 받지 못한다)
+  // 이메일로 PC 잠금 풀기(ADR-061 결정 7). 모두 그 PC의 기기 키로만 부른다. 계정 세션만으로는 부를 수 없다(새 PC는 이 길로 열쇠를 받지 못한다)
   r.add('PUT', '/v1/unlock-email/share', async (ctx) => {
     const c = await desktop(ctx);
     await limit(`unlock:p:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.sharePutsPerDeviceHour, MS.H);
@@ -524,6 +525,12 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.unlockVerify(ctx.body);
     await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
     return json(200, await svc.finishUnlockEmail({ accountId: c.acc, deviceId: c.dev }, b.unlockId, b.code, b.Tx));
+  });
+  r.add('POST', '/v1/unlock-email/login', async (ctx) => {
+    const c = await desktop(ctx);
+    const b = V.unlockLogin(ctx.body);
+    await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
+    return json(200, await svc.unlockEmailByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
   });
 
   const issueLock = async (ctx: Ctx) => {
