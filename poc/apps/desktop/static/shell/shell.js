@@ -14,7 +14,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText, bigWon } from './shell-views.js';
+import { moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museDayStamp, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, pastCard, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, summaryCard, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, won as wonText, bigWon, listGroup, listRow, pageHero, detailHead } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1767,21 +1767,23 @@ function cpsView() {
   const sel = list.find((c) => c.id === state.cpSel) ?? list[0] ?? null;
   const count = (k) => state.cps.filter(CHIP_TEST[k]).length;
   const rows = [];
-  if (chip !== 'all' || q.trim()) rows.push(h('span', { class: 'ls-head', role: 'presentation', 'data-cp-count': '' }, `${list.length}곳`));
+  if (chip !== 'all' || q.trim()) rows.push(listGroup('찾은 거래처', `${list.length}곳`, true));
   let prev = null;
   for (const c of list) {
     const g = sort === 'az' ? firstSound(c.name) : null;
-    if (g && g !== prev) rows.push(h('span', { class: 'ls-head', role: 'presentation' }, g));
+    if (g && g !== prev) rows.push(listGroup(g, '', !rows.length));
     prev = g;
     const [st, stCls] = cpState(c.status);
     const end = sort === 'big' ? bigWon(yearTotal(c)) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
     rows.push(
-      h(
-        'button',
-        { type: 'button', role: 'listitem', class: `ls-item${c === sel ? ' is-on' : ''}`, 'aria-pressed': String(c === sel), 'data-cp-row': c.id, onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()) },
-        h('span', { class: 'ls-item-main' }, h('span', { class: 'ls-item-name' }, c.name), h('span', { class: 'ls-item-sub' }, fmtBiz(c.bizNo), stCls ? h('b', { class: 'is-attention' }, st) : late(c) ? h('b', { class: 'is-attention' }, `${LATE_DAYS}일 넘게 안 줌`) : null)),
-        h('span', { class: 'ls-item-end' }, end),
-      ),
+      listRow({
+        name: c.name,
+        sub: [fmtBiz(c.bizNo), stCls ? [st, 'attention'] : late(c) ? [`${LATE_DAYS}일 넘게 안 줌`, 'attention'] : null],
+        end,
+        on: c === sel,
+        onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()),
+        attrs: { role: 'listitem', 'data-cp-row': c.id },
+      }),
     );
   }
   const add = (name) => openPanel({ kind: 'cp-edit', id: null, name });
@@ -1789,31 +1791,39 @@ function cpsView() {
   const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', `${LATE_DAYS}일 넘게 안 준 곳`, 'is-attention'], ['closed', '휴폐업', 'is-attention']]
     .map(([k, label, cls]) => [k, label, count(k), cls])
     .filter(([k, , n]) => k === 'all' || k === 'month' || n > 0 || k === chip);
+  const lateN = count('late');
   return h(
     'section',
-    { class: 'rail-screen ls-screen', 'data-view': 'cps' },
-    railHead('거래처', state.cps.length ? `${state.cps.length}곳` : '', btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
-    state.onb?.step === 'counterparties'
-      ? h('div', { class: 'sx-note', 'data-onb-band': 'cps' }, h('div', {}, '거래처를 다 넣으면 대화로 돌아가 [다 했어요]를 눌러 주세요.'), btn('대화로 돌아가기', () => go('chat'), 'sx-btn-primary', { 'data-act': 'onb-back' }))
-      : null,
-    state.cps.length
-      ? h(
-          'div',
-          { class: 'ls-split' },
-          h(
-            'div',
-            { class: 'ls-col' },
-            chipRow(chips, chip, (k) => ((state.cpChip = k), render()), '거래처 거르기'),
-            h('div', { class: 'ls-tools' }, findBox({ value: q, placeholder: '상호, 사업자번호, 대표자, 전화번호', label: '거래처 찾기', field: 'cp-find', onInput: (v) => ((state.cpQ = v), renderFind('cp-find')) }), sortMenu({ name: 'cp-sort', value: sort, options: CP_SORTS, open: state.pop === 'cp-sort', onToggle: () => togglePop('cp-sort'), onPick: (k) => ((state.cpSort = k), togglePop(null)) })),
-            list.length
-              ? h('div', { class: 'ls-items', role: 'list' }, ...rows)
-              : typed
-                ? h('div', { class: 'ls-none' }, h('p', {}, icon('search'), `'${typed}' 거래처가 없어요.`), btn(`'${typed}' 추가`, () => add(/^\d[\d-]*$/.test(typed) ? '' : typed), 'sx-btn-primary', { 'data-act': 'cp-add-typed' }))
-                : h('p', { class: 'ls-none' }, icon('cps'), '이 조건의 거래처가 없어요.'),
-          ),
-          sel ? cpCard(sel, due.get(sel.id)) : null,
-        )
-      : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' }))),
+    { class: 'rail-screen pg-screen', 'data-view': 'cps' },
+    h(
+      'div',
+      { class: 'pg-col' },
+      pageTabs([['cps', '거래처']], 'cps', () => {}),
+      state.onb?.step === 'counterparties'
+        ? h('div', { class: 'sx-note', 'data-onb-band': 'cps' }, h('div', {}, '거래처를 다 넣으면 대화로 돌아가 [다 했어요]를 눌러 주세요.'), btn('대화로 돌아가기', () => go('chat'), 'sx-btn-primary', { 'data-act': 'onb-back' }))
+        : null,
+      state.cps.length
+        ? [
+            pageHero(`거래처 ${state.cps.length}곳`, [['이번 달 발급한 곳', `${count('month')}곳`], lateN ? [`${LATE_DAYS}일 넘게 안 준 곳`, `${lateN}곳`, 'attention'] : null].filter(Boolean), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            h(
+              'div',
+              { class: 'pg-split' },
+              h(
+                'div',
+                { class: 'pg-list' },
+                chipRow(chips, chip, (k) => ((state.cpChip = k), render()), '거래처 거르기'),
+                h('div', { class: 'ls-tools' }, findBox({ value: q, placeholder: '상호, 사업자번호, 대표자, 전화번호', label: '거래처 찾기', field: 'cp-find', onInput: (v) => ((state.cpQ = v), renderFind('cp-find')) }), sortMenu({ name: 'cp-sort', value: sort, options: CP_SORTS, open: state.pop === 'cp-sort', onToggle: () => togglePop('cp-sort'), onPick: (k) => ((state.cpSort = k), togglePop(null)) })),
+                list.length
+                  ? h('div', { class: 'pg-rows', role: 'list' }, ...rows)
+                  : typed
+                    ? h('div', { class: 'ls-none' }, h('p', {}, icon('search'), `'${typed}' 거래처가 없어요.`), btn(`'${typed}' 추가`, () => add(/^\d[\d-]*$/.test(typed) ? '' : typed), 'sx-btn-primary', { 'data-act': 'cp-add-typed' }))
+                    : h('p', { class: 'pg-none' }, '이 조건의 거래처가 없어요.'),
+              ),
+              sel ? cpCard(sel, due.get(sel.id)) : h('section', { class: 'pg-detail' }),
+            ),
+          ]
+        : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' }))),
+    ),
   );
 }
 
@@ -1849,30 +1859,24 @@ function cpCard(c, due) {
   };
   return h(
     'section',
-    { class: 'ls-card', 'data-panel-cp': c.id, 'aria-label': c.name },
-    h('div', { class: 'ls-card-hd' }, h('h2', {}, c.name), h('span', { class: `sx-chip ${stCls}`.trim() }, st)),
+    { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
+    detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급 ${sales.yearCount}장`, !!stCls),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', fmtBiz(c.bizNo), { mono: true, copy: () => act.copy(fmtBiz(c.bizNo)) }],
       ['대표자', c.rep],
       ['전화번호', c.phone],
       ['받는 메일', c.email],
       ['품목', c.item],
-    ].filter((r) => r[1])),
+      ['이번 달 발급', `${sales.monthCount}건`],
+      due?.left ? ['받을 돈', h('span', { 'data-cp-due': '' }, h('span', { class: due.late ? 'is-attention' : null }, bigWon(due.left)), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))] : null,
+    ].filter((r) => r && r[1])),
     h(
       'div',
-      { class: 'ls-figs' },
-      h('div', {}, h('span', {}, '이번 달 발급'), h('b', {}, `${sales.monthCount}건`)),
-      h('div', {}, h('span', {}, '올해 발급 합계'), h('b', {}, bigWon(sales.yearTotal) || '0원')),
-      due?.left ? h('div', { 'data-cp-due': '' }, h('span', {}, '받을 돈'), h('b', { class: due.late ? 'is-attention' : null }, bigWon(due.left), btn('보기', () => go('bank'), 'sx-btn-text', { 'data-act': 'cp-due-open' }))) : null,
+      { class: 'ls-sub cp-issued' },
+      listGroup('발급한 세금계산서', sales.yearCount ? `올해 ${sales.yearCount}장` : '', true),
+      sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.'),
     ),
-    h(
-      'div',
-      { class: 'ls-sub' },
-      h('h3', {}, '발급한 세금계산서'),
-      sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'ls-none' }, icon('receipt'), '아직 발급한 계산서가 없어요.'),
-      sales.yearCount ? h('div', { class: 'ls-total', 'data-cp-total': '' }, h('span', {}, `올해 ${sales.yearCount}건`), h('span', { class: 'is-num' }, bigWon(sales.yearTotal))) : null,
-    ),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), '', { 'data-act': 'cp-edit' })),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
   );
 }

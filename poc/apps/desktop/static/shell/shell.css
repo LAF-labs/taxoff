@@ -1641,3 +1641,9 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .bank-cp-lines .pg-row { padding-inline: 0; border-radius: 0; }
 .bank-cp-lines .pg-row:hover { background: none; }
 .bank-cp-lines .pg-row:hover .pg-row-name { text-decoration: underline; }
+.pg-detail > .sx-btn-text { align-self: flex-start; }
+.pg-detail .pg-group { margin-inline: 0; }
+.pg-detail .pg-none { padding-inline: 0; }
+.cp-detail [data-cp-due] .sx-btn-text { margin-left: 10px; font-size: 13px; }
+.cp-detail .ls-line { padding-inline: 0; }
+.cp-detail .cp-bank .sx-panel-sec { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); }

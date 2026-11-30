@@ -330,7 +330,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       : [
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장은 아직 몰라요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
           auto?.canRefresh ? btn(job ? '가져오는 중' : '새로고침', () => startRefresh(auto.id), '', { 'data-act': 'bank-refresh', disabled: job ? '' : null, title: `${auto.bank} ${auto.last4}${sum?.latestDay ? `, ${md(sum.latestDay)}까지 반영` : ''}` }) : !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
-          sum?.hasAccounts && !auto?.canRefresh ? h('div', { class: 'bank-menu-wrap' }, btn('파일 올리기', () => ((s.menu = !s.menu), rerender()), '', { 'aria-haspopup': 'menu', 'aria-expanded': String(s.menu), 'data-act': 'bank-file-menu' }), menu) : null,
+          h('div', { class: 'bank-menu-wrap' }, btn('파일 올리기', () => ((s.menu = !s.menu), rerender()), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(s.menu), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
   }
