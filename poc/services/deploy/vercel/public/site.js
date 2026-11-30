@@ -1,4 +1,4 @@
-/* global document, navigator, location, window, ResizeObserver, requestAnimationFrame, getComputedStyle */
+/* global document, location, window, ResizeObserver, requestAnimationFrame, getComputedStyle */
 (() => {
   const ua = navigator.userAgent;
   const phone = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
