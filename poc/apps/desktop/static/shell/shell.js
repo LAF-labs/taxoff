@@ -2427,6 +2427,7 @@ async function pairCall(method, params = {}) {
       state.pairShake = true;
     }
   } catch (err) {
+    if (method === 'pair.open') state.pairShown = false;
     toast(pairErrText(errText(err)));
   } finally {
     state.pairBusy = false;
@@ -2449,7 +2450,7 @@ function pairRender(prevStep) {
   }
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
-  if (prevStep && prevStep !== step && (step === 'idle' || !step)) $('[data-act=pair-open]')?.focus();
+  if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
 }
 setInterval(() => {
   const t = document.querySelector('[data-pair-ttl]');
