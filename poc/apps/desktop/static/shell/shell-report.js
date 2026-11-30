@@ -46,7 +46,7 @@ const PICK = {
 };
 const ERR = { throttled: '잠시 뒤에 다시 눌러 주세요.', not_found: '저장한 파일을 찾지 못했어요. 다시 저장해 주세요.', txn_settled: '받을 돈에 붙은 입금이라 받을 돈 화면에서 고쳐 주세요.' };
 
-const SYNC_ERR = {
+export const SYNC_ERR = {
   failed: '홈택스 자료를 받지 못했어요. 다시 눌러 주세요.',
   stopped: '홈택스 자료를 받지 못했어요. 다시 눌러 주세요.',
   busy: '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
