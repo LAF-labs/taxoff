@@ -66,6 +66,7 @@ export interface UnlockCloud {
   deleteShare(): Promise<void>;
   startEmail(): Promise<{ unlockId: string }>;
   finishEmail(x: { unlockId: string; code: string; Tx: string }): Promise<{ enc: string; ct: string }>;
+  openByLogin(x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
   putRecovery(blob: string): Promise<void>;
   recovery(): Promise<{ blob: string }>;
 }
@@ -499,18 +500,39 @@ export class LockHost {
         this.#o.log('main.lock_email', { step: 'verify', result: code });
         return false;
       }
-      const o = (await this.#o.control('lock.emailOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
-      this.#o.log('main.lock_email', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
-      if (!o.ok) {
-        this.#wrong = o.reason === 'paused' ? 'paused' : 'broken';
-        return false;
-      }
-      this.#emailId = null;
-      const next = o.nextShare;
-      if (next) await this.#emailSerial(() => this.#upload(cloud, next, 'reshare'));
-      return true;
+      return this.#openSealed(cloud, sealed);
     });
     return !!r;
+  }
+
+  async #openSealed(cloud: UnlockCloud, sealed: { enc: string; ct: string }): Promise<boolean> {
+    const o = (await this.#o.control('lock.emailOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
+    this.#o.log('main.lock_email', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
+    if (!o.ok) {
+      this.#wrong = o.reason === 'paused' ? 'paused' : 'broken';
+      return false;
+    }
+    this.#emailId = null;
+    const next = o.nextShare;
+    if (next) await this.#emailSerial(() => this.#upload(cloud, next, 'reshare'));
+    return true;
+  }
+
+  async openByLogin(session: string): Promise<void> {
+    await this.refresh();
+    const cloud = this.#o.cloud();
+    if (!cloud || !this.locked || !this.#s?.email) return;
+    await this.#run(async () => {
+      const { tx } = (await this.#o.control('lock.emailBegin')) as { tx: string };
+      let sealed: { enc: string; ct: string };
+      try {
+        sealed = await cloud.openByLogin({ session, Tx: tx });
+      } catch (e) {
+        this.#o.log('main.lock_email', { step: 'login', result: (e as { code?: string }).code ?? 'error' });
+        return false;
+      }
+      return this.#openSealed(cloud, sealed);
+    });
   }
 
   async enterRecovery(): Promise<void> {

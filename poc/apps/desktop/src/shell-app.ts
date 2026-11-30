@@ -765,6 +765,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       deleteShare: () => c.deleteUnlockShare(d.auth),
       startEmail: () => c.startUnlockEmail(d.auth),
       finishEmail: (x) => c.finishUnlockEmail(d.auth, x),
+      openByLogin: (x) => c.unlockEmailByLogin(d.auth, x),
       putRecovery: (blob) => c.putRecovery(d.auth, blob),
       recovery: () => c.recovery(d.auth),
     };
@@ -1420,7 +1421,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
     return remoteKeys;
   };
-  const account = new DesktopAccount({
+  const account: DesktopAccount = new DesktopAccount({
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
     keys: keysOf,
     identity: new RemoteIdentityFile(appPaths(root ?? defaultAppRoot()).userData),
@@ -1434,6 +1435,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       remoteKeys = null;
     },
     onRekey: () => void host.rpc('share.resend').catch(() => undefined),
+    onEmailLogin: (session) => lockHost.openByLogin(session).catch(() => log.event('main.lock_email', { step: 'login', result: 'error' })),
     log: (n, d) => log.event(n, d),
   });
   let linkTimer: ReturnType<typeof setInterval> | null = null;
