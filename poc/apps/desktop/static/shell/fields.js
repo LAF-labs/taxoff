@@ -1,7 +1,6 @@
 import { h, icon } from './shell-views.js';
 
 export const LIMITS = Object.freeze({
-  bizNo: 12,
   name: 100,
   rep: 100,
   phone: 20,
@@ -76,7 +75,7 @@ export function textInput({ value, max, required, ...attrs } = {}) {
 }
 
 export function bizNoInput({ value, required, ...attrs } = {}) {
-  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', maxlength: LIMITS.bizNo, placeholder: '000-00-00000', value: bizShape(bizDigits(value)), required, cls: 'is-num', ...attrs }, (el) =>
+  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', placeholder: '000-00-00000', value: bizShape(bizDigits(value)), required, cls: 'is-num', ...attrs }, (el) =>
     el.addEventListener('input', () => reshape(el, (v) => bizShape(bizDigits(v)))),
   );
   checks.set(input, (v) => {
@@ -100,7 +99,7 @@ export function emailInput({ value, required, ...attrs } = {}) {
 
 export function amountInput({ value, units = false, required = true, ...attrs } = {}) {
   const start = value === null || value === undefined || value === '' ? '' : /^[\d,]+$/.test(String(value)) ? commas(String(value).replace(/\D/g, '')) : String(value);
-  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', maxlength: units ? 30 : 15, value: start, required, cls: 'is-amount', ...attrs }, (el) =>
+  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', maxlength: units ? 30 : null, value: start, required, cls: 'is-amount', ...attrs }, (el) =>
     el.addEventListener('input', () => reshape(el, (v) => (units && !/^[\d,]*$/.test(v) ? v : commas(v.replace(/\D/g, '').slice(0, 12))))),
   );
   checks.set(input, (v) => {
@@ -116,7 +115,7 @@ export function amountInput({ value, units = false, required = true, ...attrs } 
 }
 
 export function accountInput({ value, required = true, ...attrs } = {}) {
-  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', maxlength: LIMITS.account, value: String(value ?? '').replace(/\D/g, ''), required, cls: 'is-num', ...attrs }, (el) =>
+  const input = base('input', { type: 'text', inputmode: 'numeric', spellcheck: 'false', value: String(value ?? '').replace(/\D/g, ''), required, cls: 'is-num', ...attrs }, (el) =>
     el.addEventListener('input', () => reshape(el, (v) => v.replace(/\D/g, '').slice(0, LIMITS.account))),
   );
   checks.set(input, (v) => {
