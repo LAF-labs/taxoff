@@ -182,7 +182,7 @@
     },
     {
       "source": "/download",
-      "destination": "/download/index.html"
+      "destination": "/index.html"
     },
     {
       "source": "/guide",

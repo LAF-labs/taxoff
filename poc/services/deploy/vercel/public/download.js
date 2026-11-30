@@ -1,23 +1,35 @@
-/* global document */
-(async () => {
-  const out = document.getElementById('release');
-  const parts = [];
-  const show = () => { out.textContent = parts.join(' · '); };
-  try {
-    const r = await fetch('/releases/beta/latest.json', { cache: 'no-store' });
-    if (!r.ok) return;
-    const m = await r.json();
-    if (/^\d+\.\d+\.\d+$/.test(m.version)) parts.push(`최신 판 ${m.version}`);
-    const d = new Date(m.releaseDate);
-    if (!Number.isNaN(d.getTime())) parts.push(new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'long' }).format(d));
-    show();
-    const zip = m.files?.[0]?.url;
-    if (typeof zip !== 'string' || !/^https:\/\/[^/]+\/.+\.zip$/.test(zip)) return;
-    const h = await fetch(zip.replace(/\.zip$/, '.dmg'), { method: 'HEAD' });
-    const bytes = Number(h.headers.get('content-length'));
-    if (h.ok && bytes > 0) parts.push(`${(bytes / 1e6).toFixed(1)}MB`);
-    show();
-  } catch {
-    show();
+/* global document, navigator, location */
+(() => {
+  const ua = navigator.userAgent;
+  const phone = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const windows = /Windows/.test(ua);
+  const label = document.querySelector('[data-dl-label]');
+  const note = document.querySelector('[data-dl-note]');
+  const main = document.querySelector('.dl');
+
+  if (phone && main) {
+    document.body.classList.add('is-phone');
+    label.textContent = '링크 복사';
+    note.textContent = 'Mac에서 열면 바로 받을 수 있어요';
+    main.removeAttribute('download');
+    main.addEventListener('click', async (e) => {
+      e.preventDefault();
+      try {
+        await navigator.clipboard.writeText(location.origin);
+        label.textContent = '복사했어요';
+      } catch {
+        label.textContent = location.host;
+      }
+    });
+    return;
+  }
+
+  if (windows && note) note.textContent = 'Windows용은 곧 나와요';
+
+  for (const a of document.querySelectorAll('[data-dl]')) {
+    a.addEventListener('click', () => {
+      document.body.classList.add('is-started');
+      if (label) label.textContent = '내려받는 중이에요';
+    });
   }
 })();
