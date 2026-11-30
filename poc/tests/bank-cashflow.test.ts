@@ -424,7 +424,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     const all = analyzeReport(input, '2026-11', 3, Infinity);
     assert.equal(all.partners.sale.rest, null);
     assert.equal(all.partners.sale.top.reduce((a, r) => a + r.amount, 0), three.partners.sale.total);
-    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-15' });
+    assert.deepEqual(one.through, { bank: '2026-11-15', hometax: '2026-11-16' });
     // 거래처 줄은 기간과 상관없이 같은 12달의 달마다 금액과, 다 받은 계산서의 받기까지 날수를 싣는다(폰 거래처 시트)
     const a1 = one.partners.sale.top.find((p) => p.key === 'A')!;
     const a3 = three.partners.sale.top.find((p) => p.key === 'A')!;

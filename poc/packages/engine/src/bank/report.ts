@@ -1,5 +1,5 @@
 import { analyzeCashFlow, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
-import { settledThrough, SYNC_KINDS } from './hometax-sync.ts';
+import { kstDayOf, settledThrough, SYNC_KINDS } from './hometax-sync.ts';
 
 /**
  * 월 리포트(ADR-068). 저장하지 않고 장부 입력(ledgerInput) 하나에서 다시 계산한다.
@@ -394,7 +394,7 @@ function vatEstimate(input: ReportInput, p: ReturnType<typeof vatPeriod>, throug
     return { tax: rows.reduce((t, x) => t + (all || x.deductible ? x.vat! : 0), 0), through: end };
   };
   const receipts = (side: 'in' | 'out') => (input.cashReceipts ?? []).filter((c) => c.side === side).map((c) => ({ ...c, vat: c.tax }));
-  const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns);
+  const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns.filter((c) => !c.onInvoice));
   const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out'));
   const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsIn !== null), receipts('in'), true);
   const cardSalesEnd = knownUpTo((a) => a.cardSalesKnown);
@@ -553,7 +553,8 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const gaps = new Map<string, ReportNote>();
   for (const m of inWin) for (const g of m.missing) gaps.set(g.accountId, { kind: 'account_gap', accountId: g.accountId, bank: g.bank, last4: g.last4, coverTo: g.coverTo });
   notes.push(...gaps.values());
-  const days = input.hometaxLastAt ? daysBetween(input.hometaxLastAt.slice(0, 10), today) : null;
+  const hometaxDay = input.hometaxLastAt ? kstDayOf(input.hometaxLastAt) : null;
+  const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
   return {
@@ -562,13 +563,13 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable: { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) } },
     receivable,
     why: covers(prevCover.sales, curCover.sales) ? why : [],
-    vat: vatOf(input, month, to, purchaseKnown),
+    vat: vatOf(input, now, to, purchaseKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },
     bankLines,
     balance: last.snapshot.balance,
-    through: { bank: bankThrough(last.snapshot.balance.accounts, to), hometax: input.hometaxLastAt ? input.hometaxLastAt.slice(0, 10) : null },
+    through: { bank: bankThrough(last.snapshot.balance.accounts, to), hometax: hometaxDay },
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now),
