@@ -2208,6 +2208,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   if (screenOpenedEarly) void reportSync.screenOpened();
   let refreshList: DocRefresh[] = [];
   const refreshRuns = new Set<string>();
+  const refreshEnded = new Map<string, string>();
   const vaultDocs = async () => (await host.rpc('db.query.documents.list', {})) as DocumentView[];
   const refreshNow = async () => certRows(refreshList, await vaultDocs(), kstToday(Date.now()));
   const saveRefresh = async (list: DocRefresh[]) => {
@@ -2258,8 +2259,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   runs.on('update', (r: RunView) => {
     if (r.certRetryOf && refreshRuns.has(r.certRetryOf)) refreshRuns.add(r.id);
-    if (!refreshRuns.has(r.id) || !r.cert || !['done', 'attention', 'stopped'].includes(r.status) || r.inDoubt) return;
-    refreshRuns.delete(r.id);
+    if (!refreshRuns.has(r.id) || !r.cert || r.replaced || !['done', 'attention', 'stopped'].includes(r.status) || r.inDoubt || refreshEnded.get(r.id) === r.status) return;
+    refreshEnded.set(r.id, r.status);
     const code = r.cert.code;
     const ok = r.status === 'done';
     log.event('main.doc_refresh_end', { code, ok });
