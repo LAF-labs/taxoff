@@ -86,7 +86,7 @@ const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
   subscription_ended: { subject: '구독이 끝났어요', body: '결제가 세 번 승인되지 않아 구독이 끝났어요. PC 앱의 구독 화면에서 다시 구독할 수 있어요.' },
 };
 
-const PREFIX = '[소버린 AX] ';
+const PREFIX = '[택스오프] ';
 const FOOTER = '\n\n이 메일은 보내기 전용이에요. 링크를 넣지 않아요. 메일에 있는 주소로 로그인하라는 요청은 따르지 마세요.';
 
 /** 종류별 제목·본문. 값은 코드(6자리)뿐이다 */
