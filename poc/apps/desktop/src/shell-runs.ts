@@ -189,7 +189,7 @@ export const NOTE: Record<string, string> = {
   'cert.input_invalid': '증명서 신청 값(용도/제출처)이 홈택스 작업 정보의 선택지와 맞지 않아 시작하지 않았어요. 앱을 업데이트한 뒤 다시 해 주세요. 아무것도 발급하지 않았어요.',
   'cert.input_unknown': '홈택스 작업 정보가 받지 않는 신청 값이 있어 시작하지 않았어요. 앱을 업데이트한 뒤 다시 해 주세요. 아무것도 발급하지 않았어요.',
   'cert.unknown_doc': '이 증명서를 발급하는 홈택스 작업 정보가 없어 시작하지 않았어요. 아무것도 발급하지 않았어요.',
-  [ALREADY_ISSUED]: '오늘 이미 발급한 서류예요.',
+  [ALREADY_ISSUED]: '오늘 이미 발급한 서류라 아무것도 발급하지 않았어요.',
   busy: '다른 작업이 진행 중이라 시작하지 않았어요. 그 작업이 끝난 뒤 다시 준비해 주세요.',
   already_issuing: '이미 발급을 시작한 건이라 다시 시작하지 않았어요.',
   'amend.bad_what': '사유를 다시 골라 주세요. 아무것도 발급하지 않았어요.',
@@ -237,8 +237,8 @@ export const CERT_NOTE: Record<string, string> = {
 for (const [k, t] of Object.entries(AMEND_TEXT)) {
   if (t && !['increase_is_new', 'deadline', 'vat_filed'].includes(k) && !NOTE[`amend.${k}`]) NOTE[`amend.${k}`] = `${t} 아무것도 발급하지 않았어요.`;
 }
-const GOV24_BLOCKED = '정부24가 접속을 막아 멈췄어요. 아무것도 신청하지 않았어요. 내일 다시 해 주세요.';
-const GOV24_LIMIT = '오늘 할 수 있는 정부24 발급을 다 했어요. 내일 다시 할 수 있어요.';
+const GOV24_BLOCKED = '정부24가 접속을 막아 멈췄어요. 아무것도 발급하지 않았어요. 내일 다시 해 주세요.';
+const GOV24_LIMIT = '오늘 할 수 있는 정부24 발급을 다 해서 멈췄어요. 아무것도 발급하지 않았어요. 내일 다시 할 수 있어요.';
 const GOV24_NOTE: Record<string, string> = {
   'portal.blocked': GOV24_BLOCKED,
   'policy.cooldown': GOV24_BLOCKED,
@@ -1587,9 +1587,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     } else {
       this.to(r, 'attention');
       r.stoppedNote = note(code, r);
-      if (code === 'package.app_old' || code === ALREADY_ISSUED) r.endCode = code;
+      const settled = code === ALREADY_ISSUED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
+      if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
-      r.redo = !r.inDoubt && !past && code !== ALREADY_ISSUED && !(r.cert?.portal === 'gov24' && code && GOV24_NOTE[code]);
+      r.redo = !r.inDoubt && !past && !settled;
       if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
