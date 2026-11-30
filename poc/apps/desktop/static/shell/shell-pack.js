@@ -333,9 +333,9 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     return [
       pageHero(
         empty ? '아직 담을 것이 없어요' : d.gaps.length ? '거의 다 모였어요' : '다 모였어요',
-        [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
-        btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
-        btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),
+        empty ? [] : [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
+        empty ? null : btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
+        empty ? null : btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),
       ),
       h(
         'div',
