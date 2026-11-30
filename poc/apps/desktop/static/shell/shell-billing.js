@@ -24,7 +24,7 @@ export const resetDay = (ms) => {
 };
 
 export function createBilling(ctx) {
-  const s = { loading: false, view: null, usage: null, err: null, msg: null, confirm: null, busy: false };
+  const s = { loading: false, view: null, usage: null, err: null, msg: null, confirm: null, busy: false, paying: false };
   const set = (p) => {
     Object.assign(s, p);
     ctx.rerender();
@@ -38,7 +38,9 @@ export function createBilling(ctx) {
       () => set({ usage: null }),
     );
     try {
-      set({ view: await ctx.call('billing.view', {}), loading: false });
+      const v = await ctx.call('billing.view', {});
+      const live = v.subscription?.status === 'active';
+      set({ view: v, loading: false, ...(s.paying && live ? { paying: false, msg: null } : {}) });
     } catch (e) {
       set({ loading: false, err: code(e) });
     }
@@ -53,7 +55,11 @@ export function createBilling(ctx) {
       set({ busy: false, confirm: null, err: code(e) });
     }
   }
-  const subscribe = () => act('billing.subscribe', () => '브라우저에서 결제 창을 열었어요. 카드를 등록한 뒤 [새로 보기]를 눌러 주세요.');
+  async function subscribe() {
+    await act('billing.subscribe', () => '브라우저에서 카드를 등록하고 돌아오면 여기에 바로 보여요.');
+    if (!s.err) s.paying = true;
+  }
+  window.addEventListener('focus', () => s.paying && void load());
   const cancel = () => act('billing.cancel', (r) => (r?.subscription?.renewAt && r.entitlement?.state === 'paid' ? `해지했어요. ${day(r.subscription.renewAt)}까지 쓸 수 있고 더 결제되지 않아요. 확인 메일을 보냈어요.` : '해지했어요. 더 결제되지 않아요. 확인 메일을 보냈어요.'));
   const refund = () => act('billing.refund', (r) => `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`);
 
@@ -63,7 +69,7 @@ export function createBilling(ctx) {
     const rows = [];
     const live = sub && (sub.status === 'active' || sub.status === 'past_due');
     if (live && e.state === 'trial') rows.push(['상태', '무료 체험 중, 카드 등록됨'], ['첫 결제', `${sub.renewAt ? day(sub.renewAt) : '체험이 끝나는 날'}, ${won(sub.amountKrw)}`]);
-    else if (e.state === 'trial') rows.push(['상태', '무료 체험 중'], ['체험 끝', e.until ? `${day(e.until)} (이후 AI 기능은 구독해야 써요)` : '-']);
+    else if (e.state === 'trial') rows.push(['상태', '무료 체험 중'], ['체험 끝', e.until ? day(e.until) : '-']);
     else if (sub?.status === 'past_due') rows.push(['상태', '결제 실패'], ['안내', '카드 결제가 안 됐어요. 다시 시도하고, 계속 안 되면 다른 카드로 다시 등록해 주세요.']);
     else if (sub?.status === 'active') rows.push(['상태', '구독 중'], ['다음 결제', `${sub.renewAt ? day(sub.renewAt) : '-'}, ${won(sub.amountKrw)}`]);
     else if (sub?.status === 'canceled' && e.state === 'paid') rows.push(['상태', '해지함'], ['쓸 수 있는 날', `${e.until ? day(e.until) : '-'}까지, 더 결제되지 않아요`]);
@@ -83,21 +89,21 @@ export function createBilling(ctx) {
     if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribe, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (live) out.push(btn('해지', () => set({ confirm: 'cancel', msg: null }), 'sx-btn-quiet', { 'data-billing': 'cancel' }));
     if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => set({ confirm: 'refund', msg: null }), 'sx-btn-quiet', { 'data-billing': 'refund' }));
-    out.push(btn('새로 보기', () => void load(), 'sx-btn-quiet', { 'data-billing': 'reload' }));
     return h('div', { class: 'sx-actions' }, out);
   }
 
   function usageCard(u) {
+    const left = 100 - u.percent;
     const fill = h('i');
-    fill.style.width = `${u.percent}%`;
+    fill.style.width = `${left}%`;
     return h(
       'article',
       { class: 'sx-card', 'data-usage': String(u.percent) },
       kv([
-        ['이번 주 대화', `${u.percent}%`],
+        ['이번 주 남은 대화', `${left}%`],
         ['다시 채워지는 날', resetDay(u.resetAt)],
       ]),
-      h('div', { class: 'sx-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(u.percent), 'aria-label': `이번 주 대화 ${u.percent}%` }, fill),
+      h('div', { class: 'sx-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(left), 'aria-label': `이번 주 남은 대화 ${left}%` }, fill),
     );
   }
 
