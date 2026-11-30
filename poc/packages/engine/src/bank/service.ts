@@ -39,6 +39,9 @@ function mineRow(kind: Kind, me: string, raw: Record<string, unknown>): boolean 
   return (!own || own === me) && other !== me;
 }
 
+/** 홈택스에서 받은 줄 하나의 금액 상한. 리포트 합계 상한(10조)과 같다 */
+const SYNC_WON_MAX = 10_000_000_000_000;
+
 export const DEFAULT_TERMS: PayTerms = { kind: 'days', n: 30 };
 /** 거래내역 기준일이 이보다 오래되면 "확인 못 함"(09 §8.3) */
 export const STALE_DAYS = 7;
@@ -736,7 +739,7 @@ export class BankService {
 
   /**
    * 홈택스 받기 한 구간의 결과를 넣는다(ADR-068 결정 10 받기 층). 줄은 자연 키로 넣거나 합쳐 두 번 받아도 늘지 않는다.
-   * 실패(code)도 기록하되 덮음으로 치지 않는다. 받은 줄이 하나라도 형식이 틀리면 그 줄만 빼고 센다(skipped).
+   * 실패(code)도 기록하되 덮음으로 치지 않는다. 받은 줄 가운데 하나라도 장부에 넣을 수 없으면 구간 전체를 넣지 않고 report.row_unusable로 남긴다(ADR-072 결정 3).
    */
   private hometaxSync(p: Params): { syncId: string; rows: number; created: number; merged: number; skipped: number } {
     const pid = this.profile(p.profileId);
@@ -752,7 +755,19 @@ export class BankService {
     const listKind: Kind | null = kind === 'sale_invoice' ? 'sale' : kind === 'purchase_invoice' ? 'purchase' : null;
     const me = listKind ? (new ProfileRepo(this.db).get(pid)?.bizNo?.replace(/\D/g, '') || fail('profile_missing')) : null;
     const inRange = (d: unknown): d is string => typeof d === 'string' && ISO.test(d) && d >= from && d <= to;
-    const code = given ?? (!listKind ? null : read.some((r) => !mineRow(listKind, me!, r)) ? 'report.not_mine' : read.some((r) => !usableInvoice(r) || !inRange(r.writtenOn)) ? 'report.row_unusable' : null);
+    const won = (x: unknown) => (Number.isSafeInteger(x) && Math.abs(x as number) <= SYNC_WON_MAX ? (x as number) : null);
+    const text = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
+    const receiptApproval = (r: Record<string, unknown>) => (typeof r.approvalNo === 'string' ? r.approvalNo.replace(/[^0-9A-Za-z]/g, '').slice(0, 40) : '');
+    const salesMonth = (r: Record<string, unknown>) => (typeof r.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.month) && r.month >= from.slice(0, 7) && r.month <= to.slice(0, 7) ? r.month : null);
+    const usable: Record<(typeof SYNC_KINDS)[number], (r: Record<string, unknown>) => boolean> = {
+      sale_invoice: (r) => usableInvoice(r) && inRange(r.writtenOn),
+      purchase_invoice: (r) => usableInvoice(r) && inRange(r.writtenOn),
+      cash_receipt_in: (r) => inRange(r.day) && receiptApproval(r).length >= 6 && (won(r.amount) ?? 0) > 0,
+      cash_receipt_out: (r) => inRange(r.day) && receiptApproval(r).length >= 6 && (won(r.amount) ?? 0) > 0,
+      business_card: (r) => inRange(r.usedOn) && won(r.amount) !== null,
+      card_sales: (r) => salesMonth(r) !== null && text(r.issuer, 40) !== null && won(r.amount) !== null && Number.isSafeInteger(r.count) && (r.count as number) >= 0,
+    };
+    const code = given ?? (listKind && read.some((r) => !mineRow(listKind, me!, r)) ? 'report.not_mine' : read.some((r) => !usable[kind](r)) ? 'report.row_unusable' : null);
     const rows = code ? [] : read;
     // 사업용 카드는 card_fetches(실행마다 한 줄)에 남긴다. 한 실행에서 여러 구간을 받았으면 모아 한 번에 넣는다
     const runId = kind === 'business_card' && !code ? (typeof p.runId === 'string' && this.db.prepare('SELECT 1 FROM runs WHERE id = ? AND profile_id = ?').get(p.runId, pid) ? p.runId : fail('bad_run')) : null;
@@ -760,8 +775,6 @@ export class BankService {
     const syncId = randomUUID();
     const at = this.at();
     const out = { syncId, rows: rows.length, created: 0, merged: 0, skipped: 0 };
-    const won = (x: unknown) => (Number.isSafeInteger(x) && Math.abs(x as number) <= 100_000_000_000 ? (x as number) : null);
-    const text = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
     if (listKind) this.syncLedger(pid);
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO hometax_syncs (id, profile_id, kind, range_from, range_to, row_count, trigger, finished_at, code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(syncId, pid, kind, from, to, rows.length, trigger, at, code);
@@ -784,15 +797,10 @@ export class BankService {
           ON CONFLICT(profile_id, side, day, approval_no, canceled) DO UPDATE SET amount = excluded.amount, supply = excluded.supply, tax = excluded.tax, cp_biz_no = excluded.cp_biz_no, cp_name = excluded.cp_name, deductible = excluded.deductible, sync_id = excluded.sync_id`);
         const had = this.db.prepare('SELECT 1 FROM cash_receipts WHERE profile_id = ? AND side = ? AND day = ? AND approval_no = ? AND canceled = ?').pluck();
         for (const raw of rows) {
-          const approval = typeof raw.approvalNo === 'string' ? raw.approvalNo.replace(/[^0-9A-Za-z]/g, '').slice(0, 40) : '';
-          const amount = won(raw.amount);
-          if (!inRange(raw.day) || approval.length < 6 || amount === null || amount <= 0) {
-            out.skipped++;
-            continue;
-          }
+          const approval = receiptApproval(raw);
           const biz = typeof raw.cpBizNo === 'string' ? raw.cpBizNo.replace(/\D/g, '') : '';
           const existed = !!had.get(pid, side, raw.day, approval, raw.canceled === true ? 1 : 0);
-          put.run(randomUUID(), pid, side, raw.day, approval, amount, won(raw.supply), won(raw.tax), biz.length === 10 ? biz : null, text(raw.cpName, 120), raw.canceled === true ? 1 : 0, typeof raw.deductible === 'boolean' ? (raw.deductible ? 1 : 0) : null, syncId);
+          put.run(randomUUID(), pid, side, raw.day, approval, won(raw.amount), won(raw.supply), won(raw.tax), biz.length === 10 ? biz : null, text(raw.cpName, 120), raw.canceled === true ? 1 : 0, typeof raw.deductible === 'boolean' ? (raw.deductible ? 1 : 0) : null, syncId);
           if (existed) out.merged++;
           else out.created++;
         }
@@ -802,13 +810,8 @@ export class BankService {
         for (const raw of rows) {
           const biz = typeof raw.merchantBizNo === 'string' ? raw.merchantBizNo.replace(/\D/g, '') : '';
           const last4 = typeof raw.cardLast4 === 'string' ? raw.cardLast4.replace(/\D/g, '').slice(-4) : '';
-          const amount = won(raw.amount);
-          if (!inRange(raw.usedOn) || amount === null) {
-            out.skipped++;
-            continue;
-          }
-          ok.push({ usedOn: raw.usedOn, merchant: text(raw.merchant, 120), merchantBizNo: biz.length === 10 ? biz : null, cardLast4: last4.length === 4 ? last4 : null,
-            approvalNo: text(raw.approvalNo, 40), amount, supplyAmount: won(raw.supplyAmount), vatAmount: won(raw.vatAmount), canceled: raw.canceled === true, deductible: typeof raw.deductible === 'boolean' ? raw.deductible : null });
+          ok.push({ usedOn: raw.usedOn as string, merchant: text(raw.merchant, 120), merchantBizNo: biz.length === 10 ? biz : null, cardLast4: last4.length === 4 ? last4 : null,
+            approvalNo: text(raw.approvalNo, 40), amount: won(raw.amount)!, supplyAmount: won(raw.supplyAmount), vatAmount: won(raw.vatAmount), canceled: raw.canceled === true, deductible: typeof raw.deductible === 'boolean' ? raw.deductible : null });
         }
         // 받은 구간의 줄을 통째로 바꾼다(같은 날을 다시 받으면 새 회차가 이긴다, 결정 10)
         new CardRepo(this.db).replaceRange({ runId, profileId: pid, rangeFrom: from, rangeTo: to, completedAt: at }, ok);
@@ -818,16 +821,10 @@ export class BankService {
         const put = this.db.prepare('INSERT INTO card_sales (profile_id, month, issuer, count, amount, sync_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, month, issuer) DO UPDATE SET count = excluded.count, amount = excluded.amount, sync_id = excluded.sync_id');
         const had = this.db.prepare('SELECT 1 FROM card_sales WHERE profile_id = ? AND month = ? AND issuer = ?').pluck();
         for (const raw of rows) {
-          const month = typeof raw.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw.month) && raw.month >= from.slice(0, 7) && raw.month <= to.slice(0, 7) ? raw.month : null;
+          const month = salesMonth(raw);
           const issuer = text(raw.issuer, 40);
-          const amount = won(raw.amount);
-          const count = Number.isSafeInteger(raw.count) && (raw.count as number) >= 0 ? (raw.count as number) : null;
-          if (!month || !issuer || amount === null || count === null) {
-            out.skipped++;
-            continue;
-          }
           const existed = !!had.get(pid, month, issuer);
-          put.run(pid, month, issuer, count, amount, syncId);
+          put.run(pid, month, issuer, raw.count, won(raw.amount), syncId);
           if (existed) out.merged++;
           else out.created++;
         }
