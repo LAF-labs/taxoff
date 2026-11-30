@@ -590,10 +590,8 @@ function buildChat() {
     h('div', { class: 'bar-slot', 'aria-hidden': 'true' }),
     h('div', { class: 'composer-zone' }, h('div', { class: 'col sx-composer' }, inputBox)),
   );
-  if (state.onb) {
-    appendThread(h('div', { 'data-onboarding': '' }), false);
-    renderOnboarding();
-  } else showHistory(state.boot.chat);
+  showHistory(state.boot.chat);
+  renderOnboarding();
   renderQuick();
   renderToday();
 }
@@ -646,14 +644,24 @@ async function openLegal(doc) {
   }
 }
 function renderOnboarding() {
-  const old = chat.thread?.querySelector('[data-onboarding]');
-  if (!old || !state.onb) return;
-  old.replaceWith(onboardingView(state.onb, onbAct));
-  const locked = !state.onb.consents.terms;
-  chat.input.disabled = locked;
-  chat.input.placeholder = locked ? '약관에 동의하면 입력할 수 있어요' : '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
-  renderQuick();
-  scrollToEnd();
+  const old = $('#onb');
+  if (!onbActive()) {
+    old?.remove();
+    if (chat.input) {
+      chat.input.disabled = false;
+      chat.input.placeholder = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
+    }
+    return;
+  }
+  const at = old?.contains(document.activeElement) ? document.activeElement : null;
+  const keep = at && ['name', 'data-cert', 'data-auth', 'data-onb'].map((k) => (at.hasAttribute(k) ? `[${k}="${at.getAttribute(k)}"]` : null)).find(Boolean);
+  const view = onboardingView(state.onb, onbAct);
+  view.id = 'onb';
+  if (old) old.replaceWith(view);
+  else document.body.insertBefore(view, $('#modal'));
+  if (chat.input) chat.input.disabled = true;
+  const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
+  target?.focus({ preventScroll: true });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
 
@@ -720,8 +728,6 @@ async function reopenSetup(item) {
     state.onb = r.onboarding;
     if (r.profiles) state.boot.profiles = r.profiles;
     if (state.view !== 'chat') go('chat');
-    chat.thread.querySelector('[data-onboarding]')?.removeAttribute('data-onboarding');
-    appendThread(h('div', { 'data-onboarding': '' }));
     renderOnboarding();
     renderTitlebar();
     renderToday();

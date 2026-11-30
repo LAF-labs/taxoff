@@ -1,4 +1,5 @@
 import { btn, h, icon } from './shell-views.js';
+import { stage } from './shell-onboarding.js';
 
 const ERR = {
   'account.email_shape': '이메일 형식이 아니에요',
@@ -43,12 +44,12 @@ export function accountCard(view, onLogin, pairRow, onSignOut) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const { draw, mark, spinner, ic, cta, mcard, art, tile } = stage;
 const back = (label, onClick) => h('button', { type: 'button', class: 'acct-back', 'data-act': 'account-back', onclick: onClick }, icon('chevronLeft'), label);
-const mark = () => h('span', { class: 'acct-mark', 'aria-hidden': 'true' }, 'ax');
-const head = (title, sub, subAttrs) => h('div', { class: 'acct-head' }, h('h1', { class: 'title-screen', id: 'acct-title' }, title), sub ? h('p', { class: 'sx-body-sm', ...(subAttrs ?? {}) }, sub) : null);
-const links = (...bs) => h('div', { class: 'acct-links' }, ...bs.flatMap((b, i) => (i ? [h('span', { class: 'acct-dot', 'aria-hidden': 'true' }, '/'), b] : [b])));
+const head = (a, b, sub, attrs) => h('div', { class: 'acct-head', ...(attrs ?? {}) }, h('h1', { class: 'onb-h', id: 'acct-title' }, `${a} `, h('br'), b), sub ? h('p', { class: 'onb-line', ...(sub.attrs ?? {}) }, ...sub.kids) : null);
+const sub = (kids, attrs) => ({ kids: Array.isArray(kids) ? kids : [kids], attrs });
 const quiet = (label, onClick, act) => btn(label, onClick, 'sx-btn-quiet', { 'data-act': act });
-const primary = (label, onClick, act, busy) => btn(label, onClick, 'sx-btn-primary sx-btn-lg', { 'data-act': act, disabled: busy });
+const primary = (label, onClick, act, busy) => btn(label, onClick, 'sx-btn-primary', { 'data-act': act, disabled: busy });
 
 function codeField(ctx, busy, onFull, onChange = () => {}) {
   const { draft } = ctx;
@@ -71,12 +72,55 @@ function codeField(ctx, busy, onFull, onChange = () => {}) {
 }
 
 const codeFoot = (v, ctx, busy, resend) =>
-  h('div', { class: 'acct-code-foot' }, v.codeExpiresAt ? h('span', { class: 'acct-left', 'data-acct-left': '' }, left(v.codeExpiresAt, ctx.now())) : null, quiet('다시 받기', () => !busy && resend(), 'account-resend'));
+  h('div', { class: 'acct-code-foot' }, h('span', null, '메일이 안 왔나요?'), quiet('다시 받기', () => !busy && resend(), 'account-resend'), v.codeExpiresAt ? h('span', { class: 'acct-left', 'data-acct-left': '' }, left(v.codeExpiresAt, ctx.now())) : null);
 
 const left = (at, now) => {
   const s = Math.max(0, Math.round((at - now) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+
+const envelopeArt = () =>
+  art(
+    '메일로 숫자 6자리가 와요',
+    h('div', { class: 'acct-env' }, draw(220, ['path', { d: 'M30 75h160v80H30z' }], ['path', { d: 'M30 75l80 52 80-52' }]), h('span', { class: 'acct-pill' }, ic('mail'), '482 913')),
+  );
+
+const inboxArt = () =>
+  art(
+    '받은 메일함에 택스오프 메일과 숫자 6자리',
+    h(
+      'div',
+      { class: 'acct-mail' },
+      h('div', { class: 'acct-mail-bar' }, h('i'), h('i'), h('i')),
+      h('div', { class: 'acct-mail-row' }, h('span', { class: 'onb-tile is-ink acct-mail-tile' }, mark()), h('span', { class: 'who' }, h('b', null, '택스오프'), h('span', null, '로그인 숫자예요')), h('span', { class: 't' }, '방금')),
+      h('div', { class: 'acct-mail-open' }, h('span', null, '이 숫자를 앱에 넣어 주세요'), h('div', { class: 'acct-mail-code' }, ...'482913'.split('').map((d) => h('span', null, d)))),
+      h('div', { class: 'acct-mail-row is-old' }, h('span', { class: 'onb-tile acct-mail-tile' }), h('span', { class: 'who' }, h('b', null, '동네마트'), h('span', null, '11월 거래 명세')), h('span', { class: 't' }, '오전 9:12')),
+    ),
+  );
+
+const workingArt = () =>
+  art(
+    '로그인 확인, 이 PC 등록, 안전한 열쇠 만들기',
+    mcard(
+      'is-roomy acct-prog-card',
+      h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')),
+      h('div', { class: 'acct-prog k-seq' }, h('div', null, ic('doneCircle'), '로그인 확인'), h('div', null, ic('doneCircle'), '이 PC 등록'), h('div', { class: 'is-now' }, spinner(), '열쇠 만들기')),
+    ),
+  );
+
+const pcsArt = (ask) =>
+  art(
+    '쓰던 PC에 새 PC 연결 요청이 떠요',
+    h(
+      'div',
+      { class: 'acct-pcs' },
+      h('div', { class: 'acct-pc' }, h('span', { class: 'box' }, ask, ic('pc')), h('b', null, '쓰던 PC')),
+      h('div', { class: 'acct-wire' }, h('i', { class: 'onb-travel' })),
+      h('div', { class: 'acct-pc' }, h('span', { class: 'box' }, ic('pc')), h('b', null, '이 PC')),
+    ),
+  );
+
+let lastScreen = null;
 
 export function loginScreen(ctx) {
   const { view: v, draft } = ctx;
@@ -93,41 +137,42 @@ export function loginScreen(ctx) {
   const errNote = (code) => (code ? h('p', { class: 'acct-err sx-body-sm', role: 'alert' }, icon('warn'), accountErrText(code)) : null);
   let screen = v.step.startsWith('link_') ? v.step : v.step === 'code_sent' ? 'code' : v.step === 'working' ? 'working' : 'email';
   let body;
+  let side;
 
   if (screen === 'link_wait' || screen === 'link_code' || screen === 'link_confirm') {
     const stop = quiet('그만두기', () => !busy && ctx.linkCancel(), 'account-link-cancel');
-    if (screen === 'link_wait')
+    if (screen === 'link_wait') {
       body = [
-        mark(),
-        head('쓰던 PC에서 승인해 주세요', [h('b', { 'data-acct-to': '' }, v.email), ' 계정에 이미 연결된 PC가 있어요']),
+        head('쓰던 PC에서', '승인해 주세요', sub([h('b', { 'data-acct-to': '' }, v.email), ' 계정에 연결된 PC가 있어요'])),
         h(
-          'div',
-          { class: 'acct-stack' },
-          h('div', { class: 'acct-box' }, h('p', { class: 'sx-body-sm' }, icon('pc'), '쓰던 PC에서 설정 > 기기 연결을 열어 주세요'), h('p', { class: 'sx-body-sm' }, icon('check'), "'새 PC 연결 요청'에서 [연결]을 눌러 주세요")),
-          h('p', { class: 'sx-meta', 'data-link-waiting': '' }, '누르면 이 화면에 6자리가 떠요.'),
-          links(stop),
+          'ul',
+          { class: 'onb-rows' },
+          h('li', null, tile('pc'), h('span', null, '쓰던 PC에서 ', h('b', null, '설정, 기기 연결'), '을 열어요')),
+          h('li', null, tile('doneCircle', 'is-accent'), h('span', null, h('b', null, '새 PC 연결 요청'), '에서 [연결]을 눌러요')),
         ),
+        h('p', { class: 'acct-note', 'data-link-waiting': '' }, '누르면 이 화면에 6자리가 떠요'),
+        cta(stop),
       ];
-    else if (screen === 'link_code')
+      side = pcsArt(h('span', { class: 'acct-ask' }, '새 PC 연결 요청', h('span', { class: 'acct-ask-btn' }, '연결')));
+    } else if (screen === 'link_code') {
       body = [
-        mark(),
-        head('쓰던 PC에 이 숫자를 넣어 주세요', '쓰던 PC의 기기 연결 화면에 6자리 칸이 떠 있어요'),
-        h(
-          'div',
-          { class: 'acct-stack' },
-          h('div', { class: 'acct-cells is-show', role: 'text', 'aria-label': `6자리 ${(v.linkCode ?? '').split('').join(' ')}`, 'data-link-code': '' }, ...Array.from({ length: 6 }, (_, i) => h('span', { class: 'acct-cell' }, v.linkCode?.[i] ?? ''))),
-          h('p', { class: 'sx-meta' }, '다른 사람에게 알려 주지 마세요. 10분이 지나면 숫자가 바뀌어요.'),
-          links(stop),
-        ),
+        head('쓰던 PC에', '이 숫자를 넣어 주세요', sub('쓰던 PC의 기기 연결 화면에 6자리 칸이 떠 있어요')),
+        h('div', { class: 'acct-cells is-show', role: 'text', 'aria-label': `6자리 ${(v.linkCode ?? '').split('').join(' ')}`, 'data-link-code': '' }, ...Array.from({ length: 6 }, (_, i) => h('span', { class: 'acct-cell' }, v.linkCode?.[i] ?? ''))),
+        h('p', { class: 'acct-note' }, '다른 사람에게 알려 주지 마세요. 10분이 지나면 숫자가 바뀌어요.'),
+        cta(stop),
       ];
-    else
+      side = pcsArt(h('span', { class: 'acct-ask' }, '6자리를 넣어 주세요'));
+    } else {
       body = [
-        mark(),
-        head("쓰던 PC에 '연결됐어요'가 떴나요?", '떴을 때만 눌러 주세요. 안 떴으면 그만두고 다시 로그인해 주세요'),
-        h('div', { class: 'acct-stack' }, primary('네, 떴어요', () => !busy && ctx.linkAccept(), 'account-link-accept', busy), errNote(err), links(stop)),
+        head('쓰던 PC에', "'연결됐어요'가 떴나요?", sub('떴을 때만 눌러 주세요. 안 떴으면 그만두고 다시 로그인해 주세요')),
+        errNote(err),
+        cta(primary('네, 떴어요', () => !busy && ctx.linkAccept(), 'account-link-accept', busy), stop),
       ];
+      side = pcsArt(h('span', { class: 'acct-ask' }, ic('doneCircle'), '연결됐어요'));
+    }
   } else if (screen === 'working') {
-    body = [mark(), head('이 PC를 계정에 등록하고 있어요', '잠시만 기다려 주세요', { 'data-account-working': '' })];
+    body = [head('이 PC를', '등록하고 있어요', sub('잠시만 기다려 주세요', { 'data-account-working': '' }))];
+    side = workingArt();
   } else if (screen === 'email') {
     const send = () => {
       if (busy) return;
@@ -135,23 +180,23 @@ export function loginScreen(ctx) {
       ctx.sendCode(email());
     };
     body = [
-      ctx.onClose ? back('닫기', ctx.onClose) : null,
-      mark(),
-      h('div', { class: 'acct-head', ...(ctx.gate ? { 'data-login-gate': '' } : {}) }, h('h1', { class: 'title-screen', id: 'acct-title' }, '이메일로 시작해요')),
+      head('이메일로', '시작해요', sub('메일로 숫자 6자리를 보내 드려요'), ctx.gate ? { 'data-login-gate': '' } : null),
       h(
         'div',
         { class: 'acct-stack' },
-        input('email', '이메일', { type: 'email', maxlength: 254, inputmode: 'email', autocomplete: 'username' }, send),
+        h('label', { class: 'acct-label', for: 'acct-email' }, '이메일'),
+        input('email', '이메일', { id: 'acct-email', type: 'email', maxlength: 254, inputmode: 'email', autocomplete: 'username', placeholder: 'name@example.com' }, send),
         errNote(err),
-        primary('숫자 받기', send, 'account-send', busy),
       ),
+      cta(primary('숫자 받기', send, 'account-send', busy)),
     ];
+    side = envelopeArt();
   } else {
     const verify = (code) => (/^\d{6}$/.test(code) ? ctx.verify(code) : ctx.fail('account.code_shape'));
     const ok = primary('확인', () => !busy && verify(draft.code ?? ''), 'account-verify', busy || !/^\d{6}$/.test(draft.code ?? ''));
     body = [
-      back('뒤로', ctx.back),
-      head('메일로 온 숫자 6자리', [h('b', { 'data-acct-to': '' }, v.email)], { id: 'acct-to' }),
+      back('이메일 바꾸기', ctx.back),
+      head('메일로 온', '숫자 6자리', sub([h('b', { 'data-acct-to': '' }, v.email), '로 보냈어요'], { id: 'acct-to' })),
       h(
         'div',
         { class: 'acct-stack' },
@@ -161,11 +206,15 @@ export function loginScreen(ctx) {
         codeFoot(v, ctx, busy, () => ctx.sendCode(v.email)),
       ),
     ];
+    side = inboxArt();
     screen = 'code';
   }
+  const still = lastScreen === screen;
+  lastScreen = screen;
   return h(
     'section',
-    { class: 'acct-screen', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
-    h('div', { class: 'acct-col' }, ...body),
+    { class: `onb acct-screen${still ? ' is-still' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
+    h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), ctx.onClose ? btn('닫기', ctx.onClose, 'sx-btn-quiet', { 'data-act': 'account-close' }) : null),
+    h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...body), side),
   );
 }
