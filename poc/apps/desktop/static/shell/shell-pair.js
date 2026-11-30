@@ -48,7 +48,6 @@ export function pairSection(v, act, busy = false, now = Date.now(), inModal = fa
       'div',
       { class: 'sx-actions', 'data-pair': 'idle' },
       btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }),
-      h('span', { class: 'sx-meta' }, '이 자리에 QR이 떠요. 폰으로 찍으면 연결돼요.'),
     );
   const cancel = (label = '취소') => btn(label, act.cancel, 'sx-btn-quiet', { 'data-act': label === '닫기' ? 'pair-close' : 'pair-cancel', disabled: busy && label !== '닫기' });
   const panel = (attrs, ...kids) => h('section', { class: 'pair-panel', 'data-pair': v.step, 'aria-live': 'polite', 'aria-label': '폰 연결', ...attrs }, ...kids);

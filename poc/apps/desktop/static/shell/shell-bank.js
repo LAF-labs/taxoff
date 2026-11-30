@@ -81,7 +81,7 @@ const pickRows = (opts, value, onPick, attrs = {}) =>
     ),
   );
 
-export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, openCounterparty, bankAuto }) {
+export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, openCounterparty, bankAuto, goReport }) {
   const s = {
     tab: 'unpaid',
     data: null,
@@ -304,9 +304,38 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   /** 연결된 금액(입금에서 아직 안 붙은 것을 뺀 것) */
   const used = (t) => t.amount - (t.unallocated ?? 0);
 
+  const nothingYet = () => {
+    const sd = side();
+    return !sd.unpaid.length && !sd.done.length && !sd.review.length;
+  };
+
+  function nothingYetView() {
+    const sd = side();
+    const sum = s.data.summary;
+    const fetched = !!sum.hometaxAt;
+    const [title, sub] = !fetched
+      ? sd.pay
+        ? ['아직 낼 돈을 몰라요', '홈택스에서 매입 세금계산서를 가져오면 낼 돈이 여기에 모여요.']
+        : ['아직 받을 돈을 몰라요', '홈택스에서 발급한 세금계산서를 가져오면 받을 돈이 여기에 모여요.']
+      : sd.pay
+        ? ['매입 세금계산서가 없어요', '세금계산서를 받으면 낼 날과 출금을 여기서 챙겨요.']
+        : ['발급한 세금계산서가 없어요', '세금계산서를 발급하면 받을 날과 입금을 여기서 챙겨요.'];
+    return emptyState(
+      title,
+      sub,
+      h(
+        'div',
+        { class: 'sx-actions' },
+        fetched ? null : btn('홈택스 자료 받기', goReport, 'sx-btn-primary', { 'data-act': 'bank-hometax' }),
+        sum.hasAccounts ? null : btn('계좌 연결', openConnect, fetched ? 'sx-btn-primary' : '', { 'data-act': 'bank-go-accounts' }),
+      ),
+      { 'data-bank-empty': fetched ? 'none' : 'unfetched' },
+    );
+  }
+
   function head() {
     const pickSide = (k) => ((s.side = k), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.filter = 'open'), (s.day = null), rerender());
-    return pageTabs([['recv', '받을 돈'], ['pay', '낼 돈']], s.side, pickSide, s.data && s.tab === 'unpaid' ? viewSwitch() : null);
+    return pageTabs([['recv', '받을 돈'], ['pay', '낼 돈']], s.side, pickSide, s.data && s.tab === 'unpaid' && !nothingYet() ? viewSwitch() : null);
   }
 
   function sourceActs() {
@@ -410,7 +439,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         ? reviewList()
         : list.length
           ? h('div', { class: 'bank-items pg-rows', role: 'list' }, ...cpRows(list, on, openCp, base === late))
-          : h('p', { class: 'bank-none bank-items-empty' }, q ? `'${s.q}' 거래처가 없어요.` : sd.allDone),
+          : q || s.filter === 'overdue' ? h('p', { class: 'bank-none bank-items-empty' }, q ? `'${s.q}' 거래처가 없어요.` : '기한 지난 곳이 없어요.') : null,
     );
     let right = null;
     if (s.filter !== 'review' && list.length) {
@@ -1086,8 +1115,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
 
   function view() {
     const d = s.data;
-    const sum = d?.summary;
-    const unpaid = d?.unpaid ?? [];
     // 이 화면에서 연결을 마치면 연결 카드를 닫고 새 값으로 다시 그린다
     if (s.connect && bankAuto?.state.step === 'connected') {
       s.connect = false;
@@ -1110,8 +1137,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       d && home
         ? [
             s.connect && bankAuto ? h('div', { class: 'bank-connect' }, bankAuto.view(), btn('닫기', () => ((s.connect = false), rerender()), 'sx-btn-quiet', { 'data-act': 'bank-connect-close' })) : null,
-            sum?.stale && sum?.hasAccounts && sum.latestDay && unpaid.length ? note(`${md(sum.latestDay)} 뒤로 들어온 입금은 아직 몰라요. [새로고침]으로 다시 맞춰 볼게요.`, true) : null,
-            s.view === 'cal' ? calView() : listView(),
+            nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : listView(),
           ]
         : null,
       d && s.tab === 'received' ? recvList(d.received, '아직 받은 돈이 없어요.') : null,

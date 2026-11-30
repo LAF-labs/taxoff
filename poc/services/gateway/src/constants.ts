@@ -23,6 +23,9 @@ export const GATEWAY = {
   bizPerRequest: 10,
   bizPerMinute: 30,
   codefTokenPerDeviceHour: 20,
+  crashPerIpHour: 60,
+  crashPerDay: 5000,
+  crashRetentionDays: 30,
 } as const;
 
 /** 단가(마이크로 달러 / 100만 토큰). S9 실측·계약 전에는 0이고 ENV(GW_PRICES_JSON)로 넣는다. 토큰 수 계량은 단가와 무관하게 정확하다. */

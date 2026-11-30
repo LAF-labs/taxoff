@@ -57,7 +57,6 @@ const ICONS = {
   payroll: [20, 'M5 2.5h10A1.5 1.5 0 0 1 16.5 4v12.5l-2-1.25-2 1.25-2.5-1.25-2.5 1.25-2-1.25-2 1.25V4A1.5 1.5 0 0 1 5 2.5z', 'M7 6.5h6M7 9.5h6M7 12.5h3'],
   report: [20, 'M4.5 16.5v-7M10 16.5v-12M15.5 16.5v-5'],
   money: [20, 'M2.5 5.5h15v9h-15z', 'M12.5 10a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z', 'M5 8v4M15 8v4'],
-  pencil: [16, 'M3 13l.7-2.8L10.9 3a1.4 1.4 0 0 1 2 2l-7.2 7.2z'],
   amend: [16, 'M3 13l.8-3.3L11 2.5 13.5 5 6.3 12.2 3 13z', 'M9.5 4l2.5 2.5'],
   cancel: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M6 6l4 4M10 6l-4 4'],
   chevronRight: [16, 'M6 3l5 5-5 5'],
@@ -105,6 +104,19 @@ export const bigWon = (n) => {
   }
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
   return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
+};
+/** 차트와 한 줄 글의 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
+export const shortWon = (v) => {
+  const a = Math.abs(v);
+  if (a < 1e4) return won(v);
+  const at = (i) => {
+    const [u, name] = WON_UNITS[i];
+    const n = a / u;
+    return [n >= 100 || name === '만' ? Math.round(n) : Math.round(n * 10) / 10, name];
+  };
+  const i = WON_UNITS.findIndex(([u]) => a >= u);
+  const [n, name] = i > 0 && at(i)[0] >= 1e4 ? at(i - 1) : at(i);
+  return `${v < 0 ? '−' : ''}${n.toLocaleString('en-US')}${name}원`;
 };
 const DIGIT_FINAL = { 0: 'other', 1: 'rieul', 2: 'none', 3: 'other', 4: 'none', 5: 'none', 6: 'other', 7: 'rieul', 8: 'rieul', 9: 'none' };
 const finalOf = (word) => {

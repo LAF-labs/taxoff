@@ -108,12 +108,19 @@ export function bigWon(n: number): string {
 }
 const won = (n: DocAmount) => (n === null ? '확인 못 함' : bigWon(n));
 const pct = (s: number) => `${Math.round(s * 100)}%`;
-const shortWon = (v: number) => {
+/** 화면과 같은 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
+export function shortWon(v: number): string {
   const a = Math.abs(v);
-  const [u, name] = a >= 1e12 ? [1e12, '조'] : a >= 1e8 ? [1e8, '억'] : [1e4, '만'];
-  const n = v / (u as number);
-  return `${(Math.abs(n) >= 100 || name === '만' ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('en-US')}${name}원`;
-};
+  if (a < 1e4) return `${num(v)}원`;
+  const at = (i: number): [number, string] => {
+    const [u, name] = WON_UNITS[i]!;
+    const n = a / u;
+    return [n >= 100 || name === '만' ? Math.round(n) : Math.round(n * 10) / 10, name];
+  };
+  const i = WON_UNITS.findIndex(([u]) => a >= u);
+  const [n, name] = i > 0 && at(i)[0] >= 1e4 ? at(i - 1) : at(i);
+  return `${v < 0 ? '−' : ''}${n.toLocaleString('en-US')}${name}원`;
+}
 
 /** PC 화면 밝은 색 토큰(sovereign-ax/design-system/tokens.json light) */
 const C = {
@@ -230,7 +237,7 @@ function chart(d: ReportDoc): string {
   const cur = known.lastIndexOf(true) >= 0 ? known.lastIndexOf(true) : ms.length - 1;
   const ticks = Array.from({ length: Math.round(topV / step) + 1 }, (_, i) => i * step);
   const grid = ticks
-    .map((v) => `<line x1="${AX}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${C.sunken}" stroke-width="1"/><text x="${AX - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9" fill="${C.ink3}">${v ? esc(shortWon(v).replace(/원$/, '')) : '0'}</text>`)
+    .map((v) => `<line x1="${AX}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${C.sunken}" stroke-width="1"/><text x="${AX - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9" fill="${C.ink3}">${v ? esc(shortWon(v).replace(/([만억조])원$/, '$1')) : '0'}</text>`)
     .join('');
   const bars = ms
     .map((m, i) => {
@@ -246,7 +253,7 @@ function chart(d: ReportDoc): string {
     })
     .join('');
   const legend = `<span class="legend"><span>${dot(tone('sale', 0))}매출</span><span>${dot(tone('buy', 0))}매입</span></span>`;
-  const cell = (v: DocAmount) => (v === null ? '-' : esc(shortWon(v).replace(/원$/, '')));
+  const cell = (v: DocAmount) => (v === null ? '-' : esc(shortWon(v).replace(/([만억조])원$/, '$1')));
   const trow = (sw: string, label: string, vals: DocAmount[]) =>
     `<div class="trow"><span class="k">${sw}${label}</span>${vals.map((v, i) => `<span${i === cur ? ' class="on"' : ''}>${cell(v)}</span>`).join('')}</div>`;
   const table = `<div class="tbl" style="grid-template-columns:${AX - 6}px repeat(${ms.length},minmax(0,1fr))">${trow(dot(tone('sale', 0)), '매출', ms.map((m) => m.sales))}${trow(dot(tone('buy', 0)), '매입', ms.map((m) => m.purchase))}</div>`;

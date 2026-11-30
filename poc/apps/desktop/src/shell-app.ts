@@ -87,6 +87,7 @@ import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
 import { htmlToPdf } from './pdf-render.ts';
 import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import type { CrashSink } from './crash-host.ts';
 
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
@@ -180,6 +181,7 @@ function serve(): void {
 
 export interface ShellOptions {
   daemon?: boolean;
+  crash?: CrashSink;
   /** 여러 건 발급 양식을 저장할 폴더(시험용). 주면 폴더를 열지 않는다. */
   downloadsDir?: string;
   width?: number;
@@ -309,7 +311,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   await Promise.all([prepareExistingExports(ownPdfDir, exportCleanupFailed), prepareExistingExports(packDir, exportCleanupFailed)]);
   const embedded = opts.externalChrome !== true;
   const touchId = touchIdHelper(app.isPackaged);
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [] });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [], crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -349,7 +351,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
   const listDocs = async () => {
@@ -2818,7 +2820,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (p.step !== 'terms') await needLogin();
       const r = await onb.answer({ step: p.step, choice: p.choice, fields: p.fields, certId: p.certId, tasks: p.tasks } as Parameters<OnboardingFlow['answer']>[0]);
       if (onb.done) pushBoard();
-      return { onboarding: await onbView(), fill: r.fill ?? null, profiles: profiles() };
+      return { onboarding: await onbView(), request: r.request ?? null, profiles: profiles() };
     },
     'certMemory.status': async () => ({ remembered: await certMemory.has() }),
     'certName.status': () => certNameStatus(),
@@ -2978,6 +2980,15 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (typeof reply.text === 'string') keepChat('app', reply.text);
     return reply;
   };
+
+  wc.on('console-message', (ev) => {
+    const m = ev.level === 'error' ? /^Uncaught (?:\(in promise\) )?(?:([A-Za-z][A-Za-z0-9_]*): )?([\s\S]*)$/.exec(ev.message) : null;
+    if (!m || !opts.crash) return;
+    const err = new Error(m[2]);
+    err.name = m[1] ?? 'Error';
+    err.stack = `    at ${ev.sourceId}:${ev.lineNumber}:0`;
+    opts.crash.report('pc.renderer.error', err);
+  });
 
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');

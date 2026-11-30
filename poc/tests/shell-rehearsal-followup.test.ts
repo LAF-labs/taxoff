@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { RateWindow } from '../apps/desktop/src/gesture.ts';
-import { TRY_FIRST_FILL } from '../apps/desktop/src/onboarding.ts';
+import { TRY_FIRST_REQUEST } from '../apps/desktop/src/onboarding.ts';
 import { answersPending, cpNameFromAnswer, interpret, NO_CP_TEXT, parseRegex, UNKNOWN_CP_TEXT, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { HANDOFF_END_NEXT, HANDOFF_END_NOTE, NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 
@@ -26,7 +26,7 @@ describe('F-02·F-03 거래처 없음·장부에 없는 이름', () => {
   it('F-02 거래처가 0곳이면 칩 대신 "먼저 거래처를 추가해 주세요" + [거래처 추가], 받아 둔 금액은 잇는다', () => {
     const { runs } = make([]);
     const r = interpret('100만원 세금계산서', null, 'business', runs);
-    assert.deepEqual(r, { kind: 'say', text: NO_CP_TEXT, addCp: { name: '' } });
+    assert.deepEqual(r, { kind: 'say', text: NO_CP_TEXT, ask: 'counterparty', addCp: { name: '' } });
     assert.deepEqual([runs.pending.asked, runs.pending.amount], ['counterparty', 1_000_000]);
   });
 
@@ -37,7 +37,7 @@ describe('F-02·F-03 거래처 없음·장부에 없는 이름', () => {
     assert.equal(answersPending(p, runs, '새빛상사요'), true, '모델이 unknown이어도 대화 응대(chat.respond)로 보내지 않는다');
     assert.equal(answersPending(p, runs), false, '문장 없이는 판단하지 않는다(setupGate)');
     const r = interpret('새빛상사요', null, 'business', runs, p);
-    assert.deepEqual(r, { kind: 'say', text: UNKNOWN_CP_TEXT('새빛상사'), chips: [{ label: 'A상사', text: 'A상사' }], addCp: { name: '새빛상사' } });
+    assert.deepEqual(r, { kind: 'say', text: UNKNOWN_CP_TEXT('새빛상사'), chips: [{ label: 'A상사', text: 'A상사' }], ask: 'counterparty', addCp: { name: '새빛상사' } });
     assert.equal(runs.pending.asked, 'counterparty');
     const B: Counterparty = { ...A, id: 'cp-b', name: '새빛상사', bizNo: '1068114580' };
     runs.counterparties.push(B);
@@ -53,11 +53,12 @@ describe('F-02·F-03 거래처 없음·장부에 없는 이름', () => {
     for (const t of ['취소', '아니요', '100만원', '사업자등록증명 떼 줘', '세금계산서', '오늘 날씨가 어때 보여 정말로', '', '<b>x</b>']) assert.equal(cpNameFromAnswer(t), null, t);
   });
 
-  it('렌더러: [거래처 추가]는 거래처 화면의 추가 폼(이름 채움), 추가하면 대화로 돌아와 그 이름을 입력창에 채운다', () => {
+  it('렌더러: [거래처 추가]는 거래처 화면의 추가 폼(이름 채움), 추가하면 대화로 돌아와 그 이름으로 바로 이어 간다', () => {
     const s = read('static/shell/shell.js');
-    assert.match(s, /if \(r\.addCp\) box\.append\(h\('div', \{ class: 'sx-actions' \}, btn\('거래처 추가', \(\) => addCpFromAsk\(r\.addCp\.name\), 'sx-btn-primary', \{ 'data-act': 'ask-cp-add' \}\)\)\);/);
+    assert.match(s, /if \(r\.addCp\?\.name\) opts\.push\(\{ label: `\$\{josa\(r\.addCp\.name, '을'\)\} 거래처로 추가`, onPick: \(\) => addCpFromAsk\(r\.addCp\.name\), act: 'ask-cp-add', lock: false \}\);/);
+    assert.match(s, /else if \(r\.ask === 'counterparty'\) opts\.push\(\{ label: '새 거래처 추가', onPick: \(\) => addCpFromAsk\(''\), act: 'ask-cp-add', lock: false \}\);/);
     assert.match(s, /openPanel\(\{ kind: 'cp-edit', id: null, name: String\(name \?\? ''\), ask: true \}\);/);
-    assert.match(s, /if \(!c && add\?\.ask\) \{\s*await go\('chat'\);\s*fillComposer\(/);
+    assert.match(s, /if \(!c && add\?\.ask\) \{\s*await go\('chat'\);\s*toast\('거래처를 추가했어요'\);\s*sendPrompt\(/);
     assert.match(s, /name: textInput\(\{ name: 'name', value: c\?\.name \?\? add\?\.name,/);
     assert.match(read('src/shell-app.ts'), /answersPending\(local, runs, text\)/);
   });
@@ -127,8 +128,8 @@ describe('F-09·F-10·F-13', () => {
     assert.equal(runs.updateDraft(d2.id, { amount: 1000 }).dupToday, true);
     assert.match(read('static/shell/shell-views.js'), /run\.dupToday \? \[DUP_TODAY_TEXT, \{ 'data-dup-today': '' \}\] : null/);
   });
-  it('F-13 O-06 [지금 해 보기]는 세금계산서로 채운다', () => {
-    assert.equal(TRY_FIRST_FILL, '세금계산서 발급해 줘');
+  it('F-13 O-06 [지금 해 보기]는 세금계산서를 바로 요청한다', () => {
+    assert.equal(TRY_FIRST_REQUEST, '세금계산서 발급해 줘');
   });
 });
 
