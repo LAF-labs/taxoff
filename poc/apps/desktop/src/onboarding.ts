@@ -7,8 +7,8 @@ export type OnbStep = (typeof ONB_STEPS)[number];
 
 export const ONB_CHOICES = {
   terms: ['agree'],
-  welcome: ['upload', 'number', 'later'],
-  'biz-number': ['submit', 'back'],
+  welcome: ['upload', 'number', 'submit', 'later'],
+  'biz-number': ['submit', 'back', 'later'],
   'biz-confirm': ['confirm', 'confirm_unverified', 'edit', 'recheck', 'later'],
   auth: ['simple', 'cert', 'fincert', 'unsure', 'later', 'rescan'],
   model: ['agree'],
@@ -34,7 +34,14 @@ interface ConsentNotice {
   lines: string[];
   draft: string | null;
   links?: readonly { doc: 'terms' | 'privacy'; label: string }[];
+  rows?: readonly { title: string; text: string }[];
 }
+
+const TERMS_ROWS = [
+  { title: '홈택스 정보는 이 PC에만', text: '비밀번호, 인증서, 거래처는 서버로 보내지 않아요' },
+  { title: '대화는 가린 뒤 AI로', text: '이름과 번호를 가린 문장만 국외 AI 모델로 해석해요. 가끔 일부가 남을 수 있어요' },
+  { title: '발급은 승인한 것만', text: '세무 신고와 상담은 하지 않아요' },
+] as const;
 
 const DRAFT = 'F-06 초안 전 문구';
 const V = 'f06-pre.1';
@@ -43,18 +50,13 @@ export const CONSENT_NOTICES: Readonly<Record<ConsentKind, ConsentNotice>> = {
     kind: 'terms',
     key: 'consent.terms',
     version: 'terms-2026-11-30',
-    title: '이용약관/개인정보 처리방침/AI 모델 이용',
-    lines: [
-      '앱은 내가 확인하고 승인한 세금계산서만 내 Mac에서 내 인증으로 발급해요. 세무 신고/기장/상담은 하지 않아요.',
-      '계정 하나에 사업자 프로필 1곳과 개인 프로필 1곳까지 쓸 수 있어요. 다른 사람의 사업자를 대신 맡아 쓰는 것은 허용하지 않아요.',
-      '홈택스 비밀번호/보안카드/사업자와 거래처 정보는 이 Mac에만 저장하고 서버로 보내지 않아요. 서버에는 이메일/기기/결제 정보만 있어요.',
-      '대화는 AI 모델로 해석해요. 이름/번호를 찾아 가린 문장만 아래 곳(국외)으로 보내고, 비밀번호/보안카드 번호는 보내지 않아요. 가리기는 탐지 방식이라 일부가 남을 수 있어요.',
-      '사용 기록은 보내지 않아요(켜려면 다음 화면에서).',
-    ],
+    title: '내 정보는 이 PC에만 둬요',
+    rows: TERMS_ROWS,
+    lines: TERMS_ROWS.map((r) => `${r.title}. ${r.text}`),
     draft: DRAFT,
     links: [
-      { doc: 'terms', label: '이용약관 전문' },
-      { doc: 'privacy', label: '개인정보 처리방침 전문' },
+      { doc: 'terms', label: '이용약관' },
+      { doc: 'privacy', label: '개인정보 처리방침' },
     ],
   },
   model: {
@@ -87,11 +89,11 @@ export interface ConsentConfig {
 }
 
 export const CONSENT_CONFIG: ConsentConfig = {
-  processorsVersion: '2026-11-16',
+  processorsVersion: '2026-11-30',
   processors: [
-    { name: 'OpenAI', role: '요청 해석', country: '미국/EU/UAE', retention: '최대 30일(무보관 승인 전)' },
+    { name: 'OpenAI', role: '요청 해석', country: '미국, EU, UAE', retention: '최대 30일' },
     { name: 'OpenRouter', role: '모델 중계', country: '미국', retention: '보관하지 않음' },
-    { name: '모델 공급사(OpenRouter 연결)', role: '응답/화면 판정', country: '미국 등', retention: '공급사 정책(무보관 고정 호출은 보관 안 함)' },
+    { name: '모델 공급사', role: '응답과 화면 판정', country: '미국 등', retention: '공급사 정책' },
   ],
 };
 
@@ -434,6 +436,11 @@ export class OnboardingFlow {
         return;
       }
       case 'welcome':
+      case 'biz-number':
+        if (a.choice === 'back') {
+          s.step = 'welcome';
+          return;
+        }
         if (a.choice === 'later') {
           this.say('나중에 할게요');
           this.skip('biz');
@@ -445,8 +452,8 @@ export class OnboardingFlow {
           s.step = 'biz-number';
           return;
         }
-        this.say('사업자등록증 올리기');
-        {
+        if (a.choice === 'upload') {
+          this.say('사업자등록증 올리기');
           const got = await this.ports.recognizeBizCert();
           if (!got) {
             s.step = 'biz-number';
@@ -454,11 +461,6 @@ export class OnboardingFlow {
             return;
           }
           await this.setBiz(got);
-        }
-        return;
-      case 'biz-number':
-        if (a.choice === 'back') {
-          s.step = 'welcome';
           return;
         }
         {
