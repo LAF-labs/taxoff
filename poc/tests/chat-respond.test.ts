@@ -169,7 +169,7 @@ describe('fail-closed: 오프라인 대체 없음', () => {
     assert.equal(mock.calls.length, 0);
   });
 
-  it('게이트웨이 불가·토큰 실패 → chat.unavailable(토큰은 다시 받는다), 예산·월 한도는 따로 코드(토큰 유지)', async () => {
+  it('게이트웨이 불가·토큰 실패 → chat.unavailable(토큰은 다시 받는다), 예산 소진은 새 범위로 한 번 더, 월 한도는 따로 코드(토큰 유지)', async () => {
     const r = resolver();
     mock.opts = { fail: { '/v1/respond': { status: 503, code: 'gateway.unavailable' } } };
     await code(chat(r, '안녕'), 'chat.unavailable');
@@ -178,9 +178,11 @@ describe('fail-closed: 오프라인 대체 없음', () => {
     assert.equal(tokens().length, 2);
     mock.opts = { fail: { '/v1/respond': { status: 429, code: 'gateway.run_budget_exceeded' } } };
     await code(chat(r, '안녕'), 'chat.budget_exceeded');
+    assert.equal(tokens().length, 3);
+    assert.notDeepEqual(tokens()[2]!.body, tokens()[1]!.body);
     mock.opts = { fail: { '/v1/respond': { status: 429, code: 'gateway.quota_exceeded' } } };
     await code(chat(r, '안녕'), 'chat.quota_exceeded');
-    assert.equal(tokens().length, 2);
+    assert.equal(tokens().length, 3);
     mock.opts = { fail: { '/v1/run-tokens': { status: 401, code: 'gateway.unauthorized' } } };
     await code(chat(resolver(), '안녕'), 'chat.unavailable');
   });

@@ -30,7 +30,7 @@ import {
 import type { Egress } from '@sax/net';
 import { CHAT_SECRET_HELP_TEXT, type CannotReason, fixJosa, kstDate, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
-import { ChatError, chatSecretShaped, errorOf, type ChatErrorCode } from './chat.ts';
+import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, type ChatErrorCode } from './chat.ts';
 import { INTENT_TEXT_MAX } from './intent.ts';
 import { Judge } from './l0/judge.ts';
 
@@ -366,7 +366,7 @@ interface Session {
   cashRefs: Set<string>;
   bookRefs: Set<string>;
   vatRefs: Set<string>;
-  token: RunToken | null;
+  scope: ChatScope;
   lastAt: number;
   turn: Turn | null;
   asked: AgentAsk | null;
@@ -439,10 +439,13 @@ export class ChatAgent {
     if (Buffer.byteLength(input, 'utf8') > CHAT_ROUTE_INPUT_MAX_BYTES) return fail;
     let answers: Record<string, RouteAnswer> | null;
     try {
-      s.token ??= await this.opts.model!.runToken(s.id);
-      answers = await route(input, s.token);
+      answers = await route(input, await s.scope.runToken()).catch(async (e: unknown) => {
+        if (!(e instanceof Error && e.message === SCOPE_SPENT)) throw e;
+        s.scope.renew();
+        return route(input, await s.scope.runToken());
+      });
     } catch {
-      s.token = null;
+      s.scope.drop();
       return fail;
     }
     if (!answers) return fail;
@@ -565,25 +568,30 @@ export class ChatAgent {
   private async advance(s: Session): Promise<StepResult> {
     const model = this.opts.model!;
     const turn = s.turn!;
+    let renewed = false;
     for (;;) {
       let r: RespondResult;
       try {
-        s.token ??= await model.runToken(s.id);
         r = await model.respond({
           toolset: CHAT_AGENT.id,
           messages: [{ role: 'user', content: [{ type: 'input_text', text: turn.message }] }],
           replay: [...turn.replay],
-          runToken: s.token,
+          runToken: await s.scope.runToken(),
           chatSessionId: s.id as RespondRequest['chatSessionId'],
         });
       } catch {
-        s.token = null;
+        s.scope.drop();
         throw new ChatError('chat.unavailable');
       }
       if (r.status === 'refusal') return this.finish(s, { kind: 'cannot', text: CHAT_AGENT_CANNOT_TEXT.other, show: [], ask: null, filtered: 'refusal' });
       if (r.status !== 'completed') {
+        if (r.reason === SCOPE_SPENT && !turn.replay.length && !renewed) {
+          renewed = true;
+          s.scope.renew();
+          continue;
+        }
         const code = errorOf(r.reason);
-        if (code === 'chat.unavailable') s.token = null;
+        if (code === 'chat.unavailable') s.scope.drop();
         throw new ChatError(code);
       }
       turn.replay.push(...r.replay);
@@ -945,7 +953,7 @@ export class ChatAgent {
     }
     if (!s) {
       const id = `chat_${randomUUID()}`;
-      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), token: null, lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: false };
+      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: false };
       this.current = s;
     }
     s.lastAt = t;

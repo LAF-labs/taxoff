@@ -1,7 +1,7 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountCard, accountErrText, loginScreen } from './shell-account.js';
-import { pairErrText, pairInModal, pairLeftText, pairModal, pairSection, pairTtlText } from './shell-pair.js';
+import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
@@ -44,9 +44,8 @@ const state = {
   editingFields: null,
   editingCp: null,
   vat: null,
-  fill: [],
   composing: false,
-  agentAsk: false,
+  asking: false,
   lastMe: null,
   waitEl: null,
   barActive: false,
@@ -67,6 +66,7 @@ const state = {
   pop: null,
   docImport: null,
   docLocked: new Set(),
+  docRefresh: { rows: [], auto: false },
   docBusy: false,
   docDraft: null,
   docUpdating: false,
@@ -375,7 +375,7 @@ const act = {
   again: (run) => {
     if (run.cert) return act.restart(run.id);
     state.vat = run.vat;
-    fillComposer(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
+    sendPrompt(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
   },
   go: (v) => go(v),
   g24Saved: async (id) => {
@@ -527,7 +527,10 @@ function renderRail() {
   const update = state.update
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'update-install', title: '업데이트', onclick: () => void installUpdate() }, h('span', { class: 'rail-ic' }, icon('update')), h('span', { class: 'rail-label' }, '업데이트'))
     : null;
-  $('#rail').replaceChildren(...[h('i'), ...RAIL.filter((r) => !r[3] || r[3]()).map(item), h('i'), update, item(['settings', '설정', 'settings'])].filter(Boolean));
+  const pair = state.account?.step === 'signed_in' && !state.phonePaired && !onbActive()
+    ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'rail-pair', title: '폰 연결', onclick: () => PAIR_ACT.open() }, h('span', { class: 'rail-ic' }, icon('phone')), h('span', { class: 'rail-label' }, '폰 연결'))
+    : null;
+  $('#rail').replaceChildren(...[h('i'), ...RAIL.filter((r) => !r[3] || r[3]()).map(item), h('i'), update, pair, item(['settings', '설정', 'settings'])].filter(Boolean));
 }
 
 /** 입력창 안내는 물어볼 만한 말 하나. 보낼 때마다 다음 것으로 바뀐다 */
@@ -612,9 +615,10 @@ function applyOnb(r) {
   if (r.profiles) state.boot.profiles = r.profiles;
   renderOnboarding();
   renderTitlebar();
+  renderRail();
   renderToday();
-  if (r.fill) fillComposer(r.fill);
   if (loginGate()) renderModal();
+  if (r.request) sendPrompt(r.request);
 }
 const onbAct = {
   reply: async (step, choice, extra = {}) => {
@@ -881,28 +885,13 @@ function prompts() {
     });
 }
 
-function lastAmount(name) {
-  const run = [...state.runs.values()].reverse().find((r) => r.status === 'done' && r.counterparty.name === name);
-  return run ? run.amount : null;
-}
-const won = (n) => (n % 10000 === 0 ? `${n / 10000}만원` : `${num(n)}원`);
-
-function fillChips(chips) {
-  return chips.map((c) => {
-    const amt = lastAmount(c.label);
-    return amt ? { label: `${c.label} ${won(amt)}`, text: `${c.text} ${won(amt)}`, cp: c.label } : { label: c.label, text: c.text, cp: c.label };
-  });
-}
-
 function renderQuick() {
   if (onbActive()) return chat.quick.replaceChildren();
   const text = chat.input.value;
   if (!text.trim()) {
     state.vat = null;
-    if (state.composing || state.agentAsk) {
+    if (state.composing || state.asking) {
       chat.quick.replaceChildren();
-    } else if (state.fill.length) {
-      chat.quick.replaceChildren(...state.fill.map((c) => h('button', { type: 'button', class: 'is-fill', 'data-fill': c.cp, title: '입력창에 채우기', onclick: () => fillComposer(c.text) }, icon('pencil'), c.label)));
     } else if (!cardWork()) {
       chat.quick.replaceChildren(...prompts().map((p) => h('button', { type: 'button', class: 'is-prompt', 'data-prompt': p, onclick: () => sendPrompt(p) }, p, icon('send'))));
     } else {
@@ -942,16 +931,6 @@ async function addCpFromAsk(name) {
   openPanel({ kind: 'cp-edit', id: null, name: String(name ?? ''), ask: true });
 }
 
-function fillComposer(text) {
-  if (state.view !== 'chat') go('chat');
-  state.composing = true;
-  chat.input.value = text;
-  autoGrow();
-  renderQuick();
-  chat.input.focus();
-  chat.input.setSelectionRange(text.length, text.length);
-}
-
 async function send() {
   const text = chat.input.value.trim();
   if (bulk.pending()) return sendBulk(text);
@@ -960,10 +939,9 @@ async function send() {
   chat.input.value = '';
   chat.input.placeholder = nextExample();
   state.vat = null;
-  state.fill = [];
   state.composing = false;
-  state.agentAsk = false;
-  for (const b of chat.thread.querySelectorAll('[data-act="intent-retry"], [data-agent-chip]')) b.disabled = true;
+  state.asking = false;
+  for (const b of chat.thread.querySelectorAll('[data-act="intent-retry"], [data-agent-chip], [data-ask-chip]')) b.disabled = true;
   autoGrow();
   renderQuick();
   const me = h('div', { class: 'sx-me' }, text);
@@ -975,7 +953,6 @@ async function send() {
 async function sendBulk(text) {
   if (state.sending) return;
   chat.input.value = '';
-  state.fill = [];
   state.composing = false;
   autoGrow();
   renderQuick();
@@ -1068,7 +1045,7 @@ async function ask(text, vat) {
   }
   if (r.kind === 'chat') {
     const box = h('div', { class: 'sx-app', 'data-chat-reply': r.filtered ?? '' }, h('p', {}, r.text));
-    if (r.suggest?.length) box.append(h('div', { class: 'sx-actions' }, ...r.suggest.map((c) => btn(c.label, () => fillComposer(c.text), '', { 'data-chat-suggest': c.playbook }))));
+    if (r.suggest?.length) box.append(h('div', { class: 'sx-actions' }, ...r.suggest.map((c) => btn(c.label, () => sendPrompt(c.text), '', { 'data-chat-suggest': c.playbook }))));
     appendThread(box);
     return;
   }
@@ -1080,10 +1057,13 @@ async function ask(text, vat) {
     appendThread(h('div', { class: 'sx-app' }, `${josa(r.doc, '은')} 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
     startG24(r.doc, r.via, r.sent);
   } else {
-    const box = h('div', { class: 'sx-app' }, r.text);
-    if (r.addCp) box.append(h('div', { class: 'sx-actions' }, btn('거래처 추가', () => addCpFromAsk(r.addCp.name), 'sx-btn-primary', { 'data-act': 'ask-cp-add' })));
+    const box = h('div', { class: 'sx-app' }, h('p', {}, r.text));
+    const opts = (r.chips ?? []).map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-ask-chip': r.ask ?? '' } }));
+    if (r.addCp?.name) opts.push({ label: `${josa(r.addCp.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.addCp.name), act: 'ask-cp-add', lock: false });
+    else if (r.ask === 'counterparty') opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
+    if (opts.length) box.append(replyOptions(opts));
     appendThread(box);
-    state.fill = r.chips?.length ? fillChips(r.chips) : [];
+    state.asking = !!r.ask;
     renderQuick();
   }
 }
@@ -1159,7 +1139,7 @@ function renderAgent(r) {
     if (opts.length) box.append(replyOptions(opts));
   }
   appendThread(box);
-  state.agentAsk = !!r.ask;
+  state.asking = !!r.ask;
   const cards = r.show.filter((x) => x.type === 'card');
   for (const c of cards) putRun(c.run);
   for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
@@ -1389,7 +1369,7 @@ async function boardGo(t) {
     openPanel({ kind: 'doc', id: t.id });
   } else if (t.to === 'compose') {
     if (state.view !== 'chat') await go('chat');
-    fillComposer(t.text);
+    sendPrompt(t.text);
   } else if (t.to === 'view') {
     if (t.filter) state.docFilter = t.filter;
     await go(t.view);
@@ -1599,6 +1579,9 @@ const DOC_GROUP = { check: ['확인할 서류', 0], cert: ['증명서', 1], mine
 const DOC_GETS = ['사업자등록증명', '국세 납세증명서', '지방세 납세증명서', '부가세 과세표준증명', '표준재무제표증명'];
 const mdKo = (s) => dayText(s) ?? '';
 
+const refreshOf = (d) => (d ? state.docRefresh.rows.find((r) => r.docIds.includes(d.id)) ?? null : null);
+const olderCopy = (d) => (refreshOf(d)?.docIds.indexOf(d.id) ?? 0) > 0;
+
 function docEntries() {
   const docsById = new Map(state.docs.map((d) => [d.id, d]));
   const taxByRun = new Map(state.docs.filter((d) => d.runId && d.kind === '세금계산서').map((d) => [d.runId, d]));
@@ -1607,7 +1590,7 @@ function docEntries() {
     .map((x) => ({ key: `run:${x.runId}`, kind: 'tax', name: `${x.who ?? '거래처 없음'} 세금계산서`, on: x.day, issuer: '홈택스', issued: x, doc: (x.documentId && docsById.get(x.documentId)) || taxByRun.get(x.runId) || null }));
   const taken = new Set(issued.map((e) => e.doc?.id).filter(Boolean));
   const own = state.docs
-    .filter((d) => !d.noFile && !taken.has(d.id) && !(d.kind === '세금계산서' && d.source === '앱이 발급'))
+    .filter((d) => !d.noFile && !taken.has(d.id) && !(d.kind === '세금계산서' && d.source === '앱이 발급') && !olderCopy(d))
     .map((d) => {
       const issuer = d.kind === '세금계산서' ? null : docIssuer(d);
       return { key: d.id, kind: d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine', name: d.name, on: d.issuedOn, issuer, doc: d };
@@ -1649,7 +1632,7 @@ function docRow(e, on) {
       onclick: () => (pickDoc(e.key), render()),
     },
     docMark(e.kind, e.issuer),
-    h('span', { class: 'ls-item-main' }, h('span', { class: 'ls-item-name' }, e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null), h('span', { class: `ls-item-sub${flag || ex?.soon ? ' is-attention' : ''}` }, sub)),
+    h('span', { class: 'ls-item-main' }, h('span', { class: 'ls-item-name' }, e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, refreshOf(e.doc)?.on ? repeatMark() : null), h('span', { class: `ls-item-sub${flag || ex?.soon ? ' is-attention' : ''}` }, sub)),
     h('span', { class: 'ls-item-end' }, e.kind === 'tax' ? (e.issued?.total != null ? wonText(e.issued.total) : '') : ex && !ex.soon ? ex.text : ''),
   );
 }
@@ -1660,17 +1643,20 @@ function docStatus(e) {
   if (e.kind === 'tax' && x?.kind === 'unsure') return { text: '발급됐는지 확인이 필요해요.', warn: true };
   if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
+  const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
+  if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요.', warn: true };
+  if (rf?.on && rf.due) return { text: '새로 발급할 때예요.', warn: true };
   if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 기한이 끝났어요.`, warn: true };
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
   if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
-  return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 뗐어요.`, warn: false };
+  return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 발급했어요.`, warn: false };
 }
 
 function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
   const ex = expiry(e);
-  const again = () => sendPrompt(`${d?.docName ?? e.name} 떼 줘`);
+  const again = () => sendPrompt(`${d?.docName ?? e.name} 발급해 줘`);
   const files = d && !d.noFile ? fileBtns(() => act.openDoc(d.id), () => act.revealDoc(d.id), 'doc-') : [];
   const rows =
     e.kind === 'tax'
@@ -1689,22 +1675,31 @@ function docDetail(e) {
           ex?.soon ? ['남은 날', ex.n < 0 ? '기한 지남' : ex.n === 0 ? '오늘까지' : `${ex.n}일`, { state: 'attention' }] : null,
           ['용도', d.purpose || null],
           d.profile === 'personal' ? ['프로필', '개인'] : null,
+          e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
         ];
   let acts;
-  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => fillComposer(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
-  else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 떼기', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
-  else if (e.kind === 'cert') acts = [...files, btn('다시 떼기', again, '', { 'data-act': 'doc-again' })];
+  if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
+  else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
   return h(
     'section',
     { class: 'ls-card', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
     h('div', { class: 'ls-card-hd' }, docMark(e.kind, e.issuer), h('div', {}, h('h2', {}, e.name), h('p', { class: `ls-card-status${docStatus(e).warn ? ' is-attention' : ''}`, 'data-doc-status': '' }, docStatus(e).text))),
-    d?.vault ? docReview(d) : [h('h3', { class: 'ls-card-sec' }, e.kind === 'tax' ? '계산서 정보' : '서류 정보'), kv(rows.filter((r) => r && r[1])), x?.kind === 'unsure' && x.note ? h('p', { class: 'ls-card-note' }, x.note) : null, d?.noFile ? h('p', { class: 'ls-card-note', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null, h('div', { class: 'sx-actions' }, ...acts.filter(Boolean))],
+    d?.vault ? docReview(d) : [h('h3', { class: 'ls-card-sec' }, e.kind === 'tax' ? '계산서 정보' : '서류 정보'), kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(refreshOf(d)) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'ls-card-note' }, x.note) : null, d?.noFile ? h('p', { class: 'ls-card-note', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null, h('div', { class: 'sx-actions' }, ...acts.filter(Boolean))],
   );
 }
 
 /** 문서함 탭 줄: 서류와 세무사 꾸러미(꾸러미 보드, 대표 승인 2026-11-28) */
 const DOCS_TABS = [['docs', '서류'], ['bundle', '세무사 꾸러미']];
+
+function refreshBand() {
+  const rf = state.docRefresh.rows.find((r) => r.on && r.failure) ?? state.docRefresh.rows.find((r) => r.on && r.due && !state.docRefresh.auto);
+  if (!rf) return null;
+  const why = rf.failure ? rf.failure.split(/(?<=[.요])\s/)[0] : '';
+  const text = rf.failure ? `${josa(rf.name, '을')} 새로 발급하지 못했어요. ${why}` : `${josa(rf.name, '을')} 새로 발급할 때예요`;
+  return h('div', { class: 'sx-note is-attention ls-note', 'data-doc-refresh-band': rf.code }, icon('warn'), h('span', {}, text.trim()), btn(rf.failure ? '다시 발급' : '새로 발급', () => sendPrompt(`${rf.name} 발급해 줘`), 'sx-btn-primary', { 'data-act': 'doc-refresh-band' }));
+}
 
 function docsView() {
   const tab = state.docFilter;
@@ -1732,9 +1727,9 @@ function docsView() {
   const getMenu = h(
     'div',
     { class: 'ls-pop', 'data-pop': 'doc-get' },
-    h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'aria-haspopup': 'menu', 'aria-expanded': String(pop === 'doc-get'), 'data-act': 'doc-get', onclick: () => togglePop('doc-get') }, '서류 떼기', icon('chevron')),
+    h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'aria-haspopup': 'menu', 'aria-expanded': String(pop === 'doc-get'), 'data-act': 'doc-get', onclick: () => togglePop('doc-get') }, '서류 발급', icon('chevron')),
     pop === 'doc-get'
-      ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 떼기' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), sendPrompt(`${n} 떼 줘`)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
+      ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), sendPrompt(`${n} 발급해 줘`)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
       : null,
   );
   const empty = !all.length;
@@ -1742,7 +1737,8 @@ function docsView() {
     'section',
     { class: 'rail-screen ls-screen', 'data-view': 'docs' },
     pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), getMenu, btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy }), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
-    soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${josa(soon.e.name, '이')} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 떼기', () => sendPrompt(`${soon.e.doc.docName} 떼 줘`), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null,
+    refreshBand() ??
+    (soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${josa(soon.e.name, '이')} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 발급', () => sendPrompt(`${soon.e.doc.docName} 발급해 줘`), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null),
     empty
       ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요.'))
       : h(
@@ -1887,7 +1883,7 @@ function cpCard(c, due) {
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
     detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급 ${sales.yearCount}장`, !!stCls),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => fillComposer(`${c.name}에 세금계산서 `), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
@@ -1973,8 +1969,8 @@ function cpEditPanel(c, add = null) {
           const savedName = String(f.get('name') ?? '').trim();
           if (!c && add?.ask) {
             await go('chat');
-            fillComposer(state.cps.find((x) => x.id === r.id)?.name ?? savedName);
-            toast('거래처를 추가했어요. 보내면 이어서 발급할게요');
+            toast('거래처를 추가했어요');
+            sendPrompt(state.cps.find((x) => x.id === r.id)?.name ?? savedName);
             return;
           }
           render();
@@ -2070,7 +2066,7 @@ function bizView() {
         'section',
         { class: 'rs-sec', 'aria-labelledby': 'biz-tasks' },
         h('h2', { class: 'sx-panel-sec', id: 'biz-tasks' }, '맡긴 업무'),
-        h('div', { class: 'sx-quick' }, state.boot.quick.filter((q) => !q.soon).map((q) => h('button', { type: 'button', 'data-quick-cert': q.cert ?? null, onclick: () => (q.cert ? sendPrompt(q.text) : fillComposer(q.text)) }, q.label))),
+        h('div', { class: 'sx-quick' }, state.boot.quick.filter((q) => !q.soon).map((q) => h('button', { type: 'button', 'data-quick-cert': q.cert ?? null, onclick: () => sendPrompt(q.text) }, q.label))),
       ),
     ),
   );
@@ -2409,13 +2405,10 @@ async function signOut() {
 }
 
 function pairRow() {
-  return pairSection(state.pair, PAIR_ACT, state.pairBusy, Date.now(), pairModalOpen());
+  return pairButton(PAIR_ACT, state.pairBusy);
 }
 function pairModalOpen() {
-  const step = state.pair?.step;
-  if (step === 'awaiting_sas' || step === 'checking') state.pairSas = true;
-  else if (step !== 'paired' && step !== 'failed') state.pairSas = false;
-  return state.view === 'settings' && state.setTab === 'devices' && pairInModal(state.pair, state.pairSas);
+  return state.pairShown && pairOpen(state.pair);
 }
 async function pairCall(method, params = {}) {
   if (state.pairBusy) return;
@@ -2429,6 +2422,7 @@ async function pairCall(method, params = {}) {
       state.pairShake = true;
     }
   } catch (err) {
+    if (method === 'pair.open') state.pairShown = false;
     toast(pairErrText(errText(err)));
   } finally {
     state.pairBusy = false;
@@ -2436,18 +2430,22 @@ async function pairCall(method, params = {}) {
   }
 }
 const PAIR_ACT = {
-  open: () => ((state.pairCode = ''), pairCall('pair.open')),
+  open: () => ((state.pairCode = ''), (state.pairShown = true), pairCall('pair.open')),
   retry: () => ((state.pairCode = ''), pairCall('pair.retry')),
-  cancel: () => ((state.pairCode = ''), pairCall('pair.cancel')),
+  cancel: () => ((state.pairCode = ''), (state.pairShown = false), pairCall('pair.cancel')),
   submit: (code) => pairCall('pair.submit', { code: String(code).slice(0, 6) }),
   codeOf: () => state.pairCode,
   setCode: (v) => (state.pairCode = v),
 };
 function pairRender(prevStep) {
-  if (state.view !== 'settings' || state.setTab !== 'devices') return;
-  render();
   const step = state.pair?.step;
-  if (prevStep && prevStep !== step && (step === 'idle' || !step)) $('[data-act=pair-open]')?.focus();
+  if (step === 'paired' && !state.phonePaired) {
+    state.phonePaired = true;
+    renderRail();
+  }
+  if (state.view === 'settings' && state.setTab === 'devices') render();
+  else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
+  if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
 }
 setInterval(() => {
   const t = document.querySelector('[data-pair-ttl]');
@@ -2616,9 +2614,9 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, bankAuto });
+const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, bankAuto, goReport: () => go('report') });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => localDate(state.today), openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => fillComposer(text) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -2632,9 +2630,19 @@ async function loadCps() {
   }
   if (state.view === 'cps' || state.view === 'bank') render();
 }
+const loadRefresh = () =>
+  call('docs.refresh').then(
+    (r) => {
+      state.docRefresh = r;
+      if (state.view === 'docs') render();
+    },
+    () => {},
+  );
+
 async function loadDocs() {
   const rev = state.docsRev;
   state.load.docs = 'loading';
+  void loadRefresh();
   try {
     const docs = await call('docs.list');
     state.load.docs = null;
@@ -2741,6 +2749,35 @@ function renderFind(field) {
   const input = $(`[data-field="${field}"]`);
   input?.focus();
   if (input && at !== null) input.setSelectionRange(at, at);
+}
+
+const repeatMark = () => h('span', { class: 'doc-repeat', role: 'img', 'aria-label': '3개월마다 새로 발급', title: '3개월마다 새로 발급', 'data-doc-repeat': '' }, icon('repeat'));
+
+function refreshValue(rf) {
+  const toggle = (on) =>
+    call('docs.refreshSet', { code: rf.code, on }).then(
+      (r) => {
+        state.docRefresh = r;
+        render();
+      },
+      (err) => toast(human(err)),
+    );
+  const late = rf.on && (rf.due || rf.failure);
+  return h(
+    'span',
+    { class: `doc-refresh-v${late ? ' is-attention' : ''}`, 'data-doc-refresh': rf.code },
+    rf.on && rf.dueOn ? `3개월마다, ${late ? '' : '다음 '}${mdKo(rf.dueOn)}` : '3개월마다',
+    h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(rf.on), 'aria-label': '3개월마다 새로 발급', 'data-act': 'doc-refresh-switch', onclick: () => toggle(!rf.on) }),
+  );
+}
+
+function docHistory(rf) {
+  const past = (rf?.docIds.slice(1) ?? []).map((id) => state.docs.find((d) => d.id === id)).filter(Boolean);
+  if (!past.length) return null;
+  return [
+    h('h3', { class: 'ls-card-sec' }, '지난 것'),
+    kv(past.map((d) => [d.issuedOn ? mdKo(d.issuedOn) : '날짜 모름', h('span', { class: 'doc-refresh-v' }, d.expiresOn ? `${mdKo(d.expiresOn)}까지` : null, btn('열기', () => act.openDoc(d.id), 'sx-btn-text', { 'data-act': 'doc-past-open' }))])),
+  ];
 }
 
 const lockMark = () => h('span', { class: 'doc-lock', role: 'img', 'aria-label': '열기 암호 있음', title: '열기 암호 있음', 'data-doc-lock': '' }, icon('lock'));
@@ -3102,6 +3139,10 @@ window.sax.onEvent((ev) => {
     if (state.view === 'report') void reportUi.load();
     return;
   }
+  if (ev.type === 'phones') {
+    state.phonePaired = !!ev.paired;
+    return void renderRail();
+  }
   if (ev.type === 'pair') {
     const prev = state.pair?.step;
     state.pair = ev.pair;
@@ -3117,6 +3158,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'account') {
     state.account = ev.account;
     if (state.view === 'settings' || loginGate()) render();
+    else renderRail();
     return;
   }
   if (ev.type === 'open-screen' && typeof ev.screen === 'string') return void openScreen(ev.screen);
@@ -3198,6 +3240,7 @@ window.sax.onEvent((ev) => {
     if (state.view !== 'chat') render();
   } else if (ev.type === 'docs-reload') {
     const rev = ++state.docsRev;
+    void loadRefresh();
     Promise.all([call('docs.list'), call('counterparties.list')])
       .then(([docs, cps]) => {
         if (rev !== state.docsRev) return;
@@ -3293,6 +3336,7 @@ async function boot() {
   state.board = state.boot.board ?? null;
   state.move = (await call('move.view').catch(() => null)) ?? { step: 'none' };
   state.onb = state.boot.onboarding ?? null;
+  state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
