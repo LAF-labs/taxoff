@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
@@ -208,6 +208,7 @@ export interface ShellOptions {
 }
 
 const CHAT_REACTIONS_ON = true;
+const CHAT_PAGE = 40;
 
 export interface RemoteWiring {
   cloud: CloudPorts | null;
@@ -448,7 +449,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
   const bar: ApprovalBar = new ApprovalBar(win, key, (w, h, wide, height) => barBounds(w, h, wide, height, panelNow()), { log });
+  const keepChat = (side: ChatSide, text: string) => {
+    if (!text.trim()) return;
+    host.rpc('chat.append', { side, text, at: Date.now() }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
+  };
+  const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
+    if (ev.type === 'say') keepChat('app', ev.text);
     if (!win.isDestroyed()) wc.send(IPC.event, ev);
   };
   let pageNow: { url: string; title: string } | null = null;
@@ -2221,7 +2228,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profile,
       counterparties: cps,
       docs: await listDocs(),
-      timeline: [],
+      chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       platform: process.platform,
       loginRequired,
@@ -2232,6 +2239,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profileEdits: editLog.list(),
       authReopen: !!onb,
     }),
+    'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
       profile = p.kind;
@@ -2930,6 +2938,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       clipboard.writeText(String(p.text ?? '').slice(0, 200));
       return {};
     },
+  };
+  const answerRequest = handlers['request.send'];
+  handlers['request.send'] = async (p) => {
+    const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
+    keepChat('me', String(p.text ?? '').slice(0, 2000));
+    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    return reply;
   };
 
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {

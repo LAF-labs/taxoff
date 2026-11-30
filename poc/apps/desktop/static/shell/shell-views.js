@@ -138,14 +138,12 @@ export const dayLabel = (s) => {
   const d = parse(s);
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일`;
 };
-export function museStamp(at, now = new Date(), dateOnly = false) {
+export function museStamp(at, now = new Date()) {
   const d = new Date(at);
   const sameDay = d.toDateString() === now.toDateString();
   const date = sameDay ? null : { month: 'short', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) };
-  if (dateOnly) return date ? new Intl.DateTimeFormat('ko-KR', date).format(d) : '오늘';
   return new Intl.DateTimeFormat('ko-KR', { ...date, hour: 'numeric', minute: '2-digit' }).format(d);
 }
-export const museDayStamp = (s, now) => museStamp(parse(s).getTime(), now, true);
 export function dday(s, today) {
   if (!s) return null;
   const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -1063,29 +1061,6 @@ function checkListGuide(run, act) {
     h('div', { class: 'sx-meta' }, '목록에 없다는 확인은 대화 아래에 뜨는 황토색 확인 카드로만 받아요. 확인한 뒤 다시 발급하려면 새로 승인해야 해요.'),
     run.attest?.note ? note(run.attest.note, run.attest.state !== 'sent') : null,
   );
-}
-
-/** 지난 대화의 발급 완료(데모 기록): 발급 카드 완료 모양과 같다(기준판 PC 부품 "발급 완료"). */
-export function pastCard(p) {
-  return h(
-    'section',
-    { class: 'sx-card' },
-    h('div', { class: 'sx-card-hd' }, titleWithIcon('doneCircle', `${p.who} ${p.title} 발급 완료`)),
-    h(
-      'dl',
-      { class: 'sx-kv is-split' },
-      h('dt', {}, '승인번호'),
-      h('dd', {}, h('span', { class: 'sx-val sx-id' }, p.approvalNo)),
-      h('dt', {}, '받는 이메일'),
-      h('dd', {}, '보냈어요'),
-      h('dt', {}, '합계'),
-      h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(p.total))),
-    ),
-  );
-}
-
-export function summaryCard(s) {
-  return h('section', { class: 'sx-card' }, h('div', { class: 'sx-card-hd' }, titleWithIcon(null, '등록 내용'), h('span', { class: 'sx-meta' }, '온보딩 요약')), kv(s.rows, true));
 }
 
 const EXPIRY_TAG = { document: '문서', rule: '추정', user: '확인함' };

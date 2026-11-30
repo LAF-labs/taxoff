@@ -80,7 +80,7 @@ function rig(o: { copy?: PhoneCopy | null; script?: Script; stored?: string | nu
   };
   const ports: PhoneChatPorts = {
     model,
-    store: { load: async () => saved, save: async (d) => void (saved = d) },
+    store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => copy,
     now: () => now,
     newId: () => ULID(++id),
