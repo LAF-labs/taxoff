@@ -463,6 +463,9 @@ importers:
       '@sax/net':
         specifier: workspace:*
         version: link:../../packages/net
+      '@sax/redaction':
+        specifier: workspace:*
+        version: link:../../packages/redaction
       '@sax/svc-shared':
         specifier: workspace:*
         version: link:../shared
