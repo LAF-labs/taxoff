@@ -11,6 +11,7 @@ import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { issueDateRule } from '@sax/engine';
+import type { CrashSink } from './crash-host.ts';
 
 
 export const REPLACING_NOTE = '앞 준비를 멈추고 이 값으로 준비해요';
@@ -318,6 +319,7 @@ interface ShellRunsSource {
   chromeReady?(): boolean;
   issueDateFill?(): boolean;
   log?(name: string, data: Record<string, string>): void;
+  crash?: CrashSink;
   prepare?(id: string): Promise<unknown>;
   /** 최근 2년 매출 세금계산서 건수와 가장 큰 합계(엔진 db.query.bank.saleScale). 모르면 null */
   saleScale?(): { count: number; max: number } | null;
@@ -1519,6 +1521,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
+    if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
     if ((e.status === 'success' || e.status === 'completed_with_issues') && (e.approvalNo || r.cert)) {
       const doc = issuedDoc(r);
       this.to(r, 'done');
