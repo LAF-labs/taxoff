@@ -515,7 +515,11 @@ export class LockHost {
     const o = (await this.#o.control('lock.emailOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
     this.#o.log('main.lock_email', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
     if (!o.ok) {
-      this.#wrong = o.reason === 'paused' ? 'paused' : 'broken';
+      if (o.reason === 'paused') this.#wrong = 'paused';
+      else {
+        this.#wrong = 'broken';
+        this.#step = 'reset';
+      }
       return false;
     }
     this.#emailId = null;
