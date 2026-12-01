@@ -4,6 +4,8 @@ import { jcs } from './gate.ts';
 
 /** 민원증명 승인 카드 id(GATE_CARDS). */
 export const CERT_CARD = 'cert.confirm';
+/** 서류 발급 실행(run.startCert)이 받는 승인 카드: 홈택스 민원증명과 정부24 서류. */
+export const CERT_CARDS: ReadonlySet<string> = new Set([CERT_CARD, 'gov24.confirm']);
 
 /** main → 엔진 run.startCert 인자. inputs 키는 그 패키지 playbook.inputs 선언 키다(예: purpose·submitTo·rrnDisclosure). */
 export interface CertStartParams {
@@ -61,3 +63,9 @@ export function certBusinessKey(x: { playbookId: string; bizNo: string; day: str
   return createHash('sha256').update(jcs({ kind: 'cert', playbookId: x.playbookId, bizNo: x.bizNo.replace(/\D/g, ''), day: x.day, inputs: x.inputs })).digest('hex');
 }
 export { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
+/** 정부24 서류(ADR-078). 신청 화면 주소의 민원 번호는 2026-11-30 공개 민원안내에서 읽었다. */
+export const GOV24_CERTS = [
+  { code: 'G-01', id: 'gov24.resident.copy', docType: 'resident_copy', cappBizCd: '13100000015', name: '주민등록표 등본', label: '주민등록표 등본' },
+] as const;
+
+export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];

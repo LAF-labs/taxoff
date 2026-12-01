@@ -16,6 +16,7 @@ import { policyFreshness, type PolicyFreshness } from './core/policy.ts';
 import type { Manifest, Policy, Signature } from './core/types.ts';
 import type { BundleOutcomes } from './core/validate.ts';
 import { INSTANT_CERTS } from '@sax/chat-core';
+import { GOV24_CERTS } from './cert.ts';
 
 /** 앱에 핀 고정한 키 한 세대(tests/fixtures/registry/trust.json·services/registry TrustRoot·@sax/updater TrustRoot와 같은 모양). 값 = Ed25519 공개키 32바이트 표준 base64. */
 export interface TrustPin {
@@ -309,10 +310,11 @@ export const PRODUCT_PACKAGES = {
   report: 'hometax.report.sync',
 } as const;
 export const MORE_CERT_IDS: readonly string[] = INSTANT_CERTS.map((d) => d.id);
+export const GOV24_CERT_IDS: readonly string[] = GOV24_CERTS.map((d) => d.id);
 /** 민원증명 플레이북 id(run.startCert가 받는 것). */
-export const PRODUCT_CERT_IDS: readonly string[] = [PRODUCT_PACKAGES.h03, PRODUCT_PACKAGES.h04, PRODUCT_PACKAGES.h08, PRODUCT_PACKAGES.h09, ...MORE_CERT_IDS];
+export const PRODUCT_CERT_IDS: readonly string[] = [PRODUCT_PACKAGES.h03, PRODUCT_PACKAGES.h04, PRODUCT_PACKAGES.h08, PRODUCT_PACKAGES.h09, ...MORE_CERT_IDS, ...GOV24_CERT_IDS];
 /** RegistrySync packages.ids(제품). */
-export const PRODUCT_PACKAGE_IDS: readonly string[] = [...Object.values(PRODUCT_PACKAGES), ...MORE_CERT_IDS];
+export const PRODUCT_PACKAGE_IDS: readonly string[] = [...Object.values(PRODUCT_PACKAGES), ...MORE_CERT_IDS, ...GOV24_CERT_IDS];
 
 export interface PackageSupplyOptions {
   ids: readonly string[];

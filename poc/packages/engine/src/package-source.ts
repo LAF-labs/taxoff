@@ -38,6 +38,7 @@ export interface InstalledIrSourceOptions {
   runTokenFor?: (runId: string) => Promise<RunToken>;
   secret?: { vault: SecretVault; targetId(): string };
   locate?: LocateResponder;
+  simpleAuth?: import('./run/simple-auth.ts').SimpleAuthPort;
 }
 
 /**
@@ -52,7 +53,7 @@ export function installedIrSource(registry: { loadInstalled(id: string): Install
     if (r.pkg.files.manifest.portal !== o.portal.kind) return { ok: false, code: 'package.portal_mismatch' };
     return {
       ok: true,
-      ir: { pkg: r.pkg, lookupPackages: r.lookups, ...(o.judge ? { judge: o.judge } : {}), ...(o.pdf ? { pdf: o.pdf } : {}), ...(o.bulk ? { bulk: o.bulk } : {}), ...(o.report ? { report: o.report } : {}), ...(o.runToken ? { runToken: o.runToken } : {}), ...(o.runTokenFor ? { runTokenFor: o.runTokenFor } : {}), ...(o.secret ? { secret: o.secret } : {}), ...(o.locate ? { locate: o.locate } : {}) },
+      ir: { pkg: r.pkg, lookupPackages: r.lookups, ...(o.judge ? { judge: o.judge } : {}), ...(o.pdf ? { pdf: o.pdf } : {}), ...(o.bulk ? { bulk: o.bulk } : {}), ...(o.report ? { report: o.report } : {}), ...(o.runToken ? { runToken: o.runToken } : {}), ...(o.runTokenFor ? { runTokenFor: o.runTokenFor } : {}), ...(o.secret ? { secret: o.secret } : {}), ...(o.locate ? { locate: o.locate } : {}), ...(o.simpleAuth ? { simpleAuth: o.simpleAuth } : {}) },
     };
   };
 }

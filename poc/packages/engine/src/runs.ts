@@ -15,9 +15,9 @@ import { SIGNAL_DICT, type SignalDict } from './signals.ts';
 import { amendBlockKey, amendPlan, isAmendWhat, issueDateRule, type AmendOriginal, type AmendValues, type AmendWhat } from '@sax/chat-core';
 import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, type PolicyStatus, type RatePolicy } from './policy.ts';
 import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
-import { CERT_CARD, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
+import { CERT_CARDS, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
 import type { HumanPort } from './run/controller.ts';
-import type { SimpleAuthIdentity } from './run/simple-auth.ts';
+import type { SimpleAuthIdentity } from '@sax/platform';
 import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
@@ -131,6 +131,7 @@ interface ActiveRun {
   playbookId: string;
   downgraded: Denied | null;
   portal: PortalConfig;
+  rate: RateGuard;
   signals: SignalDict;
   rehearsal: RehearsalReport | null;
   /** 미리 로그인 실행: 발급 화면(form 체크포인트)에 닿으면 스스로 끝난다. 입력·승인·발급은 없다. */
@@ -152,6 +153,8 @@ export interface RunServiceDeps {
   data: DataService;
   ledgerKey: Uint8Array;
   portal: PortalConfig;
+  /** 서명 패키지가 portal 말고 더 돌 수 있는 포털(패키지 manifest.portal로 고른다). 포털마다 요청률 장부가 따로다. */
+  packagePortals?: readonly PortalConfig[];
   page: () => Promise<Page>;
   /** 이미 열려 있는 실행 페이지(없으면 null). 미리 열어 두기는 브라우저를 새로 띄우지 않는다. */
   openPage?: () => Page | null;
@@ -217,6 +220,7 @@ export class RunService extends EventEmitter {
   private readonly ledger: Ledger;
   private readonly journal: RunJournal;
   private readonly rate: RateGuard;
+  private readonly sites: ReadonlyMap<string, { portal: PortalConfig; rate: RateGuard }>;
   private readonly deviceId: string;
   private active: ActiveRun | null = null;
   private prewarming: Promise<unknown> | null = null;
@@ -234,10 +238,15 @@ export class RunService extends EventEmitter {
     this.ledger = new Ledger(d.db);
     this.journal = new RunJournal(d.db);
     const received = d.receivedPolicy;
-    this.rate = new RateGuard(d.db, d.portal.kind, d.policy ?? policyFor(d.portal.kind), d.clock, received ? () => {
+    const guard = (kind: PortalConfig['kind'], builtIn: RatePolicy) => new RateGuard(d.db, kind, builtIn, d.clock, received ? () => {
       const p = received();
-      return p ? ratePolicyFrom(p, 'hometax', 'interactive') : null;
+      return p ? ratePolicyFrom(p, kind === 'fixture' ? 'hometax' : kind, 'interactive') : null;
     } : undefined);
+    this.rate = guard(d.portal.kind, d.policy ?? policyFor(d.portal.kind));
+    this.sites = new Map([
+      [d.portal.kind, { portal: d.portal, rate: this.rate }],
+      ...(d.packagePortals ?? []).map((portal) => [portal.kind, { portal, rate: guard(portal.kind, policyFor(portal.kind)) }] as const),
+    ]);
     const promoted = this.ledger.promoteInDoubt();
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
@@ -323,10 +332,6 @@ export class RunService extends EventEmitter {
   startCert(p: CertStartParams): { runId: string; intentId: string } {
     if (this.active) throw new RunEnd('failed', 'busy');
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
-    if (portalProblems(this.d.portal).includes('verify_below_floor')) {
-      this.d.log.event('run.portal_not_ready', { kind: this.d.portal.kind, problems: 1 });
-      throw new RunEnd('failed', 'selector_placeholder');
-    }
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.playbookId !== 'string' || !/^[a-z0-9_.]{1,80}$/.test(p.playbookId)) throw new RunEnd('failed', 'package.not_loaded');
     const profile = this.d.data.profiles.byKind('business');
@@ -335,7 +340,12 @@ export class RunService extends EventEmitter {
     const rehearsal = p.rehearsal === true;
     const irPkg = this.certPackageFor(p.playbookId, rehearsal);
     const files = irPkg.pkg.files;
-    if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && s.card === CERT_CARD)) throw new RunEnd('failed', 'package.not_loaded');
+    const site = this.siteOf(irPkg);
+    if (portalProblems(site.portal).includes('verify_below_floor')) {
+      this.d.log.event('run.portal_not_ready', { kind: site.portal.kind, problems: 1 });
+      throw new RunEnd('failed', 'selector_placeholder');
+    }
+    if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && CERT_CARDS.has(s.card))) throw new RunEnd('failed', 'package.not_loaded');
     const checked = certInputs(files.playbook.inputs, p.inputs);
     if (!checked.ok) {
       this.d.log.event('run.cert_input_refused', { playbook: p.playbookId, code: checked.code, field: checked.field });
@@ -345,6 +355,10 @@ export class RunService extends EventEmitter {
     const intentId = ulid();
     const inputsHash = sha256hex(jcs({ playbookId: p.playbookId, inputs }));
     const businessKey = certBusinessKey({ playbookId: p.playbookId, bizNo: profile.bizNo, day: kstDay(this.rate.clock().now), inputs });
+    if (site.portal.kind === 'gov24' && this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates.includes('committed')) {
+      this.d.log.event('run.cert_already_issued_today', { playbook: p.playbookId });
+      throw new RunEnd('failed', 'cert.already_issued_today');
+    }
     const a = this.launch({
       runId: p.runId, intentId, inputsHash, irPkg, playbookId: files.manifest.id, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
       issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey },
@@ -536,34 +550,36 @@ export class RunService extends EventEmitter {
     irreversible?: boolean;
   }): ActiveRun {
     const { runId, intentId, inputsHash, irPkg, playbookId, playbookVersion, digest, profile, issueKey, rehearsal } = o;
+    const site = this.siteOf(irPkg);
+    const kind = site.portal.kind;
     const pm = this.d.permit?.(playbookId);
     if (pm && !pm.ok) {
-      this.d.log.event('run.policy_refused', { kind: this.d.portal.kind, code: pm.code });
+      this.d.log.event('run.policy_refused', { kind, code: pm.code });
       throw new RunEnd('failed', pm.code);
     }
     const check = this.ledger.checkIntent(intentId, 's21', playbookId, inputsHash);
     if (check.kind !== 'new') throw new RunEnd('failed', 'ledger.intent_not_new');
     try {
-      this.rate.pinRun();
-      this.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
+      site.rate.pinRun();
+      site.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
     } catch (e) {
-      if (e instanceof RunEnd) this.d.log.event('run.policy_refused', { kind: this.d.portal.kind, code: e.code });
+      if (e instanceof RunEnd) this.d.log.event('run.policy_refused', { kind, code: e.code });
       throw e;
     }
     this.runs.create({ id: runId, playbookId, playbookVersion, packageDigest: digest, profileId: profile.id, trigger: 'local', inputsHash });
-    this.journal.append(runId, 'run.started', { intentId, portal: this.d.portal.kind, conservative: this.rate.clock().conservative });
+    this.journal.append(runId, 'run.started', { intentId, portal: kind, conservative: this.rate.clock().conservative });
     if (issueKey) this.journal.append(runId, 'issue.rung', { issueKey, rung: 'hometax.auto' });
     if (rehearsal) this.journal.append(runId, 'run.rehearsal');
-    const gaps = (['block', 'extra_auth', 'captcha'] as const).filter((k) => !SIGNAL_DICT[this.d.portal.kind].some((e) => e.kind === k));
+    const gaps = (['block', 'extra_auth', 'captcha'] as const).filter((k) => !SIGNAL_DICT[kind].some((e) => e.kind === k));
     if (gaps.length) {
       this.journal.append(runId, 'run.signal_dict_empty', { kinds: gaps.join(',') });
-      this.d.log.event('run.signal_dict_empty', { kind: this.d.portal.kind, kinds: gaps.join(',') });
+      this.d.log.event('run.signal_dict_empty', { kind, kinds: gaps.join(',') });
     }
-    const startPolicy = this.d.portal.kind === 'hometax' ? (this.d.receivedPolicy?.() ?? null) : null;
-    const portal = runPortalConfig(this.d.portal, startPolicy);
+    const startPolicy = kind === 'hometax' ? (this.d.receivedPolicy?.() ?? null) : null;
+    const portal = runPortalConfig(site.portal, startPolicy);
     this.active = {
       runId, intentId, inputsHash, packageDigest: digest, stop: false, startupAbort: new AbortController(), halt: null, armed: false, gate: null, token: null, pendingArm: null, policy: null, ir: null, issueKey, pkg: irPkg ?? null, playbookId, downgraded: null,
-      portal, signals: this.runSignals(() => this.ledger.statesByRun(runId).some((st) => st === 'armed' || st === 'dispatched'), startPolicy),
+      portal, rate: site.rate, signals: this.runSignals(kind, () => this.ledger.statesByRun(runId).some((st) => st === 'armed' || st === 'dispatched'), startPolicy),
       page: null,
       warm: false,
       timing: new RunTiming(),
@@ -639,7 +655,7 @@ export class RunService extends EventEmitter {
     const signal = a.startupAbort.signal;
     await this.prewarming;
     signal.throwIfAborted();
-    const freshUrl = this.fresh && Date.now() - this.fresh.at < PREWARM_FRESH_MS ? { url: this.fresh.url, landed: this.fresh.landed } : null;
+    const freshUrl = this.fresh && a.portal.kind === this.d.portal.kind && Date.now() - this.fresh.at < PREWARM_FRESH_MS ? { url: this.fresh.url, landed: this.fresh.landed } : null;
     this.fresh = null;
     const page = await this.d.page();
     if (await waitForLookupPopupCleanup(page, signal)) return { page, freshUrl };
@@ -682,7 +698,7 @@ export class RunService extends EventEmitter {
       if (a.halt) throw a.halt;
       a.page = page;
       if (a.rehearsal) watchDialogs(page);
-      if (this.engine !== 'ir') a.policy = new RunPolicy(page, this.rate, a.portal, {
+      if (this.engine !== 'ir') a.policy = new RunPolicy(page, a.rate, a.portal, {
         profileId: profile.id,
         signals: a.signals,
         checkStop: () => this.checkStop(a),
@@ -729,7 +745,7 @@ export class RunService extends EventEmitter {
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
     this.closeGate(a, 'run_ended');
     if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
-    this.rate.unpinRun();
+    a.rate.unpinRun();
     this.runs.finish(a.runId, result.status);
     this.journal.append(a.runId, 'run.ended', { status: result.status, code: result.code ?? '', ...(result.mailConfirmed !== undefined ? { mailConfirmed: result.mailConfirmed } : {}), ...(result.stoppedAt ? { stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, ...(result.stoppedAt.target ? { target: result.stoppedAt.target } : {}) } : {}) });
     if (result.stoppedAt) this.d.log.event('run.stopped_at', { runId: a.runId, status: result.status, code: result.code ?? '', stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, target: result.stoppedAt.target ?? '', playbook: a.playbookId });
@@ -749,10 +765,16 @@ export class RunService extends EventEmitter {
     this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
   }
 
-  private runSignals(inCommit: () => boolean, startPolicy: Policy | null): SignalDict {
-    const builtIn = SIGNAL_DICT[this.d.portal.kind];
+  private siteOf(pkg: IrPackage | undefined): { portal: PortalConfig; rate: RateGuard } {
+    const site = this.sites.get(pkg?.pkg.files.manifest.portal ?? this.d.portal.kind);
+    if (!site) throw new RunEnd('failed', 'package.portal_mismatch');
+    return site;
+  }
+
+  private runSignals(kind: PortalConfig['kind'], inCommit: () => boolean, startPolicy: Policy | null): SignalDict {
+    const builtIn = SIGNAL_DICT[kind];
     const received = this.d.receivedPolicy;
-    if (this.d.portal.kind !== 'hometax' || !received) return builtIn;
+    if (kind !== 'hometax' || !received) return builtIn;
     return runSignalDict({
       builtIn, atStart: startPolicy?.cooldown.blockSignalsAdd, current: () => received()?.cooldown.blockSignalsAdd,
       inCommit,
@@ -780,7 +802,7 @@ export class RunService extends EventEmitter {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const run = new IrRun({
-      runId: a.runId, intentId: a.intentId, packageDigest: a.packageDigest, page, ...(freshUrl ? { freshUrl } : {}), ir, portal: a.portal, signals: a.signals, rate: this.rate,
+      runId: a.runId, intentId: a.intentId, packageDigest: a.packageDigest, page, ...(freshUrl ? { freshUrl } : {}), ir, portal: a.portal, signals: a.signals, rate: a.rate,
       profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null },
       profileWrite: async (field, value) => {
         if (field !== 'certName') return false;
@@ -798,7 +820,7 @@ export class RunService extends EventEmitter {
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
       history: (rb, card) => {
-        if (a.kind === 'cert') return card === CERT_CARD ? this.certHistory(a, profile, playbookId) : null;
+        if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
         if ((card !== 'invoice.confirm' && card !== AMEND_CARD) || (card === AMEND_CARD) !== !!a.amend || !inputs) return null;
         const h01 = rb as Readonly<Record<ReadbackKey, string>>;
@@ -1280,7 +1302,7 @@ export class RunService extends EventEmitter {
       }
       return await reverifyInDoubt({
         page, ir, portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, journal: this.journal, rate: this.rate,
-        signals: this.runSignals(() => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, exclude,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, exclude,
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         counterpartyBizNo: (id) => this.d.data.counterparties.get(id)?.bizNo ?? null,
         bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),

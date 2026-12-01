@@ -13,15 +13,15 @@ describe('clampPolicy (D03 §7.1 적용 규칙)', () => {
     assert.deepEqual(r.clamped, []);
     assert.equal(r.policy.portalMode.hometax, 'auto');
   });
-  it('CE-16: gov24 auto → postprocess, 그 필드만 고정', () => {
+  it('CE-16: sminfo auto → postprocess, 그 필드만 고정', () => {
     const p = pol();
-    p.portalMode.gov24 = 'auto';
-    p.captchaRelay.gov24 = 'allowed';
+    p.portalMode.sminfo = 'auto';
+    p.captchaRelay.sminfo = 'allowed';
     const r = clampPolicy(p);
-    assert.equal(r.policy.portalMode.gov24, 'postprocess');
-    assert.equal(r.policy.captchaRelay.gov24, 'disabled_until_permission');
-    assert.deepEqual(r.clamped.sort(), ['captchaRelay.gov24', 'portalMode.gov24']);
-    assert.equal(p.portalMode.gov24, 'auto', '원본은 그대로');
+    assert.equal(r.policy.portalMode.sminfo, 'postprocess');
+    assert.equal(r.policy.captchaRelay.sminfo, 'disabled_until_permission');
+    assert.deepEqual(r.clamped.sort(), ['captchaRelay.sminfo', 'portalMode.sminfo']);
+    assert.equal(p.portalMode.sminfo, 'auto', '원본은 그대로');
   });
   it('하한·상한: 스텝 지연·쿨다운·커밋 구간·L2·원격·큐·verify·로그인 실패', () => {
     const p = pol();
@@ -66,8 +66,8 @@ describe('clampPolicy (D03 §7.1 적용 규칙)', () => {
     assert.equal(policyMode(pol(), 'hometax'), 'auto');
     assert.equal(policyMode(null, 'hometax'), 'postprocess');
     const p = pol();
-    p.portalMode.gov24 = 'auto';
-    assert.equal(policyMode(p, 'gov24'), 'postprocess', '상한 위의 값도 상한으로');
+    p.portalMode.sminfo = 'auto';
+    assert.equal(policyMode(p, 'sminfo'), 'postprocess', '상한 위의 값도 상한으로');
   });
 });
 

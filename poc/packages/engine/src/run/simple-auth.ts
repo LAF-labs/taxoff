@@ -1,40 +1,5 @@
 import type { Frame, Page } from 'playwright-core';
-
-/** 폰이 고르는 인증 앱 코드 → 홈택스 창의 글자 */
-export const OACX_PROVIDERS: Readonly<Record<string, string>> = {
-  kakao: '카카오톡',
-  naver: '네이버',
-  toss: '토스',
-  pass: '통신사PASS',
-  kb: '국민인증서',
-  shinhan: '신한인증서',
-  woori: '우리인증서',
-  hana: '하나인증서',
-  nh: 'NH인증서',
-  ibk: 'IBK인증서',
-  kakaobank: '카카오뱅크',
-  samsung: '삼성패스',
-  banksalad: '뱅크샐러드',
-};
-const OACX_CARRIERS: Readonly<Record<string, string>> = { S: 'SKT', K: 'KT', L: 'LGU+', SA: 'SKT알뜰폰', KA: 'KT알뜰폰', LA: 'LGU+알뜰폰' };
-
-export interface SimpleAuthIdentity {
-  provider: string;
-  name: string;
-  birth: string;
-  phone: string;
-  carrier?: string;
-}
-
-/** 값 검사(폰에서 온 값). 틀리면 코드. */
-export function checkIdentity(d: SimpleAuthIdentity): string | null {
-  if (!Object.hasOwn(OACX_PROVIDERS, d.provider)) return 'simple.provider';
-  if (typeof d.name !== 'string' || !/^[가-힣A-Za-z][가-힣A-Za-z ]{0,19}$/.test(d.name.trim())) return 'simple.name';
-  if (typeof d.birth !== 'string' || !/^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(d.birth)) return 'simple.birth';
-  if (typeof d.phone !== 'string' || !/^01[016789]\d{7,8}$/.test(d.phone)) return 'simple.phone';
-  if (d.provider === 'pass' ? !d.carrier || !Object.hasOwn(OACX_CARRIERS, d.carrier) : d.carrier !== undefined) return 'simple.carrier';
-  return null;
-}
+import { checkIdentity, OACX_PROVIDERS, type SimpleAuthIdentity } from '@sax/platform';
 
 const OACX_URL = /^https:\/\/(www\.)?hometax\.go\.kr\/oacx\//;
 const findOacx = (page: Page): Frame | null => page.frames().find((f) => OACX_URL.test(f.url())) ?? null;
@@ -96,4 +61,23 @@ export async function oacxComplete(page: Page): Promise<SimpleAuthResult> {
     return { ok: false, code: 'simple.complete_failed' };
   }
   return { ok: true };
+}
+
+export interface SimpleAuthPort {
+  request(d: SimpleAuthIdentity): Promise<SimpleAuthResult>;
+  complete(): Promise<SimpleAuthResult>;
+}
+
+export const pageSimpleAuth = (page: Page): SimpleAuthPort => ({ request: (d) => oacxRequest(page, d), complete: () => oacxComplete(page) });
+
+const VAULT_REASON = /^simple\.[a-z_]{1,40}$/;
+
+/** 로그인 화면을 엔진이 만질 수 없는 포털(정부24, ADR-078): 금고의 고정 스크립트가 간편인증 창을 채우고 누른다. */
+export function vaultSimpleAuth(i: { vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> }; targetId(): string }): SimpleAuthPort {
+  const call = async (method: 'oacx.request' | 'oacx.complete', params: Record<string, unknown>): Promise<SimpleAuthResult> => {
+    const r = await i.vault.rpc<{ ok?: unknown; reason?: unknown }>(method, { targetId: i.targetId(), ...params }).catch(() => ({ ok: false, reason: 'simple.vault_failed' }));
+    if (r.ok === true) return { ok: true };
+    return { ok: false, code: typeof r.reason === 'string' && VAULT_REASON.test(r.reason) ? r.reason : 'simple.vault_failed' };
+  };
+  return { request: (d) => call('oacx.request', { ...d }), complete: () => call('oacx.complete', {}) };
 }

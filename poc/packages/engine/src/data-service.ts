@@ -4,7 +4,7 @@ import { parseBizCert } from './bizcert.ts';
 import { BizVerifier, BizVerifyError } from './bizverify.ts';
 import { DocumentService } from './documents.ts';
 import { COMMANDS, READ_QUERIES } from './protocol.ts';
-import { checkIdentity, type SimpleAuthIdentity } from './run/simple-auth.ts';
+import { checkIdentity, type SimpleAuthIdentity } from '@sax/platform';
 
 export { COMMANDS, READ_QUERIES };
 

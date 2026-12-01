@@ -1,0 +1,7 @@
+{
+ "history.title": "서비스 신청 내역",
+ "lookup.column.certDoc": "민원 사무명",
+ "lookup.column.approvalNo": "접수번호[신청일시]",
+ "lookup.table.complete": "idle",
+ "lookup.table.pageSize": "10"
+}

@@ -23,7 +23,13 @@ const NETFUNNEL = 'hometax.go.kr/js/comm/netfunnel/netfunnel.js(NetFunnel 1.6.11
 const FIXTURE = '가짜 H-01 페이지(apps/desktop/src/h01-fixture.ts)';
 const MAINT = 'hometax.go.kr 점검 중 모든 주소가 307 → /info_page.html "홈택스 시스템 점검 안내 … 중단일시 : 2026.11.14(토) 00:00 ~ 06:00", 2026-11-14 GET 원문';
 
-export const SIGNAL_DICT: Record<'hometax' | 'fixture', readonly SignalEntry[]> = {
+const MBUSTER = '자동화 표식이 있는 Chrome으로 정부24 민원 신청 주소에 갔을 때 넘어간 화면과 문구, 2026-11-30 실측';
+
+export const SIGNAL_DICT: Record<'hometax' | 'fixture' | 'gov24', readonly SignalEntry[]> = {
+  gov24: [
+    { id: 'gov24.mbuster.url', kind: 'block', url: '^https://plus\\.gov\\.kr/mbuster/', source: MBUSTER },
+    { id: 'gov24.mbuster.text', kind: 'block', text: '서비스 접속이 차단되었습니다', source: MBUSTER },
+  ],
   hometax: [
     { id: 'hometax.maintenance.url', kind: 'maintenance', url: '^https://(?:www\\.)?hometax\\.go\\.kr/info_page\\.html(?:[?#]|$)', source: MAINT },
     { id: 'hometax.maintenance.text', kind: 'maintenance', text: '홈택스 시스템 점검 안내', source: MAINT },

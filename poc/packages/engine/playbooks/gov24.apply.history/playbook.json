@@ -1,0 +1,66 @@
+{
+ "ir": 2,
+ "id": "gov24.apply.history",
+ "version": "1.0.0",
+ "portal": "gov24",
+ "profileKinds": [
+  "business"
+ ],
+ "effects": [],
+ "inputs": {
+  "certDoc": {
+   "type": "string",
+   "required": true
+  },
+  "window": {
+   "type": "string",
+   "required": false
+  }
+ },
+ "steps": [
+  {
+   "id": "s0",
+   "type": "goto",
+   "url": "https://plus.gov.kr/mypage/mbrAplySrvcList"
+  },
+  {
+   "id": "s1",
+   "type": "wait",
+   "for": "selector",
+   "value": "gov24.history.searchButton"
+  },
+  {
+   "id": "s2",
+   "type": "fill",
+   "target": "gov24.history.searchKey",
+   "value": "$inputs.certDoc"
+  },
+  {
+   "id": "s3",
+   "type": "click",
+   "target": "gov24.history.searchButton"
+  },
+  {
+   "id": "s4",
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 15000
+  },
+  {
+   "id": "s5",
+   "type": "extract",
+   "name": "rows",
+   "from": {
+    "a11y": {
+     "target": "gov24.history.rows"
+    }
+   }
+  },
+  {
+   "id": "s6",
+   "type": "end",
+   "status": "success"
+  }
+ ],
+ "postconditions": []
+}

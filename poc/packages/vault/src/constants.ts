@@ -43,12 +43,35 @@ export const CHROME_ENV_ALLOWLIST = [
   'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'COMPUTERNAME', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
 ];
 
+/** 엔진이 갈 수 있는 포털 eTLD+1(D05 §3.7). gov.kr은 정부24 보조 수준용이다(ADR-078). */
+export const PORTAL_ETLD1 = ['hometax.go.kr', 'gov.kr'];
+
+export interface HumanOnlyPage {
+  host: string;
+  pathPrefix: string;
+}
+
+/** 사람만 만지는 화면(ADR-078): 정부24 로그인. 주소는 2026-11-30 공개 화면에서 읽었다(www.gov.kr/nlogin → plus.gov.kr/login). */
+export const HUMAN_ONLY_PAGES: readonly HumanOnlyPage[] = [
+  { host: 'gov.kr', pathPrefix: '/nlogin' },
+  { host: 'gov.kr', pathPrefix: '/login' },
+];
+
+export const HUMAN_ONLY_ALLOWED_METHODS = new Set([
+  'Page.enable', 'Page.disable', 'Page.getFrameTree', 'Page.setLifecycleEventsEnabled', 'Page.navigate', 'Page.reload', 'Page.stopLoading',
+  'Page.getNavigationHistory', 'Page.close',
+  'Runtime.enable', 'Runtime.disable', 'Runtime.runIfWaitingForDebugger', 'DOM.enable', 'DOM.disable', 'CSS.enable', 'CSS.disable',
+  'Accessibility.enable', 'Accessibility.disable', 'DOMSnapshot.enable', 'DOMSnapshot.disable', 'Log.enable', 'Log.disable', 'Log.clear',
+  'Inspector.enable', 'Inspector.disable', 'Network.enable', 'Network.disable', 'Fetch.disable', 'Target.setAutoAttach', 'Target.detachFromTarget',
+]);
+
 /**
- * 엔진 쪽 포털 eTLD+1 내장 허용 목록(D05 §3.7). PoC 범위는 홈택스뿐이다.
- * gov.kr(정부24)은 사전 허락 회신 전 자동화 금지(ADR-011·017)라 넣지 않는다.
- * 간편인증·서명 모듈 도메인은 S1 결과로 채운다.
+ * 새 문서마다 도는 엔진 스크립트는 사람만 만지는 화면이 있는 포털의 탭에 둘 수 없다. 내용이 빈 것은 뺀다: Playwright가 붙을 때
+ * 자기 격리 세계를 만들려고 source ""로 한 번 건다(playwright-core 1.64 crPage). 요청 가로채기는 그 화면에서 금고가 그대로 흘려보낸다.
  */
-export const PORTAL_ETLD1 = ['hometax.go.kr'];
+export function isPersistentHook(method: string, params: Record<string, unknown> | undefined): boolean {
+  return method === 'Page.addScriptToEvaluateOnNewDocument' && String(params?.source ?? '') !== '';
+}
 
 /**
  * 비밀 종류별 origin 허용 목록(D05 §3.7). 공동·금융인증서 비밀번호는 홈택스에서 금고 비밀 창으로 받고, 처음 넣은 값을 기억해
@@ -146,7 +169,7 @@ export const SELF_SCAN_TIMEOUT_MS = 3_000;
 
 /** 금고 보안 이벤트 코드(D05 §8). 인자·값 없이 코드와 타깃 ID만 남긴다. */
 export type VaultEvent =
-  | 'vault.cdp_denied' | 'vault.origin_left' | 'vault.profile_prefs_mismatch' | 'vault.extension_not_allowed'
+  | 'vault.cdp_denied' | 'vault.origin_left' | 'vault.hooked_tab_refused' | 'vault.profile_prefs_mismatch' | 'vault.extension_not_allowed'
   | 'vault.google_signin_detected' | 'vault.secret_window_refused' | 'vault.dbkey_requested_twice'
   | 'vault.secret_window_close_denied' | 'vault.webdriver_selfcheck_failed' | 'vault.user_tab_hidden'
   | 'vault.chrome_dump_removed' | 'vault.chrome_dump_dir_link' | 'vault.chrome_residue_removed' | 'vault.chrome_residue_link' | 'vault.chrome_residue_busy' | 'vault.chrome_dump_busy' | 'vault.dir_check_warm' | 'vault.secret_input_unbound' | 'vault.leak_scan' | 'vault.leak_scan_skipped'

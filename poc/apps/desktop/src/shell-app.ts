@@ -911,7 +911,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!r.ok) log.event('main.gate_answer_not_ok', { code: r.code ?? '', verdict: r.verdict });
       await runs.onAnswer(runId, r);
     };
-    if (req.docType === 'cert') {
+    if (req.docType === 'cert' || req.docType === 'gov24') {
       if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');
       return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);
     }

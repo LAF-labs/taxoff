@@ -212,6 +212,15 @@ export class PlaywrightActuator implements Actuator {
         await radio.check({ timeout: this.timeoutMs });
         return OK;
       }
+      const radio = await h.evaluate((el, label) => {
+        if (!(el instanceof HTMLInputElement) || el.type !== 'radio') return null;
+        return (el.getAttribute('title') ?? el.getAttribute('aria-label') ?? (el.labels?.[0] as HTMLElement | undefined)?.innerText ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim() === label;
+      }, option.normalize('NFKC').replace(/\s+/g, ' ').trim());
+      if (radio !== null) {
+        if (!radio) return { ok: false, code: 'step.selector_miss' };
+        await h.check({ timeout: this.timeoutMs });
+        return OK;
+      }
       if (option === SELECT_ONLY) {
         const ix = await h.evaluate((el) => {
           if (!(el instanceof HTMLSelectElement)) return -1;

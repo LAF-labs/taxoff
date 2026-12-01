@@ -145,6 +145,7 @@ export class PlaywrightPageReader implements PageReader {
     if (!h) return '';
     return h.evaluate((e) => {
       if (e instanceof HTMLSelectElement) return e.selectedOptions[0]?.label ?? '';
+      if (e instanceof HTMLInputElement && e.type === 'radio') return e.checked ? (e.getAttribute('title') ?? e.getAttribute('aria-label') ?? (e.labels?.[0] as HTMLElement | undefined)?.innerText ?? '') : '';
       if (!('value' in e) && e instanceof Element && (e.getAttribute('role') === 'radiogroup' || !!e.querySelector('input[type="radio"]'))) {
         const r = e.querySelector<HTMLInputElement>('input[type="radio"]:checked');
         if (!r) return '';

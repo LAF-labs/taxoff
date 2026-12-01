@@ -29,7 +29,7 @@ export interface LookupDef {
 }
 
 export interface PortalConfig {
-  kind: 'fixture' | 'hometax';
+  kind: 'fixture' | 'hometax' | 'gov24';
   origin: string;
   login: boolean;
   issueForm: string;
@@ -139,6 +139,18 @@ export const HOMETAX_PORTAL: PortalConfig = {
   invoiceLookup: { path: TODO, query: {}, ready: TODO, rows: TODO },
   mailLookup: { path: TODO, query: {}, ready: TODO, rows: TODO },
   verify: { minElapsedMs: 60_000, lookups: 2, intervalMs: 10_000, maxMs: 300_000 },
+};
+
+/**
+ * 정부24(ADR-078). 실행은 서명 패키지 IR로만 돈다. H-01 화면 칸(selectors, 조회 정의)은 홈택스처럼 자리표시이고 IR 실행은 읽지 않는다.
+ * origin을 gov.kr로 두어 www.gov.kr과 plus.gov.kr의 경로를 모두 기대 경로로 판정한다(2026-11-30 실측 경로).
+ */
+export const GOV24_PORTAL: PortalConfig = {
+  ...HOMETAX_PORTAL,
+  kind: 'gov24',
+  origin: 'https://gov.kr',
+  issueForm: '/minwon/apply/',
+  loginPaths: ['/login', '/nlogin', '/mw/', '/mypage/', '/simpleCert'],
 };
 
 /** 앱 하한(D02 §4.4 policy.verify 기본값). 플레이북·포털 값은 이보다 엄격한 쪽만 쓴다. fixture는 예외다. maxMs는 홈택스만 본다. */

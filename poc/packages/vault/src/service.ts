@@ -20,6 +20,7 @@ import { CommitGuard } from './relay/commit-guard.ts';
 import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
 import { ReportReader } from './report/read.ts';
+import { OacxLogin } from './oacx/login.ts';
 import { Relay, type TargetState } from './relay/relay.ts';
 import { SecretOps, type StoredRead } from './secret/ops.ts';
 import { HumanSecretVault } from './keychain/human.ts';
@@ -160,6 +161,7 @@ export class Vault {
   private pdf: PdfSaver | null = null;
   private bulk: BulkSheet | null = null;
   private report: ReportReader | null = null;
+  private oacx: OacxLogin | null = null;
   private readonly policy: RelayPolicy;
   private chrome: RunBrowser | null = null;
   private browserPort: PortLike | null = null;
@@ -441,6 +443,12 @@ export class Vault {
       case 'report.readScreen':
         if (!this.report) throw new Error('browser not launched');
         return this.report.read(p);
+      case 'oacx.request':
+        if (!this.oacx) throw new Error('browser not launched');
+        return this.oacx.request(p);
+      case 'oacx.complete':
+        if (!this.oacx) throw new Error('browser not launched');
+        return this.oacx.complete(p);
       case 'run.begin': {
         if (!RUN_TRIGGERS.includes(p.trigger as RunTrigger)) throw new Error('bad_trigger');
         const runId = String(p.runId);
@@ -906,6 +914,7 @@ export class Vault {
     const bulk = new BulkSheet({ dir: path.join(this.opts.paths.root, 'upload'), log: this.opts.log, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id), scrub });
     this.bulk = bulk;
     this.report = new ReportReader({ log: this.opts.log, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id), scrub });
+    this.oacx = new OacxLogin({ log: this.opts.log, pages: this.policy.humanOnlyPages, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id) });
     relay.onDownloadEvent = (m, params) => pdf.onBrowserEvent(m, params);
     await relay.init();
     await pdf.init();
@@ -1109,6 +1118,7 @@ export class Vault {
     this.bulk?.shutdown();
     this.bulk = null;
     this.report = null;
+    this.oacx = null;
     for (const [k, v] of ops?.runTriggers ?? []) this.pendingTriggers.set(k, v);
     ops?.shutdown();
     relay?.commitGuard?.shutdown();

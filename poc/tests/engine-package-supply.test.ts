@@ -141,20 +141,21 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
     const AMEND = 'hometax.invoice.amend';
     const BULK = 'hometax.invoice.bulk';
     const REPORT = 'hometax.report.sync';
-    assert.deepEqual([...dist.PRODUCT_PACKAGE_IDS], [ID, AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS]);
-    assert.deepEqual([...Object.values(PRODUCT_PACKAGES), ...dist.MORE_CERT_IDS], [...dist.PRODUCT_PACKAGE_IDS]);
+    assert.deepEqual([...dist.PRODUCT_PACKAGE_IDS], [ID, AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS]);
+    assert.deepEqual([...Object.values(PRODUCT_PACKAGES), ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS], [...dist.PRODUCT_PACKAGE_IDS]);
     for (const id of dist.PRODUCT_PACKAGE_IDS) {
       const m = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, `../packages/engine/playbooks/${id}/manifest.json`), 'utf8')) as { kind: string; lookupsUsed: Array<{ id: string }> };
       assert.equal(m.kind, 'playbook', id);
       if (id === AMEND) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.invoice.lookup'], id);
       else if (id === BULK) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.invoice.buyer_lookup'], id);
       else if (id === REPORT) assert.deepEqual(m.lookupsUsed, [], id);
+      else if (dist.GOV24_CERT_IDS.includes(id)) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['gov24.apply.history'], id);
       else if (id !== ID) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.cert.issued_list'], id);
     }
     assert.match(fs.readFileSync(path.resolve(import.meta.dirname, '../packages/engine/src/entry.ts'), 'utf8'), /packages: \{ ids: PRODUCT_PACKAGE_IDS \}/);
     const reg = fakeRegistry(sampleFiles());
     const sync = new dist.RegistrySync({ trust: TRUST, fetch: reg.fetch, store: memoryRegistryStore(), packages: { ids: dist.PRODUCT_PACKAGE_IDS }, now: () => SAMPLE_NOW });
-    assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted', ...Object.fromEntries([AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS].map((c) => [c, 'unchanged'])) });
+    assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted', ...Object.fromEntries([AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS].map((c) => [c, 'unchanged'])) });
     assert.ok(sync.loadInstalled(ID).ok);
     for (const c of [AMEND, BULK, ...CERT, REPORT]) assert.deepEqual(sync.loadInstalled(c), { ok: false, code: 'package.not_loaded', events: [] }, c);
   });

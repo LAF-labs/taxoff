@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
   ACTIVE_WINDOW_DENY_PREFIXES,
+  HUMAN_ONLY_ALLOWED_METHODS,
+  HUMAN_ONLY_PAGES,
+  type HumanOnlyPage,
+  isPersistentHook,
   PORTAL_ETLD1,
   RELAY_DENIED_METHODS,
   RELAY_DOMAIN_METHOD_ALLOWLIST,
@@ -11,6 +15,7 @@ import {
 /** 중계 정책. 앱은 constants.ts 값만 쓰고(defaultRelayPolicy), 테스트는 origin 목록만 바꿔 주입한다. */
 export interface RelayPolicy {
   allowedHosts: string[];
+  humanOnlyPages: readonly HumanOnlyPage[];
   secretHosts: Record<string, string[]>;
   domainMethods: Record<string, readonly string[]>;
   deniedMethods: Set<string>;
@@ -22,6 +27,7 @@ export function defaultRelayPolicy(secretOrigins: Record<string, string[]>, keyD
   return {
     typistInput,
     allowedHosts: [...PORTAL_ETLD1],
+    humanOnlyPages: HUMAN_ONLY_PAGES,
     secretHosts: secretOrigins,
     domainMethods: RELAY_DOMAIN_METHOD_ALLOWLIST,
     deniedMethods: RELAY_DENIED_METHODS,
@@ -48,9 +54,29 @@ export function urlAllowed(url: string, allowed: string[]): boolean {
   return hostAllowed(u.hostname, allowed);
 }
 
+function parsed(url: string): URL | null {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+}
+
+export function humanOnlyUrl(url: string, pages: readonly HumanOnlyPage[]): boolean {
+  const u = parsed(url);
+  return !!u && pages.some((p) => hostAllowed(u.hostname, [p.host]) && u.pathname.startsWith(p.pathPrefix));
+}
+
+export function humanOnlyPortal(url: string, pages: readonly HumanOnlyPage[]): boolean {
+  const u = parsed(url);
+  return !!u && pages.some((p) => hostAllowed(u.hostname, [p.host]));
+}
+
 export type SessionState = {
   active: boolean;
   tainted: boolean;
+  humanOnly?: boolean;
+  humanOnlyPortal?: boolean;
 };
 
 export type Verdict = { ok: true } | { ok: false; reason: string };
@@ -81,6 +107,9 @@ export function checkSessionCommand(
   const rule = policy.domainMethods[domain];
   if (!rule || !name) return deny('domain_not_allowed');
   if (!rule.includes(name)) return deny('method_not_allowed');
+
+  if (state.humanOnly && !HUMAN_ONLY_ALLOWED_METHODS.has(method)) return deny('human_only_page');
+  if (state.humanOnlyPortal && isPersistentHook(method, params)) return deny('human_only_portal_hook');
 
   if (state.active && ACTIVE_WINDOW_DENY_PREFIXES.some((p) => method === p || method.startsWith(p))) return deny('secret_window_active');
 

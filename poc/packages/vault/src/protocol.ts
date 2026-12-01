@@ -24,6 +24,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'pdf.print', 'pdf.original', 'download.arm', 'download.disarm',
     'bulk.upload', 'bulk.readGrid',
     'report.readScreen',
+    'oacx.request', 'oacx.complete',
     'codef.seal', 'codef.cancel', 'codef.forget',
   ],
   control: [

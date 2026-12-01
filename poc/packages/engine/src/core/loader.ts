@@ -72,6 +72,7 @@ export const APPROVAL_SUMMARIES: ReadonlyMap<string, readonly string[]> = new Ma
   ['cert.confirm', ['certDoc', 'certPurpose', 'certSubmitTo', 'rrnDisclosure']],
   ['amend.confirm', ['counterpartName', 'counterpartBizNo', 'totalAmount', 'taxAmount', 'issueDate']],
   ['bulk.confirm', ['bulkCount']],
+  ['gov24.confirm', ['certDoc']],
 ]);
 
 export interface LoadedPackage {

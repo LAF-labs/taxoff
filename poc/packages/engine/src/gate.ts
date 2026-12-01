@@ -285,7 +285,10 @@ export const BULK_CARD = 'bulk.confirm';
 export const BULK_RESERVED_KEYS = ['$bulk.total', '$bulk.rows', '$bulk.first'] as const satisfies readonly FieldKey[];
 
 /** 게이트 요청 서류 종류. H-01 = 세금계산서, cert = 홈택스 민원증명, bulk = 홈택스 일괄발급 한 묶음. */
-export type GateDocType = 'H-01' | 'cert' | 'bulk';
+export type GateDocType = 'H-01' | 'cert' | 'bulk' | 'gov24';
+
+/** 정부24 서류 승인 카드(ADR-078). 첫 판은 화면이 정한 값만 쓰는 서류라 되읽는 칸은 서류 이름 하나다. */
+export const GOV24_CARD = 'gov24.confirm';
 
 /** 승인 카드 id → 서류 종류·게이트 fields 앞 readback 칸(앱 내장 표, 팀장 결정 2026-11-09). 표에 없는 카드는 게이트를 열지 않는다. */
 export const GATE_CARDS: ReadonlyMap<string, { docType: GateDocType; keys: readonly FieldKey[] }> = new Map([
@@ -293,10 +296,11 @@ export const GATE_CARDS: ReadonlyMap<string, { docType: GateDocType; keys: reado
   ['amend.confirm', { docType: 'H-01', keys: READBACK_KEYS }],
   ['cert.confirm', { docType: 'cert', keys: CERT_READBACK_KEYS }],
   [BULK_CARD, { docType: 'bulk', keys: ['bulkCount'] }],
+  [GOV24_CARD, { docType: 'gov24', keys: ['certDoc'] }],
 ]);
 
-const DOC_KEYS: Readonly<Record<GateDocType, readonly FieldKey[]>> = { 'H-01': READBACK_KEYS, cert: CERT_READBACK_KEYS, bulk: ['bulkCount'] };
-const DOC_REQUIRED_RESERVED: Readonly<Record<GateDocType, readonly FieldKey[]>> = { 'H-01': ['$first.bizNo', '$first.email'], cert: [], bulk: BULK_RESERVED_KEYS };
+const DOC_KEYS: Readonly<Record<GateDocType, readonly FieldKey[]>> = { 'H-01': READBACK_KEYS, cert: CERT_READBACK_KEYS, bulk: ['bulkCount'], gov24: ['certDoc'] };
+const DOC_REQUIRED_RESERVED: Readonly<Record<GateDocType, readonly FieldKey[]>> = { 'H-01': ['$first.bizNo', '$first.email'], cert: [], bulk: BULK_RESERVED_KEYS, gov24: [] };
 
 /** 게이트 요청 하나를 만든다. 엔진 openGate·개발 콘솔 시험 값·e2e가 같은 식을 쓴다. */
 export function buildGateRequest(d: {

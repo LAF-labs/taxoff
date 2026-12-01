@@ -1,0 +1,44 @@
+{
+ "id": "gov24.resident.copy",
+ "version": "1.0.0",
+ "kind": "playbook",
+ "portal": "gov24",
+ "title": "cert.title",
+ "profileKinds": [
+  "business"
+ ],
+ "engineRange": ">=1.0.0 <2.0.0",
+ "domains": [
+  "gov.kr",
+  "*.gov.kr"
+ ],
+ "effects": [
+  "issue_document"
+ ],
+ "bundlesUsed": [],
+ "lookupsUsed": [
+  {
+   "id": "gov24.apply.history",
+   "version": "1.0.0",
+   "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+ ],
+ "contentDigests": {
+  "playbook": "0000000000000000000000000000000000000000000000000000000000000000",
+  "selectors": "0000000000000000000000000000000000000000000000000000000000000000",
+  "strings": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "createdAt": "2026-11-30T00:00:00+09:00",
+ "signatures": [
+  {
+   "keyId": "pkg-1",
+   "alg": "ed25519",
+   "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  {
+   "keyId": "pkg-2",
+   "alg": "ed25519",
+   "sig": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  }
+ ]
+}

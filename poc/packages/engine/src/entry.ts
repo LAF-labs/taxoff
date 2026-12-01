@@ -14,7 +14,8 @@ import { portIssueLock } from './issue-lock.ts';
 import { connectRunBrowser, RunBrowserSlot } from './browser.ts';
 import { COMMANDS, DataService, READ_QUERIES, resetRetiredAuth } from './data-service.ts';
 import type { GatePortMessage } from './gate.ts';
-import { fixturePortal, HOMETAX_PORTAL } from './portal.ts';
+import { fixturePortal, GOV24_PORTAL, HOMETAX_PORTAL } from './portal.ts';
+import { vaultSimpleAuth } from './run/simple-auth.ts';
 import { RunEnd } from './run-end.ts';
 import { GATE_ONLY_METHODS, RUN_COMMANDS, RUN_HISTORY_QUERIES, type EngineInit } from './protocol.ts';
 import { PAYROLL_COMMANDS, PAYROLL_READ_QUERIES } from './protocol.ts';
@@ -22,7 +23,7 @@ import { REGISTRY_COMMANDS, REGISTRY_READ_QUERIES } from './protocol.ts';
 import { REGISTRY_TRUST_PIN } from './registry-pin.ts';
 import { rateTableSink } from './registry-sinks.ts';
 import { runPermit } from './core/permit.ts';
-import { egressRegistryFetch, PRODUCT_CERT_IDS, PRODUCT_PACKAGE_IDS, PRODUCT_PACKAGES, RegistrySync, settingsRegistryStore } from './registry-sync.ts';
+import { egressRegistryFetch, GOV24_CERT_IDS, PRODUCT_CERT_IDS, PRODUCT_PACKAGE_IDS, PRODUCT_PACKAGES, RegistrySync, settingsRegistryStore } from './registry-sync.ts';
 import { installedIrSource, REHEARSAL_PACKAGES_DIR, rehearsalIrSource } from './package-source.ts';
 import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
@@ -200,12 +201,13 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       artifact: (bytes, o) => data!.documents.importRunArtifact(bytes, o),
     });
     const secret = { vault, targetId: () => slot.current?.targetId ?? '' };
+    const packagePortals = ir ? [GOV24_PORTAL] : [];
     runs = new RunService({
-      db, data, ledgerKey, portal, engine: ir ? 'ir' : 'h01',
+      db, data, ledgerKey, portal, packagePortals, engine: ir ? 'ir' : 'h01',
       ...(ir && registry ? { irSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.h01, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? {
         certSource: (id: string) => PRODUCT_CERT_IDS.includes(id)
-          ? installedIrSource(registry!, { id, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })()
+          ? installedIrSource(registry!, { id, ...(GOV24_CERT_IDS.includes(id) ? { portal: GOV24_PORTAL, simpleAuth: vaultSimpleAuth(secret) } : { portal }), pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })()
           : { ok: false as const, code: 'cert.unknown_doc' },
       } : {}),
       ...(ir && registry ? { bulkSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.bulk, portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
@@ -225,7 +227,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       } : {}),
       page: async () => (await slot.open()).page, openPage: () => slot.current?.page ?? null, log, postGate: (m) => gate.postMessage(m),
       ...(issueLock ? { issueLock } : {}),
-      permit: (id) => runPermit(registry?.status() ?? null, 'hometax', id, portal.kind === 'hometax' ? (registry?.policy() ?? { freshness: 'none', policy: null }) : undefined),
+      permit: (id) => runPermit(registry?.status() ?? null, GOV24_CERT_IDS.includes(id) ? 'gov24' : 'hometax', id, portal.kind === 'hometax' ? (registry?.policy() ?? { freshness: 'none', policy: null }) : undefined),
       closeBrowser: () => slot.close(),
       currentPage: () => slot.current?.page ?? null,
       runInputs: (runId) => runInputsOf(db, cipher, runId),
