@@ -161,6 +161,7 @@ interface DesktopAccountOptions {
   resetKeys?: () => void;
   onRekey?: () => void;
   onEmailLogin?: (session: string) => Promise<void>;
+  beforeEnroll?: (session: string, email: string) => Promise<boolean>;
   now?: () => number;
   log?: (name: string, data: Record<string, string | number>) => void;
 }
@@ -268,6 +269,7 @@ export class DesktopAccount {
       this.#pending = null;
       this.#lastEmail = p.email;
       try {
+        if (this.#o.beforeEnroll && !(await this.#o.beforeEnroll(session, p.email))) return;
         const id = await this.#enroll(client, session, p.email);
         if (id) {
           this.#id = id;

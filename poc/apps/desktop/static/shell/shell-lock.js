@@ -99,6 +99,7 @@ const WRONG = {
   paused: '여러 번 틀려서 1시간 동안 막혔어요',
   offline: '지금은 연결할 수 없어요. 잠시 뒤 다시 해 주세요',
   broken: '숫자는 맞아요. 그런데 이 PC에 저장된 열쇠와 맞지 않아 열 수 없어요',
+  failed: '처리하지 못했어요. 잠시 뒤 다시 해 주세요',
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
 

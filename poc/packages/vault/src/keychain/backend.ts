@@ -39,7 +39,7 @@ export class KeyringItemStore implements ItemStore {
   }
 
   async delete(name: string): Promise<boolean> {
-    return (await this.entry(name)).deleteCredential().catch(() => false);
+    return (await this.entry(name)).deleteCredential();
   }
 }
 

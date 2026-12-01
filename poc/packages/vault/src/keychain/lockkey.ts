@@ -308,9 +308,10 @@ export class LockKeyStore {
     this.log.event('vault.lock_key_created');
   }
 
-  /** 이 PC의 사본을 모두 버리고 새 잠금 열쇠를 만든다. 옛 열쇠로 감싼 사람 비밀은 더는 풀리지 않는다. */
-  async reset(): Promise<void> {
+  /** 이 PC의 사본을 모두 버리고 새 잠금 열쇠를 만든다. 옛 열쇠로 감싼 사람 비밀은 더는 풀리지 않는다. 사본을 묶은 기기와 계정일 때만 한다. */
+  async reset(pcDeviceId: string, aikPub: Uint8Array): Promise<boolean> {
     const m = await this.meta();
+    if (!m.pc || m.pc !== pcDeviceId || m.aik !== Buffer.from(aikPub).toString('base64')) return false;
     for (const id of m.phones) await this.b.items.delete(phoneItem(id));
     for (const n of [ITEM_LOCAL, ITEM_EMAIL, ITEM_EMAIL_NEXT, ITEM_RECOVERY, ITEM_DEVICE, ITEM_META]) await this.b.items.delete(n);
     this.wipe();
@@ -318,6 +319,7 @@ export class LockKeyStore {
     this.wrongPausedUntil = 0;
     await this.create();
     this.log.event('vault.lock_reset');
+    return true;
   }
 
   /** 다른 사본이 없을 때만 있는 첫 사본으로 연다. */
