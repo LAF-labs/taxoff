@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createECDH, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createECDH, createHash, createHmac, hkdfSync, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import { aikSeedFromRk, ed25519FromSeed, hpkeOpenBase, x25519FromSeed } from '../crypto/ops.ts';
 import { open, seal, type HelloPrompt, type KeychainBackend } from './backend.ts';
@@ -23,6 +23,17 @@ export const UNLOCK_INFO = 'SAX-unlock-v1';
 export const UNLOCK_GRANT_INFO = 'SAX-unlock-grant-v1';
 export const UNLOCK_EMAIL_INFO = 'SAX-unlock-email-v1';
 export const LOCK_RECOVERY_INFO = 'SAX-lock-recovery-v1';
+export const UNLOCK_PASS_INFO = 'SAX-unlock-pass-v1';
+/** 서버가 PASS 확인 뒤 Sp를 봉인해 줄 때의 HPKE info(services/account UNLOCK_PASS_INFO와 같다). */
+export const UNLOCK_PASS_SEAL_INFO = 'SAX-unlock-pass-seal-v1';
+export const unlockPassSealAad = (pcDeviceId: string, txPub: Uint8Array): Uint8Array => sha256(enc.encode(UNLOCK_PASS_SEAL_INFO), Uint8Array.of(0), enc.encode(pcDeviceId), Uint8Array.of(0), txPub);
+/** PIN 6자리(ADR-080 결정 2). 5번 틀리면 PASS로만 연다. */
+export const PIN_RE = /^[0-9]{6}$/;
+export const PIN_WRONG_MAX = 5;
+/** Electron(BoringSSL)에 argon2가 없어 scrypt를 쓴다. 128MiB, 한 번에 약 0.5초(2026-12-01 Electron 45 리눅스 실측 564ms). */
+export const PIN_SCRYPT = { N: 1 << 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 } as const;
+const PIN_BODY_AT = 17;
+const PIN_COPY_V1 = 0x01;
 /** 서버가 이메일 숫자를 확인하고 Se를 봉인해 줄 때의 HPKE info(services/account UNLOCK_EMAIL_INFO와 같다). */
 export const UNLOCK_EMAIL_SEAL_INFO = 'SAX-unlock-email-seal-v1';
 
@@ -41,7 +52,7 @@ export const UNLOCK_WRONG_PAUSE_MS = 3_600_000;
 export const PHONE_COPY_MAX = 3;
 
 export type UnlockScope = 'screen' | 'remote';
-export type UnlockVia = 'phone' | 'local' | 'email' | 'recovery' | 'device';
+export type UnlockVia = 'phone' | 'local' | 'email' | 'recovery' | 'device' | 'pin' | 'pass';
 
 const P256_POINT = 65;
 const ITEM_META = 'lk/meta';
@@ -50,6 +61,10 @@ const ITEM_EMAIL = 'lk/email';
 const ITEM_EMAIL_NEXT = 'lk/email-next';
 const ITEM_RECOVERY = 'lk/recovery';
 const ITEM_DEVICE = 'lk/device';
+const ITEM_PIN = 'lk/pin';
+const ITEM_PIN_WRONG = 'lk/pin-wrong';
+const ITEM_PASS = 'lk/pass';
+const ITEM_PASS_NEXT = 'lk/pass-next';
 const phoneItem = (id: string) => `lk/phone/${id}`;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -195,8 +210,9 @@ export type UnlockFail =
   | 'expired'
   | 'unknown_request'
   | 'wrong'
-  | 'paused';
-export type UnlockResult = { ok: true; via: UnlockVia; scope: UnlockScope } | { ok: false; reason: UnlockFail };
+  | 'paused'
+  | 'pin_blocked';
+export type UnlockResult = { ok: true; via: UnlockVia; scope: UnlockScope } | { ok: false; reason: UnlockFail; pinLeft?: number };
 
 interface Meta {
   v: 1;
@@ -229,6 +245,10 @@ export interface LockKeyState {
   email: boolean;
   emailConfirmed: boolean;
   recovery: boolean;
+  pin: boolean;
+  /** PIN을 더 틀릴 수 있는 횟수. 0이면 PASS로만 연다. */
+  pinLeft: number;
+  pass: boolean;
   pc: string | null;
   /** 사본이 하나라도 있어 잠글 수 있다(첫 사본만 있으면 false). */
   guarded: boolean;
@@ -289,11 +309,28 @@ export class LockKeyStore {
     const local = !!(await this.b.items.get(ITEM_LOCAL));
     const email = !!(await this.b.items.get(ITEM_EMAIL));
     const recovery = !!(await this.b.items.get(ITEM_RECOVERY));
+    const pin = !!(await this.b.items.get(ITEM_PIN));
+    const pass = !!(await this.b.items.get(ITEM_PASS));
     const phones = m?.phones ?? [];
     const device = !!(await this.b.items.get(ITEM_DEVICE));
-    this.guardedNow = phones.length > 0 || local || (!device && (email || recovery));
+    this.guardedNow = phones.length > 0 || local || pin || (!device && (email || recovery));
     const pause = this.declinedAt + UNLOCK_DECLINE_PAUSE_MS;
-    return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, emailConfirmed: email && m?.emailConfirmed === true, recovery, pc: m?.pc ?? null, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
+    return {
+      exists: m !== null,
+      open: this.isOpen,
+      phones,
+      local,
+      localOff: m?.localOff === true,
+      email,
+      emailConfirmed: email && m?.emailConfirmed === true,
+      recovery,
+      pin,
+      pinLeft: pin ? PIN_WRONG_MAX - (await this.pinWrong()) : 0,
+      pass,
+      pc: m?.pc ?? null,
+      guarded: this.guardedNow,
+      declinedUntil: pause > this.now() ? pause : 0,
+    };
   }
 
   /** LK를 처음 만든다. 만든 직후는 열려 있고, 다른 사본이 생길 때까지 첫 사본(기기 결박)으로 다시 연다. */
@@ -313,7 +350,7 @@ export class LockKeyStore {
     const m = await this.meta();
     if (!m.pc || m.pc !== pcDeviceId || m.aik !== Buffer.from(aikPub).toString('base64')) return false;
     for (const id of m.phones) await this.b.items.delete(phoneItem(id));
-    for (const n of [ITEM_LOCAL, ITEM_EMAIL, ITEM_EMAIL_NEXT, ITEM_RECOVERY, ITEM_DEVICE, ITEM_META]) await this.b.items.delete(n);
+    for (const n of [ITEM_LOCAL, ITEM_EMAIL, ITEM_EMAIL_NEXT, ITEM_RECOVERY, ITEM_PIN, ITEM_PIN_WRONG, ITEM_PASS, ITEM_PASS_NEXT, ITEM_DEVICE, ITEM_META]) await this.b.items.delete(n);
     this.wipe();
     this.wrong = 0;
     this.wrongPausedUntil = 0;
@@ -337,8 +374,8 @@ export class LockKeyStore {
     return this.opened(lk, 'device', 'screen');
   }
 
-  private async copyAdded(kind: 'phone' | 'local' | 'email' | 'recovery'): Promise<void> {
-    if (kind === 'phone' || kind === 'local') {
+  private async copyAdded(kind: 'phone' | 'local' | 'email' | 'recovery' | 'pin' | 'pass'): Promise<void> {
+    if (kind === 'phone' || kind === 'local' || kind === 'pin') {
       this.guardedNow = true;
       if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
     }
@@ -346,14 +383,14 @@ export class LockKeyStore {
   }
 
   /** 사본을 지운 뒤, 남은 사본이 없고 열려 있으면 첫 사본을 다시 둔다(다음에 열 길이 없어지지 않게). */
-  private async copyRemoved(kind: 'phone' | 'local' | 'email' | 'recovery'): Promise<void> {
+  private async copyRemoved(kind: 'phone' | 'local' | 'email' | 'recovery' | 'pin' | 'pass'): Promise<void> {
     this.log.event('vault.lock_copy_removed', { kind });
     await this.ensureDevice();
   }
 
   /** 이 PC 생체인식 사본도 폰 사본도 없으면 첫 사본으로 조용히 열리게 둔다. 이메일과 복구 코드 사본만으로는 잠그지 않는다. */
   async ensureDevice(): Promise<void> {
-    if (!this.lk || (await this.meta()).phones.length > 0 || (await this.b.items.get(ITEM_LOCAL)) || (await this.b.items.get(ITEM_DEVICE))) return;
+    if (!this.lk || (await this.meta()).phones.length > 0 || (await this.b.items.get(ITEM_LOCAL)) || (await this.b.items.get(ITEM_PIN)) || (await this.b.items.get(ITEM_DEVICE))) return;
     await this.b.items.set(ITEM_DEVICE, await this.b.wrapper.wrap(this.lk, 'lk|device'));
     this.guardedNow = false;
     this.log.event('vault.lock_copy_added', { kind: 'device' });
@@ -375,6 +412,8 @@ export class LockKeyStore {
       await this.b.items.delete(ITEM_EMAIL);
       await this.b.items.delete(ITEM_EMAIL_NEXT);
       await this.b.items.delete(ITEM_RECOVERY);
+      await this.b.items.delete(ITEM_PASS);
+      await this.b.items.delete(ITEM_PASS_NEXT);
       m.phones = [];
       m.emailConfirmed = false;
     }
@@ -766,5 +805,160 @@ export class LockKeyStore {
     const r = this.opened(lk, 'recovery', 'screen');
     await this.resealPhones(lk);
     return r;
+  }
+
+  /* PIN 사본(ADR-080 결정 2): scrypt(PIN)으로 봉인하고 그 위를 기기 결박으로 감싼다. PIN과 그 해시는 이 PC 밖으로 나가지 않는다. */
+
+  private pinKey(pin: string, salt: Uint8Array): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => scrypt(Buffer.from(pin, 'utf8'), salt, 32, PIN_SCRYPT, (e, k) => (e ? reject(e) : resolve(new Uint8Array(k)))));
+  }
+
+  private async pinWrong(): Promise<number> {
+    const raw = await this.b.items.get(ITEM_PIN_WRONG);
+    const n = raw?.length === 1 ? raw[0]! : 0;
+    return Math.min(n, PIN_WRONG_MAX);
+  }
+
+  private async setPinWrong(n: number): Promise<void> {
+    if (n === 0) await this.b.items.delete(ITEM_PIN_WRONG);
+    else await this.b.items.set(ITEM_PIN_WRONG, Uint8Array.of(Math.min(n, PIN_WRONG_MAX)));
+  }
+
+  /** PIN을 만들거나 바꾼다. 열려 있을 때만 된다. 틀린 횟수는 0이 된다. */
+  async setPin(pin: string): Promise<void> {
+    if (!PIN_RE.test(pin)) throw new Error('bad_pin');
+    const lk = this.need();
+    const salt = new Uint8Array(randomBytes(PIN_BODY_AT - 1));
+    const k = await this.pinKey(pin, salt);
+    try {
+      const inner = await this.b.wrapper.wrap(seal(k, lk, 'lk-pin'), 'lk|pin');
+      await this.b.items.set(ITEM_PIN, cat(Uint8Array.of(PIN_COPY_V1), salt, inner));
+    } finally {
+      k.fill(0);
+    }
+    await this.setPinWrong(0);
+    await this.copyAdded('pin');
+  }
+
+  private pinQueue: Promise<unknown> = Promise.resolve();
+
+  /**
+   * PIN으로 연다. 맞혀 보기는 한 번에 하나씩이고, 틀린 횟수는 확인 전에 먼저 올려 키체인에 남긴다(앱을 끄고 다시 켜도 이어 센다).
+   * 5번째 틀리면 PIN을 막는다. 그 뒤로는 PASS(unlockPassSealed)로만 연다.
+   */
+  unlockPin(pin: string): Promise<UnlockResult> {
+    const run = this.pinQueue.then(() => this.tryPin(pin));
+    this.pinQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async tryPin(pin: string): Promise<UnlockResult> {
+    const raw = await this.b.items.get(ITEM_PIN);
+    if (!raw) return { ok: false, reason: 'no_copy' };
+    const wrong = await this.pinWrong();
+    if (wrong >= PIN_WRONG_MAX) return { ok: false, reason: 'pin_blocked', pinLeft: 0 };
+    if (!PIN_RE.test(pin)) return { ok: false, reason: 'wrong', pinLeft: PIN_WRONG_MAX - wrong };
+    await this.setPinWrong(wrong + 1);
+    if (raw.length <= PIN_BODY_AT || raw[0] !== PIN_COPY_V1) throw new Error('vault.item_corrupt');
+    const k = await this.pinKey(pin, raw.subarray(1, PIN_BODY_AT));
+    let lk: Uint8Array;
+    try {
+      lk = open(k, await this.b.wrapper.unwrap(raw.subarray(PIN_BODY_AT), 'lk|pin'), 'lk-pin');
+    } catch {
+      const left = PIN_WRONG_MAX - (wrong + 1);
+      this.log.event('vault.unlock_failed', { via: 'pin' });
+      if (left === 0) this.log.event('vault.pin_blocked');
+      return { ok: false, reason: left === 0 ? 'pin_blocked' : 'wrong', pinLeft: left };
+    } finally {
+      k.fill(0);
+    }
+    if (lk.length !== LK_BYTES) return { ok: false, reason: 'wrong', pinLeft: PIN_WRONG_MAX - (wrong + 1) };
+    await this.setPinWrong(0);
+    const r = this.opened(lk, 'pin', 'screen');
+    await this.resealPhones(lk);
+    return r;
+  }
+
+  /* PASS 사본(ADR-080 결정 5): 서버가 가진 조각 Sp로 봉인하고 그 위를 기기 결박으로 감싼다. Sp는 금고에 남기지 않는다. */
+
+  private async passKey(sp: Uint8Array): Promise<Uint8Array> {
+    const { pc } = await this.identity();
+    return new Uint8Array(hkdfSync('sha256', sp, enc.encode(pc), UNLOCK_PASS_INFO, 32));
+  }
+
+  /** 새 조각으로 다음 사본을 만든다. 돌려준 Sp는 서버에 맡기고 버린다. 서버가 받은 뒤 commitPass가 쓰던 사본과 바꾼다. */
+  async preparePass(): Promise<Uint8Array> {
+    const lk = this.need();
+    const sp = new Uint8Array(randomBytes(32));
+    const k = await this.passKey(sp);
+    try {
+      await this.b.items.set(ITEM_PASS_NEXT, await this.b.wrapper.wrap(seal(k, lk, 'lk-pass'), 'lk|pass'));
+    } finally {
+      k.fill(0);
+    }
+    return sp;
+  }
+
+  async commitPass(): Promise<boolean> {
+    const next = await this.b.items.get(ITEM_PASS_NEXT);
+    if (!next) return false;
+    await this.b.items.set(ITEM_PASS, next);
+    await this.b.items.delete(ITEM_PASS_NEXT);
+    await this.copyAdded('pass');
+    return true;
+  }
+
+  private passTx: ReturnType<typeof x25519FromSeed> | null = null;
+
+  /** PASS로 열기를 시작한다: 서버가 Sp를 봉인할 한 번용 공개키(Tx)를 돌려준다. */
+  passBegin(): Uint8Array {
+    const seed = new Uint8Array(randomBytes(32));
+    this.passTx = x25519FromSeed(seed);
+    seed.fill(0);
+    return this.passTx.pub;
+  }
+
+  /**
+   * 서버가 Tx로 봉인해 준 Sp로 연다. 열리면 PIN 틀린 횟수를 지우고, 조각을 새로 만들어 돌려준다(다시 맡긴다).
+   * PIN은 그대로 두고, 부른 쪽이 새 PIN을 만들게 한다.
+   */
+  async unlockPassSealed(encap: Uint8Array, ct: Uint8Array): Promise<UnlockResult & { nextShare?: Uint8Array }> {
+    const tx = this.passTx;
+    if (!tx) return { ok: false, reason: 'unknown_request' };
+    this.passTx = null;
+    const current = await this.b.items.get(ITEM_PASS);
+    const next = await this.b.items.get(ITEM_PASS_NEXT);
+    if (!current && !next) return { ok: false, reason: 'no_copy' };
+    let sp: Uint8Array;
+    try {
+      sp = hpkeOpenBase(tx.priv, tx.pub, encap, enc.encode(UNLOCK_PASS_SEAL_INFO), unlockPassSealAad((await this.identity()).pc, tx.pub), ct);
+    } catch {
+      this.log.event('vault.unlock_failed', { via: 'pass' });
+      return { ok: false, reason: 'wrong' };
+    }
+    let lk: Uint8Array | null = null;
+    const k = await this.passKey(sp);
+    try {
+      for (const blob of [current, next]) {
+        if (!blob || lk) continue;
+        try {
+          lk = open(k, await this.b.wrapper.unwrap(blob, 'lk|pass'), 'lk-pass');
+          if (blob === next) await this.commitPass();
+        } catch {
+          lk = null;
+        }
+      }
+    } finally {
+      k.fill(0);
+      sp.fill(0);
+    }
+    if (!lk || lk.length !== LK_BYTES) {
+      this.log.event('vault.unlock_failed', { via: 'pass' });
+      return { ok: false, reason: 'wrong' };
+    }
+    await this.setPinWrong(0);
+    const r = this.opened(lk, 'pass', 'screen');
+    await this.resealPhones(lk);
+    return { ...r, nextShare: await this.preparePass() };
   }
 }
