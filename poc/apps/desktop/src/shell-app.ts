@@ -778,6 +778,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!c || !d || !email) return null;
     return {
       email,
+      deviceId: d.deviceId,
       putShare: (se) => c.putUnlockShare(d.auth, se),
       deleteShare: () => c.deleteUnlockShare(d.auth),
       startEmail: () => c.startUnlockEmail(d.auth),

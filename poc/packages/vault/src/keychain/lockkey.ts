@@ -229,6 +229,7 @@ export interface LockKeyState {
   email: boolean;
   emailConfirmed: boolean;
   recovery: boolean;
+  pc: string | null;
   /** 사본이 하나라도 있어 잠글 수 있다(첫 사본만 있으면 false). */
   guarded: boolean;
   /** 거절 뒤 다시 보낼 수 있는 시각(ms, 지금 막혀 있지 않으면 0). */
@@ -292,7 +293,7 @@ export class LockKeyStore {
     const device = !!(await this.b.items.get(ITEM_DEVICE));
     this.guardedNow = phones.length > 0 || local || (!device && (email || recovery));
     const pause = this.declinedAt + UNLOCK_DECLINE_PAUSE_MS;
-    return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, emailConfirmed: email && m?.emailConfirmed === true, recovery, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
+    return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, emailConfirmed: email && m?.emailConfirmed === true, recovery, pc: m?.pc ?? null, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
   }
 
   /** LK를 처음 만든다. 만든 직후는 열려 있고, 다른 사본이 생길 때까지 첫 사본(기기 결박)으로 다시 연다. */

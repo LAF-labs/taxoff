@@ -46,6 +46,7 @@ interface VaultLockState {
   email: boolean;
   emailConfirmed: boolean;
   recovery: boolean;
+  pc: string | null;
   guarded: boolean;
   declinedUntil: number;
 }
@@ -63,6 +64,7 @@ export interface LockPhone {
 
 export interface UnlockCloud {
   email: string;
+  deviceId: string;
   putShare(se: string): Promise<void>;
   deleteShare(): Promise<void>;
   startEmail(): Promise<{ unlockId: string }>;
@@ -160,9 +162,14 @@ export class LockHost {
     return xs.find((p) => p.online) ?? xs.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0] ?? null;
   }
 
+  #boundTo(cloud: UnlockCloud | null): cloud is UnlockCloud {
+    return !!cloud && this.#s?.pc === cloud.deviceId;
+  }
+
   view(): LockView {
     const s = this.#s;
     const cloud = this.#o.cloud();
+    const bound = this.#boundTo(cloud);
     const phone = this.#phone();
     return {
       locked: this.locked,
@@ -171,8 +178,8 @@ export class LockHost {
       phone: phone?.name ?? null,
       phoneKind: phone?.platform ?? null,
       declinedUntil: s?.declinedUntil ?? 0,
-      email: s?.email && cloud ? cloud.email : null,
-      recovery: !!s?.recovery && !!cloud,
+      email: s?.email && bound ? cloud.email : null,
+      recovery: !!s?.recovery && bound,
       reset: !!cloud,
       busy: this.#busy,
       wrong: this.#wrong,
@@ -527,7 +534,7 @@ export class LockHost {
   async openByLogin(session: string): Promise<void> {
     await this.refresh();
     const cloud = this.#o.cloud();
-    if (!cloud || !this.locked || !this.#s?.email) return;
+    if (!this.#boundTo(cloud) || !this.locked || !this.#s?.email) return;
     await this.#run(async () => {
       const { tx } = (await this.#o.control('lock.emailBegin')) as { tx: string };
       let sealed: { enc: string; ct: string };
