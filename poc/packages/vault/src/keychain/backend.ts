@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { KeyTier } from '../protocol.ts';
 import { KEYCHAIN_SERVICE } from '../keystore.ts';
@@ -10,6 +11,19 @@ export interface ItemStore {
   get(name: string): Promise<Uint8Array | null>;
   set(name: string, value: Uint8Array): Promise<void>;
   delete(name: string): Promise<boolean>;
+}
+
+const MAC_ITEM_NOT_FOUND = 44;
+
+/** macOS SecItemDelete는 항목을 만든 앱 묶음의 이름이 바뀌면 -25244로 거절한다(SovereignAX.app → TaxOff.app). security는 지운다. */
+function deleteMacItem(service: string, name: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/security', ['delete-generic-password', '-s', service, '-a', name], (e) => {
+      if (!e) resolve(true);
+      else if (e.code === MAC_ITEM_NOT_FOUND) resolve(false);
+      else reject(new Error('vault.item_delete_failed'));
+    });
+  });
 }
 
 /**
@@ -39,7 +53,8 @@ export class KeyringItemStore implements ItemStore {
   }
 
   async delete(name: string): Promise<boolean> {
-    return (await this.entry(name)).deleteCredential().catch(() => false);
+    if (process.platform === 'darwin') return deleteMacItem(this.#service, name);
+    return (await this.entry(name)).deleteCredential();
   }
 }
 
