@@ -199,6 +199,13 @@ node --conditions=development services/registry/src/publish/cli.ts push --trust 
 - 앱 내장 값(`HOMETAX_POLICY`)과 하한(`POLICY_FLOOR.stepDelayMsMin` 300), 정책 스키마 최소값(300)도 같이 바꿨다. 엄격한 쪽을 쓰므로 이 정책을 게시하기 전에는 새 앱도 0.8초 그대로다.
 - 순서: 새 앱을 먼저 게시하고, 그 뒤에 이 정책을 게시한다. 스키마 최소값이 800인 옛 앱은 이 정책을 `registry.schema_invalid`로 거부하고 마지막 정책을 쓰다가 72시간 뒤 만료(stale)된다.
 
+### 정책 2026.12.1
+
+원본은 `services/registry/policy/2026.12.1.json`이다. ADR-078(정부24 보조 수준)에 따라 `portalMode.gov24`를 `auto`로 올리고, `limits.gov24`를 홈택스와 같은 값으로 바꿨다(결정 9 "속도와 중단은 홈택스와 같다"). 나머지는 2026.11.2 그대로다.
+
+- 옛 앱(0.1.46 이하)은 내장 상한 `PORTAL_MODE_CEILING.gov24`가 `postprocess`라 이 정책을 받아도 정부24를 자동으로 돌리지 않는다.
+- 순서: 게이트웨이, 새 앱(정부24 패키지 `gov24.resident.copy`·`gov24.apply.history`를 읽는 판), 이 정책.
+
 ## 정책만 바꿀 때 (Touch ID 2번)
 
 패키지 폴더 없이 `--policy`만 준다. 패키지·인덱스·status·폐기 목록은 건드리지 않는다.
