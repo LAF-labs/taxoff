@@ -13,6 +13,8 @@
 | `CODE_MAC_KEY` ⚿ | 예 | hex 64자 | 로그인 코드 HMAC 키 |
 | `ACCT_CLAIM_SIGNING_KEY` ⚿ | 아니오(없으면 `GET /v1/acct-claim` 404) | hex 64자 | `acct_claim` 전용 서명 키(Ed25519 시드). 기기 토큰 키·레지스트리 키와 섞지 않는다(`TOKEN_SIGNING_SEED`와 같으면 기동하지 않음). 공개키는 폰 앱에 고정한다. `cd poc && node --conditions=development services/account/src/acct-claim-pubkey-cli.ts < 시드_파일`(시드는 표준 입력으로, 셸 기록에 남기지 않는다) |
 | `KEY_ESCROW_KEY` ⚿ | 아니오(없으면 `/v1/key-escrow` 경로 404, 새 PC는 쓰던 PC의 6자리 승인으로만 붙는다) | hex 64자 | 계정 열쇠 보관 키(X25519 시드, ADR-050). PC가 이 키의 공개키로 계정 열쇠(RK)를 봉인해 맡긴다. DB에 없다(DB만 새면 열리지 않고, 이 값과 함께 새면 모든 계정의 RK가 열린다). 다른 비밀(`TOKEN_SIGNING_SEED`·`ACCT_CLAIM_SIGNING_KEY`·`INTERNAL_CALL_KEY`·`CODE_MAC_KEY`·`LIMIT_ID_KEY`·`BILLING_KEY_SEAL_KEY`)과 같으면 기동하지 않는다. **잃거나 바꾸면** 맡긴 줄이 열리지 않아 PC들이 다시 켜져 새로 맡길 때까지 새 PC는 6자리 승인으로만 붙는다(자료 손실은 없다). 만들기: `openssl rand -hex 32` |
+| `PASS_PROVIDER` | 아니오(없으면 `/v1/pass`·`/v1/unlock-pass` 경로 404) | `mock` | PASS 본인확인 대행사(ADR-080). 대행사 계약 전이라 `mock`뿐이다. `mock`은 창에 적은 이름이 그대로 신원이라 누구나 남의 계정으로 로그인할 수 있다. 실제 사용자 계정이 있는 운영에는 넣지 않는다 |
+| `PASS_CI_KEY` ⚿ | `PASS_PROVIDER`가 있을 때 | hex 64자 | PASS 결과(CI)의 HMAC 키. 계정은 이 HMAC으로 찾는다. DB에 없다. **바꾸면 모든 계정을 PASS로 다시 찾을 수 없다.** 다른 비밀과 같으면 기동하지 않는다. 만들기: `openssl rand -hex 32` |
 | `LIMIT_ID_KEY` ⚿ | 예 | hex 64자 | 한도 키(계정·기기 ID) HMAC 비밀. DB에 없다(DB를 읽어도 한도 키를 다시 계산할 수 없음, [CONTRACT §10](../shared/CONTRACT.md)). 바꾸면 진행 중인 한도 창(≤ 1시간)만 처음부터 센다 |
 | `ACCOUNT_PUBLIC_ORIGIN` | 예 | `https://…` | DPoP `htu` 검증에 쓰는 공개 origin |
 | `WEBAUTHN_RP_ID` | 예 | 도메인 | 패스키 RP ID |

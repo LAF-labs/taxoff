@@ -38,6 +38,7 @@ const svc = (name: string, from: number, to: number): ExportService => ({ name, 
  * - 2026112410: 계정 014 문서함 계정 사본(docs·doc_heads, ADR-064, 표 추가만)
  * - 2026112700: 계정 015 새 PC로 기록 옮기기 요청(pc_moves, ADR-055 개정, 표 추가만)
  * - 2026113000: 게이트웨이 005 베타 오류 보고(crash_reports, 표 추가만이라 새 코드 배포 전에 넣는다)
+ * - 2026120100: 계정 016 PASS 가입과 PASS로 열기 조각(ADR-080). 칸·표 추가와 이메일 NOT NULL 풀기, 세션 표 다시 만들기. 옛 코드가 그대로 돌므로 새 코드 배포 전에 넣는다
  */
 export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026110600', rolesFile: '20261106000000_sax_roles.sql', limits: true, services: [svc('account', 1, 1), svc('gateway', 1, 1), svc('relay', 1, 1), svc('push', 1, 1)] },
@@ -58,6 +59,7 @@ export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026112410', rolesFile: null, limits: false, services: [svc('account', 14, 14)] },
   { prefix: '2026112700', rolesFile: null, limits: false, services: [svc('account', 15, 15)] },
   { prefix: '2026113000', rolesFile: null, limits: false, services: [svc('gateway', 5, 5)] },
+  { prefix: '2026120100', rolesFile: null, limits: false, services: [svc('account', 16, 16)] },
 ];
 
 /** 함수·룸 호스트로 올리는 서비스 전부(이름마다 하나, 처음 나온 단계 순서) */

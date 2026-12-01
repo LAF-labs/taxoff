@@ -79,6 +79,16 @@ export const UNLOCK_EMAIL = {
   loginFreshMs: 5 * 60_000,
 } as const;
 
+/** PASS 본인확인(ADR-080 결정 1, 5). 확인 한 번마다 대행사 비용이 든다 */
+export const PASS = {
+  ttlMs: 10 * 60_000,
+  unlockFreshMs: 5 * 60_000,
+  startsPerIpHour: 20,
+  redeemsPerIpHour: 60,
+  sharePutsPerDeviceHour: 30,
+  unlocksPerDeviceHour: 5,
+} as const;
+
 /** 발급 잠금(ADR-048 결정 7) */
 export const ISSUE_LOCK = {
   ttlMs: 90_000,
