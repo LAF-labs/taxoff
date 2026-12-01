@@ -241,7 +241,7 @@ const STEP_GROUPS = [
   ['서명하고 발급 확인', [5, 6]],
 ];
 const CERT_STEP_GROUPS = [
-  ['홈택스 로그인', [0]],
+  ['로그인', [0]],
   ['신청 화면 열기', [1]],
   ['신청 내용 넣고 확인', [2, 3]],
   ['사장님 승인', [4]],
@@ -249,7 +249,7 @@ const CERT_STEP_GROUPS = [
 ];
 const ACTIVE = ['preparing', 'turn', 'waiting', 'issuing'];
 export function runSteps(run) {
-  const groups = (run.cert ? CERT_STEP_GROUPS : STEP_GROUPS).map(([label, idx]) => {
+  const groups = (run.cert ? CERT_STEP_GROUPS.map(([label, idx]) => [idx[0] === 0 ? `${portalOf(run)} ${label}` : label, idx]) : STEP_GROUPS).map(([label, idx]) => {
     const g = group(label, idx);
     const checks = (run.portalChecks ?? []).filter((c) => idx.includes(c.step));
     return checks.length ? { ...g, checks } : g;
@@ -488,10 +488,13 @@ const progressChip = (run) => (['preparing', 'issuing', 'checking'].includes(sho
 const CERT_PICKS = [['purpose', '사용 용도'], ['submitTo', '제출처'], ['rrnDisclosure', '주민번호 공개']];
 const RRN_TEXT = { 비공개: '뒷자리 가림', 공개: '모두 보임' };
 const certPickText = (key, value) => (key === 'rrnDisclosure' ? (RRN_TEXT[value] ?? value) : value);
+const PORTAL_NAME = { hometax: '홈택스', gov24: '정부24' };
+export const portalOf = (run) => PORTAL_NAME[run.cert?.portal ?? 'hometax'];
 const certPickRows = (run, act) =>
   h(
     'div',
     { class: 'sx-amend-rows', 'data-cert-picks': '' },
+    run.cert.portal === 'gov24' ? h('div', { class: 'sx-amend-kv', 'data-cert-row': 'portal' }, h('span', { class: 'k' }, '발급처'), h('span', { class: 'v' }, portalOf(run))) : null,
     ...CERT_PICKS.filter(([k]) => run.cert.choices?.[k]).map(([k, label]) => {
       const text = certPickText(k, run.cert.inputs[k] ?? '');
       return h(
@@ -512,9 +515,9 @@ export function certPickModal(run, key, act) {
   const pick = (v) => (act.certMenuToggle(null), v !== cur && act.certPick(run.id, key, v));
   return pickModal({ title: label, id: 'cert-pick', onClose: () => act.certMenuToggle(null), attrs: { 'data-cert-menu': key } }, ...pickList([{ items: values.map((v) => ({ value: v, label: certPickText(key, v) })) }], cur, pick));
 }
-const certLine = (run) => h('div', { class: 'sx-meta', 'data-cert-inputs': '' }, `사용 용도 ${run.cert.inputs.purpose ?? ''}, 제출처 ${run.cert.inputs.submitTo ?? ''}`);
+const certLine = (run) => run.cert.portal !== 'hometax' ? null : h('div', { class: 'sx-meta', 'data-cert-inputs': '' }, `사용 용도 ${run.cert.inputs.purpose ?? ''}, 제출처 ${run.cert.inputs.submitTo ?? ''}`);
 
-const showBrowserBtn = (run, act, primary = false) => btn('홈택스 창 보기', () => act.showBrowser(run.id), primary ? 'sx-btn-primary' : '', { 'data-act': 'show-browser' });
+const showBrowserBtn = (run, act, primary = false) => btn(`${portalOf(run)} 창 보기`, () => act.showBrowser(run.id), primary ? 'sx-btn-primary' : '', { 'data-act': 'show-browser' });
 
 const verifyLine = (n) => (n && n > 1 ? `발급 목록 다시 확인 중(${n}번째)` : '발급 목록 확인 중, 1~2분 걸려요');
 const stepLine = (now, withNote = true) => (now ? (withNote && now.note ? now.note : now.label) : '');
@@ -691,7 +694,7 @@ export function taskCard(run, act) {
   } else if (st === 'issuing' && run.steps[5].state === 'now' && run.steps[5].note) {
     card.dataset.signNow = '';
     fold(card, run, act, stepLine(now, false));
-    card.append(todoLine(`${run.steps[5].note}. 끝나면 자동으로 이어집니다`, '홈택스 발급목록에서 확인할 때까지 다시 발급하지 않아요.'), h('div', { class: 'sx-actions' }, showBrowserBtn(run, act, true)));
+    card.append(todoLine(`${run.steps[5].note}. 끝나면 자동으로 이어집니다`, `${portalOf(run)} 발급목록에서 확인할 때까지 다시 발급하지 않아요.`), h('div', { class: 'sx-actions' }, showBrowserBtn(run, act, true)));
   } else if (st === 'issuing') {
     fold(card, run, act, stepLine(now));
   } else if (st === 'turn' && run.handoff) {
@@ -704,11 +707,12 @@ export function taskCard(run, act) {
         'div',
         { class: 'sx-actions' },
         kind === 'sign' ? showBrowserBtn(run, act, true) : null,
+        run.handoff.code === 'login.simple_ask' ? btn('정보 넣기', () => act.simpleForm(run.id), 'sx-btn-primary', { 'data-act': 'simple-form' }) : null,
         run.handoff.code === 'login.simple_sent' ? btn('승인했어요', () => act.simpleDone(run.id), 'sx-btn-primary', { 'data-act': 'simple-done' }) : null,
-        run.handoff.code === 'login.simple_auth' || run.handoff.code === 'login.simple_sent' ? btn('인증서로 다시 시도', () => act.retryCert(run.id), run.handoff.code === 'login.simple_auth' ? 'sx-btn-primary' : '', { 'data-act': 'retry-cert' }) : null,
-        run.handoff.code === 'login.simple_sent' ? null : kind === 'login' ? btn(run.handoff.code === 'login.simple_auth' ? '간편인증 마치고 이어서' : '이어서', () => act.resume(run.id), run.handoff.code === 'login.simple_auth' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }) : btn('다 했어요', () => act.resume(run.id), kind === 'sign' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }),
+        run.cert?.portal === 'gov24' ? null : run.handoff.code === 'login.simple_auth' || run.handoff.code === 'login.simple_sent' ? btn('인증서로 다시 시도', () => act.retryCert(run.id), run.handoff.code === 'login.simple_auth' ? 'sx-btn-primary' : '', { 'data-act': 'retry-cert' }) : null,
+        run.handoff.code === 'login.simple_sent' || run.handoff.code === 'login.simple_ask' ? null : kind === 'login' ? btn(run.handoff.code === 'login.simple_auth' ? '간편인증 마치고 이어서' : '이어서', () => act.resume(run.id), run.handoff.code === 'login.simple_auth' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }) : btn('다 했어요', () => act.resume(run.id), kind === 'sign' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }),
         kind === 'other' ? btn('직접 발급함', () => act.manualDone(run.id), '', { 'data-act': 'manual-done' }) : null,
-        kind === 'sign' ? null : showBrowserBtn(run, act),
+        kind === 'sign' || run.handoff.code === 'login.simple_ask' ? null : showBrowserBtn(run, act),
       ),
     );
   } else if (st === 'turn') {
@@ -732,7 +736,7 @@ export function taskCard(run, act) {
       h(
         'dl',
         { class: 'sx-kv is-split', 'data-done-rows': '' },
-        kvPair('작성일', dayText(run.writeDate)),
+        run.cert?.portal === 'gov24' ? kvPair('발급처', portalOf(run)) : kvPair('작성일', dayText(run.writeDate)),
         r.approvalNo ? [h('dt', {}, run.cert ? '접수번호' : '승인번호'), h('dd', {}, h('span', { class: 'sx-val sx-id', 'data-approval-no': '' }, r.approvalNo))] : null,
         run.cert ? null : [h('dt', {}, '받는 이메일'), h('dd', { 'data-done-mail': mail }, DONE_MAIL_TEXT[mail])],
         run.cert || !won(run.total) ? null : [h('dt', {}, '합계'), h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(run.total)))],
@@ -764,20 +768,22 @@ export function taskCard(run, act) {
         '확인되기 전에는 이 건을 다시 발급하지 않아요.',
         run.attest?.note ? h('p', { class: 'sx-meta', 'data-attest': run.attest.state }, run.attest.note) : null,
       ),
-      h('div', { class: 'sx-actions' }, btn('홈택스에서 직접 확인', () => act.open(run.id), 'sx-btn-primary', { 'data-act': 'check-list' })),
+      h('div', { class: 'sx-actions' }, btn(`${portalOf(run)}에서 직접 확인`, () => act.open(run.id), 'sx-btn-primary', { 'data-act': 'check-list' })),
     );
   } else if (st === 'attention') {
     fold(card, run, act, stepLine(now, false));
     card.append(
       todoLine(run.stoppedNote || '확인이 필요해요.'),
-      run.maintenance
+      run.endCode === 'cert.already_issued_today'
+        ? h('div', { class: 'sx-actions' }, btn('문서함 보기', () => act.go('docs'), 'sx-btn-primary', { 'data-act': 'go-docs' }))
+        : run.maintenance
         ? run.maintenance.restartedAs
           ? line('같은 내용으로 다시 시작했어요. 아래 새 카드에서 이어져요.', true)
           : run.maintenance.until
             ? h('div', { class: 'sx-meta', 'data-maintenance': 'auto' }, `${run.maintenance.until} 지나면 자동으로 다시 시작해요`)
             : h('div', { class: 'sx-actions', 'data-maintenance': 'manual' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'maintenance-restart' }))
         : run.handoffEnd
-        ? h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'handoff-again' }), btn('홈택스에서 직접 발급', () => act.open(run.id), '', { 'data-act': 'handoff-manual' }))
+        ? h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'handoff-again' }), btn(`${portalOf(run)}에서 직접 발급`, () => act.open(run.id), '', { 'data-act': 'handoff-manual' }))
         : run.redo && !run.retry
           ? h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'redo' }))
           : null,
@@ -979,7 +985,7 @@ const DONE_MAIL_TEXT = { sent: '보냈어요', none: '보내지 않았어요' };
 const mailState = (run) => (run.result.mailTo ? 'sent' : 'none');
 
 export function whereRows(run) {
-  if (run.cert) return [['홈택스', `${run.cert.name} 1건 발급`], ['보관', '이 PC 문서함'], modelRow(run.sent), serverRow(run.sent)];
+  if (run.cert) return [[portalOf(run), `${run.cert.name} 1건 발급`], ['보관', '이 PC 문서함'], modelRow(run.sent), serverRow(run.sent)];
   const to = run.result.mailTo;
   const mail = to ? ['메일', to] : null;
   return [['홈택스', '전자세금계산서 1건 발급'], mail, ['보관', '이 PC 문서함'], modelRow(run.sent), serverRow(run.sent)];
@@ -1056,15 +1062,16 @@ const parseUrl = (raw) => {
   const rest = i < 0 ? '' : url.slice(i);
   return { secure: !!host && !/^(127\.0\.0\.1|localhost)(:|$)/.test(host), host, rest: rest === '/' ? '' : rest };
 };
-export function browserTabTitle(url) {
+export function browserTabTitle(url, portal = '홈택스') {
   const { host } = parseUrl(url ?? '');
   if (/(^|\.)hometax\.go\.kr$/.test(host)) return '국세청 홈택스';
-  if (/^(127\.0\.0\.1|localhost)(:|$)/.test(host)) return '홈택스(시험 페이지)';
-  return host || '홈택스';
+  if (/(^|\.)gov\.kr$/.test(host)) return '정부24';
+  if (/^(127\.0\.0\.1|localhost)(:|$)/.test(host)) return `${portal}(시험 페이지)`;
+  return host || portal;
 }
-export function browserUrlParts(url) {
+export function browserUrlParts(url, portal) {
   const u = parseUrl(url ?? '');
-  return [u.host && u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, browserTabTitle(url))];
+  return [u.host && u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, browserTabTitle(url, portal))];
 }
 export function browserPane(run, url, big, act) {
   if (!BROWSER_STATUSES.includes(run.status) && !run.starting) return null;
@@ -1075,11 +1082,11 @@ export function browserPane(run, url, big, act) {
     h(
       'div',
       { class: 'bp-bar' },
-      h('div', { class: 'bp-url', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 사이트', title: url || '' }, ...browserUrlParts(url)),
+      h('div', { class: 'bp-url', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 사이트', title: url || '' }, ...browserUrlParts(url, portalOf(run))),
       h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면을 직접 눌러 조작할 수 있어요. 인증서 비밀번호는 앱의 비밀번호 창에서 받아요.' }, '여는 중'),
       h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand')),
     ),
-    h('div', { class: 'run-screen', 'data-run-screen': run.id }, h('p', { class: 'sx-meta bp-wait' }, h('i', { class: 'bp-wait-dot', 'aria-hidden': 'true' }), '홈택스 여는 중')),
+    h('div', { class: 'run-screen', 'data-run-screen': run.id }, h('p', { class: 'sx-meta bp-wait' }, h('i', { class: 'bp-wait-dot', 'aria-hidden': 'true' }), `${portalOf(run)} 여는 중`)),
   );
 }
 

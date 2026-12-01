@@ -157,7 +157,7 @@ describe('핸드오프로 끝남(end status handoff, 재개 불가)', () => {
     const r = runs.get(d.id)!;
     assert.deepEqual([r.status, r.handoffEnd, r.stoppedNote], ['attention', true, `${HANDOFF_END_NOTE} ${HANDOFF_END_NEXT}`]);
     const v = read('static/shell/shell-views.js');
-    assert.match(v, /btn\('다시 준비', \(\) => act\.redraft\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'handoff-again' \}\), btn\('홈택스에서 직접 발급', \(\) => act\.open\(run\.id\), '', \{ 'data-act': 'handoff-manual' \}\)/);
+    assert.match(v, /btn\('다시 준비', \(\) => act\.redraft\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'handoff-again' \}\), btn\(`\$\{portalOf\(run\)\}에서 직접 발급`, \(\) => act\.open\(run\.id\), '', \{ 'data-act': 'handoff-manual' \}\)/);
   });
   it('알려진 코드면 그 문구 + 다음 할 일', async () => {
     const { host, runs } = make([A]);

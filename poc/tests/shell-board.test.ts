@@ -234,8 +234,9 @@ describe('M4-2 3부: InDoubt·핸드오프 화면(08 §11, D03 HandedOff)', () =
     const src = views();
     const body = branch(src, "} else if (st === 'turn' && run.handoff) {", "} else if (st === 'turn') {");
     const acts = [...new Set([...body.matchAll(/act\.([a-zA-Z]+)\(/g)].map((m) => m[1]))].sort();
-    assert.deepEqual(acts, ['manualDone', 'resume', 'retryCert', 'simpleDone', 'stop']);
+    assert.deepEqual(acts, ['manualDone', 'resume', 'retryCert', 'simpleDone', 'simpleForm', 'stop']);
     assert.match(body, /btn\('인증서로 다시 시도', \(\) => act\.retryCert\(run\.id\)/);
+    assert.match(body, /run\.cert\?\.portal === 'gov24' \? null : run\.handoff\.code === 'login\.simple_auth'/, '정부24 건에는 [인증서로 다시 시도]가 없다');
     assert.match(body, /run\.handoff\.code === 'login\.simple_sent' \? btn\('승인했어요', \(\) => act\.simpleDone\(run\.id\)/);
     assert.match(body, /showBrowserBtn\(run, act\)/, '사람 차례 카드에는 [홈택스 창 보기]'); 
     assert.match(body, /: kind === 'login' \? btn\(run\.handoff\.code === 'login\.simple_auth' \? '간편인증 마치고 이어서' : '이어서'/);

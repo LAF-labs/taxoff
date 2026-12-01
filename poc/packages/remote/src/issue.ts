@@ -52,8 +52,8 @@ export function issueCmd(cmdId: string, r: PhoneIssueRequest): CmdRunBody {
   return { cmdId, playbookId: ISSUE_PLAYBOOK, inputs: issueInputs(r) };
 }
 
-/** 홈택스 증명서 플레이북(hometax.cert.*, ADR-074 결정 3). inputs는 그 서류의 사용 용도, 제출처, 주민번호 공개와 서류별 칸이다. */
-export const CERT_PLAYBOOK = /^hometax\.cert\.[a-z_]{2,40}$/;
+/** 증명서 플레이북: 홈택스(hometax.cert.*, ADR-074 결정 3)와 정부24(gov24.<분류>.<서류>, ADR-078). inputs는 그 서류가 고르는 칸이다(정부24 등본은 없음). */
+export const CERT_PLAYBOOK = /^(?:hometax\.cert\.[a-z_]{2,40}|gov24\.[a-z_]{2,20}\.[a-z_]{2,20})$/;
 
 export interface PhoneCertRequest {
   playbookId: string;

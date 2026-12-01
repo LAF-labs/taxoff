@@ -55,7 +55,7 @@ import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, empt
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
@@ -133,6 +133,7 @@ const FILES: Record<string, string> = {
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
   '/shell-g24.js': 'text/javascript',
+  '/shell-simple.js': 'text/javascript',
   '/shell-onboarding.js': 'text/javascript',
   '/shell-account.js': 'text/javascript',
   '/shell-biz.js': 'text/javascript',
@@ -356,7 +357,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
   const listDocs = async () => {
@@ -2258,12 +2259,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const last = rows.find((x) => x.documentId === newest)?.certInputs;
     const base = certInputsFor(def, '', kstToday(Date.now()));
     return {
-      purpose: last?.purpose && def.purposes.includes(last.purpose) ? last.purpose : base.purpose!,
-      submitTo: last?.submitTo && def.submitTo.includes(last.submitTo) ? last.submitTo : base.submitTo!,
+      purpose: last?.purpose && def.picks?.purposes.includes(last.purpose) ? last.purpose : base.purpose!,
+      submitTo: last?.submitTo && def.picks?.submitTo.includes(last.submitTo) ? last.submitTo : base.submitTo!,
     };
   };
   const setRefresh = async (code: string, on: boolean) => {
-    if (!certDocByCode(code)) throw new Error('cert.unknown_doc');
+    if (certDocByCode(code)?.portal !== 'hometax') throw new Error('cert.unknown_doc');
     const rest = refreshList.filter((x) => x.code !== code);
     await saveRefresh(on ? [...rest, { code, ...(await lastCertInputs(code)) }] : rest);
     log.event('main.doc_refresh_set', { code, on });
@@ -2387,7 +2388,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (profile === 'business' && local.cert) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
       const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
       if (packFor) return { kind: 'pack', pack: await pack.make(packFor), via: 'l0', note: null, sent: [] };
-      const g24Ask = local.intent === 'resident_copy' || local.intent === 'resident_abstract';
+      const g24Ask = local.intent === 'resident_abstract';
       if (profile === 'business' && (!fixture || opts.agent) && !g24Ask) {
         if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
         if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
@@ -2506,6 +2507,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'run.simpleDone': (p) => {
       needGesture(3_000);
       return runs.simpleAuth(String(p.id), 'complete');
+    },
+    'run.simpleRequest': (p) => {
+      needGesture(3_000);
+      return runs.simpleAuth(String(p.id), 'request', { provider: String(p.provider), name: String(p.name), birth: String(p.birth), phone: String(p.phone), ...(p.carrier ? { carrier: String(p.carrier) } : {}) });
     },
     'run.resume': (p) => {
       needGesture(3_000);
@@ -3299,7 +3304,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         label: '도구',
         submenu: [
           { id: 'rehearsal', label: '홈택스 예행(발급 안 함)', click: () => void rehearse() },
-          { label: '민원증명 예행(발급 안 함)', submenu: CERT_DOCS_SHOWN.map((d) => ({ id: `certRehearsal.${d.code}`, label: d.label, click: () => void certRehearse(d) })) },
+          { label: '민원증명 예행(발급 안 함)', submenu: CERT_DOCS_SHOWN.filter((d) => d.portal === 'hometax').map((d) => ({ id: `certRehearsal.${d.code}`, label: d.label, click: () => void certRehearse(d) })) },
           { id: 'rehearsalStop', label: '예행 중지', click: () => stopRehearsals() },
         ],
       },

@@ -173,7 +173,7 @@ describe('멈춤 문구에 내부 코드가 보이지 않는다', () => {
     for (const [k, v] of Object.entries(CERT_NOTE)) assert.ok(!/[a-z]+[._][a-z]/.test(v), `${k}: 민원증명 문구에 코드 모양이 있다 → ${v}`);
     assert.ok(!/[a-z_]+\.[a-z_]+|\(/.test(UNKNOWN_STOP_NOTE));
     const src = fs.readFileSync(new URL('../apps/desktop/src/shell-runs.ts', import.meta.url), 'utf8');
-    assert.match(src, /const note = \(code\?: string, r\?: RunView\) => \(code && \(\(r\?\.cert && CERT_NOTE\[code\]\) \|\| NOTE\[code\]\)\) \|\| UNKNOWN_STOP_NOTE;/);
+    assert.match(src, /const note = \(code\?: string, r\?: RunView\) => portalText\(r, \(code && \(\(r\?\.cert\?\.portal === 'gov24' && GOV24_NOTE\[code\]\) \|\| \(r\?\.cert && CERT_NOTE\[code\]\) \|\| NOTE\[code\]\)\) \|\| UNKNOWN_STOP_NOTE\);/);
     assert.doesNotMatch(src, /멈췄어요\(\$\{code\}\)/);
   });
 });

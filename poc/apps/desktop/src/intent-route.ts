@@ -52,10 +52,10 @@ export function routed(r: IntentRoute, local: Parsed): Routed {
   const note = r.adviceMentioned ? CHAT_ADVICE_TEXT : null;
   const p = r.playbook;
   if (p === 'hometax.invoice.issue') return { parsed: { ...local, intent: 'invoice' }, note };
-  if (p === 'gov24.resident.copy') return { parsed: { ...local, intent: local.intent === 'resident_abstract' ? 'resident_abstract' : 'resident_copy' }, note };
+  if (p === 'gov24.resident.copy') return { parsed: local.intent === 'resident_abstract' ? { ...local, intent: 'resident_abstract' } : { ...local, intent: 'cert', cert: 'G-01' }, note };
   if (CERT.includes(p)) return { parsed: { ...local, intent: 'cert', cert: local.cert ?? CERT_CODE[p] ?? null }, note };
   const soon = SOON[p];
-  return soon ? { say: `${soon}${fixJosa(soon, '은')} 곧 이 대화에서 열 수 있어요. 지금은 세금계산서 발급, 홈택스 증명서(사업자등록증명/납세증명서 등) 발급, 정부24 직접 발급 안내를 할 수 있어요.`, note: null } : { parsed: { ...local, intent: 'other' }, note };
+  return soon ? { say: `${soon}${fixJosa(soon, '은')} 곧 이 대화에서 열 수 있어요. 지금은 세금계산서 발급, 홈택스 증명서(사업자등록증명/납세증명서 등) 발급, 주민등록표 등본 발급을 할 수 있어요.`, note: null } : { parsed: { ...local, intent: 'other' }, note };
 }
 
 export interface IntentResolver {
