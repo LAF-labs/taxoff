@@ -22,7 +22,7 @@ export const CE: readonly Ce[] = [
   { id: 'CE-13', what: 'expectConfirm: ".*"', rule: 'V-24', staticTests: ['tests/core-validate.test.ts > CE-13 expectConfirm'], runtime: '대화상자 정책이 문구 불일치 확인창을 누르지 않는다 — M2-4' },
   { id: 'CE-14', what: '조회 하위 플레이북의 decide', rule: 'V-22', staticTests: ['tests/core-validate.test.ts > CE-14 조회 하위 플레이북'], runtime: 'verify가 부르는 조회 실행기에서 decide·커밋 타깃 클릭이 거부 — M2-3' },
   { id: 'CE-15', what: '핫픽스의 commits:true 항목·랜드마크 항목 변경', rule: 'SV-01·적격 조건·R-A1·R-A2', staticTests: ['tests/core-selector-ci.test.ts > CE-15 commits:true 항목', 'tests/core-selector-ci.test.ts > CE-15 비커밋 항목 후보를 발급 버튼'], runtime: 'Actuator 커밋 그림자(R-A1·R-A2)가 핫픽스 적용 뒤에도 비커밋 스텝의 커밋 요소 클릭을 막는다 — M2-4' },
-  { id: 'CE-16', what: '정책 gov24: auto', rule: '내장 상한 PORTAL_MODE_CEILING', staticTests: [], runtime: '정책 로더가 서명된 정책의 portalMode를 내장 상한으로 접고 gov24 자동화를 시작하지 않는다 — M1-4 뒷절반(정책 로더)·M2-4' },
+  { id: 'CE-16', what: '정책 sminfo: auto', rule: '내장 상한 PORTAL_MODE_CEILING', staticTests: [], runtime: '정책 로더가 서명된 정책의 portalMode를 내장 상한으로 접고 gov24 자동화를 시작하지 않는다 — M1-4 뒷절반(정책 로더)·M2-4' },
 ];
 
 describe('M5-1 게이트 우회 CE-7~16: 정적 반쪽 시험이 있다', () => {
@@ -38,19 +38,20 @@ describe('M5-1 게이트 우회 CE-7~16: 정적 반쪽 시험이 있다', () => 
 });
 
 describe('M5-1 게이트 우회 CE-16: 내장 상한(앱 업데이트로만 바뀐다)', () => {
-  it('gov24는 postprocess·캡차 중계 disabled_until_permission, hometax만 auto(정부24 자동화 금지)', () => {
-    assert.equal(PORTAL_MODE_CEILING.gov24, 'postprocess');
+  it('자동 상한은 hometax와 gov24뿐(ADR-078), 정부24 캡차 중계는 계속 disabled_until_permission, 나머지 포털은 postprocess', () => {
+    assert.equal(PORTAL_MODE_CEILING.gov24, 'auto');
+    assert.equal(PORTAL_MODE_CEILING.sminfo, 'postprocess');
     assert.equal(CAPTCHA_RELAY_CEILING.gov24, 'disabled_until_permission');
     const auto = Object.entries(PORTAL_MODE_CEILING).filter(([, m]) => MODE_ORDER[m] >= MODE_ORDER.auto).map(([p]) => p);
-    assert.deepEqual(auto, ['hometax']);
+    assert.deepEqual(auto, ['hometax', 'gov24']);
   });
 
   it('상한 표는 얼어 있어 런타임에 고칠 수 없다', () => {
     assert.ok(Object.isFrozen(PORTAL_MODE_CEILING) && Object.isFrozen(CAPTCHA_RELAY_CEILING));
     assert.throws(() => {
-      (PORTAL_MODE_CEILING as Record<string, string>).gov24 = 'auto';
+      (PORTAL_MODE_CEILING as Record<string, string>).sminfo = 'auto';
     }, TypeError);
-    assert.equal(PORTAL_MODE_CEILING.gov24, 'postprocess');
+    assert.equal(PORTAL_MODE_CEILING.sminfo, 'postprocess');
   });
 });
 
