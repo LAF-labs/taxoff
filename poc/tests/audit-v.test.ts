@@ -13,14 +13,18 @@ import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
 import {
   buildChromeArgs,
   checkSessionCommand,
+  HumanSecretVault,
   knownValueVariants,
+  MemoryItemStore,
   MemoryKeyStore,
+  MemoryWrapper,
   OneShotSecrets,
   Relay,
   removeCrashDumps,
   SECRET_ORIGINS,
   SecretOps,
   stripAuthHeaders,
+  UnavailableHello,
   Vault,
   type FillRequest,
   type SecretInputBind,
@@ -753,19 +757,48 @@ describe('audit-v V12 DB 키 get/create 분리', () => {
     }
   });
 
-  it('audit-v: first install creates and re-reads the key', async () => {
-    const b = await bareVault();
+  it('audit-v: first install creates the key under the lock key and re-reads it after a restart (ADR-080 decision 3)', async () => {
+    const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-auditv-'));
+    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() };
+    const keyStore = new MemoryKeyStore();
+    const start = () => {
+      const log = new FileEventLog(null, 'vault');
+      return new Vault({ paths: appPaths(root), log, keyStore, human: new HumanSecretVault({ backend, log }) });
+    };
     try {
-      const k = await b.vault.getDbKeyOnce();
+      const v = start();
+      const k = await v.getDbKeyOnce();
       assert.equal(k.length, 32);
-      assert.deepEqual([...(await b.keyStore.get('db-key', 32))!], [...k]);
-      await assert.rejects(b.vault.getDbKeyOnce(), /denied/, '기동당 1회는 그대로');
-      const again = new Vault({ paths: b.paths, log: b.log, keyStore: b.keyStore });
-      assert.deepEqual([...(await again.getDbKeyOnce())], [...k]);
+      assert.equal(await keyStore.get('db-key', 32), null, '키체인에 맨 키를 두지 않는다');
+      await assert.rejects(v.getDbKeyOnce(), /denied/, '기동당 1회는 그대로');
+      assert.deepEqual([...(await start().getDbKeyOnce())], [...k]);
     } finally {
-      await b.close();
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('audit-v: a key left in the keychain by an older build moves under the lock key and is deleted (ADR-080 decision 3)', async () => {
+    const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-auditv-'));
+    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() };
+    const keyStore = new MemoryKeyStore();
+    keyStore.set('db-key', new Uint8Array(32).fill(9));
+    await fs.mkdir(appPaths(root).db, { recursive: true });
+    await fs.writeFile(path.join(appPaths(root).db, 'db.sqlite'), 'encrypted');
+    const start = () => {
+      const log = new FileEventLog(null, 'vault');
+      return { log, v: new Vault({ paths: appPaths(root), log, keyStore, human: new HumanSecretVault({ backend, log }) }) };
+    };
+    try {
+      const a = start();
+      assert.deepEqual([...(await a.v.getDbKeyOnce())], new Array(32).fill(9));
+      assert.equal(await keyStore.get('db-key', 32), null);
+      assert.ok(a.log.lines.some((l) => l.includes('vault.dbkey_moved')));
+      assert.deepEqual([...(await start().v.getDbKeyOnce())], new Array(32).fill(9), '옮긴 뒤에도 같은 장부를 연다');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe('audit-v V13 비밀 종류↔칸 결박', () => {

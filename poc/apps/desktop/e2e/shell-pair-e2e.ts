@@ -84,6 +84,13 @@ function fakeCloud() {
       if (code !== '123456') throw fail('account.code_invalid');
       return { session: 'sxs1.fake', expiresInSec: 3600 };
     },
+    startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600 }),
+    redeemPass: async () => (calls.push('redeem'), { session: 'sxs1.fake', accountId: '00000000-0000-4000-8000-000000000001', created: true }),
+    putPassShare: async () => {},
+    deletePassShare: async () => {},
+    releasePass: async () => {
+      throw fail('net.not_in_e2e');
+    },
     logout: async () => {},
     refresh: async () => {
       throw fail('account.unauthorized');

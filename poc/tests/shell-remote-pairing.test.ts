@@ -45,8 +45,8 @@ describe('폰 연결: 룸 → QR → 6자리 → 대리 등록·목록·우편�
     const keys = softDesktopKeys();
     const acct = new DesktopAccount({ client: s.client, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'windows', deviceName: 'Windows PC', now: s.clock.now });
     await acct.init();
-    await acct.sendCode(EMAIL);
-    assert.equal((await acct.verify(s.mail.lastCode(EMAIL)!)).step, 'signed_in');
+    const login = await s.svc.verifyEmailCode((await s.svc.startEmailCode(EMAIL)).loginId, s.mail.lastCode(EMAIL)!);
+    assert.equal((await acct.signIn(login.session, login.accountId)).step, 'signed_in');
     const host = new PairingHost({
       account: s.client,
       relayHttp: relayHttp(),

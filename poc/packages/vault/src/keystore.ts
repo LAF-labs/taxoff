@@ -6,6 +6,7 @@ export interface KeyStore {
   get(name: string, bytes: number): Promise<Uint8Array | null>;
   create(name: string, bytes: number): Promise<Uint8Array>;
   put(name: string, value: Uint8Array): Promise<void>;
+  delete(name: string): Promise<void>;
 }
 
 export const KEYCHAIN_SERVICE = 'SovereignAX';
@@ -41,6 +42,10 @@ export class OsKeyStore implements KeyStore {
   async put(name: string, value: Uint8Array): Promise<void> {
     await (await this.entry(name)).setSecret(Uint8Array.from(value));
   }
+
+  async delete(name: string): Promise<void> {
+    await (await this.entry(name)).deleteCredential();
+  }
 }
 
 export class MemoryKeyStore implements KeyStore {
@@ -61,6 +66,10 @@ export class MemoryKeyStore implements KeyStore {
 
   async put(name: string, value: Uint8Array): Promise<void> {
     this.keys.set(name, Uint8Array.from(value));
+  }
+
+  async delete(name: string): Promise<void> {
+    this.keys.delete(name);
   }
 
   set(name: string, value: Uint8Array): void {

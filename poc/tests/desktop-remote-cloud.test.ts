@@ -56,6 +56,15 @@ import { ed25519Private, ed25519RawPublic } from '../services/shared/src/index.t
 
 const hex = () => randomBytes(32).toString('hex');
 
+/** 개발 스택의 mock PASS로 로그인한다(ADR-080). 이메일 앞부분을 이름으로 쓰니 같은 이메일은 같은 계정이다. */
+async function passLogin(account: CloudPorts['account'], origin: string, email: string): Promise<{ session: string; accountId: string }> {
+  const { passId, url } = await account.startPass();
+  const txn = url.slice(url.lastIndexOf('/') + 1);
+  const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, '') }).toString() });
+  assert.equal(back.status, 200);
+  return account.redeemPass(passId);
+}
+
 async function stack() {
   const front = http.createServer();
   await new Promise<void>((r) => front.listen(0, '127.0.0.1', r));
@@ -72,6 +81,8 @@ async function stack() {
       TOKEN_SIGNING_SEED: seed,
       ACCT_CLAIM_SIGNING_KEY: acctClaimSeed,
       KEY_ESCROW_KEY: randomBytes(32).toString('hex'),
+      PASS_PROVIDER: 'mock',
+      PASS_CI_KEY: hex(),
       CODE_MAC_KEY: hex(),
       ACCOUNT_PUBLIC_ORIGIN: origin,
       WEBAUTHN_RP_ID: '127.0.0.1',
@@ -275,6 +286,11 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
     const list = await initialDeviceList(aik, { deviceId: uuid4(), role: 'desktop', noisePub: x25519Keygen().publicKey, signPub: vd.publicKey, registeredAt: Date.now() });
     const args: Record<string, unknown[]> = {
       startEmailCode: ['a@example.com'],
+      startPass: [],
+      redeemPass: ['P'.repeat(43)],
+      putPassShare: [auth, 'A'.repeat(43)],
+      deletePassShare: [auth],
+      releasePass: [auth, { session: 'sxs1.s', Tx: 'A'.repeat(43) }],
       verifyEmailCode: ['L', '123456', true],
       logout: ['sxs1.s'],
       deviceList: ['sxs1.s'],
@@ -549,8 +565,8 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       });
       await acct.init();
       const login = async () => {
-        await acct.sendCode(email);
-        return acct.verify(s.mail.lastCode(email)!);
+        const { session, accountId } = await passLogin(account, s.origin, email);
+        return acct.signIn(session, accountId);
       };
       const mgr = () => new DeviceManager({ client: account, session: () => acct.device(), aik: async () => (await keys()).aik, dropPhone: async () => {} });
       const out: ShareOutItem[] = [];
@@ -579,9 +595,9 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       const b = await pc('집 PC');
       const bAikBefore = b64((await b.keys()).aik.publicKey);
       const v1 = await b.login();
-      assert.deepEqual([v1.step, v1.email, v1.linkCode], ['link_wait', email, undefined]);
+      assert.deepEqual([v1.step, v1.linkCode], ['link_wait', undefined]);
       assert.equal(await b.acct.linkPoll(), false, '쓰던 PC가 답하기 전');
-      await assert.rejects(b.acct.sendCode(email), /account_linking/);
+      await assert.rejects(b.acct.signIn('sxs1.x', uuid4()), /account_linking/);
 
       const [req] = await host.list();
       assert.deepEqual([req!.name, req!.platform, req!.stage, req!.triesLeft], ['집 PC', 'macos', 'new', null]);
@@ -610,7 +626,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       assert.equal(b.acct.view().step, 'link_confirm');
       assert.equal(b64((await b.keys()).aik.publicKey), bAikBefore, '확인 전에는 금고가 그대로다');
       const done = await b.acct.linkAccept();
-      assert.deepEqual([done.step, done.email, done.linkCode], ['signed_in', email, undefined]);
+      assert.deepEqual([done.step, done.linkCode], ['signed_in', undefined]);
       assert.equal(b.acct.identity!.aikPub, a.acct.identity!.aikPub);
       assert.equal(b64((await b.keys()).aik.publicKey), a.acct.identity!.aikPub, '새 PC 금고의 AIK = 계정 AIK');
       assert.ok(b.vlog.lines.some((l) => l.includes('vault.rk_imported')));
@@ -624,8 +640,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
 
       const bMgr = b.mgr();
       assert.deepEqual((await bMgr.list()).map((d) => [d.name, d.state, d.self, d.listed]), [['사무실 PC', 'active', false, true], ['집 PC', 'active', true, true]]);
-      const start = await account.startEmailCode(email);
-      const { session } = await account.verifyEmailCode(start.loginId, s.mail.lastCode(email)!);
+      const { session } = await passLogin(account, s.origin, email);
       const ph = { id: uuid4(), noise: x25519Keygen(), vd: softSigner(ed25519Keygen().secretKey, VD_PURPOSES) };
       const r = await fetch(`${s.origin}/v1/devices/enroll`, { method: 'POST', headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: ph.id, role: 'mobile', platform: 'ios', name: '폰', Sx: b64(ph.noise.publicKey), Vx: b64(ph.vd.publicKey) }) });
       assert.equal(r.status, 201);
@@ -746,8 +761,8 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       });
       await acct.init();
       const login = async () => {
-        await acct.sendCode(email);
-        return acct.verify(s.mail.lastCode(email)!);
+        const { session, accountId } = await passLogin(account, s.origin, email);
+        return acct.signIn(session, accountId);
       };
       const mgr = () => new DeviceManager({ client: account, session: () => acct.device(), aik: async () => (await keys()).aik, dropPhone: async () => {} });
       return { acct, keys, ks, vlog, events, login, mgr, dir, rekeyed };
@@ -762,7 +777,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
 
       const b = await pc('집 PC', email);
       const v = await b.login();
-      assert.deepEqual([v.step, v.email, v.linkCode], ['signed_in', email, undefined]);
+      assert.deepEqual([v.step, v.linkCode], ['signed_in', undefined]);
       assert.equal(b.acct.identity!.aikPub, a.acct.identity!.aikPub);
       assert.equal(b64((await b.keys()).aik.publicKey), a.acct.identity!.aikPub, '새 PC 금고의 AIK = 계정 AIK');
       assert.ok(b.vlog.lines.some((l) => l.includes('vault.rk_imported')));
@@ -787,8 +802,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       assert.equal((await other.login()).step, 'signed_in');
       const foreign = await (await other.keys()).link.sealRk(fromB64(st.pub), utf8(CTX.rkEscrow), escrowStoreAad(fromB64(a.acct.identity!.aikPub)));
       await assert.rejects(account.putKeyEscrow(aDev.auth, { enc: b64(foreign.enc), ct: b64(foreign.ct) }), { code: 'request.param_rejected' });
-      const start = await account.startEmailCode(email);
-      const { session } = await account.verifyEmailCode(start.loginId, s.mail.lastCode(email)!);
+      const { session } = await passLogin(account, s.origin, email);
       const bDev = b.acct.device()!;
       const kicked = await revokeDevice((await b.keys()).aik, bDev.deviceList, a.acct.identity!.deviceId);
       await assert.rejects(account.joinDevice(session, bDev.deviceId, kicked), { code: 'request.param_rejected' });
@@ -799,8 +813,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       assert.equal((await old.login()).step, 'signed_in');
       const oldAik = old.acct.identity!.aikPub;
       const oldId = old.acct.identity!.deviceId;
-      const lstart = await account.startEmailCode(lmail);
-      const ls = (await account.verifyEmailCode(lstart.loginId, s.mail.lastCode(lmail)!)).session;
+      const ls = (await passLogin(account, s.origin, lmail)).session;
       const ph = { id: uuid4(), noise: x25519Keygen(), key: ed25519Keygen() };
       const pr = await fetch(`${s.origin}/v1/devices/enroll`, { method: 'POST', headers: { authorization: `Bearer ${ls}`, 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: ph.id, role: 'mobile', platform: 'ios', name: '폰', Sx: b64(ph.noise.publicKey), Vx: b64(ph.key.publicKey) }) });
       assert.equal(pr.status, 201);
@@ -815,7 +828,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
       const reset = await fetch(`${s.origin}/v1/key-escrow/reset`, { method: 'POST', headers: { authorization: `Bearer ${ls}`, 'content-type': 'application/json' }, body: '{}' });
       assert.equal(reset.status, 404);
       const nv = await n.login();
-      assert.deepEqual([nv.step, nv.email], ['link_wait', lmail]);
+      assert.equal(nv.step, 'link_wait');
       assert.ok(n.events.includes('main.account_escrow:account.escrow_missing') && !n.events.includes('main.account_escrow:reset'));
       assert.equal((await account.deviceList(ls)).aikPub, oldAik, '이메일 로그인만으로는 계정 열쇠가 바뀌지 않는다');
       assert.notEqual((await account.devicesBySession(ls)).find((d) => d.deviceId === ph.id)!.state, 'revoked');

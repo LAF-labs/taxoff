@@ -1008,7 +1008,7 @@ export class Vault {
     const ks = this.opts.keyStore;
     const dbExists = fs.existsSync(path.join(this.opts.paths.db, 'db.sqlite'));
     try {
-      return await this.human.dbKey({ get: () => ks.get(DB_KEY_LEGACY, 32), name: DB_KEY_LEGACY }, () => (dbExists ? null : new Uint8Array(randomBytes(32))));
+      return await this.human.dbKey({ get: () => ks.get(DB_KEY_LEGACY, 32), delete: () => ks.delete(DB_KEY_LEGACY) }, () => (dbExists ? null : new Uint8Array(randomBytes(32))));
     } catch (e) {
       const m = (e as Error).message;
       if (m === 'vault.keystore_mismatch' || m === 'db.key_missing') this.opts.log.event(m === 'db.key_missing' ? 'vault.dbkey_missing' : 'vault.keystore_mismatch');

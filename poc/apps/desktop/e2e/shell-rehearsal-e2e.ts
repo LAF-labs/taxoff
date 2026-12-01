@@ -122,6 +122,11 @@ class FileKeyStore implements KeyStore {
   async put(name: string, value: Uint8Array): Promise<void> {
     writeFileSync(this.file, JSON.stringify({ ...this.load(), [name]: Buffer.from(value).toString('hex') }), { mode: 0o600 });
   }
+  async delete(name: string): Promise<void> {
+    const all = this.load();
+    delete all[name];
+    writeFileSync(this.file, JSON.stringify(all), { mode: 0o600 });
+  }
 }
 
 let fx: Awaited<ReturnType<typeof startH01Fixture>> | undefined;

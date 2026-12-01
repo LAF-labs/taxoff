@@ -113,7 +113,7 @@ export class HumanSecretVault implements SlotKeks {
   }
 
   /** 장부 키(ADR-080 결정 3). 잠금 열쇠 아래에 두고, 예전 판이 키체인에 그대로 둔 키는 처음 열 때 옮기고 지운다. */
-  async dbKey(legacy: { get(): Promise<Uint8Array | null>; name: string }, fresh: () => Uint8Array | null): Promise<Uint8Array> {
+  async dbKey(legacy: { get(): Promise<Uint8Array | null>; delete(): Promise<void> }, fresh: () => Uint8Array | null): Promise<Uint8Array> {
     const sealed = await this.b.items.get(DB_KEY_ITEM);
     if (sealed) return this.unwrap(sealed, DB_KEY_SLOT);
     const old = await legacy.get();
@@ -123,7 +123,7 @@ export class HumanSecretVault implements SlotKeks {
     const back = await this.unwrap((await this.b.items.get(DB_KEY_ITEM))!, DB_KEY_SLOT);
     if (Buffer.compare(Buffer.from(back), Buffer.from(key)) !== 0) throw new Error('vault.keystore_mismatch');
     if (old) {
-      await this.b.items.delete(legacy.name);
+      await legacy.delete();
       this.log.event('vault.dbkey_moved');
     }
     return key;
