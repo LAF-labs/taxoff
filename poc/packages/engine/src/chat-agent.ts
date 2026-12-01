@@ -79,8 +79,13 @@ export const CHAT_AGENT_DATE_TEXT = {
   date_future: '작성일은 앞날로 잡을 수 없어요. 오늘이나 지난 날 중 언제로 할까요?',
   date_closed: '그날이 든 기간의 부가세 신고 기한이 지나서 그 날짜로는 발급할 수 없어요. 세금계산서는 다음 달 10일까지 발급하고, 늦어도 1기는 7월 25일, 2기는 다음 해 1월 25일까지만 늦게 발급할 수 있어요. 언제로 할까요?',
 } as const;
-type DateRefusal = keyof typeof CHAT_AGENT_DATE_TEXT;
-const dateRefusal = (status: ToolStatus): DateRefusal | null => (status === 'date_future' || status === 'date_closed' || status === 'date_invalid' ? status : null);
+export const CHAT_AGENT_AMOUNT_TOO_LARGE_TEXT = '세금계산서 한 장에는 1조 원까지만 적을 수 있어요. 얼마로 할까요?';
+const REFUSAL_ASK: Partial<Record<ToolStatus, { ask: AgentAsk; text: string }>> = {
+  date_invalid: { ask: 'date', text: CHAT_AGENT_DATE_TEXT.date_invalid },
+  date_future: { ask: 'date', text: CHAT_AGENT_DATE_TEXT.date_future },
+  date_closed: { ask: 'date', text: CHAT_AGENT_DATE_TEXT.date_closed },
+  amount_too_large: { ask: 'amount', text: CHAT_AGENT_AMOUNT_TOO_LARGE_TEXT },
+};
 /** 엔진이 도구 결과로 턴을 닫을 때의 고정 문장(마지막 결과 status별). 없으면 CHAT_AGENT_NUMBER_TEXT. */
 export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   card_shown: '네, 세금계산서 준비할게요.',
@@ -121,7 +126,7 @@ const OLDEST_ASK = /늦게|오래\s*(?:된|못|안)|제일\s*오래|밀린|연�
 export const CHAT_AGENT_APPROVAL_TEXT = (ref: string): string => `가장 최근 건({${ref}.first.date})의 승인번호는 {${ref}.first.approvalNo}예요.`;
 const MANY_WORD: Record<string, number> = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
 const MANY_N = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)\\s?(?:장|건)';
-const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩|을|를)?\\s*(?:발급|발행|끊|떼|준비|만들)`, 'u');
+const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩|을|를)?\\s*(?:(?:세금)?계산서(?:를|을|로)?\\s*)?(?:발급|발행|끊|떼|준비|만들)`, 'u');
 const MANY_MAX = 10;
 /** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 수량("전단지 두 장")은 세지 않는다. 말하지 않았으면 1. */
 const saidCount = (text: string): number => {
@@ -137,11 +142,11 @@ const dateWords = (date: string, today: string): string => {
   const month = mo === 0 ? '이번 달' : mo === -1 ? '지난달' : `${-mo}달 전`;
   return `${month} ${d === new Date(Date.UTC(y, m, 0)).getUTCDate() ? '말일' : `${d}일`}`;
 };
-const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'gov24_guide']);
+const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'gov24_guide', 'amount_too_large']);
 const RETRY_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -633,7 +638,8 @@ export class ChatAgent {
       turn.pending = parsed.map(({ c, p }) => ({ callId: c.callId, tool: c.name as ChatAgentToolName, key: key(c), call: 'status' in p ? null : p, args: c.arguments as Record<string, unknown>, answer: 'status' in p ? p : null, ...(dupOf.has(c.callId) ? { dupOf: dupOf.get(c.callId)! } : {}) }));
       const calls = parsed.flatMap(({ c, p }) => ('status' in p || dupOf.has(c.callId) ? [] : [{ callId: c.callId, ...p }]));
       const many = saidCount(turn.user);
-      const one = first.size === 1 && !turn.cards.size && many > 1 && many <= MANY_MAX ? [...first.values()][0]! : null;
+      const only = first.size === 1 ? [...first.values()][0]! : null;
+      const one = only && !only.p.quantity && !turn.cards.size && many > 1 && many <= MANY_MAX ? only : null;
       const src = one && turn.pending.find((c) => c.callId === one.callId)!;
       for (let i = 2; one && src && i <= many; i++) {
         const callId = `${one.callId}#${i}`;
@@ -649,8 +655,8 @@ export class ChatAgent {
 
   private settle(s: Session, turn: Turn, last: ToolOutput, limit: boolean): AgentReply {
     const askOf = (o: ToolOutput): { ask: AgentAsk; text: string } | null => {
-      const date = dateRefusal(o.status);
-      if (date) return { ask: 'date', text: CHAT_AGENT_DATE_TEXT[date] };
+      const refused = REFUSAL_ASK[o.status];
+      if (refused) return refused;
       const ask = o.status === 'needs_input' && o.needs?.length ? o.needs[0]! : o.status === 'unknown_counterparty' ? 'counterparty' : o.status === 'no_such_draft' ? 'which_card' : null;
       return ask && { ask, text: CHAT_AGENT_ASK_TEXT[ask] };
     };
@@ -682,8 +688,8 @@ export class ChatAgent {
     }
     if (!round.length || !round.every((r) => CARD_CLOSE.has(r.o.status))) return null;
     const show = [...new Set(turn.made)].filter((r) => r.startsWith('d')).slice(-AGENT_SHOW_MAX);
-    const date = round.map((r) => dateRefusal(r.o.status)).find((x) => x);
-    if (date) return { kind: 'ask', text: CHAT_AGENT_DATE_TEXT[date], show, ask: 'date', filtered: 'closed' };
+    const refused = round.map((r) => REFUSAL_ASK[r.o.status]).find((x) => x);
+    if (refused) return { kind: 'ask', text: refused.text, show, ask: refused.ask, filtered: 'closed' };
     const ask = round.flatMap((r) => (r.o.status === 'needs_input' ? (r.o.needs ?? []) : []))[0] ?? null;
     if (ask) return { kind: 'ask', text: CHAT_AGENT_ASK_TEXT[ask], show, ask, filtered: 'closed' };
     if (round.some((r) => r.o.status === 'needs_input')) return null;
@@ -716,7 +722,7 @@ export class ChatAgent {
       : whats.length && whats.every(Boolean)
         ? `네, ${whats.join(', ')} 세금계산서${shown.length > 1 ? ' 차례로' : ''} 준비할게요.${note}`
         : `네, 세금계산서 ${shown.length}장 차례로 준비할게요.${note}`;
-    const oneOfMany = shown.length === 1 && !edited.length && saidCount(turn.user) > 1 ? ' 같은 내용은 한 번에 한 장만 준비해요.' : '';
+    const oneOfMany = shown.length === 1 && !edited.length && !shown[0]?.quantity && saidCount(turn.user) > 1 ? ' 같은 내용은 한 번에 한 장만 준비해요.' : '';
     const card = edited.length === 1 ? edited[0] : undefined;
     const changes = card?.changes ?? [];
     const when = card && changes.includes('writeDate') ? dateWords(card.writeDate, today) : null;

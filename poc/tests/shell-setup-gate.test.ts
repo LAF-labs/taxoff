@@ -40,9 +40,9 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.match(setupText('invoice', ['auth']), /공동인증서\/간편인증/);
     assert.doesNotMatch(setupText('invoice', ['auth']), /보안카드/);
     const ui = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');
-    const desc = ui.slice(ui.indexOf('const AUTH_DESC = {'), ui.indexOf('};', ui.indexOf('const AUTH_DESC = {')));
-    assert.ok(!desc.includes('보안카드') && !desc.includes('발급 인증 미설정'), '설명 표에 없는 값이면 고르지 않은 것으로 그린다');
-    assert.match(ui, /desc \? auth : '발급 인증을 아직 고르지 않았어요'/);
+    const auths = ui.slice(ui.indexOf('const AUTHS = ['), ui.indexOf('];', ui.indexOf('const AUTHS = [')));
+    assert.ok(!auths.includes('보안카드') && !auths.includes('발급 인증 미설정'), '인증 목록에 없는 값이면 고르지 않은 것으로 그린다');
+    assert.match(ui, /known \? auth : '발급 인증을 아직 고르지 않았어요'/);
   });
   it('안내 문장은 빠진 것을 말한다, 버튼 이름', () => {
     assert.match(setupText('invoice', ['biz']), /^세금계산서를 발급하려면 먼저 사업자 정보\(사업자번호\)를 등록해 주세요/);
@@ -57,7 +57,7 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.equal(setupText('invoice', ['biz', 'chrome']), '세금계산서를 발급하려면 먼저 사업자 정보(사업자번호)를 등록해 주세요. Chrome도 설치해 주세요.');
     assert.match(setupText('cert', ['auth', 'chrome']), /^증명서를 발급하려면 .*인증.*Chrome도 설치해 주세요\.$/);
   });
-  it('Chrome(U6) 배선: 판의 할 일·첫 발급 요청·[발급하기]가 같은 점검, [다시 확인]은 chrome.check(읽기만, 판을 새로)', () => {
+  it('Chrome(U6) 배선: 판의 할 일·첫 발급 요청·[발급하기]가 같은 점검, 창으로 돌아오면 chrome.check(읽기만, 판을 새로)', () => {
     const src = fs.readFileSync(new URL('../apps/desktop/src/shell-app.ts', import.meta.url), 'utf8');
     assert.match(src, /const chromeReady = opts\.chromeReady \?\? \(\(\) => (?:embedded \|\| )?findInstalledChrome\(\) !== null\);/);
     assert.match(src, /new ShellRuns\(host, \{ [^}]*chromeReady, /);
@@ -70,7 +70,8 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.ok(check.includes('const ready = chromeReady();') && check.includes('pushBoard();') && !/host\.|needGesture|openExternal/.test(check), check);
     const shell = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');
     assert.match(shell, /if \(item === 'chrome'\) return chromeGuide\(\);/);
-    assert.match(shell, /const r = await call\('chrome\.check'\);/);
+    assert.match(shell, /window\.addEventListener\('focus', check\);/);
+    assert.match(shell, /await call\('chrome\.check'\)/);
     assert.ok(!/openExternal|window\.open|href:/.test(shell.slice(shell.indexOf('function chromeGuide'), shell.indexOf('async function reopenSetup'))));
   });
   it('배선: 두 경로(제품 모델·정규식) 모두 카드(interpret) 전에 setupGate, 렌더러는 kind setup → [사업자 등록 마치기] → onboarding.reopen', () => {

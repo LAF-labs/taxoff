@@ -301,6 +301,15 @@ export function pageTabs(tabs, on, onPick, ...right) {
   );
 }
 
+export function pageBack(label, onBack, title, ...right) {
+  return h(
+    'div',
+    { class: 'pg-tabs' },
+    h('div', { class: 'pg-tabs-l' }, h('button', { type: 'button', class: 'pg-back', 'data-act': 'back', onclick: onBack }, icon('chevronLeft'), label), h('span', { class: 'pg-tabs-t' }, title)),
+    right.some(Boolean) ? h('div', { class: 'pg-tabs-r' }, ...right) : null,
+  );
+}
+
 /** 달 넘기기(리포트 .rp-month와 같은 모양). prev, next는 { label, onclick }, 끝이면 null */
 export function monthStep(text, prev, next, act = 'month') {
   const step = (dir, o) =>
@@ -326,14 +335,16 @@ export function pageHero(title, pairs, ...acts) {
 /** 목록 묶음 머리: 굵은 이름, 오른쪽 개수, 아래 머리카락 선. 첫 묶음은 위 여백이 작다 */
 export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
 
-/** 목록 줄: 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값. 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
-export function listRow({ name, sub = [], end = null, on = false, onclick, attrs = {} }) {
+/** 목록 줄: 앞 표(있으면), 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값([값, 'attention'|'quiet']도 된다). 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
+export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {} }) {
   const parts = sub.filter(Boolean).flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)]);
+  const [endText, endTone] = Array.isArray(end) ? end : [end, null];
   return h(
     'button',
     { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
+    mark,
     h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), parts.length ? h('span', { class: 'pg-row-sub' }, ...parts) : null),
-    end === null ? null : h('span', { class: 'pg-row-end' }, end),
+    endText == null ? null : h('span', { class: endTone ? `pg-row-end is-${endTone}` : 'pg-row-end' }, endText),
   );
 }
 
@@ -363,8 +374,8 @@ const nowStep = (run) => runSteps(run).find((s) => s.state === 'now' || s.state 
 const line = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' : ''}` }, text);
 
 export const GESTURE_TEXT = '안전을 위해 직접 누른 것만 받아요. 한 번 더 눌러 주세요.';
-export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있어요. Chrome을 설치한 뒤 [발급하기]를 다시 눌러 주세요. 아직 아무것도 보내지 않았어요.';
-export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치한 뒤 [다시 확인]을 눌러 주세요.';
+export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있어요. 아직 아무것도 보내지 않았어요.';
+export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치해 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
 export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
@@ -373,6 +384,14 @@ export const dayText = (d) => {
   const y = Number(String(d).slice(0, 4));
   const md = `${Number(String(d).slice(5, 7))}월 ${Number(String(d).slice(8, 10))}일`;
   return y === Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date())) ? md : `${y}년 ${md}`;
+};
+export const clockText = (at) => {
+  const t = new Date(at);
+  return `${t.getHours() < 12 ? '오전' : '오후'} ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}`;
+};
+export const atText = (at) => {
+  const t = new Date(at);
+  return `${t.toDateString() === new Date().toDateString() ? '오늘' : `${t.getMonth() + 1}월 ${t.getDate()}일`} ${clockText(at)}`;
 };
 export const BIG_AMOUNT_TEXT = '평소보다 훨씬 큰 금액이에요. 금액이 맞는지 한 번 더 확인해 주세요.';
 export const DUP_TODAY_TEXT = '이미 오늘 같은 거래처/같은 금액으로 발급했어요. 한 번 더 발급하려는 게 맞는지 확인해 주세요.';
@@ -1153,10 +1172,12 @@ export function docCard(doc, today) {
 
 export function securityBox(st, ops, onOk) {
   const box = h('div', { class: 'sx-note is-attention onb-security', role: 'alert', 'data-security': st.state });
+  const recheck = () => (box.isConnected ? void ops.check().then((r) => r?.state && draw(r), () => {}) : window.removeEventListener('focus', recheck));
   const draw = (s) => {
     box.dataset.security = s.state;
     box.replaceChildren();
     if (s.state !== 'missing' && s.state !== 'stopped') {
+      window.removeEventListener('focus', recheck);
       box.remove();
       onOk?.(s);
       return;
@@ -1177,11 +1198,11 @@ export function securityBox(st, ops, onOk) {
         'div',
         { class: 'sx-note-body' },
         h('b', { class: 'sx-note-title' }, missing ? `홈택스 인증서 프로그램(${s.name})이 없어요` : `홈택스 인증서 프로그램(${s.name})이 꺼져 있어요`),
-        h('p', {}, missing ? '홈택스 로그인/서명에 필요해요. 홈택스 공식 설치 파일을 받아 설치한 뒤 [다시 확인]을 눌러 주세요.' : '이 프로그램을 켜야 홈택스가 이 PC의 인증서를 읽어요.'),
-        h('div', { class: 'sx-actions' }, main, btn('다시 확인', run(ops.check), main ? 'sx-btn-quiet' : 'sx-btn-primary', { 'data-act': 'security-check' })),
+        main ? h('div', { class: 'sx-actions' }, main) : null,
       ),
     );
   };
+  window.addEventListener('focus', recheck);
   draw(st);
   return box;
 }
