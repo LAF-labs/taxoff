@@ -369,7 +369,7 @@ export class Vault {
       const result = await this.dispatch(msg.method, msg.params ?? {});
       this.post(port, { t: 'rpc', id: msg.id, result });
     } catch (e) {
-      if (msg.method.startsWith('crypto.')) this.opts.log.event('vault.rpc_failed', { method: msg.method, port: kind, error: rpcErrorCode(e) });
+      if (msg.method.startsWith('crypto.') || msg.method.startsWith('lock.')) this.opts.log.event('vault.rpc_failed', { method: msg.method, port: kind, error: rpcErrorCode(e) });
       this.post(port, { t: 'rpc', id: msg.id, error: (e as Error).message.slice(0, 200) });
     }
   }

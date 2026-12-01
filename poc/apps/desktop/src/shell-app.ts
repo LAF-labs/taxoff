@@ -441,10 +441,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const prepareRate = new RateWindow(opts.preparePerMin ?? 6, 60_000);
   const openRate = new RateWindow(5, 60_000);
   const needGesture = (ms: number) => {
-    if (!gesture.within(performance.now(), ms)) throw new Error('gesture_required');
+    if (gesture.within(performance.now(), ms)) return;
+    log.event('main.gesture_required', { kind: 'gesture' });
+    throw new Error('gesture_required');
   };
   const needTyping = (ms: number) => {
-    if (!typing.within(performance.now(), ms)) throw new Error('gesture_required');
+    if (typing.within(performance.now(), ms)) return;
+    log.event('main.gesture_required', { kind: 'typing' });
+    throw new Error('gesture_required');
   };
 
   let browserAvailable = false;

@@ -24,7 +24,7 @@ export interface LockView {
   recovery: boolean;
   reset: boolean;
   busy: boolean;
-  wrong: 'code' | 'paused' | 'offline' | 'broken' | null;
+  wrong: 'code' | 'paused' | 'offline' | 'broken' | 'failed' | null;
   resent: boolean;
 }
 
@@ -113,6 +113,9 @@ type ControlResult = { ok?: boolean; reason?: string };
 
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+const STEP_AFTER_FAILURE: Partial<Record<LockStep, LockStep>> = { email_code: 'other', reset_code: 'reset' };
+const errorText = (e: unknown): string => String((e as Error | null)?.message ?? e).replace(/[^\w .:-]/g, '').slice(0, 80);
+
 export class LockHost {
   readonly #o: LockHostPorts;
   #s: VaultLockState | null = null;
@@ -180,7 +183,7 @@ export class LockHost {
       declinedUntil: s?.declinedUntil ?? 0,
       email: s?.email && bound ? cloud.email : null,
       recovery: !!s?.recovery && bound,
-      reset: !!cloud,
+      reset: bound,
       busy: this.#busy,
       wrong: this.#wrong,
       resent: this.#resent,
@@ -221,7 +224,7 @@ export class LockHost {
 
   /** 잠금 화면이 보일 때 한 번: 생체인식이 되면 바로 묻고, 안 되면 바로 폰에 보낸다. 취소하면 단추로 다시 연다. */
   async greet(): Promise<void> {
-    if (!this.locked || this.#asked || this.#busy || this.#o.visible?.() === false) return;
+    if (!this.locked || this.#step !== 'start' || this.#asked || this.#busy || this.#o.visible?.() === false) return;
     this.#asked = true;
     if (this.#localName()) await this.openLocal();
     else if (this.#phone()) await this.askPhone();
@@ -267,6 +270,13 @@ export class LockHost {
     this.#push();
     try {
       return await fn();
+    } catch (e) {
+      this.#o.log('main.lock_failed', { step: this.#step, error: errorText(e) });
+      this.#wrong = 'failed';
+      this.#step = STEP_AFTER_FAILURE[this.#step] ?? this.#step;
+      this.#emailId = null;
+      this.#resetId = null;
+      return null;
     } finally {
       this.#busy = false;
       await this.refresh().catch(() => this.#push());
@@ -509,8 +519,12 @@ export class LockHost {
         sealed = await cloud.finishEmail({ unlockId, code, Tx: tx });
       } catch (e) {
         const code = (e as { code?: string }).code ?? 'error';
-        this.#wrong = code === 'account.code_invalid' || code === 'account.code_locked' ? 'code' : 'offline';
         this.#o.log('main.lock_email', { step: 'verify', result: code });
+        this.#wrong = code === 'account.code_invalid' || code === 'account.code_locked' ? 'code' : 'offline';
+        if (code !== 'account.code_invalid') {
+          this.#emailId = null;
+          this.#step = 'other';
+        }
         return false;
       }
       return this.#openSealed(cloud, sealed);
@@ -554,7 +568,7 @@ export class LockHost {
 
   async startReset(): Promise<void> {
     const cloud = this.#o.cloud();
-    if (!cloud || !this.locked) return;
+    if (!this.#boundTo(cloud) || !this.locked) return;
     await this.#run(async () => {
       try {
         this.#resetId = (await cloud.startReset()).loginId;
@@ -573,7 +587,7 @@ export class LockHost {
   async finishReset(code: string): Promise<boolean> {
     const cloud = this.#o.cloud();
     const loginId = this.#resetId;
-    if (!cloud || !loginId || !this.locked || !/^\d{6}$/.test(code)) return false;
+    if (!this.#boundTo(cloud) || !loginId || !this.locked || !/^\d{6}$/.test(code)) return false;
     const r = await this.#run(async () => {
       this.#resent = false;
       let aikPub: string;
@@ -581,12 +595,16 @@ export class LockHost {
         aikPub = await cloud.finishReset(loginId, code);
       } catch (e) {
         const c = (e as { code?: string }).code ?? 'error';
-        this.#wrong = c === 'account.code_invalid' || c === 'account.code_locked' ? 'code' : 'offline';
         this.#o.log('main.lock_reset', { step: 'verify', result: c });
+        this.#wrong = c === 'account.code_invalid' || c === 'account.code_locked' ? 'code' : 'offline';
+        if (c !== 'account.code_invalid') {
+          this.#resetId = null;
+          this.#step = 'reset';
+        }
         return false;
       }
       this.#resetId = null;
-      const o = (await this.#o.control('lock.reset', { aikPub })) as ControlResult;
+      const o = (await this.#o.control('lock.reset', { aikPub, deviceId: cloud.deviceId })) as ControlResult;
       this.#o.log('main.lock_reset', { step: 'reset', result: o.ok ? 'ok' : (o.reason ?? 'error') });
       if (!o.ok) {
         this.#step = 'reset';
