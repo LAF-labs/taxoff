@@ -2376,6 +2376,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const text = String(p.text ?? '').slice(0, 2000);
+      if (p.retry !== true) keepChat('me', text);
       const t0 = performance.now();
       const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
       if (vatSaid) {
@@ -3118,8 +3119,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const answerRequest = handlers['request.send'];
   handlers['request.send'] = async (p) => {
     const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
-    keepChat('me', String(p.text ?? '').slice(0, 2000));
-    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    if (reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
     return reply;
   };
   const answerDoc = handlers['doc.request'];

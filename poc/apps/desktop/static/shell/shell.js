@@ -1028,14 +1028,14 @@ function reactTo(el, reaction) {
   el.append(h('span', { class: 'sx-react', role: 'img', 'aria-label': REACTION_LABEL[reaction] }, REACTION_EMOJI[reaction]));
 }
 
-async function ask(text, vat) {
+async function ask(text, vat, retry = false) {
   let r;
   state.sending = true;
   const waitEl = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': PROGRESS_TEXT.thinking, 'data-agent-progress': 'thinking' }, h('i'), h('i'), h('i'));
   state.waitEl = waitEl;
   const waitTimer = setTimeout(() => waitEl.isConnected || appendThread(waitEl), 180);
   try {
-    r = await call('request.send', { text, vat });
+    r = await call('request.send', { text, vat, retry });
   } catch (e) {
     toast(human(e));
     return;
@@ -1045,7 +1045,7 @@ async function ask(text, vat) {
     state.waitEl = null;
     state.sending = false;
   }
-  showReply(r, () => void ask(text, vat));
+  showReply(r, () => void ask(text, vat, true));
 }
 
 async function getDoc(name) {
