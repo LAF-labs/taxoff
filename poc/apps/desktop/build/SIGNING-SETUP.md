@@ -46,7 +46,7 @@
 - **Windows 러너에서만** 서명한다. electron-builder가 `Invoke-TrustedSigning` PowerShell 모듈로 서명하므로 macOS·Linux에서는 시크릿이 있어도 미서명 빌드가 된다(`signing_needs_windows_host`).
 - 명령: `pnpm install --frozen-lockfile` → `cd apps/desktop && pnpm package:win`. 시크릿 7개가 모두 있으면 `electron-builder.config.mjs`의 `signingFrom`이 서명을 켠다.
 - 순서: 퓨즈 → asar 무결성 리소스 → 서명(D11 §4). 서명 뒤에는 실행 파일을 고치지 않는다.
-- 산출물: 서명된 `SovereignAX-Setup-<ver>.exe`, `report.json`(sha512·sha256), `release-readiness.json`.
+- 산출물: 서명된 `TaxOff-Setup-<ver>.exe`, `report.json`(sha512·sha256), `release-readiness.json`.
 - 그다음 릴리스 절차(D12 §6, 레지스트리 API.md): CI가 sha512·크기로 `latest.json` 서명 대상만 만든다(서명 권한 없음) → 투명성 로그 선기록 → 릴리스 키 보유자가 하드웨어 토큰으로 서명 → `PUT /admin/v1/releases/{channel}`.
 
 ## 4. 베타 배포 조건(`release-readiness.json`이 `betaDistributable: true`)

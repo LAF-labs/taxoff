@@ -99,14 +99,14 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/sax-release-check.XXXXXX")
 trap 'hdiutil detach "$T/mnt" >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 mkdir -p "$T/mnt" "$T/from-dmg" "$T/from-zip"
 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$T/mnt" "$DMG" >/dev/null
-ditto "$T/mnt/SovereignAX.app" "$T/from-dmg/SovereignAX.app"
+ditto "$T/mnt/TaxOff.app" "$T/from-dmg/TaxOff.app"
 hdiutil detach "$T/mnt" >/dev/null
 ditto -x -k "$ZIP" "$T/from-zip"
 Q="0083;$(printf '%x' "$(date +%s)");Safari;"
 for from in from-dmg from-zip; do
-  app=$T/$from/SovereignAX.app
+  app=$T/$from/TaxOff.app
   xattr -w com.apple.quarantine "$Q" "$app"
-  archs=$(lipo -archs "$app/Contents/MacOS/SovereignAX")
+  archs=$(lipo -archs "$app/Contents/MacOS/TaxOff")
   [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]] || die "$from 앱이 universal이 아니다($archs)"
   codesign --verify --deep --strict "$app" || die "$from 앱 서명 확인 실패"
   team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')

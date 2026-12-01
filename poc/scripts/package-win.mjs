@@ -106,6 +106,7 @@ async function main() {
   const dirty = git('status', '--porcelain').length > 0;
   const buildInfo = {
     productName: identity.productName,
+    installDirName: identity.installDirName,
     version,
     channel: identity.channel,
     entry: identity.entry,
@@ -130,13 +131,13 @@ async function main() {
   }
   const targets = TARGET.os === 'darwin' ? builder.Platform.MAC.createTarget(['dmg', 'zip'], builder.Arch.universal) : builder.Platform.WINDOWS.createTarget('nsis', builder.Arch.x64);
   await builder.build({ projectDir: STAGE, targets, config, publish: 'never' });
-  const macCheck = signing.mode !== 'developer_id' ? null : signing.notarize ? notarizeDmg(signing) : verifySignedApp(signing);
+  const macCheck = signing.mode !== 'developer_id' ? null : signing.notarize ? notarizeDmg(signing, unpackedMacApp(identity)) : verifySignedApp(signing, unpackedMacApp(identity));
 
   const exe = fs.readdirSync(DIST).find((f) => f.endsWith(TARGET.os === 'darwin' ? '.dmg' : '.exe'));
   if (!exe) throw new Error(`설치본(${TARGET.os === 'darwin' ? '.dmg' : '.exe'})이 없다`);
   const exePath = path.join(DIST, exe);
   const bytes = fs.readFileSync(exePath);
-  const unpacked = TARGET.os === 'darwin' ? path.join(DIST, MAC_APP_DIR, `${identity.productName}.app`) : path.join(DIST, 'win-unpacked');
+  const unpacked = TARGET.os === 'darwin' ? unpackedMacApp(identity) : path.join(DIST, 'win-unpacked');
   const resources = TARGET.os === 'darwin' ? path.join(unpacked, 'Contents/Resources') : path.join(unpacked, 'resources');
   const asarPath = path.join(resources, 'app.asar');
   const libRequire = createRequire(createRequire(require.resolve('electron-builder')).resolve('app-builder-lib'));
@@ -196,8 +197,9 @@ async function main() {
   console.log(`보고서: ${rel(path.join(OUT, 'report.json'))}`);
 }
 
-function verifySignedApp(signing) {
-  const app = path.join(DIST, MAC_APP_DIR, 'SovereignAX.app');
+const unpackedMacApp = (identity) => path.join(DIST, MAC_APP_DIR, `${identity.productName}.app`);
+
+function verifySignedApp(signing, app) {
   capture('codesign', ['--verify', '--deep', '--strict', app]);
   const info = spawnSync('codesign', ['-dv', app], { encoding: 'utf8' }).stderr;
   const team = /TeamIdentifier=(\S+)/.exec(info)?.[1] ?? null;
@@ -206,11 +208,10 @@ function verifySignedApp(signing) {
   return { signing: 'developer_id', teamId: team, notarized: false, reason: signing.reason, codesignVerify: 'ok', hardenedRuntime: true };
 }
 
-function notarizeDmg(signing) {
+function notarizeDmg(signing, app) {
   const dmg = fs.readdirSync(DIST).find((f) => f.endsWith('.dmg'));
   if (!dmg) throw new Error('dmg가 없다');
   const file = path.join(DIST, dmg);
-  const app = path.join(DIST, MAC_APP_DIR, 'SovereignAX.app');
   capture('codesign', ['--sign', signing.fullName, '--timestamp', file]);
   const sub = JSON.parse(capture('xcrun', ['notarytool', 'submit', file, '--keychain-profile', signing.notaryProfile, '--wait', '--output-format', 'json']));
   if (sub.status !== 'Accepted') throw new Error(`dmg 공증 실패: ${sub.status} (제출 ID ${sub.id}, xcrun notarytool log ${sub.id} --keychain-profile ${signing.notaryProfile})`);

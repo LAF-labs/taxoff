@@ -1,9 +1,9 @@
 {
-  "$comment": "productName·installDirName은 설치 폴더·실행 파일 이름이라 정해지면 바꾸지 않는다(업데이트 경로가 바뀐다). displayName은 바로가기·프로그램 추가/제거에 보이는 이름이다. publisherName은 Artifact Signing 인증서 주체 CN과 정확히 같아야 한다(출시 전 고정, D11 §4).",
+  "$comment": "productName은 보이는 앱 이름이다(macOS 앱 묶음·메뉴 막대·dmg, Windows 실행 파일·설치 파일). installDirName은 바꾸지 않는다: Windows 설치 폴더, 패키지 이름(app.name)이고 Electron이 여기서 키체인 항목 '<app.name> Safe Storage'와 업데이트 임시 폴더 이름을 만든다. 데이터 폴더(@sax/platform APP_DIR_NAME)와 금고 키체인(@sax/vault KEYCHAIN_SERVICE), appId도 이름과 따로 고정이다. displayName은 Windows 바로가기·프로그램 추가/제거에 보이는 이름이다. publisherName은 Artifact Signing 인증서 주체 CN과 정확히 같아야 한다(출시 전 고정, D11 §4).",
   "appId": "com.laf.sovereignax",
-  "productName": "SovereignAX",
+  "productName": "TaxOff",
   "installDirName": "SovereignAX",
-  "displayName": "택스오프",
+  "displayName": "TaxOff",
   "description": "사장님 PC에서 홈택스 일을 대신하는 로컬 하네스",
   "companyName": "LAF",
   "copyright": "Copyright © 2026 LAF",
