@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { EventLog, PortLike } from '@sax/platform';
-import type { InboundMessage, RecoveryBind } from '../protocol.ts';
+import type { InboundMessage, LockWindowBind } from '../protocol.ts';
 import type { HumanSecretVault } from './human.ts';
-import type { UnlockFail, UnlockResult, UnlockScope } from './lockkey.ts';
+import { PIN_RE, type UnlockFail, type UnlockResult, type UnlockScope } from './lockkey.ts';
 import { newRecoveryCode, recoveryGroups, sealRecovery } from './recovery.ts';
 
 /**
@@ -32,7 +32,7 @@ export interface LockControlOptions {
   log: EventLog;
   aikPub: () => Promise<Uint8Array>;
   readRk: () => Promise<Uint8Array | null>;
-  emit: (name: 'vault.state' | 'lock.recovery', data: Record<string, unknown>) => void;
+  emit: (name: 'vault.state' | 'lock.recovery' | 'lock.pin', data: Record<string, unknown>) => void;
   now?: () => number;
 }
 
@@ -43,6 +43,7 @@ export class LockControl {
   private readonly now: () => number;
   private show: { reqId: string; code: string; rk: Uint8Array; blob: Uint8Array; shown: boolean; done: boolean; at: number } | null = null;
   private enter: { reqId: string; rkr: Uint8Array; at: number } | null = null;
+  private pin: { reqId: string; mode: 'pin_enter' | 'pin_create'; at: number } | null = null;
 
   constructor(o: LockControlOptions) {
     this.o = o;
@@ -146,6 +147,26 @@ export class LockControl {
         await this.settle(r);
         return r.ok ? { ok: true, scope: r.scope, nextShare: r.nextShare ? b64(r.nextShare) : null } : r;
       }
+      case 'lock.pinArm': {
+        if (p.mode !== 'enter' && p.mode !== 'create') throw new Error('bad_params');
+        if (p.mode === 'create' && !this.openScreen()) return { ok: false, reason: 'needs_open' };
+        const reqId = randomBytes(16).toString('hex');
+        this.pin = { reqId, mode: p.mode === 'create' ? 'pin_create' : 'pin_enter', at: this.now() };
+        return { ok: true, reqId };
+      }
+      case 'lock.passShare': {
+        if (!this.openScreen()) return { ok: false, reason: 'needs_open' };
+        return { ok: true, sp: b64(await this.lk.preparePass()) };
+      }
+      case 'lock.passCommit':
+        return { ok: await this.lk.commitPass() };
+      case 'lock.passBegin':
+        return { tx: b64(this.lk.passBegin()) };
+      case 'lock.passOpen': {
+        const r = await this.lk.unlockPassSealed(bytes(p.enc, 32, 32), bytes(p.ct, 48, 48));
+        await this.settle(r);
+        return r.ok ? { ok: true, scope: r.scope, nextShare: r.nextShare ? b64(r.nextShare) : null } : r;
+      }
       case 'lock.recoveryBegin':
         return this.recoveryBegin();
       case 'lock.recoveryCommit':
@@ -188,17 +209,27 @@ export class LockControl {
     this.show = null;
   }
 
-  hasRecovery(b: RecoveryBind): boolean {
+  hasWindow(b: LockWindowBind): boolean {
     const live = (x: { reqId: string; at: number } | null) => !!x && x.reqId === b.reqId && this.now() - x.at < RECOVERY_TTL_MS;
-    return b.mode === 'recovery_show' ? live(this.show) : live(this.enter);
+    if (b.mode === 'recovery_show') return live(this.show);
+    if (b.mode === 'recovery_enter') return live(this.enter);
+    return live(this.pin) && this.pin!.mode === b.mode;
   }
 
   /** 금고 창 하나와 주고받는다. 보여 주기 창은 코드를 한 번만 받는다. */
-  async onWindow(port: PortLike, b: RecoveryBind, msg: InboundMessage): Promise<void> {
+  async onWindow(port: PortLike, b: LockWindowBind, msg: InboundMessage): Promise<void> {
     if (msg?.t !== 'rpc') return;
     const reply = (result: unknown) => port.postMessage({ t: 'rpc', id: msg.id, result });
     const fail = (error: string) => port.postMessage({ t: 'rpc', id: msg.id, error });
-    if (!this.hasRecovery(b)) return fail('expired');
+    if (!this.hasWindow(b)) return fail('expired');
+    if (b.mode === 'pin_enter' || b.mode === 'pin_create') {
+      try {
+        return await this.onPinWindow(b, msg, reply, fail);
+      } catch (e) {
+        this.o.log.event('vault.pin_failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'unknown' });
+        return fail('failed');
+      }
+    }
     const s = this.show;
     if (b.mode === 'recovery_show' && s) {
       if (msg.method === 'recovery.show' && !s.shown) {
@@ -218,6 +249,27 @@ export class LockControl {
       const r = await this.settle(await this.lk.unlockRecoveryCode(code, e.rkr).catch(() => ({ ok: false as const, reason: 'wrong' as const })));
       if (r.ok) this.enter = null;
       return reply(r.ok ? { ok: true } : { ok: false, reason: r.reason });
+    }
+    return fail('denied');
+  }
+
+  private async onPinWindow(b: LockWindowBind, msg: Extract<InboundMessage, { t: 'rpc' }>, reply: (r: unknown) => void, fail: (e: string) => void): Promise<void> {
+    const pin = typeof msg.params?.pin === 'string' ? msg.params.pin.slice(0, 16) : '';
+    if (b.mode === 'pin_enter' && msg.method === 'pin.enter') {
+      const r = await this.settle(await this.lk.unlockPin(pin));
+      if (r.ok || r.reason === 'pin_blocked') this.pin = null;
+      if (!r.ok && r.reason === 'pin_blocked') this.o.emit('vault.state', { open: false, pinBlocked: true });
+      return reply(r.ok ? { ok: true } : { ok: false, reason: r.reason, pinLeft: r.pinLeft ?? 0 });
+    }
+    if (b.mode === 'pin_create' && msg.method === 'pin.create') {
+      const again = typeof msg.params?.again === 'string' ? msg.params.again.slice(0, 16) : '';
+      if (!PIN_RE.test(pin)) return reply({ ok: false, reason: 'bad_pin' });
+      if (pin !== again) return reply({ ok: false, reason: 'mismatch' });
+      if (!this.openScreen()) return reply({ ok: false, reason: 'needs_open' });
+      await this.lk.setPin(pin);
+      this.pin = null;
+      this.o.emit('lock.pin', { reqId: b.reqId, set: true });
+      return reply({ ok: true });
     }
     return fail('denied');
   }

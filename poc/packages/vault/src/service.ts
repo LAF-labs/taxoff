@@ -10,7 +10,7 @@ import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
   PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isProfileScope, isTypistKind, STORABLE_KINDS,
-  SESSION_EVENTS, CODEF_REQ_ID_RE, RECOVERY_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type RecoveryBind, type SecretKind, type StorableKind, type VaultEventName,
+  SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
@@ -70,15 +70,15 @@ export const rpcErrorCode = (e: unknown): string => {
 
 const needKey = (n: NeedLike): string => `${String(n.runId)}|${String(n.kind)}|${String(n.scope)}`;
 
-const isRecoveryBind = (b: SecretInputBind): b is RecoveryBind => b.mode === 'recovery_show' || b.mode === 'recovery_enter';
+const isLockWindowBind = (b: SecretInputBind): b is LockWindowBind => (LOCK_WINDOW_MODES as readonly string[]).includes(b.mode ?? '');
 
 /** secretInput 결속 검사(I-1). 맞으면 필요한 필드만 복사해 돌려준다. mode가 없으면 oneshot(PoC 호환). */
 export function parseSecretInputBind(b: unknown): SecretInputBind | null {
   if (!b || typeof b !== 'object') return null;
   const x = b as Record<string, unknown>;
-  if (x.mode === 'recovery_show' || x.mode === 'recovery_enter') {
-    if (typeof x.reqId !== 'string' || !RECOVERY_REQ_ID_RE.test(x.reqId) || x.scope !== undefined || x.runId !== undefined) return null;
-    return { mode: x.mode, reqId: x.reqId };
+  if ((LOCK_WINDOW_MODES as readonly unknown[]).includes(x.mode)) {
+    if (typeof x.reqId !== 'string' || !LOCK_WINDOW_REQ_ID_RE.test(x.reqId) || x.scope !== undefined || x.runId !== undefined) return null;
+    return { mode: x.mode as LockWindowBind['mode'], reqId: x.reqId };
   }
   if (!isProfileScope(x.scope)) return null;
   if (x.mode === 'store') {
@@ -223,9 +223,9 @@ export class Vault {
         this.opts.log.event('vault.secret_input_unbound');
         return;
       }
-      if (isRecoveryBind(b)) {
-        if (!this.lockCtl.hasRecovery(b)) {
-          this.opts.log.event('vault.secret_input_unrequested', { kind: 'recovery' });
+      if (isLockWindowBind(b)) {
+        if (!this.lockCtl.hasWindow(b)) {
+          this.opts.log.event('vault.secret_input_unrequested', { kind: b.mode });
           return;
         }
         port.onMessage((raw) => void this.lockCtl.onWindow(port, b, raw as InboundMessage));
@@ -287,7 +287,7 @@ export class Vault {
     }
   }
 
-  private onSecretInput(port: PortLike, bind: Exclude<SecretInputBind, RecoveryBind>, state: { used: boolean }, msg: InboundMessage): void {
+  private onSecretInput(port: PortLike, bind: Exclude<SecretInputBind, LockWindowBind>, state: { used: boolean }, msg: InboundMessage): void {
     if (msg?.t !== 'rpc') return;
     const p = msg.params ?? {};
     const bytes = p.bytes instanceof Uint8Array ? p.bytes : null;

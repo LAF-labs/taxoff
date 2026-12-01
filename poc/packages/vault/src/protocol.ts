@@ -37,6 +37,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'lock.phoneRequest', 'lock.phoneAnswer', 'lock.addPhone', 'lock.removePhone',
     'lock.emailShare', 'lock.emailCommit', 'lock.emailClear', 'lock.emailBegin', 'lock.emailOpen',
     'lock.recoveryBegin', 'lock.recoveryCommit', 'lock.recoveryArm',
+    'lock.pinArm', 'lock.passShare', 'lock.passCommit', 'lock.passBegin', 'lock.passOpen',
     'secret.list', 'secret.has', 'secret.forget',
     'npki.list',
     'codef.windowClosed',
@@ -45,7 +46,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'crypto.linkKey', 'crypto.rkSeal', 'crypto.rkImport',
     'crypto.shareKey', 'crypto.signShare',
   ],
-  secretInput: ['secret.provide', 'secret.store', 'recovery.show', 'recovery.done', 'recovery.enter'],
+  secretInput: ['secret.provide', 'secret.store', 'recovery.show', 'recovery.done', 'recovery.enter', 'pin.enter', 'pin.create'],
   browser: [],
 };
 
@@ -120,14 +121,17 @@ export type StoreBind = {
 export type CodefBind = { mode: 'codef'; reqId: string; scope: ProfileScope; field?: 'cert' | 'account' };
 
 /**
- * 복구 코드 금고 창 결속(ADR-061 결정 7, 8). 코드는 이 창에서만 보이고 main과 본체 렌더러는 보지 못한다.
- * - show: lock.recoveryBegin이 준 reqId. 창은 recovery.show로 코드를 받고 [다 적었어요]에 recovery.done을 보낸다.
- * - enter: lock.recoveryArm이 준 reqId. 창은 recovery.enter{code}를 보내고, 맞으면 금고가 열린다.
+ * 잠금 금고 창 결속(ADR-061 결정 7, 8, ADR-080 결정 2). 복구 코드와 PIN은 이 창에서만 오가고 main과 본체 렌더러는 보지 못한다.
+ * - recovery_show: lock.recoveryBegin이 준 reqId. 창은 recovery.show로 코드를 받고 [다 적었어요]에 recovery.done을 보낸다.
+ * - recovery_enter: lock.recoveryArm이 준 reqId. 창은 recovery.enter{code}를 보내고, 맞으면 금고가 열린다.
+ * - pin_enter: lock.pinArm이 준 reqId. 창은 pin.enter{pin}을 보내고, 맞으면 금고가 열린다. 틀리면 남은 횟수를 받는다.
+ * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 pin.create{pin, again}을 보낸다.
  */
-export type RecoveryBind = { mode: 'recovery_show' | 'recovery_enter'; reqId: string };
-export const RECOVERY_REQ_ID_RE = /^[0-9a-f]{32}$/;
+export type LockWindowBind = { mode: 'recovery_show' | 'recovery_enter' | 'pin_enter' | 'pin_create'; reqId: string };
+export const LOCK_WINDOW_MODES = ['recovery_show', 'recovery_enter', 'pin_enter', 'pin_create'] as const;
+export const LOCK_WINDOW_REQ_ID_RE = /^[0-9a-f]{32}$/;
 
-export type SecretInputBind = OneShotBind | StoreBind | CodefBind | RecoveryBind;
+export type SecretInputBind = OneShotBind | StoreBind | CodefBind | LockWindowBind;
 
 /** codef.seal 결속 요청 id(32 hex) */
 export const CODEF_REQ_ID_RE = /^[0-9a-f]{32}$/;
@@ -576,7 +580,7 @@ export const DOWNLOAD_ARM_TTL_MS = 60_000;
  */
 export type VaultEventName =
   | 'secret.needed' | 'secret.expired' | 'secret_window.refused' | 'secret_window.leak_suspected'
-  | 'commit.body_compared' | 'vault.state' | 'lock.recovery' | 'secret.suspect' | 'download.completed' | 'download.failed'
+  | 'commit.body_compared' | 'vault.state' | 'lock.recovery' | 'lock.pin' | 'secret.suspect' | 'download.completed' | 'download.failed'
   | 'screen.frame' | 'screen.paused'
   | 'browser.closed' | 'browser.launched'
   | 'vault.popup_expose_failed'
