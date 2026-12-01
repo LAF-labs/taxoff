@@ -60,7 +60,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED || env.INTERNAL_CALL_KEY === env.ACCT_CLAIM_SIGNING_KEY) fail('INTERNAL_CALL_KEY');
   if (env.KEY_ESCROW_KEY !== undefined && [env.TOKEN_SIGNING_SEED, env.ACCT_CLAIM_SIGNING_KEY, env.INTERNAL_CALL_KEY, env.CODE_MAC_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.KEY_ESCROW_KEY)) fail('KEY_ESCROW_KEY');
   const escrow = env.KEY_ESCROW_KEY !== undefined ? KeyEscrow.fromSeedHex(env.KEY_ESCROW_KEY) : undefined;
-  if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') fail('PASS_PROVIDER');
+  if ((env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') || (env.PASS_PROVIDER === 'mock' && env.NODE_ENV === 'production')) fail('PASS_PROVIDER');
   const passProvider = deps.pass ?? (env.PASS_PROVIDER === 'mock' ? new MockPassProvider() : undefined);
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (passProvider) {
