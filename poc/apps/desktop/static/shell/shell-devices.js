@@ -1,4 +1,4 @@
-import { btn, h, icon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { actions, modal as confirmModal } from './shell-ui.js';
 
 export const MAX_PER_ROLE = 3;
@@ -18,7 +18,7 @@ const ERR = {
   'account.keys_unavailable': '금고가 열려 있지 않아요. 앱을 다시 켠 뒤 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요.',
   run_active: '발급이 진행 중이라 지금은 끊을 수 없어요. 끝난 뒤에 해 주세요.',
-  gesture_required: '버튼을 다시 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
   busy: '처리 중이에요. 잠시 뒤에 다시 해 주세요.',
   'device.not_phone': '이 PC와 연결된 폰이 아니에요. 폰에서 [PC와 연결]로 다시 연결해 주세요.',
