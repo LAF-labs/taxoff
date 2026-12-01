@@ -1,7 +1,7 @@
 # ADR-080. 가입은 PASS와 PIN, 앱은 생체나 PIN으로 열고, 복구는 PASS로만. PC 주인은 한 명이고 로그인과 복구 길은 셋으로 줄인다
 
 - 상태: 채택. 방향은 대표 결정(2026-12-01 16:41), 세부(결정 2, 4, 5)는 같은 날 16:44 "모두 추천". PASS 대행 계약은 아직 없다(결정 8). 개정(같은 날 16:59, 17:02): PIN을 잊어도 같은 계정이면 모두 그대로 두고, 이메일은 없애 복구는 PASS로만 한다(결정 1, 3, 5).
-- 바꾸는 것: [ADR-038](ADR-038-email-password-login-auto-login.md)의 남은 부분(이메일 숫자가 주 로그인), [ADR-050](ADR-050-new-pc-email-login-key-escrow.md) 전체(서버 열쇠 보관), [ADR-061](ADR-061-passwordless-phone-unlock-server-holds-ciphertext.md) 결정 3~8(폰 풀기 키 Ux, 잠금 사본 체계, 이메일로 열기, 복구 코드, 잠금 초기화), [ADR-048](ADR-048-multi-device-three-pcs-three-phones.md) 결정 3과 5(새 PC 6자리 승인, 계정 공유 기록), [ADR-055](ADR-055-new-pc-record-transfer-one-time-key.md)(새 PC로 기록 옮기기), [ADR-016](ADR-016-account-trust-anchor-hardware-approval.md)의 AIK 서명 기기 목록, ADR-079 결정 6(다른 사람 폴더를 남김).
+- 바꾸는 것: [ADR-038](ADR-038-email-password-login-auto-login.md)의 남은 부분(이메일 숫자가 주 로그인), [ADR-050](ADR-050-new-pc-email-login-key-escrow.md) 전체(서버 열쇠 보관), [ADR-061](ADR-061-passwordless-phone-unlock-server-holds-ciphertext.md) 결정 3~8(폰 풀기 키 Ux, 잠금 사본 체계, 이메일로 열기, 복구 코드, 잠금 초기화), [ADR-048](ADR-048-multi-device-three-pcs-three-phones.md) 결정 3과 5(새 PC 6자리 승인, 계정 공유 기록), [ADR-055](ADR-055-new-pc-record-transfer-one-time-key.md)(새 PC로 기록 옮기기), [ADR-016](ADR-016-account-trust-anchor-hardware-approval.md)의 AIK 서명 기기 목록. [ADR-079](ADR-079-data-folder-per-account.md) 결정 1의 주인 표시는 이메일 대신 계정 ID로 적는다.
 - 그대로 두는 것: [ADR-052](ADR-052-phone-approval-px-enroll-gate-relay.md) 폰 발급 승인 키 Px, PC와 폰의 QR 연결(Noise), 발급 잠금(ADR-048 결정 7), [ADR-029](ADR-029-remote-recovery-data-minimization.md)의 "PASS는 계정만 되찾는다, 서버에는 CI의 HMAC만".
 - 근거 문서: 공개 출시 아키텍처 검토(2026-12-01, https://claude.ai/artifact/FhrF43zvaHTS5RzE2bY1nr).
 
@@ -64,9 +64,9 @@ PC 앱 처음 화면에서 차례로 한다.
 - 확인된 계정이 주인과 다르면 결정 6으로 간다.
 - PASS로 본인을 확인하면 그 계정의 다른 기기를 끊을 수 있다(잃어버린 PC와 폰). 끊으면 모든 기기에 알린다.
 
-### 6. 다른 계정이 로그인하면 이전 계정의 데이터를 지운다 (ADR-079 결정 6을 바꾼다)
+### 6. 다른 계정이 로그인하면 이전 계정의 데이터를 지운다 (ADR-079 결정 6의 화면과 순서)
 
-- ADR-079의 주인 표시(`userData/owner.json`)로 이전 주인을 안다. 다른 계정이 본인 확인을 마치면, 바로 지우지 않고 경고를 먼저 띄운다: "이 PC에 있던 다른 계정의 발급 기록, 문서, 대화가 모두 지워져요. 공동인증서는 남아요." [지우고 시작] / [취소].
+- ADR-079의 주인 표시(`userData/owner.json`, 이 ADR부터 계정 ID)로 이전 주인을 안다. 다른 계정이 PASS로 본인 확인을 마치면, 바로 지우지 않고 경고를 먼저 띄운다: "이 PC에 있던 다른 계정의 발급 기록, 문서, 대화가 모두 지워져요. 공동인증서는 남아요." [지우고 시작] / [취소].
 - 지우는 것: 그 폴더 전체(장부, 문서함 원본, 대화, 스테이징, 로그), 그 폴더의 키체인 항목 전부(장부 키, 잠금 사본, 기기 키, 갱신 토큰, 공동인증서 비밀번호 기억값, CODEF 값), Chrome 프로필(홈택스 로그인 쿠키). 쿠키와 비밀번호 기억값을 남기면 다음 사람이 이전 사람의 홈택스에 들어갈 수 있다.
 - 남기는 것: 공동인증서 파일(NPKI 폴더, 앱 밖). 앱 설치 파일.
 - 지운 뒤 이전 계정의 서버 기기 등록을 폐기한다(닿지 않으면 다음에 켤 때 다시 한다). 그 계정의 다른 기기에 알린다.
@@ -119,7 +119,7 @@ PC 앱 처음 화면에서 차례로 한다.
 ## 기각
 
 - PIN을 서버에서 확인: 서버가 털리면 100만 가지 PIN이 바로 풀린다. 서버에 PIN 자료가 남는다.
-- 다른 계정의 폴더를 남겨 두기(ADR-079 결정 6): 대표 결정으로 지운다. 공용 PC에 남의 자료가 쌓인다.
+- 다른 계정의 폴더를 남겨 두기(ADR-079 처음 판의 결정 6): 대표 결정으로 지운다. 공용 PC에 남의 자료가 쌓인다. ADR-079도 같은 날 고쳤다.
 - 새 PC에 이전 기록 넘기기(폰 QR이나 서버 보관): 열쇠를 넘기는 장치가 남고, 그 장치가 12-01까지의 사고 자리였다.
 - 장부 백업: 대표 결정으로 두지 않는다.
 - 출시 전 외부 암호 검토: 대표 결정으로 받지 않는다. 대신 길을 셋으로 줄인다.

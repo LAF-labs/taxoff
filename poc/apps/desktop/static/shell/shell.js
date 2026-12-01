@@ -2974,11 +2974,12 @@ function renderModal() {
     const view = { ...state.lock, login: lockNeedsLogin() };
     const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
-    const had = root.firstChild?.dataset?.lock;
+    const a = document.activeElement;
+    const focus = root.firstChild?.dataset?.lock !== state.lock.step || !a || a === document.body || root.contains(a);
     const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
-    if (had !== state.lock.step) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
+    if (focus) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
     return;
   }
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
