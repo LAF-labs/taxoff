@@ -9,9 +9,9 @@ import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
-import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
+import { CAP, isEmailShape, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
 import { PcMoveHost, type PcMoveBundle } from './pc-move.ts';
-import { appPaths, defaultAppRoot, FileEventLog } from '@sax/platform';
+import { activate, appPaths, defaultAppRoot, FileEventLog, profileOwner, rootForEmail, sameEmail, setProfileOwner } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
@@ -204,6 +204,8 @@ export interface ShellOptions {
   onboarding?: boolean;
   update?: UpdateWiring;
   remote?: RemoteWiring;
+  /** 계정마다 데이터 폴더를 따로 쓴다(profiles.ts). base는 예전 폴더, relaunch는 고른 폴더로 다시 켠다. */
+  profiles?: { base: string; relaunch: () => void };
   bankPick?: (kind: PickKind) => Promise<Uint8Array | null>;
   intent?: IntentResolver;
   chat?: ChatResponder;
@@ -1455,6 +1457,53 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
     return remoteKeys;
   };
+  const dataRoot = root ?? defaultAppRoot();
+  const accountClient = opts.remote?.cloud?.account ?? null;
+  const switchProfile = async (email: string, sendCode: boolean, why: 'other_owner' | 'claimed'): Promise<void> => {
+    const p = opts.profiles;
+    const client = accountClient;
+    if (!p || !client) throw new Error('profile_switch_unavailable');
+    const target = rootForEmail(p.base, email);
+    if (sendCode) {
+      const r = await client.startEmailCode(email);
+      const userData = appPaths(target).userData;
+      fsSync.mkdirSync(userData, { recursive: true, mode: 0o700 });
+      await new PendingCodeFile(userData).save({ email, loginId: r.loginId, expiresAt: Date.now() + r.expiresInSec * 1000 });
+    }
+    activate(p.base, target);
+    log.event('main.profile_switch', { why, code: sendCode ? 'sent' : 'none', to: profileOwner(target) ? 'owned' : 'new' });
+    p.relaunch();
+  };
+  const ownedByOther = (email: string): boolean => {
+    const owner = opts.profiles ? profileOwner(dataRoot) : null;
+    return !!owner && !sameEmail(owner.email, email);
+  };
+  const beforeEnroll = async (session: string, email: string): Promise<boolean> => {
+    if (!opts.profiles || !accountClient) return true;
+    if (ownedByOther(email)) {
+      await switchProfile(email, false, 'other_owner');
+      return false;
+    }
+    if (profileOwner(dataRoot)) return true;
+    const { pc } = await lockHost.binding();
+    if (!pc || (await accountClient.devicesBySession(session)).some((d) => d.deviceId === pc)) return true;
+    await switchProfile(email, false, 'claimed');
+    return false;
+  };
+  const settleOwner = async (): Promise<void> => {
+    const id = account.identity;
+    if (!opts.profiles || !id) return;
+    const owner = profileOwner(dataRoot);
+    const { pc, locked } = await lockHost.binding();
+    if (pc && pc !== id.deviceId) {
+      if (locked && (!owner || !sameEmail(owner.email, id.accountEmail))) {
+        await account.signOut();
+        log.event('main.profile_foreign_identity', { owner: owner ? 'other' : 'unknown' });
+      }
+      return;
+    }
+    if (!owner) setProfileOwner(dataRoot, { email: id.accountEmail });
+  };
   const account: DesktopAccount = new DesktopAccount({
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
     keys: keysOf,
@@ -1470,6 +1519,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     onRekey: () => void host.rpc('share.resend').catch(() => undefined),
     onEmailLogin: (session) => lockHost.openByLogin(session).catch(() => log.event('main.lock_email', { step: 'login', result: 'error' })),
+    beforeEnroll,
     log: (n, d) => log.event(n, d),
   });
   let linkTimer: ReturnType<typeof setInterval> | null = null;
@@ -1485,6 +1535,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const watchLink = <T extends AccountView>(v: T): T => {
     depositKey(v);
+    if (v.step === 'signed_in') void settleOwner().catch((e: Error) => log.event('main.profile_owner', { result: e.message.slice(0, 40) }));
     const dev = account.device();
     if (dev) void lockHost.identity(dev.deviceId);
     if (shouldStartPhones({ signedIn: !!account.device(), running: !!phoneLink })) {
@@ -1509,7 +1560,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return v;
   };
   let accountReady: Promise<unknown> | null = null;
-  const accountInit = () => (accountReady ??= account.init().then((v) => (depositKey(v), v)));
+  const accountInit = () =>
+    (accountReady ??= account.init().then(async () => {
+      await settleOwner().catch((e: Error) => log.event('main.profile_owner', { result: e.message.slice(0, 40) }));
+      const v = account.view();
+      depositKey(v);
+      return v;
+    }));
   let gwSeq = 0;
   let gwLog: Array<[number, string]> = [];
   const gwIssuedSince = (n: number) => gwLog.filter(([i]) => i > n).map(([, p]) => p);
@@ -2716,7 +2773,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'account.sendCode': async (p) => {
       needGesture(3_000);
       await accountInit();
-      return account.sendCode(String(p.email));
+      const email = String(p.email).trim();
+      if (isEmailShape(email) && ownedByOther(email)) {
+        await switchProfile(email, true, 'other_owner');
+        return account.view();
+      }
+      return account.sendCode(email);
     },
     'account.verify': async (p) => {
       needTyping(3_000);

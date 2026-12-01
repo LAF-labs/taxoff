@@ -147,6 +147,12 @@ export class LockHost {
     return !!s && s.guarded && !(s.open && s.scope === 'screen');
   }
 
+  /** 잠금 사본이 묶인 기기 번호와 지금 잠겨 있는지. */
+  async binding(): Promise<{ pc: string | null; locked: boolean }> {
+    await this.refresh();
+    return { pc: this.#s?.pc ?? null, locked: this.locked };
+  }
+
   /** 금고가 열려 있다(화면이든 폰이 맡긴 일이든). */
   get open(): boolean {
     return !!this.#s?.open;
