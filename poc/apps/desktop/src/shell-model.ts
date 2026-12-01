@@ -213,7 +213,7 @@ export function parseRegex(text: string, counterparties: Counterparty[]): Parsed
     ? 'cert'
     : /신고|세액\s*계산/.test(t)
       ? 'filing'
-      : /등본|초본|정부24/.test(t)
+      : /등본|초본/.test(t)
         ? /초본/.test(t) ? 'resident_abstract' : 'resident_copy'
         : /계산서/.test(t)
           ? 'invoice'

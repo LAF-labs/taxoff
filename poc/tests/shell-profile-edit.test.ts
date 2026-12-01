@@ -288,7 +288,7 @@ describe('배선(main·IPC·렌더러)', () => {
     assert.ok(biz.includes(`export const BIZ_NO_CHANGE_NOTE = '${BIZ_NO_CHANGE_NOTE}';`));
     assert.doesNotMatch(biz, /innerHTML/);
     assert.match(biz, /ctx\.call\('profile\.edit', \{ fields: \{ \.\.\.e\.values \}, \.\.\.\(confirmUnverified \? \{ confirmUnverified: true \} : \{\}\) \}\)/);
-    assert.match(biz, /btn\('맞습니다', \(\) => save\(true\)/);
+    assert.match(biz, /btn\('이 번호로 저장', \(\) => save\(true\)/);
     const shell = read('apps/desktop/static/shell/shell.js');
     assert.match(shell, /reopenAuth: \(\) => reopenSetup\('auth'\),/);
     assert.match(shell, /authReopen: !!state\.boot\.authReopen,/);

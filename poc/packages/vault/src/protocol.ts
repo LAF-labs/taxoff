@@ -33,7 +33,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'browser.place',
     'screen.start', 'screen.stop', 'screen.input',
     'session.event', 'session.idle',
-    'lock.state', 'lock.identity', 'lock.openLocal', 'lock.setLocal', 'lock.now',
+    'lock.state', 'lock.identity', 'lock.openLocal', 'lock.setLocal', 'lock.now', 'lock.reset',
     'lock.phoneRequest', 'lock.phoneAnswer', 'lock.addPhone', 'lock.removePhone',
     'lock.emailShare', 'lock.emailCommit', 'lock.emailClear', 'lock.emailBegin', 'lock.emailOpen',
     'lock.recoveryBegin', 'lock.recoveryCommit', 'lock.recoveryArm',

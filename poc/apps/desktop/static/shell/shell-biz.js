@@ -161,8 +161,8 @@ function editCard(ctx) {
       ? h(
           'div',
           { 'data-biz-confirm': e.confirm.status },
-          note('국세청에서 이 사업자번호를 조회하지 못했어요. 번호가 맞으면 [맞습니다]를 눌러 저장해 주세요.', true, e.confirm.label),
-          h('div', { class: 'sx-actions' }, btn('맞습니다', () => save(true), 'sx-btn-primary', { 'data-act': 'biz-confirm-unverified' }), btn('다시 조회', () => save(false), 'sx-btn-quiet', { 'data-act': 'biz-recheck' })),
+          note('국세청에서 이 번호를 찾지 못했어요', true),
+          h('div', { class: 'sx-actions' }, btn('이 번호로 저장', () => save(true), 'sx-btn-primary', { 'data-act': 'biz-confirm-unverified' }), btn('다시 조회', () => save(false), 'sx-btn-quiet', { 'data-act': 'biz-recheck' })),
         )
       : h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'biz-save' }, '저장'), btn('취소', ctx.onCancel, 'sx-btn-quiet', { 'data-act': 'biz-cancel' })),
   );

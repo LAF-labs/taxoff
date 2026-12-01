@@ -9,7 +9,7 @@ import type { UnlockGrantBody, UnlockRequestBody, UxAckBody, UxEnrollBody } from
 /** 폰이 답하지 않는다고 보는 시간(요청의 exp와 같다). */
 export const LOCK_PHONE_QUIET_MS = 60_000;
 
-export type LockStep = 'start' | 'phone' | 'quiet' | 'declined' | 'other' | 'email_code';
+export type LockStep = 'start' | 'phone' | 'quiet' | 'declined' | 'other' | 'email_code' | 'reset' | 'reset_code';
 
 /** 렌더러 잠금 화면이 그리는 값. 기기 번호와 오류 코드는 없다. */
 export interface LockView {
@@ -22,6 +22,7 @@ export interface LockView {
   declinedUntil: number;
   email: string | null;
   recovery: boolean;
+  reset: boolean;
   busy: boolean;
   wrong: 'code' | 'paused' | 'offline' | 'broken' | null;
   resent: boolean;
@@ -69,6 +70,9 @@ export interface UnlockCloud {
   openByLogin(x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
   putRecovery(blob: string): Promise<void>;
   recovery(): Promise<{ blob: string }>;
+  startReset(): Promise<{ loginId: string }>;
+  /** 로그인 숫자가 맞으면 그 계정의 신원 공개키(base64)를 돌려준다. */
+  finishReset(loginId: string, code: string): Promise<string>;
 }
 
 export interface LockHostPorts {
@@ -115,6 +119,7 @@ export class LockHost {
   #wrong: LockView['wrong'] = null;
   #pending: Pending | null = null;
   #emailId: string | null = null;
+  #resetId: string | null = null;
   #resent = false;
   #asked = false;
   #wantId: string | null = null;
@@ -168,6 +173,7 @@ export class LockHost {
       declinedUntil: s?.declinedUntil ?? 0,
       email: s?.email && cloud ? cloud.email : null,
       recovery: !!s?.recovery && !!cloud,
+      reset: !!cloud,
       busy: this.#busy,
       wrong: this.#wrong,
       resent: this.#resent,
@@ -271,7 +277,7 @@ export class LockHost {
     await this.refresh();
   }
 
-  setStep(step: 'start' | 'other'): void {
+  setStep(step: 'start' | 'other' | 'reset'): void {
     if (!this.locked) return;
     this.#step = step;
     this.#wrong = null;
@@ -533,6 +539,55 @@ export class LockHost {
       }
       return this.#openSealed(cloud, sealed);
     });
+  }
+
+  async startReset(): Promise<void> {
+    const cloud = this.#o.cloud();
+    if (!cloud || !this.locked) return;
+    await this.#run(async () => {
+      try {
+        this.#resetId = (await cloud.startReset()).loginId;
+        this.#resent = this.#step === 'reset_code';
+        this.#step = 'reset_code';
+        this.#wrong = null;
+        this.#o.log('main.lock_reset', { step: 'code', result: 'sent' });
+      } catch (e) {
+        this.#resent = false;
+        this.#wrong = 'offline';
+        this.#o.log('main.lock_reset', { step: 'code', result: (e as { code?: string }).code ?? 'error' });
+      }
+    });
+  }
+
+  async finishReset(code: string): Promise<boolean> {
+    const cloud = this.#o.cloud();
+    const loginId = this.#resetId;
+    if (!cloud || !loginId || !this.locked || !/^\d{6}$/.test(code)) return false;
+    const r = await this.#run(async () => {
+      this.#resent = false;
+      let aikPub: string;
+      try {
+        aikPub = await cloud.finishReset(loginId, code);
+      } catch (e) {
+        const c = (e as { code?: string }).code ?? 'error';
+        this.#wrong = c === 'account.code_invalid' || c === 'account.code_locked' ? 'code' : 'offline';
+        this.#o.log('main.lock_reset', { step: 'verify', result: c });
+        return false;
+      }
+      const o = (await this.#o.control('lock.reset', { aikPub })) as ControlResult;
+      this.#o.log('main.lock_reset', { step: 'reset', result: o.ok ? 'ok' : (o.reason ?? 'error') });
+      if (!o.ok) {
+        this.#wrong = 'broken';
+        return false;
+      }
+      this.#resetId = null;
+      this.#idDone = false;
+      this.#emailRetryAt = 0;
+      this.#unconfirmedShare = null;
+      return true;
+    });
+    if (r && this.#wantId) await this.identity(this.#wantId);
+    return !!r;
   }
 
   async enterRecovery(): Promise<void> {

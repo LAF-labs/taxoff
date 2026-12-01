@@ -784,6 +784,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       openByLogin: (x) => c.unlockEmailByLogin(d.auth, x),
       putRecovery: (blob) => c.putRecovery(d.auth, blob),
       recovery: () => c.recovery(d.auth),
+      startReset: () => c.startEmailCode(email),
+      finishReset: async (loginId, code) => {
+        const { session } = await c.verifyEmailCode(loginId, code);
+        try {
+          const { aikPub } = await c.deviceList(session);
+          if (!aikPub) throw Object.assign(new Error('reset'), { code: 'account.bad_response' });
+          return aikPub;
+        } finally {
+          await c.logout(session).catch(() => undefined);
+        }
+      },
     };
   };
   // 월 리포트 홈택스 자동 받기(ADR-068 결정 6). 아래에서 만든다. 그 전에 금고가 열리면 기억했다가 만든 뒤 바로 받는다
@@ -2365,6 +2376,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const text = String(p.text ?? '').slice(0, 2000);
+      if (p.retry !== true) keepChat('me', text);
       const t0 = performance.now();
       const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
       if (vatSaid) {
@@ -2810,6 +2822,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await lockHost.finishEmail(p.code);
       return lockHost.view();
     },
+    'lock.resetStart': async () => {
+      needGesture(3_000);
+      await lockHost.startReset();
+      return lockHost.view();
+    },
+    'lock.resetCode': async (p) => {
+      needTyping(3_000);
+      await lockHost.finishReset(p.code);
+      return lockHost.view();
+    },
     'lock.recoveryEnter': async () => {
       needGesture(3_000);
       await lockHost.enterRecovery();
@@ -3097,8 +3119,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const answerRequest = handlers['request.send'];
   handlers['request.send'] = async (p) => {
     const reply = (await answerRequest(p)) as { kind: string; text?: unknown };
-    keepChat('me', String(p.text ?? '').slice(0, 2000));
-    if (reply.kind !== 'unavailable' && reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
+    if (reply.kind !== 'reaction' && typeof reply.text === 'string') keepChat('app', reply.text);
     return reply;
   };
   const answerDoc = handlers['doc.request'];

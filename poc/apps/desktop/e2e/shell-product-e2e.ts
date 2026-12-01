@@ -206,9 +206,9 @@ async function main() {
   await type('[data-biz-form] [name=bizNo]', '220-81-62517');
   check('번호를 바꾸면 한 줄 안내(홈택스에 로그인한 사업자와 달라질 수 있어요)', await js<boolean>(`(() => { const n = document.querySelector('[data-bizno-note]'); return !n.hidden && n.textContent.includes('홈택스에 로그인한 사업자와 달라질 수 있어요'); })()`));
   await press('[data-act=biz-save]');
-  check('조회하지 못하면 저장하지 않고 [맞습니다]·[다시 조회]', await until('confirm', async () => js<boolean>(`!!document.querySelector('[data-biz-confirm=unknown] [data-act=biz-confirm-unverified]') && !!document.querySelector('[data-act=biz-recheck]')`), 5_000) && (await business()).bizNo === '1234567891');
+  check('조회하지 못하면 저장하지 않고 [이 번호로 저장], [다시 조회]', await until('confirm', async () => js<boolean>(`!!document.querySelector('[data-biz-confirm=unknown] [data-act=biz-confirm-unverified]') && !!document.querySelector('[data-act=biz-recheck]')`), 5_000) && (await business()).bizNo === '1234567891');
   await press('[data-act=biz-confirm-unverified]');
-  check('[맞습니다] → 새 번호로 저장', await until('saved no', async () => (await business()).bizNo === '2208162517' && js<boolean>(`!!document.querySelector('[data-biz-card=view]')`), 5_000), await business());
+  check('[이 번호로 저장] → 새 번호로 저장', await until('saved no', async () => (await business()).bizNo === '2208162517' && js<boolean>(`!!document.querySelector('[data-biz-card=view]')`), 5_000), await business());
   await js(`document.querySelector('#rail [data-view="activity"], #rail button[aria-label="활동 기록"]')?.click()`);
   check('활동 기록에 "내 사업장 수정 · 사업자번호", "… 상호·대표자·업태·주소"', await until('activity', async () => js<boolean>(`(() => { const t = document.querySelector('section[data-view=activity]')?.textContent ?? ''; return t.includes('내 사업장 수정 · 사업자번호') && t.includes('내 사업장 수정 · 상호·대표자·업태·주소'); })()`), 5_000), await js(`document.querySelector('#center')?.innerText`));
   const edits = readFileSync(path.join(paths.userData, 'profile-edits.json'), 'utf8');

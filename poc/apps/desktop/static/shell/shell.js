@@ -15,7 +15,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, chip, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, modelCell, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -56,6 +56,8 @@ const state = {
   docQ: '',
   docSort: 'recent',
   docSel: null,
+  actSel: null,
+  authAsk: null,
   docChecking: false,
   cpQ: '',
   cpSort: 'recent',
@@ -696,17 +698,13 @@ function chromeGuide() {
   chat.thread.querySelector('[data-chrome-guide]')?.remove();
   const box = h('div', { class: 'sx-app', 'data-chrome-guide': '' }, h('p', {}, CHROME_GUIDE_TEXT));
   const check = async () => {
-    try {
-      const r = await call('chrome.check');
-      if (r.ready) {
-        box.remove();
-        toast('Chrome을 찾았어요. 이제 발급을 요청할 수 있어요.');
-      } else toast('아직 Chrome을 찾지 못했어요. 설치를 마친 뒤 다시 눌러 주세요.');
-    } catch {
-      toast('다시 해 주세요');
-    }
+    if (!box.isConnected) return window.removeEventListener('focus', check);
+    if (!(await call('chrome.check').then((r) => r.ready, () => false))) return;
+    window.removeEventListener('focus', check);
+    box.remove();
+    toast('Chrome을 찾았어요. 이제 발급을 요청할 수 있어요.');
   };
-  box.append(h('div', { class: 'sx-actions' }, btn('다시 확인', check, 'sx-btn-primary', { 'data-act': 'chrome-check' })));
+  window.addEventListener('focus', check);
   appendThread(box);
 }
 
@@ -1028,14 +1026,14 @@ function reactTo(el, reaction) {
   el.append(h('span', { class: 'sx-react', role: 'img', 'aria-label': REACTION_LABEL[reaction] }, REACTION_EMOJI[reaction]));
 }
 
-async function ask(text, vat) {
+async function ask(text, vat, retry = false) {
   let r;
   state.sending = true;
   const waitEl = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': PROGRESS_TEXT.thinking, 'data-agent-progress': 'thinking' }, h('i'), h('i'), h('i'));
   state.waitEl = waitEl;
   const waitTimer = setTimeout(() => waitEl.isConnected || appendThread(waitEl), 180);
   try {
-    r = await call('request.send', { text, vat });
+    r = await call('request.send', { text, vat, retry });
   } catch (e) {
     toast(human(e));
     return;
@@ -1045,7 +1043,7 @@ async function ask(text, vat) {
     state.waitEl = null;
     state.sending = false;
   }
-  showReply(r, () => void ask(text, vat));
+  showReply(r, () => void ask(text, vat, true));
 }
 
 async function getDoc(name) {
@@ -1588,9 +1586,6 @@ function renderPanel() {
     el.replaceChildren(cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }));
   } else if (p.kind === 'board') {
     el.replaceChildren(boardPanel());
-  } else if (p.kind === 'act') {
-    const row = activityRows().find((r) => r.id === p.id);
-    el.replaceChildren(row ? activityPanel(row) : h('div'));
   }
 }
 
@@ -1611,10 +1606,6 @@ const railHead = (title, meta, ...right) =>
     h('div', { class: 'rs-right' }, waitingChip(), ...right),
   );
 
-const listTable = (cols, rows) =>
-  h('div', { class: 'list-box' }, h('table', { class: 'list' }, h('thead', {}, h('tr', {}, cols.map(([t, cls]) => h('th', { class: cls ?? null }, t)))), h('tbody', {}, rows)));
-
-const shortDate = (s) => (s && /^\d{4}-\d\d-\d\d$/.test(s) ? s.slice(5) : s);
 
 const DOC_TABS = [
   ['all', '전체'],
@@ -1633,6 +1624,7 @@ const mdKo = (s) => dayText(s) ?? '';
 
 const refreshOf = (d) => (d ? state.docRefresh.rows.find((r) => r.docIds.includes(d.id)) ?? null : null);
 const olderCopy = (d) => (refreshOf(d)?.docIds.indexOf(d.id) ?? 0) > 0;
+const refreshLate = (rf) => !!rf?.on && (!!rf.failure || (!!rf.due && !state.docRefresh.auto));
 
 function docEntries() {
   const docsById = new Map(state.docs.map((d) => [d.id, d]));
@@ -1655,7 +1647,7 @@ function expiry(e) {
   if (!until) return null;
   const n = dday(until, state.today);
   if (n < 0) return { n, text: '기한 지남', soon: true };
-  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 남음`, soon: true };
+  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
   return { n, text: `${mdKo(until)}까지`, soon: false };
 }
 
@@ -1669,39 +1661,43 @@ const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' 
 function docRow(e, on) {
   const ex = expiry(e);
   const flag = e.doc?.vault?.needsUser || e.issued?.kind === 'unsure';
-  const sub = [e.kind === 'mine' ? '직접 올림' : e.issuer, mdKo(e.on), flag ? (e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요') : ex?.soon ? ex.text : null, e.doc?.profile === 'personal' ? '개인' : null].filter(Boolean).join(', ');
-  return h(
-    'button',
-    {
-      type: 'button',
+  const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
+  const late = refreshLate(rf);
+  const until = e.doc?.expiresOn ? `${mdKo(e.doc.expiresOn)}까지` : null;
+  return listRow({
+    mark: docMark(e.kind, e.issuer),
+    name: [e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
+    sub: [
+      [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on)].filter(Boolean).join(', '),
+      flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : ex?.soon ? [ex.text, 'attention'] : null,
+      e.doc?.profile === 'personal' ? '개인' : null,
+    ],
+    end: e.kind === 'tax' ? (e.issued?.total != null ? bigWon(e.issued.total) : null) : until ? [until, ex?.soon ? 'attention' : 'quiet'] : null,
+    on,
+    onclick: () => (pickDoc(e.key), render()),
+    attrs: {
       role: 'listitem',
-      class: `ls-item${on ? ' is-on' : ''}`,
-      'aria-pressed': String(on),
       'data-doc-row': e.doc?.id ?? null,
       'data-issued-row': e.issued?.runId ?? null,
       'data-kind': e.issued?.kind ?? null,
       'data-expiry-tag': e.doc?.vault && e.doc.expiresOn ? expiryTag(e.doc) : null,
-      onclick: () => (pickDoc(e.key), render()),
     },
-    docMark(e.kind, e.issuer),
-    h('span', { class: 'ls-item-main' }, h('span', { class: 'ls-item-name' }, e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, refreshOf(e.doc)?.on ? repeatMark() : null), h('span', { class: `ls-item-sub${flag || ex?.soon ? ' is-attention' : ''}` }, sub)),
-    h('span', { class: 'ls-item-end' }, e.kind === 'tax' ? (e.issued?.total != null ? wonText(e.issued.total) : '') : ex && !ex.soon ? ex.text : ''),
-  );
+  });
 }
 
 function docStatus(e) {
   const x = e.issued;
   const ex = expiry(e);
-  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요.' : '발급됐는지 확인하고 있어요.', warn: true };
-  if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요.${x.mail === 'sent' ? ' 받는 곳에 메일도 보냈어요.' : ''}`, warn: false };
-  if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요.', warn: true };
+  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요' : '발급됐는지 확인하고 있어요', warn: true };
+  if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요`, warn: false };
+  if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
-  if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요.', warn: true };
-  if (rf?.on && rf.due) return { text: '새로 발급할 때예요.', warn: true };
-  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 기한이 끝났어요.`, warn: true };
-  if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요.' : `${ex.n}일 뒤 끝나요.`, warn: true };
-  if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요.`, warn: false };
-  return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요.` : `${mdKo(e.on)}에 발급했어요.`, warn: false };
+  if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요', warn: true };
+  if (rf?.on && rf.due) return { text: '새로 발급할 때예요', warn: true };
+  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 기한이 끝났어요`, warn: true };
+  if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요' : ex.text, warn: true };
+  if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요`, warn: false };
+  return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요` : `${mdKo(e.on)}에 발급했어요`, warn: false };
 }
 
 async function checkUnsure(x) {
@@ -1725,50 +1721,40 @@ function docDetail(e) {
   const x = e.issued;
   const ex = expiry(e);
   const again = () => getDoc(d?.docName ?? e.name);
+  const rf = e.kind === 'cert' ? refreshOf(d) : null;
   const files = d && !d.noFile ? fileBtns(() => act.openDoc(d.id), () => act.revealDoc(d.id), 'doc-') : [];
   const rows =
     e.kind === 'tax'
       ? [
-          ['발급처', e.issuer ?? '홈택스'],
-          ['거래처', x?.who ?? d?.name],
           ['작성일', mdKo(e.on)],
-          ['합계', x?.total != null ? wonText(x.total) : null],
           ['승인번호', x?.approvalNo, { mono: true }],
           ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, {}],
         ]
       : [
-          ['발급처', e.kind === 'mine' ? '직접 올림' : e.issuer],
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${d.issuedAt}` : ''}` : null],
           ['쓸 수 있는 날', d.expiresOn ? `${mdKo(d.expiresOn)}까지` : e.kind === 'cert' ? '정해진 날 없음' : null],
-          ex?.soon ? ['남은 날', ex.n < 0 ? '기한 지남' : ex.n === 0 ? '오늘까지' : `${ex.n}일`, { state: 'attention' }] : null,
           ['용도', d.purpose || null],
-          d.profile === 'personal' ? ['프로필', '개인'] : null,
+          d.profile === 'personal' ? ['명의', '개인'] : null,
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
         ];
   let acts;
   if (e.kind === 'tax' && x?.kind === 'unsure') acts = [btn(state.docChecking ? '확인하는 중' : '지금 확인', () => void checkUnsure(x), 'sx-btn-primary', { 'data-act': 'doc-check', disabled: state.docChecking ? true : null })];
   else if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
-  else if (e.kind === 'cert' && ex?.soon) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
+  else if (e.kind === 'cert' && (ex?.soon || refreshLate(rf))) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
+  const st = docStatus(e);
+  const head = e.kind === 'tax' ? detailHead(e.name, x?.total != null ? wonText(x.total) : null, st.text, st.warn) : detailHead(e.kind === 'mine' ? '직접 올림' : e.issuer, e.name, st.text, st.warn);
   return h(
     'section',
-    { class: 'ls-card', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
-    h('div', { class: 'ls-card-hd' }, docMark(e.kind, e.issuer), h('div', {}, h('h2', {}, e.name), h('p', { class: `ls-card-status${docStatus(e).warn ? ' is-attention' : ''}`, 'data-doc-status': '' }, docStatus(e).text))),
-    d?.vault ? docReview(d) : [h('h3', { class: 'ls-card-sec' }, e.kind === 'tax' ? '계산서 정보' : '서류 정보'), kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(refreshOf(d)) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'ls-card-note' }, x.note) : null, d?.noFile ? h('p', { class: 'ls-card-note', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null, h('div', { class: 'sx-actions' }, ...acts.filter(Boolean))],
+    { class: 'pg-detail', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
+    head,
+    d?.vault ? docReview(d) : [h('div', { class: 'sx-actions' }, ...acts.filter(Boolean)), rf?.on && rf.failure ? note(rf.failure.split(/(?<=[.요])\s/)[0], true) : null, kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(rf) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'pg-none' }, x.note) : null, d?.noFile ? h('p', { class: 'pg-none', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null],
   );
 }
 
 /** 문서함 탭 줄: 서류와 세무사 꾸러미(꾸러미 보드, 대표 승인 2026-11-28) */
 const DOCS_TABS = [['docs', '서류'], ['bundle', '세무사 꾸러미']];
-
-function refreshBand() {
-  const rf = state.docRefresh.rows.find((r) => r.on && r.failure) ?? state.docRefresh.rows.find((r) => r.on && r.due && !state.docRefresh.auto);
-  if (!rf) return null;
-  const why = rf.failure ? rf.failure.split(/(?<=[.요])\s/)[0] : '';
-  const text = rf.failure ? `${josa(rf.name, '을')} 새로 발급하지 못했어요. ${why}` : `${josa(rf.name, '을')} 새로 발급할 때예요`;
-  return h('div', { class: 'sx-note is-attention ls-note', 'data-doc-refresh-band': rf.code }, icon('warn'), h('span', {}, text.trim()), btn(rf.failure ? '다시 발급' : '새로 발급', () => getDoc(rf.name), 'sx-btn-primary', { 'data-act': 'doc-refresh-band' }));
-}
 
 function docsView() {
   const tab = state.docFilter;
@@ -1783,12 +1769,16 @@ function docsView() {
   else list.sort((a, b) => (tab === 'all' ? DOC_GROUP[docGroup(a)][1] - DOC_GROUP[docGroup(b)][1] : 0) || byOn(a, b));
   const head = (e) => (sort !== 'recent' ? null : tab === 'all' ? DOC_GROUP[docGroup(e)][0] : e.on ? `${e.on.slice(0, 4) === String(state.today.getFullYear()) ? '' : `${e.on.slice(0, 4)}년 `}${Number(e.on.slice(5, 7))}월` : '날짜 모름');
   const sel = list.find((e) => e.key === state.docSel || e.doc?.id === state.docSel) ?? list[0] ?? null;
-  const soon = all.filter((e) => e.kind === 'cert').map((e) => ({ e, ex: expiry(e) })).filter(({ ex }) => ex && ex.n >= 0 && ex.n <= 7).sort((a, b) => a.ex.n - b.ex.n)[0];
+  const soonN = all.filter((e) => e.kind === 'cert' && expiry(e)?.n >= 0 && expiry(e)?.soon).length;
+  const checkN = all.filter((e) => docGroup(e) === 'check').length;
+  const renewN = all.filter((e) => e.kind === 'cert' && refreshLate(refreshOf(e.doc))).length;
+  const inGroup = new Map();
+  for (const e of list) inGroup.set(head(e), (inGroup.get(head(e)) ?? 0) + 1);
   let prev = null;
   const rows = [];
   for (const e of list) {
     const g = head(e);
-    if (g && g !== prev) rows.push(h('span', { class: 'ls-head', role: 'presentation' }, g));
+    if (g && g !== prev) rows.push(listGroup(g, `${inGroup.get(g)}${g === '세금계산서' ? '장' : '개'}`, !rows.length));
     prev = g;
     rows.push(docRow(e, e === sel));
   }
@@ -1801,28 +1791,32 @@ function docsView() {
       ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-doc-get': n, onclick: () => (togglePop(null), getDoc(n)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
       : null,
   );
-  const empty = !all.length;
   const importBtn = btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
   return h(
     'section',
-    { class: 'rail-screen ls-screen', 'data-view': 'docs' },
-    pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), empty ? null : getMenu, empty ? null : importBtn, btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
-    refreshBand() ??
-    (soon ? h('div', { class: 'sx-note is-attention ls-note', 'data-doc-soon': soon.e.doc.id }, icon('warn'), h('span', {}, `${josa(soon.e.name, '이')} ${soon.ex.n === 0 ? '오늘' : `${soon.ex.n}일 뒤`} 끝나요`), btn('다시 발급', () => getDoc(soon.e.doc.docName), 'sx-btn-primary', { 'data-act': 'doc-soon-again' })) : null),
-    empty
-      ? (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, getMenu, importBtn)))
-      : h(
-          'div',
-          { class: 'ls-split' },
-          h(
-            'div',
-            { class: 'ls-col' },
-            chipRow(DOC_TABS.map(([k, label]) => [k, label, count(k)]), tab, (k) => ((state.docFilter = k), render()), '서류 종류'),
-            h('div', { class: 'ls-tools' }, findBox({ value: state.docQ, placeholder: '서류 이름, 거래처', label: '서류 찾기', field: 'doc-find', onInput: (v) => ((state.docQ = v), renderFind('doc-find')) }), sortMenu({ name: 'doc-sort', value: sort, options: DOC_SORTS, open: pop === 'doc-sort', onToggle: () => togglePop('doc-sort'), onPick: (k) => ((state.docSort = k), togglePop(null)) })),
-            list.length ? h('div', { class: 'ls-items', role: 'list' }, ...rows) : h('p', { class: 'ls-none' }, icon(q ? 'search' : 'docs'), q ? `'${state.docQ.trim()}' 서류가 없어요.` : '이 종류의 서류가 없어요.'),
-          ),
-          sel ? docDetail(sel) : null,
-        ),
+    { class: 'rail-screen pg-screen', 'data-view': 'docs' },
+    h(
+      'div',
+      { class: 'pg-col' },
+      pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
+      all.length
+        ? [
+            pageHero(`서류 ${all.length}개`, [checkN ? ['확인할 서류', `${checkN}개`, 'attention'] : null, renewN ? ['새로 발급할 서류', `${renewN}개`, 'attention'] : null, soonN ? ['곧 끝나는 서류', `${soonN}개`, 'attention'] : null].filter(Boolean), getMenu, importBtn),
+            h(
+              'div',
+              { class: 'pg-split' },
+              h(
+                'div',
+                { class: 'pg-list' },
+                chipRow(DOC_TABS.map(([k, label]) => [k, label, count(k)]), tab, (k) => ((state.docFilter = k), render()), '서류 종류'),
+                h('div', { class: 'ls-tools' }, findBox({ value: state.docQ, placeholder: '서류 이름, 거래처', label: '서류 찾기', field: 'doc-find', onInput: (v) => ((state.docQ = v), renderFind('doc-find')) }), sortMenu({ name: 'doc-sort', value: sort, options: DOC_SORTS, open: pop === 'doc-sort', onToggle: () => togglePop('doc-sort'), onPick: (k) => ((state.docSort = k), togglePop(null)) })),
+                list.length ? h('div', { class: 'pg-rows', role: 'list' }, ...rows) : h('p', { class: 'pg-none' }, q ? `'${state.docQ.trim()}' 서류가 없어요.` : '이 종류의 서류가 없어요.'),
+              ),
+              sel ? docDetail(sel) : h('section', { class: 'pg-detail' }),
+            ),
+          ]
+        : (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, getMenu, importBtn))),
+    ),
   );
 }
 
@@ -2162,102 +2156,93 @@ const PAST = {
 };
 
 function activityRows() {
-  const today = `${String(state.today.getMonth() + 1).padStart(2, '0')}-${String(state.today.getDate()).padStart(2, '0')}`;
+  const today = localDate(state.today);
   const rows = [];
   for (const r of [...state.runs.values()].reverse()) {
     if (r.status === 'draft') continue;
-    rows.push({ id: r.id, run: r, at: `${today} ${r.result?.doneAt ?? r.createdAt}`, what: runTitle(r), profile: '사업자', portal: '홈택스', status: r.status, result: CHIP[r.status][0] });
+    rows.push({ id: r.id, run: r, day: today, hm: r.result?.doneAt ?? r.createdAt, what: runTitle(r), portal: '홈택스', status: r.status, result: r.status === 'done' ? '발급 완료' : CHIP[r.status][0] });
   }
   for (const g of [...state.g24.values()].reverse()) {
     const result = { guide: '내 차례', pick: '내 차례', saved: '문서함에 넣음', stopped: '그만둠' }[g.stage];
-    rows.push({ id: g.id, g24: g, at: `${today} ${g.startedAt}`, what: `${g.doc}, 정부24`, profile: '개인', portal: '정부24, 직접', status: { guide: 'turn', pick: 'turn', saved: 'done', stopped: 'stopped' }[g.stage], result });
+    rows.push({ id: g.id, g24: g, day: g.today ?? today, hm: g.startedAt, what: g.doc, portal: '정부24', personal: true, status: { guide: 'turn', pick: 'turn', saved: 'done', stopped: 'stopped' }[g.stage], result });
   }
   const LABEL = { name: '상호', bizNo: '사업자번호', rep: '대표자', bizType: '업태', bizItem: '종목', address: '주소', email: '이메일' };
   for (const [i, e] of [...(state.boot.profileEdits ?? []).entries()].reverse()) {
     const d = new Date(e.at);
-    const at = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    rows.push({ id: `edit-${i}`, edit: e, at, what: `내 사업장 수정(${e.fields.map((f) => LABEL[f] ?? f).join(', ')})`, profile: '사업자', portal: '이 PC', status: 'done', result: '저장함' });
+    rows.push({ id: `edit-${i}`, edit: e, day: localDate(d), hm: d.toTimeString().slice(0, 5), what: `내 사업장 ${e.fields.map((f) => LABEL[f] ?? f).join(', ')} 고침`, portal: null, status: 'done', result: '저장함' });
   }
   for (const p of state.boot.past ?? []) {
     if (state.runs.has(p.runId)) continue;
-    rows.push({ id: `past-${p.runId}`, past: p, at: p.day ? `${shortDate(p.day)} ${p.time}` : '시각 모름', what: `${p.amendOf ? '수정세금계산서' : '세금계산서'} ${p.who ?? '거래처 정보 없음'}`, profile: '사업자', portal: '홈택스', status: PAST[p.kind].status, result: p.amend ?? PAST[p.kind].result });
+    rows.push({ id: `past-${p.runId}`, past: p, day: p.day, hm: p.time, what: `${p.amendOf ? '수정세금계산서' : '세금계산서'} ${p.who ?? '거래처 정보 없음'}`, portal: '홈택스', status: PAST[p.kind].status, result: p.amend ?? PAST[p.kind].result });
   }
-  return rows;
+  return rows.sort((a, b) => `${b.day ?? ''} ${b.hm ?? ''}`.localeCompare(`${a.day ?? ''} ${a.hm ?? ''}`));
 }
+
+const actClock = (r) => (r.hm && r.day ? clockText(`${r.day}T${r.hm}`) : null);
 
 function activityView() {
   const rows = activityRows();
-  const showAi = rows.some((r) => modelCell(r.run?.sent ?? r.g24?.sent));
+  const sel = rows.find((r) => r.id === state.actSel) ?? rows[0] ?? null;
+  const inDay = new Map();
+  for (const r of rows) inDay.set(r.day, (inDay.get(r.day) ?? 0) + 1);
+  const list = [];
+  let prev;
+  for (const r of rows) {
+    if (r.day !== prev) list.push(listGroup(r.day ? mdKo(r.day) : '날짜 모름', `${inDay.get(r.day)}건`, !list.length));
+    prev = r.day;
+    list.push(
+      listRow({
+        name: r.what,
+        sub: [[r.portal, actClock(r)].filter(Boolean).join(', ') || null],
+        end: [r.result, r.status === 'attention' ? 'attention' : 'quiet'],
+        on: r === sel,
+        onclick: () => ((state.actSel = r.id), render()),
+        attrs: { role: 'listitem', 'data-act-row': r.id },
+      }),
+    );
+  }
   return h(
     'section',
-    { class: 'rail-screen', 'data-view': 'activity' },
-    railHead('활동 기록'),
-    rows.length
-      ? listTable(
-          [['시각'], ['작업'], ['프로필'], ['포털'], ['결과'], ...(showAi ? [['AI']] : [])],
-          rows.map((r) =>
-            h(
-              'tr',
-              { class: state.panel?.id === r.id ? 'is-on' : null, 'data-act-row': r.id, onclick: () => openPanel({ kind: 'act', id: r.id }) },
-              h('td', { class: 'num-l' }, r.at),
-              h('td', { class: 'name' }, r.what),
-              h('td', {}, r.profile),
-              h('td', {}, r.portal),
-              h('td', { class: r.status === 'attention' ? 'is-attention' : r.status === 'stopped' ? 'is-muted' : null }, r.result),
-              showAi ? h('td', {}, modelCell(r.run?.sent ?? r.g24?.sent) ?? '') : null,
-            ),
-          ),
-        )
-      : emptyState('아직 기록이 없어요.', '홈택스와 정부24에서 한 일이 여기에 남아요.'),
+    { class: 'rail-screen pg-screen', 'data-view': 'activity' },
+    h(
+      'div',
+      { class: 'pg-col' },
+      pageBack('문서함', () => go('docs'), '활동 기록', waitingChip()),
+      rows.length ? h('div', { class: 'pg-split' }, h('div', { class: 'pg-list' }, h('div', { class: 'pg-rows', role: 'list', 'aria-label': '활동 기록' }, ...list)), activityDetail(sel)) : emptyState('아직 기록이 없어요'),
+    ),
   );
 }
 
-function activityPanel(row) {
+function activityDetail(row) {
   const r = row.run;
+  const when = [row.day ? mdKo(row.day) : null, actClock(row)].filter(Boolean).join(' ');
+  const issued = row.result === '발급 완료';
   const where = r?.result
-    ? whereRows(r)
+    ? whereRows(r).filter((x) => x && x[0] !== '홈택스')
     : row.g24
-      ? [
-          ['정부24', '앱은 요청을 보내지 않았어요. 직접 발급'],
-          ['보관', row.g24.stage === 'saved' ? '이 PC 문서함' : '넣지 않음'],
-          modelRow(row.g24.sent),
-          serverRow(row.g24.sent),
-        ]
-      : row.edit
-        ? [
-            ['저장', `이 PC 내 사업장 정보, 고친 칸 ${row.edit.fields.length}개(값은 기록하지 않아요)`],
-          ]
-        : row.past
-        ? [
-            ['홈택스', PAST[row.past.kind].hometax],
-            row.past.documentId ? ['보관', '이 PC 문서함'] : null,
-          ]
-        : [
-            ['홈택스', r.status === 'stopped' ? '발급하지 않음' : r.status === 'attention' ? '확인 필요. 위 안내를 봐 주세요' : '진행 중'],
-            modelRow(r.sent),
-            serverRow(r.sent),
-          ];
+      ? [['보관', row.g24.stage === 'saved' ? '이 PC 문서함' : '넣지 않음'], modelRow(row.g24.sent), serverRow(row.g24.sent)]
+      : row.past
+        ? [row.past.documentId ? ['보관', '이 PC 문서함'] : null]
+        : r
+          ? [modelRow(r.sent), serverRow(r.sent)]
+          : [];
   return h(
-    'div',
-    { class: 'panel-in', 'data-panel-act': row.id },
-    panelHead(row.what, chip(row.status, row.past ? row.result : undefined)),
-    kv([
-      ['시각', row.at],
-      ['프로필', row.profile === '사업자' ? `사업자 ${state.boot.profiles.business.name}` : `개인 ${state.boot.profiles.personal.name}`],
-      ['포털', row.portal],
-      r?.result ? ['승인번호', r.result.approvalNo, { mono: true }] : row.past?.approvalNo ? ['승인번호', row.past.approvalNo, { mono: true, copy: () => act.copy(row.past.approvalNo) }] : null,
-      row.past?.total != null ? ['합계', `${num(row.past.total)}원 (공급가액 ${num(row.past.supply)} + 세액 ${num(row.past.tax)})`] : null,
-      row.past?.amend ? ['수정', row.past.amend] : null,
-    ]),
+    'section',
+    { class: 'pg-detail', 'data-panel-act': row.id, 'aria-label': row.what },
+    detailHead(row.portal ?? '이 PC', row.what, row.result, row.status === 'attention'),
+    row.past?.kind === 'issued' ? (row.past.documentId ? h('div', { class: 'sx-actions' }, btn('PDF 열기', () => act.openDoc(row.past.documentId), '', { 'data-act': 'past-pdf' })) : h('p', { class: 'pg-none' }, NO_FILE_TEXT)) : null,
+    kv(
+      [
+        [issued ? '발급한 때' : '시각', when || '모름'],
+        row.personal ? ['명의', `개인 ${state.boot.profiles.personal?.name ?? ''}`.trim()] : null,
+        r?.result ? ['승인번호', r.result.approvalNo, { mono: true }] : row.past?.approvalNo ? ['승인번호', row.past.approvalNo, { mono: true, copy: () => act.copy(row.past.approvalNo) }] : null,
+        row.past?.total != null ? ['합계', `${num(row.past.total)}원`] : null,
+        row.past?.amend ? ['수정', row.past.amend] : null,
+        ...where,
+      ].filter((x) => x && x[1]),
+    ),
     noteGroup([r?.stoppedNote, row.past?.note], r?.status === 'attention' || row.past?.kind === 'unsure'),
-    row.past?.kind === 'issued'
-      ? row.past.documentId
-        ? h('div', { class: 'sx-actions' }, btn('PDF 열기', () => act.openDoc(row.past.documentId), '', { 'data-act': 'past-pdf' }))
-        : note(NO_FILE_TEXT)
-      : null,
-    h('div', { class: 'sx-panel-sec' }, '어디로 무엇이 갔나요'),
-    kv(where, true),
-    r ? [h('div', { class: 'sx-panel-sec' }, '실행 단계'), steps(runSteps(r))] : null,
+    r && !['done', 'stopped', 'discarded'].includes(r.status) ? steps(runSteps(r)) : null,
   );
 }
 
@@ -2324,7 +2309,7 @@ function certMemorySaveRow() {
     state.certMemoryErr = null;
     try {
       state.certMemory = (await call('certMemory.save', { value })).remembered === true;
-      toast('인증서 비밀번호를 이 Mac 금고에 저장했어요. 다음 발급부터 앱이 넣어요.');
+      toast('인증서 비밀번호를 이 PC에 저장했어요');
     } catch {
       state.certMemoryErr = '저장하지 못했어요. 다시 넣어 주세요.';
     }
@@ -2333,13 +2318,13 @@ function certMemorySaveRow() {
   return h(
     'div',
     { class: 'sx-card auth-row', 'data-cert-memory': '' },
-    h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, '인증서 비밀번호 저장'), h('span', { class: 'sx-meta' }, '이 Mac 금고에만 두고 발급할 때 앱이 넣어요. 홈택스가 틀렸다고 하면 지워요.'), form),
+    h('span', { class: 'opt-main' }, form),
   );
 }
 async function forgetCertMemory() {
   try {
     state.certMemory = (await call('certMemory.forget', {})).remembered === true;
-    toast('기억한 인증서 비밀번호를 지웠어요. 다음 발급 때 한 번 다시 넣어 주세요.');
+    toast('인증서 비밀번호를 지웠어요');
   } catch {
     toast('다시 해 주세요');
   }
@@ -2349,7 +2334,7 @@ async function forgetCertMemory() {
 async function clearCertName() {
   try {
     state.certName = await call('certName.clear', {});
-    toast('기억한 인증서를 지웠어요. 다음 발급 때 홈택스 인증서 창에서 한 번 골라 주세요.');
+    toast('고를 인증서를 지웠어요');
   } catch {
     toast('다시 해 주세요');
   }
@@ -2373,6 +2358,8 @@ const LOCK_ACT = {
   emailStart: () => lockCall('lock.emailStart'),
   emailCode: (code) => lockCall('lock.emailCode', { code }),
   recovery: () => lockCall('lock.recoveryEnter'),
+  resetStart: () => lockCall('lock.resetStart'),
+  resetCode: (code) => lockCall('lock.resetCode', { code }),
   login: () => openLogin(),
   now: () => Date.now(),
 };
@@ -2618,41 +2605,42 @@ setInterval(() => {
   const sec = Math.max(0, Math.round((at - Date.now()) / 1000));
   el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }, 1000);
-const AUTH_DESC = {
-  '사업자 간편인증': '발급할 때마다 휴대폰에서 승인해요',
-  '공동/금융인증서': '홈택스 로그인에 쓰는 그 인증서예요. 첫 발급 때 비밀번호를 한 번 넣으면 다음부터는 앱이 넣어요',
+const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
+const AUTH_ASK = {
+  name: ['고를 인증서를 지울까요?', '다음 발급 때 홈택스 인증서 창에서 한 번 골라요.', () => clearCertName()],
+  memory: ['인증서 비밀번호를 지울까요?', '다음 발급 때 한 번 다시 넣어요.', () => forgetCertMemory()],
 };
+
+function authAskModal() {
+  const ask = AUTH_ASK[state.authAsk];
+  if (!ask) return null;
+  const close = () => ((state.authAsk = null), render());
+  return modal({
+    id: 'auth-ask',
+    title: ask[0],
+    body: [ask[1]],
+    acts: actions(btn('지우기', () => ((state.authAsk = null), void ask[2]()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'auth-ask-yes' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'auth-ask-back' })),
+    onClose: close,
+    attrs: { 'data-auth-ask': state.authAsk },
+  });
+}
+
+const authValue = (k, v, onClear, act) => h('div', { class: 'sx-card auth-row', [`data-${act}`]: '' }, h('span', { class: 'opt-main auth-kv' }, h('span', { class: 'k' }, k), h('span', {}, v)), btn('지우기', onClear, '', { 'data-act': `${act}-clear` }));
 
 function authCard() {
   const auth = state.boot.profiles.business.auth;
-  const desc = AUTH_DESC[auth];
+  const known = AUTHS.includes(auth);
   const canChange = state.boot.authReopen;
+  const ask = (k) => () => ((state.authAsk = k), render());
   return [
     h(
       'div',
       { class: 'sx-card auth-row', 'data-auth-card': '' },
-      h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, desc ? auth : '발급 인증을 아직 고르지 않았어요'), desc ? h('span', { class: 'sx-meta' }, desc) : null),
-      canChange ? btn(desc ? '바꾸기' : '고르기', () => reopenSetup('auth'), '', { 'data-act': 'auth-reopen' }) : null,
+      h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, known ? auth : '발급 인증을 아직 고르지 않았어요')),
+      canChange ? btn(known ? '바꾸기' : '고르기', () => reopenSetup('auth'), '', { 'data-act': 'auth-reopen' }) : null,
     ),
-    state.certName?.set
-      ? h(
-          'div',
-          { class: 'sx-card auth-row', 'data-cert-name': '' },
-          h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, `홈택스 인증서 ${state.certName.owner}`), h('span', { class: 'sx-meta' }, '홈택스 인증서 창에서 이 인증서를 자동으로 골라요.')),
-          btn('지우기', clearCertName, '', { 'data-act': 'cert-name-clear' }),
-        )
-      : null,
-    state.certMemory === true
-      ? h(
-          'div',
-          { class: 'sx-card auth-row', 'data-cert-memory': '' },
-          h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, '인증서 비밀번호 기억함'), h('span', { class: 'sx-meta' }, '처음 넣은 비밀번호를 이 PC 금고에 두고 다음 발급부터 자동으로 넣어요.')),
-          btn('지우기', forgetCertMemory, '', { 'data-act': 'cert-memory-forget' }),
-        )
-      : state.certMemory === false && auth === '공동/금융인증서'
-        ? certMemorySaveRow()
-        : null,
-    canChange && desc ? h('p', { class: 'sx-meta', 'data-auth-note': '' }, '바꾸면 다음 발급부터 적용돼요. 진행 중인 작업은 원래 인증으로 끝내요.') : null,
+    state.certName?.set ? authValue('고를 인증서', state.certName.owner, ask('name'), 'cert-name') : null,
+    state.certMemory === true ? authValue('인증서 비밀번호', '이 PC에 저장됨', ask('memory'), 'cert-memory') : state.certMemory === false && auth === '공동/금융인증서' ? certMemorySaveRow() : null,
   ];
 }
 
@@ -2720,7 +2708,7 @@ function settingsView() {
       ? lockSettings(state.lockSet, lockSetAct())
       : state.setTab === 'devices'
       ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
-      : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증'), h('p', { class: 'sx-body-sm is-muted' }, '세금계산서를 발급할 때 쓰는 인증이에요.')), authCard()),
+      : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
   );
 }
 
@@ -2795,7 +2783,7 @@ async function go(v) {
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
   void call('shell.view', { chat: v === 'chat' }).catch(() => {});
-  const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'], activity: ['act'] }[v] ?? [];
+  const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
     call('issued.list')
@@ -2846,11 +2834,11 @@ function render() {
     const prev = center.firstElementChild;
     const same = prev && prev.dataset?.view === state.view;
     const keep = same ? prev.scrollTop : 0;
-    const keepList = same ? (prev.querySelector('.ls-items')?.scrollTop ?? 0) : 0;
+    const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
     const el = VIEWS[state.view]();
     center.replaceChildren(el);
     if (keep) el.scrollTop = keep;
-    if (keepList) el.querySelector('.ls-items')?.scrollTo(0, keepList);
+    if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
   }
   renderPanel();
   renderModal();
@@ -2892,10 +2880,12 @@ function refreshValue(rf) {
 function docHistory(rf) {
   const past = (rf?.docIds.slice(1) ?? []).map((id) => state.docs.find((d) => d.id === id)).filter(Boolean);
   if (!past.length) return null;
-  return [
-    h('h3', { class: 'ls-card-sec' }, '지난 것'),
-    kv(past.map((d) => [d.issuedOn ? mdKo(d.issuedOn) : '날짜 모름', h('span', { class: 'doc-refresh-v' }, d.expiresOn ? `${mdKo(d.expiresOn)}까지` : null, btn('열기', () => act.openDoc(d.id), 'sx-btn-text', { 'data-act': 'doc-past-open' }))])),
-  ];
+  return h(
+    'div',
+    { class: 'pg-lines', role: 'list', 'aria-label': '지난 것' },
+    listGroup('지난 것', `${past.length}개`, true),
+    ...past.map((d) => listRow({ name: d.issuedOn ? `${mdKo(d.issuedOn)} 발급` : '날짜 모름', end: d.expiresOn ? [`${mdKo(d.expiresOn)}까지`, 'quiet'] : null, onclick: () => act.openDoc(d.id), attrs: { role: 'listitem', 'data-act': 'doc-past-open' } })),
+  );
 }
 
 const lockMark = () => h('span', { class: 'doc-lock', role: 'img', 'aria-label': '열기 암호 있음', title: '열기 암호 있음', 'data-doc-lock': '' }, icon('lock'));
@@ -2960,7 +2950,7 @@ function renderModal() {
   const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
   const login = !pw && !!state.login;
   const pair = !pw && !login && pairModalOpen();
-  const dev = !pw && !login && !pair && state.view === 'settings' && state.setTab === 'devices' ? devices.modal() : null;
+  const dev = !pw && !login && !pair && state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null;
   const bk = !pw && !login && !pair && !dev && bulk.modalOpen() ? bulk.modal() : null;
   const rp = !pw && !login && !pair && !dev && !bk && state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null;
   const pk = !pw && !login && !pair && !dev && !bk && !rp && state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null;
@@ -3029,7 +3019,7 @@ function renderModal() {
     return;
   }
   if (dev) {
-    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back]')?.focus();
+    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus();
     return;
   }
   if (pair) {
