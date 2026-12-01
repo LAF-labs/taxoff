@@ -887,8 +887,11 @@ export class LockKeyStore {
   }
 
   /** 새 조각으로 다음 사본을 만든다. 돌려준 Sp는 서버에 맡기고 버린다. 서버가 받은 뒤 commitPass가 쓰던 사본과 바꾼다. */
-  async preparePass(): Promise<Uint8Array> {
-    const lk = this.need();
+  preparePass(): Promise<Uint8Array> {
+    return this.preparePassFor(this.need());
+  }
+
+  private async preparePassFor(lk: Uint8Array): Promise<Uint8Array> {
     const sp = new Uint8Array(randomBytes(32));
     const k = await this.passKey(sp);
     try {
@@ -957,10 +960,16 @@ export class LockKeyStore {
       this.log.event('vault.unlock_failed', { via: 'pass' });
       return { ok: false, reason: 'wrong' };
     }
-    if (fromNext) await this.commitPass();
-    await this.setPinWrong(0);
-    const r = this.opened(lk, 'pass', 'screen');
-    await this.resealPhones(lk);
-    return { ...r, nextShare: await this.preparePass() };
+    let nextShare: Uint8Array;
+    try {
+      if (fromNext) await this.commitPass();
+      await this.setPinWrong(0);
+      await this.resealPhones(lk);
+      nextShare = await this.preparePassFor(lk);
+    } catch (e) {
+      lk.fill(0);
+      throw e;
+    }
+    return { ...this.opened(lk, 'pass', 'screen'), nextShare };
   }
 }
