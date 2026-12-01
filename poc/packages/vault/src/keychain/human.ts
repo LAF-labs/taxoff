@@ -129,9 +129,9 @@ export class HumanSecretVault implements SlotKeks {
   }
 
   /** 열 길이 없는 PC를 다시 쓰게 한다: 이 PC에 기억한 사람 비밀을 지우고 잠금 열쇠를 새로 만든다. */
-  async resetLock(aikPub: Uint8Array): Promise<UnlockResult | { ok: false; reason: 'wrong' }> {
+  async resetLock(): Promise<UnlockResult> {
     const slots = [...(await this.index()).values()];
-    if (!(await this.lk.reset(aikPub))) return { ok: false, reason: 'wrong' };
+    await this.lk.reset();
     for (const s of slots) await this.forget(s.kind, s.scope);
     return this.opened({ ok: true, via: 'device', scope: 'screen' });
   }
