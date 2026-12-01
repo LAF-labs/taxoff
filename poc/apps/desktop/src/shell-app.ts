@@ -1486,7 +1486,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     if (profileOwner(dataRoot)) return true;
     const { pc } = await lockHost.binding();
-    if (!pc || (await accountClient.devicesBySession(session)).some((d) => d.deviceId === pc)) return true;
+    if (pc ? (await accountClient.devicesBySession(session)).some((d) => d.deviceId === pc) : dataRoot !== opts.profiles.base) return true;
     await switchProfile(email, false, 'claimed');
     return false;
   };
