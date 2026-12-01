@@ -141,6 +141,14 @@
       "destination": "/api/sax?__p=/v1/unlock-email/:path*"
     },
     {
+      "source": "/v1/unlock-pass/:path*",
+      "destination": "/api/sax?__p=/v1/unlock-pass/:path*"
+    },
+    {
+      "source": "/v1/pass/:path*",
+      "destination": "/api/sax?__p=/v1/pass/:path*"
+    },
+    {
       "source": "/v1/run-tokens",
       "destination": "/api/sax?__p=/v1/run-tokens"
     },

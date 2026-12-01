@@ -27,13 +27,14 @@ import {
 import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
 import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
 import { certSigOk, entrySigOk, opSigOk, revokeSigOk, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
-import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PC_LINK, PC_MOVE, PROFILE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
+import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PC_LINK, PC_MOVE, PROFILE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
+import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
 import type { KeyEscrow } from './escrow.ts';
 import { hpkeSeal } from './hpke.ts';
 import { verifyAssertion, verifyRegistration, WebAuthnError, type AssertionInput, type RegistrationInput, type RpConfig } from './webauthn.ts';
 
 /** 세션을 준 수단. refresh = 갱신 토큰으로 새로 받은 세션(강한 인증·최근 로그인으로 치지 않는다). password는 비밀번호를 없애기(ADR-061) 전에 받은 세션·갱신 토큰에만 남는다 */
-export type AuthMethod = 'email_code' | 'passkey' | 'password' | 'refresh';
+export type AuthMethod = 'email_code' | 'passkey' | 'password' | 'refresh' | 'pass';
 
 /** 구독 경로의 호출자: 계정 세션 또는 데스크톱 기기 토큰(app.ts billingAuth). 계정 ID만 쓴다 */
 export type BillingCaller = { accountId: string };
@@ -47,7 +48,7 @@ export interface Session {
 
 interface AccountRow {
   id: string;
-  email: string;
+  email: string | null;
   status: string;
   created_at: number;
   aik_pub: string | null;
@@ -141,6 +142,7 @@ export interface AccountDeps {
   pairing?: PairingRooms;
   acctClaims?: AcctClaimSigner;
   escrow?: KeyEscrow;
+  pass?: { provider: PassProvider; ciKey: Buffer };
   billingKeySealKey?: Buffer;
   onEvent?: (name: string) => void;
   defer?: (task: () => Promise<void>) => void;
@@ -177,7 +179,7 @@ export class AccountService {
 
   /** 의견을 팀 메일로 넘긴다. 글, 사진, 기록은 남기지 않는다. 답장할 수 있게 계정 주소를 같이 적는다. */
   async sendFeedback(accountId: string, m: Omit<FeedbackMail, 'account'>): Promise<void> {
-    const account = await this.accountEmail(accountId);
+    const account = await this.accountLabel(accountId);
     try {
       await this.d.mail.sendFeedback({ ...m, account });
     } catch (e) {
@@ -367,6 +369,114 @@ export class AccountService {
     return { session: await this.createSession(row!.account_id, row!.auth_method, Number(row!.auth_at ?? 0)), accountId: row!.account_id, authMethod: row!.auth_method };
   }
 
+  private passOrFail() {
+    if (!this.d.pass) fail('request.not_found');
+    return this.d.pass!;
+  }
+
+  /** PASS 확인을 시작한다(ADR-080 결정 1, 5). passId는 앱만 갖고, 창 주소에는 거래 번호만 실린다. */
+  async startPass(): Promise<{ passId: string; url: string; expiresInSec: number }> {
+    this.passOrFail();
+    const passId = randomToken();
+    const txn = randomToken();
+    await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at) VALUES ($1, $2, NULL, NULL, $3)', [sha256hex(passId), txn, this.now() + PASS.ttlMs]);
+    return { passId, url: `${this.d.publicOrigin}/v1/pass/page/${txn}`, expiresInSec: PASS.ttlMs / 1000 };
+  }
+
+  async passPage(txn: string, nonce: string): Promise<{ status: number; html: string; csp: string }> {
+    const { provider } = this.passOrFail();
+    const row = isPassTxn(txn) ? await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]) : undefined;
+    if (!row || row.verified_at !== null || Number(row.expires_at) <= this.now()) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
+    return { status: 200, ...(await provider.page({ txn, returnUrl: `${this.d.publicOrigin}/v1/pass/return`, nonce })) };
+  }
+
+  /** 대행사가 보낸 결과. CI는 HMAC만 남긴다. 거래마다 한 번만 받는다. */
+  async passReturn(form: Record<string, string>, nonce: string): Promise<{ status: number; html: string; csp: string }> {
+    const { provider, ciKey } = this.passOrFail();
+    const r = await provider.result(form);
+    if (!r) {
+      this.d.onEvent?.('account.pass_result_rejected');
+      return { status: 400, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
+    }
+    const n = await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), this.now(), r.txn]);
+    if (!n) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
+    this.d.onEvent?.('account.pass_verified');
+    return { status: 200, html: passDonePage('done', nonce), csp: passPageCsp(nonce) };
+  }
+
+  /**
+   * 끝난 PASS 확인으로 로그인한다. 같은 CI의 계정이 없으면 만든다(계정은 CI마다 하나).
+   * 확인은 한 번만 쓴다. 아직 끝나지 않았으면 account.pass_pending.
+   */
+  async redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }> {
+    this.passOrFail();
+    const h = sha256hex(passId);
+    const now = this.now();
+    const out = await this.db.tx(async (q) => {
+      const row = await q.one<{ ci_hmac: string | null; expires_at: number }>(`SELECT ci_hmac, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
+      if (!row || Number(row.expires_at) <= now) {
+        if (row) await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+        return 'invalid' as const;
+      }
+      if (!row.ci_hmac) return 'pending' as const;
+      await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+      const id = randomUUID();
+      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, row.ci_hmac])) === 1;
+      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, row.ci_hmac]);
+      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [row.ci_hmac]))!;
+      return { ...acc, created };
+    });
+    if (out === 'invalid') fail('account.unauthorized');
+    if (out === 'pending') fail('account.pass_pending');
+    const acc = out as { id: string; status: string; created: boolean };
+    if (acc.status !== 'active') fail('account.unauthorized');
+    this.d.onEvent?.(acc.created ? 'account.pass_signup' : 'account.pass_login');
+    return { session: await this.createSession(acc.id, 'pass'), accountId: acc.id, created: acc.created };
+  }
+
+  /** PIN을 잊었을 때 쓰는 조각 Sp를 맡긴다(ADR-080 결정 5). 그 PC만, 열릴 때마다 금고가 새 조각으로 바꾼다. */
+  async putPassShare(requester: { accountId: string; deviceId: string }, sp: string): Promise<void> {
+    if (!fromB64(sp, 32)) fail('request.param_rejected');
+    await this.db.tx(async (q) => {
+      await this.requireActiveDesktop(q, requester);
+      await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [requester.deviceId]);
+      await q.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at) VALUES ($1, $2, $3, $4)', [requester.deviceId, requester.accountId, sp, this.now()]);
+    });
+    this.d.onEvent?.('account.pass_share_stored');
+  }
+
+  async deletePassShare(requester: { accountId: string; deviceId: string }): Promise<void> {
+    await this.db.run('DELETE FROM unlock_pass_shares WHERE device_id = $1 AND account_id = $2', [requester.deviceId, requester.accountId]);
+  }
+
+  /**
+   * 방금 PASS로 받은 세션으로 그 PC의 Sp를 내준다. 요청은 그 PC의 기기 키(DPoP)로만 오고, 세션은 같은 계정의 PASS 세션이며 한 번 쓰면 지운다.
+   * Sp는 요청에 실린 한 번용 공개키 Tx로 봉인한다(HPKE Base, info UNLOCK_PASS_INFO, aad unlockPassAad).
+   */
+  async unlockPassByLogin(requester: { accountId: string; deviceId: string }, session: string, txPub: string): Promise<{ enc: string; ct: string }> {
+    const tx = fromB64(txPub, 32);
+    if (!tx) fail('request.param_rejected');
+    await this.requireActiveDesktop(this.db, requester);
+    const h = sha256hex(session);
+    const outcome = await this.db.tx(async (q) => {
+      const row = await q.one<{ account_id: string; auth_method: AuthMethod; auth_at: number }>(`SELECT account_id, auth_method, auth_at FROM sessions WHERE token_hash = $1${q.forUpdate}`, [h]);
+      if (!row || row.account_id !== requester.accountId || row.auth_method !== 'pass' || Number(row.auth_at) + PASS.unlockFreshMs <= this.now()) return 'stale' as const;
+      await q.run('DELETE FROM sessions WHERE token_hash = $1', [h]);
+      const share = await q.one<{ sp: string }>('SELECT sp FROM unlock_pass_shares WHERE device_id = $1 AND account_id = $2', [requester.deviceId, requester.accountId]);
+      return share ? share.sp : ('off' as const);
+    });
+    if (outcome === 'stale') fail('account.unauthorized');
+    if (outcome === 'off') fail('account.unlock_pass_off');
+    const sp = fromB64(outcome, 32)!;
+    try {
+      const out = hpkeSeal(tx!, Buffer.from(UNLOCK_PASS_INFO), unlockPassAad(requester.deviceId, tx!), sp);
+      this.d.onEvent?.('account.unlock_pass_ok');
+      return { enc: out.enc.toString('base64'), ct: out.ct.toString('base64') };
+    } finally {
+      sp.fill(0);
+    }
+  }
+
   private userHandle(accountId: string): string {
     return b64u(sha256(`SAX-webauthn-user-v1${accountId}`).subarray(0, 16));
   }
@@ -440,8 +550,8 @@ export class AccountService {
     return { session: await this.createSession(pk!.account_id, 'passkey'), accountId: pk!.account_id };
   }
 
-  async accountEmail(id: string): Promise<string> {
-    return (await this.account(id)).email;
+  private async accountLabel(id: string): Promise<string> {
+    return (await this.account(id)).email ?? id;
   }
 
   private async account(id: string): Promise<AccountRow> {
@@ -534,11 +644,11 @@ export class AccountService {
     for (const r of due) {
       const claimed = await this.db.run('UPDATE notice_outbox SET next_at = $1 WHERE id = $2 AND next_at = $3', [now + NOTICE.leaseMs, r.id, r.next_at]);
       if (!claimed) continue;
-      const a = await this.db.one<{ email: string }>('SELECT email FROM accounts WHERE id = $1', [r.account_id]);
-      const res = !a ? 'ok' : await this.d.mail.sendNotice(a.email, r.kind).then(() => 'ok' as const, (e: unknown) => ((e as { retryable?: unknown } | null)?.retryable === false ? ('final' as const) : ('retry' as const)));
+      const a = await this.db.one<{ email: string | null }>('SELECT email FROM accounts WHERE id = $1', [r.account_id]);
+      const res = !a?.email ? 'ok' : await this.d.mail.sendNotice(a.email, r.kind).then(() => 'ok' as const, (e: unknown) => ((e as { retryable?: unknown } | null)?.retryable === false ? ('final' as const) : ('retry' as const)));
       if (res === 'ok') {
         await this.db.run('DELETE FROM notice_outbox WHERE id = $1', [r.id]);
-        if (a) {
+        if (a?.email) {
           sent++;
           this.d.onEvent?.(`account.notice_sent.${r.kind}`);
         }
@@ -559,8 +669,8 @@ export class AccountService {
   }
 
   private async notify(accountId: string, kind: NoticeKind): Promise<void> {
-    const a = await this.db.one<{ email: string }>('SELECT email FROM accounts WHERE id = $1', [accountId]);
-    if (a) await this.d.mail.sendNotice(a.email, kind);
+    const a = await this.db.one<{ email: string | null }>('SELECT email FROM accounts WHERE id = $1', [accountId]);
+    if (a?.email) await this.d.mail.sendNotice(a.email, kind);
   }
 
   async checkout(s: BillingCaller): Promise<{ checkoutUrl: string }> {
@@ -959,7 +1069,8 @@ export class AccountService {
     if (a.status !== 'active') fail('account.unauthorized');
     await this.requireActiveDesktop(this.db, requester);
     if (!a.aik_pub) fail('account.aik_not_pinned');
-    return this.d.acctClaims!.sign({ account_id: a.id, email: a.email, aik_pub: a.aik_pub! }, this.now());
+    if (!a.email) fail('request.not_found');
+    return this.d.acctClaims!.sign({ account_id: a.id, email: a.email!, aik_pub: a.aik_pub! }, this.now());
   }
 
   async activateAfterHold(s: Session, deviceId: string): Promise<void> {
@@ -1372,6 +1483,7 @@ export class AccountService {
     await this.requireActiveDesktop(this.db, requester);
     if (!(await this.db.one('SELECT 1 AS x FROM unlock_email_shares WHERE device_id = $1 AND account_id = $2', [requester.deviceId, requester.accountId]))) fail('account.unlock_email_off');
     const a = await this.account(requester.accountId);
+    if (!a.email) fail('account.unlock_email_off');
     const unlockId = randomToken();
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.db.run('DELETE FROM unlock_codes WHERE device_id = $1', [requester.deviceId]);
@@ -1382,7 +1494,7 @@ export class AccountService {
       this.unlockMac(requester.deviceId, unlockId, code),
       this.now() + UNLOCK_EMAIL.codeTtlMs,
     ]);
-    await this.d.mail.sendUnlockCode(a.email, code);
+    await this.d.mail.sendUnlockCode(a.email!, code);
     return { unlockId, expiresInSec: UNLOCK_EMAIL.codeTtlMs / 1000 };
   }
 
@@ -1767,6 +1879,7 @@ export class AccountService {
   async sweep(): Promise<{ revoked: string[] }> {
     const now = this.now();
     await this.db.run('DELETE FROM login_codes WHERE expires_at <= $1', [now]);
+    await this.db.run('DELETE FROM pass_checks WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM issue_locks WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM pc_links WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM pc_moves WHERE expires_at <= $1', [now]);
@@ -1811,6 +1924,12 @@ export const UNLOCK_EMAIL_INFO = 'SAX-unlock-email-seal-v1';
 /** aad = SHA-256("SAX-unlock-email-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx). 그 PC와 그 요청의 한 번용 키에 묶는다 */
 export const unlockEmailAad = (deviceId: string, tx: Uint8Array): Buffer =>
   createHash('sha256').update(UNLOCK_EMAIL_INFO).update(Buffer.from([0])).update(deviceId, 'utf8').update(Buffer.from([0])).update(tx).digest();
+
+/** PASS로 열기 조각을 봉인하는 HPKE info(ADR-080 결정 5). 금고가 같은 값으로 연다 */
+export const UNLOCK_PASS_INFO = 'SAX-unlock-pass-seal-v1';
+/** aad = SHA-256("SAX-unlock-pass-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx) */
+export const unlockPassAad = (deviceId: string, tx: Uint8Array): Buffer =>
+  createHash('sha256').update(UNLOCK_PASS_INFO).update(Buffer.from([0])).update(deviceId, 'utf8').update(Buffer.from([0])).update(tx).digest();
 
 /** 표준 base64(패딩 포함)만 받는다 */
 const fromB64Any = (v: string): Buffer | null => (/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v) ? Buffer.from(v, 'base64') : null);

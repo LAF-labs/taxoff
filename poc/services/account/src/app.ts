@@ -17,7 +17,7 @@ import {
   type Limits,
 } from '@sax/svc-shared';
 import { deviceListSchema, signedCertSchema, signedOpSchema, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
-import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, KEY_ESCROW, PC_LINK, PC_MOVE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
+import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, KEY_ESCROW, PASS, PC_LINK, PC_MOVE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
 import type { AccountService, AuthMethod, BillingCaller, Session, ShareKind } from './service.ts';
 
@@ -115,6 +115,8 @@ const V = {
   deviceJoin: validator<{ deviceId: string; deviceList: DeviceList }>(obj({ deviceId: S.uuid4, deviceList: deviceListSchema })),
   recoveryPut: validator<{ blob: string }>(obj({ blob: { type: 'string', minLength: 44, maxLength: Math.ceil(RECOVERY.maxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' } })),
   unlockShare: validator<{ se: string }>(obj({ se: S.b64key32 })),
+  passRedeem: validator<{ passId: string; remember?: boolean }>(obj({ passId: S.token, remember: REMEMBER }, ['passId'])),
+  passShare: validator<{ sp: string }>(obj({ sp: S.b64key32 })),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
   unlockVerify: validator<{ unlockId: string; code: string; Tx: string }>(obj({ unlockId: S.token, code: { type: 'string', pattern: '^[0-9]{6}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
@@ -553,6 +555,41 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.unlockLogin(ctx.body);
     await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
     return json(200, await svc.unlockEmailByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
+  });
+
+  r.add('POST', '/v1/pass/start', async (ctx) => {
+    await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
+    return json(200, await svc.startPass());
+  });
+  const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
+  r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16))));
+  r.add('POST', '/v1/pass/return', async (ctx) => {
+    const form = (ctx.body ?? {}) as Record<string, string>;
+    return passPage(await svc.passReturn(form, randomToken(16)));
+  }, { form: true, maxBodyBytes: 16 * 1024 });
+  r.add('POST', '/v1/pass/redeem', async (ctx) => {
+    await limit(`pass:r:${await ipKey(ctx)}`, PASS.redeemsPerIpHour, MS.H);
+    const b = V.passRedeem(ctx.body);
+    const out = await svc.redeemPass(b.passId);
+    const reply = await loggedIn(ctx, out, 'pass', b.remember);
+    return { ...reply, body: { ...(reply.body as Record<string, unknown>), created: out.created } };
+  });
+  r.add('PUT', '/v1/unlock-pass/share', async (ctx) => {
+    const c = await desktop(ctx);
+    await limit(`unlockpass:p:${await devSalt.hash(c.dev)}`, PASS.sharePutsPerDeviceHour, MS.H);
+    await svc.putPassShare({ accountId: c.acc, deviceId: c.dev }, V.passShare(ctx.body).sp);
+    return json(204, undefined);
+  });
+  r.add('DELETE', '/v1/unlock-pass/share', async (ctx) => {
+    const c = await desktop(ctx);
+    await svc.deletePassShare({ accountId: c.acc, deviceId: c.dev });
+    return json(204, undefined);
+  });
+  r.add('POST', '/v1/unlock-pass/release', async (ctx) => {
+    const c = await desktop(ctx);
+    const b = V.unlockLogin(ctx.body);
+    await limit(`unlockpass:v:${await devSalt.hash(c.dev)}`, PASS.unlocksPerDeviceHour, MS.H);
+    return json(200, await svc.unlockPassByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
   });
 
   const issueLock = async (ctx: Ctx) => {

@@ -32,11 +32,14 @@ interface Route {
   handler: Handler;
   maxBodyBytes: number;
   raw: boolean;
+  form: boolean;
 }
 
 export interface RouteOpts {
   maxBodyBytes?: number;
   raw?: boolean;
+  /** 외부 창이 보내는 HTML 폼(application/x-www-form-urlencoded)을 받는다. ctx.body는 이름 → 값. */
+  form?: boolean;
 }
 
 const DEFAULT_MAX_BODY = 64 * 1024;
@@ -45,7 +48,7 @@ export class Router {
   private readonly routes: Route[] = [];
 
   add(method: string, pattern: string, handler: Handler, opts: RouteOpts = {}): this {
-    this.routes.push({ method, pattern, parts: pattern.split('/').filter(Boolean), handler, maxBodyBytes: opts.maxBodyBytes ?? DEFAULT_MAX_BODY, raw: opts.raw ?? false });
+    this.routes.push({ method, pattern, parts: pattern.split('/').filter(Boolean), handler, maxBodyBytes: opts.maxBodyBytes ?? DEFAULT_MAX_BODY, raw: opts.raw ?? false, form: opts.form ?? false });
     return this;
   }
 
@@ -131,12 +134,14 @@ export async function dispatch(router: Router, req: http.IncomingMessage, opts: 
       if (route.raw) ctx.rawBody = raw;
       if (raw.length) {
         const ct = String(req.headers['content-type'] ?? '');
-        if (!/^application\/json\b/i.test(ct)) fail('request.unsupported_media');
-        try {
-          ctx.body = JSON.parse(raw.toString('utf8'));
-        } catch {
-          fail('request.param_rejected');
-        }
+        if (route.form && /^application\/x-www-form-urlencoded\b/i.test(ct)) ctx.body = Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
+        else if (!/^application\/json\b/i.test(ct)) fail('request.unsupported_media');
+        else
+          try {
+            ctx.body = JSON.parse(raw.toString('utf8'));
+          } catch {
+            fail('request.param_rejected');
+          }
       }
     }
     const reply = await route.handler(ctx);

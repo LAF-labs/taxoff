@@ -11,7 +11,11 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     device_list_json: '기기 목록(AIK 서명)',
     last_biz_change_at: 'D09 §1.1 보충: 사업자 HMAC 재바인딩 시각(90일 규칙)',
     delete_after: 'D09 §1.1 보충: 탈퇴 예정 시각(7일 유예)',
+    pass_ci_hmac: 'ADR-080 결정 1: PASS 본인확인 결과(CI)의 HMAC(서버 비밀 키, CI 원문 없음)',
+    pass_at: 'ADR-080 결정 1: PASS로 마지막으로 확인한 시각',
   },
+  pass_checks: { id_hash: 'ADR-080: 진행 중인 PASS 확인(앱이 받은 값의 해시)', txn: 'PASS 대행사 거래 번호(무작위)', ci_hmac: 'PASS 본인확인 결과(CI)의 HMAC', verified_at: 'PASS 확인 시각', expires_at: 'PASS 확인 만료(10분)' },
+  unlock_pass_shares: { device_id: 'ADR-080 결정 5: PIN을 잊었을 때 PASS로 여는 PC', account_id: '계정', sp: 'PASS로 열기 조각(그 PC의 디스크와 기기 결박 없이는 쓸모없다)', set_at: '조각을 맡긴 시각' },
   sessions: { token_hash: '세션(토큰 해시)', account_id: '계정', auth_method: '로그인 방식', created_at: '로그인 시각', auth_at: 'D09 §1.1 보충: 인증 시각(최근 로그인 판정, ADR-038)', expires_at: '세션 만료(1시간)' },
   notice_outbox: {
     id: 'D09 §1.1 보충: 알림 메일 발송 대기(무작위 ID)',
