@@ -14,7 +14,7 @@ pnpm package:win            # 결과: poc/.tmp/package-win/
 | `app-identity.json` | 앱 ID·이름·설치 폴더 이름·표시 이름·서명 주체·진입점·채널. **앱 이름 미정**이라 설정값으로 둔다 |
 | `electron-builder.config.mjs` | electron-builder 설정(`makeConfig`)과 서명 판정(`signingFrom`) |
 | `installer.nsh` | NSIS 추가: 데이터 루트 안 설치 거부, 제거 시 데이터 보존 |
-| `icons/` | 아이콘 자리(`icon.ico`) |
+| `icons/` | 앱 아이콘(`icon.icns`, `icon.ico`) |
 | `../../../scripts/package-win.mjs` | 빌드 → `pnpm deploy` → dist 줄이기 → electron-builder → 퓨즈 확인 → 보고서 |
 
 ## 결정

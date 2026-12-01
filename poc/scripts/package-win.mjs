@@ -119,7 +119,7 @@ async function main() {
   };
   fs.writeFileSync(path.join(STAGE, 'build-info.json'), JSON.stringify(buildInfo, null, 2) + '\n');
 
-  const icon = fs.existsSync(path.join(BUILD, 'icons/icon.ico')) ? path.join(BUILD, 'icons/icon.ico') : null;
+  const icon = path.join(BUILD, TARGET.os === 'darwin' ? 'icons/icon.icns' : 'icons/icon.ico');
   const require = createRequire(path.join(DESKTOP, 'package.json'));
   const builder = require('electron-builder');
   const electronVersion = JSON.parse(fs.readFileSync(require.resolve('electron/package.json'), 'utf8')).version;
