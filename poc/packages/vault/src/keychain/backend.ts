@@ -41,6 +41,19 @@ export class KeyringItemStore implements ItemStore {
   async delete(name: string): Promise<boolean> {
     return (await this.entry(name)).deleteCredential();
   }
+
+  async names(): Promise<string[]> {
+    const { findCredentialsAsync } = await import('@napi-rs/keyring');
+    return (await findCredentialsAsync(this.#service)).map((c) => c.account);
+  }
+}
+
+/** 한 데이터 폴더의 키체인 항목을 모두 지운다(ADR-080 결정 6). 지운 개수를 돌려준다. */
+export async function wipeKeychainService(service: string): Promise<number> {
+  const store = new KeyringItemStore(service);
+  let n = 0;
+  for (const name of await store.names()) if (await store.delete(name)) n++;
+  return n;
 }
 
 export class MemoryItemStore implements ItemStore {

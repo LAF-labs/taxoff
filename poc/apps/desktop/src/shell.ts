@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, prepareLayout, type PreparedLayout } from '@sax/platform';
+import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, finishWipe, isOwnerless, pendingWipes, prepareLayout, type PreparedLayout } from '@sax/platform';
+import { keychainServiceFor, wipeKeychainService } from '@sax/vault';
 import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
 import { app, dialog } from 'electron';
@@ -42,7 +43,20 @@ const updateWiring = (): UpdateWiring | undefined => {
   return { channel, origin: feed, egress: new Egress({ env: process.env, testOrigins: { registry: feed } }), trust, loopback: true, relaunch: false, testBuild };
 };
 const base = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
+const wiped: Array<{ what: 'folder' | 'leftover'; items: number } | { what: 'failed'; error: string }> = [];
+const wipeRoot = async (root: string, what: 'folder' | 'leftover'): Promise<void> => {
+  try {
+    const items = await wipeKeychainService(keychainServiceFor(root));
+    if (what === 'folder') finishWipe(base, root);
+    wiped.push({ what, items });
+  } catch (e) {
+    wiped.push({ what: 'failed', error: (e as Error).message.slice(0, 60) });
+  }
+};
+const primary = !refused && app.requestSingleInstanceLock();
+if (primary) for (const old of pendingWipes(base)) await wipeRoot(old, 'folder');
 const root = activeAppRoot(base);
+if (primary && isOwnerless(root)) await wipeRoot(root, 'leftover');
 const prepared: PreparedLayout | null = refused ? null : await prepareLayout(root).catch(() => null);
 if (refused) {
   // 설치 점검에서 멈췄다
@@ -53,6 +67,7 @@ if (refused) {
 } else {
   const layoutLog = new FileEventLog(prepared.paths.logs, 'main');
   for (const name of prepared.setAside) layoutLog.event('main.layout_set_aside', { name });
+  for (const w of wiped) if (w.what !== 'leftover' || w.items > 0) layoutLog.event('main.profile_wiped', w);
   const paths = appPaths(root);
   app.setPath('userData', paths.userData);
   app.setPath('logs', paths.logs);
@@ -79,7 +94,7 @@ const betaCrash = (): CrashHost | null => {
   return crash;
 };
 const crash = betaCrash();
-if (!refused && !app.requestSingleInstanceLock()) {
+if (!refused && !primary) {
   refused = true;
   app.exit(0);
 }

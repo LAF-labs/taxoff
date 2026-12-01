@@ -64,7 +64,7 @@
 | `POST /v1/pass/start` | 없음 | `{}` | `200 {passId, url, expiresInSec:600}` | PASS 확인을 시작한다. 앱은 `url`(대행사 창)을 열고 `passId`는 앱만 갖는다. 창 주소에는 거래 번호만 실린다. IP당 시간당 20번 |
 | `GET /v1/pass/page/:txn` | 없음 | — | `200 text/html` | 대행사 창. 끝났거나 만료됐거나 없는 거래는 `404`(시간이 지났어요 화면) |
 | `POST /v1/pass/return` | 없음(대행사 결과의 서명·암호로 확인) | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 대행사가 결과를 보낸다. CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다. 거래마다 한 번만 받는다(두 번째는 `404`). 결과가 위조·변조면 `400` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다 |
-| `POST /v1/pass/redeem` | 없음(`passId`) | `{passId, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?, created}` | 끝난 확인으로 로그인한다. 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`. IP당 시간당 60번 |
+| `POST /v1/pass/redeem` | 없음(`passId`) | `{passId, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`. IP당 시간당 60번 |
 | `PUT /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | `{sp(b64 32B)}` | `204` | PIN을 잊었을 때 쓰는 조각 Sp(결정 5). 이 PC 것만 바꾼다. 금고가 PASS로 열 때마다 새 Sp를 올린다. 기기당 시간당 30번 |
 | `DELETE /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC의 조각을 지운다 |
 | `POST /v1/unlock-pass/release` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 잠긴 PC가 PASS로 확인하고 연다. `session`은 같은 계정이 5분 안에 PASS로 받은 세션이고, 쓰면 지운다. 아니면(다른 계정, 오래됨, 갱신 세션) `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_pass_off`. 기기당 시간당 5번 |

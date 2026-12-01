@@ -259,12 +259,20 @@ export class LockControl {
       const r = await this.settle(await this.lk.unlockPin(pin));
       if (r.ok || r.reason === 'pin_blocked') this.pin = null;
       if (!r.ok && r.reason === 'pin_blocked') this.o.emit('vault.state', { open: false, pinBlocked: true });
+      else if (!r.ok) this.o.emit('lock.pin', { reqId: b.reqId, left: r.pinLeft ?? 0 });
       return reply(r.ok ? { ok: true } : { ok: false, reason: r.reason, pinLeft: r.pinLeft ?? 0 });
+    }
+    if (b.mode === 'pin_create' && msg.method === 'pin.again') {
+      this.o.emit('lock.pin', { reqId: b.reqId, stage: 'again' });
+      return reply({ ok: true });
     }
     if (b.mode === 'pin_create' && msg.method === 'pin.create') {
       const again = typeof msg.params?.again === 'string' ? msg.params.again.slice(0, 16) : '';
       if (!PIN_RE.test(pin)) return reply({ ok: false, reason: 'bad_pin' });
-      if (pin !== again) return reply({ ok: false, reason: 'mismatch' });
+      if (pin !== again) {
+        this.o.emit('lock.pin', { reqId: b.reqId, stage: 'first', mismatch: true });
+        return reply({ ok: false, reason: 'mismatch' });
+      }
       if (!this.openScreen()) return reply({ ok: false, reason: 'needs_open' });
       await this.lk.setPin(pin);
       this.pin = null;

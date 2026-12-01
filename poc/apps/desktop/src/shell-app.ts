@@ -3280,6 +3280,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     powerMonitor.on(kind as 'resume', fn);
     return { kind, fn };
   });
+  markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
   const ready = (async () => {
     try {
       await host.ready;
@@ -3290,7 +3291,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       throw e;
     }
     if (fixture) await fixture.seed(host);
-    markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
     void accountInit()
       .catch(() => null)
       .then(() => {

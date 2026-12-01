@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dirGuard, preparePrivateDir, type AppPaths, type DirGuard, type EventLog } from '@sax/platform';
@@ -28,6 +29,8 @@ import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
 import { MemoryItemStore, MemoryWrapper, UnavailableHello } from './keychain/backend.ts';
 import { CRYPTO_KEY_ITEMS } from './crypto/ops.ts';
+
+const DB_KEY_LEGACY = 'db-key';
 
 const MIRROR_FRAME_MS = 300;
 const MIRROR_FAST_FRAME_MS = 90;
@@ -1001,20 +1004,14 @@ export class Vault {
       throw new Error('denied');
     }
     this.dbKeyIssued = true;
+    await this.human.untilOpen();
     const ks = this.opts.keyStore;
+    const dbExists = fs.existsSync(path.join(this.opts.paths.db, 'db.sqlite'));
     try {
-      const existing = await ks.get('db-key', 32);
-      if (existing) return existing;
-      if (fs.existsSync(path.join(this.opts.paths.db, 'db.sqlite'))) {
-        this.opts.log.event('vault.dbkey_missing');
-        throw new Error('db.key_missing');
-      }
-      const created = await ks.create('db-key', 32);
-      const back = await ks.get('db-key', 32);
-      if (!back || Buffer.compare(Buffer.from(back), Buffer.from(created)) !== 0) throw new Error('vault.keystore_mismatch');
-      return created;
+      return await this.human.dbKey({ get: () => ks.get(DB_KEY_LEGACY, 32), name: DB_KEY_LEGACY }, () => (dbExists ? null : new Uint8Array(randomBytes(32))));
     } catch (e) {
-      if ((e as Error).message === 'vault.keystore_mismatch') this.opts.log.event('vault.keystore_mismatch');
+      const m = (e as Error).message;
+      if (m === 'vault.keystore_mismatch' || m === 'db.key_missing') this.opts.log.event(m === 'db.key_missing' ? 'vault.dbkey_missing' : 'vault.keystore_mismatch');
       throw e;
     }
   }

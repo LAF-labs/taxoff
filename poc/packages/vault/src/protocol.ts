@@ -46,7 +46,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'crypto.linkKey', 'crypto.rkSeal', 'crypto.rkImport',
     'crypto.shareKey', 'crypto.signShare',
   ],
-  secretInput: ['secret.provide', 'secret.store', 'recovery.show', 'recovery.done', 'recovery.enter', 'pin.enter', 'pin.create'],
+  secretInput: ['secret.provide', 'secret.store', 'recovery.show', 'recovery.done', 'recovery.enter', 'pin.enter', 'pin.again', 'pin.create'],
   browser: [],
 };
 
@@ -125,7 +125,7 @@ export type CodefBind = { mode: 'codef'; reqId: string; scope: ProfileScope; fie
  * - recovery_show: lock.recoveryBegin이 준 reqId. 창은 recovery.show로 코드를 받고 [다 적었어요]에 recovery.done을 보낸다.
  * - recovery_enter: lock.recoveryArm이 준 reqId. 창은 recovery.enter{code}를 보내고, 맞으면 금고가 열린다.
  * - pin_enter: lock.pinArm이 준 reqId. 창은 pin.enter{pin}을 보내고, 맞으면 금고가 열린다. 틀리면 남은 횟수를 받는다.
- * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 pin.create{pin, again}을 보낸다.
+ * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 첫 6자리 뒤 pin.again을, 두 번째 뒤 pin.create{pin, again}을 보낸다.
  */
 export type LockWindowBind = { mode: 'recovery_show' | 'recovery_enter' | 'pin_enter' | 'pin_create'; reqId: string };
 export const LOCK_WINDOW_MODES = ['recovery_show', 'recovery_enter', 'pin_enter', 'pin_create'] as const;

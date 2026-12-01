@@ -12,7 +12,6 @@ import {
   escrowStoreAad,
   fromB64,
   initialDeviceList,
-  isEmailShape,
   issueCert,
   jcsBytes,
   utf8,
@@ -33,7 +32,7 @@ const FILE_VERSION = 1;
 
 export interface RemoteIdentity {
   v: 1;
-  accountEmail: string;
+  accountId: string;
   deviceId: string;
   aikPub: string;
   Sd: string;
@@ -44,6 +43,7 @@ export interface RemoteIdentity {
 }
 
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const key32 = (s: unknown) => {
   try {
     return typeof s === 'string' && fromB64(s).length === 32;
@@ -55,7 +55,7 @@ const key32 = (s: unknown) => {
 export function checkIdentity(v: unknown, now = Date.now()): RemoteIdentity | null {
   const i = v as Partial<RemoteIdentity> | null;
   if (!i || typeof i !== 'object' || i.v !== FILE_VERSION) return null;
-  if (typeof i.accountEmail !== 'string' || !isEmailShape(i.accountEmail) || typeof i.deviceId !== 'string' || !UUID4.test(i.deviceId)) return null;
+  if (typeof i.accountId !== 'string' || !ACCOUNT_ID.test(i.accountId) || typeof i.deviceId !== 'string' || !UUID4.test(i.deviceId)) return null;
   if (!key32(i.aikPub) || !key32(i.Sd) || !key32(i.Vd) || !Number.isSafeInteger(i.enrolledAt) || !i.cert || !i.deviceList) return null;
   const aik = fromB64(i.aikPub!);
   const c = verifyCert(i.cert, aik, Math.min(now, i.cert.cert?.not_after - 1));
@@ -93,55 +93,8 @@ export class RemoteIdentityFile {
   }
 }
 
-interface PendingCode {
-  email: string;
-  loginId: string;
-  expiresAt: number;
-}
-
-export class PendingCodeFile {
-  readonly file: string;
-  constructor(dir: string) {
-    this.file = path.join(dir, 'remote-pending-code.json');
-  }
-  async load(now = Date.now()): Promise<PendingCode | null> {
-    let v: unknown;
-    try {
-      v = JSON.parse(await fs.readFile(this.file, 'utf8'));
-    } catch {
-      return null;
-    }
-    const o = v as Record<string, unknown> | null;
-    const ok =
-      !!o &&
-      typeof o === 'object' &&
-      typeof o.email === 'string' &&
-      isEmailShape(o.email) &&
-      typeof o.loginId === 'string' &&
-      o.loginId.length > 0 &&
-      o.loginId.length <= 200 &&
-      typeof o.expiresAt === 'number' &&
-      Number.isFinite(o.expiresAt);
-    if (!ok || (o.expiresAt as number) <= now || (o.expiresAt as number) > now + 60 * 60 * 1000) {
-      await this.clear().catch(() => {});
-      return null;
-    }
-    return { email: o.email as string, loginId: o.loginId as string, expiresAt: o.expiresAt as number };
-  }
-  async save(p: PendingCode): Promise<void> {
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(p), { mode: 0o600 });
-    await fs.rename(tmp, this.file);
-  }
-  async clear(): Promise<void> {
-    await fs.rm(this.file, { force: true });
-  }
-}
-
 export interface AccountView {
-  step: 'unavailable' | 'signed_out' | 'code_sent' | 'working' | 'signed_in' | 'link_wait' | 'link_code' | 'link_confirm';
-  email: string | null;
-  codeExpiresAt: number | null;
+  step: 'unavailable' | 'signed_out' | 'working' | 'signed_in' | 'link_wait' | 'link_code' | 'link_confirm';
   error: string | null;
   phones: number;
   pairable?: false;
@@ -152,7 +105,6 @@ interface DesktopAccountOptions {
   client: AccountClient | null;
   keys: () => Promise<DesktopKeys>;
   identity: RemoteIdentityFile;
-  pending?: PendingCodeFile;
   platform: 'windows' | 'macos';
   deviceName: string;
   model?: () => Promise<string | undefined>;
@@ -160,8 +112,6 @@ interface DesktopAccountOptions {
   linkVault?: () => Promise<PcLinkVault>;
   resetKeys?: () => void;
   onRekey?: () => void;
-  onEmailLogin?: (session: string) => Promise<void>;
-  beforeEnroll?: (session: string, email: string) => Promise<boolean>;
   now?: () => number;
   log?: (name: string, data: Record<string, string | number>) => void;
 }
@@ -176,21 +126,10 @@ export class DesktopAccount {
   #now: () => number;
   #log: NonNullable<DesktopAccountOptions['log']>;
   #id: RemoteIdentity | null = null;
-  #pendingCode: PendingCode | null = null;
-  #pendingWrite: Promise<void> = Promise.resolve();
-  get #pending(): PendingCode | null {
-    return this.#pendingCode;
-  }
-  set #pending(p: PendingCode | null) {
-    this.#pendingCode = p;
-    const f = this.#o.pending;
-    if (f) this.#pendingWrite = this.#pendingWrite.then(() => (p ? f.save(p) : f.clear())).catch(() => {});
-  }
-  #lastEmail: string | null = null;
   #working = false;
   #error: string | null = null;
   #device: DeviceSession | null = null;
-  #link: { join: PcLinkJoin; session: string; email: string } | null = null;
+  #link: { join: PcLinkJoin; session: string; accountId: string } | null = null;
 
   constructor(o: DesktopAccountOptions) {
     this.#o = o;
@@ -209,72 +148,34 @@ export class DesktopAccount {
         this.#log('main.account_identity', { result: codeOf(e) });
       }
     }
-    const f = this.#o.pending;
-    if (f) {
-      const p = await f.load(this.#now());
-      if (p && !this.#id) {
-        this.#pendingCode = p;
-        this.#log('main.account_code', { result: 'resumed' });
-      } else if (p) this.#pending = null;
-    }
     return this.view();
   }
 
   view(): AccountView {
-    if (!this.#o.client) return { step: 'unavailable', email: null, codeExpiresAt: null, error: null, phones: 0 };
+    if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0 };
     if (this.#link) {
       const code = this.#link.join.code;
-      return { step: `link_${this.#link.join.stage}`, email: this.#link.email, codeExpiresAt: null, error: null, phones: 0, ...(code ? { linkCode: code } : {}) };
+      return { step: `link_${this.#link.join.stage}`, error: null, phones: 0, ...(code ? { linkCode: code } : {}) };
     }
-    if (this.#id) return { step: 'signed_in', email: this.#id.accountEmail, codeExpiresAt: null, error: null, phones: this.#id.deviceList.entries.filter((e) => e.entry.role === 'mobile').length, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
-    if (this.#working) return { step: 'working', email: this.#pending?.email ?? null, codeExpiresAt: null, error: null, phones: 0 };
-    if (this.#pending && this.#pending.expiresAt > this.#now()) return { step: 'code_sent', email: this.#pending.email, codeExpiresAt: this.#pending.expiresAt, error: this.#error, phones: 0 };
-    return { step: 'signed_out', email: this.#pending?.email ?? this.#lastEmail, codeExpiresAt: null, error: this.#pending ? (this.#error ?? 'account.code_expired') : this.#error, phones: 0 };
+    if (this.#id) return { step: 'signed_in', error: null, phones: this.#id.deviceList.entries.filter((e) => e.entry.role === 'mobile').length, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
+    if (this.#working) return { step: 'working', error: null, phones: 0 };
+    return { step: 'signed_out', error: this.#error, phones: 0 };
   }
 
   get identity(): RemoteIdentity | null {
     return this.#id;
   }
 
-  async sendCode(emailRaw: string): Promise<AccountView> {
+  /** PASS로 확인한 계정에 이 PC를 등록한다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다. */
+  async signIn(session: string, accountId: string): Promise<AccountView> {
     const client = this.#need();
-    const email = emailRaw.trim();
     this.#error = null;
-    if (!isEmailShape(email)) {
-      this.#error = 'account.email_shape';
-      return this.view();
-    }
     await this.#run(async () => {
-      const r = await client.startEmailCode(email);
-      this.#pending = { email, loginId: r.loginId, expiresAt: this.#now() + r.expiresInSec * 1000 };
-      this.#log('main.account_code', { result: 'sent' });
-    }, 'main.account_code');
-    return this.view();
-  }
-
-  async verify(code: string): Promise<AccountView> {
-    const client = this.#need();
-    const p = this.#pending;
-    this.#error = null;
-    if (!p || p.expiresAt <= this.#now()) {
-      this.#error = 'account.code_expired';
-      return this.view();
-    }
-    if (!/^\d{6}$/.test(code)) {
-      this.#error = 'account.code_shape';
-      return this.view();
-    }
-    await this.#run(async () => {
-      const { session } = await client.verifyEmailCode(p.loginId, code);
-      this.#pending = null;
-      this.#lastEmail = p.email;
       try {
-        if (this.#o.beforeEnroll && !(await this.#o.beforeEnroll(session, p.email))) return;
-        const id = await this.#enroll(client, session, p.email);
+        const id = await this.#enroll(client, session, accountId);
         if (id) {
           this.#id = id;
           this.#log('main.account_enroll', { result: 'ok' });
-          await this.#o.onEmailLogin?.(session);
         }
       } finally {
         if (this.#link?.session !== session) await client.logout(session).catch(() => {});
@@ -283,25 +184,14 @@ export class DesktopAccount {
     return this.view();
   }
 
-  back(): AccountView {
-    this.#lastEmail = this.#pending?.email ?? this.#lastEmail;
-    this.#pending = null;
-    this.#error = null;
-    return this.view();
-  }
-
   async signOut(): Promise<AccountView> {
     if (this.#working) throw new Error('busy');
-    const email = this.#id?.accountEmail ?? null;
     if (this.#link) await this.#endLink(null, true);
     this.#device?.clearToken();
     this.#device?.clearGatewayToken();
     this.#device = null;
     this.#id = null;
     this.#error = null;
-    this.#pending = null;
-    if (email) this.#lastEmail = email;
-    await this.#pendingWrite;
     await this.#o.identity.clear();
     this.#log('main.account_signout', { result: 'ok' });
     return this.view();
@@ -331,12 +221,11 @@ export class DesktopAccount {
       const j = await l.join.accept();
       this.#o.resetKeys?.();
       const k = await this.#o.keys();
-      const id: RemoteIdentity = { v: 1, accountEmail: l.email, deviceId: j.deviceId, aikPub: b64(j.aikPub), Sd: b64(k.noise.publicKey), Vd: b64(k.vd.publicKey), cert: j.cert, deviceList: j.deviceList, enrolledAt: this.#now() };
+      const id: RemoteIdentity = { v: 1, accountId: l.accountId, deviceId: j.deviceId, aikPub: b64(j.aikPub), Sd: b64(k.noise.publicKey), Vd: b64(k.vd.publicKey), cert: j.cert, deviceList: j.deviceList, enrolledAt: this.#now() };
       if (b64(k.aik.publicKey) !== id.aikPub || !checkIdentity(id, this.#now())) throw Object.assign(new Error('link'), { code: 'account.link_mismatch' });
       await this.#o.identity.save(id);
       this.#link = null;
       this.#id = id;
-      this.#lastEmail = l.email;
       await this.#o.client?.logout(l.session).catch(() => {});
       this.#log('main.account_link', { result: 'ok' });
     } catch (e) {
@@ -358,7 +247,6 @@ export class DesktopAccount {
     this.#link = null;
     this.#error = error;
     if (!l) return;
-    this.#lastEmail = l.email;
     if (cancel) await l.join.cancel();
     await this.#o.client?.logout(l.session).catch(() => {});
     this.#log('main.account_link', { result: error ?? 'cancelled' });
@@ -390,7 +278,7 @@ export class DesktopAccount {
     }
   }
 
-  async #joinByEscrow(client: AccountClient, session: string, email: string, cur: { aikPub: string; deviceList: DeviceListJson | null }): Promise<RemoteIdentity | null> {
+  async #joinByEscrow(client: AccountClient, session: string, accountId: string, cur: { aikPub: string; deviceList: DeviceListJson | null }): Promise<RemoteIdentity | null> {
     const vault = await this.#o.linkVault!();
     let k = await this.#o.keys();
     const Sd = b64(k.noise.publicKey);
@@ -437,7 +325,7 @@ export class DesktopAccount {
         await client.joinDevice(session, deviceId, list);
       }
       const cert = await issueCert(k.aik, { device_id: deviceId, role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, not_after: certNotAfter(now) });
-      const id: RemoteIdentity = { v: 1, accountEmail: email, deviceId, aikPub: cur.aikPub, Sd, Vd, cert, deviceList: list, enrolledAt: now };
+      const id: RemoteIdentity = { v: 1, accountId, deviceId, aikPub: cur.aikPub, Sd, Vd, cert, deviceList: list, enrolledAt: now };
       await this.#o.identity.save(id);
       this.#log('main.account_escrow', { result: 'joined' });
       return id;
@@ -468,14 +356,11 @@ export class DesktopAccount {
     }
     this.#log('main.account_escrow', { result });
     if (result === 'account.cert_invalid' && this.#id && !this.#working && !this.#link) {
-      const email = this.#id.accountEmail;
       this.#device?.clearToken();
       this.#device?.clearGatewayToken();
       this.#device = null;
       this.#id = null;
-      this.#lastEmail = email;
       this.#error = 'account.key_changed';
-      await this.#pendingWrite;
       await this.#o.identity.clear();
       this.#log('main.account_signout', { result: 'key_changed' });
     }
@@ -489,7 +374,7 @@ export class DesktopAccount {
     return { enc: b64(sealed.enc), ct: b64(sealed.ct) };
   }
 
-  async #enroll(client: AccountClient, session: string, email: string): Promise<RemoteIdentity | null> {
+  async #enroll(client: AccountClient, session: string, accountId: string): Promise<RemoteIdentity | null> {
     const k = await this.#o.keys();
     const now = this.#now();
     const aikPub = b64(k.aik.publicKey);
@@ -502,10 +387,10 @@ export class DesktopAccount {
       const mine = cur.aikPub === aikPub && cur.deviceList && verifyDeviceList(cur.deviceList, k.aik.publicKey).ok ? cur.deviceList.entries.find((e) => e.entry.role === 'desktop' && e.entry.Sx === Sd && e.entry.Vx === Vd) : undefined;
       if (!mine || !cur.deviceList) {
         if (!this.#o.linkVault) throw Object.assign(new Error('pinned'), { code: 'account.aik_already_pinned' });
-        const joined = await this.#joinByEscrow(client, session, email, { aikPub: cur.aikPub, deviceList: cur.deviceList });
+        const joined = await this.#joinByEscrow(client, session, accountId, { aikPub: cur.aikPub, deviceList: cur.deviceList });
         if (joined) return joined;
         const join = await PcLinkJoin.start({ client, session, aikPub: cur.aikPub, keys: k, vault: await this.#o.linkVault(), platform: this.#o.platform, name: this.#o.deviceName, now: this.#now });
-        this.#link = { join, session, email };
+        this.#link = { join, session, accountId };
         this.#log('main.account_link', { result: 'started' });
         return null;
       }
@@ -519,7 +404,7 @@ export class DesktopAccount {
       if (r.deviceId !== deviceId) throw Object.assign(new Error('device'), { code: 'account.bad_response' });
     }
     const cert = await issueCert(k.aik, { device_id: deviceId, role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, not_after: certNotAfter(now) });
-    const id: RemoteIdentity = { v: 1, accountEmail: email, deviceId, aikPub, Sd, Vd, cert, deviceList: list, enrolledAt: now };
+    const id: RemoteIdentity = { v: 1, accountId, deviceId, aikPub, Sd, Vd, cert, deviceList: list, enrolledAt: now };
     await this.#o.identity.save(id);
     return id;
   }
