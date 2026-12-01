@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, prepareLayout, type PreparedLayout } from '@sax/platform';
+import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, prepareLayout, type PreparedLayout } from '@sax/platform';
 import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
 import { app, dialog } from 'electron';
@@ -41,7 +41,8 @@ const updateWiring = (): UpdateWiring | undefined => {
   }
   return { channel, origin: feed, egress: new Egress({ env: process.env, testOrigins: { registry: feed } }), trust, loopback: true, relaunch: false, testBuild };
 };
-const root = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
+const base = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
+const root = activeAppRoot(base);
 const prepared: PreparedLayout | null = refused ? null : await prepareLayout(root).catch(() => null);
 if (refused) {
   // 설치 점검에서 멈췄다
@@ -96,7 +97,14 @@ app.on('window-all-closed', () => {
 void app.whenReady().then(async () => {
   if (refused) return;
   try {
-    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1' });
+    const profiles = {
+      base,
+      relaunch: () => {
+        app.relaunch();
+        app.quit();
+      },
+    };
+    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1', profiles });
     await shell.ready;
   } catch (e) {
     console.error('shell start failed:', (e as Error).message);

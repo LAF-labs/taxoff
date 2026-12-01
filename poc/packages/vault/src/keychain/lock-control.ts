@@ -100,8 +100,7 @@ export class LockControl {
       case 'lock.now':
         return this.o.human.lock.lockNow();
       case 'lock.reset': {
-        if (!Buffer.from(bytes(p.aikPub, 32, 32)).equals(await this.o.aikPub())) return { ok: false, reason: 'wrong' };
-        const r = await this.o.human.resetLock();
+        const r = await this.o.human.resetLock(id(p.deviceId), bytes(p.aikPub, 32, 32));
         if (r.ok) this.o.emit('vault.state', { open: true, scope: r.scope });
         return r;
       }

@@ -623,7 +623,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .auth-kv .k { color: var(--ink-3); }
 
 /* 토스트: 반전 알약 하나 */
-#toast { position: fixed; top: calc(var(--l-titlebar) + 8px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--on-ink); border-radius: var(--radius-full); padding: 7px 16px; font-size: 13px; line-height: 20px; z-index: 10; pointer-events: none; box-shadow: var(--shadow-overlay); max-width: min(560px, calc(100% - 48px)); text-align: center; }
+#toast { position: fixed; top: calc(var(--l-titlebar) + 8px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--on-ink); border-radius: var(--radius-full); padding: 7px 16px; font-size: 13px; line-height: 20px; z-index: 30; pointer-events: none; box-shadow: var(--shadow-overlay); max-width: min(560px, calc(100% - 48px)); text-align: center; }
 
 /* 문서함 보관함 서류(PoC-8): 확인 필요 표시, 만료일 출처, 열기 암호 자물쇠, 확인 구역 */
 .doc-tag { margin-left: 6px; }
