@@ -926,7 +926,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
               return h('li', { class: `is-${st}` }, st === 'done' ? icon('doneCircle') : h('i'), h('span', {}, SYNC_KIND[k.kind]), h('span', {}, st === 'done' ? '받음' : st === 'now' ? `${syncItem(p.next).replace(`${SYNC_KIND[k.kind]} `, '')} 받는 중` : '다음'));
             }),
           ),
-          h('div', { class: 'rp-first-act' }, btn('멈추기', stopSync, 'sx-btn-quiet', { 'data-act': 'report-stop' }), h('span', {}, '다른 일을 해도 돼요')),
+          h('div', { class: 'rp-first-act' }, btn('멈추기', stopSync, 'sx-btn-quiet', { 'data-act': 'report-stop' })),
         )
       : h(
           'div',

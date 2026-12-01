@@ -124,7 +124,16 @@ export class HumanSecretVault implements SlotKeks {
     this.lock.opened(r.scope);
     await this.migrateLegacy().catch(() => this.log.event('vault.kek_migrate_failed', { why: 'index' }));
     await this.lk.ensureLocal().catch(() => this.log.event('vault.lock_local_failed'));
+    await this.lk.ensureDevice().catch(() => this.log.event('vault.lock_device_failed'));
     return r;
+  }
+
+  /** 열 길이 없는 PC를 다시 쓰게 한다: 이 PC에 기억한 사람 비밀을 지우고 잠금 열쇠를 새로 만든다. */
+  async resetLock(aikPub: Uint8Array): Promise<UnlockResult | { ok: false; reason: 'wrong' }> {
+    const slots = [...(await this.index()).values()];
+    if (!(await this.lk.reset(aikPub))) return { ok: false, reason: 'wrong' };
+    for (const s of slots) await this.forget(s.kind, s.scope);
+    return this.opened({ ok: true, via: 'device', scope: 'screen' });
   }
 
   private wipe(reason: VaultLockReason): void {

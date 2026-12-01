@@ -1,4 +1,4 @@
-import { OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, vatNet } from '@sax/engine';
 import { TurnRecorder } from '@sax/engine';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -21,7 +21,6 @@ const TOKEN_RE = /\[[A-Z]+_\d+\]/;
 const SLOT_RE = new RegExp(`\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}`, 'g');
 const FRAME_MAX = 12;
 export const AGENT_STEP_MAX = 6;
-const AMOUNT_MAX = 1e12;
 const CHIP_CP_MAX = 8;
 
 export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정보가 먼저 있어야 해요. 설정 > 내 사업장에서 등록해 주세요.';
@@ -216,7 +215,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
 
 
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
-const validAmount = (n: number) => Number.isInteger(n) && n > 0 && n <= AMOUNT_MAX;
+const wholeWon = (n: number) => Number.isSafeInteger(n) && n > 0;
 
 const compareText = (total: number | null, said: number | null): string | null => {
   if (total === null || said === null) return null;
@@ -467,6 +466,7 @@ export class AgentChat {
         const ex = this.extra(s, call);
         if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);
+        if (amount && amount.value > AMOUNT_MAX) return out('amount_too_large');
         const item = call.item === null ? null : cleanItem(call.item);
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item || cleanItem(cp.item ?? '') ? [] : ['item' as const]), ...(ex.date === 'bad' ? ['date' as const] : [])];
         if (needs.length) return out('needs_input', null, needs);
@@ -536,6 +536,7 @@ export class AgentChat {
           if (item) patch.item = item;
           else needs.push('item');
         }
+        if (patch.amount !== undefined && patch.amount > AMOUNT_MAX) return out('amount_too_large', ref);
         if (needs.length || !Object.keys(patch).length) return out('needs_input', ref, needs.length ? needs : null);
         try {
           const updated = this.ports.drafts.update(card.runId, patch);
@@ -619,12 +620,12 @@ export class AgentChat {
 
   private amount(s: Session, a: Extract<DomainCall, { tool: 'invoice_draft' }>['amount']): { value: number; vat: Vat | null } | null {
     if (a === null) return null;
-    if ('value' in a) return validAmount(a.value) ? { value: a.value, vat: null } : null;
+    if ('value' in a) return wholeWon(a.value) ? { value: a.value, vat: null } : null;
     const m = new RegExp(`^${SLOT_RE.source}$`).exec(a.slot);
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
     const v = this.slotValue(s, m[1]!, m[2]!);
-    return typeof v === 'number' && validAmount(v) ? { value: v, vat: field === 'total' ? 'included' : null } : null;
+    return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : null } : null;
   }
 
   private slotValue(s: Session, ref: string, path: string): number | string | null {

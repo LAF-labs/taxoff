@@ -1,7 +1,7 @@
 // 여러 건 발급 화면(ADR-059, 캔버스 "대량 발급 화면" PC 1~6): 입력창 파일 칩, 묶음 카드, 목록 모달, 승인 카드, 자세히 보기 모달.
 // [승인하고 발급]은 main bulk.issue로 홈택스 발급을 시작한다. 홈택스가 읽은 값의 승인은 언제나 앱 승인 카드(별도 창)에서 한 번 더 받는다.
 import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, setOn, summary, totalOf } from './bulk-model.js';
-import { btn, h, icon, num, replyOptions, titleWithIcon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon, num, replyOptions, titleWithIcon } from './shell-views.js';
 import { actions, listModal } from './shell-ui.js';
 
 const SHEET_EXT = /\.(xlsx|xls|csv|htm|html)$/i;
@@ -19,7 +19,7 @@ const ISSUE_ERR = {
   'bulk.bad_row': '목록에 고칠 값이 남아 있어요. 목록에서 확인해 주세요.',
   'bulk.no_rows': '발급할 건이 없어요.',
   'bulk.too_many': '한 번에 5,000건까지 낼 수 있어요.',
-  gesture_required: '다시 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
 };
 const won = (n) => `${num(n)}원`;
 const amt = (n) => (n == null ? '' : num(n));

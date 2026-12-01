@@ -289,7 +289,8 @@ export class LockKeyStore {
     const email = !!(await this.b.items.get(ITEM_EMAIL));
     const recovery = !!(await this.b.items.get(ITEM_RECOVERY));
     const phones = m?.phones ?? [];
-    this.guardedNow = phones.length > 0 || local || email || recovery;
+    const device = !!(await this.b.items.get(ITEM_DEVICE));
+    this.guardedNow = phones.length > 0 || local || (!device && (email || recovery));
     const pause = this.declinedAt + UNLOCK_DECLINE_PAUSE_MS;
     return { exists: m !== null, open: this.isOpen, phones, local, localOff: m?.localOff === true, email, emailConfirmed: email && m?.emailConfirmed === true, recovery, guarded: this.guardedNow, declinedUntil: pause > this.now() ? pause : 0 };
   }
@@ -304,6 +305,20 @@ export class LockKeyStore {
     this.scope = 'screen';
     this.guardedNow = false;
     this.log.event('vault.lock_key_created');
+  }
+
+  /** 이 PC의 사본을 모두 버리고 새 잠금 열쇠를 만든다. 옛 열쇠로 감싼 사람 비밀은 더는 풀리지 않는다. 이 PC를 묶은 계정일 때만 한다. */
+  async reset(aikPub: Uint8Array): Promise<boolean> {
+    const m = await this.meta();
+    if (!m.aik || m.aik !== Buffer.from(aikPub).toString('base64')) return false;
+    for (const id of m.phones) await this.b.items.delete(phoneItem(id));
+    for (const n of [ITEM_LOCAL, ITEM_EMAIL, ITEM_EMAIL_NEXT, ITEM_RECOVERY, ITEM_DEVICE, ITEM_META]) await this.b.items.delete(n);
+    this.wipe();
+    this.wrong = 0;
+    this.wrongPausedUntil = 0;
+    await this.create();
+    this.log.event('vault.lock_reset');
+    return true;
   }
 
   /** 다른 사본이 없을 때만 있는 첫 사본으로 연다. */
@@ -322,16 +337,24 @@ export class LockKeyStore {
   }
 
   private async copyAdded(kind: 'phone' | 'local' | 'email' | 'recovery'): Promise<void> {
-    this.guardedNow = true;
-    if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
+    if (kind === 'phone' || kind === 'local') {
+      this.guardedNow = true;
+      if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
+    }
     this.log.event('vault.lock_copy_added', { kind });
   }
 
   /** 사본을 지운 뒤, 남은 사본이 없고 열려 있으면 첫 사본을 다시 둔다(다음에 열 길이 없어지지 않게). */
   private async copyRemoved(kind: 'phone' | 'local' | 'email' | 'recovery'): Promise<void> {
     this.log.event('vault.lock_copy_removed', { kind });
-    if ((await this.state()).guarded || !this.lk) return;
+    await this.ensureDevice();
+  }
+
+  /** 이 PC 생체인식 사본도 폰 사본도 없으면 첫 사본으로 조용히 열리게 둔다. 이메일과 복구 코드 사본만으로는 잠그지 않는다. */
+  async ensureDevice(): Promise<void> {
+    if (!this.lk || (await this.meta()).phones.length > 0 || (await this.b.items.get(ITEM_LOCAL)) || (await this.b.items.get(ITEM_DEVICE))) return;
     await this.b.items.set(ITEM_DEVICE, await this.b.wrapper.wrap(this.lk, 'lk|device'));
+    this.guardedNow = false;
     this.log.event('vault.lock_copy_added', { kind: 'device' });
   }
 

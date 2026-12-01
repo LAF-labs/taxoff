@@ -1,4 +1,4 @@
-import { btn, fmtBiz, h, kv, note } from './shell-views.js';
+import { btn, fmtBiz, GESTURE_TEXT, h, kv, note } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
 export const BIZ_NO_CHANGE_NOTE = '사업자번호를 바꾸면 홈택스에 로그인한 사업자와 달라질 수 있어요. 다르면 발급 때 멈추고 알려 드려요.';
 export const BIZ_NAME_MISSING_NOTE = '상호가 비어 있어요. 다음 발급 때 홈택스 화면에서 채워요. 지금 넣으려면 [수정]을 눌러 주세요.';
@@ -8,7 +8,7 @@ export const BIZ_EDIT_ERR = {
   bad_email: '이메일 주소 모양이 맞지 않아요. 다시 확인해 주세요.',
   biz_inactive: '국세청 조회에서 휴업/폐업으로 나와요. 이 번호로는 저장할 수 없어요.',
   onboarding_open: '시작 설정을 먼저 마쳐 주세요.',
-  gesture_required: '[저장]을 직접 눌러 주세요.',
+  gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
   busy: '처리 중이에요. 잠시 뒤에 다시 눌러 주세요.',
 };
@@ -161,8 +161,8 @@ function editCard(ctx) {
       ? h(
           'div',
           { 'data-biz-confirm': e.confirm.status },
-          note('국세청에서 이 사업자번호를 조회하지 못했어요. 번호가 맞으면 [맞습니다]를 눌러 저장해 주세요.', true, e.confirm.label),
-          h('div', { class: 'sx-actions' }, btn('맞습니다', () => save(true), 'sx-btn-primary', { 'data-act': 'biz-confirm-unverified' }), btn('다시 조회', () => save(false), 'sx-btn-quiet', { 'data-act': 'biz-recheck' })),
+          note('국세청에서 이 번호를 찾지 못했어요', true),
+          h('div', { class: 'sx-actions' }, btn('이 번호로 저장', () => save(true), 'sx-btn-primary', { 'data-act': 'biz-confirm-unverified' }), btn('다시 조회', () => save(false), 'sx-btn-quiet', { 'data-act': 'biz-recheck' })),
         )
       : h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'biz-save' }, '저장'), btn('취소', ctx.onCancel, 'sx-btn-quiet', { 'data-act': 'biz-cancel' })),
   );

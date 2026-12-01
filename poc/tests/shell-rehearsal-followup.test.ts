@@ -108,7 +108,7 @@ describe('F-07 [발급하기] 상한은 이유와 남은 초', () => {
     const s = read('static/shell/shell.js');
     assert.match(s, /const m = \/\^throttled\\\.rate:\(\\d\{1,3\}\)\$\/\.exec\(c\);/);
     assert.match(s, /\$\{m\[1\]\}초 뒤에 다시 눌러 주세요/);
-    assert.match(s, /if \(c === 'gesture_required'\) return '버튼 클릭을 확인하지 못했어요\. \[발급하기\]를 한 번 더 눌러 주세요\.';/);
+    assert.match(s, /if \(c === 'gesture_required'\) return GESTURE_TEXT;/);
   });
 });
 

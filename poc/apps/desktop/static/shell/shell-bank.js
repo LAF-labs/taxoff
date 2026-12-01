@@ -2,7 +2,8 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, listGroup, listRow, note, num, pageHero, pageTabs, replyOptions } from './shell-views.js';
+import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, listGroup, listRow, monthStep, note, num, pageHero, pageTabs, replyOptions } from './shell-views.js';
+import { findBox } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
 const won = bigWon;
@@ -341,8 +342,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   function sourceActs() {
     const d = s.data;
     const accounts = d?.accounts ?? [];
-    const auto = accounts.find((x) => x.linkState === 'auto_connected') ?? accounts.find((x) => x.linkState === 'auto_error');
-    const job = auto ? s.refreshing[auto.id] : null;
     const sum = d?.summary;
     const closeMenu = () => ((s.menu = false), rerender());
     const run = (fn) => () => ((s.menu = false), void fn());
@@ -351,14 +350,14 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-menu', role: 'menu', hidden: s.menu ? null : '', onkeydown: keys(null, closeMenu) },
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일'), h('small', {}, '엑셀이나 CSV')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일'), h('small', {}, '앱 밖에서 발급한 세금계산서')),
-      h('div', { class: 'bank-menu-sep' }),
+      h('div', { class: 'menu-sep', role: 'separator' }),
       h('button', { type: 'button', role: 'menuitem', 'data-bank-tab': 'accounts', onclick: () => ((s.menu = false), (s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender()) }, h('b', {}, '계좌 관리')),
     );
     const right = !d
       ? []
       : [
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장은 아직 몰라요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          auto?.canRefresh ? btn(job ? '가져오는 중' : '새로고침', () => startRefresh(auto.id), '', { 'data-act': 'bank-refresh', disabled: job ? '' : null, title: `${auto.bank} ${auto.last4}${sum?.latestDay ? `, ${md(sum.latestDay)}까지 반영` : ''}` }) : !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
+          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
           h('div', { class: 'bank-menu-wrap' }, btn('파일 올리기', () => ((s.menu = !s.menu), rerender()), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(s.menu), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
@@ -381,12 +380,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       ['cal', 'list'].map((k) => h('button', { type: 'button', class: s.view === k ? 'is-on' : null, 'aria-pressed': String(s.view === k), 'data-bank-view': k, onclick: () => ((s.view = k), rerender()) }, k === 'cal' ? '달력' : '목록')),
     );
 
-  /** 맨 위 큰 숫자(면 없이). figs = [[이름, 값, 색 class]] */
-  const figures = (figs, lead = null) =>
-    h('div', { class: 'bank-figs', 'data-bank-figs': '' }, lead, ...figs.map(([k, v, cls, attrs]) => h('div', { class: `bank-fig${cls ? ` ${cls}` : ''}`, ...(attrs ?? {}) }, h('span', { class: 'bank-fig-k' }, k), h('span', { class: 'bank-fig-v' }, v))));
-
   /** 이번 달(오늘 기준) 연결된 돈 */
   const monthUsed = (recent, ym) => recent.filter((t) => t.day.startsWith(ym)).reduce((a, t) => a + used(t), 0);
+
+  function hero(sd, today) {
+    const rest = (xs) => xs.reduce((t, v) => t + v.remaining, 0);
+    const overdue = rest(sd.unpaid.filter((v) => v.overdue));
+    const remaining = rest(sd.unpaid);
+    return pageHero(
+      remaining > 0 ? `${won(remaining)} 남았어요` : sd.allDone.replace(/\.$/, ''),
+      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'attention'] : null, [`이번 달 ${sd.doneWord}`, won(monthUsed(sd.recent, today.slice(0, 7)))]].filter(Boolean),
+      ...sourceActs(),
+    );
+  }
 
   // ---- 목록 보기: 숫자 셋 → 왼쪽 거래처, 오른쪽 고른 거래처(또는 고른 건) ----
 
@@ -399,16 +405,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const q = s.q.trim().toLowerCase();
     const base = s.filter === 'overdue' ? late : all;
     const list = q ? base.filter((g) => g.name.toLowerCase().includes(q)) : base;
-    const rest = (xs) => xs.reduce((t, v) => t + v.remaining, 0);
     const pick = (f) => () => ((s.filter = f), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), rerender());
     const chip = (f, label, n, tab) => h('button', { type: 'button', class: s.filter === f ? 'is-on' : null, 'aria-pressed': String(s.filter === f), 'data-bank-tab': tab, onclick: pick(f) }, label, h('span', {}, ` ${n}`));
-    const overdue = rest(sd.unpaid.filter((v) => v.overdue));
-    const remaining = rest(sd.unpaid);
-    const figs = pageHero(
-      remaining > 0 ? `${won(remaining)} 남았어요` : sd.allDone.replace(/\.$/, ''),
-      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'attention'] : null, [`이번 달 ${sd.doneWord}`, won(monthUsed(sd.recent, today.slice(0, 7)))]].filter(Boolean),
-      ...sourceActs(),
-    );
     // 아무도 안 골랐으면 맨 위(가장 늦은) 거래처를 보여 준다
     const on = s.cp ?? list[0]?.key ?? null;
     const openCp = (g) => {
@@ -434,7 +432,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         sd.review.length ? chip('review', '맞춰 볼 입금', sd.review.length, 'review') : null,
         !sd.pay && sd.done.length ? h('button', { type: 'button', 'data-bank-tab': 'received', onclick: () => ((s.tab = 'received'), (s.sel = null), (s.detail = null), rerender()) }, '받은 계산서', h('span', {}, ` ${sd.done.length}`)) : null,
       ),
-      s.filter === 'review' ? null : h('input', { class: 'bank-find', type: 'search', placeholder: '거래처 찾기', 'aria-label': '거래처 찾기', value: s.q, 'data-field': 'bank-find', oninput: (e) => ((s.q = e.target.value), rerender()) }),
+      s.filter === 'review' ? null : findBox({ value: s.q, placeholder: '거래처 찾기', label: '거래처 찾기', field: 'bank-find', onInput: (v) => ((s.q = v), rerender()) }),
       s.filter === 'review'
         ? reviewList()
         : list.length
@@ -446,7 +444,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const g = all.find((x) => x.key === on);
       right = s.sel ? detailCard(g && g.items.length > 1 ? g : null) : g ? cpCard(g, sd) : null;
     }
-    return [figs, h('div', { class: 'pg-split' }, left, h('section', { class: 'pg-detail', 'aria-label': right ? '고른 거래처' : '상세' }, right))];
+    return [hero(sd, today), h('div', { class: 'pg-split' }, left, h('section', { class: 'pg-detail', 'aria-label': right ? '고른 거래처' : '상세' }, right))];
   }
 
   const stat = (v) => (v.overdue ? [invSub(v), 'attention'] : invSub(v));
@@ -512,22 +510,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (k?.startsWith(ym)) dueMap.set(k, (dueMap.get(k) ?? 0) + v.remaining);
     }
     const monthDue = sd.unpaid.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
-    const lead0 = h('div', { class: 'bank-month' }, btn('<', shift(-1), 'sx-btn-quiet bank-mnav', { 'aria-label': '이전 달' }), h('h2', {}, `${m}월`), btn('>', shift(1), 'sx-btn-quiet bank-mnav', { 'aria-label': '다음 달' }));
-    const lateSum = sd.unpaid.filter((v) => v.overdue).reduce((t, v) => t + v.remaining, 0);
-    const figs = figures(
-      [
-        [`${m}월에 ${sd.pay ? '낼' : '받을'} 돈`, won(monthDue)],
-        [sd.doneWord, won([...inMap.values()].reduce((a, b) => a + b, 0))],
-        ['기한 지남', won(lateSum), lateSum > 0 ? 'is-attention' : '', { 'data-bank-overdue': '' }],
-      ],
-      lead0,
-    );
+    const monthOf = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).getUTCMonth() + 1;
     const first = new Date(Date.UTC(y, m - 1, 1));
     const lead = (first.getUTCDay() + 6) % 7;
     const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const pickDay = s.day ?? (today.startsWith(ym) ? today : null);
     const cells = [];
-    for (let i = 0; i < lead; i++) cells.push(h('div', { class: 'bank-day is-out' }));
+    for (let i = 0; i < lead; i++) cells.push(h('span', { class: 'bank-day is-out' }));
     for (let n = 1; n <= days; n++) {
       const iso = `${ym}-${String(n).padStart(2, '0')}`;
       cells.push(
@@ -540,7 +529,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         ),
       );
     }
-    while (cells.length % 7) cells.push(h('div', { class: 'bank-day is-out' }));
+    while (cells.length % 7) cells.push(h('span', { class: 'bank-day is-out' }));
+    const weeks = [];
+    for (let i = 0; i < cells.length; i += 7) weeks.push(h('div', { class: 'bank-week' }, ...cells.slice(i, i + 7)));
     const toCp = (v) => () => {
       s.view = 'list';
       s.filter = 'open';
@@ -558,27 +549,41 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const dueList = pickDay ? sd.unpaid.filter((v) => dueOf(v) === pickDay) : [];
     const inList = pickDay ? flows.filter((t) => t.day === pickDay) : [];
     const past = pickDay && pickDay < today;
-    const sideRow = (name, amt, attrs = {}, onclick = null) => h(onclick ? 'button' : 'div', { ...(onclick ? { type: 'button', onclick } : {}), class: 'bank-side-row', ...attrs }, h('span', {}, name), h('span', { class: 'bank-side-amt' }, amt));
-    const dueWord = past ? (sd.pay ? '못 냄' : '못 받음') : sd.pay ? '낼 돈' : '받을 돈';
+    const dueSum = dueList.reduce((t, v) => t + v.remaining, 0);
+    const inSum = inList.reduce((t, x) => t + used(x), 0);
+    const dueWord = sd.pay ? '낼 돈' : '받을 돈';
+    const inWord = sd.pay ? '나간 돈' : '들어온 돈';
     return [
-      figs,
+      hero(sd, today),
       h(
         'div',
-        { class: 'bank-calwrap' },
+        { class: 'pg-split' },
         h(
           'section',
-          { class: 'bank-cal', 'aria-label': `${m}월 달력` },
+          { class: 'pg-list bank-cal', 'aria-label': `${m}월 달력` },
+          h(
+            'div',
+            { class: 'pg-list-hd' },
+            monthStep(`${y}년 ${m}월`, { label: `${monthOf(-1)}월 보기`, onclick: shift(-1) }, { label: `${monthOf(1)}월 보기`, onclick: shift(1) }, 'bank-month'),
+            h('span', { class: 'pg-hero-sub' }, h('span', {}, h('span', { class: 'k' }, `${m}월에 ${dueWord}`), ' ', h('b', {}, won(monthDue)))),
+          ),
           h('div', { class: 'bank-cal-hd' }, ...['월', '화', '수', '목', '금', '토', '일'].map((w) => h('span', {}, w))),
-          h('div', { class: 'bank-cal-grid' }, ...cells),
-          h('div', { class: 'bank-cal-key' }, h('span', { class: 'is-in' }, `+ ${sd.pay ? '나간' : '들어온'} 돈`), h('span', {}, `${sd.pay ? '낼' : '받을'} 돈`), h('span', { class: 'is-attention' }, `기한 지난 돈`)),
+          h('div', { class: 'bank-cal-grid' }, ...weeks),
+          h('div', { class: 'bank-cal-key' }, h('span', { class: 'is-in' }, `+ ${inWord}`), h('span', {}, dueWord), h('span', { class: 'is-attention' }, `기한 지난 돈`)),
         ),
         h(
-          'aside',
-          { class: 'bank-side', 'aria-label': pickDay ? md(pickDay) : '날짜' },
-          h('h2', {}, pickDay ? md(pickDay) : '날짜를 골라 주세요'),
-          dueList.length ? [h('h3', { class: past ? 'is-attention' : null }, dueWord, h('span', {}, ` ${won(dueList.reduce((t, v) => t + v.remaining, 0))}`)), ...dueList.map((v) => sideRow(v.cpName ?? '거래처 미상', won(v.remaining), { 'data-bank-side-row': v.id }, toCp(v)))] : null,
-          inList.length ? [h('h3', { class: 'is-in' }, sd.pay ? '나감' : '들어옴', h('span', {}, ` +${won(inList.reduce((t, x) => t + used(x), 0))}`)), ...inList.map((t) => sideRow(t.payer ?? '이름 없음', `+${won(used(t))}`, { class: 'bank-side-row is-in' }))] : null,
-          pickDay && !dueList.length && !inList.length ? h('p', { class: 'bank-none' }, '이날은 없어요.') : null,
+          'section',
+          { class: 'pg-detail', 'aria-label': pickDay ? md(pickDay) : '날짜' },
+          pickDay
+            ? [
+                detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? `+${won(inSum)}` : null, past && dueSum ? '기한 지남' : null, !!(past && dueSum)),
+                dueList.length
+                  ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, `${dueList.length}건`, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`], end: won(v.remaining), onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
+                  : null,
+                inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, `${inList.length}건`, !dueList.length), ...inList.map((t) => listRow({ name: t.payer ?? '이름 없음', end: `+${won(used(t))}`, attrs: { role: 'listitem' } }))) : null,
+                !dueList.length && !inList.length ? h('p', { class: 'pg-none' }, '이날은 없어요.') : null,
+              ]
+            : h('p', { class: 'pg-none' }, '날짜를 골라 주세요.'),
         ),
       ),
     ];
@@ -952,7 +957,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const r = await act('bank.addAccount', { bank: a.bank, number: a.number, alias: a.alias || undefined }, undefined, 'account');
       if (r) {
         s.adding = null;
-        tell(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요.` : '계좌를 등록했어요.', { ic: 'check', extra: '이제 [거래내역 파일 올리기]로 은행 거래내역을 넣을 수 있어요.' });
+        tell(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요.` : '계좌를 등록했어요.', { ic: 'check' });
       }
       rerender();
     };
@@ -1018,22 +1023,17 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       return h(
         'div',
         { class: `bank-acct${s.confirmDel === x.id ? ' is-on' : ''}`, 'data-bank-account': x.id, ...(s.confirmDel === x.id ? { 'data-bank-account-confirm': '' } : {}) },
-        h('span', { class: 'bank-av is-bank', 'aria-hidden': 'true' }, x.bank.slice(0, 1)),
+        h('span', { class: 'bank-av', 'aria-hidden': 'true' }, x.bank.slice(0, 1)),
         h(
           'span',
           { class: 'bank-row-main' },
           h('span', { class: 'bank-row-name' }, `${x.bank} `, h('span', { class: 'sx-id', 'data-bank-number': x.id }, `끝 ${x.last4}`), x.alias ? h('span', { class: 'bank-acct-alias' }, x.alias) : null),
-          h('span', { class: 'bank-row-meta' }, x.lastDay ? `${md(x.lastDay)}까지 ${x.txnCount}줄` : '아직 거래내역이 없어요'),
+          h('span', { class: 'bank-row-meta', 'data-bank-refresh-state': job?.state ?? null }, job ? `${REFRESH_STEP[job.state] ?? '받는 중'}${job.jobs ? ` ${job.done ?? 0}/${job.jobs}` : ''}` : !x.lastDay ? '아직 거래내역이 없어요' : x.linkState !== 'file_only' && x.lastImportAt ? `${atText(x.lastImportAt)}에 가져왔어요, ${num(x.txnCount)}건` : `${md(x.lastDay)}까지, ${num(x.txnCount)}건`),
         ),
         h(
           'span',
           { class: 'bank-acct-end' },
           h('span', { class: `bank-link bank-link-${x.linkState}`, 'data-bank-link': x.linkState, title: x.linkState === 'auto_error' ? sourceErrText(x.linkError) : null }, LINK_LABEL[x.linkState] ?? LINK_LABEL.file_only),
-          job
-            ? h('span', { class: 'sx-meta', 'data-bank-refresh-state': job.state }, `${REFRESH_STEP[job.state] ?? '받는 중'}${job.jobs ? ` ${job.done ?? 0}/${job.jobs}` : ''}`)
-            : x.canRefresh
-              ? btn('새로고침', () => startRefresh(x.id), 'sx-btn-quiet', { 'data-act': 'bank-refresh' })
-              : null,
           btn('번호 보기', reveal, 'sx-btn-quiet'),
           btn('지우기', () => {
             s.confirmDel = x.id;
@@ -1049,7 +1049,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-tab' },
       list.length ? h('div', { class: 'bank-rows' }, ...list.map(row)) : a ? null : h('div', { class: 'empty' }, h('div', {}, '등록한 계좌가 없어요.'), h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, 'sx-btn-primary', { 'data-act': 'bank-auto-open' }) : null, addBtn(bankAuto ? 'sx-btn-quiet' : 'sx-btn-primary'))),
       form ?? (list.length ? h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, '', { 'data-act': 'bank-auto-open' }) : null, addBtn('sx-btn-quiet')) : null),
-      h('p', { class: 'sx-meta rs-foot' }, list.some((x) => x.linkState !== 'file_only') ? '자동으로 가져오는 계좌는 [새로 가져오기]로 새 입금을 받아요. 다른 계좌는 은행에서 내려받은 엑셀이나 CSV를 올려 주세요.' : '은행 인터넷뱅킹에서 거래내역을 엑셀이나 CSV로 내려받아 올려 주세요. 파일을 넣을 때 앱은 은행에 접속하지 않아요.'),
     );
   }
 
@@ -1163,16 +1162,14 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const aliases = info?.aliases ?? [];
       const terms = info?.terms;
       const termsKey = terms ? (terms.kind === 'days' ? `days:${terms.n}` : terms.kind === 'next_month_day' ? `next_month_day:${terms.d}` : terms.kind) : 'default';
-      // 받기로 한 날: 값은 글자, 누르면 그 자리에 답 후보 줄(v2.0, 같은 일에 select를 섞지 않는다). 고르면 곧 저장이다.
-      const TERMS = [['default', '작성일 + 30일'], ['days:60', '작성일 + 60일'], ['days:15', '작성일 + 15일'], ['next_month_day:10', '다음 달 10일'], ['month_end', '다음 달 말일'], ['none', '기한 없음']];
+      const TERMS = [['default', '발급하고 30일 안'], ['days:60', '발급하고 60일 안'], ['days:15', '발급하고 15일 안'], ['next_month_day:10', '다음 달 10일까지'], ['month_end', '다음 달 말일까지'], ['none', '정하지 않음']];
       const termsLabel = (TERMS.find(([k]) => k === termsKey) ?? TERMS[0])[1];
       const pickTerms = async (key) => {
         const [kind, n] = key.split(':');
         const ok = await call('bank.setPayTerms', { counterpartyId: c.id, kind, n: n ? Number(n) : undefined }).then(() => true, (e) => (say(e), false));
         pickingTerms = false;
         if (!ok) return draw(info);
-        toast('결제 조건을 바꿨어요');
-        // 저장한 값을 다시 읽어 캐시와 화면을 함께 맞춘다(처음 읽기 전에 고른 경우도).
+        toast('받기로 한 날을 바꿨어요');
         void reload();
       };
       const termsRow = pickingTerms

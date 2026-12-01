@@ -1,0 +1,62 @@
+import { btn, h } from './shell-views.js';
+import { actions, checkRow, pickModal } from './shell-ui.js';
+
+const NOTE_MAX = 2000;
+const DONE = {
+  sent: '보냈어요. 고마워요',
+  signed_out: '로그인한 뒤에 보낼 수 있어요',
+  limited: '조금 뒤에 다시 보내 주세요',
+  retry: '보내지 못했어요. 잠시 뒤 다시 해 주세요',
+  failed: '보내지 못했어요',
+};
+
+export function createFeedback({ call, toast, rerender }) {
+  let preview = null;
+  let s = null;
+
+  const close = () => {
+    s = null;
+    rerender();
+  };
+
+  async function send() {
+    const note = s.input.value.trim();
+    if (!note || s.busy) return s.input.focus();
+    s.busy = true;
+    s.sendBtn.disabled = true;
+    const r = await call('feedback.send', { note, shot: s.shot, logs: s.logs }).catch(() => ({ result: 'failed' }));
+    toast(DONE[r.result] ?? DONE.failed);
+    if (r.result === 'sent') return close();
+    s.busy = false;
+    s.sendBtn.disabled = false;
+  }
+
+  function build() {
+    const input = h('textarea', { class: 'fb-note', maxlength: String(NOTE_MAX), 'aria-label': '의견', placeholder: '불편한 점이나 바라는 점을 적어 주세요', 'data-focus': '' });
+    const sendBtn = btn('보내기', () => void send(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'feedback-send' });
+    s = { input, sendBtn, shot: false, logs: true, busy: false, el: null };
+    s.el = pickModal(
+      { id: 'feedback', title: '의견 보내기', onClose: close, attrs: { class: 'is-md', 'data-feedback': '' }, trap: true },
+      input,
+      h(
+        'div',
+        {},
+        preview ? checkRow('보던 화면 같이 보내기', false, (v) => (s.shot = v), h('img', { class: 'fb-shot', src: preview, alt: '' }), { 'data-feedback-opt': 'shot' }) : null,
+        checkRow('앱 기록 같이 보내기', true, (v) => (s.logs = v), null, { 'data-feedback-opt': 'logs' }),
+      ),
+      actions(sendBtn, btn('취소', close, 'sx-btn-lg', { 'data-act': 'feedback-cancel' })),
+    );
+  }
+
+  return {
+    async capture() {
+      preview = await call('feedback.capture').then((r) => r?.preview ?? null, () => null);
+    },
+    open() {
+      build();
+      rerender();
+    },
+    modal: () => s?.el ?? null,
+    close,
+  };
+}

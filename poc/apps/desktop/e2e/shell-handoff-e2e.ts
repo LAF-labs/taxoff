@@ -219,14 +219,13 @@ async function finishOnboarding(): Promise<boolean> {
   await pressOnb('[data-onb=later]');
   return until('onboarding done', async () => !(await js<boolean>(`!!document.querySelector('[data-onb-step]:not([data-onb-step=done])')`)), 8000);
 }
-async function changeAuthInSettings(kind: 'cert' | 'simple'): Promise<{ note: boolean; atAuth: boolean; atSummary: boolean; ended: boolean }> {
+async function changeAuthInSettings(kind: 'cert' | 'simple'): Promise<{ atAuth: boolean; atSummary: boolean; ended: boolean }> {
   await userClick('#rail [data-view=settings]');
   await until('settings', () => js<boolean>(`!!document.querySelector('[data-act=auth-reopen]')`), 5000);
-  const note = await js<boolean>(`(document.querySelector('[data-auth-note]')?.textContent ?? '').includes('진행 중인 작업은 원래 인증으로 끝내요')`);
   await shot(`06-settings-auth-before-${kind}`);
   await userClick('[data-act=auth-reopen]');
   const atAuth = await until('reopen auth', async () => (await onbStep()) === 'auth', 8000);
-  if (!atAuth) return { note, atAuth, atSummary: false, ended: false };
+  if (!atAuth) return { atAuth, atSummary: false, ended: false };
   if (kind === 'cert') {
     await pressOnb('[data-onb=cert]');
     await until('certs', () => js<boolean>(`!![...document.querySelectorAll('section.onb')].pop()?.querySelector('[data-onb=cert-pick]:not([disabled])')`), 5000);
@@ -235,7 +234,7 @@ async function changeAuthInSettings(kind: 'cert' | 'simple'): Promise<{ note: bo
   const atSummary = await until('summary', async () => (await onbStep()) === 'summary', 8000);
   await pressOnb('[data-onb=ok]');
   const ended = await until('reopen ended', async () => (await onbStep()) !== 'summary', 8000);
-  return { note, atAuth, atSummary, ended };
+  return { atAuth, atSummary, ended };
 }
 
 async function flow(): Promise<void> {
@@ -276,18 +275,18 @@ async function flow(): Promise<void> {
   const guide = () => js<string>(`document.querySelector('[data-chrome-guide]')?.innerText ?? ''`);
   check('(U6) [Chrome 설치하기] → 설치 안내(주소는 글자로만, 외부 링크 없음)', (await until('guide', async () => (await guide()).includes('google.com/chrome'), 3000)) && !(await js<boolean>(`!!document.querySelector('[data-chrome-guide] a')`)), await guide());
   await shot('00a-chrome-guide');
-  await userClick('[data-chrome-guide] [data-act=chrome-check]');
+  await js(`window.dispatchEvent(new Event('focus'))`);
   await sleep(400);
-  check('(U6) 아직 없으면 [다시 확인] 뒤에도 안내가 남고 할 일도 남는다', (await guide()) !== '' && (await setupRow()).includes('chrome:'), { guide: await guide(), row: await setupRow() });
+  check('(U6) 아직 없으면 창으로 돌아와도 안내가 남고 할 일도 남는다', (await guide()) !== '' && (await setupRow()).includes('chrome:'), { guide: await guide(), row: await setupRow() });
   chrome = true;
-  await userClick('[data-chrome-guide] [data-act=chrome-check]');
-  check('(U6) 설치한 뒤 [다시 확인] → 안내가 닫히고 판의 할 일에서 빠진다', (await until('guide gone', async () => (await guide()) === '', 3000)) && (await until('row gone', async () => !(await setupRow()).includes('chrome:'), 5000)), { guide: await guide(), row: await setupRow() });
+  await js(`window.dispatchEvent(new Event('focus'))`);
+  check('(U6) 설치한 뒤 창으로 돌아오면 안내가 닫히고 판의 할 일에서 빠진다', (await until('guide gone', async () => (await guide()) === '', 3000)) && (await until('row gone', async () => !(await setupRow()).includes('chrome:'), 5000)), { guide: await guide(), row: await setupRow() });
   await shot('00b-chrome-found');
 
   const z = await toDraft('A상사에 11만원 세금계산서');
   chrome = false;
   await userClick(`[data-run="${z}"] [data-act=prepare]`);
-  check('Chrome이 없으면 준비하지 않고 초안 카드에 설치 안내(엔진 run.start 없음)', await until('no chrome', async () => js<boolean>(`(() => { const c = document.querySelector('[data-run="${z}"]'); return !!c && !!c.querySelector('[data-no-chrome]') && c.innerText.includes('Chrome을 설치한 뒤') && !!c.querySelector('[data-act=prepare]'); })()`), 3000) && runStatus(z) === 'draft' && !calls.some(([m, r]) => m === 'run.start' && r === z), { st: runStatus(z), calls });
+  check('Chrome이 없으면 준비하지 않고 초안 카드에 설치 안내(엔진 run.start 없음)', await until('no chrome', async () => js<boolean>(`(() => { const c = document.querySelector('[data-run="${z}"]'); return !!c && !!c.querySelector('[data-no-chrome]') && c.innerText.includes('Chrome이 설치돼 있어야') && !!c.querySelector('[data-act=prepare]'); })()`), 3000) && runStatus(z) === 'draft' && !calls.some(([m, r]) => m === 'run.start' && r === z), { st: runStatus(z), calls });
   await shot('00-no-chrome');
   await click(`[data-run="${z}"] [data-act=cancel]`);
   await until('cancelled', () => runStatus(z) !== 'draft', 3000);
@@ -367,7 +366,7 @@ async function flow(): Promise<void> {
   const m = before.id;
   check('(인증 바꿈) 초안은 지금 기본(사업자 간편인증)', before.auth === SIGN_LABEL.simple_auth, before.auth);
   const toCert = await changeAuthInSettings('cert');
-  check('(인증 바꿈) 설정에 "진행 중인 작업은 원래 인증으로 끝내요" + [바꾸기] → O-03 → 공동인증서 → 요약 [확인했어요]', toCert.note && toCert.atAuth && toCert.atSummary && toCert.ended, toCert);
+  check('(인증 바꿈) 설정 [바꾸기] → O-03 → 공동인증서 → 요약 [확인했어요]', toCert.atAuth && toCert.atSummary && toCert.ended, toCert);
   const profileSign = async () => ((await S.host.rpc('db.query.profiles.list')) as Array<{ kind: string; signMethod: string | null }>).find((x) => x.kind === 'business')?.signMethod;
   check('(인증 바꿈) 설정 [바꾸기] → 프로필 signMethod cert', await until('profile cert', async () => (await profileSign()) === 'cert', 5000), await profileSign());
   check('(인증 바꿈) 아직 시작하지 않은 초안은 새 기본을 보인다', await until('draft synced', () => S.runs.get(m)?.auth === SIGN_LABEL.cert, 5000), S.runs.get(m)?.auth);
