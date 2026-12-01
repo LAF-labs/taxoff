@@ -222,7 +222,14 @@ export class LockControl {
     const reply = (result: unknown) => port.postMessage({ t: 'rpc', id: msg.id, result });
     const fail = (error: string) => port.postMessage({ t: 'rpc', id: msg.id, error });
     if (!this.hasWindow(b)) return fail('expired');
-    if (b.mode === 'pin_enter' || b.mode === 'pin_create') return this.onPinWindow(b, msg, reply, fail);
+    if (b.mode === 'pin_enter' || b.mode === 'pin_create') {
+      try {
+        return await this.onPinWindow(b, msg, reply, fail);
+      } catch (e) {
+        this.o.log.event('vault.pin_failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'unknown' });
+        return fail('failed');
+      }
+    }
     const s = this.show;
     if (b.mode === 'recovery_show' && s) {
       if (msg.method === 'recovery.show' && !s.shown) {

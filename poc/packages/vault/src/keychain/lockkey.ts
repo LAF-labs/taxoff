@@ -855,11 +855,11 @@ export class LockKeyStore {
   private async tryPin(pin: string): Promise<UnlockResult> {
     const raw = await this.b.items.get(ITEM_PIN);
     if (!raw) return { ok: false, reason: 'no_copy' };
+    if (raw.length <= PIN_BODY_AT || raw[0] !== PIN_COPY_V1) throw new Error('vault.item_corrupt');
     const wrong = await this.pinWrong();
     if (wrong >= PIN_WRONG_MAX) return { ok: false, reason: 'pin_blocked', pinLeft: 0 };
     if (!PIN_RE.test(pin)) return { ok: false, reason: 'wrong', pinLeft: PIN_WRONG_MAX - wrong };
     await this.setPinWrong(wrong + 1);
-    if (raw.length <= PIN_BODY_AT || raw[0] !== PIN_COPY_V1) throw new Error('vault.item_corrupt');
     const k = await this.pinKey(pin, raw.subarray(1, PIN_BODY_AT));
     let lk: Uint8Array;
     try {
@@ -937,13 +937,14 @@ export class LockKeyStore {
       return { ok: false, reason: 'wrong' };
     }
     let lk: Uint8Array | null = null;
+    let fromNext = false;
     const k = await this.passKey(sp);
     try {
       for (const blob of [current, next]) {
         if (!blob || lk) continue;
         try {
           lk = open(k, await this.b.wrapper.unwrap(blob, 'lk|pass'), 'lk-pass');
-          if (blob === next) await this.commitPass();
+          fromNext = blob === next;
         } catch {
           lk = null;
         }
@@ -956,6 +957,7 @@ export class LockKeyStore {
       this.log.event('vault.unlock_failed', { via: 'pass' });
       return { ok: false, reason: 'wrong' };
     }
+    if (fromNext) await this.commitPass();
     await this.setPinWrong(0);
     const r = this.opened(lk, 'pass', 'screen');
     await this.resealPhones(lk);
