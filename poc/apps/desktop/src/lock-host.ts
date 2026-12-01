@@ -581,13 +581,14 @@ export class LockHost {
         this.#o.log('main.lock_reset', { step: 'verify', result: c });
         return false;
       }
+      this.#resetId = null;
       const o = (await this.#o.control('lock.reset', { aikPub })) as ControlResult;
       this.#o.log('main.lock_reset', { step: 'reset', result: o.ok ? 'ok' : (o.reason ?? 'error') });
       if (!o.ok) {
+        this.#step = 'reset';
         this.#wrong = 'broken';
         return false;
       }
-      this.#resetId = null;
       this.#idDone = false;
       this.#emailRetryAt = 0;
       this.#unconfirmedShare = null;
