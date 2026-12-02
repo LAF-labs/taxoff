@@ -47,6 +47,15 @@ const lockStep = () => js<string | null>(`document.querySelector('[data-lock]')?
 const wipeStep = () => js<string | null>(`document.querySelector('[data-wipe]')?.dataset.wipe ?? null`);
 const pinWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && /\/pin-(enter|create)\.html$/.test(w.webContents.getURL()));
 const pinReady = () => until('pin window', async () => !!pinWin() && (await pinWin()!.webContents.executeJavaScript(`document.getElementById('cells').children.length === 6`)));
+const overCells = () =>
+  until('pin window over cells', async () => {
+    const w = pinWin();
+    const r = await js<{ x: number; y: number; w: number; h: number } | null>(`(() => { const b = document.querySelector('.pin-cells')?.getBoundingClientRect(); return b ? { x: b.left, y: b.top, w: b.width, h: b.height } : null; })()`);
+    if (!w || !r) return false;
+    const c = S!.win.getContentBounds();
+    const b = w.getBounds();
+    return Math.abs(b.x - (c.x + r.x)) <= 2 && Math.abs(b.y - (c.y + r.y)) <= 2 && Math.abs(b.width - r.w) <= 2 && Math.abs(b.height - r.h) <= 2;
+  });
 async function typePin(digits: string) {
   const w = pinWin();
   if (!w) throw new Error('no pin window');
@@ -98,6 +107,7 @@ async function main() {
   await shot('a2-pin-create');
   await press('[data-act=account-pin-cells]');
   check('PIN 칸을 누르면 금고 창이 뜬다(본체 렌더러에는 입력 칸이 없다)', (await pinReady()) && (await js<boolean>(`!document.querySelector('#modal input')`)));
+  check('금고 창이 화면의 PIN 칸 위에 꼭 맞게 뜬다(가입)', await overCells(), pinWin()?.getBounds());
   await shot('a2-pin-create-window', pinWin());
   await typePin('123456');
   check('6자리 → "한 번 더 눌러 주세요"', await until('pin2', async () => (await acctScreen()) === 'pin2' && (await js<string>(`document.querySelector('#acct-title').textContent`)) === '한 번 더 눌러 주세요'));
@@ -118,6 +128,9 @@ async function main() {
   await shot('b1-lock-first');
   await press('[data-act=lock-pin]');
   check('[PIN으로 열기] → PIN 칸과 금고 창', (await until('pin step', async () => (await lockStep()) === 'pin')) && (await pinReady()));
+  check('금고 창이 화면의 PIN 칸 위에 꼭 맞게 뜬다(잠금)', await overCells(), pinWin()?.getBounds());
+  S.win.setBounds({ ...S.win.getBounds(), width: 1280 });
+  check('본체 창 크기가 바뀌면 금고 창이 PIN 칸을 따라간다', await overCells(), pinWin()?.getBounds());
   await shot('b2-pin-enter');
   await shot('b2-pin-enter-window', pinWin());
   await typePin('000000');

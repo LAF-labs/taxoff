@@ -164,6 +164,7 @@ export const SHELL_METHODS = {
   'lock.pin': {},
   'lock.pinCreate': {},
   'lock.pinGone': {},
+  'lock.pinAt': { x: { t: 'number', required: true }, y: { t: 'number', required: true }, w: { t: 'number', required: true }, h: { t: 'number', required: true } },
   'lock.recoveryEnter': {},
   'lock.now': {},
   'lock.settings': {},

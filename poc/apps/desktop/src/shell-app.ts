@@ -150,6 +150,7 @@ const FILES: Record<string, string> = {
   '/recovery.css': 'text/css',
   '/pin.js': 'text/javascript',
   '/pin.css': 'text/css',
+  '/pin-window.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
   '/shell-bank-auto.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
@@ -828,6 +829,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let recoveryWin: BrowserWindow | null = null;
   let pinWin: BrowserWindow | null = null;
+  let pinAt: { x: number; y: number; w: number; h: number } | null = null;
+  const pinPlace = (): Electron.Rectangle | undefined => {
+    if (!pinAt || win.isDestroyed()) return undefined;
+    const c = win.getContentBounds();
+    const z = win.webContents.getZoomFactor();
+    return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
+  };
+  const placePin = () => {
+    const p = pinPlace();
+    if (p && pinWin && !pinWin.isDestroyed()) pinWin.setBounds(p);
+  };
+  win.on('move', placePin);
+  win.on('resize', placePin);
   const openPinWindow = (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null): void => {
     if (pinWin && !pinWin.isDestroyed()) pinWin.close();
     pinWin = null;
@@ -835,7 +849,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort({ mode: w.mode, reqId: w.reqId } as never);
-      const pw = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', 260, (n, d) => log.event(n, d));
+      const pw = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', 260, (n, d) => log.event(n, d), pinPlace());
       pinWin = pw;
       pw.on('closed', () => {
         if (pinWin !== pw) return;
@@ -2893,6 +2907,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'lock.pinCreate': async () => {
       needGesture(2_000);
       await lockHost.createPin();
+      return lockHost.view();
+    },
+    'lock.pinAt': async (p) => {
+      const ok = [p.x, p.y, p.w, p.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 10_000) && p.w > 0 && p.h > 0;
+      pinAt = ok ? { x: p.x, y: p.y, w: p.w, h: p.h } : null;
+      placePin();
       return lockHost.view();
     },
     'lock.pinGone': async () => {
