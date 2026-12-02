@@ -49,10 +49,10 @@ else
   say "[⓪] 서명 신원 1개(팀 $TEAM), 공증 프로필 $PROFILE 확인"
 fi
 
-# ① 원본: origin/main 안의 커밋을 분리 체크아웃으로(빌드가 dirty:false가 되게)
-git -C "$REPO" fetch -q origin main
+# ① 원본: origin/main 또는 핫픽스용 origin/release/* 안의 커밋을 분리 체크아웃으로(빌드가 dirty:false가 되게)
+git -C "$REPO" fetch -q origin main '+refs/heads/release/*:refs/remotes/origin/release/*'
 SHA=$(git -C "$REPO" rev-parse --verify "$REF^{commit}") || die "커밋을 찾지 못했다: $REF"
-[ $SIGN_ONLY = 1 ] || git -C "$REPO" merge-base --is-ancestor "$SHA" origin/main || die "${SHA:0:8}은 origin/main에 없는 커밋이다"
+[ $SIGN_ONLY = 1 ] || [ -n "$(git -C "$REPO" branch -r --contains "$SHA" origin/main 'origin/release/*')" ] || die "${SHA:0:8}은 origin/main에도 origin/release/*에도 없는 커밋이다"
 SRC=$WORK/src
 if [ -d "$SRC" ]; then
   [ "$(git -C "$SRC" rev-parse HEAD)" = "$SHA" ] || die "${SRC}가 다른 커밋이다. 폴더를 지우거나(git -C $REPO worktree remove $SRC) 판을 올린다"
