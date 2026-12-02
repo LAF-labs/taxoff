@@ -673,6 +673,7 @@ function renderOnboarding() {
   const old = $('#onb');
   if (!onbActive()) {
     old?.remove();
+    shade();
     if (chat.input) {
       chat.input.disabled = false;
       chat.input.placeholder = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
@@ -683,9 +684,9 @@ function renderOnboarding() {
   const keep = at && ['name', 'data-cert', 'data-auth', 'data-onb'].map((k) => (at.hasAttribute(k) ? `[${k}="${at.getAttribute(k)}"]` : null)).find(Boolean);
   const view = onboardingView(state.onb, onbAct);
   view.id = 'onb';
-  view.inert = $('#app').inert;
   if (old) old.replaceWith(view);
   else document.body.insertBefore(view, $('#modal'));
+  shade();
   if (chat.input) chat.input.disabled = true;
   if (view.inert) return;
   const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
@@ -2956,9 +2957,11 @@ function passwordModal() {
   );
 }
 
-function shade(on) {
-  $('#app').inert = on;
+let modalOpen = false;
+function shade(on = modalOpen) {
+  modalOpen = on;
   const onb = $('#onb');
+  $('#app').inert = on || !!onb;
   if (onb) onb.inert = on;
 }
 
