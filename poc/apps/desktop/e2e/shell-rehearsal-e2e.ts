@@ -216,6 +216,8 @@ async function boot(onboarding: boolean): Promise<void> {
 async function mainPhase(): Promise<void> {
   console.log(`root ${ROOT}`);
   await boot(true);
+  await until('intro', async () => js<boolean>(`!!document.querySelector('[data-onb=skip]')`));
+  await tap('[data-onb=skip]');
   check('빈 DB: 온보딩부터(약관 카드)', await until('terms', async () => js<boolean>(`!!document.querySelector('[data-consent]')`)));
   await human();
   await tap('[data-onb=agree]');
