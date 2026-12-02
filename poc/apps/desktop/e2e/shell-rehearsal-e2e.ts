@@ -219,19 +219,10 @@ async function mainPhase(): Promise<void> {
   check('빈 DB: 온보딩부터(약관 카드)', await until('terms', async () => js<boolean>(`!!document.querySelector('[data-consent]')`)));
   await human();
   await tap('[data-onb=agree]');
-  if (await until('login', async () => (await acctScreen()) === 'email', 3_000)) {
+  if (await until('login', async () => (await acctScreen()) === 'pass', 3_000)) {
     await human();
-    await paste('.acct-email', 'owner@gyeonbon-test.example');
-    await human(0.5);
-    await enter();
-    const codeShown = await until('code', async () => (await acctScreen()) === 'code', 8_000);
-    check('이메일 칸에서 Enter → 숫자 6자리 화면', codeShown, await acctScreen());
-    if (!codeShown) await tap('[data-act=account-send]');
-    await human();
-    await paste('.acct-code', '123456');
-    const signedIn = await until('signed in', async () => (await acctScreen()) === null, 15_000);
-    check('숫자 6자리를 넣으면 로그인', signedIn, { screen: await acctScreen(), toast: await toast() });
-    if (!signedIn) await tap('[data-act=account-verify]');
+    await tap('[data-act=account-pass]');
+    check('[PASS로 확인] → PIN 만들기', await until('pin', async () => (await acctScreen()) === 'pin', 15_000), { screen: await acctScreen(), toast: await toast() });
   } else console.log('  (fixture: 로그인 화면 없음, 로그인은 shell-product-e2e가 본다)');
   check('O-01 환영', await until('welcome', async () => (await onbStep()) === 'welcome'), await onbStep());
   console.log('  look(login):', await look('login'));

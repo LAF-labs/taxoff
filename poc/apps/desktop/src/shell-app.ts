@@ -148,6 +148,8 @@ const FILES: Record<string, string> = {
   '/codef-secret.js': 'text/javascript',
   '/recovery.js': 'text/javascript',
   '/recovery.css': 'text/css',
+  '/pin.js': 'text/javascript',
+  '/pin.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
   '/shell-bank-auto.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
@@ -174,7 +176,7 @@ function serve(): void {
       const html = codefPage();
       return html ? new Response(html, { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) }) : new Response('', { status: 404 });
     }
-    if (p === '/recovery-show.html' || p === '/recovery-enter.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
+    if (p === '/recovery-show.html' || p === '/recovery-enter.html' || p === '/pin-enter.html' || p === '/pin-create.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
     if (p === '/bundle.css') return new Response(bundleCss(), { headers: appHeaders('text/css') });
     const type = FILES[p];
     if (!type) return new Response('', { status: 404 });

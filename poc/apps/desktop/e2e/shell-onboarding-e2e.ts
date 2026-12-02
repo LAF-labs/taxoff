@@ -54,6 +54,9 @@ async function main() {
   });
   await S.ready;
   await until('renderer ready', async () => (await js('document.body.dataset.ready')) === '1');
+  await until('intro', async () => js<boolean>(`!!document.querySelector('[data-onb=skip]')`));
+  await press('[data-onb=skip]');
+  await until('terms', async () => js<boolean>(`!!document.querySelector('[data-consent]')`));
 
   check('처음 화면은 약관(④) 동의 카드, 판은 숨김, 지난 타임라인 없음', (await step()) === 'terms' && (await js<boolean>(`document.querySelector('[data-board]').hidden && !document.querySelector('.sx-card [data-act]') && !document.querySelector('.sx-me')`)));
   const terms = await js<{ key: string; version: string; draft: string; buttons: string[] }>(`(() => { const c = document.querySelector('[data-consent]'); return { key: c.dataset.consent, version: c.dataset.consentVersion, draft: c.querySelector('.onb-draft')?.textContent ?? '', buttons: [...c.querySelectorAll('button')].map((b) => b.textContent) }; })()`);

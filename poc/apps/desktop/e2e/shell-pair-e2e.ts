@@ -236,11 +236,8 @@ async function main() {
   await js(`document.querySelector('[data-set-tab=devices]').click()`);
   await until('card', async () => js<boolean>(`!!document.querySelector('[data-act=account-login]')`));
   await press('[data-act=account-login]');
-  await until('login', async () => js<boolean>(`!!document.querySelector('.acct-email')`));
-  await type('.acct-email', EMAIL);
-  await press('[data-act=account-send]');
-  await until('code', async () => js<boolean>(`!!document.querySelector('.acct-code')`));
-  await type('.acct-code', '123456');
+  await until('login', async () => js<boolean>(`!!document.querySelector('[data-act=account-pass]')`));
+  await press('[data-act=account-pass]');
   check('로그인 끝: 연결된 폰 0대', await until('signed in', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '0'`)));
   check('폰이 없으면 왼쪽 줄에 [폰 연결]', await until('rail pair', async () => js<boolean>(`!!document.querySelector('#rail [data-act=rail-pair]')`)));
 
@@ -287,7 +284,7 @@ async function main() {
   const m = await run;
   check('폰: 계정 서비스 서명 acctClaim 검증 → 저장 전 확인 화면에 계정 이메일', m?.identity.account.email === EMAIL, phone.failure);
   check('폰: 같은 AIK', !!m && b64(m.aikPub) === (await import('node:fs')).readFileSync(path.join(S.fixture!.root, 'userData', 'remote-identity.json'), 'utf8').match(/"aikPub":"([^"]+)"/)![1]);
-  check('PC 7단계 순서(룸(취소한 첫 QR, 새 QR) → 대리 등록 → 목록 → 우편함 → acctClaim)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['code', 'room', 'room', 'enroll', 'devlist', 'mailbox', 'claim']), calls);
+  check('PC 7단계 순서(룸(취소한 첫 QR, 새 QR) → 대리 등록 → 목록 → 우편함 → acctClaim)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['pass', 'redeem', 'room', 'room', 'enroll', 'devlist', 'mailbox', 'claim']), calls);
   check('셸 계정 줄: 연결된 폰 1대', await until('phones 1', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '1'`)));
   check('연결하면 왼쪽 줄 [폰 연결]이 사라진다', await until('rail pair gone', async () => js<boolean>(`!document.querySelector('#rail [data-act=rail-pair]')`)));
   await press('[data-act=pair-close]');

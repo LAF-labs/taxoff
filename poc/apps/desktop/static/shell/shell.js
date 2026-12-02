@@ -1,6 +1,6 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
-import { accountCard, accountErrText, loginScreen } from './shell-account.js';
+import { accountCard, accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
@@ -2391,15 +2391,11 @@ const LOCK_ACT = {
   openLocal: () => lockCall('lock.openLocal'),
   askPhone: () => lockCall('lock.askPhone'),
   step: (step) => lockCall('lock.step', { step }),
-  emailStart: () => lockCall('lock.emailStart'),
-  emailCode: (code) => lockCall('lock.emailCode', { code }),
-  recovery: () => lockCall('lock.recoveryEnter'),
-  resetStart: () => lockCall('lock.resetStart'),
-  resetCode: (code) => lockCall('lock.resetCode', { code }),
-  login: () => openLogin(),
+  pin: () => lockCall('lock.pin'),
+  pinCreate: () => lockCall('lock.pinCreate'),
+  pass: () => passStart(),
   now: () => Date.now(),
 };
-const lockNeedsLogin = () => !!state.lock?.locked && !state.lock.local && !state.lock.phone && !!state.account && state.account.step !== 'signed_in' && state.account.step !== 'unavailable';
 async function lockCall(m, p = {}) {
   let ok = false;
   try {
@@ -2429,7 +2425,6 @@ const lockSetAct = () => ({
   },
   setLocal: (on) => lockSet(() => call('lock.setLocal', { on })),
   setPhone: (pairId, on) => lockSet(() => call('lock.setPhone', { pairId, on })),
-  setEmail: (on) => lockSet(() => call('lock.setEmail', { on })),
   makeRecovery: () => lockSet(() => call('lock.recoveryMake', {})),
 });
 
@@ -2437,7 +2432,7 @@ async function refreshAccount() {
   try {
     state.account = await call('account.view', {});
   } catch {
-    state.account = { step: 'unavailable', email: null, codeExpiresAt: null, error: null };
+    state.account = { step: 'unavailable', error: null, phones: 0 };
   }
   render();
   if (state.account?.step === 'signed_in') await loadDeletion();
@@ -2491,14 +2486,86 @@ function deletionRow() {
 }
 
 function openLogin() {
-  state.login = { screen: 'email', draft: { email: state.account?.email ?? '', code: '' }, busy: false };
+  state.login = { busy: false, error: null };
   render();
+}
+
+function signupStage() {
+  if (state.account?.step !== 'signed_in') return 'pass';
+  if (state.lock && !state.lock.pin) return 'pin';
+  if (state.bioAsk) return 'bio';
+  return null;
 }
 
 function loginGate() {
   if (!state.boot?.loginRequired) return false;
   if (state.onb && state.onb.consents?.terms?.choice !== 'agreed') return false;
-  return state.account?.step !== 'signed_in';
+  return signupStage() !== null;
+}
+
+async function passStart() {
+  if (state.passBusy) return;
+  state.passBusy = true;
+  state.passError = null;
+  renderModal();
+  try {
+    const r = await call('account.pass', {});
+    state.account = r.account;
+    state.lock = r.lock;
+    if (r.result === 'wipe_ask') state.wipe = { at: 'warn', busy: false, error: null };
+    else if (r.result === 'failed') state.passError = 'account.pass_failed';
+    else if (r.result === 'signed_in') state.login = null;
+  } catch (err) {
+    state.passError = errText(err);
+  }
+  state.passBusy = false;
+  if (state.passError && state.lock?.locked) {
+    toast(accountErrText(state.passError));
+    state.passError = null;
+  }
+  render();
+}
+
+const WIPE_ACT = {
+  wipe: async () => {
+    if (state.wipe?.busy) return;
+    state.wipe = { at: 'working', busy: true, error: null };
+    renderModal();
+    try {
+      await call('account.wipe', { confirm: true });
+    } catch (err) {
+      state.wipe = { at: 'warn', busy: false, error: errText(err) };
+      renderModal();
+    }
+  },
+  keep: async () => {
+    state.wipe = null;
+    renderModal();
+    try {
+      await call('account.wipe', { confirm: false });
+    } catch (err) {
+      toast(accountErrText(errText(err)));
+    }
+  },
+};
+
+async function bioAnswer(on) {
+  const l = state.login;
+  if (!l || l.busy) return;
+  if (on) {
+    l.busy = true;
+    renderModal();
+    try {
+      state.lockSet = await call('lock.setLocal', { on: true });
+    } catch (err) {
+      l.busy = false;
+      l.error = errText(err);
+      return renderModal();
+    }
+  }
+  state.bioAsk = null;
+  state.login = null;
+  render();
 }
 
 async function signOut() {
@@ -2571,76 +2638,38 @@ function closeLogin() {
   $('[data-act=account-login]')?.focus();
 }
 
-const SERVER_CODE_ERR = new Set(['account.code_invalid', 'account.code_locked', 'account.code_expired']);
-
-async function accountStep(method, params) {
+async function accountStep(method) {
   const l = state.login;
   if (!l || l.busy) return;
   l.busy = true;
   render();
-  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
-  l.resent = false;
   try {
-    state.account = await call(method, params);
-    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
-    if (method !== 'account.verify') l.draft.code = '';
+    state.account = await call(method, {});
   } catch (err) {
-    state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
-  } finally {
-    l.busy = false;
-    if (method === 'account.verify' && SERVER_CODE_ERR.has(state.account?.error)) l.draft.code = '';
+    state.account = { ...(state.account ?? { step: 'signed_out', phones: 0 }), error: errText(err) };
   }
-  if (state.account?.step === 'signed_in') {
-    state.login = null;
-    state.account = { ...state.account, error: null };
-    toast('로그인했어요. 이 PC가 계정에 등록됐어요');
-    if (state.lock?.locked) {
-      state.lock = await call('lock.view', {});
-      if (state.lock.locked && state.lock.email) return lockCall('lock.emailStart');
-    }
-  }
-  render();
-}
-
-function loginGo(screen) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  l.screen = screen;
-  if (state.account) state.account = { ...state.account, error: null };
+  l.busy = false;
+  if (state.account?.step === 'signed_in') state.login = null;
   render();
 }
 
 const loginCtx = () => ({
-  view: state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null, error: null },
-  screen: state.login.screen,
-  draft: state.login.draft,
-  busy: state.login.busy,
-  resent: !!state.login.resent,
-  now: () => Date.now(),
-  onClose: loginGate() ? null : closeLogin,
+  view: state.account ?? { step: 'signed_out', error: null, phones: 0 },
+  stage: signupStage() ?? 'pass',
+  pin: { again: state.lock?.pinStage === 'again', mismatch: !!state.lock?.mismatch },
+  local: state.lockSet?.local?.name ?? null,
+  busy: !!state.passBusy || !!state.login?.busy,
+  error: state.passError ?? state.login?.error ?? null,
   gate: loginGate(),
-  go: loginGo,
-  fail: (code) => {
-    state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: code };
-    render();
-  },
-  linkAccept: () => accountStep('account.linkAccept', {}),
-  linkCancel: () => accountStep('account.linkCancel', {}),
-  sendCode: (email) => accountStep('account.sendCode', { email }),
-  verify: (code) => accountStep('account.verify', { code }),
-  back: async () => {
-    state.login.screen = 'email';
-    await accountStep('account.back', {});
-  },
+  onClose: loginGate() ? null : closeLogin,
+  pass: passStart,
+  pinOpen: () => lockCall('lock.pinCreate'),
+  pinRestart: () => lockCall('lock.pinCreate'),
+  bio: bioAnswer,
+  linkAccept: () => accountStep('account.linkAccept'),
+  linkCancel: () => accountStep('account.linkCancel'),
 });
 
-setInterval(() => {
-  const el = document.querySelector('[data-acct-left]');
-  const at = state.account?.codeExpiresAt;
-  if (!el || !at) return;
-  const sec = Math.max(0, Math.round((at - Date.now()) / 1000));
-  el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-}, 1000);
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
 const AUTH_ASK = {
   name: ['고를 인증서를 지울까요?', '다음 발급 때 홈택스 인증서 창에서 한 번 골라요.', () => clearCertName()],
@@ -2958,20 +2987,16 @@ function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
+  if (state.wipe) {
+    $('#app').inert = true;
+    const was = root.firstChild?.dataset?.wipe;
+    root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
+    if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus();
+    return;
+  }
   if (locked) {
     $('#app').inert = true;
-    if (state.login && lockNeedsLogin()) {
-      const a = document.activeElement;
-      const focus = !a || a === document.body || root.contains(a);
-      root.replaceChildren(loginScreen(loginCtx()));
-      const i = focus ? root.querySelector('.acct-code, .acct-email') : null;
-      if (i) {
-        i.focus();
-        if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
-      }
-      return;
-    }
-    const view = { ...state.lock, login: lockNeedsLogin() };
+    const view = { ...state.lock, busy: state.lock.busy || !!state.passBusy };
     const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
     const a = document.activeElement;
@@ -2979,11 +3004,16 @@ function renderModal() {
     const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
-    if (focus) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
+    if (focus) root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .pin-cells, .lk-center .sx-btn:not(:disabled)')?.focus();
     return;
   }
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
-  if (loginGate() && !state.login) state.login = { screen: 'email', draft: { email: state.account?.email ?? '', code: '' }, busy: false };
+  if (loginGate() && !state.login) state.login = { busy: false, error: null };
+  if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
+  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) {
+    state.signupPin = true;
+    if (!state.lockSet) void call('lock.settings', {}).then((x) => ((state.lockSet = x), renderModal()));
+  }
   const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
   const login = !pw && !!state.login;
   const pair = !pw && !login && pairModalOpen();
@@ -3070,11 +3100,11 @@ function renderModal() {
     if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus();
     return;
   }
-  const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '.acct-code, .acct-email') : null;
-  if (i) {
+  const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '[data-acct-screen] .onb-left .sx-btn-primary:not(:disabled), [data-acct-screen] .pin-cells') : null;
+  if (pw && i) {
     i.focus();
-    if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
-  }
+    i.setSelectionRange(i.value.length, i.value.length);
+  } else i?.focus();
 }
 
 function cancelPassword() {
@@ -3317,6 +3347,11 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'lock') {
     state.lock = ev.lock;
     state.lockSet = ev.settings;
+    if (state.signupPin && state.lock?.pin) {
+      state.signupPin = false;
+      if (state.lockSet?.local && !state.lockSet.local.on) state.bioAsk = state.lockSet.local.name;
+      if (loginGate()) return render();
+    }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'lock') render();
     return renderModal();
   }
@@ -3423,7 +3458,9 @@ window.sax.onEvent((ev) => {
 
 /** 떠 있는 창 닫기: Esc와 딤 바깥 누르기가 같은 길로 간다(대표 2026-11-23: 딤을 눌러도 닫히지 않았다) */
 function dismissModal() {
-  if (state.login) closeLogin();
+  if (state.wipe) {
+    if (state.wipe.at === 'warn') WIPE_ACT.keep();
+  } else if (state.login) closeLogin();
   else if ($('#modal [data-pair-modal]')) PAIR_ACT.cancel();
   else if ($('#modal [data-device-confirm]')) devices.close();
   else if (bulk.modalOpen()) bulk.close();
