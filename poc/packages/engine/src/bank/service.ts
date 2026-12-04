@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardsOnInvoices, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -1585,9 +1585,9 @@ export class BankService {
   cashflowSeries(pid: string, months: unknown): { months: CashFlowMonth[] } {
     const n = months === undefined || months === null ? 6 : Number.isInteger(months) && (months as number) >= 1 && (months as number) <= 12 ? (months as number) : fail('bad_months');
     const cur = this.today().slice(0, 7);
-    const base = { ...this.ledgerInput(pid), month: cur };
+    const cfMonth = cashFlowMonths(this.ledgerInput(pid));
     const out: CashFlowMonth[] = [];
-    for (let i = n - 1; i >= 0; i--) out.push(analyzeCashFlow({ ...base, month: shiftMonth(cur, -i) }).month);
+    for (let i = n - 1; i >= 0; i--) out.push(cfMonth(shiftMonth(cur, -i)));
     return { months: out };
   }
 
