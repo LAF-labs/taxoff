@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { FORBIDDEN_COLUMN, Logger, createServer, listen, looksSensitive, migrate, openSqlite, schemaColumns, type Sql } from '../services/shared/src/index.ts';
 import { MIGRATIONS_DIR as RELAY_MIGRATIONS, OUTER, RELAY, RELAY_VISIBILITY, RelayHub, RelayService, newRoomId, wsOrigin } from '../services/relay/src/index.ts';
 import { ApnsSender, FcmSender, MIGRATIONS_DIR as PUSH_MIGRATIONS, MockPushSender, PUSH_VISIBILITY, PushService, RoutingSender, WAKE, apnsPayload, pushRouter, senderFromEnv } from '../services/push/src/index.ts';
-import { D, H, INTERNAL_KEY, client, device, entry, internalAuth, internalHeaders } from './services-kit.ts';
+import { D, H, INTERNAL_KEY, client, device, internalAuth, internalHeaders } from './services-kit.ts';
 import { DEVICE, httpPairingRooms, httpStopHook } from '../services/account/src/index.ts';
 import { ACCOUNT_ORIGIN, accountStack, signedDesktop, signedPhone, type Signed, type Stack } from './services-stack.ts';
 
@@ -525,7 +525,7 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     return { roomId, socks };
   };
 
-  it('룸이 페어링된 뒤 한 번만 등록되고, 같은 PC의 AIK 서명 기기 목록으로 활성이 되어 폰 기기 토큰을 받는다', async () => {
+  it('룸이 페어링된 뒤 한 번만 등록되고, 서버가 바로 활성으로 둔다(ADR-080 결정 4)', async () => {
     const { roomId, socks } = await pairedRoom();
     const phone = device('mobile', e.s.clock.now());
     const r = await enroll(enrollBody(phone, roomId));
@@ -535,13 +535,6 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     assert.equal(second.status, 409);
     assert.equal(second.json.error, 'relay.room_used');
     assert.equal((await enroll(enrollBody(phone, roomId))).json.error, 'relay.room_used');
-    const cur = (await e.s.req('GET', '/v1/device-list', { headers: { authorization: `Bearer ${e.pc.session}` } })).json.deviceList as { listVersion: number; entries: unknown[] };
-    const t = await e.pc.token();
-    const up = await e.s.req('PUT', '/v1/device-list', {
-      headers: e.pc.headers('PUT', ACCOUNT_ORIGIN, '/v1/device-list', t),
-      body: { deviceList: { listVersion: cur.listVersion + 1, entries: [...cur.entries, entry(e.pc.aik, phone, cur.listVersion + 1)], revoked: [] } },
-    });
-    assert.equal(up.status, 200, up.text);
     const row = await e.s.db.one<{ state: string; role: string }>('SELECT state, role FROM devices WHERE device_id = $1', [phone.id]);
     assert.deepEqual({ ...row }, { state: 'active', role: 'mobile' });
     for (const s of socks) s.ws.close();
@@ -586,7 +579,7 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     const again = await pairedRoom();
     const r2 = await enroll(enrollBody(phone, again.roomId));
     assert.equal(r2.status, 200, r2.text);
-    assert.deepEqual(r2.json, { holdUntil: r1.json.holdUntil, state: 'pending' });
+    assert.deepEqual(r2.json, { state: 'active' });
     assert.deepEqual(await countState(), before);
     assert.equal((await enroll(enrollBody(phone, first.roomId))).json.error, 'relay.room_used');
     for (const s of [...first.socks, ...again.socks]) s.ws.close();
@@ -635,12 +628,12 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     for (const s of [...a.socks, ...socks]) s.ws.close();
   });
 
-  it('활성 폰도 같은 키면 200 {holdUntil:null, state:"active"}', async () => {
+  it('활성 폰도 같은 키면 200 {state:"active"}', async () => {
     const { roomId, socks } = await pairedRoom();
     const act = (await e.s.db.one<{ sx: string; vx: string }>('SELECT sx, vx FROM devices WHERE device_id = $1', [e.phone.id]))!;
     const r = await enroll({ ...enrollBody(device('mobile', e.s.clock.now()), roomId), deviceId: e.phone.id, Sx: act.sx, Vx: act.vx });
     assert.equal(r.status, 200, r.text);
-    assert.deepEqual(r.json, { holdUntil: null, state: 'active' });
+    assert.deepEqual(r.json, { state: 'active' });
     for (const s of socks) s.ws.close();
   });
 

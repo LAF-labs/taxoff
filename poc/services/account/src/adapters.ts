@@ -110,22 +110,15 @@ export type NoticeKind =
   | 'device_delete_pending'
   | 'account_delete_pending'
   | 'device_revoked'
-  | 'aik_pinned'
   | 'passkey_added'
-  | 'email_unlocked'
-  | 'recovery_set'
   | 'sessions_revoked'
   | 'subscription_canceled'
   | 'subscription_refunded'
   | 'payment_failed'
   | 'subscription_ended'
-  | 'trial_converting'
-  | 'pc_move_asked';
+  | 'trial_converting';
 
 export interface MailSender {
-  sendLoginCode(to: string, code: string): Promise<void>;
-  /** 이메일로 PC 잠금 풀기 숫자(ADR-061 결정 7) */
-  sendUnlockCode(to: string, code: string): Promise<void>;
   sendNotice(to: string, kind: NoticeKind): Promise<void>;
   /** 거래처에게 세금계산서 PDF를 붙여 보낸다(대표 결정 2026-11-24). 본문은 고정 문구에 값만 넣는다. */
   sendInvoice(m: InvoiceMail): Promise<void>;
@@ -155,7 +148,7 @@ export interface InvoiceMail {
 
 /** 모의 메일. 받은 편지함을 메모리에만 둔다(표준 출력·로그에 쓰지 않는다). */
 export class MockMailSender implements MailSender {
-  readonly outbox: Array<{ to: string; kind: 'code' | 'unlock_code' | NoticeKind; code?: string }> = [];
+  readonly outbox: Array<{ to: string; kind: NoticeKind }> = [];
   readonly invoices: InvoiceMail[] = [];
   readonly feedback: FeedbackMail[] = [];
   async sendInvoice(m: InvoiceMail): Promise<void> {
@@ -164,20 +157,8 @@ export class MockMailSender implements MailSender {
   async sendFeedback(m: FeedbackMail): Promise<void> {
     this.feedback.push(m);
   }
-  async sendLoginCode(to: string, code: string): Promise<void> {
-    this.outbox.push({ to, kind: 'code', code });
-  }
-  async sendUnlockCode(to: string, code: string): Promise<void> {
-    this.outbox.push({ to, kind: 'unlock_code', code });
-  }
-  lastUnlockCode(to: string): string | undefined {
-    return [...this.outbox].reverse().find((m) => m.to === to && m.kind === 'unlock_code')?.code;
-  }
   async sendNotice(to: string, kind: NoticeKind): Promise<void> {
     this.outbox.push({ to, kind });
-  }
-  lastCode(to: string): string | undefined {
-    return [...this.outbox].reverse().find((m) => m.to === to && m.kind === 'code')?.code;
   }
 }
 

@@ -37,24 +37,8 @@
       "destination": "/api/sax?__p=/v1/device-tokens"
     },
     {
-      "source": "/v1/device-list",
-      "destination": "/api/sax?__p=/v1/device-list"
-    },
-    {
-      "source": "/v1/acct-claim",
-      "destination": "/api/sax?__p=/v1/acct-claim"
-    },
-    {
-      "source": "/v1/aik",
-      "destination": "/api/sax?__p=/v1/aik"
-    },
-    {
       "source": "/v1/passkeys",
       "destination": "/api/sax?__p=/v1/passkeys"
-    },
-    {
-      "source": "/v1/recovery",
-      "destination": "/api/sax?__p=/v1/recovery"
     },
     {
       "source": "/v1/devices",
@@ -75,18 +59,6 @@
     {
       "source": "/v1/feedback",
       "destination": "/api/sax?__p=/v1/feedback"
-    },
-    {
-      "source": "/v1/pc-links",
-      "destination": "/api/sax?__p=/v1/pc-links"
-    },
-    {
-      "source": "/v1/pc-moves",
-      "destination": "/api/sax?__p=/v1/pc-moves"
-    },
-    {
-      "source": "/v1/key-escrow",
-      "destination": "/api/sax?__p=/v1/key-escrow"
     },
     {
       "source": "/v1/auth/:path*",
@@ -119,26 +91,6 @@
     {
       "source": "/v1/issue-lock/:path*",
       "destination": "/api/sax?__p=/v1/issue-lock/:path*"
-    },
-    {
-      "source": "/v1/share/:path*",
-      "destination": "/api/sax?__p=/v1/share/:path*"
-    },
-    {
-      "source": "/v1/pc-links/:path*",
-      "destination": "/api/sax?__p=/v1/pc-links/:path*"
-    },
-    {
-      "source": "/v1/pc-moves/:path*",
-      "destination": "/api/sax?__p=/v1/pc-moves/:path*"
-    },
-    {
-      "source": "/v1/key-escrow/:path*",
-      "destination": "/api/sax?__p=/v1/key-escrow/:path*"
-    },
-    {
-      "source": "/v1/unlock-email/:path*",
-      "destination": "/api/sax?__p=/v1/unlock-email/:path*"
     },
     {
       "source": "/v1/unlock-pass/:path*",
