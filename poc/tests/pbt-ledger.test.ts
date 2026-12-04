@@ -238,4 +238,27 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
       { numRuns: 20 },
     );
   });
+
+  it('매입 세금계산서와 같은 거래의 사업용 카드 줄은 매입에 한 번만 센다(#96)', async () => {
+    const buy = fc.record({ supplier: fc.integer({ min: 71, max: 73 }), day: fc.integer({ min: 1, max: 25 }), total: fc.integer({ min: 1_000, max: 5_000_000 }), card: fc.constantFrom('same', 'other', 'none'), shift: fc.integer({ min: 0, max: 3 }) });
+    await fc.assert(
+      fc.asyncProperty(fc.array(buy, { minLength: 1, maxLength: 5 }), async (xs) =>
+        withLedger(async (call, db) => {
+          const pid = db.prepare('SELECT id FROM profiles').pluck().get();
+          db.prepare(`INSERT INTO runs (id, playbook_id, playbook_version, package_digest, profile_id, trigger, status, started_at, inputs_hash) VALUES ('card-run', 'hometax.report.sync', '1', 'd', ?, 'local', 'done', '2026-11-16T00:30:00Z', 'i')`).run(pid);
+          const day = (d: number) => `2026-10-${String(d).padStart(2, '0')}`;
+          await call('bank.hometaxSync', {
+            kind: 'purchase_invoice', trigger: 'unlock', from: '2026-09-01', to: '2026-11-16',
+            rows: xs.map((x, i) => ({ approvalNo: approvalOf(i), writtenOn: day(x.day), supplierBizNo: syntheticBizNo(x.supplier), supplierName: `공급처${x.supplier}`, buyerBizNo: ME, total: x.total })),
+          });
+          const cards = xs.flatMap((x, i) => (x.card === 'none' ? [] : [{ usedOn: day(x.day + x.shift), merchant: '가게', merchantBizNo: syntheticBizNo(x.card === 'same' ? x.supplier : 80), cardLast4: '1234', approvalNo: `9${i}`, amount: x.total, supplyAmount: null, vatAmount: null }]));
+          await call('bank.hometaxSync', { kind: 'business_card', trigger: 'unlock', runId: 'card-run', from: '2026-10-01', to: '2026-10-31', rows: cards });
+          const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          assert.equal(r.purchase.invoices.amount, xs.reduce((s, x) => s + x.total, 0));
+          assert.equal(r.purchase.card.amount, xs.reduce((s, x) => s + (x.card === 'other' ? x.total : 0), 0));
+        }),
+      ),
+      { numRuns: 20 },
+    );
+  });
 });
