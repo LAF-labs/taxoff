@@ -176,7 +176,7 @@ export function schemaColumns(dir: string): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const f of fs.readdirSync(dir).filter((x) => /^\d{3}_[a-z0-9_]+\.sql$/.test(x)).sort()) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8').replace(/--.*$/gm, '');
-    const re = /CREATE TABLE(?: IF NOT EXISTS)? (\w+) \(([\s\S]*?)\);|DROP TABLE(?: IF EXISTS)? (\w+);|ALTER TABLE (\w+) RENAME TO (\w+);|ALTER TABLE (\w+) ADD COLUMN (\w+)/g;
+    const re = /CREATE TABLE(?: IF NOT EXISTS)? (\w+) \(([\s\S]*?)\);|DROP TABLE(?: IF EXISTS)? (\w+);|ALTER TABLE (\w+) RENAME TO (\w+);|ALTER TABLE (\w+) ADD COLUMN (\w+)|ALTER TABLE (\w+) DROP COLUMN (\w+);/g;
     for (const m of text.matchAll(re)) {
       if (m[1]) {
         const cols = m[2]!
@@ -190,6 +190,7 @@ export function schemaColumns(dir: string): Record<string, string[]> {
         out[m[5]!] = out[m[4]] ?? [];
         delete out[m[4]];
       } else if (m[6]) out[m[6]] = [...(out[m[6]] ?? []), m[7]!];
+      else if (m[8]) out[m[8]] = (out[m[8]] ?? []).filter((c) => c !== m[9]);
     }
   }
   return out;

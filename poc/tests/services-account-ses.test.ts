@@ -105,7 +105,7 @@ describe('SES v2 메일 어댑터', () => {
   });
 
   it('보내기: POST 허용 경로 하나, 서명 검증 통과(scope·날짜·본문 해시), 본문 모양, 수신 주소는 Destination에만', async () => {
-    await sender().sendLoginCode(TO, '123456');
+    await sender().sendNotice(TO, 'device_enrolled');
     assert.deepEqual(urls, [SES_URL]);
     assert.equal(got.length, 1);
     const g = got[0]!;
@@ -194,20 +194,20 @@ describe('SES v2 메일 어댑터', () => {
 
   it('네트워크 오류·시간 초과는 재시도 가능한 unavailable, 리디렉션은 따르지 않는다', async () => {
     const down = sender({ fetch: () => Promise.reject(new TypeError('fetch failed')) });
-    await assert.rejects(down.sendLoginCode(TO, '123456'), (e: MailError) => e.code === 'mail.unavailable' && e.retryable);
+    await assert.rejects(down.sendNotice(TO, 'device_enrolled'), (e: MailError) => e.code === 'mail.unavailable' && e.retryable);
     reply = 'hang';
-    await assert.rejects(sender({ timeoutMs: 100 }).sendLoginCode(TO, '123456'), (e: MailError) => e.code === 'mail.unavailable' && e.retryable);
+    await assert.rejects(sender({ timeoutMs: 100 }).sendNotice(TO, 'device_enrolled'), (e: MailError) => e.code === 'mail.unavailable' && e.retryable);
     got.length = 0;
     reply = { status: 307, headers: { location: `${base}/elsewhere` } };
-    await assert.rejects(sender().sendLoginCode(TO, '123456'), (e: MailError) => e.code === 'mail.unavailable');
+    await assert.rejects(sender().sendNotice(TO, 'device_enrolled'), (e: MailError) => e.code === 'mail.unavailable');
     assert.deepEqual(got.map((g) => g.path), [SES_PATH]);
   });
 
   it('2xx면 MessageId가 없어도 다시 보내지 않는다(중복 발송 방지), 이벤트로만 남긴다', async () => {
     reply = { status: 200, body: '{}' };
-    await sender().sendNotice(TO, 'recovery_set');
+    await sender().sendNotice(TO, 'device_revoked');
     reply = { status: 200, body: 'not json' };
-    await sender().sendNotice(TO, 'recovery_set');
+    await sender().sendNotice(TO, 'device_revoked');
     assert.deepEqual(events, ['account.mail_ses.sent_no_id', 'account.mail_ses.sent_no_id']);
     assert.equal(got.length, 2);
   });
@@ -230,46 +230,38 @@ describe('SES v2 메일 어댑터', () => {
     assert.throws(() => new SesMailSender({ region: 'us-east-1' as 'ap-northeast-2', from: FROM, accessKeyId: AKID, secretAccessKey: SECRET }), /config_SES_REGION/);
   });
 
-  it('입력 거부: 주소 형식(헤더 주입 포함)·6자리가 아닌 코드는 보내지 않는다', async () => {
+  it('입력 거부: 주소 형식(헤더 주입 포함)은 보내지 않는다', async () => {
     for (const to of ['a@b.com\r\nBcc: x@y.com', 'no-at', 'a@b', `${'x'.repeat(65)}@example.com`])
       await assert.rejects(sender().sendNotice(to, 'device_enrolled'), (e: MailError) => e.code === 'mail.rejected' && !e.retryable);
-    for (const code of ['12345', '1234567', 'abcdef', '12345\n'])
-      await assert.rejects(sender().sendLoginCode(TO, code), (e: MailError) => e.code === 'mail.rejected');
     assert.equal(got.length, 0);
   });
 
-  it('본문 PII: 모든 종류의 제목·본문에 이메일 주소·식별자 모양이 없고, 값은 코드 6자리뿐(제목에는 코드도 없음)', async () => {
+  it('본문 PII: 모든 종류의 제목·본문에 이메일 주소·식별자 모양과 값이 없다', async () => {
     const NOTICES: Record<NoticeKind, true> = {
       device_enrolled: true,
       device_suspended: true,
       device_auto_suspended: true,
       device_delete_pending: true,
       device_revoked: true,
-      aik_pinned: true,
       passkey_added: true,
-      email_unlocked: true,
-      recovery_set: true,
       sessions_revoked: true,
     };
-    const kinds: MailKind[] = ['code', 'unlock_code', ...(Object.keys(NOTICES) as NoticeKind[])];
+    const kinds: MailKind[] = Object.keys(NOTICES) as NoticeKind[];
     const CODE = '482913';
     for (const k of kinds) {
-      const c = mailContent(k, CODE);
+      const c = mailContent(k);
       const all = `${c.subject}\n${c.text}`;
       assert.ok(!all.includes('@'), `${k}: @`);
       assert.ok(!/https?:|www\./i.test(all), `${k}: 링크`);
       for (const line of all.split('\n')) assert.ok(!looksSensitive(line), `${k}: ${line}`);
       assert.ok(!/\d/.test(c.subject), `${k}: 제목에 숫자`);
       const digits = all.match(/\d+/g) ?? [];
-      if (k === 'code' || k === 'unlock_code') assert.deepEqual(digits.filter((d) => d.length > 2), [CODE], k);
-      else assert.ok(!all.includes(CODE) && digits.every((d) => d.length <= 2), `${k}: 알림에 코드·숫자 값`);
+      assert.ok(!all.includes(CODE) && digits.every((d) => d.length <= 2), `${k}: 알림에 코드·숫자 값`);
     }
     const s = sender();
     for (const k of kinds) {
       got.length = 0;
-      if (k === 'code') await s.sendLoginCode(TO, CODE);
-      else if (k === 'unlock_code') await s.sendUnlockCode(TO, CODE);
-      else await s.sendNotice(TO, k);
+      await s.sendNotice(TO, k);
       const b = JSON.parse(got[0]!.body) as { Content: unknown };
       const content = JSON.stringify(b.Content);
       assert.ok(!content.includes('@') && !content.includes('example.com'), k);
@@ -282,7 +274,7 @@ describe('SES v2 메일 어댑터', () => {
     assert.equal(JSON.stringify(s), '{"provider":"ses","region":"ap-northeast-2"}');
     assert.ok(!inspect(s, { depth: 5, showHidden: true }).includes(SECRET));
     reply = { status: 403, headers: { 'x-amzn-errortype': 'InvalidSignatureException' }, body: `{"message":"key ${AKID}"}` };
-    const e = await s.sendLoginCode(TO, '123456').catch((x: unknown) => x);
+    const e = await s.sendNotice(TO, 'device_enrolled').catch((x: unknown) => x);
     assert.ok(!inspect(e).includes(SECRET) && !inspect(e).includes(AKID));
   });
 
@@ -295,14 +287,13 @@ describe('SES v2 메일 어댑터', () => {
     assert.throws(() => SesMailSender.fromEnv({ ...env, SES_SECRET_ACCESS_KEY: 'short' }), (e: Error) => !e.message.includes('short'));
   });
 
-  it('buildAccount: MAIL_PROVIDER는 mock 또는 ses만, ses는 SES env 3개 필요. ses면 로그인 코드가 SES로 간다', async () => {
+  it('buildAccount: MAIL_PROVIDER는 mock 또는 ses만, ses는 SES env 3개 필요. ses면 메일이 SES로 간다', async () => {
     const hex32 = () => createHash('sha256').update(Math.random().toString()).digest('hex');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-acct-ses-'));
     const env = {
       SAX_SQLITE_FILE: path.join(dir, 'a.db'),
       TOKEN_SIGNING_SEED: hex32(),
       INTERNAL_CALL_KEY: hex32(),
-      CODE_MAC_KEY: hex32(),
       LIMIT_ID_KEY: hex32(),
       ACCOUNT_PUBLIC_ORIGIN: 'https://account.test.invalid',
       WEBAUTHN_RP_ID: 'account.test.invalid',
@@ -320,7 +311,8 @@ describe('SES v2 메일 어댑터', () => {
       const sink: string[] = [];
       const s = await buildAccount({ ...env, MAIL_PROVIDER: 'ses', SES_FROM_ADDRESS: FROM, SES_ACCESS_KEY_ID: AKID, SES_SECRET_ACCESS_KEY: SECRET }, { logger: new Logger('account', (l) => void sink.push(l)) });
       try {
-        await s.svc.startEmailCode(TO);
+        await s.db.run("INSERT INTO accounts (id, email, status, created_at) VALUES ('a1', NULL, 'active', 0)");
+        await s.svc.sendFeedback('a1', { from: 'pc', appVersion: '1.0.0', note: '의견', shot: null, logs: null });
         assert.deepEqual(urls, [SES_URL]);
         assert.deepEqual(verifySig(got[0]!.method, got[0]!.path, got[0]!.headers, got[0]!.body), { ok: true });
         assert.ok(!got[0]!.body.includes(SECRET));

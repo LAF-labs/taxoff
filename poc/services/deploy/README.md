@@ -11,7 +11,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 경로(공개 origin `https://tax.laf-co.com`) | 어디서 | 비고 |
 |---|---|---|
-| `/v1/auth/*` `/v1/oauth/*` `/v1/passkeys*` `/v1/me` `/v1/consents` `/v1/billing/*` `/v1/devices*` `/v1/device-tokens` `/v1/device-list` `/v1/acct-claim` `/v1/aik` `/v1/slots*` | Vercel 함수 `api/sax`(계정 라우터) | |
+| `/v1/auth/*` `/v1/oauth/*` `/v1/passkeys*` `/v1/me` `/v1/consents` `/v1/billing/*` `/v1/devices*` `/v1/device-tokens` `/v1/slots*` `/v1/pass/*` `/v1/unlock-pass/*` | Vercel 함수 `api/sax`(계정 라우터) | |
 | `/v1/run-tokens` `/v1/decide` `/v1/respond` `/v1/biz/status` `/v1/codef/token` `/v1/crash-reports` | Vercel 함수 `api/sax`(게이트웨이 라우터) | 최대 60초 |
 | `/v1/mailboxes*`(HTTPS 큐만) | Vercel 함수 `api/sax`(릴레이 라우터) | 라이브 WSS 꺼짐(D08 §8 Phase 1) |
 | `/v1/push-token` `/v1/wake` | Vercel 함수 `api/sax`(푸시 라우터) | 푸시 공급사는 모의(Phase 1) |
@@ -51,7 +51,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 서비스 | 이름(`<서비스>__` 접두) |
 |---|---|
-| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `CODE_MAC_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `ACCT_CLAIM_SIGNING_KEY` ⚿(`TOKEN_SIGNING_SEED`와 다른 값, 아래 3절 3.10), `ACCOUNT_PUBLIC_ORIGIN`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
+| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
 | 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_PRICES_JSON`, `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE`, `CODEF_ENV`(`demo`·`prod`, 없으면 계좌 자동조회 꺼짐), `CODEF_CLIENT_ID` ⚿, `CODEF_CLIENT_SECRET` ⚿, `CODEF_PUBLIC_KEY` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
@@ -89,7 +89,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
    7. Deployment Protection은 Production 도메인에 걸지 않는다(클라이언트 API다). Preview에는 걸어 둔다.
    8. Firewall에 IP 한도 규칙을 넣는다(#108 체크리스트: `/v1/auth/*`, `/v1/mailboxes/*`, `/v1/device-tokens`, 초과 시 429, Attack Challenge Mode는 API 경로에 쓰지 않음). `/api/internal*`에도 IP당 분당 상한을 둔다(호출하는 곳은 룸 호스트 한 대뿐이다).
    9. Pro 플랜이면 Cron이 매시 돈다. Hobby면 `vercel.json`의 `schedule`을 하루 1회로 바꿔야 한다(팀장 결정).
-   10. **acct_claim 공개키 고정**(D08 §4.2 7단계, #125): `ACCOUNT__ACCT_CLAIM_SIGNING_KEY`를 `TOKEN_SIGNING_SEED`와 다른 새 값으로 만든다. 공개키(공개 값)를 `cd poc && node --conditions=development services/account/src/acct-claim-pubkey-cli.ts < 시드_파일`로 뽑아 팀장(폰 앱 고정값)에 알린다. 시드 값은 비밀번호 관리자에만 둔다. 키를 바꾸면 폰 앱 고정값도 함께 바꿔야 한다.
+   10. (지움, ADR-080) `ACCOUNT__ACCT_CLAIM_SIGNING_KEY`, `ACCOUNT__KEY_ESCROW_KEY`, `ACCOUNT__CODE_MAC_KEY`는 더 쓰지 않는다. 새 판 배포 뒤 Vercel env에서 지운다.
    11. (지움) 비밀번호 페퍼는 ADR-061로 쓰지 않는다. 운영 env에 `ACCOUNT__PASSWORD_PEPPER_KEYS`가 남아 있으면 새 코드는 읽지 않으니, 배포 뒤 지운다.
    12. (지움) 문서함 저장소는 ADR-070으로 쓰지 않는다. 운영 env에 `ACCOUNT__DOCS_S3_*`가 남아 있으면 새 코드는 읽지 않으니, 배포 뒤 지운다. `sax-docs` 버킷은 비어 있는지 확인한 뒤 지운다.
 4. **GoDaddy DNS**(laf-co.com 도메인 관리 → DNS)
@@ -144,6 +144,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
   - `2026112400…`: 계정 마이그레이션 012(비밀번호 없는 잠금 풀기 `recovery_keys`·`unlock_email_shares`·`unlock_codes`·`key_escrow_off`, ADR-061, `20261124000100_sax_account.sql`). 역할 파일 없음. 새 표 넷뿐이라 기존 행은 바뀌지 않는다. **계정 코드보다 먼저 적용한다**(새 코드는 기기 정지·폐기와 주기 작업에서 이 표들을 읽고 지운다).
   - `2026112401…`: 계정 마이그레이션 013(비밀번호 표 `pw_creds`·`pw_locks`·`reset_codes` 지우기, ADR-061, `20261124010100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다). 순서: 012 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 013 적용.
   - `2026112402…`: 게이트웨이 마이그레이션 004(대화 주간 한도 표 `usage_weekly`, `run_scopes.work_until`, 하루 한도 표 `usage_daily` 지움, ADR-067, `20261124020100_sax_gateway.sql`). 역할 파일 없음. **게이트웨이 코드와 같은 때 적용한다**: 새 코드는 호출마다 새 표를 읽고 쓰고, 옛 코드는 지운 `usage_daily`를 읽는다. 지우는 표는 이틀 보존 한도 카운터라 잃는 기록이 없다. PR이 main에 합쳐진 뒤에만 운영에 넣는다.
+  - `2026120400…`: 계정 마이그레이션 017(ADR-080 결정 7에서 지운 길의 표와 칸: `login_codes`, `unlock_email_shares`, `unlock_codes`, `recovery_keys`, `key_escrow`, `key_escrow_off`, `pc_links`, `pc_moves`, `share_*`, `accounts.aik_*`·`device_list_*`, `devices.email_hold_until`, `20261204000100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다, 결정 9). 순서: 016 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 017 적용.
 - **증분 내보내기**: 적용된 단계의 파일은 바꾸지 않는다(Supabase는 파일 이름으로 적용 여부를 기억한다). 시험이 적용된 단계 파일의 SHA-256을 고정한다. 새 서비스나 새 마이그레이션은 `SUPABASE_PHASES`(`services/shared/src/supabase.ts`)에 새 단계로 더한다.
 
 ```bash
@@ -187,9 +188,8 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 | 요청 | 기대 |
 |---|---|
 | `GET https://tax.laf-co.com/v1/me` | `401 {"error":"account.unauthorized"}`. 재작성과 경로 복원이 동작함 |
-| `POST /v1/auth/code {"email":…}` | `200 {loginId, expiresInSec}`. ⑤ 전에는 메일이 가지 않는다 |
 | `POST /v1/auth/password {"email":"none@example.invalid","password":"x"}` | `404 {"error":"request.not_found"}`(ADR-061로 지운 경로) |
-| `GET /v1/recovery`(인증 없이) | `401 {"error":"account.unauthorized"}`. 새 재작성 `/v1/recovery`·`/v1/unlock-email/*`가 동작함 |
+| `PUT /v1/unlock-pass/share`(인증 없이) | `401 {"error":"account.unauthorized"}`. 재작성 `/v1/unlock-pass/*`가 동작함 |
 | `POST /v1/auth/refresh {"refreshToken":"sxa1.AAAA…(43자)"}` | `401` |
 | `GET /healthz`, `GET /internal/v1/devices/x` | 404(Vercel) |
 | `GET /api/sax?__p=/internal/v1/devices/x`, `GET /api/sax?__p=/v1/%2e%2e/internal/v1/devices/x` | `404`(공개 함수는 내부 경로를 받지 않는다) |

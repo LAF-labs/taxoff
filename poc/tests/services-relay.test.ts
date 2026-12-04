@@ -525,7 +525,7 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     return { roomId, socks };
   };
 
-  it('룸이 페어링된 뒤 한 번만 등록되고, 같은 PC의 AIK 서명 기기 목록으로 활성이 되어 폰 기기 토큰을 받는다', async () => {
+  it('룸이 페어링된 뒤 한 번만 등록되고, 서버가 바로 활성으로 둔다(ADR-080 결정 4)', async () => {
     const { roomId, socks } = await pairedRoom();
     const phone = device('mobile', e.s.clock.now());
     const r = await enroll(enrollBody(phone, roomId));
@@ -535,13 +535,6 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     assert.equal(second.status, 409);
     assert.equal(second.json.error, 'relay.room_used');
     assert.equal((await enroll(enrollBody(phone, roomId))).json.error, 'relay.room_used');
-    const cur = (await e.s.req('GET', '/v1/device-list', { headers: { authorization: `Bearer ${e.pc.session}` } })).json.deviceList as { listVersion: number; entries: unknown[] };
-    const t = await e.pc.token();
-    const up = await e.s.req('PUT', '/v1/device-list', {
-      headers: e.pc.headers('PUT', ACCOUNT_ORIGIN, '/v1/device-list', t),
-      body: { deviceList: { listVersion: cur.listVersion + 1, entries: [...cur.entries, entry(e.pc.aik, phone, cur.listVersion + 1)], revoked: [] } },
-    });
-    assert.equal(up.status, 200, up.text);
     const row = await e.s.db.one<{ state: string; role: string }>('SELECT state, role FROM devices WHERE device_id = $1', [phone.id]);
     assert.deepEqual({ ...row }, { state: 'active', role: 'mobile' });
     for (const s of socks) s.ws.close();
