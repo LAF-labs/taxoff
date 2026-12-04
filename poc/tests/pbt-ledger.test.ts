@@ -127,10 +127,11 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
 
   const saleInvoice = fc.record({ total: fc.integer({ min: 1, max: 50_000_000 }), day: fc.integer({ min: 1, max: 28 }), buyer: fc.integer({ min: 61, max: 63 }), receipt: fc.constantFrom('영수', '청구', null), excluded: fc.boolean() });
   const approvalOf = (i: number) => `20261001410000${String(10_000_000 + i).slice(-8)}00`;
-  const syncSales = (call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>, xs: Array<{ total: number; day: number; buyer: number; receipt: string | null }>) =>
+  const octoberDay = (x: { day: number }) => `2026-10-${String(x.day).padStart(2, '0')}`;
+  const syncSales = <X extends { total: number; day: number; buyer: number; receipt: string | null }>(call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>, xs: X[], writtenOn: (x: X) => string = octoberDay) =>
     call('bank.hometaxSync', {
-      kind: 'sale_invoice', trigger: 'unlock', from: '2026-09-01', to: '2026-11-16',
-      rows: xs.map((x, i) => ({ approvalNo: approvalOf(i), writtenOn: `2026-10-${String(x.day).padStart(2, '0')}`, supplierBizNo: ME, buyerBizNo: syntheticBizNo(x.buyer), buyerName: `거래처${x.buyer}`, total: x.total, tax: Math.round(x.total / 11), receipt: x.receipt })),
+      kind: 'sale_invoice', trigger: 'unlock', from: '2026-08-01', to: '2026-11-16',
+      rows: xs.map((x, i) => ({ approvalNo: approvalOf(i), writtenOn: writtenOn(x), supplierBizNo: ME, buyerBizNo: syntheticBizNo(x.buyer), buyerName: `거래처${x.buyer}`, total: x.total, tax: Math.round(x.total / 11), receipt: x.receipt })),
     });
 
   it('받을 돈에서 뺀 세금계산서도 매출과 부가세에는 그대로 들고, 남은 받을 돈에서만 빠진다(#54)', async () => {
@@ -256,6 +257,43 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
           const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
           assert.equal(r.purchase.invoices.amount, xs.reduce((s, x) => s + x.total, 0));
           assert.equal(r.purchase.card.amount, xs.reduce((s, x) => s + (x.card === 'other' ? x.total : 0), 0));
+        }),
+      ),
+      { numRuns: 20 },
+    );
+  });
+
+  it('통장 기록이 시작되기 전에 쓴 세금계산서는 못 받은 돈도 기한 지남도 아니고 입금 확인 전이다(#42, #60)', async () => {
+    const sale = fc.record({ total: fc.integer({ min: 1_000, max: 9_000_000 }), month: fc.constantFrom('2026-08', '2026-09', '2026-10'), day: fc.integer({ min: 1, max: 28 }) });
+    await fc.assert(
+      fc.asyncProperty(fc.array(sale, { minLength: 1, maxLength: 6 }), fc.constantFrom('2026-08-15', '2026-09-10', '2026-10-01'), async (xs, bankFrom) =>
+        withLedger(async (call) => {
+          const accountId = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678901' })).id;
+          await call('bank.importTxns', { accountId, period: { from: bankFrom, to: '2026-11-15' }, rows: [{ occurredAt: '2026-11-15 09:00', day: '2026-11-15', direction: 'out', amount: 1_000, balance: 1_000_000, payer: '문구점', memo: null }] });
+          const written = (x: (typeof xs)[number]) => `${x.month}-${String(x.day).padStart(2, '0')}`;
+          await syncSales(call, xs.map((x) => ({ ...x, buyer: 61, receipt: '청구' })), written);
+          const s = await call<{ unpaidTotal: number; unconfirmedTotal: number; overdueTotal: number }>('db.query.bank.summary');
+          const before = xs.filter((x) => written(x) < bankFrom).reduce((a, x) => a + x.total, 0);
+          assert.equal(s.unconfirmedTotal, before);
+          assert.equal(s.unpaidTotal, xs.reduce((a, x) => a + x.total, 0) - before);
+          assert.ok(s.overdueTotal <= s.unpaidTotal);
+        }),
+      ),
+      { numRuns: 15 },
+    );
+  });
+
+  it('수정세금계산서 음수분은 같은 거래처의 받을 돈을 줄이고, 받은 돈으로 세지 않으며, 다른 거래처 받을 돈을 줄이지 않는다(#71)', async () => {
+    const line = fc.record({ buyer: fc.integer({ min: 61, max: 62 }), day: fc.integer({ min: 1, max: 28 }), total: fc.integer({ min: 1_000, max: 5_000_000 }), negative: fc.boolean() });
+    await fc.assert(
+      fc.asyncProperty(fc.array(line, { minLength: 1, maxLength: 6 }), async (xs) =>
+        withLedger(async (call) => {
+          await syncSales(call, xs.map((x) => ({ ...x, total: x.negative ? -x.total : x.total, receipt: '청구' })));
+          const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          const byCp = new Map<number, number>();
+          for (const x of xs) byCp.set(x.buyer, (byCp.get(x.buyer) ?? 0) + (x.negative ? -x.total : x.total));
+          assert.equal(r.receivable.left, [...byCp.values()].reduce((a, v) => a + Math.max(0, v), 0));
+          assert.equal(r.receivable.received, 0);
         }),
       ),
       { numRuns: 20 },
