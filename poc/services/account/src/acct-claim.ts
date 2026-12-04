@@ -5,7 +5,8 @@ export const ACCT_CLAIM_TTL_MS = 10 * 60_000;
 
 export interface AcctClaim {
   account_id: string;
-  email: string;
+  /** PASS로 만든 계정(ADR-080)은 이메일이 없어 null이다 */
+  email: string | null;
   aik_pub: string;
   iat: number;
   exp: number;
@@ -48,7 +49,7 @@ export function verifyAcctClaim(pubB64: string, s: unknown, now: number, expectA
   if (!claim || typeof claim !== 'object' || typeof sig !== 'string') return false;
   if (jcs(Object.keys(claim).sort()) !== jcs(FIELDS)) return false;
   const c = claim;
-  if (typeof c.account_id !== 'string' || typeof c.email !== 'string' || typeof c.aik_pub !== 'string') return false;
+  if (typeof c.account_id !== 'string' || (c.email !== null && typeof c.email !== 'string') || typeof c.aik_pub !== 'string') return false;
   if (!Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp) || c.exp <= now || c.iat > now + 60_000 || c.exp - c.iat > ACCT_CLAIM_TTL_MS) return false;
   if (expectAikPub !== undefined && c.aik_pub !== expectAikPub) return false;
   const pub = fromB64(pubB64, 32);
