@@ -9,7 +9,7 @@ import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type RelayClient } from '@sax/remote';
-import { appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
+import { admission, appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
@@ -1440,10 +1440,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let wipeAsk: PassCheck | null = null;
   /** PASS로 확인한 계정을 이 PC에 들인다. 주인이 다른 계정이면 들이지 않고 지울지 묻는다(ADR-080 결정 6). */
   const admit = async (c: PassCheck): Promise<'signed_in' | 'opened' | 'wipe_ask' | 'failed'> => {
-    const owner = profileOwner(dataRoot)?.accountId ?? account.identity?.accountId ?? null;
-    if (owner && owner !== c.accountId) {
+    const who = admission({ base: opts.profiles?.base ?? null, root: dataRoot, accountId: c.accountId, known: account.identity?.accountId ?? null });
+    if (who === 'other' || who === 'unknown') {
       wipeAsk = c;
-      log.event('main.profile_owner', { result: 'other' });
+      log.event('main.profile_owner', { result: who });
       return 'wipe_ask';
     }
     if (lockHost.locked) {
