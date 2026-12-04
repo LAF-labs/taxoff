@@ -66,7 +66,7 @@
 | `POST /v1/pass/return` | 없음(대행사 결과의 서명·암호로 확인) | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 대행사가 결과를 보낸다. CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다. 거래마다 한 번만 받는다(두 번째는 `404`). 결과가 위조·변조면 `400` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다 |
 | `POST /v1/pass/redeem` | 없음(`passId`) | `{passId, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`. IP당 시간당 60번 |
 | `PUT /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | `{sp(b64 32B)}` | `204` | PIN을 잊었을 때 쓰는 조각 Sp(결정 5). 이 PC 것만 바꾼다. 금고가 PASS로 열 때마다 새 Sp를 올린다. 기기당 시간당 30번 |
-| `DELETE /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC의 조각을 지운다 |
+| `DELETE /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC의 조각을 지운다. PASS 사본이 없는 PC는 처음 맡기기 전에 부른다(답이 사라진 앞 조각을 남기지 않게) |
 | `POST /v1/unlock-pass/release` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 잠긴 PC가 PASS로 확인하고 연다. `session`은 같은 계정이 5분 안에 PASS로 받은 세션이고, 쓰면 지운다. 아니면(다른 계정, 오래됨, 갱신 세션) `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_pass_off`. 기기당 시간당 5번 |
 
 - PASS 열기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-pass-seal-v1`, aad `SHA-256("SAX-unlock-pass-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.
@@ -165,7 +165,7 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 
 ## 발급 잠금(ADR-048 결정 7)
 
-PC가 2대 이상인 계정에서 홈택스 발급은 잠금을 잡은 PC 하나만 들어간다. 계정당 하나이고, 잡고 있는 동안만 한 줄이 있다(잡은 기기·무작위 값·만료). 놓으면 지운다. 서버는 무엇을 몇 번 발급하는지 모른다. PC가 1대인 계정의 PC는 부르지 않는다(PC가 자기 기기 목록으로 판단한다). 기기당 합계 1,200회/시.
+홈택스 발급은 잠금을 잡은 PC 하나만 들어간다. 계정당 하나이고, 잡고 있는 동안만 한 줄이 있다(잡은 기기·무작위 값·만료). 놓으면 지운다. 서버는 무엇을 몇 번 발급하는지 모른다. 로그인한 PC는 PC 수와 상관없이 부른다(PC의 기기 목록은 늦을 수 있다). 기기당 합계 1,200회/시.
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|

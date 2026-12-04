@@ -34,6 +34,7 @@ interface VaultLockState {
 export interface UnlockCloud {
   deviceId: string;
   putPassShare(sp: string): Promise<void>;
+  deletePassShare(): Promise<void>;
   releasePass(x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
 }
 
@@ -167,19 +168,33 @@ export class LockHost {
     void this.#sharePass(cloud).then((ok) => (ok ? this.refresh() : null), () => this.#o.log('main.lock_pass', { step: 'share', result: 'error' }));
   }
 
-  /** PIN을 잊었을 때 쓸 PASS 사본을 맡긴다: 금고가 만든 조각을 서버가 받았다고 답한 뒤에만 사본을 바꾼다. */
+  /**
+   * PIN을 잊었을 때 쓸 PASS 사본을 맡긴다: 금고가 만든 조각을 서버가 받았다고 답한 뒤에만 그 조각의 사본으로 바꾼다.
+   * 처음 맡길 때는 서버의 조각부터 지운다. 받았다는 답만 못 받은 앞 조각이 서버에 남은 채 금고가 다음 사본을 새로 만들면 PASS로 열 사본이 없다.
+   */
   #sharePass(cloud: UnlockCloud, sp?: string): Promise<boolean> {
+    const step = sp ? 'reshare' : 'share';
+    const fail = (e: unknown, at: string): false => {
+      this.#o.log('main.lock_pass', { step: at, result: (e as { code?: string }).code ?? 'error' });
+      return false;
+    };
     const job = async (): Promise<boolean> => {
+      if (!sp) {
+        try {
+          await cloud.deletePassShare();
+        } catch (e) {
+          return fail(e, 'clear');
+        }
+      }
       const share = sp ?? ((await this.#o.control('lock.passShare')) as { ok: boolean; sp?: string }).sp;
       if (!share) return false;
       try {
         await cloud.putPassShare(share);
       } catch (e) {
-        this.#o.log('main.lock_pass', { step: sp ? 'reshare' : 'share', result: (e as { code?: string }).code ?? 'error' });
-        return false;
+        return fail(e, step);
       }
-      const r = (await this.#o.control('lock.passCommit')) as ControlResult;
-      this.#o.log('main.lock_pass', { step: sp ? 'reshare' : 'share', result: r.ok ? 'ok' : 'no_copy' });
+      const r = (await this.#o.control('lock.passCommit', { sp: share })) as ControlResult;
+      this.#o.log('main.lock_pass', { step, result: r.ok ? 'ok' : 'stale' });
       return !!r.ok;
     };
     const p = this.#passJob.then(job, job);
