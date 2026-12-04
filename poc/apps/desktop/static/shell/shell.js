@@ -683,9 +683,11 @@ function renderOnboarding() {
   const keep = at && ['name', 'data-cert', 'data-auth', 'data-onb'].map((k) => (at.hasAttribute(k) ? `[${k}="${at.getAttribute(k)}"]` : null)).find(Boolean);
   const view = onboardingView(state.onb, onbAct);
   view.id = 'onb';
+  view.inert = $('#app').inert;
   if (old) old.replaceWith(view);
   else document.body.insertBefore(view, $('#modal'));
   if (chat.input) chat.input.disabled = true;
+  if (view.inert) return;
   const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
   target?.focus({ preventScroll: true });
 }
@@ -2983,19 +2985,25 @@ function passwordModal() {
   );
 }
 
+function shade(on) {
+  $('#app').inert = on;
+  const onb = $('#onb');
+  if (onb) onb.inert = on;
+}
+
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
   if (state.wipe) {
-    $('#app').inert = true;
+    shade(true);
     const was = root.firstChild?.dataset?.wipe;
     root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
     if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus();
     return;
   }
   if (locked) {
-    $('#app').inert = true;
+    shade(true);
     const view = { ...state.lock, busy: state.lock.busy || !!state.passBusy };
     const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
@@ -3004,7 +3012,7 @@ function renderModal() {
     const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
-    if (focus) root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .pin-cells, .lk-center .sx-btn:not(:disabled)')?.focus();
+    if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus();
     return;
   }
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
@@ -3038,7 +3046,7 @@ function renderModal() {
   const shake = pair && !!state.pairShake;
   state.pairShake = false;
   if (bk) {
-    $('#app').inert = true;
+    shade(true);
     if (root.firstChild !== bk) {
       root.replaceChildren(bk);
       bk.querySelector('[role=dialog]')?.focus();
@@ -3046,7 +3054,7 @@ function renderModal() {
     return;
   }
   if (fb) {
-    $('#app').inert = true;
+    shade(true);
     if (root.firstChild !== fb) {
       root.replaceChildren(fb);
       fb.querySelector('[data-focus]')?.focus();
@@ -3054,7 +3062,7 @@ function renderModal() {
     return;
   }
   if (rp && rp === root.firstChild) {
-    $('#app').inert = true;
+    shade(true);
     return;
   }
   if (rp) {
@@ -3064,7 +3072,7 @@ function renderModal() {
     const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
     if (!first || root.querySelector('[data-report-auth]')) rp.querySelector('.modal')?.classList.add('is-still');
     root.replaceChildren(rp);
-    $('#app').inert = true;
+    shade(true);
     const list = root.querySelector('.modal-list');
     if (list) list.scrollTop = scroll;
     if (keep) {
@@ -3075,7 +3083,7 @@ function renderModal() {
     return;
   }
   root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : sm ? [sm] : []));
-  $('#app').inert = open;
+  shade(open);
   if (pk) {
     if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
     return;
