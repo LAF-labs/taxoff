@@ -13,14 +13,11 @@ const OPEN_GRACE_MS = 400;
  * 그래서 본체 위에 뜨는 자식 창으로 띄우고, 본체를 누르면(본체가 포커스를 받으면) 이 창을 닫는다. Esc는 창 안에서 닫는다(codef-secret.js).
  * 닫으면 요청은 취소된다: 비밀번호를 넣는 동안 본체를 함께 쓰는 일은 여전히 없다.
  */
-export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, height = 300, log?: (name: string, data: Record<string, string | number>) => void): BrowserWindow {
+export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, height = 300, log?: (name: string, data: Record<string, string | number>) => void, place?: Electron.Rectangle): BrowserWindow {
   const win = new BrowserWindow({
     parent,
     modal: false,
-    width: 440,
-    height,
-    ...centerOn(parent, 440, height),
-    useContentSize: true,
+    ...(place ? { ...place, frame: false, hasShadow: false } : { width: 440, height, ...centerOn(parent, 440, height), useContentSize: true }),
     resizable: false,
     minimizable: false,
     maximizable: false,

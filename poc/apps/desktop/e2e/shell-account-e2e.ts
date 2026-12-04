@@ -1,21 +1,23 @@
 import './os-guard.js';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { app, nativeTheme } from 'electron';
+import { app, BrowserWindow, nativeTheme } from 'electron';
+import { appPaths, prepareLayout } from '@sax/platform';
 import { Egress } from '@sax/net';
 import { cloudPorts } from '../dist/remote-cloud.js';
 import { serveAccount } from './fake-account-http.js';
 import { fakeAccount, softKeys } from './fake-account.js';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
-import { FIXTURE_DEV } from '../dist/fixture-dev.js';
 
 registerShellSchemes();
 if (process.env.SAX_E2E_THEME === 'light' || process.env.SAX_E2E_THEME === 'dark') nativeTheme.themeSource = process.env.SAX_E2E_THEME;
-const USER_DATA = path.join(app.getPath('temp'), `sax-e2e-acct-${process.pid}`);
-app.setPath('userData', USER_DATA);
-process.once('exit', () => rmSync(USER_DATA, { recursive: true, force: true, maxRetries: 2 }));
+const ROOT = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'sax-e2e-acct-'));
+process.once('exit', () => rmSync(ROOT, { recursive: true, force: true, maxRetries: 2 }));
 app.on('window-all-closed', () => {});
 
+const OWNER = '00000000-0000-4000-8000-000000000001';
+const OTHER = '00000000-0000-4000-8000-000000000002';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const results: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
 const check = (name: string, ok: boolean, detail?: unknown) => {
@@ -24,11 +26,11 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 };
 let S: Shell | undefined;
 const js = <T = unknown>(code: string): Promise<T> => S!.win.webContents.executeJavaScript(code) as Promise<T>;
-async function until(what: string, fn: () => Promise<boolean>, ms = 10_000): Promise<boolean> {
+async function until(what: string, fn: () => Promise<boolean>, ms = 15_000): Promise<boolean> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    if (await fn()) return true;
-    await sleep(25);
+    if (await fn().catch(() => false)) return true;
+    await sleep(50);
   }
   console.log(`  (timeout: ${what})`);
   return false;
@@ -39,96 +41,138 @@ async function press(sel: string) {
   const ok = await js<boolean>(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.disabled) return false; b.click(); return true; })()`);
   if (!ok) throw new Error(`no button ${sel}`);
 }
-async function typeKeys(sel: string, text: string) {
-  await js(`document.querySelector(${JSON.stringify(sel)}).focus()`);
-  for (const ch of text) {
-    S!.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: ch });
-    S!.win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
-    S!.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: ch });
+const callErr = (m: string, p: unknown) => js<string>(`window.sax.call(${JSON.stringify(m)}, ${JSON.stringify(p)}).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
+const acctScreen = () => js<string | null>(`document.querySelector('[data-acct-screen]')?.dataset.acctScreen ?? null`);
+const lockStep = () => js<string | null>(`document.querySelector('[data-lock]')?.dataset.lock ?? null`);
+const wipeStep = () => js<string | null>(`document.querySelector('[data-wipe]')?.dataset.wipe ?? null`);
+const pinWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && /\/pin-(enter|create)\.html$/.test(w.webContents.getURL()));
+const pinReady = () => until('pin window', async () => !!pinWin() && (await pinWin()!.webContents.executeJavaScript(`document.getElementById('cells').children.length === 6`)));
+const overCells = () =>
+  until('pin window over cells', async () => {
+    const w = pinWin();
+    const r = await js<{ x: number; y: number; w: number; h: number } | null>(`(() => { const b = document.querySelector('.pin-cells')?.getBoundingClientRect(); return b ? { x: b.left, y: b.top, w: b.width, h: b.height } : null; })()`);
+    if (!w || !r) return false;
+    const c = S!.win.getContentBounds();
+    const b = w.getBounds();
+    return Math.abs(b.x - (c.x + r.x)) <= 2 && Math.abs(b.y - (c.y + r.y)) <= 2 && Math.abs(b.width - r.w) <= 2 && Math.abs(b.height - r.h) <= 2;
+  });
+async function typePin(digits: string) {
+  const w = pinWin();
+  if (!w) throw new Error('no pin window');
+  w.focus();
+  await w.webContents.executeJavaScript(`document.getElementById('pin').focus()`);
+  for (const d of digits) {
+    w.webContents.insertText(d);
     await sleep(40);
   }
 }
-const type = (sel: string, v: string) => js(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input')); })()`);
-const screen = () => js<string | null>(`document.querySelector('[data-acct-screen]')?.dataset.acctScreen ?? null`);
-async function shot(name: string) {
+async function shot(name: string, w?: BrowserWindow) {
   const dir = process.env.SAX_E2E_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  await sleep(120);
-  writeFileSync(path.join(dir, `${name}.png`), (await S!.win.webContents.capturePage()).toPNG());
+  await sleep(1_500);
+  writeFileSync(path.join(dir, `${name}.png`), (await (w ?? S!.win).webContents.capturePage()).toPNG());
 }
-const loginStep = () => js<string | null>(`document.querySelector('[data-account-login]')?.dataset.accountLogin ?? null`);
-const callErr = (m: string, p: unknown) => js<string>(`window.sax.call(${JSON.stringify(m)}, ${JSON.stringify(p)}).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
 
 async function main() {
+  await prepareLayout(ROOT);
+  app.setPath('userData', appPaths(ROOT).userData);
   const acct = fakeAccount();
-  const keys = softKeys();
+  let who = OWNER;
+  acct.client.redeemPass = async () => (acct.calls.push('redeem'), { session: 'sxs1.fake', accountId: who, created: who === OWNER });
   const front = await serveAccount(acct.client);
   const egress = new Egress({ cloudDevLocal: true });
+  const keys = softKeys();
   const cloud = cloudPorts({ egress, env: 'dev', dev: { accountOrigin: front.origin, relayHost: '127.0.0.1:9' } });
-  S = await startShell({ dev: FIXTURE_DEV, width: 1280, height: 820, show: false, remote: { cloud, keys: async () => keys } });
+  let relaunched = 0;
+  S = await startShell({ engine: { root: ROOT, portal: { kind: 'hometax' } }, remote: { cloud, keys: async () => keys }, profiles: { base: path.join(ROOT, 'profiles'), relaunch: () => void relaunched++ }, show: !!process.env.SAX_E2E_SHOTS, daemon: false, width: 1440, height: 820 });
   S.win.webContents.on('console-message', (e) => {
     if (e.level === 'error') console.log(`  [renderer] ${e.message}`);
   });
   await S.ready;
-  await until('renderer ready', async () => (await js('document.body.dataset.ready')) === '1');
+  await until('renderer ready', async () => (await js('document.body.dataset.ready')) === '1', 60_000);
 
+  await press('[data-onb=skip]');
+  await until('terms', async () => js<boolean>(`!!document.querySelector('[data-onb=agree]')`));
+  await press('[data-onb=agree]');
+  check('약관 동의 → 가입 PASS 화면(닫기 없음, 앱 틀 inert)', await until('gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
+  check('제목 "휴대폰으로 본인 확인을 해요", 단추 [PASS로 확인], 이메일 칸 없음', await js<boolean>(`document.querySelector('#acct-title').textContent === '휴대폰으로 본인 확인을 해요' && document.querySelector('[data-act=account-pass]').textContent === 'PASS로 확인' && !document.querySelector('#modal input')`));
+  await shot('a1-signup-pass');
   await sleep(3_100);
-  check('코드 보내기는 실제 입력 뒤에만', (await callErr('account.sendCode', { email: 'a@gyeonbon-test.example' })) === 'gesture_required');
+  check('PASS는 실제 입력 뒤에만', (await callErr('account.pass', {})) === 'gesture_required');
 
-  await js(`document.querySelector('#rail [data-view="settings"]').click()`);
-  await until('settings', async () => js<boolean>(`!!document.querySelector('[data-set-tab=devices]')`));
-  await js(`document.querySelector('[data-set-tab=devices]').click()`);
-  check('설정 > 기기 연결: 로그인 전', await until('account card', async () => js<boolean>(`document.querySelector('[data-account]')?.dataset.account === 'signed_out'`)));
-  await press('[data-act=account-login]');
-  check('로그인 화면(이메일): 전체 화면', await until('login email', async () => (await screen()) === 'email' && (await loginStep()) === 'signed_out'));
-  check('화면이 열리면 앱 틀은 inert', await js<boolean>(`document.querySelector('#app').inert === true`));
-  await shot('a01-email');
-  check('패스키 버튼은 데스크톱 패스키가 되기 전까지 없다(명세 §8 G7)', !(await js<boolean>(`!!document.querySelector('[data-act=account-passkey]')`)));
-  check('비밀번호 칸, [비밀번호 찾기], [계정 만들기]가 없다(ADR-061 결정 1)', !(await js<boolean>(`!!document.querySelector('input[type=password], [data-act=account-reset], [data-act=account-signup], [data-act=account-password]')`)));
-  check('제목 "이메일로 시작해요", 단추 [숫자 받기](승인 시안)', await js<boolean>(`document.querySelector('#acct-title').textContent === '이메일로 시작해요' && document.querySelector('[data-act=account-send]').textContent === '숫자 받기'`));
-  await type('.acct-email', 'bad');
-  await press('[data-act=account-send]');
-  check('이메일 모양 오류 문구(서버 부르지 않음)', await until('email err', async () => js<boolean>(`document.querySelector('.acct-err')?.textContent.includes('이메일 형식') === true`)) && acct.calls.length === 0);
-  await type('.acct-email', 'owner@gyeonbon-test.example');
-  await press('[data-act=account-send]');
-  check('[숫자 받기] → 숫자 6자리 화면(받는 주소 표시)', await until('code', async () => (await screen()) === 'code' && (await loginStep()) === 'code_sent' && (await js<string>(`document.querySelector('[data-acct-to]').textContent`)) === 'owner@gyeonbon-test.example' && (await js<string>(`document.querySelector('#acct-title').textContent`)) === '메일로 온 숫자 6자리'));
-  check('남은 시간 m:ss', /^\d+:\d\d$/.test(await js<string>(`document.querySelector('[data-acct-left]')?.textContent ?? ''`)));
-  await type('.acct-code', '48');
-  check('칸 여섯 개에 넣은 숫자', (await js<string>(`[...document.querySelectorAll('.acct-cell')].map((c) => c.textContent).join('')`)) === '48');
-  await shot('a01-code');
-  await type('.acct-code', '');
-  await press('.acct-code');
-  await sleep(5_000);
-  await typeKeys('.acct-code', '000000');
-  check('틀린 코드 문구, 코드 화면 유지, 칸 비움(클릭 5초 뒤 키로 친 6자리도 서버 확인까지 간다)', await until('wrong', async () => (await screen()) === 'code' && js<boolean>(`document.querySelector('.acct-err')?.textContent.includes('숫자가 맞지 않아요') === true && document.querySelector('.acct-code').value === ''`)));
-  await press('[data-act=account-back]');
-  check('[뒤로] → 이메일 화면', await until('back email', async () => (await screen()) === 'email' && (await loginStep()) === 'signed_out'));
-  await press('[data-act=account-send]');
-  await until('code again', async () => (await screen()) === 'code');
-  check('[확인]은 코드 칸 바로 아래, 6자리 전에는 꺼져 있다', await js<boolean>(`(() => { const b = document.querySelector('[data-act=account-verify]'); return !!b && b.disabled && document.querySelector('.acct-code-box').nextElementSibling === b; })()`));
-  await press('.acct-code');
-  await sleep(5_000);
-  await type('.acct-code', '123456');
-  check(
-    '입력을 못 본 6자리 → "[확인]을 눌러 주세요", 코드는 칸에 남고 [확인]이 켜진다(서버로 가지 않음)',
-    await until('confirm click', async () => js<boolean>(`document.querySelector('.acct-err')?.textContent.includes('[확인]을 눌러 주세요') === true && document.querySelector('.acct-code').value === '123456' && !document.querySelector('[data-act=account-verify]').disabled`)),
-  );
-  check('"버튼을 다시 눌러 주세요"는 코드 화면에 뜨지 않는다', !(await js<string>(`document.querySelector('[data-acct-screen]').textContent`)).includes('버튼을 다시 눌러 주세요'));
-  await press('[data-act=account-verify]');
-  check('[확인] 클릭 → 확인 → 등록 끝: 화면이 닫히고 계정 줄에 이메일', await until('signed in', async () => (await loginStep()) === null && js<boolean>(`document.querySelector('[data-account]')?.dataset.account === 'signed_in' && document.querySelector('[data-account-email]').textContent === 'owner@gyeonbon-test.example'`)));
-  check('계정 호출 순서(코드 → 확인 → 코드 → 확인 → 목록 → AIK 고정 → 로그아웃)', JSON.stringify(acct.calls) === JSON.stringify(['code', 'verify', 'code', 'verify', 'list', 'aik', 'logout']), acct.calls);
-  check(
-    '계정 호출은 제품 클라이언트·제품 Egress 허용 목록을 지나 앞단에 닿았다(#224 결함 재발 방지)',
-    front.hits.includes('POST /v1/auth/code/verify') && egress.audit.some((x) => x.dest === 'cloud' && x.path === 'auth.verify' && x.status === 200) && egress.audit.every((x) => x.dest === 'cloud') && JSON.stringify(egress.audit).indexOf('gyeonbon') < 0,
-    { hits: front.hits, audit: egress.audit },
-  );
-  const idFile = path.join(S.fixture!.root, 'userData', 'remote-identity.json');
-  const found = existsSync(idFile) ? idFile : null;
-  const raw = found ? readFileSync(found, 'utf8') : '';
-  check('신원 파일: 고정한 deviceId, 세션 없음', !!found && JSON.parse(raw).deviceId === acct.pinned()?.deviceId && !raw.includes('sxs1'), found);
-  check('렌더러에 세션·토큰 없음', !(await js<string>(`document.body.innerHTML`)).includes('sxs1'));
-  check('로그인한 뒤에는 코드 보내기를 받지 않는다', (await (async () => (S!.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 }), await sleep(30), callErr('account.sendCode', { email: 'x@gyeonbon-test.example' })))()) === 'account_signed_in');
+  await press('[data-act=account-pass]');
+  check('[PASS로 확인] → PIN 만들기 화면(가입 둘째 점)', await until('pin', async () => (await acctScreen()) === 'pin', 20_000), await js(`document.querySelector('#modal .acct-err')?.textContent ?? document.querySelector('#toast')?.textContent`));
+  check('PASS 확인은 제품 클라이언트와 Egress 허용 목록을 지났다', front.hits.includes('POST /v1/pass/start') && egress.audit.some((x) => x.path === 'pass.redeem' && x.status === 200), front.hits);
+  await shot('a2-pin-create');
+  await press('[data-act=account-pin-cells]');
+  check('PIN 칸을 누르면 금고 창이 뜬다(본체 렌더러에는 입력 칸이 없다)', (await pinReady()) && (await js<boolean>(`!document.querySelector('#modal input')`)));
+  check('금고 창이 화면의 PIN 칸 위에 꼭 맞게 뜬다(가입)', await overCells(), pinWin()?.getBounds());
+  await shot('a2-pin-create-window', pinWin());
+  await typePin('123456');
+  check('6자리 → "한 번 더 눌러 주세요"', await until('pin2', async () => (await acctScreen()) === 'pin2' && (await js<string>(`document.querySelector('#acct-title').textContent`)) === '한 번 더 눌러 주세요'));
+  await shot('a3-pin-again');
+  await shot('a3-pin-again-window', pinWin());
+  await typePin('654321');
+  check('두 번이 다르면 처음 칸으로, "두 번 넣은 PIN이 달라요"', await until('mismatch', async () => (await acctScreen()) === 'pin' && js<boolean>(`!!document.querySelector('[data-pin-mismatch]')`)));
+  await typePin('123456');
+  await until('pin2 again', async () => (await acctScreen()) === 'pin2');
+  await typePin('123456');
+  check('같은 PIN 두 번 → 가입이 끝나고 화면이 걷힌다', await until('signup done', async () => (await acctScreen()) === null && !(await js<boolean>(`document.querySelector('#app').inert`)), 20_000));
+  check('금고에 PIN이 있다', await js<boolean>(`window.sax.call('lock.view', {}).then((v) => v.pin === true)`));
+
+  S.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });
+  await sleep(30);
+  await js(`window.sax.call('lock.now', {})`);
+  check('잠그면 "잠겨 있어요"와 [PIN으로 열기], [다른 계정으로 로그인]', await until('locked', async () => (await lockStep()) === 'start' && js<boolean>(`!!document.querySelector('[data-act=lock-pin]') && !!document.querySelector('[data-act=lock-switch]')`)));
+  await shot('b1-lock-first');
+  await press('[data-act=lock-pin]');
+  check('[PIN으로 열기] → PIN 칸과 금고 창', (await until('pin step', async () => (await lockStep()) === 'pin')) && (await pinReady()));
+  check('금고 창이 화면의 PIN 칸 위에 꼭 맞게 뜬다(잠금)', await overCells(), pinWin()?.getBounds());
+  S.win.setBounds({ ...S.win.getBounds(), width: 1280 });
+  check('본체 창 크기가 바뀌면 금고 창이 PIN 칸을 따라간다', await overCells(), pinWin()?.getBounds());
+  await shot('b2-pin-enter');
+  await shot('b2-pin-enter-window', pinWin());
+  await typePin('000000');
+  check('틀리면 "PIN이 맞지 않아요"와 남은 횟수', await until('wrong', async () => js<boolean>(`document.querySelector('[data-lock] .lk-h')?.textContent === 'PIN이 맞지 않아요' && /\\d번 더 틀리면 PASS로 확인해야 해요/.test(document.querySelector('[data-lock] .lk-sub')?.textContent ?? '')`)));
+  await shot('b3-wrong-pin');
+  await shot('b3-wrong-pin-window', pinWin());
+  await typePin('123456');
+  check('맞는 PIN → 열린다', await until('opened', async () => (await lockStep()) === null && !(await js<boolean>(`document.body.classList.contains('is-locked')`))));
+
+  S.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });
+  await sleep(30);
+  await js(`window.sax.call('lock.now', {})`);
+  await until('locked again', async () => (await lockStep()) === 'start');
+  await press('[data-act=lock-pin]');
+  await pinReady();
+  for (let i = 0; i < 5 && pinWin(); i++) {
+    await typePin('000000');
+    await sleep(800);
+  }
+  check('5번 틀리면 "PIN을 5번 틀렸어요"와 [PASS로 확인]', await until('blocked', async () => (await lockStep()) === 'blocked' && js<boolean>(`!!document.querySelector('[data-act=lock-pass]')`)));
+  await shot('b4-blocked');
+
+  await js(`window.sax.call('lock.step', { step: 'pass' })`);
+  check('PIN을 잊었을 때 PASS 화면', await until('pass step', async () => (await lockStep()) === 'pass'));
+  await shot('c1-forgot-pin-pass');
+
+  who = OTHER;
+  await press('[data-act=lock-pass]');
+  check('다른 계정으로 PASS → "다른 계정이 쓰던 PC예요"(지워지는 것 다섯, 남는 것 공동인증서)', await until('wipe warn', async () => (await wipeStep()) === 'warn' && js<boolean>(`(() => { const t = document.querySelector('[data-wipe]').innerText; return t.includes('로그인하면 이 PC의 기록이 지워져요') && (t.match(/지워져요/g) ?? []).length === 6 && t.includes('남아요') && !!document.querySelector('[data-act=account-wipe]') && !!document.querySelector('[data-act=account-wipe-cancel]'); })()`), 20_000));
+  await shot('w1-wipe-warn');
+  await press('[data-act=account-wipe-cancel]');
+  check('[그만두기] → 잠금 화면으로, 지우지 않는다', await until('wipe cancel', async () => (await wipeStep()) === null && (await lockStep()) !== null) && relaunched === 0);
+  await js(`window.sax.call('lock.step', { step: 'pass' })`);
+  await until('pass step again', async () => (await lockStep()) === 'pass');
+  await press('[data-act=lock-pass]');
+  await until('wipe warn again', async () => (await wipeStep()) === 'warn', 20_000);
+  await press('[data-act=account-wipe]');
+  check('[지우고 로그인] → "이 PC를 새로 준비하고 있어요", 앱을 다시 켠다', await until('wipe working', async () => (await wipeStep()) === 'working' && relaunched === 1));
+  await shot('w2-wipe-working');
+
+  check('렌더러에 세션과 PIN이 없다', !/sxs1|123456/.test(await js<string>(`document.body.innerHTML`)));
+  check('화면 글에 가운데점이 없다', !(await js<string>(`document.body.innerText`)).includes('·'));
 }
 
 app.whenReady().then(async () => {

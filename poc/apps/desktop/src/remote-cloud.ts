@@ -63,6 +63,8 @@ function login(b: unknown): AccountLogin {
 }
 const rem = (remember?: boolean) => (remember ? { remember: true } : {});
 
+const PASS_PAGE = /^\/v1\/pass\/page\/[A-Za-z0-9_-]{43}$/;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHARE_ID = /^[A-Za-z0-9_-]{22}$/;
 const SHARE_BODY = /^[A-Za-z0-9_-]+$/;
 const SHARE_TASK_STATES = ['open', 'claimed', 'done', 'cancelled', 'expired'];
@@ -235,7 +237,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
       if (!isObj(b) || !isObj(b.claim) || !str(b.sig, 128)) shape();
       const c = (b as { claim: Record<string, unknown> }).claim;
-      if (!str(c.account_id, 128) || !str(c.email, 254) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
+      if (!str(c.account_id, 128) || (c.email !== null && !str(c.email, 254)) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
       return b as unknown as SignedAcctClaim;
     },
     async enrollPhone(auth, x) {
@@ -308,6 +310,31 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     async deleteRecovery(auth) {
       const url = `${accountOrigin}/v1/recovery`;
       await call('DELETE', url, [204], { headers: await authed(auth, 'DELETE', url) });
+    },
+    async startPass() {
+      const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: {} });
+      if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec)) shape();
+      const r = b as { passId: string; url: string; expiresInSec: number };
+      if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length))) shape();
+      return { passId: r.passId, url: r.url, expiresInSec: r.expiresInSec };
+    },
+    async redeemPass(passId) {
+      const b = await call('POST', `${accountOrigin}/v1/pass/redeem`, [200], { body: { passId } });
+      const r = login(b);
+      const x = b as { accountId?: unknown; created?: unknown };
+      if (typeof x.accountId !== 'string' || !ACCOUNT_ID.test(x.accountId) || typeof x.created !== 'boolean') shape();
+      return { session: r.session, accountId: x.accountId as string, created: x.created as boolean };
+    },
+    async putPassShare(auth, sp) {
+      const url = `${accountOrigin}/v1/unlock-pass/share`;
+      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { sp } });
+    },
+    async deletePassShare(auth) {
+      const url = `${accountOrigin}/v1/unlock-pass/share`;
+      await call('DELETE', url, [204], { headers: await authed(auth, 'DELETE', url) });
+    },
+    async releasePass(auth, x) {
+      return sealedShare(auth, `${accountOrigin}/v1/unlock-pass/release`, { session: x.session, Tx: x.Tx });
     },
     async putUnlockShare(auth, se) {
       const url = `${accountOrigin}/v1/unlock-email/share`;

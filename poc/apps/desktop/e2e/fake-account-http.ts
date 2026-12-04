@@ -2,11 +2,19 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { AccountClient } from '../dist/remote-ports.js';
 
-type Route = (c: AccountClient, b: Record<string, unknown>, session: string) => Promise<[number, unknown]>;
+type Route = (c: AccountClient, b: Record<string, unknown>, session: string, origin: string) => Promise<[number, unknown]>;
 
 const R: Record<string, Route> = {
   'POST /v1/auth/code': async (c, b) => [200, await c.startEmailCode(String(b.email))],
   'POST /v1/auth/code/verify': async (c, b) => [200, await c.verifyEmailCode(String(b.loginId), String(b.code), b.remember === true)],
+  'POST /v1/pass/start': async (c, _b, _s, origin) => {
+    const r = await c.startPass();
+    return [200, { ...r, url: `${origin}/v1/pass/page/${r.passId}` }];
+  },
+  'POST /v1/pass/redeem': async (c, b) => {
+    const r = await c.redeemPass(String(b.passId));
+    return [200, { ...r, expiresInSec: 3600 }];
+  },
   'POST /v1/auth/logout': async (c, _b, s) => (await c.logout(s), [204, null]),
   'POST /v1/auth/logout-all': async (c, _b, s) => (await c.logoutAll(s), [204, null]),
   'GET /v1/device-list': async (c, _b, s) => [200, await c.deviceList(s)],
@@ -36,7 +44,7 @@ export async function serveAccount(client: AccountClient): Promise<{ origin: str
         return send(400, { error: 'request.param_rejected' });
       }
       const session = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
-      route(client, body, session).then(
+      route(client, body, session, `http://127.0.0.1:${(srv.address() as AddressInfo).port}`).then(
         ([status, b]) => send(status, b),
         (e: { code?: string }) => send(e.code === 'account.unauthorized' ? 401 : 400, { error: e.code ?? 'server.unknown' }),
       );

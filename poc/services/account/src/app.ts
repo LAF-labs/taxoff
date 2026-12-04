@@ -572,7 +572,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.passRedeem(ctx.body);
     const out = await svc.redeemPass(b.passId);
     const reply = await loggedIn(ctx, out, 'pass', b.remember);
-    return { ...reply, body: { ...(reply.body as Record<string, unknown>), created: out.created } };
+    return { ...reply, body: { ...(reply.body as Record<string, unknown>), accountId: out.accountId, created: out.created } };
   });
   r.add('PUT', '/v1/unlock-pass/share', async (ctx) => {
     const c = await desktop(ctx);

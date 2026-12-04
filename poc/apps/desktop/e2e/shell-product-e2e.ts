@@ -2,7 +2,7 @@ import './os-guard.js';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { appPaths, prepareLayout } from '@sax/platform';
 import { Egress } from '@sax/net';
 import { productRemote } from '../dist/remote-wiring.js';
@@ -41,6 +41,16 @@ async function press(sel: string) {
   if (!ok) throw new Error(`no button ${sel}`);
 }
 const type = (sel: string, v: string) => js(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input')); })()`);
+async function pinTwice(pin: string) {
+  for (let i = 0; i < 2; i++) {
+    let w: BrowserWindow | undefined;
+    await until('pin window', async () => !!(w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && x.webContents.getURL().endsWith('/pin-create.html'))));
+    await sleep(300);
+    await w!.webContents.executeJavaScript(`document.getElementById('pin').focus()`);
+    for (const d of pin) w!.webContents.insertText(d);
+    await sleep(800);
+  }
+}
 const mainLog = () => {
   try {
     return readFileSync(path.join(appPaths(ROOT).logs, 'main.log'), 'utf8');
@@ -79,6 +89,7 @@ async function main() {
   check('제목줄에 "null" 같은 빈 값 글자가 없다', !/null|undefined/.test(await js<string>(`document.querySelector('#titlebar').innerText`)), await js<string>(`document.querySelector('#titlebar').innerText`));
   check('창 제목은 "택스오프"(PoC 데모 표시 없음)', S!.win.getTitle() === '택스오프', S!.win.getTitle());
   check('제목줄에 검색 칸·고정 상태(금고 열림·폰 연결 안 됨)가 없다', await js<boolean>(`!document.querySelector('#titlebar .sx-search') && !/금고 열림|폰 연결 안 됨/.test(document.querySelector('#titlebar').textContent)`));
+  await press('[data-onb=skip]');
   check('약관 카드 안내문에 내부 코드(F-06)가 없다', await until('terms text', async () => js<boolean>(`(() => { const c = document.querySelector('[data-consent]'); return !!c && c.textContent.includes('곧 여기서 열어 볼 수 있어요') && !/F-06이 확정/.test(c.innerText); })()`)));
   check('약관 카드의 "F-06 초안 전 문구" 배지는 설치본에서 보이지 않는다(문구는 그대로)', await until('terms', async () => js<boolean>(`(() => { const c = document.querySelector('[data-consent]'); const d = c?.querySelector('.onb-draft'); return !!c && c.querySelectorAll('li').length > 0 && (!d || getComputedStyle(d).display === 'none'); })()`)));
   check('사업자 프로필이 없으면 온보딩부터', await until('onboarding', async () => js<boolean>(`!!document.querySelector('[data-onboarding]')`)));
@@ -88,10 +99,10 @@ async function main() {
   const acctScreen = () => js<string | null>(`document.querySelector('[data-acct-screen]')?.dataset.acctScreen ?? null`);
   check('약관 동의 전에는 로그인 화면이 없다(약관이 먼저)', (await js<boolean>(`!document.querySelector('[data-acct-screen]')`)));
   await press('[data-onb=agree]');
-  check('약관 동의 → 로그인 화면(닫기 없음, "먼저 로그인" 안내)', await until('login gate', async () => (await acctScreen()) === 'email' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-back]') && document.querySelector('#app').inert`)));
+  check('약관 동의 → 로그인 화면(닫기 없음, "먼저 로그인" 안내)', await until('login gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
   await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await sleep(100);
-  check('Esc로도 닫히지 않는다', (await acctScreen()) === 'email');
+  check('Esc로도 닫히지 않는다', (await acctScreen()) === 'pass');
   check('로그인 전 대화는 main이 받지 않는다(account_required)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'account_required');
   check('로그인 전 오프라인 해석 길로 가지 않았다(main.interpret 없음)', !/main\.interpret/.test(mainLog()));
 
@@ -99,14 +110,14 @@ async function main() {
     check('기동 동기화가 운영 레지스트리에서 H-01 패키지를 받았다(main.registry_sync h01=accepted)', await until('registry sync', async () => /main\.registry_sync.*"why":"boot".*"h01":"accepted"/.test(mainLog()), 60_000), mainLog().split('\n').filter((l) => l.includes('registry')).slice(-3));
     const st = (await S.host.rpc('db.query.registry.status', {})) as { freshness?: string; portalModeCeiling?: Record<string, string>; killPlaybooks?: string[] };
     check('레지스트리 상태 fresh, 홈택스 상한 auto, 정지 목록 없음', st.freshness === 'fresh' && st.portalModeCeiling?.hometax === 'auto' && (st.killPlaybooks ?? []).length === 0, st);
-    check('로그인 화면은 이메일과 [숫자 받기]만(비밀번호 칸 없음, ADR-061)', await js<boolean>(`!document.querySelector('input[type=password]') && !!document.querySelector('.acct-email') && !!document.querySelector('[data-act=account-send]')`));
+    check('로그인 화면은 [PASS로 확인]만(입력 칸 없음, ADR-080)', await js<boolean>(`!document.querySelector('#modal input') && !!document.querySelector('[data-act=account-pass]')`));
     return;
   }
 
-  await type('.acct-email', 'owner@gyeonbon-test.example');
-  await press('[data-act=account-send]');
-  await until('code', async () => (await acctScreen()) === 'code');
-  await type('.acct-code', '123456');
+  await press('[data-act=account-pass]');
+  await until('pin', async () => (await acctScreen()) === 'pin', 20_000);
+  await press('[data-act=account-pin-cells]');
+  await pinTwice('123456');
   check('로그인·PC 등록 → 로그인 화면이 걷히고 O-01 환영', await until('signed in', async () => (await acctScreen()) === null && (await onbStep()) === 'welcome' && !(await js<boolean>(`document.querySelector('#app').inert`)), 30_000));
 
   await press('[data-onb=number]');
@@ -226,11 +237,11 @@ async function main() {
   await js(`document.querySelector('#rail [data-view="settings"]')?.click()`);
   await until('settings', async () => js<boolean>(`!!document.querySelector('[data-set-tab=devices]')`), 5_000);
   await js(`document.querySelector('[data-set-tab=devices]').click()`);
-  check('설정 > 계정: 로그인한 이메일과 [로그아웃]', await until('account card', async () => js<boolean>(`document.querySelector('[data-account-email]')?.textContent === 'owner@gyeonbon-test.example' && !!document.querySelector('[data-act=account-signout]')`), 10_000));
+  check('설정 > 계정: 로그인했고 [로그아웃]', await until('account card', async () => js<boolean>(`document.querySelector('[data-account]')?.dataset.account === 'signed_in' && !!document.querySelector('[data-act=account-signout]')`), 10_000));
   await press('[data-act=account-signout]');
   check('[로그아웃] → 확인 창', await until('signout confirm', async () => js<boolean>(`!!document.querySelector('[data-device-confirm=signout] [data-act=account-signout-go]')`), 5_000));
   await press('[data-act=account-signout-go]');
-  check('[로그아웃] → 닫을 수 없는 로그인 화면(이메일 칸은 채워져 있다)', await until('login again', async () => (await acctScreen()) === 'email' && js<boolean>(`document.querySelector('#app').inert && document.querySelector('.acct-email')?.value === 'owner@gyeonbon-test.example'`), 10_000));
+  check('[로그아웃] → 닫을 수 없는 PASS 화면', await until('login again', async () => (await acctScreen()) === 'pass' && js<boolean>(`document.querySelector('#app').inert`), 10_000));
   check('로그아웃 뒤 신원 파일이 없다', !existsSync(path.join(paths.userData, 'remote-identity.json')));
   check('로그아웃 뒤 대화는 main이 받지 않는다(account_required)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'account_required');
 }

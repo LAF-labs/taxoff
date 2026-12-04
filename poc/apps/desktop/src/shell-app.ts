@@ -9,9 +9,9 @@ import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
-import { CAP, isEmailShape, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
+import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
 import { PcMoveHost, type PcMoveBundle } from './pc-move.ts';
-import { activate, appPaths, defaultAppRoot, FileEventLog, profileOwner, rootForEmail, sameEmail, setProfileOwner } from '@sax/platform';
+import { appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
@@ -64,7 +64,8 @@ import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
-import { DesktopAccount, PendingCodeFile, RemoteIdentityFile, type AccountView } from './remote-account.ts';
+import { DesktopAccount, RemoteIdentityFile, type AccountView } from './remote-account.ts';
+import { PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
 import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, PcLinkVault, VaultKeysFactory } from './remote-ports.ts';
@@ -76,7 +77,7 @@ import { CmdLog, PhoneIssue } from './phone-issue.ts';
 import { DESKTOP_CAPS, PhoneLink, PhoneStore, type PhoneSessionHook, type PhoneView, type TokenSeal } from './phone-link.ts';
 import { APPROVE_CAPS, phoneSession, SESSION_CAPS } from './phone-session.ts';
 import { DocPush } from './doc-push.ts';
-import { LockHost, lockEmailOffFile, type UnlockCloud } from './lock-host.ts';
+import { LockHost, type UnlockCloud } from './lock-host.ts';
 import { ReportSync, type ReportSimpleIdentity } from './report-sync.ts';
 import { DeviceManager, type DeviceView } from './remote-devices.ts';
 import { engineShareStore, ShareSync } from './share-sync.ts';
@@ -147,6 +148,9 @@ const FILES: Record<string, string> = {
   '/codef-secret.js': 'text/javascript',
   '/recovery.js': 'text/javascript',
   '/recovery.css': 'text/css',
+  '/pin.js': 'text/javascript',
+  '/pin.css': 'text/css',
+  '/pin-window.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
   '/shell-bank-auto.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
@@ -173,7 +177,7 @@ function serve(): void {
       const html = codefPage();
       return html ? new Response(html, { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) }) : new Response('', { status: 404 });
     }
-    if (p === '/recovery-show.html' || p === '/recovery-enter.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
+    if (p === '/recovery-show.html' || p === '/recovery-enter.html' || p === '/pin-enter.html' || p === '/pin-create.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
     if (p === '/bundle.css') return new Response(bundleCss(), { headers: appHeaders('text/css') });
     const type = FILES[p];
     if (!type) return new Response('', { status: 404 });
@@ -780,29 +784,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const unlockCloud = (): UnlockCloud | null => {
     const c = opts.remote?.cloud?.account;
     const d = account.device();
-    const email = account.view().email;
-    if (!c || !d || !email) return null;
+    if (!c || !d) return null;
     return {
-      email,
       deviceId: d.deviceId,
-      putShare: (se) => c.putUnlockShare(d.auth, se),
-      deleteShare: () => c.deleteUnlockShare(d.auth),
-      startEmail: () => c.startUnlockEmail(d.auth),
-      finishEmail: (x) => c.finishUnlockEmail(d.auth, x),
-      openByLogin: (x) => c.unlockEmailByLogin(d.auth, x),
+      putPassShare: (sp) => c.putPassShare(d.auth, sp),
+      releasePass: (x) => c.releasePass(d.auth, x),
       putRecovery: (blob) => c.putRecovery(d.auth, blob),
       recovery: () => c.recovery(d.auth),
-      startReset: () => c.startEmailCode(email),
-      finishReset: async (loginId, code) => {
-        const { session } = await c.verifyEmailCode(loginId, code);
-        try {
-          const { aikPub } = await c.deviceList(session);
-          if (!aikPub) throw Object.assign(new Error('reset'), { code: 'account.bad_response' });
-          return aikPub;
-        } finally {
-          await c.logout(session).catch(() => undefined);
-        }
-      },
     };
   };
   // 월 리포트 홈택스 자동 받기(ADR-068 결정 6). 아래에서 만든다. 그 전에 금고가 열리면 기억했다가 만든 뒤 바로 받는다
@@ -821,6 +809,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (view.locked) void lockHost.greet();
     },
     recoveryWindow: (mode, reqId) => openRecoveryWindow(mode, reqId),
+    pinWindow: (w) => openPinWindow(w),
+    pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
     screenOpened: () => {
       // 앱을 켠 뒤 처음 풀 때는 통장도 언제나 받는다(대표 11-28: 켤 때마다 한 번). 홈택스 받기(ReportSync)와 같은 규칙.
@@ -829,7 +819,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       else screenOpenedEarly = true;
     },
     visible: () => !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
-    emailOff: lockEmailOffFile(path.join(appPaths(root ?? defaultAppRoot()).userData, 'lock-email-off')),
   });
   // 잠금 화면은 창이 보일 때 바로 Touch ID를 묻는다(숨은 창 뒤에서 뜨지 않게). 창이 숨었다 다시 보이면 또 묻는다.
   win.on('show', () => void lockHost.greet());
@@ -839,6 +828,39 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let markLock: (p: Promise<void>) => void = () => {};
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let recoveryWin: BrowserWindow | null = null;
+  let pinWin: BrowserWindow | null = null;
+  let pinAt: { x: number; y: number; w: number; h: number } | null = null;
+  const pinPlace = (): Electron.Rectangle | undefined => {
+    if (!pinAt || win.isDestroyed()) return undefined;
+    const c = win.getContentBounds();
+    const z = win.webContents.getZoomFactor();
+    return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
+  };
+  const placePin = () => {
+    const p = pinPlace();
+    if (p && pinWin && !pinWin.isDestroyed()) pinWin.setBounds(p);
+  };
+  win.on('move', placePin);
+  win.on('resize', placePin);
+  const openPinWindow = (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null): void => {
+    if (pinWin && !pinWin.isDestroyed()) pinWin.close();
+    pinWin = null;
+    if (!w || mainClosing || win.isDestroyed()) return;
+    let port: ReturnType<typeof host.secretInputPort> | null = null;
+    try {
+      port = host.secretInputPort({ mode: w.mode, reqId: w.reqId } as never);
+      const pw = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', 260, (n, d) => log.event(n, d), pinPlace());
+      pinWin = pw;
+      pw.on('closed', () => {
+        if (pinWin !== pw) return;
+        pinWin = null;
+        lockHost.pinGone();
+      });
+    } catch (e) {
+      port?.close();
+      log.event('main.pin_window_failed', { error: (e as Error).message.slice(0, 120) });
+    }
+  };
   const openRecoveryWindow = (mode: 'recovery_show' | 'recovery_enter', reqId: string): Promise<void> =>
     new Promise((resolve) => {
       if (mainClosing || win.isDestroyed() || recoveryWin) return resolve();
@@ -861,6 +883,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
     if (name === 'lock.recovery') return void lockHost.onRecoveryReady((data ?? {}) as { reqId?: unknown; blob?: unknown });
+    if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown });
     if (name === 'screen.frame' || name === 'screen.paused') {
       if (!mirrorRun) return;
       const d = (data ?? {}) as { data?: unknown; w?: unknown; h?: unknown; url?: unknown; paused?: unknown };
@@ -1458,56 +1481,48 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const dataRoot = root ?? defaultAppRoot();
   const accountClient = opts.remote?.cloud?.account ?? null;
-  const switchProfile = async (email: string, sendCode: boolean, why: 'other_owner' | 'claimed'): Promise<void> => {
+  const passWindow = (url: string): PassWindow => {
+    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'pass' } });
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    void w.loadURL(url).catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
+    const closed = new Promise<void>((r) => w.on('closed', () => r()));
+    return { closed, close: () => (w.isDestroyed() ? undefined : w.close()) };
+  };
+  const passFile = (r: string) => new PendingPassFile(appPaths(r).userData, tokenSeal);
+  let wipeAsk: PassCheck | null = null;
+  /** PASS로 확인한 계정을 이 PC에 들인다. 주인이 다른 계정이면 들이지 않고 지울지 묻는다(ADR-080 결정 6). */
+  const admit = async (c: PassCheck): Promise<'signed_in' | 'opened' | 'wipe_ask' | 'failed'> => {
+    const owner = profileOwner(dataRoot)?.accountId ?? account.identity?.accountId ?? null;
+    if (owner && owner !== c.accountId) {
+      wipeAsk = c;
+      log.event('main.profile_owner', { result: 'other' });
+      return 'wipe_ask';
+    }
+    if (lockHost.locked) {
+      if (!account.device() || !(await lockHost.openByPass(c.session))) return 'failed';
+      setProfileOwner(dataRoot, { accountId: c.accountId });
+      return 'opened';
+    }
+    const v = account.device() ? account.view() : watchLink(await account.signIn(c.session, c.accountId));
+    if (v.step !== 'signed_in') return 'failed';
+    setProfileOwner(dataRoot, { accountId: c.accountId });
+    return 'signed_in';
+  };
+  const startOverWith = async (c: PassCheck): Promise<void> => {
     const p = opts.profiles;
-    const client = accountClient;
-    if (!p || !client) throw new Error('profile_switch_unavailable');
-    const target = rootForEmail(p.base, email);
-    if (sendCode) {
-      const r = await client.startEmailCode(email);
-      const userData = appPaths(target).userData;
-      fsSync.mkdirSync(userData, { recursive: true, mode: 0o700 });
-      await new PendingCodeFile(userData).save({ email, loginId: r.loginId, expiresAt: Date.now() + r.expiresInSec * 1000 });
-    }
-    activate(p.base, target);
-    log.event('main.profile_switch', { why, code: sendCode ? 'sent' : 'none', to: profileOwner(target) ? 'owned' : 'new' });
+    if (!p) throw new Error('profile_switch_unavailable');
+    if (runs.anyActive()) throw new Error('run_active');
+    const leave = account.device() ? devicesOf().leave().catch(() => log.event('main.profile_wipe', { step: 'leave', result: 'error' })) : null;
+    await leave;
+    const next = startOver(p.base, dataRoot);
+    await passFile(next).save(c);
+    log.event('main.profile_wipe', { step: 'start_over', result: 'ok' });
     p.relaunch();
-  };
-  const ownedByOther = (email: string): boolean => {
-    const owner = opts.profiles ? profileOwner(dataRoot) : null;
-    return !!owner && !sameEmail(owner.email, email);
-  };
-  const beforeEnroll = async (session: string, email: string): Promise<boolean> => {
-    if (!opts.profiles || !accountClient) return true;
-    if (ownedByOther(email)) {
-      await switchProfile(email, false, 'other_owner');
-      return false;
-    }
-    if (profileOwner(dataRoot)) return true;
-    const { pc } = await lockHost.binding();
-    if (pc ? (await accountClient.devicesBySession(session)).some((d) => d.deviceId === pc) : dataRoot !== opts.profiles.base) return true;
-    await switchProfile(email, false, 'claimed');
-    return false;
-  };
-  const settleOwner = async (): Promise<void> => {
-    const id = account.identity;
-    if (!opts.profiles || !id) return;
-    const owner = profileOwner(dataRoot);
-    const { pc, locked } = await lockHost.binding();
-    if (pc && pc !== id.deviceId) {
-      if (locked && (!owner || !sameEmail(owner.email, id.accountEmail))) {
-        await account.signOut();
-        log.event('main.profile_foreign_identity', { owner: owner ? 'other' : 'unknown' });
-      }
-      return;
-    }
-    if (!owner) setProfileOwner(dataRoot, { email: id.accountEmail });
   };
   const account: DesktopAccount = new DesktopAccount({
     client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
     keys: keysOf,
     identity: new RemoteIdentityFile(appPaths(root ?? defaultAppRoot()).userData),
-    pending: new PendingCodeFile(appPaths(root ?? defaultAppRoot()).userData),
     platform: process.platform === 'darwin' ? 'macos' : 'windows',
     deviceName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
     model: deviceModel,
@@ -1517,8 +1532,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       remoteKeys = null;
     },
     onRekey: () => void host.rpc('share.resend').catch(() => undefined),
-    onEmailLogin: (session) => lockHost.openByLogin(session).catch(() => log.event('main.lock_email', { step: 'login', result: 'error' })),
-    beforeEnroll,
     log: (n, d) => log.event(n, d),
   });
   let linkTimer: ReturnType<typeof setInterval> | null = null;
@@ -1534,7 +1547,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const watchLink = <T extends AccountView>(v: T): T => {
     depositKey(v);
-    if (v.step === 'signed_in') void settleOwner().catch((e: Error) => log.event('main.profile_owner', { result: e.message.slice(0, 40) }));
     const dev = account.device();
     if (dev) void lockHost.identity(dev.deviceId);
     if (shouldStartPhones({ signedIn: !!account.device(), running: !!phoneLink })) {
@@ -1561,7 +1573,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let accountReady: Promise<unknown> | null = null;
   const accountInit = () =>
     (accountReady ??= account.init().then(async () => {
-      await settleOwner().catch((e: Error) => log.event('main.profile_owner', { result: e.message.slice(0, 40) }));
+      const pending = await passFile(dataRoot).take().catch(() => null);
+      if (pending && !account.device()) await admit(pending).catch((e: Error) => log.event('main.pass_resume', { result: e.message.slice(0, 40) }));
       const v = account.view();
       depositKey(v);
       return v;
@@ -2769,24 +2782,26 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await accountInit();
       return account.view();
     },
-    'account.sendCode': async (p) => {
+    'account.pass': async () => {
       needGesture(3_000);
       await accountInit();
-      const email = String(p.email).trim();
-      if (isEmailShape(email) && ownedByOther(email)) {
-        await switchProfile(email, true, 'other_owner');
-        return account.view();
+      const client = accountClient;
+      if (!client) throw new Error('account_unavailable');
+      const c = await runPass({ client, open: passWindow, log: (n, d) => log.event(n, d) });
+      if (!c) return { result: 'closed' as const, account: account.view(), lock: lockHost.view() };
+      const result = await admit(c);
+      return { result, account: account.view(), lock: lockHost.view() };
+    },
+    'account.wipe': async (p) => {
+      needGesture(3_000);
+      const c = wipeAsk;
+      wipeAsk = null;
+      if (!c || !p.confirm) {
+        log.event('main.profile_wipe', { step: 'ask', result: c ? 'cancel' : 'none' });
+        return { result: 'cancelled' as const };
       }
-      return account.sendCode(email);
-    },
-    'account.verify': async (p) => {
-      needTyping(3_000);
-      await accountInit();
-      return watchLink(await account.verify(String(p.code)));
-    },
-    'account.back': async () => {
-      await accountInit();
-      return account.back();
+      await startOverWith(c);
+      return { result: 'restarting' as const };
     },
     'account.signOut': async () => {
       needGesture(3_000);
@@ -2883,24 +2898,24 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       lockHost.setStep(p.step);
       return lockHost.view();
     },
-    'lock.emailStart': async () => {
-      needGesture(3_000);
-      await lockHost.startEmail();
+    'lock.pin': async () => {
+      needGesture(2_000);
+      await lockHost.openPin();
       return lockHost.view();
     },
-    'lock.emailCode': async (p) => {
-      needTyping(3_000);
-      await lockHost.finishEmail(p.code);
+    'lock.pinCreate': async () => {
+      needGesture(2_000);
+      await lockHost.createPin();
       return lockHost.view();
     },
-    'lock.resetStart': async () => {
-      needGesture(3_000);
-      await lockHost.startReset();
+    'lock.pinAt': async (p) => {
+      const ok = [p.x, p.y, p.w, p.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 10_000) && p.w > 0 && p.h > 0;
+      pinAt = ok ? { x: p.x, y: p.y, w: p.w, h: p.h } : null;
+      placePin();
       return lockHost.view();
     },
-    'lock.resetCode': async (p) => {
-      needTyping(3_000);
-      await lockHost.finishReset(p.code);
+    'lock.pinGone': async () => {
+      lockHost.pinGone();
       return lockHost.view();
     },
     'lock.recoveryEnter': async () => {
@@ -2935,11 +2950,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!ph) throw new Error('not_found');
       await phoneLink!.setUxOff(p.pairId, !p.on);
       if (!p.on) await lockHost.removePhone(ph.deviceId);
-      return lockHost.settingsView();
-    },
-    'lock.setEmail': async (p) => {
-      needGesture(3_000);
-      await lockHost.setEmail(p.on);
       return lockHost.settingsView();
     },
     'lock.recoveryMake': async () => {
@@ -3279,6 +3289,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     powerMonitor.on(kind as 'resume', fn);
     return { kind, fn };
   });
+  markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
   const ready = (async () => {
     try {
       await host.ready;
@@ -3289,7 +3300,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       throw e;
     }
     if (fixture) await fixture.seed(host);
-    markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
     void accountInit()
       .catch(() => null)
       .then(() => {

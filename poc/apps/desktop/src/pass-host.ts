@@ -1,0 +1,95 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { AccountClient } from './remote-ports.ts';
+
+/** PASS로 확인한 계정과 그 계정의 한 번용 세션(ADR-080 결정 1, 5). */
+export interface PassCheck {
+  session: string;
+  accountId: string;
+  created: boolean;
+}
+
+/** 대행사 창. 사람이 닫으면 closed가 끝난다. */
+export interface PassWindow {
+  closed: Promise<void>;
+  close(): void;
+}
+
+export interface RunPassOptions {
+  client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
+  open: (url: string) => PassWindow;
+  log: (name: string, data: Record<string, string | number>) => void;
+  pollMs?: number;
+}
+
+const PASS_POLL_MS = 1_500;
+const codeOf = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? 'account.failed');
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 대행사 창을 열고, 사람이 휴대폰으로 확인을 마칠 때까지 서버에 결과를 묻는다. 확인을 마치면 창을 닫고 계정을 돌려준다.
+ * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
+ */
+export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
+  const { passId, url } = await o.client.startPass();
+  const win = o.open(url);
+  let closed = false;
+  void win.closed.then(() => (closed = true));
+  try {
+    for (;;) {
+      const last = closed;
+      try {
+        const r = await o.client.redeemPass(passId);
+        o.log('main.pass', { result: r.created ? 'created' : 'found' });
+        return r;
+      } catch (e) {
+        if (codeOf(e) !== 'account.pass_pending') throw e;
+      }
+      if (last) {
+        o.log('main.pass', { result: 'closed' });
+        return null;
+      }
+      await Promise.race([sleep(o.pollMs ?? PASS_POLL_MS), win.closed]);
+    }
+  } finally {
+    if (!closed) win.close();
+  }
+}
+
+const PENDING_TTL_MS = 30 * 60_000;
+
+/**
+ * 다른 계정으로 새로 시작할 때 PASS 결과를 새 폴더로 넘긴다(앱을 다시 켠 뒤 다시 확인하지 않게). 세션은 OS 보호 저장소로 봉인하고, 읽으면 지운다.
+ */
+export class PendingPassFile {
+  readonly file: string;
+  readonly #seal: { seal(b: Uint8Array): string; open(v: string): Uint8Array };
+  constructor(dir: string, seal: { seal(b: Uint8Array): string; open(v: string): Uint8Array }) {
+    this.file = path.join(dir, 'pass-pending.json');
+    this.#seal = seal;
+  }
+  async save(c: PassCheck, now = Date.now()): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const body = JSON.stringify({ sealed: this.#seal.seal(new TextEncoder().encode(JSON.stringify(c))), expiresAt: now + PENDING_TTL_MS });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, body, { mode: 0o600 });
+    await fs.rename(tmp, this.file);
+  }
+  async take(now = Date.now()): Promise<PassCheck | null> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.file, 'utf8');
+    } catch {
+      return null;
+    }
+    await fs.rm(this.file, { force: true });
+    try {
+      const o = JSON.parse(raw) as { sealed?: unknown; expiresAt?: unknown };
+      if (typeof o.sealed !== 'string' || typeof o.expiresAt !== 'number' || o.expiresAt <= now) return null;
+      const c = JSON.parse(new TextDecoder().decode(this.#seal.open(o.sealed))) as Partial<PassCheck>;
+      return typeof c.session === 'string' && typeof c.accountId === 'string' ? { session: c.session, accountId: c.accountId, created: c.created === true } : null;
+    } catch {
+      return null;
+    }
+  }
+}

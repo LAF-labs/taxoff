@@ -79,6 +79,13 @@ export interface AccountClient {
   recovery(who: string | DeviceAuth): Promise<{ aikPub: string; blob: string; setAt: number }>;
   deleteRecovery(auth: DeviceAuth): Promise<void>;
   /** 이메일로 PC 잠금 풀기(ADR-061 결정 7). se는 금고가 만든 32바이트 조각(base64) */
+  startPass(): Promise<{ passId: string; url: string; expiresInSec: number }>;
+  /** 끝난 PASS 확인으로 로그인한다. 확인이 아직이면 account.pass_pending. 세션은 기억하지 않는 한 번용이다. */
+  redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }>;
+  putPassShare(auth: DeviceAuth, sp: string): Promise<void>;
+  deletePassShare(auth: DeviceAuth): Promise<void>;
+  /** PIN을 잊은 잠긴 PC: 방금 받은 PASS 세션으로 이 PC의 조각 Sp를 Tx에 봉인해 받는다. */
+  releasePass(auth: DeviceAuth, x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
   putUnlockShare(auth: DeviceAuth, se: string): Promise<void>;
   deleteUnlockShare(auth: DeviceAuth): Promise<void>;
   startUnlockEmail(auth: DeviceAuth): Promise<{ unlockId: string; expiresInSec: number }>;

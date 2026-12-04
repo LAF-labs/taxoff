@@ -87,6 +87,11 @@ export async function startDevStack(): Promise<DevStack> {
     revokeRefresh: async (refreshToken) => void (await call('POST', '/v1/auth/refresh/revoke', {}, { refreshToken })),
     logoutAll: async (s) => void (await call('POST', '/v1/auth/logout-all', bearer(s), {})),
     logout: async (s) => void (await call('POST', '/v1/auth/logout', bearer(s))),
+    startPass: async () => (await call('POST', '/v1/pass/start', {}, {})) as never,
+    redeemPass: async (passId) => (await call('POST', '/v1/pass/redeem', {}, { passId })) as never,
+    putPassShare: async (auth, sp) => void (await call('PUT', '/v1/unlock-pass/share', await auth('PUT', ORIGIN + '/v1/unlock-pass/share'), { sp })),
+    deletePassShare: async (auth) => void (await call('DELETE', '/v1/unlock-pass/share', await auth('DELETE', ORIGIN + '/v1/unlock-pass/share'))),
+    releasePass: async (auth, x) => (await call('POST', '/v1/unlock-pass/release', await auth('POST', ORIGIN + '/v1/unlock-pass/release'), x)) as never,
     deviceList: async (s) => (await call('GET', '/v1/device-list', bearer(s))) as never,
     pinFirstDesktop: async (s, b) => (await call('POST', '/v1/aik', bearer(s), b)) as { deviceId: string },
     deviceToken: async (cert, dpop, scopes) => {

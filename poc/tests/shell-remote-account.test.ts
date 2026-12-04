@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { dirGuard, isUserSid, readDacl, windowsTool } from '@sax/platform';
 import { b64, fromB64, verifyAcctClaim, verifyCert } from '@sax/remote';
-import { CERT_RENEW_MS, checkIdentity, DesktopAccount, PendingCodeFile, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
+import { CERT_RENEW_MS, checkIdentity, DesktopAccount, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
 import { ORIGIN, softDesktopKeys, startDevStack, type DevStack } from './remote-dev-stack.ts';
 
 const EMAIL = 'owner@gyeonbon-test.example';
@@ -20,17 +20,18 @@ async function assertUserOnly(file: string): Promise<void> {
   assert.ok(sids.length > 0 && sids.every((x) => isUserSid(x, me, local) || x === 'SY'), `신원 파일 ACE: ${sids.join(', ')}`);
 }
 
-describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 토큰', () => {
+describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기기 토큰', () => {
   let root: string;
   let dir: string;
   let s: DevStack;
   let logs: Array<[string, Record<string, string | number>]>;
   const account = (keys = softDesktopKeys(), client: DevStack['client'] | null = s.client) =>
     new DesktopAccount({ client, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'windows', deviceName: 'Windows PC', now: s.clock.now, log: (n, d) => logs.push([n, d]) });
+  const login = async (email = EMAIL) => s.svc.verifyEmailCode((await s.svc.startEmailCode(email)).loginId, s.mail.lastCode(email.toLowerCase())!);
   const signIn = async (a: DesktopAccount, email = EMAIL) => {
     await a.init();
-    assert.equal((await a.sendCode(email)).step, 'code_sent');
-    return a.verify(s.mail.lastCode(email.toLowerCase())!);
+    const l = await login(email);
+    return a.signIn(l.session, l.accountId);
   };
 
   before(async () => {
@@ -47,17 +48,14 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
   });
   afterEach(() => s.close());
 
-  it('처음: 코드 보내기 → 코드 확인 → AIK 고정 → 신원 파일(비밀 없음) → 로그아웃', async () => {
+  it('처음: 받은 세션 → AIK 고정 → 신원 파일(비밀 없음) → 세션 로그아웃', async () => {
     const keys = softDesktopKeys();
     const a = account(keys);
     assert.equal((await a.init()).step, 'signed_out');
-    const sent = await a.sendCode(` ${EMAIL} `);
-    assert.equal(sent.step, 'code_sent');
-    assert.equal(sent.email, EMAIL);
-    assert.ok(sent.codeExpiresAt! > s.clock.now());
-    const v = await a.verify(s.mail.lastCode(EMAIL)!);
-    assert.deepEqual(v, { step: 'signed_in', email: EMAIL, codeExpiresAt: null, error: null, phones: 0 });
-    assert.deepEqual(s.client.calls, ['POST /v1/auth/code', 'POST /v1/auth/code/verify', 'GET /v1/device-list', 'POST /v1/aik', 'POST /v1/auth/logout']);
+    const l = await login();
+    const v = await a.signIn(l.session, l.accountId);
+    assert.deepEqual(v, { step: 'signed_in', error: null, phones: 0 });
+    assert.deepEqual(s.client.calls, ['GET /v1/device-list', 'POST /v1/aik', 'POST /v1/auth/logout']);
     const raw = fs.readFileSync(path.join(dir, 'remote-identity.json'), 'utf8');
     const id = checkIdentity(JSON.parse(raw), s.clock.now())!;
     assert.ok(id, '파일은 AIK로 다시 검증된다');
@@ -66,7 +64,7 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
     assert.equal(c.device_id, id.deviceId);
     assert.equal(b64(c.Vx), b64(keys.vd.publicKey));
     await assertUserOnly(path.join(dir, 'remote-identity.json'));
-    for (const bad of ['session', 'loginId', 'sxd1.', s.mail.lastCode(EMAIL)!]) assert.ok(!raw.includes(bad), bad);
+    for (const bad of ['session', 'sxd1.', l.session]) assert.ok(!raw.includes(bad), bad);
     const dl = (await s.svc.deviceList((await s.svc.verifyEmailCode((await s.svc.startEmailCode(EMAIL)).loginId, s.mail.lastCode(EMAIL)!)).accountId)) as { aikPub: string };
     assert.equal(dl.aikPub, id.aikPub, '서버에 이 AIK가 고정됐다');
   });
@@ -123,24 +121,10 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
     assert.equal(s.client.calls.at(-1), 'POST /v1/auth/logout', '실패해도 세션은 버린다');
   });
 
-  it('틀린 코드·이메일 모양·만료·계정 없는 빌드', async () => {
-    const a = account();
-    await a.init();
-    assert.equal((await a.sendCode('not-an-email')).error, 'account.email_shape');
-    await a.sendCode(EMAIL);
-    const code = s.mail.lastCode(EMAIL)!;
-    const wrong = await a.verify(code === '000000' ? '111111' : '000000');
-    assert.equal(wrong.step, 'code_sent');
-    assert.equal(wrong.error, 'account.code_invalid');
-    assert.equal((await a.verify('12ab56')).error, 'account.code_shape');
-    s.clock.advance(11 * 60_000);
-    const late = await a.verify(code);
-    assert.equal(late.step, 'signed_out');
-    assert.equal(late.error, 'account.code_expired');
-    assert.equal(a.back().step, 'signed_out');
+  it('계정 없는 빌드', async () => {
     const none = account(softDesktopKeys(), null);
     assert.equal((await none.init()).step, 'unavailable');
-    await assert.rejects(none.sendCode(EMAIL), /account_unavailable/);
+    await assert.rejects(none.signIn('sxs1.x', '00000000-0000-4000-8000-000000000001'), /account_unavailable/);
   });
 
   it('[로그아웃](설정 > 계정): 신원 파일·기기 토큰을 지우고 로그인 전으로(이메일 칸은 채움), 다시 켜도 로그아웃, 같은 금고로 다시 로그인하면 같은 PC', async () => {
@@ -150,7 +134,7 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
     const first = JSON.parse(fs.readFileSync(path.join(dir, 'remote-identity.json'), 'utf8')).deviceId;
     assert.ok(a.device());
     const v = await a.signOut();
-    assert.deepEqual([v.step, v.email], ['signed_out', EMAIL]);
+    assert.equal(v.step, 'signed_out');
     assert.equal(a.device(), null, '기기 범위 호출이 끊긴다');
     assert.ok(!fs.existsSync(path.join(dir, 'remote-identity.json')));
     assert.deepEqual(logs.at(-1), ['main.account_signout', { result: 'ok' }]);
@@ -193,76 +177,32 @@ describe('데스크톱 계정: 이메일 6자리 → 첫 PC 등록 → 기기 �
     assert.ok(after > before);
   });
 
-  it('받은 코드는 만료까지: 앱을 껐다 켜도(새 DesktopAccount) 코드 화면으로 돌아와 같은 코드로 로그인, 파일엔 코드 없음·사용자만, 성공·[뒤로]·만료에 지운다', async () => {
-    const keys = softDesktopKeys();
-    const mk = () => new DesktopAccount({ client: s.client, keys: async () => keys, identity: new RemoteIdentityFile(dir), pending: new PendingCodeFile(dir), platform: 'windows', deviceName: 'Windows PC', now: s.clock.now });
-    const file = path.join(dir, 'remote-pending-code.json');
-    const a = mk();
+  it('로그에 이메일·세션·토큰이 없다', async () => {
+    const a = account();
     await a.init();
-    const sent = await a.sendCode(EMAIL);
-    await new Promise((r) => setTimeout(r, 50));
-    const raw = fs.readFileSync(file, 'utf8');
-    const code = s.mail.lastCode(EMAIL)!;
-    assert.ok(!raw.includes(code), '코드 자체는 저장하지 않는다');
-    await assertUserOnly(file);
-    const b = mk();
-    const v = await b.init();
-    assert.deepEqual([v.step, v.email, v.codeExpiresAt], ['code_sent', EMAIL, sent.codeExpiresAt]);
-    assert.equal((await b.verify(code === '000000' ? '111111' : '000000')).error, 'account.code_invalid');
-    const c = mk();
-    assert.equal((await c.init()).step, 'code_sent');
-    assert.equal((await c.verify(code)).step, 'signed_in');
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(fs.existsSync(file), false, '성공하면 지운다');
-    const d = new DesktopAccount({ client: s.client, keys: async () => softDesktopKeys(), identity: new RemoteIdentityFile(await fsp.mkdtemp(path.join(root, 'u-'))), pending: new PendingCodeFile(dir), platform: 'windows', deviceName: 'Windows PC', now: s.clock.now });
-    await d.init();
-    await d.sendCode('other@gyeonbon-test.example');
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(fs.existsSync(file), true);
-    d.back();
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(fs.existsSync(file), false, '[뒤로]면 지운다');
-    const f = new PendingCodeFile(dir);
-    await f.save({ email: EMAIL, loginId: 'L', expiresAt: s.clock.now() - 1 });
-    assert.equal(await f.load(s.clock.now()), null);
-    assert.equal(fs.existsSync(file), false);
-    fs.writeFileSync(file, '{"email":"x","loginId":"L","expiresAt":1}');
-    assert.equal(await f.load(s.clock.now()), null);
-  });
-
-  it('로그에 이메일·코드·토큰이 없다', async () => {
-    await signIn(account());
+    const l = await login();
+    await a.signIn(l.session, l.accountId);
     const t = JSON.stringify(logs);
-    for (const bad of [EMAIL, 'gyeonbon', s.mail.lastCode(EMAIL)!, 'sxd1.']) assert.ok(!t.includes(bad), bad);
-    assert.deepEqual(logs, [['main.account_code', { result: 'sent' }], ['main.account_enroll', { result: 'ok' }]]);
+    for (const bad of [EMAIL, 'gyeonbon', l.session, l.accountId, 'sxd1.']) assert.ok(!t.includes(bad), bad);
+    assert.deepEqual(logs, [['main.account_enroll', { result: 'ok' }]]);
   });
 });
 
 describe('셸 배선(소스 검사)', () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
   const js = fs.readFileSync(path.join(import.meta.dirname, '../apps/desktop/static/shell/shell-account.js'), 'utf8');
-  it('코드 보내기·확인은 실제 입력 뒤 3초 안에만, 인자는 이메일·코드 하나씩', async () => {
+  it('PASS 시작과 지우고 새로 시작은 실제 입력 뒤 3초 안에만, 지우기는 확인 값 하나(ADR-080 결정 6)', async () => {
     const { SHELL_METHODS, USER_ACTION_METHODS } = await import('../apps/desktop/src/ipc.ts');
-    assert.equal(USER_ACTION_METHODS['account.sendCode'], 3_000);
-    assert.equal(USER_ACTION_METHODS['account.verify'], 3_000);
-    assert.deepEqual(Object.keys(SHELL_METHODS['account.sendCode']), ['email']);
-    assert.deepEqual(Object.keys(SHELL_METHODS['account.verify']), ['code']);
-    assert.match(src, /'account\.sendCode': async \(p\) => \{\s*needGesture\(3_000\);/);
-    assert.match(src, /'account\.verify': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
+    assert.equal(USER_ACTION_METHODS['account.pass'], 3_000);
+    assert.equal(USER_ACTION_METHODS['account.wipe'], 3_000);
+    assert.deepEqual(Object.keys(SHELL_METHODS['account.pass']), []);
+    assert.deepEqual(Object.keys(SHELL_METHODS['account.wipe']), ['confirm']);
+    assert.match(src, /'account\.pass': async \(\) => \{\s*needGesture\(3_000\);/);
+    assert.match(src, /'account\.wipe': async \(p\) => \{\s*needGesture\(3_000\);/);
     assert.match(src, /'pair\.submit': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
-    assert.match(src, /'lock\.emailCode': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
-    assert.match(src, /'lock\.resetCode': async \(p\) => \{[^}]*?needTyping\(3_000\);/);
-    assert.equal((src.match(/needTyping\(/g) ?? []).length, 4, 'account.verify·pair.submit·lock.emailCode·lock.resetCode 넷뿐');
+    assert.equal((src.match(/needTyping\(/g) ?? []).length, 1, 'pair.submit 하나뿐');
     assert.match(src, /if \(isTypingKey\(i\)\) typing\.note\(performance\.now\(\)\);/);
     assert.match(src, /if \(isGestureKey\(i\)\) gesture\.note\(performance\.now\(\)\);/);
-  });
-  it('코드 화면: 칸 바로 아래 [확인](6자리면 켜짐), 서버가 코드를 거절한 때만 칸을 비우고, 입력을 못 봐 거절되면 "[확인]을 눌러 주세요"', () => {
-    const shell = fs.readFileSync(path.join(import.meta.dirname, '../apps/desktop/static/shell/shell.js'), 'utf8');
-    assert.match(js, /const ok = primary\('확인', \(\) => !busy && verify\(draft\.code \?\? ''\), 'account-verify', busy \|\| !\/\^\\d\{6\}\$\/\.test\(draft\.code \?\? ''\)\);/);
-    assert.match(js, /codeField\(ctx, busy, verify, \(c\) => \(ok\.disabled = busy \|\| !\/\^\\d\{6\}\$\/\.test\(c\)\)\),\s*ok,\s*errNote\(err === 'gesture_required' \? 'account\.confirm_click' : err\)/);
-    assert.match(js, /'account\.confirm_click': '\[확인\]을 눌러 주세요'/);
-    assert.match(shell, /const SERVER_CODE_ERR = new Set\(\['account\.code_invalid', 'account\.code_locked', 'account\.code_expired'\]\);/);
-    assert.match(shell, /if \(method === 'account\.verify' && SERVER_CODE_ERR\.has\(state\.account\?\.error\)\) l\.draft\.code = '';/);
   });
   it('금고 키 연결이 없으면 계정 클라이언트도 쓰지 않는다(unavailable), 키는 금고 control로만', () => {
     assert.match(src, /client: opts\.remote\?\.keys \? \(opts\.remote\.cloud\?\.account \?\? null\) : null/);
