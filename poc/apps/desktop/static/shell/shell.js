@@ -536,10 +536,9 @@ function renderRail() {
   const item = ([v, label, ic]) =>
     h(
       'button',
-      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'docs' && soon ? `${label}, 만료 임박 ${soon}개` : v === 'report' && sync ? `${label}, 홈택스 자료 받는 중 ${sync.total}개 중 ${sync.done}개` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
+      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'docs' && soon ? `${label}, 만료 임박 ${soon}개` : v === 'report' && sync ? `${label}, 홈택스 자료 받는 중` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
       h('span', { class: 'rail-ic' }, icon(ic), v === 'docs' && soon ? h('b', { 'aria-hidden': 'true' }) : null),
       h('span', { class: 'rail-label', 'aria-hidden': 'true' }, RAIL_SHORT[v] ?? label),
-      v === 'report' && sync ? h('span', { class: 'rail-sub', 'data-report-sync-rail': '' }, `${sync.done}/${sync.total}`) : null,
     );
   const update = state.update
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'update-install', title: '업데이트', onclick: () => void installUpdate() }, h('span', { class: 'rail-ic' }, icon('update')), h('span', { class: 'rail-label' }, '업데이트'))
@@ -635,7 +634,13 @@ function applyOnb(r) {
   renderRail();
   renderToday();
   if (loginGate()) renderModal();
+  if (was && was !== 'done' && state.onb?.step === 'done' && state.onb.biz && !state.onb.skipped?.includes('biz') && !r.request) bizReady(state.onb.biz);
   if (r.request) sendPrompt(r.request);
+}
+const NEXT_ASKS = ['이번 달 매출', '받을 돈', '사업자등록증명 발급', '세금계산서 발급'];
+function bizReady(b) {
+  if (state.view !== 'chat') go('chat');
+  appendThread(h('div', { class: 'sx-app', 'data-biz-ready': '' }, h('p', {}, `${b.name || '사업자'} 등록을 마쳤어요. 이제 이렇게 물어보면 돼요.`), replyOptions(NEXT_ASKS.map((t) => ({ label: t, onPick: () => sendPrompt(t), act: 'biz-next', lock: false })))));
 }
 const onbAct = {
   reply: async (step, choice, extra = {}) => {
@@ -741,14 +746,11 @@ function openScreen(screen) {
   const tab = Object.hasOwn(SCREEN_TAB, screen) ? SCREEN_TAB[screen] : null;
   const view = Object.hasOwn(SCREEN_VIEW, screen) ? SCREEN_VIEW[screen] : null;
   if (!tab && !view && screen !== 'chrome' && screen !== 'security_program') return;
-  setTimeout(async () => {
-    if (screen === 'chrome') return chromeGuide();
-    if (screen === 'security_program') return securityGuide();
-    if (view) return go(view);
-    state.setTab = tab;
-    await go('settings');
-    setTab(tab);
-  }, 700);
+  if (screen === 'chrome') return chromeGuide();
+  if (screen === 'security_program') return securityGuide();
+  if (view) return go(view);
+  state.setTab = tab;
+  void go('settings').then(() => setTab(tab));
 }
 
 async function reopenSetup(item) {
@@ -1188,6 +1190,8 @@ function startG24(doc, via, sent) {
 function renderAgent(r) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
+  const screens = r.show.filter((x) => x.type === 'screen');
+  if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
   if (r.unknown) box.append(h('p', { class: 'sx-meta', 'data-unknown-name': r.unknown.name }, r.unknown.text), replyOptions([{ label: `${josa(r.unknown.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.unknown.name), act: 'ask-cp-add', lock: false }]));
   if (r.ask) {
@@ -3336,7 +3340,6 @@ window.sax.onEvent((ev) => {
     else renderRail();
     return;
   }
-  if (ev.type === 'open-screen' && typeof ev.screen === 'string') return void openScreen(ev.screen);
   if (ev.type === 'chat-reaction') return void reactTo(state.lastMe, ev.reaction);
   if (ev.type === 'chat-progress') {
     const el = state.waitEl;

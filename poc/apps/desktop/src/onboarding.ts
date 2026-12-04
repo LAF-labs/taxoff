@@ -602,7 +602,7 @@ export class OnboardingFlow {
         s.step = 'first';
         return;
       case 'first':
-        this.say(a.choice === 'try' ? '지금 해 볼게요' : '나중에 할게요');
+        this.say(a.choice === 'try' ? '지금 해 볼게요' : '시작할게요');
         s.step = 'done';
         return a.choice === 'try' ? TRY_FIRST_REQUEST : undefined;
     }
