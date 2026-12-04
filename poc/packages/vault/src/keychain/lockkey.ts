@@ -1,18 +1,17 @@
-import { createCipheriv, createDecipheriv, createECDH, createHash, createHmac, hkdfSync, randomBytes, scrypt } from 'node:crypto';
+import { createHash, hkdfSync, randomBytes, scrypt } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import { hpkeOpenBase, x25519FromSeed } from '../crypto/ops.ts';
-import { open, seal, type HelloPrompt, type KeychainBackend } from './backend.ts';
+import { open, seal, type KeychainBackend } from './backend.ts';
 
 /**
  * PC 잠금 열쇠(LK)와 그 사본들(ADR-080 결정 2, 3, 5).
  *
  * LK는 PC마다 하나인 32바이트 값이고, 열려 있는 동안만 금고 메모리에 있다. 디스크에는 사본(봉인문)만 있다.
- * - 이 PC 사본: Touch ID나 Windows Hello(HelloProvider)로만 풀린다.
  * - PIN 사본: scrypt(PIN)과 기기 결박(KekWrapper)이 함께 있어야 풀린다.
  * - PASS 사본: 서버가 가진 조각(Sp)과 기기 결박이 함께 있어야 풀린다. 서버 혼자 풀리는 사본은 없다.
  *
- * 처음 만든 LK는 이 PC 사본이나 PIN 사본이 생길 때까지 기기 결박만으로 풀리는 첫 사본(lk/device)을 둔다. 그동안은 잠그지 않는다(열 길이 없다).
- * 예전 판의 사본(폰, 복구 코드)은 처음 열 때 지운다. 예전 판의 이메일 사본은 서버가 그 조각을 PASS 조각으로 옮겨 두므로(결정 9)
+ * 처음 만든 LK는 PIN 사본이 생길 때까지 기기 결박만으로 풀리는 첫 사본(lk/device)을 둔다. 그동안은 잠그지 않는다(열 길이 없다).
+ * 예전 판의 사본(폰, 복구 코드, 생체인식)은 처음 열 때 지운다. 예전 판의 이메일 사본은 서버가 그 조각을 PASS 조각으로 옮겨 두므로(결정 9)
  * PASS로 한 번 열 수 있고, PASS 사본이 생기면 지운다.
  */
 
@@ -30,10 +29,9 @@ const PIN_BODY_AT = 17;
 const PIN_COPY_V1 = 0x01;
 
 export type UnlockScope = 'screen' | 'remote';
-export type UnlockVia = 'local' | 'device' | 'pin' | 'pass';
+export type UnlockVia = 'device' | 'pin' | 'pass';
 
 const ITEM_META = 'lk/meta';
-const ITEM_LOCAL = 'lk/local';
 const ITEM_DEVICE = 'lk/device';
 const ITEM_PIN = 'lk/pin';
 const ITEM_PIN_WRONG = 'lk/pin-wrong';
@@ -42,119 +40,21 @@ const ITEM_PASS_NEXT = 'lk/pass-next';
 const RETIRED_EMAIL = 'lk/email';
 const RETIRED_EMAIL_NEXT = 'lk/email-next';
 const RETIRED_RECOVERY = 'lk/recovery';
+const RETIRED_LOCAL = 'lk/local';
 const retiredPhone = (id: string) => `lk/phone/${id}`;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const enc = new TextEncoder();
 const cat = (...xs: Uint8Array[]) => new Uint8Array(Buffer.concat(xs));
 const sha256 = (...xs: Uint8Array[]) => new Uint8Array(createHash('sha256').update(cat(...xs)).digest());
-const i2osp = (n: number, len: number) => {
-  const b = new Uint8Array(len);
-  for (let i = len - 1; i >= 0; i--, n = Math.floor(n / 256)) b[i] = n & 0xff;
-  return b;
-};
-const P256_POINT = 65;
 
-/* RFC 9180 Base 모드, DHKEM(P-256, HKDF-SHA256) 0x0010, HKDF-SHA256 0x0001, AES-256-GCM 0x0002, seq 0. */
-const KEM_SUITE = cat(enc.encode('KEM'), i2osp(0x0010, 2));
-const HPKE_SUITE = cat(enc.encode('HPKE'), i2osp(0x0010, 2), i2osp(0x0001, 2), i2osp(0x0002, 2));
-const EMPTY = new Uint8Array(0);
-const extract = (salt: Uint8Array, ikm: Uint8Array) => new Uint8Array(createHmac('sha256', salt).update(ikm).digest());
-function expand(prk: Uint8Array, info: Uint8Array, len: number): Uint8Array {
-  const out: Buffer[] = [];
-  let t: Buffer = Buffer.alloc(0);
-  for (let i = 1; out.length * 32 < len; i++) {
-    t = createHmac('sha256', prk).update(Buffer.concat([t, info, Buffer.from([i])])).digest();
-    out.push(t);
-  }
-  return new Uint8Array(Buffer.concat(out).subarray(0, len));
-}
-const labeledExtract = (suite: Uint8Array, salt: Uint8Array, label: string, ikm: Uint8Array) => extract(salt, cat(enc.encode('HPKE-v1'), suite, enc.encode(label), ikm));
-const labeledExpand = (suite: Uint8Array, prk: Uint8Array, label: string, info: Uint8Array, len: number) =>
-  expand(prk, cat(i2osp(len, 2), enc.encode('HPKE-v1'), suite, enc.encode(label), info), len);
-
-/** ECDH 결과 Z(x좌표 32B)에서 봉인 키와 논스를 뽑는다. Z는 덮지 않는다(부른 쪽 것). */
-function p256HpkeKeys(z: Uint8Array, encap: Uint8Array, pkR: Uint8Array, info: Uint8Array): { key: Uint8Array; nonce: Uint8Array } {
-  const eaePrk = labeledExtract(KEM_SUITE, EMPTY, 'eae_prk', z);
-  const shared = labeledExpand(KEM_SUITE, eaePrk, 'shared_secret', cat(encap, pkR), 32);
-  const pskIdHash = labeledExtract(HPKE_SUITE, EMPTY, 'psk_id_hash', EMPTY);
-  const infoHash = labeledExtract(HPKE_SUITE, EMPTY, 'info_hash', info);
-  const ctx = cat(Uint8Array.of(0), pskIdHash, infoHash);
-  const secret = labeledExtract(HPKE_SUITE, shared, 'secret', EMPTY);
-  try {
-    return { key: labeledExpand(HPKE_SUITE, secret, 'key', ctx, 32), nonce: labeledExpand(HPKE_SUITE, secret, 'base_nonce', ctx, 12) };
-  } finally {
-    for (const b of [eaePrk, shared, secret]) b.fill(0);
-  }
-}
-
-function gcmSeal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, pt: Uint8Array): Uint8Array {
-  const c = createCipheriv('aes-256-gcm', key, nonce);
-  c.setAAD(aad);
-  return new Uint8Array(Buffer.concat([c.update(pt), c.final(), c.getAuthTag()]));
-}
-
-function gcmOpen(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, ct: Uint8Array): Uint8Array {
-  if (ct.length < 16) throw new Error('open_failed');
-  const b = Buffer.from(ct);
-  const d = createDecipheriv('aes-256-gcm', key, nonce);
-  d.setAAD(aad);
-  d.setAuthTag(b.subarray(b.length - 16));
-  try {
-    return new Uint8Array(Buffer.concat([d.update(b.subarray(0, b.length - 16)), d.final()]));
-  } catch {
-    throw new Error('open_failed');
-  }
-}
-
-/** 압축하지 않은 P-256 점(0x04 ‖ X ‖ Y)인지, 곡선 위에 있는지 본다. */
-function assertP256Point(pub: Uint8Array): void {
-  if (!(pub instanceof Uint8Array) || pub.length !== P256_POINT || pub[0] !== 4) throw new Error('bad_point');
-  try {
-    const probe = createECDH('prime256v1');
-    probe.generateKeys();
-    probe.computeSecret(pub);
-  } catch {
-    throw new Error('bad_point');
-  }
-}
-
-/** 받는 공개키로 단발 봉인한다. enc는 임시 공개키 E다(Touch ID 사본, touchid.ts). */
-export function p256HpkeSeal(pkR: Uint8Array, info: Uint8Array, aad: Uint8Array, pt: Uint8Array): { enc: Uint8Array; ct: Uint8Array } {
-  assertP256Point(pkR);
-  const e = createECDH('prime256v1');
-  const encap = new Uint8Array(e.generateKeys());
-  const z = new Uint8Array(e.computeSecret(pkR));
-  const { key, nonce } = p256HpkeKeys(z, encap, pkR, info);
-  try {
-    return { enc: encap, ct: gcmSeal(key, nonce, aad, pt) };
-  } finally {
-    key.fill(0);
-    z.fill(0);
-  }
-}
-
-/** 보안칩이 돌려준 Z = ECDH(개인키, E)로 연다. 받는 쪽 개인키는 보안칩 밖으로 나오지 않는다. */
-export function p256HpkeOpenWithZ(z: Uint8Array, pkR: Uint8Array, encap: Uint8Array, info: Uint8Array, aad: Uint8Array, ct: Uint8Array): Uint8Array {
-  if (z.length !== 32) throw new Error('open_failed');
-  const { key, nonce } = p256HpkeKeys(z, encap, pkR, info);
-  try {
-    return gcmOpen(key, nonce, aad, ct);
-  } finally {
-    key.fill(0);
-  }
-}
-
-
-export type UnlockFail = 'no_copy' | 'cancelled' | 'unavailable' | 'unknown_request' | 'wrong' | 'pin_blocked';
+export type UnlockFail = 'no_copy' | 'unknown_request' | 'wrong' | 'pin_blocked';
 export type UnlockResult = { ok: true; via: UnlockVia; scope: UnlockScope } | { ok: false; reason: UnlockFail; pinLeft?: number };
 
 interface Meta {
   v: 1;
   /** 사본을 묶는 이 PC의 계정 기기 번호. 계정에 연결한 뒤 setIdentity로 적는다. */
   pc?: string;
-  /** 설정에서 이 PC 생체인식을 껐다. */
-  localOff?: boolean;
   /** 예전 판이 적은 폰 사본 목록. dropRetired가 지운다. */
   phones?: string[];
 }
@@ -168,8 +68,6 @@ export interface LockKeyOptions {
 export interface LockKeyState {
   exists: boolean;
   open: boolean;
-  local: boolean;
-  localOff: boolean;
   pin: boolean;
   /** PIN을 더 틀릴 수 있는 횟수. 0이면 PASS로만 연다. */
   pinLeft: number;
@@ -216,23 +114,20 @@ export class LockKeyStore {
   }
 
   private async saveMeta(m: Meta): Promise<void> {
-    const out: Meta = { v: 1, ...(m.pc ? { pc: m.pc } : {}), ...(m.localOff ? { localOff: true } : {}), ...(m.phones?.length ? { phones: m.phones } : {}) };
+    const out: Meta = { v: 1, ...(m.pc ? { pc: m.pc } : {}), ...(m.phones?.length ? { phones: m.phones } : {}) };
     await this.b.items.set(ITEM_META, enc.encode(JSON.stringify(out)));
   }
 
   async state(): Promise<LockKeyState> {
     const raw = await this.b.items.get(ITEM_META);
     const m = raw ? await this.meta() : null;
-    const local = !!(await this.b.items.get(ITEM_LOCAL));
     const pin = !!(await this.b.items.get(ITEM_PIN));
     const pass = !!(await this.b.items.get(ITEM_PASS));
     const device = !!(await this.b.items.get(ITEM_DEVICE));
-    this.guardedNow = local || pin || (!device && pass);
+    this.guardedNow = pin || (!device && pass);
     return {
       exists: m !== null,
       open: this.isOpen,
-      local,
-      localOff: m?.localOff === true,
       pin,
       pinLeft: pin ? PIN_WRONG_MAX - (await this.pinWrong()) : 0,
       pass,
@@ -268,8 +163,8 @@ export class LockKeyStore {
     return this.opened(lk, 'device', 'screen');
   }
 
-  private async copyAdded(kind: 'local' | 'pin' | 'pass'): Promise<void> {
-    if (kind === 'local' || kind === 'pin') {
+  private async copyAdded(kind: 'pin' | 'pass'): Promise<void> {
+    if (kind === 'pin') {
       this.guardedNow = true;
       if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
     }
@@ -277,23 +172,23 @@ export class LockKeyStore {
   }
 
   /** 사본을 지운 뒤, 남은 사본이 없고 열려 있으면 첫 사본을 다시 둔다(다음에 열 길이 없어지지 않게). */
-  private async copyRemoved(kind: 'local' | 'pin' | 'pass'): Promise<void> {
+  private async copyRemoved(kind: 'pin' | 'pass'): Promise<void> {
     this.log.event('vault.lock_copy_removed', { kind });
     await this.ensureDevice();
   }
 
-  /** 이 PC 생체인식 사본도 PIN 사본도 없으면 첫 사본으로 조용히 열리게 둔다. PASS 사본만으로는 잠그지 않는다. */
+  /** PIN 사본이 없으면 첫 사본으로 조용히 열리게 둔다. PASS 사본만으로는 잠그지 않는다. */
   async ensureDevice(): Promise<void> {
-    if (!this.lk || (await this.b.items.get(ITEM_LOCAL)) || (await this.b.items.get(ITEM_PIN)) || (await this.b.items.get(ITEM_DEVICE))) return;
+    if (!this.lk || (await this.b.items.get(ITEM_PIN)) || (await this.b.items.get(ITEM_DEVICE))) return;
     await this.b.items.set(ITEM_DEVICE, await this.b.wrapper.wrap(this.lk, 'lk|device'));
     this.guardedNow = false;
     this.log.event('vault.lock_copy_added', { kind: 'device' });
   }
 
-  /** 예전 판의 폰, 이메일, 복구 코드 사본을 지운다(ADR-080 결정 9). 열 길이가 없어진 사본이다. */
+  /** 예전 판의 폰, 이메일, 복구 코드, 생체인식 사본을 지운다(ADR-080 결정 9). 열 길이가 없어진 사본이다. */
   async dropRetired(): Promise<void> {
     const m = await this.meta();
-    const names = [...(m.phones ?? []).map(retiredPhone), RETIRED_EMAIL, RETIRED_EMAIL_NEXT, RETIRED_RECOVERY];
+    const names = [...(m.phones ?? []).map(retiredPhone), RETIRED_EMAIL, RETIRED_EMAIL_NEXT, RETIRED_RECOVERY, RETIRED_LOCAL];
     let n = 0;
     for (const name of names) if (await this.b.items.delete(name)) n++;
     if (m.phones) await this.saveMeta({ ...m, phones: [] });
@@ -363,45 +258,6 @@ export class LockKeyStore {
     const lk = this.need();
     const inner = await this.b.wrapper.unwrap(blob, `lk|${slot}`);
     return open(lk, inner, `kek-lk|${slot}`);
-  }
-
-  /* 이 PC 사본(Touch ID, Windows Hello) */
-
-  async localAvailable(): Promise<boolean> {
-    return this.b.hello.available().catch(() => false);
-  }
-
-  /** 이 PC 생체인식 사본을 켜고 끈다. 끈 것은 기억해서 ensureLocal이 다시 만들지 않는다. */
-  async setLocal(on: boolean): Promise<void> {
-    const lk = this.need();
-    const m = await this.meta();
-    if (!on) {
-      if (await this.b.items.delete(ITEM_LOCAL)) await this.copyRemoved('local');
-      if (!m.localOff) await this.saveMeta({ ...m, localOff: true });
-      return;
-    }
-    if (!(await this.localAvailable())) throw new Error('vault.hello_unavailable');
-    await this.b.items.set(ITEM_LOCAL, await this.b.hello.wrap(lk, 'lk'));
-    if (m.localOff) await this.saveMeta({ ...m, localOff: false });
-    await this.copyAdded('local');
-  }
-
-  /** 열려 있고, 끄지 않았고, 이 PC 생체인식을 쓸 수 있는데 사본이 없으면 만든다(첫 실행, 덮개를 연 뒤). */
-  async ensureLocal(): Promise<boolean> {
-    if (!this.lk) return false;
-    const s = await this.state();
-    if (s.local || s.localOff || !(await this.localAvailable())) return false;
-    await this.setLocal(true);
-    return true;
-  }
-
-  async unlockLocal(prompt: HelloPrompt): Promise<UnlockResult> {
-    const blob = await this.b.items.get(ITEM_LOCAL);
-    if (!blob) return { ok: false, reason: 'no_copy' };
-    if (!(await this.localAvailable())) return { ok: false, reason: 'unavailable' };
-    const lk = await this.b.hello.unwrap(blob, 'lk', prompt).catch(() => null);
-    if (!lk || lk.length !== LK_BYTES) return { ok: false, reason: 'cancelled' };
-    return this.opened(lk, 'local', 'screen');
   }
 
   /* PIN 사본(ADR-080 결정 2): scrypt(PIN)으로 봉인하고 그 위를 기기 결박으로 감싼다. PIN과 그 해시는 이 PC 밖으로 나가지 않는다. */

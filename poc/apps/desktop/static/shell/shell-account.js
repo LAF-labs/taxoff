@@ -1,4 +1,4 @@
-import { btn, GESTURE_TEXT, h, icon, josa } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { stage } from './shell-onboarding.js';
 import { passArt, pinCells } from './shell-lock.js';
 
@@ -49,21 +49,18 @@ const workingArt = () =>
     ),
   );
 
-const lockedArt = (local) =>
+const lockedArt = () =>
   art(
-    `다음부터 이 PC는 ${local ? `${josa(local, '와')} ` : ''}PIN으로 열려요`,
+    '다음부터 이 PC는 PIN으로 열려요',
     mcard(
       'acct-mini',
       h('span', { class: 'lk-mark' }, icon('lock')),
       h('b', null, '잠겨 있어요'),
-      local ? h('span', { class: 'sx-btn sx-btn-primary' }, icon('fingerprint'), `${josa(local, '로')} 열기`) : null,
-      h('span', { class: `sx-btn${local ? '' : ' sx-btn-primary'}` }, icon('keypad'), 'PIN으로 열기'),
+      h('span', { class: 'sx-btn sx-btn-primary' }, icon('keypad'), 'PIN으로 열기'),
     ),
   );
 
-const bioArt = (local) => art(`${josa(local, '로')} 이 PC를 열어요`, h('span', { class: 'lk-mark acct-bio' }, h('i', { class: 'lk-ring' }), icon('fingerprint')));
-
-const SIGNUP = ['pass', 'pin', 'pin2', 'bio'];
+const SIGNUP = ['pass', 'pin', 'pin2'];
 const signupDots = (at) => h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SIGNUP.map((k, n) => h('i', { class: `${k === at ? 'is-at' : ''}${n <= SIGNUP.indexOf(at) ? ' is-past' : ''}`.trim() || null })));
 
 let lastScreen = null;
@@ -85,10 +82,7 @@ export function loginScreen(ctx) {
       ctx.pin.mismatch ? h('p', { class: 'acct-err sx-body-sm', role: 'alert', 'data-pin-mismatch': '' }, icon('warn'), '두 번 넣은 PIN이 달라요') : errNote(ctx.error),
       screen === 'pin2' ? h('div', { class: 'acct-q' }, quiet('처음부터', () => ctx.pinRestart(), 'account-pin-restart')) : null,
     ];
-    side = lockedArt(ctx.local);
-  } else if (screen === 'bio') {
-    body = [head('다음부터', `${josa(ctx.local, '로')} 열까요?`), errNote(ctx.error), cta(primary(`${ctx.local} 쓰기`, () => ctx.bio(true), 'account-bio-on', busy), quiet('PIN만 쓸게요', () => ctx.bio(false), 'account-bio-off'))];
-    side = bioArt(ctx.local);
+    side = lockedArt();
   } else {
     screen = 'pass';
     body = [head('휴대폰으로', '본인 확인을 해요', null, ctx.gate ? { 'data-login-gate': '' } : null), errNote(ctx.error), cta(primary('PASS로 확인', () => !busy && ctx.pass(), 'account-pass', busy))];

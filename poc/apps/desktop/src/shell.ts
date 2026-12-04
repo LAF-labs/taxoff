@@ -1,10 +1,12 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, finishWipe, isOwnerless, pendingWipes, prepareLayout, type PreparedLayout } from '@sax/platform';
-import { keychainServiceFor, wipeKeychainService } from '@sax/vault';
+import { keychainServiceFor } from '@sax/vault';
 import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
-import { app, dialog } from 'electron';
+import { app, dialog, utilityProcess } from 'electron';
+import { childEnv } from './child-env.ts';
 import { CrashHost } from './crash-host.ts';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from './harden.ts';
 import { productRemote } from './remote-wiring.ts';
@@ -43,20 +45,33 @@ const updateWiring = (): UpdateWiring | undefined => {
   return { channel, origin: feed, egress: new Egress({ env: process.env, testOrigins: { registry: feed } }), trust, loopback: true, relaunch: false, testBuild };
 };
 const base = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
-const wiped: Array<{ what: 'folder' | 'leftover'; items: number } | { what: 'failed'; error: string }> = [];
-const wipeRoot = async (root: string, what: 'folder' | 'leftover'): Promise<void> => {
-  try {
-    const items = await wipeKeychainService(keychainServiceFor(root));
-    if (what === 'folder') finishWipe(base, root);
-    wiped.push({ what, items });
-  } catch (e) {
-    wiped.push({ what: 'failed', error: (e as Error).message.slice(0, 60) });
+const primary = !refused && app.requestSingleInstanceLock();
+const root = activeAppRoot(base);
+/** 지우기로 한 폴더와 주인 없는 지금 폴더(ADR-080 결정 6). 키체인 항목을 먼저 지우고, 다 지운 폴더만 지운다. 못 지우면 다음에 켤 때 다시 한다. */
+const wipes: Array<{ root: string; what: 'folder' | 'leftover' }> = primary ? [...pendingWipes(base).map((r) => ({ root: r, what: 'folder' as const })), ...(isOwnerless(root) ? [{ root, what: 'leftover' as const }] : [])] : [];
+const wipeKeychains = (services: string[]): Promise<Map<string, { items: number } | { error: string }>> =>
+  new Promise((resolve) => {
+    const out = new Map<string, { items: number } | { error: string }>();
+    const child = utilityProcess.fork(createRequire(import.meta.url).resolve('@sax/vault/wipe'), services.map((s) => `--service=${s}`), { serviceName: 'sax-vault-wipe', stdio: 'ignore', env: childEnv(), execArgv: [] });
+    child.on('message', (m: { t?: string; results?: Array<{ service: string; items?: number; error?: string }> }) => {
+      if (m?.t !== 'wiped') return;
+      for (const r of m.results ?? []) out.set(r.service, typeof r.items === 'number' ? { items: r.items } : { error: String(r.error ?? 'unknown') });
+    });
+    child.on('exit', () => resolve(out));
+  });
+const runWipes = async (log: FileEventLog): Promise<void> => {
+  if (!wipes.length) return;
+  const done = await wipeKeychains(wipes.map((w) => keychainServiceFor(w.root)));
+  for (const w of wipes) {
+    const r = done.get(keychainServiceFor(w.root)) ?? { error: 'no_answer' };
+    if ('error' in r) {
+      log.event('main.profile_wipe_failed', { what: w.what, error: r.error });
+      continue;
+    }
+    if (w.what === 'folder') finishWipe(base, w.root);
+    if (w.what === 'folder' || r.items > 0) log.event('main.profile_wiped', { what: w.what, items: r.items });
   }
 };
-const primary = !refused && app.requestSingleInstanceLock();
-if (primary) for (const old of pendingWipes(base)) await wipeRoot(old, 'folder');
-const root = activeAppRoot(base);
-if (primary && isOwnerless(root)) await wipeRoot(root, 'leftover');
 const prepared: PreparedLayout | null = refused ? null : await prepareLayout(root).catch(() => null);
 if (refused) {
   // 설치 점검에서 멈췄다
@@ -67,7 +82,6 @@ if (refused) {
 } else {
   const layoutLog = new FileEventLog(prepared.paths.logs, 'main');
   for (const name of prepared.setAside) layoutLog.event('main.layout_set_aside', { name });
-  for (const w of wiped) if (w.what !== 'leftover' || w.items > 0) layoutLog.event('main.profile_wiped', w);
   const paths = appPaths(root);
   app.setPath('userData', paths.userData);
   app.setPath('logs', paths.logs);
@@ -112,6 +126,7 @@ app.on('window-all-closed', () => {
 void app.whenReady().then(async () => {
   if (refused) return;
   try {
+    if (prepared) await runWipes(new FileEventLog(prepared.paths.logs, 'main'));
     const profiles = {
       base,
       relaunch: () => {

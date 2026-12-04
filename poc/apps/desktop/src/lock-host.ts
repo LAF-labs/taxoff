@@ -9,8 +9,6 @@ export type LockStep = 'start' | 'pin' | 'blocked' | 'pass' | 'repin';
 export interface LockView {
   locked: boolean;
   step: LockStep;
-  /** 이 PC 생체인식으로 열 수 있으면 그 이름. */
-  local: 'Touch ID' | 'Windows Hello' | null;
   /** 이 PC에 PIN이 있다. */
   pin: boolean;
   /** PIN을 더 틀릴 수 있는 횟수(틀린 뒤에만 0이 아니다). */
@@ -22,17 +20,10 @@ export interface LockView {
   wrong: 'offline' | 'failed' | null;
 }
 
-export interface LockSettingsView {
-  local: { name: 'Touch ID' | 'Windows Hello'; on: boolean } | null;
-}
-
 interface VaultLockState {
   exists: boolean;
   open: boolean;
   scope: 'screen' | 'remote' | null;
-  local: boolean;
-  localOff: boolean;
-  localAvailable: boolean;
   pin: boolean;
   pinLeft: number;
   pass: boolean;
@@ -49,7 +40,6 @@ export interface UnlockCloud {
 export interface LockHostPorts {
   control: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   cloud: () => UnlockCloud | null;
-  platform: NodeJS.Platform;
   /** 렌더러에 새 상태를 보낸다. */
   push: (view: LockView) => void;
   /** PIN 금고 창을 띄운다(화면의 PIN 칸 자리에). null이면 닫는다. */
@@ -59,8 +49,6 @@ export interface LockHostPorts {
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
   /** 사람이 화면까지 금고를 열었다(앱을 켜고 처음 본 열린 상태 포함). 월 리포트 자동 받기가 듣는다. */
   screenOpened?: () => void;
-  /** 메인 창이 보이나. 창이 숨어 있을 때는 Touch ID 창을 띄우지 않고 창이 보일 때 묻는다. 없으면 언제나 보인다고 본다. */
-  visible?: () => boolean;
   now?: () => number;
 }
 
@@ -76,7 +64,6 @@ export class LockHost {
   #step: LockStep = 'start';
   #busy = false;
   #wrong: LockView['wrong'] = null;
-  #asked = false;
   #wantId: string | null = null;
   #idDone = false;
   #passRetryAt = 0;
@@ -105,10 +92,6 @@ export class LockHost {
     return !!this.#s && !this.#s.pin;
   }
 
-  get localAvailable(): boolean {
-    return !!this.#s?.localAvailable;
-  }
-
   /** 잠금 사본이 묶인 기기 번호와 지금 잠겨 있는지. */
   async binding(): Promise<{ pc: string | null; locked: boolean }> {
     await this.refresh();
@@ -118,12 +101,6 @@ export class LockHost {
   /** 금고가 열려 있다(화면이든 폰이 맡긴 일이든). */
   get open(): boolean {
     return !!this.#s?.open;
-  }
-
-  #localName(): LockView['local'] {
-    const s = this.#s;
-    if (!s?.local || !s.localAvailable) return null;
-    return this.#o.platform === 'win32' ? 'Windows Hello' : 'Touch ID';
   }
 
   #boundTo(cloud: UnlockCloud | null): cloud is UnlockCloud {
@@ -136,7 +113,6 @@ export class LockHost {
     return {
       locked: this.locked,
       step: blocked && (this.#step === 'start' || this.#step === 'pin') ? 'blocked' : this.#step,
-      local: this.#localName(),
       pin: !!s?.pin,
       pinLeft: this.#pinLeft,
       pinStage: this.#pinStage,
@@ -144,11 +120,6 @@ export class LockHost {
       busy: this.#busy,
       wrong: this.#wrong,
     };
-  }
-
-  settingsView(): LockSettingsView {
-    const s = this.#s;
-    return { local: s?.localAvailable || s?.local ? { name: this.#o.platform === 'win32' ? 'Windows Hello' : 'Touch ID', on: !!s?.local } : null };
   }
 
   #push(): void {
@@ -162,24 +133,11 @@ export class LockHost {
     if (!wasScreen && this.#s?.open && this.#s.scope === 'screen') this.#o.screenOpened?.();
     if (!this.locked) {
       this.#step = 'start';
-      this.#asked = false;
       this.#wrong = null;
     } else if (!was) this.#step = 'start';
     this.#push();
     this.#ensurePass();
     return this.view();
-  }
-
-  /** 잠금 화면이 보일 때 한 번: 생체인식이 되면 바로 묻는다. 취소하면 단추로 다시 연다. */
-  async greet(): Promise<void> {
-    if (!this.locked || this.#step !== 'start' || this.#asked || this.#busy || this.#o.visible?.() === false) return;
-    this.#asked = true;
-    if (this.#localName()) await this.openLocal();
-  }
-
-  /** 메인 창이 숨었다. 다음에 창이 보이면 다시 묻는다. */
-  hidden(): void {
-    if (!this.#busy) this.#asked = false;
   }
 
   async onVaultState(): Promise<void> {
@@ -243,12 +201,6 @@ export class LockHost {
       this.#busy = false;
       await this.refresh().catch(() => this.#push());
     }
-  }
-
-  async openLocal(): Promise<boolean> {
-    const r = await this.#run(() => this.#o.control('lock.openLocal', { reason: '잠금을 풀어요' }) as Promise<ControlResult>);
-    this.#o.log('main.lock_open', { via: 'local', result: r?.ok ? 'ok' : (r?.reason ?? 'busy') });
-    return !!r?.ok;
   }
 
   async lockNow(): Promise<void> {
@@ -354,13 +306,5 @@ export class LockHost {
     });
     if (r) await this.createPin();
     return !!r;
-  }
-
-  /* 설정 > 잠금 */
-
-  async setLocal(on: boolean): Promise<boolean> {
-    const r = (await this.#o.control('lock.setLocal', { on })) as ControlResult;
-    await this.refresh();
-    return !!r.ok;
   }
 }

@@ -11,6 +11,9 @@
     },
     "./entry": {
       "default": "./dist/entry.js"
+    },
+    "./wipe": {
+      "default": "./dist/wipe-entry.js"
     }
   },
   "dependencies": {

@@ -84,8 +84,6 @@ const state = {
   pairCode: '',
   updateAsk: null,
   lock: null,
-  lockSet: null,
-  lockBusy: false,
 };
 
 let toastTimer;
@@ -2382,11 +2380,9 @@ function setTab(tab) {
   if (tab === 'devices') void refreshAccount().then(() => devices.load());
   if (tab === 'bank') void bankAuto.load();
   if (tab === 'billing') void billing.load();
-  if (tab === 'lock') void lockSet(() => call('lock.settings', {}));
 }
 
 const LOCK_ACT = {
-  openLocal: () => lockCall('lock.openLocal'),
   step: (step) => lockCall('lock.step', { step }),
   pin: () => lockCall('lock.pin'),
   pinCreate: () => lockCall('lock.pinCreate'),
@@ -2403,23 +2399,10 @@ async function lockCall(m, p = {}) {
   renderModal();
   return ok;
 }
-async function lockSet(fn) {
-  state.lockBusy = true;
-  render();
-  try {
-    state.lockSet = await fn();
-  } catch (e) {
-    toast(human(e));
-  }
-  state.lockBusy = false;
-  render();
-}
 const lockSetAct = () => ({
-  busy: state.lockBusy,
   lockNow: async () => {
-    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('잠글 방법이 아직 없어요. 아래에서 하나를 켜 주세요.');
+    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
   },
-  setLocal: (on) => lockSet(() => call('lock.setLocal', { on })),
 });
 
 async function refreshAccount() {
@@ -2487,7 +2470,6 @@ function openLogin() {
 function signupStage() {
   if (state.account?.step !== 'signed_in') return 'pass';
   if (state.lock && !state.lock.pin) return 'pin';
-  if (state.bioAsk) return 'bio';
   return null;
 }
 
@@ -2542,25 +2524,6 @@ const WIPE_ACT = {
     }
   },
 };
-
-async function bioAnswer(on) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  if (on) {
-    l.busy = true;
-    renderModal();
-    try {
-      state.lockSet = await call('lock.setLocal', { on: true });
-    } catch (err) {
-      l.busy = false;
-      l.error = errText(err);
-      return renderModal();
-    }
-  }
-  state.bioAsk = null;
-  state.login = null;
-  render();
-}
 
 async function signOut() {
   try {
@@ -2636,7 +2599,6 @@ const loginCtx = () => ({
   view: state.account ?? { step: 'signed_out', error: null, phones: 0 },
   stage: signupStage() ?? 'pass',
   pin: { again: state.lock?.pinStage === 'again', mismatch: !!state.lock?.mismatch },
-  local: state.lockSet?.local?.name ?? null,
   busy: !!state.passBusy || !!state.login?.busy,
   error: state.passError ?? state.login?.error ?? null,
   gate: loginGate(),
@@ -2644,7 +2606,6 @@ const loginCtx = () => ({
   pass: passStart,
   pinOpen: () => lockCall('lock.pinCreate'),
   pinRestart: () => lockCall('lock.pinCreate'),
-  bio: bioAnswer,
 });
 
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
@@ -2747,7 +2708,7 @@ function settingsView() {
       : state.setTab === 'bank'
       ? bankAuto.view()
       : state.setTab === 'lock'
-      ? lockSettings(state.lockSet, lockSetAct())
+      ? lockSettings(lockSetAct())
       : state.setTab === 'devices'
       ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
@@ -2993,10 +2954,7 @@ function renderModal() {
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
   if (loginGate() && !state.login) state.login = { busy: false, error: null };
   if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
-  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) {
-    state.signupPin = true;
-    if (!state.lockSet) void call('lock.settings', {}).then((x) => ((state.lockSet = x), renderModal()));
-  }
+  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) state.signupPin = true;
   const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
   const login = !pw && !!state.login;
   const pair = !pw && !login && pairModalOpen();
@@ -3325,10 +3283,8 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'lock') {
     state.lock = ev.lock;
-    state.lockSet = ev.settings;
     if (state.signupPin && state.lock?.pin) {
       state.signupPin = false;
-      if (state.lockSet?.local && !state.lockSet.local.on) state.bioAsk = state.lockSet.local.name;
       if (loginGate()) return render();
     }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'lock') render();

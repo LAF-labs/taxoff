@@ -67,7 +67,6 @@ export class LockControl {
       open: v.open,
       scope: v.open ? v.scope : null,
       reason: v.open ? null : v.reason,
-      localAvailable: await this.lk.localAvailable(),
     };
   }
 
@@ -79,16 +78,6 @@ export class LockControl {
       case 'lock.identity': {
         if (!this.lk.isOpen) return { result: 'needs_open' };
         return { result: await this.lk.setIdentity(id(p.deviceId)) };
-      }
-      case 'lock.openLocal': {
-        const task = typeof p.reason === 'string' ? p.reason.slice(0, 60) : '';
-        return this.settle(await this.lk.unlockLocal({ task, portal: '' }));
-      }
-      case 'lock.setLocal': {
-        if (typeof p.on !== 'boolean') throw new Error('bad_params');
-        if (!this.openScreen()) return { ok: false, reason: 'needs_open' };
-        await this.lk.setLocal(p.on);
-        return { ok: true };
       }
       case 'lock.now':
         return this.o.human.lock.lockNow();

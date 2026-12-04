@@ -15,7 +15,7 @@ describe('금고 IPC 계약: 포트별 RPC', () => {
   });
 
   it('세션 추종·저장 목록·삭제·잠금 풀기는 control(main)에만, 타이피스트·커밋 가드는 engine에만, 키 연산은 control에만', () => {
-    for (const m of ['session.event', 'session.idle', 'lock.state', 'lock.openLocal', 'secret.list', 'secret.has', 'secret.forget', 'run.begin', 'run.end', 'secretWindow.userDone']) {
+    for (const m of ['session.event', 'session.idle', 'lock.state', 'lock.pinArm', 'secret.list', 'secret.has', 'secret.forget', 'run.begin', 'run.end', 'secretWindow.userDone']) {
       assert.ok(RPC_BY_PORT.control.includes(m), m);
       assert.ok(!RPC_BY_PORT.engine.includes(m), `${m}는 엔진이 부를 수 없다`);
     }

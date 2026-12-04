@@ -124,11 +124,6 @@ async function main() {
   const builder = require('electron-builder');
   const electronVersion = JSON.parse(fs.readFileSync(require.resolve('electron/package.json'), 'utf8')).version;
   const config = { ...makeConfig({ identity, version, buildDir: BUILD, outDir: DIST, signing, icon, target: TARGET }), electronVersion };
-  if (TARGET.os === 'darwin') {
-    const touchId = path.join(OUT, 'touchid.app');
-    run('bash', [path.join(POC, 'packages/vault/native/mac/build.sh'), touchId]);
-    config.mac = { ...config.mac, extraResources: [{ from: touchId, to: 'touchid.app' }] };
-  }
   const targets = TARGET.os === 'darwin' ? builder.Platform.MAC.createTarget(['dmg', 'zip'], builder.Arch.universal) : builder.Platform.WINDOWS.createTarget('nsis', builder.Arch.x64);
   await builder.build({ projectDir: STAGE, targets, config, publish: 'never' });
   const macCheck = signing.mode !== 'developer_id' ? null : signing.notarize ? notarizeDmg(signing, unpackedMacApp(identity)) : verifySignedApp(signing, unpackedMacApp(identity));

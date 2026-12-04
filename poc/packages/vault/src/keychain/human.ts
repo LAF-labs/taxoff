@@ -145,14 +145,13 @@ export class HumanSecretVault implements SlotKeks {
     return this.lk.unwrapKek(blob, label);
   }
 
-  /** 잠금 열쇠가 열린 뒤: 세션을 열고, 옛 슬롯 KEK를 옮기고, 이 PC 생체인식 사본이 없으면 만든다. */
+  /** 잠금 열쇠가 열린 뒤: 세션을 열고, 옛 슬롯 KEK를 옮긴다. */
   async opened(r: UnlockResult): Promise<UnlockResult> {
     if (!r.ok) return r;
     this.lock.opened(r.scope);
     this.markOpened();
     await this.migrateLegacy().catch(() => this.log.event('vault.kek_migrate_failed', { why: 'index' }));
     await this.lk.dropRetired().catch(() => this.log.event('vault.lock_retired_failed'));
-    await this.lk.ensureLocal().catch(() => this.log.event('vault.lock_local_failed'));
     await this.lk.ensureDevice().catch(() => this.log.event('vault.lock_device_failed'));
     return r;
   }

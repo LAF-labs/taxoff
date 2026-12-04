@@ -24,7 +24,6 @@ import {
   SECRET_ORIGINS,
   SecretOps,
   stripAuthHeaders,
-  UnavailableHello,
   Vault,
   type FillRequest,
   type SecretInputBind,
@@ -759,7 +758,7 @@ describe('audit-v V12 DB 키 get/create 분리', () => {
 
   it('audit-v: first install creates the key under the lock key and re-reads it after a restart (ADR-080 decision 3)', async () => {
     const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-auditv-'));
-    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() };
+    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper() };
     const keyStore = new MemoryKeyStore();
     const start = () => {
       const log = new FileEventLog(null, 'vault');
@@ -779,7 +778,7 @@ describe('audit-v V12 DB 키 get/create 분리', () => {
 
   it('audit-v: a key left in the keychain by an older build moves under the lock key and is deleted (ADR-080 decision 3)', async () => {
     const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-auditv-'));
-    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() };
+    const backend = { items: new MemoryItemStore(), wrapper: new MemoryWrapper() };
     const keyStore = new MemoryKeyStore();
     keyStore.set('db-key', new Uint8Array(32).fill(9));
     await fs.mkdir(appPaths(root).db, { recursive: true });

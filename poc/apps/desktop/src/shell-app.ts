@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import fsSync from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
@@ -158,14 +157,6 @@ const FILES: Record<string, string> = {
 
 let codefPage: () => string | null = () => null;
 
-/** 맥 보안칩 도우미(packages/vault/native/mac). 앱 묶음(touchid.app)이라 Touch ID 창에 TaxOff 이름과 아이콘이 뜬다. 패키지된 앱은 Resources 안, 개발 실행은 build.sh로 만든 것. 없으면 Touch ID를 쓰지 않는다. */
-function touchIdHelper(packaged: boolean): string | null {
-  if (process.platform !== 'darwin') return null;
-  const bundle = packaged ? path.join(process.resourcesPath, 'touchid.app') : path.join(import.meta.dirname, '../../../packages/vault/native/mac/build/touchid.app');
-  const p = path.join(bundle, 'Contents/MacOS/touchid');
-  return fsSync.existsSync(p) ? p : null;
-}
-
 function serve(): void {
   protocol.handle(SHELL_SCHEME, async (req) => {
     const p = new URL(req.url).pathname;
@@ -316,8 +307,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.diag('main.export_cleanup_failed', { error: error.code }, { path: path.relative(paths.userData, entry) });
   await Promise.all([prepareExistingExports(ownPdfDir, exportCleanupFailed), prepareExistingExports(packDir, exportCleanupFailed)]);
   const embedded = opts.externalChrome !== true;
-  const touchId = touchIdHelper(app.isPackaged);
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [], crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -794,11 +784,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
-    platform: process.platform,
-    push: (view) => {
-      send({ type: 'lock', lock: view, settings: lockHost.settingsView() });
-      if (view.locked) void lockHost.greet();
-    },
+    push: (view) => send({ type: 'lock', lock: view }),
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
@@ -808,13 +794,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (reportSync) void reportSync.screenOpened();
       else screenOpenedEarly = true;
     },
-    visible: () => !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
   });
-  // 잠금 화면은 창이 보일 때 바로 Touch ID를 묻는다(숨은 창 뒤에서 뜨지 않게). 창이 숨었다 다시 보이면 또 묻는다.
-  win.on('show', () => void lockHost.greet());
-  win.on('restore', () => void lockHost.greet());
-  win.on('hide', () => lockHost.hidden());
-  win.on('minimize', () => lockHost.hidden());
   let markLock: (p: Promise<void>) => void = () => {};
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let pinWin: BrowserWindow | null = null;
@@ -2241,7 +2221,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       return bankAutoH['bankAuto.disconnect']();
     },
-    'shell.bootstrap': async () => (setTimeout(() => void restoreRuns(), 1_000).unref(), {
+    'shell.bootstrap': async () => (await booted, setTimeout(() => void restoreRuns(), 1_000).unref(), {
       board: await bootBoard(),
       layout: SHELL,
       profiles: profiles(),
@@ -2709,11 +2689,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await lockReady;
       return lockHost.view();
     },
-    'lock.openLocal': async () => {
-      needGesture(2_000);
-      await lockHost.openLocal();
-      return lockHost.view();
-    },
     'lock.step': async (p) => {
       lockHost.setStep(p.step);
       return lockHost.view();
@@ -2749,15 +2724,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const v = lockHost.view();
       log.event('main.lock_now', { result: v.locked ? 'locked' : lockHost.open ? 'not_guarded' : 'closed' });
       return v;
-    },
-    'lock.settings': async () => {
-      await lockHost.refresh();
-      return lockHost.settingsView();
-    },
-    'lock.setLocal': async (p) => {
-      needGesture(3_000);
-      await lockHost.setLocal(p.on);
-      return lockHost.settingsView();
     },
     'devices.list': async () => {
       await accountInit();
@@ -3056,6 +3022,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { kind, fn };
   });
   markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
+  // 잠긴 채 켜면 엔진은 잠금이 풀릴 때까지 DB 열쇠를 기다린다. 화면은 먼저 띄워 잠금 화면이 보이게 한다.
+  const page = win.loadURL(SHELL_URL);
   const ready = (async () => {
     try {
       await host.ready;
@@ -3074,7 +3042,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       });
     void registrySync('boot');
     await refresh();
-    markBooted();
     if (opts.onboarding) onb = new OnboardingFlow(onbPorts);
     else if (!fixture) {
       const saved = (await onbStore.load()) ?? (await onbStore.importLegacyFile(legacyOnbFile));
@@ -3083,7 +3050,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         onbShow = !onb.done;
       } else if (!business) onb = new OnboardingFlow(onbPorts);
     }
-    await win.loadURL(SHELL_URL);
+    markBooted();
+    await page;
     if (!fixture && opts.daemon !== false) {
       daemon = startDaemonHost({
         rpc: (m, p) => host.rpc(m, p),

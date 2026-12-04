@@ -27,7 +27,7 @@ import { SecretOps, type StoredRead } from './secret/ops.ts';
 import { HumanSecretVault } from './keychain/human.ts';
 import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
-import { MemoryItemStore, MemoryWrapper, UnavailableHello } from './keychain/backend.ts';
+import { MemoryItemStore, MemoryWrapper } from './keychain/backend.ts';
 
 const DB_KEY_LEGACY = 'db-key';
 
@@ -191,7 +191,7 @@ export class Vault {
     this.opts = opts;
     this.policy = opts.policy ?? defaultRelayPolicy(SECRET_ORIGINS, TYPIST_KEY_DELAY_MS, TYPIST_INPUT_MODE);
     this.crypto = new VaultCrypto({ keyStore: opts.keyStore, log: opts.log });
-    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() }, log: opts.log });
+    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
     this.codef = new CodefSealer({
       log: opts.log,
       store: this.human.codef,

@@ -1,9 +1,9 @@
 // PC 잠금 화면(ADR-061, ADR-080 캔버스 B1~B4, C1, C2). 잠기면 본체 창은 이 화면만 보인다.
 import { stage } from './shell-onboarding.js';
-import { btn, h, icon, josa } from './shell-views.js';
+import { btn, h, icon } from './shell-views.js';
 
 const head = (title, sub) => [h('h1', { class: 'lk-h' }, title), sub ? h('p', { class: 'lk-sub' }, ...[sub].flat()) : null];
-const mark = (name, cls = '') => h('div', { class: `lk-mark ${cls}`.trim(), 'aria-hidden': 'true' }, cls.includes('is-wait') ? h('i', { class: 'lk-ring' }) : null, icon(name));
+const mark = (name, cls = '') => h('div', { class: `lk-mark ${cls}`.trim(), 'aria-hidden': 'true' }, icon(name));
 const col = (...kids) => h('div', { class: 'lk-btns' }, ...kids.filter(Boolean));
 const wide = (label, onClick, kind, act, disabled, ico) => btn([ico ? icon(ico) : null, label].filter(Boolean), onClick, `${kind} lk-wide`.trim(), { 'data-act': act, disabled });
 const textBtn = (label, onClick, act) => btn(label, onClick, 'sx-btn-quiet', { 'data-act': act });
@@ -15,7 +15,7 @@ let lastStep = null;
 
 /**
  * @param {object} v 잠금 상태(main LockView)
- * @param {{ openLocal: Function, step: Function, pin: Function, pinCreate: Function, pass: Function, now: () => number }} act
+ * @param {{ step: Function, pin: Function, pinCreate: Function, pass: Function, now: () => number }} act
  */
 export function lockScreen(v, act) {
   const links = (...kids) => h('div', { class: 'lk-links' }, ...kids.filter(Boolean));
@@ -27,7 +27,6 @@ export function lockScreen(v, act) {
       ...head('PIN을 5번 틀렸어요'),
       col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)),
       wrongLine(v),
-      links(v.local ? textBtn(`${josa(v.local, '로')} 열기`, () => act.openLocal(), 'lock-local') : null),
     ];
   else if (v.step === 'pass')
     body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(back)];
@@ -50,14 +49,12 @@ export function lockScreen(v, act) {
       links(again ? textBtn('처음부터', () => act.pinCreate(), 'lock-pin-restart') : null),
     ];
   } else {
-    const none = !v.local && !v.pin;
     body = [
-      mark('lock', v.busy ? '' : 'is-wait'),
+      mark('lock'),
       ...head('잠겨 있어요'),
       col(
-        v.local ? wide(`${josa(v.local, '로')} 열기`, () => act.openLocal(), 'sx-btn-primary', 'lock-local', v.busy, 'fingerprint') : null,
-        v.pin ? wide('PIN으로 열기', () => act.pin(), v.local ? '' : 'sx-btn-primary', 'lock-pin', v.busy, 'keypad') : null,
-        none ? wide('PASS로 확인', () => act.step('pass'), 'sx-btn-primary', 'lock-pass-step', v.busy) : null,
+        v.pin ? wide('PIN으로 열기', () => act.pin(), 'sx-btn-primary', 'lock-pin', v.busy, 'keypad') : null,
+        !v.pin ? wide('PASS로 확인', () => act.step('pass'), 'sx-btn-primary', 'lock-pass-step', v.busy) : null,
       ),
       wrongLine(v),
       links(textBtn('다른 계정으로 로그인', () => act.step('pass'), 'lock-switch')),
@@ -79,19 +76,10 @@ const WRONG = {
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
 
-const sw = (on, label, onToggle, act, disabled) => h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, 'data-act': act, disabled, onclick: () => onToggle(!on) });
-const row = (attrs, ico, name, sub, ...acts) =>
-  h('div', { class: 'auth-row dev-row lk-row', ...attrs }, ico ? h('span', { class: 'lk-row-ic', 'aria-hidden': 'true' }, icon(ico)) : null, h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, name), sub ? h('span', { class: 'sx-meta' }, sub) : null), ...acts);
-const group = (title, ...rows) => h('article', { class: 'sx-card dev-group' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, title)), h('div', { class: 'dev-rows' }, ...rows));
-
 /**
- * 설정 > 잠금(캔버스 PC 9). 이 PC 생체인식으로 여는 것을 켜고 끈다.
- * @param {object|null} s main LockSettingsView
- * @param {{ lockNow: Function, setLocal: Function, busy: boolean }} act
+ * 설정 > 잠금(캔버스 PC 9). 이 PC는 PIN으로만 연다(ADR-080 결정 2).
+ * @param {{ lockNow: Function }} act
  */
-export function lockSettings(s, act) {
-  const intro = h('div', { class: 'set-intro lk-intro' }, h('h2', { class: 'sx-card-title' }, '잠금'), btn('지금 잠그기', () => act.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' }));
-  if (!s) return h('div', { class: 'set-body', 'data-lock-settings': '' }, intro);
-  const local = s.local ? row({ 'data-lock-local': '' }, 'pc', `이 ${s.local.name === 'Touch ID' ? 'Mac' : 'PC'}`, s.local.name, sw(s.local.on, `이 PC ${josa(s.local.name, '로')} 열기`, (on) => act.setLocal(on), 'lock-local-switch', act.busy)) : null;
-  return h('div', { class: 'set-body', 'data-lock-settings': '' }, intro, local ? group('이 PC를 여는 기기', local) : null);
+export function lockSettings(act) {
+  return h('div', { class: 'set-body', 'data-lock-settings': '' }, h('div', { class: 'set-intro lk-intro' }, h('h2', { class: 'sx-card-title' }, '잠금'), btn('지금 잠그기', () => act.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' })));
 }
