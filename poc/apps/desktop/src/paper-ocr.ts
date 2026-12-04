@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parsePaperInvoice, type OcrBox, type PaperRead } from '@sax/remote';
+import { parsePaperInvoice, toRows, type OcrBox, type PaperRead } from '@sax/remote';
 
 /**
  * 종이 세금계산서와 계산서 글자 읽기(ADR-073). 순서:
@@ -25,7 +25,7 @@ export interface PaperOcrResult {
   boxes: OcrBox[];
 }
 
-type Log = (name: string, data: Record<string, unknown>) => void;
+type Log = (name: string, data: Record<string, string | number | boolean | undefined>) => void;
 
 /** 샌드박스 일(데스크톱은 docparse.ts paperRasterInSandbox, paperWordsInSandbox) */
 export interface PaperSandbox {
@@ -185,6 +185,11 @@ export async function osOcr(raster: { width: number; height: number; rgb: Uint8A
   } finally {
     await fs.rm(file, { force: true });
   }
+}
+
+export async function osOcrText(bytes: Uint8Array, kind: 'image' | 'pdf', o: { sandbox: Pick<PaperSandbox, 'raster'>; platform?: NodeJS.Platform; log?: Log }): Promise<string | null> {
+  const got = await osOcr(await o.sandbox.raster(bytes, kind), o);
+  return got ? toRows(got.boxes).map((r) => r.text).join('\n') : null;
 }
 
 /** 종이 계산서 파일(jpg, png, pdf) → 칸 후보. 원본은 샌드박스만 연다 */
