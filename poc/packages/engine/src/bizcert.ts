@@ -129,7 +129,39 @@ function bizKinds(lines: string[]): { type: string | null; item: string | null }
     const item = tidyOcrValue(cutValue(m[2]!));
     return { type: type && valueLike(type) ? type : null, item: type && item && valueLike(item) ? item : null };
   }
-  return { type: after(lines, ['업태']), item: after(lines, ['종목']) };
+  return stackedKinds(lines) ?? { type: after(lines, ['업태']), item: after(lines, ['종목']) };
+}
+
+const TYPE_ALONE = new RegExp(`${LINE_HEAD}${label('업태')}${SEP_CHARS}$`, 'u');
+const ITEM_HEAD = new RegExp(`${LINE_HEAD}${label('종목')}${SEP_CHARS}(.*)$`, 'u');
+const firstListed = (v: string | undefined) => {
+  const t = v === undefined ? '' : tidyOcrValue(cutValue(v).split('/')[0]!);
+  return t && valueLike(t) ? t : null;
+};
+
+function stackedKinds(lines: string[]): { type: string | null; item: string | null } | null {
+  const t = lines.findIndex((l) => TYPE_ALONE.test(l));
+  if (t < 0) return null;
+  const i = lines.findIndex((l, k) => k > t && ITEM_HEAD.test(l));
+  if (i < 0) return null;
+  let above = 0;
+  while (t - above > 0 && !STARTS_WITH_LABEL.test(lines[t - above - 1]!)) above++;
+  const typeFirst = above ? lines[t - above] : t + 1 < i ? lines[t + 1] : undefined;
+  const itemStart = t + 1 + Math.max(above, typeFirst === undefined ? 0 : 1);
+  const itemFirst = itemStart < i ? lines[itemStart] : ITEM_HEAD.exec(lines[i]!)![1];
+  return { type: firstListed(typeFirst), item: firstListed(itemFirst) };
+}
+
+const openParens = (v: string) => (v.match(/[(（]/gu)?.length ?? 0) - (v.match(/[)）]/gu)?.length ?? 0);
+const squash = (v: string) => v.replace(/\s+/gu, '');
+
+function withWrappedTail(lines: string[], v: string | null): string | null {
+  if (!v || openParens(v) <= 0) return v;
+  const at = lines.findIndex((l) => squash(l).endsWith(squash(v)));
+  const next = at >= 0 ? lines[at + 1] : undefined;
+  if (next === undefined || STARTS_WITH_LABEL.test(next)) return v;
+  const joined = v + tidyOcrValue(cutValue(next));
+  return valueLike(joined) ? joined : v;
 }
 
 const fixDigits = (s: string) => s.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8');
@@ -164,7 +196,7 @@ export function parseBizCert(raw: string): BizCertParse {
   const od = new RegExp(`(?:${label('개업연월일')}|${label('개업일')})${SEP_CHARS}(\\d{4})\\s*[년.\\-]\\s*(\\d{1,2})\\s*[월.\\-]\\s*(\\d{1,2})`, 'u').exec(text);
   if (od) fields.openDate = `${od[1]}${od[2]!.padStart(2, '0')}${od[3]!.padStart(2, '0')}`;
 
-  fields.address = after(lines, ['사업장소재지', '사업장주소']) ?? after(lines, ['본점소재지']) ?? after(lines, ['소재지'], '본점');
+  fields.address = withWrappedTail(lines, after(lines, ['사업장소재지', '사업장주소']) ?? after(lines, ['본점소재지']) ?? after(lines, ['소재지'], '본점'));
   const kinds = bizKinds(lines);
   fields.bizType = kinds.type;
   fields.bizItem = kinds.item;
