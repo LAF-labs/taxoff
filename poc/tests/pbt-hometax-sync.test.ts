@@ -58,6 +58,13 @@ describe('속성: 홈택스 받기 계획', () => {
     );
   });
 
+  it('받은 날 아직 다 들어오지 않은 구간이 앞에 비어 있어도 그 뒤 날을 빼먹지 않는다', () => {
+    const t = '2026-11-30';
+    const records: SyncRecord[] = [{ kind: 'sale_invoice', from: '2026-09-05', to: '2026-09-20', finishedAt: '2026-09-21T03:00:00Z', code: null }];
+    const steps = engine.syncPlan(records, t).filter((s) => s.kind === 'sale_invoice');
+    for (let d = '2026-09-05'; d <= t; d = plus(d, 1)) assert.ok(steps.some((s) => s.from <= d && d <= s.to), `${d}를 받지 않는다`);
+  });
+
   it('카드 자료는 홈택스에 다 들어온 마지막 날까지를 들어왔다고 본다(#82 판매대행 분기 다음 달 18일)', () => {
     fc.assert(
       fc.property(today, fc.constantFrom<SyncKind>('business_card', 'card_sales'), (t, kind) => {

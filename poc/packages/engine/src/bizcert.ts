@@ -157,10 +157,16 @@ const squash = (v: string) => v.replace(/\s+/gu, '');
 
 function withWrappedTail(lines: string[], v: string | null): string | null {
   if (!v || openParens(v) <= 0) return v;
-  const at = lines.findIndex((l) => squash(l).endsWith(squash(v)));
+  const key = squash(v);
+  const rest = (l: string) => {
+    const s = squash(l);
+    const k = s.lastIndexOf(key);
+    return k >= 0 && /^[^0-9A-Za-z가-힣()（）]*$/u.test(s.slice(k + key.length)) ? s.slice(k + key.length) : null;
+  };
+  const at = lines.findIndex((l) => rest(l) !== null);
   const next = at >= 0 ? lines[at + 1] : undefined;
   if (next === undefined || STARTS_WITH_LABEL.test(next)) return v;
-  const joined = v + tidyOcrValue(cutValue(next));
+  const joined = v + (/[,，]/u.test(rest(lines[at]!)!) ? ', ' : '') + tidyOcrValue(cutValue(next));
   return valueLike(joined) ? joined : v;
 }
 
