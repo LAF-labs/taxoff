@@ -1,5 +1,5 @@
 import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
-import { kstDayOf, settledThrough, SYNC_KINDS } from './hometax-sync.ts';
+import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 
 /**
  * 월 리포트(ADR-068). 저장하지 않고 장부 입력(ledgerInput) 하나에서 다시 계산한다.
@@ -125,6 +125,8 @@ export interface ReportArrival {
   kind: HometaxKind;
   through: string | null;
   expectedOn: string | null;
+  /** 받은 적은 있는데 고른 기간 몫은 하나도 받지 못했다(받기 실패 등). 화면은 "9월분 못 받았어요" */
+  missing: boolean;
 }
 
 export interface ReportResult {
@@ -426,7 +428,16 @@ const bankThrough = (accounts: CashFlowSnapshot['balance']['accounts'], to: stri
 
 const addDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-function arrivalsOf(input: ReportInput, month: string): ReportArrival[] {
+const LINE_OF: Record<SyncKind, (t: { sales: ReportSales; purchase: ReportPurchase }) => Line> = {
+  sale_invoice: (t) => t.sales.invoices,
+  purchase_invoice: (t) => t.purchase.invoices,
+  cash_receipt_in: (t) => t.sales.cashReceipts,
+  cash_receipt_out: (t) => t.purchase.cashReceipts,
+  card_sales: (t) => t.sales.cardSales,
+  business_card: (t) => t.purchase.card,
+};
+
+function arrivalsOf(input: ReportInput, month: string, lines: { sales: ReportSales; purchase: ReportPurchase }): ReportArrival[] {
   const start = `${month}-01`;
   const end = lastDay(month);
   return SYNC_KINDS.map((kind) => {
@@ -436,7 +447,7 @@ function arrivalsOf(input: ReportInput, month: string): ReportArrival[] {
     if (settledThrough(kind, input.today) < start) {
       for (let d = addDay(input.today, 1), i = 0; i < 200 && !expectedOn; d = addDay(d, 1), i++) if (settledThrough(kind, d) >= end) expectedOn = d;
     }
-    return { kind, through, expectedOn };
+    return { kind, through, expectedOn, missing: through !== null && !expectedOn && LINE_OF[kind](lines).amount === null };
   });
 }
 
@@ -580,7 +591,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     through: { bank: bankThrough(balance.accounts, to), hometax: hometaxDay },
     notes,
     hometaxAt: input.hometaxLastAt,
-    arrivals: arrivalsOf(input, now),
+    arrivals: arrivalsOf(input, now, totals),
     since: [...(input.hometax ?? []), ...input.cardRanges].map((r) => r.from).sort()[0]?.slice(0, 7) ?? null,
   };
 }
