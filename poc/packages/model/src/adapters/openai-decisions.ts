@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import type OpenAI from 'openai';
 import type { DecisionCreateParams } from 'openai/resources/decisions';
 import { EgressError, ModelGuardError, type Egress } from '@sax/net';
 import type { RedactedText, RunToken } from '../contract.ts';
@@ -30,12 +30,19 @@ function toQuestion(q: Question): DecisionCreateParams['questions'][number] {
   return { type: 'score', name: q.name, instructions: q.instructions, levels: q.levels.map((l) => ({ label: l.label, description: l.description })) };
 }
 
-export function errorView(e: unknown): ErrorView | AdapterError {
+type OpenAISdk = typeof OpenAI;
+
+export async function openaiClient(o: { apiKey: string | undefined; egress: Egress; timeoutMs: number }): Promise<{ sdk: OpenAISdk; client: OpenAI }> {
+  const { default: sdk } = await import('openai');
+  return { sdk, client: new sdk({ apiKey: o.apiKey, organization: null, project: null, fetch: o.egress.providerFetch, maxRetries: 0, timeout: o.timeoutMs }) };
+}
+
+export function errorView(sdk: OpenAISdk, e: unknown): ErrorView | AdapterError {
   if (e instanceof ModelGuardError) return new AdapterError(`guard_${e.code}`);
   if (e instanceof EgressError) return new AdapterError('egress');
-  if (e instanceof OpenAI.APIConnectionTimeoutError) return { kind: 'timeout' };
-  if (e instanceof OpenAI.APIConnectionError) return (e as { cause?: unknown }).cause instanceof EgressError ? new AdapterError('egress') : { kind: 'connection' };
-  if (e instanceof OpenAI.APIError) return { kind: 'api', status: e.status, code: e.code ?? (e.error as { code?: string } | undefined)?.code, headers: e.headers ?? null };
+  if (e instanceof sdk.APIConnectionTimeoutError) return { kind: 'timeout' };
+  if (e instanceof sdk.APIConnectionError) return (e as { cause?: unknown }).cause instanceof EgressError ? new AdapterError('egress') : { kind: 'connection' };
+  if (e instanceof sdk.APIError) return { kind: 'api', status: e.status, code: e.code ?? (e.error as { code?: string } | undefined)?.code, headers: e.headers ?? null };
   return { kind: 'other' };
 }
 
@@ -51,7 +58,7 @@ export class OpenAIDecisionsAdapter implements DecideAdapter {
   readonly provider = 'openai' as const;
   readonly model: string;
   readonly limits: AdapterLimits = { maxChoices: 255, maxQuestions: 400, refusals: true, maxRequestBytes: 900_000 };
-  private readonly client: OpenAI;
+  private connection: ReturnType<typeof openaiClient> | null = null;
   private readonly egress: Egress;
   private readonly opts: OpenAIDecisionsOptions;
 
@@ -59,7 +66,6 @@ export class OpenAIDecisionsAdapter implements DecideAdapter {
     this.opts = opts;
     this.egress = opts.egress;
     this.model = opts.model ?? LUNA;
-    this.client = new OpenAI({ apiKey: opts.apiKey, organization: null, project: null, fetch: opts.egress.providerFetch, maxRetries: 0, timeout: opts.timeoutMs ?? 15_000 });
   }
 
   buildRequest(b: LoadedBundle, input: RedactedText): DecisionCreateParams {
@@ -81,11 +87,12 @@ export class OpenAIDecisionsAdapter implements DecideAdapter {
 
   async call(b: LoadedBundle, input: RedactedText, runToken: RunToken): Promise<ProviderDecision> {
     const body = this.buildRequest(b, input);
+    const { sdk, client } = await (this.connection ??= openaiClient({ apiKey: this.opts.apiKey, egress: this.egress, timeoutMs: this.opts.timeoutMs ?? 15_000 }));
     const started = performance.now();
     try {
       const { value, attempts } = await this.egress.toModel(
         { surface: 'decide', dest: 'openai', path: '/v1/decisions', gateway: { bundleId: b.wireId, bundleDigest: b.digest, input, runToken }, providerBody: body },
-        (headers) => withRetry(() => this.client.decisions.create(body, { headers }).withResponse(), errorView, { policy: this.opts.retry ?? DEFAULT_RETRY, sleep: this.opts.sleep, random: this.opts.random }),
+        (headers) => withRetry(() => client.decisions.create(body, { headers }).withResponse(), (e) => errorView(sdk, e), { policy: this.opts.retry ?? DEFAULT_RETRY, sleep: this.opts.sleep, random: this.opts.random }),
       );
       const u = value.data.usage;
       return {
@@ -98,7 +105,7 @@ export class OpenAIDecisionsAdapter implements DecideAdapter {
       };
     } catch (e) {
       if (e instanceof AdapterError) throw e;
-      const v = errorView(e);
+      const v = errorView(sdk, e);
       throw v instanceof AdapterError ? v : new AdapterError('unavailable');
     }
   }
