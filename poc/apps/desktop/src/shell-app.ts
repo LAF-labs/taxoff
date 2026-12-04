@@ -42,7 +42,7 @@ import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSan
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
-import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, SECRET_CSP } from './harden.ts';
+import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow } from './secret-window.ts';
@@ -1448,6 +1448,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const dataRoot = root ?? defaultAppRoot();
   const accountClient = opts.remote?.cloud?.account ?? null;
   const passWindow = (url: string): PassWindow => {
+    NAV_EXEMPT_SESSIONS.add(session.fromPartition('pass'));
     const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'pass' } });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     void w.loadURL(url).catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
