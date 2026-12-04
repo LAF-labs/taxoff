@@ -1,6 +1,5 @@
 import type { AccountClient, DeviceAuth } from './remote-ports.ts';
 
-export type IssueLockRequest = { t: 'lock.acquire'; id: number } | { t: 'lock.renew'; id: number } | { t: 'lock.release' };
 export type IssueLockCode = 'issue.locked_elsewhere' | 'issue.lock_unavailable' | 'issue.lock_lost';
 export type IssueLockResult = { t: 'lock.result'; id: number; ok: true; held: boolean } | { t: 'lock.result'; id: number; ok: false; code: IssueLockCode };
 

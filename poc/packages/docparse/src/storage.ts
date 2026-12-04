@@ -1,12 +1,4 @@
 import type { InputFormat } from './sandbox/index.ts';
-import type { DocKind } from './types.ts';
-
-/** D07 §3 표의 doc_type(사용자 첨부 종류). 증명서는 docmeta가 정한 종류를 쓴다 */
-export const STORED_DOC_TYPE: Record<Exclude<DocKind, 'certificate'>, 'paper_receipt' | 'settlement_file' | 'insurance_notice'> = {
-  receipt: 'paper_receipt',
-  settlement: 'settlement_file',
-  insurance_notice: 'insurance_notice',
-};
 
 const EXT: Record<InputFormat, string> = { pdf: 'pdf', jpeg: 'jpg', png: 'png', xlsx: 'xlsx', csv: 'csv', xls: 'xls', html: 'xls' };
 
