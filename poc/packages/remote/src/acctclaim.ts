@@ -5,7 +5,8 @@ import { jcsBytes, parseJcs } from './jcs.ts';
 
 export interface AcctClaim {
   account_id: string;
-  email: string;
+  /** PASS로 만든 계정(ADR-080)은 이메일이 없어 null이다 */
+  email: string | null;
   aik_pub: string;
   iat: number;
   exp: number;
@@ -42,7 +43,7 @@ export type AcctClaimFailure = 'shape' | 'signature' | 'expired' | 'aik_mismatch
 
 /**
  * PAIR_OK.acctClaim 검사. accountKeys는 앱에 고정한 계정 서비스 공개키(회전 대비 여러 개). 비어 있으면 늘 실패한다.
- * 성공하면 검증된 주장을 돌려준다(화면에 이메일 전체를 보인다).
+ * 성공하면 검증된 주장을 돌려준다(이메일이 있으면 화면에 전체를 보인다. PASS 계정은 null).
  */
 export function verifyAcctClaim(
   field: unknown,
@@ -57,7 +58,7 @@ export function verifyAcctClaim(
     const c = v.claim;
     if (!c || typeof c !== 'object' || Object.keys(c).sort().join(',') !== CLAIM_KEYS) return { ok: false, reason: 'shape' };
     if (typeof c.account_id !== 'string' || c.account_id.length < 1 || c.account_id.length > 64 || hasControl(c.account_id)) return { ok: false, reason: 'shape' };
-    if (typeof c.email !== 'string' || !isEmailShape(c.email)) return { ok: false, reason: 'shape' };
+    if (c.email !== null && (typeof c.email !== 'string' || !isEmailShape(c.email))) return { ok: false, reason: 'shape' };
     if (typeof c.aik_pub !== 'string' || fromB64(c.aik_pub).length !== 32) return { ok: false, reason: 'shape' };
     if (!Number.isSafeInteger(c.iat) || !Number.isSafeInteger(c.exp) || c.exp <= c.iat || c.exp - c.iat > ACCT_CLAIM_TTL_MS) return { ok: false, reason: 'shape' };
     if (typeof v.sig !== 'string' || fromB64(v.sig).length !== 64) return { ok: false, reason: 'shape' };

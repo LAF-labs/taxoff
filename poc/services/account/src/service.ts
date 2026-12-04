@@ -1069,8 +1069,7 @@ export class AccountService {
     if (a.status !== 'active') fail('account.unauthorized');
     await this.requireActiveDesktop(this.db, requester);
     if (!a.aik_pub) fail('account.aik_not_pinned');
-    if (!a.email) fail('request.not_found');
-    return this.d.acctClaims!.sign({ account_id: a.id, email: a.email!, aik_pub: a.aik_pub! }, this.now());
+    return this.d.acctClaims!.sign({ account_id: a.id, email: a.email, aik_pub: a.aik_pub! }, this.now());
   }
 
   async activateAfterHold(s: Session, deviceId: string): Promise<void> {

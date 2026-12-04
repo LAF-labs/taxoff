@@ -14,7 +14,6 @@ import { softDesktopKeys } from './remote-dev-stack.ts';
 import { decodeQrDataUrl } from './remote-qr-decode.ts';
 import { mockPhone, until } from './remote-support.ts';
 
-const EMAIL = 'owner@gyeonbon-test.example';
 
 describe('제품 배선: 어느 클라우드에 붙는가', () => {
   it('기본은 운영(tax.laf-co.com). 금고 키는 vaultDesktopKeys', () => {
@@ -93,7 +92,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     assert.equal(ok.step, 'paired', JSON.stringify(ok));
     const m = (await run) as MobilePairResult | null;
     assert.ok(m, `phone: ${mob.failure}`);
-    assert.equal(m.identity.account.email, EMAIL);
+    assert.equal(m.identity.account.email, null);
     assert.equal(acct.device()!.deviceList.entries.length, 2, 'PC + 폰');
     assert.equal(acct.view().phones, 1);
   });
