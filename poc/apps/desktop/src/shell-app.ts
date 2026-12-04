@@ -1297,7 +1297,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     vat: () => bank.vat(),
     pastIssued: () => [],
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
-    openScreen: (screen: string) => send({ type: 'open-screen', screen }),
     amendReady,
   });
   const agent = new AgentChat(agentReads);
@@ -2468,7 +2467,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);

@@ -24,7 +24,7 @@ export const AGENT_STEP_MAX = 6;
 const CHIP_CP_MAX = 8;
 
 export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정보가 먼저 있어야 해요. 설정 > 내 사업장에서 등록해 주세요.';
-export const AGENT_CASH_MISSING_TEXT = '거래내역이 모자라서 그 값은 아직 몰라요. 계좌 거래내역을 더 가져오면 알려 드릴게요.';
+export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
 export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 
 export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
@@ -148,7 +148,6 @@ export interface AgentChatPorts {
   onReaction?(reaction: ReactionId): void;
   onEvent?(e: TurnEvent): void;
   newId?(): string;
-  openScreen?(screen: OpenScreen): void;
   now?: () => number;
 }
 
@@ -165,7 +164,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string; text: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -192,6 +191,7 @@ interface Session {
   runOfRef: Map<string, string>;
   said?: string;
   g24: G24Doc[];
+  screens: OpenScreen[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -248,6 +248,7 @@ export class AgentChat {
     const s = this.open(profileId);
     s.said = text;
     s.g24 = [];
+    s.screens = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -324,7 +325,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [] };
     return this.session;
   }
 
@@ -481,7 +482,7 @@ export class AgentChat {
       case 'invoice_amend':
         return this.amend(s, call, created);
       case 'open_screen': {
-        this.ports.openScreen?.(call.screen);
+        if (!s.screens.includes(call.screen)) s.screens.push(call.screen);
         return out('opened');
       }
       case 'cert_draft': {
@@ -683,7 +684,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })));
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'}` } : null;
     return {
