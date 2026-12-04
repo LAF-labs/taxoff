@@ -689,7 +689,7 @@ function renderOnboarding() {
   if (chat.input) chat.input.disabled = true;
   if (view.inert) return;
   const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
-  target?.focus({ preventScroll: true });
+  target?.focus({ preventScroll: true, focusVisible: false });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
 /** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
@@ -2999,7 +2999,7 @@ function renderModal() {
     shade(true);
     const was = root.firstChild?.dataset?.wipe;
     root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
-    if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus();
+    if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus({ focusVisible: false });
     return;
   }
   if (locked) {
@@ -3012,7 +3012,7 @@ function renderModal() {
     const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
-    if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus();
+    if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus({ focusVisible: false });
     return;
   }
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
@@ -3049,7 +3049,7 @@ function renderModal() {
     shade(true);
     if (root.firstChild !== bk) {
       root.replaceChildren(bk);
-      bk.querySelector('[role=dialog]')?.focus();
+      bk.querySelector('[role=dialog]')?.focus({ focusVisible: false });
     }
     return;
   }
@@ -3057,7 +3057,7 @@ function renderModal() {
     shade(true);
     if (root.firstChild !== fb) {
       root.replaceChildren(fb);
-      fb.querySelector('[data-focus]')?.focus();
+      fb.querySelector('[data-focus]')?.focus({ focusVisible: false });
     }
     return;
   }
@@ -3077,42 +3077,42 @@ function renderModal() {
     if (list) list.scrollTop = scroll;
     if (keep) {
       const i = root.querySelector('[data-act=report-search]');
-      i?.focus();
+      i?.focus({ focusVisible: false });
       i?.setSelectionRange(i.value.length, i.value.length);
-    } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus();
+    } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
     return;
   }
   root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : sm ? [sm] : []));
   shade(open);
   if (pk) {
-    if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
+    if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus({ focusVisible: false });
     return;
   }
   if (am || cm) {
-    if (focus) root.querySelector('[role=dialog]')?.focus();
+    if (focus) root.querySelector('[role=dialog]')?.focus({ focusVisible: false });
     return;
   }
   if (sm) {
-    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus();
+    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
     return;
   }
   if (upd) {
-    if (focus) root.querySelector('[data-act=update-confirm]')?.focus();
+    if (focus) root.querySelector('[data-act=update-confirm]')?.focus({ focusVisible: false });
     return;
   }
   if (dev) {
-    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus();
+    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus({ focusVisible: false });
     return;
   }
   if (pair) {
-    if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus();
+    if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus({ focusVisible: false });
     return;
   }
   const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '[data-acct-screen] .onb-left .sx-btn-primary:not(:disabled), [data-acct-screen] .pin-cells') : null;
   if (pw && i) {
     i.focus();
     i.setSelectionRange(i.value.length, i.value.length);
-  } else i?.focus();
+  } else i?.focus({ focusVisible: false });
 }
 
 function cancelPassword() {
