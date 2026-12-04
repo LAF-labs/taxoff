@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { MobilePairing, wsRelayClient, type MobilePairResult, type WebSocketLike } from '@sax/remote';
 import { DesktopAccount, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
 import { vaultDesktopKeys } from '../apps/desktop/src/remote-keys.ts';
+import { DeviceManager } from '../apps/desktop/src/remote-devices.ts';
 import { PairingHost } from '../apps/desktop/src/remote-pairing.ts';
 import { qrSvgDataUrl } from '../apps/desktop/src/remote-qr.ts';
 import { cloudTarget, PROD_PHONE_PAIRING, productRemote } from '../apps/desktop/src/remote-wiring.ts';
@@ -94,6 +95,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok', 
     assert.ok(m, `phone: ${mob.failure}`);
     assert.equal(m.identity.accountId, pass.accountId);
     assert.equal(m.desktopDeviceId, acct.device()!.deviceId);
+    await new DeviceManager({ client: cloud.account, session: () => acct.device(), dropPhone: async () => {} }).reconcile();
     assert.equal(acct.view().phones, 1);
   });
 });
