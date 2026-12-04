@@ -283,6 +283,3 @@ export function parseBankStatement(out: SheetOutput, mapping?: BankMapping | nul
     warnings: [...warnings],
   };
 }
-
-/** 머리글 칸 하나의 역할 후보(열 고르기 화면 기본값) */
-export const bankRoleOfHeader = (h: string): BankRole | null => roleOf(h, RULES)?.role ?? null;

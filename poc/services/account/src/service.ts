@@ -4,7 +4,6 @@ import {
   JtiCache,
   MOBILE_SCOPES_P1,
   PAID_SCOPES,
-  ServiceError,
   TokenIssuer,
   b64u,
   fail,
@@ -1202,10 +1201,4 @@ export function addMonthKst(ms: number): number {
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   const t = Date.UTC(y, m, Math.min(k.getUTCDate(), last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds(), k.getUTCMilliseconds());
   return t - 9 * 3600_000;
-}
-
-export function normEmail(e: string): string {
-  const s = e.trim().toLowerCase();
-  if (s.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw new ServiceError('request.param_rejected');
-  return s;
 }

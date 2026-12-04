@@ -16,17 +16,6 @@ export function validator<T>(schema: Schema, code: ErrorCode = 'request.param_re
   };
 }
 
-/** 여러 $defs를 가진 외부 스키마 파일(gateway-request 등)에서 한 정의의 검증기를 만든다. */
-export function validatorFor<T>(schema: Schema & { $id: string }, pointer: string, code: ErrorCode = 'request.param_rejected'): (v: unknown) => T {
-  if (!ajv.getSchema(schema.$id)) ajv.addSchema(schema);
-  const fn = ajv.getSchema(`${schema.$id}${pointer}`);
-  if (!fn) throw new Error(`schema_pointer ${pointer}`);
-  return (v: unknown) => {
-    if (!fn(v)) fail(code);
-    return v as T;
-  };
-}
-
 export const S = {
   b64key32: { type: 'string', pattern: '^[A-Za-z0-9+/]{43}=?$' },
   b64sig: { type: 'string', pattern: '^[A-Za-z0-9+/]{86}(==)?$' },

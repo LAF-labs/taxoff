@@ -302,9 +302,6 @@ importers:
 
   packages/db:
     dependencies:
-      '@sax/platform':
-        specifier: workspace:*
-        version: link:../platform
       better-sqlite3-multiple-ciphers:
         specifier: 13.0.3
         version: 13.0.3
