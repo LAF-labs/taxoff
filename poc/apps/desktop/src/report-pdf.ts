@@ -102,6 +102,7 @@ function sources(r: ReportResult): NonNullable<ReportDoc['sources']> {
     const xs = kinds.map((k) => r.arrivals.find((x) => x.kind === k)).filter((x) => !!x);
     const wait = xs.find((x) => x.expectedOn);
     if (wait) return { state: 'wait' as const, text: `${label} ${Number(r.month.slice(5, 7))}월분은 ${md(wait.expectedOn!)}쯤` };
+    if (xs.some((x) => x.missing)) return { state: 'none' as const, text: `${label} ${r.months === 1 ? `${Number(r.month.slice(5, 7))}월분` : '이 기간'} 못 받았어요` };
     const ths = xs.map((x) => x.through).filter((t): t is string => !!t);
     return ths.length ? { state: 'ok' as const, text: `${label} ${md(ths.sort()[0]!)}까지` } : { state: 'none' as const, text: `${label} 아직 못 받았어요` };
   };
@@ -154,8 +155,8 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     purchase, purchaseTotal: { label: '합계', amount: r.purchase.total.amount, partial: r.purchase.total.partial },
     bank: { in: r.bank.in, out: r.bank.out, net: r.bank.net },
     months: r.series.map((m) => (m.month > r.today.slice(0, 7) ? { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: null, purchase: null, in: 0, out: 0 } : { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: m.sales.total.amount, purchase: m.purchase.total.amount, in: m.bank.in, out: m.bank.out })),
-    partnersSale: rank(r.partners.sale), partnersPurchase: rank(r.partners.purchase),
-    itemsSale: r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount })),
+    partnersSale: r.sales.invoices.amount === null ? null : rank(r.partners.sale), partnersPurchase: r.purchase.invoices.amount === null ? null : rank(r.partners.purchase),
+    itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount })),
     bankOut: order('out'), bankIn: order('in'),
     balances: r.balance.accounts.map((a) => ({ label: `${a.bank} ${a.last4}`, amount: a.balance })),
     balanceDay: days.length ? md(days.at(-1)!) : null,
@@ -166,7 +167,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, waiting: r.vat.waiting },
     headline: headlineText(r),
     why: whyOf(r),
-    receivable: { received: r.receivable.received, waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count },
+    receivable: r.sales.invoices.amount === null ? null : { received: r.receivable.received, waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count },
     bankLinked: r.bank.hasAccounts,
     sources: sources(r),
   };

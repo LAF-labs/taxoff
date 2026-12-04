@@ -1576,6 +1576,7 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-sources svg { width: 18px; height: 18px; flex: none; }
 .rp-sources .is-ok svg { color: var(--data-sale); }
 .rp-sources .is-wait svg, .rp-sources .is-none svg { color: var(--ink-3); }
+.rp-sources .is-miss svg { color: var(--attention); }
 .report-screen.is-first { align-content: center; }
 .rp-first { width: 100%; max-width: 1032px; margin: 0 auto; display: grid; grid-template-columns: 400px 560px; gap: 72px; align-items: center; justify-content: center; }
 .rp-first-l { display: flex; flex-direction: column; gap: 28px; }
