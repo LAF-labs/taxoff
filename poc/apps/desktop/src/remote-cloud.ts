@@ -237,7 +237,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
       if (!isObj(b) || !isObj(b.claim) || !str(b.sig, 128)) shape();
       const c = (b as { claim: Record<string, unknown> }).claim;
-      if (!str(c.account_id, 128) || !str(c.email, 254) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
+      if (!str(c.account_id, 128) || (c.email !== null && !str(c.email, 254)) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
       return b as unknown as SignedAcctClaim;
     },
     async enrollPhone(auth, x) {
