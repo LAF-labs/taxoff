@@ -7,7 +7,7 @@ const REPO = path.resolve(import.meta.dirname, '../..');
 const ADR_DIR = path.join(REPO, 'sovereign-ax/design/adr');
 const NEVER_USED = new Set([30, 65]);
 const ROOT_DOCS = ['AGENTS.md', 'CLAUDE.md'];
-const ROOT_BUDGET = 2600;
+const ROOT_BUDGET = 1600;
 const OUR_REPOS = new Set(['taxoff', 'taxoff-mobile']);
 
 const read = (rel: string): string => fs.readFileSync(path.join(REPO, rel), 'utf8');
