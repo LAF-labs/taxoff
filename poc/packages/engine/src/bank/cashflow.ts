@@ -205,7 +205,12 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
 function ownPairs(txns: CfTxn[]): Set<string> {
   const out = new Set<string>();
   const byKey = new Map<string, CfTxn[]>();
-  for (const t of txns) byKey.set(`${t.day}|${t.amount}`, [...(byKey.get(`${t.day}|${t.amount}`) ?? []), t]);
+  for (const t of txns) {
+    const k = `${t.day}|${t.amount}`;
+    const list = byKey.get(k);
+    if (list) list.push(t);
+    else byKey.set(k, [t]);
+  }
   for (const list of byKey.values()) {
     const ins = list.filter((t) => t.direction === 'in' && t.settled === 0);
     const outs = list.filter((t) => t.direction === 'out' && t.settled === 0);
@@ -283,12 +288,16 @@ const covers = (a: CfAccount, from: string, to: string, today: string) => {
   return rangesCover(a.ranges, from, need < from ? from : need) || (need < from && a.ranges.some((r) => r.from <= from && r.to >= need));
 };
 
-export function analyzeCashFlow(input: CfInput): CashFlowResult {
-  const { today } = input;
+export function cashFlowMonths(input: Omit<CfInput, 'month'>): (month: string) => CashFlowMonth {
   const rules = new Map(input.rules.map((r) => [`${r.direction}|${r.labelNorm}`, r.category]));
   const pairs = ownPairs(input.txns);
-  const from = `${input.month}-01`;
-  const monthEnd = lastDay(input.month);
+  return (month) => cashFlowMonth(input, month, rules, pairs);
+}
+
+function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<string, HumanCategory>, pairs: Set<string>): CashFlowMonth {
+  const { today } = input;
+  const from = `${ym}-01`;
+  const monthEnd = lastDay(ym);
   const to = monthEnd < today ? monthEnd : today;
   const accounts = input.accounts;
   const missing = accounts.filter((a) => !covers(a, from, to, today)).map((a) => ({ accountId: a.id, last4: a.last4, bank: a.bank, coverTo: a.coverTo }));
@@ -365,8 +374,8 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   }
   const htKnown = (kind: HometaxKind) => knownBy((input.hometax ?? []).filter((h) => h.kind === kind), kind);
   const sum = (xs: Array<{ amount: number }>) => xs.reduce((a, x) => a + x.amount, 0);
-  const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === input.month);
-  const pay = input.payroll.filter((p) => p.month === input.month);
+  const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
+  const pay = input.payroll.filter((p) => p.month === ym);
 
   const needTo = addDays(monthEnd, 60) < today ? addDays(monthEnd, 60) : today;
   const recvCovered = accounts.length > 0 && accounts.every((a) => covers(a, from, needTo, today));
@@ -374,8 +383,8 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   const issuedTotal = issued.reduce((s, v) => s + v.total, 0);
   const collectionRate = recvCovered && issuedTotal > 0 ? Math.round(Math.min(1, issued.filter((v) => v.total > 0).reduce((s, v) => s + (v.total - v.remaining - (v.credited ?? 0)), 0) / issuedTotal) * 1000) / 1000 : null;
 
-  const month: CashFlowMonth = {
-    month: input.month, from, to, complete: accounts.length > 0 && missing.length === 0, missing, hasAccounts: accounts.length > 0,
+  return {
+    month: ym, from, to, complete: accounts.length > 0 && missing.length === 0, missing, hasAccounts: accounts.length > 0,
     cash: { in: cin, out: cout, net: cin.total - cout.total, excluded },
     accrual: {
       salesInvoices, cashSales: cs.length ? cs.reduce((s, c) => s + c.amount, 0) : null, purchaseInvoices,
@@ -388,10 +397,21 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
     },
     collectionRate, unknown,
   };
+}
 
+export function balanceOf(accounts: CfAccount[]): CashFlowSnapshot['balance'] {
   const balAccounts = accounts.map((a) => ({ accountId: a.id, last4: a.last4, bank: a.bank, balance: a.balance, day: a.balanceDay }));
   const balKnown = balAccounts.filter((a) => a.balance !== null);
-  const balance = { total: balKnown.length ? balKnown.reduce((s, a) => s + a.balance!, 0) : null, partial: balKnown.length < balAccounts.length, accounts: balAccounts };
+  return { total: balKnown.length ? balKnown.reduce((s, a) => s + a.balance!, 0) : null, partial: balKnown.length < balAccounts.length, accounts: balAccounts };
+}
+
+export function analyzeCashFlow(input: CfInput): CashFlowResult {
+  const { today } = input;
+  const month = cashFlowMonths(input)(input.month);
+  const accounts = input.accounts;
+  const filed = input.invoices;
+  const live = filed.filter((v) => v.state !== 'excluded');
+  const balance = balanceOf(accounts);
 
   const open = (v: CfInvoice) => v.state === 'open' || v.state === 'waiting';
   const in30 = addDays(today, 30);
@@ -472,6 +492,8 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
     const q = `${today.slice(0, 4)}Q${Math.floor((Number(today.slice(5, 7)) - 1) / 3) + 1}`;
     alerts.push({ id: `concentration:${q}`, kind: 'concentration', counterpartyKey: concentration.top1.key, cpName: concentration.top1.cpName, share: concentration.top1.share });
   }
+  const cin = month.cash.in;
+  const unknown = month.unknown;
   if (month.complete && cin.total > 0 && unknown.inTotal / cin.total > 0.2) alerts.push({ id: `unknown_in:${input.month}`, kind: 'unknown_in', month: input.month, total: unknown.inTotal, share: Math.round((unknown.inTotal / cin.total) * 1000) / 1000 });
 
   return { month, snapshot, alerts };

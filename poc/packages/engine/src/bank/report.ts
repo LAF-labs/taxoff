@@ -1,4 +1,4 @@
-import { analyzeCashFlow, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
+import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
 import { kstDayOf, settledThrough, SYNC_KINDS } from './hometax-sync.ts';
 
 /**
@@ -309,12 +309,12 @@ function vatPeriod(month: string, corporate: boolean) {
   return { fromM, lastM, deadline: filingDeadline(lastM), half: (first <= 6 ? 1 : 2) as 1 | 2, final: Number(lastM.slice(5, 7)) % 6 === 0 };
 }
 
-function vatOf(input: ReportInput, month: string, to: string, known: (m: string) => { sale: boolean; purchase: boolean }): ReportVat {
+function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month: string, to: string, known: (m: string) => { sale: boolean; purchase: boolean }): ReportVat {
   const p = vatPeriod(month, !!input.corporate);
   const from = `${p.fromM}-01`;
   const end = [to, lastDay(p.lastM)].sort()[0]!;
   const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
-  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(vatEstimate(input, p, end)), exempt: !!input.exempt, waiting };
+  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(vatEstimate(input, cfMonth, p, end)), exempt: !!input.exempt, waiting };
 }
 
 /**
@@ -358,7 +358,7 @@ export function vatDue(input: ReportInput): VatDue {
   const prev = vatPeriod(shiftMonth(cur.fromM, -1), !!input.corporate);
   const p = today <= prev.deadline ? prev : cur;
   const to = lastDay(p.lastM);
-  return vatEstimate(input, p, to < today ? to : today);
+  return vatEstimate(input, cashFlowMonths(input), p, to < today ? to : today);
 }
 
 /** 낼 부가세 어림. 매출 자료를 기간 끝까지 다 받지 못했으면 돌려받는다고 하지 않는다(빠진 매출 세액이 더 클 수 있다) */
@@ -373,11 +373,11 @@ function vatTotals(v: VatDue): { saleAll: number | null; purchaseAll: number | n
   return { saleAll, purchaseAll, due: net !== null && net < 0 && !v.salesComplete ? null : net };
 }
 
-function vatEstimate(input: ReportInput, p: ReturnType<typeof vatPeriod>, through: string): VatDue {
+function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, p: ReturnType<typeof vatPeriod>, through: string): VatDue {
   const corporate = !!input.corporate;
   const from = `${p.fromM}-01`;
   const to = lastDay(p.lastM);
-  const byMonth = new Map(monthsFrom(p.fromM, through.slice(0, 7)).map((m) => [m, analyzeCashFlow({ ...input, month: m }).month.accrual] as const));
+  const byMonth = new Map(monthsFrom(p.fromM, through.slice(0, 7)).map((m) => [m, cfMonth(m).accrual] as const));
   const accrual = [...byMonth.values()];
   const tax = invoiceTax(input, from, through, (m) => byMonth.get(m)!.invoicesKnown.purchase);
   const sale = accrual.every((a) => a.invoicesKnown.sale) ? tax.sale : null;
@@ -443,9 +443,10 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const span = Math.max(6, months);
   const seriesMonths = Array.from({ length: span }, (_, i) => shiftMonth(month, i - span + 1));
   const windowMonths = new Set(seriesMonths.slice(span - months));
-  const results = new Map(seriesMonths.map((m) => [m, analyzeCashFlow({ ...input, month: m })] as const));
+  const cfMonth = cashFlowMonths(input);
+  const results = new Map(seriesMonths.map((m) => [m, cfMonth(m)] as const));
   const lastYearOf = (m: string) => {
-    const t = monthLines([analyzeCashFlow({ ...input, month: shiftMonth(m, -12) }).month], !!input.exempt);
+    const t = monthLines([cfMonth(shiftMonth(m, -12))], !!input.exempt);
     // 그해 자료를 하나도 받지 않은 달은 0이 아니라 모름이다
     const none = (ls: Line[]) => ls.every((l) => l.amount === null);
     return {
@@ -453,9 +454,9 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
       purchase: none([t.purchase.invoices, t.purchase.card, t.purchase.cashReceipts]) ? { amount: null, partial: false } : t.purchase.total,
     };
   };
-  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!.month], !!input.exempt), bankLines: linesOf([results.get(m)!.month]), lastYear: lastYearOf(m) }));
+  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!], !!input.exempt), bankLines: linesOf([results.get(m)!]), lastYear: lastYearOf(m) }));
   // 기간 합계는 오늘이 든 달까지(이번 분기의 남은 달은 아직 오지 않은 달이라 일부라고 하지 않는다)
-  const inWin = seriesMonths.filter((m) => windowMonths.has(m) && m <= today.slice(0, 7)).map((m) => results.get(m)!.month);
+  const inWin = seriesMonths.filter((m) => windowMonths.has(m) && m <= today.slice(0, 7)).map((m) => results.get(m)!);
   const totals = monthLines(inWin, !!input.exempt);
 
   const from = `${[...windowMonths][0]}-01`;
@@ -511,7 +512,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   // 앞 기간. 이번 기간이 아직 끝나지 않았으면 앞 기간도 지난 달 수만큼만 센다(4분기가 11월까지면 3분기는 7, 8월)
   const elapsed = Math.max(1, [...windowMonths].filter((m) => m <= today.slice(0, 7)).length);
   const prevMonths = Array.from({ length: months }, (_, i) => shiftMonth(month, i - 2 * months + 1)).slice(0, elapsed);
-  const prevCf = prevMonths.map((m) => results.get(m)?.month ?? analyzeCashFlow({ ...input, month: m }).month);
+  const prevCf = prevMonths.map((m) => results.get(m) ?? cfMonth(m));
   const prevTotals = monthLines(prevCf, !!input.exempt);
   const prevCover = coverage(prevCf);
   const curCover = coverage(inWin);
@@ -546,13 +547,14 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     left: [...owedByCp.values()].reduce((s, x) => s + Math.max(0, x), 0),
     late: { count: lateSales.length, amount: lateSales.reduce((s, v) => s + v.remaining, 0) },
   };
-  const invoicesKnown = (m: string) => (results.get(m)?.month ?? analyzeCashFlow({ ...input, month: m }).month).accrual.invoicesKnown;
+  const invoicesKnown = (m: string) => (results.get(m) ?? cfMonth(m)).accrual.invoicesKnown;
 
   const notes: ReportNote[] = [];
   // 이번 기간의 끝 달이 오늘보다 뒤면 잔액, 자료 도착은 오늘이 든 달로 본다
   const now = month > today.slice(0, 7) ? today.slice(0, 7) : month;
-  const last = results.get(now) ?? analyzeCashFlow({ ...input, month: now });
-  if (!last.month.hasAccounts) notes.push({ kind: 'no_accounts' });
+  const last = results.get(now) ?? cfMonth(now);
+  const balance = balanceOf(input.accounts);
+  if (!last.hasAccounts) notes.push({ kind: 'no_accounts' });
   const gaps = new Map<string, ReportNote>();
   for (const m of inWin) for (const g of m.missing) gaps.set(g.accountId, { kind: 'account_gap', accountId: g.accountId, bank: g.bank, last4: g.last4, coverTo: g.coverTo });
   notes.push(...gaps.values());
@@ -566,13 +568,13 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable: { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) } },
     receivable,
     why: covers(prevCover.sales, curCover.sales) ? why : [],
-    vat: vatOf(input, now, to, invoicesKnown),
+    vat: vatOf(input, cfMonth, now, to, invoicesKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },
     bankLines,
-    balance: last.snapshot.balance,
-    through: { bank: bankThrough(last.snapshot.balance.accounts, to), hometax: hometaxDay },
+    balance,
+    through: { bank: bankThrough(balance.accounts, to), hometax: hometaxDay },
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now),
