@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AccountClient } from './remote-ports.ts';
+import type { AccountClient, DeviceAuth } from './remote-ports.ts';
 
 /** PASS로 확인한 계정과 그 계정의 한 번용 세션(ADR-080 결정 1, 5). */
 export interface PassCheck {
@@ -17,6 +17,8 @@ export interface PassWindow {
 
 export interface RunPassOptions {
   client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
+  /** 예전 판에서 이메일로 들어온 이 PC의 기기 인증. 서버가 이 계정에 PASS 확인을 붙인다(ADR-080 결정 9). */
+  device?: DeviceAuth;
   open: (url: string) => PassWindow;
   log: (name: string, data: Record<string, string | number>) => void;
   pollMs?: number;
@@ -31,7 +33,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
  */
 export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
-  const { passId, url } = await o.client.startPass();
+  const { passId, url } = await o.client.startPass(o.device);
   const win = o.open(url);
   let closed = false;
   void win.closed.then(() => (closed = true));

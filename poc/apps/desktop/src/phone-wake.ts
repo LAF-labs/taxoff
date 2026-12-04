@@ -1,5 +1,5 @@
 
-export type WakeKind = 'approve' | 'update' | 'unlock';
+export type WakeKind = 'approve' | 'update';
 
 export const WAKE_NO_TOKEN_MS = 60 * 60_000;
 export const WAKE_APPROVE_AGAIN_MS = 60_000;

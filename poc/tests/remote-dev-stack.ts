@@ -4,7 +4,7 @@ import { AIK_PURPOSES, requestDeviceToken, softNoiseStatic, softSigner, VD_PURPO
 import { CLOUD_ORIGIN, cloudRequestCheck } from '@sax/net';
 import { AcctClaimSigner, AccountService, accountRouter, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway } from '../services/account/src/index.ts';
 import { createServer, ed25519RawPublic, Logger, listen, migrate, openSqlite, TokenIssuer, TokenVerifier } from '../services/shared/src/index.ts';
-import type { AccountClient, AccountLogin } from '../apps/desktop/src/remote-ports.ts';
+import type { AccountClient } from '../apps/desktop/src/remote-ports.ts';
 import { Clock, edKey } from './services-kit.ts';
 
 export const ORIGIN = 'https://account.test.invalid';
@@ -81,11 +81,6 @@ export async function startDevStack(): Promise<DevStack> {
   const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
   const client: AccountClient & { calls: string[] } = {
     calls,
-    startEmailCode: async (email) => (await call('POST', '/v1/auth/code', {}, { email })) as { loginId: string; expiresInSec: number },
-    verifyEmailCode: async (loginId, code, remember) => (await call('POST', '/v1/auth/code/verify', {}, { loginId, code, ...(remember ? { remember } : {}) })) as unknown as AccountLogin,
-    refresh: async (refreshToken) => (await call('POST', '/v1/auth/refresh', {}, { refreshToken })) as unknown as Required<AccountLogin>,
-    revokeRefresh: async (refreshToken) => void (await call('POST', '/v1/auth/refresh/revoke', {}, { refreshToken })),
-    logoutAll: async (s) => void (await call('POST', '/v1/auth/logout-all', bearer(s), {})),
     logout: async (s) => void (await call('POST', '/v1/auth/logout', bearer(s))),
     startPass: async () => (await call('POST', '/v1/pass/start', {}, {})) as never,
     redeemPass: async (passId) => (await call('POST', '/v1/pass/redeem', {}, { passId })) as never,

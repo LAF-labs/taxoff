@@ -16,7 +16,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1363,7 +1363,6 @@ function renderToday() {
       setup.length ? h('span', { class: 'board-count' }, `등록 할 일 `, h('b', {}, String(setup.length))) : null,
       h('span', { class: 'board-go', 'aria-hidden': 'true' }, icon('chevron')),
     ), ...sums),
-    ...[moveLine(state.move, { updateReady: state.update, onUpdate: () => void installUpdate(), onClose: () => ((state.move = { step: 'none' }), renderToday()) })].filter(Boolean),
   );
   if (open) renderPanel();
 }
@@ -2297,9 +2296,8 @@ const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
   call,
-  rerender: () => state.view === 'settings' && state.setTab === 'devices' && renderKeepCode(),
+  rerender: () => state.view === 'settings' && state.setTab === 'devices' && render(),
   errText: (e) => errText(e),
-  visible: () => state.view === 'settings' && state.setTab === 'devices',
   signedIn: () => state.account?.step === 'signed_in',
   onAccount: (v) => {
     state.account = v;
@@ -2313,12 +2311,6 @@ const devices = createDevices({
   openPair: () => PAIR_ACT.open(),
   signOut,
 });
-function renderKeepCode() {
-  const a = document.activeElement;
-  const id = a?.dataset?.pclinkCode;
-  render();
-  if (id) $(`[data-pclink-code="${CSS.escape(id)}"]`)?.focus();
-}
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
 
 async function loadCertMemory() {
@@ -2391,12 +2383,10 @@ function setTab(tab) {
 
 const LOCK_ACT = {
   openLocal: () => lockCall('lock.openLocal'),
-  askPhone: () => lockCall('lock.askPhone'),
   step: (step) => lockCall('lock.step', { step }),
   pin: () => lockCall('lock.pin'),
   pinCreate: () => lockCall('lock.pinCreate'),
   pass: () => passStart(),
-  now: () => Date.now(),
 };
 async function lockCall(m, p = {}) {
   let ok = false;
@@ -2426,8 +2416,6 @@ const lockSetAct = () => ({
     if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('잠글 방법이 아직 없어요. 아래에서 하나를 켜 주세요.');
   },
   setLocal: (on) => lockSet(() => call('lock.setLocal', { on })),
-  setPhone: (pairId, on) => lockSet(() => call('lock.setPhone', { pairId, on })),
-  makeRecovery: () => lockSet(() => call('lock.recoveryMake', {})),
 });
 
 async function refreshAccount() {
@@ -2640,21 +2628,6 @@ function closeLogin() {
   $('[data-act=account-login]')?.focus();
 }
 
-async function accountStep(method) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  l.busy = true;
-  render();
-  try {
-    state.account = await call(method, {});
-  } catch (err) {
-    state.account = { ...(state.account ?? { step: 'signed_out', phones: 0 }), error: errText(err) };
-  }
-  l.busy = false;
-  if (state.account?.step === 'signed_in') state.login = null;
-  render();
-}
-
 const loginCtx = () => ({
   view: state.account ?? { step: 'signed_out', error: null, phones: 0 },
   stage: signupStage() ?? 'pass',
@@ -2668,8 +2641,6 @@ const loginCtx = () => ({
   pinOpen: () => lockCall('lock.pinCreate'),
   pinRestart: () => lockCall('lock.pinCreate'),
   bio: bioAnswer,
-  linkAccept: () => accountStep('account.linkAccept'),
-  linkCancel: () => accountStep('account.linkCancel'),
 });
 
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
@@ -3323,10 +3294,6 @@ window.sax.onEvent((ev) => {
     renderToday();
     return renderRail();
   }
-  if (ev.type === 'move') {
-    state.move = ev.move;
-    return renderToday();
-  }
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void boardGo({ to: 'run', id: ev.id });
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
@@ -3568,7 +3535,6 @@ async function boot() {
   state.docs = [...state.boot.docs];
   state.cps = state.boot.counterparties;
   state.board = state.boot.board ?? null;
-  state.move = (await call('move.view').catch(() => null)) ?? { step: 'none' };
   state.onb = state.boot.onboarding ?? null;
   state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;

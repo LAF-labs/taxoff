@@ -1,21 +1,16 @@
-import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
+import { btn, GESTURE_TEXT, h } from './shell-views.js';
 import { actions, modal as confirmModal } from './shell-ui.js';
 
 export const MAX_PER_ROLE = 3;
 export const FULL_NOTE = '3대까지 연결할 수 있어요. 새 기기를 연결하려면 하나를 끊어 주세요.';
 const LAST_PC = '계정에 남은 마지막 PC는 연결을 끊을 수 없어요.';
 const DAY = 86_400_000;
-const POLL_MS = 3_000;
 
 const ERR = {
   'account.last_desktop': LAST_PC,
   'account.device_limit': 'PC는 3대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요.',
   'account.device_not_listed': '이 기기는 아직 연결을 마치지 않았어요. 잠시 뒤 다시 봐 주세요.',
-  'account.link_not_found': '새 PC가 요청을 거뒀어요. 새 PC에서 다시 로그인하면 여기에 다시 떠요.',
-  'account.link_state': '이 요청은 다른 PC에서 받고 있어요.',
-  'account.link_mismatch': '새 PC의 정보가 맞지 않아 연결하지 않았어요. 새 PC에서 다시 로그인해 주세요.',
-  'account.keys_unavailable': '금고가 열려 있지 않아요. 앱을 다시 켠 뒤 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요.',
   run_active: '발급이 진행 중이라 지금은 끊을 수 없어요. 끝난 뒤에 해 주세요.',
   gesture_required: GESTURE_TEXT,
@@ -36,8 +31,8 @@ const dayText = (at, now) => {
   return `${t.getFullYear() === n.getFullYear() ? '' : `${t.getFullYear()}년 `}${t.getMonth() + 1}월 ${t.getDate()}일`;
 };
 
-export function deviceSub(d, now, linking = false) {
-  if (d.state === 'pending' || linking) return '연결하는 중';
+export function deviceSub(d, now) {
+  if (d.state === 'pending') return '연결하는 중';
   if (d.state === 'suspended') {
     if (d.deleteAfter === null) return '쓸 수 없게 막아 뒀어요';
     const days = Math.ceil((d.deleteAfter - now) / DAY);
@@ -60,11 +55,7 @@ export function createDevices(ctx) {
     confirm: null,
     pxConfirm: null,
     busy: false,
-    reqs: [],
-    codes: {},
-    notes: {},
   };
-  let timer = null;
   const set = (p) => {
     Object.assign(s, p);
     ctx.rerender();
@@ -74,36 +65,12 @@ export function createDevices(ctx) {
   async function load() {
     if (!ctx.signedIn()) return;
     set({ loading: true, err: null });
-    const [d, r] = await Promise.allSettled([ctx.call('devices.list', {}), ctx.call('pclink.list', {})]);
-    if (d.status === 'fulfilled') s.list = d.value.devices;
-    if (r.status === 'fulfilled') s.reqs = r.value.requests;
-    set({ loading: false, err: d.status === 'rejected' ? code(d.reason) : null });
-    watch();
-  }
-
-  async function poll() {
-    if (!ctx.visible() || !ctx.signedIn() || s.busy || s.err) return;
     try {
-      const r = await ctx.call('pclink.list', {});
-      if (JSON.stringify(r.requests) === JSON.stringify(s.reqs)) return;
-      const doneBefore = new Set(s.reqs.filter((x) => x.stage === 'done').map((x) => x.deviceId));
-      s.reqs = r.requests;
-      if (r.requests.some((x) => x.stage === 'done' && !doneBefore.has(x.deviceId))) s.list = (await ctx.call('devices.list', {})).devices;
-      ctx.rerender();
-    } catch {
-      // 다음 차례에 다시 읽는다
+      s.list = (await ctx.call('devices.list', {})).devices;
+      set({ loading: false });
+    } catch (e) {
+      set({ loading: false, err: code(e) });
     }
-  }
-  function watch() {
-    if (timer) return;
-    timer = setInterval(() => {
-      if (!ctx.visible()) {
-        clearInterval(timer);
-        timer = null;
-        return;
-      }
-      void poll();
-    }, POLL_MS);
   }
 
   async function act(f) {
@@ -154,53 +121,6 @@ export function createDevices(ctx) {
       }
     });
 
-  const note = (id, text, bad) => (s.notes = { ...s.notes, [id]: text ? { text, bad } : null });
-
-  const begin = (r) =>
-    act(async () => {
-      note(r.deviceId, null);
-      try {
-        s.reqs = (await ctx.call('pclink.begin', { deviceId: r.deviceId })).requests;
-        s.codes = { ...s.codes, [r.deviceId]: '' };
-      } catch (e) {
-        note(r.deviceId, devicesErrText(code(e)), true);
-        s.reqs = (await ctx.call('pclink.list', {}).catch(() => ({ requests: s.reqs }))).requests;
-      }
-    });
-
-  const reject = (r) =>
-    act(async () => {
-      try {
-        s.reqs = (await ctx.call('pclink.reject', { deviceId: r.deviceId })).requests;
-        s.msg = { text: `${r.name || kindName({ role: 'desktop', platform: r.platform })} 요청을 거절했어요.`, bad: false };
-      } catch (e) {
-        note(r.deviceId, devicesErrText(code(e)), true);
-      }
-    });
-
-  const confirm = (r) =>
-    act(async () => {
-      const value = (s.codes[r.deviceId] ?? '').replace(/\D/g, '');
-      if (value.length !== 6) return note(r.deviceId, '새 PC 화면의 6자리를 모두 넣어 주세요.', true);
-      const before = r.triesLeft;
-      try {
-        const res = await ctx.call('pclink.confirm', { deviceId: r.deviceId, code: value });
-        s.reqs = res.requests;
-        s.codes = { ...s.codes, [r.deviceId]: '' };
-        if (res.ok) {
-          note(r.deviceId, null);
-          s.list = (await ctx.call('devices.list', {}).catch(() => ({ devices: s.list }))).devices;
-          return;
-        }
-        const now = res.requests.find((x) => x.deviceId === r.deviceId);
-        if (now?.stage === 'code') note(r.deviceId, `숫자가 맞지 않아요. 새 PC 화면의 6자리를 다시 봐 주세요. ${now.triesLeft}번 더 넣을 수 있어요.`, true);
-        else s.msg = { text: before !== null && before <= 1 ? '3번 틀려서 이 요청을 지웠어요. 새 PC에서 다시 로그인하면 새 요청이 와요.' : '10분이 지나 이 요청이 끝났어요. 새 PC가 다시 요청하면 여기에 떠요.', bad: true };
-      } catch (e) {
-        note(r.deviceId, devicesErrText(code(e)), true);
-        s.reqs = (await ctx.call('pclink.list', {}).catch(() => ({ requests: s.reqs }))).requests;
-      }
-    });
-
   const row = (attrs, name, sub, attention, ...acts) =>
     h(
       'div',
@@ -226,16 +146,15 @@ export function createDevices(ctx) {
 
   function deviceRow(d, activePcs) {
     const name = d.self ? '이 PC' : d.name || kindName(d);
-    const linking = s.reqs.some((x) => x.deviceId === d.deviceId && x.stage !== 'done');
     const px = d.role === 'mobile' && d.state === 'active' ? d.approval : undefined;
     const asked = px === 'asked';
-    const sub = [asked ? '발급 승인을 켜 달라고 해요' : null, deviceSub(d, Date.now(), linking)];
-    const attrs = { 'data-device': d.deviceId, 'data-device-state': linking ? 'linking' : d.state, ...(d.self ? { 'data-device-self': '' } : {}) };
+    const sub = [asked ? '발급 승인을 켜 달라고 해요' : null, deviceSub(d, Date.now())];
+    const attrs = { 'data-device': d.deviceId, 'data-device-state': d.state, ...(d.self ? { 'data-device-self': '' } : {}) };
     const pxAct = px === 'on' || px === 'paused' || asked ? pxSwitch(d, px) : null;
     let act = null;
     if (d.self) {
       act = activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null;
-    } else if (d.listed && d.state !== 'pending' && !linking) {
+    } else if (d.listed && d.state !== 'pending') {
       act = btn('연결 끊기', () => set({ confirm: d.deviceId, pxConfirm: null, msg: null }), 'sx-btn-quiet', { 'data-act': 'device-unlink-open' });
     }
     if (px) attrs['data-px'] = px;
@@ -255,55 +174,12 @@ export function createDevices(ctx) {
     );
   }
 
-  function codeInput(r) {
-    const i = h('input', { class: 'doc-in dev-code', inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', placeholder: '000000', 'aria-label': '새 PC 화면의 6자리', 'data-pclink-code': r.deviceId });
-    i.value = s.codes[r.deviceId] ?? '';
-    i.addEventListener('input', () => {
-      const v = i.value.replace(/\D/g, '').slice(0, 6);
-      if (i.value !== v) i.value = v;
-      s.codes[r.deviceId] = v;
-      const ok = i.parentElement?.querySelector('[data-act=pclink-confirm]');
-      if (ok) ok.disabled = s.busy || v.length !== 6;
-    });
-    i.addEventListener('keydown', (e) => e.key === 'Enter' && !s.busy && confirm(r));
-    return i;
-  }
-
-  function requestRow(r) {
-    const name = r.name || kindName({ role: 'desktop', platform: r.platform });
-    const n = s.notes[r.deviceId];
-    const noteEl = n ? h('p', { class: `sx-meta${n.bad ? ' is-attention' : ''}`, role: n.bad ? 'alert' : null, 'data-pclink-note': '' }, n.text) : null;
-    const attrs = { 'data-pclink': r.deviceId, 'data-pclink-stage': r.stage };
-    if (r.stage === 'new')
-      return h('div', { class: 'dev-req', ...attrs }, row({}, name, '새 PC가 이 계정에 연결하려고 해요', false, btn('연결', () => begin(r), 'sx-btn-primary', { disabled: s.busy, 'data-act': 'pclink-begin' }), btn('거절', () => reject(r), 'sx-btn-quiet', { disabled: s.busy, 'data-act': 'pclink-reject' })), noteEl);
-    if (r.stage === 'wait') return h('div', { class: 'dev-req', ...attrs }, row({}, name, '새 PC가 6자리를 띄우고 있어요', false, btn('거절', () => reject(r), 'sx-btn-quiet', { disabled: s.busy, 'data-act': 'pclink-reject' })), noteEl);
-    if (r.stage === 'code') {
-      const v = s.codes[r.deviceId] ?? '';
-      return h(
-        'div',
-        { class: 'dev-req', ...attrs },
-        row({}, name, '새 PC 화면에 보이는 6자리를 넣어 주세요', false),
-        h('div', { class: 'dev-code-row' }, codeInput(r), btn('확인', () => confirm(r), 'sx-btn-primary', { disabled: s.busy || v.length !== 6, 'data-act': 'pclink-confirm' }), btn('거절', () => reject(r), 'sx-btn-quiet', { disabled: s.busy, 'data-act': 'pclink-reject' })),
-        noteEl,
-      );
-    }
-    if (r.stage === 'done')
-      return h('div', { class: 'dev-req', ...attrs }, h('div', { class: 'auth-row dev-row' }, h('span', { class: 'dev-done-mk', 'aria-hidden': 'true' }, icon('check')), h('span', { class: 'opt-main' }, h('span', { class: 'auth-name', 'data-pclink-done': '' }, '연결됐어요'), h('span', { class: 'sx-meta' }, name), h('span', { class: 'sx-meta' }, '새 PC에서 [네, 떴어요]를 누르면 끝나요'))));
-    return h('div', { class: 'dev-req', ...attrs }, row({}, name, '다른 PC에서 연결을 받고 있어요', false));
-  }
-
-  function requestsCard() {
-    if (!s.reqs.length) return null;
-    return h('article', { class: 'sx-card dev-group', 'data-pclink-card': '' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, '새 PC 연결 요청')), h('div', { class: 'dev-rows' }, ...s.reqs.map(requestRow)));
-  }
-
   function goneCard() {
     return h(
       'article',
       { class: 'sx-card dev-group', 'data-device-gone': '' },
       h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, '이 PC는 연결이 끊겼어요')),
       h('p', { class: 'sx-body-sm' }, '다른 기기에서 이 PC를 끊었거나 정지했어요. 정지라면 쓰던 다른 PC의 기기 연결 화면에서 풀 수 있어요.'),
-      h('p', { class: 'sx-meta' }, '다시 쓰려면 로그인한 뒤 쓰던 PC에서 이 PC 연결을 승인해 주세요.'),
       h('div', { class: 'sx-actions' }, btn('다시 로그인', ctx.relogin, 'sx-btn-primary', { 'data-act': 'device-relogin' })),
     );
   }
@@ -314,7 +190,6 @@ export function createDevices(ctx) {
     const msg = s.msg ? h('p', { class: s.msg.bad ? 'sx-note is-attention' : 'sx-body-sm', role: s.msg.bad ? 'alert' : 'status', 'data-device-msg': '' }, s.msg.text) : null;
     if (!s.list)
       return [
-        requestsCard(),
         h(
           'article',
           { class: 'sx-card', 'data-device-list': s.loading ? 'loading' : 'error' },
@@ -327,7 +202,7 @@ export function createDevices(ctx) {
     const phones = shownDevices(s.list).filter((d) => d.role === 'mobile');
     const activePcs = pcs.filter((d) => d.state === 'active').length;
     pcs.sort((a, b) => (a.self === b.self ? 0 : a.self ? -1 : 1));
-    return [requestsCard(), msg, group('PC', pcs, activePcs, 'desktop'), group('폰', phones, activePcs, 'mobile')];
+    return [msg, group('PC', pcs, activePcs, 'desktop'), group('폰', phones, activePcs, 'mobile')];
   }
 
   function signOutModal() {
@@ -358,7 +233,7 @@ export function createDevices(ctx) {
     const T = {
       px: [`${name}의 발급 승인을 끌까요?`, '이 폰으로는 세금계산서 발급을 승인할 수 없어요.', '연결은 그대로예요.', '끄기', 'px-off'],
       self: ['이 PC 연결을 끊을까요?', '이 PC는 로그아웃되고 목록에서 빠져요.', '다시 쓰려면 로그인한 뒤 다른 PC에서 승인해야 해요.', '연결 끊기', 'device-leave'],
-      unlink: [`${name} 연결을 끊을까요?`, d.role === 'mobile' ? '이 폰은 바로 계정을 쓸 수 없고 목록에서 빠져요.' : '그 PC는 바로 계정을 쓸 수 없어요.', d.role === 'mobile' ? '다시 쓰려면 폰에서 [PC와 연결]로 QR을 다시 찍으면 돼요.' : '다시 쓰려면 그 PC에서 로그인한 뒤 이 PC에서 승인해 주세요.', '연결 끊기', 'device-unlink'],
+      unlink: [`${name} 연결을 끊을까요?`, d.role === 'mobile' ? '이 폰은 바로 계정을 쓸 수 없고 목록에서 빠져요.' : '그 PC는 바로 계정을 쓸 수 없어요.', d.role === 'mobile' ? '다시 쓰려면 폰에서 [PC와 연결]로 QR을 다시 찍으면 돼요.' : '다시 쓰려면 그 PC에서 다시 로그인해 주세요.', '연결 끊기', 'device-unlink'],
     }[kind];
     const go = () => (px ? setPx(d, false) : d.self ? leave() : unlink(d));
     return confirmModal({
