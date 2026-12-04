@@ -277,7 +277,6 @@ export type ShellEvent =
   | { type: 'phones'; paired: boolean }
   | { type: 'chat-progress'; phase: 'thinking' | 'reading' | 'drafting' }
   | { type: 'chat-reaction'; reaction: 'thumbs_up' | 'eyes' | 'check' | 'pray' }
-  | { type: 'open-screen'; screen: string }
   | { type: 'bankAuto'; event: unknown }
   /** 장부 자료가 바뀜(ADR-068 결정 5). 열려 있는 돈 화면이 다시 읽는다 */
   | { type: 'ledger' }

@@ -379,7 +379,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
         ? h(
             'span',
             { class: 'rp-updated', 'data-report-updated': '' },
-            s.sync ? `받는 중 ${syncCount(s.sync)}` : `${updatedText(d.hometaxAt)} 기준`,
+            `${updatedText(d.hometaxAt)} 기준`,
             s.sync ? null : h('button', { type: 'button', class: 'rp-refresh', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled: s.syncing ? true : null, onclick: syncNow }, icon('refresh')),
           )
         : null,
@@ -390,35 +390,52 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const hasPurchase = (d) => [d.purchase.invoices, d.purchase.card, d.purchase.cashReceipts].some(known) || !!d.purchase.receipts.amount || d.purchase.payroll.amount !== null;
   const hasPurchaseRank = (d) => d.partners.purchase.top.length > 0;
 
+  const notArrived = (d, kinds) => kinds.every((k) => d.arrivals?.find((x) => x.kind === k)?.expectedOn);
+
+  function syncNote(p) {
+    return h(
+      'div',
+      { class: 'sx-note rp-sync', role: 'status', 'data-note': 'report-sync' },
+      icon('refresh'),
+      h('div', { class: 'rp-sync-body' }, h('span', {}, p.next ? `${syncItem(p.next)} 받는 중` : '홈택스 자료 받는 중'), syncBar(p)),
+      btn('멈추기', stopSync, '', { 'data-act': 'report-stop' }),
+    );
+  }
+
+  const arrival = (d, kind) => d.arrivals?.find((x) => x.kind === kind)?.expectedOn ?? null;
+  const PURCHASE_KINDS = ['purchase_invoice', 'cash_receipt_out', 'business_card'];
+  const andJoin = (xs) => xs.map((x, i) => (i < xs.length - 1 ? josa(x, '과') : x)).join(' ');
+
+  function waitNotes(d) {
+    const month = `${monthNo(d.month > d.today.slice(0, 7) ? d.today : d.month)}월`;
+    const byDay = new Map();
+    const add = (day, label) => byDay.set(day, [...(byDay.get(day) ?? []), label]);
+    if (!hasPurchase(d) && notArrived(d, PURCHASE_KINDS)) add('tomorrow', '매입');
+    if (!known(d.sales.cardSales) && arrival(d, 'card_sales')) add(arrival(d, 'card_sales'), '카드 매출');
+    if (hasPurchase(d) && arrival(d, 'business_card')) add(arrival(d, 'business_card'), '사업용 카드');
+    return [...byDay].map(([day, labels]) =>
+      h('div', { class: 'sx-note', 'data-note': 'report-wait' }, icon('clock'), h('div', {}, `${month} ${josa(andJoin(labels), '은')} ${day === 'tomorrow' ? '내일부터 들어와요' : `${md(day)}쯤 들어와요`}`)),
+    );
+  }
+
   function notes(d) {
     const missing = [
-      !hasPurchase(d) ? '매입' : null,
-      !known(d.sales.cardSales) ? '카드 매출' : null,
-      !d.bank.hasAccounts ? '통장' : null,
-    ].filter(Boolean);
-    const stale = d.notes.find((n) => n.kind === 'hometax_stale');
+      !hasPurchase(d) && !notArrived(d, PURCHASE_KINDS) ? '매입' : null,
+      !known(d.sales.cardSales) && !notArrived(d, ['card_sales']) ? '카드 매출' : null,
+    ].filter((x) => x && !s.sync);
+    const stale = s.sync ? null : d.notes.find((n) => n.kind === 'hometax_stale');
     const gap = d.notes.find((n) => n.kind === 'account_gap');
     const text = missing.length
-      ? `${josa(missing.join(', '), '은')} 아직 몰라요`
+      ? `${josa(andJoin(missing), '은')} 홈택스에서 받으면 보여요`
       : stale
         ? stale.lastAt ? `홈택스 자료를 받은 지 ${stale.days}일 됐어요` : '홈택스 자료를 아직 받지 않았어요'
-        : gap
-          ? `${gap.bank} ${gap.last4} 거래내역이 ${gap.coverTo ? `${md(gap.coverTo)}까지만 있어요` : '아직 없어요'}`
-          : null;
-    const out = [];
-    if (text) {
-      const needHometax = !!stale || missing.some((x) => x !== '통장');
-      out.push(
-        h(
-          'div',
-          { class: 'sx-note is-attention', 'data-note': 'report-missing' },
-          icon('warn'),
-          h('div', {}, text),
-          needHometax && !s.sync ? btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null }) : null,
-          !d.bank.hasAccounts ? btn('계좌 연결', goBank, '', { 'data-act': 'report-bank' }) : null,
-        ),
-      );
-    }
+        : null;
+    const out = s.sync ? [syncNote(s.sync)] : [];
+    if (text)
+      out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-missing' }, icon('warn'), h('div', {}, text), btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null })));
+    if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', goBank, '', { 'data-act': 'report-bank' })));
+    else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.coverTo ? `${md(gap.coverTo)}까지만 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
+    out.push(...waitNotes(d));
     if (s.saved)
       out.push(
         h(

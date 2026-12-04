@@ -94,7 +94,7 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   ok: '찾아서 아래에 정리해 뒀어요.',
   empty: '찾아봤는데 아직 기록이 없어요.',
   not_set_up: '계좌를 아직 연결하지 않아서 볼 수 없어요. 설정의 계좌 연결에서 이어 두시면 바로 보여 드릴게요.',
-  opened: '열어 드렸어요.',
+  opened: '아래 [이동]을 누르면 그 화면이 열려요.',
   amend_card_shown: '고칠 계산서를 띄워 뒀어요.',
   not_amendable: '이 계산서는 고칠 수 없어요. 이미 취소했거나 승인번호가 없는 건이에요.',
   nothing_left: '이 계산서는 남은 금액이 없어요.',
@@ -492,7 +492,8 @@ export class ChatAgent {
       ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${s.red.apply(c.cp.name, { frame: 'none' }).redacted}, 금액 ${c.amount ? '있음' : '없음'}, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'})`).join('; ')}`
       : '화면: 열린 카드 없음';
     const kst = new Date(this.now() + 9 * 3600_000);
-    return `오늘: ${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일\n${line}`;
+    const biz = new ProfileRepo(this.db).byKind('business');
+    return `오늘: ${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일\n내 사업자: ${biz?.bizNo && isValidBizNo(biz.bizNo) ? '등록됨' : '아직 없음'}\n${line}`;
   }
 
   async step(p: StepParams): Promise<StepResult> {

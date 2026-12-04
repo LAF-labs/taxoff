@@ -108,7 +108,6 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .sx-rail button svg { width: 22px; height: 22px; flex: none; }
 .sx-rail .rail-label { width: auto; height: auto; display: block; border-radius: 0; color: inherit; font-size: 12px; line-height: 14px; font-weight: 500; white-space: nowrap; letter-spacing: -0.01em; }
 .sx-rail button.is-on .rail-label { font-weight: 600; }
-.sx-rail .rail-sub { width: auto; height: auto; display: block; border-radius: 0; margin-top: -2px; font-size: 11px; line-height: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .sx-rail button.rail-update { color: var(--accent); }
 .sx-rail button.rail-update .rail-ic, .sx-rail button.rail-update:hover .rail-ic { background: var(--accent-soft); }
 .sx-rail button b { position: absolute; top: 4px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--attention); }
@@ -1283,7 +1282,7 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-list-hd h2 span { color: var(--ink-3); font-weight: 500; }
 .bank-list-sum { font-size: 18px; line-height: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bank-list .bank-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.bank-items { display: grid; max-height: calc(100vh - 290px); overflow-y: auto; }
+.bank-items { display: grid; align-content: start; max-height: calc(100vh - 290px); overflow-y: auto; }
 .bank-items-empty { padding: 16px 12px; }
 .bank-list .bank-review { gap: 0; }
 .bank-card { display: grid; gap: 14px; padding: 26px 30px; border-radius: var(--radius-xl); background: var(--surface-tint); position: sticky; top: 0; }
@@ -1617,6 +1616,9 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-first-act.is-col { flex-direction: column; align-items: flex-start; gap: 10px; }
 .rp-first-act .sx-btn-quiet { padding: 0; }
 .rp-progress { display: flex; flex-direction: column; gap: 8px; }
+.rp-sync { align-items: center; }
+.rp-sync-body { display: grid; gap: 6px; }
+.rp-sync .sx-progress > i { background: var(--accent); }
 .rp-progress .sx-progress { height: 6px; border-radius: 3px; }
 .rp-progress .sx-progress > i { background: var(--data-sale); border-radius: 3px; }
 .rp-kinds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -1760,7 +1762,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .ls-chips button.is-on { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 .ls-chips button span { opacity: 0.7; }
 .ls-tools { display: flex; gap: 8px; }
-.ls-find { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-md); background: var(--surface-tint); color: var(--ink-3); }
+.ls-tools .ls-find { flex: 1; }
+.ls-find { flex: none; min-width: 0; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-md); background: var(--surface-tint); color: var(--ink-3); }
 .ls-find:focus-within { background: var(--surface-overlay); box-shadow: var(--shadow-field); }
 .ls-find svg { width: 14px; height: 14px; flex: none; }
 .ls-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; }
