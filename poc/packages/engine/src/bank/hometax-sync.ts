@@ -110,7 +110,10 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
   const out: SyncStep[] = [];
   const earliest = addDays(addMonths(today, -FIRST_MONTHS), 1);
   for (const kind of SYNC_KINDS) {
-    const covered = records.filter((r) => r.kind === kind && r.code === null).map((r) => ({ from: r.from, to: min(r.to, finalThrough(kind, kstDayOf(r.finishedAt))) }));
+    const covered = records
+      .filter((r) => r.kind === kind && r.code === null)
+      .map((r) => ({ from: r.from, to: min(r.to, finalThrough(kind, kstDayOf(r.finishedAt))) }))
+      .filter((c) => c.from <= c.to);
     const unit = SYNC_UNIT[kind];
     const starts = new Set<string>();
     for (const gap of uncovered(covered, earliest, today)) {
