@@ -93,7 +93,7 @@ export class LockControl {
         return { ok: true, sp: b64(await this.lk.preparePass()) };
       }
       case 'lock.passCommit':
-        return { ok: await this.lk.commitPass() };
+        return { ok: await this.lk.commitPass(bytes(p.sp, 32, 32)) };
       case 'lock.passBegin':
         return { tx: b64(this.lk.passBegin()) };
       case 'lock.passOpen': {

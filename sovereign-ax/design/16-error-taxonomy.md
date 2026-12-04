@@ -53,8 +53,8 @@
 | `commit_guard` | `ledger_failed` | 가드가 원장 결과(`not_committed`·`in_doubt`)를 쓰지 못함(PR #111) | — | 저널만. 정지는 그대로 |
 | `commit` | `confirm_accepted` | 무장 구간에서 `expectConfirm` 일치 confirm 수락, 텍스트 해시 기록(V-24) | — | 저널만 |
 | `commit` | `precheck_failed` | 커밋 직전 확인(`beforeCommit`, 지금은 발급 잠금 갱신)이 답 없이 실패함. 토큰을 쓰기 전이라 버튼을 누르지 않았다(ADR-048 결정 7) | `err.commit.precheck_failed` | 핸드오프([이어서]만), 재개는 게이트 앞부터 |
-| `issue` | `locked_elsewhere` | 계정의 다른 PC가 발급 잠금을 잡고 있음. 10분까지 5초마다 스스로 다시 잡아 보고 그 뒤에 이 코드로 선다(ADR-048 결정 7, PC 2대 이상 계정) | `err.issue.locked_elsewhere` | 게이트 열지 않음, 핸드오프([이어서]만) |
-| `issue` | `lock_unavailable` | 발급 잠금 서버에 닿지 못했거나 답을 해석하지 못함(PC 2대 이상 계정). 다른 발급 경로로 넘기지 않는다 | `err.issue.lock_unavailable` | 게이트 열지 않음, 핸드오프([이어서]만) |
+| `issue` | `locked_elsewhere` | 계정의 다른 PC가 발급 잠금을 잡고 있음. 10분까지 5초마다 스스로 다시 잡아 보고 그 뒤에 이 코드로 선다(ADR-048 결정 7) | `err.issue.locked_elsewhere` | 게이트 열지 않음, 핸드오프([이어서]만) |
+| `issue` | `lock_unavailable` | 발급 잠금 서버에 닿지 못했거나 답을 해석하지 못함(기기 목록에 PC가 2대 이상인 PC. 한 대면 그 실행은 잠금 없이 지난다). 다른 발급 경로로 넘기지 않는다 | `err.issue.lock_unavailable` | 게이트 열지 않음, 핸드오프([이어서]만) |
 | `issue` | `lock_lost` | 커밋 직전 갱신에서 잠금이 만료됐거나 다른 PC로 넘어감. 토큰을 쓰기 전이라 버튼을 누르지 않았다 | `err.issue.lock_lost` | 핸드오프([이어서]만), 재개는 게이트 앞부터(잠금·기준선·승인 다시) |
 | `security` | `commit_payload_mismatch` | 커밋 요청 본문 ≠ readback 값(R-C1, 금고가 대조해 `match:false`, **보안 이벤트**) | `err.security.commit_payload_mismatch` | 요청 중단, 원장 `not_committed`, 핸드오프 |
 | `verify` | `committed` / `not_committed` / `unknown` | 조회 결과 | — | 분기 |

@@ -342,7 +342,7 @@ export class LockKeyStore {
     return new Uint8Array(hkdfSync('sha256', sp, enc.encode(await this.identity()), UNLOCK_PASS_INFO, 32));
   }
 
-  /** 새 조각으로 다음 사본을 만든다. 돌려준 Sp는 서버에 맡기고 버린다. 서버가 받은 뒤 commitPass가 쓰던 사본과 바꾼다. */
+  /** 새 조각으로 다음 사본을 만든다. 돌려준 Sp는 서버에 맡기고 버린다. 서버가 받은 뒤 commitPass(Sp)가 쓰던 사본과 바꾼다. */
   preparePass(): Promise<Uint8Array> {
     return this.preparePassFor(this.need());
   }
@@ -358,9 +358,23 @@ export class LockKeyStore {
     return sp;
   }
 
-  async commitPass(): Promise<boolean> {
+  /** 서버가 받았다고 답한 조각 Sp로 만든 다음 사본만 쓰던 사본과 바꾼다. 그 사이 다른 조각의 사본으로 바뀌었으면 바꾸지 않는다. */
+  async commitPass(sp: Uint8Array): Promise<boolean> {
     const next = await this.b.items.get(ITEM_PASS_NEXT);
     if (!next) return false;
+    const sealed = await this.b.wrapper.unwrap(next, 'lk|pass');
+    const k = await this.passKey(sp);
+    try {
+      open(k, sealed, 'lk-pass').fill(0);
+    } catch {
+      return false;
+    } finally {
+      k.fill(0);
+    }
+    return this.promoteNext(next);
+  }
+
+  private async promoteNext(next: Uint8Array): Promise<boolean> {
     await this.b.items.set(ITEM_PASS, next);
     await this.b.items.delete(ITEM_PASS_NEXT);
     await this.copyAdded('pass');
@@ -418,7 +432,7 @@ export class LockKeyStore {
     }
     let nextShare: Uint8Array;
     try {
-      if (fromNext) await this.commitPass();
+      if (fromNext && next) await this.promoteNext(next);
       await this.setPinWrong(0);
       nextShare = await this.preparePassFor(lk);
     } catch (e) {

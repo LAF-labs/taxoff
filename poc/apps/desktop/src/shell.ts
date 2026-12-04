@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, finishWipe, isOwnerless, pendingWipes, prepareLayout, type PreparedLayout } from '@sax/platform';
+import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, finishWipe, isOwnerless, ownerUnknown, pendingWipes, prepareLayout, startOver, type PreparedLayout } from '@sax/platform';
 import { keychainServiceFor } from '@sax/vault';
 import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
@@ -9,6 +9,7 @@ import { app, dialog, utilityProcess } from 'electron';
 import { childEnv } from './child-env.ts';
 import { CrashHost } from './crash-host.ts';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from './harden.ts';
+import { RemoteIdentityFile } from './remote-account.ts';
 import { productRemote } from './remote-wiring.ts';
 import { registerShellSchemes, startShell, type Shell, type UpdateWiring } from './shell-app.ts';
 
@@ -46,7 +47,9 @@ const updateWiring = (): UpdateWiring | undefined => {
 };
 const base = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
 const primary = !refused && app.requestSingleInstanceLock();
-const root = activeAppRoot(base);
+const picked = activeAppRoot(base);
+const unknownOwner = primary && ownerUnknown({ base, root: picked, known: (await new RemoteIdentityFile(appPaths(picked).userData).load())?.accountId ?? null });
+const root = unknownOwner ? startOver(base, picked) : picked;
 /** 지우기로 한 폴더와 주인 없는 지금 폴더(ADR-080 결정 6). 키체인 항목을 먼저 지우고, 다 지운 폴더만 지운다. 못 지우면 다음에 켤 때 다시 한다. */
 const wipes: Array<{ root: string; what: 'folder' | 'leftover' }> = primary ? [...pendingWipes(base).map((r) => ({ root: r, what: 'folder' as const })), ...(isOwnerless(root) ? [{ root, what: 'leftover' as const }] : [])] : [];
 const wipeKeychains = (services: string[]): Promise<Map<string, { items: number } | { error: string }>> =>
@@ -56,6 +59,8 @@ const wipeKeychains = (services: string[]): Promise<Map<string, { items: number 
     child.on('message', (m: { t?: string; results?: Array<{ service: string; items?: number; error?: string }> }) => {
       if (m?.t !== 'wiped') return;
       for (const r of m.results ?? []) out.set(r.service, typeof r.items === 'number' ? { items: r.items } : { error: String(r.error ?? 'unknown') });
+      child.kill();
+      resolve(out);
     });
     child.on('exit', () => resolve(out));
   });
@@ -82,6 +87,7 @@ if (refused) {
 } else {
   const layoutLog = new FileEventLog(prepared.paths.logs, 'main');
   for (const name of prepared.setAside) layoutLog.event('main.layout_set_aside', { name });
+  if (unknownOwner) layoutLog.event('main.profile_wipe', { step: 'unknown_owner', result: 'start_over' });
   const paths = appPaths(root);
   app.setPath('userData', paths.userData);
   app.setPath('logs', paths.logs);

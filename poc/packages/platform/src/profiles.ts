@@ -66,6 +66,19 @@ export function setProfileOwner(root: string, owner: ProfileOwner): void {
   fs.renameSync(tmp, file);
 }
 
+/** 누군가 쓰던 폴더인데 주인 계정 ID를 모른다(예전 판이 이메일로 적은 주인, 깨진 주인 파일, 주인 없이 장부가 있는 예전 base 폴더). ADR-080 결정 9. */
+export function ownerUnknown(o: { base: string | null; root: string; known: string | null }): boolean {
+  if (profileOwner(o.root) || o.known) return false;
+  return fs.existsSync(ownerFile(o.root)) || (o.root === o.base && fs.existsSync(path.join(appPaths(o.root).db, 'db.sqlite')));
+}
+
+/** PASS로 확인한 계정이 이 폴더의 주인인가(ADR-080 결정 6). 주인을 모르는 폴더는 누구 장부인지 모르니 다른 계정처럼 묻는다. */
+export function admission(o: { base: string | null; root: string; accountId: string; known: string | null }): 'owner' | 'other' | 'unknown' | 'empty' {
+  const owner = profileOwner(o.root)?.accountId ?? o.known;
+  if (owner) return owner === o.accountId ? 'owner' : 'other';
+  return ownerUnknown(o) ? 'unknown' : 'empty';
+}
+
 /** 주인도 장부도 없는 폴더. 그 폴더 이름의 키체인 항목은 예전 설치가 남긴 것이라 지켜야 할 데이터가 없다. */
 export function isOwnerless(root: string): boolean {
   return !fs.existsSync(ownerFile(root)) && !fs.existsSync(path.join(appPaths(root).db, 'db.sqlite'));
