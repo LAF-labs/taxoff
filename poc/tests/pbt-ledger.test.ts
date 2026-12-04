@@ -5,16 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import fc from 'fast-check';
-import { BankRepo, ColumnCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { BankRepo, ColumnCipher, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { BankService, type ReportResult } from '@sax/engine';
 
 const now = new Date('2026-11-16T01:00:00Z');
+const ME = syntheticBizNo(60);
 
 async function withDb<T>(f: (db: Db, profileId: string) => Promise<T> | T): Promise<T> {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-pbt-'));
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   try {
-    const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(60), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: ME, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
     return await f(db, profileId);
   } finally {
     db.close();
@@ -22,15 +23,15 @@ async function withDb<T>(f: (db: Db, profileId: string) => Promise<T> | T): Prom
   }
 }
 
-async function withLedger<T>(f: (call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>) => Promise<T>): Promise<T> {
+async function withLedger<T>(f: (call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>, db: Db) => Promise<T>): Promise<T> {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-pbt-'));
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   try {
-    const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(60), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: ME, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
     const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => now });
     const call = <R>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId, ...p }) as Promise<R>;
     await call('bank.consent', { version: '09-v1' });
-    return await f(call);
+    return await f(call, db);
   } finally {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -121,6 +122,120 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
         }),
       ),
       { numRuns: 15 },
+    );
+  });
+
+  const saleInvoice = fc.record({ total: fc.integer({ min: 1, max: 50_000_000 }), day: fc.integer({ min: 1, max: 28 }), buyer: fc.integer({ min: 61, max: 63 }), receipt: fc.constantFrom('영수', '청구', null), excluded: fc.boolean() });
+  const approvalOf = (i: number) => `20261001410000${String(10_000_000 + i).slice(-8)}00`;
+  const syncSales = (call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>, xs: Array<{ total: number; day: number; buyer: number; receipt: string | null }>) =>
+    call('bank.hometaxSync', {
+      kind: 'sale_invoice', trigger: 'unlock', from: '2026-09-01', to: '2026-11-16',
+      rows: xs.map((x, i) => ({ approvalNo: approvalOf(i), writtenOn: `2026-10-${String(x.day).padStart(2, '0')}`, supplierBizNo: ME, buyerBizNo: syntheticBizNo(x.buyer), buyerName: `거래처${x.buyer}`, total: x.total, tax: Math.round(x.total / 11), receipt: x.receipt })),
+    });
+
+  it('받을 돈에서 뺀 세금계산서도 매출과 부가세에는 그대로 들고, 남은 받을 돈에서만 빠진다(#54)', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(saleInvoice, { minLength: 1, maxLength: 6 }), async (xs) =>
+        withLedger(async (call, db) => {
+          await syncSales(call, xs.map((x) => ({ ...x, receipt: '청구' })));
+          const before = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          for (const [i, x] of xs.entries()) {
+            if (!x.excluded) continue;
+            const receivableId = db.prepare('SELECT id FROM receivables WHERE approval_no = ?').pluck().get(approvalOf(i));
+            await call('bank.exclude', { receivableId, reason: '받지 않기로 함' });
+          }
+          const after = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          assert.deepEqual([after.sales.invoices, after.vat.sale, after.partners.sale.total], [before.sales.invoices, before.vat.sale, before.partners.sale.total]);
+          assert.equal(after.receivable.left, xs.reduce((s, x) => s + (x.excluded ? 0 : x.total), 0));
+        }),
+      ),
+      { numRuns: 20 },
+    );
+  });
+
+  it('영수 세금계산서는 이미 받은 돈이라 남은 받을 돈에 들지 않는다(#56)', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(saleInvoice, { minLength: 1, maxLength: 6 }), async (xs) =>
+        withLedger(async (call) => {
+          await syncSales(call, xs);
+          const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          assert.equal(r.receivable.left, xs.reduce((s, x) => s + (x.receipt === '영수' ? 0 : x.total), 0));
+          assert.equal(r.sales.invoices.amount, xs.reduce((s, x) => s + x.total, 0));
+        }),
+      ),
+      { numRuns: 20 },
+    );
+  });
+
+  it('앱 장부에서 온 줄과 홈택스 목록의 같은 장은 어느 쪽이 먼저 와도 한 줄이다(#106)', async () => {
+    const issue = fc.record({ buyer: fc.integer({ min: 61, max: 62 }), day: fc.constantFrom('2026-10-02', '2026-10-03'), total: fc.constantFrom(110_000, 220_000), ledgerFirst: fc.boolean() });
+    await fc.assert(
+      fc.asyncProperty(fc.array(issue, { minLength: 1, maxLength: 6 }), async (xs) =>
+        withDb((db, profileId) => {
+          const repo = new BankRepo(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)));
+          const at = now.toISOString();
+          const common = (x: (typeof xs)[number]) => ({ kind: 'sale' as const, counterpartyId: null, cpBizNo: syntheticBizNo(x.buyer), cpName: null, cpRep: null, item: null, writtenOn: x.day, supply: null, tax: null, total: x.total });
+          const ledger = (x: (typeof xs)[number], i: number) => repo.upsertReceivable(profileId, { ...common(x), approvalNo: null, runId: `run-${i}`, from: 'ledger' }, at);
+          const hometax = (x: (typeof xs)[number], i: number) => repo.upsertReceivable(profileId, { ...common(x), approvalNo: approvalOf(i), from: 'hometax' }, at);
+          xs.forEach((x, i) => x.ledgerFirst && ledger(x, i));
+          xs.forEach((x, i) => hometax(x, i));
+          xs.forEach((x, i) => !x.ledgerFirst && ledger(x, i));
+          assert.equal(db.prepare('SELECT count(*) FROM receivables').pluck().get(), xs.length);
+        }),
+      ),
+      { numRuns: 25 },
+    );
+  });
+
+  it('어느 길로 넣어도 내 사업자번호는 거래처가 되지 않는다(#26)', async () => {
+    const entry = fc.record({ own: fc.boolean(), n: fc.integer({ min: 61, max: 69 }), dashed: fc.boolean() });
+    await fc.assert(
+      fc.asyncProperty(fc.array(entry, { minLength: 1, maxLength: 5 }), async (xs) =>
+        withDb((db) => {
+          const cps = new CounterpartyRepo(db);
+          for (const x of xs) {
+            const digits = x.own ? ME : syntheticBizNo(x.n);
+            const bizNo = x.dashed ? `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}` : digits;
+            try {
+              cps.create({ name: '거래처', bizNo });
+            } catch {
+              continue;
+            }
+          }
+          assert.equal(db.prepare('SELECT count(*) FROM counterparties WHERE replace(biz_no, \'-\', \'\') = ?').pluck().get(ME), 0);
+        }),
+      ),
+      { numRuns: 15 },
+    );
+  });
+
+  it('승인번호 끝 일련번호에 영문이 섞여도 세금계산서 목록을 받는다(#69)', async () => {
+    const serial = fc.stringMatching(/^[0-9A-Z]{8}$/);
+    await fc.assert(
+      fc.asyncProperty(fc.uniqueArray(serial, { minLength: 1, maxLength: 5 }), async (serials) =>
+        withLedger(async (call) => {
+          const rows = serials.map((x, i) => ({ approvalNo: `2026100341000000${x}`, writtenOn: '2026-10-03', supplierBizNo: ME, buyerBizNo: syntheticBizNo(61), buyerName: '거래처61', total: 110_000 * (i + 1) }));
+          const r = await call<{ created: number }>('bank.hometaxSync', { kind: 'sale_invoice', trigger: 'unlock', from: '2026-09-01', to: '2026-11-16', rows });
+          assert.equal(r.created, serials.length);
+        }),
+      ),
+      { numRuns: 15 },
+    );
+  });
+
+  it('카드 매출자료는 받은 회차의 같은 달 같은 카드사 줄을 더하고, 판매대행 자료가 오기 전 달은 일부로 둔다(#94)', async () => {
+    const row = fc.record({ issuer: fc.constantFrom('신한', '국민'), amount: fc.integer({ min: 0, max: 3_000_000 }), count: fc.integer({ min: 0, max: 30 }) });
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.array(row, { maxLength: 4 }), { minLength: 1, maxLength: 3 }), async (batches) =>
+        withLedger(async (call) => {
+          for (const rows of batches) await call('bank.hometaxSync', { kind: 'card_sales', trigger: 'unlock', from: '2026-10-01', to: '2026-11-16', rows: rows.map((r) => ({ month: '2026-10', ...r })) });
+          const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
+          const want = batches.at(-1)!.reduce((s, x) => s + x.amount, 0);
+          if (batches.at(-1)!.length) assert.equal(r.sales.cardSales.amount, want);
+          if (r.sales.cardSales.amount !== null) assert.equal(r.sales.cardSales.partial, true);
+        }),
+      ),
+      { numRuns: 20 },
     );
   });
 });
