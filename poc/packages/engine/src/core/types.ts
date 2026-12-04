@@ -155,12 +155,6 @@ export type Step =
 export type StepType = Step['type'];
 export type StepOf<T extends StepType> = Extract<Step, { type: T }>;
 
-export const STEP_TYPES = [
-  'goto', 'click', 'fill', 'select', 'press', 'wait', 'assert', 'extract', 'decide', 'checkpoint', 'readback', 'gate', 'human',
-  'human_commit', 'secret_fill', 'sign', 'submit', 'verify', 'capture', 'save_pdf', 'send_email', 'branch', 'repeat', 'handoff', 'end', 'pick',
-  'upload', 'grid_check', 'report_sync',
-] as const satisfies readonly StepType[];
-
 export interface InputDecl {
   type: 'counterparty' | 'amounts' | 'line_items' | 'date' | 'email' | 'enum' | 'string' | 'number' | 'boolean' | 'secret_ref' | 'invoice_rows' | 'party' | 'report_plan';
   required?: boolean;

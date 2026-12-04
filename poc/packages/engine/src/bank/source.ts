@@ -1,9 +1,3 @@
-
-export type TxnSourceKind = 'file' | 'auto';
-
-/** 계좌의 원천 연결 상태: 파일만 / 자동 연결됨 / 자동 오류 */
-export type SourceLinkState = 'file_only' | 'auto_connected' | 'auto_error';
-
 /** 원천에 넘기는 계좌. number는 계좌번호 전체(숫자만): 자동 조회 요청에 필요하다. 로그·이벤트에 쓰지 않는다. 로그인 정보(connectedId 등)는 원천이 금고에서 따로 갖는다 */
 export interface SourceAccount {
   id: string;

@@ -1,7 +1,5 @@
 import { GATEWAY_ORIGIN, GATEWAY_PATHS } from '@sax/net';
 
-export type GwAuthRequest = { t: 'gw.auth'; id: number; htm: string; htu: string } | { t: 'gw.auth.invalidate' };
-
 export type GwAuthCode = 'auth.denied' | 'auth.bad_request' | 'account.signed_out' | 'account.scope_unavailable' | 'auth.unavailable' | 'consent.model_declined';
 
 export type GwAuthResult = { t: 'gw.auth.result'; id: number; headers: { authorization: string; dpop: string } } | { t: 'gw.auth.result'; id: number; code: GwAuthCode };

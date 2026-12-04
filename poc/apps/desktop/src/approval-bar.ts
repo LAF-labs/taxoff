@@ -442,16 +442,6 @@ export class ApprovalBar extends EventEmitter {
     void this.render(this.liveMode(), null);
   }
 
-  private pointerOn(k: 'approve' | 'stop'): boolean {
-    if (this.win.isDestroyed()) return false;
-    const p = screen.getCursorScreenPoint();
-    const c = this.win.getContentBounds();
-    const t = this.targets[k];
-    const x = p.x - c.x - this.bounds.x;
-    const y = p.y - c.y - this.bounds.y;
-    return x >= t.x && x < t.x + t.width && y >= t.y && y < t.y + t.height;
-  }
-
   private onMouse(m: Electron.MouseInputEvent): void {
     const ev = { type: m.type, x: m.x, y: m.y, button: m.button };
     if (!this.req || !this.onScreen) return this.gate.track(ev);
