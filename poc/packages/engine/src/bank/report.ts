@@ -153,6 +153,8 @@ export interface ReportResult {
   hometaxAt: string | null;
   notes: ReportNote[];
   arrivals: ReportArrival[];
+  /** 홈택스 자료를 받은 가장 앞 달(YYYY-MM). 받은 적이 없으면 null. 화면은 이 달 앞으로 넘기지 않는다 */
+  since: string | null;
 }
 
 export interface ReportInput extends Omit<CfInput, 'month'> {
@@ -204,6 +206,7 @@ const cardSalesLine = (a: Array<CashFlowMonth['accrual']>): Line => {
   return { amount: l.amount, partial: l.partial || (l.amount !== null && a.some((x) => !x.cardSalesKnown)) };
 };
 const totalOf = (lines: Line[], strict: Line[]): Line => {
+  if (strict.every((l) => l.amount === null) && lines.every((l) => !l.amount)) return { amount: null, partial: false };
   const amount = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
   return { amount, partial: strict.some((l) => l.amount === null || l.partial) };
 };
@@ -576,6 +579,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now),
+    since: [...(input.hometax ?? []), ...input.cardRanges].map((r) => r.from).sort()[0]?.slice(0, 7) ?? null,
   };
 }
 
