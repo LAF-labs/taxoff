@@ -23,16 +23,6 @@ export const ESCALATION: readonly RungCost[] = [
 /** 같은 실행의 L1 decide(안전 판정, ~typesafe/jev-latest decisions, 입력 약 3,100토큰 × $0.042/M ≈ 0.18원) 호출당 원. 일 한도를 넘어도 안전 판정은 간다(PR #384). */
 export const DECIDE_KRW = 0.18;
 
-/** 저널 이벤트 → 칸(예행 보고서의 추정 금액). */
-export const COST_EVENTS: Readonly<Record<string, string>> = {
-  'locate.decision_asked': 'pick',
-  'locate.asked': 'locate',
-  'judge.applied': 'judge',
-  'judge.dialog': 'judge',
-  'agent.action': 'agent',
-  'computer_use.action': 'vision',
-};
-
 /** 저널 이벤트 수로 이 실행의 AI 비용(원, 추정). */
 export function estimateKrw(counts: Readonly<Record<string, number>>): number {
   let krw = (counts.decide ?? 0) * DECIDE_KRW;

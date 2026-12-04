@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import {
-  accountRefreshItem, accountRefreshKekItem, HumanSecretVault, MemoryItemStore, MemoryWrapper, MockHello, scanDir, UnavailableHello,
+  accountRefreshItem, accountRefreshKekItem, HumanSecretVault, MemoryItemStore, MemoryWrapper, scanDir,
   type KeychainBackend,
 } from '@sax/vault';
 import { startHarness, type Harness } from './harness.ts';
@@ -31,12 +31,17 @@ const T1 = tok('A');
 const T2 = tok('B');
 const T3 = tok('C');
 
-function setup(opts: { wrapper?: MemoryWrapper; hello?: boolean } = {}) {
+/** pin: 가입을 마친 PC(PIN이 있어 잠글 수 있다). */
+async function setup(opts: { wrapper?: MemoryWrapper; pin?: boolean } = {}) {
   const log = new Log();
   const items = new FlakyItems();
-  const backend: KeychainBackend = { items, wrapper: opts.wrapper ?? new MemoryWrapper(), hello: opts.hello ? new MockHello() : new UnavailableHello() };
+  const backend: KeychainBackend = { items, wrapper: opts.wrapper ?? new MemoryWrapper() };
   const v = new HumanSecretVault({ backend, log });
   v.lock.reportIdle(0);
+  if (opts.pin) {
+    await v.ready();
+    await v.lk.setPin('123456');
+  }
   return { v, a: v.account, items, log, backend };
 }
 
@@ -44,14 +49,14 @@ const dataKeys = (items: MemoryItemStore) => [...items.items.keys()].filter((k) 
 
 describe('계정 갱신 토큰: 읽기·쓰기·지우기', () => {
   it('없으면 missing, 쓰면 같은 값을 읽는다', async () => {
-    const { a } = setup();
+    const { a } = await setup();
     assert.deepEqual(await a.read(), { ok: false, reason: 'missing' });
     assert.deepEqual(await a.write(T1), { ok: true });
     assert.deepEqual(await a.read(), { ok: true, token: T1 });
   });
 
   it('회전 쓰기: 새 값을 다른 칸에 쓰고 옛 칸을 지운다(칸 하나만 남는다)', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     assert.deepEqual(dataKeys(items), [accountRefreshItem('a')]);
     await a.write(T2);
@@ -63,13 +68,13 @@ describe('계정 갱신 토큰: 읽기·쓰기·지우기', () => {
   });
 
   it('키체인에는 암호문만 있다(토큰 평문 없음)', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     for (const [, val] of items.items) assert.doesNotMatch(Buffer.from(val).toString('latin1'), /sxa1\./);
   });
 
   it('토큰 모양이 틀리면 bad_params로 받지 않고, 오류에 값이 없다', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     for (const bad of ['', 'sxa1.short', `sxa2.${'A'.repeat(43)}`, `${T1}x`, `${T1}\n`, 123 as unknown as string, `sxa1.${'+'.repeat(43)}`]) {
       await assert.rejects(a.write(bad), (e: Error) => e.message === 'bad_params');
     }
@@ -77,7 +82,7 @@ describe('계정 갱신 토큰: 읽기·쓰기·지우기', () => {
   });
 
   it('지우기: 두 칸·KEK를 모두 지우고, 없으면 false', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     assert.equal(await a.forget(), false);
     await a.write(T1);
     assert.equal(await a.forget(), true);
@@ -86,7 +91,7 @@ describe('계정 갱신 토큰: 읽기·쓰기·지우기', () => {
   });
 
   it('동시에 와도 하나씩 처리한다(마지막 쓰기가 남는다)', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await Promise.all([a.write(T1), a.write(T2), a.write(T3)]);
     assert.deepEqual(await a.read(), { ok: true, token: T3 });
     assert.equal(dataKeys(items).length, 1);
@@ -95,7 +100,7 @@ describe('계정 갱신 토큰: 읽기·쓰기·지우기', () => {
 
 describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   it('새 칸 암호문 쓰기가 실패하면 옛 값이 남고 반쯤 쓴 칸은 지운다', async () => {
-    const { a, items, log } = setup();
+    const { a, items, log } = await setup();
     await a.write(T1);
     items.failSet = (n) => n === accountRefreshItem('b');
     assert.deepEqual(await a.write(T2), { ok: false, reason: 'write_failed' });
@@ -108,7 +113,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   });
 
   it('새 칸 KEK 쓰기가 실패해도 옛 값이 남는다', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     items.failSet = (n) => n === accountRefreshKekItem('b');
     assert.deepEqual(await a.write(T2), { ok: false, reason: 'write_failed' });
@@ -117,7 +122,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
 
   it('기기 결박 래핑이 안 되면(네이티브 헬퍼 없음) 쓰지 않고 옛 값이 남는다', async () => {
     const w = new MemoryWrapper();
-    const { a } = setup({ wrapper: w });
+    const { a } = await setup({ wrapper: w });
     await a.write(T1);
     const wrap = w.wrap.bind(w);
     w.wrap = async () => {
@@ -129,7 +134,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   });
 
   it('되읽은 값이 다르면(쓰기가 조용히 깨짐) 실패로 보고 옛 값이 남는다', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     const set = items.set.bind(items);
     items.set = async (n, v) => set(n, n === accountRefreshItem('b') ? Uint8Array.from(v).map((x, i) => (i === v.length - 1 ? x ^ 1 : x)) : v);
@@ -139,7 +144,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   });
 
   it('옛 칸을 지우다 끊기면 두 칸이 남아도 세대가 큰 새 값을 읽고, 다음 쓰기가 정리한다', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     items.failDelete = (n) => n === accountRefreshItem('a');
     assert.deepEqual(await a.write(T2), { ok: true });
@@ -152,13 +157,13 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   });
 
   it('다른 기기(다른 래핑 키)로 옮긴 항목은 kek_unavailable, 깨진 암호문은 corrupt', async () => {
-    const one = setup();
+    const one = await setup();
     await one.a.write(T1);
-    const moved = setup({ wrapper: MemoryWrapper.otherDevice() });
+    const moved = await setup({ wrapper: MemoryWrapper.otherDevice() });
     for (const [k, v] of one.items.items) moved.items.items.set(k, v);
     assert.deepEqual(await moved.a.read(), { ok: false, reason: 'kek_unavailable' });
 
-    const { a, items, log } = setup();
+    const { a, items, log } = await setup();
     await a.write(T1);
     const blob = items.items.get(accountRefreshItem('a'))!;
     blob[blob.length - 1]! ^= 1;
@@ -169,7 +174,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
   });
 
   it('칸 자리를 바꿔 붙인 항목(a의 암호문을 b에)은 풀리지 않는다', async () => {
-    const { a, items } = setup();
+    const { a, items } = await setup();
     await a.write(T1);
     items.items.set(accountRefreshItem('b'), items.items.get(accountRefreshItem('a'))!);
     items.items.set(accountRefreshKekItem('b'), items.items.get(accountRefreshKekItem('a'))!);
@@ -180,7 +185,7 @@ describe('계정 갱신 토큰: 회전 쓰기는 원자적이다', () => {
 
 describe('계정 갱신 토큰: 금고 잠금과 상관없다(ADR-061 결정 5)', () => {
   it('금고가 잠겨 있어도 읽고 쓴다: 잠긴 PC도 계정 연결과 폰의 답을 받는다', async () => {
-    const { v, a } = setup({ hello: true });
+    const { v, a } = await setup({ pin: true });
     await v.ready();
     await a.write(T1);
     v.lock.sessionEvent('lock-screen');
@@ -192,7 +197,7 @@ describe('계정 갱신 토큰: 금고 잠금과 상관없다(ADR-061 결정 5)'
   });
 
   it('다시 켜서 잠긴 채여도 읽는다', async () => {
-    const { v, a, backend } = setup({ hello: true });
+    const { v, a, backend } = await setup({ pin: true });
     await v.ready();
     await a.write(T1);
     const v2 = new HumanSecretVault({ backend, log: new Log() });
@@ -204,7 +209,7 @@ describe('계정 갱신 토큰: 금고 잠금과 상관없다(ADR-061 결정 5)'
 
 describe('계정 갱신 토큰: 사이트 비밀과 따로다', () => {
   it('secret.list에 나오지 않고, 사이트 비밀 삭제와 섞이지 않는다', async () => {
-    const { v, a } = setup({ hello: true });
+    const { v, a } = await setup({ pin: true });
     await v.store('portal_password', 'business', [{ field: 'pw', bytes: new TextEncoder().encode('TEST-PW-site01') }], { version: 't06-v1' });
     await a.write(T1);
     assert.deepEqual((await v.list()).map((s) => s.kind), ['portal_password']);
@@ -218,7 +223,7 @@ describe('계정 갱신 토큰: 사이트 비밀과 따로다', () => {
 
 describe('계정 갱신 토큰: 로그는 이벤트 이름만', () => {
   it('쓰기·지우기·실패 로그에 필드가 없다(값·길이·해시 없음)', async () => {
-    const { a, items, log } = setup();
+    const { a, items, log } = await setup();
     await a.write(T1);
     await a.read();
     items.failSet = (n) => n.startsWith('account/');

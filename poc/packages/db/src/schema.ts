@@ -605,4 +605,11 @@ CREATE TABLE chat_messages (
 );
 `,
   },
+  {
+    version: 27,
+    name: 'bank_txns_account_day',
+    sql: `
+CREATE INDEX ix_bank_txns_account_day ON bank_txns(account_id, day);
+`,
+  },
 ];

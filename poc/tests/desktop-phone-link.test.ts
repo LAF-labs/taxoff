@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
-  CAP, MemoryRelay, b64, deriveShareKey, deriveShareSignSeed, ed25519Public, makeShareKeyBody, randomBytes, readShareKeyBody, enqueueCash, flushOutbox, fromB64, hpkeOpen, makeCashEntry, makeReceiptOffer, monotonicClock, newFileKey, openMobileSession, openOutboxFile,
+  CAP, MemoryRelay, b64, enqueueCash, flushOutbox, fromB64, hpkeOpen, makeCashEntry, makeReceiptOffer, monotonicClock, newFileKey, openMobileSession, openOutboxFile,
   queueOutbox, sealOutboxFile, sha256Hash, toHex, verifyQBundle, x25519Keygen,
-  type Link, type OuterEnv, type OutboxItem, type OutboxStore, type RelayLink, type ShareKeyBody,
+  type Link, type OuterEnv, type OutboxItem, type OutboxStore, type RelayLink,
 } from '@sax/remote';
 import { LIVE_BACKOFF, PhoneLink, PhoneStore, packTok, unpackTok, type PhoneLinkOptions, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { closeAction, shouldStartPhones, shouldStayAwake, StayAwake } from '../apps/desktop/src/phone-presence.ts';
@@ -119,7 +119,6 @@ async function world(o: { mailboxKeepsPeer?: boolean } = {}) {
       queue: (id) => queueOf(id),
       receiver: () => phoneReceiver(eng.rpc),
       deleteMailbox: async (id) => void deleted.push(b64(id)),
-      deviceListVersion: () => 2,
       appVersion: 'test',
       pollMs: { live: 60_000, idle: 60_000 },
       ...over,
@@ -328,67 +327,6 @@ describe('PC 폰 수신(phone-link)', () => {
     await until(() => links.length === 2);
     assert.equal(links[1]!.closed, false);
     link.stop();
-  });
-
-  it('계정 공유 기록 열쇠(share.key): 폰이 share.v1을 알린 세션에만 주고, 세대가 오르면 연결된 폰에 다시 준다', async () => {
-    const rk = randomBytes(32);
-    let epochs = 1;
-    let allow = true;
-    const body = () => makeShareKeyBody({ signPub: ed25519Public(deriveShareSignSeed(rk)), keys: Array.from({ length: epochs }, (_, e) => deriveShareKey(rk, e)) });
-    const setup = async (give: boolean, caps: string[]) => {
-      const x = await world();
-      const asked: string[] = [];
-      const logs: Array<Record<string, unknown>> = [];
-      const link = x.mk(true, {
-        ...(give ? { shareKeys: async (deviceId: string) => (asked.push(deviceId), allow ? body() : null) } : {}),
-        log: (n, d) => void (n === 'main.phone_live' && d?.step === 'share_key' && logs.push(d)),
-      });
-      await link.start();
-      await link.add(x.pc);
-      await until(() => link.list().length === 1);
-      await new Promise((r) => setTimeout(r, 20));
-      const phLink = await x.relay.joinMailbox(fromB64(x.phone.mbxId), { read: fromB64(x.phone.tokRead), write: fromB64(x.phone.tokWrite) }, 'mobile');
-      const sess = await openMobileSession(phLink, {
-        pairId: x.phone.pairId, noise: x.w.phone.keys.noise, desktopStatic: x.phone.desktopStatic, nextTimestamp: monotonicClock(0),
-        hello: { appVersion: 'm', deviceListVersion: 2, capabilities: caps },
-      });
-      assert.ok(sess, '세션');
-      await until(() => link.list()[0]!.online);
-      const end = () => {
-        sess.channel.close();
-        phLink.close();
-        link.stop();
-      };
-      return { x, link, sess, asked, logs, end };
-    };
-    const oldApp = await setup(true, [CAP.receipt, CAP.cash]);
-    assert.ok(oldApp.sess.peerHello.capabilities.includes(CAP.share));
-    assert.equal(await oldApp.sess.channel.recv(150), null);
-    assert.deepEqual([oldApp.asked, await oldApp.link.pushShareKeys(), oldApp.logs], [[], 0, []]);
-    oldApp.end();
-    const plain = await setup(false, [CAP.share]);
-    assert.ok(!plain.sess.peerHello.capabilities.includes(CAP.share));
-    assert.equal(await plain.sess.channel.recv(150), null);
-    plain.end();
-    const a = await setup(true, [CAP.receipt, CAP.cash, CAP.share]);
-    const first = await a.sess.channel.recv(2000);
-    assert.equal(first?.type, 'share.key');
-    const have = readShareKeyBody(first!.body as ShareKeyBody);
-    assert.ok(have && have.keys.length === 1);
-    assert.deepEqual(have.keys[0], deriveShareKey(rk, 0));
-    assert.deepEqual(a.asked, [a.x.pc.phone.deviceId]);
-    epochs = 2;
-    assert.equal(await a.link.pushShareKeys(), 1);
-    const second = await a.sess.channel.recv(2000);
-    assert.equal(readShareKeyBody(second!.body as ShareKeyBody, have)?.keys.length, 2);
-    allow = false;
-    assert.equal(await a.link.pushShareKeys(), 0);
-    assert.equal(await a.sess.channel.recv(150), null);
-    assert.equal(a.sess.channel.closed, false);
-    assert.deepEqual(a.logs.map((d) => [d.result, d.epochs]), [['sent', 1], ['sent', 2], ['none', undefined]]);
-    assert.ok(!JSON.stringify(a.logs).includes(a.x.pc.phone.deviceId), '로그에 기기 id 없음');
-    a.end();
-    assert.equal(await a.link.pushShareKeys(), 0, '멈춘 뒤에는 보내지 않는다');
   });
 
   it('폰이 세션을 닫고 나갔다 다시 와도(60초마다 동기화) 새 세션을 받는다. 닫기 없이 사라졌다 와도 같다(2026-11-18 실기기: 첫 세션만 "PC 켜짐")', async () => {

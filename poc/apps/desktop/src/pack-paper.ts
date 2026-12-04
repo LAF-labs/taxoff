@@ -53,7 +53,7 @@ export async function addPaper(o: {
   const format = sniffPaper(o.bytes);
   if (!format) throw new Error('bad_format');
   // readPaper는 원시값(엔진, 낱말 수, ms, 찾음)만 남긴다
-  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, log: o.log as (n: string, d: Record<string, unknown>) => void }).catch((e: unknown) => {
+  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, log: o.log }).catch((e: unknown) => {
     o.log('pack.paper_read', { result: 'failed', code: String((e as { code?: unknown }).code ?? (e as Error).message ?? 'failed').slice(0, 40) });
     return null;
   });

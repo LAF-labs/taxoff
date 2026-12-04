@@ -33,20 +33,15 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'browser.place',
     'screen.start', 'screen.stop', 'screen.input',
     'session.event', 'session.idle',
-    'lock.state', 'lock.identity', 'lock.openLocal', 'lock.setLocal', 'lock.now', 'lock.reset',
-    'lock.phoneRequest', 'lock.phoneAnswer', 'lock.addPhone', 'lock.removePhone',
-    'lock.emailShare', 'lock.emailCommit', 'lock.emailClear', 'lock.emailBegin', 'lock.emailOpen',
-    'lock.recoveryBegin', 'lock.recoveryCommit', 'lock.recoveryArm',
+    'lock.state', 'lock.identity', 'lock.now',
     'lock.pinArm', 'lock.passShare', 'lock.passCommit', 'lock.passBegin', 'lock.passOpen',
     'secret.list', 'secret.has', 'secret.forget',
     'npki.list',
     'codef.windowClosed',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',
-    'crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.signAik', 'crypto.hpkeOpen',
-    'crypto.linkKey', 'crypto.rkSeal', 'crypto.rkImport',
-    'crypto.shareKey', 'crypto.signShare',
+    'crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen',
   ],
-  secretInput: ['secret.provide', 'secret.store', 'recovery.show', 'recovery.done', 'recovery.enter', 'pin.enter', 'pin.create'],
+  secretInput: ['secret.provide', 'secret.store', 'pin.enter', 'pin.again', 'pin.create'],
   browser: [],
 };
 
@@ -121,14 +116,12 @@ export type StoreBind = {
 export type CodefBind = { mode: 'codef'; reqId: string; scope: ProfileScope; field?: 'cert' | 'account' };
 
 /**
- * 잠금 금고 창 결속(ADR-061 결정 7, 8, ADR-080 결정 2). 복구 코드와 PIN은 이 창에서만 오가고 main과 본체 렌더러는 보지 못한다.
- * - recovery_show: lock.recoveryBegin이 준 reqId. 창은 recovery.show로 코드를 받고 [다 적었어요]에 recovery.done을 보낸다.
- * - recovery_enter: lock.recoveryArm이 준 reqId. 창은 recovery.enter{code}를 보내고, 맞으면 금고가 열린다.
+ * PIN 금고 창 결속(ADR-080 결정 2). PIN은 이 창에서만 오가고 main과 본체 렌더러는 보지 못한다.
  * - pin_enter: lock.pinArm이 준 reqId. 창은 pin.enter{pin}을 보내고, 맞으면 금고가 열린다. 틀리면 남은 횟수를 받는다.
- * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 pin.create{pin, again}을 보낸다.
+ * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 첫 6자리 뒤 pin.again을, 두 번째 뒤 pin.create{pin, again}을 보낸다.
  */
-export type LockWindowBind = { mode: 'recovery_show' | 'recovery_enter' | 'pin_enter' | 'pin_create'; reqId: string };
-export const LOCK_WINDOW_MODES = ['recovery_show', 'recovery_enter', 'pin_enter', 'pin_create'] as const;
+export type LockWindowBind = { mode: 'pin_enter' | 'pin_create'; reqId: string };
+export const LOCK_WINDOW_MODES = ['pin_enter', 'pin_create'] as const;
 export const LOCK_WINDOW_REQ_ID_RE = /^[0-9a-f]{32}$/;
 
 export type SecretInputBind = OneShotBind | StoreBind | CodefBind | LockWindowBind;
@@ -393,30 +386,19 @@ export function commitExpectedHash(values: Record<string, string>, bodyFieldMap:
 export const VD_PURPOSES = ['SAX-qbundle-v1', 'SAX-ckpt-v1', 'SAX-docrec-v1', 'SAX-consent-v1', 'SAX-dpop-v1', 'SAX-rotate-v1', 'SAX-kv-v1'] as const;
 export type VdPurpose = (typeof VD_PURPOSES)[number];
 
-/**
- * AIK(계정 신원 키, Ed25519) 서명 용도 허용 목록(D08 §2.1). 서명 대상은 `utf8(purpose) ‖ msg`이고 구분 바이트가 없다.
- * msg는 호출자가 만든 대상 객체의 JCS 바이트다(금고는 바이트만 서명한다, schemas/SIGNING.md §8).
- * 서버가 검증하는 것은 acct-op·devlist·revoke·cert이고, aik-rotate·kek은 Phase 1 서버 미사용이다.
- * AIK는 RK에서 HKDF("aik")로 파생하고 개인키는 금고 밖으로 나가지 않는다.
- * Phase 1 잔여 위험: 매 호출 사용자 존재 확인(Hello)과 trigger=daemon 거부는 Phase 2다(C-22, D05 §5.1).
- */
-export const AIK_PURPOSES = ['SAX-devlist-v1', 'SAX-revoke-v1', 'SAX-cert-v1', 'SAX-aik-rotate-v1', 'SAX-kek-v1', 'SAX-acct-op-v1'] as const;
-export type AikPurpose = (typeof AIK_PURPOSES)[number];
-
 /** Noise DH 문맥(D08 §4·§5). */
 export const NOISE_CONTEXTS = ['SAX-pair-v1', 'SAX-session-v1'] as const;
 export type NoiseContext = (typeof NOISE_CONTEXTS)[number];
 
 /**
  * crypto.publicKeys 결과: 공개키만(32B). Sd=Noise 정적키(X25519), Vd=서명(Ed25519), Qd=우편함 HPKE(X25519),
- * Kv=금고 비밀 봉인(X25519), aik=계정 신원 키(Ed25519, RK 파생).
+ * Kv=금고 비밀 봉인(X25519).
  */
 export interface VaultPublicKeys {
   noiseStatic: Uint8Array;
   vd: Uint8Array;
   qd: Uint8Array;
   kv: Uint8Array;
-  aik: Uint8Array;
 }
 
 /**
@@ -431,10 +413,6 @@ export interface SignVdParams {
   purpose: VdPurpose;
   msg: Uint8Array;
 }
-export interface SignAikParams {
-  purpose: AikPurpose;
-  msg: Uint8Array;
-}
 /** crypto.* 서명·DH·개봉 입력 상한(바이트). */
 export const CRYPTO_MSG_MAX = 65_536;
 /**
@@ -447,59 +425,6 @@ export interface HpkeOpenParams {
   info: 'SAX-env-v1';
   aad: Uint8Array;
 }
-
-/** RK 봉인 HPKE info(D08 §2.1). @sax/remote CTX.pclinkRk와 같은 글자다. */
-export const RK_LINK_INFO = 'SAX-pclink-rk-v1';
-/**
- * 계정 열쇠 맡기기의 HPKE info(ADR-050). 쓰던 PC가 계정 서비스의 보관 키로 봉인해 맡기고(rkSeal),
- * 새 PC가 계정 서비스가 다시 봉인해 준 것을 받는다(rkImport). 쓰던 PC끼리 넘기는 봉인문과 섞이지 않게 글자를 달리한다.
- */
-export const RK_ESCROW_INFO = 'SAX-rk-escrow-v1';
-export type RkInfo = typeof RK_LINK_INFO | typeof RK_ESCROW_INFO;
-/** crypto.rkSeal 상한: 금고 프로세스가 떠 있는 동안 24시간에 3번(새 PC는 계정당 2대까지 더 붙는다). */
-export const RK_SEALS_PER_DAY = 3;
-/**
- * crypto.rkSeal [쓰던 PC]: RK를 새 PC의 넘겨받기 키(Hx)로 HPKE 봉인한다(hpkeOpen과 같은 스위트). 결과 {enc 32B, ct 48B}.
- * aad는 두 PC가 같은 값을 봤다는 대조 해시(32B)라서 다른 신청에 끼워 넣을 수 없다. 6자리 확인은 main이 한다(금고는 모른다).
- */
-export interface RkSealParams {
-  recipient: Uint8Array;
-  info: RkInfo;
-  aad: Uint8Array;
-}
-/**
- * crypto.rkImport [새 PC]: crypto.linkKey로 만든 넘겨받기 키로 봉인문을 열고, 연 RK에서 나온 AIK 공개키가 aikPub와 같을 때만
- * 계정 루트 키를 바꾼다. 쓰던 RK는 보관 항목(account/rk-prev-<시각>)으로 옮긴다. 결과 {aik 32B}. 넘겨받기 키는 한 번 쓰면 지운다.
- */
-export interface RkImportParams {
-  enc: Uint8Array;
-  ct: Uint8Array;
-  info: RkInfo;
-  aad: Uint8Array;
-  aikPub: Uint8Array;
-}
-
-/** K_share(e)의 HKDF info 머리(@sax/remote shareKeyInfo와 같은 글자다). 뒤에 세대(십진수)가 붙는다. */
-export const SHARE_KEY_INFO_PREFIX = 'share/v1/';
-/** Ws 시드의 HKDF info(@sax/remote SHARE_SIGN_INFO와 같은 글자다). */
-export const SHARE_SIGN_INFO = 'share/sig/v1';
-/** Ws 서명 컨텍스트(@sax/remote CTX.share와 같은 글자다). 서명 입력은 utf8(컨텍스트) ‖ msg. */
-export const SHARE_SIGN_CONTEXT = 'SAX-share-v1';
-/** 세대 상한(@sax/remote SHARE_MAX_EPOCH = 기기 목록 폐기 레코드 상한과 같다). */
-export const SHARE_EPOCH_MAX = 64;
-/**
- * crypto.shareKey: {epoch 0~64} → {key 32B, signPub 32B}. key = HKDF-SHA256(RK, "share/v1/" ‖ epoch), signPub = Ws 공개키.
- * key는 계정 공유 기록 줄만 연다(발급 기록·거래처·돈 요약의 사본). main은 쓰고 나서 지운다.
- */
-export interface ShareKeyParams {
-  epoch: number;
-}
-/** crypto.signShare: {msg} → {sig 64B}. Ws로 utf8("SAX-share-v1") ‖ msg를 서명한다(msg는 줄의 JCS(core), 16KB 버킷 안). */
-export interface SignShareParams {
-  msg: Uint8Array;
-}
-/** crypto.signShare 입력 상한(바이트): 가장 큰 줄 버킷. */
-export const SHARE_SIGN_MSG_MAX = 16_384;
 
 /** signCert.der 읽기 상한(바이트). 실제 인증서는 2KB 안팎이다. */
 export const NPKI_CERT_MAX_BYTES = 8192;
@@ -580,7 +505,7 @@ export const DOWNLOAD_ARM_TTL_MS = 60_000;
  */
 export type VaultEventName =
   | 'secret.needed' | 'secret.expired' | 'secret_window.refused' | 'secret_window.leak_suspected'
-  | 'commit.body_compared' | 'vault.state' | 'lock.recovery' | 'lock.pin' | 'secret.suspect' | 'download.completed' | 'download.failed'
+  | 'commit.body_compared' | 'vault.state' | 'lock.pin' | 'secret.suspect' | 'download.completed' | 'download.failed'
   | 'screen.frame' | 'screen.paused'
   | 'browser.closed' | 'browser.launched'
   | 'vault.popup_expose_failed'

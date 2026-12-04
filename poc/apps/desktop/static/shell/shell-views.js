@@ -66,6 +66,9 @@ const ICONS = {
   globe: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M2 8h12', 'M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z'],
   expand: [16, 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9'],
   shrink: [16, 'M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5'],
+  circle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z'],
+  keypad: [24, 'M7.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM7.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM7.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z'],
+  shield: [24, 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z', 'M9 12l2 2 4-4'],
 };
 export function icon(name) {
   const [box, ...paths] = ICONS[name];
@@ -444,36 +447,6 @@ const md = (d) => dayText(d) ?? d ?? '';
  */
 /** 카드 제목 한 줄: 아이콘(18) + 600 제목. tone은 wait(accent), attn(attention), cancel(danger). 대화 카드는 모두 이것을 쓴다. */
 export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ? `sx-card-title sx-card-t${tone ? ` is-${tone}` : ''}` : 'sx-card-title' }, name ? icon(name) : null, text);
-
-const moveCounts = (c) => [c.bank_txns ? `통장 내역 ${num(c.bank_txns)}건` : '', c.documents ? `서류 ${num(c.documents)}개` : ''].filter(Boolean).join(', ');
-
-export function moveLine(m, o) {
-  const bar = (n, total) => {
-    const fill = h('i');
-    fill.style.width = `${total ? Math.round((n / total) * 100) : 0}%`;
-    return h('div', { class: 'sx-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(n) }, fill);
-  };
-  const line = (...kids) => h('div', { class: 'sx-card is-line', 'data-move': m.step }, ...kids);
-  const close = () => btn('닫기', o.onClose, 'sx-btn-text');
-  switch (m.step) {
-    case 'waiting':
-      return line(titleWithIcon('pc', '쓰던 PC를 켜면 기록을 가져와요'));
-    case 'receiving':
-      return line(titleWithIcon('pc', `‘${m.fromName}’에서 기록을 가져오고 있어요`), chip('issuing', '받는 중'), bar(m.got, m.total));
-    case 'received': {
-      const what = moveCounts(m.counts);
-      return line(titleWithIcon('doneCircle', what ? `기록을 가져왔어요. ${what}` : '기록을 가져왔어요'), close());
-    }
-    case 'update_needed':
-      return line(titleWithIcon('warn', '이 PC의 앱을 올린 뒤 가져와요', 'attention'), o.updateReady ? btn('업데이트', o.onUpdate, 'sx-btn-text is-main') : null);
-    case 'sending':
-      return line(titleWithIcon('pc', `새 PC ‘${m.toName}’로 기록을 보내고 있어요`), chip('issuing', '보내는 중'), bar(m.sent, m.total));
-    case 'sent':
-      return line(titleWithIcon('doneCircle', `새 PC ‘${m.toName}’로 기록을 보냈어요`), close());
-    default:
-      return null;
-  }
-}
 
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;

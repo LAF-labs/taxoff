@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { VD_PURPOSES, addDevice, ed25519Keygen, initialDeviceList, softSigner, AIK_PURPOSES, uuid4, x25519Keygen, type DeviceListJson } from '../packages/remote/src/index.ts';
 import { ISSUE_LOCK_MAX_HOLD_MS, ISSUE_LOCK_RENEW_MS, IssueLockHost, isIssueLockMessage, issueLockNeeded, issueLockResponder, type IssueLockDevice, type IssueLockResult } from '../apps/desktop/src/issue-lock-host.ts';
 import { portIssueLock } from '../packages/engine/src/issue-lock.ts';
 import type { PortLike } from '../packages/platform/src/index.ts';
@@ -11,11 +10,9 @@ const fail = (code: string): never => {
   throw Object.assign(new Error(code), { code });
 };
 
-async function lists(): Promise<{ one: DeviceListJson; two: DeviceListJson; onePhone: DeviceListJson }> {
-  const aik = softSigner(ed25519Keygen().secretKey, AIK_PURPOSES);
-  const dev = (role: 'desktop' | 'mobile') => ({ deviceId: uuid4(), role, noisePub: x25519Keygen().publicKey, signPub: softSigner(ed25519Keygen().secretKey, VD_PURPOSES).publicKey, registeredAt: 1 });
-  const one = await initialDeviceList(aik, dev('desktop'));
-  return { one, two: await addDevice(aik, one, dev('desktop')), onePhone: await addDevice(aik, one, dev('mobile')) };
+/** 계정의 활성 PC 수: PC 하나, PC 하나와 폰 하나, PC 둘. */
+async function lists(): Promise<{ one: number; two: number; onePhone: number }> {
+  return { one: 1, two: 2, onePhone: 1 };
 }
 
 function server() {
@@ -49,7 +46,7 @@ function server() {
   return { st, client };
 }
 
-function mk(list: DeviceListJson | null, o: { client?: ReturnType<typeof server>['client'] | null } = {}) {
+function mk(list: number | null, o: { client?: ReturnType<typeof server>['client'] | null } = {}) {
   const srv = server();
   let now = 1_000_000;
   const ticks: Array<() => void> = [];
@@ -61,7 +58,7 @@ function mk(list: DeviceListJson | null, o: { client?: ReturnType<typeof server>
     client: o.client === undefined ? srv.client : o.client,
     device: async (): Promise<IssueLockDevice | null> => {
       if (dev.throws) throw new Error('identity');
-      return dev.list ? { deviceId: 'd1', deviceList: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
+      return dev.list ? { deviceId: 'd1', desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
     },
     now: () => now,
     timers: { every: (ms, fn) => (assert.equal(ms, ISSUE_LOCK_RENEW_MS), ticks.push(fn), () => void (stops++, ticks.splice(ticks.indexOf(fn), 1))) },
@@ -72,22 +69,41 @@ function mk(list: DeviceListJson | null, o: { client?: ReturnType<typeof server>
   const ask = (t: 'lock.acquire' | 'lock.renew') => host.handle({ t, id: ++id }) as Promise<Extract<IssueLockResult, { t: 'lock.result' }>>;
   const answer = async (t: 'lock.acquire' | 'lock.renew') => {
     const r = await ask(t);
-    return r.ok ? (r.held ? 'held' : 'not_needed') : r.code;
+    return r.ok ? (r.held ? 'held' : 'passed') : r.code;
   };
   return { srv, host, dev, logs, blocked, ticks, answer, advance: (ms: number) => void (now += ms), stops: () => stops };
 }
 
 describe('발급 잠금(main): 누가 잡아야 하나', () => {
-  it('이 PC의 기기 목록에 PC가 2대 이상일 때만. 폰은 세지 않는다', async () => {
+  it('서버에 닿지 못했을 때 막는 것은 이 PC의 기기 목록에 PC가 2대 이상일 때만. 폰은 세지 않는다', async () => {
     const l = await lists();
     assert.deepEqual([issueLockNeeded(l.one), issueLockNeeded(l.onePhone), issueLockNeeded(l.two)], [false, false, true]);
   });
 
-  it('PC 한 대 계정·로그인 전·계정 연결 없는 실행은 서버를 부르지 않고 통과한다', async () => {
+  it('로그인한 PC는 이 PC가 아는 PC 수와 상관없이 서버에서 잡는다', async () => {
     const l = await lists();
-    for (const h of [mk(l.one), mk(l.onePhone), mk(null), mk(l.two, { client: null })]) {
-      assert.equal(await h.answer('lock.acquire'), 'not_needed');
-      assert.equal(await h.answer('lock.renew'), 'not_needed');
+    for (const h of [mk(l.one), mk(l.onePhone), mk(l.two)]) {
+      assert.equal(await h.answer('lock.acquire'), 'held');
+      assert.equal(await h.answer('lock.renew'), 'held');
+      await h.host.handle({ t: 'lock.release' });
+      assert.deepEqual(h.srv.st.calls, ['acquire', 'renew', 'release']);
+      assert.equal(h.host.held, false);
+    }
+  });
+
+  it('다른 PC가 잡고 있으면 이 PC가 PC 한 대로 알고 있어도(목록이 늦었다) issue.locked_elsewhere', async () => {
+    const h = mk((await lists()).one);
+    h.srv.st.holder = 'other';
+    assert.equal(await h.answer('lock.acquire'), 'issue.locked_elsewhere');
+    assert.equal(await h.answer('lock.renew'), 'issue.lock_lost');
+    assert.deepEqual(h.blocked, [true]);
+  });
+
+  it('로그인 전·계정 연결 없는 실행은 서버를 부르지 않고 통과한다', async () => {
+    const l = await lists();
+    for (const h of [mk(null), mk(l.two, { client: null })]) {
+      assert.equal(await h.answer('lock.acquire'), 'passed');
+      assert.equal(await h.answer('lock.renew'), 'passed');
       await h.host.handle({ t: 'lock.release' });
       assert.deepEqual(h.srv.st.calls, []);
       assert.equal(h.host.held, false);
@@ -95,10 +111,31 @@ describe('발급 잠금(main): 누가 잡아야 하나', () => {
   });
 
   it('계정을 읽지 못하면(예외) 통과시키지 않는다', async () => {
-    const h = mk((await lists()).two);
-    h.dev.throws = true;
-    assert.equal(await h.answer('lock.acquire'), 'issue.lock_unavailable');
-    assert.equal(await h.answer('lock.renew'), 'issue.lock_unavailable');
+    const l = await lists();
+    for (const h of [mk(l.one), mk(l.two)]) {
+      h.dev.throws = true;
+      assert.equal(await h.answer('lock.acquire'), 'issue.lock_unavailable');
+      assert.equal(await h.answer('lock.renew'), 'issue.lock_unavailable');
+    }
+  });
+
+  it('서버에 닿지 못하면 PC 한 대로 아는 PC는 잠금 없이 통과한다. 커밋 직전에 PC가 2대로 늘었으면 막는다', async () => {
+    const l = await lists();
+    const h = mk(l.one);
+    h.srv.st.down = true;
+    assert.equal(await h.answer('lock.acquire'), 'passed');
+    assert.equal(await h.answer('lock.renew'), 'passed');
+    h.dev.list = l.two;
+    assert.equal(await h.answer('lock.renew'), 'issue.lock_lost');
+    h.dev.list = l.one;
+    h.srv.st.down = false;
+    assert.equal(await h.answer('lock.acquire'), 'held');
+    h.srv.st.down = true;
+    assert.equal(await h.answer('lock.renew'), 'passed');
+    assert.equal(h.host.held, true, '서버에 살아 있을 수 있으니 값은 둔다');
+    h.srv.st.down = false;
+    await h.host.handle({ t: 'lock.release' });
+    assert.equal(await h.answer('lock.renew'), 'issue.lock_lost', '잠금 없이 통과한 것은 그 실행 한 번뿐이다');
   });
 });
 
@@ -182,18 +219,6 @@ describe('발급 잠금(main): PC 2대 이상', () => {
     h.srv.st.holder = null;
     assert.equal(await h.answer('lock.acquire'), 'held');
     assert.equal(h.ticks.length, 1);
-  });
-
-  it('승인을 기다리는 사이 PC가 한 대에서 두 대가 됐으면 커밋 직전에 막는다(잠금 없이 왔다). 두 대에서 한 대가 됐으면 놓고 통과한다', async () => {
-    const l = await lists();
-    const h = mk(l.one);
-    assert.equal(await h.answer('lock.acquire'), 'not_needed');
-    h.dev.list = l.two;
-    assert.equal(await h.answer('lock.renew'), 'issue.lock_lost');
-    assert.equal(await h.answer('lock.acquire'), 'held');
-    h.dev.list = l.one;
-    assert.equal(await h.answer('lock.acquire'), 'not_needed');
-    assert.deepEqual([h.host.held, h.srv.st.holder], [false, null], '들고 있던 잠금은 놓았다');
   });
 
   it('엔진이 죽으면 main이 놓는다. 놓지 못해도 조용히 끝난다(서버 잠금은 90초 뒤 풀린다)', async () => {

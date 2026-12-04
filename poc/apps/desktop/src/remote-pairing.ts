@@ -29,8 +29,6 @@ interface PairingHostOptions {
   onPaired?: (r: DesktopPairResult) => void;
   onView?: (v: PairView) => void;
   closeAfterMs?: number;
-  /** 서버의 기기 목록에 맞춘다(서버가 이미 지운 폰을 PC 목록에서도 뺀다). */
-  resyncDevices?: () => Promise<void>;
   /** 이 PC가 이미 아는 폰인가(다시 연결 문구). */
   knownPhone?: (deviceId: string) => boolean;
 }
@@ -83,33 +81,18 @@ export class PairingHost {
       const keys = await o.keys();
       const p = new DesktopPairing({
         keys,
-        deviceList: dev.deviceList,
+        deviceId: dev.deviceId,
+        accountId: dev.accountId,
         relayHost: o.relayHost,
         now: this.#now,
         desktopName: o.desktopName,
         enrollPhone: (x) =>
           this.#step('enroll', () => o.account.enrollPhone(dev.auth, { deviceId: x.deviceId, role: 'mobile', platform: x.platform, name: x.name, Sx: b64(x.Sm), Vx: b64(x.Vm), roomId: b64url(x.roomId) })),
-        publishDeviceList: (list, rebuild) =>
-          this.#step('devlist', async () => {
-            try {
-              await o.account.putDeviceList(dev.auth, list);
-            } catch (e) {
-              // 서버가 지운 옛 폰이 PC 목록에 남아 있으면 거절된다. 목록을 맞추고 한 번만 다시 올린다.
-              if (codeOf(e, '') !== 'request.param_rejected' || !o.resyncDevices) throw e;
-              this.#log('main.pair', { step: 'devlist', result: 'resync' });
-              await o.resyncDevices();
-              list = await rebuild(dev.deviceList);
-              await o.account.putDeviceList(dev.auth, list);
-            }
-            await dev.setDeviceList(list);
-            return list;
-          }),
         registerMailbox: (id, r, w, peer) =>
           this.#step('mailbox', async () => {
             await o.relayHttp.registerMailbox(dev.auth, id, r, w, peer);
             this.#mbx = { id, tokWrite: w };
           }),
-        accountClaim: () => this.#step('acct_claim', () => dev.acctClaimField()),
       });
       this.#p = p;
       await o.relayHttp.createRoom(dev.auth, p.roomId);

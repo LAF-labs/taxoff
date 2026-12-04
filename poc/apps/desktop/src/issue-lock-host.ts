@@ -1,7 +1,5 @@
-import type { DeviceListJson } from '@sax/remote';
 import type { AccountClient, DeviceAuth } from './remote-ports.ts';
 
-export type IssueLockRequest = { t: 'lock.acquire'; id: number } | { t: 'lock.renew'; id: number } | { t: 'lock.release' };
 export type IssueLockCode = 'issue.locked_elsewhere' | 'issue.lock_unavailable' | 'issue.lock_lost';
 export type IssueLockResult = { t: 'lock.result'; id: number; ok: true; held: boolean } | { t: 'lock.result'; id: number; ok: false; code: IssueLockCode };
 
@@ -12,7 +10,8 @@ const ID_MAX = 2 ** 31;
 
 export interface IssueLockDevice {
   readonly deviceId: string;
-  readonly deviceList: DeviceListJson;
+  /** 계정의 활성 PC 수(마지막으로 받은 서버 기기 목록). */
+  readonly desktops: number;
   auth: DeviceAuth;
   clearToken(): void;
 }
@@ -37,9 +36,12 @@ interface IssueLockHostOptions {
   onBlocked?: (blocked: boolean) => void;
 }
 
-export function issueLockNeeded(list: DeviceListJson): boolean {
-  return list.entries.filter((e) => e.entry.role === 'desktop').length >= 2;
+/** 잠금 서버에 닿지 못했을 때 막아야 하나: 이 PC가 마지막으로 받은 기기 목록에 PC가 2대 이상이면. 닿으면 PC 수와 상관없이 서버에 묻는다(목록은 늦을 수 있다). */
+export function issueLockNeeded(desktops: number): boolean {
+  return desktops >= 2;
 }
+
+type Pass = 'held' | 'signed_out' | 'one_pc_offline';
 
 const codeOf = (e: unknown): string | null => {
   const c = (e as { code?: unknown } | null)?.code;
@@ -54,6 +56,7 @@ export class IssueLockHost {
   #heldAt = 0;
   #stopRenew: (() => void) | null = null;
   #blocked = false;
+  #offline = false;
   #chain: Promise<unknown> = Promise.resolve();
 
   constructor(o: IssueLockHostOptions) {
@@ -89,8 +92,8 @@ export class IssueLockHost {
     const id = m.id;
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0 || id >= ID_MAX) return null;
     const r = m.t === 'lock.acquire' ? await this.#acquire() : await this.#renewForCommit();
-    this.#o.log?.('main.issue_lock', { op: m.t === 'lock.acquire' ? 'acquire' : 'renew', result: r === true ? 'held' : r === false ? 'not_needed' : r });
-    return typeof r === 'boolean' ? { t: 'lock.result', id, ok: true, held: r } : { t: 'lock.result', id, ok: false, code: r };
+    this.#o.log?.('main.issue_lock', { op: m.t === 'lock.acquire' ? 'acquire' : 'renew', result: r });
+    return r === 'held' || r === 'signed_out' || r === 'one_pc_offline' ? { t: 'lock.result', id, ok: true, held: r === 'held' } : { t: 'lock.result', id, ok: false, code: r };
   }
 
   async #need(): Promise<{ client: NonNullable<IssueLockHostOptions['client']>; dev: IssueLockDevice } | null | 'unavailable'> {
@@ -102,7 +105,7 @@ export class IssueLockHost {
     } catch {
       return 'unavailable';
     }
-    if (!dev || !issueLockNeeded(dev.deviceList)) return null;
+    if (!dev) return null;
     return { client, dev };
   }
 
@@ -116,12 +119,13 @@ export class IssueLockHost {
     }
   }
 
-  async #acquire(): Promise<boolean | IssueLockCode> {
+  async #acquire(): Promise<Pass | IssueLockCode> {
+    this.#offline = false;
     const n = await this.#need();
     if (n === 'unavailable') return 'issue.lock_unavailable';
     if (!n) {
       await this.#release();
-      return false;
+      return 'signed_out';
     }
     try {
       const r = await this.#call(n.dev, (auth) => n.client.acquireIssueLock(auth));
@@ -129,32 +133,35 @@ export class IssueLockHost {
       this.#heldAt = this.#now();
       this.#setBlocked(false);
       this.#startRenew();
-      return true;
+      return 'held';
     } catch (e) {
       if (codeOf(e) === 'account.issue_locked') {
         this.#forget();
         this.#setBlocked(true);
         return 'issue.locked_elsewhere';
       }
-      return 'issue.lock_unavailable';
+      if (issueLockNeeded(n.dev.desktops)) return 'issue.lock_unavailable';
+      await this.#release();
+      this.#offline = true;
+      return 'one_pc_offline';
     }
   }
 
-  async #renewForCommit(): Promise<boolean | IssueLockCode> {
+  async #renewForCommit(): Promise<Pass | IssueLockCode> {
     const n = await this.#need();
     if (n === 'unavailable') return 'issue.lock_unavailable';
-    if (!n) return false;
+    if (!n) return 'signed_out';
     const lockId = this.#lockId;
-    if (!lockId) return 'issue.lock_lost';
+    if (!lockId) return this.#offline && !issueLockNeeded(n.dev.desktops) ? 'one_pc_offline' : 'issue.lock_lost';
     try {
       await this.#call(n.dev, (auth) => n.client.renewIssueLock(auth, lockId));
-      return true;
+      return 'held';
     } catch (e) {
       if (codeOf(e) === 'account.issue_lock_lost') {
         this.#forget();
         return 'issue.lock_lost';
       }
-      return 'issue.lock_unavailable';
+      return issueLockNeeded(n.dev.desktops) ? 'issue.lock_unavailable' : 'one_pc_offline';
     }
   }
 
@@ -198,6 +205,7 @@ export class IssueLockHost {
 
   async #release(): Promise<void> {
     this.#setBlocked(false);
+    this.#offline = false;
     const lockId = this.#lockId;
     this.#forget();
     if (!lockId || !this.#o.client) return;

@@ -13,7 +13,6 @@ import {
   pxIdOf,
   PX_HW,
   verifyPxEnroll,
-  verifyUxEnroll,
   QBUNDLE_DAYS,
   qbundleWindow,
   type DesktopPairResult,
@@ -23,11 +22,9 @@ import {
   type PairRecord,
   type PxAckBody,
   type PxEnrollBody,
-  type UxEnrollBody,
   type PxHw,
   type RelayLink,
   type RelayQueue,
-  type ShareKeyBody,
   type Signer,
   type CTX,
   type Channel,
@@ -73,8 +70,6 @@ interface PhoneRecord {
   px?: PxRecord;
   pxPending?: PxPending;
   pxOff?: boolean;
-  /** 설정 > 잠금에서 이 폰으로 PC를 여는 것을 껐다. 폰이 풀기 키를 다시 알려도 받지 않는다(ux.ack off). */
-  uxOff?: boolean;
 }
 
 interface MailboxTrash {
@@ -126,7 +121,7 @@ const cleanPx = (r: PhoneRecord): PhoneRecord => {
   const pend = r.pxPending as Partial<PxPending> | undefined;
   if (!(isPxKey(pend) && Number.isSafeInteger(pend?.askedAt))) delete out.pxPending;
   if (r.pxOff !== true) delete out.pxOff;
-  if (r.uxOff !== true) delete out.uxOff;
+  delete (out as { uxOff?: unknown }).uxOff;
   return out;
 };
 
@@ -222,10 +217,8 @@ export interface PhoneLinkOptions {
   /** 폰이 PC가 꺼져 있을 때 큐에 맡긴 발급. */
   queuedCmd?: (pairId: string, body: CmdRunBody) => Promise<void>;
   deleteMailbox?: (mbxId: Uint8Array, tokWrite: Uint8Array, peer?: string) => Promise<void>;
-  deviceListVersion: () => number;
   appVersion: string;
   capabilities?: () => readonly string[];
-  shareKeys?: (deviceId: string) => Promise<ShareKeyBody | null>;
   session?: PhoneSessionHook;
   pollMs?: { live: number; idle: number };
   now?: () => number;
@@ -250,7 +243,6 @@ interface Runner {
   relink: boolean;
   kick: () => void;
   retry: (() => void) | null;
-  shareSend: ((body: ShareKeyBody) => void) | null;
 }
 
 export const LIVE_BACKOFF = { minMs: 1000, maxMs: 30_000 } as const;
@@ -401,31 +393,6 @@ export class PhoneLink {
     }
   }
 
-  /** 폰 풀기 키(Ux) 등록 알림이 이 폰의 Vm 서명이고 기기 종류가 맞으면 그 폰의 기기 번호를 돌려준다(ADR-061 결정 3). */
-  uxOwner(pairId: string, body: UxEnrollBody): string | null {
-    const rec = this.#recs.find((x) => x.pairId === pairId);
-    if (!rec) return null;
-    try {
-      const pub = fromB64(body.uxPub);
-      if (!verifyUxEnroll(fromB64(rec.Vm), rec.pairId, rec.deviceId, pub, body.hw, fromB64(body.sig))) return null;
-    } catch {
-      return null;
-    }
-    return (body.hw === 'ios_se') === (rec.platform === 'ios') ? rec.deviceId : null;
-  }
-
-  uxOff(pairId: string): boolean {
-    return this.#recs.find((x) => x.pairId === pairId)?.uxOff === true;
-  }
-
-  async setUxOff(pairId: string, off: boolean): Promise<void> {
-    const rec = this.#recs.find((x) => x.pairId === pairId);
-    if (!rec || (rec.uxOff === true) === off) return;
-    if (off) rec.uxOff = true;
-    else delete rec.uxOff;
-    await this.#persist(rec, {});
-  }
-
   async enrollPx(pairId: string, body: PxEnrollBody): Promise<PxAckBody> {
     const rec = this.#recs.find((x) => x.pairId === pairId);
     let pub: Uint8Array;
@@ -537,7 +504,7 @@ export class PhoneLink {
     if (this.#runs.has(rec.pairId)) return;
     const abort = new AbortController();
     let wake: (() => void) | null = null;
-    const run: Runner = { rec, abort, link: null, online: false, relink: false, kick: () => wake?.(), retry: null, shareSend: null };
+    const run: Runner = { rec, abort, link: null, online: false, relink: false, kick: () => wake?.(), retry: null };
     this.#runs.set(rec.pairId, run);
     this.#track((async () => {
       while (!abort.signal.aborted) {
@@ -636,7 +603,7 @@ export class PhoneLink {
           first,
           noise: keys.noise,
           pair,
-          hello: { appVersion: this.#o.appVersion, deviceListVersion: this.#o.deviceListVersion(), asyncSeqMax: rec.asyncSeqMax, capabilities: [...(this.#o.capabilities?.() ?? DESKTOP_CAPS), ...(this.#o.shareKeys ? [CAP.share] : [])] },
+          hello: { appVersion: this.#o.appVersion, asyncSeqMax: rec.asyncSeqMax, capabilities: [...(this.#o.capabilities?.() ?? DESKTOP_CAPS)] },
           persistTs: (_id, ts) => this.#persist(rec, { ikTsMax: ts }),
           });
         } catch (e) {
@@ -651,11 +618,6 @@ export class PhoneLink {
         this.#o.onChange?.();
         this.#log('main.phone_live', { step: 'session', listMismatch: sess.deviceListMismatch });
         run.kick();
-        if (this.#o.shareKeys && sess.peerHello.capabilities.includes(CAP.share)) {
-          const ch = sess.channel;
-          run.shareSend = (body) => ch.send('share.key', body);
-          await this.#giveShareKeys(run);
-        }
         const hook = this.#o.session;
         try {
           await hook?.open(rec.pairId, sess.channel, sess.peerHello.capabilities);
@@ -691,35 +653,11 @@ export class PhoneLink {
           hook?.close(rec.pairId, sess.channel);
         }
         run.online = false;
-        run.shareSend = null;
         this.#o.onChange?.();
       }
       run.link = null;
       if (!abort.signal.aborted) await this.#retryWait(run, backoff);
     }
-  }
-
-  async #giveShareKeys(run: Runner): Promise<boolean> {
-    try {
-      const body = await this.#o.shareKeys?.(run.rec.deviceId);
-      const send = run.shareSend;
-      if (!body || !send) {
-        this.#log('main.phone_live', { step: 'share_key', result: body ? 'closed' : 'none' });
-        return false;
-      }
-      send(body);
-      this.#log('main.phone_live', { step: 'share_key', result: 'sent', epochs: body.shareKeys.length });
-      return true;
-    } catch (e) {
-      this.#log('main.phone_live', { step: 'share_key', result: codeOf(e) });
-      return false;
-    }
-  }
-
-  async pushShareKeys(): Promise<number> {
-    let n = 0;
-    for (const run of this.#runs.values()) if (run.shareSend && (await this.#giveShareKeys(run))) n++;
-    return n;
   }
 
   async #ensureBundle(rec: PhoneRecord): Promise<void> {

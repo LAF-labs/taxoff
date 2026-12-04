@@ -3,7 +3,6 @@ import { isDevPlainHost } from './devhosts.ts';
 import { b64url, utf8 } from './bytes.ts';
 import { CTX } from './contexts.ts';
 import { randomBytes, sha256Hash } from './crypto.ts';
-import type { SignedCert } from './devlist.ts';
 import { jcs, jcsBytes } from './jcs.ts';
 import type { Signer } from './keys.ts';
 
@@ -61,6 +60,7 @@ export interface DeviceToken {
   token: string;
   expiresAt: number;
   scopes: string[];
+  accountId: string;
 }
 
 /** 오류 본문은 {"error":"<영역>.<코드>"}(CONTRACT §7). 코드는 로컬 UI 전용이고 값·본문은 담지 않는다. */
@@ -81,17 +81,17 @@ const errCode = (b: unknown): string => {
 
 const joinUrl = (origin: string, path: string) => `${origin.replace(/\/+$/, '')}${path}`;
 
-/** POST /v1/device-tokens: AIK 인증서 + 그 인증서 Vx의 DPoP(ath = sha256(JCS(SignedCert))) → 15분 토큰. */
-export async function requestDeviceToken(http: HttpJson, accountOrigin: string, cert: SignedCert, key: DpopSigner, now = Date.now()): Promise<DeviceToken> {
+/** POST /v1/device-tokens: 서버 기기 목록의 기기 번호 + 그 기기 Vx의 DPoP(ath = sha256(deviceId)) → 15분 토큰(ADR-080 결정 4). */
+export async function requestDeviceToken(http: HttpJson, accountOrigin: string, deviceId: string, key: DpopSigner, now = Date.now()): Promise<DeviceToken> {
   const url = joinUrl(accountOrigin, '/v1/device-tokens');
-  const dpop = await makeDpop(key, { htm: 'POST', htu: url, boundTo: jcs(cert), now });
-  const r = await http({ method: 'POST', url, headers: { 'content-type': 'application/json', DPoP: dpop }, body: jcs({ cert }) });
+  const dpop = await makeDpop(key, { htm: 'POST', htu: url, boundTo: deviceId, now });
+  const r = await http({ method: 'POST', url, headers: { 'content-type': 'application/json', DPoP: dpop }, body: jcs({ deviceId }) });
   if (r.status !== 200) throw new DeviceAuthError(r.status, errCode(r.body));
   const b = r.body as Partial<DeviceToken> | null;
-  if (!b || typeof b.token !== 'string' || !b.token.startsWith('sxd1.') || !Number.isSafeInteger(b.expiresAt) || !Array.isArray(b.scopes)) {
+  if (!b || typeof b.token !== 'string' || !b.token.startsWith('sxd1.') || !Number.isSafeInteger(b.expiresAt) || !Array.isArray(b.scopes) || typeof b.accountId !== 'string') {
     throw new DeviceAuthError(r.status, 'response.shape');
   }
-  return { token: b.token, expiresAt: b.expiresAt!, scopes: b.scopes.filter((s): s is string => typeof s === 'string') };
+  return { token: b.token, expiresAt: b.expiresAt!, scopes: b.scopes.filter((s): s is string => typeof s === 'string'), accountId: b.accountId };
 }
 
 /** 토큰을 쓰는 요청의 헤더: Authorization: DPoP <token> + DPoP 증명(ath = sha256(토큰)). */

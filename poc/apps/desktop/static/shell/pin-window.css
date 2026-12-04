@@ -1,0 +1,6 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--canvas); }
+.vw { padding: 0; height: 100%; }
+.vw-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pin-box { height: 100%; }
+.pin-cells { height: 100%; }
+.pin-cells > span { height: 100%; }

@@ -1,7 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { KeyTier } from '../protocol.ts';
 import { KEYCHAIN_SERVICE } from '../keystore.ts';
-import { MacTouchIdHello } from './touchid.ts';
 
 /** Credential Manager 항목당 상한(D05 §2·§7). 넘는 항목은 쓰지 않는다. */
 export const ITEM_MAX_BYTES = 2_560;
@@ -41,6 +40,20 @@ export class KeyringItemStore implements ItemStore {
   async delete(name: string): Promise<boolean> {
     return (await this.entry(name)).deleteCredential();
   }
+
+  async names(): Promise<string[]> {
+    const { findCredentialsAsync } = await import('@napi-rs/keyring');
+    return (await findCredentialsAsync(this.#service)).map((c) => c.account);
+  }
+}
+
+/** 한 데이터 폴더의 키체인 항목을 모두 지운다(ADR-080 결정 6). 지운 개수를 돌려준다. 지운 뒤에도 남은 항목이 있으면 실패다. */
+export async function wipeKeychainService(service: string): Promise<number> {
+  const store = new KeyringItemStore(service);
+  let n = 0;
+  for (const name of await store.names()) if (await store.delete(name)) n++;
+  if ((await store.names()).length) throw new Error('keychain.wipe_incomplete');
+  return n;
 }
 
 export class MemoryItemStore implements ItemStore {
@@ -66,18 +79,6 @@ export interface KekWrapper {
   readonly tier: KeyTier;
   wrap(kek: Uint8Array, label: string): Promise<Uint8Array>;
   unwrap(blob: Uint8Array, label: string): Promise<Uint8Array>;
-}
-
-/** Hello 프롬프트 문구 재료(vault.helloPromptShowsTaskAndPortal). */
-export interface HelloPrompt {
-  task: string;
-  portal: string;
-}
-
-export interface HelloProvider {
-  available(): Promise<boolean>;
-  wrap(kek: Uint8Array, label: string): Promise<Uint8Array>;
-  unwrap(blob: Uint8Array, label: string, prompt: HelloPrompt): Promise<Uint8Array | null>;
 }
 
 const SEAL_V1 = 0x01;
@@ -193,54 +194,19 @@ export interface WindowsKeyHelper {
   dpapiUnprotect(blob: Uint8Array, label: string): Promise<Uint8Array>;
 }
 
-/** 생체인식을 쓸 수 없는 PC(윈도우 Hello 헬퍼 없음, 맥 도우미 없음). */
-export class UnavailableHello implements HelloProvider {
-  async available(): Promise<boolean> {
-    return false;
-  }
-  async wrap(): Promise<Uint8Array> {
-    throw new Error('vault.hello_unavailable');
-  }
-  async unwrap(): Promise<Uint8Array | null> {
-    throw new Error('vault.hello_unavailable');
-  }
-}
-
-/** 시험용 Hello: 다음 응답(승인·취소)을 정해 둔다. 프롬프트 문구를 기록한다. */
-export class MockHello implements HelloProvider {
-  private readonly key = new Uint8Array(randomBytes(32));
-  next: 'approve' | 'cancel' = 'approve';
-  readonly prompts: HelloPrompt[] = [];
-
-  async available(): Promise<boolean> {
-    return true;
-  }
-
-  async wrap(kek: Uint8Array, label: string): Promise<Uint8Array> {
-    return seal(this.key, kek, `hello-wrap|${label}`);
-  }
-
-  async unwrap(blob: Uint8Array, label: string, prompt: HelloPrompt): Promise<Uint8Array | null> {
-    this.prompts.push({ ...prompt });
-    if (this.next === 'cancel') return null;
-    return open(this.key, blob, `hello-wrap|${label}`);
-  }
-}
-
 export interface KeychainBackend {
   items: ItemStore;
   wrapper: KekWrapper;
-  hello: HelloProvider;
 }
 
 /**
  * 플랫폼별 기본 구성(platform 패키지의 dirGuard(platform)와 같은 모양). 앱 진입점만 부른다. 동기: 금고 진입점이 포트를 받기 전에 끝나야 한다.
- * - win32: 헬퍼가 TPM을 확인했으면 tpm, 아니면 dpapi. 헬퍼 자체가 없으면 저장이 거부된다(실측 전). Windows Hello는 헬퍼가 들어오면 붙인다.
- * - darwin: 기기 결박은 개발용 Keychain 래핑, 이 PC 사본은 보안칩 도우미(touchIdHelper)가 있으면 Touch ID.
+ * - win32: 헬퍼가 TPM을 확인했으면 tpm, 아니면 dpapi. 헬퍼 자체가 없으면 저장이 거부된다(실측 전).
+ * - darwin: 기기 결박은 개발용 Keychain 래핑.
  */
-export function keychainBackend(o: { platform?: NodeJS.Platform; helper?: WindowsKeyHelper | null; tpmAvailable?: boolean; touchIdHelper?: string | null; service?: string } = {}): KeychainBackend {
+export function keychainBackend(o: { platform?: NodeJS.Platform; helper?: WindowsKeyHelper | null; tpmAvailable?: boolean; service?: string } = {}): KeychainBackend {
   const platform = o.platform ?? process.platform;
   const items = new KeyringItemStore(o.service);
-  if (platform === 'win32') return { items, wrapper: new WindowsNativeWrapper(o.helper && o.tpmAvailable ? 'tpm' : 'dpapi', o.helper ?? null), hello: new UnavailableHello() };
-  return { items, wrapper: new DevKeychainWrapper(items), hello: platform === 'darwin' && o.touchIdHelper ? new MacTouchIdHello(o.touchIdHelper) : new UnavailableHello() };
+  if (platform === 'win32') return { items, wrapper: new WindowsNativeWrapper(o.helper && o.tpmAvailable ? 'tpm' : 'dpapi', o.helper ?? null) };
+  return { items, wrapper: new DevKeychainWrapper(items) };
 }

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
 import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
+import { MockPassProvider } from '../services/account/src/pass.ts';
+import { passChecked } from './services-stack.ts';
 
 const ORIGIN = 'https://account.test.invalid';
 
@@ -35,7 +37,7 @@ async function start(): Promise<Env> {
     payments: pg,
     billingKeySealKey: randomBytes(32),
     tokens: new TokenIssuer('k1', signKey),
-    codeMacKey: randomBytes(32),
+    pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
     rp: { rpId: 'account.test.invalid', origins: [ORIGIN] },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
@@ -51,8 +53,9 @@ async function start(): Promise<Env> {
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
 
 async function login(e: Env, email: string, o: { trial?: boolean } = {}): Promise<string> {
-  const s = await e.req('POST', '/v1/auth/code', { body: { email } });
-  const v = await e.req('POST', '/v1/auth/code/verify', { body: { loginId: s.json.loginId, code: e.mail.lastCode(email) } });
+  const v = await e.req('POST', '/v1/pass/redeem', { body: { passId: await passChecked(e.svc, email) } });
+  const { accountId } = await e.svc.session(`Bearer ${v.json.session as string}`);
+  await e.db.run('UPDATE accounts SET email = $1 WHERE id = $2', [email, accountId]);
   if (!o.trial) await e.db.run('UPDATE accounts SET created_at = $2 WHERE email = $1 AND created_at > $2', [email, e.clock.now() - 40 * D]);
   return v.json.session as string;
 }
@@ -429,7 +432,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     const hex = () => randomBytes(32).toString('hex');
     const base = { SAX_SQLITE_FILE: ':memory:', TOKEN_SIGNING_SEED: hex(), CODE_MAC_KEY: hex(), LIMIT_ID_KEY: hex(), INTERNAL_CALL_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: ORIGIN, WEBAUTHN_RP_ID: 'account.test.invalid', WEBAUTHN_ORIGINS: ORIGIN, BILLING_RETURN_URL: 'https://app.test.invalid/done', MAIL_PROVIDER: 'mock', PG_PROVIDER: 'toss' };
     await assert.rejects(buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK }), /config_BILLING_KEY_SEAL_KEY/);
-    await assert.rejects(buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK, BILLING_KEY_SEAL_KEY: base.CODE_MAC_KEY }), /config_BILLING_KEY_SEAL_KEY/);
+    await assert.rejects(buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK, BILLING_KEY_SEAL_KEY: base.LIMIT_ID_KEY }), /config_BILLING_KEY_SEAL_KEY/);
     await assert.rejects(buildAccount({ ...base, BILLING_KEY_SEAL_KEY: hex() }), /config_TOSS_CLIENT_KEY/);
     await assert.rejects(buildAccount({ ...base, PG_PROVIDER: 'nicepay' }), /config_provider/);
     const b = await buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK, BILLING_KEY_SEAL_KEY: hex() });

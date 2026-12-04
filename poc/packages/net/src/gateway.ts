@@ -1,7 +1,6 @@
 
 /** 게이트웨이 경로(services/gateway/API.md, D04 §7). 이 밖의 경로는 보내지 않는다. 사용량 조회는 계정 서비스 몫이다. */
 export const GATEWAY_PATHS = { decide: '/v1/decide', respond: '/v1/respond', runTokens: '/v1/run-tokens', codefToken: '/v1/codef/token', bizStatus: '/v1/biz/status', usage: '/v1/usage' } as const;
-export type GatewaySurface = keyof typeof GATEWAY_PATHS;
 
 /**
  * 게이트웨이 origin(= DPoP htu의 origin, GATEWAY_PUBLIC_ORIGIN). 2026-11-05 팀장 결정. 앱 내장 상수라 설정·환경 변수로

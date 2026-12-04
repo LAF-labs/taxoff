@@ -106,7 +106,7 @@ describe('audit-d: D2 자식 env(N-23)', () => {
         assert.match(m[1]!, /execArgv: \[\]/, `${f}: ${m[0]}`);
       }
     }
-    assert.equal(n, 2, '엔진·금고 두 곳(engine-host.ts)');
+    assert.equal(n, 3, '엔진·금고(engine-host.ts)와 시작 때 키체인 지우기(shell.ts)');
   });
 });
 

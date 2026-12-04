@@ -9,7 +9,6 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "build:touchid": "bash packages/vault/native/mac/build.sh packages/vault/native/mac/build/touchid.app",
     "lint": "eslint .",
     "test": "node scripts/run-tests.mjs",
     "start": "pnpm build && electron apps/desktop",

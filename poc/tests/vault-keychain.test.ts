@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import {
-  HumanSecretVault, itemName, keychainBackend, MemoryItemStore, MemoryWrapper, MockHello, SessionLock, UnavailableHello, WindowsNativeWrapper,
+  HumanSecretVault, itemName, keychainBackend, MemoryItemStore, MemoryWrapper, SessionLock, WindowsNativeWrapper,
   open, seal, slotName, type KeychainBackend,
 } from '@sax/vault';
 import { fakeRelay } from './fake-relay.ts';
@@ -37,20 +37,25 @@ async function plantRetiredCard(items: MemoryItemStore, scope: 'business' | 'per
   for (const n of [...cells, `kek/securitycard/${scope}/device`, `kek/securitycard/${scope}/hello`, `consent/securitycard/${scope}`]) await items.set(n, enc('OLD-CARD-BLOB'));
 }
 
-/** 기본은 생체인식이 있는 PC다: 첫 실행에 이 PC 사본이 생겨 잠글 수 있다. hello: false면 첫 사본만 있어 잠그지 않는다. */
-function setup(opts: { hello?: boolean; wrapper?: MemoryWrapper } = {}) {
+const PIN = '123456';
+
+/** 기본은 가입을 마친 PC다: 첫 실행에 PIN을 만들어 잠글 수 있다. pin: false면 첫 사본만 있어 잠그지 않는다. */
+async function setup(opts: { pin?: boolean; wrapper?: MemoryWrapper } = {}) {
   const c = clock();
   const log = new Log();
   const items = new MemoryItemStore();
-  const hello = opts.hello === false ? new UnavailableHello() : new MockHello();
-  const backend: KeychainBackend = { items, wrapper: opts.wrapper ?? new MemoryWrapper(), hello };
+  const backend: KeychainBackend = { items, wrapper: opts.wrapper ?? new MemoryWrapper() };
   const v = new HumanSecretVault({ backend, log, now: c.now });
   v.lock.reportIdle(0);
-  return { v, c, log, items, hello, backend };
+  if (opts.pin !== false) {
+    await v.ready();
+    await v.lk.setPin(PIN);
+  }
+  return { v, c, log, items, backend };
 }
 
-/** 잠금 화면의 [Touch ID로 열기]와 같은 길. */
-const openLocal = async (v: HumanSecretVault) => v.opened(await v.lk.unlockLocal({ task: '', portal: '' }));
+/** 잠금 화면의 PIN 금고 창과 같은 길. */
+const openPin = async (v: HumanSecretVault, pin = PIN) => v.opened(await v.lk.unlockPin(pin));
 
 describe('세션 잠금(SessionLock): 언제 닫나(ADR-061 결정 5, 6)', () => {
   const opened = (scope: 'screen' | 'remote' = 'screen') => {
@@ -166,7 +171,7 @@ describe('세션 잠금(SessionLock): 언제 닫나(ADR-061 결정 5, 6)', () =>
 
 describe('사람 비밀 저장소(HumanSecretVault)', () => {
   it('칸 단위 항목 이름, 칸마다 AES-GCM(AAD=항목 이름), 평문은 저장소 어디에도 없다', async () => {
-    const { v, items } = setup();
+    const { v, items } = await setup();
     const consent = await v.store('portal_password', 'business', pwEntry('TEST-PW-plain001'), { version: 't06-v1' });
     await v.store('cert_password', 'business', pwEntry('TEST-PW-cert0001'), { version: 't06-v1' });
     assert.equal(consent.items, 1);
@@ -184,7 +189,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('저장 후 넘긴 바이트는 0으로 덮인다, 잘못된 칸·중복·크기는 거부', async () => {
-    const { v } = setup();
+    const { v } = await setup();
     const entries = pwEntry();
     await v.store('portal_password', 'business', entries, { version: 'v1' });
     for (const e of entries) assert.ok(e.bytes.every((b) => b === 0));
@@ -206,19 +211,19 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('다른 기기(다른 래핑 키)에서는 같은 저장소 사본을 열 수 없다', async () => {
-    const a = setup();
+    const a = await setup();
     await a.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-123456') }], { version: 'v1' });
     const copy = new MemoryItemStore();
     for (const [k, val] of a.items.items) copy.items.set(k, val);
     const c = clock();
-    const other = new HumanSecretVault({ backend: { items: copy, wrapper: MemoryWrapper.otherDevice(), hello: new MockHello() }, log: new Log(), now: c.now });
+    const other = new HumanSecretVault({ backend: { items: copy, wrapper: MemoryWrapper.otherDevice(), }, log: new Log(), now: c.now });
     other.lock.reportIdle(0);
-    assert.deepEqual(await other.lk.unlockLocal({ task: '', portal: '' }), { ok: false, reason: 'cancelled' }, '다른 PC의 생체인식으로는 못 연다');
+    assert.deepEqual(await other.lk.unlockPin(PIN), { ok: false, reason: 'wrong', pinLeft: 4 }, '다른 PC에서는 같은 PIN으로도 못 연다');
     assert.deepEqual(await other.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
   });
 
-  it('잠기면 메모리의 슬롯 KEK와 잠금 열쇠를 지우고, OS 잠금을 풀어도 열지 않으며, 이 PC 생체인식으로 다시 연다', async () => {
-    const { v, log } = setup();
+  it('잠기면 메모리의 슬롯 KEK와 잠금 열쇠를 지우고, OS 잠금을 풀어도 열지 않으며, PIN으로 다시 연다', async () => {
+    const { v, log } = await setup();
     await v.store('portal_password', 'business', pwEntry(),{ version: 'v1' });
     assert.ok((await v.readOne('portal_password', 'business', { field: 'pw' })).ok);
     v.lock.sessionEvent('lock-screen');
@@ -227,51 +232,49 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
     assert.deepEqual(await v.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
     v.lock.sessionEvent('unlock-screen');
     assert.deepEqual(await v.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
-    await openLocal(v);
+    await openPin(v);
     assert.ok((await v.readOne('portal_password', 'business', { field: 'pw' })).ok);
   });
 
-  it('유휴 잠금 뒤 이 PC 생체인식을 취소하면 닫힌 채, 승인하면 열린다', async () => {
-    const { v, c, hello } = setup();
+  it('유휴 잠금 뒤 PIN이 틀리면 닫힌 채, 맞으면 열린다', async () => {
+    const { v, c } = await setup();
     await v.store('portal_password', 'business', pwEntry(),{ version: 'v1' });
     c.tick(901_000);
     v.lock.reportIdle(0);
     assert.deepEqual(await v.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
-    (hello as MockHello).next = 'cancel';
-    assert.deepEqual(await openLocal(v), { ok: false, reason: 'cancelled' });
+    assert.deepEqual(await openPin(v, '000000'), { ok: false, reason: 'wrong', pinLeft: 4 });
     assert.deepEqual(await v.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
-    (hello as MockHello).next = 'approve';
-    assert.deepEqual(await openLocal(v), { ok: true, via: 'local', scope: 'screen' });
+    assert.deepEqual(await openPin(v), { ok: true, via: 'pin', scope: 'screen' });
     assert.ok((await v.readOne('portal_password', 'business', { field: 'pw' })).ok);
   });
 
-  it('생체인식도 폰도 없는 PC는 첫 사본만 있어 잠그지 않는다', async () => {
-    const { v, items } = setup({ hello: false });
+  it('PIN을 아직 만들지 않은 PC는 첫 사본만 있어 잠그지 않는다', async () => {
+    const { v, items } = await setup({ pin: false });
     await v.store('portal_password', 'business', pwEntry(),{ version: 'v1' });
     assert.ok(items.items.has('lk/device'));
     assert.equal(v.lock.sessionEvent('lock-screen').open, true);
     assert.ok((await v.readOne('portal_password', 'business', { field: 'pw' })).ok);
-    const v2 = new HumanSecretVault({ backend: { items, wrapper: (v as unknown as { b: KeychainBackend }).b.wrapper, hello: new UnavailableHello() }, log: new Log(), now: clock().now });
+    const v2 = new HumanSecretVault({ backend: { items, wrapper: (v as unknown as { b: KeychainBackend }).b.wrapper }, log: new Log(), now: clock().now });
     await v2.ready();
     assert.equal(readText(await v2.readOne('portal_password', 'business', { field: 'pw' })), 'TEST-PW-value001', '다시 켜도 첫 사본으로 열린다');
   });
 
   it('금고가 닫혀 있으면(잠금 사유 무관) 저장하지 않는다', async () => {
-    const { v, c } = setup();
+    const { v, c } = await setup();
     await v.ready();
     c.tick(901_000);
     v.lock.reportIdle(0);
     const entries = pwEntry();
     await assert.rejects(v.store('portal_password', 'business', entries, { version: 'v1' }), /vault_locked/, '유휴 잠금 뒤');
     assert.ok(entries[0]!.bytes.every((b) => b === 0), '거부해도 넘긴 바이트는 지운다');
-    await openLocal(v);
+    await openPin(v);
     v.lock.lockNow();
     await assert.rejects(v.store('portal_password', 'business', pwEntry(), { version: 'v1' }), /vault_locked/, '지금 잠그기 뒤');
     assert.equal(await v.has('portal_password', 'business'), false);
   });
 
   it('다시 켜면 잠긴 채 켜지고, 사람 확인으로만 연다', async () => {
-    const s1 = setup();
+    const s1 = await setup();
     await s1.v.store('portal_password', 'business', pwEntry(),{ version: 'v1' });
     const c = clock();
     const v2 = new HumanSecretVault({ backend: s1.backend, log: new Log(), now: c.now });
@@ -280,7 +283,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
     assert.deepEqual(v2.lock.check(), { open: false, reason: 'startup' });
     assert.equal(v2.lock.sessionEvent('unlock-screen').open, false);
     assert.deepEqual(await v2.readOne('portal_password', 'business', { field: 'pw' }), { ok: false, reason: 'vault_locked' });
-    await openLocal(v2);
+    await openPin(v2);
     assert.equal(readText(await v2.readOne('portal_password', 'business', { field: 'pw' })), 'TEST-PW-value001');
   });
 
@@ -294,17 +297,17 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
     await items.set('kek/cert/business/hello', enc('OLD-HELLO'));
     await items.set('settings/strict', Uint8Array.of(0));
     const log = new Log();
-    const v = new HumanSecretVault({ backend: { items, wrapper, hello: new MockHello() }, log, now: clock().now });
+    const v = new HumanSecretVault({ backend: { items, wrapper }, log, now: clock().now });
     v.lock.reportIdle(0);
     await v.ready();
     assert.ok(log.has('vault.kek_migrated'));
     for (const k of ['kek/cert/business/device', 'kek/cert/business/hello', 'settings/strict']) assert.equal(items.items.has(k), false, k);
-    assert.ok(items.items.has('kek/cert/business/lk') && items.items.has('lk/local') && !items.items.has('lk/device'));
+    assert.ok(items.items.has('kek/cert/business/lk') && items.items.has('lk/device'));
     assert.equal(readText(await v.readOne('cert_password', 'business', { field: 'pw' })), 'TEST-PW-legacy01');
   });
 
   it('다시 등록 중 키체인 쓰기가 실패하면 옛 슬롯을 그대로 되돌린다', async () => {
-    const s = setup();
+    const s = await setup();
     await s.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-old0001') }], { version: 'v1' });
     const realSet = s.items.set.bind(s.items);
     let failOnce = true;
@@ -324,7 +327,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('다시 등록 중 옛 슬롯 지우기(색인 저장)가 실패해도 옛 슬롯을 되돌린다', async () => {
-    const s = setup();
+    const s = await setup();
     await s.v.store('cert_password', 'business', pwEntry('TEST-PW-oldcert1'), { version: 'v1' });
     const realSet = s.items.set.bind(s.items);
     let failOnce = true;
@@ -353,7 +356,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
       return realGet(name);
     };
     const c = clock();
-    const s = { v: new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper(), hello: new UnavailableHello() }, log: new Log(), now: c.now }) };
+    const s = { v: new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper() }, log: new Log(), now: c.now }) };
     s.v.lock.reportIdle(0);
     await s.v.ready();
     await assert.rejects(s.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-retry001') }], { version: 'v1' }), /keychain_read_failed/);
@@ -364,7 +367,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('첫 실행은 잠금 열쇠를 만들고 열린 채 저장, 읽기가 된다', async () => {
-    const s = setup();
+    const s = await setup();
     await s.v.ready();
     assert.deepEqual(s.v.lock.check(), { open: true, scope: 'screen' });
     await s.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-first001') }], { version: 'v1' });
@@ -372,7 +375,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('인증 실패 1회 뒤 suspect: 다시 등록하기 전에는 꺼내지 않는다', async () => {
-    const { v, log } = setup();
+    const { v, log } = await setup();
     await v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-123456') }], { version: 'v1' });
     assert.equal(await v.markSuspect('portal_password', 'business'), true);
     assert.ok(log.has('vault.credential_suspect'));
@@ -385,7 +388,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('forget은 칸·KEK·동의 레코드를 모두 지우고 목록에서 빠진다', async () => {
-    const { v, items } = setup({ hello: true });
+    const { v, items } = await setup();
     await v.store('cert_password', 'business', pwEntry('TEST-PW-cert0001'), { version: 'v1' });
     await v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-123456') }], { version: 'v1' });
     assert.equal((await v.list()).length, 2);
@@ -396,14 +399,14 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('옛 판이 남긴 보안카드 슬롯은 기동 때 한 번 지우고 칸 수만 남긴다(대표 결정 2026-11-19 지원 안 함)', async () => {
-    const s = setup();
+    const s = await setup();
     await s.v.store('portal_password', 'business', pwEntry('TEST-PW-keep0001'), { version: 'v1' });
     await plantRetiredCard(s.items, 'business', 30);
     await plantRetiredCard(s.items, 'personal', 35);
     const log = new Log();
     const v2 = new HumanSecretVault({ backend: s.backend, log, now: clock().now });
     v2.lock.reportIdle(0);
-    await openLocal(v2);
+    await openPin(v2);
     await v2.list();
     assert.deepEqual(log.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.e === 'vault.card_purged'), [{ e: 'vault.card_purged', items: 65 }]);
     assert.ok(![...s.items.items.keys()].some((k) => k.includes('securitycard')), '칸·KEK 사본·동의 레코드가 없다');
@@ -417,7 +420,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   });
 
   it('보안카드 슬롯을 지우다 키체인이 실패하면 색인을 그대로 두고 다음 기동에 다시 지운다', async () => {
-    const s = setup();
+    const s = await setup();
     await plantRetiredCard(s.items);
     const realDelete = s.items.delete.bind(s.items);
     s.items.delete = async (name) => {
@@ -439,7 +442,7 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
   it('기기 결박 래핑이 안 되면(Windows 네이티브 헬퍼 없음) 저장하지 않고 반쯤 쓴 슬롯도 남기지 않는다', async () => {
     const items = new MemoryItemStore();
     const log = new Log();
-    const v = new HumanSecretVault({ backend: { items, wrapper: new WindowsNativeWrapper('tpm', null), hello: new UnavailableHello() }, log });
+    const v = new HumanSecretVault({ backend: { items, wrapper: new WindowsNativeWrapper('tpm', null) }, log });
     v.lock.reportIdle(0);
     await assert.rejects(v.store('portal_password', 'business', pwEntry(), { version: 'v1' }), /vault_locked/);
     assert.ok(log.has('vault.lock_boot_failed'));
@@ -538,8 +541,10 @@ describe('금고 포트 연결: 등록 창 저장·control 세션 추종·인증
     assert.deepEqual(await h.control.rpc('run.end', { runId: 'ru1' }), {});
   });
 
-  it('control 세션 이벤트: lock-screen이면 vault.state{open:false}, OS 잠금을 풀어도 닫힌 채, lock.openLocal로 연다', async () => {
-    const human = new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new MockHello() }, log: new Log() });
+  it('control 세션 이벤트: lock-screen이면 vault.state{open:false}, OS 잠금을 풀어도 닫힌 채, PIN으로 연다', async () => {
+    const human = new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: new Log() });
+    await human.ready();
+    await human.lk.setPin(PIN);
     const h2 = await startHarness({ human });
     try {
       const states: unknown[] = [];
@@ -551,9 +556,10 @@ describe('금고 포트 연결: 등록 창 저장·control 세션 추종·인증
       assert.deepEqual(await h2.control.rpc('session.event', { kind: 'unlock-screen' }), { open: false, reason: 'session_locked' });
       await assert.rejects(h2.control.rpc('session.event', { kind: 'reboot' }), /bad_params/);
       await assert.rejects(h2.control.rpc('vault.unlock', { reason: 'idle', task: 't', portal: 'p' }), /denied/);
-      const st = await h2.control.rpc<{ guarded: boolean; local: boolean; localAvailable: boolean; open: boolean }>('lock.state');
-      assert.deepEqual([st.guarded, st.local, st.localAvailable, st.open], [true, true, true, false]);
-      assert.deepEqual(await h2.control.rpc('lock.openLocal', { reason: '잠금 풀기' }), { ok: true, via: 'local', scope: 'screen' });
+      const st = await h2.control.rpc<{ guarded: boolean; pin: boolean; open: boolean }>('lock.state');
+      assert.deepEqual([st.guarded, st.pin, st.open], [true, true, false]);
+      const arm = await h2.control.rpc<{ ok: boolean; reqId: string }>('lock.pinArm', { mode: 'enter' });
+      assert.deepEqual(await h2.secretPort({ mode: 'pin_enter', reqId: arm.reqId } as never).rpc('pin.enter', { pin: PIN }), { ok: true });
       await new Promise((r) => setTimeout(r, 20));
       assert.deepEqual(states.at(-1), { open: true, scope: 'screen' });
       assert.deepEqual(await h2.control.rpc('lock.now'), { open: false, reason: 'user' });
@@ -571,7 +577,7 @@ describe('금고 포트 연결: 등록 창 저장·control 세션 추종·인증
       if (name === 'lk/meta') await gate;
       return realGet(name);
     };
-    const human = new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper(), hello: new UnavailableHello() }, log: new Log() });
+    const human = new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper() }, log: new Log() });
     const h2 = await startHarness({ human });
     try {
       const states: unknown[] = [];
@@ -588,9 +594,11 @@ describe('금고 포트 연결: 등록 창 저장·control 세션 추종·인증
 
   it('기동을 마친 뒤에 붙은 control 포트에도 실제 vault.state를 한 번 보낸다', async () => {
     const items = new MemoryItemStore();
-    const hello = new MockHello();
-    await new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper(), hello }, log: new Log() }).ready();
-    const human = new HumanSecretVault({ backend: { items, wrapper: new MemoryWrapper(), hello }, log: new Log() });
+    const wrapper = new MemoryWrapper();
+    const first = new HumanSecretVault({ backend: { items, wrapper }, log: new Log() });
+    await first.ready();
+    await first.lk.setPin(PIN);
+    const human = new HumanSecretVault({ backend: { items, wrapper }, log: new Log() });
     await human.ready();
     const h2 = await startHarness({ human });
     try {
@@ -616,7 +624,7 @@ describe('금고 포트 연결: 등록 창 저장·control 세션 추종·인증
 
 describe('타이피스트가 저장된 사람 비밀을 칸 하나씩 쓴다', () => {
   async function withStored() {
-    const s = setup();
+    const s = await setup();
     await s.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-stored01') }], { version: 'v1' });
     const reads: string[] = [];
     const f = await fakeRelay({

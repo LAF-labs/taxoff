@@ -1,119 +1,62 @@
-import fs from 'node:fs';
-import type { UnlockGrantBody, UnlockRequestBody, UxAckBody, UxEnrollBody } from '@sax/remote';
-
 /**
- * PC 잠금 화면 뒤의 main 쪽(ADR-061 결정 5, 6, 7). 금고의 lock.* 메서드를 부르고, 폰과 풀기 요청과 답을 주고받고, 렌더러에 화면 상태를 준다.
- * 열쇠와 비밀은 여기를 지나지 않는다. 폰과의 통로에는 금고가 만든 요청과 폰의 봉인된 답만 오간다.
+ * PC 잠금 화면 뒤의 main 쪽(ADR-061 결정 5, ADR-080 결정 2, 3, 5). 금고의 lock.* 메서드를 부르고 렌더러에 화면 상태를 준다.
+ * 열쇠와 비밀은 여기를 지나지 않는다. PIN은 금고 창에서만 오간다.
  */
 
-/** 폰이 답하지 않는다고 보는 시간(요청의 exp와 같다). */
-export const LOCK_PHONE_QUIET_MS = 60_000;
-
-export type LockStep = 'start' | 'phone' | 'quiet' | 'declined' | 'other' | 'email_code' | 'reset' | 'reset_code';
+export type LockStep = 'start' | 'pin' | 'blocked' | 'pass' | 'repin';
 
 /** 렌더러 잠금 화면이 그리는 값. 기기 번호와 오류 코드는 없다. */
 export interface LockView {
   locked: boolean;
   step: LockStep;
-  /** 이 PC 생체인식으로 열 수 있으면 그 이름. */
-  local: 'Touch ID' | 'Windows Hello' | null;
-  phone: string | null;
-  phoneKind: 'ios' | 'android' | null;
-  declinedUntil: number;
-  email: string | null;
-  recovery: boolean;
-  reset: boolean;
+  /** 이 PC에 PIN이 있다. */
+  pin: boolean;
+  /** PIN을 더 틀릴 수 있는 횟수(틀린 뒤에만 0이 아니다). */
+  pinLeft: number;
+  /** PIN을 만들 때: 첫 6자리인지 한 번 더인지, 두 번이 달랐는지. */
+  pinStage: 'first' | 'again';
+  mismatch: boolean;
   busy: boolean;
-  wrong: 'code' | 'paused' | 'offline' | 'broken' | 'failed' | null;
-  resent: boolean;
-}
-
-export interface LockSettingsView {
-  local: { name: 'Touch ID' | 'Windows Hello'; on: boolean } | null;
-  phones: Array<{ pairId: string; name: string; kind: 'Face ID' | '지문'; on: boolean }>;
-  email: boolean | null;
-  recovery: boolean | null;
+  wrong: 'offline' | 'failed' | null;
 }
 
 interface VaultLockState {
   exists: boolean;
   open: boolean;
   scope: 'screen' | 'remote' | null;
-  phones: string[];
-  local: boolean;
-  localOff: boolean;
-  localAvailable: boolean;
-  email: boolean;
-  emailConfirmed: boolean;
-  recovery: boolean;
+  pin: boolean;
+  pinLeft: number;
+  pass: boolean;
   pc: string | null;
   guarded: boolean;
-  declinedUntil: number;
-}
-
-export interface LockPhone {
-  pairId: string;
-  deviceId: string;
-  name: string;
-  platform: 'ios' | 'android';
-  online: boolean;
-  lastSeenAt: number | null;
-  /** 설정 > 잠금에서 이 폰으로 여는 것을 껐다. */
-  off: boolean;
 }
 
 export interface UnlockCloud {
-  email: string;
   deviceId: string;
-  putShare(se: string): Promise<void>;
-  deleteShare(): Promise<void>;
-  startEmail(): Promise<{ unlockId: string }>;
-  finishEmail(x: { unlockId: string; code: string; Tx: string }): Promise<{ enc: string; ct: string }>;
-  openByLogin(x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
-  putRecovery(blob: string): Promise<void>;
-  recovery(): Promise<{ blob: string }>;
-  startReset(): Promise<{ loginId: string }>;
-  /** 로그인 숫자가 맞으면 그 계정의 신원 공개키(base64)를 돌려준다. */
-  finishReset(loginId: string, code: string): Promise<string>;
+  putPassShare(sp: string): Promise<void>;
+  deletePassShare(): Promise<void>;
+  releasePass(x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;
 }
 
 export interface LockHostPorts {
   control: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-  phones: () => LockPhone[];
-  uxOwner: (pairId: string, body: UxEnrollBody) => string | null;
-  wake: (pairId: string) => Promise<string>;
   cloud: () => UnlockCloud | null;
-  platform: NodeJS.Platform;
   /** 렌더러에 새 상태를 보낸다. */
   push: (view: LockView) => void;
-  /** 복구 코드 금고 창을 띄운다. 창이 닫히면 resolve. */
-  recoveryWindow: (mode: 'recovery_show' | 'recovery_enter', reqId: string) => Promise<void>;
+  /** PIN 금고 창을 띄운다(화면의 PIN 칸 자리에). null이면 닫는다. */
+  pinWindow: (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null) => void;
+  /** PIN을 새로 만들었다(가입이나 PASS로 연 뒤). */
+  pinSet?: () => void;
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
   /** 사람이 화면까지 금고를 열었다(앱을 켜고 처음 본 열린 상태 포함). 월 리포트 자동 받기가 듣는다. */
   screenOpened?: () => void;
-  /** 메인 창이 보이나. 창이 숨어 있을 때는 Touch ID 창을 띄우지 않고 창이 보일 때 묻는다. 없으면 언제나 보인다고 본다. */
-  visible?: () => boolean;
-  emailOff?: { get(): boolean; set(off: boolean): void };
   now?: () => number;
 }
 
-export const EMAIL_SHARE_RETRY_MS = 30 * 60_000;
-
-interface Pending {
-  unlockId: string;
-  pairId: string;
-  scope: 'screen' | 'remote';
-  body: UnlockRequestBody;
-  sent: boolean;
-  timer: ReturnType<typeof setTimeout>;
-  done: (opened: boolean) => void;
-}
+export const PASS_SHARE_RETRY_MS = 30 * 60_000;
 
 type ControlResult = { ok?: boolean; reason?: string };
 
-const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
-
-const STEP_AFTER_FAILURE: Partial<Record<LockStep, LockStep>> = { email_code: 'other', reset_code: 'reset' };
 const errorText = (e: unknown): string => String((e as Error | null)?.message ?? e).replace(/[^\w .:-]/g, '').slice(0, 80);
 
 export class LockHost {
@@ -122,17 +65,15 @@ export class LockHost {
   #step: LockStep = 'start';
   #busy = false;
   #wrong: LockView['wrong'] = null;
-  #pending: Pending | null = null;
-  #emailId: string | null = null;
-  #resetId: string | null = null;
-  #resent = false;
-  #asked = false;
   #wantId: string | null = null;
   #idDone = false;
-  #emailRetryAt = 0;
-  #emailJob: Promise<unknown> = Promise.resolve();
-  #unconfirmedShare: string | null = null;
-  readonly #live = new Map<string, (type: 'unlock.request', body: object) => void>();
+  #passRetryAt = 0;
+  #passJob: Promise<unknown> = Promise.resolve();
+  #pin: { reqId: string; mode: 'pin_enter' | 'pin_create' } | null = null;
+  #pinLeft = 0;
+  #pinStage: LockView['pinStage'] = 'first';
+  #mismatch = false;
+  #repin = false;
 
   constructor(o: LockHostPorts) {
     this.#o = o;
@@ -144,7 +85,12 @@ export class LockHost {
 
   get locked(): boolean {
     const s = this.#s;
-    return !!s && s.guarded && !(s.open && s.scope === 'screen');
+    return this.#repin || (!!s && s.guarded && !(s.open && s.scope === 'screen'));
+  }
+
+  /** 이 PC 잠금 열쇠에 PIN이 아직 없다(가입에서 만든다). */
+  get needsPin(): boolean {
+    return !!this.#s && !this.#s.pin;
   }
 
   /** 잠금 사본이 묶인 기기 번호와 지금 잠겨 있는지. */
@@ -158,53 +104,22 @@ export class LockHost {
     return !!this.#s?.open;
   }
 
-  #localName(): LockView['local'] {
-    const s = this.#s;
-    if (!s?.local || !s.localAvailable) return null;
-    return this.#o.platform === 'win32' ? 'Windows Hello' : 'Touch ID';
-  }
-
-  /** 풀기 사본이 있는 폰 가운데 지금 붙어 있는 폰, 없으면 마지막에 본 폰. */
-  #phone(): LockPhone | null {
-    const ids = new Set(this.#s?.phones ?? []);
-    const xs = this.#o.phones().filter((p) => ids.has(p.deviceId) && !p.off);
-    return xs.find((p) => p.online) ?? xs.sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0] ?? null;
-  }
-
   #boundTo(cloud: UnlockCloud | null): cloud is UnlockCloud {
     return !!cloud && this.#s?.pc === cloud.deviceId;
   }
 
   view(): LockView {
     const s = this.#s;
-    const cloud = this.#o.cloud();
-    const bound = this.#boundTo(cloud);
-    const phone = this.#phone();
+    const blocked = !!s?.pin && s.pinLeft === 0;
     return {
       locked: this.locked,
-      step: this.#step,
-      local: this.#localName(),
-      phone: phone?.name ?? null,
-      phoneKind: phone?.platform ?? null,
-      declinedUntil: s?.declinedUntil ?? 0,
-      email: s?.email && bound ? cloud.email : null,
-      recovery: !!s?.recovery && bound,
-      reset: bound,
+      step: blocked && (this.#step === 'start' || this.#step === 'pin') ? 'blocked' : this.#step,
+      pin: !!s?.pin,
+      pinLeft: this.#pinLeft,
+      pinStage: this.#pinStage,
+      mismatch: this.#mismatch,
       busy: this.#busy,
       wrong: this.#wrong,
-      resent: this.#resent,
-    };
-  }
-
-  settingsView(): LockSettingsView {
-    const s = this.#s;
-    const ids = new Set(s?.phones ?? []);
-    const cloud = this.#o.cloud();
-    return {
-      local: s?.localAvailable || s?.local ? { name: this.#o.platform === 'win32' ? 'Windows Hello' : 'Touch ID', on: !!s?.local } : null,
-      phones: this.#o.phones().map((p) => ({ pairId: p.pairId, name: p.name, kind: p.platform === 'ios' ? 'Face ID' : '지문', on: !p.off && ids.has(p.deviceId) })),
-      email: cloud ? !!s?.email : null,
-      recovery: cloud ? !!s?.recovery : null,
     };
   }
 
@@ -219,26 +134,11 @@ export class LockHost {
     if (!wasScreen && this.#s?.open && this.#s.scope === 'screen') this.#o.screenOpened?.();
     if (!this.locked) {
       this.#step = 'start';
-      this.#asked = false;
       this.#wrong = null;
-      this.#clearPending(true);
     } else if (!was) this.#step = 'start';
     this.#push();
-    this.#ensureEmail();
+    this.#ensurePass();
     return this.view();
-  }
-
-  /** 잠금 화면이 보일 때 한 번: 생체인식이 되면 바로 묻고, 안 되면 바로 폰에 보낸다. 취소하면 단추로 다시 연다. */
-  async greet(): Promise<void> {
-    if (!this.locked || this.#step !== 'start' || this.#asked || this.#busy || this.#o.visible?.() === false) return;
-    this.#asked = true;
-    if (this.#localName()) await this.openLocal();
-    else if (this.#phone()) await this.askPhone();
-  }
-
-  /** 메인 창이 숨었다. 다음에 창이 보이면 다시 묻는다. */
-  hidden(): void {
-    if (!this.#busy) this.#asked = false;
   }
 
   async onVaultState(): Promise<void> {
@@ -254,20 +154,52 @@ export class LockHost {
     if (r?.result === 'needs_open') return;
     this.#idDone = !!r?.result;
     this.#o.log('main.lock_identity', { result: r?.result ?? 'error' });
-    if (r?.result === 'set' || r?.result === 'replaced') {
-      this.#emailRetryAt = 0;
-      this.#unconfirmedShare = null;
-    }
+    if (r?.result === 'set' || r?.result === 'replaced') this.#passRetryAt = 0;
     await this.refresh();
   }
 
-  #ensureEmail(): void {
+  #ensurePass(): void {
     const s = this.#s;
-    if (!this.#idDone || !s?.open || s.scope !== 'screen' || s.emailConfirmed || this.#o.emailOff?.get() || !this.#o.cloud()) return;
+    const cloud = this.#o.cloud();
+    if (!this.#idDone || !s?.open || s.scope !== 'screen' || s.pass || !s.pin || !this.#boundTo(cloud)) return;
     const now = this.#now();
-    if (now < this.#emailRetryAt) return;
-    this.#emailRetryAt = now + EMAIL_SHARE_RETRY_MS;
-    void this.#shareEmail().then((ok) => (ok ? this.refresh() : null), () => this.#o.log('main.lock_email', { step: 'share', result: 'error' }));
+    if (now < this.#passRetryAt) return;
+    this.#passRetryAt = now + PASS_SHARE_RETRY_MS;
+    void this.#sharePass(cloud).then((ok) => (ok ? this.refresh() : null), () => this.#o.log('main.lock_pass', { step: 'share', result: 'error' }));
+  }
+
+  /**
+   * PIN을 잊었을 때 쓸 PASS 사본을 맡긴다: 금고가 만든 조각을 서버가 받았다고 답한 뒤에만 그 조각의 사본으로 바꾼다.
+   * 처음 맡길 때는 서버의 조각부터 지운다. 받았다는 답만 못 받은 앞 조각이 서버에 남은 채 금고가 다음 사본을 새로 만들면 PASS로 열 사본이 없다.
+   */
+  #sharePass(cloud: UnlockCloud, sp?: string): Promise<boolean> {
+    const step = sp ? 'reshare' : 'share';
+    const fail = (e: unknown, at: string): false => {
+      this.#o.log('main.lock_pass', { step: at, result: (e as { code?: string }).code ?? 'error' });
+      return false;
+    };
+    const job = async (): Promise<boolean> => {
+      if (!sp) {
+        try {
+          await cloud.deletePassShare();
+        } catch (e) {
+          return fail(e, 'clear');
+        }
+      }
+      const share = sp ?? ((await this.#o.control('lock.passShare')) as { ok: boolean; sp?: string }).sp;
+      if (!share) return false;
+      try {
+        await cloud.putPassShare(share);
+      } catch (e) {
+        return fail(e, step);
+      }
+      const r = (await this.#o.control('lock.passCommit', { sp: share })) as ControlResult;
+      this.#o.log('main.lock_pass', { step, result: r.ok ? 'ok' : 'stale' });
+      return !!r.ok;
+    };
+    const p = this.#passJob.then(job, job);
+    this.#passJob = p.catch(() => null);
+    return p;
   }
 
   async #run<T>(fn: () => Promise<T>): Promise<T | null> {
@@ -279,9 +211,6 @@ export class LockHost {
     } catch (e) {
       this.#o.log('main.lock_failed', { step: this.#step, error: errorText(e) });
       this.#wrong = 'failed';
-      this.#step = STEP_AFTER_FAILURE[this.#step] ?? this.#step;
-      this.#emailId = null;
-      this.#resetId = null;
       return null;
     } finally {
       this.#busy = false;
@@ -289,362 +218,108 @@ export class LockHost {
     }
   }
 
-  async openLocal(): Promise<boolean> {
-    const r = await this.#run(() => this.#o.control('lock.openLocal', { reason: '잠금을 풀어요' }) as Promise<ControlResult>);
-    this.#o.log('main.lock_open', { via: 'local', result: r?.ok ? 'ok' : (r?.reason ?? 'busy') });
-    return !!r?.ok;
-  }
-
   async lockNow(): Promise<void> {
     await this.#o.control('lock.now');
     await this.refresh();
   }
 
-  setStep(step: 'start' | 'other' | 'reset'): void {
-    if (!this.locked) return;
+  setStep(step: 'start' | 'pass'): void {
+    if (!this.locked || this.#repin) return;
+    this.#closePin();
     this.#step = step;
     this.#wrong = null;
-    this.#resent = false;
     this.#push();
   }
 
-  /* 폰 */
+  /* PIN(금고 창) */
 
-  attach(pairId: string, send: (type: 'unlock.request', body: object) => void): void {
-    this.#live.set(pairId, send);
-    const p = this.#pending;
-    if (p && p.pairId === pairId && !p.sent && this.#now() < p.body.exp) {
-      send('unlock.request', p.body);
-      p.sent = true;
-      this.#o.log('main.lock_phone', { step: 'sent_on_attach' });
-    }
+  #closePin(): void {
+    if (!this.#pin) return;
+    this.#pin = null;
+    this.#o.pinWindow(null);
   }
 
-  detach(pairId: string): void {
-    this.#live.delete(pairId);
-  }
-
-  #clearPending(opened: boolean): void {
-    const p = this.#pending;
-    if (!p) return;
-    this.#pending = null;
-    clearTimeout(p.timer);
-    p.done(opened);
-  }
-
-  /** 폰에 풀기 요청을 보낸다. 통로가 닫혀 있으면 푸시로 깨우고, 폰이 붙으면 그때 보낸다. */
-  async #request(phone: LockPhone, scope: 'screen' | 'remote'): Promise<boolean> {
-    const r = (await this.#o.control('lock.phoneRequest', { phoneId: phone.deviceId, scope })) as { ok: boolean; reason?: string; body?: UnlockRequestBody };
-    if (!r.ok || !r.body) {
-      this.#o.log('main.lock_phone', { step: 'request', result: r.reason ?? 'error' });
-      if (r.reason === 'declined_pause' && scope === 'screen' && this.#step === 'phone') this.#step = 'declined';
+  async #armPin(mode: 'enter' | 'create'): Promise<boolean> {
+    const r = (await this.#o.control('lock.pinArm', { mode })) as { ok: boolean; reqId?: string; reason?: string };
+    if (!r.ok || !r.reqId) {
+      this.#o.log('main.lock_pin', { step: 'arm', result: r.reason ?? 'error' });
       return false;
     }
-    this.#clearPending(false);
-    const body = r.body;
-    return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.#pending?.unlockId !== body.unlockId) return;
-        this.#pending = null;
-        resolve(false);
-        this.#o.log('main.lock_phone', { step: 'quiet', scope });
-        if (scope === 'screen' && this.locked && this.#step === 'phone') {
-          this.#step = 'quiet';
-          this.#push();
-        }
-      }, Math.max(0, body.exp - this.#now()));
-      this.#pending = { unlockId: body.unlockId, pairId: phone.pairId, scope, body, sent: false, timer, done: resolve };
-      const send = this.#live.get(phone.pairId);
-      if (send) {
-        send('unlock.request', body);
-        this.#pending.sent = true;
-        this.#o.log('main.lock_phone', { step: 'sent', scope });
-      } else
-        void this.#o.wake(phone.pairId).then((w) => this.#o.log('main.lock_phone', { step: 'wake', scope, result: w }));
-    });
+    this.#pin = { reqId: r.reqId, mode: mode === 'enter' ? 'pin_enter' : 'pin_create' };
+    this.#pinStage = 'first';
+    this.#o.pinWindow(this.#pin);
+    return true;
   }
 
-  async askPhone(): Promise<void> {
-    const phone = this.#phone();
-    if (!this.locked || !phone) return;
-    this.#step = 'phone';
+  /** 잠금 화면 [PIN으로 열기]. */
+  async openPin(): Promise<void> {
+    if (!this.locked || this.#repin || !this.#s?.pin) return;
+    this.#step = 'pin';
     this.#wrong = null;
+    this.#pinLeft = 0;
     this.#push();
-    void this.#request(phone, 'screen').then(() => this.locked && this.#push());
+    await this.#armPin('enter');
   }
 
-  async grant(pairId: string, body: UnlockGrantBody): Promise<void> {
-    const p = this.#pending;
-    if (!p || p.pairId !== pairId || p.unlockId !== body.unlockId) {
-      this.#o.log('main.lock_phone', { step: 'grant', result: 'unknown' });
-      return;
-    }
-    const r = (await this.#o.control('lock.phoneAnswer', body as unknown as Record<string, unknown>).catch(() => ({ ok: false, reason: 'error' }))) as ControlResult;
-    this.#o.log('main.lock_phone', { step: 'grant', decision: body.decision, result: r.ok ? 'ok' : (r.reason ?? 'error') });
-    if (this.#pending === p) {
-      this.#pending = null;
-      clearTimeout(p.timer);
-      p.done(!!r.ok);
-    }
-    if (body.decision === 'deny' && p.scope === 'screen' && this.#step === 'phone') this.#step = 'declined';
-    await this.refresh();
-  }
-
-  /** 잠긴 PC에 폰이 일을 맡겼다: 그 폰에 원격 풀기(scope remote)를 묻고 답을 기다린다. 화면은 잠긴 그대로다. */
-  async remote(pairId: string): Promise<boolean> {
-    await this.refresh().catch(() => null);
-    if (!this.#s?.guarded || this.#s.open) return true;
-    const phone = this.#o.phones().find((p) => p.pairId === pairId);
-    if (!phone || !this.#s.phones.includes(phone.deviceId)) return false;
-    return this.#request(phone, 'remote');
-  }
-
-  async enroll(pairId: string, body: UxEnrollBody): Promise<UxAckBody> {
-    const deviceId = typeof body?.uxPub === 'string' && B64.test(body.uxPub) ? this.#o.uxOwner(pairId, body) : null;
-    if (!deviceId) {
-      this.#o.log('main.lock_ux', { result: 'rejected' });
-      return { state: 'rejected' };
-    }
-    const r = (await this.#o.control('lock.addPhone', { phoneId: deviceId, uxPub: body.uxPub }).catch(() => ({ state: 'rejected' }))) as UxAckBody;
-    this.#o.log('main.lock_ux', { result: r.state });
-    await this.refresh().catch(() => null);
-    return r;
-  }
-
-  async removePhone(deviceId: string): Promise<void> {
-    await this.#o.control('lock.removePhone', { phoneId: deviceId }).catch(() => this.#o.log('main.lock_ux', { result: 'remove_failed' }));
-    await this.refresh().catch(() => null);
-  }
-
-  /* 설정 > 잠금 */
-
-  async setLocal(on: boolean): Promise<boolean> {
-    const r = (await this.#o.control('lock.setLocal', { on })) as ControlResult;
-    await this.refresh();
-    return !!r.ok;
-  }
-
-  #emailSerial<T>(job: () => Promise<T>): Promise<T> {
-    const p = this.#emailJob.then(job, job);
-    this.#emailJob = p.catch(() => null);
-    return p;
-  }
-
-  async #upload(cloud: UnlockCloud, se: string, step: 'share' | 'reshare'): Promise<boolean> {
-    this.#unconfirmedShare = se;
-    try {
-      await cloud.putShare(se);
-    } catch (e) {
-      this.#o.log('main.lock_email', { step, result: (e as { code?: string }).code ?? 'error' });
-      return false;
-    }
-    this.#unconfirmedShare = null;
-    const r = (await this.#o.control('lock.emailCommit')) as ControlResult;
-    this.#o.log('main.lock_email', { step, result: r.ok ? 'ok' : 'no_copy' });
-    return !!r.ok;
-  }
-
-  #shareEmail(): Promise<boolean> {
-    return this.#emailSerial(async () => {
-      const cloud = this.#o.cloud();
-      if (!cloud) return false;
-      if (((await this.#o.control('lock.state')) as VaultLockState).emailConfirmed) return true;
-      if (this.#unconfirmedShare) return this.#upload(cloud, this.#unconfirmedShare, 'share');
-      const r = (await this.#o.control('lock.emailShare')) as { ok: boolean; se?: string };
-      if (!r.ok || !r.se) return false;
-      return this.#upload(cloud, r.se, 'share');
-    });
-  }
-
-  async setEmail(on: boolean): Promise<boolean> {
-    this.#o.emailOff?.set(!on);
-    const ok = on
-      ? await this.#shareEmail()
-      : await this.#emailSerial(async () => {
-          this.#unconfirmedShare = null;
-          await this.#o.control('lock.emailClear');
-          await this.#o.cloud()?.deleteShare().catch(() => this.#o.log('main.lock_email', { step: 'delete', result: 'error' }));
-          return true;
-        });
-    await this.refresh();
+  /** PIN을 만든다(가입, PASS로 연 뒤). 금고가 화면까지 열려 있어야 한다. [처음부터]도 이것으로 새로 연다. */
+  async createPin(): Promise<boolean> {
+    this.#mismatch = false;
+    const ok = await this.#armPin('create');
+    this.#push();
     return ok;
   }
 
-  /** 복구 코드를 새로 만든다: 금고 창이 코드를 보이고, [다 적었어요] 뒤 서버에 RKr을 올리고 나서야 이 PC 사본을 바꾼다. */
-  async makeRecovery(): Promise<boolean> {
-    const cloud = this.#o.cloud();
-    if (!cloud) return false;
-    const r = (await this.#o.control('lock.recoveryBegin')) as { ok: boolean; reqId?: string };
-    if (!r.ok || !r.reqId) return false;
-    await this.#o.recoveryWindow('recovery_show', r.reqId);
-    return true;
+  /** PIN 칸이 화면에서 사라졌다. */
+  pinGone(): void {
+    this.#closePin();
   }
 
-  async onRecoveryReady(data: { reqId?: unknown; blob?: unknown }): Promise<void> {
-    const cloud = this.#o.cloud();
-    if (!cloud || typeof data.reqId !== 'string' || typeof data.blob !== 'string') return;
-    try {
-      await cloud.putRecovery(data.blob);
-      await this.#o.control('lock.recoveryCommit', { reqId: data.reqId });
-      this.#o.log('main.lock_recovery', { step: 'set', result: 'ok' });
-    } catch (e) {
-      this.#o.log('main.lock_recovery', { step: 'set', result: (e as { code?: string }).code ?? 'error' });
-    }
-    await this.refresh();
-  }
-
-  /* 다른 방법(잠긴 화면) */
-
-  async startEmail(): Promise<void> {
-    const cloud = this.#o.cloud();
-    if (!cloud || !this.locked) return;
-    await this.#run(async () => {
-      try {
-        this.#emailId = (await cloud.startEmail()).unlockId;
-        this.#resent = this.#step === 'email_code';
-        this.#step = 'email_code';
-        this.#wrong = null;
-        this.#o.log('main.lock_email', { step: 'code', result: 'sent' });
-      } catch (e) {
-        this.#resent = false;
-        this.#wrong = 'offline';
-        this.#o.log('main.lock_email', { step: 'code', result: (e as { code?: string }).code ?? 'error' });
-      }
-    });
-  }
-
-  async finishEmail(code: string): Promise<boolean> {
-    const cloud = this.#o.cloud();
-    const unlockId = this.#emailId;
-    if (!cloud || !unlockId || !/^\d{6}$/.test(code)) return false;
-    const r = await this.#run(async () => {
-      this.#resent = false;
-      const { tx } = (await this.#o.control('lock.emailBegin')) as { tx: string };
-      let sealed: { enc: string; ct: string };
-      try {
-        sealed = await cloud.finishEmail({ unlockId, code, Tx: tx });
-      } catch (e) {
-        const code = (e as { code?: string }).code ?? 'error';
-        this.#o.log('main.lock_email', { step: 'verify', result: code });
-        this.#wrong = code === 'account.code_invalid' || code === 'account.code_locked' ? 'code' : 'offline';
-        if (code !== 'account.code_invalid') {
-          this.#emailId = null;
-          this.#step = 'other';
-        }
-        return false;
-      }
-      return this.#openSealed(cloud, sealed);
-    });
-    return !!r;
-  }
-
-  async #openSealed(cloud: UnlockCloud, sealed: { enc: string; ct: string }): Promise<boolean> {
-    const o = (await this.#o.control('lock.emailOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
-    this.#o.log('main.lock_email', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
-    if (!o.ok) {
-      if (o.reason === 'paused') this.#wrong = 'paused';
-      else {
-        this.#wrong = 'broken';
-        this.#step = 'reset';
-      }
-      return false;
-    }
-    this.#emailId = null;
-    const next = o.nextShare;
-    if (next) await this.#emailSerial(() => this.#upload(cloud, next, 'reshare'));
-    return true;
-  }
-
-  async openByLogin(session: string): Promise<void> {
-    await this.refresh();
-    const cloud = this.#o.cloud();
-    if (!this.#boundTo(cloud) || !this.locked || !this.#s?.email) return;
-    await this.#run(async () => {
-      const { tx } = (await this.#o.control('lock.emailBegin')) as { tx: string };
-      let sealed: { enc: string; ct: string };
-      try {
-        sealed = await cloud.openByLogin({ session, Tx: tx });
-      } catch (e) {
-        this.#o.log('main.lock_email', { step: 'login', result: (e as { code?: string }).code ?? 'error' });
-        return false;
-      }
-      return this.#openSealed(cloud, sealed);
-    });
-  }
-
-  async startReset(): Promise<void> {
-    const cloud = this.#o.cloud();
-    if (!this.#boundTo(cloud) || !this.locked) return;
-    await this.#run(async () => {
-      try {
-        this.#resetId = (await cloud.startReset()).loginId;
-        this.#resent = this.#step === 'reset_code';
-        this.#step = 'reset_code';
-        this.#wrong = null;
-        this.#o.log('main.lock_reset', { step: 'code', result: 'sent' });
-      } catch (e) {
-        this.#resent = false;
-        this.#wrong = 'offline';
-        this.#o.log('main.lock_reset', { step: 'code', result: (e as { code?: string }).code ?? 'error' });
-      }
-    });
-  }
-
-  async finishReset(code: string): Promise<boolean> {
-    const cloud = this.#o.cloud();
-    const loginId = this.#resetId;
-    if (!this.#boundTo(cloud) || !loginId || !this.locked || !/^\d{6}$/.test(code)) return false;
-    const r = await this.#run(async () => {
-      this.#resent = false;
-      let aikPub: string;
-      try {
-        aikPub = await cloud.finishReset(loginId, code);
-      } catch (e) {
-        const c = (e as { code?: string }).code ?? 'error';
-        this.#o.log('main.lock_reset', { step: 'verify', result: c });
-        this.#wrong = c === 'account.code_invalid' || c === 'account.code_locked' ? 'code' : 'offline';
-        if (c !== 'account.code_invalid') {
-          this.#resetId = null;
-          this.#step = 'reset';
-        }
-        return false;
-      }
-      this.#resetId = null;
-      const o = (await this.#o.control('lock.reset', { aikPub, deviceId: cloud.deviceId })) as ControlResult;
-      this.#o.log('main.lock_reset', { step: 'reset', result: o.ok ? 'ok' : (o.reason ?? 'error') });
-      if (!o.ok) {
-        this.#step = 'reset';
-        this.#wrong = 'broken';
-        return false;
-      }
-      this.#idDone = false;
-      this.#emailRetryAt = 0;
-      this.#unconfirmedShare = null;
-      return true;
-    });
-    if (r && this.#wantId) await this.identity(this.#wantId);
-    return !!r;
-  }
-
-  async enterRecovery(): Promise<void> {
-    const cloud = this.#o.cloud();
-    if (!cloud || !this.locked) return;
-    let blob: string;
-    try {
-      blob = (await cloud.recovery()).blob;
-    } catch (e) {
-      this.#o.log('main.lock_recovery', { step: 'fetch', result: (e as { code?: string }).code ?? 'error' });
+  /** 금고 창의 진행(lock.pin): 틀린 횟수, 만들 때 두 번째 칸, 만들기 끝. */
+  async onPinEvent(d: { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown }): Promise<void> {
+    if (!this.#pin || d.reqId !== this.#pin.reqId) return;
+    if (typeof d.left === 'number') this.#pinLeft = d.left;
+    if (d.stage === 'again' || d.stage === 'first') this.#pinStage = d.stage;
+    this.#mismatch = d.mismatch === true;
+    if (d.set === true) {
+      this.#pin = null;
+      this.#o.pinWindow(null);
+      this.#o.log('main.lock_pin', { step: this.#repin ? 'repin' : 'set', result: 'ok' });
+      this.#repin = false;
+      this.#step = 'start';
+      this.#passRetryAt = 0;
+      this.#o.pinSet?.();
+      await this.refresh();
       return;
     }
-    const r = (await this.#o.control('lock.recoveryArm', { blob })) as { reqId: string };
-    await this.#o.recoveryWindow('recovery_enter', r.reqId);
-    await this.refresh();
+    this.#push();
   }
-}
 
-export function lockEmailOffFile(file: string): { get(): boolean; set(off: boolean): void } {
-  return {
-    get: () => fs.existsSync(file),
-    set: (off) => (off ? fs.writeFileSync(file, '', { mode: 0o600 }) : fs.rmSync(file, { force: true })),
-  };
+  /** PIN을 잊었을 때(ADR-080 결정 5): 방금 PASS로 받은 세션으로 서버가 이 PC 조각을 봉인해 주고, 금고가 연다. 열리면 새 PIN을 만든다. */
+  async openByPass(session: string): Promise<boolean> {
+    const cloud = this.#o.cloud();
+    if (!this.#boundTo(cloud) || !this.locked) return false;
+    const r = await this.#run(async () => {
+      const { tx } = (await this.#o.control('lock.passBegin')) as { tx: string };
+      let sealed: { enc: string; ct: string };
+      try {
+        sealed = await cloud.releasePass({ session, Tx: tx });
+      } catch (e) {
+        this.#o.log('main.lock_pass', { step: 'release', result: (e as { code?: string }).code ?? 'error' });
+        this.#wrong = 'offline';
+        return false;
+      }
+      const o = (await this.#o.control('lock.passOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
+      this.#o.log('main.lock_pass', { step: 'open', result: o.ok ? 'ok' : (o.reason ?? 'error') });
+      if (!o.ok) {
+        this.#wrong = 'failed';
+        return false;
+      }
+      this.#repin = true;
+      this.#step = 'repin';
+      if (o.nextShare) await this.#sharePass(cloud, o.nextShare);
+      return true;
+    });
+    if (r) await this.createPin();
+    return !!r;
+  }
 }

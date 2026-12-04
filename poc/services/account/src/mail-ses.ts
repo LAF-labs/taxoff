@@ -65,7 +65,7 @@ export function sigv4(i: SigV4Input): string {
 
 export const amzDate = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
-export type MailKind = 'code' | 'unlock_code' | NoticeKind;
+export type MailKind = NoticeKind;
 
 const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
   device_enrolled: { subject: '새 기기가 등록됐어요', body: '계정에 새 기기가 등록됐어요. 직접 한 일이 아니면 PC 앱에서 그 기기를 긴급 정지하세요.' },
@@ -74,29 +74,20 @@ const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
   device_delete_pending: { subject: '기기 삭제를 요청했어요', body: '기기 삭제를 요청했어요. 7일 뒤에 삭제돼요. 직접 한 일이 아니면 PC 앱에서 취소하세요.' },
   account_delete_pending: { subject: '탈퇴를 요청했어요', body: '탈퇴를 요청했어요. 구독은 해지돼 다음 결제가 없고, 7일 뒤에 계정 정보가 삭제돼요. 직접 한 일이 아니면 그 전에 PC 앱 설정에서 탈퇴를 취소하세요. 이 Mac에 있는 자료는 앱을 지우기 전까지 남아요.' },
   device_revoked: { subject: '기기가 계정에서 빠졌어요', body: '기기 하나가 계정에서 폐기됐어요. 그 기기는 더 이상 연결되지 않아요.' },
-  aik_pinned: { subject: 'PC가 계정에 연결됐어요', body: '이 계정에 PC 신원 키가 등록됐어요. 직접 한 일이 아니면 고객 지원에 알려 주세요.' },
   passkey_added: { subject: '새 패스키가 등록됐어요', body: '계정에 새 패스키가 등록됐어요. 직접 한 일이 아니면 PC 앱에서 확인하세요.' },
-  email_unlocked: { subject: '이메일로 PC 잠금을 풀었어요', body: '이메일 숫자로 PC 잠금을 풀었어요. 직접 한 일이 아니면 연결된 폰이나 다른 PC의 설정에서 그 PC를 끊으세요.' },
-  recovery_set: { subject: '복구 코드를 만들었어요', body: '계정 복구 코드를 새로 만들었어요. 옛 복구 코드는 더 쓸 수 없어요. 직접 한 일이 아니면 PC 앱 설정에서 확인하세요.' },
   sessions_revoked: { subject: '모든 기기에서 로그아웃했어요', body: '자동 로그인 정보가 다른 곳에서 다시 쓰여 모든 기기에서 로그아웃했어요. 다시 로그인하세요.' },
   subscription_canceled: { subject: '구독 해지를 접수했어요', body: '구독을 해지했어요. 다음 결제는 없고, 이미 낸 기간이 끝날 때까지 쓸 수 있어요.' },
   subscription_refunded: { subject: '청약철회 환불을 접수했어요', body: '구독을 철회하고 환불을 접수했어요. 카드사에 따라 3~7영업일 안에 결제가 취소돼요.' },
   payment_failed: { subject: '구독 결제가 실패했어요', body: '이번 달 구독 결제가 승인되지 않았어요. 내일 다시 시도해요. 카드를 바꾸려면 PC 앱의 구독 화면에서 다시 등록하세요.' },
   trial_converting: { subject: '무료 체험이 곧 끝나요', body: '무료 체험이 7일 안에 끝나요. 체험이 끝나는 날 등록한 카드로 월 19,900원(부가세 포함)이 자동 결제되고, 그 뒤 매월 같은 날 결제돼요. 원하지 않으면 그 전에 PC 앱의 구독 화면에서 해지하세요. 해지하면 결제되지 않아요.' },
-  pc_move_asked: { subject: '새 PC가 기록을 가져가요', body: '계정에 붙은 새 PC가 쓰던 PC의 기록(통장 내역, 영수증, 서류)을 가져가겠다고 했어요. 쓰던 PC가 켜져 있으면 바로 보내요. 직접 한 일이 아니면 지금 연결된 폰이나 쓰던 PC의 설정에서 그 PC를 끊으세요.' },
   subscription_ended: { subject: '구독이 끝났어요', body: '결제가 세 번 승인되지 않아 구독이 끝났어요. PC 앱의 구독 화면에서 다시 구독할 수 있어요.' },
 };
 
 const PREFIX = '[택스오프] ';
 const FOOTER = '\n\n이 메일은 보내기 전용이에요. 링크를 넣지 않아요. 메일에 있는 주소로 로그인하라는 요청은 따르지 마세요.';
 
-/** 종류별 제목·본문. 값은 코드(6자리)뿐이다 */
-export function mailContent(kind: MailKind, code?: string): { subject: string; text: string } {
-  if (kind === 'code' || kind === 'unlock_code') {
-    if (!code || !/^\d{6}$/.test(code)) throw new MailError('mail.rejected', false);
-    const what = kind === 'code' ? '로그인' : 'PC 잠금 풀기';
-    return { subject: `${PREFIX}${what} 코드`, text: `${what} 코드: ${code}\n10분 동안 쓸 수 있어요. 요청하지 않았다면 이 메일을 무시하세요.${FOOTER}` };
-  }
+/** 종류별 제목·본문. 값을 넣지 않는 고정 문구다 */
+export function mailContent(kind: MailKind): { subject: string; text: string } {
   const t = NOTICE_TEXT[kind];
   if (!t) throw new MailError('mail.rejected', false);
   return { subject: PREFIX + t.subject, text: t.body + FOOTER };
@@ -225,14 +216,6 @@ export class SesMailSender implements MailSender {
 
   toJSON(): unknown {
     return { provider: 'ses', region: this.#o.region };
-  }
-
-  async sendLoginCode(to: string, code: string): Promise<void> {
-    await this.send(to, mailContent('code', code));
-  }
-
-  async sendUnlockCode(to: string, code: string): Promise<void> {
-    await this.send(to, mailContent('unlock_code', code));
   }
 
   async sendNotice(to: string, kind: NoticeKind): Promise<void> {

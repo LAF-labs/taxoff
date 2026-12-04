@@ -9,7 +9,6 @@ on:
     # 시험이 읽지 않는 문서만 바뀐 PR은 돌지 않는다(시험은 sovereign-ax/design·design-system·install-guide를 읽는다).
     paths-ignore:
       - 'sovereign-ax/*.md'
-      - 'sovereign-ax/handover/**'
       - 'sovereign-ax/research/**'
       - 'sovereign-ax/outreach/**'
       - 'sovereign-ax/legal/**'
@@ -17,7 +16,6 @@ on:
     branches: [main]
     paths-ignore:
       - 'sovereign-ax/*.md'
-      - 'sovereign-ax/handover/**'
       - 'sovereign-ax/research/**'
       - 'sovereign-ax/outreach/**'
       - 'sovereign-ax/legal/**'
