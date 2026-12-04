@@ -166,9 +166,13 @@ export class LockKeyStore {
   private async copyAdded(kind: 'pin' | 'pass'): Promise<void> {
     if (kind === 'pin') {
       this.guardedNow = true;
-      if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
+      await this.dropDevice();
     }
     this.log.event('vault.lock_copy_added', { kind });
+  }
+
+  private async dropDevice(): Promise<void> {
+    if (await this.b.items.delete(ITEM_DEVICE)) this.log.event('vault.lock_copy_removed', { kind: 'device' });
   }
 
   /** 사본을 지운 뒤, 남은 사본이 없고 열려 있으면 첫 사본을 다시 둔다(다음에 열 길이 없어지지 않게). */
@@ -177,9 +181,11 @@ export class LockKeyStore {
     await this.ensureDevice();
   }
 
-  /** PIN 사본이 없으면 첫 사본으로 조용히 열리게 둔다. PASS 사본만으로는 잠그지 않는다. */
+  /** 열려 있을 때 첫 사본을 PIN 사본에 맞춘다: PIN 사본이 있으면 첫 사본은 없고, 없으면 첫 사본으로 조용히 열리게 둔다. PASS 사본만으로는 잠그지 않는다. */
   async ensureDevice(): Promise<void> {
-    if (!this.lk || (await this.b.items.get(ITEM_PIN)) || (await this.b.items.get(ITEM_DEVICE))) return;
+    if (!this.lk) return;
+    if (await this.b.items.get(ITEM_PIN)) return this.dropDevice();
+    if (await this.b.items.get(ITEM_DEVICE)) return;
     await this.b.items.set(ITEM_DEVICE, await this.b.wrapper.wrap(this.lk, 'lk|device'));
     this.guardedNow = false;
     this.log.event('vault.lock_copy_added', { kind: 'device' });

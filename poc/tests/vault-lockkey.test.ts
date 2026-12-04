@@ -35,6 +35,19 @@ describe('잠금 열쇠(LockKeyStore)', () => {
     assert.deepEqual(await s.unlockPin('123456'), { ok: true, via: 'pin', scope: 'screen' });
   });
 
+  it('PIN을 두다 꺼져 첫 사본이 남아도, PIN으로 연 뒤에는 지운다', async () => {
+    const { s, create, items } = setup();
+    await create();
+    const device = items.items.get('lk/device');
+    assert.ok(device);
+    await s.setPin('123456');
+    await items.set('lk/device', device);
+    await s.lock();
+    assert.equal((await s.unlockPin('123456')).ok, true);
+    await s.ensureDevice();
+    assert.equal(items.items.has('lk/device'), false);
+  });
+
   it('예전 판의 생체인식 사본은 처음 열 때 지운다', async () => {
     const { s, create, items } = setup();
     await create();
