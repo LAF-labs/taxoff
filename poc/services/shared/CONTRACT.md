@@ -98,7 +98,7 @@ GET /v1/acct-claim (데스크톱 기기 토큰 + DPoP, scp devlist)
 → 200 { claim: { account_id, email, aik_pub, iat, exp }, sig: <표준 base64(Ed25519(utf8("SAX-acct-claim-v1") ‖ JCS(claim)))> }
 ```
 
-- `email`은 계정 이메일 전체(소문자 정규화)다. `aik_pub`는 계정 AIK 공개키(표준 base64 32B)다. `iat`·`exp`는 UTC 밀리초이고 `exp = iat + 600000`이다.
+- `email`은 계정 이메일 전체(소문자 정규화)다. PASS로 만든 계정(ADR-080)은 이메일이 없어 `null`이다. `aik_pub`는 계정 AIK 공개키(표준 base64 32B)다. `iat`·`exp`는 UTC 밀리초이고 `exp = iat + 600000`이다.
 - 서명 키는 이 용도 전용 Ed25519(`ACCT_CLAIM_SIGNING_KEY`)다. 기기 토큰 키(`SAX-token-v1`)·레지스트리 키와 섞지 않는다. `kid`는 없다. 키를 바꾸면 앱이 고정한 공개키도 바꾼다.
 - 폰 검증(참조 구현 `services/account/src/acct-claim.ts` `verifyAcctClaim`):
   - `claim`의 필드가 정확히 다섯이어야 한다.
