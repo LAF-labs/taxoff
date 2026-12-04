@@ -1,9 +1,6 @@
 import { createHash, randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configure, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
-import officeCrypto from 'officecrypto-tool';
-import writeXlsxFile from 'write-excel-file/node';
 import type { Row, Sheet } from 'write-excel-file/node';
 import {
   BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, DocumentRepo, EmployeeRepo, PayrollRepo, ProfileRepo, ReceiptRepo,
@@ -13,8 +10,6 @@ import { withholdingSummary } from '@sax/payroll';
 import { BundleError, monthRange } from './items.ts';
 import { missingReport, monthStatus, tidyInvoices, type InvoiceLine, type MonthContext } from './month.ts';
 import { PLATFORM_KO, summaryOf } from './settlement.ts';
-
-configure({ useWebWorkers: false });
 
 /** 받는 쪽(세무사) 안내: 첨부 ZIP을 여는 방법 */
 export const ZIP_OPEN_GUIDE = 'ZIP은 반디집/7-Zip 등으로 열어 주세요(Windows 탐색기/macOS 기본 압축 해제는 AES ZIP을 못 엽니다)';
@@ -55,6 +50,14 @@ function escapeSheets<T>(sheets: Sheet<T>[]): Sheet<T>[] {
     return c;
   };
   return sheets.map((s) => ({ ...s, data: (s.data as unknown[][]).map((r) => r.map(cell)) as Row[] }) as Sheet<T>);
+}
+
+async function encryptedXlsx(sheets: Sheet<Buffer>[], password: string): Promise<Buffer> {
+  const [{ default: writeXlsxFile }, { default: officeCrypto }] = await Promise.all([import('write-excel-file/node'), import('officecrypto-tool')]);
+  const plain = await writeXlsxFile(escapeSheets(sheets), { fontFamily: 'Malgun Gothic', fontSize: 10 }).toBuffer();
+  const out = officeCrypto.encrypt(plain, { password });
+  plain.fill(0);
+  return out;
 }
 const text = (v: string | null | undefined): string => v ?? '';
 const num = (v: number | null | undefined) => (v === null || v === undefined ? null : { value: v, type: Number, format: '#,##0' });
@@ -280,15 +283,15 @@ export async function exportBundle(input: BundleExportInput): Promise<BundleExpo
     ],
   });
 
-  const plain = await writeXlsxFile(escapeSheets(sheets), { fontFamily: 'Malgun Gothic', fontSize: 10 }).toBuffer();
-  const xlsx = officeCrypto.encrypt(plain, { password: input.password });
-  plain.fill(0);
+  const xlsx = await encryptedXlsx(sheets, input.password);
 
   const stem = freeStem(input.outDir, `세무사꾸러미_${month}`, ['.xlsx', '_첨부.zip']);
   const file = writeNew(`${stem}.xlsx`, xlsx);
   let zipFile: string | null = null;
   let zipRec: { path: string; sha256: string } | null = null;
   if (att.list.length) {
+    const { configure, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } = await import('@zip.js/zip.js');
+    configure({ useWebWorkers: false });
     const zip = new ZipWriter(new Uint8ArrayWriter(), { password: input.password, encryptionStrength: 3, zipCrypto: false, lastModDate: now() });
     for (const a of att.list) await zip.add(a.name, new Uint8ArrayReader(new Uint8Array(fs.readFileSync(a.doc.path))));
     const zbuf = Buffer.from(await zip.close());
@@ -367,16 +370,14 @@ export async function exportPayrollRecord(input: PayrollRecordExportInput): Prom
     const s = withholdingSummary(m, p.lines);
     sumRows.push([m, `${p.revision}`, num(s.headcount), num(s.totalGross), num(s.totalNontax), num(s.totalIncomeTax), num(s.totalLocalIncomeTax)]);
   }
-  const plain = await writeXlsxFile(
-    escapeSheets<Buffer>([
+  const out = await encryptedXlsx(
+    [
       { sheet: '직원', data: empRows },
       { sheet: '급여대장', data: lineRows },
       { sheet: '원천세 요약', data: sumRows },
-    ]),
-    { fontFamily: 'Malgun Gothic', fontSize: 10 },
-  ).toBuffer();
-  const out = officeCrypto.encrypt(plain, { password: input.password });
-  plain.fill(0);
+    ],
+    input.password,
+  );
   const range = `${months[0]}..${months[months.length - 1]}`;
   const file = writeExclusive(path.join(input.outDir, `급여기록_${months[0]}_${months[months.length - 1]}.xlsx`), out);
   const record = new BundleExportRepo(db).record({ profileId, period: `payroll:${range}`, sha256: createHash('sha256').update(out).digest('hex'), path: file, rrnIncluded: false }, now().toISOString());

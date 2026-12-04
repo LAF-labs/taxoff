@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import writeXlsxFile from 'write-excel-file/node';
 import { checkPaperDraft, checkPaperInvoice, type PaperInvoice, type PaperInvoiceDraft } from '@sax/remote';
 import { writePrivateExport } from './private-exports.ts';
 
@@ -250,11 +249,13 @@ const ymd = (d: string | null) => (d ? d.replaceAll('-', '') : '날짜모름');
 type XCell = string | number | null | undefined;
 const xCell = (v: XCell) => (v === null || v === undefined ? null : typeof v === 'number' ? { value: v, type: Number, format: '#,##0' } : { value: v, type: String });
 /** 시트 하나짜리 엑셀. 첫 줄은 열 이름(굵게)이고 고정한다 */
-const xlsx = (sheet: string, head: string[], rows: XCell[][]): Promise<Buffer> =>
-  writeXlsxFile(
+const xlsx = async (sheet: string, head: string[], rows: XCell[][]): Promise<Buffer> => {
+  const { default: writeXlsxFile } = await import('write-excel-file/node');
+  return writeXlsxFile(
     [{ sheet, data: [head.map((h) => ({ value: h, fontWeight: 'bold' as const, backgroundColor: '#F2F2F2' })), ...rows.map((r) => r.map(xCell))], columns: head.map((h) => ({ width: Math.max(10, h.length * 2 + 4) })), stickyRowsCount: 1 }] as never,
     { fontFamily: 'Malgun Gothic', fontSize: 10 },
   ).toBuffer();
+};
 const bizNoText = (b: string | null | undefined) => (b && /^\d{10}$/.test(b) ? `${b.slice(0, 3)}-${b.slice(3, 5)}-${b.slice(5)}` : (b ?? ''));
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 const count = (n: number, unit = '건') => `${n.toLocaleString('ko-KR')}${unit}`;

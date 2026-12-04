@@ -4,13 +4,12 @@ import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } 
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
-import { AMEND_TEXT, cleanItem, splitVat, type Vat } from '@sax/chat-core';
+import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
-import { issueDateRule } from '@sax/engine';
 import type { CrashSink } from './crash-host.ts';
 
 

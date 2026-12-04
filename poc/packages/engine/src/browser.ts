@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import type { CdpSessionLike } from './commitguard/cdp.ts';
 import { CdpTap } from './driver/cdp-tap.ts';
 import { setLookupPopupFailureSource } from './driver/lookup.ts';
@@ -17,11 +17,13 @@ export const CHROME_NOT_INSTALLED_CODE = 'chrome.not_installed';
 
 /** 금고가 띄운 Chrome에 금고 중계(MessagePort)로 Playwright를 붙인다(S6b). */
 export async function connectRunBrowser(vault: VaultClient): Promise<RunBrowser> {
+  const playwright = import('playwright-core');
   // webdriver: 표식이 드러났는지(기대 false, ADR-010).
   const { targetId } = await vault.rpc<{ targetId: string; webdriver: boolean }>('browser.launch').catch((e: unknown) => {
     if ((e as Error)?.message === `vault: ${CHROME_NOT_INSTALLED_CODE}`) throw new RunEnd('failed', CHROME_NOT_INSTALLED_CODE);
     throw e;
   });
+  const { chromium } = await playwright;
   const connect = chromium.connectOverCDP as unknown as (t: unknown, o: Record<string, unknown>) => Promise<Browser>;
   const tap = new CdpTap(vault.cdpTransport());
   const browser = await connect.call(chromium, tap.transport, { noDefaults: true, isLocal: true, timeout: 30_000 });

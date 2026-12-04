@@ -1,5 +1,5 @@
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
-import { periodEnd, type ReportResult, type ReportWindow } from '@sax/engine';
+import { periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
 import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
 import type { Counterparty, RunView } from './shell-model.ts';
 

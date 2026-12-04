@@ -1,5 +1,3 @@
-import writeXlsxFile from 'write-excel-file/node';
-
 /**
  * 여러 건 발급 양식(대표 결정 2026-11-24 "양식 없이 가능하되 제공도. 잘못 신고하면 가산세라 정확하게 입력되게"). 앱은 어떤 장부든 읽지만,
  * 처음 쓰는 사장님에게는 앱 파서(@sax/docparse invoice-batch)가 머리글 사전으로 바로 읽는 칸 이름만 담은 양식을 준다.
@@ -33,6 +31,7 @@ const GUIDE = [
 
 export async function bulkTemplate(): Promise<Buffer> {
   const head = TEMPLATE_COLUMNS.map((c) => ({ value: c.head, fontWeight: 'bold' as const, backgroundColor: '#F2F2F2' }));
+  const { default: writeXlsxFile } = await import('write-excel-file/node');
   return writeXlsxFile(
     [
       { sheet: '발급할 계산서', data: [head], columns: TEMPLATE_COLUMNS.map((c) => ({ width: c.width })), stickyRowsCount: 1 },
