@@ -59,7 +59,6 @@ const wipeKeychains = (services: string[]): Promise<Map<string, { items: number 
     child.on('message', (m: { t?: string; results?: Array<{ service: string; items?: number; error?: string }> }) => {
       if (m?.t !== 'wiped') return;
       for (const r of m.results ?? []) out.set(r.service, typeof r.items === 'number' ? { items: r.items } : { error: String(r.error ?? 'unknown') });
-      // Electron 도우미 프로세스는 일을 마쳐도 스스로 끝나지 않는다.
       child.kill();
       resolve(out);
     });
