@@ -17,6 +17,11 @@
       "development": "./src/protocol.ts",
       "default": "./dist/protocol.js"
     },
+    "./report": {
+      "types": "./src/bank/report.ts",
+      "development": "./src/bank/report.ts",
+      "default": "./dist/bank/report.js"
+    },
     "./gate": {
       "types": "./src/gate.ts",
       "development": "./src/gate.ts",

@@ -54,10 +54,6 @@ export function predQuestion(p: Pred): string {
   return 'predicate' in p ? p.predicate : 'choice' in p ? p.choice : p.choiceProbability;
 }
 
-export function predThreshold(p: Pred): number {
-  return 'gte' in p ? p.gte : 'lte' in p ? p.lte : p.confidenceGte;
-}
-
 export function rulePreds(r: Rule): Pred[] {
   return r.when === 'always' ? [] : 'all' in r.when ? r.when.all : r.when.any;
 }

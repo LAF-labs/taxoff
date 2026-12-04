@@ -205,7 +205,7 @@ describe('entry 배선', () => {
     for (const f of fs.readdirSync(dir, { recursive: true }) as string[]) {
       if (!f.endsWith('.ts')) continue;
       const s = readFileSync(path.join(dir, f), 'utf8');
-      if (/crypto\.(signVd|signAik|noiseDH|hpkeOpen|publicKeys)|device-tokens/.test(s)) bad.push(f);
+      if (/crypto\.(signVd|noiseDH|hpkeOpen|publicKeys)|device-tokens/.test(s)) bad.push(f);
     }
     assert.deepEqual(bad, []);
   });

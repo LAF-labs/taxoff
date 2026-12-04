@@ -76,7 +76,7 @@ class SqliteSql implements Sql {
 
 /** 시험·로컬: 파일 경로 또는 ':memory:' */
 export function openSqlite(file = ':memory:'): Sql {
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file, { defensive: false });
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   return new SqliteSql(db);
 }
@@ -145,7 +145,10 @@ export function openFromEnv(env: NodeJS.ProcessEnv): Sql {
 export const subst = (sqlText: string, dialect: Sql['dialect']) =>
   sqlText.replaceAll('{{BLOB}}', dialect === 'pg' ? 'BYTEA' : 'BLOB').replaceAll('{{BIGINT}}', dialect === 'pg' ? 'BIGINT' : 'INTEGER');
 
-/** migrations/NNN_*.sql을 차례로 적용한다(서비스 이름별 버전 기록). 이미 적용한 번호는 건너뛴다. */
+/**
+ * migrations/NNN_*.sql을 차례로 적용한다(서비스 이름별 버전 기록). 이미 적용한 번호는 건너뛴다.
+ * SQLite가 같은 변경을 다른 문법으로만 할 수 있으면(ALTER COLUMN 없음) 옆의 NNN_*.sqlite.sql을 SQLite에서 대신 쓴다.
+ */
 export async function migrate(q: Sql, service: string, dir: string): Promise<number[]> {
   await q.exec('CREATE TABLE IF NOT EXISTS schema_migrations (service TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (service, version))');
   const done = new Set((await q.all<{ version: number }>('SELECT version FROM schema_migrations WHERE service = $1', [service])).map((r) => Number(r.version)));
@@ -154,7 +157,8 @@ export async function migrate(q: Sql, service: string, dir: string): Promise<num
   for (const f of files) {
     const v = Number(f.slice(0, 3));
     if (done.has(v)) continue;
-    const text = subst(fs.readFileSync(path.join(dir, f), 'utf8'), q.dialect);
+    const variant = f.replace(/\.sql$/, `.${q.dialect}.sql`);
+    const text = subst(fs.readFileSync(path.join(dir, fs.existsSync(path.join(dir, variant)) ? variant : f), 'utf8'), q.dialect);
     await q.tx(async (t) => {
       await t.exec(text);
       await t.run('INSERT INTO schema_migrations (service, version) VALUES ($1, $2)', [service, v]);
@@ -170,9 +174,9 @@ export async function migrate(q: Sql, service: string, dir: string): Promise<num
  */
 export function schemaColumns(dir: string): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
+  for (const f of fs.readdirSync(dir).filter((x) => /^\d{3}_[a-z0-9_]+\.sql$/.test(x)).sort()) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8').replace(/--.*$/gm, '');
-    const re = /CREATE TABLE(?: IF NOT EXISTS)? (\w+) \(([\s\S]*?)\);|DROP TABLE(?: IF EXISTS)? (\w+);|ALTER TABLE (\w+) RENAME TO (\w+);|ALTER TABLE (\w+) ADD COLUMN (\w+)/g;
+    const re = /CREATE TABLE(?: IF NOT EXISTS)? (\w+) \(([\s\S]*?)\);|DROP TABLE(?: IF EXISTS)? (\w+);|ALTER TABLE (\w+) RENAME TO (\w+);|ALTER TABLE (\w+) ADD COLUMN (\w+)|ALTER TABLE (\w+) DROP COLUMN (\w+);/g;
     for (const m of text.matchAll(re)) {
       if (m[1]) {
         const cols = m[2]!
@@ -186,6 +190,7 @@ export function schemaColumns(dir: string): Record<string, string[]> {
         out[m[5]!] = out[m[4]] ?? [];
         delete out[m[4]];
       } else if (m[6]) out[m[6]] = [...(out[m[6]] ?? []), m[7]!];
+      else if (m[8]) out[m[8]] = (out[m[8]] ?? []).filter((c) => c !== m[9]);
     }
   }
   return out;

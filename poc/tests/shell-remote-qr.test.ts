@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import { DesktopPairing, b64 } from '@sax/remote';
+import { DesktopPairing } from '@sax/remote';
 import { QR_DATA_URL_PREFIX, qrSvgDataUrl } from '../apps/desktop/src/remote-qr.ts';
 import { decodeQrDataUrl, svgOf } from './remote-qr-decode.ts';
 import { softDesktopKeys } from './remote-dev-stack.ts';
@@ -11,7 +11,7 @@ const pkg = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url
 describe('폰 연결 QR: main SVG → data URL 이미지 → 다시 읽기', () => {
   it('실제 페어링 QR 글자를 SVG data URL로 만들고 jsQR로 다시 읽으면 같다', () => {
     const keys = softDesktopKeys();
-    const p = new DesktopPairing({ keys, deviceList: { entries: [] } as never, relayHost: 'relay.sax.test', enrollPhone: async () => {}, publishDeviceList: async () => {}, registerMailbox: async () => {}, accountClaim: async () => b64(new Uint8Array(1)) });
+    const p = new DesktopPairing({ keys, deviceId: '00000000-0000-4000-8000-000000000001', accountId: '00000000-0000-4000-8000-000000000002', relayHost: 'relay.sax.test', enrollPhone: async () => {}, registerMailbox: async () => {} });
     const text = p.offer().qr;
     const url = qrSvgDataUrl(text);
     assert.ok(url.startsWith(QR_DATA_URL_PREFIX));

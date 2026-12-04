@@ -1,0 +1,12 @@
+.pin-box { position: relative; }
+.pin-cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+button.pin-cells { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 16px; background: none; font: inherit; cursor: text; }
+.pin-cells > span { height: 64px; border-radius: 14px; background: var(--surface-tint); display: grid; place-items: center; }
+.pin-cells > span.is-full::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); }
+.pin-box:focus-within .pin-cells > span.is-at { background: var(--surface-overlay); box-shadow: var(--shadow-field); }
+.pin-box:focus-within .pin-cells > span.is-at::after { content: ''; width: 1.5px; height: 28px; border-radius: 1px; background: var(--accent); animation: pin-blink 1.1s steps(1) infinite; }
+.pin-cells.is-wrong > span { box-shadow: inset 0 0 0 2px var(--attention); }
+.pin-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; font-size: 16px; color: transparent; caret-color: transparent; background: transparent; cursor: text; }
+.vw-head #msg { color: var(--attention); }
+@keyframes pin-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pin-cells > span::after { animation: none; } }

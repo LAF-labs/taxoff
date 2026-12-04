@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { GATEWAY_ORIGIN, GATEWAY_PATHS, type Egress } from '@sax/net';
-import { b64, certNotAfter, initialDeviceList, issueCert, uuid4, type DesktopKeys, type DeviceToken, type DpopSigner, type SignedCert } from '@sax/remote';
+import { b64, uuid4, type DesktopKeys, type DeviceToken, type DpopSigner } from '@sax/remote';
 import { authPortResponder, GATEWAY_AUTH_HTU, GatewayAuthHost, GW_INVALIDATE_PER_MIN, type GatewayDevice, type GwAuthResult } from '../apps/desktop/src/gateway-auth.ts';
 import { DeviceSession, GATEWAY_SCOPES, RemoteIdentityFile, type RemoteIdentity } from '../apps/desktop/src/remote-account.ts';
 import { cloudPorts } from '../apps/desktop/src/remote-cloud.ts';
@@ -141,21 +141,20 @@ function tokenClient(o: { ignoreScopes?: boolean } = {}) {
   const asked: Array<readonly string[] | undefined> = [];
   let n = 0;
   const client = {
-    deviceToken: async (_c: SignedCert, _d: DpopSigner, scopes?: readonly string[]): Promise<DeviceToken> => {
+    deviceToken: async (_id: string, _d: DpopSigner, scopes?: readonly string[]): Promise<DeviceToken> => {
       asked.push(scopes);
       n++;
       const s = scopes && !o.ignoreScopes ? [...scopes] : ['gateway', 'relay', 'wake', 'slots', 'devlist', 'acct_op'];
-      return { token: `sxd1.${scopes ? 'gw' : 'full'}-${n}`, expiresAt: Date.now() + 900_000, scopes: s };
+      return { token: `sxd1.${scopes ? 'gw' : 'full'}-${n}`, expiresAt: Date.now() + 900_000, scopes: s, accountId: ACCOUNT_ID };
     },
   } as unknown as AccountClient;
   return { client, asked };
 }
 
+const ACCOUNT_ID = '0b6f8f9e-3c1d-4e2a-9b7c-5d4e3f2a1b0c';
+
 async function identity(keys: DesktopKeys): Promise<RemoteIdentity> {
-  const deviceId = uuid4();
-  const cert = await issueCert(keys.aik, { device_id: deviceId, role: 'desktop', Sx: keys.noise.publicKey, Vx: keys.vd.publicKey, not_after: certNotAfter() });
-  const deviceList = await initialDeviceList(keys.aik, { deviceId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt: Date.now() - 1000 });
-  return { v: 1, accountEmail: 'a@example.com', deviceId, aikPub: b64(keys.aik.publicKey), Sd: b64(keys.noise.publicKey), Vd: b64(keys.vd.publicKey), cert, deviceList, enrolledAt: Date.now() };
+  return { v: 2, accountId: ACCOUNT_ID, deviceId: uuid4(), Sd: b64(keys.noise.publicKey), Vd: b64(keys.vd.publicKey), enrolledAt: Date.now(), desktops: 1, phones: 0 };
 }
 
 describe('DeviceSession 게이트웨이 토큰 캐시', () => {
@@ -228,22 +227,21 @@ describe('모델 처리 동의(온보딩 ②) 거절이면 게이트웨이 헤�
 });
 
 describe('클라우드 포트: 범위를 줄인 기기 토큰 요청', () => {
-  it('scopes를 주면 본문 {cert, scopes}, 안 주면 지금처럼 {cert}', async () => {
+  it('scopes를 주면 본문 {deviceId, scopes}, 안 주면 {deviceId}', async () => {
     const bodies: unknown[] = [];
     const egress = {
       cloud: async (req: { body?: string }) => {
         bodies.push(JSON.parse(req.body!));
-        return { status: 200, json: { token: 'sxd1.x', expiresAt: Date.now() + 900_000, scopes: ['gateway'] } };
+        return { status: 200, json: { token: 'sxd1.x', expiresAt: Date.now() + 900_000, scopes: ['gateway'], accountId: ACCOUNT_ID } };
       },
     } as unknown as Egress;
     const { account } = cloudPorts({ egress, env: 'prod' });
     const keys = softDesktopKeys();
-    const cert = (await identity(keys)).cert;
-    await account.deviceToken(cert, keys.vd);
-    await account.deviceToken(cert, keys.vd, GATEWAY_SCOPES);
-    assert.deepEqual(Object.keys(bodies[0] as object), ['cert']);
-    assert.deepEqual((bodies[1] as { scopes: unknown }).scopes, ['gateway']);
-    assert.deepEqual((bodies[1] as { cert: unknown }).cert, (bodies[0] as { cert: unknown }).cert);
+    const id = (await identity(keys)).deviceId;
+    await account.deviceToken(id, keys.vd);
+    await account.deviceToken(id, keys.vd, GATEWAY_SCOPES);
+    assert.deepEqual(bodies[0], { deviceId: id });
+    assert.deepEqual(bodies[1], { deviceId: id, scopes: ['gateway'] });
   });
 });
 

@@ -86,7 +86,6 @@ export const QUERY_PARSE: ToolsetDef = {
 export const CHAT_CAPABILITIES = [
   { id: 'hometax.invoice.issue', label: '전자세금계산서 발급(홈택스)' },
 ] as const;
-export type ChatCapabilityId = (typeof CHAT_CAPABILITIES)[number]['id'];
 export { CHAT_REPLY_MAX_CHARS } from '@sax/chat-core';
 /** 제안 작업 상한 */
 export const CHAT_SUGGEST_MAX = 3;

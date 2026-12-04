@@ -14,6 +14,8 @@ import { SessionLock, type SessionLockOptions } from './session.ts';
 export const HUMAN_SECRET_MAX_BYTES = 256;
 
 const INDEX_ITEM = 'index/human';
+const DB_KEY_SLOT = 'db-key';
+const DB_KEY_ITEM = `kek/${DB_KEY_SLOT}/lk`;
 /** 옛 판의 엄격 모드 설정(ADR-026 결정 4). 이제는 설정 > 잠금의 여는 기기 스위치다. 기동 때 지운다. */
 const RETIRED_STRICT_ITEM = 'settings/strict';
 
@@ -102,6 +104,31 @@ export class HumanSecretVault implements SlotKeks {
     return this.readyP;
   }
 
+  private markOpened: () => void = () => {};
+  private readonly firstOpen = new Promise<void>((resolve) => (this.markOpened = resolve));
+
+  /** 잠금 열쇠가 처음 열릴 때(앱을 켠 뒤 사람이 열거나, 첫 사본만 있어 바로 열림). */
+  untilOpen(): Promise<void> {
+    return this.firstOpen;
+  }
+
+  /** 장부 키(ADR-080 결정 3). 잠금 열쇠 아래에 두고, 예전 판이 키체인에 그대로 둔 키는 처음 열 때 옮기고 지운다. */
+  async dbKey(legacy: { get(): Promise<Uint8Array | null>; delete(): Promise<void> }, fresh: () => Uint8Array | null): Promise<Uint8Array> {
+    const sealed = await this.b.items.get(DB_KEY_ITEM);
+    if (sealed) return this.unwrap(sealed, DB_KEY_SLOT);
+    const old = await legacy.get();
+    const key = old ?? fresh();
+    if (!key) throw new Error('db.key_missing');
+    await this.b.items.set(DB_KEY_ITEM, await this.wrap(key, DB_KEY_SLOT));
+    const back = await this.unwrap((await this.b.items.get(DB_KEY_ITEM))!, DB_KEY_SLOT);
+    if (Buffer.compare(Buffer.from(back), Buffer.from(key)) !== 0) throw new Error('vault.keystore_mismatch');
+    if (old) {
+      await legacy.delete();
+      this.log.event('vault.dbkey_moved');
+    }
+    return key;
+  }
+
   get tier(): KeyTier {
     return this.b.wrapper.tier;
   }
@@ -118,22 +145,15 @@ export class HumanSecretVault implements SlotKeks {
     return this.lk.unwrapKek(blob, label);
   }
 
-  /** 잠금 열쇠가 열린 뒤: 세션을 열고, 옛 슬롯 KEK를 옮기고, 이 PC 생체인식 사본이 없으면 만든다. */
+  /** 잠금 열쇠가 열린 뒤: 세션을 열고, 옛 슬롯 KEK를 옮긴다. */
   async opened(r: UnlockResult): Promise<UnlockResult> {
     if (!r.ok) return r;
     this.lock.opened(r.scope);
+    this.markOpened();
     await this.migrateLegacy().catch(() => this.log.event('vault.kek_migrate_failed', { why: 'index' }));
-    await this.lk.ensureLocal().catch(() => this.log.event('vault.lock_local_failed'));
+    await this.lk.dropRetired().catch(() => this.log.event('vault.lock_retired_failed'));
     await this.lk.ensureDevice().catch(() => this.log.event('vault.lock_device_failed'));
     return r;
-  }
-
-  /** 열 길이 없는 PC를 다시 쓰게 한다: 이 PC에 기억한 사람 비밀을 지우고 잠금 열쇠를 새로 만든다. */
-  async resetLock(): Promise<UnlockResult> {
-    const slots = [...(await this.index()).values()];
-    await this.lk.reset();
-    for (const s of slots) await this.forget(s.kind, s.scope);
-    return this.opened({ ok: true, via: 'device', scope: 'screen' });
   }
 
   private wipe(reason: VaultLockReason): void {

@@ -8,8 +8,7 @@
 
 | 경로 | 내용 | 상태 |
 |---|---|---|
-| [AGENTS.md](AGENTS.md) | 모든 에이전트(Claude 스레드, Devin, 사람) 공통 규칙: 먼저 읽을 것, PR 흐름, 검증, 바꾸지 않는 결정 | 2026-11-24 |
-| [sovereign-ax/handover/](sovereign-ax/handover/working-notes.md) | 작업 방식 노트(대표 개입에서 나온 규칙), 코드 품질 원칙, 인계 문서, 매일 점검 기록 | 살아 있는 문서 |
+| [AGENTS.md](AGENTS.md) | 모든 에이전트(Claude 스레드, Devin, 사람) 공통 규칙: 자동 검사가 잡지 못하는 것만 | 2026-12-04 |
 | [poc/](poc/README.md) | 제품 코드: PC 앱(Electron), 엔진, 금고, DB, 대화 코어, 서버(`poc/services/`: 계정, 게이트웨이, 릴레이, 푸시). 폰 앱은 별도 저장소 `LAF-labs/taxoff-mobile` | 운영 배포 중 |
 | [sovereign-ax/README.md](sovereign-ax/README.md) | 기획서 입구: 원칙, 사업 범위, 확인된 외부 사실, 결정 사항, Phase 1 "세 약속"과 단서 | v1.2 + 설계 v1.3 결정 + AUDIT-D 결정(2026-11-03) |
 | [sovereign-ax/01-business-plan.md](sovereign-ax/01-business-plan.md) ~ [06-feasibility.md](sovereign-ax/06-feasibility.md) | 사업·서비스 기획, 아키텍처 개요, 로드맵, 접근 허용·봇탐지, 가능성 검토 | v1.2 (기준 시나리오·검수 반영) + 서류 카탈로그 반영(ADR-018) |

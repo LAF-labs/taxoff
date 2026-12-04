@@ -73,9 +73,9 @@ function bizNoSuggestions(d: string): string[] {
 
 const label = (s: string) => [...s.replace(/\s+/g, '')].map((c) => (c === '(' ? '[(（]' : c === ')' ? '[)）]' : c)).join('\\s*');
 const SEP_CHARS = '[ \\t:：;.,_|·ㆍ]*';
-const SUB = `(?:\\s*[(（]\\s*(?:${['법인명', '단체명', '대표자', '성명'].map(label).join('|')})\\s*[)）])?`;
+const SUB = `(?:\\s*[(（]\\s*(?:${['법인명', '단체명', '대표자', '성명', '대표유형'].map(label).join('|')})\\s*[)）])?`;
 const LINE_HEAD = '^[^가-힣A-Za-z\\n]{0,6}';
-const ALL_LABELS = ['상호', '법인명', '단체명', '대표자', '성명', '생년월일', '주민등록번호', '개업연월일', '법인등록번호', '등록번호', '사업장소재지', '본점소재지', '소재지', '사업의종류', '업태', '종목', '발급사유', '교부사유', '공동사업자', '사업자단위과세', '전자세금계산서', '전자우편주소'];
+const ALL_LABELS = ['상호', '법인명', '단체명', '대표자성명', '대표자', '성명', '생년월일', '주민등록번호', '개업연월일', '개업일', '사업자등록일', '법인등록번호', '등록번호', '사업장소재지', '본점소재지', '소재지', '사업의종류', '업태', '종목', '발급사유', '교부사유', '공동사업자', '사업자단위과세', '전자세금계산서', '전자우편주소'];
 const ANY_LABEL = ALL_LABELS.map(label).join('|');
 const HARD_STOP = new RegExp(`(?:${['생년월일', '주민등록번호', '법인등록번호', '개업연월일', '사업의종류', '발급사유', '교부사유', '공동사업자'].map(label).join('|')})`, 'u');
 const SOFT_STOP = new RegExp(`(?:^|[^가-힣])(?:${ANY_LABEL})\\s*${SUB}[ \\t_.]*[:：;]`, 'u');
@@ -129,7 +129,45 @@ function bizKinds(lines: string[]): { type: string | null; item: string | null }
     const item = tidyOcrValue(cutValue(m[2]!));
     return { type: type && valueLike(type) ? type : null, item: type && item && valueLike(item) ? item : null };
   }
-  return { type: after(lines, ['업태']), item: after(lines, ['종목']) };
+  return stackedKinds(lines) ?? { type: after(lines, ['업태']), item: after(lines, ['종목']) };
+}
+
+const TYPE_ALONE = new RegExp(`${LINE_HEAD}${label('업태')}${SEP_CHARS}$`, 'u');
+const ITEM_HEAD = new RegExp(`${LINE_HEAD}${label('종목')}${SEP_CHARS}(.*)$`, 'u');
+const firstListed = (v: string | undefined) => {
+  const t = v === undefined ? '' : tidyOcrValue(cutValue(v).split('/')[0]!);
+  return t && valueLike(t) ? t : null;
+};
+
+function stackedKinds(lines: string[]): { type: string | null; item: string | null } | null {
+  const t = lines.findIndex((l) => TYPE_ALONE.test(l));
+  if (t < 0) return null;
+  const i = lines.findIndex((l, k) => k > t && ITEM_HEAD.test(l));
+  if (i < 0) return null;
+  let above = 0;
+  while (t - above > 0 && !STARTS_WITH_LABEL.test(lines[t - above - 1]!)) above++;
+  const typeFirst = above ? lines[t - above] : t + 1 < i ? lines[t + 1] : undefined;
+  const itemStart = t + 1 + Math.max(above, typeFirst === undefined ? 0 : 1);
+  const itemFirst = itemStart < i ? lines[itemStart] : ITEM_HEAD.exec(lines[i]!)![1];
+  return { type: firstListed(typeFirst), item: firstListed(itemFirst) };
+}
+
+const openParens = (v: string) => (v.match(/[(（]/gu)?.length ?? 0) - (v.match(/[)）]/gu)?.length ?? 0);
+const squash = (v: string) => v.replace(/\s+/gu, '');
+
+function withWrappedTail(lines: string[], v: string | null): string | null {
+  if (!v || openParens(v) <= 0) return v;
+  const key = squash(v);
+  const rest = (l: string) => {
+    const s = squash(l);
+    const k = s.lastIndexOf(key);
+    return k >= 0 && /^[^0-9A-Za-z가-힣()（）]*$/u.test(s.slice(k + key.length)) ? s.slice(k + key.length) : null;
+  };
+  const at = lines.findIndex((l) => rest(l) !== null);
+  const next = at >= 0 ? lines[at + 1] : undefined;
+  if (next === undefined || STARTS_WITH_LABEL.test(next)) return v;
+  const joined = v + (/[,，]/u.test(rest(lines[at]!)!) ? ', ' : '') + tidyOcrValue(cutValue(next));
+  return valueLike(joined) ? joined : v;
 }
 
 const fixDigits = (s: string) => s.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8');
@@ -149,21 +187,22 @@ export function parseBizCert(raw: string): BizCertParse {
   const candidates = [labelled ? digitsOf(labelled[1]!) : '', ...nos].filter((d) => /^\d{10}$/.test(d));
   fields.bizNo = candidates.find(isValidBizNo) ?? candidates[0] ?? null;
 
-  if (/법\s*인\s*사\s*업\s*자/u.test(text) || /법\s*인\s*명/u.test(text)) fields.kind = 'corporate';
+  const cn = new RegExp(`${label('법인등록번호')}${SEP_CHARS}(\\d{6})\\s*[-–—]\\s*(\\d{7})`, 'u').exec(text);
+  if (cn) fields.corpNo = cn[1]! + cn[2]!;
+
+  const corpNameLabel = new RegExp(`${LINE_HEAD}${label('법인명')}`, 'u');
+  if (/법\s*인\s*사\s*업\s*자/u.test(text) || lines.some((l) => corpNameLabel.test(l)) || cn) fields.kind = 'corporate';
   else if (/일\s*반\s*과\s*세\s*자|간\s*이\s*과\s*세\s*자|면\s*세\s*사\s*업\s*자|개\s*인\s*사\s*업\s*자/u.test(text)) fields.kind = 'individual';
 
   const name = after(lines, ['법인명', '단체명', '상호']);
   fields.name = name && !brokenBizName(name) ? name : null;
-  const rep = after(lines, ['대표자', '성명']);
+  const rep = after(lines, ['대표자성명', '대표자', '성명']);
   fields.repName = rep ? repNameOf(rep) : null;
 
-  const od = new RegExp(`${label('개업연월일')}${SEP_CHARS}(\\d{4})\\s*[년.\\-]\\s*(\\d{1,2})\\s*[월.\\-]\\s*(\\d{1,2})`, 'u').exec(text);
+  const od = new RegExp(`(?:${label('개업연월일')}|${label('개업일')})${SEP_CHARS}(\\d{4})\\s*[년.\\-]\\s*(\\d{1,2})\\s*[월.\\-]\\s*(\\d{1,2})`, 'u').exec(text);
   if (od) fields.openDate = `${od[1]}${od[2]!.padStart(2, '0')}${od[3]!.padStart(2, '0')}`;
 
-  const cn = new RegExp(`${label('법인등록번호')}${SEP_CHARS}(\\d{6})\\s*[-–—]\\s*(\\d{7})`, 'u').exec(text);
-  if (cn) fields.corpNo = cn[1]! + cn[2]!;
-
-  fields.address = after(lines, ['사업장소재지', '사업장주소']) ?? after(lines, ['본점소재지']) ?? after(lines, ['소재지'], '본점');
+  fields.address = withWrappedTail(lines, after(lines, ['사업장소재지', '사업장주소']) ?? after(lines, ['본점소재지']) ?? after(lines, ['소재지'], '본점'));
   const kinds = bizKinds(lines);
   fields.bizType = kinds.type;
   fields.bizItem = kinds.item;

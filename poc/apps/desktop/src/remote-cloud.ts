@@ -1,16 +1,11 @@
 import { CLOUD_ORIGIN, CLOUD_WS_HOST, EgressError, type CloudMethod, type Egress } from '@sax/net';
-import type { AccountClient, AccountLogin, CloudPorts, DeviceAuth, PcLinkRequest, PcMoveRequest, RelayHttpClient, ServerDevice, SharePage, ShareServerRow, ShareTaskState } from './remote-ports.ts';
+import type { AccountClient, AccountLogin, CloudPorts, DeviceAuth, RelayHttpClient, ServerDevice } from './remote-ports.ts';
 import {
-  SHARE_KINDS,
-  SHARE_MAX_BODY_CHARS,
-  SHARE_MAX_EPOCH,
   b64url,
   relayOrigin,
   relayQueue,
   requestDeviceToken,
-  type DeviceListJson,
   type HttpJson,
-  type SignedAcctClaim,
   type WebSocketLike,
 } from '@sax/remote';
 
@@ -44,13 +39,6 @@ const B64_KEY32 = /^[A-Za-z0-9+/]{43}=$/;
 const str = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const int = (v: unknown): v is number => Number.isSafeInteger(v);
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const pcMoveOf = (v: unknown): PcMoveRequest => {
-  if (!isObj(v) || !str(v.id, 36) || !UUID4.test(v.id) || !str(v.toDeviceId, 36) || !str(v.toName, 40) || !int(v.createdAt) || typeof v.askerOnline !== 'boolean') shape();
-  const x = v as Record<string, unknown>;
-  if (!(x.fromDeviceId === null || str(x.fromDeviceId, 36)) || !(x.fromName === null || str(x.fromName, 40)) || !(x.roomId === null || (str(x.roomId, 22) && /^[A-Za-z0-9_-]{22}$/.test(x.roomId)))) shape();
-  return { id: x.id as string, toDeviceId: x.toDeviceId as string, toName: x.toName as string, fromDeviceId: x.fromDeviceId as string | null, fromName: x.fromName as string | null, roomId: x.roomId as string | null, askerOnline: x.askerOnline as boolean, createdAt: x.createdAt as number };
-};
-
 export const REFRESH_TOKEN = /^sxa1\.[A-Za-z0-9_-]{43}$/;
 const refreshOk = (v: unknown): v is string => typeof v === 'string' && REFRESH_TOKEN.test(v);
 
@@ -61,25 +49,9 @@ function login(b: unknown): AccountLogin {
   if (!refreshOk(r.refreshToken) || !int(r.refreshExpiresInSec)) shape();
   return { session: r.session, expiresInSec: r.expiresInSec, refreshToken: r.refreshToken as string, refreshExpiresInSec: r.refreshExpiresInSec as number };
 }
-const rem = (remember?: boolean) => (remember ? { remember: true } : {});
 
-const SHARE_ID = /^[A-Za-z0-9_-]{22}$/;
-const SHARE_BODY = /^[A-Za-z0-9_-]+$/;
-const SHARE_TASK_STATES = ['open', 'claimed', 'done', 'cancelled', 'expired'];
-const shareId = (v: unknown): string => {
-  if (typeof v !== 'string' || !SHARE_ID.test(v)) throw new CloudPortError('request.param_rejected');
-  return v;
-};
-const shareEpochOk = (v: unknown): v is number => int(v) && v >= 0 && v <= SHARE_MAX_EPOCH;
-function shareRow(v: unknown): ShareServerRow {
-  if (
-    !isObj(v) || !int(v.seq) || v.seq < 1 || typeof v.rowId !== 'string' || !SHARE_ID.test(v.rowId) || !(SHARE_KINDS as readonly unknown[]).includes(v.kind) || !shareEpochOk(v.epoch)
-    || typeof v.deviceId !== 'string' || !UUID4.test(v.deviceId) || !int(v.at) || typeof v.body !== 'string' || v.body.length > SHARE_MAX_BODY_CHARS || !SHARE_BODY.test(v.body)
-  ) shape();
-  const r = v as unknown as ShareServerRow;
-  return { seq: r.seq, rowId: r.rowId, kind: r.kind, epoch: r.epoch, deviceId: r.deviceId, at: r.at, body: r.body };
-}
-
+const PASS_PAGE = /^\/v1\/pass\/page\/[A-Za-z0-9_-]{43}$/;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ISSUE_LOCK_ID = /^[A-Za-z0-9_-]{22,64}$/;
 const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5}$/;
 const DEV_HOST = /^(localhost|127\.0\.0\.1):[0-9]{1,5}$/;
@@ -128,11 +100,6 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     }
   };
 
-  const pinnedList = (b: unknown): { aikPub: string | null; deviceList: DeviceListJson | null } => {
-    if (!isObj(b) || !(b.aikPub === null || str(b.aikPub, 64)) || !(b.deviceList === null || isObj(b.deviceList))) shape();
-    const r = b as { aikPub: string | null; deviceList: DeviceListJson | null };
-    return { aikPub: r.aikPub, deviceList: r.deviceList };
-  };
   const serverDevices = (b: unknown): ServerDevice[] => {
     if (!isObj(b) || !Array.isArray(b.devices) || b.devices.length > 64) shape();
     return ((b as { devices: unknown[] }).devices).map((d): ServerDevice => {
@@ -145,54 +112,19 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       return { deviceId: x.deviceId as string, role: x.role as ServerDevice['role'], platform: x.platform as ServerDevice['platform'], name: x.name as string, state: x.state as ServerDevice['state'], registeredAt: x.registeredAt as number, Sx: x.Sx as string, Vx: x.Vx as string, deleteAfter: (x.deleteAfter as number | null | undefined) ?? null, lastSeenAt: (x.lastSeenAt as number | null | undefined) ?? null };
     });
   };
-  const linkUrl = (deviceId: string) => {
-    if (typeof deviceId !== 'string' || !UUID4.test(deviceId)) throw new CloudPortError('request.param_rejected');
-    return `${accountOrigin}/v1/pc-links/${deviceId}`;
-  };
-
   const account: AccountClient = {
-    async startEmailCode(email) {
-      const b = await call('POST', `${accountOrigin}/v1/auth/code`, [200], { body: { email } });
-      if (!isObj(b) || !str(b.loginId, 256) || !int(b.expiresInSec)) shape();
-      const r = b as { loginId: string; expiresInSec: number };
-      return { loginId: r.loginId, expiresInSec: r.expiresInSec };
-    },
-    async verifyEmailCode(loginId, code, remember) {
-      return login(await call('POST', `${accountOrigin}/v1/auth/code/verify`, [200], { body: { loginId, code, ...rem(remember) } }));
-    },
-    async refresh(refreshToken) {
-      if (!refreshOk(refreshToken)) throw new CloudPortError('account.unauthorized');
-      const r = login(await call('POST', `${accountOrigin}/v1/auth/refresh`, [200], { body: { refreshToken } }));
-      if (r.refreshToken === undefined) shape();
-      return r as Required<AccountLogin>;
-    },
-    async revokeRefresh(refreshToken) {
-      if (!refreshOk(refreshToken)) return;
-      await call('POST', `${accountOrigin}/v1/auth/refresh/revoke`, [204], { body: { refreshToken } });
-    },
-    async logoutAll(session) {
-      await call('POST', `${accountOrigin}/v1/auth/logout-all`, [204], { headers: bearer(session), body: {} });
-    },
     async logout(session) {
       await call('POST', `${accountOrigin}/v1/auth/logout`, [200, 204], { headers: bearer(session), body: {} });
     },
-    async deviceList(session) {
-      return pinnedList(await call('GET', `${accountOrigin}/v1/device-list`, [200], { headers: bearer(session) }));
+    async enrollDesktop(session, x) {
+      const b = await call('POST', `${accountOrigin}/v1/devices/enroll`, [200, 201], { headers: bearer(session), body: { deviceId: x.deviceId, role: 'desktop', platform: x.platform, name: x.name, Sx: x.Sx, Vx: x.Vx } });
+      if (!isObj(b) || b.state !== 'active') shape();
     },
-    async deviceListByDevice(auth) {
-      const url = `${accountOrigin}/v1/device-list`;
-      return pinnedList(await call('GET', url, [200], { headers: await authed(auth, 'GET', url) }));
-    },
-    async pinFirstDesktop(session, x) {
-      const b = await call('POST', `${accountOrigin}/v1/aik`, [201], { headers: bearer(session), body: { aikPub: x.aikPub, deviceList: x.deviceList, platform: x.platform, name: x.name, ...(x.escrow ? { escrow: x.escrow } : {}) } });
-      if (!isObj(b) || !str(b.deviceId, 64)) shape();
-      return { deviceId: (b as { deviceId: string }).deviceId };
-    },
-    async deviceToken(cert, dpop, scopes, model) {
+    async deviceToken(deviceId, dpop, scopes, model) {
       try {
         const extra = { ...(scopes ? { scopes: [...scopes] } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
         const http: HttpJson = Object.keys(extra).length ? (req) => httpJson({ ...req, body: JSON.stringify({ ...(JSON.parse(req.body!) as object), ...extra }) }) : httpJson;
-        return await requestDeviceToken(http, accountOrigin, cert, dpop);
+        return await requestDeviceToken(http, accountOrigin, deviceId, dpop);
       } catch (e) {
         const code = (e as { code?: unknown }).code;
         throw new CloudPortError(typeof code === 'string' && (CODE.test(code) || code === 'response.shape') ? code : 'server.unknown');
@@ -230,154 +162,38 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (!isObj(b) || !int(b.amountKrw)) shape();
       return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },
-    async acctClaim(auth) {
-      const url = `${accountOrigin}/v1/acct-claim`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !isObj(b.claim) || !str(b.sig, 128)) shape();
-      const c = (b as { claim: Record<string, unknown> }).claim;
-      if (!str(c.account_id, 128) || !str(c.email, 254) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
-      return b as unknown as SignedAcctClaim;
-    },
     async enrollPhone(auth, x) {
       const url = `${accountOrigin}/v1/devices/enroll`;
       await call('POST', url, [200, 201], { headers: await authed(auth, 'POST', url), body: { deviceId: x.deviceId, role: x.role, platform: x.platform, name: x.name, Sx: x.Sx, Vx: x.Vx, roomId: x.roomId } });
-    },
-    async putDeviceList(auth, list) {
-      const url = `${accountOrigin}/v1/device-list`;
-      await call('PUT', url, [200], { headers: await authed(auth, 'PUT', url), body: { deviceList: list } });
     },
     async devices(auth) {
       const url = `${accountOrigin}/v1/devices`;
       return serverDevices(await call('GET', url, [200], { headers: await authed(auth, 'GET', url) }));
     },
-    async devicesBySession(session) {
-      return serverDevices(await call('GET', `${accountOrigin}/v1/devices`, [200], { headers: bearer(session) }));
+    async startPass() {
+      const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: {} });
+      if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec)) shape();
+      const r = b as { passId: string; url: string; expiresInSec: number };
+      if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length))) shape();
+      return { passId: r.passId, url: r.url, expiresInSec: r.expiresInSec };
     },
-    async enrollDesktop(session, x) {
-      await call('POST', `${accountOrigin}/v1/devices/enroll`, [201], { headers: bearer(session), body: { deviceId: x.deviceId, role: 'desktop', platform: x.platform, name: x.name, Sx: x.Sx, Vx: x.Vx } });
+    async redeemPass(passId) {
+      const b = await call('POST', `${accountOrigin}/v1/pass/redeem`, [200], { body: { passId } });
+      const r = login(b);
+      const x = b as { accountId?: unknown; created?: unknown };
+      if (typeof x.accountId !== 'string' || !ACCOUNT_ID.test(x.accountId) || typeof x.created !== 'boolean') shape();
+      return { session: r.session, accountId: x.accountId as string, created: x.created as boolean };
     },
-    async pcLinkHello(session, deviceId, hello) {
-      await call('PUT', linkUrl(deviceId), [204], { headers: bearer(session), body: { hello } });
+    async putPassShare(auth, sp) {
+      const url = `${accountOrigin}/v1/unlock-pass/share`;
+      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { sp } });
     },
-    async pcLinkAnswer(session, deviceId) {
-      const b = await call('GET', linkUrl(deviceId), [200], { headers: bearer(session) });
-      if (!isObj(b) || !('challenge' in b) || !('grant' in b)) shape();
-      const r = b as { challenge: unknown; grant: unknown };
-      return { challenge: r.challenge ?? null, grant: r.grant ?? null };
-    },
-    async pcLinkReveal(session, deviceId, reveal) {
-      await call('POST', `${linkUrl(deviceId)}/reveal`, [204], { headers: bearer(session), body: { reveal } });
-    },
-    async pcLinkCancel(session, deviceId) {
-      await call('DELETE', linkUrl(deviceId), [204], { headers: bearer(session) });
-    },
-    async keyEscrowState(auth) {
-      const url = `${accountOrigin}/v1/key-escrow`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !str(b.pub, 44) || !B64_KEY32.test(b.pub) || typeof b.stored !== 'boolean') shape();
-      return { pub: (b as { pub: string }).pub, stored: (b as { stored: boolean }).stored };
-    },
-    async putKeyEscrow(auth, sealed) {
-      const url = `${accountOrigin}/v1/key-escrow`;
-      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { enc: sealed.enc, ct: sealed.ct } });
-    },
-    async claimKeyEscrow(session, x) {
-      const b = await call('POST', `${accountOrigin}/v1/key-escrow/claim`, [200], { headers: bearer(session), body: { deviceId: x.deviceId, Hx: x.Hx } });
-      if (!isObj(b) || !str(b.aikPub, 44) || !B64_KEY32.test(b.aikPub) || !str(b.enc, 44) || !B64_KEY32.test(b.enc) || !str(b.ct, 64) || !/^[A-Za-z0-9+/]{64}$/.test(b.ct)) shape();
-      const r = b as { aikPub: string; enc: string; ct: string };
-      return { aikPub: r.aikPub, enc: r.enc, ct: r.ct };
-    },
-    async joinDevice(session, deviceId, list) {
-      await call('POST', `${accountOrigin}/v1/devices/join`, [200], { headers: bearer(session), body: { deviceId, deviceList: list } });
-    },
-    async keyEscrowOff(auth, op) {
-      const url = `${accountOrigin}/v1/key-escrow/off`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: op });
-    },
-    async putRecovery(auth, blob) {
-      const url = `${accountOrigin}/v1/recovery`;
-      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { blob } });
-    },
-    async recovery(who) {
-      const url = `${accountOrigin}/v1/recovery`;
-      const b = await call('GET', url, [200], { headers: typeof who === 'string' ? bearer(who) : await authed(who, 'GET', url) });
-      if (!isObj(b) || !str(b.aikPub, 44) || !B64_KEY32.test(b.aikPub) || !str(b.blob, 268) || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.blob) || !int(b.setAt)) shape();
-      const r = b as { aikPub: string; blob: string; setAt: number };
-      return { aikPub: r.aikPub, blob: r.blob, setAt: r.setAt };
-    },
-    async deleteRecovery(auth) {
-      const url = `${accountOrigin}/v1/recovery`;
+    async deletePassShare(auth) {
+      const url = `${accountOrigin}/v1/unlock-pass/share`;
       await call('DELETE', url, [204], { headers: await authed(auth, 'DELETE', url) });
     },
-    async putUnlockShare(auth, se) {
-      const url = `${accountOrigin}/v1/unlock-email/share`;
-      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { se } });
-    },
-    async deleteUnlockShare(auth) {
-      const url = `${accountOrigin}/v1/unlock-email/share`;
-      await call('DELETE', url, [204], { headers: await authed(auth, 'DELETE', url) });
-    },
-    async startUnlockEmail(auth) {
-      const url = `${accountOrigin}/v1/unlock-email/code`;
-      const b = await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} });
-      if (!isObj(b) || !str(b.unlockId, 256) || !int(b.expiresInSec)) shape();
-      const r = b as { unlockId: string; expiresInSec: number };
-      return { unlockId: r.unlockId, expiresInSec: r.expiresInSec };
-    },
-    async finishUnlockEmail(auth, x) {
-      return sealedShare(auth, `${accountOrigin}/v1/unlock-email/verify`, { unlockId: x.unlockId, code: x.code, Tx: x.Tx });
-    },
-    async unlockEmailByLogin(auth, x) {
-      return sealedShare(auth, `${accountOrigin}/v1/unlock-email/login`, { session: x.session, Tx: x.Tx });
-    },
-    async keyEscrowPub(session) {
-      const b = await call('GET', `${accountOrigin}/v1/key-escrow/pub`, [200], { headers: bearer(session) });
-      if (!isObj(b) || !str(b.pub, 44) || !B64_KEY32.test(b.pub)) shape();
-      return { pub: (b as { pub: string }).pub };
-    },
-    async pcLinks(auth) {
-      const url = `${accountOrigin}/v1/pc-links`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !Array.isArray(b.links) || b.links.length > 16) shape();
-      return ((b as { links: unknown[] }).links).map((l): PcLinkRequest => {
-        if (!isObj(l) || !str(l.deviceId, 36) || !UUID4.test(l.deviceId) || !str(l.name, 40) || !int(l.createdAt) || !isObj(l.hello)) shape();
-        const x = l as Record<string, unknown>;
-        if (x.platform !== 'windows' && x.platform !== 'macos') shape();
-        if (!(x.challengedBy === null || (str(x.challengedBy, 36) && UUID4.test(x.challengedBy)))) shape();
-        return { deviceId: x.deviceId as string, name: x.name as string, platform: x.platform as PcLinkRequest['platform'], createdAt: x.createdAt as number, hello: x.hello, challengedBy: x.challengedBy as string | null, reveal: x.reveal ?? null };
-      });
-    },
-    async pcLinkChallenge(auth, deviceId, challenge) {
-      const url = `${linkUrl(deviceId)}/challenge`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: { challenge } });
-    },
-    async pcLinkGrant(auth, deviceId, grant) {
-      const url = `${linkUrl(deviceId)}/grant`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: { grant } });
-    },
-    async pcLinkDrop(auth, deviceId) {
-      const url = linkUrl(deviceId);
-      await call('DELETE', url, [204], { headers: await authed(auth, 'DELETE', url) });
-    },
-    async askMove(auth) {
-      const url = `${accountOrigin}/v1/pc-moves`;
-      return pcMoveOf(await call('POST', url, [200], { headers: await authed(auth, 'POST', url) }));
-    },
-    async moves(auth) {
-      const url = `${accountOrigin}/v1/pc-moves`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !Array.isArray(b.asks) || b.asks.length > 8) shape();
-      const r = b as { mine: unknown; asks: unknown[] };
-      return { mine: r.mine === null ? null : pcMoveOf(r.mine), asks: r.asks.map(pcMoveOf) };
-    },
-    async meetMove(auth, id, roomId) {
-      const url = `${accountOrigin}/v1/pc-moves/${encodeURIComponent(id)}/meet`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: { roomId } });
-    },
-    async endMove(auth, id, how) {
-      const url = `${accountOrigin}/v1/pc-moves/${encodeURIComponent(id)}${how === 'done' ? '/done' : ''}`;
-      const m = how === 'done' ? 'POST' : 'DELETE';
-      await call(m, url, [204], { headers: await authed(auth, m, url) });
+    async releasePass(auth, x) {
+      return sealedShare(auth, `${accountOrigin}/v1/unlock-pass/release`, { session: x.session, Tx: x.Tx });
     },
     async issueLock(auth) {
       const url = `${accountOrigin}/v1/issue-lock`;
@@ -404,7 +220,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: { lockId } });
     },
     async wakePhone(auth, deviceId, kind) {
-      if (!UUID4.test(deviceId) || (kind !== 'approve' && kind !== 'update' && kind !== 'unlock')) throw new CloudPortError('request.param_rejected');
+      if (!UUID4.test(deviceId) || (kind !== 'approve' && kind !== 'update')) throw new CloudPortError('request.param_rejected');
       const url = `${accountOrigin}/v1/wake`;
       const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body: { deviceId, kind } });
       if (!isObj(b) || typeof b.sent !== 'boolean') shape();
@@ -423,53 +239,12 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
       if (!isObj(b) || b.sent !== true) shape();
     },
-    async putShareRow(auth, row) {
-      const url = `${accountOrigin}/v1/share/rows/${shareId(row.rowId)}`;
-      const body = { kind: row.kind, epoch: row.epoch, body: row.body, ...(row.taskId === undefined ? {} : { taskId: shareId(row.taskId) }) };
-      const b = await call('PUT', url, [200], { headers: await authed(auth, 'PUT', url), body });
-      if (!isObj(b) || !int(b.seq) || b.seq < 1) shape();
-      return { seq: (b as { seq: number }).seq };
-    },
-    async shareRows(auth, after) {
-      if (!int(after) || after < 0) throw new CloudPortError('request.param_rejected');
-      const url = after === 0 ? `${accountOrigin}/v1/share/rows` : `${accountOrigin}/v1/share/rows/after/${after}`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !Array.isArray(b.rows) || b.rows.length > 200 || !int(b.head) || b.head < 0 || !shareEpochOk(b.epoch) || typeof b.more !== 'boolean') shape();
-      const r = b as { rows: unknown[]; head: number; epoch: number; more: boolean };
-      const rows = r.rows.map(shareRow);
-      let last = after;
-      for (const x of rows) {
-        if (x.seq <= last) shape();
-        last = x.seq;
-      }
-      return { rows, head: r.head, epoch: r.epoch, more: r.more } satisfies SharePage;
-    },
-    async shareTasks(auth) {
-      const url = `${accountOrigin}/v1/share/tasks`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !Array.isArray(b.tasks)) shape();
-      return (b as { tasks: unknown[] }).tasks.map((t): ShareTaskState => {
-        if (
-          !isObj(t) || typeof t.taskId !== 'string' || !SHARE_ID.test(t.taskId) || !SHARE_TASK_STATES.includes(t.state as string) || typeof t.createdBy !== 'string' || !UUID4.test(t.createdBy)
-          || !(t.claimedBy === null || (typeof t.claimedBy === 'string' && UUID4.test(t.claimedBy))) || !(t.claimExpiresAt === null || int(t.claimExpiresAt)) || !int(t.createdAt) || !int(t.updatedAt)
-        ) shape();
-        const x = t as unknown as ShareTaskState;
-        return { taskId: x.taskId, state: x.state, createdBy: x.createdBy, claimedBy: x.claimedBy, claimExpiresAt: x.claimExpiresAt, createdAt: x.createdAt, updatedAt: x.updatedAt };
-      });
-    },
-    async claimShareTask(auth, taskId) {
-      const url = `${accountOrigin}/v1/share/tasks/${shareId(taskId)}/claim`;
-      const b = await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} });
-      if (!isObj(b) || !int(b.claimExpiresAt)) shape();
-      return { claimExpiresAt: (b as { claimExpiresAt: number }).claimExpiresAt };
-    },
-    async releaseShareTask(auth, taskId) {
-      const url = `${accountOrigin}/v1/share/tasks/${shareId(taskId)}/release`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: {} });
-    },
-    async cancelShareTask(auth, taskId) {
-      const url = `${accountOrigin}/v1/share/tasks/${shareId(taskId)}/cancel`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: {} });
+    async stopDevice(auth, deviceId) {
+      if (!UUID4.test(deviceId)) throw new CloudPortError('request.param_rejected');
+      const url = `${accountOrigin}/v1/devices/${deviceId}/stop`;
+      const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body: {} });
+      if (!isObj(b) || !int(b.deleteAfter)) shape();
+      return { deleteAfter: (b as { deleteAfter: number }).deleteAfter };
     },
     async leaveDevice(auth) {
       const url = `${accountOrigin}/v1/devices/self/leave`;

@@ -1,6 +1,6 @@
 import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
-import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, vatNet } from '@sax/engine';
-import { TurnRecorder } from '@sax/engine';
+import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder } from '@sax/chat-core';
+import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type G24Doc } from './shell-model.ts';
@@ -24,7 +24,7 @@ export const AGENT_STEP_MAX = 6;
 const CHIP_CP_MAX = 8;
 
 export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정보가 먼저 있어야 해요. 설정 > 내 사업장에서 등록해 주세요.';
-export const AGENT_CASH_MISSING_TEXT = '거래내역이 모자라서 그 값은 아직 몰라요. 계좌 거래내역을 더 가져오면 알려 드릴게요.';
+export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
 export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 
 export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
@@ -148,7 +148,6 @@ export interface AgentChatPorts {
   onReaction?(reaction: ReactionId): void;
   onEvent?(e: TurnEvent): void;
   newId?(): string;
-  openScreen?(screen: OpenScreen): void;
   now?: () => number;
 }
 
@@ -165,7 +164,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string; text: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -192,6 +191,7 @@ interface Session {
   runOfRef: Map<string, string>;
   said?: string;
   g24: G24Doc[];
+  screens: OpenScreen[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -248,6 +248,7 @@ export class AgentChat {
     const s = this.open(profileId);
     s.said = text;
     s.g24 = [];
+    s.screens = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -324,7 +325,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [] };
     return this.session;
   }
 
@@ -374,19 +375,20 @@ export class AgentChat {
         if (!got) return out('not_set_up');
         const book = got.book;
         // 장부가 있으면 세금계산서 목록을 못 받았어도 카드, 현금영수증 매출로 답한다. 장부 전체를 모를 때만 not_received다
-        if (book ? book.parts.every((x) => x.line.amount === null) : got.line.amount === null) return out('not_received');
+        const total = book ? book.total.amount : got.line.amount;
+        if (total === null) return out('not_received');
         const rows = newestFirst(got.rows);
         const label = `${Number(month.slice(5))}월 ${sale ? '매출' : '매입'}`;
         if (!book) {
           const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${label} ${tally(rows)}`, rows });
           return got.line.partial && o.status === 'ok' ? { ...o, status: 'partial' } : o;
         }
-        if (!rows.length && !book.total.amount) return out('empty');
+        if (!rows.length && !total) return out('empty');
         // 0인 갈래는 빼고, 아직 못 받은 갈래는 "확인 못 함" 줄로 남긴다(사장님이 넣는 현금 매출, 급여는 비면 뺀다)
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(book.total.amount ?? 0)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, compareTo: call.compareTo });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, compareTo: call.compareTo });
         return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
@@ -481,7 +483,7 @@ export class AgentChat {
       case 'invoice_amend':
         return this.amend(s, call, created);
       case 'open_screen': {
-        this.ports.openScreen?.(call.screen);
+        if (!s.screens.includes(call.screen)) s.screens.push(call.screen);
         return out('opened');
       }
       case 'cert_draft': {
@@ -683,7 +685,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })));
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'}` } : null;
     return {

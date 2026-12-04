@@ -1,6 +1,6 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
-import { accountCard, accountErrText, loginScreen } from './shell-account.js';
+import { accountCard, accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
@@ -16,7 +16,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -84,8 +84,6 @@ const state = {
   pairCode: '',
   updateAsk: null,
   lock: null,
-  lockSet: null,
-  lockBusy: false,
 };
 
 let toastTimer;
@@ -536,10 +534,9 @@ function renderRail() {
   const item = ([v, label, ic]) =>
     h(
       'button',
-      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'docs' && soon ? `${label}, 만료 임박 ${soon}개` : v === 'report' && sync ? `${label}, 홈택스 자료 받는 중 ${sync.total}개 중 ${sync.done}개` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
+      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'docs' && soon ? `${label}, 만료 임박 ${soon}개` : v === 'report' && sync ? `${label}, 홈택스 자료 받는 중` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
       h('span', { class: 'rail-ic' }, icon(ic), v === 'docs' && soon ? h('b', { 'aria-hidden': 'true' }) : null),
       h('span', { class: 'rail-label', 'aria-hidden': 'true' }, RAIL_SHORT[v] ?? label),
-      v === 'report' && sync ? h('span', { class: 'rail-sub', 'data-report-sync-rail': '' }, `${sync.done}/${sync.total}`) : null,
     );
   const update = state.update
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'update-install', title: '업데이트', onclick: () => void installUpdate() }, h('span', { class: 'rail-ic' }, icon('update')), h('span', { class: 'rail-label' }, '업데이트'))
@@ -635,7 +632,13 @@ function applyOnb(r) {
   renderRail();
   renderToday();
   if (loginGate()) renderModal();
+  if (was && was !== 'done' && state.onb?.step === 'done' && state.onb.biz && !state.onb.skipped?.includes('biz') && !r.request) bizReady(state.onb.biz);
   if (r.request) sendPrompt(r.request);
+}
+const NEXT_ASKS = ['이번 달 매출', '받을 돈', '사업자등록증명 발급', '세금계산서 발급'];
+function bizReady(b) {
+  if (state.view !== 'chat') go('chat');
+  appendThread(h('div', { class: 'sx-app', 'data-biz-ready': '' }, h('p', {}, `${b.name || '사업자'} 등록을 마쳤어요. 이제 이렇게 물어보면 돼요.`), replyOptions(NEXT_ASKS.map((t) => ({ label: t, onPick: () => sendPrompt(t), act: 'biz-next', lock: false })))));
 }
 const onbAct = {
   reply: async (step, choice, extra = {}) => {
@@ -683,11 +686,13 @@ function renderOnboarding() {
   const keep = at && ['name', 'data-cert', 'data-auth', 'data-onb'].map((k) => (at.hasAttribute(k) ? `[${k}="${at.getAttribute(k)}"]` : null)).find(Boolean);
   const view = onboardingView(state.onb, onbAct);
   view.id = 'onb';
+  view.inert = $('#app').inert;
   if (old) old.replaceWith(view);
   else document.body.insertBefore(view, $('#modal'));
   if (chat.input) chat.input.disabled = true;
+  if (view.inert) return;
   const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
-  target?.focus({ preventScroll: true });
+  target?.focus({ preventScroll: true, focusVisible: false });
 }
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
 /** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
@@ -739,14 +744,11 @@ function openScreen(screen) {
   const tab = Object.hasOwn(SCREEN_TAB, screen) ? SCREEN_TAB[screen] : null;
   const view = Object.hasOwn(SCREEN_VIEW, screen) ? SCREEN_VIEW[screen] : null;
   if (!tab && !view && screen !== 'chrome' && screen !== 'security_program') return;
-  setTimeout(async () => {
-    if (screen === 'chrome') return chromeGuide();
-    if (screen === 'security_program') return securityGuide();
-    if (view) return go(view);
-    state.setTab = tab;
-    await go('settings');
-    setTab(tab);
-  }, 700);
+  if (screen === 'chrome') return chromeGuide();
+  if (screen === 'security_program') return securityGuide();
+  if (view) return go(view);
+  state.setTab = tab;
+  void go('settings').then(() => setTab(tab));
 }
 
 async function reopenSetup(item) {
@@ -1186,6 +1188,8 @@ function startG24(doc, via, sent) {
 function renderAgent(r) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
+  const screens = r.show.filter((x) => x.type === 'screen');
+  if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
   if (r.unknown) box.append(h('p', { class: 'sx-meta', 'data-unknown-name': r.unknown.name }, r.unknown.text), replyOptions([{ label: `${josa(r.unknown.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.unknown.name), act: 'ask-cp-add', lock: false }]));
   if (r.ask) {
@@ -1361,7 +1365,6 @@ function renderToday() {
       setup.length ? h('span', { class: 'board-count' }, `등록 할 일 `, h('b', {}, String(setup.length))) : null,
       h('span', { class: 'board-go', 'aria-hidden': 'true' }, icon('chevron')),
     ), ...sums),
-    ...[moveLine(state.move, { updateReady: state.update, onUpdate: () => void installUpdate(), onClose: () => ((state.move = { step: 'none' }), renderToday()) })].filter(Boolean),
   );
   if (open) renderPanel();
 }
@@ -2295,9 +2298,8 @@ const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
   call,
-  rerender: () => state.view === 'settings' && state.setTab === 'devices' && renderKeepCode(),
+  rerender: () => state.view === 'settings' && state.setTab === 'devices' && render(),
   errText: (e) => errText(e),
-  visible: () => state.view === 'settings' && state.setTab === 'devices',
   signedIn: () => state.account?.step === 'signed_in',
   onAccount: (v) => {
     state.account = v;
@@ -2311,12 +2313,6 @@ const devices = createDevices({
   openPair: () => PAIR_ACT.open(),
   signOut,
 });
-function renderKeepCode() {
-  const a = document.activeElement;
-  const id = a?.dataset?.pclinkCode;
-  render();
-  if (id) $(`[data-pclink-code="${CSS.escape(id)}"]`)?.focus();
-}
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
 
 async function loadCertMemory() {
@@ -2384,22 +2380,14 @@ function setTab(tab) {
   if (tab === 'devices') void refreshAccount().then(() => devices.load());
   if (tab === 'bank') void bankAuto.load();
   if (tab === 'billing') void billing.load();
-  if (tab === 'lock') void lockSet(() => call('lock.settings', {}));
 }
 
 const LOCK_ACT = {
-  openLocal: () => lockCall('lock.openLocal'),
-  askPhone: () => lockCall('lock.askPhone'),
   step: (step) => lockCall('lock.step', { step }),
-  emailStart: () => lockCall('lock.emailStart'),
-  emailCode: (code) => lockCall('lock.emailCode', { code }),
-  recovery: () => lockCall('lock.recoveryEnter'),
-  resetStart: () => lockCall('lock.resetStart'),
-  resetCode: (code) => lockCall('lock.resetCode', { code }),
-  login: () => openLogin(),
-  now: () => Date.now(),
+  pin: () => lockCall('lock.pin'),
+  pinCreate: () => lockCall('lock.pinCreate'),
+  pass: () => passStart(),
 };
-const lockNeedsLogin = () => !!state.lock?.locked && !state.lock.local && !state.lock.phone && !!state.account && state.account.step !== 'signed_in' && state.account.step !== 'unavailable';
 async function lockCall(m, p = {}) {
   let ok = false;
   try {
@@ -2411,33 +2399,17 @@ async function lockCall(m, p = {}) {
   renderModal();
   return ok;
 }
-async function lockSet(fn) {
-  state.lockBusy = true;
-  render();
-  try {
-    state.lockSet = await fn();
-  } catch (e) {
-    toast(human(e));
-  }
-  state.lockBusy = false;
-  render();
-}
 const lockSetAct = () => ({
-  busy: state.lockBusy,
   lockNow: async () => {
-    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('잠글 방법이 아직 없어요. 아래에서 하나를 켜 주세요.');
+    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
   },
-  setLocal: (on) => lockSet(() => call('lock.setLocal', { on })),
-  setPhone: (pairId, on) => lockSet(() => call('lock.setPhone', { pairId, on })),
-  setEmail: (on) => lockSet(() => call('lock.setEmail', { on })),
-  makeRecovery: () => lockSet(() => call('lock.recoveryMake', {})),
 });
 
 async function refreshAccount() {
   try {
     state.account = await call('account.view', {});
   } catch {
-    state.account = { step: 'unavailable', email: null, codeExpiresAt: null, error: null };
+    state.account = { step: 'unavailable', error: null, phones: 0 };
   }
   render();
   if (state.account?.step === 'signed_in') await loadDeletion();
@@ -2491,15 +2463,67 @@ function deletionRow() {
 }
 
 function openLogin() {
-  state.login = { screen: 'email', draft: { email: state.account?.email ?? '', code: '' }, busy: false };
+  state.login = { busy: false, error: null };
   render();
+}
+
+function signupStage() {
+  if (state.account?.step !== 'signed_in') return 'pass';
+  if (state.lock && !state.lock.pin) return 'pin';
+  return null;
 }
 
 function loginGate() {
   if (!state.boot?.loginRequired) return false;
   if (state.onb && state.onb.consents?.terms?.choice !== 'agreed') return false;
-  return state.account?.step !== 'signed_in';
+  return signupStage() !== null;
 }
+
+async function passStart() {
+  if (state.passBusy) return;
+  state.passBusy = true;
+  state.passError = null;
+  renderModal();
+  try {
+    const r = await call('account.pass', {});
+    state.account = r.account;
+    state.lock = r.lock;
+    if (r.result === 'wipe_ask') state.wipe = { at: 'warn', busy: false, error: null };
+    else if (r.result === 'failed') state.passError = 'account.pass_failed';
+    else if (r.result === 'signed_in') state.login = null;
+  } catch (err) {
+    state.passError = errText(err);
+  }
+  state.passBusy = false;
+  if (state.passError && state.lock?.locked) {
+    toast(accountErrText(state.passError));
+    state.passError = null;
+  }
+  render();
+}
+
+const WIPE_ACT = {
+  wipe: async () => {
+    if (state.wipe?.busy) return;
+    state.wipe = { at: 'working', busy: true, error: null };
+    renderModal();
+    try {
+      await call('account.wipe', { confirm: true });
+    } catch (err) {
+      state.wipe = { at: 'warn', busy: false, error: errText(err) };
+      renderModal();
+    }
+  },
+  keep: async () => {
+    state.wipe = null;
+    renderModal();
+    try {
+      await call('account.wipe', { confirm: false });
+    } catch (err) {
+      toast(accountErrText(errText(err)));
+    }
+  },
+};
 
 async function signOut() {
   try {
@@ -2571,76 +2595,19 @@ function closeLogin() {
   $('[data-act=account-login]')?.focus();
 }
 
-const SERVER_CODE_ERR = new Set(['account.code_invalid', 'account.code_locked', 'account.code_expired']);
-
-async function accountStep(method, params) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  l.busy = true;
-  render();
-  const resend = method === 'account.sendCode' && state.account?.step === 'code_sent';
-  l.resent = false;
-  try {
-    state.account = await call(method, params);
-    l.resent = resend && state.account?.step === 'code_sent' && !state.account.error;
-    if (method !== 'account.verify') l.draft.code = '';
-  } catch (err) {
-    state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: errText(err) };
-  } finally {
-    l.busy = false;
-    if (method === 'account.verify' && SERVER_CODE_ERR.has(state.account?.error)) l.draft.code = '';
-  }
-  if (state.account?.step === 'signed_in') {
-    state.login = null;
-    state.account = { ...state.account, error: null };
-    toast('로그인했어요. 이 PC가 계정에 등록됐어요');
-    if (state.lock?.locked) {
-      state.lock = await call('lock.view', {});
-      if (state.lock.locked && state.lock.email) return lockCall('lock.emailStart');
-    }
-  }
-  render();
-}
-
-function loginGo(screen) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  l.screen = screen;
-  if (state.account) state.account = { ...state.account, error: null };
-  render();
-}
-
 const loginCtx = () => ({
-  view: state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null, error: null },
-  screen: state.login.screen,
-  draft: state.login.draft,
-  busy: state.login.busy,
-  resent: !!state.login.resent,
-  now: () => Date.now(),
-  onClose: loginGate() ? null : closeLogin,
+  view: state.account ?? { step: 'signed_out', error: null, phones: 0 },
+  stage: signupStage() ?? 'pass',
+  pin: { again: state.lock?.pinStage === 'again', mismatch: !!state.lock?.mismatch },
+  busy: !!state.passBusy || !!state.login?.busy,
+  error: state.passError ?? state.login?.error ?? null,
   gate: loginGate(),
-  go: loginGo,
-  fail: (code) => {
-    state.account = { ...(state.account ?? { step: 'signed_out', email: null, codeExpiresAt: null }), error: code };
-    render();
-  },
-  linkAccept: () => accountStep('account.linkAccept', {}),
-  linkCancel: () => accountStep('account.linkCancel', {}),
-  sendCode: (email) => accountStep('account.sendCode', { email }),
-  verify: (code) => accountStep('account.verify', { code }),
-  back: async () => {
-    state.login.screen = 'email';
-    await accountStep('account.back', {});
-  },
+  onClose: loginGate() ? null : closeLogin,
+  pass: passStart,
+  pinOpen: () => lockCall('lock.pinCreate'),
+  pinRestart: () => lockCall('lock.pinCreate'),
 });
 
-setInterval(() => {
-  const el = document.querySelector('[data-acct-left]');
-  const at = state.account?.codeExpiresAt;
-  if (!el || !at) return;
-  const sec = Math.max(0, Math.round((at - Date.now()) / 1000));
-  el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-}, 1000);
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
 const AUTH_ASK = {
   name: ['고를 인증서를 지울까요?', '다음 발급 때 홈택스 인증서 창에서 한 번 골라요.', () => clearCertName()],
@@ -2741,7 +2708,7 @@ function settingsView() {
       : state.setTab === 'bank'
       ? bankAuto.view()
       : state.setTab === 'lock'
-      ? lockSettings(state.lockSet, lockSetAct())
+      ? lockSettings(lockSetAct())
       : state.setTab === 'devices'
       ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
@@ -2954,35 +2921,40 @@ function passwordModal() {
   );
 }
 
+function shade(on) {
+  $('#app').inert = on;
+  const onb = $('#onb');
+  if (onb) onb.inert = on;
+}
+
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
+  if (state.wipe) {
+    shade(true);
+    const was = root.firstChild?.dataset?.wipe;
+    root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
+    if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus({ focusVisible: false });
+    return;
+  }
   if (locked) {
-    $('#app').inert = true;
-    if (state.login && lockNeedsLogin()) {
-      const a = document.activeElement;
-      const focus = !a || a === document.body || root.contains(a);
-      root.replaceChildren(loginScreen(loginCtx()));
-      const i = focus ? root.querySelector('.acct-code, .acct-email') : null;
-      if (i) {
-        i.focus();
-        if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
-      }
-      return;
-    }
-    const view = { ...state.lock, login: lockNeedsLogin() };
+    shade(true);
+    const view = { ...state.lock, busy: state.lock.busy || !!state.passBusy };
     const key = JSON.stringify(view);
     if (root.firstChild?.dataset?.lockKey === key) return;
-    const had = root.firstChild?.dataset?.lock;
+    const a = document.activeElement;
+    const focus = root.firstChild?.dataset?.lock !== state.lock.step || !a || a === document.body || root.contains(a);
     const el = lockScreen(view, LOCK_ACT);
     el.dataset.lockKey = key;
     root.replaceChildren(el);
-    if (had !== state.lock.step) (root.querySelector('.lock-code') ?? root.querySelector('.lk-center .sx-btn-primary:not(:disabled), .lk-center .sx-btn:not(:disabled)'))?.focus();
+    if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus({ focusVisible: false });
     return;
   }
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
-  if (loginGate() && !state.login) state.login = { screen: 'email', draft: { email: state.account?.email ?? '', code: '' }, busy: false };
+  if (loginGate() && !state.login) state.login = { busy: false, error: null };
+  if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
+  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) state.signupPin = true;
   const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
   const login = !pw && !!state.login;
   const pair = !pw && !login && pairModalOpen();
@@ -3007,23 +2979,23 @@ function renderModal() {
   const shake = pair && !!state.pairShake;
   state.pairShake = false;
   if (bk) {
-    $('#app').inert = true;
+    shade(true);
     if (root.firstChild !== bk) {
       root.replaceChildren(bk);
-      bk.querySelector('[role=dialog]')?.focus();
+      bk.querySelector('[role=dialog]')?.focus({ focusVisible: false });
     }
     return;
   }
   if (fb) {
-    $('#app').inert = true;
+    shade(true);
     if (root.firstChild !== fb) {
       root.replaceChildren(fb);
-      fb.querySelector('[data-focus]')?.focus();
+      fb.querySelector('[data-focus]')?.focus({ focusVisible: false });
     }
     return;
   }
   if (rp && rp === root.firstChild) {
-    $('#app').inert = true;
+    shade(true);
     return;
   }
   if (rp) {
@@ -3033,47 +3005,47 @@ function renderModal() {
     const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
     if (!first || root.querySelector('[data-report-auth]')) rp.querySelector('.modal')?.classList.add('is-still');
     root.replaceChildren(rp);
-    $('#app').inert = true;
+    shade(true);
     const list = root.querySelector('.modal-list');
     if (list) list.scrollTop = scroll;
     if (keep) {
       const i = root.querySelector('[data-act=report-search]');
-      i?.focus();
+      i?.focus({ focusVisible: false });
       i?.setSelectionRange(i.value.length, i.value.length);
-    } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus();
+    } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
     return;
   }
   root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : sm ? [sm] : []));
-  $('#app').inert = open;
+  shade(open);
   if (pk) {
-    if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus();
+    if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus({ focusVisible: false });
     return;
   }
   if (am || cm) {
-    if (focus) root.querySelector('[role=dialog]')?.focus();
+    if (focus) root.querySelector('[role=dialog]')?.focus({ focusVisible: false });
     return;
   }
   if (sm) {
-    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus();
+    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
     return;
   }
   if (upd) {
-    if (focus) root.querySelector('[data-act=update-confirm]')?.focus();
+    if (focus) root.querySelector('[data-act=update-confirm]')?.focus({ focusVisible: false });
     return;
   }
   if (dev) {
-    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus();
+    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus({ focusVisible: false });
     return;
   }
   if (pair) {
-    if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus();
+    if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus({ focusVisible: false });
     return;
   }
-  const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '.acct-code, .acct-email') : null;
-  if (i) {
+  const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '[data-acct-screen] .onb-left .sx-btn-primary:not(:disabled), [data-acct-screen] .pin-cells') : null;
+  if (pw && i) {
     i.focus();
-    if (i.type !== 'email') i.setSelectionRange(i.value.length, i.value.length);
-  }
+    i.setSelectionRange(i.value.length, i.value.length);
+  } else i?.focus({ focusVisible: false });
 }
 
 function cancelPassword() {
@@ -3284,10 +3256,6 @@ window.sax.onEvent((ev) => {
     renderToday();
     return renderRail();
   }
-  if (ev.type === 'move') {
-    state.move = ev.move;
-    return renderToday();
-  }
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void boardGo({ to: 'run', id: ev.id });
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
@@ -3315,7 +3283,10 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'lock') {
     state.lock = ev.lock;
-    state.lockSet = ev.settings;
+    if (state.signupPin && state.lock?.pin) {
+      state.signupPin = false;
+      if (loginGate()) return render();
+    }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'lock') render();
     return renderModal();
   }
@@ -3325,7 +3296,6 @@ window.sax.onEvent((ev) => {
     else renderRail();
     return;
   }
-  if (ev.type === 'open-screen' && typeof ev.screen === 'string') return void openScreen(ev.screen);
   if (ev.type === 'chat-reaction') return void reactTo(state.lastMe, ev.reaction);
   if (ev.type === 'chat-progress') {
     const el = state.waitEl;
@@ -3422,7 +3392,9 @@ window.sax.onEvent((ev) => {
 
 /** 떠 있는 창 닫기: Esc와 딤 바깥 누르기가 같은 길로 간다(대표 2026-11-23: 딤을 눌러도 닫히지 않았다) */
 function dismissModal() {
-  if (state.login) closeLogin();
+  if (state.wipe) {
+    if (state.wipe.at === 'warn') WIPE_ACT.keep();
+  } else if (state.login) closeLogin();
   else if ($('#modal [data-pair-modal]')) PAIR_ACT.cancel();
   else if ($('#modal [data-device-confirm]')) devices.close();
   else if (bulk.modalOpen()) bulk.close();
@@ -3458,7 +3430,27 @@ document.addEventListener('mousedown', (e) => {
   if (state.menu && !e.target.closest('.tb-profile')) toggleMenu(false);
   if (state.pop && !e.target.closest('.ls-pop')) togglePop(null);
 });
+let pinAt = '';
+let pinAtQueued = false;
+const sendPinAt = () => {
+  pinAtQueued = false;
+  const el = document.querySelector('.pin-cells');
+  const r = el?.getBoundingClientRect();
+  const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : null;
+  const key = k ? k.join(',') : '';
+  if (!k || key === pinAt) return void (pinAt = key);
+  pinAt = key;
+  void call('lock.pinAt', { x: k[0], y: k[1], w: k[2], h: k[3] }).catch(() => undefined);
+};
+const queuePinAt = () => {
+  if (pinAtQueued) return;
+  pinAtQueued = true;
+  requestAnimationFrame(sendPinAt);
+};
+new MutationObserver(queuePinAt).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('animationend', queuePinAt);
 window.addEventListener('resize', () => {
+  queuePinAt();
   applyLayout();
   if (state.barActive) scrollToEnd();
 });
@@ -3502,7 +3494,6 @@ async function boot() {
   state.docs = [...state.boot.docs];
   state.cps = state.boot.counterparties;
   state.board = state.boot.board ?? null;
-  state.move = (await call('move.view').catch(() => null)) ?? { step: 'none' };
   state.onb = state.boot.onboarding ?? null;
   state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dirGuard, preparePrivateDir, type AppPaths, type DirGuard, type EventLog } from '@sax/platform';
@@ -10,7 +11,7 @@ import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
   PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isProfileScope, isTypistKind, STORABLE_KINDS,
-  SESSION_EVENTS, CODEF_REQ_ID_RE, RECOVERY_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type RecoveryBind, type SecretKind, type StorableKind, type VaultEventName,
+  SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
@@ -26,8 +27,9 @@ import { SecretOps, type StoredRead } from './secret/ops.ts';
 import { HumanSecretVault } from './keychain/human.ts';
 import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
-import { MemoryItemStore, MemoryWrapper, UnavailableHello } from './keychain/backend.ts';
-import { CRYPTO_KEY_ITEMS } from './crypto/ops.ts';
+import { MemoryItemStore, MemoryWrapper } from './keychain/backend.ts';
+
+const DB_KEY_LEGACY = 'db-key';
 
 const MIRROR_FRAME_MS = 300;
 const MIRROR_FAST_FRAME_MS = 90;
@@ -70,15 +72,15 @@ export const rpcErrorCode = (e: unknown): string => {
 
 const needKey = (n: NeedLike): string => `${String(n.runId)}|${String(n.kind)}|${String(n.scope)}`;
 
-const isRecoveryBind = (b: SecretInputBind): b is RecoveryBind => b.mode === 'recovery_show' || b.mode === 'recovery_enter';
+const isLockWindowBind = (b: SecretInputBind): b is LockWindowBind => (LOCK_WINDOW_MODES as readonly string[]).includes(b.mode ?? '');
 
 /** secretInput 결속 검사(I-1). 맞으면 필요한 필드만 복사해 돌려준다. mode가 없으면 oneshot(PoC 호환). */
 export function parseSecretInputBind(b: unknown): SecretInputBind | null {
   if (!b || typeof b !== 'object') return null;
   const x = b as Record<string, unknown>;
-  if (x.mode === 'recovery_show' || x.mode === 'recovery_enter') {
-    if (typeof x.reqId !== 'string' || !RECOVERY_REQ_ID_RE.test(x.reqId) || x.scope !== undefined || x.runId !== undefined) return null;
-    return { mode: x.mode, reqId: x.reqId };
+  if ((LOCK_WINDOW_MODES as readonly unknown[]).includes(x.mode)) {
+    if (typeof x.reqId !== 'string' || !LOCK_WINDOW_REQ_ID_RE.test(x.reqId) || x.scope !== undefined || x.runId !== undefined) return null;
+    return { mode: x.mode as LockWindowBind['mode'], reqId: x.reqId };
   }
   if (!isProfileScope(x.scope)) return null;
   if (x.mode === 'store') {
@@ -189,7 +191,7 @@ export class Vault {
     this.opts = opts;
     this.policy = opts.policy ?? defaultRelayPolicy(SECRET_ORIGINS, TYPIST_KEY_DELAY_MS, TYPIST_INPUT_MODE);
     this.crypto = new VaultCrypto({ keyStore: opts.keyStore, log: opts.log });
-    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() }, log: opts.log });
+    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
     this.codef = new CodefSealer({
       log: opts.log,
       store: this.human.codef,
@@ -205,8 +207,6 @@ export class Vault {
     this.lockCtl = new LockControl({
       human: this.human,
       log: opts.log,
-      aikPub: async () => (await this.crypto.publicKeys()).aik,
-      readRk: () => opts.keyStore.get(CRYPTO_KEY_ITEMS.rk, 32),
       emit: (name, data) => this.emit(['control'], name, data),
     });
   }
@@ -223,9 +223,9 @@ export class Vault {
         this.opts.log.event('vault.secret_input_unbound');
         return;
       }
-      if (isRecoveryBind(b)) {
-        if (!this.lockCtl.hasRecovery(b)) {
-          this.opts.log.event('vault.secret_input_unrequested', { kind: 'recovery' });
+      if (isLockWindowBind(b)) {
+        if (!this.lockCtl.hasWindow(b)) {
+          this.opts.log.event('vault.secret_input_unrequested', { kind: b.mode });
           return;
         }
         port.onMessage((raw) => void this.lockCtl.onWindow(port, b, raw as InboundMessage));
@@ -287,7 +287,7 @@ export class Vault {
     }
   }
 
-  private onSecretInput(port: PortLike, bind: Exclude<SecretInputBind, RecoveryBind>, state: { used: boolean }, msg: InboundMessage): void {
+  private onSecretInput(port: PortLike, bind: Exclude<SecretInputBind, LockWindowBind>, state: { used: boolean }, msg: InboundMessage): void {
     if (msg?.t !== 'rpc') return;
     const p = msg.params ?? {};
     const bytes = p.bytes instanceof Uint8Array ? p.bytes : null;
@@ -369,7 +369,7 @@ export class Vault {
       const result = await this.dispatch(msg.method, msg.params ?? {});
       this.post(port, { t: 'rpc', id: msg.id, result });
     } catch (e) {
-      if (/^(crypto|lock)\./.test(msg.method)) this.opts.log.event('vault.rpc_failed', { method: msg.method, port: kind, error: rpcErrorCode(e) });
+      if (msg.method.startsWith('crypto.') || msg.method.startsWith('lock.')) this.opts.log.event('vault.rpc_failed', { method: msg.method, port: kind, error: rpcErrorCode(e) });
       this.post(port, { t: 'rpc', id: msg.id, error: (e as Error).message.slice(0, 200) });
     }
   }
@@ -401,20 +401,8 @@ export class Vault {
         return { shared: await this.crypto.noiseDH(p) };
       case 'crypto.signVd':
         return { sig: await this.crypto.signVd(p) };
-      case 'crypto.signAik':
-        return { sig: await this.crypto.signAik(p) };
       case 'crypto.hpkeOpen':
         return { pt: await this.crypto.hpkeOpen(p) };
-      case 'crypto.linkKey':
-        return { pub: await this.crypto.linkKey() };
-      case 'crypto.rkSeal':
-        return this.crypto.rkSeal(p);
-      case 'crypto.rkImport':
-        return { aik: await this.crypto.rkImport(p) };
-      case 'crypto.shareKey':
-        return this.crypto.shareKey(p);
-      case 'crypto.signShare':
-        return { sig: await this.crypto.signShare(p) };
       case 'commitGuard.arm':
         // unlock 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6)
         if (this.runTrigger(String(p.runId)) === 'unlock') {
@@ -1001,20 +989,14 @@ export class Vault {
       throw new Error('denied');
     }
     this.dbKeyIssued = true;
+    await this.human.untilOpen();
     const ks = this.opts.keyStore;
+    const dbExists = fs.existsSync(path.join(this.opts.paths.db, 'db.sqlite'));
     try {
-      const existing = await ks.get('db-key', 32);
-      if (existing) return existing;
-      if (fs.existsSync(path.join(this.opts.paths.db, 'db.sqlite'))) {
-        this.opts.log.event('vault.dbkey_missing');
-        throw new Error('db.key_missing');
-      }
-      const created = await ks.create('db-key', 32);
-      const back = await ks.get('db-key', 32);
-      if (!back || Buffer.compare(Buffer.from(back), Buffer.from(created)) !== 0) throw new Error('vault.keystore_mismatch');
-      return created;
+      return await this.human.dbKey({ get: () => ks.get(DB_KEY_LEGACY, 32), delete: () => ks.delete(DB_KEY_LEGACY) }, () => (dbExists ? null : new Uint8Array(randomBytes(32))));
     } catch (e) {
-      if ((e as Error).message === 'vault.keystore_mismatch') this.opts.log.event('vault.keystore_mismatch');
+      const m = (e as Error).message;
+      if (m === 'vault.keystore_mismatch' || m === 'db.key_missing') this.opts.log.event(m === 'db.key_missing' ? 'vault.dbkey_missing' : 'vault.keystore_mismatch');
       throw e;
     }
   }

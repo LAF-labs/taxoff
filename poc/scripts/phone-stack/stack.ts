@@ -4,16 +4,12 @@ import { createServer, request, type IncomingMessage } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { toQR } from 'toqr';
-import { TEST_ONLY_SEED_HEX } from './test-account-key.ts';
 import { WebSocket as WS } from 'ws';
 import {
-  AIK_PURPOSES, CAP, DesktopPairing, allowDevLanHosts, jcsBytes, DeviceTokenCache, ReceiveQueue, VD_PURPOSES, acceptDesktopSession, b64, b64url, certNotAfter, deviceAuthHeaders,
-  drainQueue, ed25519Keygen, hpkeOpen, initialDeviceList, issueCert, makeQBundle, qbundleWindow, relayQueue, requestDeviceToken, softNoiseStatic, softSigner,
-  uuid4, wsRelayClient, x25519Keygen, fromB64, verifyUxEnroll, type DesktopKeys, type DeviceListJson, type HttpJson, type Link, type PairRecord, type WebSocketLike,
-  type UnlockGrantBody, type UxEnrollBody,
+  CAP, DesktopPairing, allowDevLanHosts, DeviceTokenCache, ReceiveQueue, VD_PURPOSES, acceptDesktopSession, b64, b64url, deviceAuthHeaders,
+  drainQueue, ed25519Keygen, hpkeOpen, makeQBundle, qbundleWindow, relayQueue, requestDeviceToken, softNoiseStatic, softSigner,
+  uuid4, wsRelayClient, x25519Keygen, type DesktopKeys, type HttpJson, type Link, type PairRecord, type WebSocketLike,
 } from '../../packages/remote/src/index.ts';
-import { MemoryItemStore, MemoryWrapper, UnavailableHello } from '../../packages/vault/src/keychain/backend.ts';
-import { LockKeyStore, type UnlockScope } from '../../packages/vault/src/keychain/lockkey.ts';
 import { MockMailSender } from '../../services/account/src/adapters.ts';
 import { startAccount } from '../../services/account/src/main.ts';
 import { startRelay } from '../../services/relay/src/main.ts';
@@ -42,7 +38,7 @@ const account = await startAccount(
     SAX_SQLITE_FILE: join(OUT, 'stack-account.db'), TOKEN_SIGNING_SEED: tokenSeed, CODE_MAC_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: ORIGIN, WEBAUTHN_RP_ID: 'localhost',
     WEBAUTHN_ORIGINS: ORIGIN, BILLING_RETURN_URL: `${ORIGIN}/done`, PG_PROVIDER: 'mock', MAIL_PROVIDER: 'mock', INTERNAL_CALL_KEY: internal,
     STOP_HOOK_URLS: `http://127.0.0.1:${RELAY}`, RELAY_INTERNAL_URL: `http://127.0.0.1:${RELAY}`, LIMIT_ID_KEY: limitIdKey, PORT: String(ACCT), HOST: '127.0.0.1',
-    ACCT_CLAIM_SIGNING_KEY: TEST_ONLY_SEED_HEX,
+    PASS_PROVIDER: 'mock', PASS_CI_KEY: hex(),
   },
   { mail },
 );
@@ -96,12 +92,7 @@ const front = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && path === '/dev/qr') return send(200, await startPairing(), 'text/plain');
       if (req.method === 'GET' && path === '/dev/qr.html') return send(200, qrPage(await startPairing()), 'text/html; charset=utf-8');
-      if (req.method === 'GET' && path === '/dev/status') return send(200, JSON.stringify({ pairing: pairing?.state ?? 'idle', received, lock: await lock.state() }));
-      if (req.method === 'POST' && path === '/dev/unlock') {
-        unlockWant = new URL(req.url ?? '/', 'http://x').searchParams.get('scope') === 'remote' ? 'remote' : 'screen';
-        log('unlock wanted', unlockWant);
-        return send(200, JSON.stringify({ ok: true, scope: unlockWant }));
-      }
+      if (req.method === 'GET' && path === '/dev/status') return send(200, JSON.stringify({ pairing: pairing?.state ?? 'idle', received }));
       if (req.method === 'POST' && path === '/dev/sas') {
         let body = '';
         for await (const c of req) body += c;
@@ -111,7 +102,7 @@ const front = createServer(async (req, res) => {
         const rec: PairRecord = { pairId: r.result.pairId, phoneStatic: r.result.phone.Sm, revoked: false, ikTsMax: 0 };
         r.result.channel.close();
         log('paired', rec.pairId, r.result.phone.platform);
-        void serve(rec, r.result.mbxId, { read: r.result.tokRead, write: r.result.tokWrite }, r.result.phone.Vm, r.result.mbxEpoch, r.result.phone.deviceId);
+        void serve(rec, r.result.mbxId, { read: r.result.tokRead, write: r.result.tokWrite }, r.result.phone.Vm, r.result.mbxEpoch);
         return send(200, JSON.stringify({ ok: true }));
       }
       return send(404, '{}');
@@ -148,28 +139,19 @@ log(`stack front on ${ORIGIN} (account + relay + dummy PC)`);
 
 const s = x25519Keygen();
 const vd = ed25519Keygen();
-const aik = ed25519Keygen();
 const kv = x25519Keygen();
-const keys: DesktopKeys = { noise: softNoiseStatic(s.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), aik: softSigner(aik.secretKey, AIK_PURPOSES), kvPublic: () => kv.publicKey };
+const keys: DesktopKeys = { noise: softNoiseStatic(s.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), kvPublic: () => kv.publicKey };
 const deviceId = uuid4();
-const email = 'owner@example.test';
-const code = expect(await call('POST', '/v1/auth/code', { body: { email } }), 200, 'POST /v1/auth/code');
-const session = expect(await call('POST', '/v1/auth/code/verify', { body: { loginId: code.loginId, code: mail.lastCode(email) } }), 200, 'POST /v1/auth/code/verify').session as string;
-const bearer = { authorization: `Bearer ${session}` };
-let deviceList: DeviceListJson = await initialDeviceList(keys.aik, { deviceId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt: Date.now() - 30 * 86_400_000 });
-expect(await call('POST', '/v1/aik', { headers: bearer, body: { aikPub: b64(keys.aik.publicKey), deviceList, platform: 'macos', name: 'dummy PC' } }), 201, 'POST /v1/aik');
-// PC 잠금 대역(ADR-061): 실제 금고의 잠금 열쇠 코드를 메모리 저장소로 돌린다. 폰이 ux.enroll을 보내면 사본을 만들고 잠근다.
-// POST /dev/unlock?scope=screen|remote를 부르면 다음 라이브 세션에서 폰에 unlock.request를 보내고, 폰의 답을 금고가 실제로 연다.
-const lock = new LockKeyStore({
-  backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() },
-  log: { event: (code, fields) => log('vault', code, fields ? JSON.stringify(fields) : '') },
-  pcDeviceId: deviceId,
-  aikPub: async () => keys.aik.publicKey,
-});
-await lock.create();
-let unlockWant: UnlockScope | null = null;
-const deskCert = await issueCert(keys.aik, { device_id: deviceId, role: 'desktop', Sx: keys.noise.publicKey, Vx: keys.vd.publicKey, not_after: certNotAfter() });
-const tokens = new DeviceTokenCache(() => requestDeviceToken(fetchJson, ORIGIN, deskCert, keys.vd));
+// 개발 스택의 mock PASS로 로그인하고(ADR-080 결정 1), 그 세션으로 이 더미 PC를 계정 기기 목록에 넣는다(결정 4).
+const pass = expect(await call('POST', '/v1/pass/start', { body: {} }), 200, 'POST /v1/pass/start');
+const txn = String(pass.url).slice(String(pass.url).lastIndexOf('/') + 1);
+const back = await fetch(`http://127.0.0.1:${ACCT}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: 'owner' }).toString() });
+if (back.status !== 200) throw new Error(`POST /v1/pass/return: ${back.status}`);
+const login = expect(await call('POST', '/v1/pass/redeem', { body: { passId: pass.passId } }), 200, 'POST /v1/pass/redeem');
+const accountId = login.accountId as string;
+const bearer = { authorization: `Bearer ${login.session as string}` };
+expect(await call('POST', '/v1/devices/enroll', { headers: bearer, body: { deviceId, role: 'desktop', platform: 'macos', name: 'dummy PC', Sx: b64(keys.noise.publicKey), Vx: b64(keys.vd.publicKey) } }), 201, 'POST /v1/devices/enroll');
+const tokens = new DeviceTokenCache(() => requestDeviceToken(fetchJson, ORIGIN, deviceId, keys.vd));
 await tokens.token();
 log('desktop device token ok');
 const dauth = async (htm: string, htu: string) => deviceAuthHeaders(await tokens.token(), keys.vd, htm, htu);
@@ -184,8 +166,7 @@ async function startPairing(): Promise<string> {
   if (pairing && qr && pairing.state === 'waiting_phone' && !pairing.expired) return qr;
   pairing?.cancel();
   const p = new DesktopPairing({
-    keys, deviceList, relayHost: HOST,
-    accountClaim: async () => b64(jcsBytes(expect(await call('GET', '/v1/acct-claim', { headers: await dauth('GET', `${ORIGIN}/v1/acct-claim`) }), 200, 'GET /v1/acct-claim'))),
+    keys, deviceId, accountId, relayHost: HOST,
     desktopName: '더미 PC',
     enrollPhone: async (ph) => {
       const r = await call('POST', '/v1/devices/enroll', {
@@ -194,10 +175,6 @@ async function startPairing(): Promise<string> {
       });
       if (r.status === 201 || r.status === 200) return void log(`POST /v1/devices/enroll (PC 대리 등록) ${r.status}`);
       throw new Error(`POST /v1/devices/enroll: ${r.status} ${JSON.stringify(r.body)}`);
-    },
-    publishDeviceList: async (l) => {
-      expect(await call('PUT', '/v1/device-list', { headers: await dauth('PUT', `${ORIGIN}/v1/device-list`), body: { deviceList: l } }), 200, 'PUT /v1/device-list');
-      deviceList = l;
     },
     registerMailbox: async (id, r, w) => {
       expect(await call('POST', '/v1/mailboxes', { headers: await dauth('POST', `${ORIGIN}/v1/mailboxes`), body: { mbxId: b64url(id), tokRead: b64url(r), tokWrite: b64url(w) } }), 201, 'POST /v1/mailboxes');
@@ -232,7 +209,7 @@ function receiver(): ReceiveQueue {
   });
 }
 
-async function serve(rec: PairRecord, mbxId: Uint8Array, tok: { read: Uint8Array; write: Uint8Array }, phoneVm: Uint8Array, mbxEpoch: number, phoneId: string) {
+async function serve(rec: PairRecord, mbxId: Uint8Array, tok: { read: Uint8Array; write: Uint8Array }, phoneVm: Uint8Array, mbxEpoch: number) {
   const q = receiver();
   const qd = x25519Keygen();
   const rq = relayQueue({ http: fetchJson, origin: ORIGIN, mbxId, tok, deviceAuth: dauth });
@@ -275,49 +252,12 @@ async function serve(rec: PairRecord, mbxId: Uint8Array, tok: { read: Uint8Array
       continue;
     }
     while (!link.closed) {
-      const sess = await acceptDesktopSession(link, { noise: keys.noise, pair: rec, hello: { appVersion: 'stack-pc', deviceListVersion: deviceList.listVersion, capabilities: [CAP.receipt, CAP.cash, CAP.unlock] }, persistTs: async () => {} });
+      const sess = await acceptDesktopSession(link, { noise: keys.noise, pair: rec, hello: { appVersion: 'stack-pc', capabilities: [CAP.receipt, CAP.cash] }, persistTs: async () => {} });
       if (!sess) continue;
       log('live session open');
       while (!sess.channel.closed) {
-        if (unlockWant && (await lock.state()).phones.includes(phoneId)) {
-          const r = await lock.phoneRequest(phoneId, unlockWant);
-          unlockWant = null;
-          if (r.ok) {
-            const x = r.request;
-            sess.channel.send('unlock.request', { unlockId: x.reqId, unlockE: b64(x.e), txPub: b64(x.txPub), unlockN: b64(x.n), exp: x.exp, scope: x.scope });
-            log('unlock.request sent', x.scope);
-          } else log('unlock.request refused', r.reason);
-        }
         const env = await sess.channel.recv(1000);
         if (!env) continue;
-        if (env.type === 'ux.enroll') {
-          const b = env.body as UxEnrollBody;
-          const pub = fromB64(b.uxPub);
-          if (!verifyUxEnroll(phoneVm, rec.pairId, phoneId, pub, b.hw, fromB64(b.sig))) {
-            sess.channel.send('ux.ack', { state: 'rejected' });
-            log('ux.enroll rejected');
-          } else if (lock.isOpen) {
-            await lock.addPhone(phoneId, pub);
-            await lock.lock();
-            sess.channel.send('ux.ack', { state: 'enrolled' });
-            log('ux.enroll: copy made, PC locked');
-          } else {
-            sess.channel.send('ux.ack', { state: (await lock.state()).phones.includes(phoneId) ? 'enrolled' : 'needs_open' });
-          }
-          continue;
-        }
-        if (env.type === 'unlock.grant') {
-          const g = env.body as UnlockGrantBody;
-          if (g.decision === 'deny') {
-            lock.phoneDeclined(g.unlockId);
-            log('unlock denied by phone');
-          } else {
-            const r = await lock.phoneGrant({ reqId: g.unlockId, enc: fromB64(g.grantEnc), ct: fromB64(g.grantCt) });
-            log('unlock result', JSON.stringify(r));
-            if (r.ok) await lock.lock();
-          }
-          continue;
-        }
         await q.handle(sess.channel, env);
       }
     }

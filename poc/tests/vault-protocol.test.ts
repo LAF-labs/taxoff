@@ -11,11 +11,11 @@ describe('금고 IPC 계약: 포트별 RPC', () => {
       assert.ok(RPC_BY_PORT.secretInput.includes(m));
       assert.ok(!RPC_BY_PORT.engine.includes(m) && !RPC_BY_PORT.control.includes(m), `${m}는 engine·control에 없다`);
     }
-    assert.deepEqual([...RPC_BY_PORT.secretInput].sort(), ['recovery.done', 'recovery.enter', 'recovery.show', 'secret.provide', 'secret.store']);
+    assert.deepEqual([...RPC_BY_PORT.secretInput].sort(), ['pin.again', 'pin.create', 'pin.enter', 'secret.provide', 'secret.store']);
   });
 
   it('세션 추종·저장 목록·삭제·잠금 풀기는 control(main)에만, 타이피스트·커밋 가드는 engine에만, 키 연산은 control에만', () => {
-    for (const m of ['session.event', 'session.idle', 'lock.state', 'lock.openLocal', 'lock.phoneAnswer', 'lock.recoveryArm', 'secret.list', 'secret.has', 'secret.forget', 'run.begin', 'run.end', 'secretWindow.userDone']) {
+    for (const m of ['session.event', 'session.idle', 'lock.state', 'lock.pinArm', 'secret.list', 'secret.has', 'secret.forget', 'run.begin', 'run.end', 'secretWindow.userDone']) {
       assert.ok(RPC_BY_PORT.control.includes(m), m);
       assert.ok(!RPC_BY_PORT.engine.includes(m), `${m}는 엔진이 부를 수 없다`);
     }
@@ -23,7 +23,7 @@ describe('금고 IPC 계약: 포트별 RPC', () => {
       assert.ok(RPC_BY_PORT.engine.includes(m), m);
       assert.ok(!RPC_BY_PORT.control.includes(m), `${m}는 main이 부르지 않는다`);
     }
-    for (const m of ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.signAik', 'crypto.hpkeOpen', 'crypto.linkKey', 'crypto.rkSeal', 'crypto.rkImport', 'crypto.shareKey', 'crypto.signShare']) {
+    for (const m of ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen']) {
       assert.ok(RPC_BY_PORT.control.includes(m), m);
       assert.ok(!RPC_BY_PORT.engine.includes(m), `${m}는 엔진이 부를 수 없다`);
       assert.ok(!RPC_BY_PORT.secretInput.includes(m), m);

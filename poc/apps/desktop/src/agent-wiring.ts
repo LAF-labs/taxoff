@@ -1,6 +1,6 @@
 import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, OpenScreen, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
 import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
@@ -48,7 +48,6 @@ interface AgentWiring {
   onProgress(phase: AgentPhase): void;
   route?: boolean;
   onReaction?(reaction: ReactionId): void;
-  openScreen?(screen: OpenScreen): void;
   receivables?: () => Promise<ReceivableRow[] | null>;
   payables?: () => Promise<ReceivableRow[] | null>;
   invoices?: (kind: 'sale' | 'purchase', month: string) => Promise<InvoiceMonth>;
@@ -152,7 +151,6 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo })),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),
-    ...(w.openScreen ? { openScreen: w.openScreen } : {}),
     ...(w.now ? { now: w.now } : {}),
   };
 }

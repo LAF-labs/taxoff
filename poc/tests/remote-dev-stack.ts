@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
-import { AIK_PURPOSES, requestDeviceToken, softNoiseStatic, softSigner, VD_PURPOSES, x25519Public, type DesktopKeys, type HttpJson, type SignedAcctClaim } from '@sax/remote';
+import { requestDeviceToken, softNoiseStatic, softSigner, VD_PURPOSES, x25519Public, type DesktopKeys, type HttpJson } from '@sax/remote';
 import { CLOUD_ORIGIN, cloudRequestCheck } from '@sax/net';
-import { AcctClaimSigner, AccountService, accountRouter, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway } from '../services/account/src/index.ts';
+import { AccountService, accountRouter, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway } from '../services/account/src/index.ts';
+import { MockPassProvider } from '../services/account/src/pass.ts';
 import { createServer, ed25519RawPublic, Logger, listen, migrate, openSqlite, TokenIssuer, TokenVerifier } from '../services/shared/src/index.ts';
-import type { AccountClient, AccountLogin } from '../apps/desktop/src/remote-ports.ts';
-import { Clock, edKey } from './services-kit.ts';
+import type { AccountClient } from '../apps/desktop/src/remote-ports.ts';
+import { Clock, edKey, internalAuth } from './services-kit.ts';
 
 export const ORIGIN = 'https://account.test.invalid';
 
@@ -15,7 +16,6 @@ export interface DevStack {
   svc: AccountService;
   server: Server;
   base: string;
-  claimSigner: AcctClaimSigner;
   rooms: FakeRooms;
   client: AccountClient & { calls: string[] };
   http: HttpJson;
@@ -47,22 +47,20 @@ export async function startDevStack(): Promise<DevStack> {
   await migrate(db, 'account', MIGRATIONS_DIR);
   const mail = new MockMailSender();
   const signKey = edKey().priv;
-  const claimSigner = AcctClaimSigner.fromSeedHex(randomBytes(32).toString('hex'));
   const rooms = new FakeRooms();
   const svc = new AccountService({
     db,
     mail,
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
-    codeMacKey: randomBytes(32),
     rp: { rpId: 'account.test.invalid', origins: [ORIGIN] },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
-    acctClaims: claimSigner,
+    pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
     pairing: rooms,
     now: clock.now,
   });
-  const router = accountRouter({ svc, verifier: new TokenVerifier({ k1: ed25519RawPublic(signKey) }), publicOrigin: ORIGIN, internalSecret: randomBytes(32).toString('hex') });
+  const router = accountRouter({ svc, verifier: new TokenVerifier({ k1: ed25519RawPublic(signKey) }), publicOrigin: ORIGIN, internal: internalAuth() });
   const server = createServer(router, { logger: new Logger('account', (l) => process.env.SAX_DEVSTACK_LOG && console.error(l), clock.now) });
   const base = await listen(server);
   const http: HttpJson = async (req) => {
@@ -81,22 +79,19 @@ export async function startDevStack(): Promise<DevStack> {
   const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
   const client: AccountClient & { calls: string[] } = {
     calls,
-    startEmailCode: async (email) => (await call('POST', '/v1/auth/code', {}, { email })) as { loginId: string; expiresInSec: number },
-    verifyEmailCode: async (loginId, code, remember) => (await call('POST', '/v1/auth/code/verify', {}, { loginId, code, ...(remember ? { remember } : {}) })) as unknown as AccountLogin,
-    refresh: async (refreshToken) => (await call('POST', '/v1/auth/refresh', {}, { refreshToken })) as unknown as Required<AccountLogin>,
-    revokeRefresh: async (refreshToken) => void (await call('POST', '/v1/auth/refresh/revoke', {}, { refreshToken })),
-    logoutAll: async (s) => void (await call('POST', '/v1/auth/logout-all', bearer(s), {})),
     logout: async (s) => void (await call('POST', '/v1/auth/logout', bearer(s))),
-    deviceList: async (s) => (await call('GET', '/v1/device-list', bearer(s))) as never,
-    pinFirstDesktop: async (s, b) => (await call('POST', '/v1/aik', bearer(s), b)) as { deviceId: string },
-    deviceToken: async (cert, dpop, scopes) => {
+    startPass: async () => (await call('POST', '/v1/pass/start', {}, {})) as never,
+    redeemPass: async (passId) => (await call('POST', '/v1/pass/redeem', {}, { passId })) as never,
+    putPassShare: async (auth, sp) => void (await call('PUT', '/v1/unlock-pass/share', await auth('PUT', ORIGIN + '/v1/unlock-pass/share'), { sp })),
+    deletePassShare: async (auth) => void (await call('DELETE', '/v1/unlock-pass/share', await auth('DELETE', ORIGIN + '/v1/unlock-pass/share'))),
+    releasePass: async (auth, x) => (await call('POST', '/v1/unlock-pass/release', await auth('POST', ORIGIN + '/v1/unlock-pass/release'), x)) as never,
+    enrollDesktop: async (s, b) => void (await call('POST', '/v1/devices/enroll', bearer(s), { ...b, role: 'desktop' })),
+    deviceToken: async (deviceId, dpop, scopes) => {
       calls.push(scopes ? `POST /v1/device-tokens ${scopes.join(',')}` : 'POST /v1/device-tokens');
       const h: HttpJson = scopes ? (req) => http({ ...req, body: JSON.stringify({ ...(JSON.parse(req.body!) as object), scopes: [...scopes] }) }) : http;
-      return requestDeviceToken(h, ORIGIN, cert, dpop, clock.now());
+      return requestDeviceToken(h, ORIGIN, deviceId, dpop, clock.now());
     },
-    acctClaim: async (auth) => (await call('GET', '/v1/acct-claim', await auth('GET', ORIGIN + '/v1/acct-claim'))) as unknown as SignedAcctClaim,
     enrollPhone: async (auth, b) => void (await call('POST', '/v1/devices/enroll', await auth('POST', ORIGIN + '/v1/devices/enroll'), b)),
-    putDeviceList: async (auth, list) => void (await call('PUT', '/v1/device-list', await auth('PUT', ORIGIN + '/v1/device-list'), { deviceList: list })),
     billing: async (auth) => ({
       ...((await call('GET', '/v1/billing/subscription', await auth('GET', ORIGIN + '/v1/billing/subscription'))) as never),
     }),
@@ -107,7 +102,7 @@ export async function startDevStack(): Promise<DevStack> {
     requestAccountDelete: async (auth) => (await call('POST', '/v1/account/delete-request', await auth('POST', ORIGIN + '/v1/account/delete-request'), {})) as { deleteAfter: number },
     cancelAccountDelete: async (auth) => void (await call('POST', '/v1/account/delete-cancel', await auth('POST', ORIGIN + '/v1/account/delete-cancel'), {})),
   };
-  return { clock, mail, svc, server, base, claimSigner, rooms, client, http, close: () => server.close() };
+  return { clock, mail, svc, server, base, rooms, client, http, close: () => server.close() };
 }
 
 export function softDesktopKeys(seed = randomBytes(32)): DesktopKeys {
@@ -120,7 +115,13 @@ export function softDesktopKeys(seed = randomBytes(32)): DesktopKeys {
   return {
     noise: softNoiseStatic(part(1)),
     vd: softSigner(part(2), VD_PURPOSES),
-    aik: softSigner(part(3), AIK_PURPOSES),
     kvPublic: () => x25519Public(kv),
   };
+}
+
+/** 모의 PASS 확인을 끝내고 받은 한 번용 세션 */
+export async function passLogin(svc: AccountService, who: string): Promise<{ session: string; accountId: string }> {
+  const st = await svc.startPass();
+  await svc.passReturn({ txn: st.url.slice(st.url.lastIndexOf('/') + 1), name: who }, 'n'.repeat(22));
+  return svc.redeemPass(st.passId);
 }

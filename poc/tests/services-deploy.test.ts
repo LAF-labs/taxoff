@@ -242,7 +242,7 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
     const fn = cloudFunction(c.env);
     const server = http.createServer((q, r) => void fn(q, r));
     const req = client(await listen(server));
-    const r = await req('POST', '/api/sax?__p=/v1/auth/code', { body: { email: 'fn@example.com' } });
+    const r = await req('POST', '/api/sax?__p=/v1/auth/passkey/options', { body: {} });
     assert.equal(r.status, 200, r.text);
     assert.equal((await req('GET', '/api/sax?__p=/v1/me')).json.error, 'account.unauthorized');
     assert.equal((await req('POST', '/api/sax?__p=/v1/run-tokens', { body: {} })).status, 401, '게이트웨이 라우터');
@@ -474,8 +474,8 @@ describe('Supabase 마이그레이션 내보내기', () => {
     for (const [name, digest] of Object.entries(applied)) assert.equal(createHash('sha256').update(out.get(name) ?? '').digest('hex'), digest, name);
     const names = [...out.keys()];
     assert.deepEqual(names, [...names].sort());
-    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql']);
-    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5']]);
+    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql', '20261201000100_sax_account.sql', '20261204000100_sax_account.sql']);
+    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5'], ['account:16-16'], ['account:17-17']]);
   });
 
   it('비밀번호·키 같은 값은 생성 SQL에 없다', () => {

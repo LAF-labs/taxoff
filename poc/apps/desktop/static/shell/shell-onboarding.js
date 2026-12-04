@@ -435,10 +435,9 @@ const SCREEN = {
     return {
       left: [
         title('준비됐어요'),
-        first ? line('첫 세금계산서를 같이 발급해 볼까요?') : null,
         h('div', { class: 'onb-sum' }, kv(rows, true)),
         first
-          ? cta(btn('발급해 보기', () => reply('try'), 'sx-btn-primary', { 'data-onb': 'try' }), btn('둘러볼게요', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }))
+          ? cta(btn('시작하기', () => reply('later'), 'sx-btn-primary', { 'data-onb': 'later' }), btn('발급해 보기', () => reply('try'), 'sx-btn-quiet', { 'data-onb': 'try' }))
           : cta(btn('확인했어요', () => reply('ok'), 'sx-btn-primary', { 'data-onb': 'ok' })),
       ].filter(Boolean),
       right: art(

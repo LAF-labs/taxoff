@@ -9,7 +9,6 @@ import { writeXlsx } from './xlsx.ts';
 
 export const SHEET_NAME = '엑셀업로드양식';
 export const SHEET_COLUMNS = 59;
-export const HEADER_ROW = 6;
 /** 파일 하나에 넣는 건수. 홈택스는 파일당 100건, [일괄발급]은 한 번에 50건이라 한 파일 = 한 번 누름 = 장부 의도 하나로 맞춘다. */
 export const SHEET_ROWS_MAX = 50;
 

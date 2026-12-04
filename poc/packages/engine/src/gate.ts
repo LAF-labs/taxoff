@@ -264,9 +264,6 @@ export const READBACK_KEYS = [
 ] as const satisfies readonly FieldKey[];
 export type ReadbackKey = (typeof READBACK_KEYS)[number];
 
-/** readback 칸(예약 키가 아닌 것) 수. 엔진은 readback 13칸을 앞에, 예약 키를 뒤에 둔다. */
-export const READBACK_FIELD_COUNT = READBACK_KEYS.length;
-
 /** 홈택스 민원증명 승인 카드(cert.confirm, H-03·H-04·H-08·H-09 공통)의 readback 칸. 순서가 게이트 fields 앞 칸의 순서다(APPROVAL_SUMMARIES와 같다). */
 export const CERT_READBACK_KEYS = ['certDoc', 'certPurpose', 'certSubmitTo', 'rrnDisclosure'] as const satisfies readonly FieldKey[];
 
@@ -275,7 +272,6 @@ export const CERT_READBACK_KEYS = ['certDoc', 'certPurpose', 'certSubmitTo', 'rr
  * 예약 키 $amend.what(사장님이 고른 사유)과 $amend.original(원본 승인번호)이 승인에 묶인다. 서류 종류는 세금계산서와 같다(폰 승인 ADR-052 그대로).
  */
 export const AMEND_CARD = 'amend.confirm';
-export const AMEND_RESERVED_KEYS = ['$amend.what', '$amend.original'] as const satisfies readonly FieldKey[];
 
 /**
  * 홈택스 일괄발급 승인 카드(ADR-063). readback은 홈택스 변환 목록의 총 건수(bulkCount) 하나다. 줄마다의 값은 grid_check가 게이트 앞에서 묶음과 맞췄고,

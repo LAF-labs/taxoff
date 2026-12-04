@@ -26,8 +26,6 @@ interface EngineHostOptions {
   log: EventLog;
   appVersion?: string;
   embeddedBrowser?: boolean;
-  /** 금고 프로세스 인자(맥 보안칩 도우미 경로 --touchid=). */
-  vaultArgs?: string[];
   crash?: CrashSink;
 }
 
@@ -93,7 +91,7 @@ export class EngineHost extends EventEmitter {
     this.browserPort?.on('message', (e) => this.emit('browser', e.data));
     this.browserPort?.start();
     if (opts.vault === 'process') {
-      this.vaultProc = utilityProcess.fork(require.resolve('@sax/vault/entry'), [...(opts.vaultArgs ?? []), ...(opts.root ? [`--root=${opts.root}`] : [])], { serviceName: 'sax-vault', stdio: 'ignore', env: childEnv(), execArgv: [] });
+      this.vaultProc = utilityProcess.fork(require.resolve('@sax/vault/entry'), opts.root ? [`--root=${opts.root}`] : [], { serviceName: 'sax-vault', stdio: 'ignore', env: childEnv(), execArgv: [] });
       if (br) this.vaultProc.postMessage({ ports: ['engine', 'control', 'browser'] }, [relay.port1, ctl.port1, br.port1]);
       else this.vaultProc.postMessage({ ports: ['engine', 'control'] }, [relay.port1, ctl.port1]);
       this.vaultProc.on('exit', (c) => this.exited('vault', c));

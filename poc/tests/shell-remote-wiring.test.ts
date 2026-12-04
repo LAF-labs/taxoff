@@ -3,9 +3,10 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { fromB64, MobilePairing, wsRelayClient, type MobilePairResult, type WebSocketLike } from '@sax/remote';
+import { MobilePairing, wsRelayClient, type MobilePairResult, type WebSocketLike } from '@sax/remote';
 import { DesktopAccount, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
 import { vaultDesktopKeys } from '../apps/desktop/src/remote-keys.ts';
+import { DeviceManager } from '../apps/desktop/src/remote-devices.ts';
 import { PairingHost } from '../apps/desktop/src/remote-pairing.ts';
 import { qrSvgDataUrl } from '../apps/desktop/src/remote-qr.ts';
 import { cloudTarget, PROD_PHONE_PAIRING, productRemote } from '../apps/desktop/src/remote-wiring.ts';
@@ -14,7 +15,6 @@ import { softDesktopKeys } from './remote-dev-stack.ts';
 import { decodeQrDataUrl } from './remote-qr-decode.ts';
 import { mockPhone, until } from './remote-support.ts';
 
-const EMAIL = 'owner@gyeonbon-test.example';
 
 describe('제품 배선: 어느 클라우드에 붙는가', () => {
   it('기본은 운영(tax.laf-co.com). 금고 키는 vaultDesktopKeys', () => {
@@ -41,7 +41,7 @@ describe('제품 배선: 어느 클라우드에 붙는가', () => {
   });
 });
 
-describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok acctClaim', () => {
+describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok', () => {
   let stack: CloudStack;
   let dir: string;
   before(async () => {
@@ -53,14 +53,17 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     await fsp.rm(dir, { recursive: true, force: true });
   });
 
-  it('실제 포트로 끝까지: 폰이 계정 서비스 서명 acctClaim을 검증하고 계정 이메일을 본다', async () => {
+  it('실제 포트로 끝까지: 폰이 PC의 기기 번호와 계정을 받는다', async () => {
     const remote = productRemote({ isPackaged: false, env: { SAX_CLOUD_DEV: stack.host } });
     const cloud = remote.cloud!;
     const keys = softDesktopKeys();
     const acct = new DesktopAccount({ client: cloud.account, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'macos', deviceName: 'Mac PC' });
     await acct.init();
-    assert.equal((await acct.sendCode(EMAIL)).step, 'code_sent');
-    const v = await acct.verify(stack.mail.lastCode(EMAIL)!);
+    const { passId, url } = await cloud.account.startPass();
+    const back = await fetch(`http://${stack.host}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn: url.slice(url.lastIndexOf('/') + 1), name: '사장님' }).toString() });
+    assert.equal(back.status, 200);
+    const pass = await cloud.account.redeemPass(passId);
+    const v = await acct.signIn(pass.session, pass.accountId);
     assert.equal(v.step, 'signed_in', JSON.stringify(v));
 
     let qr: string | null = null;
@@ -81,7 +84,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     assert.ok(text);
 
     const phone = mockPhone('사장님 폰');
-    const mob = new MobilePairing({ keys: phone.keys, accountKeys: [fromB64(stack.claimPub)], relayAllowlist: [stack.host], pairOkTimeoutMs: 10_000 });
+    const mob = new MobilePairing({ keys: phone.keys, relayAllowlist: [stack.host], pairOkTimeoutMs: 10_000 });
     assert.ok(mob.scan(text), `scan: ${mob.failure}`);
     const phoneRelay = wsRelayClient({ host: stack.host, insecureLocal: true, open: (url) => new WebSocket(url) as unknown as WebSocketLike });
     const run = mob.run(await phoneRelay.joinRoom(mob.roomId, 'mobile'));
@@ -90,8 +93,9 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     assert.equal(ok.step, 'paired', JSON.stringify(ok));
     const m = (await run) as MobilePairResult | null;
     assert.ok(m, `phone: ${mob.failure}`);
-    assert.equal(m.identity.account.email, EMAIL);
-    assert.equal(acct.device()!.deviceList.entries.length, 2, 'PC + 폰');
+    assert.equal(m.identity.accountId, pass.accountId);
+    assert.equal(m.desktopDeviceId, acct.device()!.deviceId);
+    await new DeviceManager({ client: cloud.account, session: () => acct.device(), dropPhone: async () => {} }).reconcile();
     assert.equal(acct.view().phones, 1);
   });
 });

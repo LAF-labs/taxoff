@@ -2,16 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify as edVerify } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { jcs as engineJcs } from '@sax/engine/gate';
-import {
-  CTX, DeviceAuthError, DeviceTokenCache, addDevice, allowDevLanHosts, athOf, b64, checkHtu, decodeCertField, deviceAuthHeaders, encodeCertField, issueCert, jcs, makeDpop,
-  parseJcs, requestDeviceToken, revokeDevice, utf8, uuid4, verifyCert, type HttpJson, type SignedCert,
-} from '@sax/remote';
-import { DAY, mockDesktop, mockPhone, pairOnce, pairWorld } from './remote-support.ts';
+import { CTX, DeviceAuthError, DeviceTokenCache, allowDevLanHosts, checkHtu, deviceAuthHeaders, jcs, makeDpop, parseJcs, requestDeviceToken, utf8, uuid4, type HttpJson } from '@sax/remote';
+import { TEST_ACCOUNT_ID, mockDesktop, mockPhone } from './remote-support.ts';
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 const pubKey = (raw: Uint8Array) => createPublicKey({ key: Buffer.concat([SPKI_ED25519, Buffer.from(raw)]), format: 'der', type: 'spki' });
-const serverVerify = (ctx: string, obj: unknown, pub: Uint8Array, sigB64: string) =>
-  edVerify(null, Buffer.from(ctx + engineJcs(obj), 'utf8'), pubKey(pub), Buffer.from(sigB64, 'base64'));
 const b64u = (b: Buffer) => b.toString('base64url');
 
 let seed = 5;
@@ -43,68 +38,6 @@ describe('JCS', () => {
     assert.equal(parseJcs(utf8('{"b":2,"a":1}')), null);
     assert.equal(parseJcs(utf8('{"a": 1}')), null);
     assert.equal(parseJcs(utf8('{"a":"\\u0041"}')), null);
-  });
-});
-
-describe('AIK 서명 객체는 서버와 같은 바이트(utf8(ctx) ‖ JCS)', () => {
-  it('기기 목록 항목·폐기 레코드를 서버 방식으로 검증할 수 있다', async () => {
-    const d = await mockDesktop();
-    const ph = mockPhone();
-    const l2 = await addDevice(d.keys.aik, d.deviceList, { deviceId: ph.keys.deviceId, role: 'mobile', noisePub: ph.keys.noise.publicKey, signPub: ph.keys.vmPub, registeredAt: Date.now() });
-    for (const e of l2.entries) assert.ok(serverVerify('SAX-devlist-v1', e.entry, d.keys.aik.publicKey, e.aikSig));
-    const l3 = await revokeDevice(d.keys.aik, l2, ph.keys.deviceId);
-    const r = l3.revoked[0]!;
-    assert.ok(serverVerify('SAX-revoke-v1', { device_id: r.device_id, revoked_at: r.revoked_at }, d.keys.aik.publicKey, r.aikSig));
-    assert.ok(!serverVerify('SAX-devlist-v1', { device_id: r.device_id, revoked_at: r.revoked_at }, d.keys.aik.publicKey, r.aikSig), '문맥이 다르면 통하지 않는다');
-  });
-
-  it('페어링이 낸 인증서는 계정 서비스 형식 {cert:{device_id, role, Sx, Vx, Kx, not_after}, aikSig}', async () => {
-    const w = await pairWorld();
-    const { phone } = await pairOnce(w);
-    const sc = phone.cert;
-    assert.deepEqual(Object.keys(sc.cert).sort(), ['Kx', 'Sx', 'Vx', 'device_id', 'not_after', 'role']);
-    assert.equal(sc.cert.Sx, b64(w.phone.keys.noise.publicKey));
-    assert.equal(sc.cert.Vx, b64(w.phone.keys.vmPub));
-    assert.equal(sc.cert.Kx, b64(w.phone.keys.kmPub));
-    assert.ok(serverVerify('SAX-cert-v1', sc.cert, w.desk.keys.aik.publicKey, sc.aikSig));
-    assert.ok(sc.cert.not_after - Date.now() <= 91 * DAY);
-  });
-});
-
-describe('기기 인증서 검증', () => {
-  const setup = async () => {
-    const d = await mockDesktop();
-    const ph = mockPhone();
-    const body = { device_id: ph.keys.deviceId, role: 'mobile' as const, Sx: ph.keys.noise.publicKey, Vx: ph.keys.vmPub, Kx: ph.keys.kmPub, not_after: Date.now() + 90 * DAY };
-    return { d, ph, sc: await issueCert(d.keys.aik, body) };
-  };
-
-  it('pair.ok 운반 형식은 b64(JCS) 왕복, 정규형이 아니면 거부', async () => {
-    const { d, sc } = await setup();
-    const field = encodeCertField(sc);
-    assert.ok(field.length <= 1024);
-    assert.deepEqual(decodeCertField(field), sc);
-    assert.ok(verifyCert(field, d.keys.aik.publicKey));
-    assert.equal(decodeCertField(Buffer.from(JSON.stringify(sc, null, 1)).toString('base64')), null);
-    assert.equal(decodeCertField(b64(utf8(jcs({ ...sc, extra: 1 })))), null);
-  });
-
-  it('필드 변조·다른 AIK·만료·91일 초과·키 형식·남는 키를 거부', async () => {
-    const { d, ph, sc } = await setup();
-    const other = await mockDesktop();
-    assert.ok(verifyCert(sc, d.keys.aik.publicKey));
-    assert.equal(verifyCert(sc, other.keys.aik.publicKey), null);
-    const bad = (cert: Record<string, unknown>) => verifyCert({ cert, aikSig: sc.aikSig } as SignedCert, d.keys.aik.publicKey);
-    assert.equal(bad({ ...sc.cert, role: 'desktop' }), null);
-    assert.equal(bad({ ...sc.cert, extra: 'x' }), null);
-    assert.equal(bad({ ...sc.cert, Sx: sc.cert.Vx }), null);
-    assert.equal(verifyCert(sc, d.keys.aik.publicKey, sc.cert.not_after), null, '만료');
-    const long = await issueCert(d.keys.aik, { device_id: ph.keys.deviceId, role: 'mobile', Sx: ph.keys.noise.publicKey, Vx: ph.keys.vmPub, not_after: Date.now() + 92 * DAY });
-    assert.equal(verifyCert(long, d.keys.aik.publicKey), null, '91일 초과');
-    const sigBad = { cert: { ...sc.cert, Sx: sc.cert.Sx.replace(/=$/, '') }, aikSig: sc.aikSig };
-    assert.equal(verifyCert(sigBad, d.keys.aik.publicKey), null, '패딩 없는 base64');
-    const notUuid = await issueCert(d.keys.aik, { device_id: 'not-a-uuid', role: 'mobile', Sx: ph.keys.noise.publicKey, Vx: ph.keys.vmPub, not_after: Date.now() + DAY });
-    assert.equal(verifyCert(notUuid, d.keys.aik.publicKey), null);
   });
 });
 
@@ -156,48 +89,43 @@ describe('DPoP(SAX-dpop-v1)', () => {
     await assert.rejects(() => makeDpop(ph.vm, { htm: 'POST', htu: 'https://a.example/x', boundTo: 't', jti: 'short' }));
   });
 
-  it('서명기 허용 목록 밖이면 만들지 않는다(dpop 용도 없는 AIK)', async () => {
-    const d = await mockDesktop();
-    await assert.rejects(() => makeDpop(d.keys.aik as never, { htm: 'POST', htu: 'https://a.example/x', boundTo: 't' }));
-  });
 });
 
 describe('기기 범위 토큰', () => {
   const world = async () => {
-    const w = await pairWorld();
-    const { phone } = await pairOnce(w);
+    const phone = mockPhone();
     const calls: Parameters<HttpJson>[0][] = [];
-    let reply: { status: number; body: unknown } = { status: 200, body: { token: 'sxd1.abc.def', expiresAt: Date.now() + 15 * 60_000, scopes: ['relay', 'push'] } };
+    let reply: { status: number; body: unknown } = { status: 200, body: { token: 'sxd1.abc.def', expiresAt: Date.now() + 15 * 60_000, scopes: ['relay', 'push'], accountId: TEST_ACCOUNT_ID } };
     const http: HttpJson = async (req) => {
       calls.push(req);
       return reply;
     };
-    return { w, phone, calls, http, setReply: (r: typeof reply) => (reply = r) };
+    return { phone, id: phone.keys.deviceId, calls, http, setReply: (r: typeof reply) => (reply = r) };
   };
 
-  it('POST /v1/device-tokens: 본문 {cert}, DPoP ath = sha256(JCS(SignedCert)), 폰 Vm 서명', async () => {
+  it('POST /v1/device-tokens: 본문 {deviceId}, DPoP ath = sha256(deviceId), 폰 Vm 서명(ADR-080 결정 4)', async () => {
     const t = await world();
     const now = Date.now();
-    const tok = await requestDeviceToken(t.http, 'https://account.tex.laf-co.com/', t.phone.cert, t.w.phone.vm, now);
+    const tok = await requestDeviceToken(t.http, 'https://account.tex.laf-co.com/', t.id, t.phone.vm, now);
     assert.equal(tok.token, 'sxd1.abc.def');
     assert.deepEqual(tok.scopes, ['relay', 'push']);
+    assert.equal(tok.accountId, TEST_ACCOUNT_ID);
     const c = t.calls[0]!;
     assert.equal(c.method, 'POST');
     assert.equal(c.url, 'https://account.tex.laf-co.com/v1/device-tokens');
-    assert.equal(c.body, engineJcs({ cert: t.phone.cert }));
+    assert.equal(c.body, engineJcs({ deviceId: t.id }));
     assert.ok(!('Authorization' in c.headers));
-    serverCheckDpop(c.headers.DPoP!, { method: 'POST', htu: c.url, boundTo: engineJcs(t.phone.cert), vx: t.w.phone.keys.vmPub, now });
-    assert.equal(athOf(jcs(t.phone.cert)), b64u(createHash('sha256').update(engineJcs(t.phone.cert)).digest()));
+    serverCheckDpop(c.headers.DPoP!, { method: 'POST', htu: c.url, boundTo: t.id, vx: t.phone.keys.vmPub, now });
   });
 
   it('오류 본문은 코드만 꺼내고, 모양이 틀린 응답은 거부', async () => {
     const t = await world();
     t.setReply({ status: 401, body: { error: 'account.cert_invalid' } });
-    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.phone.cert, t.w.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'account.cert_invalid' && e.status === 401);
+    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.id, t.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'account.cert_invalid' && e.status === 401);
     t.setReply({ status: 500, body: { error: 'Error: stack trace at /srv/x.ts:12' } });
-    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.phone.cert, t.w.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'unknown');
+    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.id, t.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'unknown');
     t.setReply({ status: 200, body: { token: 'bearer-x', expiresAt: 1, scopes: [] } });
-    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.phone.cert, t.w.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'response.shape');
+    await assert.rejects(() => requestDeviceToken(t.http, 'https://a.example', t.id, t.phone.vm), (e: unknown) => e instanceof DeviceAuthError && e.code === 'response.shape');
   });
 
   it('사용 요청 헤더: Authorization: DPoP <token> + ath = sha256(토큰), 캐시는 만료 1분 전에 새로 받는다', async () => {
@@ -207,7 +135,7 @@ describe('기기 범위 토큰', () => {
     assert.equal(h.Authorization, 'DPoP sxd1.t');
     serverCheckDpop(h.DPoP!, { method: 'GET', htu: 'https://relay.tex.laf-co.com/v1/connect', boundTo: 'sxd1.t', vx: ph.keys.vmPub, now });
     let clock = now, n = 0;
-    const cache = new DeviceTokenCache(async () => ({ token: `sxd1.${++n}`, expiresAt: clock + 15 * 60_000, scopes: [] }), () => clock);
+    const cache = new DeviceTokenCache(async () => ({ token: `sxd1.${++n}`, expiresAt: clock + 15 * 60_000, scopes: [], accountId: TEST_ACCOUNT_ID }), () => clock);
     assert.equal(await cache.token(), 'sxd1.1');
     clock += 13 * 60_000;
     assert.equal(await cache.token(), 'sxd1.1');

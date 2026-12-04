@@ -12,11 +12,14 @@
 |---|---|---|
 | accounts | id, email, status, created_at, last_login_at | 계정·이메일·상태·가입·로그인 시각 |
 | accounts | aik_pub, aik_pinned_at, device_list_version, device_list_json | AIK_pub, 기기 목록(AIK 서명) |
+| accounts | pass_ci_hmac, pass_at | **D09 추가 필요**: PASS 본인확인 결과(CI)의 HMAC(서버 비밀 키 PASS_CI_KEY, CI 원문·이름·생년월일·전화번호 없음)와 마지막 확인 시각(ADR-080 결정 1). PASS로 만든 계정은 email이 없다 |
 | accounts | last_biz_change_at | **D09 추가 필요**: 사업자 HMAC 재바인딩 시각(90일 규칙) |
 | sessions | token_hash, account_id, auth_method, created_at, expires_at | 세션(토큰 해시만, 1시간) |
 | sessions | auth_at | **D09 추가 필요**: 인증 시각(최근 로그인 판정, ADR-038) |
 | recovery_keys | account_id, aik_pub, blob, set_at | **D09 추가 필요**: 복구 코드로 잠근 계정 열쇠 사본(RKr, 서버는 열 수 없다, ADR-061 결정 8)과 맡길 때의 AIK 공개키 |
 | unlock_email_shares | device_id, account_id, se, set_at | **D09 추가 필요**: PC마다 이메일 풀기 조각(Se 32B, 그 PC 디스크 봉인문 없이는 쓸모없다, ADR-061 결정 7) |
+| pass_checks | id_hash, txn, ci_hmac, verified_at, expires_at | **D09 추가 필요**: 진행 중인 PASS 확인(앱이 받은 값은 해시만, 대행사 거래 번호, 끝나면 CI의 HMAC, 10분) |
+| unlock_pass_shares | device_id, account_id, sp, set_at | **D09 추가 필요**: PC마다 PASS로 열기 조각(Sp 32B, 그 PC 디스크 봉인문과 기기 결박 없이는 쓸모없다, ADR-080 결정 5) |
 | unlock_codes | unlock_id_hash, device_id, account_id, code_mac, attempts, expires_at | **D09 추가 필요**: 이메일 풀기 숫자(HMAC만, 10분, 요청한 PC에 결속) |
 | key_escrow_off | account_id, off_at | **D09 추가 필요**: 맡긴 열쇠를 지운 계정(다시 맡기지 않는다, ADR-061 결정 10) |
 | refresh_tokens | token_hash, account_id, family_id, parent_hash, auth_method, issued_at, expires_at, rotated_at | **D09 추가 필요**: 갱신 토큰(해시만, 30일 미사용 만료, 회전 계보) |

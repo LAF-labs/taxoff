@@ -4,19 +4,17 @@ import { decodeCbor, encodeCbor } from './cbor.ts';
 import { Channel } from './channel.ts';
 import { CTX } from './contexts.ts';
 import { hkdfSha256, randomBytes } from './crypto.ts';
-import { certNotAfter, decodeCertField, encodeCertField, issueCert, signKv, verifyCert, verifyDeviceList, verifyKv, upsertDevice, type CertBody, type SignedCert } from './devlist.ts';
-import type { DeviceListJson, PairOkBody } from './envelope.ts';
+import { signKv, verifyKv } from './devlist.ts';
+import type { PairOkBody } from './envelope.ts';
 import { encodeHs, KIND, parseFrame, Transport } from './frame.ts';
 import type { DesktopKeys, NoiseStatic } from './keys.ts';
 import { Handshake } from './noise.ts';
 import { decodeQr, encodeQr, QR_TTL_SEC, type PairIntent } from './qr.ts';
-import { hasControl, verifyAcctClaim, type AcctClaim } from './acctclaim.ts';
+import { hasControl } from './acctclaim.ts';
 import { attachQueue, nextFrame, type Link } from './relay.ts';
 import { ulid } from './ulid.ts';
 
 export const SAS_MAX_TRIES = 3;
-/** pairing.newDesktopWarnHours = 24 (앱 내장, 정책으로 완화 불가) */
-export const NEW_DESKTOP_WARN_MS = 24 * 3_600_000;
 export const HS_TIMEOUT_MS = 30_000;
 /** 서류 열람 범위 기본값(D07 remote_devices.doc_scope_json, ADR-029). */
 export const DEFAULT_DOC_SCOPE = { slots: ['business'] as ('business' | 'personal')[], docTypes: '*' as const };
@@ -62,23 +60,21 @@ export type DesktopPairState = 'idle' | 'waiting_phone' | 'awaiting_sas' | 'pair
 
 export interface DesktopPairingOptions {
   keys: DesktopKeys;
-  deviceList: DeviceListJson;
+  /** 계정 서비스 기기 목록의 이 PC 번호와 계정(ADR-080 결정 4). 폰은 첫 기기 토큰 뒤 GET /v1/devices로 둘을 확인한다. */
+  deviceId: string;
+  accountId: string;
   relayHost: string;
   intent?: PairIntent;
   now?: () => number;
   enrollPhone: (p: { deviceId: string; platform: 'ios' | 'android'; name: string; Sm: Uint8Array; Vm: Uint8Array; roomId: Uint8Array }) => Promise<void>;
-  accountClaim: () => Promise<string>;
   desktopName?: string;
-  /** 게시가 서버와 어긋나 다시 만든 목록을 돌려줄 수 있다. rebuild는 새로 받은 목록에 이 폰을 다시 올린다. */
-  publishDeviceList: (list: DeviceListJson, rebuild: (prev: DeviceListJson) => Promise<DeviceListJson>) => Promise<DeviceListJson | void>;
   registerMailbox: (mbxId: Uint8Array, tokRead: Uint8Array, tokWrite: Uint8Array, peer: string) => Promise<void>;
   mbxEpoch?: number;
 }
 
 export interface DesktopPairResult {
   pairId: string;
-  phone: PhoneHello & { Sm: Uint8Array; registeredAt: number; certNotAfter: number };
-  deviceList: DeviceListJson;
+  phone: PhoneHello & { Sm: Uint8Array; registeredAt: number };
   mbxId: Uint8Array;
   tokRead: Uint8Array;
   tokWrite: Uint8Array;
@@ -184,25 +180,15 @@ export class DesktopPairing {
     }
     const phone = this.#phone;
     try {
-      const known = this.#o.deviceList.entries.some(
-        (e) => e.entry.device_id === phone.deviceId && e.entry.role === 'mobile' && e.entry.Sx === b64(phone.Sm) && e.entry.Vx === b64(phone.Vm),
-      ) && !this.#o.deviceList.revoked.some((r) => r.device_id === phone.deviceId);
-      if (!known) await this.#o.enrollPhone({ deviceId: phone.deviceId, platform: phone.platform, name: phone.name, Sm: phone.Sm, Vm: phone.Vm, roomId: this.roomId });
+      await this.#o.enrollPhone({ deviceId: phone.deviceId, platform: phone.platform, name: phone.name, Sm: phone.Sm, Vm: phone.Vm, roomId: this.roomId });
       const now = this.#now();
-      const notAfter = certNotAfter(now);
-      const certBody: CertBody = { device_id: phone.deviceId, role: 'mobile', Sx: phone.Sm, Vx: phone.Vm, Kx: phone.Km, not_after: notAfter };
-      const cert = encodeCertField(await issueCert(this.#o.keys.aik, certBody));
-      const withPhone = (prev: DeviceListJson) => upsertDevice(this.#o.keys.aik, prev, { deviceId: phone.deviceId, role: 'mobile', noisePub: phone.Sm, signPub: phone.Vm, registeredAt: now });
-      const first = await withPhone(this.#o.deviceList);
-      const list = (await this.#o.publishDeviceList(first, withPhone)) ?? first;
       const mbxId = randomBytes(32), tokRead = randomBytes(32), tokWrite = randomBytes(32);
       await this.#o.registerMailbox(mbxId, tokRead, tokWrite, phone.deviceId);
       const kvPub = this.#o.keys.kvPublic();
       const mbxEpoch = this.#o.mbxEpoch ?? 0;
-      const acctClaim = await this.#o.accountClaim();
       const body: PairOkBody = {
-        cert, aikPub: b64(this.#o.keys.aik.publicKey), kvPub: b64(kvPub), kvSig: await signKv(this.#o.keys.vd, kvPub), deviceList: list,
-        mbxId: b64(mbxId), tokRead: b64(tokRead), tokWrite: b64(tokWrite), mbxEpoch, acctClaim,
+        deviceId: this.#o.deviceId, Vd: b64(this.#o.keys.vd.publicKey), accountId: this.#o.accountId, kvPub: b64(kvPub), kvSig: await signKv(this.#o.keys.vd, kvPub),
+        mbxId: b64(mbxId), tokRead: b64(tokRead), tokWrite: b64(tokWrite), mbxEpoch,
         ...(this.#o.desktopName ? { desktopName: this.#o.desktopName.slice(0, 40) } : {}),
       };
       const pairId = ulid(now);
@@ -212,7 +198,7 @@ export class DesktopPairing {
       this.#set('paired');
       return {
         ok: true,
-        result: { pairId, phone: { ...phone, registeredAt: now, certNotAfter: notAfter }, deviceList: list, mbxId, tokRead, tokWrite, mbxEpoch, docScope: { ...DEFAULT_DOC_SCOPE, slots: [...DEFAULT_DOC_SCOPE.slots] }, channel },
+        result: { pairId, phone: { ...phone, registeredAt: now }, mbxId, tokRead, tokWrite, mbxEpoch, docScope: { ...DEFAULT_DOC_SCOPE, slots: [...DEFAULT_DOC_SCOPE.slots] }, channel },
       };
     } catch {
       this.#fail();
@@ -235,8 +221,7 @@ export function docScopeJson(scope: { business: boolean; personal: boolean }, ha
 
 export type MobilePairState = 'idle' | 'scanned' | 'handshaking' | 'show_sas' | 'paired' | 'failed';
 export type MobilePairFailure =
-  | 'qr_invalid' | 'qr_expired' | 'relay_not_allowed' | 'devlist_invalid' | 'desktop_unknown' | 'handshake' | 'pair_ok_invalid' | 'aik_mismatch'
-  | 'acct_claim_invalid' | 'timeout';
+  | 'qr_invalid' | 'qr_expired' | 'relay_not_allowed' | 'handshake' | 'pair_ok_invalid' | 'timeout';
 
 export interface PhoneKeys {
   noise: NoiseStatic;
@@ -249,20 +234,17 @@ export interface PhoneKeys {
 
 export interface MobilePairingOptions {
   keys: PhoneKeys;
-  knownAikPub?: Uint8Array;
-  accountKeys: readonly Uint8Array[];
-  seenListVersion?: number;
   relayAllowlist: readonly string[];
   now?: () => number;
   pairOkTimeoutMs?: number;
 }
 
 /**
- * 저장 전 확인 화면(설계 #120, 팀장 결정 2026-11-06). account는 계정 서비스 서명을 검증한 주장이다(이메일 전체를 보인다).
+ * 저장 전 확인 화면(설계 #120). accountId는 PC가 알린 계정이다. 폰은 첫 기기 토큰의 계정과 GET /v1/devices로 확인한다(ADR-080 결정 4).
  * desktopName은 PC가 스스로 알린 이름이라 "PC가 알려 준 이름"으로 참고 표시만 한다.
  */
 export interface PairIdentity {
-  account: AcctClaim;
+  accountId: string;
   desktopName: string | null;
 }
 
@@ -273,19 +255,15 @@ const readDesktopName = (v: unknown): string | null => {
 
 export interface MobilePairResult {
   pairId: string;
-  cert: SignedCert;
-  aikPub: Uint8Array;
   desktopStatic: Uint8Array;
   desktopVd: Uint8Array;
   desktopDeviceId: string;
   kvPub: Uint8Array;
-  deviceList: DeviceListJson;
   mbxId: string;
   tokRead: string;
   tokWrite: string;
   mbxEpoch: number;
   relayHost: string;
-  certNotAfter: number;
   identity: PairIdentity;
   channel: Channel;
 }
@@ -293,13 +271,11 @@ export interface MobilePairResult {
 export class MobilePairing {
   state: MobilePairState = 'idle';
   failure: MobilePairFailure | null = null;
-  newDesktopWarning = false;
   sas: string | null = null;
   #o: MobilePairingOptions;
   #now: () => number;
   #qr: ReturnType<typeof decodeQr> = null;
   #desktop: { deviceId: string; Vd: Uint8Array } | null = null;
-  #account: AcctClaim | null = null;
   #onState: ((s: MobilePairState) => void)[] = [];
 
   constructor(o: MobilePairingOptions) {
@@ -323,10 +299,8 @@ export class MobilePairing {
     if (this.state !== 'idle' && this.state !== 'scanned' && this.state !== 'failed') throw new Error('pairing: busy');
     this.failure = null;
     this.sas = null;
-    this.newDesktopWarning = false;
     this.#qr = null;
     this.#desktop = null;
-    this.#account = null;
     const q = decodeQr(text);
     if (!q || q.intent !== 'pair') return this.#fail('qr_invalid');
     if (this.#now() / 1000 > q.exp) return this.#fail('qr_expired');
@@ -392,42 +366,26 @@ export class MobilePairing {
       return this.#fail(r) || null;
     }
     this.#set('paired');
-    const aikPub = fromB64Strict(b.aikPub);
-    const cert = verifyCert(b.cert, aikPub, this.#now())!;
     return {
-      pairId: env.pairId, cert: decodeCertField(b.cert)!, aikPub, desktopStatic: this.#qr!.desktopStatic, desktopVd: this.#desktop!.Vd,
-      desktopDeviceId: this.#desktop!.deviceId, kvPub: fromB64Strict(b.kvPub), deviceList: b.deviceList, mbxId: b.mbxId, tokRead: b.tokRead,
-      tokWrite: b.tokWrite, mbxEpoch: b.mbxEpoch, relayHost, certNotAfter: cert.not_after, identity: { account: this.#account!, desktopName: readDesktopName(b.desktopName) }, channel,
+      pairId: env.pairId, desktopStatic: this.#qr!.desktopStatic, desktopVd: this.#desktop!.Vd, desktopDeviceId: this.#desktop!.deviceId, kvPub: fromB64Strict(b.kvPub),
+      mbxId: b.mbxId, tokRead: b.tokRead, tokWrite: b.tokWrite, mbxEpoch: b.mbxEpoch, relayHost, identity: { accountId: b.accountId, desktopName: readDesktopName(b.desktopName) }, channel,
     };
   }
 
   #checkPairOk(b: PairOkBody): true | MobilePairFailure {
-    const k = this.#o.keys;
-    let aik: Uint8Array;
+    let vd: Uint8Array;
     try {
-      aik = fromB64Strict(b.aikPub);
+      vd = fromB64Strict(b.Vd);
+      if (!verifyKv(vd, fromB64Strict(b.kvPub), b.kvSig)) return 'pair_ok_invalid';
     } catch {
       return 'pair_ok_invalid';
     }
-    if (aik.length !== 32) return 'pair_ok_invalid';
-    if (this.#o.knownAikPub && !equal(aik, this.#o.knownAikPub)) return 'aik_mismatch';
-    const ac = verifyAcctClaim(b.acctClaim, { accountKeys: this.#o.accountKeys, aikPub: aik, now: this.#now() });
-    if (!ac.ok) return 'acct_claim_invalid';
-    this.#account = ac.claim;
-    const cert = verifyCert(b.cert, aik, this.#now());
-    if (!cert || cert.device_id !== k.deviceId || cert.role !== 'mobile' || !equal(cert.Sx, k.noise.publicKey) || !equal(cert.Vx, k.vmPub) || !cert.Kx || !equal(cert.Kx, k.kmPub) || cert.Px) return 'pair_ok_invalid';
-    const chk = verifyDeviceList(b.deviceList, aik, this.#o.seenListVersion ?? 0);
-    if (!chk.ok) return 'devlist_invalid';
-    const me = chk.devices.find((d) => d.deviceId === k.deviceId);
-    if (!me || me.role !== 'mobile' || !equal(me.noisePub, k.noise.publicKey) || !equal(me.signPub, k.vmPub)) return 'pair_ok_invalid';
-    const desk = chk.devices.find((d) => d.role === 'desktop' && equal(d.noisePub, this.#qr!.desktopStatic));
-    if (!desk) return 'desktop_unknown';
-    if (!verifyKv(desk.signPub, fromB64Strict(b.kvPub), b.kvSig)) return 'pair_ok_invalid';
-    this.#desktop = { deviceId: desk.deviceId, Vd: desk.signPub };
-    const isNew = (d: { registeredAt: number }) => this.#now() - d.registeredAt < NEW_DESKTOP_WARN_MS;
-    this.newDesktopWarning = isNew(desk) && chk.devices.some((d) => d.role === 'desktop' && d.deviceId !== desk.deviceId && !isNew(d));
+    if (vd.length !== 32 || typeof b.deviceId !== 'string' || !UUID4.test(b.deviceId) || typeof b.accountId !== 'string' || !ACCOUNT_ID.test(b.accountId)) return 'pair_ok_invalid';
+    this.#desktop = { deviceId: b.deviceId, Vd: vd };
     return true;
   }
 }
 
 const fromB64Strict = (s: string) => fromB64(s);
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

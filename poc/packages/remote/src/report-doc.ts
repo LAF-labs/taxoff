@@ -291,10 +291,11 @@ function ring(parts: DocAmount[], t: Tone, color: (i: number) => string = (i) =>
 
 /** 매출은 어디서, 매입은 어디로: 거래처 위 셋, 그 밖에, 계산서가 없는 몫(2026-11-28 대표: 어디인지가 궁금하다) */
 function whereCard(title: string, t: Tone, partners: ReportDocPartners | null, rows: ReportDocLine[], otherLabel: string): string {
-  const top = partners?.rows.slice(0, 3) ?? [];
-  const folded = partners?.rows.slice(3) ?? [];
-  const restN = folded.length + (partners?.rest?.n ?? 0);
-  const restAmount = folded.reduce((a, x) => a + x.amount, 0) + (partners?.rest?.amount ?? 0);
+  if (!partners) return '';
+  const top = partners.rows.slice(0, 3);
+  const folded = partners.rows.slice(3);
+  const restN = folded.length + (partners.rest?.n ?? 0);
+  const restAmount = folded.reduce((a, x) => a + x.amount, 0) + (partners.rest?.amount ?? 0);
   const other = rows.filter((l) => l.label !== '세금계산서').reduce((a, l) => a + Math.max(0, l.amount ?? 0), 0);
   const parts: Array<[string, number, number]> = [
     ...top.map((x, i): [string, number, number] => [x.name, x.amount, i]),

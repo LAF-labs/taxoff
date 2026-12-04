@@ -16,18 +16,14 @@ import {
   type TokenVerifier,
   type Limits,
 } from '@sax/svc-shared';
-import { deviceListSchema, signedCertSchema, signedOpSchema, type AcctOp, type DeviceList, type SignedCert } from './aik.ts';
-import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, KEY_ESCROW, PC_LINK, PC_MOVE, RECOVERY, SHARE, UNLOCK_EMAIL } from './constants.ts';
+import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, PASS } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
-import type { AccountService, AuthMethod, BillingCaller, Session, ShareKind } from './service.ts';
+import type { AccountService, AuthMethod, BillingCaller, Session } from './service.ts';
 
 const obj = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, required, properties });
 const b64u = (min: number, max: number) => ({ type: 'string', pattern: `^[A-Za-z0-9_-]{${min},${max}}$` });
 
-const SEALED_KEY = { type: 'string', pattern: '^[A-Za-z0-9+/]{64}$' } as const;
-const EMAIL = { type: 'string', minLength: 3, maxLength: 254 } as const;
 const REMEMBER = { type: 'boolean' } as const;
-const SHARE_ROW_ID = { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } as const;
 const REFRESH_TOKEN = { type: 'string', pattern: '^sxa1\\.[A-Za-z0-9_-]{43}$' } as const;
 
 const MAIL_ADDRESS = { type: 'string', maxLength: 254, pattern: '^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\\.[A-Za-z]{2,}$' } as const;
@@ -65,8 +61,6 @@ const V = {
       ['to', 'supplierName', 'buyerName', 'approvalNo', 'issueDate', 'total', 'pdf'],
     ),
   ),
-  codeStart: validator<{ email: string }>(obj({ email: EMAIL })),
-  codeVerify: validator<{ loginId: string; code: string; remember?: boolean }>(obj({ loginId: S.token, code: { type: 'string', pattern: '^[0-9]{6}$' }, remember: REMEMBER }, ['loginId', 'code'])),
   refresh: validator<{ refreshToken: string }>(obj({ refreshToken: REFRESH_TOKEN })),
   authorize: validator<{ client_id: string; redirect_uri: string; code_challenge: string; code_challenge_method: string; state: string }>(
     obj({ client_id: { type: 'string', maxLength: 64 }, redirect_uri: { type: 'string', maxLength: 200 }, code_challenge: b64u(43, 43), code_challenge_method: { const: 'S256' }, state: b64u(16, 128) }),
@@ -85,47 +79,18 @@ const V = {
     ),
   ),
   consent: validator<{ version: string }>(obj({ version: { type: 'string', pattern: '^[a-z0-9.-]{1,32}$' } })),
-  pinAik: validator<{ aikPub: string; deviceList: DeviceList; platform: string; name: string; escrow?: { enc: string; ct: string } }>(
-    obj(
-      { aikPub: S.b64key32, deviceList: deviceListSchema, platform: { enum: ['windows', 'macos'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, escrow: obj({ enc: S.b64key32, ct: SEALED_KEY }) },
-      ['aikPub', 'deviceList', 'platform', 'name'],
-    ),
+  enroll: validator<{ deviceId: string; role: 'desktop'; platform: 'windows' | 'macos'; name: string; Sx: string; Vx: string }>(
+    obj({ deviceId: S.uuid4, role: { const: 'desktop' }, platform: { enum: ['windows', 'macos'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32 }),
   ),
-  enroll: validator<{ deviceId: string; role: 'desktop' | 'mobile'; platform: string; name: string; Sx: string; Vx: string }>(
-    obj({ deviceId: S.uuid4, role: { enum: ['desktop', 'mobile'] }, platform: { enum: ['windows', 'macos', 'ios', 'android'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32 }),
-  ),
-  deviceList: validator<{ deviceList: DeviceList }>(obj({ deviceList: deviceListSchema })),
   enrollMobile: validator<{ deviceId: string; role: 'mobile'; platform: 'ios' | 'android'; name: string; Sx: string; Vx: string; roomId: string }>(
     obj({ deviceId: S.uuid4, role: { const: 'mobile' }, platform: { enum: ['ios', 'android'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32, roomId: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } }),
   ),
-  op: validator<{ op: AcctOp; aikSig: string }>(signedOpSchema),
-  deviceToken: validator<{ cert: SignedCert; scopes?: Scope[]; model?: string }>(obj({ cert: signedCertSchema, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['cert'])),
-  linkId: validator<{ id: string }>(obj({ id: S.uuid4 })),
-  moveRoom: validator<{ roomId: string }>(obj({ roomId: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } })),
-  pcLinkHello: validator<{ hello: { v: 1; device_id: string; Sx: string; Vx: string; Hx: string; commit: string } }>(
-    obj({ hello: obj({ v: { const: 1 }, device_id: S.uuid4, Sx: S.b64key32, Vx: S.b64key32, Hx: S.b64key32, commit: S.b64key32 }) }),
-  ),
-  pcLinkChallenge: validator<{ challenge: { v: 1; device_id: string; aik_pub: string; nonce: string } }>(obj({ challenge: obj({ v: { const: 1 }, device_id: S.uuid4, aik_pub: S.b64key32, nonce: S.b64key32 }) })),
-  pcLinkReveal: validator<{ reveal: { v: 1; nonce: string } }>(obj({ reveal: obj({ v: { const: 1 }, nonce: S.b64key32 }) })),
-  pcLinkGrant: validator<{ grant: { v: 1; cert: SignedCert; deviceList: DeviceList; enc: string; ct: string } }>(
-    obj({ grant: obj({ v: { const: 1 }, cert: signedCertSchema, deviceList: deviceListSchema, enc: S.b64key32, ct: { type: 'string', pattern: '^[A-Za-z0-9+/]{64}$' } }) }),
-  ),
-  keyEscrowPut: validator<{ enc: string; ct: string }>(obj({ enc: S.b64key32, ct: SEALED_KEY })),
-  keyEscrowClaim: validator<{ deviceId: string; Hx: string }>(obj({ deviceId: S.uuid4, Hx: S.b64key32 })),
-  deviceJoin: validator<{ deviceId: string; deviceList: DeviceList }>(obj({ deviceId: S.uuid4, deviceList: deviceListSchema })),
-  recoveryPut: validator<{ blob: string }>(obj({ blob: { type: 'string', minLength: 44, maxLength: Math.ceil(RECOVERY.maxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' } })),
-  unlockShare: validator<{ se: string }>(obj({ se: S.b64key32 })),
+  deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
+  passRedeem: validator<{ passId: string; remember?: boolean }>(obj({ passId: S.token, remember: REMEMBER }, ['passId'])),
+  passShare: validator<{ sp: string }>(obj({ sp: S.b64key32 })),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
-  unlockVerify: validator<{ unlockId: string; code: string; Tx: string }>(obj({ unlockId: S.token, code: { type: 'string', pattern: '^[0-9]{6}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
-  shareRowId: validator<{ id: string }>(obj({ id: SHARE_ROW_ID })),
-  shareRow: validator<{ kind: ShareKind; epoch: number; body: string; taskId?: string }>(
-    obj(
-      { kind: { enum: [...SHARE.kinds] }, epoch: { type: 'integer', minimum: 0, maximum: SHARE.maxEpoch }, body: { type: 'string', pattern: '^[A-Za-z0-9_-]+$', minLength: 64, maxLength: SHARE.maxBodyChars }, taskId: SHARE_ROW_ID },
-      ['kind', 'epoch', 'body'],
-    ),
-  ),
-  bindBiz: validator<{ bizHmac: string; rkOp?: { op: AcctOp; aikSig: string } }>(obj({ bizHmac: S.hex32, rkOp: signedOpSchema }, ['bizHmac'])),
+  bindBiz: validator<{ bizHmac: string }>(obj({ bizHmac: S.hex32 })),
 } as const;
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -135,8 +100,6 @@ const imageOf = (bytes: Buffer): { type: 'png' | 'jpeg'; bytes: Buffer } | null 
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { type: 'jpeg', bytes };
   return null;
 };
-
-const PLATFORM_ROLE: Record<string, 'desktop' | 'mobile'> = { windows: 'desktop', macos: 'desktop', ios: 'mobile', android: 'mobile' };
 
 export interface AccountAppOpts {
   svc: AccountService;
@@ -151,7 +114,6 @@ export function accountRouter(o: AccountAppOpts): Router {
   const r = new Router();
   const limits = o.limits ?? memoryLimits(svc.now);
   const ipSalt = limits.salt('ip');
-  const emailSalt = limits.salt('email');
   const devSalt = limits.idSalt('dev');
   const idSalt = new DailySalt('aid', svc.now);
   const directory: DeviceDirectory = { get: (id) => svc.deviceRecord(id) };
@@ -176,7 +138,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     ctx.logAid = idSalt.hash(s.accountId);
     return s;
   };
-  const device = async (ctx: Ctx, scope: 'devlist' | 'slots' | 'acct_op') => {
+  const device = async (ctx: Ctx, scope: 'devlist' | 'slots') => {
     const c = await deviceAuth.check(ctx, scope, 'account.unauthorized', 'account.device_suspended');
     ctx.logAid = idSalt.hash(c.acc);
     return c;
@@ -205,20 +167,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     return c;
   };
 
-  r.add('POST', '/v1/auth/code', async (ctx) => {
-    const b = V.codeStart(ctx.body);
-    await limit(`code-ip:${await ipKey(ctx)}`, ACCOUNT.loginCodeSendsPerIpHour, MS.H);
-    const emailKey = await emailSalt.hash(b.email.trim().toLowerCase());
-    await limit(`code-email:${emailKey}`, ACCOUNT.loginCodeSendsPerEmailHour, MS.H);
-    await limit(`code-email-day:${emailKey}`, ACCOUNT.loginCodeSendsPerEmailDay, MS.D);
-    return json(200, await svc.startEmailCode(b.email));
-  });
-  r.add('POST', '/v1/auth/code/verify', async (ctx) => {
-    const b = V.codeVerify(ctx.body);
-    await limit(`auth-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
-    const out = await svc.verifyEmailCode(b.loginId, b.code);
-    return loggedIn(ctx, out, 'email_code', b.remember);
-  });
   r.add('POST', '/v1/auth/passkey/options', async (ctx) => {
     await limit(`auth-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
     return json(200, await svc.passkeyLoginOptions());
@@ -325,11 +273,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     { raw: true, maxBodyBytes: 16 * 1024 },
   );
 
-  r.add('POST', '/v1/aik', async (ctx) => {
-    const s = await session(ctx);
-    const b = V.pinAik(ctx.body);
-    return json(201, await svc.pinFirstDesktop(s, b));
-  });
   const sessionOrMgmt = async (ctx: Ctx): Promise<string> =>
     String(ctx.headers.authorization ?? '').startsWith('DPoP ') ? (await deviceMgmt(ctx)).acc : (await session(ctx)).accountId;
   r.add('GET', '/v1/devices', async (ctx) => json(200, { devices: await svc.listDevices(await sessionOrMgmt(ctx)) }));
@@ -348,17 +291,13 @@ export function accountRouter(o: AccountAppOpts): Router {
       const c = await device(ctx, 'devlist');
       if (c.role !== 'desktop') fail('account.scope_denied');
       const b = V.enrollMobile(ctx.body);
-      const { created, ...out } = await svc.enrollByDesktop({ accountId: c.acc, deviceId: c.dev }, b);
-      return json(created ? 201 : 200, created ? { holdUntil: out.holdUntil } : out);
+      const { created } = await svc.enrollByDesktop({ accountId: c.acc, deviceId: c.dev }, b);
+      return json(created ? 201 : 200, { state: 'active' });
     }
     const s = await session(ctx);
     const b = V.enroll(ctx.body);
-    if (PLATFORM_ROLE[b.platform] !== b.role) fail('request.param_rejected');
-    return json(201, await svc.enroll(s, b));
-  });
-  r.add('POST', '/v1/devices/:id/activate', async (ctx) => {
-    await svc.activateAfterHold(await session(ctx), ctx.params.id!);
-    return json(204, undefined);
+    const { created } = await svc.enroll(s, b);
+    return json(created ? 201 : 200, { state: 'active' });
   });
   r.add('POST', '/v1/devices/:id/suspend', async (ctx) => {
     await svc.suspend(await session(ctx), ctx.params.id!);
@@ -369,22 +308,9 @@ export function accountRouter(o: AccountAppOpts): Router {
     await svc.cancelDelete(await session(ctx), ctx.params.id!);
     return json(204, undefined);
   });
-  r.add('GET', '/v1/device-list', async (ctx) => json(200, await svc.deviceList(await sessionOrMgmt(ctx))));
-  r.add('GET', '/v1/acct-claim', async (ctx) => {
-    const c = await device(ctx, 'devlist');
-    if (c.role !== 'desktop') fail('account.scope_denied');
-    await limit(`acctclaim:${await devSalt.hash(c.dev)}`, DEVICE.acctClaimsPerHour, MS.H);
-    return json(200, await svc.acctClaim({ accountId: c.acc, deviceId: c.dev }));
-  });
-
-  r.add('PUT', '/v1/device-list', async (ctx) => {
-    const c = await device(ctx, 'devlist');
-    const b = V.deviceList(ctx.body);
-    return json(200, await svc.updateDeviceList({ accountId: c.acc, deviceId: c.dev }, b.deviceList));
-  });
   r.add('POST', '/v1/devices/:id/reactivate', async (ctx) => {
-    const c = await device(ctx, 'acct_op');
-    await svc.reactivate({ accountId: c.acc, deviceId: c.dev }, ctx.params.id!, V.op(ctx.body));
+    const c = await desktop(ctx);
+    await svc.reactivate({ accountId: c.acc, deviceId: c.dev }, ctx.params.id!);
     return json(204, undefined);
   });
 
@@ -392,7 +318,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.deviceToken(ctx.body);
     await limit(`devtok-ip:${await ipKey(ctx)}`, DEVICE.deviceTokenAttemptsPerIpHour, MS.H);
     const dpop = ctx.headers.dpop;
-    const out = await svc.issueDeviceToken(b.cert, Array.isArray(dpop) ? undefined : dpop, o.publicOrigin + ctx.path, async () => limit(`devtok:${await devSalt.hash(b.cert.cert.device_id)}`, DEVICE.deviceTokensPerHour, MS.H), b.scopes, b.model);
+    const out = await svc.issueDeviceToken(b.deviceId, Array.isArray(dpop) ? undefined : dpop, o.publicOrigin + ctx.path, async () => limit(`devtok:${await devSalt.hash(b.deviceId)}`, DEVICE.deviceTokensPerHour, MS.H), b.scopes, b.model);
     return json(200, out);
   });
 
@@ -401,158 +327,46 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('PUT', '/v1/slots/:slot/biz', async (ctx) => {
     const c = await device(ctx, 'slots');
     const b = V.bindBiz(ctx.body);
-    return json(200, await svc.bindBiz(c.acc, ctx.params.slot!, b.bizHmac, b.rkOp));
+    return json(200, await svc.bindBiz(c.acc, ctx.params.slot!, b.bizHmac));
   });
   r.add('DELETE', '/v1/slots/:slot', async (ctx) => {
     await svc.deleteSlot((await device(ctx, 'slots')).acc, ctx.params.slot!);
     return json(204, undefined);
   });
 
-  const accSalt = limits.idSalt('acc');
-  const linkId = (ctx: Ctx) => V.linkId({ id: ctx.params.id }).id;
-  const linkNew = async (ctx: Ctx) => {
-    const s = await session(ctx);
-    await limit(`pclink:s:${await accSalt.hash(s.accountId)}`, PC_LINK.callsPerHour, MS.H);
-    return s;
-  };
-  const linkOld = async (ctx: Ctx) => {
-    const c = await device(ctx, 'devlist');
-    await limit(`pclink:d:${await devSalt.hash(c.dev)}`, PC_LINK.callsPerHour, MS.H);
-    return { accountId: c.acc, deviceId: c.dev };
-  };
-  const dpopAuth = (ctx: Ctx) => String(ctx.headers.authorization ?? '').startsWith('DPoP ');
-  r.add('GET', '/v1/pc-links', async (ctx) => json(200, { links: await svc.pcLinks((await linkOld(ctx)).accountId) }));
-  r.add('PUT', '/v1/pc-links/:id', async (ctx) => {
-    const s = await linkNew(ctx);
-    await limit(`pclink:h:${await accSalt.hash(s.accountId)}`, PC_LINK.hellosPerAccountHour, MS.H);
-    await svc.putPcLinkHello(s, linkId(ctx), V.pcLinkHello(ctx.body).hello);
-    return json(204, undefined);
+  r.add('POST', '/v1/pass/start', async (ctx) => {
+    await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
+    return json(200, await svc.startPass());
   });
-  r.add('GET', '/v1/pc-links/:id', async (ctx) => json(200, await svc.pcLinkForNew(await linkNew(ctx), linkId(ctx))));
-  r.add('POST', '/v1/pc-links/:id/reveal', async (ctx) => {
-    await svc.putPcLinkReveal(await linkNew(ctx), linkId(ctx), V.pcLinkReveal(ctx.body).reveal);
-    return json(204, undefined);
+  const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
+  r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16))));
+  r.add('POST', '/v1/pass/return', async (ctx) => {
+    const form = (ctx.body ?? {}) as Record<string, string>;
+    return passPage(await svc.passReturn(form, randomToken(16)));
+  }, { form: true, maxBodyBytes: 16 * 1024 });
+  r.add('POST', '/v1/pass/redeem', async (ctx) => {
+    await limit(`pass:r:${await ipKey(ctx)}`, PASS.redeemsPerIpHour, MS.H);
+    const b = V.passRedeem(ctx.body);
+    const out = await svc.redeemPass(b.passId);
+    const reply = await loggedIn(ctx, out, 'pass', b.remember);
+    return { ...reply, body: { ...(reply.body as Record<string, unknown>), accountId: out.accountId, created: out.created } };
   });
-  r.add('POST', '/v1/pc-links/:id/challenge', async (ctx) => {
-    await svc.putPcLinkChallenge(await linkOld(ctx), linkId(ctx), V.pcLinkChallenge(ctx.body).challenge);
-    return json(204, undefined);
-  });
-  r.add('POST', '/v1/pc-links/:id/grant', async (ctx) => {
-    await svc.putPcLinkGrant(await linkOld(ctx), linkId(ctx), V.pcLinkGrant(ctx.body).grant);
-    return json(204, undefined);
-  });
-  r.add('DELETE', '/v1/pc-links/:id', async (ctx) => {
-    const old = dpopAuth(ctx);
-    await svc.deletePcLink(old ? (await linkOld(ctx)).accountId : (await linkNew(ctx)).accountId, linkId(ctx), old);
-    return json(204, undefined);
-  });
-
-  const mover = async (ctx: Ctx) => {
+  r.add('PUT', '/v1/unlock-pass/share', async (ctx) => {
     const c = await desktop(ctx);
-    await limit(`pcmove:d:${await devSalt.hash(c.dev)}`, PC_MOVE.callsPerHour, MS.H);
-    return { accountId: c.acc, deviceId: c.dev };
-  };
-  r.add('POST', '/v1/pc-moves', async (ctx) => json(200, await svc.askMove(await mover(ctx))));
-  r.add('GET', '/v1/pc-moves', async (ctx) => json(200, await svc.moves(await mover(ctx))));
-  r.add('POST', '/v1/pc-moves/:id/meet', async (ctx) => {
-    await svc.meetMove(await mover(ctx), linkId(ctx), V.moveRoom(ctx.body).roomId);
+    await limit(`unlockpass:p:${await devSalt.hash(c.dev)}`, PASS.sharePutsPerDeviceHour, MS.H);
+    await svc.putPassShare({ accountId: c.acc, deviceId: c.dev }, V.passShare(ctx.body).sp);
     return json(204, undefined);
   });
-  r.add('POST', '/v1/pc-moves/:id/done', async (ctx) => {
-    await svc.endMove(await mover(ctx), linkId(ctx), 'done');
-    return json(204, undefined);
-  });
-  r.add('DELETE', '/v1/pc-moves/:id', async (ctx) => {
-    await svc.endMove(await mover(ctx), linkId(ctx), 'closed');
-    return json(204, undefined);
-  });
-
-  const escrowOld = async (ctx: Ctx) => {
-    const c = await device(ctx, 'devlist');
-    await limit(`escrow:d:${await devSalt.hash(c.dev)}`, KEY_ESCROW.callsPerHour, MS.H);
-    return { accountId: c.acc, deviceId: c.dev };
-  };
-  const escrowNew = async (ctx: Ctx) => {
-    const s = await session(ctx);
-    await limit(`escrow:s:${await accSalt.hash(s.accountId)}`, KEY_ESCROW.callsPerHour, MS.H);
-    return s;
-  };
-  r.add('GET', '/v1/key-escrow', async (ctx) => json(200, await svc.keyEscrowState((await escrowOld(ctx)).accountId)));
-  r.add('PUT', '/v1/key-escrow', async (ctx) => {
-    await svc.putKeyEscrow(await escrowOld(ctx), V.keyEscrowPut(ctx.body));
-    return json(204, undefined);
-  });
-  r.add('POST', '/v1/key-escrow/claim', async (ctx) => {
-    const s = await escrowNew(ctx);
-    const b = V.keyEscrowClaim(ctx.body);
-    await limit(`escrow:c:${await accSalt.hash(s.accountId)}`, KEY_ESCROW.claimsPerAccountDay, MS.D);
-    return json(200, await svc.claimKeyEscrow(s, b.deviceId, b.Hx));
-  });
-  r.add('GET', '/v1/key-escrow/pub', async (ctx) => {
-    await escrowNew(ctx);
-    return json(200, svc.keyEscrowPub());
-  });
-  r.add('POST', '/v1/key-escrow/off', async (ctx) => {
+  r.add('DELETE', '/v1/unlock-pass/share', async (ctx) => {
     const c = await desktop(ctx);
-    await svc.keyEscrowOff({ accountId: c.acc, deviceId: c.dev }, V.op(ctx.body));
+    await svc.deletePassShare({ accountId: c.acc, deviceId: c.dev });
     return json(204, undefined);
   });
-
-  // 새 PC를 기기 목록에 넣기(ADR-061 결정 4). /v1/key-escrow/join은 옮겨 가기 기한까지 옛 판 PC가 부르는 같은 처리기다(결정 10).
-  const join = async (ctx: Ctx) => {
-    const s = await escrowNew(ctx);
-    const b = V.deviceJoin(ctx.body);
-    return json(200, await svc.joinDevice(s, b.deviceId, b.deviceList));
-  };
-  r.add('POST', '/v1/devices/join', join);
-  r.add('POST', '/v1/key-escrow/join', join);
-
-  // 복구 코드로 잠근 계정 열쇠(ADR-061 결정 8). 쓰는 것은 쓰던 PC, 읽는 것은 계정 세션(새 PC)이나 쓰던 PC
-  r.add('PUT', '/v1/recovery', async (ctx) => {
-    const c = await desktop(ctx);
-    await limit(`recovery:w:${await devSalt.hash(c.dev)}`, RECOVERY.writesPerDeviceDay, MS.D);
-    await svc.putRecovery({ accountId: c.acc, deviceId: c.dev }, V.recoveryPut(ctx.body).blob);
-    return json(204, undefined);
-  });
-  r.add('GET', '/v1/recovery', async (ctx) => {
-    const acc = await sessionOrDesktop(ctx);
-    await limit(`recovery:r:${await accSalt.hash(acc)}`, RECOVERY.readsPerAccountDay, MS.D);
-    return json(200, await svc.recovery(acc));
-  });
-  r.add('DELETE', '/v1/recovery', async (ctx) => {
-    const c = await desktop(ctx);
-    await svc.deleteRecovery({ accountId: c.acc, deviceId: c.dev });
-    return json(204, undefined);
-  });
-
-  // 이메일로 PC 잠금 풀기(ADR-061 결정 7). 모두 그 PC의 기기 키로만 부른다. 계정 세션만으로는 부를 수 없다(새 PC는 이 길로 열쇠를 받지 못한다)
-  r.add('PUT', '/v1/unlock-email/share', async (ctx) => {
-    const c = await desktop(ctx);
-    await limit(`unlock:p:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.sharePutsPerDeviceHour, MS.H);
-    await svc.putUnlockShare({ accountId: c.acc, deviceId: c.dev }, V.unlockShare(ctx.body).se);
-    return json(204, undefined);
-  });
-  r.add('DELETE', '/v1/unlock-email/share', async (ctx) => {
-    const c = await desktop(ctx);
-    await svc.deleteUnlockShare({ accountId: c.acc, deviceId: c.dev });
-    return json(204, undefined);
-  });
-  r.add('POST', '/v1/unlock-email/code', async (ctx) => {
-    const c = await desktop(ctx);
-    await limit(`unlock:s:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.sendsPerDeviceDay, MS.D);
-    return json(200, await svc.startUnlockEmail({ accountId: c.acc, deviceId: c.dev }));
-  });
-  r.add('POST', '/v1/unlock-email/verify', async (ctx) => {
-    const c = await desktop(ctx);
-    const b = V.unlockVerify(ctx.body);
-    await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
-    return json(200, await svc.finishUnlockEmail({ accountId: c.acc, deviceId: c.dev }, b.unlockId, b.code, b.Tx));
-  });
-  r.add('POST', '/v1/unlock-email/login', async (ctx) => {
+  r.add('POST', '/v1/unlock-pass/release', async (ctx) => {
     const c = await desktop(ctx);
     const b = V.unlockLogin(ctx.body);
-    await limit(`unlock:v:${await devSalt.hash(c.dev)}`, UNLOCK_EMAIL.verifiesPerDeviceHour, MS.H);
-    return json(200, await svc.unlockEmailByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
+    await limit(`unlockpass:v:${await devSalt.hash(c.dev)}`, PASS.unlocksPerDeviceHour, MS.H);
+    return json(200, await svc.unlockPassByLogin({ accountId: c.acc, deviceId: c.dev }, b.session, b.Tx));
   });
 
   const issueLock = async (ctx: Ctx) => {
@@ -609,40 +423,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     },
     { maxBodyBytes: FEEDBACK.bodyMaxBytes },
   );
-
-  const share = async (ctx: Ctx, kind: 'r' | 'w') => {
-    const c = await deviceAuth.check(ctx, 'share', 'account.unauthorized', 'account.device_suspended');
-    ctx.logAid = idSalt.hash(c.acc);
-    await limit(`share:${kind}:${await devSalt.hash(c.dev)}`, kind === 'w' ? SHARE.writesPerDeviceHour : SHARE.readsPerDeviceHour, MS.H);
-    return { accountId: c.acc, deviceId: c.dev, role: c.role };
-  };
-  const shareDesktop = async (ctx: Ctx) => {
-    const c = await share(ctx, 'w');
-    if (c.role !== 'desktop') fail('account.scope_denied');
-    return c;
-  };
-  const shareId = (ctx: Ctx) => V.shareRowId({ id: ctx.params.id }).id;
-  r.add('PUT', '/v1/share/rows/:id', async (ctx) => {
-    const c = await share(ctx, 'w');
-    return json(200, await svc.putShareRow(c, { rowId: shareId(ctx), ...V.shareRow(ctx.body) }));
-  });
-  const shareRowsFrom = async (ctx: Ctx, raw: string) => {
-    const c = await share(ctx, 'r');
-    if ([...ctx.query.keys()].length || !/^(0|[1-9][0-9]{0,15})$/.test(raw)) fail('request.param_rejected');
-    return json(200, await svc.shareRows(c.accountId, Number(raw)));
-  };
-  r.add('GET', '/v1/share/rows', (ctx) => shareRowsFrom(ctx, '0'));
-  r.add('GET', '/v1/share/rows/after/:seq', (ctx) => shareRowsFrom(ctx, ctx.params.seq ?? ''));
-  r.add('GET', '/v1/share/tasks', async (ctx) => json(200, { tasks: await svc.shareTasks((await share(ctx, 'r')).accountId) }));
-  r.add('POST', '/v1/share/tasks/:id/claim', async (ctx) => json(200, await svc.claimShareTask(await shareDesktop(ctx), shareId(ctx))));
-  r.add('POST', '/v1/share/tasks/:id/release', async (ctx) => {
-    await svc.releaseShareTask(await shareDesktop(ctx), shareId(ctx));
-    return json(204, undefined);
-  });
-  r.add('POST', '/v1/share/tasks/:id/cancel', async (ctx) => {
-    await svc.cancelShareTask(await share(ctx, 'w'), shareId(ctx));
-    return json(204, undefined);
-  });
 
   r.add('GET', '/internal/v1/devices/:id', async (ctx) => {
     await o.internal.check(ctx);

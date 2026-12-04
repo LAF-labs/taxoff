@@ -23,7 +23,6 @@ export type VmSigner = Signer<VmPurpose>;
 export interface DesktopKeys {
   noise: NoiseStatic;
   vd: VdSigner;
-  aik: AikSigner;
   kvPublic(): Uint8Array;
 }
 

@@ -55,6 +55,23 @@
 - 이메일은 **쓰던 PC만** 연다. Se는 그 PC 디스크의 봉인문과 기기에 묶인 키가 함께 있어야 쓸모가 있고, 새 PC를 붙이는 데는 쓰이지 않는다.
 - 숫자는 HMAC만 저장한다: `HMAC(CODE_MAC_KEY, "SAX-unlock-code-v1" ‖ 0 ‖ deviceId ‖ 0 ‖ unlockId ‖ 0 ‖ code)`.
 
+## PASS 가입과 PASS로 열기(ADR-080)
+
+`PASS_PROVIDER`가 없으면 아래 경로는 모두 `404 request.not_found`다. 대행사 계약 전이라 `mock`뿐이다(ENV.md).
+
+| 경로 | 인증 | 요청 | 응답 | 설명 |
+|---|---|---|---|---|
+| `POST /v1/pass/start` | 없음 | `{}` | `200 {passId, url, expiresInSec:600}` | PASS 확인을 시작한다. 앱은 `url`(대행사 창)을 열고 `passId`는 앱만 갖는다. 창 주소에는 거래 번호만 실린다. IP당 시간당 20번 |
+| `GET /v1/pass/page/:txn` | 없음 | — | `200 text/html` | 대행사 창. 끝났거나 만료됐거나 없는 거래는 `404`(시간이 지났어요 화면) |
+| `POST /v1/pass/return` | 없음(대행사 결과의 서명·암호로 확인) | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 대행사가 결과를 보낸다. CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다. 거래마다 한 번만 받는다(두 번째는 `404`). 결과가 위조·변조면 `400` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다 |
+| `POST /v1/pass/redeem` | 없음(`passId`) | `{passId, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`. IP당 시간당 60번 |
+| `PUT /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | `{sp(b64 32B)}` | `204` | PIN을 잊었을 때 쓰는 조각 Sp(결정 5). 이 PC 것만 바꾼다. 금고가 PASS로 열 때마다 새 Sp를 올린다. 기기당 시간당 30번 |
+| `DELETE /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC의 조각을 지운다. PASS 사본이 없는 PC는 처음 맡기기 전에 부른다(답이 사라진 앞 조각을 남기지 않게) |
+| `POST /v1/unlock-pass/release` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 잠긴 PC가 PASS로 확인하고 연다. `session`은 같은 계정이 5분 안에 PASS로 받은 세션이고, 쓰면 지운다. 아니면(다른 계정, 오래됨, 갱신 세션) `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_pass_off`. 기기당 시간당 5번 |
+
+- PASS 열기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-pass-seal-v1`, aad `SHA-256("SAX-unlock-pass-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.
+- PASS로 만든 계정은 이메일이 없다. 그 계정에는 알림 메일을 보내지 않고, `GET /v1/acct-claim`의 `email`은 `null`이다(폰은 이메일 없이 연결 확인 화면을 보인다).
+
 ## 자동 로그인: 갱신 토큰(ADR-038 (f))
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류·한도 |
@@ -127,7 +144,7 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 | `GET /v1/device-list` | 세션 또는 기기:devlist·devices | — | `200 {aikPub, deviceList}` | 페어링 3단계(폰이 AIK 서명 목록 확인). 폰은 `devices` 범위로 읽어 기기 화면의 이름·역할을 AIK 서명으로 확인한다 |
 | `POST /v1/devices/self/leave` | 기기:devlist·devices | — | `204` | 이 기기가 스스로 나간다(ADR-048 결정 6). 바로 폐기 + 정지 훅 + 알림 메일, 자리가 바로 빈다. AIK 폐기 레코드는 없고, 데스크톱이 다음 `PUT /v1/device-list`에서 이 기기를 폐기 레코드로 옮긴다. 계정에 남은 마지막 활성 데스크톱은 `409 account.last_desktop`(그 PC는 로그아웃만 한다) |
 | `POST /v1/devices/:id/stop` | 기기:devlist·devices | — | `202 {deleteAfter}` | 다른 기기 정지(잃어버린 폰·PC, ADR-048 결정 6). 바로 정지 + 정지 훅 + 7일 뒤 폐기 예약 + 알림 메일. AIK가 없으니 정지까지만이고, 켜져 있는 데스크톱이 AIK 폐기로 확정하거나 `reactivate`로 되돌린다(예약도 같이 취소). 자기 자신은 `400 request.param_rejected`(`self/leave`를 쓴다), 없는·폐기된 기기 `account.device_not_found`, 마지막 활성 데스크톱 `409 account.last_desktop`. 요청 기기당 하루 5회 |
-| `GET /v1/acct-claim` | 데스크톱 기기:devlist | — | `200 {claim:{account_id, email, aik_pub, iat, exp}, sig}` | 서버 서명 계정 클레임(D08 §4.2 7단계, 팀장 결정 2026-11-06). PC가 받아 `PAIR_OK`에 싣고, 폰은 앱에 고정한 공개키로 검증하고 `aik_pub`가 `PAIR_OK`의 `AIK_pub`와 같은지 본다. 서명 입력은 `utf8("SAX-acct-claim-v1")‖JCS(claim)`([CONTRACT §11](../shared/CONTRACT.md)). `email`은 전체(소문자 정규화)이고 가림은 폰 화면에서 한다. `exp = iat + 10분`(밀리초). 클레임은 언제나 토큰 계정의 것이다. 폰 토큰 `403 account.scope_denied`, 정지된 PC `403 account.device_suspended`, AIK 미고정 `409 account.aik_not_pinned`, 기기당 30회/시. `ACCT_CLAIM_SIGNING_KEY`가 없으면 `404` |
+| `GET /v1/acct-claim` | 데스크톱 기기:devlist | — | `200 {claim:{account_id, email, aik_pub, iat, exp}, sig}` | 서버 서명 계정 클레임(D08 §4.2 7단계, 팀장 결정 2026-11-06). PC가 받아 `PAIR_OK`에 싣고, 폰은 앱에 고정한 공개키로 검증하고 `aik_pub`가 `PAIR_OK`의 `AIK_pub`와 같은지 본다. 서명 입력은 `utf8("SAX-acct-claim-v1")‖JCS(claim)`([CONTRACT §11](../shared/CONTRACT.md)). `email`은 전체(소문자 정규화)이고 가림은 폰 화면에서 한다. PASS로 만든 계정(ADR-080)은 `null`이다. `exp = iat + 10분`(밀리초). 클레임은 언제나 토큰 계정의 것이다. 폰 토큰 `403 account.scope_denied`, 정지된 PC `403 account.device_suspended`, AIK 미고정 `409 account.aik_not_pinned`, 기기당 30회/시. `ACCT_CLAIM_SIGNING_KEY`가 없으면 `404` |
 
 등록 신청한 기기는 `pending`이다. 활성화 경로는 둘: 기존 데스크톱이 AIK 서명 목록에 넣는다(즉시), 또는 72시간 뒤 `activate`. 어느 쪽이든 기기 범위 토큰은 AIK 인증서가 있어야 발급되므로 AIK 없이 이메일만 탈취한 공격자는 토큰을 얻지 못한다.
 
@@ -148,7 +165,7 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 
 ## 발급 잠금(ADR-048 결정 7)
 
-PC가 2대 이상인 계정에서 홈택스 발급은 잠금을 잡은 PC 하나만 들어간다. 계정당 하나이고, 잡고 있는 동안만 한 줄이 있다(잡은 기기·무작위 값·만료). 놓으면 지운다. 서버는 무엇을 몇 번 발급하는지 모른다. PC가 1대인 계정의 PC는 부르지 않는다(PC가 자기 기기 목록으로 판단한다). 기기당 합계 1,200회/시.
+홈택스 발급은 잠금을 잡은 PC 하나만 들어간다. 계정당 하나이고, 잡고 있는 동안만 한 줄이 있다(잡은 기기·무작위 값·만료). 놓으면 지운다. 서버는 무엇을 몇 번 발급하는지 모른다. 로그인한 PC는 PC 수와 상관없이 부른다(PC의 기기 목록은 늦을 수 있다). 기기당 합계 1,200회/시.
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|

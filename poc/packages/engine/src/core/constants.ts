@@ -61,7 +61,6 @@ export const W_STATIC_BOUND_MS = 60_000;
 export const POLICY_POLL_MIN = 15;
 export const POLICY_PRERUN_RECHECK_MIN = 5;
 export const POLICY_PRERUN_WAIT_MS = 3_000;
-export const MAX_ACTUATIONS_DEFAULT = 150;
 
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 

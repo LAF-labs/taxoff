@@ -1,11 +1,15 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, prepareLayout, type PreparedLayout } from '@sax/platform';
+import { activeAppRoot, appPaths, defaultAppRoot, DEV_APP_DIR_NAME, FileEventLog, finishWipe, isOwnerless, ownerUnknown, pendingWipes, prepareLayout, startOver, type PreparedLayout } from '@sax/platform';
+import { keychainServiceFor } from '@sax/vault';
 import { CLOUD_ORIGIN, Egress, REGISTRY_ORIGIN } from '@sax/net';
 import type { TrustRoot } from '@sax/updater';
-import { app, dialog } from 'electron';
+import { app, dialog, utilityProcess } from 'electron';
+import { childEnv } from './child-env.ts';
 import { CrashHost } from './crash-host.ts';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from './harden.ts';
+import { RemoteIdentityFile } from './remote-account.ts';
 import { productRemote } from './remote-wiring.ts';
 import { registerShellSchemes, startShell, type Shell, type UpdateWiring } from './shell-app.ts';
 
@@ -41,7 +45,38 @@ const updateWiring = (): UpdateWiring | undefined => {
   }
   return { channel, origin: feed, egress: new Egress({ env: process.env, testOrigins: { registry: feed } }), trust, loopback: true, relaunch: false, testBuild };
 };
-const root = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
+const base = app.isPackaged ? defaultAppRoot() : defaultAppRoot(process.platform, DEV_APP_DIR_NAME);
+const primary = !refused && app.requestSingleInstanceLock();
+const picked = activeAppRoot(base);
+const unknownOwner = primary && ownerUnknown({ base, root: picked, known: (await new RemoteIdentityFile(appPaths(picked).userData).load())?.accountId ?? null });
+const root = unknownOwner ? startOver(base, picked) : picked;
+/** 지우기로 한 폴더와 주인 없는 지금 폴더(ADR-080 결정 6). 키체인 항목을 먼저 지우고, 다 지운 폴더만 지운다. 못 지우면 다음에 켤 때 다시 한다. */
+const wipes: Array<{ root: string; what: 'folder' | 'leftover' }> = primary ? [...pendingWipes(base).map((r) => ({ root: r, what: 'folder' as const })), ...(isOwnerless(root) ? [{ root, what: 'leftover' as const }] : [])] : [];
+const wipeKeychains = (services: string[]): Promise<Map<string, { items: number } | { error: string }>> =>
+  new Promise((resolve) => {
+    const out = new Map<string, { items: number } | { error: string }>();
+    const child = utilityProcess.fork(createRequire(import.meta.url).resolve('@sax/vault/wipe'), services.map((s) => `--service=${s}`), { serviceName: 'sax-vault-wipe', stdio: 'ignore', env: childEnv(), execArgv: [] });
+    child.on('message', (m: { t?: string; results?: Array<{ service: string; items?: number; error?: string }> }) => {
+      if (m?.t !== 'wiped') return;
+      for (const r of m.results ?? []) out.set(r.service, typeof r.items === 'number' ? { items: r.items } : { error: String(r.error ?? 'unknown') });
+      child.kill();
+      resolve(out);
+    });
+    child.on('exit', () => resolve(out));
+  });
+const runWipes = async (log: FileEventLog): Promise<void> => {
+  if (!wipes.length) return;
+  const done = await wipeKeychains(wipes.map((w) => keychainServiceFor(w.root)));
+  for (const w of wipes) {
+    const r = done.get(keychainServiceFor(w.root)) ?? { error: 'no_answer' };
+    if ('error' in r) {
+      log.event('main.profile_wipe_failed', { what: w.what, error: r.error });
+      continue;
+    }
+    if (w.what === 'folder') finishWipe(base, w.root);
+    if (w.what === 'folder' || r.items > 0) log.event('main.profile_wiped', { what: w.what, items: r.items });
+  }
+};
 const prepared: PreparedLayout | null = refused ? null : await prepareLayout(root).catch(() => null);
 if (refused) {
   // 설치 점검에서 멈췄다
@@ -52,6 +87,7 @@ if (refused) {
 } else {
   const layoutLog = new FileEventLog(prepared.paths.logs, 'main');
   for (const name of prepared.setAside) layoutLog.event('main.layout_set_aside', { name });
+  if (unknownOwner) layoutLog.event('main.profile_wipe', { step: 'unknown_owner', result: 'start_over' });
   const paths = appPaths(root);
   app.setPath('userData', paths.userData);
   app.setPath('logs', paths.logs);
@@ -78,7 +114,7 @@ const betaCrash = (): CrashHost | null => {
   return crash;
 };
 const crash = betaCrash();
-if (!refused && !app.requestSingleInstanceLock()) {
+if (!refused && !primary) {
   refused = true;
   app.exit(0);
 }
@@ -96,7 +132,15 @@ app.on('window-all-closed', () => {
 void app.whenReady().then(async () => {
   if (refused) return;
   try {
-    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1' });
+    if (prepared) await runWipes(new FileEventLog(prepared.paths.logs, 'main'));
+    const profiles = {
+      base,
+      relaunch: () => {
+        app.relaunch();
+        app.quit();
+      },
+    };
+    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1', profiles });
     await shell.ready;
   } catch (e) {
     console.error('shell start failed:', (e as Error).message);
