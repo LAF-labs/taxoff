@@ -7,17 +7,9 @@ import { describe, it } from 'node:test';
 import { MessageChannel } from 'node:worker_threads';
 import { VaultClient } from '@sax/engine';
 import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
-import {
-  AIK_PURPOSES as REMOTE_AIK, checkPcLinkGrant, CTX, deriveShareKey, deriveShareSignSeed, deviceAuthHeaders, ed25519Public, initialDeviceList, issueCert, newShareRowId, openShareRow, PcLinkApprover,
-  pcLinkHello, pcLinkReveal, sealShareRow, SHARE_MAX_EPOCH, SHARE_PAD_BUCKETS, SHARE_SIGN_INFO as REMOTE_SHARE_SIGN_INFO, shareKeyInfo, signKv, VD_PURPOSES as REMOTE_VD,
-  verifyCert, verifyDeviceList, verifyKv, type AikSigner, type ShareRowCore, type VdSigner,
-} from '@sax/remote';
-import {
-  AIK_PURPOSES, aikSeedFromRk, CRYPTO_KEY_ITEMS, CRYPTO_RATE_PER_HOUR, ed25519FromSeed, hpkeOpenBase, hpkeSealBase, MemoryKeyStore, RK_LINK_INFO, RK_PREV_ITEM, RK_SEALS_PER_DAY, RPC_BY_PORT, rpcErrorCode,
-  SHARE_EPOCH_MAX, SHARE_KEY_INFO_PREFIX, SHARE_SIGN_CONTEXT, SHARE_SIGN_INFO, SHARE_SIGN_MSG_MAX, Vault, VaultCrypto, VD_PURPOSES, x25519FromSeed, type KeyStore, type VaultPublicKeys,
-} from '@sax/vault';
-import { certSigOk, entrySigOk, opSigOk, revokeSigOk, type AcctOp } from '../services/account/src/index.ts';
-import { athOf, jcs, JtiCache, verifyDpop } from '../services/shared/src/index.ts';
+import { deviceAuthHeaders, signKv, VD_PURPOSES as REMOTE_VD, verifyKv, type VdSigner } from '@sax/remote';
+import { CRYPTO_KEY_ITEMS, CRYPTO_RATE_PER_HOUR, ed25519FromSeed, hpkeOpenBase, hpkeSealBase, MemoryKeyStore, RPC_BY_PORT, Vault, VaultCrypto, VD_PURPOSES, x25519FromSeed, type KeyStore, type VaultPublicKeys } from '@sax/vault';
+import { athOf, JtiCache, verifyDpop } from '../services/shared/src/index.ts';
 
 const hex = (s: string) => new Uint8Array(Buffer.from(s.replace(/\s+/g, ''), 'hex'));
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -111,31 +103,7 @@ describe('금고 장기 키 연산', () => {
     assert.ok(!log.lines.some((l) => l.includes('{"a":1}')));
   });
 
-  it('signAik: AIK_PURPOSES만, 서명 입력 utf8(ctx)‖msg, AIK는 RK에서 HKDF("aik")로 파생', async () => {
-    const ks = new MemoryKeyStore();
-    const rk = new Uint8Array(32).fill(7);
-    ks.set(CRYPTO_KEY_ITEMS.rk, rk);
-    const { c } = setup(ks);
-    const { aik, vd } = await c.publicKeys();
-    assert.equal(Buffer.from(aikSeedFromRk(rk)).toString('hex'), '55a2e146044cdb42e85556e2c92343562f0887ba83d0da5a25f7f16e748e7a75');
-    assert.deepEqual(aik, ed25519FromSeed(aikSeedFromRk(rk)).pub);
-    assert.notDeepEqual(aik, vd);
-    const msg = utf8('{"device_id":"d"}');
-    for (const purpose of AIK_PURPOSES) assert.ok(verifyCtx(aik, purpose, msg, await c.signAik({ purpose, msg })), purpose);
-    for (const purpose of ['SAX-dpop-v1', 'SAX-token-v1', 'SAX-acct-op-v2']) await assert.rejects(c.signAik({ purpose, msg }), /purpose_not_allowed/, purpose);
-  });
-
-  it('SIGNING.md §10.2 벡터: 시드 0x07×32 Ed25519로 기기 목록 항목 서명이 문서 값과 같다', async () => {
-    const k = ed25519FromSeed(new Uint8Array(32).fill(7));
-    assert.equal(Buffer.from(k.pub).toString('hex'), 'ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c');
-    const jcs = '{"Sx":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=","Vx":"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo=","device_id":"dev-desktop-1","list_version":1,"registered_at":1762300800000,"role":"desktop"}';
-    const { sign } = await import('node:crypto');
-    const sig = sign(null, Buffer.from('SAX-devlist-v1' + jcs, 'utf8'), k.priv).toString('base64');
-    assert.equal(sig, 'RgGhJJJEIu/YjYRPZqAkgKAU0zTfSmqvz4ubzpTDj3rAVUQb42DbYbSMLidmDKFYdkCnwkS5sRULRYOmRAd0Dw==');
-  });
-
   it('허용 목록은 remote 패키지(서명하는 쪽 정본)와 같다', () => {
-    assert.deepEqual([...AIK_PURPOSES].sort(), [...REMOTE_AIK].sort());
     assert.deepEqual([...VD_PURPOSES].sort(), [...REMOTE_VD].sort());
     for (const m of CRYPTO_METHODS) {
       assert.ok(!RPC_BY_PORT.engine.includes(m), `엔진 포트에 ${m}`);
@@ -181,11 +149,11 @@ describe('금고 장기 키 연산', () => {
     const ks = new MemoryKeyStore();
     const a = setup(ks);
     const k1 = await a.c.publicKeys();
-    assert.equal(a.log.lines.filter((l) => l.includes('vault.key_created')).length, 5);
+    assert.equal(a.log.lines.filter((l) => l.includes('vault.key_created')).length, 4);
     const k2 = await setup(ks).c.publicKeys();
     assert.deepEqual(k1, k2);
     for (const v of Object.values(k1) as Uint8Array[]) assert.equal(v.length, 32);
-    assert.equal(new Set((Object.values(k1) as Uint8Array[]).map((v) => Buffer.from(v).toString('hex'))).size, 5, '키마다 따로');
+    assert.equal(new Set((Object.values(k1) as Uint8Array[]).map((v) => Buffer.from(v).toString('hex'))).size, 4, '키마다 따로');
     const bad = new MemoryKeyStore();
     bad.set(CRYPTO_KEY_ITEMS.vd, new Uint8Array(31));
     const b = setup(bad);
@@ -198,185 +166,17 @@ describe('금고 장기 키 연산', () => {
   it('호출 감사: 연산·용도만 남기고, 한 시간 기대치를 넘으면 vault.crypto_rate_anomaly를 한 번', async () => {
     let t = 1_000_000;
     const { c, log } = setup(new MemoryKeyStore(), () => t);
-    const msg = utf8('TEST-MSG-audit');
-    for (let i = 0; i <= CRYPTO_RATE_PER_HOUR.signAik + 5; i++) await c.signAik({ purpose: 'SAX-acct-op-v1', msg });
+    const msg = { remotePub: x25519FromSeed(new Uint8Array(32).fill(3)).pub, ctx: 'SAX-session-v1' };
+    for (let i = 0; i <= CRYPTO_RATE_PER_HOUR.noiseDH + 5; i++) await c.noiseDH(msg);
     assert.equal(log.lines.filter((l) => l.includes('vault.crypto_rate_anomaly')).length, 1);
-    assert.ok(log.lines.some((l) => l.includes('"op":"signAik"') && l.includes('"purpose":"SAX-acct-op-v1"')));
-    assert.ok(!log.lines.some((l) => l.includes('TEST-MSG')));
+    assert.ok(log.lines.some((l) => l.includes('"op":"noiseDH"') && l.includes('"purpose":"SAX-session-v1"')));
     t += 3_600_001;
-    await c.signAik({ purpose: 'SAX-acct-op-v1', msg });
+    await c.noiseDH(msg);
     assert.equal(log.lines.filter((l) => l.includes('vault.crypto_rate_anomaly')).length, 1, '창이 지나면 셈을 새로 한다');
   });
 });
 
-describe('계정 루트 키 넘기기(ADR-048 결정 3, D08 §4.3)', () => {
-  const info = RK_LINK_INFO;
-  const aad = new Uint8Array(32).fill(7);
-
-  it('쓰던 PC가 봉인한 RK를 새 PC가 넘겨받으면 AIK가 같아진다, 쓰던 RK는 보관 항목으로 옮긴다, 넘겨받기 키는 한 번만 쓴다', async () => {
-    const t = 5_000_000;
-    const oldPc = setup(new MemoryKeyStore(), () => t);
-    const newKs = new MemoryKeyStore();
-    const newPc = setup(newKs, () => t);
-    const aikOld = (await oldPc.c.publicKeys()).aik;
-    const before = await newPc.c.publicKeys();
-    const rkBefore = (await newKs.get(CRYPTO_KEY_ITEMS.rk, 32))!;
-    assert.notDeepEqual(before.aik, aikOld);
-    const hx = await newPc.c.linkKey();
-    const sealed = await oldPc.c.rkSeal({ recipient: hx, info, aad });
-    assert.deepEqual([sealed.enc.length, sealed.ct.length], [32, 48]);
-    assert.deepEqual(await newPc.c.rkImport({ ...sealed, info, aad, aikPub: aikOld }), aikOld);
-    const after = await newPc.c.publicKeys();
-    assert.deepEqual(after.aik, aikOld);
-    assert.deepEqual([after.noiseStatic, after.vd, after.qd, after.kv], [before.noiseStatic, before.vd, before.qd, before.kv]);
-    assert.deepEqual(await newKs.get(`${RK_PREV_ITEM}${t}`, 32), rkBefore);
-    const sig = await newPc.c.signAik({ purpose: 'SAX-devlist-v1', msg: utf8('x') });
-    assert.ok(verifyCtx(aikOld, 'SAX-devlist-v1', utf8('x'), sig));
-    await assert.rejects(newPc.c.rkImport({ ...sealed, info, aad, aikPub: aikOld }), /no_link_key/);
-    assert.ok(oldPc.log.lines.some((l) => l.includes('vault.rk_sealed')));
-    assert.ok(newPc.log.lines.some((l) => l.includes('vault.rk_imported')));
-    const rkHex = Buffer.from((await newKs.get(CRYPTO_KEY_ITEMS.rk, 32))!).toString('hex');
-    for (const l of [...oldPc.log.lines, ...newPc.log.lines]) assert.ok(!l.includes(rkHex) && !l.includes(Buffer.from(hx).toString('hex')));
-    assert.deepEqual((await setup(newKs).c.publicKeys()).aik, aikOld);
-  });
-
-  it('기대한 AIK와 다르거나, 다른 대조 해시·다른 키로 봉인됐거나, 형식이 다르면 아무것도 바꾸지 않는다', async () => {
-    const oldPc = setup();
-    const newKs = new MemoryKeyStore();
-    const newPc = setup(newKs);
-    const aikOld = (await oldPc.c.publicKeys()).aik;
-    const mine = (await newPc.c.publicKeys()).aik;
-    await assert.rejects(newPc.c.rkImport({ enc: new Uint8Array(32).fill(9), ct: new Uint8Array(48), info, aad, aikPub: aikOld }), /no_link_key/);
-    const hx = await newPc.c.linkKey();
-    const sealed = await oldPc.c.rkSeal({ recipient: hx, info, aad });
-    const other = setup();
-    await other.c.publicKeys();
-    const evil = await other.c.rkSeal({ recipient: hx, info, aad });
-    await assert.rejects(newPc.c.rkImport({ ...evil, info, aad, aikPub: aikOld }), /aik_mismatch/);
-    await assert.rejects(newPc.c.rkImport({ ...sealed, info, aad: new Uint8Array(32).fill(8), aikPub: aikOld }), /open_failed/);
-    const forged = sealed.ct.slice();
-    forged[0]! ^= 1;
-    await assert.rejects(newPc.c.rkImport({ enc: sealed.enc, ct: forged, info, aad, aikPub: aikOld }), /open_failed/);
-    for (const bad of [
-      { ...sealed, info: 'SAX-env-v1', aad, aikPub: aikOld }, { ...sealed, info, aad: aad.subarray(1), aikPub: aikOld },
-      { enc: sealed.enc, ct: sealed.ct.subarray(1), info, aad, aikPub: aikOld }, { ...sealed, info, aad, aikPub: aikOld.subarray(1) }, { ...sealed, info, aad },
-    ]) await assert.rejects(newPc.c.rkImport(bad), /bad_params/);
-    assert.deepEqual((await newPc.c.publicKeys()).aik, mine);
-    assert.equal(newPc.log.lines.filter((l) => l.includes('vault.rk_import_failed')).length, 3);
-    await newPc.c.linkKey();
-    await assert.rejects(newPc.c.rkImport({ ...sealed, info, aad, aikPub: aikOld }), /open_failed/);
-    const again = setup(newKs);
-    const hx2 = await again.c.linkKey();
-    await again.c.rkImport({ ...(await oldPc.c.rkSeal({ recipient: hx2, info, aad })), info, aad, aikPub: aikOld });
-    const third = new VaultCrypto({ keyStore: newKs, log: again.log, now: () => 777 });
-    const hx3 = await third.linkKey();
-    await third.rkImport({ ...(await oldPc.c.rkSeal({ recipient: hx3, info, aad })), info, aad, aikPub: aikOld });
-    assert.equal(await newKs.get(`${RK_PREV_ITEM}777`, 32), null);
-  });
-
-  it('봉인은 24시간에 3번까지, 형식이 다르면 bad_params, 낮은 차수 점은 bad_point', async () => {
-    let t = 1_000;
-    const { c, log } = setup(new MemoryKeyStore(), () => t);
-    const to = x25519FromSeed(new Uint8Array(32).fill(3)).pub;
-    for (const bad of [{ recipient: to, info: 'SAX-env-v1', aad }, { recipient: to.subarray(1), info, aad }, { recipient: to, info, aad: new Uint8Array(31) }, { recipient: to, info }]) await assert.rejects(c.rkSeal(bad), /bad_params/);
-    await assert.rejects(c.rkSeal({ recipient: new Uint8Array(32), info, aad }), /bad_point/);
-    for (let i = 0; i < RK_SEALS_PER_DAY; i++) await c.rkSeal({ recipient: to, info, aad });
-    await assert.rejects(c.rkSeal({ recipient: to, info, aad }), /rate_limited/);
-    assert.ok(log.lines.some((l) => l.includes('vault.rk_seal_denied')));
-    assert.equal(log.lines.filter((l) => l.includes('vault.rk_sealed')).length, RK_SEALS_PER_DAY);
-    t += 86_400_001;
-    await c.rkSeal({ recipient: to, info, aad });
-  });
-
-  it('@sax/remote 연결 프로토콜과 맞물린다: 6자리가 맞은 뒤 금고가 봉인하고, 새 PC 금고가 받아 같은 AIK로 서명한다', async () => {
-    const oldPc = setup();
-    const newPc = setup();
-    const o = await oldPc.c.publicKeys();
-    const n = await newPc.c.publicKeys();
-    const aik: AikSigner = { publicKey: o.aik, sign: (purpose, msg) => oldPc.c.signAik({ purpose, msg }) };
-    const oldId = '11111111-1111-4111-8111-111111111111';
-    const newId = '22222222-2222-4222-8222-222222222222';
-    const list = await initialDeviceList(aik, { deviceId: oldId, role: 'desktop', noisePub: o.noiseStatic, signPub: o.vd, registeredAt: 1 });
-    const { hello, nonce } = pcLinkHello({ deviceId: newId, noisePub: n.noiseStatic, signPub: n.vd, linkPub: await newPc.c.linkKey() });
-    const approver = new PcLinkApprover(hello, { deviceId: oldId, aikPub: o.aik });
-    const shown = pcLinkReveal(hello, approver.challenge, nonce);
-    assert.equal(approver.reveal(shown.reveal), true);
-    assert.equal(approver.confirm(shown.sas), true);
-    const grant = await approver.grant({ aik, deviceList: await approver.listWithNew(aik, list), sealRk: (recipient, inf, a) => oldPc.c.rkSeal({ recipient, info: new TextDecoder().decode(inf), aad: a }) });
-    const chk = checkPcLinkGrant(hello, approver.challenge, shown.transcript, grant);
-    assert.equal(chk.ok, true, JSON.stringify(chk.ok ? {} : chk));
-    if (!chk.ok) return;
-    assert.equal(new TextDecoder().decode(chk.info), CTX.pclinkRk);
-    assert.equal(CTX.pclinkRk, RK_LINK_INFO);
-    assert.deepEqual(await newPc.c.rkImport({ enc: chk.enc, ct: chk.ct, info: RK_LINK_INFO, aad: chk.aad, aikPub: chk.aikPub }), o.aik);
-    const aik2: AikSigner = { publicKey: o.aik, sign: (purpose, msg) => newPc.c.signAik({ purpose, msg }) };
-    const c2 = await issueCert(aik2, { device_id: newId, role: 'desktop', Sx: n.noiseStatic, Vx: n.vd, not_after: Date.now() + 86_400_000 });
-    assert.ok(verifyCert(c2, o.aik));
-  });
-});
-
-describe('계정 공유 기록 키(ADR-048 결정 5, D07 §10)', () => {
-  const row = (dev: string, epoch = 0): ShareRowCore<'issue'> => ({
-    v: 1, row_id: newShareRowId(), kind: 'issue', epoch, at: 1_800_000_000_000, dev, by: 'desktop',
-    body: { doc: 'tax_invoice', approvalNo: '202611174100000012345678', writtenOn: '2026-11-17', buyerBizNo: '1234567890', buyerName: '가나다상사', supply: 1_000_000, tax: 100_000, how: 'app' },
-  });
-  const DEV = '00000000-0000-4000-8000-000000000001';
-
-  it('상수가 @sax/remote와 같다', () => {
-    assert.equal(`${SHARE_KEY_INFO_PREFIX}3`, shareKeyInfo(3));
-    assert.equal(SHARE_SIGN_INFO, REMOTE_SHARE_SIGN_INFO);
-    assert.equal(SHARE_SIGN_CONTEXT, CTX.share);
-    assert.equal(SHARE_EPOCH_MAX, SHARE_MAX_EPOCH);
-    assert.equal(SHARE_SIGN_MSG_MAX, SHARE_PAD_BUCKETS.at(-1));
-  });
-
-  it('shareKey는 RK에서 나온 K_share(e)와 Ws 공개키다. 금고가 서명한 줄을 다른 기기가 열고 확인한다', async () => {
-    const ks = new MemoryKeyStore();
-    const { c, log } = setup(ks);
-    const k0 = await c.shareKey({ epoch: 0 });
-    const rk = (await ks.get(CRYPTO_KEY_ITEMS.rk, 32))!;
-    assert.deepEqual(k0.key, deriveShareKey(rk, 0));
-    assert.deepEqual(k0.signPub, ed25519Public(deriveShareSignSeed(rk)));
-    const k2 = await c.shareKey({ epoch: 2 });
-    assert.deepEqual(k2.key, deriveShareKey(rk, 2));
-    assert.notDeepEqual(k2.key, k0.key);
-    assert.deepEqual(k2.signPub, k0.signPub);
-    const pk = await c.publicKeys();
-    for (const other of [pk.aik, pk.vd]) assert.notDeepEqual(k0.signPub, other);
-    const r = row(DEV);
-    const wire = await sealShareRow(k0.key, r, (msg) => c.signShare({ msg }));
-    assert.deepEqual(openShareRow(k0.key, wire, { sharePub: k0.signPub, mobileSignPub: () => null }), { ok: true, row: r });
-    assert.deepEqual(openShareRow(k0.key, wire, { sharePub: pk.aik, mobileSignPub: () => null }), { ok: false, reason: 'signature' });
-    assert.ok(log.lines.some((l) => l.includes('"op":"shareKey"')) && log.lines.some((l) => l.includes('"op":"signShare"')));
-    assert.ok(!log.lines.some((l) => l.includes('1234567890') || l.includes('가나다상사')));
-  });
-
-  it('형식 밖 입력은 bad_params: 세대 범위, 빈·큰 메시지', async () => {
-    const { c } = setup();
-    for (const epoch of [-1, 1.5, SHARE_EPOCH_MAX + 1, '0', undefined]) await assert.rejects(c.shareKey({ epoch } as never), /bad_params/, String(epoch));
-    assert.equal((await c.shareKey({ epoch: SHARE_EPOCH_MAX })).key.length, 32);
-    for (const msg of [new Uint8Array(0), new Uint8Array(SHARE_SIGN_MSG_MAX + 1), 'x', undefined]) await assert.rejects(c.signShare({ msg } as never), /bad_params/);
-    assert.equal((await c.signShare({ msg: new Uint8Array(SHARE_SIGN_MSG_MAX) })).length, 64);
-  });
-
-  it('계정 열쇠를 넘겨받은 새 PC는 같은 K_share와 Ws를 갖는다(쓰던 PC의 줄을 열고, 자기가 쓴 줄을 쓰던 PC가 확인한다)', async () => {
-    const oldPc = setup();
-    const newPc = setup();
-    const before = await newPc.c.shareKey({ epoch: 1 });
-    const want = await oldPc.c.shareKey({ epoch: 1 });
-    assert.notDeepEqual(before.key, want.key);
-    assert.notDeepEqual(before.signPub, want.signPub);
-    const aad = new Uint8Array(32).fill(3);
-    const sealed = await oldPc.c.rkSeal({ recipient: await newPc.c.linkKey(), info: RK_LINK_INFO, aad });
-    await newPc.c.rkImport({ ...sealed, info: RK_LINK_INFO, aad, aikPub: (await oldPc.c.publicKeys()).aik });
-    assert.deepEqual(await newPc.c.shareKey({ epoch: 1 }), want);
-    const r = row(DEV, 1);
-    const wire = await sealShareRow(want.key, r, (msg) => newPc.c.signShare({ msg }));
-    assert.deepEqual(openShareRow((await oldPc.c.shareKey({ epoch: 1 })).key, wire, { sharePub: want.signPub, mobileSignPub: () => null }), { ok: true, row: r });
-  });
-});
-
-const CRYPTO_METHODS = ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.signAik', 'crypto.hpkeOpen', 'crypto.linkKey', 'crypto.rkSeal', 'crypto.rkImport', 'crypto.shareKey', 'crypto.signShare'] as const;
+const CRYPTO_METHODS = ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen'] as const;
 
 async function vaultDesktop() {
   const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-crypto-'));
@@ -391,7 +191,6 @@ async function vaultDesktop() {
   const control = client;
   const pk = await client.rpc<VaultPublicKeys>('crypto.publicKeys');
   const vd: VdSigner = { publicKey: pk.vd, sign: (purpose, msg) => client.rpc<{ sig: Uint8Array }>('crypto.signVd', { purpose, msg }).then((r) => r.sig) };
-  const aik: AikSigner = { publicKey: pk.aik, sign: (purpose, msg) => client.rpc<{ sig: Uint8Array }>('crypto.signAik', { purpose, msg }).then((r) => r.sig) };
   const close = async () => {
     await vault.shutdown();
     for (const c of [eng, ctl]) {
@@ -400,11 +199,11 @@ async function vaultDesktop() {
     }
     await fs.rm(root, { recursive: true, force: true });
   };
-  return { pk, vd, aik, client, control, engine, log, close };
+  return { pk, vd, client, control, engine, log, close };
 }
 
 describe('받는 쪽 검증(금고 control 포트 경유)', () => {
-  it('엔진 포트: crypto.* 열 개 모두 denied(vault.rpc_denied), 키 연산은 하지 않는다(RK 봉인도, 공유 기록 키도 못 부른다)', async () => {
+  it('엔진 포트: crypto.* 모두 denied(vault.rpc_denied), 키 연산은 하지 않는다', async () => {
     const d = await vaultDesktop();
     try {
       const before = d.log.lines.filter((l) => l.includes('vault.crypto_op')).length;
@@ -413,13 +212,7 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
         'crypto.publicKeys': {},
         'crypto.noiseDH': { remotePub: peer.pub, ctx: 'SAX-session-v1' },
         'crypto.signVd': { purpose: 'SAX-dpop-v1', msg: utf8('x') },
-        'crypto.signAik': { purpose: 'SAX-acct-op-v1', msg: utf8('x') },
         'crypto.hpkeOpen': { enc: new Uint8Array(32), ct: new Uint8Array(32), info: 'SAX-env-v1', aad: utf8('SAX-env-v1\u0001') },
-        'crypto.linkKey': {},
-        'crypto.rkSeal': { recipient: peer.pub, info: RK_LINK_INFO, aad: new Uint8Array(32) },
-        'crypto.rkImport': { enc: new Uint8Array(32).fill(9), ct: new Uint8Array(48), info: RK_LINK_INFO, aad: new Uint8Array(32), aikPub: new Uint8Array(32) },
-        'crypto.shareKey': { epoch: 0 },
-        'crypto.signShare': { msg: utf8('x') },
       };
       for (const m of CRYPTO_METHODS) {
         await assert.rejects(d.engine.rpc(m, params[m]), /vault: denied/, m);
@@ -428,48 +221,17 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
       assert.equal(d.log.lines.filter((l) => l.includes('vault.crypto_op')).length, before, '거부된 요청은 키 연산을 하지 않는다');
       assert.deepEqual(await d.control.rpc('crypto.publicKeys'), d.pk);
       assert.equal(((await d.control.rpc('crypto.signVd', params['crypto.signVd'])) as { sig: Uint8Array }).sig.length, 64);
-      assert.equal(((await d.control.rpc('crypto.signAik', params['crypto.signAik'])) as { sig: Uint8Array }).sig.length, 64);
-      const link = await d.control.rpc<{ pub: Uint8Array }>('crypto.linkKey');
-      assert.equal(link.pub.length, 32);
-      const sealed = await d.control.rpc<{ enc: Uint8Array; ct: Uint8Array }>('crypto.rkSeal', { recipient: link.pub, info: RK_LINK_INFO, aad: new Uint8Array(32) });
-      assert.deepEqual([Object.keys(sealed).sort(), sealed.enc.length, sealed.ct.length], [['ct', 'enc'], 32, 48]);
-      assert.deepEqual(await d.control.rpc('crypto.rkImport', { ...sealed, info: RK_LINK_INFO, aad: new Uint8Array(32), aikPub: d.pk.aik }), { aik: d.pk.aik });
-      const sk = await d.control.rpc<{ key: Uint8Array; signPub: Uint8Array }>('crypto.shareKey', { epoch: 0 });
-      assert.deepEqual([Object.keys(sk).sort(), sk.key.length, sk.signPub.length], [['key', 'signPub'], 32, 32]);
-      assert.equal(((await d.control.rpc('crypto.signShare', params['crypto.signShare'])) as { sig: Uint8Array }).sig.length, 64);
     } finally {
       await d.close();
     }
   });
 
-  it('키 연산이 실패하면 vault.rpc_failed 한 줄: 메서드·포트·사유 코드만(오류 문장은 남기지 않는다)', async () => {
+  it('공개키는 Uint8Array 32B 네 개, control 포트(main)로 부른다', async () => {
     const d = await vaultDesktop();
     try {
-      await assert.rejects(d.control.rpc('crypto.rkSeal', { recipient: new Uint8Array(32), info: RK_LINK_INFO, aad: new Uint8Array(32) }), /bad_point/);
-      await assert.rejects(d.control.rpc('crypto.rkSeal', { recipient: new Uint8Array(31), info: RK_LINK_INFO, aad: new Uint8Array(32) }), /bad_params/);
-      const failed = d.log.lines.filter((l) => l.includes('"vault.rpc_failed"'));
-      assert.equal(failed.length, 2);
-      assert.ok(failed[0]!.includes('"method":"crypto.rkSeal"') && failed[0]!.includes('"port":"control"') && failed[0]!.includes('"error":"bad_point"'), failed[0]);
-      assert.ok(failed[1]!.includes('"error":"bad_params"'), failed[1]);
-      assert.ok(!d.log.lines.some((l) => l.includes('vault.rk_sealed')), '실패한 봉인은 봉인 기록이 없다');
-      await d.control.rpc('crypto.publicKeys');
-      assert.equal(d.log.lines.filter((l) => l.includes('"vault.rpc_failed"')).length, 2);
-    } finally {
-      await d.close();
-    }
-    assert.equal(rpcErrorCode(Object.assign(new Error('Unknown cipher'), { code: 'ERR_CRYPTO_UNKNOWN_CIPHER' })), 'ERR_CRYPTO_UNKNOWN_CIPHER');
-    assert.equal(rpcErrorCode(new Error("ENOENT: no such file or directory, open '/Users/someone/x'")), 'error');
-    assert.equal(rpcErrorCode(new Error('vault.keystore_mismatch')), 'vault.keystore_mismatch');
-    assert.equal(rpcErrorCode(null), 'error');
-  });
-
-  it('공개키는 Uint8Array 32B 다섯 개, control 포트(main)로 부른다', async () => {
-    const d = await vaultDesktop();
-    try {
-      assert.deepEqual(Object.keys(d.pk).sort(), ['aik', 'kv', 'noiseStatic', 'qd', 'vd']);
+      assert.deepEqual(Object.keys(d.pk).sort(), ['kv', 'noiseStatic', 'qd', 'vd']);
       for (const v of Object.values(d.pk)) assert.ok(v instanceof Uint8Array && v.length === 32);
       assert.deepEqual(await d.control.rpc('crypto.publicKeys'), d.pk);
-      await assert.rejects(d.control.rpc('crypto.signAik', { purpose: 'SAX-dpop-v1', msg: new Uint8Array(1) }), /purpose_not_allowed/);
       const peer = x25519FromSeed(new Uint8Array(32).fill(4));
       const dh = await d.client.rpc<{ shared: Uint8Array }>('crypto.noiseDH', { remotePub: peer.pub, ctx: 'SAX-session-v1' });
       assert.ok(dh.shared instanceof Uint8Array && dh.shared.length === 32);
@@ -507,16 +269,9 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
     }
   });
 
-  it('AIK 기기 목록·인증서, Vd Kv 배포: remote 패키지가 금고 공개키로 검증한다', async () => {
+  it('Vd Kv 배포: remote 패키지가 금고 공개키로 검증한다', async () => {
     const d = await vaultDesktop();
     try {
-      const now = Date.now();
-      const list = await initialDeviceList(d.aik, { deviceId: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', noisePub: d.pk.noiseStatic, signPub: d.pk.vd, registeredAt: now });
-      const ok = verifyDeviceList(list, d.pk.aik);
-      assert.equal(ok.ok, true);
-      assert.equal(verifyDeviceList(list, d.pk.vd).ok, false, '다른 키로는 안 된다');
-      const cert = await issueCert(d.aik, { device_id: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', Sx: d.pk.noiseStatic, Vx: d.pk.vd, Kx: d.pk.kv, not_after: now + 86_400_000 });
-      assert.ok(verifyCert(cert, d.pk.aik, now));
       const kvSig = await signKv(d.vd, d.pk.kv);
       assert.ok(verifyKv(d.pk.vd, d.pk.kv, kvSig));
     } finally {
@@ -524,14 +279,11 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
     }
   });
 
-  it('클라우드 실제 검증기(services/shared verifyDpop, services/account entry·revoke·cert·opSigOk)가 금고 서명을 받는다', async () => {
+  it('클라우드 실제 검증기(services/shared verifyDpop)가 금고 서명을 받는다', async () => {
     const d = await vaultDesktop();
     try {
       const now = Date.now();
-      const aikPub = Buffer.from(d.pk.aik);
       const vdPub = Buffer.from(d.pk.vd);
-      const sign = async (purpose: string, obj: unknown) =>
-        Buffer.from(((await d.client.rpc('crypto.signAik', { purpose, msg: utf8(jcs(obj)) })) as { sig: Uint8Array }).sig).toString('base64');
       const token = 'sxd1.TEST-TOKEN';
       const htu = 'https://account.tex.laf-co.com/v1/devices';
       const h = await deviceAuthHeaders(token, d.vd, 'POST', htu, now);
@@ -541,18 +293,7 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
       assert.equal(proof.ath, athOf(token));
       assert.throws(() => verifyDpop(h.DPoP, check), '같은 jti는 다시 받지 않는다');
       const h2 = await deviceAuthHeaders(token, d.vd, 'POST', htu, now);
-      assert.throws(() => verifyDpop(h2.DPoP, { ...check, cnf: aikPub, jti: new JtiCache() }), 'AIK 공개키로는 검증되지 않는다');
       assert.throws(() => verifyDpop(h2.DPoP, { ...check, token: 'sxd1.OTHER', jti: new JtiCache() }), '다른 토큰의 ath');
-      const list = await initialDeviceList(d.aik, { deviceId: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', noisePub: d.pk.noiseStatic, signPub: d.pk.vd, registeredAt: now });
-      for (const e of list.entries) assert.ok(entrySigOk(aikPub, e as Parameters<typeof entrySigOk>[1]), 'SAX-devlist-v1');
-      const cert = await issueCert(d.aik, { device_id: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', Sx: d.pk.noiseStatic, Vx: d.pk.vd, Kx: d.pk.kv, not_after: now + 86_400_000 });
-      assert.ok(certSigOk(aikPub, cert as Parameters<typeof certSigOk>[1]), 'SAX-cert-v1');
-      assert.ok(!certSigOk(vdPub, cert as Parameters<typeof certSigOk>[1]));
-      const rev = { device_id: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', revoked_at: now };
-      assert.ok(revokeSigOk(aikPub, { ...rev, aikSig: await sign('SAX-revoke-v1', rev) }), 'SAX-revoke-v1');
-      const op: AcctOp = { op: 'device.reactivate', account_id: 'acct-TEST', target: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', ts: now };
-      assert.ok(opSigOk(aikPub, { op, aikSig: await sign('SAX-acct-op-v1', op) }, op.account_id, op.target, now), 'SAX-acct-op-v1');
-      assert.ok(!opSigOk(aikPub, { op, aikSig: await sign('SAX-revoke-v1', op) }, op.account_id, op.target, now), '다른 맥락 서명은 받지 않는다');
     } finally {
       await d.close();
     }

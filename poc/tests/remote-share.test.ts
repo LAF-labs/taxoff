@@ -5,10 +5,9 @@ import {
   AIK_PURPOSES, CTX, SHARE_MAX_BODY_CHARS, SHARE_PAD_BUCKETS, VM_PURPOSES, addDevice, b64url, deriveShareKey, deriveShareSignSeed, ed25519Keygen, ed25519Public, fromB64url,
   hkdfSha256, initialDeviceList, latestShareRow, mergeShareIssues, mergeShareParties, newShareRowId, openShareRow, randomBytes, revokeDevice, sealShareRow, shareEpoch, shareKeyInfo, softSigner,
   x25519Keygen, xSeal, concat, utf8, jcsBytes, type ShareRowCore, type ShareSign, type ShareVerifyKeys,
-  SHARE_KINDS, SHARE_MAX_EPOCH, SHARE_MOBILE_KINDS, SHARE_MONEY_OPEN_MAX, SHARE_PARTY_ITEMS_MAX, SHARE_TASK_TTL_MS, type ShareMoney,
+  SHARE_MAX_EPOCH, SHARE_MONEY_OPEN_MAX, SHARE_PARTY_ITEMS_MAX, type ShareMoney,
   b64, decodeEnvelope, encodeEnvelope, makeShareKeyBody, readShareKeyBody, ulid, type Envelope, type ShareKeyBody,
 } from '@sax/remote';
-import { SHARE } from '../services/account/src/constants.ts';
 
 function account() {
   const rk = randomBytes(32);
@@ -227,16 +226,6 @@ describe('계정 공유 기록: 내 사업자·저장 품목·돈 요약', () =>
       pcRow(a, 'money', { ...m, cash: undefined } as never),
     ];
     for (const row of bad) await assert.rejects(sealShareRow(a.key(0), row, a.pcSign), /row shape/, JSON.stringify(row.body).slice(0, 200));
-  });
-});
-
-describe('계정 공유 기록: 서버 상수와 같다', () => {
-  it('종류·폰이 쓰는 종류·본문 길이·세대 상한·일의 유효 시간이 계정 서비스 SHARE와 같다', () => {
-    assert.deepEqual([...SHARE_KINDS], [...SHARE.kinds]);
-    assert.deepEqual([...SHARE_MOBILE_KINDS], [...SHARE.mobileKinds]);
-    assert.equal(SHARE_MAX_BODY_CHARS, SHARE.maxBodyChars);
-    assert.equal(SHARE_MAX_EPOCH, SHARE.maxEpoch);
-    assert.equal(SHARE_TASK_TTL_MS, SHARE.taskTtlMs);
   });
 });
 

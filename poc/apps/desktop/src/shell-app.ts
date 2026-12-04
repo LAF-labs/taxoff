@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import fsSync from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
@@ -9,8 +8,7 @@ import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
-import { CAP, makeShareKeyBody, shareEpoch, wsRelayClient, type DesktopKeys, type DesktopPairResult, type MoveResult, type RelayClient } from '@sax/remote';
-import { PcMoveHost, type PcMoveBundle } from './pc-move.ts';
+import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type RelayClient } from '@sax/remote';
 import { appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
@@ -43,7 +41,7 @@ import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSan
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
-import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, SECRET_CSP } from './harden.ts';
+import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow } from './secret-window.ts';
@@ -69,7 +67,7 @@ import { DesktopAccount, RemoteIdentityFile, type AccountView } from './remote-a
 import { PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
 import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
-import type { AccountClient, BillingView, CloudPorts, DeviceAuth, PcLinkVault, VaultKeysFactory } from './remote-ports.ts';
+import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
 import { PairingHost, type PairView } from './remote-pairing.ts';
 import { buildPhoneCopy } from './phone-copy.ts';
 import { ApprovalLog, PhoneGate } from './phone-gate.ts';
@@ -81,8 +79,6 @@ import { DocPush } from './doc-push.ts';
 import { LockHost, type UnlockCloud } from './lock-host.ts';
 import { ReportSync, type ReportSimpleIdentity } from './report-sync.ts';
 import { DeviceManager, type DeviceView } from './remote-devices.ts';
-import { engineShareStore, ShareSync } from './share-sync.ts';
-import { PcLinkHost } from './remote-pclink.ts';
 import { phoneReceiver } from './phone-receive.ts';
 import { closeAction, shouldStartPhones, shouldStayAwake, StayAwake } from './phone-presence.ts';
 import type { VaultDesktopKeys } from './remote-keys.ts';
@@ -147,8 +143,7 @@ const FILES: Record<string, string> = {
   '/shell-pair.js': 'text/javascript',
   '/secret.css': 'text/css',
   '/codef-secret.js': 'text/javascript',
-  '/recovery.js': 'text/javascript',
-  '/recovery.css': 'text/css',
+  '/vault-window.css': 'text/css',
   '/pin.js': 'text/javascript',
   '/pin.css': 'text/css',
   '/pin-window.css': 'text/css',
@@ -162,14 +157,6 @@ const FILES: Record<string, string> = {
 
 let codefPage: () => string | null = () => null;
 
-/** 맥 보안칩 도우미(packages/vault/native/mac). 앱 묶음(touchid.app)이라 Touch ID 창에 TaxOff 이름과 아이콘이 뜬다. 패키지된 앱은 Resources 안, 개발 실행은 build.sh로 만든 것. 없으면 Touch ID를 쓰지 않는다. */
-function touchIdHelper(packaged: boolean): string | null {
-  if (process.platform !== 'darwin') return null;
-  const bundle = packaged ? path.join(process.resourcesPath, 'touchid.app') : path.join(import.meta.dirname, '../../../packages/vault/native/mac/build/touchid.app');
-  const p = path.join(bundle, 'Contents/MacOS/touchid');
-  return fsSync.existsSync(p) ? p : null;
-}
-
 function serve(): void {
   protocol.handle(SHELL_SCHEME, async (req) => {
     const p = new URL(req.url).pathname;
@@ -178,7 +165,7 @@ function serve(): void {
       const html = codefPage();
       return html ? new Response(html, { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) }) : new Response('', { status: 404 });
     }
-    if (p === '/recovery-show.html' || p === '/recovery-enter.html' || p === '/pin-enter.html' || p === '/pin-create.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
+    if (p === '/pin-enter.html' || p === '/pin-create.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
     if (p === '/bundle.css') return new Response(bundleCss(), { headers: appHeaders('text/css') });
     const type = FILES[p];
     if (!type) return new Response('', { status: 404 });
@@ -306,7 +293,6 @@ export async function startShell(opts: ShellOptions = {}): Promise<Shell> {
   }
 }
 
-const LINK_POLL_MS = 4_000;
 const WARM_WAIT_NOTE = '홈택스에 로그인하고 있어요';
 const REVERIFY_WAIT_NOTE = '지난 발급을 홈택스에서 확인하고 있어요';
 
@@ -321,8 +307,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.diag('main.export_cleanup_failed', { error: error.code }, { path: path.relative(paths.userData, entry) });
   await Promise.all([prepareExistingExports(ownPdfDir, exportCleanupFailed), prepareExistingExports(packDir, exportCleanupFailed)]);
   const embedded = opts.externalChrome !== true;
-  const touchId = touchIdHelper(app.isPackaged);
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, vaultArgs: touchId ? [`--touchid=${touchId}`] : [], crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -790,8 +775,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       deviceId: d.deviceId,
       putPassShare: (sp) => c.putPassShare(d.auth, sp),
       releasePass: (x) => c.releasePass(d.auth, x),
-      putRecovery: (blob) => c.putRecovery(d.auth, blob),
-      recovery: () => c.recovery(d.auth),
     };
   };
   // 월 리포트 홈택스 자동 받기(ADR-068 결정 6). 아래에서 만든다. 그 전에 금고가 열리면 기억했다가 만든 뒤 바로 받는다
@@ -800,16 +783,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let bankUnlocks = 0;
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
-    phones: () => (phoneLink?.list() ?? []).map((p) => ({ pairId: p.pairId, deviceId: p.deviceId, name: p.name, platform: p.platform, online: p.online, lastSeenAt: p.lastSeenAt, off: phoneLink?.uxOff(p.pairId) ?? false })),
-    uxOwner: (pairId, body) => phoneLink?.uxOwner(pairId, body) ?? null,
-    wake: (pairId) => phoneWaker.wake(pairId, 'unlock'),
     cloud: unlockCloud,
-    platform: process.platform,
-    push: (view) => {
-      send({ type: 'lock', lock: view, settings: lockHost.settingsView() });
-      if (view.locked) void lockHost.greet();
-    },
-    recoveryWindow: (mode, reqId) => openRecoveryWindow(mode, reqId),
+    push: (view) => send({ type: 'lock', lock: view }),
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
@@ -819,16 +794,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (reportSync) void reportSync.screenOpened();
       else screenOpenedEarly = true;
     },
-    visible: () => !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
   });
-  // 잠금 화면은 창이 보일 때 바로 Touch ID를 묻는다(숨은 창 뒤에서 뜨지 않게). 창이 숨었다 다시 보이면 또 묻는다.
-  win.on('show', () => void lockHost.greet());
-  win.on('restore', () => void lockHost.greet());
-  win.on('hide', () => lockHost.hidden());
-  win.on('minimize', () => lockHost.hidden());
   let markLock: (p: Promise<void>) => void = () => {};
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
-  let recoveryWin: BrowserWindow | null = null;
   let pinWin: BrowserWindow | null = null;
   let pinAt: { x: number; y: number; w: number; h: number } | null = null;
   const pinPlace = (): Electron.Rectangle | undefined => {
@@ -862,28 +830,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.pin_window_failed', { error: (e as Error).message.slice(0, 120) });
     }
   };
-  const openRecoveryWindow = (mode: 'recovery_show' | 'recovery_enter', reqId: string): Promise<void> =>
-    new Promise((resolve) => {
-      if (mainClosing || win.isDestroyed() || recoveryWin) return resolve();
-      let port: ReturnType<typeof host.secretInputPort> | null = null;
-      try {
-        port = host.secretInputPort({ mode, reqId } as never);
-        const w = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/recovery-${mode === 'recovery_show' ? 'show' : 'enter'}.html`, '금고', mode === 'recovery_show' ? 250 : 230, (n, d) => log.event(n, d));
-        recoveryWin = w;
-        w.on('closed', () => {
-          if (recoveryWin === w) recoveryWin = null;
-          resolve();
-        });
-      } catch (e) {
-        port?.close();
-        log.event('main.recovery_window_failed', { error: (e as Error).message.slice(0, 120) });
-        resolve();
-      }
-    });
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
-    if (name === 'lock.recovery') return void lockHost.onRecoveryReady((data ?? {}) as { reqId?: unknown; blob?: unknown });
     if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown });
     if (name === 'screen.frame' || name === 'screen.paused') {
       if (!mirrorRun) return;
@@ -1466,11 +1415,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     await keepItem(id);
     return r;
   };
-  const linkVaultOf = (k: DesktopKeys): PcLinkVault => {
-    const v = (k as Partial<VaultDesktopKeys>).link;
-    if (!v) throw Object.assign(new Error('keys'), { code: 'account.keys_unavailable' });
-    return v;
-  };
   let remoteKeys: Promise<DesktopKeys> | null = null;
   const keysOf = (): Promise<DesktopKeys> => {
     const f = opts.remote?.keys;
@@ -1484,6 +1428,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const dataRoot = root ?? defaultAppRoot();
   const accountClient = opts.remote?.cloud?.account ?? null;
   const passWindow = (url: string): PassWindow => {
+    NAV_EXEMPT_SESSIONS.add(session.fromPartition('pass'));
     const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'pass' } });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     void w.loadURL(url).catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
@@ -1505,8 +1450,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       setProfileOwner(dataRoot, { accountId: c.accountId });
       return 'opened';
     }
-    const v = account.device() ? account.view() : watchLink(await account.signIn(c.session, c.accountId));
-    if (v.step !== 'signed_in') return 'failed';
+    if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId));
+    if (!account.device()) return 'failed';
     setProfileOwner(dataRoot, { accountId: c.accountId });
     return 'signed_in';
   };
@@ -1529,46 +1474,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     deviceName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
     model: deviceModel,
     pairing: opts.remote?.pairing !== false,
-    linkVault: async () => linkVaultOf(await keysOf()),
-    resetKeys: () => {
-      remoteKeys = null;
-    },
-    onRekey: () => void host.rpc('share.resend').catch(() => undefined),
+    passed: () => !!profileOwner(dataRoot),
     log: (n, d) => log.event(n, d),
   });
-  let linkTimer: ReturnType<typeof setInterval> | null = null;
-  let keyDeposited = false;
-  const depositKey = (v: AccountView): void => {
-    if (v.step === 'signed_out') keyDeposited = false;
-    if (keyDeposited || v.step !== 'signed_in') return;
-    keyDeposited = true;
-    void account.depositKey().then((r) => {
-      if (r !== 'stored' && r !== 'already' && r !== 'request.not_found' && r !== 'skipped') keyDeposited = false;
-      if (r === 'account.cert_invalid') send({ type: 'account', account: account.view() });
-    });
-  };
-  const watchLink = <T extends AccountView>(v: T): T => {
-    depositKey(v);
+  const afterAccount = <T extends AccountView>(v: T): T => {
     const dev = account.device();
     if (dev) void lockHost.identity(dev.deviceId);
     if (shouldStartPhones({ signedIn: !!account.device(), running: !!phoneLink })) {
       void Promise.resolve(phones()?.start())
         .then(() => syncAwake())
         .catch((e: Error) => log.event('main.phone_link', { step: 'start', result: e.message.slice(0, 40) }));
-    }
-    const linking = v.step.startsWith('link_');
-    if (linking && !linkTimer) {
-      linkTimer = setInterval(() => {
-        void account.linkPoll().then((changed) => {
-          const now = account.view();
-          if (changed) send({ type: 'account', account: now });
-          if (!now.step.startsWith('link_')) watchLink(now);
-        });
-      }, LINK_POLL_MS);
-      linkTimer.unref?.();
-    } else if (!linking && linkTimer) {
-      clearInterval(linkTimer);
-      linkTimer = null;
     }
     return v;
   };
@@ -1577,9 +1492,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     (accountReady ??= account.init().then(async () => {
       const pending = await passFile(dataRoot).take().catch(() => null);
       if (pending && !account.device()) await admit(pending).catch((e: Error) => log.event('main.pass_resume', { result: e.message.slice(0, 40) }));
-      const v = account.view();
-      depositKey(v);
-      return v;
+      return account.view();
     }));
   let gwSeq = 0;
   let gwLog: Array<[number, string]> = [];
@@ -1636,14 +1549,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       desktopName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
       log: (n, d) => log.event(n, d),
       onView: pairPush,
-      resyncDevices: () => reconcileDevices(),
       knownPhone: (id) => !!phones()?.list().some((x) => x.deviceId === id),
       onPaired: (r) => {
         pairedThisRun.push(r);
         const link = phones();
         if (!link) log.event('main.phone_link', { step: 'add', result: account.device() ? 'no_cloud' : 'signed_out' });
         void link?.add(r).catch((e: Error) => log.event('main.phone_link', { step: 'add', result: e.message.slice(0, 40) }));
-        send({ type: 'account', account: account.view() });
+        void reconcileDevices();
       },
     });
     return pairHost;
@@ -1793,24 +1705,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         await booted;
         await phoneIssueOf().handle(pairId, { send: () => undefined }, body);
       },
-      deviceListVersion: () => account.device()?.deviceList.listVersion ?? 0,
-      shareKeys: async (deviceId) => {
-        const d = account.device();
-        const vault = ((await keysOf()) as Partial<VaultDesktopKeys>).share;
-        if (!d || !vault || !d.deviceList.entries.some((e) => e.entry.device_id === deviceId && e.entry.role === 'mobile')) return null;
-        const keys: Uint8Array[] = [];
-        try {
-          let signPub: Uint8Array = new Uint8Array(0);
-          for (let e = 0; e <= shareEpoch(d.deviceList); e++) {
-            const r = await vault.key(e);
-            keys.push(r.key);
-            signPub = r.signPub;
-          }
-          return makeShareKeyBody({ signPub, keys });
-        } finally {
-          for (const k of keys) k.fill(0);
-        }
-      },
       appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()),
       // 수정 발급 패키지가 없으면 폰에 amend.v1을 알리지 않는다(폰에 [고치기]와 수정 카드가 뜨지 않는다)
       capabilities: () => [...DESKTOP_CAPS, ...SESSION_CAPS.filter((c) => c !== CAP.amend || amendReady()), ...APPROVE_CAPS],
@@ -1836,13 +1730,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           }),
         approve: { gate: phoneGateOf(), enroll: (pairId, body) => (phoneLink ? phoneLink.enrollPx(pairId, body) : Promise.resolve({ state: 'rejected' as const, pxId: '0'.repeat(16) })) },
         docs: docPush,
-        lock: {
-          attach: (pairId, s) => lockHost.attach(pairId, s),
-          detach: (pairId) => lockHost.detach(pairId),
-          enroll: (pairId, body) => (phoneLink?.uxOff(pairId) ? Promise.resolve({ state: 'off' as const }) : lockHost.enroll(pairId, body)),
-          grant: (pairId, body) => lockHost.grant(pairId, body),
-          remote: (pairId) => lockHost.remote(pairId),
-        },
         log: (n, d) => log.event(n, d ?? {}),
       })),
       log: (n, d) => log.event(n, d ?? {}),
@@ -1868,98 +1755,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (deviceMgr ??= new DeviceManager({
       client,
       session: () => account.device(),
-      aik: async () => (await keysOf()).aik,
       dropPhone: async (id) => {
         await phones()?.removeDevice(id);
-        await lockHost.removePhone(id);
       },
-      log: (n, d) => log.event(n, d),
-    }));
-  };
-  let pcLinkHost: PcLinkHost | null = null;
-  const pcLinkHostOf = (): PcLinkHost => {
-    const client = opts.remote?.cloud?.account;
-    const mgr = devicesOf();
-    if (!client) throw new Error('account_required');
-    return (pcLinkHost ??= new PcLinkHost({
-      client,
-      exclusive: (f) => mgr.exclusive(f),
-      aik: async () => (await keysOf()).aik,
-      vault: async () => linkVaultOf(await keysOf()),
       log: (n, d) => log.event(n, d),
     }));
   };
   const reconcileDevices = async (): Promise<void> => {
     try {
-      if ((await devicesOf().reconcile()) > 0) {
-        send({ type: 'account', account: account.view() });
-        void phoneLink?.pushShareKeys();
-      }
+      await devicesOf().reconcile();
+      send({ type: 'account', account: account.view() });
     } catch (e) {
       log.event('main.device_sync', { result: typeof (e as { code?: unknown }).code === 'string' ? ((e as { code: string }).code) : 'skipped' });
     }
-  };
-  const shareSync = new ShareSync({
-    client: opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null,
-    device: async () => {
-      await accountInit();
-      return account.device();
-    },
-    vault: async () => {
-      const v = ((await keysOf()) as Partial<VaultDesktopKeys>).share;
-      if (!v) throw Object.assign(new Error('keys'), { code: 'account.keys_unavailable' });
-      return v;
-    },
-    store: engineShareStore((m, p) => host.rpc(m, p)),
-    collect: () => host.rpc('share.collect'),
-    refreshDeviceList: async () => {
-      if ((await devicesOf().reconcile()) > 0) {
-        send({ type: 'account', account: account.view() });
-        void phoneLink?.pushShareKeys();
-      }
-    },
-    log: (n, d) => log.event(n, d),
-  });
-  const syncShare = async (): Promise<void> => {
-    const r = await shareSync.sync();
-    if (r.parties > 0) {
-      await refresh();
-      pushBoard();
-    }
-  };
-  const SHARE_EVERY_MS = 10 * 60_000;
-  const shareTimer = setInterval(() => void syncShare().catch(() => undefined), SHARE_EVERY_MS);
-  shareTimer.unref?.();
-  const moveCloud = opts.remote?.keys ? opts.remote.cloud : undefined;
-  const moveStaging = path.join(paths.staging, 'move');
-  const pcMove = moveCloud
-    ? new PcMoveHost({
-        client: moveCloud.account,
-        relayHttp: moveCloud.relay,
-        relay: opts.remote?.relayClient ?? wsRelayClient({ host: moveCloud.relayHost, open: moveCloud.openSocket, insecureLocal: moveCloud.insecureLocal }),
-        device: async () => {
-          await accountInit();
-          return account.device();
-        },
-        noise: async () => (await keysOf()).noise,
-        engine: {
-          exportBundle: async () => (await host.rpc('move.export')) as PcMoveBundle,
-          importBundle: async (file) => (await host.rpc('move.import', { file })) as MoveResult,
-          discard: async (file) => void (await host.rpc('move.discard', { file })),
-          received: async () => ((await host.rpc('db.query.move.received')) as { at: string | null }).at,
-          newFile: () => path.join(moveStaging, `move-${randomBytes(8).toString('hex')}.bin`),
-        },
-        onView: (move) => send({ type: 'move', move }),
-        log: (n, d) => log.event(n, d),
-      })
-    : null;
-  let moveTimer: ReturnType<typeof setTimeout> | null = null;
-  const moveLoop = (): void => {
-    if (!pcMove) return;
-    void pcMove.tick().finally(() => {
-      moveTimer = setTimeout(moveLoop, pcMove.pollMs());
-      moveTimer.unref?.();
-    });
   };
   const stayAwake = new StayAwake(powerSaveBlocker, (on) => log.event('main.phone_stay_awake', { on }));
   const pairedPhones = () => phoneLink?.list().length ?? 0;
@@ -2009,9 +1817,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .then(() => phones()?.start())
     .then(() => syncAwake())
     .then(() => reconcileDevices())
-    .then(() => syncShare())
-    .catch(() => undefined)
-    .then(() => moveLoop());
+    .catch(() => undefined);
   const onbView = async () => (onb && onbShow ? await onb.view() : null);
   const termsOk = () => !onb || onb.state.consents.terms?.choice === 'agreed';
   const modelOk = () => !onb || onb.modelAllowed();
@@ -2138,7 +1944,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   host.on('run', (e: { type?: string; runId?: string }) => {
     if (e.type === 'end') ledgerChanged();
     if (e.type === 'end') setTimeout(() => reverify(typeof e.runId === 'string' ? e.runId : null), 3_000);
-    if (e.type === 'end') setTimeout(() => void syncShare().catch(() => undefined), 15_000).unref?.();
   });
 
   let mirrorRun: string | null = null;
@@ -2416,7 +2221,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       return bankAutoH['bankAuto.disconnect']();
     },
-    'shell.bootstrap': async () => (setTimeout(() => void restoreRuns(), 1_000).unref(), {
+    'shell.bootstrap': async () => (await booted, setTimeout(() => void restoreRuns(), 1_000).unref(), {
       board: await bootBoard(),
       layout: SHELL,
       profiles: profiles(),
@@ -2813,7 +2618,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       phoneLink?.stop();
       phoneLink = null;
       syncAwake();
-      const v = watchLink(await account.signOut());
+      const v = afterAccount(await account.signOut());
       pushBoard();
       return v;
     },
@@ -2865,7 +2670,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.open': async () => {
       needGesture(3_000);
       await accountInit();
-      await reconcileDevices();
       return pairing().start();
     },
     'pair.view': async () => pairHost?.view() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
@@ -2876,7 +2680,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.retry': async () => {
       needGesture(3_000);
       await accountInit();
-      await reconcileDevices();
       const h = pairing();
       h.cancel();
       return h.start();
@@ -2884,16 +2687,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.cancel': async () => pairHost?.dismiss() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
     'lock.view': async () => {
       await lockReady;
-      return lockHost.view();
-    },
-    'lock.openLocal': async () => {
-      needGesture(2_000);
-      await lockHost.openLocal();
-      return lockHost.view();
-    },
-    'lock.askPhone': async () => {
-      needGesture(2_000);
-      await lockHost.askPhone();
       return lockHost.view();
     },
     'lock.step': async (p) => {
@@ -2920,11 +2713,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       lockHost.pinGone();
       return lockHost.view();
     },
-    'lock.recoveryEnter': async () => {
-      needGesture(3_000);
-      await lockHost.enterRecovery();
-      return lockHost.view();
-    },
     'lock.now': async () => {
       try {
         needGesture(3_000);
@@ -2936,28 +2724,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const v = lockHost.view();
       log.event('main.lock_now', { result: v.locked ? 'locked' : lockHost.open ? 'not_guarded' : 'closed' });
       return v;
-    },
-    'lock.settings': async () => {
-      await lockHost.refresh();
-      return lockHost.settingsView();
-    },
-    'lock.setLocal': async (p) => {
-      needGesture(3_000);
-      await lockHost.setLocal(p.on);
-      return lockHost.settingsView();
-    },
-    'lock.setPhone': async (p) => {
-      needGesture(3_000);
-      const ph = phoneLink?.list().find((x) => x.pairId === p.pairId);
-      if (!ph) throw new Error('not_found');
-      await phoneLink!.setUxOff(p.pairId, !p.on);
-      if (!p.on) await lockHost.removePhone(ph.deviceId);
-      return lockHost.settingsView();
-    },
-    'lock.recoveryMake': async () => {
-      needGesture(3_000);
-      await lockHost.makeRecovery();
-      return lockHost.settingsView();
     },
     'devices.list': async () => {
       await accountInit();
@@ -2978,8 +2744,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const devices = await devicesOf().unlink(String(p.deviceId));
       send({ type: 'account', account: account.view() });
       syncAwake();
-      void phoneLink?.pushShareKeys();
-      return { devices };
+            return { devices };
     },
     'devices.leave': async () => {
       needGesture(3_000);
@@ -2990,44 +2755,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       phoneLink?.stop();
       phoneLink = null;
       deviceMgr = null;
-      pcLinkHost = null;
       syncAwake();
-      const v = watchLink(await account.signOut());
+      const v = afterAccount(await account.signOut());
       pushBoard();
       return v;
-    },
-    'account.linkAccept': async () => {
-      needGesture(3_000);
-      await accountInit();
-      const v = watchLink(await account.linkAccept());
-      if (v.step === 'signed_in') pushBoard();
-      return v;
-    },
-    'account.linkCancel': async () => {
-      needGesture(3_000);
-      await accountInit();
-      return watchLink(await account.linkCancel());
-    },
-    'pclink.list': async () => {
-      await accountInit();
-      return { requests: await pcLinkHostOf().list() };
-    },
-    'pclink.begin': async (p) => {
-      needGesture(3_000);
-      await accountInit();
-      return { requests: await pcLinkHostOf().begin(String(p.deviceId)) };
-    },
-    'pclink.confirm': async (p) => {
-      needGesture(3_000);
-      await accountInit();
-      const r = await pcLinkHostOf().confirm(String(p.deviceId), String(p.code));
-      if (r.ok) send({ type: 'account', account: account.view() });
-      return r;
-    },
-    'pclink.reject': async (p) => {
-      needGesture(3_000);
-      await accountInit();
-      return { requests: await pcLinkHostOf().reject(String(p.deviceId)) };
     },
     'onboarding.reply': async (p) => {
       needGesture(3_000);
@@ -3188,7 +2919,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         readingCert = false;
       }
     },
-    'move.view': () => pcMove?.view() ?? { step: 'none' },
     'update.view': () => ({ ready: updater?.ready() === true, waits: updater?.installWaits() === true }),
     'update.install': () => {
       needGesture(3_000);
@@ -3292,6 +3022,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { kind, fn };
   });
   markLock(lockHost.refresh().then(() => undefined, () => log.event('main.lock_state_failed')));
+  // 잠긴 채 켜면 엔진은 잠금이 풀릴 때까지 DB 열쇠를 기다린다. 화면은 먼저 띄워 잠금 화면이 보이게 한다.
+  const page = win.loadURL(SHELL_URL);
   const ready = (async () => {
     try {
       await host.ready;
@@ -3310,7 +3042,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       });
     void registrySync('boot');
     await refresh();
-    markBooted();
     if (opts.onboarding) onb = new OnboardingFlow(onbPorts);
     else if (!fixture) {
       const saved = (await onbStore.load()) ?? (await onbStore.importLegacyFile(legacyOnbFile));
@@ -3319,7 +3050,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         onbShow = !onb.done;
       } else if (!business) onb = new OnboardingFlow(onbPorts);
     }
-    await win.loadURL(SHELL_URL);
+    markBooted();
+    await page;
     if (!fixture && opts.daemon !== false) {
       daemon = startDaemonHost({
         rpc: (m, p) => host.rpc(m, p),
@@ -3405,10 +3137,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const close = async () => {
     clearInterval(boardDayTimer);
     clearInterval(registryTimer);
-    clearInterval(shareTimer);
-    if (moveTimer) clearTimeout(moveTimer);
     clearInterval(keepTimer);
-    if (linkTimer) clearInterval(linkTimer);
     daemon?.stop();
     powerMonitor.removeListener('resume', onResume);
     clearInterval(idleTimer);

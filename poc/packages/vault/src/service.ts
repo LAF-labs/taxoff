@@ -27,8 +27,7 @@ import { SecretOps, type StoredRead } from './secret/ops.ts';
 import { HumanSecretVault } from './keychain/human.ts';
 import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
-import { MemoryItemStore, MemoryWrapper, UnavailableHello } from './keychain/backend.ts';
-import { CRYPTO_KEY_ITEMS } from './crypto/ops.ts';
+import { MemoryItemStore, MemoryWrapper } from './keychain/backend.ts';
 
 const DB_KEY_LEGACY = 'db-key';
 
@@ -192,7 +191,7 @@ export class Vault {
     this.opts = opts;
     this.policy = opts.policy ?? defaultRelayPolicy(SECRET_ORIGINS, TYPIST_KEY_DELAY_MS, TYPIST_INPUT_MODE);
     this.crypto = new VaultCrypto({ keyStore: opts.keyStore, log: opts.log });
-    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper(), hello: new UnavailableHello() }, log: opts.log });
+    this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
     this.codef = new CodefSealer({
       log: opts.log,
       store: this.human.codef,
@@ -208,8 +207,6 @@ export class Vault {
     this.lockCtl = new LockControl({
       human: this.human,
       log: opts.log,
-      aikPub: async () => (await this.crypto.publicKeys()).aik,
-      readRk: () => opts.keyStore.get(CRYPTO_KEY_ITEMS.rk, 32),
       emit: (name, data) => this.emit(['control'], name, data),
     });
   }
@@ -404,20 +401,8 @@ export class Vault {
         return { shared: await this.crypto.noiseDH(p) };
       case 'crypto.signVd':
         return { sig: await this.crypto.signVd(p) };
-      case 'crypto.signAik':
-        return { sig: await this.crypto.signAik(p) };
       case 'crypto.hpkeOpen':
         return { pt: await this.crypto.hpkeOpen(p) };
-      case 'crypto.linkKey':
-        return { pub: await this.crypto.linkKey() };
-      case 'crypto.rkSeal':
-        return this.crypto.rkSeal(p);
-      case 'crypto.rkImport':
-        return { aik: await this.crypto.rkImport(p) };
-      case 'crypto.shareKey':
-        return this.crypto.shareKey(p);
-      case 'crypto.signShare':
-        return { sig: await this.crypto.signShare(p) };
       case 'commitGuard.arm':
         // unlock 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6)
         if (this.runTrigger(String(p.runId)) === 'unlock') {

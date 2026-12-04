@@ -100,10 +100,10 @@ describe('M4-6 게이트웨이: 인증(기기 범위 토큰 + DPoP, 데스크톱
   });
 
   it('gateway 전용 기기 토큰(ADR-040 결정 1): 게이트웨이는 통과, 같은 토큰으로 계정의 기기 범위 경로는 scope_denied', async () => {
-    const gt = await deviceToken(e.s, e.pc.aik, e.pc.d, ['gateway']);
+    const gt = await deviceToken(e.s, e.pc.d, ['gateway']);
     const ok = await e.req('POST', '/v1/run-tokens', { headers: e.pc.headers('POST', GW, '/v1/run-tokens', gt), body: { runId: 'run-12345678' } });
     assert.equal(ok.status, 200, ok.text);
-    for (const [m, p] of [['POST', '/v1/slots'], ['GET', '/v1/device-list']] as const) {
+    for (const [m, p] of [['POST', '/v1/slots'], ['GET', '/v1/devices']] as const) {
       const r = await e.s.req(m, p, { headers: e.pc.headers(m, ACCOUNT_ORIGIN, p, gt) });
       assert.equal(r.json.error, 'account.scope_denied', `${m} ${p}`);
     }
@@ -735,10 +735,10 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
   });
 
   it('역할과 범위는 짝이다: chat만 가진 폰 토큰만 통과하고, PC의 실행 토큰은 폰이 쓸 수 없다', async () => {
-    const narrow = await deviceToken(e.s, e.pc.aik, phone.d, ['relay', 'push']);
+    const narrow = await deviceToken(e.s, phone.d, ['relay', 'push']);
     const r = await e.req('POST', '/v1/run-tokens', { headers: phone.headers('POST', GW, '/v1/run-tokens', narrow), body: chatId() });
     assert.deepEqual([r.status, r.json.error], [403, 'account.scope_denied']);
-    const only = await deviceToken(e.s, e.pc.aik, phone.d, ['chat']);
+    const only = await deviceToken(e.s, phone.d, ['chat']);
     assert.equal((await e.req('POST', '/v1/run-tokens', { headers: phone.headers('POST', GW, '/v1/run-tokens', only), body: chatId() })).status, 200);
     for (const scope of [chatId(), { runId: 'run-12345678' }]) {
       const pcRt = await e.runToken(e.pc, scope);

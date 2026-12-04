@@ -175,7 +175,6 @@ describe('S6c~f 회귀·누출 스캐너 확장(금고 중계, 가짜 포털)', 
     const pk = await h.control.rpc<{ vd: Uint8Array }>('crypto.publicKeys');
     assert.equal(pk.vd.length, 32);
     await h.control.rpc('crypto.signVd', { purpose: 'SAX-dpop-v1', msg: new Uint8Array([1, 2, 3]) });
-    await h.control.rpc('crypto.signAik', { purpose: 'SAX-devlist-v1', msg: new Uint8Array([4, 5, 6]) });
     const ks = (h.vault as unknown as { opts: { keyStore: KeyStore } }).opts.keyStore;
     const seeds: Buffer[] = [];
     for (const name of Object.values(CRYPTO_KEY_ITEMS)) seeds.push(Buffer.from((await ks.get(name, 32))!));

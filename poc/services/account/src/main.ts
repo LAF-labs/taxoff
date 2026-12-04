@@ -1,8 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { InternalAuth, InternalClient, Logger, SqlNonceStore, TokenIssuer, TokenVerifier, createServer, ed25519Private, ed25519RawPublic, key32, listen, migrate, openFromEnv, LIMITS_MIGRATIONS_DIR, sqlLimits } from '@sax/svc-shared';
 import { MockMailSender, MockPaymentGateway, type DeviceStopHook, type MailSender, type PairingRooms, type PaymentGateway } from './adapters.ts';
-import { KeyEscrow } from './escrow.ts';
-import { AcctClaimSigner } from './acct-claim.ts';
 import { SesMailSender } from './mail-ses.ts';
 import { MockPassProvider, type PassProvider } from './pass.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
@@ -53,26 +51,22 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   }
   const kid = env.TOKEN_KID ?? 'k1';
   const signKey = ed25519Private(key32(env.TOKEN_SIGNING_SEED, 'TOKEN_SIGNING_SEED'));
-  if (env.ACCT_CLAIM_SIGNING_KEY !== undefined && env.ACCT_CLAIM_SIGNING_KEY === env.TOKEN_SIGNING_SEED) fail('ACCT_CLAIM_SIGNING_KEY');
-  const acctClaims = env.ACCT_CLAIM_SIGNING_KEY !== undefined ? AcctClaimSigner.fromSeedHex(env.ACCT_CLAIM_SIGNING_KEY) : undefined;
   const publicOrigin = env.ACCOUNT_PUBLIC_ORIGIN ?? fail('ACCOUNT_PUBLIC_ORIGIN');
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
-  if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED || env.INTERNAL_CALL_KEY === env.ACCT_CLAIM_SIGNING_KEY) fail('INTERNAL_CALL_KEY');
-  if (env.KEY_ESCROW_KEY !== undefined && [env.TOKEN_SIGNING_SEED, env.ACCT_CLAIM_SIGNING_KEY, env.INTERNAL_CALL_KEY, env.CODE_MAC_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.KEY_ESCROW_KEY)) fail('KEY_ESCROW_KEY');
-  const escrow = env.KEY_ESCROW_KEY !== undefined ? KeyEscrow.fromSeedHex(env.KEY_ESCROW_KEY) : undefined;
+  if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
   if ((env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') || (env.PASS_PROVIDER === 'mock' && env.NODE_ENV === 'production')) fail('PASS_PROVIDER');
   const passProvider = deps.pass ?? (env.PASS_PROVIDER === 'mock' ? new MockPassProvider() : undefined);
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (passProvider) {
     pass = { provider: passProvider, ciKey: key32(env.PASS_CI_KEY, 'PASS_CI_KEY') };
-    if ([env.TOKEN_SIGNING_SEED, env.ACCT_CLAIM_SIGNING_KEY, env.INTERNAL_CALL_KEY, env.CODE_MAC_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY, env.KEY_ESCROW_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
+    if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
     logger.event(`account.pass_mode.${passProvider.mode}`);
   }
   const payments: PaymentGateway = deps.payments ?? (env.PG_PROVIDER === 'toss' ? TossPaymentGateway.fromEnv(env, publicOrigin, { onEvent: (n) => logger.event(n) }) : new MockPaymentGateway(env.MOCK_PG_SECRET));
   let billingKeySealKey: Buffer | undefined;
   if (payments.billing) {
     billingKeySealKey = key32(env.BILLING_KEY_SEAL_KEY, 'BILLING_KEY_SEAL_KEY');
-    const others = [env.TOKEN_SIGNING_SEED, env.ACCT_CLAIM_SIGNING_KEY, env.INTERNAL_CALL_KEY, env.CODE_MAC_KEY, env.LIMIT_ID_KEY].filter((v): v is string => !!v);
+    const others = [env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY].filter((v): v is string => !!v);
     if (others.includes(env.BILLING_KEY_SEAL_KEY!)) fail('BILLING_KEY_SEAL_KEY');
     logger.event(`account.pg_mode.${payments.billing.mode}`);
   }
@@ -82,14 +76,11 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     payments,
     billingKeySealKey,
     tokens: new TokenIssuer(kid, signKey),
-    codeMacKey: key32(env.CODE_MAC_KEY, 'CODE_MAC_KEY'),
     rp: { rpId: env.WEBAUTHN_RP_ID ?? fail('WEBAUTHN_RP_ID'), origins: (env.WEBAUTHN_ORIGINS ?? fail('WEBAUTHN_ORIGINS')).split(',') },
     publicOrigin,
     billingReturnUrl: env.BILLING_RETURN_URL ?? fail('BILLING_RETURN_URL'),
     stopHooks: [...(deps.stopHooks ?? []), ...(env.STOP_HOOK_URLS ?? '').split(',').filter(Boolean).map((u) => httpStopHook(u, internalKey))],
-    acctClaims,
     pairing: env.RELAY_INTERNAL_URL ? httpPairingRooms(env.RELAY_INTERNAL_URL, internalKey) : undefined,
-    escrow,
     pass,
     onEvent: (n) => logger.event(n),
   });

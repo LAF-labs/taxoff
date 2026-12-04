@@ -415,7 +415,6 @@ describe('라이브 세션: 등록 → 발급 명령 → 폰 승인', () => {
       joinMailbox: async (id, tok) => asRelayLink(await relay.joinMailbox(id, tok, 'desktop')),
       queue: () => emptyQueue() as never,
       receiver: () => phoneReceiver(async () => ({})),
-      deviceListVersion: () => 2,
       appVersion: 'test',
       capabilities: () => [CAP.receipt, ...SESSION_CAPS, ...APPROVE_CAPS],
       session: phoneSession({ issue, copy: async () => ({ asOf: Date.now(), counterparties: [] }), approve: { gate, enroll: (pairId, body) => link.enrollPx(pairId, body) } }),

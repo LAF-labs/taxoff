@@ -13,14 +13,14 @@ async function setup() {
     const pcLink = await w.relay.joinMailbox(pc.mbxId, { read: pc.tokRead, write: pc.tokWrite }, 'desktop');
     const phLink = await w.relay.joinMailbox(fromB64(phone.mbxId), { read: fromB64(phone.tokRead), write: fromB64(phone.tokWrite) }, 'mobile');
     const pcSide = acceptDesktopSession(pcLink, {
-      noise: w.desk.keys.noise, pair: rec, hello: { appVersion: 'pc-1', deviceListVersion: pc.deviceList.listVersion, capabilities: [CAP.receipt, CAP.cash] },
+      noise: w.desk.keys.noise, pair: rec, hello: { appVersion: 'pc-1', deviceListVersion: 0, capabilities: [CAP.receipt, CAP.cash] },
       persistTs: async (_p, t) => {
         persisted.push(t);
       },
     });
     const phSide = openMobileSession(phLink, {
       pairId: phone.pairId, noise: o.noise ?? w.phone.keys.noise, desktopStatic: phone.desktopStatic, nextTimestamp: o.ts ?? monotonicClock(0), responseTimeoutMs: 300,
-      hello: { appVersion: 'm-1', deviceListVersion: o.phoneListVersion ?? phone.deviceList.listVersion, capabilities: [CAP.receipt, CAP.cash] },
+      hello: { appVersion: 'm-1', deviceListVersion: o.phoneListVersion ?? 0, capabilities: [CAP.receipt, CAP.cash] },
     });
     const [a, b] = await Promise.all([pcSide, phSide]);
     pcLink.close();

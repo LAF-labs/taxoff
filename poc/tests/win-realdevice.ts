@@ -191,7 +191,7 @@ async function keychain(): Promise<Record<string, unknown>> {
     } catch (e) {
       wrap = errCode(e);
     }
-    out.backend = { tier: be.wrapper.tier, wrap, helloAvailable: await be.hello.available() };
+    out.backend = { tier: be.wrapper.tier, wrap };
     const dpapi = ps(
       "Add-Type -AssemblyName System.Security; $d=[byte[]](1..32); $e=[byte[]][char[]]'slot'; $p=[Security.Cryptography.ProtectedData]::Protect($d,$e,'CurrentUser'); $u=[Security.Cryptography.ProtectedData]::Unprotect($p,$e,'CurrentUser'); \"$($p.Length) $([Convert]::ToBase64String($u) -eq [Convert]::ToBase64String($d))\"",
     );

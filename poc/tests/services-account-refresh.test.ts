@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
 import { ACCOUNT, AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, NOTICE, accountRouter, type NoticeKind } from '../services/account/src/index.ts';
 import { Clock, D, client, edKey, internalAuth } from './services-kit.ts';
+import { MockPassProvider } from '../services/account/src/pass.ts';
+import { passChecked } from './services-stack.ts';
 
 class FlakyMail extends MockMailSender {
   failNotices = 0;
@@ -52,7 +54,7 @@ async function start(o: { mail?: MockMailSender } = {}): Promise<Env> {
     mail,
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
-    codeMacKey: Buffer.alloc(32, 7),
+    pass: { provider: new MockPassProvider(), ciKey: Buffer.alloc(32, 7) },
     rp: RP,
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
@@ -71,14 +73,16 @@ async function start(o: { mail?: MockMailSender } = {}): Promise<Env> {
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
 
 async function codeLogin(e: Env, email: string, remember = false): Promise<{ session: string; refreshToken?: string }> {
-  const s = await e.req('POST', '/v1/auth/code', { body: { email } });
-  const v = await e.req('POST', '/v1/auth/code/verify', { body: { loginId: s.json.loginId, code: e.mail.lastCode(email), ...(remember ? { remember: true } : {}) } });
+  const passId = await passChecked(e.svc, email);
+  const v = await e.req('POST', '/v1/pass/redeem', { body: { passId, ...(remember ? { remember: true } : {}) } });
   assert.equal(v.status, 200, v.text);
+  const { accountId } = await e.svc.session(`Bearer ${v.json.session as string}`);
+  await e.db.run('UPDATE accounts SET email = $1 WHERE id = $2', [email, accountId]);
   return { session: v.json.session as string, refreshToken: v.json.refreshToken as string | undefined };
 }
 
 describe('비밀번호 경로 없음(ADR-061 결정 1)', () => {
-  it('옛 판 앱이 비밀번호 경로를 부르면 404 request.not_found, 이메일 코드 로그인과 /v1/me 모양은 그대로', async () => {
+  it('옛 판 앱이 비밀번호 경로를 부르면 404 request.not_found, /v1/me 모양은 그대로', async () => {
     const e = await start();
     try {
       const { session } = await codeLogin(e, 'off@example.com');
@@ -96,7 +100,7 @@ describe('비밀번호 경로 없음(ADR-061 결정 1)', () => {
       }
       const me = await e.req('GET', '/v1/me', { headers: bearer(session) });
       assert.equal(me.status, 200);
-      assert.deepEqual([me.json.hasPassword, me.json.reauthUntil, me.json.authMethod], [false, null, 'email_code'], '0.1.40 이하 PC 앱이 모양을 검사한다');
+      assert.deepEqual([me.json.hasPassword, me.json.reauthUntil, me.json.authMethod], [false, null, 'pass'], '0.1.40 이하 PC 앱이 모양을 검사한다');
     } finally {
       e.server.close();
     }
@@ -110,12 +114,12 @@ describe('알림 메일 발송 큐(notice_outbox)', () => {
     try {
       await codeLogin(f, 'c@example.com');
       const acc = (await f.db.one<{ id: string }>('SELECT id FROM accounts WHERE email = $1', ['c@example.com']))!.id;
-      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x0', $1, 'email_unlocked', $2, 0, $2)", [acc, f.clock.now()]);
+      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x0', $1, 'device_revoked', $2, 0, $2)", [acc, f.clock.now()]);
       mail.calls = 0;
       await Promise.all([f.flush(), f.svc.drainNotices(), f.svc.drainNotices()]);
-      assert.equal(mail.outbox.filter((m) => m.kind === 'email_unlocked').length, 1);
+      assert.equal(mail.outbox.filter((m) => m.kind === 'device_revoked').length, 1);
       assert.equal(mail.calls, 1);
-      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x1', $1, 'email_unlocked', $2, 0, $2)", [acc, f.clock.now()]);
+      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x1', $1, 'device_revoked', $2, 0, $2)", [acc, f.clock.now()]);
       mail.failNotices = 100;
       const waits: number[] = [];
       for (let i = 0; i < NOTICE.maxAttempts; i++) {
@@ -127,16 +131,16 @@ describe('알림 메일 발송 큐(notice_outbox)', () => {
       }
       assert.deepEqual(waits, [1, 2, 4, 8, 16, 32, 64].map((k) => Math.min(k * NOTICE.retryBaseMs, NOTICE.retryMaxMs)));
       assert.equal(await f.db.one("SELECT 1 AS x FROM notice_outbox WHERE id = 'x1'"), undefined);
-      assert.ok(f.svcEvents.includes('account.notice_dropped.email_unlocked'));
+      assert.ok(f.svcEvents.includes('account.notice_dropped.device_revoked'));
       mail.failNotices = 0;
       mail.finalFail = true;
       f.svcEvents.length = 0;
-      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x3', $1, 'email_unlocked', $2, 0, $2)", [acc, f.clock.now()]);
+      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x3', $1, 'device_revoked', $2, 0, $2)", [acc, f.clock.now()]);
       assert.deepEqual(await f.svc.drainNotices(), { sent: 0, failed: 1 });
       assert.equal(await f.db.one("SELECT 1 AS x FROM notice_outbox WHERE id = 'x3'"), undefined);
-      assert.deepEqual(f.svcEvents.filter((e) => e.startsWith('account.notice_')), ['account.notice_dropped.email_unlocked']);
+      assert.deepEqual(f.svcEvents.filter((e) => e.startsWith('account.notice_')), ['account.notice_dropped.device_revoked']);
       mail.finalFail = false;
-      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x2', $1, 'email_unlocked', $2, 0, $2)", [acc, f.clock.now()]);
+      await f.db.run("INSERT INTO notice_outbox (id, account_id, kind, created_at, attempts, next_at) VALUES ('x2', $1, 'device_revoked', $2, 0, $2)", [acc, f.clock.now()]);
       await f.db.run('DELETE FROM accounts WHERE id = $1', [acc]);
       assert.equal(await f.db.one("SELECT 1 AS x FROM notice_outbox WHERE id = 'x2'"), undefined);
     } finally {
@@ -212,7 +216,7 @@ describe('마이그레이션', () => {
       await migrate(db, 'account', dir);
       await db.run("INSERT INTO accounts (id, email, status, created_at) VALUES ('a1', 'm@example.com', 'active', 1)");
       await db.run("INSERT INTO sessions (token_hash, account_id, auth_method, created_at, expires_at) VALUES ('h1', 'a1', 'passkey', 5, 99)");
-      assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
       assert.deepEqual({ ...(await db.one('SELECT token_hash, account_id, auth_method, created_at, auth_at, expires_at FROM sessions'))! }, { token_hash: 'h1', account_id: 'a1', auth_method: 'passkey', created_at: 5, auth_at: 5, expires_at: 99 });
       await db.run("INSERT INTO sessions (token_hash, account_id, auth_method, created_at, auth_at, expires_at) VALUES ('h2', 'a1', 'refresh', 1, 1, 2)");
       await db.run("INSERT INTO sessions (token_hash, account_id, auth_method, created_at, auth_at, expires_at) VALUES ('h4', 'a1', 'pass', 1, 1, 2)");

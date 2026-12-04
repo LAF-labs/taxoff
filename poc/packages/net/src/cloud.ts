@@ -6,8 +6,6 @@ export const CLOUD_WS_HOST = 'rooms.tax.laf-co.com';
 export const CLOUD_MAX_BYTES = 256 * 1024;
 /** 우편함 큐 GET 한 쪽 상한(서버는 봉투 바이트 3 MiB까지 한 쪽으로 준다, services/relay/API.md #204. JSON 겉과 여유를 더한다) */
 export const CLOUD_QUEUE_PAGE_MAX_BYTES = 3 * 1024 * 1024 + 256 * 1024;
-/** 계정 공유 기록 한 쪽 상한(서버는 본문 합계 1,000,000자·200줄까지 준다, services/account/API.md. JSON 겉과 여유를 더한다) */
-export const CLOUD_SHARE_PAGE_MAX_BYTES = 1_000_000 + 256 * 1024;
 /** 요청 본문 상한(서버 기본 64KB와 같다) */
 export const CLOUD_MAX_BODY = 64 * 1024;
 /** 세금계산서 PDF 메일 요청 본문 상한(서버 INVOICE_MAIL.bodyMaxBytes와 같다, PDF 1MiB의 base64 + 겉) */
@@ -23,46 +21,12 @@ export type CloudMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** HTTP 경로(서버 정본: services/account/API.md, services/relay/API.md). 이름은 감사 기록에 쓴다(경로의 ID를 남기지 않는다). */
 export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; path: RegExp; maxBytes?: number; maxBody?: number }> = [
-  { name: 'auth.code', method: 'POST', path: /^\/v1\/auth\/code$/ },
-  { name: 'auth.verify', method: 'POST', path: /^\/v1\/auth\/code\/verify$/ },
   { name: 'auth.logout', method: 'POST', path: /^\/v1\/auth\/logout$/ },
-  { name: 'auth.refresh', method: 'POST', path: /^\/v1\/auth\/refresh$/ },
-  { name: 'auth.refreshRevoke', method: 'POST', path: /^\/v1\/auth\/refresh\/revoke$/ },
-  { name: 'auth.logoutAll', method: 'POST', path: /^\/v1\/auth\/logout-all$/ },
-  { name: 'deviceList.get', method: 'GET', path: /^\/v1\/device-list$/ },
-  { name: 'deviceList.put', method: 'PUT', path: /^\/v1\/device-list$/ },
-  { name: 'aik.pin', method: 'POST', path: /^\/v1\/aik$/ },
   { name: 'deviceTokens', method: 'POST', path: /^\/v1\/device-tokens$/ },
-  { name: 'acctClaim', method: 'GET', path: /^\/v1\/acct-claim$/ },
   { name: 'devices.enroll', method: 'POST', path: /^\/v1\/devices\/enroll$/ },
   { name: 'devices.list', method: 'GET', path: /^\/v1\/devices$/ },
   { name: 'devices.leave', method: 'POST', path: /^\/v1\/devices\/self\/leave$/ },
-  { name: 'pcLinks.list', method: 'GET', path: /^\/v1\/pc-links$/ },
-  { name: 'pcLinks.hello', method: 'PUT', path: new RegExp(`^/v1/pc-links/${UUID4}$`) },
-  { name: 'pcLinks.answer', method: 'GET', path: new RegExp(`^/v1/pc-links/${UUID4}$`) },
-  { name: 'pcLinks.delete', method: 'DELETE', path: new RegExp(`^/v1/pc-links/${UUID4}$`) },
-  { name: 'pcLinks.reveal', method: 'POST', path: new RegExp(`^/v1/pc-links/${UUID4}/reveal$`) },
-  { name: 'pcLinks.challenge', method: 'POST', path: new RegExp(`^/v1/pc-links/${UUID4}/challenge$`) },
-  { name: 'pcLinks.grant', method: 'POST', path: new RegExp(`^/v1/pc-links/${UUID4}/grant$`) },
-  { name: 'pcMoves.ask', method: 'POST', path: /^\/v1\/pc-moves$/ },
-  { name: 'pcMoves.list', method: 'GET', path: /^\/v1\/pc-moves$/ },
-  { name: 'pcMoves.meet', method: 'POST', path: new RegExp(`^/v1/pc-moves/${UUID4}/meet$`) },
-  { name: 'pcMoves.done', method: 'POST', path: new RegExp(`^/v1/pc-moves/${UUID4}/done$`) },
-  { name: 'pcMoves.close', method: 'DELETE', path: new RegExp(`^/v1/pc-moves/${UUID4}$`) },
-  { name: 'keyEscrow.get', method: 'GET', path: /^\/v1\/key-escrow$/ },
-  { name: 'keyEscrow.put', method: 'PUT', path: /^\/v1\/key-escrow$/ },
-  { name: 'keyEscrow.claim', method: 'POST', path: /^\/v1\/key-escrow\/claim$/ },
-  { name: 'keyEscrow.pub', method: 'GET', path: /^\/v1\/key-escrow\/pub$/ },
-  { name: 'devices.join', method: 'POST', path: /^\/v1\/devices\/join$/ },
-  { name: 'keyEscrow.off', method: 'POST', path: /^\/v1\/key-escrow\/off$/ },
-  { name: 'recovery.get', method: 'GET', path: /^\/v1\/recovery$/ },
-  { name: 'recovery.put', method: 'PUT', path: /^\/v1\/recovery$/ },
-  { name: 'recovery.delete', method: 'DELETE', path: /^\/v1\/recovery$/ },
-  { name: 'unlockEmail.share', method: 'PUT', path: /^\/v1\/unlock-email\/share$/ },
-  { name: 'unlockEmail.shareDelete', method: 'DELETE', path: /^\/v1\/unlock-email\/share$/ },
-  { name: 'unlockEmail.code', method: 'POST', path: /^\/v1\/unlock-email\/code$/ },
-  { name: 'unlockEmail.verify', method: 'POST', path: /^\/v1\/unlock-email\/verify$/ },
-  { name: 'unlockEmail.login', method: 'POST', path: /^\/v1\/unlock-email\/login$/ },
+  { name: 'devices.stop', method: 'POST', path: new RegExp(`^/v1/devices/${UUID4}/stop$`) },
   { name: 'pass.start', method: 'POST', path: /^\/v1\/pass\/start$/ },
   { name: 'pass.redeem', method: 'POST', path: /^\/v1\/pass\/redeem$/ },
   { name: 'unlockPass.share', method: 'PUT', path: /^\/v1\/unlock-pass\/share$/ },
@@ -76,13 +40,6 @@ export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; pa
   { name: 'crashReports', method: 'POST', path: /^\/v1\/crash-reports$/ },
   { name: 'invoiceMail', method: 'POST', path: /^\/v1\/invoice-mail$/, maxBody: CLOUD_INVOICE_MAIL_MAX_BODY },
   { name: 'feedback', method: 'POST', path: /^\/v1\/feedback$/, maxBody: CLOUD_FEEDBACK_MAX_BODY },
-  { name: 'share.put', method: 'PUT', path: new RegExp(`^/v1/share/rows/${ID22}$`) },
-  { name: 'share.rows', method: 'GET', path: /^\/v1\/share\/rows$/, maxBytes: CLOUD_SHARE_PAGE_MAX_BYTES },
-  { name: 'share.rowsAfter', method: 'GET', path: /^\/v1\/share\/rows\/after\/(0|[1-9][0-9]{0,15})$/, maxBytes: CLOUD_SHARE_PAGE_MAX_BYTES },
-  { name: 'share.tasks', method: 'GET', path: /^\/v1\/share\/tasks$/ },
-  { name: 'share.taskClaim', method: 'POST', path: new RegExp(`^/v1/share/tasks/${ID22}/claim$`) },
-  { name: 'share.taskRelease', method: 'POST', path: new RegExp(`^/v1/share/tasks/${ID22}/release$`) },
-  { name: 'share.taskCancel', method: 'POST', path: new RegExp(`^/v1/share/tasks/${ID22}/cancel$`) },
   { name: 'billing.subscription', method: 'GET', path: /^\/v1\/billing\/subscription$/ },
   { name: 'billing.checkout', method: 'POST', path: /^\/v1\/billing\/checkout$/ },
   { name: 'billing.cancel', method: 'POST', path: /^\/v1\/billing\/cancel$/ },

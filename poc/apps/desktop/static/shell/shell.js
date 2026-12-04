@@ -16,7 +16,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, moveLine, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -84,8 +84,6 @@ const state = {
   pairCode: '',
   updateAsk: null,
   lock: null,
-  lockSet: null,
-  lockBusy: false,
 };
 
 let toastTimer;
@@ -1367,7 +1365,6 @@ function renderToday() {
       setup.length ? h('span', { class: 'board-count' }, `등록 할 일 `, h('b', {}, String(setup.length))) : null,
       h('span', { class: 'board-go', 'aria-hidden': 'true' }, icon('chevron')),
     ), ...sums),
-    ...[moveLine(state.move, { updateReady: state.update, onUpdate: () => void installUpdate(), onClose: () => ((state.move = { step: 'none' }), renderToday()) })].filter(Boolean),
   );
   if (open) renderPanel();
 }
@@ -2301,9 +2298,8 @@ const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
 const devices = createDevices({
   call,
-  rerender: () => state.view === 'settings' && state.setTab === 'devices' && renderKeepCode(),
+  rerender: () => state.view === 'settings' && state.setTab === 'devices' && render(),
   errText: (e) => errText(e),
-  visible: () => state.view === 'settings' && state.setTab === 'devices',
   signedIn: () => state.account?.step === 'signed_in',
   onAccount: (v) => {
     state.account = v;
@@ -2317,12 +2313,6 @@ const devices = createDevices({
   openPair: () => PAIR_ACT.open(),
   signOut,
 });
-function renderKeepCode() {
-  const a = document.activeElement;
-  const id = a?.dataset?.pclinkCode;
-  render();
-  if (id) $(`[data-pclink-code="${CSS.escape(id)}"]`)?.focus();
-}
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
 
 async function loadCertMemory() {
@@ -2390,17 +2380,13 @@ function setTab(tab) {
   if (tab === 'devices') void refreshAccount().then(() => devices.load());
   if (tab === 'bank') void bankAuto.load();
   if (tab === 'billing') void billing.load();
-  if (tab === 'lock') void lockSet(() => call('lock.settings', {}));
 }
 
 const LOCK_ACT = {
-  openLocal: () => lockCall('lock.openLocal'),
-  askPhone: () => lockCall('lock.askPhone'),
   step: (step) => lockCall('lock.step', { step }),
   pin: () => lockCall('lock.pin'),
   pinCreate: () => lockCall('lock.pinCreate'),
   pass: () => passStart(),
-  now: () => Date.now(),
 };
 async function lockCall(m, p = {}) {
   let ok = false;
@@ -2413,25 +2399,10 @@ async function lockCall(m, p = {}) {
   renderModal();
   return ok;
 }
-async function lockSet(fn) {
-  state.lockBusy = true;
-  render();
-  try {
-    state.lockSet = await fn();
-  } catch (e) {
-    toast(human(e));
-  }
-  state.lockBusy = false;
-  render();
-}
 const lockSetAct = () => ({
-  busy: state.lockBusy,
   lockNow: async () => {
-    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('잠글 방법이 아직 없어요. 아래에서 하나를 켜 주세요.');
+    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
   },
-  setLocal: (on) => lockSet(() => call('lock.setLocal', { on })),
-  setPhone: (pairId, on) => lockSet(() => call('lock.setPhone', { pairId, on })),
-  makeRecovery: () => lockSet(() => call('lock.recoveryMake', {})),
 });
 
 async function refreshAccount() {
@@ -2499,7 +2470,6 @@ function openLogin() {
 function signupStage() {
   if (state.account?.step !== 'signed_in') return 'pass';
   if (state.lock && !state.lock.pin) return 'pin';
-  if (state.bioAsk) return 'bio';
   return null;
 }
 
@@ -2554,25 +2524,6 @@ const WIPE_ACT = {
     }
   },
 };
-
-async function bioAnswer(on) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  if (on) {
-    l.busy = true;
-    renderModal();
-    try {
-      state.lockSet = await call('lock.setLocal', { on: true });
-    } catch (err) {
-      l.busy = false;
-      l.error = errText(err);
-      return renderModal();
-    }
-  }
-  state.bioAsk = null;
-  state.login = null;
-  render();
-}
 
 async function signOut() {
   try {
@@ -2644,26 +2595,10 @@ function closeLogin() {
   $('[data-act=account-login]')?.focus();
 }
 
-async function accountStep(method) {
-  const l = state.login;
-  if (!l || l.busy) return;
-  l.busy = true;
-  render();
-  try {
-    state.account = await call(method, {});
-  } catch (err) {
-    state.account = { ...(state.account ?? { step: 'signed_out', phones: 0 }), error: errText(err) };
-  }
-  l.busy = false;
-  if (state.account?.step === 'signed_in') state.login = null;
-  render();
-}
-
 const loginCtx = () => ({
   view: state.account ?? { step: 'signed_out', error: null, phones: 0 },
   stage: signupStage() ?? 'pass',
   pin: { again: state.lock?.pinStage === 'again', mismatch: !!state.lock?.mismatch },
-  local: state.lockSet?.local?.name ?? null,
   busy: !!state.passBusy || !!state.login?.busy,
   error: state.passError ?? state.login?.error ?? null,
   gate: loginGate(),
@@ -2671,9 +2606,6 @@ const loginCtx = () => ({
   pass: passStart,
   pinOpen: () => lockCall('lock.pinCreate'),
   pinRestart: () => lockCall('lock.pinCreate'),
-  bio: bioAnswer,
-  linkAccept: () => accountStep('account.linkAccept'),
-  linkCancel: () => accountStep('account.linkCancel'),
 });
 
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
@@ -2776,7 +2708,7 @@ function settingsView() {
       : state.setTab === 'bank'
       ? bankAuto.view()
       : state.setTab === 'lock'
-      ? lockSettings(state.lockSet, lockSetAct())
+      ? lockSettings(lockSetAct())
       : state.setTab === 'devices'
       ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
       : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
@@ -3022,10 +2954,7 @@ function renderModal() {
   if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
   if (loginGate() && !state.login) state.login = { busy: false, error: null };
   if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
-  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) {
-    state.signupPin = true;
-    if (!state.lockSet) void call('lock.settings', {}).then((x) => ((state.lockSet = x), renderModal()));
-  }
+  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) state.signupPin = true;
   const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
   const login = !pw && !!state.login;
   const pair = !pw && !login && pairModalOpen();
@@ -3327,10 +3256,6 @@ window.sax.onEvent((ev) => {
     renderToday();
     return renderRail();
   }
-  if (ev.type === 'move') {
-    state.move = ev.move;
-    return renderToday();
-  }
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void boardGo({ to: 'run', id: ev.id });
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
@@ -3358,10 +3283,8 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'lock') {
     state.lock = ev.lock;
-    state.lockSet = ev.settings;
     if (state.signupPin && state.lock?.pin) {
       state.signupPin = false;
-      if (state.lockSet?.local && !state.lockSet.local.on) state.bioAsk = state.lockSet.local.name;
       if (loginGate()) return render();
     }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'lock') render();
@@ -3571,7 +3494,6 @@ async function boot() {
   state.docs = [...state.boot.docs];
   state.cps = state.boot.counterparties;
   state.board = state.boot.board ?? null;
-  state.move = (await call('move.view').catch(() => null)) ?? { step: 'none' };
   state.onb = state.boot.onboarding ?? null;
   state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;

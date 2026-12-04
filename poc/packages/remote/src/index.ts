@@ -18,8 +18,6 @@ export * from './acctclaim.ts';
 export * from './approve.ts';
 export * from './devhosts.ts';
 export * from './pairing.ts';
-export * from './pclink.ts';
-export * from './pcmove.ts';
 export * from './paper-read.ts';
 export * from './prefs.ts';
 export * from './escrow.ts';

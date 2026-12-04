@@ -143,7 +143,6 @@ export const SHELL_METHODS = {
   'g24.save': { id: ID, doc: G24_DOC },
   'clipboard.copy': { text: { t: 'string', max: 2000, required: true } },
   'update.view': {},
-  'move.view': {},
   'update.install': {},
   'account.view': {},
   'account.pass': {},
@@ -158,29 +157,16 @@ export const SHELL_METHODS = {
   'pair.retry': {},
   'pair.cancel': {},
   'lock.view': {},
-  'lock.openLocal': {},
-  'lock.askPhone': {},
   'lock.step': { step: { t: 'enum', of: ['start', 'pass'], required: true } },
   'lock.pin': {},
   'lock.pinCreate': {},
   'lock.pinGone': {},
   'lock.pinAt': { x: { t: 'number', required: true }, y: { t: 'number', required: true }, w: { t: 'number', required: true }, h: { t: 'number', required: true } },
-  'lock.recoveryEnter': {},
   'lock.now': {},
-  'lock.settings': {},
-  'lock.setLocal': { on: { t: 'boolean', required: true } },
-  'lock.setPhone': { pairId: { t: 'string', max: 64, required: true }, on: { t: 'boolean', required: true } },
-  'lock.recoveryMake': {},
   'devices.list': {},
   'devices.unlink': { deviceId: { t: 'string', max: 36, required: true } },
   'devices.px': { deviceId: { t: 'string', max: 36, required: true }, on: { t: 'boolean', required: true } },
   'devices.leave': {},
-  'account.linkAccept': {},
-  'account.linkCancel': {},
-  'pclink.list': {},
-  'pclink.begin': { deviceId: { t: 'string', max: 36, required: true } },
-  'pclink.confirm': { deviceId: { t: 'string', max: 36, required: true }, code: { t: 'string', max: 6, required: true } },
-  'pclink.reject': { deviceId: { t: 'string', max: 36, required: true } },
   'billing.view': {},
   'chat.usage': {},
   'billing.subscribe': {},
@@ -206,7 +192,7 @@ export const SHELL_METHODS = {
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
-export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.openLocal': 2_000, 'lock.askPhone': 2_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.recoveryEnter': 3_000, 'lock.now': 3_000, 'lock.setLocal': 3_000, 'lock.setPhone': 3_000, 'lock.recoveryMake': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'account.linkAccept': 3_000, 'account.linkCancel': 3_000, 'pclink.begin': 3_000, 'pclink.confirm': 3_000, 'pclink.reject': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankAuto.consent': 3_000, 'bankAuto.connect': 3_000, 'bankAuto.choose': 3_000, 'bankAuto.sms': 3_000, 'bankAuto.refresh': 3_000, 'bankAuto.disconnect': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000 };
+export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankAuto.consent': 3_000, 'bankAuto.connect': 3_000, 'bankAuto.choose': 3_000, 'bankAuto.sms': 3_000, 'bankAuto.refresh': 3_000, 'bankAuto.disconnect': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000 };
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
@@ -270,7 +256,7 @@ export type ShellEvent =
   | { type: 'board'; board: unknown }
   | { type: 'onboarding'; onboarding: unknown }
   | { type: 'account'; account: unknown }
-  | { type: 'lock'; lock: unknown; settings: unknown }
+  | { type: 'lock'; lock: unknown }
   | { type: 'pair'; pair: unknown }
   | { type: 'phones'; paired: boolean }
   | { type: 'chat-progress'; phase: 'thinking' | 'reading' | 'drafting' }
@@ -281,5 +267,4 @@ export type ShellEvent =
   | { type: 'report-sync'; sync: ReportSyncProgress | null }
   | { type: 'open'; to: 'run'; id: string }
   | { type: 'say'; text: string }
-  | { type: 'update'; ready: boolean }
-  | { type: 'move'; move: unknown };
+  | { type: 'update'; ready: boolean };

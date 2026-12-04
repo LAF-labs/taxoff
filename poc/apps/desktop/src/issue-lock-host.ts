@@ -1,4 +1,3 @@
-import type { DeviceListJson } from '@sax/remote';
 import type { AccountClient, DeviceAuth } from './remote-ports.ts';
 
 export type IssueLockRequest = { t: 'lock.acquire'; id: number } | { t: 'lock.renew'; id: number } | { t: 'lock.release' };
@@ -12,7 +11,8 @@ const ID_MAX = 2 ** 31;
 
 export interface IssueLockDevice {
   readonly deviceId: string;
-  readonly deviceList: DeviceListJson;
+  /** 계정의 활성 PC 수(마지막으로 받은 서버 기기 목록). */
+  readonly desktops: number;
   auth: DeviceAuth;
   clearToken(): void;
 }
@@ -37,8 +37,8 @@ interface IssueLockHostOptions {
   onBlocked?: (blocked: boolean) => void;
 }
 
-export function issueLockNeeded(list: DeviceListJson): boolean {
-  return list.entries.filter((e) => e.entry.role === 'desktop').length >= 2;
+export function issueLockNeeded(desktops: number): boolean {
+  return desktops >= 2;
 }
 
 const codeOf = (e: unknown): string | null => {
@@ -102,7 +102,7 @@ export class IssueLockHost {
     } catch {
       return 'unavailable';
     }
-    if (!dev || !issueLockNeeded(dev.deviceList)) return null;
+    if (!dev || !issueLockNeeded(dev.desktops)) return null;
     return { client, dev };
   }
 

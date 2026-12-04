@@ -1,0 +1,8 @@
+/* 금고 창(PIN). OS 제목줄 아래 안쪽 24, 요소 사이 16. 값은 토큰. */
+html, body { margin: 0; background: var(--canvas); color: var(--ink); }
+body { font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif); font-size: 14px; line-height: 22px; -webkit-font-smoothing: antialiased; }
+.vw { box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.vw-head { display: flex; flex-direction: column; gap: 4px; }
+.vw-head h1 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.vw-head p { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+.vw-head p:empty { display: none; }

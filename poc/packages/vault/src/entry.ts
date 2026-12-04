@@ -17,8 +17,7 @@ const root = process.argv.find((a) => a.startsWith('--root='))?.slice('--root='.
 const paths = appPaths(root);
 const service = keychainServiceFor(root);
 const log = new FileEventLog(paths.logs, 'vault');
-const touchIdHelper = process.argv.find((a) => a.startsWith('--touchid='))?.slice('--touchid='.length) ?? null;
-const human = new HumanSecretVault({ backend: keychainBackend({ touchIdHelper, service }), log });
+const human = new HumanSecretVault({ backend: keychainBackend({ service }), log });
 const vault = new Vault({ paths, log, keyStore: new OsKeyStore(service), human });
 if (process.platform === 'win32') void vault.warmDirChecks();
 

@@ -1,38 +1,28 @@
 import {
-  AIK_PURPOSES, DesktopPairing, signAcctClaim, MemoryRelay, MobilePairing, VD_PURPOSES, VM_PURPOSES, b64, ed25519Keygen, initialDeviceList, sha256Hash, softNoiseStatic,
-  softSigner, toHex, uuid4, x25519Keygen, type DesktopKeys, type DeviceListJson, type PhoneKeys,
+  DesktopPairing, MemoryRelay, MobilePairing, VD_PURPOSES, VM_PURPOSES, b64, ed25519Keygen, sha256Hash, softNoiseStatic,
+  softSigner, toHex, uuid4, x25519Keygen, type DesktopKeys, type PhoneKeys,
 } from '@sax/remote';
 
 export const RELAY = 'relay.sax.test';
-export const ACCOUNT_KEY = ed25519Keygen();
-export const TEST_EMAIL = 'owner@example.test';
-
-export function testAcctClaim(aikPub: Uint8Array, o: { sk?: Uint8Array; email?: string; iat?: number; exp?: number } = {}): string {
-  const now = Date.now();
-  return signAcctClaim(o.sk ?? ACCOUNT_KEY.secretKey, { account_id: 'acc_test', email: o.email ?? TEST_EMAIL, aik_pub: b64(aikPub), iat: o.iat ?? now, exp: o.exp ?? now + 600_000 });
-}
+export const TEST_ACCOUNT_ID = '0b6f8f9e-3c1d-4e2a-9b7c-5d4e3f2a1b0c';
 export const DAY = 86_400_000;
 
 export interface MockDesktop {
   keys: DesktopKeys;
   deviceId: string;
-  deviceList: DeviceListJson;
+  accountId: string;
 }
 
-export async function mockDesktop(registeredAt = Date.now() - 30 * DAY, aikSecret?: Uint8Array): Promise<MockDesktop> {
+export async function mockDesktop(): Promise<MockDesktop> {
   const s = x25519Keygen();
   const vd = ed25519Keygen();
-  const aik = aikSecret ?? ed25519Keygen().secretKey;
   const kv = x25519Keygen();
   const keys: DesktopKeys = {
     noise: softNoiseStatic(s.secretKey),
     vd: softSigner(vd.secretKey, VD_PURPOSES),
-    aik: softSigner(aik, AIK_PURPOSES),
     kvPublic: () => kv.publicKey,
   };
-  const deviceId = uuid4();
-  const deviceList = await initialDeviceList(keys.aik, { deviceId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt });
-  return { keys, deviceId, deviceList };
+  return { keys, deviceId: uuid4(), accountId: TEST_ACCOUNT_ID };
 }
 
 export interface MockPhone {
@@ -56,7 +46,6 @@ export interface PairWorld {
   phone: MockPhone;
   pc: DesktopPairing;
   mob: MobilePairing;
-  published: DeviceListJson[];
   enrolled: Enrolled[];
 }
 
@@ -67,35 +56,28 @@ export interface Enrolled {
 }
 
 export async function pairWorld(o: {
-  relay?: MemoryRelay; desk?: MockDesktop; phone?: MockPhone; enrollFails?: boolean; knownAik?: Uint8Array; seenListVersion?: number; now?: () => number;
-  accountClaim?: (aikPub: Uint8Array) => string; accountKeys?: Uint8Array[]; desktopName?: string;
+  relay?: MemoryRelay; desk?: MockDesktop; phone?: MockPhone; enrollFails?: boolean; now?: () => number; desktopName?: string;
 } = {}): Promise<PairWorld> {
   const relay = o.relay ?? new MemoryRelay();
   relay.tokenHash = (t) => toHex(sha256Hash(t));
   const desk = o.desk ?? (await mockDesktop());
   const phone = o.phone ?? mockPhone();
-  const published: DeviceListJson[] = [];
   const enrolled: Enrolled[] = [];
   let mob: MobilePairing | null = null;
   const pc = new DesktopPairing({
-    keys: desk.keys, deviceList: desk.deviceList, relayHost: RELAY, now: o.now,
+    keys: desk.keys, deviceId: desk.deviceId, accountId: desk.accountId, relayHost: RELAY, now: o.now,
     enrollPhone: async (p) => {
       if (o.enrollFails) throw new Error('relay.room_unavailable');
       enrolled.push({ deviceId: p.deviceId, roomId: p.roomId, phoneState: mob?.state ?? 'none' });
     },
-    publishDeviceList: async (l) => {
-      published.push(l);
-    },
     registerMailbox: async (id, r, w) => relay.registerMailbox(id, toHex(sha256Hash(r)), toHex(sha256Hash(w))),
-    accountClaim: async () => (o.accountClaim ?? testAcctClaim)(desk.keys.aik.publicKey),
     desktopName: o.desktopName,
   });
   mob = new MobilePairing({
-    keys: phone.keys, knownAikPub: o.knownAik, seenListVersion: o.seenListVersion, relayAllowlist: [RELAY], now: o.now,
-    accountKeys: o.accountKeys ?? [ACCOUNT_KEY.publicKey],
+    keys: phone.keys, relayAllowlist: [RELAY], now: o.now,
     pairOkTimeoutMs: 5000,
   });
-  return { relay, desk, phone, pc, mob, published, enrolled };
+  return { relay, desk, phone, pc, mob, enrolled };
 }
 
 export async function pairOnce(w: PairWorld) {
