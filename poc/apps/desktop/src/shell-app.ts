@@ -62,6 +62,7 @@ import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams
 import { bundleCss, tokensCss } from './shell-tokens.ts';
 import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
+import { osOcrText } from './paper-ocr.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
 import { DesktopAccount, PendingCodeFile, RemoteIdentityFile, type AccountView } from './remote-account.ts';
@@ -1200,10 +1201,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let onbShow = true;
   const onbStore = new EngineOnboardingStore((m, p) => host.rpc(m, p));
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
+  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, log: (n, d) => log.event(n, d) });
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
-    pdfText: async (b, o) => (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: o.forceOcr })).text,
-    imageText: async (b) => (await ocrImageInSandbox(b, { mode: 'document' })).text,
+    pdfText: async (b, o) => (o.forceOcr ? ((await certOsText(b, 'pdf')) ?? (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: true })).text) : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
+    imageText: async (b) => (await certOsText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
     parse: (text) => host.rpc('bizcert.parse', { text }),
     log: (n, d) => log.event(n, d),
   };
