@@ -10,7 +10,6 @@ import {
   TokenVerifier,
   createServer,
   ed25519RawPublic,
-  jcs,
   listen,
   looksSensitive,
   migrate,
@@ -224,7 +223,6 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   it('기기 토큰 범위 축소(ADR-040 결정 1): 부분집합만, 빈 배열·모르는 범위·중복·역할 밖은 400, 발급 기록에 역할·범위(ID 없음)', async () => {
     const s = await login(e, 'scope@example.com');
     const { d } = await desktop(e, s);
-    const htu = ORIGIN + '/v1/device-tokens';
     const ask = (scopes: unknown) => tokenReq(e, d, { scopes });
     e.events.length = 0;
     const g = await ask(['gateway']);
@@ -257,7 +255,6 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   it('기기별 발급 한도는 검증을 통과한 요청만 센다(device_id만 아는 남이 한도를 태우지 못한다)', async () => {
     const s = await login(e, 'burn@example.com');
     const { d } = await desktop(e, s);
-    const now = e.clock.now();
     const attacker = edKey();
     for (let i = 0; i < 70; i++) assert.equal((await tokenReq(e, d, {}, attacker)).json.error, 'account.dpop_invalid');
     for (let i = 0; i < 60; i++) assert.equal((await tokenReq(e, d)).status, 200);
@@ -265,7 +262,7 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   });
 
   it('기기 토큰: 모델 이름을 알리면 기기 이름이 바뀌고 마지막 접속이 적힌다(10분 안에는 다시 쓰지 않는다, 2026-11-19 대표)', async () => {
-    const { pc, s, ps } = await fleet(e, 'seen@example.com', 1);
+    const { s, ps } = await fleet(e, 'seen@example.com', 1);
     const p1 = ps[0]!;
     const tok = (model?: string) => tokenReq(e, p1, model ? { model } : {});
     const row = async () => ((await e.req('GET', '/v1/devices', { headers: bearer(s) })).json.devices as Array<Record<string, unknown>>).find((d) => d.deviceId === p1.id)!;
@@ -307,8 +304,8 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   });
 
   it('스스로 나가기(ADR-048 결정 6): 폰이 기기 토큰으로 나가면 바로 폐기·정지 훅·자리 비움, PC는 따로 할 일이 없다', async () => {
-    const { s, pc, d2, ps, state } = await fleet(e, 'leave@example.com', 3);
-    const [p1, p2, p3] = ps as [Device, Device, Device];
+    const { ps, state } = await fleet(e, 'leave@example.com', 3);
+    const [p1] = ps as [Device, Device, Device];
     const phone = caller(e, p1);
     const seen = (await phone('GET', '/v1/devices')).json.devices as Array<Record<string, unknown>>;
     assert.equal(seen.length, 5);
@@ -358,7 +355,7 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   });
 
   it('다른 기기 정지는 요청 기기당 하루 5번까지', async () => {
-    const { pc, ps } = await fleet(e, 'halt2@example.com', 2);
+    const { ps } = await fleet(e, 'halt2@example.com', 2);
     const phone = caller(e, ps[0]!);
     for (let i = 0; i < DEVICE.stopsPerDeviceDay; i++) assert.equal((await phone('POST', `/v1/devices/${ps[1]!.id}/stop`)).status, 202);
     assert.equal((await phone('POST', `/v1/devices/${ps[1]!.id}/stop`)).status, 429);

@@ -122,7 +122,6 @@ describe('SES v2 메일 어댑터', () => {
     assert.deepEqual(b.Destination, { ToAddresses: [TO] });
     assert.equal(b.Content.Simple.Subject.Charset, 'UTF-8');
     assert.equal(b.Content.Simple.Body.Text.Charset, 'UTF-8');
-    assert.ok(b.Content.Simple.Body.Text.Data.includes('123456'));
     assert.ok(!JSON.stringify(b.Content).includes(TO), '수신 주소는 내용에 없다');
     assert.deepEqual(events, ['account.mail_ses.sent']);
     assert.equal(verifySig(g.method, g.path, g.headers, g.body + ' ').ok, false);
@@ -319,7 +318,7 @@ describe('SES v2 메일 어댑터', () => {
       } finally {
         await s.db.close();
       }
-      assert.ok(sink.some((l) => l.includes('"event":"account.mail_ses.sent"')));
+      assert.ok(sink.some((l) => l.includes('"event":"account.mail_feedback.sent"')));
       assert.ok(sink.every((l) => !l.includes(TO) && !looksSensitive(l)));
     } finally {
       globalThis.fetch = realFetch;

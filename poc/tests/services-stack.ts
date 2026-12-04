@@ -61,6 +61,8 @@ export interface Signed {
 /** 모의 PASS로 로그인한다. 같은 이름(who)이면 같은 계정이다(ADR-080 결정 1). */
 export async function passLogin(s: { svc: AccountService }, who: string): Promise<{ session: string; accountId: string }> {
   const r = await s.svc.redeemPass(await passChecked(s.svc, who));
+  // 알림 메일을 보려고 이메일 모양이면 옛 판 계정처럼 이메일을 붙인다(PASS 계정에는 이메일이 없다)
+  if (who.includes('@')) await s.svc.db.run('UPDATE accounts SET email = $1 WHERE id = $2', [who.toLowerCase(), r.accountId]);
   return { session: r.session, accountId: r.accountId };
 }
 

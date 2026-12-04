@@ -10,7 +10,6 @@ import {
   fail,
   fromB64,
   hmacHex,
-  jcs,
   kstDay,
   openAead,
   randomToken,
@@ -1185,9 +1184,6 @@ export const UNLOCK_PASS_INFO = 'SAX-unlock-pass-seal-v1';
 /** aad = SHA-256("SAX-unlock-pass-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx) */
 export const unlockPassAad = (deviceId: string, tx: Uint8Array): Buffer =>
   createHash('sha256').update(UNLOCK_PASS_INFO).update(Buffer.from([0])).update(deviceId, 'utf8').update(Buffer.from([0])).update(tx).digest();
-
-/** 표준 base64(패딩 포함)만 받는다 */
-const fromB64Any = (v: string): Buffer | null => (/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v) ? Buffer.from(v, 'base64') : null);
 
 const REF_RE = /^cus_[A-Za-z0-9_-]{24}$/;
 const bkAad = (ref: string) => `sax-billing-key-v1|${ref}`;
