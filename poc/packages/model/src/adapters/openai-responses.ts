@@ -1,13 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
-import OpenAI from 'openai';
 import type { ValidateFunction } from 'ajv';
 import { GatewayError, ModelGuardError, isRespondResponse, type Egress, type GatewayRespondBody } from '@sax/net';
 import type { GatewayTaggedItem, RedactedReplayItem, RespondRequest, RespondResult, ToolCall } from '../contract.ts';
 import { ZERO_USAGE } from '../contract.ts';
 import { canonicalJson } from '../bundle/digest.ts';
 import { toolsetDigest, toolsetPrefix, type ToolsetDef } from '../toolsets.ts';
-import { errorView, rateLimitHeaders } from './openai-decisions.ts';
+import { errorView, openaiClient, rateLimitHeaders } from './openai-decisions.ts';
 import { DEFAULT_RETRY, withRetry, type RetryPolicy } from './retry.ts';
 import { AdapterError } from './types.ts';
 
@@ -28,7 +27,7 @@ const Ajv2020 = ajv2020.default as typeof import('ajv').default;
 export class OpenAIResponsesAdapter {
   readonly model: string;
   readonly lastRateLimit: Record<string, string> = {};
-  private readonly client: OpenAI | null;
+  private byok: ReturnType<typeof openaiClient> | null = null;
   private readonly egress: Egress;
   private readonly opts: OpenAIResponsesOptions;
   private readonly tagKey = randomBytes(32);
@@ -40,7 +39,6 @@ export class OpenAIResponsesAdapter {
     this.egress = opts.egress;
     this.model = opts.model ?? TERRA;
     if (opts.transport !== 'gateway' && !opts.apiKey) throw new Error('OpenAIResponsesAdapter: byok transport needs apiKey');
-    this.client = opts.transport === 'gateway' ? null : new OpenAI({ apiKey: opts.apiKey, organization: null, project: null, fetch: opts.egress.providerFetch, maxRetries: 0, timeout: opts.timeoutMs ?? 60_000 });
   }
 
   private tag(runToken: string, item: object): string {
@@ -108,13 +106,14 @@ export class OpenAIResponsesAdapter {
       data = { status: r.status, output: r.output.map((o) => o.item), usage: r.usage };
       gatewayTags = r.output.map((o) => o.tag);
     } else {
+      const { sdk, client } = await (this.byok ??= openaiClient({ apiKey: this.opts.apiKey, egress: this.egress, timeoutMs: this.opts.timeoutMs ?? 60_000 }));
       let res;
       try {
         res = await this.egress.toModel({ surface: 'respond', dest: 'openai', path: '/v1/responses', gateway, providerBody: body }, (headers) =>
-          withRetry(() => this.client!.responses.create(body as never, { headers }).withResponse(), errorView, { policy: this.opts.retry ?? DEFAULT_RETRY, sleep: this.opts.sleep }),
+          withRetry(() => client.responses.create(body as never, { headers }).withResponse(), (e) => errorView(sdk, e), { policy: this.opts.retry ?? DEFAULT_RETRY, sleep: this.opts.sleep }),
         );
       } catch (e) {
-        const v = e instanceof AdapterError ? e : errorView(e);
+        const v = e instanceof AdapterError ? e : errorView(sdk, e);
         return fail(`provider:${v instanceof AdapterError ? v.code : 'unavailable'}`);
       }
       Object.assign(this.lastRateLimit, rateLimitHeaders(res.value.response.headers));
