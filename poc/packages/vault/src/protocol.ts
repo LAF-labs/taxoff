@@ -39,7 +39,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'npki.list',
     'codef.windowClosed',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',
-    'crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.signAik', 'crypto.hpkeOpen',
+    'crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen',
   ],
   secretInput: ['secret.provide', 'secret.store', 'pin.enter', 'pin.again', 'pin.create'],
   browser: [],
@@ -386,30 +386,19 @@ export function commitExpectedHash(values: Record<string, string>, bodyFieldMap:
 export const VD_PURPOSES = ['SAX-qbundle-v1', 'SAX-ckpt-v1', 'SAX-docrec-v1', 'SAX-consent-v1', 'SAX-dpop-v1', 'SAX-rotate-v1', 'SAX-kv-v1'] as const;
 export type VdPurpose = (typeof VD_PURPOSES)[number];
 
-/**
- * AIK(계정 신원 키, Ed25519) 서명 용도 허용 목록(D08 §2.1). 서명 대상은 `utf8(purpose) ‖ msg`이고 구분 바이트가 없다.
- * msg는 호출자가 만든 대상 객체의 JCS 바이트다(금고는 바이트만 서명한다, schemas/SIGNING.md §8).
- * 서버가 검증하는 것은 acct-op·devlist·revoke·cert이고, aik-rotate·kek은 Phase 1 서버 미사용이다.
- * AIK는 RK에서 HKDF("aik")로 파생하고 개인키는 금고 밖으로 나가지 않는다.
- * Phase 1 잔여 위험: 매 호출 사용자 존재 확인(Hello)과 trigger=daemon 거부는 Phase 2다(C-22, D05 §5.1).
- */
-export const AIK_PURPOSES = ['SAX-devlist-v1', 'SAX-revoke-v1', 'SAX-cert-v1', 'SAX-aik-rotate-v1', 'SAX-kek-v1', 'SAX-acct-op-v1'] as const;
-export type AikPurpose = (typeof AIK_PURPOSES)[number];
-
 /** Noise DH 문맥(D08 §4·§5). */
 export const NOISE_CONTEXTS = ['SAX-pair-v1', 'SAX-session-v1'] as const;
 export type NoiseContext = (typeof NOISE_CONTEXTS)[number];
 
 /**
  * crypto.publicKeys 결과: 공개키만(32B). Sd=Noise 정적키(X25519), Vd=서명(Ed25519), Qd=우편함 HPKE(X25519),
- * Kv=금고 비밀 봉인(X25519), aik=계정 신원 키(Ed25519, RK 파생).
+ * Kv=금고 비밀 봉인(X25519).
  */
 export interface VaultPublicKeys {
   noiseStatic: Uint8Array;
   vd: Uint8Array;
   qd: Uint8Array;
   kv: Uint8Array;
-  aik: Uint8Array;
 }
 
 /**
@@ -422,10 +411,6 @@ export interface NoiseDhParams {
 }
 export interface SignVdParams {
   purpose: VdPurpose;
-  msg: Uint8Array;
-}
-export interface SignAikParams {
-  purpose: AikPurpose;
   msg: Uint8Array;
 }
 /** crypto.* 서명·DH·개봉 입력 상한(바이트). */

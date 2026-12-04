@@ -6,25 +6,20 @@ import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 
 import {
-  AIK_PURPOSES,
-  b64,
   ed25519Keygen,
-  fromB64,
   MemoryRelay,
   MobilePairing,
   sha256Hash,
-  signAcctClaim,
   softNoiseStatic,
   softSigner,
   toHex,
   uuid4,
   VD_PURPOSES,
-  verifyDeviceList,
   x25519Keygen,
   x25519Public,
   type DesktopKeys,
 } from '@sax/remote';
-import type { AccountClient, CloudPorts, RelayHttpClient } from '../dist/remote-ports.js';
+import type { AccountClient, CloudPorts, RelayHttpClient, ServerDevice } from '../dist/remote-ports.js';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
 import { FIXTURE_DEV } from '../dist/fixture-dev.js';
 
@@ -37,7 +32,7 @@ process.once('exit', () => rmSync(USER_DATA, { recursive: true, force: true, max
 app.on('window-all-closed', () => {});
 
 const RELAY_HOST = 'relay.sax.test';
-const EMAIL = 'owner@gyeonbon-test.example';
+const ACCOUNT_ID = '00000000-0000-4000-8000-000000000001';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const results: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
 const check = (name: string, ok: boolean, detail?: unknown) => {
@@ -69,52 +64,35 @@ async function typeKeys(sel: string, v: string, w: BrowserWindow = S!.win) {
 }
 const type = (sel: string, v: string, w: BrowserWindow = S!.win) => js(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input')); })()`, w);
 
-const claimKey = ed25519Keygen();
 const relay = new MemoryRelay();
 relay.tokenHash = (t) => toHex(sha256Hash(t));
 
 function fakeCloud() {
   const calls: string[] = [];
-  let aikPub: string | null = null;
-  let deviceList: unknown = null;
+  const phones: ServerDevice[] = [];
   const fail = (code: string) => Object.assign(new Error(code), { code });
   const account: AccountClient = {
     startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600 }),
-    redeemPass: async () => (calls.push('redeem'), { session: 'sxs1.fake', accountId: '00000000-0000-4000-8000-000000000001', created: true }),
+    redeemPass: async () => (calls.push('redeem'), { session: 'sxs1.fake', accountId: ACCOUNT_ID, created: true }),
     putPassShare: async () => {},
     deletePassShare: async () => {},
     releasePass: async () => {
       throw fail('net.not_in_e2e');
     },
     logout: async () => {},
-    deviceList: async () => ({ aikPub, deviceList: deviceList as never }),
-    pinFirstDesktop: async (_s, b) => {
-      const l = verifyDeviceList(b.deviceList, fromB64(b.aikPub));
-      if (!l.ok) throw fail('account.aik_signature_invalid');
-      aikPub = b.aikPub;
-      deviceList = b.deviceList;
-      return { deviceId: l.devices[0]!.deviceId };
+    enrollDesktop: async () => void calls.push('enroll_pc'),
+    deviceToken: async () => (calls.push('token'), { token: `sxd1.${'a'.repeat(43)}`, expiresAt: Date.now() + 900_000, scopes: ['devlist'], accountId: ACCOUNT_ID }),
+    enrollPhone: async (_a, b) => {
+      calls.push('enroll');
+      phones.push({ deviceId: b.deviceId, role: 'mobile', platform: b.platform, name: b.name, state: 'active', registeredAt: Date.now(), Sx: b.Sx, Vx: b.Vx, deleteAfter: null, lastSeenAt: null });
     },
-    deviceToken: async () => (calls.push('token'), { token: `sxd1.${'a'.repeat(43)}`, expiresAt: Date.now() + 900_000, scopes: ['devlist'] }),
-    acctClaim: async (auth) => {
-      const h = await auth('GET', 'https://account.test.invalid/v1/acct-claim');
-      calls.push(h.Authorization?.startsWith('DPoP ') ? 'claim' : 'claim_noauth');
-      const now = Date.now();
-      return JSON.parse(Buffer.from(signAcctClaim(claimKey.secretKey, { account_id: 'acc-1', email: EMAIL, aik_pub: aikPub!, iat: now, exp: now + 600_000 }), 'base64').toString('utf8'));
-    },
-    enrollPhone: async () => void calls.push('enroll'),
     billing: async () => ({ entitlement: { state: 'trial' as const, until: null }, subscription: null }),
     billingCheckout: async () => ({ checkoutUrl: 'https://tax.laf-co.com/v1/billing/card?ref=cus_aaaaaaaaaaaaaaaaaaaaaaaa' }),
     billingCancel: async () => {},
     billingRefund: async () => ({ amountKrw: 0 }),
-    putDeviceList: async (_a, l) => {
-      const v = verifyDeviceList(l, fromB64(aikPub!));
-      calls.push(v.ok ? 'devlist' : 'devlist_bad');
-      deviceList = l;
-    },
-    devices: async () => [],
+    devices: async () => [...phones],
+    stopDevice: async () => ({ deleteAfter: Date.now() + 30 * 86_400_000 }),
     leaveDevice: async () => {},
-    deviceListByDevice: async () => ({ aikPub: null, deviceList: null }),
     issueLock: async () => ({ held: false, deviceId: null, expiresAt: null, mine: false }),
     acquireIssueLock: async () => ({ lockId: 'fake-lock-0000000000000000', expiresAt: Date.now() + 90_000 }),
     renewIssueLock: async () => ({ expiresAt: Date.now() + 90_000 }),
@@ -141,7 +119,7 @@ function fakeCloud() {
 function softKeys(): DesktopKeys {
   const k = () => new Uint8Array(randomBytes(32));
   const kv = k();
-  return { noise: softNoiseStatic(k()), vd: softSigner(k(), VD_PURPOSES), aik: softSigner(k(), AIK_PURPOSES), kvPublic: () => x25519Public(kv) };
+  return { noise: softNoiseStatic(k()), vd: softSigner(k(), VD_PURPOSES), kvPublic: () => x25519Public(kv) };
 }
 
 async function main() {
@@ -194,7 +172,6 @@ async function main() {
   const phoneS = x25519Keygen();
   const phone = new MobilePairing({
     keys: { noise: softNoiseStatic(phoneS.secretKey), vmPub: ed25519Keygen().publicKey, kmPub: x25519Keygen().publicKey, deviceId: uuid4(), name: '사장님 폰', platform: 'android' },
-    accountKeys: [claimKey.publicKey],
     relayAllowlist: [RELAY_HOST],
     pairOkTimeoutMs: 20_000,
   });
@@ -210,9 +187,9 @@ async function main() {
   check('모달이 연결됐어요로', await until('paired', async () => (await step()) === 'paired' && (await js<string>(`document.querySelector('[data-pair-done]')?.textContent ?? ''`)) === '폰과 연결됐어요'));
   check('연결을 마치면 화면 캡처 가림을 푼다', !S.win.isContentProtected());
   const m = await run;
-  check('폰: 계정 서비스 서명 acctClaim 검증 → 저장 전 확인 화면에 계정 이메일', m?.identity.account.email === EMAIL, phone.failure);
-  check('폰: 같은 AIK', !!m && b64(m.aikPub) === (await import('node:fs')).readFileSync(path.join(S.fixture!.root, 'userData', 'remote-identity.json'), 'utf8').match(/"aikPub":"([^"]+)"/)![1]);
-  check('PC 7단계 순서(룸(취소한 첫 QR, 새 QR) → 대리 등록 → 목록 → 우편함 → acctClaim)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['pass', 'redeem', 'room', 'room', 'enroll', 'devlist', 'mailbox', 'claim']), calls);
+  const ident = JSON.parse((await import('node:fs')).readFileSync(path.join(S.fixture!.root, 'userData', 'remote-identity.json'), 'utf8')) as { deviceId: string };
+  check('폰: pair.ok의 계정과 이 PC 번호', m?.identity.accountId === ACCOUNT_ID && m.desktopDeviceId === ident.deviceId, phone.failure);
+  check('PC 단계 순서(PASS → 이 PC 등록 → 룸(취소한 첫 QR, 새 QR) → 대리 등록 → 우편함)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['pass', 'redeem', 'enroll_pc', 'room', 'room', 'enroll', 'mailbox']), calls);
   check('셸 계정 줄: 연결된 폰 1대', await until('phones 1', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '1'`)));
   check('연결하면 왼쪽 줄 [폰 연결]이 사라진다', await until('rail pair gone', async () => js<boolean>(`!document.querySelector('#rail [data-act=rail-pair]')`)));
   await press('[data-act=pair-close]');

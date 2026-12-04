@@ -401,8 +401,6 @@ export class Vault {
         return { shared: await this.crypto.noiseDH(p) };
       case 'crypto.signVd':
         return { sig: await this.crypto.signVd(p) };
-      case 'crypto.signAik':
-        return { sig: await this.crypto.signAik(p) };
       case 'crypto.hpkeOpen':
         return { pt: await this.crypto.hpkeOpen(p) };
       case 'commitGuard.arm':

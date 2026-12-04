@@ -18,7 +18,8 @@ export const sessionPrologue = (pairId: string): Uint8Array => concat(utf8(CTX.s
 
 export interface HelloInfo {
   appVersion: string;
-  deviceListVersion: number;
+  /** 서버가 기기 목록을 정한 뒤로(ADR-080 결정 4) PC는 목록 판을 갖지 않아 0을 보낸다. */
+  deviceListVersion?: number;
   asyncSeqMax?: number;
   registryHeadHash?: string;
   capabilities: string[];
@@ -36,7 +37,7 @@ function helloBody(h: HelloInfo): HelloBody {
     appVersion: h.appVersion,
     protocol: PROTOCOL_VERSION,
     suites: SUITES,
-    deviceListVersion: h.deviceListVersion,
+    deviceListVersion: h.deviceListVersion ?? 0,
     asyncSeqMax: h.asyncSeqMax ?? 0,
     registryHeadHash: h.registryHeadHash ?? ZERO_HASH,
     capabilities: h.capabilities,
@@ -59,7 +60,7 @@ async function exchangeHello(ch: Channel, mine: HelloInfo, minProtocol: number, 
   return {
     channel: ch,
     peerHello: peer,
-    deviceListMismatch: peer.deviceListVersion !== mine.deviceListVersion,
+    deviceListMismatch: peer.deviceListVersion !== (mine.deviceListVersion ?? 0),
     registryMismatch: peer.registryHeadHash !== (mine.registryHeadHash ?? ZERO_HASH),
   };
 }

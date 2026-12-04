@@ -217,7 +217,6 @@ export interface PhoneLinkOptions {
   /** 폰이 PC가 꺼져 있을 때 큐에 맡긴 발급. */
   queuedCmd?: (pairId: string, body: CmdRunBody) => Promise<void>;
   deleteMailbox?: (mbxId: Uint8Array, tokWrite: Uint8Array, peer?: string) => Promise<void>;
-  deviceListVersion: () => number;
   appVersion: string;
   capabilities?: () => readonly string[];
   session?: PhoneSessionHook;
@@ -604,7 +603,7 @@ export class PhoneLink {
           first,
           noise: keys.noise,
           pair,
-          hello: { appVersion: this.#o.appVersion, deviceListVersion: this.#o.deviceListVersion(), asyncSeqMax: rec.asyncSeqMax, capabilities: [...(this.#o.capabilities?.() ?? DESKTOP_CAPS)] },
+          hello: { appVersion: this.#o.appVersion, asyncSeqMax: rec.asyncSeqMax, capabilities: [...(this.#o.capabilities?.() ?? DESKTOP_CAPS)] },
           persistTs: (_id, ts) => this.#persist(rec, { ikTsMax: ts }),
           });
         } catch (e) {

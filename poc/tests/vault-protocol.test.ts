@@ -23,7 +23,7 @@ describe('금고 IPC 계약: 포트별 RPC', () => {
       assert.ok(RPC_BY_PORT.engine.includes(m), m);
       assert.ok(!RPC_BY_PORT.control.includes(m), `${m}는 main이 부르지 않는다`);
     }
-    for (const m of ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.signAik', 'crypto.hpkeOpen']) {
+    for (const m of ['crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen']) {
       assert.ok(RPC_BY_PORT.control.includes(m), m);
       assert.ok(!RPC_BY_PORT.engine.includes(m), `${m}는 엔진이 부를 수 없다`);
       assert.ok(!RPC_BY_PORT.secretInput.includes(m), m);

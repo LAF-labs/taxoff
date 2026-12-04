@@ -14,8 +14,7 @@ const R: Record<string, Route> = {
     return [200, { ...r, expiresInSec: 3600 }];
   },
   'POST /v1/auth/logout': async (c, _b, s) => (await c.logout(s), [204, null]),
-  'GET /v1/device-list': async (c, _b, s) => [200, await c.deviceList(s)],
-  'POST /v1/aik': async (c, b, s) => [201, await c.pinFirstDesktop(s, b as never)],
+  'POST /v1/devices/enroll': async (c, b, s) => (await c.enrollDesktop(s, b as never), [201, { state: 'active' }]),
 };
 
 export async function serveAccount(client: AccountClient): Promise<{ origin: string; hits: string[]; close(): void }> {

@@ -1,4 +1,4 @@
-import type { DeviceListJson, DesktopKeys, DeviceToken, DpopSigner, MailboxTokens, RelayQueue, SignedAcctClaim, SignedCert, WebSocketLike } from '@sax/remote';
+import type { DesktopKeys, DeviceToken, DpopSigner, MailboxTokens, RelayQueue, WebSocketLike } from '@sax/remote';
 
 export type DeviceAuth = (htm: 'GET' | 'POST' | 'PUT' | 'DELETE', htu: string) => Promise<Record<string, string>>;
 
@@ -35,21 +35,19 @@ export interface FeedbackRequest {
 
 export interface AccountClient {
   logout(session: string): Promise<void>;
-  deviceList(session: string): Promise<{ aikPub: string | null; deviceList: DeviceListJson | null }>;
-  pinFirstDesktop(session: string, b: { aikPub: string; deviceList: DeviceListJson; platform: 'windows' | 'macos'; name: string }): Promise<{ deviceId: string }>;
-  deviceToken(cert: SignedCert, dpop: DpopSigner, scopes?: readonly string[], model?: string): Promise<DeviceToken>;
+  /** 방금(10분 안) PASS로 확인한 세션으로 이 PC를 계정 기기 목록에 넣는다(ADR-080 결정 4). */
+  enrollDesktop(session: string, b: { deviceId: string; platform: 'windows' | 'macos'; name: string; Sx: string; Vx: string }): Promise<void>;
+  deviceToken(deviceId: string, dpop: DpopSigner, scopes?: readonly string[], model?: string): Promise<DeviceToken>;
   billing(auth: DeviceAuth): Promise<BillingView>;
   billingCheckout(auth: DeviceAuth): Promise<{ checkoutUrl: string }>;
   billingCancel(auth: DeviceAuth): Promise<void>;
   billingRefund(auth: DeviceAuth): Promise<{ amountKrw: number }>;
-  acctClaim(auth: DeviceAuth): Promise<SignedAcctClaim>;
   enrollPhone(auth: DeviceAuth, b: { deviceId: string; role: 'mobile'; platform: 'ios' | 'android'; name: string; Sx: string; Vx: string; roomId: string }): Promise<void>;
-  putDeviceList(auth: DeviceAuth, list: DeviceListJson): Promise<void>;
-  deviceListByDevice(auth: DeviceAuth): Promise<{ aikPub: string | null; deviceList: DeviceListJson | null }>;
   devices(auth: DeviceAuth): Promise<ServerDevice[]>;
+  /** 이 계정의 다른 기기를 멈춘다. 정해진 날 뒤 목록에서 빠진다. */
+  stopDevice(auth: DeviceAuth, deviceId: string): Promise<{ deleteAfter: number }>;
   leaveDevice(auth: DeviceAuth): Promise<void>;
-  /** auth가 있으면 이 PC의 계정에 PASS 확인을 붙인다(CI가 없는 예전 계정의 옮겨 가기, ADR-080 결정 9). */
-  startPass(auth?: DeviceAuth): Promise<{ passId: string; url: string; expiresInSec: number }>;
+  startPass(): Promise<{ passId: string; url: string; expiresInSec: number }>;
   /** 끝난 PASS 확인으로 로그인한다. 확인이 아직이면 account.pass_pending. 세션은 기억하지 않는 한 번용이다. */
   redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }>;
   putPassShare(auth: DeviceAuth, sp: string): Promise<void>;

@@ -39,16 +39,15 @@ export interface HelloBody {
   capabilities: string[];
 }
 export interface PairOkBody {
-  cert: string;
-  aikPub: string;
+  deviceId: string;
+  Vd: string;
+  accountId: string;
   kvPub: string;
   kvSig: string;
-  deviceList: DeviceListJson;
   mbxId: string;
   tokRead: string;
   tokWrite: string;
   mbxEpoch: number;
-  acctClaim: string;
   desktopName?: string;
 }
 export interface KekGrantBody {

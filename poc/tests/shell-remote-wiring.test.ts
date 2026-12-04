@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { fromB64, MobilePairing, wsRelayClient, type MobilePairResult, type WebSocketLike } from '@sax/remote';
+import { MobilePairing, wsRelayClient, type MobilePairResult, type WebSocketLike } from '@sax/remote';
 import { DesktopAccount, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
 import { vaultDesktopKeys } from '../apps/desktop/src/remote-keys.ts';
 import { PairingHost } from '../apps/desktop/src/remote-pairing.ts';
@@ -40,7 +40,7 @@ describe('제품 배선: 어느 클라우드에 붙는가', () => {
   });
 });
 
-describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok acctClaim', () => {
+describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok', () => {
   let stack: CloudStack;
   let dir: string;
   before(async () => {
@@ -52,7 +52,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     await fsp.rm(dir, { recursive: true, force: true });
   });
 
-  it('실제 포트로 끝까지: 폰이 계정 서비스 서명 acctClaim을 검증하고 계정 이메일을 본다', async () => {
+  it('실제 포트로 끝까지: 폰이 PC의 기기 번호와 계정을 받는다', async () => {
     const remote = productRemote({ isPackaged: false, env: { SAX_CLOUD_DEV: stack.host } });
     const cloud = remote.cloud!;
     const keys = softDesktopKeys();
@@ -83,7 +83,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     assert.ok(text);
 
     const phone = mockPhone('사장님 폰');
-    const mob = new MobilePairing({ keys: phone.keys, accountKeys: [fromB64(stack.claimPub)], relayAllowlist: [stack.host], pairOkTimeoutMs: 10_000 });
+    const mob = new MobilePairing({ keys: phone.keys, relayAllowlist: [stack.host], pairOkTimeoutMs: 10_000 });
     assert.ok(mob.scan(text), `scan: ${mob.failure}`);
     const phoneRelay = wsRelayClient({ host: stack.host, insecureLocal: true, open: (url) => new WebSocket(url) as unknown as WebSocketLike });
     const run = mob.run(await phoneRelay.joinRoom(mob.roomId, 'mobile'));
@@ -92,8 +92,8 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok ac
     assert.equal(ok.step, 'paired', JSON.stringify(ok));
     const m = (await run) as MobilePairResult | null;
     assert.ok(m, `phone: ${mob.failure}`);
-    assert.equal(m.identity.account.email, null);
-    assert.equal(acct.device()!.deviceList.entries.length, 2, 'PC + 폰');
+    assert.equal(m.identity.accountId, pass.accountId);
+    assert.equal(m.desktopDeviceId, acct.device()!.deviceId);
     assert.equal(acct.view().phones, 1);
   });
 });

@@ -28,8 +28,6 @@ export const PIN_WRONG_MAX = 5;
 export const PIN_SCRYPT = { N: 1 << 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 } as const;
 const PIN_BODY_AT = 17;
 const PIN_COPY_V1 = 0x01;
-/** 예전 판 이메일 사본의 키 info(ADR-061 결정 7). 옮겨 가기에서 한 번만 연다. */
-const RETIRED_EMAIL_INFO = 'SAX-unlock-email-v1';
 
 export type UnlockScope = 'screen' | 'remote';
 export type UnlockVia = 'local' | 'device' | 'pin' | 'pass';
@@ -229,8 +227,7 @@ export class LockKeyStore {
     const pin = !!(await this.b.items.get(ITEM_PIN));
     const pass = !!(await this.b.items.get(ITEM_PASS));
     const device = !!(await this.b.items.get(ITEM_DEVICE));
-    const retiredEmail = !!(await this.b.items.get(RETIRED_EMAIL));
-    this.guardedNow = local || pin || (!device && (pass || retiredEmail));
+    this.guardedNow = local || pin || (!device && pass);
     return {
       exists: m !== null,
       open: this.isOpen,
@@ -293,10 +290,10 @@ export class LockKeyStore {
     this.log.event('vault.lock_copy_added', { kind: 'device' });
   }
 
-  /** 예전 판의 폰 사본과 복구 코드 사본을 지운다(ADR-080 결정 9). 열 길이가 없어진 사본이다. */
+  /** 예전 판의 폰, 이메일, 복구 코드 사본을 지운다(ADR-080 결정 9). 열 길이가 없어진 사본이다. */
   async dropRetired(): Promise<void> {
     const m = await this.meta();
-    const names = [...(m.phones ?? []).map(retiredPhone), RETIRED_RECOVERY];
+    const names = [...(m.phones ?? []).map(retiredPhone), RETIRED_EMAIL, RETIRED_EMAIL_NEXT, RETIRED_RECOVERY];
     let n = 0;
     for (const name of names) if (await this.b.items.delete(name)) n++;
     if (m.phones) await this.saveMeta({ ...m, phones: [] });
@@ -313,7 +310,7 @@ export class LockKeyStore {
     if (m.pc === pcDeviceId) return 'same';
     this.need();
     const had = m.pc !== undefined;
-    if (had) for (const n of [ITEM_PASS, ITEM_PASS_NEXT, RETIRED_EMAIL, RETIRED_EMAIL_NEXT]) await this.b.items.delete(n);
+    if (had) for (const n of [ITEM_PASS, ITEM_PASS_NEXT]) await this.b.items.delete(n);
     await this.saveMeta({ ...m, pc: pcDeviceId });
     if (had) await this.copyRemoved('pass');
     this.log.event('vault.lock_identity', { result: had ? 'replaced' : 'set' });
@@ -504,7 +501,6 @@ export class LockKeyStore {
     if (!next) return false;
     await this.b.items.set(ITEM_PASS, next);
     await this.b.items.delete(ITEM_PASS_NEXT);
-    for (const n of [RETIRED_EMAIL, RETIRED_EMAIL_NEXT]) if (await this.b.items.delete(n)) this.log.event('vault.lock_copy_removed', { kind: 'email' });
     await this.copyAdded('pass');
     return true;
   }
@@ -519,19 +515,9 @@ export class LockKeyStore {
     return this.passTx.pub;
   }
 
-  /** 예전 판 이메일 사본을 같은 조각으로 연다(옮겨 가기, 결정 9). 서버가 이메일 조각을 PASS 조각으로 옮겨 둔다. */
-  private async openRetiredEmail(sp: Uint8Array, blob: Uint8Array): Promise<Uint8Array> {
-    const k = new Uint8Array(hkdfSync('sha256', sp, enc.encode(await this.identity()), RETIRED_EMAIL_INFO, 32));
-    try {
-      return open(k, await this.b.wrapper.unwrap(blob, 'lk|email'), 'lk-email');
-    } finally {
-      k.fill(0);
-    }
-  }
-
   /**
    * 서버가 Tx로 봉인해 준 Sp로 연다. 열리면 PIN 틀린 횟수를 지우고, 조각을 새로 만들어 돌려준다(다시 맡긴다).
-   * PIN은 그대로 두고, 부른 쪽이 새 PIN을 만들게 한다. PASS 사본이 아직 없는 예전 판 PC는 이메일 사본으로 연다.
+   * PIN은 그대로 두고, 부른 쪽이 새 PIN을 만들게 한다.
    */
   async unlockPassSealed(encap: Uint8Array, ct: Uint8Array): Promise<UnlockResult & { nextShare?: Uint8Array }> {
     const tx = this.passTx;
@@ -539,8 +525,7 @@ export class LockKeyStore {
     this.passTx = null;
     const current = await this.b.items.get(ITEM_PASS);
     const next = await this.b.items.get(ITEM_PASS_NEXT);
-    const retired = [await this.b.items.get(RETIRED_EMAIL), await this.b.items.get(RETIRED_EMAIL_NEXT)];
-    if (!current && !next && !retired.some(Boolean)) return { ok: false, reason: 'no_copy' };
+    if (!current && !next) return { ok: false, reason: 'no_copy' };
     let sp: Uint8Array;
     try {
       sp = hpkeOpenBase(tx.priv, tx.pub, encap, enc.encode(UNLOCK_PASS_SEAL_INFO), unlockPassSealAad(await this.identity(), tx.pub), ct);
@@ -560,11 +545,6 @@ export class LockKeyStore {
         } catch {
           lk = null;
         }
-      }
-      for (const blob of retired) {
-        if (!blob || lk) continue;
-        lk = await this.openRetiredEmail(sp, blob).catch(() => null);
-        if (lk) this.log.event('vault.lock_migrated', { from: 'email' });
       }
     } finally {
       k.fill(0);

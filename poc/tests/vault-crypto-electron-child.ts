@@ -19,7 +19,6 @@ assert.deepEqual(await oldPc.hpkeOpen({ enc: q.enc, ct: q.ct, info: 'SAX-env-v1'
 
 assert.equal((await oldPc.noiseDH({ remotePub: r.pub, ctx: 'SAX-session-v1' })).length, 32);
 assert.equal((await oldPc.signVd({ purpose: 'SAX-dpop-v1', msg: utf8('x') })).length, 64);
-assert.equal((await oldPc.signAik({ purpose: 'SAX-acct-op-v1', msg: utf8('x') })).length, 64);
 
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const spki = rsa.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');

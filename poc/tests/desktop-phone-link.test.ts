@@ -119,7 +119,6 @@ async function world(o: { mailboxKeepsPeer?: boolean } = {}) {
       queue: (id) => queueOf(id),
       receiver: () => phoneReceiver(eng.rpc),
       deleteMailbox: async (id) => void deleted.push(b64(id)),
-      deviceListVersion: () => 2,
       appVersion: 'test',
       pollMs: { live: 60_000, idle: 60_000 },
       ...over,

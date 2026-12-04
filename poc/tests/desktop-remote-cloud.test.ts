@@ -4,28 +4,7 @@ import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CLOUD_ORIGIN, CLOUD_WS_HOST, Egress, cloudHeaders, cloudRequestCheck, cloudSocketCheck } from '@sax/net';
-import {
-  AIK_PURPOSES,
-  VD_PURPOSES,
-  b64,
-  certNotAfter,
-  deviceAuthHeaders,
-  ed25519Keygen,
-  addDevice,
-  initialDeviceList,
-  issueCert,
-  jcsBytes,
-  relayRoomPath,
-  relayUrl,
-  softNoiseStatic,
-  softSigner,
-  uuid4,
-  verifyAcctClaim,
-  verifyDeviceList,
-  wsRelayClient,
-  x25519Keygen,
-  type DesktopKeys,
-} from '../packages/remote/src/index.ts';
+import { VD_PURPOSES, b64, deviceAuthHeaders, ed25519Keygen, relayRoomPath, relayUrl, softSigner, uuid4, wsRelayClient, x25519Keygen } from '../packages/remote/src/index.ts';
 import { cloudPorts, type CloudPorts, type DeviceAuth } from '../apps/desktop/src/remote-cloud.ts';
 import { DeviceManager, type DeviceManagerSession } from '../apps/desktop/src/remote-devices.ts';
 import { MockMailSender, startAccount } from '../services/account/src/index.ts';
@@ -49,7 +28,6 @@ async function stack() {
   const port = (front.address() as AddressInfo).port;
   const origin = `http://127.0.0.1:${port}`;
   const seed = hex();
-  const acctClaimSeed = hex();
   const internal = hex();
   const mail = new MockMailSender();
   const common = { INTERNAL_TOKEN: internal, INTERNAL_CALL_KEY: internal, SAX_SQLITE_FILE: ':memory:', LIMIT_ID_KEY: hex(), HOST: '127.0.0.1', PORT: '0' };
@@ -57,11 +35,8 @@ async function stack() {
     {
       ...common,
       TOKEN_SIGNING_SEED: seed,
-      ACCT_CLAIM_SIGNING_KEY: acctClaimSeed,
-      KEY_ESCROW_KEY: randomBytes(32).toString('hex'),
       PASS_PROVIDER: 'mock',
       PASS_CI_KEY: hex(),
-      CODE_MAC_KEY: hex(),
       ACCOUNT_PUBLIC_ORIGIN: origin,
       WEBAUTHN_RP_ID: '127.0.0.1',
       WEBAUTHN_ORIGINS: origin,
@@ -99,7 +74,6 @@ async function stack() {
     origin,
     host: `127.0.0.1:${port}`,
     mail,
-    acctClaimPub: ed25519RawPublic(ed25519Private(Buffer.from(acctClaimSeed, 'hex'))),
     close: async () => {
       front.closeAllConnections();
       front.close();
@@ -112,7 +86,7 @@ describe('egress 계정·릴레이 목적지(cloud.ts): 메서드·경로 정확
   it('운영 origin은 https://tax.laf-co.com 하나, 경로·메서드는 표대로만', () => {
     assert.deepEqual(cloudRequestCheck('POST', `${CLOUD_ORIGIN}/v1/pass/start`), { route: 'pass.start', kind: 'prod' });
     assert.deepEqual(cloudRequestCheck('DELETE', `${CLOUD_ORIGIN}/v1/mailboxes/${'a'.repeat(43)}`), { route: 'mailboxes.delete', kind: 'prod' });
-    assert.deepEqual(cloudRequestCheck('GET', 'http://localhost:8787/v1/device-list'), { route: 'deviceList.get', kind: 'dev' });
+    assert.deepEqual(cloudRequestCheck('GET', 'http://localhost:8787/v1/devices'), { route: 'devices.list', kind: 'dev' });
     for (const [m, u] of [
       ['GET', `${CLOUD_ORIGIN}/v1/pass/start`],
       ['POST', `${CLOUD_ORIGIN}/v1/pass/start/`],
@@ -184,11 +158,8 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       },
     } as unknown as Egress;
     const ports = cloudPorts({ egress: recorder, env: 'prod' });
-    const aik = softSigner(ed25519Keygen().secretKey, AIK_PURPOSES);
     const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
-    const cert = await issueCert(aik, { device_id: uuid4(), role: 'desktop', Sx: x25519Keygen().publicKey, Vx: vd.publicKey, not_after: certNotAfter() });
     const auth: DeviceAuth = async () => ({});
-    const list = await initialDeviceList(aik, { deviceId: uuid4(), role: 'desktop', noisePub: x25519Keygen().publicKey, signPub: vd.publicKey, registeredAt: Date.now() });
     const args: Record<string, unknown[]> = {
       startPass: [],
       redeemPass: ['P'.repeat(43)],
@@ -196,15 +167,12 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       deletePassShare: [auth],
       releasePass: [auth, { session: 'sxs1.s', Tx: 'A'.repeat(43) }],
       logout: ['sxs1.s'],
-      deviceList: ['sxs1.s'],
-      pinFirstDesktop: ['sxs1.s', { aikPub: b64(aik.publicKey), deviceList: list, platform: 'windows', name: 'PC' }],
-      deviceToken: [cert, vd],
-      acctClaim: [auth],
+      enrollDesktop: ['sxs1.s', { deviceId: uuid4(), platform: 'windows', name: 'PC', Sx: 'x', Vx: 'y' }],
+      deviceToken: [uuid4(), vd],
       enrollPhone: [auth, { deviceId: uuid4(), role: 'mobile', platform: 'ios', name: '폰', Sx: 'x', Vx: 'y', roomId: 'r' }],
-      putDeviceList: [auth, list],
       devices: [auth],
+      stopDevice: [auth, uuid4()],
       leaveDevice: [auth],
-      deviceListByDevice: [auth],
       issueLock: [auth],
       acquireIssueLock: [auth],
       renewIssueLock: [auth, 'L'.repeat(43)],
@@ -261,36 +229,20 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     assert.throws(() => cloudPorts({ egress, env: 'dev' }), { code: 'config.cloud_dev' });
   });
 
-  it('PASS 로그인 → 첫 PC 등록 → 기기 토큰 → acct-claim·기기 목록·룸·우편함, 오류는 서버 코드만', async () => {
+  it('PASS 로그인 → PC 등록 → 기기 토큰 → 룸·우편함, 오류는 서버 코드만', async () => {
     const { account, relay } = ports;
     const email = 'desk@example.com';
     const { session } = await passLogin(account, s.origin, email);
-    assert.deepEqual(await account.deviceList(session), { aikPub: null, deviceList: null });
-
-    const sk = x25519Keygen();
-    const vd = ed25519Keygen();
-    const aik = ed25519Keygen();
-    const keys: DesktopKeys = { noise: softNoiseStatic(sk.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), aik: softSigner(aik.secretKey, AIK_PURPOSES), kvPublic: () => x25519Keygen().publicKey };
+    const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
     const deviceId = uuid4();
-    const list = await initialDeviceList(keys.aik, { deviceId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt: Date.now() - 86_400_000 });
-    assert.deepEqual(await account.pinFirstDesktop(session, { aikPub: b64(keys.aik.publicKey), deviceList: list, platform: 'macos', name: 'PC' }), { deviceId });
-    await assert.rejects(account.pinFirstDesktop(session, { aikPub: b64(keys.aik.publicKey), deviceList: list, platform: 'macos', name: 'PC' }), { code: 'account.aik_already_pinned' });
-    assert.equal((await account.deviceList(session)).aikPub, b64(keys.aik.publicKey));
-
-    const cert = await issueCert(keys.aik, { device_id: deviceId, role: 'desktop', Sx: keys.noise.publicKey, Vx: keys.vd.publicKey, not_after: certNotAfter() });
-    const tok = await account.deviceToken(cert, keys.vd);
+    const pc = { deviceId, platform: 'macos', name: 'PC', Sx: b64(x25519Keygen().publicKey), Vx: b64(vd.publicKey) };
+    await account.enrollDesktop(session, pc);
+    await account.enrollDesktop(session, pc);
+    const tok = await account.deviceToken(deviceId, vd);
     assert.match(tok.token, /^sxd1\./);
-    await assert.rejects(account.deviceToken(cert, softSigner(ed25519Keygen().secretKey, VD_PURPOSES)), (e: Error & { code: string }) => /^account\./.test(e.code));
-    const auth: DeviceAuth = async (htm, htu) => deviceAuthHeaders(tok.token, keys.vd, htm, htu);
-
-    const claim = await account.acctClaim(auth);
-    await assert.rejects(account.acctClaim(async (htm, htu) => ({ ...(await auth(htm, htu)), cookie: 'x' })), { code: 'net.header_not_allowed' });
-    const v = verifyAcctClaim(b64(jcsBytes(claim)), { accountKeys: [s.acctClaimPub], aikPub: keys.aik.publicKey });
-    assert.equal(v.ok, true, JSON.stringify(v));
-    await account.putDeviceList(auth, { ...list, listVersion: 1 }).then(
-      () => assert.fail('같은 버전은 거부'),
-      (e: Error & { code: string }) => assert.equal(e.code, 'account.list_version_stale'),
-    );
+    await assert.rejects(account.deviceToken(deviceId, softSigner(ed25519Keygen().secretKey, VD_PURPOSES)), (e: Error & { code: string }) => /^account\./.test(e.code));
+    const auth: DeviceAuth = async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu);
+    await assert.rejects(account.devices(async (htm, htu) => ({ ...(await auth(htm, htu)), cookie: 'x' })), { code: 'net.header_not_allowed' });
 
     const roomId = randomBytes(16);
     const room = await relay.createRoom(auth, roomId);
@@ -312,74 +264,41 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     await assert.rejects(relay.registerMailbox(auth, mbx.subarray(0, 16), r, w), { code: 'request.param_rejected' });
 
     await account.logout(session);
-    await assert.rejects(account.deviceList(session), { code: 'account.unauthorized' });
+    await assert.rejects(account.enrollDesktop(session, pc), { code: 'account.unauthorized' });
     const audit = JSON.stringify(egress.audit);
     for (const secret of [email, session, tok.token, Buffer.from(mbx).toString('base64url')]) assert.ok(!audit.includes(secret));
     assert.ok(egress.audit.some((a) => a.dest === 'cloud.ws' && a.path === 'rooms.join'));
   });
 
-  it('기기 관리(remote-devices.ts, ADR-048 결정 6): 폰 끊기는 AIK 폐기로 바로, 스스로 나간 폰은 목록을 맞춘 뒤 새 폰을 받는다, 마지막 PC는 나가지 못한다', async () => {
+  it('기기 관리(remote-devices.ts, ADR-080 결정 4): 서버 목록을 보이고, 다른 PC는 멈추고, 마지막 PC는 나가지 못한다', async () => {
     const { account } = ports;
-    const { session } = await passLogin(account, s.origin, 'devices@example.com');
-    const keys = { noise: softNoiseStatic(x25519Keygen().secretKey), vd: softSigner(ed25519Keygen().secretKey, VD_PURPOSES), aik: softSigner(ed25519Keygen().secretKey, AIK_PURPOSES) };
-    const pcId = uuid4();
-    let list = await initialDeviceList(keys.aik, { deviceId: pcId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt: Date.now() });
-    await account.pinFirstDesktop(session, { aikPub: b64(keys.aik.publicKey), deviceList: list, platform: 'macos', name: '사무실 PC' });
-    const tok = await account.deviceToken(await issueCert(keys.aik, { device_id: pcId, role: 'desktop', Sx: keys.noise.publicKey, Vx: keys.vd.publicKey, not_after: certNotAfter() }), keys.vd);
-    const auth: DeviceAuth = async (htm, htu) => deviceAuthHeaders(tok.token, keys.vd, htm, htu);
-    const phone = async (name: string) => {
-      const p = { id: uuid4(), noise: x25519Keygen(), vd: softSigner(ed25519Keygen().secretKey, VD_PURPOSES) };
-      const r = await fetch(`${s.origin}/v1/devices/enroll`, { method: 'POST', headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: p.id, role: 'mobile', platform: 'ios', name, Sx: b64(p.noise.publicKey), Vx: b64(p.vd.publicKey) }) });
-      assert.equal(r.status, 201);
-      list = await addDevice(keys.aik, list, { deviceId: p.id, role: 'mobile', noisePub: p.noise.publicKey, signPub: p.vd.publicKey, registeredAt: Date.now() });
-      await account.putDeviceList(auth, list);
-      return p;
+    const desk = async (name: string) => {
+      const { session } = await passLogin(account, s.origin, 'devices@example.com');
+      const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
+      const id = uuid4();
+      await account.enrollDesktop(session, { deviceId: id, platform: 'macos', name, Sx: b64(x25519Keygen().publicKey), Vx: b64(vd.publicKey) });
+      const tok = await account.deviceToken(id, vd);
+      return { id, auth: (async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu)) as DeviceAuth };
     };
-    const p1 = await phone('폰 하나');
-    const p2 = await phone('폰 둘');
-    const dropped: string[] = [];
-    const session2: DeviceManagerSession = {
-      deviceId: pcId,
-      get deviceList() {
-        return list;
-      },
-      auth,
+    const pc1 = await desk('사무실 PC');
+    const pc2 = await desk('집 PC');
+    const counts: number[] = [];
+    const session: DeviceManagerSession = {
+      deviceId: pc1.id,
+      auth: pc1.auth,
       clearToken: () => {},
-      setDeviceList: async (l) => void (list = l),
+      setCounts: async (rows) => void counts.push(rows.filter((d) => d.role === 'desktop' && d.state === 'active').length),
     };
-    const mgr = new DeviceManager({ client: account, session: () => session2, aik: async () => keys.aik, dropPhone: async (id) => void dropped.push(id) });
+    const mgr = new DeviceManager({ client: account, session: () => session, dropPhone: async () => {} });
 
     const all = await mgr.list();
-    assert.deepEqual(all.map((d) => [d.name, d.role, d.state, d.self, d.listed]), [['사무실 PC', 'desktop', 'active', true, true], ['폰 하나', 'mobile', 'active', false, true], ['폰 둘', 'mobile', 'active', false, true]]);
-    assert.ok(!JSON.stringify(all).includes(b64(p1.vd.publicKey)), '키는 렌더러로 가지 않는다');
-
-    const after = await mgr.unlink(p1.id);
-    assert.deepEqual(after.map((d) => d.name), ['사무실 PC', '폰 둘']);
-    assert.deepEqual(dropped, [p1.id]);
-    assert.deepEqual(list.revoked.map((r) => r.device_id), [p1.id]);
-    assert.ok(verifyDeviceList(list, keys.aik.publicKey).ok);
-    const c1 = await issueCert(keys.aik, { device_id: p1.id, role: 'mobile', Sx: p1.noise.publicKey, Vx: p1.vd.publicKey, not_after: certNotAfter() });
-    await assert.rejects(account.deviceToken(c1, p1.vd), (e: Error & { code: string }) => /^account\./.test(e.code));
-    assert.deepEqual((await mgr.unlink(p1.id)).map((d) => d.name), ['사무실 PC', '폰 둘']);
-    await assert.rejects(mgr.unlink(pcId), { code: 'account.use_leave' });
-
-    const c2 = await issueCert(keys.aik, { device_id: p2.id, role: 'mobile', Sx: p2.noise.publicKey, Vx: p2.vd.publicKey, not_after: certNotAfter() });
-    const t2 = await account.deviceToken(c2, p2.vd);
-    assert.ok(t2.scopes.includes('devices'));
-    const leaveUrl = `${s.origin}/v1/devices/self/leave`;
-    assert.equal((await fetch(leaveUrl, { method: 'POST', headers: await deviceAuthHeaders(t2.token, p2.vd, 'POST', leaveUrl) })).status, 204);
-    assert.ok(list.entries.some((e) => e.entry.device_id === p2.id));
-    const stale = list;
-    assert.equal(await mgr.reconcile(), 1);
-    assert.ok(!list.entries.some((e) => e.entry.device_id === p2.id));
-    assert.deepEqual(list.revoked.map((r) => r.device_id), [p1.id, p2.id]);
-    assert.ok(dropped.includes(p2.id), '스스로 나간 폰의 연결 기록도 지운다');
-    assert.equal(await mgr.reconcile(), 0);
-    assert.ok(stale.listVersion < list.listVersion);
-    const p3 = await phone('새 폰');
-    assert.deepEqual((await mgr.list()).map((d) => d.name), ['사무실 PC', '새 폰']);
-    assert.ok(p3.id);
-
+    assert.deepEqual(all.map((d) => [d.name, d.role, d.state, d.self]), [['사무실 PC', 'desktop', 'active', true], ['집 PC', 'desktop', 'active', false]]);
+    assert.deepEqual(counts, [2]);
+    await assert.rejects(mgr.unlink(pc1.id), { code: 'account.use_leave' });
+    const after = await mgr.unlink(pc2.id);
+    assert.deepEqual(after.map((d) => [d.name, d.state]), [['사무실 PC', 'active'], ['집 PC', 'suspended']]);
+    assert.ok(after[1]!.deleteAfter! > Date.now());
+    assert.equal(counts.at(-1), 1);
     await assert.rejects(mgr.leave(), { code: 'account.last_desktop' });
     assert.equal((await mgr.list()).find((d) => d.self)?.state, 'active');
   });

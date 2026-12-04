@@ -1,19 +1,16 @@
-import { createHmac, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, randomBytes, sign as edSign, type KeyObject } from 'node:crypto';
+import { createHmac, createPrivateKey, createPublicKey, diffieHellman, randomBytes, sign as edSign, type KeyObject } from 'node:crypto';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import type { EventLog } from '@sax/platform';
 import type { KeyStore } from '../keystore.ts';
-import {
-  AIK_PURPOSES, CRYPTO_MSG_MAX, NOISE_CONTEXTS, VD_PURPOSES,
-  type HpkeOpenParams, type NoiseDhParams, type SignAikParams, type SignVdParams, type VaultPublicKeys,
-} from '../protocol.ts';
+import { CRYPTO_MSG_MAX, NOISE_CONTEXTS, VD_PURPOSES, type HpkeOpenParams, type NoiseDhParams, type SignVdParams, type VaultPublicKeys } from '../protocol.ts';
 
-/** KeyStore 항목 이름(32바이트 시드). RK는 계정 루트 키이고 AIK는 그 파생이다(D08 §3). */
-export const CRYPTO_KEY_ITEMS = { sd: 'device/sd', vd: 'device/vd', qd: 'device/qd', kv: 'device/kv', rk: 'account/rk' } as const;
+/** KeyStore 항목 이름(32바이트 시드). 예전 판의 계정 루트 키(account/rk)는 쓰지 않는다(ADR-080 결정 4). */
+export const CRYPTO_KEY_ITEMS = { sd: 'device/sd', vd: 'device/vd', qd: 'device/qd', kv: 'device/kv' } as const;
 
 /** 한 시간 기대치(넘으면 vault.crypto_rate_anomaly). DPoP는 요청마다 하나라 Vd가 가장 많다. */
-export const CRYPTO_RATE_PER_HOUR: Record<CryptoOp, number> = { noiseDH: 240, signVd: 3_600, signAik: 60, hpkeOpen: 1_200 };
+export const CRYPTO_RATE_PER_HOUR: Record<CryptoOp, number> = { noiseDH: 240, signVd: 3_600, hpkeOpen: 1_200 };
 
-export type CryptoOp = 'noiseDH' | 'signVd' | 'signAik' | 'hpkeOpen';
+export type CryptoOp = 'noiseDH' | 'signVd' | 'hpkeOpen';
 
 const X25519_PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const X25519_SPKI = Buffer.from('302a300506032b656e032100', 'hex');
@@ -32,7 +29,6 @@ interface Keys {
   vd: Pair;
   qd: Pair;
   kv: Pair;
-  aik: Pair;
 }
 
 export function x25519FromSeed(seed: Uint8Array): Pair {
@@ -48,11 +44,6 @@ export function ed25519FromSeed(seed: Uint8Array): Pair {
 function rawPublic(priv: KeyObject): Uint8Array {
   const der = createPublicKey(priv).export({ format: 'der', type: 'spki' });
   return new Uint8Array(der.subarray(der.length - 32));
-}
-
-/** RK → AIK 시드: HKDF-SHA256(ikm=RK, salt=없음, info="aik", 32)(D08 §3 "RK ─ HKDF("aik")"). */
-export function aikSeedFromRk(rk: Uint8Array): Uint8Array {
-  return new Uint8Array(hkdfSync('sha256', rk, new Uint8Array(0), 'aik', 32));
 }
 
 function x25519(priv: KeyObject, remotePub: Uint8Array): Uint8Array {
@@ -195,10 +186,7 @@ export class VaultCrypto {
       const vd = ed25519FromSeed(await take(CRYPTO_KEY_ITEMS.vd));
       const qd = x25519FromSeed(await take(CRYPTO_KEY_ITEMS.qd));
       const kv = x25519FromSeed(await take(CRYPTO_KEY_ITEMS.kv));
-      const rk = await take(CRYPTO_KEY_ITEMS.rk);
-      const aikSeed = aikSeedFromRk(rk);
-      seeds.push(aikSeed);
-      return { sd, vd, qd, kv, aik: ed25519FromSeed(aikSeed) };
+      return { sd, vd, qd, kv };
     } finally {
       for (const s of seeds) s.fill(0);
     }
@@ -219,7 +207,7 @@ export class VaultCrypto {
 
   async publicKeys(): Promise<VaultPublicKeys> {
     const k = await this.keys();
-    return { noiseStatic: k.sd.pub.slice(), vd: k.vd.pub.slice(), qd: k.qd.pub.slice(), kv: k.kv.pub.slice(), aik: k.aik.pub.slice() };
+    return { noiseStatic: k.sd.pub.slice(), vd: k.vd.pub.slice(), qd: k.qd.pub.slice(), kv: k.kv.pub.slice() };
   }
 
   async noiseDH(x: unknown): Promise<Uint8Array> {
@@ -240,18 +228,6 @@ export class VaultCrypto {
     const k = await this.keys();
     this.audit('signVd', p.purpose);
     return new Uint8Array(edSign(null, cat(enc.encode(p.purpose), p.msg!), k.vd.priv));
-  }
-
-  async signAik(x: unknown): Promise<Uint8Array> {
-    const p = x as Partial<SignAikParams> | undefined;
-    if (!isBytes(p?.msg, 0, CRYPTO_MSG_MAX) || typeof p?.purpose !== 'string') throw new Error('bad_params');
-    if (!(AIK_PURPOSES as readonly string[]).includes(p.purpose)) {
-      this.o.log.event('vault.crypto_purpose_denied', { op: 'signAik' });
-      throw new Error('purpose_not_allowed');
-    }
-    const k = await this.keys();
-    this.audit('signAik', p.purpose);
-    return new Uint8Array(edSign(null, cat(enc.encode(p.purpose), p.msg!), k.aik.priv));
   }
 
   async hpkeOpen(x: unknown): Promise<Uint8Array> {

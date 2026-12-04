@@ -5,9 +5,7 @@ import {
   relayOrigin,
   relayQueue,
   requestDeviceToken,
-  type DeviceListJson,
   type HttpJson,
-  type SignedAcctClaim,
   type WebSocketLike,
 } from '@sax/remote';
 
@@ -102,11 +100,6 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     }
   };
 
-  const pinnedList = (b: unknown): { aikPub: string | null; deviceList: DeviceListJson | null } => {
-    if (!isObj(b) || !(b.aikPub === null || str(b.aikPub, 64)) || !(b.deviceList === null || isObj(b.deviceList))) shape();
-    const r = b as { aikPub: string | null; deviceList: DeviceListJson | null };
-    return { aikPub: r.aikPub, deviceList: r.deviceList };
-  };
   const serverDevices = (b: unknown): ServerDevice[] => {
     if (!isObj(b) || !Array.isArray(b.devices) || b.devices.length > 64) shape();
     return ((b as { devices: unknown[] }).devices).map((d): ServerDevice => {
@@ -123,23 +116,15 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     async logout(session) {
       await call('POST', `${accountOrigin}/v1/auth/logout`, [200, 204], { headers: bearer(session), body: {} });
     },
-    async deviceList(session) {
-      return pinnedList(await call('GET', `${accountOrigin}/v1/device-list`, [200], { headers: bearer(session) }));
+    async enrollDesktop(session, x) {
+      const b = await call('POST', `${accountOrigin}/v1/devices/enroll`, [200, 201], { headers: bearer(session), body: { deviceId: x.deviceId, role: 'desktop', platform: x.platform, name: x.name, Sx: x.Sx, Vx: x.Vx } });
+      if (!isObj(b) || b.state !== 'active') shape();
     },
-    async deviceListByDevice(auth) {
-      const url = `${accountOrigin}/v1/device-list`;
-      return pinnedList(await call('GET', url, [200], { headers: await authed(auth, 'GET', url) }));
-    },
-    async pinFirstDesktop(session, x) {
-      const b = await call('POST', `${accountOrigin}/v1/aik`, [201], { headers: bearer(session), body: { aikPub: x.aikPub, deviceList: x.deviceList, platform: x.platform, name: x.name } });
-      if (!isObj(b) || !str(b.deviceId, 64)) shape();
-      return { deviceId: (b as { deviceId: string }).deviceId };
-    },
-    async deviceToken(cert, dpop, scopes, model) {
+    async deviceToken(deviceId, dpop, scopes, model) {
       try {
         const extra = { ...(scopes ? { scopes: [...scopes] } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
         const http: HttpJson = Object.keys(extra).length ? (req) => httpJson({ ...req, body: JSON.stringify({ ...(JSON.parse(req.body!) as object), ...extra }) }) : httpJson;
-        return await requestDeviceToken(http, accountOrigin, cert, dpop);
+        return await requestDeviceToken(http, accountOrigin, deviceId, dpop);
       } catch (e) {
         const code = (e as { code?: unknown }).code;
         throw new CloudPortError(typeof code === 'string' && (CODE.test(code) || code === 'response.shape') ? code : 'server.unknown');
@@ -177,29 +162,16 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (!isObj(b) || !int(b.amountKrw)) shape();
       return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },
-    async acctClaim(auth) {
-      const url = `${accountOrigin}/v1/acct-claim`;
-      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
-      if (!isObj(b) || !isObj(b.claim) || !str(b.sig, 128)) shape();
-      const c = (b as { claim: Record<string, unknown> }).claim;
-      if (!str(c.account_id, 128) || (c.email !== null && !str(c.email, 254)) || !str(c.aik_pub, 64) || !int(c.iat) || !int(c.exp)) shape();
-      return b as unknown as SignedAcctClaim;
-    },
     async enrollPhone(auth, x) {
       const url = `${accountOrigin}/v1/devices/enroll`;
       await call('POST', url, [200, 201], { headers: await authed(auth, 'POST', url), body: { deviceId: x.deviceId, role: x.role, platform: x.platform, name: x.name, Sx: x.Sx, Vx: x.Vx, roomId: x.roomId } });
-    },
-    async putDeviceList(auth, list) {
-      const url = `${accountOrigin}/v1/device-list`;
-      await call('PUT', url, [200], { headers: await authed(auth, 'PUT', url), body: { deviceList: list } });
     },
     async devices(auth) {
       const url = `${accountOrigin}/v1/devices`;
       return serverDevices(await call('GET', url, [200], { headers: await authed(auth, 'GET', url) }));
     },
-    async startPass(auth) {
-      const url = `${accountOrigin}/v1/pass/start`;
-      const b = await call('POST', url, [200], { ...(auth ? { headers: await authed(auth, 'POST', url) } : {}), body: {} });
+    async startPass() {
+      const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: {} });
       if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec)) shape();
       const r = b as { passId: string; url: string; expiresInSec: number };
       if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length))) shape();
@@ -266,6 +238,13 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const body = { appVersion: m.appVersion, note: m.note, ...(m.shot ? { shot: Buffer.from(m.shot).toString('base64') } : {}), ...(m.logs ? { logs: m.logs } : {}) };
       const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body });
       if (!isObj(b) || b.sent !== true) shape();
+    },
+    async stopDevice(auth, deviceId) {
+      if (!UUID4.test(deviceId)) throw new CloudPortError('request.param_rejected');
+      const url = `${accountOrigin}/v1/devices/${deviceId}/stop`;
+      const b = await call('POST', url, [202], { headers: await authed(auth, 'POST', url), body: {} });
+      if (!isObj(b) || !int(b.deleteAfter)) shape();
+      return { deleteAfter: (b as { deleteAfter: number }).deleteAfter };
     },
     async leaveDevice(auth) {
       const url = `${accountOrigin}/v1/devices/self/leave`;

@@ -4,12 +4,11 @@ import { createServer, request, type IncomingMessage } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { toQR } from 'toqr';
-import { TEST_ONLY_SEED_HEX } from './test-account-key.ts';
 import { WebSocket as WS } from 'ws';
 import {
-  AIK_PURPOSES, CAP, DesktopPairing, allowDevLanHosts, jcsBytes, DeviceTokenCache, ReceiveQueue, VD_PURPOSES, acceptDesktopSession, b64, b64url, certNotAfter, deviceAuthHeaders,
-  drainQueue, ed25519Keygen, hpkeOpen, initialDeviceList, issueCert, makeQBundle, qbundleWindow, relayQueue, requestDeviceToken, softNoiseStatic, softSigner,
-  uuid4, wsRelayClient, x25519Keygen, type DesktopKeys, type DeviceListJson, type HttpJson, type Link, type PairRecord, type WebSocketLike,
+  CAP, DesktopPairing, allowDevLanHosts, DeviceTokenCache, ReceiveQueue, VD_PURPOSES, acceptDesktopSession, b64, b64url, deviceAuthHeaders,
+  drainQueue, ed25519Keygen, hpkeOpen, makeQBundle, qbundleWindow, relayQueue, requestDeviceToken, softNoiseStatic, softSigner,
+  uuid4, wsRelayClient, x25519Keygen, type DesktopKeys, type HttpJson, type Link, type PairRecord, type WebSocketLike,
 } from '../../packages/remote/src/index.ts';
 import { MockMailSender } from '../../services/account/src/adapters.ts';
 import { startAccount } from '../../services/account/src/main.ts';
@@ -39,7 +38,7 @@ const account = await startAccount(
     SAX_SQLITE_FILE: join(OUT, 'stack-account.db'), TOKEN_SIGNING_SEED: tokenSeed, CODE_MAC_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: ORIGIN, WEBAUTHN_RP_ID: 'localhost',
     WEBAUTHN_ORIGINS: ORIGIN, BILLING_RETURN_URL: `${ORIGIN}/done`, PG_PROVIDER: 'mock', MAIL_PROVIDER: 'mock', INTERNAL_CALL_KEY: internal,
     STOP_HOOK_URLS: `http://127.0.0.1:${RELAY}`, RELAY_INTERNAL_URL: `http://127.0.0.1:${RELAY}`, LIMIT_ID_KEY: limitIdKey, PORT: String(ACCT), HOST: '127.0.0.1',
-    ACCT_CLAIM_SIGNING_KEY: TEST_ONLY_SEED_HEX,
+    PASS_PROVIDER: 'mock', PASS_CI_KEY: hex(),
   },
   { mail },
 );
@@ -140,18 +139,19 @@ log(`stack front on ${ORIGIN} (account + relay + dummy PC)`);
 
 const s = x25519Keygen();
 const vd = ed25519Keygen();
-const aik = ed25519Keygen();
 const kv = x25519Keygen();
-const keys: DesktopKeys = { noise: softNoiseStatic(s.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), aik: softSigner(aik.secretKey, AIK_PURPOSES), kvPublic: () => kv.publicKey };
+const keys: DesktopKeys = { noise: softNoiseStatic(s.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), kvPublic: () => kv.publicKey };
 const deviceId = uuid4();
-const email = 'owner@example.test';
-const code = expect(await call('POST', '/v1/auth/code', { body: { email } }), 200, 'POST /v1/auth/code');
-const session = expect(await call('POST', '/v1/auth/code/verify', { body: { loginId: code.loginId, code: mail.lastCode(email) } }), 200, 'POST /v1/auth/code/verify').session as string;
-const bearer = { authorization: `Bearer ${session}` };
-let deviceList: DeviceListJson = await initialDeviceList(keys.aik, { deviceId, role: 'desktop', noisePub: keys.noise.publicKey, signPub: keys.vd.publicKey, registeredAt: Date.now() - 30 * 86_400_000 });
-expect(await call('POST', '/v1/aik', { headers: bearer, body: { aikPub: b64(keys.aik.publicKey), deviceList, platform: 'macos', name: 'dummy PC' } }), 201, 'POST /v1/aik');
-const deskCert = await issueCert(keys.aik, { device_id: deviceId, role: 'desktop', Sx: keys.noise.publicKey, Vx: keys.vd.publicKey, not_after: certNotAfter() });
-const tokens = new DeviceTokenCache(() => requestDeviceToken(fetchJson, ORIGIN, deskCert, keys.vd));
+// 개발 스택의 mock PASS로 로그인하고(ADR-080 결정 1), 그 세션으로 이 더미 PC를 계정 기기 목록에 넣는다(결정 4).
+const pass = expect(await call('POST', '/v1/pass/start', { body: {} }), 200, 'POST /v1/pass/start');
+const txn = String(pass.url).slice(String(pass.url).lastIndexOf('/') + 1);
+const back = await fetch(`http://127.0.0.1:${ACCT}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: 'owner' }).toString() });
+if (back.status !== 200) throw new Error(`POST /v1/pass/return: ${back.status}`);
+const login = expect(await call('POST', '/v1/pass/redeem', { body: { passId: pass.passId } }), 200, 'POST /v1/pass/redeem');
+const accountId = login.accountId as string;
+const bearer = { authorization: `Bearer ${login.session as string}` };
+expect(await call('POST', '/v1/devices/enroll', { headers: bearer, body: { deviceId, role: 'desktop', platform: 'macos', name: 'dummy PC', Sx: b64(keys.noise.publicKey), Vx: b64(keys.vd.publicKey) } }), 201, 'POST /v1/devices/enroll');
+const tokens = new DeviceTokenCache(() => requestDeviceToken(fetchJson, ORIGIN, deviceId, keys.vd));
 await tokens.token();
 log('desktop device token ok');
 const dauth = async (htm: string, htu: string) => deviceAuthHeaders(await tokens.token(), keys.vd, htm, htu);
@@ -166,8 +166,7 @@ async function startPairing(): Promise<string> {
   if (pairing && qr && pairing.state === 'waiting_phone' && !pairing.expired) return qr;
   pairing?.cancel();
   const p = new DesktopPairing({
-    keys, deviceList, relayHost: HOST,
-    accountClaim: async () => b64(jcsBytes(expect(await call('GET', '/v1/acct-claim', { headers: await dauth('GET', `${ORIGIN}/v1/acct-claim`) }), 200, 'GET /v1/acct-claim'))),
+    keys, deviceId, accountId, relayHost: HOST,
     desktopName: '더미 PC',
     enrollPhone: async (ph) => {
       const r = await call('POST', '/v1/devices/enroll', {
@@ -176,10 +175,6 @@ async function startPairing(): Promise<string> {
       });
       if (r.status === 201 || r.status === 200) return void log(`POST /v1/devices/enroll (PC 대리 등록) ${r.status}`);
       throw new Error(`POST /v1/devices/enroll: ${r.status} ${JSON.stringify(r.body)}`);
-    },
-    publishDeviceList: async (l) => {
-      expect(await call('PUT', '/v1/device-list', { headers: await dauth('PUT', `${ORIGIN}/v1/device-list`), body: { deviceList: l } }), 200, 'PUT /v1/device-list');
-      deviceList = l;
     },
     registerMailbox: async (id, r, w) => {
       expect(await call('POST', '/v1/mailboxes', { headers: await dauth('POST', `${ORIGIN}/v1/mailboxes`), body: { mbxId: b64url(id), tokRead: b64url(r), tokWrite: b64url(w) } }), 201, 'POST /v1/mailboxes');
@@ -257,7 +252,7 @@ async function serve(rec: PairRecord, mbxId: Uint8Array, tok: { read: Uint8Array
       continue;
     }
     while (!link.closed) {
-      const sess = await acceptDesktopSession(link, { noise: keys.noise, pair: rec, hello: { appVersion: 'stack-pc', deviceListVersion: deviceList.listVersion, capabilities: [CAP.receipt, CAP.cash] }, persistTs: async () => {} });
+      const sess = await acceptDesktopSession(link, { noise: keys.noise, pair: rec, hello: { appVersion: 'stack-pc', capabilities: [CAP.receipt, CAP.cash] }, persistTs: async () => {} });
       if (!sess) continue;
       log('live session open');
       while (!sess.channel.closed) {

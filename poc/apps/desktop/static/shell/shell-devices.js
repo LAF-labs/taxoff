@@ -10,7 +10,6 @@ const ERR = {
   'account.last_desktop': LAST_PC,
   'account.device_limit': 'PC는 3대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요.',
-  'account.device_not_listed': '이 기기는 아직 연결을 마치지 않았어요. 잠시 뒤 다시 봐 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요.',
   run_active: '발급이 진행 중이라 지금은 끊을 수 없어요. 끝난 뒤에 해 주세요.',
   gesture_required: GESTURE_TEXT,
@@ -154,7 +153,7 @@ export function createDevices(ctx) {
     let act = null;
     if (d.self) {
       act = activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null;
-    } else if (d.listed && d.state !== 'pending') {
+    } else if (d.state !== 'pending') {
       act = btn('연결 끊기', () => set({ confirm: d.deviceId, pxConfirm: null, msg: null }), 'sx-btn-quiet', { 'data-act': 'device-unlink-open' });
     }
     if (px) attrs['data-px'] = px;

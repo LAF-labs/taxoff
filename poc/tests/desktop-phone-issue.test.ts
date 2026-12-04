@@ -358,7 +358,6 @@ describe('라이브 세션(phone-link + phone-session)', () => {
       joinMailbox: async (id, tok) => asRelayLink(await relay.joinMailbox(id, tok, 'desktop')),
       queue: () => emptyQueue() as never,
       receiver: () => phoneReceiver(async () => ({})),
-      deviceListVersion: () => 2,
       appVersion: 'test',
       capabilities: () => [CAP.receipt, ...SESSION_CAPS],
       session: phoneSession({ issue: x.p, copy: async () => ({ asOf: Date.now(), counterparties: copyCounterparties([CP], new Map()) }) }),

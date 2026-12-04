@@ -8,10 +8,7 @@ import { MessageChannel } from 'node:worker_threads';
 import { vaultDesktopKeys, VaultKeysError } from '../apps/desktop/src/remote-keys.ts';
 import { VaultClient } from '@sax/engine';
 import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
-import {
-  CTX, deviceAuthHeaders, ed25519Keygen, initialDeviceList, issueCert, makeCashEntry, makeQBundle, openXfer, qbundleWindow, sealXfer, softSigner,
-  ulid, verifyCert, verifyDeviceList, verifyQBundle, VM_PURPOSES, x25519Dh, x25519Public, type Xfer,
-} from '@sax/remote';
+import { CTX, deviceAuthHeaders, ed25519Keygen, makeCashEntry, makeQBundle, openXfer, qbundleWindow, sealXfer, softSigner, ulid, verifyQBundle, VM_PURPOSES, x25519Dh, x25519Public, type Xfer } from '@sax/remote';
 import { MemoryKeyStore, Vault } from '@sax/vault';
 
 async function vault() {
@@ -51,26 +48,10 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
       const pk = (await v.rpc('crypto.publicKeys')) as Record<string, Uint8Array>;
       assert.deepEqual(k.noise.publicKey, pk.noiseStatic);
       assert.deepEqual(k.vd.publicKey, pk.vd);
-      assert.deepEqual(k.aik.publicKey, pk.aik);
       assert.deepEqual(k.kvPublic(), pk.kv);
       assert.deepEqual(k.qdPublic, pk.qd);
       k.kvPublic().fill(0);
       assert.deepEqual(k.kvPublic(), pk.kv);
-    } finally {
-      await v.close();
-    }
-  });
-
-  it('AIK: 첫 기기 목록·인증서를 금고 AIK로 만들고 @sax/remote가 금고 공개키로 검증한다', async () => {
-    const v = await vault();
-    try {
-      const k = await vaultDesktopKeys(v.rpc);
-      const list = await initialDeviceList(k.aik, { deviceId: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', noisePub: k.noise.publicKey, signPub: k.vd.publicKey, registeredAt: NOW });
-      assert.equal(verifyDeviceList(list, k.aik.publicKey).ok, true);
-      assert.equal(verifyDeviceList(list, k.vd.publicKey).ok, false);
-      const cert = await issueCert(k.aik, { device_id: '0b6a3f7e-2c1d-4e5f-9a8b-7c6d5e4f3a2b', role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, Kx: k.kvPublic(), not_after: NOW + 86_400_000 });
-      assert.ok(verifyCert(cert, k.aik.publicKey, NOW));
-      assert.ok(v.calls.filter((c) => c === 'crypto.signAik').length >= 2);
     } finally {
       await v.close();
     }
@@ -128,8 +109,6 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
       const k = await vaultDesktopKeys(v.rpc);
       v.calls.length = 0;
       await assert.rejects(k.vd.sign('SAX-devlist-v1' as never, new Uint8Array(1)), /purpose_not_allowed/);
-      await assert.rejects(k.aik.sign('SAX-dpop-v1' as never, new Uint8Array(1)), /purpose_not_allowed/);
-      await assert.rejects(k.aik.sign('SAX-token-v1' as never, new Uint8Array(1)), /purpose_not_allowed/);
       await assert.rejects(k.vd.sign(CTX.dpop, new Uint8Array(65_537)), /bad_params/);
       await assert.rejects(k.vd.sign(CTX.dpop, 'x' as never), /bad_params/);
       await assert.rejects(k.noise.dh(new Uint8Array(31), CTX.pair), /bad_params/);
@@ -143,15 +122,12 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
   });
 
   it('금고가 엉뚱한 모양을 돌려주면 거부(fail-closed)', async () => {
-    const good = { noiseStatic: new Uint8Array(32), vd: new Uint8Array(32), qd: new Uint8Array(32), kv: new Uint8Array(32), aik: new Uint8Array(32) };
+    const good = { noiseStatic: new Uint8Array(32), vd: new Uint8Array(32), qd: new Uint8Array(32), kv: new Uint8Array(32) };
     await assert.rejects(vaultDesktopKeys(async () => null), VaultKeysError);
-    await assert.rejects(vaultDesktopKeys(async () => ({ ...good, aik: new Uint8Array(31) })), /bad_result/);
     await assert.rejects(vaultDesktopKeys(async () => ({ ...good, vd: 'x' })), /bad_result/);
     let reply: unknown = { sig: new Uint8Array(63) };
     const k = await vaultDesktopKeys(async (m) => (m === 'crypto.publicKeys' ? good : reply));
     await assert.rejects(k.vd.sign(CTX.dpop, new Uint8Array(1)), /bad_result/);
-    reply = { signature: new Uint8Array(64) };
-    await assert.rejects(k.aik.sign(CTX.devlist, new Uint8Array(1)), /bad_result/);
     reply = { shared: new Uint8Array(16) };
     await assert.rejects(k.noise.dh(new Uint8Array(32).fill(9), CTX.pair), /bad_result/);
     reply = { pt: 'plain' };
@@ -163,7 +139,7 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
   it('어댑터 소스: 금고 control rpc만 부른다(키 바이트·전역 fetch·파일 없음)', async () => {
     const src = await fs.readFile(path.resolve(import.meta.dirname, '../apps/desktop/src/remote-keys.ts'), 'utf8');
     const methods = [...src.matchAll(/control\('([a-zA-Z.]+)'/g)].map((m) => m[1]).sort();
-    assert.deepEqual([...new Set(methods)], ['crypto.hpkeOpen', 'crypto.noiseDH', 'crypto.publicKeys', 'crypto.signAik', 'crypto.signVd']);
+    assert.deepEqual([...new Set(methods)], ['crypto.hpkeOpen', 'crypto.noiseDH', 'crypto.publicKeys', 'crypto.signVd']);
     assert.doesNotMatch(src, /\bfetch\(|node:fs|writeFile|secretKey|privateKey/);
     assert.match(src, /vaultDesktopKeys satisfies VaultKeysFactory/);
   });

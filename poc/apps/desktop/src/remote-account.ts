@@ -1,39 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {
-  b64,
-  certNotAfter,
-  DeviceTokenCache,
-  deviceAuthHeaders,
-  fromB64,
-  initialDeviceList,
-  issueCert,
-  jcsBytes,
-  verifyAcctClaim,
-  verifyCert,
-  verifyDeviceList,
-  type DesktopKeys,
-  type DeviceListJson,
-  type SignedCert,
-} from '@sax/remote';
-import type { AccountClient, DeviceAuth } from './remote-ports.ts';
+import { b64, DeviceTokenCache, deviceAuthHeaders, fromB64, type DesktopKeys } from '@sax/remote';
+import type { AccountClient, DeviceAuth, ServerDevice } from './remote-ports.ts';
 
 export const GATEWAY_SCOPES: readonly string[] = Object.freeze(['gateway']);
 
-export const CERT_RENEW_MS = 14 * 86_400_000;
-const FILE_VERSION = 1;
+/** 2: 기기 목록을 계정 서비스가 정한다(ADR-080 결정 4). 1(AIK 인증서와 기기 목록)은 읽지 않아 PASS로 다시 등록한다. */
+const FILE_VERSION = 2;
 
 export interface RemoteIdentity {
-  v: 1;
+  v: 2;
   accountId: string;
   deviceId: string;
-  aikPub: string;
   Sd: string;
   Vd: string;
-  cert: SignedCert;
-  deviceList: DeviceListJson;
   enrolledAt: number;
+  /** 마지막으로 받은 계정 기기 목록의 활성 PC와 폰 수. 발급 잠금과 화면에 쓴다. */
+  desktops: number;
+  phones: number;
 }
 
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -46,16 +31,13 @@ const key32 = (s: unknown) => {
   }
 };
 
-export function checkIdentity(v: unknown, now = Date.now()): RemoteIdentity | null {
+const count = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 64;
+
+export function checkIdentity(v: unknown): RemoteIdentity | null {
   const i = v as Partial<RemoteIdentity> | null;
   if (!i || typeof i !== 'object' || i.v !== FILE_VERSION) return null;
   if (typeof i.accountId !== 'string' || !ACCOUNT_ID.test(i.accountId) || typeof i.deviceId !== 'string' || !UUID4.test(i.deviceId)) return null;
-  if (!key32(i.aikPub) || !key32(i.Sd) || !key32(i.Vd) || !Number.isSafeInteger(i.enrolledAt) || !i.cert || !i.deviceList) return null;
-  const aik = fromB64(i.aikPub!);
-  const c = verifyCert(i.cert, aik, Math.min(now, i.cert.cert?.not_after - 1));
-  if (!c || c.device_id !== i.deviceId || c.role !== 'desktop' || b64(c.Sx) !== i.Sd || b64(c.Vx) !== i.Vd) return null;
-  const l = verifyDeviceList(i.deviceList, aik);
-  if (!l.ok || !l.devices.some((d) => d.deviceId === i.deviceId && d.role === 'desktop')) return null;
+  if (!key32(i.Sd) || !key32(i.Vd) || !Number.isSafeInteger(i.enrolledAt) || !count(i.desktops) || !count(i.phones)) return null;
   return i as RemoteIdentity;
 }
 
@@ -64,7 +46,7 @@ export class RemoteIdentityFile {
   constructor(dir: string) {
     this.file = path.join(dir, 'remote-identity.json');
   }
-  async load(now = Date.now()): Promise<RemoteIdentity | null> {
+  async load(): Promise<RemoteIdentity | null> {
     let raw: string;
     try {
       raw = await fs.readFile(this.file, 'utf8');
@@ -72,7 +54,7 @@ export class RemoteIdentityFile {
       return null;
     }
     try {
-      return checkIdentity(JSON.parse(raw), now);
+      return checkIdentity(JSON.parse(raw));
     } catch {
       return null;
     }
@@ -129,11 +111,11 @@ export class DesktopAccount {
   }
 
   async init(): Promise<AccountView> {
-    const id = await this.#o.identity.load(this.#now());
+    const id = await this.#o.identity.load();
     if (id) {
       try {
         const k = await this.#o.keys();
-        if (b64(k.aik.publicKey) === id.aikPub && b64(k.noise.publicKey) === id.Sd && b64(k.vd.publicKey) === id.Vd) this.#id = id;
+        if (b64(k.noise.publicKey) === id.Sd && b64(k.vd.publicKey) === id.Vd) this.#id = id;
         else this.#log('main.account_identity', { result: 'key_mismatch' });
       } catch (e) {
         this.#log('main.account_identity', { result: codeOf(e) });
@@ -144,7 +126,7 @@ export class DesktopAccount {
 
   view(): AccountView {
     if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0 };
-    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.deviceList.entries.filter((e) => e.entry.role === 'mobile').length, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
+    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.phones, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
     if (this.#working) return { step: 'working', error: null, phones: 0 };
     return { step: 'signed_out', error: this.#error, phones: 0 };
   }
@@ -153,7 +135,7 @@ export class DesktopAccount {
     return this.#id;
   }
 
-  /** PASS로 확인한 계정에 이 PC를 등록한다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다. */
+  /** 방금 PASS로 확인한 세션으로 이 PC를 계정 기기 목록에 넣는다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다. */
   async signIn(session: string, accountId: string): Promise<AccountView> {
     const client = this.#need();
     this.#error = null;
@@ -210,26 +192,11 @@ export class DesktopAccount {
 
   async #enroll(client: AccountClient, session: string, accountId: string): Promise<RemoteIdentity> {
     const k = await this.#o.keys();
-    const now = this.#now();
-    const aikPub = b64(k.aik.publicKey);
     const Sd = b64(k.noise.publicKey);
     const Vd = b64(k.vd.publicKey);
-    const cur = await client.deviceList(session);
-    let deviceId: string;
-    let list: DeviceListJson;
-    if (cur.aikPub) {
-      const mine = cur.aikPub === aikPub && cur.deviceList && verifyDeviceList(cur.deviceList, k.aik.publicKey).ok ? cur.deviceList.entries.find((e) => e.entry.role === 'desktop' && e.entry.Sx === Sd && e.entry.Vx === Vd) : undefined;
-      if (!mine || !cur.deviceList) throw Object.assign(new Error('pinned'), { code: 'account.aik_already_pinned' });
-      deviceId = mine.entry.device_id;
-      list = cur.deviceList;
-    } else {
-      deviceId = randomUUID();
-      list = await initialDeviceList(k.aik, { deviceId, role: 'desktop', noisePub: k.noise.publicKey, signPub: k.vd.publicKey, registeredAt: now });
-      const r = await client.pinFirstDesktop(session, { aikPub, deviceList: list, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40) });
-      if (r.deviceId !== deviceId) throw Object.assign(new Error('device'), { code: 'account.bad_response' });
-    }
-    const cert = await issueCert(k.aik, { device_id: deviceId, role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, not_after: certNotAfter(now) });
-    const id: RemoteIdentity = { v: 1, accountId, deviceId, aikPub, Sd, Vd, cert, deviceList: list, enrolledAt: now };
+    const deviceId = randomUUID();
+    await client.enrollDesktop(session, { deviceId, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40), Sx: Sd, Vx: Vd });
+    const id: RemoteIdentity = { v: 2, accountId, deviceId, Sd, Vd, enrolledAt: this.#now(), desktops: 1, phones: 0 };
     await this.#o.identity.save(id);
     return id;
   }
@@ -253,19 +220,19 @@ export class DeviceSession {
     this.#file = file;
     this.#id = id;
     this.#now = now;
-    this.#cache = new DeviceTokenCache(async () => this.#client.deviceToken(await this.#cert(), (await this.#keys()).vd, undefined, await model()), now);
+    this.#cache = new DeviceTokenCache(async () => this.#client.deviceToken(this.#id.deviceId, (await this.#keys()).vd, undefined, await model()), now);
     this.#gwCache = new DeviceTokenCache(async () => {
-      const t = await this.#client.deviceToken(await this.#cert(), (await this.#keys()).vd, GATEWAY_SCOPES);
+      const t = await this.#client.deviceToken(this.#id.deviceId, (await this.#keys()).vd, GATEWAY_SCOPES);
       if (t.scopes.length !== GATEWAY_SCOPES.length || t.scopes.some((s, i) => s !== GATEWAY_SCOPES[i])) throw Object.assign(new Error('scope'), { code: 'account.scope_unavailable' });
       return t;
     }, now);
   }
 
-  get deviceList(): DeviceListJson {
-    return this.#id.deviceList;
+  get accountId(): string {
+    return this.#id.accountId;
   }
-  get aikPub(): string {
-    return this.#id.aikPub;
+  get desktops(): number {
+    return this.#id.desktops;
   }
 
   get deviceId(): string {
@@ -287,15 +254,6 @@ export class DeviceSession {
     this.#gwCache.clear();
   }
 
-  async acctClaimField(): Promise<string> {
-    const sc = await this.#client.acctClaim(this.auth);
-    if (!sc || typeof sc !== 'object' || sc.claim?.aik_pub !== this.#id.aikPub) throw Object.assign(new Error('claim'), { code: 'account.bad_response' });
-    const field = b64(jcsBytes(sc));
-    const shape = verifyAcctClaim(field, { accountKeys: [], aikPub: fromB64(this.#id.aikPub), now: this.#now() });
-    if (!shape.ok && shape.reason === 'shape') throw Object.assign(new Error('claim'), { code: 'account.bad_response' });
-    return field;
-  }
-
   async deletion(): Promise<{ deleteAfter: number | null }> {
     return this.#retry(() => this.#client.accountDeletion(this.auth));
   }
@@ -315,20 +273,14 @@ export class DeviceSession {
     }
   }
 
-  async setDeviceList(list: DeviceListJson): Promise<void> {
-    this.#id = { ...this.#id, deviceList: list };
+  /** 계정 기기 목록에서 활성 PC와 폰 수를 적는다. */
+  async setCounts(rows: readonly ServerDevice[]): Promise<void> {
+    const n = (role: ServerDevice['role']) => rows.filter((d) => d.role === role && d.state === 'active').length;
+    const desktops = n('desktop');
+    const phones = n('mobile');
+    if (desktops === this.#id.desktops && phones === this.#id.phones) return;
+    this.#id = { ...this.#id, desktops, phones };
     await this.#file.save(this.#id);
     this.#onChange(this.#id);
-  }
-
-  async #cert(): Promise<SignedCert> {
-    const now = this.#now();
-    if (this.#id.cert.cert.not_after - CERT_RENEW_MS > now) return this.#id.cert;
-    const k = await this.#keys();
-    const cert = await issueCert(k.aik, { device_id: this.#id.deviceId, role: 'desktop', Sx: k.noise.publicKey, Vx: k.vd.publicKey, not_after: certNotAfter(now) });
-    this.#id = { ...this.#id, cert };
-    await this.#file.save(this.#id);
-    this.#onChange(this.#id);
-    return cert;
   }
 }

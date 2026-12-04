@@ -1,4 +1,4 @@
-import { AIK_PURPOSES, CTX, VD_PURPOSES, type AikPurpose, type DesktopKeys, type HpkeOpenFn, type NoiseCtx, type VdPurpose } from '@sax/remote';
+import { CTX, VD_PURPOSES, type DesktopKeys, type HpkeOpenFn, type NoiseCtx, type VdPurpose } from '@sax/remote';
 import { CRYPTO_MSG_MAX, type VaultPublicKeys } from '@sax/vault';
 import type { VaultKeysFactory } from './remote-ports.ts';
 
@@ -38,7 +38,6 @@ export async function vaultDesktopKeys(control: VaultControl): Promise<VaultDesk
   if (!pk || typeof pk !== 'object') throw new VaultKeysError('vault.bad_result');
   const noisePub = bytes32(pk.noiseStatic);
   const vdPub = bytes32(pk.vd);
-  const aikPub = bytes32(pk.aik);
   const kvPub = bytes32(pk.kv);
   const qdPub = bytes32(pk.qd);
   return {
@@ -56,15 +55,6 @@ export async function vaultDesktopKeys(control: VaultControl): Promise<VaultDesk
       async sign(purpose: VdPurpose, msg) {
         if (!VD_PURPOSES.includes(purpose)) throw new VaultKeysError('purpose_not_allowed');
         const sig = field(await control('crypto.signVd', { purpose, msg: msgOk(msg) }), 'sig');
-        if (sig.length !== 64) throw new VaultKeysError('vault.bad_result');
-        return sig;
-      },
-    },
-    aik: {
-      publicKey: aikPub,
-      async sign(purpose: AikPurpose, msg) {
-        if (!AIK_PURPOSES.includes(purpose)) throw new VaultKeysError('purpose_not_allowed');
-        const sig = field(await control('crypto.signAik', { purpose, msg: msgOk(msg) }), 'sig');
         if (sig.length !== 64) throw new VaultKeysError('vault.bad_result');
         return sig;
       },

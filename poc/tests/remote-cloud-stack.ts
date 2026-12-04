@@ -4,7 +4,7 @@ import { createServer, request, type IncomingMessage, type Server } from 'node:h
 import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { acctClaimPublicKey, MockMailSender } from '../services/account/src/index.ts';
+import { MockMailSender } from '../services/account/src/index.ts';
 import { startAccount } from '../services/account/src/main.ts';
 import { startRelay } from '../services/relay/src/main.ts';
 import { ed25519Private, ed25519RawPublic } from '../services/shared/src/index.ts';
@@ -12,7 +12,6 @@ import { ed25519Private, ed25519RawPublic } from '../services/shared/src/index.t
 export interface CloudStack {
   host: string;
   mail: MockMailSender;
-  claimPub: string;
   close(): Promise<void>;
 }
 
@@ -65,13 +64,12 @@ export async function startCloudStack(): Promise<CloudStack> {
   const tokenSeed = hex();
   const internal = hex();
   const limitIdKey = hex();
-  const claimSeed = hex();
   const mail = new MockMailSender();
   const account = await startAccount(
     {
-      SAX_SQLITE_FILE: path.join(dir, 'account.db'), TOKEN_SIGNING_SEED: tokenSeed, CODE_MAC_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: origin, WEBAUTHN_RP_ID: 'localhost',
+      SAX_SQLITE_FILE: path.join(dir, 'account.db'), TOKEN_SIGNING_SEED: tokenSeed, ACCOUNT_PUBLIC_ORIGIN: origin, WEBAUTHN_RP_ID: 'localhost',
       WEBAUTHN_ORIGINS: origin, BILLING_RETURN_URL: `${origin}/done`, PG_PROVIDER: 'mock', MAIL_PROVIDER: 'mock', PASS_PROVIDER: 'mock', PASS_CI_KEY: hex(), INTERNAL_CALL_KEY: internal,
-      ACCT_CLAIM_SIGNING_KEY: claimSeed, KEY_ESCROW_KEY: hex(), LIMIT_ID_KEY: limitIdKey, PORT: String(acctPort), HOST: '127.0.0.1',
+      LIMIT_ID_KEY: limitIdKey, PORT: String(acctPort), HOST: '127.0.0.1',
       RELAY_INTERNAL_URL: `http://127.0.0.1:${relayPort}`, STOP_HOOK_URLS: `http://127.0.0.1:${relayPort}`,
     },
     { mail },
@@ -84,7 +82,6 @@ export async function startCloudStack(): Promise<CloudStack> {
   return {
     host,
     mail,
-    claimPub: acctClaimPublicKey(claimSeed),
     close: async () => {
       front.closeAllConnections();
       front.close();

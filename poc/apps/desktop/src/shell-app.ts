@@ -1567,14 +1567,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       desktopName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
       log: (n, d) => log.event(n, d),
       onView: pairPush,
-      resyncDevices: () => reconcileDevices(),
       knownPhone: (id) => !!phones()?.list().some((x) => x.deviceId === id),
       onPaired: (r) => {
         pairedThisRun.push(r);
         const link = phones();
         if (!link) log.event('main.phone_link', { step: 'add', result: account.device() ? 'no_cloud' : 'signed_out' });
         void link?.add(r).catch((e: Error) => log.event('main.phone_link', { step: 'add', result: e.message.slice(0, 40) }));
-        send({ type: 'account', account: account.view() });
+        void reconcileDevices();
       },
     });
     return pairHost;
@@ -1724,7 +1723,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         await booted;
         await phoneIssueOf().handle(pairId, { send: () => undefined }, body);
       },
-      deviceListVersion: () => account.device()?.deviceList.listVersion ?? 0,
       appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()),
       // 수정 발급 패키지가 없으면 폰에 amend.v1을 알리지 않는다(폰에 [고치기]와 수정 카드가 뜨지 않는다)
       capabilities: () => [...DESKTOP_CAPS, ...SESSION_CAPS.filter((c) => c !== CAP.amend || amendReady()), ...APPROVE_CAPS],
@@ -1775,7 +1773,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (deviceMgr ??= new DeviceManager({
       client,
       session: () => account.device(),
-      aik: async () => (await keysOf()).aik,
       dropPhone: async (id) => {
         await phones()?.removeDevice(id);
       },
@@ -1784,9 +1781,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const reconcileDevices = async (): Promise<void> => {
     try {
-      if ((await devicesOf().reconcile()) > 0) {
-        send({ type: 'account', account: account.view() });
-              }
+      await devicesOf().reconcile();
+      send({ type: 'account', account: account.view() });
     } catch (e) {
       log.event('main.device_sync', { result: typeof (e as { code?: unknown }).code === 'string' ? ((e as { code: string }).code) : 'skipped' });
     }
@@ -2616,8 +2612,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await accountInit();
       const client = accountClient;
       if (!client) throw new Error('account_unavailable');
-      const legacy = !profileOwner(dataRoot) ? account.device() : null;
-      const c = await runPass({ client, open: passWindow, log: (n, d) => log.event(n, d), ...(legacy ? { device: legacy.auth } : {}) });
+      const c = await runPass({ client, open: passWindow, log: (n, d) => log.event(n, d) });
       if (!c) return { result: 'closed' as const, account: account.view(), lock: lockHost.view() };
       const result = await admit(c);
       return { result, account: account.view(), lock: lockHost.view() };
@@ -2693,7 +2688,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.open': async () => {
       needGesture(3_000);
       await accountInit();
-      await reconcileDevices();
       return pairing().start();
     },
     'pair.view': async () => pairHost?.view() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
@@ -2704,7 +2698,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.retry': async () => {
       needGesture(3_000);
       await accountInit();
-      await reconcileDevices();
       const h = pairing();
       h.cancel();
       return h.start();

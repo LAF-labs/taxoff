@@ -15,20 +15,18 @@ export const CLOUD_FEEDBACK_MAX_BODY = 2_400_000;
 
 const ID22 = '[A-Za-z0-9_-]{22}';
 const ID43 = '[A-Za-z0-9_-]{43}';
+const UUID4 = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 
 export type CloudMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** HTTP 경로(서버 정본: services/account/API.md, services/relay/API.md). 이름은 감사 기록에 쓴다(경로의 ID를 남기지 않는다). */
 export const CLOUD_ROUTES: ReadonlyArray<{ name: string; method: CloudMethod; path: RegExp; maxBytes?: number; maxBody?: number }> = [
   { name: 'auth.logout', method: 'POST', path: /^\/v1\/auth\/logout$/ },
-  { name: 'deviceList.get', method: 'GET', path: /^\/v1\/device-list$/ },
-  { name: 'deviceList.put', method: 'PUT', path: /^\/v1\/device-list$/ },
-  { name: 'aik.pin', method: 'POST', path: /^\/v1\/aik$/ },
   { name: 'deviceTokens', method: 'POST', path: /^\/v1\/device-tokens$/ },
-  { name: 'acctClaim', method: 'GET', path: /^\/v1\/acct-claim$/ },
   { name: 'devices.enroll', method: 'POST', path: /^\/v1\/devices\/enroll$/ },
   { name: 'devices.list', method: 'GET', path: /^\/v1\/devices$/ },
   { name: 'devices.leave', method: 'POST', path: /^\/v1\/devices\/self\/leave$/ },
+  { name: 'devices.stop', method: 'POST', path: new RegExp(`^/v1/devices/${UUID4}/stop$`) },
   { name: 'pass.start', method: 'POST', path: /^\/v1\/pass\/start$/ },
   { name: 'pass.redeem', method: 'POST', path: /^\/v1\/pass\/redeem$/ },
   { name: 'unlockPass.share', method: 'PUT', path: /^\/v1\/unlock-pass\/share$/ },

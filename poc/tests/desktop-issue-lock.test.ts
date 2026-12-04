@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { VD_PURPOSES, addDevice, ed25519Keygen, initialDeviceList, softSigner, AIK_PURPOSES, uuid4, x25519Keygen, type DeviceListJson } from '../packages/remote/src/index.ts';
 import { ISSUE_LOCK_MAX_HOLD_MS, ISSUE_LOCK_RENEW_MS, IssueLockHost, isIssueLockMessage, issueLockNeeded, issueLockResponder, type IssueLockDevice, type IssueLockResult } from '../apps/desktop/src/issue-lock-host.ts';
 import { portIssueLock } from '../packages/engine/src/issue-lock.ts';
 import type { PortLike } from '../packages/platform/src/index.ts';
@@ -11,11 +10,9 @@ const fail = (code: string): never => {
   throw Object.assign(new Error(code), { code });
 };
 
-async function lists(): Promise<{ one: DeviceListJson; two: DeviceListJson; onePhone: DeviceListJson }> {
-  const aik = softSigner(ed25519Keygen().secretKey, AIK_PURPOSES);
-  const dev = (role: 'desktop' | 'mobile') => ({ deviceId: uuid4(), role, noisePub: x25519Keygen().publicKey, signPub: softSigner(ed25519Keygen().secretKey, VD_PURPOSES).publicKey, registeredAt: 1 });
-  const one = await initialDeviceList(aik, dev('desktop'));
-  return { one, two: await addDevice(aik, one, dev('desktop')), onePhone: await addDevice(aik, one, dev('mobile')) };
+/** 계정의 활성 PC 수: PC 하나, PC 하나와 폰 하나, PC 둘. */
+async function lists(): Promise<{ one: number; two: number; onePhone: number }> {
+  return { one: 1, two: 2, onePhone: 1 };
 }
 
 function server() {
@@ -49,7 +46,7 @@ function server() {
   return { st, client };
 }
 
-function mk(list: DeviceListJson | null, o: { client?: ReturnType<typeof server>['client'] | null } = {}) {
+function mk(list: number | null, o: { client?: ReturnType<typeof server>['client'] | null } = {}) {
   const srv = server();
   let now = 1_000_000;
   const ticks: Array<() => void> = [];
@@ -61,7 +58,7 @@ function mk(list: DeviceListJson | null, o: { client?: ReturnType<typeof server>
     client: o.client === undefined ? srv.client : o.client,
     device: async (): Promise<IssueLockDevice | null> => {
       if (dev.throws) throw new Error('identity');
-      return dev.list ? { deviceId: 'd1', deviceList: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
+      return dev.list ? { deviceId: 'd1', desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
     },
     now: () => now,
     timers: { every: (ms, fn) => (assert.equal(ms, ISSUE_LOCK_RENEW_MS), ticks.push(fn), () => void (stops++, ticks.splice(ticks.indexOf(fn), 1))) },
