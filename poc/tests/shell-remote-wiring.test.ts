@@ -14,7 +14,6 @@ import { softDesktopKeys } from './remote-dev-stack.ts';
 import { decodeQrDataUrl } from './remote-qr-decode.ts';
 import { mockPhone, until } from './remote-support.ts';
 
-const EMAIL = 'owner@gyeonbon-test.example';
 
 describe('제품 배선: 어느 클라우드에 붙는가', () => {
   it('기본은 운영(tax.laf-co.com). 금고 키는 vaultDesktopKeys', () => {
