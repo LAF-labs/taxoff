@@ -7,6 +7,7 @@ export * from './bundle/catalog.ts';
 export * from './bundle/allowlist.ts';
 export * from './normalize.ts';
 export * from './profiles.ts';
+export * from './features.ts';
 export * from './toolsets.ts';
 export * from './chat-agent.ts';
 export * from './chat-phone.ts';

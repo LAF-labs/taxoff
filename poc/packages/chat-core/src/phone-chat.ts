@@ -19,12 +19,12 @@ import {
   type ChatPhoneToolName,
   type PhoneCopyState,
   type PhoneReplyKind,
-  type PhoneScreen,
   type PhoneToolStatus,
   type SlotField,
   type ToolNeed,
   type Vat,
 } from './tables.ts';
+import { type PhoneScreen } from './features.ts';
 import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';

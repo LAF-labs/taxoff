@@ -1,5 +1,6 @@
 import { wasMinted, type RedactedText } from '@sax/redaction';
-import { CHAT_PHONE_TOOLS, DATE_MONTH_MIN, PHONE_SCREENS, type ChatPhoneToolName } from './tables.ts';
+import { PHONE_SCREENS } from './features.ts';
+import { CHAT_PHONE_TOOLS, DATE_MONTH_MIN, type ChatPhoneToolName } from './tables.ts';
 import { CHAT_ROUTE_BUNDLE, routeAnswersOf, type RouteAnswer } from './turn.ts';
 
 export type PhoneChatErrorCode =
