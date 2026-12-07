@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { configure, TextWriter, Uint8ArrayReader, ZipReader } from '@zip.js/zip.js';
 import officeCrypto from 'officecrypto-tool';
-import { BundleRepo, ColumnCipher, deriveColumnKey, DocumentRepo, openDatabase, ProfileRepo, syntheticBizNo, type BundleEntry, type Db } from '@sax/db';
+import { type BundleEntry, BundleRepo, ColumnCipher, type Db, deriveColumnKey, DocumentRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import { attachDocType, BundleService, coversMonth, PcFileIntake, settlementSummary, type SettlementSummary } from '../src/index.ts';
 
 configure({ useWebWorkers: false });
@@ -42,8 +42,8 @@ before(async () => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-settle-'));
   const key = new Uint8Array(randomBytes(32));
   db = openDatabase(path.join(dir, 'db.sqlite'), key);
-  pc = new PcFileIntake(db, { vaultDir: path.join(dir, 'vault'), now: () => NOW });
-  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { exportDir: path.join(dir, 'exports'), now: () => NOW });
+  pc = new PcFileIntake(db, { files: new FileCipher(new Uint8Array(32)), vaultDir: path.join(dir, 'vault'), now: () => NOW });
+  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports'), now: () => NOW });
   profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '가게', bizNo: syntheticBizNo(61), corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   await svc.handle('bundle.ensureItems', { profileId, industries: ['restaurant', 'online_seller'] });
 });

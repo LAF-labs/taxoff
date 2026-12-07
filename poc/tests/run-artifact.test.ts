@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BizVerifier, connectRunBrowser, DataService, fixturePortal, recordRunInputs, RunService, runHistory, VaultPdfPort, type GatePortMessage, type GateRequest, type IrPackage, type PdfVault, type RunEvent } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
-import { ColumnCipher, openDatabase, ValidationError, type Db } from '@sax/db';
+import { ColumnCipher, FileCipher, openDatabase, ValidationError, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -23,7 +23,7 @@ async function tmp(prefix: string): Promise<string> {
 }
 function openData(dir: string, key: Uint8Array): { db: Db; data: DataService } {
   const db = openDatabase(path.join(dir, 'db.sqlite'), key);
-  return { db, data: new DataService(db, new BizVerifier(new Egress()), { vaultDir: path.join(dir, 'vault') }) };
+  return { db, data: new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(dir, 'vault') }) };
 }
 const business = (data: DataService) =>
   data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
@@ -48,13 +48,13 @@ describe('DocumentService.importRunArtifact(실행 산출물)', () => {
     assert.equal(v.needsUser, false);
     assert.equal(v.expiresOn, null);
     assert.match(v.issuedOn ?? '', /^\d{4}-\d{2}-\d{2}$/);
-    const file = await data.documents.filePath(v.id);
-    assert.match(path.basename(file), /^전자세금계산서_\d{8}(_\d+)?\.pdf$/, '파일 이름은 서류명_날짜, 거래처·승인번호가 없다(V-23, 대표 11-25)');
+    const file = (await data.documents.read(v.id)).name;
+    assert.match(file, /^전자세금계산서_\d{8}(_\d+)?\.pdf$/, '파일 이름은 서류명_날짜, 거래처·승인번호가 없다(V-23, 대표 11-25)');
     db.close();
     ({ db, data } = openData(dir, key));
     const list = data.documents.list();
     assert.deepEqual(list.map((d) => [d.id, d.docType, d.source]), [[v.id, 'tax_invoice', 'app']]);
-    assert.deepEqual(await fs.readFile(await data.documents.filePath(v.id)), Buffer.from(PDF));
+    assert.deepEqual((await data.documents.read(v.id)).bytes, PDF);
     const row = db.prepare('SELECT run_id FROM documents WHERE id = ?').get(v.id) as { run_id: string };
     assert.equal(row.run_id, 'run-1', '실행과 잇는다');
     assert.equal((await data.documents.importRunArtifact(PDF, { runId: 'run-1', docType: 'tax_invoice' })).duplicate, true);
@@ -82,7 +82,7 @@ describe('VaultPdfPort.store(artifact)', () => {
       business(data);
       const open = t.mock.method(fs, 'open');
       const doc = await data.documents.importRunArtifact(PDF, { runId: 'cert-run', docType: 'national_tax_cert' });
-      assert.deepEqual(await fs.readFile(await data.documents.filePath(doc.id)), Buffer.from(PDF));
+      assert.deepEqual((await data.documents.read(doc.id)).bytes, PDF);
       assert.equal(open.mock.calls.some(({ arguments: [file, flags] }) => file === path.join(dir, 'vault') && flags === 'r'), process.platform !== 'win32');
     } finally {
       db.close();

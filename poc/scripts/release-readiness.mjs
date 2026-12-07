@@ -30,6 +30,7 @@ function readinessBlockers(f) {
   if (!f.publisherName) blockers.push({ code: 'publisher_dn_unset', detail: 'app-identity.json publisherName(서명 주체 CN, 출시 전 고정)' });
   if (f.devOnly.length) blockers.push({ code: 'dev_only_code_included', detail: 'ADR-035 W-7: 진입점이 데모·e2e·가짜 포털 코드에 닿는다', files: f.devOnly });
   if (f.outside.length) blockers.push({ code: 'runtime_reads_outside_app', detail: '설치본에 없는 저장소 경로를 런타임에 읽는다(ADR-028 결정 7 tokens.gen.ts)', files: f.outside });
+  if (!f.codefPinned) blockers.push({ code: 'codef_key_unpinned', detail: 'packages/engine/src/codef/pin.ts CODEF_PIN이 비었다. 운영 게이트웨이의 CODEF_ENV, CODEF_PUBLIC_KEY 값을 넣는다(ADR-081)' });
   if (f.testBuild) blockers.push({ code: 'test_build', detail: '실계정 시험 빌드(--test-build): 업데이트 투명성 확인을 끌 수 있어 배포본이 아니다' });
   if (!windowsRunVerified(f.winReport)) blockers.push({ code: 'windows_run_unverified', detail: 'Windows 실기기 설치·첫 실행 통과 없음(poc/reports/WIN-REALDEVICE.md 요약 표 `설치·첫 실행` ✅)' });
   return blockers;

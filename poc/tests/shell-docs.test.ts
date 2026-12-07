@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { FileCipher, formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService, type DocumentView } from '@sax/engine';
 import { Egress } from '@sax/net';
 import { engineDocsProvider, toShellDoc, type Importer } from '../apps/desktop/src/shell-docs.ts';
@@ -29,7 +29,7 @@ describe('셸 문서함 공급자', () => {
   beforeEach(async () => {
     root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sax-shell-docs-test-'));
     db = openDatabase(path.join(root, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    svc = new DataService(db, new BizVerifier(new Egress()), { vaultDir: path.join(root, 'vault'), now: () => NOW });
+    svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(root, 'vault'), now: () => NOW });
     await rpc('profile.upsert', { kind: 'business', displayName: '가나다컴퍼니', bizNo: MINE });
   });
   afterEach(async () => {
@@ -37,7 +37,7 @@ describe('셸 문서함 공급자', () => {
     await fsp.rm(root, { recursive: true, force: true });
   });
 
-  it('엔진(DataService): 내 사업장 서류를 보관함에 넣고 셸 서류로 준다. 파일 경로는 filePath로만', async () => {
+  it('엔진(DataService): 내 사업장 서류를 봉해서 보관함에 넣고 셸 서류로 준다. 내용은 read로만', async () => {
     const p = engineDocsProvider(rpc, fakeImporter(tax(MINE)));
     const r = await p.importPdf({});
     const d = r?.status === 'imported' ? r.doc! : null;
@@ -46,10 +46,13 @@ describe('셸 문서함 공급자', () => {
     assert.equal(JSON.stringify(d).includes(root), false, '셸 서류에 보관함 경로가 없다');
     assert.equal((await p.list()).length, 1);
     const files = await fsp.readdir(path.join(root, 'vault'));
-    assert.equal(await p.filePath(d!.id), path.join(root, 'vault', files[0]!));
-    await assert.rejects(p.filePath('nope'), /not_found/);
+    const kept = await p.read(d!.id);
+    assert.equal(kept.name, files[0]);
+    assert.equal(new TextDecoder().decode(kept.bytes.subarray(0, 8)), '%PDF-1.7');
+    assert.ok(FileCipher.isSealed(await fsp.readFile(path.join(root, 'vault', files[0]!))));
+    await assert.rejects(p.read('nope'), /not_found/);
     await fsp.rm(path.join(root, 'vault', files[0]!));
-    await assert.rejects(p.filePath(d!.id), /file_missing/);
+    await assert.rejects(p.read(d!.id), /file_missing/);
   });
 
   it('엔진(DataService): 다른 사업자 서류는 확인 필요, 본 값(seen)을 붙여 바꾸지 않고 확인하면 풀린다', async () => {
@@ -91,9 +94,9 @@ describe('셸 문서함 공급자', () => {
     assert.equal(u.vault?.expirySource, 'user');
     assert.deepEqual(calls[1], ['document.update', { id: 'v1', patch: { expiresOn: '2027-01-03' }, seen }]);
     assert.equal(await p.importPdf({}), null, '고르기를 취소하면 null');
-    const engine2 = async (m: string, q: Record<string, unknown>) => (calls.push([m, q]), { path: '/vault/x.pdf' });
-    assert.equal(await engineDocsProvider(engine2, async () => null).filePath('v1'), '/vault/x.pdf');
-    assert.deepEqual(calls.at(-1), ['document.file', { id: 'v1' }]);
+    const engine2 = async (m: string, q: Record<string, unknown>) => (calls.push([m, q]), { name: 'x.pdf', bytes: new Uint8Array([1]) });
+    assert.deepEqual(await engineDocsProvider(engine2, async () => null).read('v1'), { name: 'x.pdf', bytes: new Uint8Array([1]) });
+    assert.deepEqual(calls.at(-1), ['document.read', { id: 'v1' }]);
     assert.equal(toShellDoc({ ...view, docType: 'other', source: 'import' }).kind, '직접 추가');
   });
 });

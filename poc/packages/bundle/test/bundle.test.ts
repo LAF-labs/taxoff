@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { configure, TextWriter, Uint8ArrayReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js';
 import officeCrypto from 'officecrypto-tool';
 import {
-  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, ColumnCipher, deriveColumnKey, DocumentRepo, EmployeeRepo, openDatabase, PayrollRepo, ProfileRepo,
+  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, ColumnCipher, deriveColumnKey, DocumentRepo, EmployeeRepo, FileCipher, openDatabase, PayrollRepo, ProfileRepo,
   ReceiptRepo, RunRepo, syntheticBizNo, type CardTxnInput, type Db,
 } from '@sax/db';
 import {
@@ -17,6 +17,7 @@ import {
 
 configure({ useWebWorkers: false });
 
+const files = new FileCipher(new Uint8Array(32));
 const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 async function readBook(xlsx: Buffer, pw: string): Promise<{ all: string; read: (n: string) => Promise<string> }> {
   const parts = await new ZipReader(new Uint8ArrayReader(new Uint8Array(await officeCrypto.decrypt(xlsx, { password: pw })))).getEntries();
@@ -47,7 +48,7 @@ const ctx = (over: Partial<MonthContext> = {}): MonthContext => ({ db, cipher, p
 function addDoc(docType: string, ext: string, content: Buffer, issuedAt: string | null = null): string {
   const id = randomUUID();
   const p = path.join(dir, `${id}${ext}`);
-  fs.writeFileSync(p, content);
+  fs.writeFileSync(p, files.seal(content));
   new DocumentRepo(db).insert({ id, profileId, docType, displayName: null, issuedAt, expiresAt: null, issuer: null, path: p, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), meta: null, runId: null });
   return id;
 }
@@ -147,7 +148,7 @@ describe('이번 달 상태와 빠진 것', () => {
     assert.equal(pw.length, 12);
     assert.match(pw, /^[A-HJ-NP-Za-km-z2-9]+$/);
     const outDir = path.join(dir, 'exports');
-    const r = await exportBundle({ ...ctx(), outDir, password: pw, now: () => new Date('2026-11-05T01:00:00Z') });
+    const r = await exportBundle({ files, ...ctx(), outDir, password: pw, now: () => new Date('2026-11-05T01:00:00Z') });
     assert.deepEqual(r.sheets, ['표지', '매출', '매입', '사업용 카드', '종이 증빙', '정산 현금매출', '급여대장', '원천세 요약', '추가 항목', '빠진 것']);
     assert.equal(r.attachments, 1);
     assert.equal(path.basename(r.file), '세무사꾸러미_2026-10.xlsx');
@@ -185,13 +186,13 @@ describe('이번 달 상태와 빠진 것', () => {
     new BundleRepo(db).setEntry({ itemId: item.id, period: '2026-10', status: 'partial', docIds: [d] });
     fs.writeFileSync(new DocumentRepo(db).get(d)!.path, 'tampered');
     const pw = generatePassword();
-    const r = await exportBundle({ ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
+    const r = await exportBundle({ files, ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
     assert.equal(r.skippedChanged, 1);
     assert.equal(path.basename(r.file), '세무사꾸러미_2026-10_2.xlsx');
     assert.equal(path.basename(r.zipFile!), '세무사꾸러미_2026-10_2_첨부.zip');
     const { all } = await readBook(fs.readFileSync(r.file), pw);
     assert.ok(all.includes('첨부 확인 필요'));
-    await assert.rejects(exportBundle({ ...ctx(), outDir: path.join(dir, 'exports'), password: 'short' }), /password_too_short/);
+    await assert.rejects(exportBundle({ files, ...ctx(), outDir: path.join(dir, 'exports'), password: 'short' }), /password_too_short/);
   });
 
   it('"카드 전표로 충분": 체크한 다음 달부터 카드 대조를 빠진 것에서 뺀다(판정 아님), 끄면 돌아온다', () => {
@@ -219,7 +220,7 @@ describe('이번 달 상태와 빠진 것', () => {
     const rec = await readBook(buf, pw);
     assert.ok(rec.all.includes('김직원') && !rec.all.includes('900101-1') && !rec.all.includes('주민등록번호'), '급여 기록은 주민번호 열 없이');
 
-    const masked = await exportBundle({ ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
+    const masked = await exportBundle({ files, ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
     const mb = await readBook(fs.readFileSync(masked.file), pw);
     assert.ok(mb.all.includes('900101-1******') && !mb.all.includes('900101-1234567'), '기본은 뒷자리 가림');
     assert.ok(mb.all.includes(RRN_HIDDEN_NOTE));
@@ -227,7 +228,7 @@ describe('이번 달 상태와 빠진 것', () => {
     assert.equal(masked.record.rrnIncluded, false);
 
     new BundleRepo(db).setIncludeRrn(profileId, true);
-    const full = await exportBundle({ ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
+    const full = await exportBundle({ files, ...ctx(), outDir: path.join(dir, 'exports'), password: pw });
     new BundleRepo(db).setIncludeRrn(profileId, false);
     const fb = await readBook(fs.readFileSync(full.file), pw);
     assert.ok(fb.all.includes('900101-1234567') && !fb.all.includes(RRN_HIDDEN_NOTE), '켜면 전체, 암호 안에만');
@@ -261,7 +262,7 @@ describe('이번 달 상태와 빠진 것', () => {
     assert.deepEqual(m.invoiceSumGaps, [{ direction: 'sales', issueDate: '2026-10-05', approvalNo: '20261005-41000000-00000002', counterpartyName: '거래처갑', gap: -1 }]);
 
     const pw = generatePassword();
-    const r = await exportBundle({ ...ctx({ taxInvoices }), outDir: path.join(dir, 'exports-r15'), password: pw, now: () => new Date('2026-11-05T01:00:00Z') });
+    const r = await exportBundle({ files, ...ctx({ taxInvoices }), outDir: path.join(dir, 'exports-r15'), password: pw, now: () => new Date('2026-11-05T01:00:00Z') });
     assert.equal(r.sheets[0], '표지');
     assert.equal(r.duplicateInvoicesDropped, 2);
     const { all, read } = await readBook(fs.readFileSync(r.file), pw);
@@ -280,7 +281,7 @@ describe('이번 달 상태와 빠진 것', () => {
     const bad = '=HYPERLINK("https://example.invalid","눌러")';
     const taxInvoices: TaxInvoiceRow[] = [{ direction: 'purchase', issueDate: '2026-10-07', approvalNo: '20261007-41000000-00000009', counterpartyBizNo: syntheticBizNo(9), counterpartyName: bad, supplyAmount: 10_000, vatAmount: 1_000, total: 11_000 }];
     const pw = generatePassword();
-    const r = await exportBundle({ ...ctx({ taxInvoices }), outDir: path.join(dir, 'exports-formula'), password: pw });
+    const r = await exportBundle({ files, ...ctx({ taxInvoices }), outDir: path.join(dir, 'exports-formula'), password: pw });
     const { all } = await readBook(fs.readFileSync(r.file), pw);
     assert.match(all, /(&apos;|')=HYPERLINK/, '앞에 작은따옴표');
     assert.ok(!/<f>/.test(all), '수식 칸 없음');

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
-  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
+  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
@@ -184,6 +184,7 @@ interface MatchRun {
 
 interface BankServiceOptions {
   vaultDir: string;
+  files: FileCipher;
   now?: () => Date;
   /**
    * 장부 자료가 바뀌었을 때 한 번(ADR-068 결정 5). 쓰기 명령이 끝났을 때와 자동 조회가 줄을 넣었을 때 부른다.
@@ -487,7 +488,7 @@ export class BankService {
     const dest = path.join(dir, name);
     const fh = await fs.open(dest, 'wx', 0o600);
     try {
-      await fh.writeFile(f.bytes);
+      await fh.writeFile(this.opts.files.seal(f.bytes));
       await fh.sync();
     } finally {
       await fh.close();

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {
   BundleExportRepo, BundleRepo, CardRepo, ColumnCipherError, DocumentRepo, EmployeeRepo, PayrollRepo, ProfileRepo, RateTableRepo, ShiftRepo, ValidationError,
-  type BundleCadence, type ColumnCipher, type Db, type Employee,
+  type BundleCadence, type ColumnCipher, type Db, type Employee, type FileCipher,
 } from '@sax/db';
 import {
   availableTables, checkStatementCompleteness, computePayroll, loadBundledPackage, pickTables, RATE_TABLES_PACKAGE_ID, ShiftError, statementFromPayroll, TableError, tableIds,
@@ -179,6 +179,7 @@ const payrollEnabledKey = (profileId: string): string => `profile.${profileId}.p
 
 export interface BundleServiceOptions {
   exportDir: string;
+  files: FileCipher;
   now?: () => Date;
   daemon?: DaemonSnapshotSources;
 }
@@ -418,7 +419,7 @@ export class BundleService {
       case 'bundle.export': {
         const ctx = this.ctx(p);
         const password = generatePassword();
-        const r = await exportBundle({ ...ctx, outDir: this.outDir(ctx.profileId), password, now: this.opts.now });
+        const r = await exportBundle({ ...ctx, files: this.opts.files, outDir: this.outDir(ctx.profileId), password, now: this.opts.now });
         return { ...r, password };
       }
       case 'bundle.markOpened': {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BizVerifier, DataService, fixturePortal, policyFor, RateGuard, RunEnd, RunService, type Clock, type PortalConfig, type RunEvent } from '@sax/engine';
-import { GateRepo, Ledger, openDatabase, RunRepo, type Db } from '@sax/db';
+import { FileCipher, GateRepo, Ledger, openDatabase, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { NOTE } from '../apps/desktop/src/shell-runs.ts';
@@ -27,7 +27,7 @@ describe('홈택스 사용량 상한(대표 결정 2026-11-12)', () => {
   const setup = () => {
     const db = openDatabase(path.join(dir, `${dbs.length}.sqlite`), new Uint8Array(randomBytes(32)));
     dbs.push(db);
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const profileId = data.profiles.byKind('business')!.id;
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: null }).id;

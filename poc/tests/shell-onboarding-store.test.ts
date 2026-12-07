@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { ConsentRepo, openDatabase, type Db, type Profile } from '@sax/db';
+import { ConsentRepo, FileCipher, openDatabase, type Db, type Profile } from '@sax/db';
 import { BizVerifier, DataService } from '@sax/engine';
 import { MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
@@ -43,7 +43,7 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
   });
   beforeEach(() => {
     db = openDatabase(path.join(root, `${randomBytes(4).toString('hex')}.sqlite`), new Uint8Array(randomBytes(32)));
-    svc = new DataService(db, new BizVerifier(new Egress()), { vaultDir: path.join(root, 'vault') });
+    svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(root, 'vault') });
     calls = [];
   });
   afterEach(() => db.close());

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, REQUEST_CANDIDATES_MAX, requestCandidates, type RequestCandidate } from '@sax/bundle';
-import { BundleRepo, ColumnCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { BundleRepo, ColumnCipher, type Db, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import { BUNDLE_REQUEST_COMMANDS, COMMANDS, MAIN_ONLY, PAYROLL_MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -25,7 +25,7 @@ before(async () => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-reqpaste-'));
   db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(70), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-  svc = new BundleService(db, new ColumnCipher(new Uint8Array(32)), { exportDir: path.join(dir, 'exports') });
+  svc = new BundleService(db, new ColumnCipher(new Uint8Array(32)), { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports') });
   await svc.handle('bundle.ensureItems', { profileId, industries: ['restaurant'] });
 });
 after(() => {

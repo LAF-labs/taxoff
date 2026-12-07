@@ -254,13 +254,13 @@ export function normalizePayTerms(v: unknown): PayTerms | null {
 export class BankRepo {
   private readonly db: Db;
   private readonly cipher: ColumnCipher;
-  private readonly hmacKey: Buffer;
+  private readonly hmacKey = Buffer.alloc(32);
 
   constructor(db: Db, cipher: ColumnCipher, hmacKey: Uint8Array) {
     if (hmacKey.length !== 32) throw new Error('bank hmac key must be 32 bytes');
     this.db = db;
     this.cipher = cipher;
-    this.hmacKey = Buffer.from(hmacKey);
+    this.hmacKey.set(hmacKey);
   }
 
   accountHmac(digits: string): string {

@@ -1,5 +1,6 @@
 import { EgressError, GatewayError, isCodefEnv, type CodefEnv, type CodefPath, type Egress } from '@sax/net';
 import { CODEF_OK, CODEF_TOKEN_CODES, CodefError, failureOf, type CodefBankCode, type CodefClientType } from './codes.ts';
+import type { CodefPin } from './pin.ts';
 
 interface CodefGrant {
   accessToken: string;
@@ -9,6 +10,7 @@ interface CodefGrant {
 }
 
 const GRANT_MARGIN_MS = 10 * 60_000;
+const keyText = (k: string) => k.replace(/\s+/g, '');
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null);
@@ -108,6 +110,7 @@ const won = (v: unknown): number | null => {
 
 export class CodefClient {
   private readonly egress: Pick<Egress, 'toGateway' | 'toCodef'>;
+  private readonly pin: CodefPin | null;
   private readonly now: () => number;
   private grant: CodefGrant | null = null;
   private budget: ((path: CodefPath) => void) | null = null;
@@ -116,14 +119,16 @@ export class CodefClient {
     this.budget = fn;
   }
 
-  constructor(o: { egress: Pick<Egress, 'toGateway' | 'toCodef'>; now?: () => number }) {
+  constructor(o: { egress: Pick<Egress, 'toGateway' | 'toCodef'>; pin: CodefPin | null; now?: () => number }) {
     this.egress = o.egress;
+    this.pin = o.pin;
     this.now = o.now ?? Date.now;
   }
 
   async token(): Promise<CodefGrant> {
     const g = this.grant;
     if (g && g.expiresAt - this.now() > GRANT_MARGIN_MS) return g;
+    if (!this.pin) throw new CodefError('codef_off');
     let r: unknown;
     try {
       r = await this.egress.toGateway({ surface: 'codefToken', body: {} });
@@ -136,6 +141,7 @@ export class CodefClient {
     const at = str(j?.accessToken, 4096);
     const pk = str(j?.publicKey, 4096);
     if (!j || !/^[\x21-\x7e]{16,4096}$/.test(at) || !Number.isFinite(exp) || !isCodefEnv(j.env) || !pk) throw new CodefError('bad_response');
+    if (j.env !== this.pin.env || keyText(pk) !== keyText(this.pin.publicKey)) throw Object.assign(new CodefError('bad_response'), { hint: 'pin_mismatch' });
     this.grant = { accessToken: at, expiresAt: exp, env: j.env, publicKey: pk };
     return this.grant;
   }

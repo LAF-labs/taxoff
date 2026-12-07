@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunEnd, RunService, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent } from '@sax/engine';
 import { effectiveMode, fixtureOriginGrant, runPermit, type PdfPort, type PermitStatus, type Policy } from '@sax/engine/core';
 import { POLICY_EXAMPLE } from './core-fixtures.ts';
-import { openDatabase, type Db } from '@sax/db';
+import { FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -124,7 +124,7 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
   async function setup(engine: Engine): Promise<Side> {
     const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), `sax-kill-${engine}-`));
     const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const s: Side = { runs: null as never, db, dir, cp: data.counterparties.create({ ...A }).id, events: [], gateMsgs: [], steps: new Map(), status: CLEAR, onStep: null, pages: 0, closes: 0 };
     s.runs = new RunService({

@@ -418,14 +418,12 @@ export interface RunViewBase {
 }
 
 export interface DocStore {
-  readonly files: Map<string, string>;
   readonly docs: Doc[];
   g24Save(candidateId: string, doc: G24Doc): Doc;
 }
 
 export function emptyDocStore(): DocStore {
   return {
-    files: new Map(),
     docs: [],
     g24Save: () => {
       throw new Error('bad_candidate');

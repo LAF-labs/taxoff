@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type Clock, type GatePortMessage, type GateRequest, type LocalApproval, type RunEvent } from '@sax/engine';
-import { GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
+import { FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -93,7 +93,7 @@ describe('원장(D03 §4, ADR-021)', () => {
     g.open('qc', 'rr');
     g.decide('qc', 'approved', 'local');
     new Ledger(db).consumeAndArm('qc', { intentId: 'IR', stepId: 's21', runId: 'rr', businessKey: 'bk2', playbookId: 'p', inputsHash: 'i', packageDigest: 'd', actionHash: 'a', deviceId: 'dv', cpBizNoHmac: 'h9', recipientEmailHmac: null });
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(32), portal: HOMETAX_PORTAL, log: new FileEventLog(null, 't'), page: () => Promise.reject(new Error('no')), postGate: () => {} });
     assert.deepEqual([g.state('qa'), g.state('qb'), g.state('qc')], ['expired', 'expired', 'consumed']);
     assert.equal(new Ledger(db).get('IR', 's21')!.state, 'in_doubt');
@@ -201,7 +201,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     fx = await startH01Fixture({ registry: { [A.bizNo]: A.name, [C.bizNo]: C.name }, supplier: SUPPLIER });
     h = await startHarness();
     ({ db, dir } = await tempDb());
-    data = new DataService(db, new BizVerifier(new Egress()));
+    data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     cpA = data.counterparties.create({ ...A }).id;
     cpC = data.counterparties.create({ ...C }).id;
@@ -475,7 +475,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
   it('audit-e: portal issueDate different from intent ends assert.issue_date_mismatch before the gate', async () => {
     const t = await tempDb();
     try {
-      const d = new DataService(t.db, new BizVerifier(new Egress()));
+      const d = new DataService(t.db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
       d.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
       const cp = d.counterparties.create({ ...C }).id;
       const clock: Clock = { wall: () => Date.now() + 86_400_000, mono: () => performance.now() };

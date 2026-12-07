@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { PhoneIntake } from '@sax/bundle';
-import { CashSalesRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { CashSalesRepo, type Db, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import { b64, makeCashEntry, makeReceiptOffer, RECEIPT_CHUNK, type Envelope } from '@sax/remote';
 import { engineReceiveSink, offerParams, phoneReceiver, type EngineRpc } from '../apps/desktop/src/phone-receive.ts';
 
@@ -41,7 +41,7 @@ function engine(o: { fail?: string } = {}) {
   const rpc: EngineRpc = async (m, p) => {
     calls.push(m);
     if (o.fail === m) throw Object.assign(new Error('db_not_ready'), { code: 'db_not_ready' });
-    return new PhoneIntake(db, { vaultDir: vault, now: () => new Date(clock) }).handle(m, structuredClone(p));
+    return new PhoneIntake(db, { files: new FileCipher(new Uint8Array(32)), vaultDir: vault, now: () => new Date(clock) }).handle(m, structuredClone(p));
   };
   return { rpc, calls };
 }
@@ -103,7 +103,7 @@ describe('폰 사진 수신: ReceiveQueue → main 싱크 → 엔진 PhoneIntake
     const acks: string[] = [];
     const ch = { pairId: 'pair-1', send: (_t: string, b: { state: string }) => (acks.push(b.state), 'id') };
     await r.queue.handle(ch as never, env('receipt.offer', offer));
-    await new PhoneIntake(db, { vaultDir: vault }).handle('receipt.phoneStore', { msgId: offer.msgId, pairId: 'pair-1', jpeg: img, offer: offerParams(offer) });
+    await new PhoneIntake(db, { files: new FileCipher(new Uint8Array(32)), vaultDir: vault }).handle('receipt.phoneStore', { msgId: offer.msgId, pairId: 'pair-1', jpeg: img, offer: offerParams(offer) });
     const before = state();
     for (let i = 0; i < offer.chunkCount; i++) await r.queue.handle(ch as never, env('receipt.chunk', { msgId: offer.msgId, index: i, data: b64(img.subarray(i * RECEIPT_CHUNK, (i + 1) * RECEIPT_CHUNK)) }));
     assert.deepEqual(state(), before);

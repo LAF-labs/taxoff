@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { ColumnCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { Egress, EgressError, decodeCodefBody, encodeCodefBody } from '../packages/net/src/index.ts';
 import { bankServicePort, CODEF_SOURCE_CODES, CodefClient, CodefError, codefFailResult, CodefLink, codefTxnSource, memoryCodefStore, type CodefBankPort, type CodefEvent, type CodefSealPort, type SealResult } from '../packages/engine/src/codef/index.ts';
 import { BankService, type RefreshJob } from '../packages/engine/src/bank/service.ts';
@@ -14,6 +14,7 @@ import { SourceError, type SourceProgress } from '../packages/engine/src/bank/so
 
 const FAKE_ACCOUNT = '1002123456789';
 const FAKE_TOKEN = 'fake-codef-token-0000000001';
+const PIN = { env: 'sandbox', publicKey: 'FAKE-PUBLIC-KEY' } as const;
 
 interface Call {
   path: string;
@@ -165,13 +166,13 @@ async function setup(o: { remember?: boolean; seal?: CodefSealPort; bank?: false
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   opened.push({ db, dir });
   const pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: ME, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-  const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => new Date(clock) });
+  const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => new Date(clock) });
   const call = <T = unknown>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
   if (o.bank !== 'no_consent') await call('bank.consent', { version: '09-v1' });
   if (o.bank !== 'no_consent') await call('bank.importInvoices', { rows: [{ approvalNo: '202610204100000010000000', writtenOn: '2026-10-20', supplierBizNo: ME, buyerBizNo: BUYER, buyerName: '가나상사', total: 1_100_000, supply: 1_000_000, tax: 100_000 }] });
   const port: CodefBankPort = bankServicePort(svc, db);
   const store = memoryCodefStore();
-  const mk = (st = store) => new CodefLink({ client: new CodefClient({ egress: egress() }), seal, store: st, bank: () => (o.bank === false ? null : port), onEvent: (e) => events.push(e), now: () => new Date(clock), dailyCalls: o.dailyCalls });
+  const mk = (st = store) => new CodefLink({ client: new CodefClient({ egress: egress(), pin: PIN }), seal, store: st, bank: () => (o.bank === false ? null : port), onEvent: (e) => events.push(e), now: () => new Date(clock), dailyCalls: o.dailyCalls });
   const link = mk();
   svc.registerSource(codefTxnSource(link));
   const settle = async (accountId: string): Promise<RefreshJob> => {
@@ -421,7 +422,7 @@ describe('CODEF 원천: 오류 갈래(사람 말 코드)', () => {
     await assert.rejects((await setup({ seal: fakeSeal({ result: { ok: false, reason: 'not_found' } }) })).link.connect({ certId: CERT }), (e: unknown) => (e as CodefError).code === 'cert_missing');
     assert.equal(mock.calls.length, 0, '봉인 실패면 CODEF를 부르지 않는다');
     gwMode = 'off';
-    await assert.rejects(new CodefClient({ egress: egress() }).token(), (e: unknown) => (e as CodefError).code === 'codef_off');
+    await assert.rejects(new CodefClient({ egress: egress(), pin: PIN }).token(), (e: unknown) => (e as CodefError).code === 'codef_off');
     gwMode = 'ok';
   });
 });

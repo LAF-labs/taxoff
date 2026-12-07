@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Row, Sheet } from 'write-excel-file/node';
 import {
   BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, DocumentRepo, EmployeeRepo, PayrollRepo, ProfileRepo, ReceiptRepo,
-  type BundleExport, type ColumnCipher, type Db, type DocumentRow, type PayrollLine,
+  type BundleExport, type ColumnCipher, type Db, type DocumentRow, type FileCipher, type PayrollLine,
 } from '@sax/db';
 import { withholdingSummary } from '@sax/payroll';
 import { BundleError, monthRange } from './items.ts';
@@ -72,6 +72,7 @@ export function attachmentName(d: Pick<DocumentRow, 'id' | 'docType' | 'issuedAt
 }
 
 export interface BundleExportInput extends MonthContext {
+  files: FileCipher;
   outDir: string;
   password: string;
   includeRrn?: boolean;
@@ -99,22 +100,23 @@ const gapMemo = (l: InvoiceLine): string =>
 interface Attach {
   doc: DocumentRow;
   name: string;
+  bytes: Uint8Array;
 }
 
-function collectAttachments(db: Db, docIds: Iterable<string>): { list: Attach[]; changed: DocumentRow[] } {
+function collectAttachments(db: Db, files: FileCipher, docIds: Iterable<string>): { list: Attach[]; changed: DocumentRow[] } {
   const docs = new DocumentRepo(db);
   const list: Attach[] = [];
   const changed: DocumentRow[] = [];
   for (const id of new Set(docIds)) {
     const d = docs.get(id);
     if (!d) continue;
-    let ok: boolean;
+    let bytes: Uint8Array | null;
     try {
-      ok = createHash('sha256').update(fs.readFileSync(d.path)).digest('hex') === d.sha256;
+      bytes = files.open(fs.readFileSync(d.path));
     } catch {
-      ok = false;
+      bytes = null;
     }
-    if (ok) list.push({ doc: d, name: attachmentName(d) });
+    if (bytes && createHash('sha256').update(bytes).digest('hex') === d.sha256) list.push({ doc: d, name: attachmentName(d), bytes });
     else changed.push(d);
   }
   return { list, changed };
@@ -192,7 +194,7 @@ export async function exportBundle(input: BundleExportInput): Promise<BundleExpo
 
   const receipts = new ReceiptRepo(db).list(profileId, from, to);
   docIds.push(...receipts.map((r) => r.docId));
-  const att = collectAttachments(db, docIds);
+  const att = collectAttachments(db, input.files, docIds);
   const nameOf = new Map(att.list.map((a) => [a.doc.id, a.name]));
   tally.push({ sheet: '종이 증빙', rows: receipts.length, total: sumOf(receipts.map((r) => r.amount ?? 0)) });
   sheets.push({
@@ -293,7 +295,7 @@ export async function exportBundle(input: BundleExportInput): Promise<BundleExpo
     const { configure, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } = await import('@zip.js/zip.js');
     configure({ useWebWorkers: false });
     const zip = new ZipWriter(new Uint8ArrayWriter(), { password: input.password, encryptionStrength: 3, zipCrypto: false, lastModDate: now() });
-    for (const a of att.list) await zip.add(a.name, new Uint8ArrayReader(new Uint8Array(fs.readFileSync(a.doc.path))));
+    for (const a of att.list) await zip.add(a.name, new Uint8ArrayReader(a.bytes));
     const zbuf = Buffer.from(await zip.close());
     zipFile = writeNew(`${stem}_첨부.zip`, zbuf);
     zipRec = { path: zipFile, sha256: createHash('sha256').update(zbuf).digest('hex') };

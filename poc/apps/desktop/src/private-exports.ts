@@ -43,3 +43,12 @@ export async function prepareExistingExports(dir: string, onFailure: (entry: str
   };
   await visit(dir);
 }
+
+/** 봉해 둔 파일을 열거나 Finder에서 보여 줄 때만 두는 평문 사본. 앱을 켤 때와 끌 때 dir째 지운다(ADR-081) */
+export async function writeOpenCopy(dir: string, key: string, name: string, bytes: Uint8Array): Promise<string> {
+  const sub = path.join(dir, key.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || 'doc');
+  await fs.mkdir(sub, { recursive: true, mode: 0o700 });
+  const file = path.join(sub, path.basename(name));
+  await writePrivateExport(file, bytes);
+  return file;
+}

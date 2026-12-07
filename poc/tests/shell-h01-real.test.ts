@@ -7,7 +7,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService, type GatePortMessage, type IrPackage, type RunEvent } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
-import { openDatabase } from '@sax/db';
+import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { LOGIN_NOW, ShellRuns, SIGN_BY_AUTH } from '../apps/desktop/src/shell-runs.ts';
@@ -89,7 +89,7 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       const base = fixturePortal(fx.origin);
       const portal = { ...base, verify: { ...base.verify, maxMs: 25_000, intervalMs: 300 } };
       const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: 25_000 }, pdf: PDF };
-      const data = new DataService(db, new BizVerifier(new Egress()));
+      const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
       data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김대표', bizType: null, bizItem: null, address: null, email: null, signMethod: 'cert' } as never);
       const cpId = data.counterparties.create({ bizNo: '2148651233', name: '에이상사', repName: '이대표', address: '부산광역시 가짜구 1', email: 'old@asangsa.example' }).id;
       host.runs = new RunService({

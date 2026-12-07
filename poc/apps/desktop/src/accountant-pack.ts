@@ -89,7 +89,7 @@ interface PackParty {
  */
 export interface PackEvidenceSource {
   docId: string;
-  file: string | null;
+  doc: { name: string; bytes: Uint8Array } | null;
   kind: 'tax_invoice' | 'invoice' | 'receipt';
   /** 들어갈 꾸러미 달: 확정한 날, 읽은 작성일, PC에서 넣은 달, 받은 달 순 */
   month: PackMonth;
@@ -113,7 +113,7 @@ export interface PackEvidenceSource {
 }
 
 /** 화면이 그리는 증빙 한 줄. image는 꾸러미 안 원본 파일 이름(없으면 null). 공급자, 공급받는자는 고치기 칸의 기본값이다 */
-export type PackEvidence = Omit<PackEvidenceSource, 'file' | 'month' | 'receiptOrClaim' | 'items'> & { image: string | null };
+export type PackEvidence = Omit<PackEvidenceSource, 'doc' | 'month' | 'receiptOrClaim' | 'items'> & { image: string | null };
 
 /** 엔진 db.query.receipt.list의 증빙 한 줄(ReceiptView) */
 export interface PackReceiptRow {
@@ -153,7 +153,7 @@ const approvalOk = (a: unknown): string | null => (typeof a === 'string' && /^\d
  * - 확정 전 계산서: 폰이 보낸 값(checkPaperInvoice) 또는 PC가 읽은 후보(checkPaperDraft)를 검산해 확인할 것을 정한다. 매입 매출은 내 사업자번호로 정한다.
  * - 확정 전 영수증: 폰에서 사장님이 확인한 날짜와 금액이 있으면 그대로, 없으면 확인할 것(못 읽음).
  */
-export function packEvidence(x: PackReceiptRow, myBizNo: string | null, listedMonth: PackMonth): Omit<PackEvidenceSource, 'file'> {
+export function packEvidence(x: PackReceiptRow, myBizNo: string | null, listedMonth: PackMonth): Omit<PackEvidenceSource, 'doc'> {
   const phone = (x.phoneOcr ?? null) as { ownerConfirmed?: unknown; candidates?: { amount?: unknown; issuedOn?: unknown; merchant?: unknown }; paperInvoice?: PaperInvoice } | null;
   const pc = (x.ocr ?? null) as Partial<PackPcOcr> | null;
   const addedFor = isPackMonth(pc?.addedFor) ? pc.addedFor : null;
@@ -260,22 +260,11 @@ const bizNoText = (b: string | null | undefined) => (b && /^\d{10}$/.test(b) ? `
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 const count = (n: number, unit = '건') => `${n.toLocaleString('ko-KR')}${unit}`;
 
-async function exists(p: string): Promise<boolean> {
-  return fs.stat(p).then(
-    (s) => s.isFile(),
-    () => false,
-  );
-}
-
 export class AccountantPack {
   private readonly ports: PackPorts;
   private readonly making = new Map<PackMonth, Promise<PackSummary>>();
   constructor(ports: PackPorts) {
     this.ports = ports;
-  }
-
-  dir(month: PackMonth): string {
-    return path.join(this.ports.outRoot, month);
   }
 
   zipPath(month: PackMonth): string {
@@ -304,15 +293,8 @@ export class AccountantPack {
       this.ports.rows ? this.ports.rows(month) : null,
       this.ports.payroll ? this.ports.payroll(month).catch(() => null) : null,
     ]);
-    const dir = this.dir(month);
-    await fs.rm(dir, { recursive: true, force: true });
-    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const files: Array<{ rel: string; bytes: Buffer }> = [];
-    const put = async (rel: string, bytes: Buffer) => {
-      await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true, mode: 0o700 });
-      await fs.writeFile(path.join(dir, rel), bytes, { mode: 0o600 });
-      files.push({ rel, bytes });
-    };
+    const files: Array<{ rel: string; bytes: Uint8Array }> = [];
+    const put = (rel: string, bytes: Uint8Array) => files.push({ rel, bytes });
     const entries: PackEntry[] = [];
     const gaps: PackGap[] = [];
     const me = { bizNo: bizNoText(this.ports.businessBizNo?.() ?? null), name: this.ports.businessName() ?? '' };
@@ -336,7 +318,7 @@ export class AccountantPack {
         continue;
       }
       const name = `01 통장 거래내역 ${SAFE(who)}.xlsx`;
-      await put(name, await xlsx('거래내역', ['거래일시', '적요', '메모', '출금', '입금', '잔액'],
+      put(name, await xlsx('거래내역', ['거래일시', '적요', '메모', '출금', '입금', '잔액'],
         a.txns.map((t) => [t.at.replace('T', ' ').slice(0, 19), t.payer ?? '', t.memo ?? '', t.direction === 'out' ? t.amount : null, t.direction === 'in' ? t.amount : null, t.balance])));
       entries.push({ name, kind: 'xlsx', note: count(a.txns.length) });
       index.push(`통장 ${who}: ${upTo}, ${count(a.txns.length)}`);
@@ -344,7 +326,7 @@ export class AccountantPack {
 
     const payroll = pay?.length ? { people: pay.length, gross: sumOf(pay, (l) => l.gross) } : null;
     if (pay?.length) {
-      await put('02 급여대장.xlsx', await xlsx('급여대장', ['성명', '총지급액', '비과세', '소득세', '지방소득세', '국민연금', '건강보험', '장기요양보험', '고용보험', '실지급액'],
+      put('02 급여대장.xlsx', await xlsx('급여대장', ['성명', '총지급액', '비과세', '소득세', '지방소득세', '국민연금', '건강보험', '장기요양보험', '고용보험', '실지급액'],
         pay.map((l) => [l.name, l.gross, l.nontax, l.incomeTax, l.localIncomeTax, l.pension, l.health, l.ltc, l.employment, l.netPay])));
       entries.push({ name: '02 급여대장.xlsx', kind: 'xlsx', note: count(pay.length, '명') });
       index.push('', `[급여] ${count(pay.length, '명')}, 총지급 ${won(sumOf(pay, (l) => l.gross))}`);
@@ -353,7 +335,7 @@ export class AccountantPack {
     const cash = (rows?.cashSales ?? []).filter((c) => c.day.startsWith(`${month}-`) && c.amount > 0);
     const cashSum = cash.length ? { days: cash.length, total: sumOf(cash, (c) => c.amount) } : null;
     if (cash.length) {
-      await put('03 현금 매출.xlsx', await xlsx('현금 매출', ['날짜', '금액'], cash.map((c) => [c.day, c.amount])));
+      put('03 현금 매출.xlsx', await xlsx('현금 매출', ['날짜', '금액'], cash.map((c) => [c.day, c.amount])));
       entries.push({ name: '03 현금 매출.xlsx', kind: 'xlsx', note: count(cash.length, '일') });
       index.push('', `[현금 매출] ${count(cash.length, '일')}, 합계 ${won(sumOf(cash, (c) => c.amount))}`);
     }
@@ -374,14 +356,14 @@ export class AccountantPack {
     const DIR_KO = { sales: '매출', purchase: '매입' } as const;
     for (const x of src) {
       // 폰으로 찍은 것은 확장자 없는 JPEG로 보관한다. PC로 올린 것은 jpg, png, pdf
-      const ext = x.file ? path.extname(x.file).toLowerCase() || '.jpg' : '';
+      const ext = x.doc ? path.extname(x.doc.name).toLowerCase() || '.jpg' : '';
       let image: string | null = null;
-      if (x.file && ['.jpg', '.jpeg', '.png', '.pdf', '.heic'].includes(ext) && (await exists(x.file))) {
+      if (x.doc && ['.jpg', '.jpeg', '.png', '.pdf', '.heic'].includes(ext)) {
         const who = SAFE(x.name ?? (x.kind === 'receipt' ? '가게' : '거래처'));
         image = x.kind === 'receipt'
           ? `04 증빙/영수증/${unique(`${ymd(x.day)}_${who}_${x.amount ?? '금액모름'}${ext}`)}`
           : `04 증빙/종이 계산서/${unique(`${ymd(x.day)}_${x.direction ? DIR_KO[x.direction] : '확인필요'}_${who}_${x.docId.slice(-6)}${ext}`)}`;
-        await put(image, await fs.readFile(x.file));
+        put(image, x.doc.bytes);
       }
       evidence.push({
         docId: x.docId, kind: x.kind, confirmed: x.confirmed, day: x.day, name: x.name, amount: x.amount, direction: x.direction,
@@ -391,7 +373,7 @@ export class AccountantPack {
     }
     const paper = src.filter((x) => x.kind !== 'receipt');
     if (paper.length) {
-      await put('04 증빙/종이 계산서.xlsx', await xlsx('종이 계산서', ['구분', '종류', '작성일자', '공급자 사업자번호', '공급자 상호', '공급받는자 사업자번호', '공급받는자 상호', '공급가액', '세액', '합계', '영수/청구', '품목', '원본 사진', '확인'],
+      put('04 증빙/종이 계산서.xlsx', await xlsx('종이 계산서', ['구분', '종류', '작성일자', '공급자 사업자번호', '공급자 상호', '공급받는자 사업자번호', '공급받는자 상호', '공급가액', '세액', '합계', '영수/청구', '품목', '원본 사진', '확인'],
         paper.map((x) => [
           x.direction ? DIR_KO[x.direction] : '확인 필요', KIND_KO[x.kind], x.day ?? '',
           bizNoText(x.supplier?.bizNo ?? (x.direction === 'sales' ? myBiz : null)), x.supplier?.name ?? '', bizNoText(x.buyer?.bizNo ?? (x.direction === 'purchase' ? myBiz : null)), x.buyer?.name ?? '',
@@ -423,11 +405,12 @@ export class AccountantPack {
       ...gaps.map((g) => `- ${gapLine(g)}`),
     ].join('\r\n');
     const indexName = '00 목록.txt';
-    await put(indexName, Buffer.from('﻿' + readme + '\r\n'));
+    put(indexName, Buffer.from('﻿' + readme + '\r\n'));
     entries.unshift({ name: indexName, kind: 'txt', note: '한눈에 보기' });
 
     const zipName = this.zipName(month);
     const top = zipName.replace(/\.zip$/, '');
+    await fs.mkdir(this.ports.outRoot, { recursive: true, mode: 0o700 });
     await writePrivateExport(path.join(this.ports.outRoot, zipName), zip(files.map((f) => ({ name: `${top}/${f.rel}`, bytes: f.bytes })), new Date(madeAt)));
     return { month, label, entries, gaps, bank, payroll, cash: cashSum, evidence, zipName, files: files.map((f) => f.rel), madeAt };
   }

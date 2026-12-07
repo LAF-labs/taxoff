@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { readiness as judgeReadiness, readWinReport } from './release-readiness.mjs';
+import { CODEF_PIN } from '../packages/engine/src/codef/pin.ts';
 
 const POC = path.resolve(import.meta.dirname, '..');
 const DESKTOP = path.join(POC, 'apps/desktop');
@@ -116,6 +117,7 @@ async function main() {
     signing: signing.mode,
     devOnlyIncluded: devOnly,
     testBuild: args['test-build'] === true,
+    codefPinned: CODEF_PIN !== null,
   };
   fs.writeFileSync(path.join(STAGE, 'build-info.json'), JSON.stringify(buildInfo, null, 2) + '\n');
 
@@ -156,7 +158,7 @@ async function main() {
   const FUSES_WANT = { RunAsNode: false, EnableCookieEncryption: true, EnableNodeOptionsEnvironmentVariable: false, EnableNodeCliInspectArguments: false, EnableEmbeddedAsarIntegrityValidation: true, OnlyLoadAppFromAsar: true, GrantFileProtocolExtraPrivileges: false };
   const fuseBad = Object.entries(FUSES_WANT).filter(([k, v]) => fuseState[k] !== v).map(([k]) => k);
   if (fuseBad.length) throw new Error(`퓨즈가 D11 §4와 다르다: ${fuseBad.join(', ')}`);
-  const readiness = judgeReadiness({ channel: identity.channel, signing, publisherName: identity.publisherName, devOnly, outside, testBuild: buildInfo.testBuild, winReport: readWinReport() });
+  const readiness = judgeReadiness({ channel: identity.channel, signing, publisherName: identity.publisherName, devOnly, outside, testBuild: buildInfo.testBuild, codefPinned: buildInfo.codefPinned, winReport: readWinReport() });
   const updFile = TARGET.os === 'darwin' ? fs.readdirSync(DIST).find((f) => f.endsWith('.zip')) : exe;
   if (!updFile) throw new Error('업데이트 zip이 없다');
   const updBytes = updFile === exe ? bytes : fs.readFileSync(path.join(DIST, updFile));

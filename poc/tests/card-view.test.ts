@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, coverageOf, type CardMonthView } from '@sax/bundle';
-import { CardRepo, ColumnCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type CardTxnInput, type Db } from '@sax/db';
+import { CardRepo, type CardTxnInput, ColumnCipher, type Db, FileCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo } from '@sax/db';
 import { CARD_COMMANDS, CARD_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -33,7 +33,7 @@ before(() => {
   const pr = new ProfileRepo(db);
   profileId = pr.upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(81), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   other = pr.upsert({ kind: 'personal', displayName: '김하늘', bizNo: null, corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-  svc = new BundleService(db, new ColumnCipher(new Uint8Array(32)), { exportDir: path.join(dir, 'exports'), now: () => now });
+  svc = new BundleService(db, new ColumnCipher(new Uint8Array(32)), { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports'), now: () => now });
 });
 after(() => {
   db.close();

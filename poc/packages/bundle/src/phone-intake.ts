@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CashSalesRepo, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type Db } from '@sax/db';
+import { CashSalesRepo, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type Db, type FileCipher } from '@sax/db';
 
 export class PhoneIntakeError extends Error {
   readonly code: string;
@@ -61,6 +61,7 @@ function jpegOf(v: unknown): Uint8Array {
 
 export interface PhoneIntakeOptions {
   vaultDir: string;
+  files: FileCipher;
   now?: () => Date;
   afterDuplicateCheck?: (msgId: string) => void;
   beforeReceiptInsert?: (msgId: string) => void;
@@ -181,7 +182,7 @@ export class PhoneIntake {
     try {
       const fh = await fs.open(tmp, 'wx', 0o600);
       try {
-        await fh.writeFile(bytes);
+        await fh.writeFile(this.opts.files.seal(bytes));
         await fh.sync();
       } finally {
         await fh.close();

@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { openDatabase, syntheticBizNo, type Consent, type Db, type OnboardingState, type Profile } from '@sax/db';
+import { FileCipher, openDatabase, syntheticBizNo, type Consent, type Db, type OnboardingState, type Profile } from '@sax/db';
 import { BizVerifier, DataService, resetRetiredAuth } from '@sax/engine';
 import { COMMANDS, MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
@@ -35,7 +35,7 @@ describe('data-service 온보딩 명령', () => {
   });
   beforeEach(async () => {
     db = openDatabase(path.join(root, `${randomBytes(4).toString('hex')}.sqlite`), new Uint8Array(randomBytes(32)));
-    svc = new DataService(db, new BizVerifier(new Egress()), { vaultDir: path.join(root, 'vault') });
+    svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(root, 'vault') });
   });
   afterEach(() => db.close());
   const business = () => call<Profile>('profile.upsert', { kind: 'business', displayName: '주식회사 가나다테크', bizNo: syntheticBizNo(7) });
