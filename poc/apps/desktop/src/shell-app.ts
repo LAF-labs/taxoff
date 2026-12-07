@@ -44,7 +44,7 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import { openVaultInputWindow } from './secret-window.ts';
+import { openVaultInputWindow, openVaultOverlayWindow } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
@@ -800,8 +800,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let pinWin: BrowserWindow | null = null;
   let pinAt: { x: number; y: number; w: number; h: number } | null = null;
-  const pinPlace = (): Electron.Rectangle | undefined => {
-    if (!pinAt || win.isDestroyed()) return undefined;
+  const pinPlace = (): Electron.Rectangle | null => {
+    if (!pinAt || win.isDestroyed()) return null;
     const c = win.getContentBounds();
     const z = win.webContents.getZoomFactor();
     return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
@@ -819,7 +819,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort({ mode: w.mode, reqId: w.reqId } as never);
-      const pw = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', 260, (n, d) => log.event(n, d), pinPlace());
+      const pw = openVaultOverlayWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', pinPlace(), (n, d) => log.event(n, d));
       pinWin = pw;
       pw.on('closed', () => {
         if (pinWin !== pw) return;
@@ -2708,6 +2708,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const ok = [p.x, p.y, p.w, p.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 10_000) && p.w > 0 && p.h > 0;
       pinAt = ok ? { x: p.x, y: p.y, w: p.w, h: p.h } : null;
       placePin();
+      if (pinAt && pinWin && !pinWin.isDestroyed() && !pinWin.isVisible()) pinWin.show();
       return lockHost.view();
     },
     'lock.pinGone': async () => {
