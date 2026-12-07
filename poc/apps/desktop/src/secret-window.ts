@@ -19,9 +19,9 @@ export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMai
   return vaultWindow(parent, port, url, title, { width: 440, height, ...centerOn(parent, 440, height), useContentSize: true }, log);
 }
 
-/** 본체 화면의 칸 위에 겹치는 금고 창(PIN). 자리를 모르면(at null) 숨긴 채 띄운다: 부르는 쪽이 자리를 받으면 setBounds 뒤 show 한다. */
-export function openVaultOverlayWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, at: Electron.Rectangle | null, log?: WindowLog): BrowserWindow {
-  return vaultWindow(parent, port, url, title, { ...at, frame: false, hasShadow: false, show: !!at }, log);
+/** 본체 PIN 칸 위에 겹치는 금고 창. 투명 창이라 첫 그리기 전에도 흰 바탕 대신 아래 칸이 보인다. */
+export function openVaultOverlayWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, at: Electron.Rectangle, log?: WindowLog): BrowserWindow {
+  return vaultWindow(parent, port, url, title, { ...at, frame: false, hasShadow: false, transparent: true }, log);
 }
 
 function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, shape: Electron.BrowserWindowConstructorOptions, log?: WindowLog): BrowserWindow {
