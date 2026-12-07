@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { MAX_ITEMS, formFromRun, invoiceFormHtml, invoiceTotals, parseInvoiceForm, receiptOf, type InvoiceForm } from '../apps/desktop/src/invoice-form.ts';
+import { FileCipher } from '@sax/db';
 import { InvoiceFiles, invoiceFonts, invoicePdf, mailInvoice, mailRequest } from '../apps/desktop/src/invoice-pdf.ts';
 import type { InvoiceMailRequest } from '../apps/desktop/src/remote-ports.ts';
 
@@ -103,10 +104,12 @@ describe('앱이 만드는 세금계산서 PDF: 양식 값', () => {
 describe('앱이 만드는 세금계산서 PDF: 파일과 거래처 메일', () => {
   const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'sax-inv-'));
   const PDF = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
+  const cipher = new FileCipher(new Uint8Array(32));
+  const sealer = { seal: async (b: Uint8Array) => cipher.seal(b), open: async (b: Uint8Array) => cipher.open(b) };
 
-  it('PDF와 양식 값은 본인만 읽는 파일로 남고, PDF가 없어지면 양식 값으로 다시 그릴 수 있다', async () => {
+  it('PDF와 양식 값은 봉해서 본인만 읽는 파일로 남고, PDF가 없어지면 양식 값으로 다시 그릴 수 있다', async () => {
     const dir = path.join(await tmp(), 'issued-pdf');
-    const files = new InvoiceFiles(dir);
+    const files = new InvoiceFiles(dir, sealer);
     const html: string[] = [];
     const pdf = await invoicePdf(form(), STATIC, async (h) => (html.push(h), PDF));
     assert.ok(html[0]!.includes('SAX Invoice'));
@@ -120,7 +123,8 @@ describe('앱이 만드는 세금계산서 PDF: 파일과 거래처 메일', () 
       assert.equal((await fs.stat(dir)).mode & 0o777, 0o700);
     }
     assert.deepEqual(await files.form('run-1/../x'), form());
-    assert.equal(await files.exists('run-1/../x'), true);
+    assert.deepEqual(await files.read('run-1/../x'), { name: path.basename(f), bytes: PDF });
+    for (const n of await fs.readdir(dir)) assert.ok(FileCipher.isSealed(await fs.readFile(path.join(dir, n))), n);
     assert.equal(await files.form('none'), null);
   });
 
@@ -133,7 +137,7 @@ describe('앱이 만드는 세금계산서 PDF: 파일과 거래처 메일', () 
   });
 
   it('메일은 한 번만 보낸다, 토큰 만료면 한 번 새로 받는다, 로그아웃이면 보내지 않는다', async () => {
-    const files = new InvoiceFiles(path.join(await tmp(), 'p'));
+    const files = new InvoiceFiles(path.join(await tmp(), 'p'), sealer);
     const sent: InvoiceMailRequest[] = [];
     let fail: string | null = 'account.unauthorized';
     let cleared = 0;

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, extrasFromItems, type CarryOver, type EmployeeView } from '@sax/bundle';
-import { ColumnCipher, deriveColumnKey, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, type Db, deriveColumnKey, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import {
   COMMANDS, MAIN_ONLY, PAYROLL_COMMANDS, PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES, PAYROLL_MAIN_ONLY, PAYROLL_READ_QUERIES, READ_QUERIES,
 } from '@sax/engine/protocol';
@@ -29,7 +29,7 @@ before(() => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-payroll-emp-'));
   const key = new Uint8Array(randomBytes(32));
   db = openDatabase(path.join(dir, 'db.sqlite'), key);
-  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { exportDir: path.join(dir, 'exports'), now: () => new Date('2026-11-09T01:00:00.000Z') });
+  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports'), now: () => new Date('2026-11-09T01:00:00.000Z') });
   const profiles = new ProfileRepo(db);
   const base = { corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null };
   profileId = profiles.upsert({ kind: 'business', displayName: '가게', bizNo: syntheticBizNo(31), ...base }).id;

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { COUNTERPARTY_ITEMS_MAX, CounterpartyRepo, MIGRATIONS, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { COUNTERPARTY_ITEMS_MAX, CounterpartyRepo, FileCipher, MIGRATIONS, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService } from '@sax/engine';
 import { COMMANDS, MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
@@ -18,7 +18,7 @@ const tmpFile = (name: string) => path.join(dir, name);
 before(() => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-cpitems-'));
   db = openDatabase(tmpFile('db.sqlite'), new Uint8Array(randomBytes(32)));
-  svc = new DataService(db, new BizVerifier(new Egress()));
+  svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
 });
 after(() => {
   db.close();

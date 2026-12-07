@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, PC_FILE_MAX, PcFileIntake, type ItemStatus, type ReceiptView } from '@sax/bundle';
-import { BundleRepo, ColumnCipher, deriveColumnKey, DocumentRepo, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo, type BundleEntry, type Db } from '@sax/db';
+import { type BundleEntry, BundleRepo, ColumnCipher, type Db, deriveColumnKey, DocumentRepo, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo } from '@sax/db';
 import { COMMANDS, MAIN_ONLY, PAYROLL_MAIN_ONLY, PC_FILE_COMMANDS, PHONE_COMMANDS, READ_QUERIES, SETTLEMENT_COMMANDS } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -21,6 +21,7 @@ let profileId: string;
 let otherProfile: string;
 const call = <T = unknown>(m: string, p: Record<string, unknown>) => pc.handle(m, p) as Promise<T>;
 const code = (m: string, p: Record<string, unknown>, c: string) => assert.rejects(call(m, p), (e: Error & { code?: string }) => e.code === c, `${m} → ${c}`);
+const cipher = new FileCipher(new Uint8Array(32));
 const files = () => fs.readdirSync(vault).filter((f) => !f.startsWith('.'));
 const docCount = () => db.prepare('SELECT count(*) FROM documents').pluck().get() as number;
 const jpeg = (n = 64) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(n)]);
@@ -34,8 +35,8 @@ before(async () => {
   vault = path.join(dir, 'vault');
   const key = new Uint8Array(randomBytes(32));
   db = openDatabase(path.join(dir, 'db.sqlite'), key);
-  pc = new PcFileIntake(db, { vaultDir: vault, now: () => NOW });
-  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { exportDir: path.join(dir, 'exports'), now: () => NOW });
+  pc = new PcFileIntake(db, { files: cipher, vaultDir: vault, now: () => NOW });
+  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { files: cipher, exportDir: path.join(dir, 'exports'), now: () => NOW });
   const profiles = new ProfileRepo(db);
   const base = { corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null };
   profileId = profiles.upsert({ kind: 'business', displayName: '가게', bizNo: syntheticBizNo(51), ...base }).id;
@@ -56,7 +57,7 @@ describe('receipt.pcStore(종이 증빙)', () => {
     const d = new DocumentRepo(db).get(r.docId)!;
     assert.deepEqual([d.profileId, d.docType, d.bytes, d.sha256], [profileId, 'paper_receipt', bytes.length, createHash('sha256').update(bytes).digest('hex')]);
     assert.match(path.basename(d.path), /^종이증빙_20261109\.jpg$/);
-    assert.ok(fs.readFileSync(d.path).equals(bytes));
+    assert.deepEqual(cipher.open(fs.readFileSync(d.path)), new Uint8Array(bytes));
     assert.deepEqual([new ReceiptRepo(db).get(r.docId)!.source, new ReceiptRepo(db).get(r.docId)!.ocr], ['pc_file', ocr]);
     const list = (await svc.handle('db.query.receipt.list', { profileId, month: '2026-11' })) as { receipts: ReceiptView[]; unconfirmed: number };
     assert.ok(list.receipts.some((x) => x.docId === r.docId));
@@ -92,7 +93,7 @@ describe('receipt.pcStore(종이 증빙)', () => {
   });
 
   it('트랜잭션이 실패하면 롤백하고 새로 쓴 파일을 지운다(고아 파일·문서 0)', async () => {
-    const broken = new PcFileIntake(db, { vaultDir: vault, now: () => NOW, beforeLink: () => { throw new Error('boom'); } });
+    const broken = new PcFileIntake(db, { files: cipher, vaultDir: vault, now: () => NOW, beforeLink: () => { throw new Error('boom'); } });
     const [n, f] = [docCount(), files().length];
     await assert.rejects(broken.handle('receipt.pcStore', { profileId, bytes: jpeg(), format: 'jpg' }), /boom/);
     assert.deepEqual([docCount(), files().length], [n, f]);
@@ -152,7 +153,7 @@ describe('배선(추가만)', () => {
     assert.deepEqual([...PC_FILE_COMMANDS], ['receipt.pcStore', 'receipt.remove', 'bundle.attachFile']);
     const others = new Set<string>([...READ_QUERIES, ...COMMANDS, ...MAIN_ONLY, ...PAYROLL_MAIN_ONLY, ...PHONE_COMMANDS]);
     for (const m of PC_FILE_COMMANDS) assert.ok(!others.has(m), m);
-    assert.match(entry, /pcFiles = new PcFileIntake\(db, \{ vaultDir: paths\.vault \}\);/);
+    assert.match(entry, /pcFiles = new PcFileIntake\(db, \{ vaultDir: paths\.vault, files \}\);/);
     assert.match(entry, /if \(PC_FILE\.has\(method\)\) \{\n\s+if \(!pcFiles\) throw new Error\('db_not_ready'\);\n\s+return pcFiles\.handle\(method, params\);/);
   });
 

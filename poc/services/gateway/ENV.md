@@ -48,7 +48,7 @@
 | `CODEF_ENV` | 아니오(`CODEF_CLIENT_ID`가 있으면 `demo`, 둘 다 없으면 꺼짐) | `sandbox` \| `demo` \| `prod` \| `mock` | 계좌 자동조회 CODEF 환경. demo = `https://development.codef.io`(데모: 실제 기관, 하루 100회·1개월), prod = `https://api.codef.io`, sandbox = `https://sandbox.codef.io`(고정 응답). 토큰 주소는 셋 다 `https://oauth.codef.io/oauth/token`. 꺼짐이면 `/v1/codef/token`이 `503 gateway.codef_off`. 값이 틀리면 기동 거부 |
 | `CODEF_CLIENT_ID` ⚿ | CODEF_ENV가 mock 밖 | 8~128자 | CODEF 홈페이지 키 관리의 클라이언트 아이디(환경마다 다르다: 데모·정식) |
 | `CODEF_CLIENT_SECRET` ⚿ | CODEF_ENV가 mock 밖 | 8~256자 | CODEF 클라이언트 시크릿. 토큰 발급(Basic 인증)에만 쓰고 PC·로그·응답에 보내지 않는다 |
-| `CODEF_PUBLIC_KEY` | CODEF_ENV가 mock 밖 | base64(DER SPKI, 줄바꿈 무시) | CODEF 홈페이지 키 관리의 RSA 공개키. 비밀은 아니지만 계정마다 다르다. PC가 인증서 비밀번호를 감싸는 데 쓴다 |
+| `CODEF_PUBLIC_KEY` | CODEF_ENV가 mock 밖 | base64(DER SPKI, 줄바꿈 무시) | CODEF 홈페이지 키 관리의 RSA 공개키. 비밀은 아니지만 계정마다 다르다. PC가 인증서 비밀번호를 감싸는 데 쓴다. PC 출시 판에 `CODEF_ENV`와 함께 고정한다(`packages/engine/src/codef/pin.ts`, ADR-081): 둘 중 하나를 바꾸면 그 값을 넣은 PC가 나올 때까지 계좌 자동조회가 멈춘다 |
 | `TRUST_PROXY` | 아니오 | `1` | 앞단 프록시 신뢰 |
 | `PORT` / `HOST` | 아니오(`8081` / `0.0.0.0`) | | |
 

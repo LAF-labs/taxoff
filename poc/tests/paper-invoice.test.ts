@@ -6,7 +6,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { CAP, RECEIPT_CHUNK, bizNoValid, checkPaperInvoice, makeReceiptOffer, paperDirection, ulid, validateEnvelope, type Envelope, type PaperInvoice } from '@sax/remote';
 import { PhoneIntake } from '@sax/bundle';
-import { openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ZipReader } from '@sax/docparse/sandbox';
+import { type Db, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo } from '@sax/db';
 import { AccountantPack, packEvidence, type PackReceiptRow } from '../apps/desktop/src/accountant-pack.ts';
 import { DESKTOP_CAPS } from '../apps/desktop/src/phone-link.ts';
 import { offerParams } from '../apps/desktop/src/phone-receive.ts';
@@ -103,7 +104,7 @@ describe('PC 저장(phone-receive offerParams → 엔진 PhoneIntake)', () => {
   });
 
   it('paperInvoice와 PC가 다시 본 결과(paperIssues)가 phone_ocr_json에, 문서 이름은 종이 세금계산서', async () => {
-    const intake = new PhoneIntake(db, { vaultDir: path.join(dir, 'vault') });
+    const intake = new PhoneIntake(db, { files: new FileCipher(new Uint8Array(32)), vaultDir: path.join(dir, 'vault') });
     const jpeg = fakeJpeg(5000);
     jpeg[2] = 0xff;
     const good = makeReceiptOffer(jpeg, { capturedAt: Date.now(), ocrEngine: 'android_mlkit', ownerConfirmed: true, paperInvoice: paper() });
@@ -123,11 +124,7 @@ describe('세무사 꾸러미: 종이 세금계산서', () => {
   it('작성일 달의 것만, 원본 사진 + 매출·매입 표, 확인 필요는 빠진 것에', async () => {
     const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-pack-'));
     try {
-      const img = (n: number) => {
-        const f = path.join(dir, `v${n}`);
-        fs.writeFileSync(f, Buffer.from(fakeJpeg(3000, n)));
-        return f;
-      };
+      const img = (n: number) => ({ name: `v${n}`, bytes: new Uint8Array(fakeJpeg(3000, n)) });
       const pack = new AccountantPack({
         businessName: () => '율무커피',
         businessBizNo: () => ME,
@@ -137,9 +134,9 @@ describe('세무사 꾸러미: 종이 세금계산서', () => {
           ['d-sales-0002', paper({ supplier: { bizNo: ME, name: '율무커피' }, buyer: { bizNo: OTHER, name: '동네빵집' }, items: undefined }), img(2)],
           ['d-check-0003', paper({ total: 1, writtenOn: '2026-10-30' }), null],
           ['d-nov-0004', paper({ writtenOn: '2026-11-02' }), img(4)],
-        ].map(([docId, p, file]) => {
+        ].map(([docId, p, doc]) => {
           const row: PackReceiptRow = { docId: docId as string, source: 'phone_capture', issuedOn: null, merchant: null, merchantBizNo: null, amount: null, docKind: null, direction: null, supply: null, vat: null, approvalNo: null, phoneOcr: { paperInvoice: p }, ocr: null, confirmedAt: null };
-          return { ...packEvidence(row, ME, month), file: file as string | null };
+          return { ...packEvidence(row, ME, month), doc: doc as { name: string; bytes: Uint8Array } | null };
         }),
         outRoot: dir,
         now: () => new Date('2026-11-16T03:00:00Z'),
@@ -149,11 +146,13 @@ describe('세무사 꾸러미: 종이 세금계산서', () => {
       const imgs = s.files.filter((f) => f.startsWith('04 증빙/종이 계산서/'));
       assert.equal(imgs.length, 2);
       assert.ok(imgs.some((f) => f.includes('_매입_대한식자재_')) && imgs.some((f) => f.includes('_매출_동네빵집_')), imgs.join());
-      assert.deepEqual(fs.readFileSync(path.join(dir, '2026-10', imgs.find((f) => f.includes('매입'))!)), fs.readFileSync(path.join(dir, 'v1')), '원본 그대로');
+      const z = new ZipReader(fs.readFileSync(path.join(dir, s.zipName)));
+      const top = s.zipName.replace(/\.zip$/, '');
+      assert.deepEqual(await z.read(`${top}/${imgs.find((f) => f.includes('매입'))!}`), img(1).bytes, '원본 그대로');
       assert.ok(s.files.includes('04 증빙/종이 계산서.xlsx'));
       assert.ok(s.gaps.some((g) => g.kind === 'paper_check' && g.day === '2026-10-30'));
-      assert.ok(fs.readFileSync(path.join(dir, '2026-10', '00 목록.txt'), 'utf8').includes('종이 계산서 3건(매출 1, 매입 2)'));
-      assert.ok(fs.existsSync(path.join(dir, s.zipName)));
+      assert.ok((await z.text(`${top}/00 목록.txt`))!.includes('종이 계산서 3건(매출 1, 매입 2)'));
+      assert.deepEqual(fs.readdirSync(dir), [s.zipName]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

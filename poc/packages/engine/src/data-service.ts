@@ -1,4 +1,4 @@
-import { ChatLogRepo, ConsentRepo, CounterpartyRepo, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ChatSide, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
+import { ChatLogRepo, ConsentRepo, CounterpartyRepo, FileCipher, FileCipherError, OnboardingRepo, ProfileRepo, RETIRED_SIGN_METHOD, ValidationError, type ChatSide, type ConsentInput, type ConsentKind, type Db, type OnboardingState } from '@sax/db';
 import { appPaths, defaultAppRoot } from '@sax/platform';
 import { parseBizCert } from './bizcert.ts';
 import { BizVerifier, BizVerifyError } from './bizverify.ts';
@@ -84,6 +84,11 @@ const str = (v: unknown, code: string): string => {
   return v;
 };
 const optStr = (v: unknown, code: string): string | undefined => (v === undefined ? undefined : str(v, code));
+const FILE_MAX = 16 * 1024 * 1024;
+const fileBytes = (v: unknown, max: number): Uint8Array => {
+  if (!(v instanceof Uint8Array) || v.length > max) throw new DataError('input_size');
+  return v;
+};
 function consentInput(p: Params): ConsentInput {
   return {
     profileId: nullableId(p.profileId),
@@ -107,16 +112,18 @@ export class DataService {
   readonly onboarding: OnboardingRepo;
   private readonly chatLog: ChatLogRepo;
   private readonly verifier: BizVerifier;
+  private readonly files: FileCipher;
   private readonly db: Db;
 
-  constructor(db: Db, verifier: BizVerifier, opts: { vaultDir?: string; now?: () => Date } = {}) {
+  constructor(db: Db, verifier: BizVerifier, files: FileCipher, opts: { vaultDir?: string; now?: () => Date } = {}) {
     this.profiles = new ProfileRepo(db);
     this.counterparties = new CounterpartyRepo(db);
-    this.documents = new DocumentService(db, () => opts.vaultDir ?? appPaths(defaultAppRoot()).vault, opts.now);
+    this.documents = new DocumentService(db, () => opts.vaultDir ?? appPaths(defaultAppRoot()).vault, files, opts.now);
     this.consents = new ConsentRepo(db);
     this.onboarding = new OnboardingRepo(db);
     this.chatLog = new ChatLogRepo(db);
     this.verifier = verifier;
+    this.files = files;
     this.db = db;
   }
 
@@ -124,7 +131,7 @@ export class DataService {
     try {
       return await this.dispatch(method as DataMethod, p);
     } catch (e) {
-      if (e instanceof ValidationError || e instanceof BizVerifyError) throw new DataError(e.code);
+      if (e instanceof ValidationError || e instanceof BizVerifyError || e instanceof FileCipherError) throw new DataError(e.code);
       throw e;
     }
   }
@@ -183,8 +190,12 @@ export class DataService {
         return this.documents.import(p.bytes, p.extract, { altText: p.altText, final: p.final === true });
       case 'document.update':
         return this.documents.update(String(p.id), (p.patch ?? {}) as never, p.seen);
-      case 'document.file':
-        return { path: await this.documents.filePath(String(p.id)) };
+      case 'document.read':
+        return this.documents.read(String(p.id));
+      case 'file.seal':
+        return this.files.seal(fileBytes(p.bytes, FILE_MAX));
+      case 'file.open':
+        return this.files.open(fileBytes(p.bytes, FILE_MAX + FileCipher.OVERHEAD));
       case 'consent.record':
         return this.consents.record(consentInput(p));
       case 'consent.latest':

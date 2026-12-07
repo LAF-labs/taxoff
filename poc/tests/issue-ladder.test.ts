@@ -8,7 +8,7 @@ import {
   apiRung, BizVerifier, branchOf, connectRunBrowser, DataService, docKeyOf, FakeIssueApi, fixturePortal, hometaxAutoRung, hometaxManualRung, IssueLadder, parseIssueKey, RunEnd, RunService, ulid,
   API_LOOKUP_POLICY, type ApiClock, type ApiLookupPolicy, type GatePortMessage, type GateRequest, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type LocalApproval, type RunEvent,
 } from '@sax/engine';
-import { GateRepo, Ledger, LedgerError, openDatabase, RunRepo, type ArmRow, type Db } from '@sax/db';
+import { FileCipher, GateRepo, Ledger, LedgerError, openDatabase, RunRepo, type ArmRow, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -147,7 +147,7 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
   async function world(o: { api?: FakeIssueApi | null; page?: () => Promise<Page>; ir?: boolean; judge?: IrPackage['judge']; lookup?: ApiLookupPolicy; clock?: ApiClock } = {}) {
     const db = await tempDb();
     dbs.push(db);
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ ...C }).id;
     const runs = new RunService({ ...(o.ir ? { engine: 'ir' as const, ir: irPackage(o.judge) } : { engine: 'h01' as const }), db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: slowRunnerPortal(fx.origin), log, page: o.page ?? sharedPage, postGate: (m) => gateMsgs.push(m) });

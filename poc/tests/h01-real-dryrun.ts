@@ -5,7 +5,7 @@ import path from 'node:path';
 import { apiRung, BizVerifier, VaultBulkPort, VaultReportPort, type ReportSinkItem, type BulkStartRow, connectRunBrowser, DataService, FakeIssueApi, fixturePortal, hometaxAutoRung, hometaxManualRung, IssueLadder, parseIssueKey, RunService, ulid, type GatePortMessage, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type RunEvent } from '@sax/engine';
 import { FIXTURE_PORTAL, fixtureOriginGrant, loadPackage, type LoadedPackage, type LoaderContext, type PackageFiles, type PdfPort } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { Ledger, openDatabase, type Db as Database, type LedgerRow } from '@sax/db';
+import { FileCipher, Ledger, openDatabase, type Db as Database, type LedgerRow } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
@@ -145,7 +145,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
     const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
     sc.beforeRun?.(db);
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김대표', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod ?? 'cert' } as never);
     const email = sc.email === undefined ? 'tax@asangsa.example' : sc.email;
     const cp = data.counterparties.create({ bizNo: sc.bizNo ?? '2148651233', name: '에이상사', repName: '이대표', address: '부산광역시 가짜구 1', ...(email ? { email } : {}) }).id;

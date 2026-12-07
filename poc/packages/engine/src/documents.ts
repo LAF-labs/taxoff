@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { docFileName, DocumentRepo, ProfileRepo, ValidationError, type Db, type DocumentRow } from '@sax/db';
+import { docFileName, DocumentRepo, ProfileRepo, ValidationError, type Db, type DocumentRow, type FileCipher } from '@sax/db';
 import { DOC_TYPES, VALIDITY_RULES, addDays, decideExpiry, daysLeft, extractDocMeta, kstToday, readScore, validateDocMeta, validityCandidate, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type ExpirySource, type Field } from './docmeta/index.ts';
 import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 import { GOV24_CERTS, type Gov24CertDocType } from './cert.ts';
@@ -109,14 +109,16 @@ export class DocumentService {
   readonly repo: DocumentRepo;
   private readonly profiles: ProfileRepo;
   private readonly vaultDir: () => string;
+  private readonly files: FileCipher;
   private readonly now: () => Date;
   private tmpCleared = false;
   private chain: Promise<unknown> = Promise.resolve();
 
-  constructor(db: Db, vaultDir: () => string, now: () => Date = () => new Date()) {
+  constructor(db: Db, vaultDir: () => string, files: FileCipher, now: () => Date = () => new Date()) {
     this.repo = new DocumentRepo(db);
     this.profiles = new ProfileRepo(db);
     this.vaultDir = vaultDir;
+    this.files = files;
     this.now = now;
   }
 
@@ -310,11 +312,14 @@ export class DocumentService {
     return this.view(next, today);
   }
 
-  async filePath(id: string): Promise<string> {
+  async read(id: string): Promise<{ name: string; bytes: Uint8Array }> {
     const row = this.repo.get(id);
     if (!row) throw new ValidationError('not_found');
-    if (!(await fs.access(row.path).then(() => true, () => false))) throw new ValidationError('file_missing');
-    return row.path;
+    const raw = await fs.readFile(row.path).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') throw new ValidationError('file_missing');
+      throw e;
+    });
+    return { name: path.basename(row.path), bytes: this.files.open(raw) };
   }
 
   private view(r: DocumentRow, today: string): DocumentView {
@@ -371,7 +376,7 @@ export class DocumentService {
     try {
       const fh = await fs.open(tmp, 'wx', 0o600);
       try {
-        await fh.writeFile(bytes);
+        await fh.writeFile(this.files.seal(bytes));
         await fh.sync();
       } finally {
         await fh.close();

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { PhoneIntake } from '@sax/bundle';
-import { CashSalesRepo, DocumentRepo, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo, type Db } from '@sax/db';
+import { CashSalesRepo, type Db, DocumentRepo, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo } from '@sax/db';
 import { COMMANDS, MAIN_ONLY, PAYROLL_MAIN_ONLY, PHONE_COMMANDS, READ_QUERIES, RUN_COMMANDS } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -20,7 +20,7 @@ let dir: string;
 let vault: string;
 let db: Db;
 let profileId: string;
-const intake = (o: Partial<ConstructorParameters<typeof PhoneIntake>[1]> = {}, at = T0) => new PhoneIntake(db, { vaultDir: vault, now: () => new Date(at), ...o });
+const intake = (o: Partial<ConstructorParameters<typeof PhoneIntake>[1]> = {}, at = T0) => new PhoneIntake(db, { files: new FileCipher(new Uint8Array(32)), vaultDir: vault, now: () => new Date(at), ...o });
 const vaultFiles = () => (fs.existsSync(vault) ? fs.readdirSync(vault) : []);
 const count = (sql: string, ...a: unknown[]) => db.prepare(sql).pluck().get(...a) as number;
 const receipts = () => count('SELECT count(*) FROM receipts');
@@ -42,7 +42,7 @@ describe('폰 수신 명령 목록·배선', () => {
     assert.deepEqual([...PHONE_COMMANDS], ['receipt.phoneHas', 'receipt.phoneStore', 'cash.phonePut']);
     const others = new Set<string>([...READ_QUERIES, ...COMMANDS, ...RUN_COMMANDS, ...MAIN_ONLY, ...PAYROLL_MAIN_ONLY]);
     for (const m of PHONE_COMMANDS) assert.ok(!others.has(m), m);
-    assert.ok(entry.includes('phone = new PhoneIntake(db, { vaultDir: paths.vault });'));
+    assert.ok(entry.includes('phone = new PhoneIntake(db, { vaultDir: paths.vault, files });'));
     assert.ok(entry.includes('for (const m of PHONE) ALLOWED.add(m);'));
     assert.ok(entry.indexOf('if (PHONE.has(method))') < entry.indexOf('return data.handle(method, params);'));
   });

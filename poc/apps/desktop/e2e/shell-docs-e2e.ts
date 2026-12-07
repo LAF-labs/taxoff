@@ -120,7 +120,7 @@ async function main(): Promise<void> {
       seens.push(seen);
       return base.update(id, patch, seen);
     },
-    filePath: (id) => (id === 'evil' ? Promise.resolve(path.join(vaultDir, 'evil.app')) : base.filePath(id)),
+    read: (id) => (id === 'evil' ? Promise.resolve({ name: 'evil.app', bytes: new Uint8Array([1]) }) : base.read(id)),
   };
   const opened: string[] = [];
   desktop.openPath = (async (p: string) => (opened.push(p), '')) as typeof desktop.openPath;
@@ -255,7 +255,8 @@ async function main(): Promise<void> {
   await sleep(30);
   await js(`${review(a!.id, '[data-act=doc-open]')}.click()`);
   await until('opened', async () => opened.length > 0, 5000);
-  check('PDF 열기: main이 보관함 파일을 연다', opened.length === 1 && path.dirname(opened[0]!) === vaultDir, opened);
+  const openCopy = opened[0] ? await fs.readFile(opened[0]) : Buffer.alloc(0);
+  check('PDF 열기: main이 봉한 보관함 파일을 풀어 사본으로 연다', opened.length === 1 && path.dirname(path.dirname(opened[0]!)) === path.join(appPaths(S.fixture!.root).userData, '열어 본 서류') && openCopy.subarray(0, 5).toString('latin1') === '%PDF-', opened);
   const openErr = await js<string>(`window.sax.call('docs.open', { id: 'nope' }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   check('없는 서류 열기는 거부(not_found)', openErr === 'not_found', openErr);
   const evil = await js<string>(`window.sax.call('docs.open', { id: 'evil' }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
@@ -313,7 +314,8 @@ async function main(): Promise<void> {
   check('열기 암호로 가져온 서류만 목록 이름 옆에 자물쇠', await js<boolean>(`document.querySelectorAll('[data-doc-lock]').length === 1 && document.querySelector('[data-doc-lock]').getAttribute('aria-label') === '열기 암호 있음'`));
 
   const vaultFiles = await fs.readdir(vaultDir);
-  check('보관함 파일 5개, 이름에 PII 없음', vaultFiles.length === 5 && vaultFiles.every((f) => /^(납세증명서|사업자등록증명|서류)_\d{8}(_\d+)?\.pdf$/.test(f)), vaultFiles);
+  const sealed = await Promise.all(vaultFiles.map(async (f) => (await fs.readFile(path.join(vaultDir, f))).subarray(0, 5).toString('latin1') === 'SAXF1'));
+  check('보관함 파일 5개, 이름에 PII 없음, 모두 봉해져 있다', vaultFiles.length === 5 && vaultFiles.every((f) => /^(납세증명서|사업자등록증명|서류)_\d{8}(_\d+)?\.pdf$/.test(f)) && sealed.every(Boolean), { vaultFiles, sealed });
   const sweepDocs = await js<string>(`window.sax.call('docs.update', { id: 'run-x', patch: {} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   check('없는 서류 수정은 거부(not_found)', sweepDocs === 'not_found', sweepDocs);
 

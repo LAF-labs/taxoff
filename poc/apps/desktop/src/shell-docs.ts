@@ -8,7 +8,7 @@ export interface DocsProvider {
   list(): Promise<Doc[]>;
   importPdf(params: Record<string, unknown>): Promise<DocsImportResult>;
   update(id: string, patch: Record<string, unknown>, seen: unknown): Promise<Doc>;
-  filePath(id: string): Promise<string>;
+  read(id: string): Promise<{ name: string; bytes: Uint8Array }>;
 }
 
 export type Importer = (params: Record<string, unknown>, engine: EngineCall) => Promise<ImportResult>;
@@ -54,7 +54,7 @@ export function engineDocsProvider(engine: EngineCall, importer: Importer): Docs
     list: async () => ((await engine('db.query.documents.list', {})) as DocumentView[]).map(toShellDoc),
     importPdf: async (params) => withDoc(await importer(params, engine)),
     update: async (id, patch, seen) => toShellDoc((await engine('document.update', { id, patch, seen })) as DocumentView),
-    filePath: async (id) => ((await engine('document.file', { id })) as { path: string }).path,
+    read: async (id) => (await engine('document.read', { id })) as { name: string; bytes: Uint8Array },
   };
 }
 

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -19,7 +20,7 @@ import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
-import { prepareExistingExports } from './private-exports.ts';
+import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
@@ -302,10 +303,22 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const paths = appPaths(root ?? defaultAppRoot());
   const ownPdfDir = path.join(paths.userData, 'issued-pdf');
   const packDir = path.join(paths.userData, '세무사 꾸러미');
+  const openDir = path.join(paths.userData, '열어 본 서류');
   const log = new FileEventLog(paths.logs, 'main');
   const exportCleanupFailed = (entry: string, error: NodeJS.ErrnoException) =>
     log.diag('main.export_cleanup_failed', { error: error.code }, { path: path.relative(paths.userData, entry) });
-  await Promise.all([prepareExistingExports(ownPdfDir, exportCleanupFailed), prepareExistingExports(packDir, exportCleanupFailed)]);
+  /** 꾸러미 zip과 열어 본 서류의 평문 사본은 앱이 켜져 있는 동안만 둔다(ADR-081). 업데이트 종료(app.exit)는 다음에 켤 때 지운다 */
+  const wipePlainCopies = () => {
+    for (const dir of [openDir, packDir]) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        exportCleanupFailed(dir, e as NodeJS.ErrnoException);
+      }
+    }
+  };
+  wipePlainCopies();
+  await prepareExistingExports(ownPdfDir, exportCleanupFailed);
   const embedded = opts.externalChrome !== true;
   const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
@@ -380,17 +393,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     };
   let importing = false;
   /** 세금계산서 PDF는 홈택스 화면을 찍은 것 대신 앱이 표준 양식으로 만든 파일을 먼저 연다(대표 11-23). */
-  const invoiceFiles = new InvoiceFiles(ownPdfDir);
+  const invoiceFiles = new InvoiceFiles(ownPdfDir, {
+    seal: async (bytes) => (await host.rpc('file.seal', { bytes })) as Uint8Array,
+    open: async (bytes) => (await host.rpc('file.open', { bytes })) as Uint8Array,
+  });
   const docRun = new Map<string, string>();
   /** 앱이 만든 PDF가 지워졌어도 저장해 둔 양식 값이 있으면 다시 그린다(홈택스 화면 인쇄로 돌아가지 않는다). */
-  const ownFile = async (id: string): Promise<string | null> => {
+  const ownDoc = async (id: string): Promise<{ name: string; bytes: Uint8Array } | null> => {
     const runId = docRun.get(id) ?? (id.startsWith('d-') ? id.slice(2) : null);
     if (!runId) return null;
-    if (await invoiceFiles.exists(runId)) return invoiceFiles.pdf(runId);
+    const kept = await invoiceFiles.read(runId);
+    if (kept) return kept;
     const form = await invoiceFiles.form(runId);
-    return form ? invoiceFiles.save(runId, form, await invoicePdf(form, STATIC, htmlToPdf)) : null;
+    if (!form) return null;
+    const pdf = await invoicePdf(form, STATIC, htmlToPdf);
+    return { name: path.basename(await invoiceFiles.save(runId, form, pdf)), bytes: pdf };
   };
-  const docFile = async (id: string) => store.files.get(id) ?? (await ownFile(id)) ?? (await docs.filePath(id));
+  const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
 
   const win = new BrowserWindow({
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
@@ -599,7 +618,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const resendInvoiceMail = async (id: string): Promise<{ result: InvoiceMailResult }> => {
     const run = runs.get(id);
     const form = await invoiceFiles.form(id);
-    const pdf = form && (await invoiceFiles.exists(id)) ? new Uint8Array(await fs.readFile(await invoiceFiles.pdf(id))) : null;
+    const pdf = form ? ((await invoiceFiles.read(id))?.bytes ?? null) : null;
     if (!run || !form || !pdf) throw new Error('mail_unavailable');
     const result = await mailInvoice(mailDeps(), id, form, pdf);
     if ((result === 'sent' || result === 'already') && run.warnings.includes(MAIL_FAILED)) {
@@ -1587,7 +1606,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const docPush = new DocPush({
     source: {
       list: async () => (await host.rpc('db.query.docs.phone', {})) as DocPhoneRow[],
-      read: async (id) => fs.readFile(((await host.rpc('document.file', { id })) as { path: string }).path),
+      read: async (id) => ((await host.rpc('document.read', { id })) as { bytes: Uint8Array }).bytes,
     },
     log: (n, d) => log.event(n, d),
   });
@@ -1788,6 +1807,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     setTimeout(() => app.exit(0), UPDATE_QUIT_GRACE_MS).unref();
   };
   app.on('before-quit', onBeforeQuit);
+  app.on('will-quit', wipePlainCopies);
   if (process.platform === 'darwin') nativeUpdater.on('before-quit-for-update', onBeforeQuit);
   win.on('close', (e) => {
     const act = closeAction({ phones: pairedPhones(), quitting, platform: process.platform });
@@ -1873,7 +1893,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           if (seen.has(x.docId)) continue;
           seen.add(x.docId);
           const e = packEvidence(x, myBiz, mm);
-          if (e.month === month) out.push({ ...e, file: await docFile(x.docId).catch(() => null) });
+          if (e.month === month) out.push({ ...e, doc: await docBytes(x.docId).catch(() => null) });
         }
       }
       return out;
@@ -1894,8 +1914,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     sandbox: paperSandbox,
     profileId: packProfile,
     myBizNo: () => profiles().business.bizNo || null,
-    file: docFile,
-    read: async (f) => new Uint8Array(await fs.readFile(f)),
+    read: async (id) => (await docBytes(id)).bytes,
     log: (n, d) => log.event(n, d),
   });
   const packZip = async (m: unknown) => {
@@ -2551,15 +2570,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'docs.open': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      const file = await docFile(String(p.id));
-      if (path.extname(file).toLowerCase() !== '.pdf') throw new Error('open_failed');
-      if (await desktop.openPath(file)) throw new Error('open_failed');
+      const d = await docBytes(String(p.id));
+      if (path.extname(d.name).toLowerCase() !== '.pdf') throw new Error('open_failed');
+      if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
       return {};
     }),
     'docs.reveal': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      desktop.showItemInFolder(await docFile(String(p.id)));
+      const d = await docBytes(String(p.id));
+      desktop.showItemInFolder(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes));
       return {};
     }),
     'counterparty.save': async (p) => {
@@ -3030,6 +3050,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     try {
       await host.ready;
       reportIdle();
+      void invoiceFiles.sealOld().then(
+        (r) => (r.sealed || r.failed.length) && log.event('main.files_sealed', { sealed: r.sealed, failed: r.failed.length, ...(r.failed[0] ? { error: r.failed[0].code } : {}) }),
+        (e: NodeJS.ErrnoException) => log.event('main.files_sealed', { sealed: 0, failed: 1, error: e.code ?? 'error' }),
+      );
     } catch (e) {
       const text = fatalText((e as Error).message);
       if (text) dialog.showErrorBox('택스오프', text);
@@ -3150,6 +3174,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     phoneLink?.stop();
     stayAwake.set(false);
     app.removeListener('before-quit', onBeforeQuit);
+    app.removeListener('will-quit', wipePlainCopies);
+    wipePlainCopies();
     if (process.platform === 'darwin') nativeUpdater.removeListener('before-quit-for-update', onBeforeQuit);
     app.removeListener('activate', onActivate);
     powerMonitor.removeListener('on-ac', onPowerSource);

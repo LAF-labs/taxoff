@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, type InsuranceKind as BKind, type InsuranceNoticeMatch as BMatch, type InsuranceNoticeMatchInput as BInput } from '@sax/bundle';
-import { ColumnCipher, deriveColumnKey, DocumentRepo, EmployeeRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, type Db, deriveColumnKey, DocumentRepo, EmployeeRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import type { InsuranceKind as DKind, InsuranceNoticeMatch as DMatch, InsuranceNoticeMatchInput as DInput } from '@sax/docparse';
 import { COMMANDS, GATE_ONLY_METHODS, MAIN_ONLY, PAYROLL_COMMANDS, PAYROLL_MAIN_ONLY, PAYROLL_READ_QUERIES, READ_QUERIES, RUN_COMMANDS } from '@sax/engine/protocol';
 
@@ -35,7 +35,7 @@ before(() => {
   const key = new Uint8Array(randomBytes(32));
   db = openDatabase(path.join(dir, 'db.sqlite'), key);
   const cipher = new ColumnCipher(deriveColumnKey(key));
-  svc = new BundleService(db, cipher, { exportDir: path.join(dir, 'exports'), now: () => NOW });
+  svc = new BundleService(db, cipher, { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports'), now: () => NOW });
   const profiles = new ProfileRepo(db);
   const base = { corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null };
   profileId = profiles.upsert({ kind: 'business', displayName: '가게', bizNo: syntheticBizNo(11), ...base }).id;
@@ -84,7 +84,7 @@ describe('급여·꾸러미·S-06 명령 목록과 엔진 배선', () => {
     const wipe = entry.indexOf('key.fill(0);\n', cipher);
     assert.ok(derive > entry.indexOf("vault.rpc<Uint8Array>('getDbKeyOnce')") && cipher > derive && wipe > cipher, '파생 → 생성 → DB 키 지움 순서');
     assert.ok(entry.indexOf('columnKey.fill(0)') > cipher && entry.indexOf('columnKey.fill(0)') < wipe);
-    assert.ok(entry.includes("new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports') })"));
+    assert.ok(entry.includes("new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports'), files })"));
     for (const line of entry.split('\n').filter((l) => /log\.event|postMessage/.test(l))) assert.ok(!/cipher|columnKey/i.test(line), line);
     assert.ok(entry.includes('for (const m of PAYROLL) ALLOWED.add(m);'));
     assert.ok(entry.indexOf('if (PAYROLL.has(method))') < entry.indexOf('return data.handle(method, params);'));

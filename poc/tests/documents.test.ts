@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
-import { DocumentRepo, formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { DocumentRepo, FileCipher, formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService, type DocumentView } from '@sax/engine';
 import { MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
@@ -17,6 +17,7 @@ const taxText = (biz = BIZ, valid = '2026년 11월 30일') =>
   `발급번호 0123-457-5258-910\n납세증명서\n주민등록번호(사업자등록번호) ${formatBizNo(biz)}\n유효기간 ${valid}\n「국세징수법」 … 다른 체납액이 없음을 증명합니다.\n담당부서 민원봉사실\n2026년 11월 1일\n가나세무서장 직인`;
 const bizText = `발급번호 T123-472-2634-650\n사업자등록증명\n사업자등록번호 ${formatBizNo(BIZ)}\n개업일 2019년 04월 11일 사업자등록일 2019년 04월 14일\n위와 같이 증명합니다.\n2026년 10월 06일\n아자세무서장 (인)`;
 const pdf = (tag: string) => new Uint8Array(Buffer.from(`%PDF-1.7\n% ${tag} ${randomBytes(8).toString('hex')}\n%%EOF\n`));
+const fileCipher = new FileCipher(new Uint8Array(32));
 const extract = (text: string, o: { hasTextLayer?: boolean; scanned?: boolean; ocrConfidence?: number | null } = {}) => ({ text, pages: 1, totalPages: 1, hasTextLayer: o.hasTextLayer ?? true, scanned: o.scanned ?? false, ocrConfidence: o.ocrConfidence ?? null });
 
 describe('보관함(DocumentService)', () => {
@@ -35,7 +36,7 @@ describe('보관함(DocumentService)', () => {
   beforeEach(async () => {
     vault = await fsp.mkdtemp(path.join(root, 'v-'));
     db = openDatabase(path.join(vault, '..', `${path.basename(vault)}.sqlite`), new Uint8Array(randomBytes(32)));
-    svc = new DataService(db, new BizVerifier(new Egress()), { vaultDir: vault, now: () => NOW });
+    svc = new DataService(db, new BizVerifier(new Egress()), fileCipher, { vaultDir: vault, now: () => NOW });
   });
   afterEach(() => {
     mock.restoreAll();
@@ -65,7 +66,8 @@ describe('보관함(DocumentService)', () => {
     assert.match(files[0]!, /^납세증명서_20261101\.pdf$/);
     const row = new DocumentRepo(db).get(d.id)!;
     assert.equal(row.sha256, createHash('sha256').update(bytes).digest('hex'));
-    assert.deepEqual(new Uint8Array(await fsp.readFile(row.path)), bytes);
+    assert.deepEqual(fileCipher.open(await fsp.readFile(row.path)), bytes);
+    assert.deepEqual(await call('document.read', { id: d.id }), { name: '납세증명서_20261101.pdf', bytes });
     if (process.platform !== 'win32') assert.equal((await fsp.stat(row.path)).mode & 0o777, 0o600);
     assert.ok(!JSON.stringify(row.meta).includes('국세징수법'), '원문 텍스트는 저장하지 않는다');
     assert.equal(!('path' in d), true, '렌더러 보기에 경로가 없다');
@@ -237,7 +239,7 @@ describe('보관함(DocumentService)', () => {
     const again = await call<DocumentView>('document.import', { bytes, extract: extract(taxText()) });
     assert.equal(again.duplicate, true);
     const path2 = new DocumentRepo(db).get(d.id)!.path;
-    assert.deepEqual(new Uint8Array(await fsp.readFile(path2)), bytes);
+    assert.deepEqual(fileCipher.open(await fsp.readFile(path2)), bytes);
   });
 
   it('잘못된 수정은 거부한다', async () => {
@@ -317,9 +319,9 @@ describe('보관함(DocumentService)', () => {
   });
 });
 
-describe('main 경계: document.import·document.file은 렌더러가 부를 수 없다', () => {
+describe('main 경계: document.import·document.read·file.open은 렌더러가 부를 수 없다', () => {
   it('MAIN_ONLY에 두고, 셸 렌더러 요청 표에는 엔진 명령이 없다(docparse 결과를 붙이는 명령, 보관함 파일 경로)', async () => {
-    for (const m of ['bizcert.parse', 'document.file', 'document.import']) assert.ok(MAIN_ONLY.includes(m as never), m);
+    for (const m of ['bizcert.parse', 'document.read', 'document.import', 'file.seal', 'file.open']) assert.ok(MAIN_ONLY.includes(m as never), m);
     const { SHELL_METHODS } = await import('../apps/desktop/src/ipc.ts');
     for (const m of MAIN_ONLY) assert.ok(!(m in SHELL_METHODS), m);
     const src = await fsp.readFile(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');

@@ -84,6 +84,7 @@ if (b.version !== process.argv[2]) bad.push("version");
 if (b.dirty !== false) bad.push("dirty");
 if (b.testBuild !== false) bad.push("testBuild");
 if (b.devOnlyIncluded.length) bad.push("devOnlyIncluded");
+if (!signOnly && b.codefPinned !== true) bad.push("codefPinned(packages/engine/src/codef/pin.ts에 운영 게이트웨이 CODEF_ENV, CODEF_PUBLIC_KEY)");
 if (b.signing !== "developer_id" || m.teamId !== process.argv[3]) bad.push("signing");
 if (signOnly ? m.codesignVerify !== "ok" || m.hardenedRuntime !== true : m.notarized !== true || m.stapled !== true || m.spctl !== "accepted") bad.push("notarization");
 if (bad.length) { console.error("report.json 확인 실패: " + bad.join(", ")); process.exit(1); }

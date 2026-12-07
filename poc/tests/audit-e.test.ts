@@ -9,7 +9,7 @@ import {
   BizVerifier, DataService, envProblems, failureMatches, FIXTURE_POLICY, fixturePortal, HOMETAX_POLICY, jcs, mailStatusVerdict, pathExpected,
   policyFor, portalProblems, RateGuard, RunEnd, RunPolicy, RunService, sha256hex, SIGNAL_INSPECT_EXPR, type Clock, type PortalConfig, type RatePolicy, type RunEvent,
 } from '@sax/engine';
-import { openDatabase, RateRepo, RunJournal, type Db } from '@sax/db';
+import { FileCipher, openDatabase, RateRepo, RunJournal, type Db } from '@sax/db';
 import { Egress, EgressError } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -116,7 +116,7 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
 
   it('audit-e: empty hometax dictionary is journaled at start', async () => {
     const db = freshDb();
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: null }).id;
     const portal: PortalConfig = { ...PORTAL, kind: 'hometax', verify: { minElapsedMs: 60_000, lookups: 2, intervalMs: 10_000, maxMs: 300_000 } };
@@ -203,7 +203,7 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
 
   it('audit-e: issueDate is the KST day at 00:30 KST (15:30Z) on a UTC machine', async () => {
     const db = freshDb();
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@a.example' });
     const wall = Date.parse('2026-12-31T15:30:00Z');

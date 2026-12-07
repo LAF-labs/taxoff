@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
-import { openDatabase, type Db } from '@sax/db';
+import { FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -86,7 +86,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
   async function setup(s: Side, ir: IrPackage | undefined): Promise<void> {
     s.dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), `sax-golden-${s.engine}-`));
     s.db = openDatabase(path.join(s.dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    s.data = new DataService(s.db, new BizVerifier(new Egress()));
+    s.data = new DataService(s.db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     s.data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     s.cp = { A: s.data.counterparties.create({ ...A }).id, C: s.data.counterparties.create({ ...C }).id };
     const ledgerKey = new Uint8Array(randomBytes(32));

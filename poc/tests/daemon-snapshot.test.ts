@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, bundleReminderPeriod, type DaemonSnapshotResult, type ProfileSnapshotRow } from '@sax/bundle';
 import { daemonGate, bundlePeriod, planNotifications, type DaemonSnapshot, type ProfileSnapshot } from '@sax/daemon';
-import { ColumnCipher, DaemonSettingsRepo, deriveColumnKey, DocumentRepo, EmployeeRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, DaemonSettingsRepo, type Db, deriveColumnKey, DocumentRepo, EmployeeRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo } from '@sax/db';
 import type { Policy, RegistryStatus } from '@sax/engine/core';
 import { COMMANDS, DAEMON_READ_QUERIES, MAIN_ONLY, PAYROLL_MAIN_ONLY, READ_QUERIES, RUN_COMMANDS } from '@sax/engine/protocol';
 
@@ -54,7 +54,7 @@ describe('daemon.snapshot: 정책 null·프로필 0개', () => {
   });
 
   it('정책·status를 받은 적 없으면 null, 프로필이 없으면 빈 배열. 데몬은 policy none·status daemon_stop으로 본다(알림은 낸다)', async () => {
-    const svc = new BundleService(ctx.db, ctx.cipher, { exportDir: path.join(ctx.dir, 'x'), now: () => NOW });
+    const svc = new BundleService(ctx.db, ctx.cipher, { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(ctx.dir, 'x'), now: () => NOW });
     const before = changes(ctx.db);
     const snap = (await svc.handle('daemon.snapshot', {})) as DaemonSnapshot;
     assert.deepEqual(snap, { policy: null, status: null, profiles: [] });
@@ -91,7 +91,7 @@ describe('daemon.snapshot: 여러 프로필', () => {
   });
 
   it('프로필마다 db 몫·서류·빠진 것. 서류는 그 프로필 것만, 경로·해시 없음. 꾸러미 알림 달이 아니면 missing null. 읽기 전용', async () => {
-    const svc = new BundleService(ctx.db, ctx.cipher, { exportDir: path.join(ctx.dir, 'x'), now: () => NOW });
+    const svc = new BundleService(ctx.db, ctx.cipher, { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(ctx.dir, 'x'), now: () => NOW });
     const before = changes(ctx.db);
     const snap = (await svc.handle('daemon.snapshot', {})) as DaemonSnapshot;
     assert.equal(changes(ctx.db), before, '읽기 전용(쓰기 없음)');
@@ -116,7 +116,7 @@ describe('daemon.snapshot: 여러 프로필', () => {
     const daemon = { windowJitterMin: 20, startupGraceMin: 5, retryAfterMin: 15 };
     const policy = { expiresAt: '2026-11-09T00:00:00Z', issuedAt: '2026-11-02T00:00:00Z', daemon, portalMode: { hometax: 'postprocess' }, signatures: ['sig'] };
     const status = { issuedAt: '2026-11-05T00:00:00Z', expiresAt: '2026-11-07T00:00:00Z', killPlaybooks: ['x'], signatures: ['sig'] };
-    const svc = new BundleService(ctx.db, ctx.cipher, { exportDir: path.join(ctx.dir, 'x'), now: () => NOW, daemon: { policy: () => policy, status: () => status } });
+    const svc = new BundleService(ctx.db, ctx.cipher, { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(ctx.dir, 'x'), now: () => NOW, daemon: { policy: () => policy, status: () => status } });
     const snap = (await svc.handle('daemon.snapshot', {})) as DaemonSnapshot;
     assert.deepEqual(snap.policy, { expiresAt: '2026-11-09T00:00:00Z', daemon });
     assert.deepEqual(snap.status, { issuedAt: '2026-11-05T00:00:00Z', expiresAt: '2026-11-07T00:00:00Z' });

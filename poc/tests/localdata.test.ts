@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
-import { isEncryptedFile, isValidBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { FileCipher, isEncryptedFile, isValidBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService, READ_QUERIES } from '@sax/engine';
 import { Egress, EgressError } from '@sax/net';
 import { appPaths, defaultAppRoot, dirGuard, findReparsePoint, grantsUserFullControl, isTrustedOwner, isUserSid, parseDacl, prepareLayout, preparePrivateDir, readDacl, readOwner, windowsPowerShellEnv, windowsTool, type AclCheck, type DirGuard } from '@sax/platform';
@@ -362,7 +362,7 @@ describe('암호화 DB와 CRUD', () => {
     file = path.join(paths.db, 'db.sqlite');
     key = new Uint8Array(randomBytes(32));
     db = openDatabase(file, key);
-    svc = new DataService(db, new BizVerifier(new Egress()));
+    svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
   });
 
   after(async () => {
@@ -423,7 +423,7 @@ describe('암호화 DB와 CRUD', () => {
     assert.ok(scan.files >= 1);
     assert.deepEqual(scan.findings, [], 'DB·WAL 파일에 평문 없음');
     db = openDatabase(file, key);
-    svc = new DataService(db, new BizVerifier(new Egress()));
+    svc = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     const again = (await svc.handle('db.query.counterparties.list', { q: marker })) as unknown[];
     assert.equal(again.length, 1);
   });
@@ -478,7 +478,7 @@ describe('사업자 진위확인(H-05, 자기 키, 모의 서버)', () => {
   it('진위확인 일치·불일치, 잘못된 키는 unauthorized', async () => {
     const root = await tmpRoot();
     const db = openDatabase(path.join(root, 'v.sqlite'), new Uint8Array(randomBytes(32)));
-    const svc = new DataService(db, new BizVerifier(new Egress({ env: {}, testOrigins: { odcloud: origin } })));
+    const svc = new DataService(db, new BizVerifier(new Egress({ env: {}, testOrigins: { odcloud: origin } })), new FileCipher(new Uint8Array(32)));
     await svc.handle('bizverify.setKey', { key: KEY });
     const cp = (await svc.handle('counterparty.create', { bizNo: syntheticBizNo(5), name: '가나상사', repName: '이가나' })) as { id: string };
     const ok = (await svc.handle('counterparty.verify', { id: cp.id, startDate: '2020-01-01' })) as { counterparty: { verifiedStatus: string; verifiedAt: string }; result: { valid: boolean } };

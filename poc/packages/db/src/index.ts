@@ -5,6 +5,7 @@ export * from './bank-repo.ts';
 export * from './bizno.ts';
 export * from './bundle-repo.ts';
 export * from './column.ts';
+export * from './sealed-file.ts';
 export * from './documents.ts';
 export * from './ledger.ts';
 export * from './migrate.ts';

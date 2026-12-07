@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ColumnCipher, CounterpartyRepo, normalizePayerName, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, CounterpartyRepo, FileCipher, normalizePayerName, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 import { parseBankStatement, parseHometaxIssueList, type Cell } from '@sax/docparse';
 import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
 import { BankService, dueDate, rowKeys, runMatch, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
@@ -174,7 +174,7 @@ describe('BankService(엔진, 실제 DB)', () => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-bank-'));
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => now });
+    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now });
   });
   after(() => {
     db.close();
@@ -402,7 +402,7 @@ describe('낼 돈(11 §2): 매입 건·출금 맞추기·내 쪽 결제 조건',
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-pay-'));
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => now });
+    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now });
     await call('bank.consent', { version: '09-v1' });
     acct = (await call<{ id: string }>('bank.addAccount', { bank: '신한', number: '110-222-333444' })).id;
   });
@@ -522,7 +522,7 @@ describe('거래내역 원천: 파일 | 자동 연결(가짜 원천)', () => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-bank-src-'));
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(50), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => new Date('2026-11-12T01:00:00Z') });
+    svc = new BankService(db, cipher, new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => new Date('2026-11-12T01:00:00Z') });
     await call('bank.consent', { version: '09-v1' });
     acct = (await call<{ id: string }>('bank.addAccount', { bank: '우리', number: '1002-000-111222' })).id;
   });

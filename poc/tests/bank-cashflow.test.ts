@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ColumnCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type ReportResult } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES } from '@sax/engine/protocol';
 
@@ -189,7 +189,7 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-cf-'));
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => now });
+    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now });
     await call('bank.consent', { version: '09-v1' });
     acctId = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678901' })).id;
   });

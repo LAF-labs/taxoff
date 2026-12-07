@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import fc from 'fast-check';
-import { BankRepo, ColumnCipher, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { BankRepo, ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { BankService, type ReportResult } from '@sax/engine';
 
 const now = new Date('2026-11-16T01:00:00Z');
@@ -28,7 +28,7 @@ async function withLedger<T>(f: (call: <R>(m: string, p?: Record<string, unknown
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   try {
     const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: ME, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
-    const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), now: () => now });
+    const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now });
     const call = <R>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId, ...p }) as Promise<R>;
     await call('bank.consent', { version: '09-v1' });
     return await f(call, db);

@@ -9,7 +9,7 @@ type R = { betaDistributable: boolean; channel: string; signed: boolean; blocker
 const PASS = '| # | 항목 | 결과 |\n|---|---|---|\n| 4 | 설치·첫 실행 | ✅ 미서명 설치본 설치, 첫 실행 통과(SmartScreen 경고 뒤 실행) |\n';
 const unsigned = { mode: 'unsigned', reason: '인증서 없음', missing: ['AZURE_TENANT_ID'] };
 const signed = { mode: 'azure' };
-const base = { publisherName: 'CN=Test', devOnly: [] as string[], outside: [] as string[], testBuild: false };
+const base = { publisherName: 'CN=Test', devOnly: [] as string[], outside: [] as string[], testBuild: false, codefPinned: true };
 const judge = (o: Record<string, unknown>): R => readiness({ ...base, ...o }) as R;
 const codes = (r: R) => r.blockers.map((b) => b.code);
 

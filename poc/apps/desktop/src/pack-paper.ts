@@ -90,8 +90,7 @@ export function packPaper(o: {
   sandbox: PaperSandbox;
   profileId: () => string;
   myBizNo: () => string | null;
-  file: (docId: string) => Promise<string | null>;
-  read: (file: string) => Promise<Uint8Array>;
+  read: (docId: string) => Promise<Uint8Array>;
   log: Log;
 }) {
   const thumbs = new Map<string, string>();
@@ -100,9 +99,7 @@ export function packPaper(o: {
     async thumb(docId: string): Promise<{ src: string }> {
       const hit = thumbs.get(docId);
       if (hit) return { src: hit };
-      const file = await o.file(docId);
-      if (!file) throw new Error('doc_not_found');
-      const src = await paperThumb(await o.read(file), o.sandbox);
+      const src = await paperThumb(await o.read(docId), o.sandbox);
       if (thumbs.size >= 40) thumbs.delete(thumbs.keys().next().value!);
       thumbs.set(docId, src);
       return { src };

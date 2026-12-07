@@ -9,7 +9,7 @@ import {
   type CertStartParams, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps,
 } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
-import { ColumnCipher, openDatabase, type Db } from '@sax/db';
+import { ColumnCipher, FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -120,7 +120,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     } satisfies IrPackage]));
     dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-cert-run-'));
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    data = new DataService(db, new BizVerifier(new Egress()));
+    data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     runs = svc();
     // Windows 러너에서 처음 Chrome을 띄우는 데 30초를 넘긴 적이 있다. 첫 서류 시험의 승인 대기(30초)에 넣지 않고 여기서 연다.

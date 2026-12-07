@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, type CashMonthView, type ItemStatus, type ReceiptView } from '@sax/bundle';
-import { BundleRepo, CardRepo, ColumnCipher, deriveColumnKey, DocumentRepo, openDatabase, ProfileRepo, ReceiptRepo, RunRepo, syntheticBizNo, type BundleEntry, type Db } from '@sax/db';
+import { type BundleEntry, BundleRepo, CardRepo, ColumnCipher, type Db, deriveColumnKey, DocumentRepo, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, RunRepo, syntheticBizNo } from '@sax/db';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES, COMMANDS, MAIN_ONLY, PAYROLL_MAIN_ONLY, PHONE_COMMANDS, READ_QUERIES } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -44,7 +44,7 @@ before(async () => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-pc-entry-'));
   const key = new Uint8Array(randomBytes(32));
   db = openDatabase(path.join(dir, 'db.sqlite'), key);
-  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { exportDir: path.join(dir, 'exports'), now: () => new Date('2026-11-09T01:00:00.000Z') });
+  svc = new BundleService(db, new ColumnCipher(deriveColumnKey(key)), { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(dir, 'exports'), now: () => new Date('2026-11-09T01:00:00.000Z') });
   const profiles = new ProfileRepo(db);
   const base = { corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null, signMethod: null };
   profileId = profiles.upsert({ kind: 'business', displayName: '가게', bizNo: syntheticBizNo(41), ...base }).id;

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BizVerifier, connectRunBrowser, DataService, FIXTURE_POLICY, fixturePortal, RunService, type GatePortMessage, type GateRequest, type Clock, type LocalApproval, type PortalConfig, type RatePolicy, type RunEvent } from '@sax/engine';
-import { openDatabase, type Db } from '@sax/db';
+import { FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -50,7 +50,7 @@ describe('H-01 요청률 정책(가짜 페이지, 금고 중계 위 Playwright)'
   async function service(policy?: RatePolicy, clock?: Clock, portal: PortalConfig = fixturePortal(fx.origin), receivedPolicy?: () => Policy | null) {
     const db = openDatabase(path.join(dir, `${dbs.length}.sqlite`), new Uint8Array(randomBytes(32)));
     dbs.push(db);
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ ...C }).id;
     const runs = new RunService({

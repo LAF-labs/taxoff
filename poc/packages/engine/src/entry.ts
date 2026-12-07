@@ -3,7 +3,7 @@ import { hkdfSync } from 'node:crypto';
 import type { MessagePortMain } from 'electron';
 import path from 'node:path';
 import { openDatabase, type Db } from '@sax/db';
-import { ColumnCipher, deriveColumnKey } from '@sax/db';
+import { ColumnCipher, deriveColumnKey, deriveFileKey, FileCipher, sealPlainFiles } from '@sax/db';
 import { BundleService } from '@sax/bundle';
 import { Egress } from '@sax/net';
 import { appPaths, defaultAppRoot, FileEventLog, wrapPort, type PortLike } from '@sax/platform';
@@ -48,6 +48,7 @@ import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
 import { bankServicePort, CODEF_COMMANDS, CodefClient, CodefError, codefFailResult, CodefLink, codefTxnSource, settingsCodefStore, vaultCodefSeal } from './codef/index.ts';
+import { CODEF_PIN } from './codef/pin.ts';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';
@@ -141,20 +142,26 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   const columnKey = deriveColumnKey(key);
   const cipher = new ColumnCipher(columnKey);
   columnKey.fill(0);
+  const fileKey = deriveFileKey(key);
+  const files = new FileCipher(fileKey);
+  fileKey.fill(0);
   history = { db, cipher };
   key.fill(0);
+  const old = await sealPlainFiles(paths.vault, (b) => files.seal(b));
+  if (old.sealed || old.failed.length) log.event('engine.files_sealed', { sealed: old.sealed, failed: old.failed.length, ...(old.failed[0] ? { error: old.failed[0].code } : {}) });
   const auth = authPort ? wrapPort(authPort, 'electron') : null;
   const issueLock = auth ? portIssueLock(auth) : null;
   const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: BundleCatalog.load().allowEntries() } } : {});
   if (egress.envTampered.length) log.event('egress.env_tampered', { keys: egress.envTampered.join(',') });
-  data = new DataService(db, new BizVerifier(egress), { vaultDir: paths.vault });
+  data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
   resetRetiredAuth(data.profiles, log);
-  payroll = new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports') });
+  payroll = new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports'), files });
   if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
-  phone = new PhoneIntake(db, { vaultDir: paths.vault });
-  pcFiles = new PcFileIntake(db, { vaultDir: paths.vault });
+  phone = new PhoneIntake(db, { vaultDir: paths.vault, files });
+  pcFiles = new PcFileIntake(db, { vaultDir: paths.vault, files });
   bank = new BankService(db, cipher, bankKey, {
     vaultDir: paths.vault,
+    files,
     onChange: ledgerChanged,
     log: (t, d) => log.event(t, d),
   });
@@ -164,7 +171,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   chatAgent = new ChatAgent(db, { model: gatewayChatAgentModel(egress), closeOnCards: true });
   const codefBank = bankServicePort(bank, db);
   codef = new CodefLink({
-    client: new CodefClient({ egress }),
+    client: new CodefClient({ egress, pin: CODEF_PIN }),
     seal: vaultCodefSeal(vault),
     store: settingsCodefStore(db),
     bank: () => codefBank,

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { BizVerifier, bundleInfoFrom, DataService, DecideRunner, fixturePortal, HOMETAX_PORTAL, RunEnd, RunService, stoppedAtOf, type PortalConfig } from '@sax/engine';
 import type { PlaybookIR, Step } from '@sax/engine/core';
-import { openDatabase } from '@sax/db';
+import { FileCipher, openDatabase } from '@sax/db';
 import { BundleCatalog, type DecideResult, type RunToken } from '@sax/model';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
@@ -74,7 +74,7 @@ describe('RunService IR 시작: H01 포털 표(TODO 셀렉터)를 보지 않는�
   function service(engine: 'ir' | 'h01', portal: PortalConfig) {
     const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-prd2-'));
     const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    const data = new DataService(db, new BizVerifier(new Egress()));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
     let pages = 0;
