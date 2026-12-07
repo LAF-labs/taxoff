@@ -808,8 +808,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
   };
   const placePin = () => {
+    if (!pinWin || pinWin.isDestroyed()) return;
     const p = pinPlace();
-    if (p && pinWin && !pinWin.isDestroyed()) pinWin.setBounds(p);
+    if (!p) return void pinWin.setOpacity(0);
+    const b = pinWin.getBounds();
+    if (b.x !== p.x || b.y !== p.y || b.width !== p.width || b.height !== p.height) pinWin.setBounds(p);
+    pinWin.setOpacity(1);
   };
   win.on('move', placePin);
   win.on('resize', placePin);

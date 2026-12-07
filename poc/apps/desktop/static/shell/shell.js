@@ -3440,8 +3440,7 @@ const moving = (el) => document.getAnimations().some((a) => a.playState === 'run
 const sendPinAt = () => {
   pinAtQueued = false;
   const el = document.querySelector('.pin-cells');
-  if (el && moving(el)) return;
-  const r = el?.getBoundingClientRect();
+  const r = el && !moving(el) ? el.getBoundingClientRect() : null;
   const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : NO_PIN_CELLS;
   const key = k.join(',');
   if (key === pinAt) return;
