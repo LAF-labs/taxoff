@@ -54,7 +54,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const publicOrigin = env.ACCOUNT_PUBLIC_ORIGIN ?? fail('ACCOUNT_PUBLIC_ORIGIN');
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
-  if ((env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') || (env.PASS_PROVIDER === 'mock' && env.NODE_ENV === 'production')) fail('PASS_PROVIDER');
+  if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') fail('PASS_PROVIDER');
   const passProvider = deps.pass ?? (env.PASS_PROVIDER === 'mock' ? new MockPassProvider() : undefined);
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (passProvider) {

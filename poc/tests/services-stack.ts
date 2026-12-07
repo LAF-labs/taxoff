@@ -71,7 +71,7 @@ export async function passChecked(svc: AccountService, who: string): Promise<str
   const name = who.replace(/[^A-Za-z0-9]/g, '').slice(0, 20);
   const st = await svc.startPass();
   const txn = st.url.slice(st.url.lastIndexOf('/') + 1);
-  const done = await svc.passReturn({ txn, name }, 'n'.repeat(22));
+  const done = await svc.passReturn({ txn, name, secret: 'secret-word' }, 'n'.repeat(22));
   assert.equal(done.status, 200);
   return st.passId;
 }

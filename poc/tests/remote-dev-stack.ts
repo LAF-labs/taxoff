@@ -122,6 +122,6 @@ export function softDesktopKeys(seed = randomBytes(32)): DesktopKeys {
 /** 모의 PASS 확인을 끝내고 받은 한 번용 세션 */
 export async function passLogin(svc: AccountService, who: string): Promise<{ session: string; accountId: string }> {
   const st = await svc.startPass();
-  await svc.passReturn({ txn: st.url.slice(st.url.lastIndexOf('/') + 1), name: who }, 'n'.repeat(22));
+  await svc.passReturn({ txn: st.url.slice(st.url.lastIndexOf('/') + 1), name: who, secret: 'secret-word' }, 'n'.repeat(22));
   return svc.redeemPass(st.passId);
 }

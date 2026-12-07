@@ -1,6 +1,6 @@
 /**
  * PASS 본인확인 대행사(ADR-080 결정 1, 8). 공급사 종속 코드는 이 인터페이스 뒤에 둔다(ADR-015).
- * 대행사 계약 전이라 모의 대행사만 있다. 계약하면 같은 인터페이스로 붙인다.
+ * 대행사 계약 전이라 모의 대행사로 운영한다. 계약하면 같은 인터페이스로 붙인다.
  */
 export interface PassProvider {
   readonly mode: 'mock' | 'live';
@@ -12,6 +12,7 @@ export interface PassProvider {
 
 const TXN = /^[A-Za-z0-9_-]{43}$/;
 const MOCK_NAME = /^[\p{L}\p{N} ]{1,20}$/u;
+const MOCK_SECRET = /^[^\p{Cc}]{8,64}$/u;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -25,8 +26,8 @@ button{font:inherit;font-size:17px;font-weight:600;padding:16px;border:0;border-
 export const passPageCsp = (nonce: string, extra = '') => `default-src 'none'; style-src 'nonce-${nonce}'${extra}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 
 /**
- * 모의 대행사. 창에서 적은 이름이 그대로 신원이 된다(CI = "mock:" + 이름). 같은 이름이면 같은 계정이다.
- * 누구나 아무 이름이나 적을 수 있으므로 실제 사용자 계정이 있는 운영에는 쓰지 않는다.
+ * 모의 대행사. 이름과 비밀 단어가 신원이다(CI = "mock:" + 이름 + 0x00 + 비밀 단어). 둘 다 같아야 같은 계정이다.
+ * 비밀 단어를 모르면 남의 계정에 들어가지 못하고, 이름이 같은 두 사람이 한 계정이 되지 않는다.
  */
 export class MockPassProvider implements PassProvider {
   readonly mode = 'mock' as const;
@@ -34,9 +35,10 @@ export class MockPassProvider implements PassProvider {
   async page(o: { txn: string; returnUrl: string; nonce: string }): Promise<{ html: string; csp: string }> {
     const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>본인 확인</title><style nonce="${esc(o.nonce)}">${CSS}</style></head><body><main>
-<h1>본인 확인(시험)</h1><p>시험용 창이에요. 적은 이름이 같으면 같은 사람으로 봐요.</p>
+<h1>본인 확인</h1><p>비밀 단어는 PIN을 잊었을 때 다시 넣어요.</p>
 <form method="post" action="${esc(o.returnUrl)}"><input type="hidden" name="txn" value="${esc(o.txn)}">
-<input name="name" required maxlength="20" autocomplete="off" placeholder="이름" aria-label="이름"><button type="submit" data-pass="confirm">확인</button></form>
+<input name="name" required maxlength="20" autocomplete="off" placeholder="이름" aria-label="이름">
+<input name="secret" type="password" required minlength="8" maxlength="64" autocomplete="off" placeholder="비밀 단어 8자 이상" aria-label="비밀 단어"><button type="submit" data-pass="confirm">확인</button></form>
 </main></body></html>`;
     return { html, csp: passPageCsp(o.nonce) };
   }
@@ -44,8 +46,9 @@ export class MockPassProvider implements PassProvider {
   async result(form: Record<string, string>): Promise<{ txn: string; ci: string } | null> {
     const txn = form.txn ?? '';
     const name = (form.name ?? '').normalize('NFC').trim();
-    if (!TXN.test(txn) || !MOCK_NAME.test(name)) return null;
-    return { txn, ci: `mock:${name}` };
+    const secret = (form.secret ?? '').normalize('NFC');
+    if (!TXN.test(txn) || !MOCK_NAME.test(name) || !MOCK_SECRET.test(secret)) return null;
+    return { txn, ci: `mock:${name}\u0000${secret}` };
   }
 }
 
