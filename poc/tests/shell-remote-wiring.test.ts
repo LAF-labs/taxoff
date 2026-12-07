@@ -60,7 +60,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok', 
     const acct = new DesktopAccount({ client: cloud.account, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'macos', deviceName: 'Mac PC' });
     await acct.init();
     const { passId, url } = await cloud.account.startPass();
-    const back = await fetch(`http://${stack.host}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn: url.slice(url.lastIndexOf('/') + 1), name: '사장님', secret: 'secret-word' }).toString() });
+    const back = await fetch(`http://${stack.host}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn: url.slice(url.lastIndexOf('/') + 1), name: '사장님' }).toString() });
     assert.equal(back.status, 200);
     const pass = await cloud.account.redeemPass(passId);
     const v = await acct.signIn(pass.session, pass.accountId);

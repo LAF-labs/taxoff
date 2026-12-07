@@ -145,7 +145,7 @@ const deviceId = uuid4();
 // 개발 스택의 mock PASS로 로그인하고(ADR-080 결정 1), 그 세션으로 이 더미 PC를 계정 기기 목록에 넣는다(결정 4).
 const pass = expect(await call('POST', '/v1/pass/start', { body: {} }), 200, 'POST /v1/pass/start');
 const txn = String(pass.url).slice(String(pass.url).lastIndexOf('/') + 1);
-const back = await fetch(`http://127.0.0.1:${ACCT}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: 'owner', secret: 'secret-word' }).toString() });
+const back = await fetch(`http://127.0.0.1:${ACCT}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: 'owner' }).toString() });
 if (back.status !== 200) throw new Error(`POST /v1/pass/return: ${back.status}`);
 const login = expect(await call('POST', '/v1/pass/redeem', { body: { passId: pass.passId } }), 200, 'POST /v1/pass/redeem');
 const accountId = login.accountId as string;

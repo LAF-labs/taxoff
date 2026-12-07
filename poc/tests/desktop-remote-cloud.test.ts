@@ -17,7 +17,7 @@ const hex = () => randomBytes(32).toString('hex');
 async function passLogin(account: CloudPorts['account'], origin: string, email: string): Promise<{ session: string; accountId: string }> {
   const { passId, url } = await account.startPass();
   const txn = url.slice(url.lastIndexOf('/') + 1);
-  const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, ''), secret: 'secret-word' }).toString() });
+  const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, '') }).toString() });
   assert.equal(back.status, 200);
   return account.redeemPass(passId);
 }
