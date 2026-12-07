@@ -8,16 +8,27 @@ const STATIC = path.join(import.meta.dirname, '../static');
 /** 창이 뜬 직후 본체가 잠깐 포커스를 받는 일은 바깥 누르기로 보지 않는다 */
 const OPEN_GRACE_MS = 400;
 
+type WindowLog = (name: string, data: Record<string, string | number>) => void;
+
 /**
  * 비밀 입력 창. OS 시트(modal)로 띄우면 macOS가 본체를 딤으로 덮고 그 딤은 눌러도 닫히지 않아 창을 빠져나갈 길이 없었다(대표 2026-11-23).
  * 그래서 본체 위에 뜨는 자식 창으로 띄우고, 본체를 누르면(본체가 포커스를 받으면) 이 창을 닫는다. Esc는 창 안에서 닫는다(codef-secret.js).
  * 닫으면 요청은 취소된다: 비밀번호를 넣는 동안 본체를 함께 쓰는 일은 여전히 없다.
  */
-export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, height = 300, log?: (name: string, data: Record<string, string | number>) => void, place?: Electron.Rectangle): BrowserWindow {
+export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, height = 300, log?: WindowLog): BrowserWindow {
+  return vaultWindow(parent, port, url, title, { width: 440, height, ...centerOn(parent, 440, height), useContentSize: true }, log);
+}
+
+/** 본체 화면의 칸 위에 겹치는 금고 창(PIN). 자리를 모르면(at null) 숨긴 채 띄운다: 부르는 쪽이 자리를 받으면 setBounds 뒤 show 한다. */
+export function openVaultOverlayWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, at: Electron.Rectangle | null, log?: WindowLog): BrowserWindow {
+  return vaultWindow(parent, port, url, title, { ...at, frame: false, hasShadow: false, show: !!at }, log);
+}
+
+function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, shape: Electron.BrowserWindowConstructorOptions, log?: WindowLog): BrowserWindow {
   const win = new BrowserWindow({
     parent,
     modal: false,
-    ...(place ? { ...place, frame: false, hasShadow: false } : { width: 440, height, ...centerOn(parent, 440, height), useContentSize: true }),
+    ...shape,
     resizable: false,
     minimizable: false,
     maximizable: false,

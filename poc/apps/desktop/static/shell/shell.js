@@ -3433,15 +3433,15 @@ document.addEventListener('mousedown', (e) => {
   if (state.menu && !e.target.closest('.tb-profile')) toggleMenu(false);
   if (state.pop && !e.target.closest('.ls-pop')) togglePop(null);
 });
-let pinAt = '';
+const NO_PIN_CELLS = [0, 0, 0, 0];
+let pinAt = NO_PIN_CELLS.join(',');
 let pinAtQueued = false;
 const sendPinAt = () => {
   pinAtQueued = false;
-  const el = document.querySelector('.pin-cells');
-  const r = el?.getBoundingClientRect();
-  const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : null;
-  const key = k ? k.join(',') : '';
-  if (!k || key === pinAt) return void (pinAt = key);
+  const r = document.querySelector('.pin-cells')?.getBoundingClientRect();
+  const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : NO_PIN_CELLS;
+  const key = k.join(',');
+  if (key === pinAt) return;
   pinAt = key;
   void call('lock.pinAt', { x: k[0], y: k[1], w: k[2], h: k[3] }).catch(() => undefined);
 };
