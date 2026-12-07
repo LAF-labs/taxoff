@@ -44,7 +44,7 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import { openVaultInputWindow, openVaultOverlayWindow } from './secret-window.ts';
+import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
@@ -809,8 +809,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const placePin = () => {
     if (!pinWin || pinWin.isDestroyed()) return;
-    const p = pinPlace();
-    if (!p) return void pinWin.setOpacity(0);
+    const cells = pinPlace();
+    if (!cells) return void pinWin.setOpacity(0);
+    const p = overlayBounds(cells);
     const b = pinWin.getBounds();
     if (b.x !== p.x || b.y !== p.y || b.width !== p.width || b.height !== p.height) pinWin.setBounds(p);
     pinWin.setOpacity(1);
