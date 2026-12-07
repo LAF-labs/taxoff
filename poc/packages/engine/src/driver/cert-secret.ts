@@ -10,10 +10,12 @@ export const CERT_WAITING = 'human.cert_waiting';
 export const CERT_FRAME_CSS = 'iframe#dscert[src*="/ML4Web/"]';
 /** 인증서 창(ML4Web) 경고 창의 [확인](실화면 정적 사본 ML4Web_Main·Popup과 가짜가 같은 id). 틀린 비밀번호 안내를 닫는다. */
 export const CERT_ALERT_OK_CSS = '#btn_alert_confirm';
+/** 인증서 창(ML4Web) 경고 창의 안내 글(ML4Web_Main·Child·Mgmt 사본의 id). 보이는 동안만 그 안내다(닫힌 창도 DOM에 남는다). */
+export const CERT_ALERT_MSG_CSS = '#alert_msg, #outside_alert_msg, #mgmt_alert_msg';
 
 /** main에 알리는 금고 비밀 창 차례(값 없음, "홈택스 창의 칸에 직접 입력" 안내). 사람 직접 입력은 이 이벤트가 아니라 B3 handoff로 보인다. */
 export type SecretTurnEvent =
-  | { state: 'open'; stepId: string; ttlMs: number }
+  | { state: 'open'; stepId: string; ttlMs: number; wrong?: number }
   | { state: 'closed'; stepId: string; why: 'done' | 'ttl' | 'aborted' | 'password_wrong' | 'retry_limit' };
 
 export interface CertSecretInput {
@@ -22,9 +24,9 @@ export interface CertSecretInput {
   dict: SelectorDict;
   strings: Readonly<Record<string, string>>;
   page: {
-    text(): Promise<string>;
+    alertText(): Promise<string>;
     certFrame(): Promise<boolean>;
-    dismissAlert?(): Promise<void>;
+    dismissAlert(): Promise<void>;
   };
   journal(type: string, payload?: Record<string, string | number | boolean>): void;
   event?(e: SecretTurnEvent): void;
@@ -40,25 +42,25 @@ export const MAX_WRONG = 3;
 const WRONG_DEFAULT = /(인증서\s*)?(비밀번호|암호)가\s*(틀렸|틀립|일치하지\s*않|올바르지\s*않|맞지\s*않)/;
 const STRING_KEY = 'cert.passwordWrong';
 /**
- * 비밀번호를 넣은 직후(확인 단추를 누르기 전)에 틀림 안내를 살피는 시간. 안내는 확인을 누른 뒤에야 뜨고, 그때는 stepFinished·afterSignConfirm이
- * 제 시간(settleMs)만큼 다시 살핀다. 여기서 3초를 다 쓰면 로그인과 서명마다 그만큼 늦어진다.
+ * 비밀번호를 넣은 직후(확인 단추를 누르기 전)에 틀림 안내를 살피는 시간. 안내는 확인을 누른 뒤에야 뜨고, 그때는 afterLoginConfirm·afterSignConfirm이
+ * 제 시간만큼 다시 살핀다. 여기서 3초를 다 쓰면 로그인과 서명마다 그만큼 늦어진다.
  */
 const AFTER_TYPING_MS = 500;
+/** 로그인 [확인] 뒤 인증서 창(ML4Web)이 닫히거나(맞음, 홈택스가 #dscertContainer를 숨긴다) 창 안에 틀림 안내가 뜨기를 기다리는 시간. */
+const LOGIN_SETTLE_MS = 10_000;
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-export class CertSecretPort implements Pick<HumanPort, 'secret'> {
+export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginConfirm' | 'afterSignConfirm'> {
   private readonly i: CertSecretInput;
   private readonly vaultPort: VaultSecretPort;
   private wrong = 0;
-  private confirming: string | null = null;
-  private checked = false;
   private signRetried = false;
 
   constructor(i: CertSecretInput) {
     this.i = i;
     this.vaultPort = new VaultSecretPort({
       vault: i.vault, targetId: i.targetId, dict: i.dict, journal: i.journal,
-      announce: (x) => i.event?.({ state: 'open', stepId: x.stepId, ttlMs: x.ttlMs }),
+      announce: (x) => i.event?.({ state: 'open', stepId: x.stepId, ttlMs: x.ttlMs, ...(this.wrong ? { wrong: this.wrong } : {}) }),
       ...(i.setTimer ? { setTimer: i.setTimer } : {}),
     });
   }
@@ -94,31 +96,22 @@ export class CertSecretPort implements Pick<HumanPort, 'secret'> {
       return { code: limit ? 'sign.password_retry_limit' : 'sign.password_wrong' };
     }
     this.i.event?.({ state: 'closed', stepId: r.stepId, why: 'done' });
-    if (!this.checked) this.confirming = r.runId;
     return 'done';
   }
 
-  async stepFinished(type: string, failed: boolean, stepId = ''): Promise<void> {
-    const runId = this.confirming;
-    if (!runId) return;
-    if (type !== 'wait') {
-      if (failed) {
-        this.confirming = null;
-        return;
-      }
-      if (type === 'click' && (await this.passwordWrong()) && this.confirming === runId) await this.markWrong(runId, stepId);
-      return;
+  async afterLoginConfirm(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong'> {
+    const seen = await this.loginOutcome();
+    if (seen === 'wrong') {
+      await this.markWrong(r.runId, r.stepId);
+      return 'wrong';
     }
-    this.confirming = null;
-    this.checked = true;
-    const scope = this.i.scope ?? 'business';
-    if (failed) {
-      this.i.journal('human.secret_login_unconfirmed', {});
-      await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope }).catch(() => {});
-      return;
+    if (seen === 'open') {
+      this.i.journal('human.secret_login_unconfirmed', { stepId: r.stepId });
+      return 'ok';
     }
-    this.i.journal('human.secret_login_confirmed', {});
-    await this.i.vault.rpc('typist.authOk', { runId, kind: 'cert_password', scope }).catch(() => {});
+    this.i.journal('human.secret_login_confirmed', { stepId: r.stepId });
+    await this.i.vault.rpc('typist.authOk', { runId: r.runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).catch(() => {});
+    return 'ok';
   }
 
   async afterSignConfirm(r: { runId: string; stepId: string; done?: () => boolean }): Promise<'ok' | 'wrong'> {
@@ -137,14 +130,35 @@ export class CertSecretPort implements Pick<HumanPort, 'secret'> {
   private async markWrong(runId: string, stepId: string): Promise<void> {
     this.wrong++;
     this.signRetried = true;
-    this.confirming = null;
-    this.checked = true;
     this.i.journal('human.secret_password_wrong', { stepId, wrong: this.wrong });
     await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).catch(() => {});
-    await this.i.page.dismissAlert?.().catch(() => {});
+    await this.i.page.dismissAlert().catch(() => {});
+  }
+
+  private async loginOutcome(): Promise<'wrong' | 'closed' | 'open'> {
+    const until = Date.now() + (this.i.settleMs ?? LOGIN_SETTLE_MS);
+    const sleep = this.i.sleep ?? defaultSleep;
+    do {
+      if (await this.wrongShown()) return 'wrong';
+      if ((await this.i.page.certFrame().catch(() => true)) === false) return 'closed';
+      if (this.i.signal?.aborted) return 'open';
+      await sleep(250);
+    } while (Date.now() < until);
+    return 'open';
   }
 
   private async passwordWrong(settleMs = this.i.settleMs ?? 3_000, done?: () => boolean): Promise<boolean> {
+    const until = Date.now() + settleMs;
+    const sleep = this.i.sleep ?? defaultSleep;
+    do {
+      if (await this.wrongShown()) return true;
+      if (this.i.signal?.aborted || done?.()) return false;
+      await sleep(250);
+    } while (Date.now() < until);
+    return false;
+  }
+
+  private async wrongShown(): Promise<boolean> {
     let re = WRONG_DEFAULT;
     const p = this.i.strings[STRING_KEY];
     if (p) {
@@ -154,14 +168,6 @@ export class CertSecretPort implements Pick<HumanPort, 'secret'> {
         // 패턴이 틀리면 내장 모양(로더 V-01이 먼저 거른다)
       }
     }
-    const until = Date.now() + settleMs;
-    const sleep = this.i.sleep ?? defaultSleep;
-    do {
-      const t = await this.i.page.text().catch(() => '');
-      if (re.test(t.normalize('NFKC'))) return true;
-      if (this.i.signal?.aborted || done?.()) return false;
-      await sleep(250);
-    } while (Date.now() < until);
-    return false;
+    return re.test((await this.i.page.alertText().catch(() => '')).normalize('NFKC'));
   }
 }

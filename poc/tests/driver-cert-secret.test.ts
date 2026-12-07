@@ -38,7 +38,7 @@ const mk = (o: Partial<CertSecretInput> & { screen?: string[]; frame?: boolean }
   const abort = new AbortController();
   const port = new CertSecretPort({
     vault, targetId: () => 'T1', dict: WITH_PW, strings: {}, journal: (t, p) => journal.push([t, p]),
-    page: { text: async () => screen.shift() ?? '', certFrame: async () => o.frame ?? false },
+    page: { alertText: async () => screen.shift() ?? '', certFrame: async () => o.frame ?? false, dismissAlert: async () => {} },
     event: (e) => events.push(e), signal: abort.signal,
     setTimer: (fn) => (timers.push(fn), () => {}), sleep: async () => {}, settleMs: 0, ...o,
   });
@@ -57,42 +57,33 @@ describe('CertSecretPort(공동인증서 비밀번호, B1·B2)', () => {
     assert.ok(!JSON.stringify(h.journal).includes('value'));
   });
 
-  it('넣은 뒤 첫 기다림 스텝이 통과하면 typist.authOk(금고가 그때 기억), 실패하면 typist.authFailed(버리고 지움). 서명 차례는 다시 재지 않는다', async () => {
-    const ok = mk();
-    ok.vault.onOpen = () => ok.vault.close('T1');
-    assert.equal(await ok.port.secret(REQ), 'done');
-    await ok.port.stepFinished('click', false);
-    await ok.port.stepFinished('wait', false);
-    assert.deepEqual(ok.vault.calls.at(-1), ['typist.authOk', { runId: 'r1', kind: 'cert_password', scope: 'business' }]);
-    assert.equal(await ok.port.secret({ ...REQ, stepId: 's21' }), 'done');
-    const n = ok.vault.calls.length;
-    await ok.port.stepFinished('wait', true);
-    assert.equal(ok.vault.calls.length, n);
+  it('로그인 [확인] 뒤 인증서 창이 닫히면 typist.authOk(금고가 그때 기억), 창 안에 틀림 안내가 뜨면 wrong·typist.authFailed, 창이 그대로면 기억하지 않는다', async () => {
+    const after = async (shown: { text?: string; open: boolean }) => {
+      const screen: string[] = [];
+      const st = { open: false };
+      const h = mk({ page: { alertText: async () => screen.shift() ?? '', certFrame: async () => st.open, dismissAlert: async () => {} } });
+      h.vault.onOpen = () => h.vault.close('T1');
+      assert.equal(await h.port.secret(REQ), 'done');
+      if (shown.text) screen.push(shown.text);
+      st.open = shown.open;
+      const r = await h.port.afterLoginConfirm({ runId: 'r1', stepId: 's4h' });
+      return { r, h, auth: h.vault.calls.filter(([m]) => m.startsWith('typist.auth')) };
+    };
+    const AUTH = { runId: 'r1', kind: 'cert_password', scope: 'business' };
 
-    const bad = mk();
-    bad.vault.onOpen = () => bad.vault.close('T1');
-    assert.equal(await bad.port.secret(REQ), 'done');
-    await bad.port.stepFinished('wait', true);
-    assert.deepEqual(bad.vault.calls.at(-1), ['typist.authFailed', { runId: 'r1', kind: 'cert_password', scope: 'business' }]);
+    const ok = await after({ open: false });
+    assert.equal(ok.r, 'ok');
+    assert.deepEqual(ok.auth, [['typist.authOk', AUTH]]);
 
-    const screen: string[] = [];
-    const click = mk({ screen });
-    click.vault.onOpen = () => click.vault.close('T1');
-    assert.equal(await click.port.secret(REQ), 'done');
-    screen.push('인증서 암호가 올바르지 않습니다.');
-    await click.port.stepFinished('click', false, 's4h');
-    assert.deepEqual(click.vault.calls.at(-1), ['typist.authFailed', { runId: 'r1', kind: 'cert_password', scope: 'business' }]);
-    assert.ok(click.journal.some(([t, p]) => t === 'human.secret_password_wrong' && (p as Json).stepId === 's4h'));
-    const after = click.vault.calls.length;
-    await click.port.stepFinished('wait', true);
-    assert.equal(click.vault.calls.length, after);
+    const wrong = await after({ text: '인증서 비밀번호가 맞지않습니다.\n<Caps Lock>키가 켜져 있는 지 확인하십시오.', open: true });
+    assert.equal(wrong.r, 'wrong');
+    assert.deepEqual(wrong.auth, [['typist.authFailed', AUTH]]);
+    assert.ok(wrong.h.journal.some(([t, p]) => t === 'human.secret_password_wrong' && (p as Json).stepId === 's4h'));
 
-    const other = mk();
-    other.vault.onOpen = () => other.vault.close('T1');
-    assert.equal(await other.port.secret(REQ), 'done');
-    await other.port.stepFinished('click', true);
-    await other.port.stepFinished('wait', true);
-    assert.ok(!other.vault.calls.some(([m]) => m.startsWith('typist.auth')));
+    const open = await after({ open: true });
+    assert.equal(open.r, 'ok');
+    assert.deepEqual(open.auth, []);
+    assert.ok(open.h.journal.some(([t]) => t === 'human.secret_login_unconfirmed'));
   });
 
   it('스텝 target이 있으면 그 칸을 쓴다', async () => {
