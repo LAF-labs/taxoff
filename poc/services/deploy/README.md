@@ -89,7 +89,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
    7. Deployment Protection은 Production 도메인에 걸지 않는다(클라이언트 API다). Preview에는 걸어 둔다.
    8. Firewall에 IP 한도 규칙을 넣는다(#108 체크리스트: `/v1/auth/*`, `/v1/mailboxes/*`, `/v1/device-tokens`, 초과 시 429, Attack Challenge Mode는 API 경로에 쓰지 않음). `/api/internal*`에도 IP당 분당 상한을 둔다(호출하는 곳은 룸 호스트 한 대뿐이다).
    9. Pro 플랜이면 Cron이 매시 돈다. Hobby면 `vercel.json`의 `schedule`을 하루 1회로 바꿔야 한다(팀장 결정).
-   10. (지움, ADR-080) `ACCOUNT__ACCT_CLAIM_SIGNING_KEY`, `ACCOUNT__KEY_ESCROW_KEY`, `ACCOUNT__CODE_MAC_KEY`는 더 쓰지 않는다. 새 판 배포 뒤 Vercel env에서 지운다.
+   10. (지움, ADR-080) `ACCOUNT__ACCT_CLAIM_SIGNING_KEY`, `ACCOUNT__KEY_ESCROW_KEY`, `ACCOUNT__CODE_MAC_KEY`는 더 쓰지 않아 Vercel env에서 지웠다(2026-12-07, 0.1.51 배포 뒤).
    11. (지움) 비밀번호 페퍼는 ADR-061로 쓰지 않는다. 운영 env에 `ACCOUNT__PASSWORD_PEPPER_KEYS`가 남아 있으면 새 코드는 읽지 않으니, 배포 뒤 지운다.
    12. (지움) 문서함 저장소는 ADR-070으로 쓰지 않는다. 운영 env에 `ACCOUNT__DOCS_S3_*`가 남아 있으면 새 코드는 읽지 않으니, 배포 뒤 지운다. `sax-docs` 버킷은 비어 있는지 확인한 뒤 지운다.
 4. **GoDaddy DNS**(laf-co.com 도메인 관리 → DNS)

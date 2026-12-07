@@ -86,7 +86,6 @@ async function testEnv(dbDir: string): Promise<Record<string, string>> {
     TOKEN_PUBLIC_KEYS: `k1:${ed25519RawPublic(ed25519Private(Buffer.from(seed, 'hex'))).toString('base64')}`,
     ACCOUNT__SAX_SQLITE_FILE: file('account'),
     ACCOUNT__TOKEN_SIGNING_SEED: seed,
-    ACCOUNT__CODE_MAC_KEY: hex(),
     ACCOUNT__LIMIT_ID_KEY: hex(),
     ACCOUNT__ACCOUNT_PUBLIC_ORIGIN: origin,
     ACCOUNT__WEBAUTHN_RP_ID: 'tax.check.invalid',
