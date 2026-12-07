@@ -39,7 +39,7 @@ pnpm e2e
 mkdir -p ~/sax-dev-home && HOME=$HOME/sax-dev-home SAX_DEV_APP_VERSION=0.1.48 ./node_modules/.bin/electron apps/desktop
 ```
 
-`SAX_CLOUD_DEV`가 없으면 개발 빌드도 운영 서버(`tax.laf-co.com`)에 붙는다. 운영은 mock PASS를 거부해서 가입이 안 된다. 로컬 계정·릴레이(mock PASS)에 붙이려면 먼저 `pnpm --dir scripts/phone-stack install && STACK_LIVE=0 node --conditions=development scripts/phone-stack/stack.ts`를 띄우고 앱에 `SAX_CLOUD_DEV=localhost:8787`을 준다.
+`SAX_CLOUD_DEV`가 없으면 개발 빌드도 운영 서버(`tax.laf-co.com`)에 붙어 운영 계정을 만든다. 로컬 계정·릴레이(mock PASS)에 붙이려면 먼저 `pnpm --dir scripts/phone-stack install && STACK_LIVE=0 node --conditions=development scripts/phone-stack/stack.ts`를 띄우고 앱에 `SAX_CLOUD_DEV=localhost:8787`을 준다.
 
 실제 홈택스(PoC-3, ADR-025). 앱이 PoC 상한(하루 실행 20·실발급 1·PoC 전체 실발급 3)·단일 인스턴스·디버그 스위치 거부·자식 환경 변수 허용 목록을 집행하고, 비밀 입력 창은 금고가 요청할 때만 열린다. 차단·추가 인증 사전이 비어 있으면 시작 때 저널에 남기고, 모르는 화면은 "멈춤·확인 필요"로 끝난다:
 
