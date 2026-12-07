@@ -1947,7 +1947,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .catch((e: Error) => log.event('main.reverify_failed', { error: e.message.slice(0, 60) }))
       .finally(() => (reverifying = null));
   };
-  // 장부 변경 알림(ADR-068 결정 5): 쓰기가 여럿 몰려도 0.5초에 한 번만 돈 화면을 다시 그리고 폰 사본을 다시 보낸다.
+  // 장부 변경 알림(ADR-068 결정 5): 쓰기가 여럿 몰려도 0.5초에 한 번만 돈 화면과 거래처 목록을 다시 읽고 폰 사본을 다시 보낸다.
   // 발급이 끝난 것도 장부 변경이다(원장 줄은 다음 계산 때 받을 돈으로 옮겨진다).
   let ledgerTimer: ReturnType<typeof setTimeout> | null = null;
   const ledgerChanged = () => {
@@ -1955,6 +1955,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     ledgerTimer = setTimeout(() => {
       ledgerTimer = null;
       send({ type: 'ledger' });
+      void refresh().then(pushBoard, () => {});
       void phoneSess?.refreshCopy?.();
       void docPush.refresh();
     }, 500);

@@ -3267,9 +3267,10 @@ window.sax.onEvent((ev) => {
     if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
     return renderRail();
   }
-  // 장부가 바뀌면 열려 있는 돈 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다
+  // 장부가 바뀌면 열려 있는 돈 화면과 거래처 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다
   if (ev.type === 'ledger') {
     reloadMonthSum();
+    if (state.view === 'cps') void loadCps();
     if (state.view === 'bank') void bankUi.load().then(() => state.view === 'bank' && render());
     if (state.view === 'report') void reportUi.load();
     return;
