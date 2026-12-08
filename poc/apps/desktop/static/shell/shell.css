@@ -877,7 +877,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .bank-acct-end .sx-btn-quiet:hover { background: var(--canvas); }
 .bank-acct-confirm { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: 10px; font-size: 13px; line-height: 20px; }
 .bank-pick { margin-top: 0; max-width: none; }
-.bank-link { display: inline-flex; align-items: center; gap: 5px; margin-right: var(--space-2); color: var(--ink-3); font-size: 12px; }
+.bank-link { display: inline-flex; align-items: center; gap: 5px; margin-right: var(--space-2); color: var(--ink-3); font-size: 13px; }
 .bank-link::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .bank-link-auto_connected { color: var(--accent); }
 .bank-link-auto_error { color: var(--attention); }
@@ -1343,8 +1343,8 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-dep2-acts { display: flex; align-items: center; gap: 8px; }
 .bank-dep2-acts .sx-btn { height: 28px; font-size: 12px; }
 .bank-dep2 .sx-btn-quiet { height: 28px; font-size: 12px; }
-.bank-link { justify-self: start; padding: 10px 0 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; }
-.bank-link:hover { color: var(--ink); }
+.bank-pick-btn { justify-self: start; padding: 10px 0 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; }
+.bank-pick-btn:hover { color: var(--ink); }
 .bank-grow { flex: 1; }
 .bank-dim { color: var(--ink-3); }
 .bank-mark-form { display: grid; gap: 12px; padding: 16px 0 0; border-top: 1px solid var(--line); }
