@@ -158,7 +158,7 @@ export class BankHost {
   async receivables(): Promise<ReceivableRow[] | null> {
     const o = await this.call<{ accounts: unknown[]; unpaid: Array<{ counterpartyId: string | null; cpName: string | null; writtenOn: string; remaining: number; status: string }> }>('db.query.bank.overview');
     if (!o.accounts.length) return null;
-    return o.unpaid.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName ?? '거래처', date: v.writtenOn, total: v.remaining, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) }));
+    return o.unpaid.filter((v) => v.status !== 'arrived').map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName ?? '거래처', date: v.writtenOn, total: v.remaining, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) }));
   }
 
   async payables(): Promise<Array<ReceivableRow & { dueOn: string | null }> | null> {

@@ -552,14 +552,12 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     .filter((x) => x.delta !== 0)
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || (a.kind < b.kind ? -1 : 1))
     .slice(0, 12);
-  const lateSales = sales.filter((v) => v.overdue);
-  // 받을 돈은 거래처마다 모은다. 한 거래처에 돌려줄 돈(붙이지 못한 음수분)이 다른 거래처의 받을 돈을 줄이지 않는다(받을 돈 화면 합계와 같다)
-  const owedByCp = new Map<string, number>();
-  for (const v of sales) owedByCp.set(v.counterpartyKey, (owedByCp.get(v.counterpartyKey) ?? 0) + owed(v));
+  const owedNow = input.invoices.filter((v) => v.kind === 'sale' && (v.state === 'open' || v.state === 'waiting'));
+  const lateNow = owedNow.filter((v) => v.overdue);
   const receivable: ReportReceivable = {
     received: sales.reduce((s, v) => s + v.total - owed(v) - credit(v), 0),
-    left: [...owedByCp.values()].reduce((s, x) => s + Math.max(0, x), 0),
-    late: { count: lateSales.length, amount: lateSales.reduce((s, v) => s + v.remaining, 0) },
+    left: owedNow.reduce((s, v) => s + v.remaining, 0),
+    late: { count: lateNow.length, amount: lateNow.reduce((s, v) => s + v.remaining, 0) },
   };
   const invoicesKnown = (m: string) => (results.get(m) ?? cfMonth(m)).accrual.invoicesKnown;
 

@@ -58,7 +58,7 @@ const REFRESH_STEP = { requested: '요청함', waiting: '은행 응답 기다리
 
 function statusText(v) {
   if (v.status === 'received') return v.via === 'auto' ? '입금 확인' : v.offAccount ? `직접 받음(${METHOD_LABEL[v.offAccount] ?? '기타'})` : '직접 받음';
-  return { unpaid: '못 받음', unknown: '입금 확인 전', partial: '일부 받음', waiting: '아직 기다려요', excluded: '지움' }[v.status];
+  return { unpaid: '못 받음', unknown: '입금 확인 전', partial: '일부 받음', waiting: '아직 기다려요', arrived: '입금 들어옴', excluded: '지움' }[v.status];
 }
 const dueText = (v) => (v.dueIn === null ? '기한 없음' : v.dueIn < 0 ? `${-v.dueIn}일 지났어요` : v.dueIn === 0 ? '오늘까지' : v.dueIn <= 7 ? `${v.dueIn}일 남았어요` : `${md(v.dueOn)}까지`);
 const initial = (name) => (name ?? '?').replace(/^(\(주\)|주식회사)\s*/, '').slice(0, 1);
@@ -290,12 +290,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   };
   /** 거래처 묶음 열쇠(거래처를 모르면 이름으로) */
   const cpKey = (v) => v.counterpartyId ?? `name:${v.cpName ?? ''}`;
+  const bucket = (v) => (v.status === 'arrived' || v.status === 'unknown' ? v.status : 'owed');
+  const owedOnly = (list) => list.filter((v) => bucket(v) === 'owed');
+  const groupKey = (v) => (bucket(v) === 'owed' ? cpKey(v) : `${bucket(v)}:${cpKey(v)}`);
+  const arrivedTxns = (sd) => new Set(sd.unpaid.filter((v) => v.arrival).map((v) => v.arrival.txnId));
   /** 못 받은 건을 거래처로 묶는다. 건은 엔진이 기한 이른 순으로 주므로 첫 건이 가장 늦은 건 */
   const groups = (list) => {
     const m = new Map();
     for (const v of list) {
-      const k = cpKey(v);
-      const g = m.get(k) ?? { key: k, name: v.cpName ?? '거래처 미상', items: [], remaining: 0 };
+      const k = groupKey(v);
+      const g = m.get(k) ?? { key: k, cp: cpKey(v), bucket: bucket(v), name: v.cpName ?? '거래처 미상', items: [], remaining: 0 };
       g.items.push(v);
       g.remaining += v.remaining;
       m.set(k, g);
@@ -306,6 +310,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const man = (n) => (n >= 1e8 ? `${(Math.round(n / 1e7) / 10).toLocaleString('en-US')}억` : n >= 1e4 ? `${num(Math.round(n / 1e4))}만` : num(n));
   /** 연결된 금액(입금에서 아직 안 붙은 것을 뺀 것) */
   const used = (t) => t.amount - (t.unallocated ?? 0);
+  const gotOf = (sd) => {
+    const arrived = arrivedTxns(sd);
+    return (t) => used(t) + (arrived.has(t.id) ? (t.unallocated ?? 0) : 0);
+  };
 
   const nothingYet = () => {
     const sd = side();
@@ -368,6 +376,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   /** 줄 아래 작은 글: 상태와 기한을 한 마디로 */
   const invSub = (v) => {
     if (v.status === 'received') return statusText(v);
+    if (v.status === 'arrived') return `${md(v.arrival.day)} 입금 들어옴`;
     if (v.status === 'unknown') return '입금 확인 전';
     if (v.status === 'waiting' && v.promisedOn) return `${md(v.promisedOn)} 예정`;
     if (v.status === 'partial') return v.overdue ? `일부, ${-v.dueIn}일 지남` : '일부 받음';
@@ -383,15 +392,20 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     );
 
   /** 이번 달(오늘 기준) 연결된 돈 */
-  const monthUsed = (recent, ym) => recent.filter((t) => t.day.startsWith(ym)).reduce((a, t) => a + used(t), 0);
+  const monthGot = (sd, ym) => {
+    const got = gotOf(sd);
+    return sd.recent.filter((t) => t.day.startsWith(ym)).reduce((a, t) => a + got(t), 0);
+  };
 
   function hero(sd, today) {
-    const rest = (xs) => xs.reduce((t, v) => t + v.remaining, 0);
-    const overdue = rest(sd.unpaid.filter((v) => v.overdue));
-    const remaining = rest(sd.unpaid);
+    const sum = s.data?.summary;
+    const own = sd.pay ? sum?.payable : sum;
+    const remaining = own?.unpaidTotal ?? 0;
+    const overdue = own?.overdueTotal ?? 0;
+    const unsure = own?.unconfirmedCount ?? 0;
     return pageHero(
-      remaining > 0 ? `${won(remaining)} 남았어요` : sd.allDone.replace(/\.$/, ''),
-      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'attention'] : null, [`이번 달 ${sd.doneWord}`, won(monthUsed(sd.recent, today.slice(0, 7)))]].filter(Boolean),
+      remaining > 0 ? `${won(remaining)} 남았어요` : unsure > 0 ? `${sd.pay ? '낼 돈' : '받을 돈'} ${unsure}건, 입금 확인 전` : sd.allDone.replace(/\.$/, ''),
+      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'late'] : null, [`이번 달 ${sd.doneWord}`, won(monthGot(sd, today.slice(0, 7)))]].filter(Boolean),
       ...sourceActs(),
     );
   }
@@ -402,7 +416,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const d = s.data;
     const sd = side();
     const today = d?.summary?.today ?? new Date().toISOString().slice(0, 10);
-    const all = groups(sd.unpaid);
+    const rank = (g) => (g.items.some((v) => v.overdue) ? 0 : { owed: 1, arrived: 2, unknown: 3 }[g.bucket]);
+    const all = groups(sd.unpaid).sort((a, b) => rank(a) - rank(b));
     const late = all.filter((g) => g.items.some((v) => v.overdue));
     const q = s.q.trim().toLowerCase();
     const base = s.filter === 'overdue' ? late : all;
@@ -450,34 +465,40 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return [hero(sd, today), h('div', { class: 'pg-split' }, left, h('section', { class: 'pg-detail', 'aria-label': right ? '고른 거래처' : '상세' }, right))];
   }
 
-  const stat = (v) => (v.overdue ? [invSub(v), 'attention'] : invSub(v));
+  const stat = (v) => (v.overdue ? [invSub(v), 'late'] : invSub(v));
+  const rowSub = (v) => (v.status === 'arrived' ? `${md(v.arrival.day)} 입금` : v.status === 'unknown' ? `${md(v.writtenOn)} 작성` : stat(v));
 
   function cpRows(list, on, openCp, lateOnly) {
     const row = (g) => {
       const worst = g.items[0];
       return listRow({
         name: g.name,
-        sub: [stat(worst), `${g.items.length}건`],
-        end: won(g.remaining),
+        sub: [rowSub(worst), `${g.items.length}건`],
+        end: g.bucket === 'owed' ? won(g.remaining) : [won(g.remaining), 'dim'],
         on: on === g.key,
         onclick: () => openCp(g),
         attrs: { role: 'listitem', 'data-bank-cust': g.key, 'data-bank-row': g.items.length === 1 ? worst.id : null, 'data-bank-status': worst.status },
       });
     };
     const late = list.filter((g) => g.items.some((v) => v.overdue));
-    const rest = lateOnly ? [] : list.filter((g) => !g.items.some((v) => v.overdue));
-    return [
-      late.length ? [listGroup('기한 지남', `${late.length}곳`, true), ...late.map(row)] : null,
-      rest.length ? [listGroup(late.length ? '기다리는 중' : '전체', `${rest.length}곳`, !late.length), ...rest.map(row)] : null,
-    ].flat().filter(Boolean);
+    const rest = lateOnly ? [] : list.filter((g) => g.bucket === 'owed' && !g.items.some((v) => v.overdue));
+    const arrived = lateOnly ? [] : list.filter((g) => g.bucket === 'arrived');
+    const unknown = lateOnly ? [] : list.filter((g) => g.bucket === 'unknown');
+    const parts = [
+      ['기한 지남', late],
+      [late.length || arrived.length || unknown.length ? '기다리는 중' : '전체', rest],
+      ['입금 들어옴', arrived],
+      ['입금 확인 전', unknown],
+    ].filter(([, gs]) => gs.length);
+    return parts.flatMap(([title, gs], i) => [listGroup(title, `${gs.length}곳`, i === 0), ...gs.map(row)]);
   }
 
   function cpCard(g, sd) {
-    const doneHere = sd.done.filter((v) => cpKey(v) === g.key).reduce((t, v) => t + v.total, 0) + g.items.reduce((t, v) => t + (v.received ?? 0), 0);
+    const doneHere = sd.done.filter((v) => cpKey(v) === g.cp).reduce((t, v) => t + v.total, 0) + g.items.reduce((t, v) => t + (v.received ?? 0), 0);
     const shown = s.cpAll ? g.items : g.items.slice(0, 8);
     const worst = g.items[0];
     return [
-      detailHead(g.name, won(g.remaining), invSub(worst), !!worst.overdue),
+      detailHead(g.name, won(g.remaining), invSub(worst), worst.overdue ? 'late' : null),
       doneHere > 0 ? h('p', { class: 'bank-done', 'data-bank-cpcard': g.key }, `${sd.doneWord} ${won(doneHere)}`) : h('span', { hidden: '', 'data-bank-cpcard': g.key }),
       h(
         'div',
@@ -504,15 +525,17 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       rerender();
     };
     const dueOf = (v) => v.promisedOn ?? v.dueOn;
-    const flows = sd.recent.filter((t) => used(t) > 0);
+    const got = gotOf(sd);
+    const owed = owedOnly(sd.unpaid);
+    const flows = sd.recent.filter((t) => got(t) > 0);
     const inMap = new Map();
     const dueMap = new Map();
-    for (const t of flows) if (t.day.startsWith(ym)) inMap.set(t.day, (inMap.get(t.day) ?? 0) + used(t));
-    for (const v of sd.unpaid) {
+    for (const t of flows) if (t.day.startsWith(ym)) inMap.set(t.day, (inMap.get(t.day) ?? 0) + got(t));
+    for (const v of owed) {
       const k = dueOf(v);
       if (k?.startsWith(ym)) dueMap.set(k, (dueMap.get(k) ?? 0) + v.remaining);
     }
-    const monthDue = sd.unpaid.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
+    const monthDue = owed.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
     const monthOf = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).getUTCMonth() + 1;
     const first = new Date(Date.UTC(y, m - 1, 1));
     const lead = (first.getUTCDay() + 6) % 7;
@@ -528,7 +551,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           { type: 'button', class: `bank-day${iso === today ? ' is-today' : ''}${pickDay === iso ? ' is-on' : ''}`, 'data-bank-day': iso, 'aria-pressed': String(pickDay === iso), onclick: () => ((s.day = iso), rerender()) },
           h('span', { class: 'bank-day-n' }, String(n)),
           inMap.get(iso) ? h('span', { class: 'bank-day-v is-in' }, `+${man(inMap.get(iso))}`) : null,
-          dueMap.get(iso) ? h('span', { class: `bank-day-v${iso < today ? ' is-attention' : ''}` }, man(dueMap.get(iso))) : null,
+          dueMap.get(iso) ? h('span', { class: `bank-day-v${iso < today ? ' is-late' : ''}` }, man(dueMap.get(iso))) : null,
         ),
       );
     }
@@ -539,7 +562,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       s.view = 'list';
       s.filter = 'open';
       s.q = '';
-      s.cp = cpKey(v);
+      s.cp = groupKey(v);
       s.cpAll = false;
       const g = groups(sd.unpaid).find((x) => x.key === s.cp);
       if (g?.items.length === 1) void select(g.items[0].id, true);
@@ -549,11 +572,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         rerender();
       }
     };
-    const dueList = pickDay ? sd.unpaid.filter((v) => dueOf(v) === pickDay) : [];
+    const dueList = pickDay ? owed.filter((v) => dueOf(v) === pickDay) : [];
     const inList = pickDay ? flows.filter((t) => t.day === pickDay) : [];
     const past = pickDay && pickDay < today;
     const dueSum = dueList.reduce((t, v) => t + v.remaining, 0);
-    const inSum = inList.reduce((t, x) => t + used(x), 0);
+    const inSum = inList.reduce((t, x) => t + got(x), 0);
     const dueWord = sd.pay ? '낼 돈' : '받을 돈';
     const inWord = sd.pay ? '나간 돈' : '들어온 돈';
     return [
@@ -572,18 +595,18 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           ),
           h('div', { class: 'bank-cal-hd' }, ...['월', '화', '수', '목', '금', '토', '일'].map((w) => h('span', {}, w))),
           h('div', { class: 'bank-cal-grid' }, ...weeks),
-          h('div', { class: 'bank-cal-key' }, h('span', { class: 'is-in' }, `+ ${inWord}`), h('span', {}, dueWord), h('span', { class: 'is-attention' }, `기한 지난 돈`)),
+          h('div', { class: 'bank-cal-key' }, h('span', { class: 'is-in' }, `+ ${inWord}`), h('span', {}, dueWord), h('span', { class: 'is-late' }, `기한 지난 돈`)),
         ),
         h(
           'section',
           { class: 'pg-detail', 'aria-label': pickDay ? md(pickDay) : '날짜' },
           pickDay
             ? [
-                detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? `+${won(inSum)}` : null, past && dueSum ? '기한 지남' : null, !!(past && dueSum)),
+                detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? `+${won(inSum)}` : null, past && dueSum ? '기한 지남' : null, past && dueSum ? 'late' : null),
                 dueList.length
                   ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, `${dueList.length}건`, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`], end: won(v.remaining), onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
                   : null,
-                inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, `${inList.length}건`, !dueList.length), ...inList.map((t) => listRow({ name: t.payer ?? '이름 없음', end: `+${won(used(t))}`, attrs: { role: 'listitem' } }))) : null,
+                inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, `${inList.length}건`, !dueList.length), ...inList.map((t) => listRow({ name: t.payer ?? '이름 없음', end: `+${won(got(t))}`, attrs: { role: 'listitem' } }))) : null,
                 !dueList.length && !inList.length ? h('p', { class: 'pg-none' }, '이날은 없어요.') : null,
               ]
             : h('p', { class: 'pg-none' }, '날짜를 골라 주세요.'),
@@ -642,7 +665,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             ? h('span', { class: 'bank-row-sub' }, `${md(v.promisedOn)}에 주기로 했어요`)
             : v.status === 'excluded' || v.status === 'unknown'
               ? h('span', { class: 'bank-row-sub' }, statusText(v))
-              : h('span', { class: `bank-row-sub${v.overdue ? ' is-attention' : ''}` }, dueText(v));
+              : h('span', { class: `bank-row-sub${v.overdue ? ' is-late' : ''}` }, dueText(v));
         const row = h(
           'div',
           {
@@ -659,7 +682,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
               void select(v.id);
             },
           },
-          nested ? h('span', { 'aria-hidden': 'true' }) : h('span', { class: `bank-av${v.overdue ? ' is-attention' : done ? ' is-done' : ''}`, 'aria-hidden': 'true' }, initial(v.cpName)),
+          nested ? h('span', { 'aria-hidden': 'true' }) : h('span', { class: `bank-av${v.overdue ? ' is-late' : done ? ' is-done' : ''}`, 'aria-hidden': 'true' }, initial(v.cpName)),
           h(
             'span',
             { class: 'bank-row-main' },
@@ -687,6 +710,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const d = s.detail;
     if (!d) return null;
     const v = d.receivable;
+    if (v.status === 'arrived') return v.id === s.sel ? arrivedCard(v, g) : null;
     const open = v.status !== 'received' && v.status !== 'excluded';
     const allocs = d.allocs.filter((a) => !a.removedAt);
     const form = s.form;
@@ -784,7 +808,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         'div',
         { class: 'bank-inv-hd' },
         h('div', { class: 'bank-card-hd' }, h('h2', {}, headTitle), h('span', { class: 'bank-card-amt' }, won(v.status === 'received' ? v.total : v.remaining))),
-        h('div', { class: 'bank-card-sub' }, h('span', {}, subLeft), h('span', { class: v.overdue && v.status !== 'received' ? 'is-attention' : null }, due)),
+        h('div', { class: 'bank-card-sub' }, h('span', {}, subLeft), h('span', { class: v.overdue && v.status !== 'received' ? 'is-late' : null }, due)),
       ),
       paidBar,
       rows.length || others.length
@@ -812,6 +836,28 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           ),
       logRows.length ? h('div', { class: 'bank-log' }, ...logRows) : null,
     );
+  }
+
+  function arrivedCard(v, g) {
+    const a = v.arrival;
+    const bills = a.receivableIds.map((id) => (id === v.id ? v : side().unpaid.find((x) => x.id === id))).filter(Boolean);
+    return [
+      g ? h('button', { type: 'button', class: 'bank-card-back', 'data-act': 'bank-cp-back', onclick: () => ((s.sel = null), (s.detail = null), (s.form = null), rerender()) }, `< ${g.name}`) : null,
+      detailHead(v.cpName ?? '거래처 미상', won(v.remaining), `${md(a.day)} 입금 들어옴`),
+      h(
+        'div',
+        { class: 'pg-acts', 'data-bank-detail': v.id },
+        btn('맞아요', () => accept({ id: a.txnId }, { cpName: v.cpName, receivableIds: a.receivableIds }, a.fit === 'fee'), '', { 'data-act': 'bank-arrived-yes' }),
+        btn('아니에요', () => act('bank.reject', { txnId: a.txnId, receivableId: v.id }, '이 건이 아니라고 했어요'), 'sx-btn-quiet', { 'data-act': 'bank-arrived-no' }),
+      ),
+      h('div', { class: 'pg-lines', role: 'list', 'aria-label': '입금' }, listGroup('입금', '1줄', true), listRow({ name: a.payer ?? '이름 없음', sub: [md(a.day), `${a.bank} ${a.accountLast4}`], end: won(a.amount), attrs: { role: 'listitem', 'data-bank-txn': a.txnId } })),
+      h(
+        'div',
+        { class: 'pg-lines', role: 'list', 'aria-label': '계산서' },
+        listGroup('계산서', `${bills.length}장`, true),
+        ...bills.map((x) => listRow({ name: x.item ?? '품목 없음', sub: [md(x.writtenOn), x.promisedOn ?? x.dueOn ? `${md(x.promisedOn ?? x.dueOn)}까지` : '기한 없음'], end: won(x.remaining), attrs: { role: 'listitem', 'data-bank-row': x.id } })),
+      ),
+    ];
   }
 
   async function attach(t, v) {
