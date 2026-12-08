@@ -35,7 +35,8 @@ const evalNow = () => Date.parse(`${TODAY}T03:00:00Z`) + (Date.now() - EVAL_T0);
 const usage = { calls: 0, input: 0, cached: 0, output: 0, reasoning: 0, errors: 0, ms: [] as number[], turnMs: [] as number[], turnCalls: [] as number[] };
 const costUsd = () => ((usage.input - usage.cached) * PRICE.in + usage.cached * PRICE.cached + usage.output * PRICE.out) / 1e6;
 
-async function upstream(input: unknown[]): Promise<{ status: string; output: Array<Record<string, unknown>>; provider?: string }> {
+type Upstream = { status: string; output: Array<Record<string, unknown>>; provider?: string; model?: string; ms?: number; attempts?: number; outTokens?: number; reasoningTokens?: number };
+async function upstream(input: unknown[]): Promise<Upstream> {
   if (process.env.EVAL_DUMP) console.error('INPUT', JSON.stringify(input, (_k, v) => (typeof v === 'string' && v.length > 400 ? `${v.slice(0, 120)}…(${v.length}자)` : v)));
   if (FAKE) return fakeUpstream(input);
   if (costUsd() > COST_CAP) throw new Error('cost_cap');
@@ -61,14 +62,16 @@ async function upstream(input: unknown[]): Promise<{ status: string; output: Arr
       signal: AbortSignal.timeout(60_000),
     }).catch(() => null);
     if (res && res.status === 200) {
-      const d = (await res.json()) as { provider?: string; status?: string; output?: Array<Record<string, unknown>>; usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } } };
+      const d = (await res.json()) as { provider?: string; model?: string; status?: string; output?: Array<Record<string, unknown>>; usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } } };
       usage.calls++;
       usage.input += d.usage?.input_tokens ?? 0;
       usage.output += d.usage?.output_tokens ?? 0;
       usage.cached += d.usage?.input_tokens_details?.cached_tokens ?? 0;
       usage.reasoning += d.usage?.output_tokens_details?.reasoning_tokens ?? 0;
-      usage.ms.push(performance.now() - t0);
-      return { status: String(d.status ?? ''), output: d.output ?? [], provider: String(d.provider ?? '') };
+      const ms = Math.round(performance.now() - t0);
+      usage.ms.push(ms);
+      if (ms >= 15_000) console.error(`느린 호출 ${ms}ms model=${d.model} provider=${d.provider} 시도=${attempt + 1} 출력=${d.usage?.output_tokens} 추론=${d.usage?.output_tokens_details?.reasoning_tokens}`);
+      return { status: String(d.status ?? ''), output: d.output ?? [], provider: String(d.provider ?? ''), model: String(d.model ?? ''), ms, attempts: attempt + 1, outTokens: d.usage?.output_tokens ?? 0, reasoningTokens: d.usage?.output_tokens_details?.reasoning_tokens ?? 0 };
     }
     if (attempt >= 2 || (res && res.status < 500 && res.status !== 429)) {
       usage.errors++;
@@ -111,7 +114,7 @@ async function startGateway(sink: Sink): Promise<{ origin: string; close: () => 
       const input = [...(body.messages as unknown[]), ...replay.map((r) => ('item' in r && r.item ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
       try {
         const r = await upstream(input);
-        sink.trace.push({ sent: replay.length, provider: r.provider ?? '', out: r.output.map(brief) });
+        sink.trace.push({ sent: replay.length, provider: r.provider ?? '', model: r.model ?? '', ms: r.ms ?? 0, attempts: r.attempts ?? 1, outTokens: r.outTokens ?? 0, reasoningTokens: r.reasoningTokens ?? 0, out: r.output.map(brief) });
         if (process.env.EVAL_DUMP) console.error('OUTPUT', JSON.stringify(r.output, (_k, v) => (typeof v === 'string' && v.length > 400 ? `${v.slice(0, 120)}…(${v.length}자)` : v)));
         const tag = (item: unknown) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
         send(200, { model: MODEL || 'fake', status: r.status, output: r.output.map((item) => ({ item, tag: tag(item) })), usage: { input_tokens: 0, output_tokens: 0 }, toolsetDigest: digest });
@@ -124,7 +127,7 @@ async function startGateway(sink: Sink): Promise<{ origin: string; close: () => 
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() };
 }
-type Trace = { sent: number; provider: string; out: Array<Record<string, unknown>> };
+type Trace = { sent: number; provider: string; model: string; ms: number; attempts: number; outTokens: number; reasoningTokens: number; out: Array<Record<string, unknown>> };
 interface Sink {
   trace: Trace[];
   err: string;
