@@ -66,6 +66,7 @@ const state = {
   cpChip: 'all',
   cpSel: null,
   cpInv: null,
+  cpInvAll: null,
   cpUnpaid: [],
   cpSales: new Map(),
   pop: null,
@@ -74,6 +75,7 @@ const state = {
   docRefresh: { rows: [], auto: false },
   docBusy: false,
   docDraft: null,
+  docEdit: null,
   docUpdating: false,
   docsRev: 0,
   setTab: 'biz',
@@ -1420,7 +1422,7 @@ function boardCard(c) {
   return h(
     'article',
     { class: 'board-card', 'data-board-card': c.kind },
-    h('div', { class: 'board-card-hd' }, h('span', { class: 'board-card-title' }, c.title), h('span', { class: 'sx-meta' }, String(c.items.length))),
+    h('div', { class: 'board-card-hd' }, h('span', { class: 'board-card-title' }, c.title)),
     h('ul', { class: 'board-rows' }, ...rows),
     more > 0 ? h('button', { type: 'button', class: 'board-more', 'aria-expanded': String(open), 'data-board-more': c.kind, onclick: toggleMore }, open ? '줄이기' : `${more}건 더 보기`) : null,
   );
@@ -1685,13 +1687,14 @@ function expiry(e) {
   const until = e.doc?.expiresOn;
   if (!until) return null;
   const n = dday(until, state.today);
-  if (n < 0) return { n, text: '기한 지남', soon: true };
+  if (n < 0) return { n, text: '만료됐어요', soon: true };
   if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
   return { n, text: `${mdKo(until)}까지`, soon: false };
 }
 
 function pickDoc(key) {
   if (state.docDraft?.id !== key) state.docDraft = null;
+  if (state.docEdit !== key) state.docEdit = null;
   state.docSel = key;
 }
 
@@ -1733,7 +1736,7 @@ function docStatus(e) {
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요', warn: true };
   if (rf?.on && rf.due) return { text: '새로 발급할 때예요', warn: true };
-  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 기한이 끝났어요`, warn: true };
+  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 만료됐어요`, warn: true };
   if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요' : ex.text, warn: true };
   if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요`, warn: false };
   return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요` : `${mdKo(e.on)}에 발급했어요`, warn: false };
@@ -1754,6 +1757,8 @@ async function checkUnsure(x) {
   else toast(SYNC_ERR[result] ?? SYNC_ERR.failed);
   if (state.view === 'docs') render();
 }
+
+const SUBJECT_MISMATCH_TEXT = '내 사업장과 사업자번호가 다른 서류예요(확인함).';
 
 function docDetail(e) {
   const d = e.doc;
@@ -1782,13 +1787,14 @@ function docDetail(e) {
   else if (e.kind === 'cert' && (ex?.soon || refreshLate(rf))) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
+  if (d?.vault) acts.push(btn('수정', () => ((state.docEdit = d.id), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit' }));
   const st = docStatus(e);
   const head = e.kind === 'tax' ? detailHead(e.name, x?.total != null ? wonText(x.total) : null, st.text, st.warn) : detailHead(e.kind === 'mine' ? '직접 올림' : e.issuer, e.name, st.text, st.warn);
   return h(
     'section',
     { class: 'pg-detail', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
     head,
-    d?.vault ? docReview(d) : [h('div', { class: 'sx-actions' }, ...acts.filter(Boolean)), rf?.on && rf.failure ? note(rf.failure.split(/(?<=[.요])\s/)[0], true) : null, kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(rf) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'pg-none' }, x.note) : null, d?.noFile ? h('p', { class: 'pg-none', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null],
+    d?.vault && (d.vault.needsUser || state.docEdit === d.id) ? docReview(d) : [h('div', { class: 'sx-actions' }, ...acts.filter(Boolean)), rf?.on && rf.failure ? note(rf.failure.split(/(?<=[.요])\s/)[0], true) : null, d?.vault?.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null, kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(rf) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'pg-none' }, x.note) : null, d?.noFile ? h('p', { class: 'pg-none', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null],
   );
 }
 
@@ -1945,6 +1951,8 @@ function cpsView() {
   );
 }
 
+const CP_INV_FIRST = 3;
+
 function cpCard(c, due) {
   const sales = state.cpSales.get(c.id) ?? { yearCount: 0, yearTotal: 0, recent: [] };
   const [st, stCls] = cpState(c.status);
@@ -1953,7 +1961,7 @@ function cpCard(c, due) {
   const invRow = (x) => {
     const open = state.cpInv === x.id;
     return [
-      listRow({ name: mdKo(x.day), end: x.total != null ? bigWon(x.total) : '', on: open, onclick: () => ((state.cpInv = open ? null : x.id), render()), attrs: { 'aria-expanded': String(open), 'data-cp-issued': x.id } }),
+      listRow({ name: x.item ?? mdKo(x.day), sub: x.item ? [mdKo(x.day)] : [], end: x.total != null ? bigWon(x.total) : '', on: open, onclick: () => ((state.cpInv = open ? null : x.id), render()), attrs: { 'aria-expanded': String(open), 'data-cp-issued': x.id } }),
       open
         ? h(
             'div',
@@ -1972,7 +1980,7 @@ function cpCard(c, due) {
   return h(
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
-    detailHead(c.name, sales.yearCount ? bigWon(sales.yearTotal) : null, stCls ? st : sales.yearCount ? `올해 발급한 ${sales.yearCount}장 합계` : null, !!stCls),
+    sales.yearCount ? detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급한 ${sales.yearCount}장 합계`, !!stCls) : detailHead(null, c.name, stCls ? st : null, !!stCls),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
@@ -1986,7 +1994,8 @@ function cpCard(c, due) {
       'div',
       { class: 'pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
       listGroup('발급한 세금계산서', '', true),
-      sales.recent.length ? sales.recent.flatMap(invRow) : h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.'),
+      ...(sales.recent.length ? (state.cpInvAll === c.id ? sales.recent : sales.recent.slice(0, CP_INV_FIRST)).flatMap(invRow) : [h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.')]),
+      state.cpInvAll !== c.id && sales.recent.length > CP_INV_FIRST ? btn(`${sales.recent.length - CP_INV_FIRST}장 더 보기`, () => ((state.cpInvAll = c.id), render()), 'sx-btn-text', { 'data-act': 'cp-issued-more' }) : null,
     ),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
   );
@@ -3098,7 +3107,9 @@ async function updateDoc(id, patch, seen) {
     state.docsRev++;
     state.docs = state.docs.map((x) => (x.id === d.id ? d : x));
     if (state.docDraft?.id === id) state.docDraft = null;
-    toast(d.vault?.needsUser ? `저장했어요. ${d.vault.reasons.includes('expiry_recomputed') ? '다시 계산한 만료일을' : '남은 칸을'} 확인해 주세요` : '확인했어요');
+    const editing = state.docEdit === id;
+    if (editing) state.docEdit = null;
+    toast(d.vault?.needsUser ? `저장했어요. ${d.vault.reasons.includes('expiry_recomputed') ? '다시 계산한 만료일을' : '남은 칸을'} 확인해 주세요` : editing ? '저장했어요' : '확인했어요');
   } catch (e) {
     const at = DOC_ERR_FIELD[errText(e)];
     if (at && state.docDraft?.id === id) state.docDraft.err = { field: at, text: docErr(e) };
@@ -3134,7 +3145,6 @@ function docReview(doc) {
   const draft = docDraft(doc);
   const canClear = draft.docType !== 'national_tax_cert';
   const noExpiryOn = draft.noExpiry && canClear;
-  const src = { text: '텍스트에서 읽음', ocr: '그림에서 읽음(OCR)', scan: '스캔 글자 층에서 읽음' }[v.textSource];
   const errFor = (f) => (draft.err?.field === f ? draft.err.text : null);
   const typeSel = selectInput(
     [['national_tax_cert', '납세증명서(국세)'], ['biz_registration_cert', '사업자등록증명'], ['other', '그 밖의 서류']],
@@ -3177,7 +3187,7 @@ function docReview(doc) {
     confirmBtn.disabled = true;
     updateDoc(doc.id, patch, draft.seen);
   };
-  const confirmBtn = btn(v.needsUser || v.expirySource === 'rule' ? '확인' : '저장', save, 'sx-btn-primary', { 'data-act': 'doc-confirm', disabled: state.docUpdating || held() });
+  const confirmBtn = btn(v.needsUser ? '확인' : '저장', save, 'sx-btn-primary', { 'data-act': 'doc-confirm', disabled: state.docUpdating || held() });
   if (held()) {
     const wait = DOC_CONFIRM_HOLD_MS - (Date.now() - draft.createdAt);
     setTimeout(() => {
@@ -3190,10 +3200,9 @@ function docReview(doc) {
     kv([
       ['발급기관', v.issuer],
       ['발급번호', v.docNo, { mono: true }],
-      ['읽은 곳', src],
     ]),
     v.needsUser ? note(v.reasons.map((r) => DOC_REASON[r]).filter(Boolean).join(', ') || '값을 확인해 주세요', true, 'PDF를 열어 값을 맞춰 보고 확인을 눌러 주세요.') : null,
-    !v.needsUser && v.subjectMismatch ? note('내 사업장과 사업자번호가 다른 서류예요(확인함).') : null,
+    !v.needsUser && v.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null,
     h(
       'div',
       { class: 'doc-form' },
@@ -3227,6 +3236,7 @@ function docReview(doc) {
       { class: 'sx-actions' },
       confirmBtn,
       btn('PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
+      v.needsUser ? null : btn('취소', () => ((state.docEdit = null), (state.docDraft = null), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit-cancel' }),
     ),
   );
 }

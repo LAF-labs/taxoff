@@ -1,7 +1,7 @@
 
 import { bigWon } from '@sax/remote';
 
-export type BoardKind = 'invoice' | 'receipt' | 'accountant' | 'expiring' | 'unpaid' | 'deposits';
+export type BoardKind = 'invoice' | 'receipt' | 'accountant' | 'expiring' | 'unpaid';
 export const BOARD_KINDS: ReadonlyArray<{ kind: BoardKind; title: string }> = [
   { kind: 'invoice', title: '발급할 세금계산서' },
   { kind: 'receipt', title: '받아야 할 증빙' },
@@ -164,7 +164,7 @@ export function buildBoard(input: BoardInput): Board {
     items.push({ id: `doc:${d.id}`, kind: 'expiring', label: d.name, detail: left < 0 ? '만료됐어요. 다시 발급' : `${md(d.expiresOn)} 만료`, due: d.expiresOn, showDue: true, tone: d.needsUser || left <= 7 ? 'attention' : null, target: { to: 'doc', id: d.id } });
   }
 
-  const soon = (x: BoardItem) => x.kind === 'expiring' && !!x.due && daysBetween(input.today, x.due) <= 7;
+  const soon = (x: BoardItem) => x.kind === 'expiring' && !!x.due && daysBetween(input.today, x.due) >= 0 && daysBetween(input.today, x.due) <= 7;
   const order = new Map(BOARD_KINDS.map((k, i) => [k.kind, i]));
   const byDue = (a: { due: string | null }, b: { due: string | null }) => (a.due === b.due ? 0 : a.due === null ? 1 : b.due === null ? -1 : a.due.localeCompare(b.due));
   const cards: BoardCard[] = BOARD_KINDS.map(({ kind, title }) => {

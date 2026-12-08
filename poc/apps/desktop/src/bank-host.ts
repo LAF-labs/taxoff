@@ -3,7 +3,7 @@ import { BANK_ROLES, parseBankStatement, parseHometaxIssueList, sniffFormat, typ
 import type { SheetOutput } from '@sax/docparse/sandbox';
 import { BANK_CONSENT_VERSION, type BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { bigWon } from '@sax/remote';
-import type { BoardCard } from './board.ts';
+import type { BoardCard, BoardItem } from './board.ts';
 import type { ParamsOf } from './ipc.ts';
 import type { InvoiceBook } from './agent-chat.ts';
 import type { VatDue } from '@sax/engine';
@@ -297,7 +297,7 @@ export interface BankSummaryLike {
 const md = (iso: string) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
 
 export function bankBoardCards(s: BankSummaryLike): BoardCard[] {
-  const out: BoardCard[] = [];
+  const items: BoardItem[] = [];
   const target = { to: 'view' as const, view: 'bank' as const };
   if (s.unpaidCount > 0) {
     const basis = s.latestDay ? `거래내역 ${md(s.latestDay)}까지 반영` : '거래내역을 아직 올리지 않았어요';
@@ -308,10 +308,10 @@ export function bankBoardCards(s: BankSummaryLike): BoardCard[] {
       : s.overdueCount > 0
         ? { id: 'bank-overdue', label: `기한 지난 받을 돈 ${s.overdueCount}건, ${bigWon(s.overdueTotal)}`, detail: s.oldestOverdue ? `가장 오래된 곳 ${s.oldestOverdue.cpName ?? '거래처'}, ${s.oldestOverdue.daysOver}일 지남` : basis, tone: 'late' as const, target: { ...target, filter: 'overdue' } }
         : { id: 'bank-unpaid', label: `기다리는 받을 돈 ${s.unpaidCount}건`, detail: basis, tone: null, target };
-    out.push({ kind: 'unpaid', title: '받을 돈', due: null, items: [{ ...item, kind: 'unpaid', due: null, showDue: false }] });
+    items.push({ ...item, kind: 'unpaid', due: null, showDue: false });
   }
-  if (s.reviewCount > 0) out.push({ kind: 'deposits', title: '맞춰 볼 입금', due: null, items: [{ id: 'bank-review', kind: 'deposits', label: `맞춰 볼 입금 ${s.reviewCount}건`, detail: '누가 보냈는지 확인해 주세요', due: null, showDue: false, tone: null, target: { ...target, filter: 'review' } }] });
-  return out;
+  if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'unpaid', label: `맞춰 볼 입금 ${s.reviewCount}건`, detail: '누가 보냈는지 확인해 주세요', due: null, showDue: false, tone: null, target: { ...target, filter: 'review' } });
+  return items.length ? [{ kind: 'unpaid', title: '받을 돈', due: null, items }] : [];
 }
 
 type BankMethods = typeof BANK_SHELL_METHODS;
