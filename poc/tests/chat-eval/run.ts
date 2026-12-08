@@ -29,6 +29,9 @@ if (!FAKE && (!KEY || !MODEL)) {
   process.exit(2);
 }
 
+const EVAL_T0 = Date.now();
+const evalNow = () => Date.parse(`${TODAY}T03:00:00Z`) + (Date.now() - EVAL_T0);
+
 const usage = { calls: 0, input: 0, cached: 0, output: 0, reasoning: 0, errors: 0, ms: [] as number[], turnMs: [] as number[], turnCalls: [] as number[] };
 const costUsd = () => ((usage.input - usage.cached) * PRICE.in + usage.cached * PRICE.cached + usage.output * PRICE.out) / 1e6;
 
@@ -171,7 +174,7 @@ async function runCase(c: Case, env: ReturnType<typeof seedDb>): Promise<TurnLog
 async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string, sink: Sink): Promise<TurnLog[]> {
   const catalog = BundleCatalog.load();
   const egress = new Egress({ env: {}, testOrigins: { gateway: origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP eval', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
-  const engine = new ChatAgent(env.db, { model: gatewayChatAgentModel(egress), closeOnCards: process.env.EVAL_CLOSE !== '0' });
+  const engine = new ChatAgent(env.db, { model: gatewayChatAgentModel(egress), closeOnCards: process.env.EVAL_CLOSE !== '0', now: evalNow });
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const cps = SEED.cps.map((x) => ({ id: env.cpIds.get(x.name)!, name: x.name, item: x.item }));
   const row = (r: (typeof SEED.issued)[number]): IssuedRow => {
@@ -218,6 +221,11 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     issued: () => SEED.issued.map(row),
     receivables: async () => SEED.receivables.map(row),
     payables: async () => SEED.payables.map(row),
+    invoices: async (kind, month) => {
+      const rows = kind === 'sale' ? SEED.issued.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
+      const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
+      return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${TODAY}T09:00:00+09:00` };
+    },
     cashFlow: async (month: string) => SEED.cash[month] ?? null,
     vat: async () => SEED.vat,
     counterparties: () => cps,
