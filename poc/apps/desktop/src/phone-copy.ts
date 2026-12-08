@@ -207,8 +207,8 @@ const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
  * report.v4 폰에는 수정세금계산서나 마이너스 통장으로 0 아래가 될 수 있는 합계(달 줄, 순위 금액과 합계, 매출 나눔, 부가세, 잔액)를 부호 그대로 싣는다.
  */
 export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false): CopyReport | null {
-  // report.v3 폰은 리포트 합계를 10조까지 받는다(envelope reportWon). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
-  const max = v3 ? MAX_REPORT_WON : MAX_WON;
+  // report.v3·v4 폰은 리포트 합계를 10조까지 받는다(envelope reportWon, reportSigned). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
+  const max = v3 || v4 ? MAX_REPORT_WON : MAX_WON;
   const rw = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : null);
   const sw = (v: unknown): number | null => (!v4 ? rw(v) : Number.isSafeInteger(v) && Math.abs(v as number) <= max ? (v as number) : null);
   const year = base ?? byWindow.get(12);
