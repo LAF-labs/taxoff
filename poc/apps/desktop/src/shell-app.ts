@@ -1761,6 +1761,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             report: want.report,
             reportV2: want.reportV2,
             reportV3: want.reportV3,
+            reportV4: want.reportV4,
             biz: () => {
               const b = profiles().business;
               return b.nameMissing ? null : { name: b.name, bizNo: b.bizNo ?? null };

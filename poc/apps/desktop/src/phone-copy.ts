@@ -1,5 +1,5 @@
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
-import { periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
+import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
 import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
 import type { Counterparty, RunView } from './shell-model.ts';
 
@@ -205,7 +205,7 @@ const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
  * 폰 리포트 사본. months는 base(없으면 12개월 결과)의 12달, windows는 기간마다 순위.
  * report.v3 폰은 기간이 달력 기준(이번 분기, 반기, 해, 대표 11-28)이고, 그 앞 폰은 copy.month에서 끝나는 n개월이다.
  */
-export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null): CopyReport | null {
+export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false): CopyReport | null {
   // report.v3 폰은 리포트 합계를 10조까지 받는다(envelope reportWon). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
   const max = v3 ? MAX_REPORT_WON : MAX_WON;
   const rw = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : null);
@@ -255,6 +255,11 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     };
     if (m.bank.hasAccounts) row.bank = { in: rw(m.bank.in) ?? 0, out: rw(m.bank.out) ?? 0, done: m.bank.complete, bin: cats(m.bankLines.in), bout: cats(m.bankLines.out) };
     if (v3 && m.lastYear) row.ly = { s: line(m.lastYear.sales), p: line(m.lastYear.purchase) };
+    if (v4 && m.month <= year.today.slice(0, 7)) {
+      const cs = arrivalOn('card_sales', m.month, year.today);
+      const bc = arrivalOn('business_card', m.month, year.today);
+      if (cs || bc) row.arr = { ...(cs ? { cs } : {}), ...(bc ? { bc } : {}) };
+    }
     return row;
   });
   const windows = ([1, 3, 6, 12] as const).flatMap((w) => {
@@ -310,6 +315,7 @@ interface PhoneCopySource {
   /** report.v2 폰에만 지난 기간, 받을 돈, 부가세 칸을 싣는다 */
   reportV2?: boolean;
   reportV3?: boolean;
+  reportV4?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
   vatDefault?: () => 'separate' | 'included';
   /** 폰 PDF 머리에 쓰는 사업장 이름과 번호 */
@@ -357,7 +363,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
         src.log?.('main.phone_copy_report', { result: 'query_failed', months, code: String((e as Error)?.message ?? 'error').slice(0, 60) });
       }
     }
-    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base);
+    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base, !!src.reportV4);
     if (report) body.report = report;
     else if (byWindow.has(12)) src.log?.('main.phone_copy_report', { result: 'invalid', months: 12 });
   }

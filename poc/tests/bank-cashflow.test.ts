@@ -472,6 +472,12 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.ok(Array.isArray(v3.windows[0]!.why));
     assert.equal(old.months.at(-1)!.ly, undefined);
     assert.equal(old.windows[0]!.why, undefined);
+    const v4 = copyReport(new Map(([1, 3, 6, 12] as const).map((w) => [w, analyzeReport(input, '2026-11', w)] as const)), null, true, true, null, true)!;
+    assert.deepEqual(v4.months.slice(-3).map((m) => m.arr), [undefined, { cs: '2027-01-18' }, { cs: '2027-01-18', bc: '2026-12-16' }], '카드 매출은 분기 끝 + 17일, 사업용 카드는 다음 달 16일(ADR-072)');
+    assert.equal(analyzeReport(input, '2026-11', 1).arrivals.find((x) => x.kind === 'card_sales')!.expectedOn, '2027-01-18');
+    assert.ok(copy.months.every((m) => m.arr === undefined));
+    const v4Env = makeEnvelope('phone.copy', { asOf: 1, counterparties: [], report: v4 }, { pairId: ulid(), from: 'desktop', seq: 1 });
+    assert.deepEqual(decodeEnvelope(encodeEnvelope(v4Env))?.body, v4Env.body);
   });
 });
 
