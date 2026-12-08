@@ -65,9 +65,9 @@ describe('agentPorts', () => {
     return { ports, calls, created };
   };
 
-  it('초안 포트는 목록·미등록·만들기·고치기·버리기뿐이다(준비·발급 없음)', () => {
+  it('초안 포트는 목록·미등록·만들기·고치기·다시 만들기·버리기뿐이다(준비·발급 없음)', () => {
     const { ports } = setup();
-    assert.deepEqual(Object.keys(ports.drafts).sort(), ['create', 'discard', 'list', 'setupMissing', 'update']);
+    assert.deepEqual(Object.keys(ports.drafts).sort(), ['create', 'discard', 'list', 'redraft', 'setupMissing', 'update']);
     assert.deepEqual(ports.drafts.list().map((d) => d.runId), ['run-1', 'run-2'], '초안과 승인 전 카드만 간다(승인했거나 발급 중인 건은 빠진다)');
   });
 
@@ -126,5 +126,34 @@ describe('ShellRuns.discardDraft(draft_discard)', () => {
     assert.deepEqual(runs.list(), []);
     assert.throws(() => runs.discardDraft(r.id), /not_draft/);
     assert.throws(() => runs.updateDraft(r.id, { vat: 'included' }), /not_draft/);
+  });
+});
+
+describe('agentPorts redraft(준비 중 카드 고치기)', () => {
+  class FakeHost extends EventEmitter {
+    async control(): Promise<unknown> {
+      return {};
+    }
+    async rpc(): Promise<unknown> {
+      return {};
+    }
+  }
+  it('승인 전 카드를 고치면 그 값을 이어받은 새 초안을 만들고 onCreated에 알린다. 앞 카드는 그대로, 승인한 건은 거절한다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const created: RunView[] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: (r) => created.push(r), onProgress: () => {} });
+    const old = runs.createDraft(CP, 100, null, '사무용품', { writeDate: '2026-11-03' });
+    runs.get(old.id)!.status = 'preparing';
+    const r = ports.drafts.redraft(old.id, { amount: 100, vat: 'included' });
+    const copy = runs.get(r.runId)!;
+    assert.notEqual(r.runId, old.id);
+    assert.deepEqual(
+      { status: copy.status, cp: copy.counterparty.id, amount: copy.amount, vat: copy.vat, vatGuessed: copy.vatGuessed, supply: copy.supply, tax: copy.tax, item: copy.item, writeDate: copy.writeDate },
+      { status: 'draft', cp: 'cpA', amount: 100, vat: 'included', vatGuessed: false, supply: 91, tax: 9, item: '사무용품', writeDate: '2026-11-03' },
+    );
+    assert.equal(runs.get(old.id)!.status, 'preparing');
+    assert.deepEqual(created.map((x) => x.id), [r.runId]);
+    runs.get(old.id)!.approvedPending = true;
+    assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
   });
 });

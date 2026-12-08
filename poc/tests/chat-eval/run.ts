@@ -212,6 +212,13 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
         if (patch.amount !== undefined) Object.assign(d, quantity && unitPrice ? { quantity, unitPrice } : { quantity: null, unitPrice: null });
         if (writeDate !== undefined) d.writeDate = writeDate === TODAY ? null : writeDate;
       },
+      redraft(runId, patch) {
+        const old = drafts.find((x) => x.runId === runId)!;
+        const id = `run${++seq}`;
+        drafts.push({ ...old, runId: id, status: 'draft' });
+        this.update(id, patch);
+        return { runId: id };
+      },
       discard: (runId) => {
         drafts.find((x) => x.runId === runId)!.status = 'discarded';
       },

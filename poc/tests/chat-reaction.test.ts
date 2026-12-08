@@ -108,7 +108,7 @@ function pc(route: (() => Promise<RouteStep>) | null, steps: Array<() => StepRes
     onReaction: (r) => log.push(`reaction:${r}`),
     onEvent: (e) => events.push(e),
     profileId: () => 'pf1',
-    drafts: { list: () => [], setupMissing: () => false, create: () => ({ runId: 'x' }), update: () => {}, discard: () => {} },
+    drafts: { list: () => [], setupMissing: () => false, create: () => ({ runId: 'x' }), update: () => {}, redraft: () => ({ runId: 'x' }), discard: () => {} },
     issued: () => [],
     receivables: async () => null,
     counterparties: () => [],
