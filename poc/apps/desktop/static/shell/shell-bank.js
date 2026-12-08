@@ -817,7 +817,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             { class: 'bank-deps' },
             rows.length ? h('h3', {}, sd.flow) : null,
             ...rows,
-            others.length && !picking ? h('button', { type: 'button', class: 'bank-link', 'data-act': 'bank-pick-other', onclick: () => ((s.pickOther = v.id), rerender()) }, sd.pay ? '다른 출금 고르기' : '다른 입금 고르기') : null,
+            others.length && !picking ? h('button', { type: 'button', class: 'bank-pick-btn', 'data-act': 'bank-pick-other', onclick: () => ((s.pickOther = v.id), rerender()) }, sd.pay ? '다른 출금 고르기' : '다른 입금 고르기') : null,
             picking ? others.map((t) => depRow(md(t.day), flowName(t), t.unallocated, btn('연결', () => attach(t, v), 'sx-btn-quiet', { 'data-act': 'bank-attach' }), { 'data-bank-attach': t.id })) : null,
           )
         : null,
