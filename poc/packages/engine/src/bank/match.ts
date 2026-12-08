@@ -22,6 +22,8 @@ export interface MatchReceivable {
   writtenOn: string;
   dueOn: string | null;
   remaining: number;
+  /** 이 건에 붙은 돈 중 가장 늦은 거래일(또는 받은 날). 이보다 앞선 입금은 지금 남은 돈과 견주어 자동으로 붙이지 않는다 */
+  paidThrough?: string | null;
 }
 
 export interface MatchTxn {
@@ -178,13 +180,14 @@ export function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], cps
       else if (exactAll.length === 1) out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: txn.payer ? `금액은 같고 ${who} '${txn.payer}'는 처음 보는 이름이에요` : `금액은 같고 ${who} 이름이 없어요` });
       else out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: '금액이 같은 건이 여러 개예요. 작성일이 이른 건부터 보여 드려요' });
     }
-    if (exact.length || st < 2) continue;
-    for (const r of list) {
-      const gap = r.remaining - amt;
-      if (gap > 0 && gap <= tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
-      else if (gap > tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
-      else if (gap < 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
-    }
+    if (st < 2) continue;
+    if (!exact.length)
+      for (const r of list) {
+        const gap = r.remaining - amt;
+        if (gap > 0 && gap <= tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
+        else if (gap > tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
+        else if (gap < 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
+      }
     for (const run of sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt))
       out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
   }
@@ -194,11 +197,13 @@ export function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], cps
 }
 
 /** 자동 확정할 수 있으면 그 후보(§6.3 1~6) */
-export function autoOf(txn: MatchTxn, all: Candidate[], cps: Map<string, CpIndex>): Candidate | null {
+export function autoOf(txn: MatchTxn, all: Candidate[], cps: Map<string, CpIndex>, recv: readonly MatchReceivable[]): Candidate | null {
   const exact = all.filter((c) => c.fit === 'exact');
-  if (exact.length !== 1) return null;
+  if (exact.length !== 1 || all.some((c) => c.fit === 'sum')) return null;
   const c = exact[0]!;
   if (c.strength !== 3 || !c.signal) return null;
+  const paidThrough = recv.find((r) => r.id === c.receivableIds[0])?.paidThrough;
+  if (paidThrough && paidThrough > txn.day) return null;
   const strongCps = [...nameSignals(txn, cps)].filter(([, s]) => STRENGTH[s] === 3).map(([k]) => k);
   if (strongCps.length !== 1 || strongCps[0] !== c.cpKey) return null;
   if (!cps.get(c.cpKey)?.cp.humanConfirmed) return null;
@@ -236,11 +241,12 @@ export function runMatch(input: MatchInput): MatchResult {
   for (const t of txns) {
     if (t.unallocated <= 0) continue;
     const cands = candidatesFor(t, recv, cps, input.rejects, tol, side);
-    const a = autoOf(t, cands, cps);
+    const a = autoOf(t, cands, cps, recv);
     if (!a) continue;
     const r = recv.find((x) => x.id === a.receivableIds[0])!;
     auto.push({ txnId: t.id, receivableId: r.id, amount: t.unallocated, signal: a.signal! });
     r.remaining -= t.unallocated;
+    r.paidThrough = t.day;
     t.unallocated = 0;
   }
   const candidates = new Map<string, Candidate[]>();

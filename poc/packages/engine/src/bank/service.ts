@@ -1062,14 +1062,20 @@ export class BankService {
         humanConfirmed: !!r.counterpartyId && human.has(r.counterpartyId),
       });
     }
+    const rows = this.repo.txns(pid, { direction: SIDE[kind] });
+    const dayOf = new Map(rows.map((t) => [t.id, t.day]));
+    const used = new Map<string, number>();
+    const paidThrough = new Map<string, string>();
+    for (const a of this.repo.liveAllocs(pid)) {
+      if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
+      const day = (a.txnId ? dayOf.get(a.txnId) : null) ?? a.receivedOn;
+      if (day && day > (paidThrough.get(a.receivableId) ?? '')) paidThrough.set(a.receivableId, day);
+    }
     const credit = this.creditsOf(recvs, paid, true);
     const receivables: MatchReceivable[] = recvs
       .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
-      .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0) }));
-    const used = new Map<string, number>();
-    for (const a of this.repo.liveAllocs(pid)) if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
-    const txns: MatchTxn[] = this.repo
-      .txns(pid, { direction: SIDE[kind] })
+      .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
+    const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt)
       .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
