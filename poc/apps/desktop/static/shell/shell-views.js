@@ -165,7 +165,13 @@ export function dday(s, today) {
   const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   return Math.round((parse(s) - t) / 86400000);
 }
-export const ddayText = (n) => (n === null ? '—' : n < 0 ? '만료됨' : n === 0 ? 'D-day' : `D-${n}`);
+export function expiryOf(until, today) {
+  if (!until) return null;
+  const n = dday(until, today);
+  if (n < 0) return { n, text: '만료됐어요', soon: true };
+  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
+  return { n, text: `${dayText(until)}까지`, soon: false };
+}
 export function agoText(s, today) {
   const n = dday(s, today);
   return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
@@ -382,16 +388,21 @@ export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있�
 export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치해 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
 export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
+export const kstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
 export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
   const y = Number(String(d).slice(0, 4));
   const md = `${Number(String(d).slice(5, 7))}월 ${Number(String(d).slice(8, 10))}일`;
-  return y === Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date())) ? md : `${y}년 ${md}`;
+  return y === Number(kstToday().slice(0, 4)) ? md : `${y}년 ${md}`;
+};
+export const hmText = (hm) => {
+  const [hh, mm] = String(hm).split(':').map(Number);
+  return `${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}:${String(mm).padStart(2, '0')}`;
 };
 export const clockText = (at) => {
   const t = new Date(at);
-  return `${t.getHours() < 12 ? '오전' : '오후'} ${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, '0')}`;
+  return hmText(`${t.getHours()}:${t.getMinutes()}`);
 };
 export const atText = (at) => {
   const t = new Date(at);
@@ -1002,14 +1013,14 @@ export function runPanel(run, act) {
   const guessed = [run.vatGuessed ? '부가세' : null, run.itemGuessed ? '품목' : null].filter(Boolean);
   const source =
     st === 'done' && r
-      ? (shown(r.doneAt) ? `${r.doneAt} 발급` : '발급')
+      ? (shown(r.doneAt) ? `${hmText(r.doneAt)} 발급` : '발급')
       : confirmed
-        ? joinShown('홈택스에서 다시 읽음', shown(run.createdAt) && `${run.createdAt} 요청`)
+        ? joinShown('홈택스에서 다시 읽음', shown(run.createdAt) && `${hmText(run.createdAt)} 요청`)
         : st === 'draft'
           ? `초안, ${guessed.length ? `추정 값 ${guessed.length}개, ` : ''}아직 아무것도 보내지 않았어요`
           : run.cert
-            ? joinShown('요청 문장과 기본 용도/제출처로 채움', run.createdAt)
-            : joinShown('요청 문장과 거래처 장부에서 채움', run.createdAt);
+            ? joinShown('요청 문장과 기본 용도/제출처로 채움', shown(run.createdAt) && hmText(run.createdAt))
+            : joinShown('요청 문장과 거래처 장부에서 채움', shown(run.createdAt) && hmText(run.createdAt));
   const canStop = st === 'preparing' || st === 'waiting' || (st === 'turn' && (!!run.handoff || run.steps[4].state !== 'done'));
   const promise = st === 'preparing' ? '승인하기 전에는 아무것도 발급하지 않아요.' : st === 'issuing' ? '홈택스 발급목록에서 확인할 때까지 다시 발급하지 않아요.' : null;
   return h(
@@ -1116,20 +1127,19 @@ export const expiryTag = (doc) => (doc.vault.needsUser ? '추정' : (EXPIRY_TAG[
 const docKind = (doc) => (doc.kind === doc.source ? doc.kind : `${doc.kind}, ${doc.source}`);
 
 function docCells(doc, today) {
-  const d = dday(doc.expiresOn, today);
+  const ex = expiryOf(doc.expiresOn, today);
   const v = doc.vault;
   const inferred = v && doc.expiresOn && (v.expirySource === 'rule' || v.needsUser);
   return h(
     'div',
     { class: 'sx-cells' },
-    h('div', {}, h('span', { class: 'label sx-meta' }, '발급일'), h('span', { class: 'value' }, doc.issuedOn ? h('span', { class: 'doc-date' }, doc.issuedOn) : '—', doc.issuedOn && doc.issuedAt ? h('span', { class: 'doc-date doc-time' }, doc.issuedAt) : null)),
+    h('div', {}, h('span', { class: 'label sx-meta' }, '발급일'), h('span', { class: 'value' }, doc.issuedOn ? h('span', { class: 'doc-date' }, dayText(doc.issuedOn)) : '—', doc.issuedOn && doc.issuedAt ? h('span', { class: 'doc-date doc-time' }, hmText(doc.issuedAt)) : null)),
     h('div', {}, h('span', { class: 'label sx-meta' }, '용도'), h('span', { class: `value${doc.purpose ? '' : ' is-none'}` }, doc.purpose || '—')),
     h(
       'div',
-      { class: inferred ? 'is-inferred' : v?.expirySource === 'user' ? 'is-verified' : null },
-      h('span', { class: 'label sx-meta' }, '유효'),
-      h('span', { class: `value sx-val${d !== null && d <= 7 ? ' is-attention' : ''}${d === null ? ' is-none' : ''}` }, ddayText(d)),
-      doc.expiresOn ? h('span', { class: 'sx-tag' }, h('span', { class: 'doc-date' }, doc.expiresOn), v ? `, ${expiryTag(doc)}` : '') : null,
+      { class: inferred ? 'is-inferred' : null },
+      h('span', { class: 'label sx-meta' }, '쓸 수 있는 날'),
+      h('span', { class: `value sx-val${ex?.soon ? ' is-attention' : ''}${ex ? '' : ' is-none'}` }, ex?.text ?? '—'),
     ),
   );
 }

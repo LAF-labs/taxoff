@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, pageBack } from './shell-views.js';
+import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1684,12 +1684,7 @@ function docEntries() {
 }
 
 function expiry(e) {
-  const until = e.doc?.expiresOn;
-  if (!until) return null;
-  const n = dday(until, state.today);
-  if (n < 0) return { n, text: '만료됐어요', soon: true };
-  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
-  return { n, text: `${mdKo(until)}까지`, soon: false };
+  return expiryOf(e.doc?.expiresOn, state.today);
 }
 
 function pickDoc(key) {
@@ -1775,7 +1770,7 @@ function docDetail(e) {
           ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, {}],
         ]
       : [
-          ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${d.issuedAt}` : ''}` : null],
+          ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
           ['쓸 수 있는 날', d.expiresOn ? `${mdKo(d.expiresOn)}까지` : e.kind === 'cert' ? '정해진 날 없음' : null],
           ['용도', d.purpose || null],
           d.profile === 'personal' ? ['명의', '개인'] : null,
@@ -1789,7 +1784,7 @@ function docDetail(e) {
   else acts = files;
   if (d?.vault) acts.push(btn('수정', () => ((state.docEdit = d.id), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit' }));
   const st = docStatus(e);
-  const head = e.kind === 'tax' ? detailHead(e.name, x?.total != null ? wonText(x.total) : null, st.text, st.warn) : detailHead(e.kind === 'mine' ? '직접 올림' : e.issuer, e.name, st.text, st.warn);
+  const head = e.kind === 'tax' ? detailHead(e.name, x?.total != null ? bigWon(x.total) : null, st.text, st.warn) : detailHead(e.kind === 'mine' ? '직접 올림' : e.issuer, e.name, st.text, st.warn);
   return h(
     'section',
     { class: 'pg-detail', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
