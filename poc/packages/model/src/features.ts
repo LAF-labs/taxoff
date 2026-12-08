@@ -6,7 +6,7 @@ export const FEATURE_SECTION_HEAD = '# 앱 안 화면 (open_screen의 screen과 
 
 export function featureSection(where: AppFeature['where']): string {
   const lines = APP_FEATURES.filter((f) => f.where === where).map((f) => `- ${f.id} ${f.name}: ${f.can}.`);
-  if (where === 'pc') lines.push(`- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 열 화면이 없으니 있다고 말하지 않고 아직 준비 중이라고 말한다.`);
+  if (where === 'pc') lines.push(`- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 열 화면이 없다. 물으면 reply kind answer로 아직 준비 중이라고 말한다(cannot이 아니다).`);
   return [FEATURE_SECTION_HEAD, ...lines].join('\n');
 }
 
