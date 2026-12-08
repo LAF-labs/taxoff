@@ -6,4 +6,7 @@ export interface CodefPin {
   publicKey: string;
 }
 
-export const CODEF_PIN: CodefPin | null = null;
+export const CODEF_PIN: CodefPin | null = {
+  env: 'demo',
+  publicKey: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkXFGnoOv2j6C51QxMPw2lm8QOFiX6BOLG3pcFGNvS4mhyrCbanbX6bTxTHfiKgT7OVadsBRuIsyMrWqdsE9T4vjM68hVLbepqXuHSY2yVrrj2PK/lJu7NDBKMuUc8M214RArJY27a0jTbr9fNsyjx6ZmsatkjDuYtcOD1jUg5xwuODm0zwETy3WIoSGixywCKcoCmniZMcy2UXDrZx88Lrhww74rR/EnoqMV81QoB1V4MgnY7dk7+gUnPjmSuHRxySV3WZ1eZtDJOLkdEaXuXKD79KjGFoCVv53Rtu0wRkHskkFvHPySSMtTEhOt/aJZavM+wH3A+VlimpWmDr1oZwIDAQAB',
+};
