@@ -224,13 +224,14 @@ describe('CODEF 원천: 연결 → 계좌 고르기 → 받을 돈', () => {
     const tx = mock.calls.find((x) => x.path.endsWith('/transaction-list'))!;
     assert.equal(tx.body.account, FAKE_ACCOUNT);
     assert.equal(tx.body.endDate, '20261112');
-    assert.equal(tx.body.startDate, '20260814', '돈 맞추기가 정한 첫 기간(90일)');
-    assert.deepEqual(job.result, { rows: 2, newCount: 2, duplicateCount: 0, match: { auto: 0, review: 1, unknown: 0 } });
+    assert.equal(tx.body.startDate, '20251112', '돈 맞추기가 정한 첫 기간(12개월, 09 §4.5). 은행 상한을 넘으면 CODEF가 줄인다');
+    assert.deepEqual(job.result, { rows: 2, newCount: 2, duplicateCount: 0, match: { auto: 0, review: 0, unknown: 0 } }, '상호와 같은 금액이라 묻지 않는다(입금 들어옴)');
 
     const acct = account(r.accountId);
     assert.deepEqual([acct.linkState, acct.linkProvider, acct.last4, acct.bank], ['auto_connected', 'codef', '6789', '우리은행']);
-    const o = await call<{ review: Array<{ payer: string | null; amount: number; accountLast4: string; candidates: Array<{ cpName: string | null; total: number }> }> }>('db.query.bank.overview');
-    assert.deepEqual(o.review.map((t) => [t.payer, t.amount, t.accountLast4, t.candidates[0]?.cpName, t.candidates[0]?.total]), [['가나상사', 1_100_000, '6789', '가나상사', 1_100_000]], '가나상사 입금이 받을 돈 건의 후보로 들어왔다');
+    const o = await call<{ review: unknown[]; unpaid: Array<{ cpName: string | null; total: number; status: string; arrival: { payer: string | null; amount: number; accountLast4: string } | null }> }>('db.query.bank.overview');
+    assert.deepEqual(o.review, []);
+    assert.deepEqual(o.unpaid.map((v) => [v.cpName, v.total, v.status, v.arrival?.payer, v.arrival?.amount, v.arrival?.accountLast4]), [['가나상사', 1_100_000, 'arrived', '가나상사', 1_100_000, '6789']], '가나상사 입금이 받을 돈 건에 입금 들어옴으로 붙었다');
     assert.ok(!JSON.stringify(store.get()).includes('cid'), '연결 상태에 connectedId가 남지 않는다');
     assert.deepEqual([events.some((e) => e.phase === 'accounts'), events.at(-1)?.phase], [true, 'done']);
     assert.equal(link.status().connected, true);
