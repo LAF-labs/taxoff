@@ -23,7 +23,7 @@ export interface SyncRecord {
 }
 
 export interface SyncStep {
-  kind: SyncKind;
+  kind: SyncKind | 'partner_list';
   from: string;
   to: string;
 }
@@ -103,7 +103,8 @@ const UNIT_START: Readonly<Record<'month' | 'quarter', (iso: string) => string>>
 const UNIT_MONTHS = { month: 1, quarter: 3 } as const;
 
 /**
- * 받을 구간들. 지난 12개월에서 성공한 받기가 더 바뀌지 않는 자료로 덮지 못한 날(finalThrough 밖)을 모두 화면 단위로 잘라 이른 날부터 받는다.
+ * 받을 구간들. 맨 끝에 홈택스 거래처 관리 목록을 오늘 하루 구간으로 한 번 받는다(기간 없는 목록이라 받기 기록과 덮음이 없다).
+ * 지난 12개월에서 성공한 받기가 더 바뀌지 않는 자료로 덮지 못한 날(finalThrough 밖)을 모두 화면 단위로 잘라 이른 날부터 받는다.
  * 실패한 구간과 덜 들어온 달, 분기, 아직 늦은 발급이 들어올 수 있는 달의 세금계산서는 덮음으로 치지 않으니 뒤 구간이 성공했어도 다음 받기가 다시 받는다(ADR-072 결정 3).
  */
 export function syncPlan(records: readonly SyncRecord[], today: string): SyncStep[] {
@@ -126,5 +127,6 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
       }
     }
   }
+  out.push({ kind: 'partner_list', from: today, to: today });
   return out;
 }

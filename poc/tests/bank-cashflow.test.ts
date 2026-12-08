@@ -307,7 +307,8 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
       ['2025-10-01', '2025-12-31'], ['2026-01-01', '2026-03-31'], ['2026-04-01', '2026-06-30'], ['2026-07-01', '2026-09-30'], ['2026-10-01', '2026-11-16'],
     ], '카드 매출자료는 분기 단위');
     assert.equal(plan.steps.filter((x) => x.kind === 'business_card').length, 13, '사업용 카드는 달 단위, 2025-11부터');
-    assert.equal(plan.steps.length, 4 + 4 + 11 + 13 + 5 + 13);
+    assert.deepEqual(plan.steps.at(-1), { kind: 'partner_list', from: '2026-11-16', to: '2026-11-16' }, '거래처 목록은 기간 없이 맨 끝에 한 번');
+    assert.equal(plan.steps.length, 4 + 4 + 11 + 13 + 5 + 13 + 1);
 
     const sync = (p: Record<string, unknown>) => call<Sync>('bank.hometaxSync', { trigger: 'unlock', from: '2026-08-17', to: '2026-11-16', ...p });
     const sale = { approvalNo: approval(31), writtenOn: '2026-11-09', supplierBizNo: me, buyerBizNo: syntheticBizNo(63), buyerName: '비상사', item: '컨설팅', supply: 1_000_000, tax: 100_000, total: 1_100_000 };

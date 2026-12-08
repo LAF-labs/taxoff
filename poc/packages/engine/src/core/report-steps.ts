@@ -5,14 +5,14 @@ import { readRef } from './scope.ts';
  * report_sync 스텝(IR rev v1.4.1, ADR-068 결정 6). 홈택스 조회 화면 읽기는 금고가 고정 스크립트로 한다(`report.readScreen`).
  * 엔진은 받기 계획을 구간마다 금고에 넘기고, 읽은 줄이나 실패 코드를 받는 곳(sink)에 넘긴다. 받는 곳이 장부에 넣는다(bank/report-sink.ts → BankService.hometaxSync).
  */
-export const REPORT_KINDS = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'] as const;
+export const REPORT_KINDS = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card', 'partner_list'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 export interface ReportPlanItem {
   kind: ReportKind;
   from: string;
   to: string;
 }
-/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 4+4, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5로 52개다. */
+/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 4+4, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5, 거래처 목록 1로 53개다. */
 export const REPORT_PLAN_MAX = 80;
 
 export interface ReportPort {

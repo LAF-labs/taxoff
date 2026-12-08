@@ -16,6 +16,8 @@ export interface FakeReportData {
   bizCard: Array<Record<string, string>>;
   /** 카드 매출자료: 카드사 달 합계와 판매대행 달 합계(stlYm yyyymm) */
   cardSales: { card: Array<Record<string, string>>; pg: Array<Record<string, string>> };
+  /** 거래처 관리 목록(myClplcListDVO 줄, hometax-partner-probe 실측 열 id). 쪽은 10줄 고정 */
+  partners: Array<Record<string, string | number>>;
 }
 
 export interface FakeReportKnobs {
@@ -31,10 +33,10 @@ export interface FakeReportKnobs {
   reportSumOff: number;
 }
 
-export const emptyReport = (): FakeReportData => ({ purchases: [], cashIn: [], cashOut: [], bizCard: [], cardSales: { card: [], pg: [] } });
+export const emptyReport = (): FakeReportData => ({ purchases: [], cashIn: [], cashOut: [], bizCard: [], cardSales: { card: [], pg: [] }, partners: [] });
 
 /** 화면별 쪽 크기(실측: 현금영수증 매출은 고정 쪽, 매입 10 기본, 사업용 카드 20 고정). 가짜는 매출도 10으로 둔다. */
-const PAGE: Readonly<Record<string, number>> = { ATECRCBA001R03: 10, ATECRCBA001R02: 10, ATECRCCA001R06: 20 };
+const PAGE: Readonly<Record<string, number>> = { ATECRCBA001R03: 10, ATECRCBA001R02: 10, ATECRCCA001R06: 20, ATEETBAE001R06: 10 };
 
 /** 서버 쪽: 조회 요청 하나에 기간에 맞는 줄 전체를 돌려준다(쪽 자르기는 화면이 한다). */
 export function reportAct(actionId: string, body: Record<string, unknown>, data: FakeReportData): unknown {
@@ -47,6 +49,8 @@ export function reportAct(actionId: string, body: Record<string, unknown>, data:
       return { rows: data.cashOut.filter((r) => inMonth(r.trsDtTime ?? '')), size: PAGE[actionId] };
     case 'ATECRCCA001R06':
       return { rows: data.bizCard.filter((r) => inMonth(r.aprvDt ?? '')), size: PAGE[actionId] };
+    case 'ATEETBAE001R06':
+      return { rows: data.partners, size: PAGE[actionId] };
     case 'ATESFAAA014R02': {
       const y = String(body.year ?? '');
       const qf = Number(body.qFrom ?? 0);
@@ -139,6 +143,17 @@ export const REPORT_CLIENT = String.raw`
     const s = pagedSearch({ menu: '4608020100', grid: comps[P + 'grdCshpt'], request: () => act('ATECRCCA001R06', 'UTECRCB023', monthly ? { ym: pickedYm(P + 'selectbox6') } : { day: $(P + 'inputCalendar_input').value }) });
     $('mf_txppWframe').append(s.box);
     $(P + 'btnSearch').onclick = () => s.search();
+  }
+
+  function partnerScreen() {
+    document.title = '국세청 홈택스 - 거래처정보 관리';
+    perm('UTEETBAB02');
+    const cols = ['sha2', 'chk', 'txprDscmNoEncCntn', 'txprDscmNoEncCntnView', 'tnmNm', 'rprsFnm', 'pfbAdr', 'bcNm', 'itmNm', 'dmnrMpbNo', 'dmnrTin', 'frsRgtDtm', 'lstAltDtm', 'prcpClplcYn', 'btnView', 'dmnrTxprDscmNoClCd'];
+    wrap.innerHTML = header() + '<div id="mf_txppWframe"><h2>거래처정보 관리</h2>' + btn('trigger22', '조회') + ' 총 <span id="' + P + 'txtTotal">0</span> 건 ' + gridComp('gridClplc', cols) + '</div>';
+    const s = pagedSearch({ menu: '4601020100', grid: comps[P + 'gridClplc'], request: () => act('ATEETBAE001R06', 'UTEETBAB02', {}) });
+    $('mf_txppWframe').append(s.box);
+    $(P + 'trigger22').onclick = () => s.search();
+    s.search();
   }
 
   function cardSalesScreen() {
