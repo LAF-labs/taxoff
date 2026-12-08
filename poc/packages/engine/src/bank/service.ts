@@ -1565,7 +1565,10 @@ export class BankService {
       const bal = this.db.prepare('SELECT balance, day FROM bank_txns WHERE account_id = ? AND balance IS NOT NULL ORDER BY day DESC, occurred_at DESC, rowid DESC LIMIT 1').get(a.id) as { balance: number; day: string } | undefined;
       return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: rs.length ? rs.map((r) => r.to).sort().at(-1)! : null, balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
     });
-    const { txns, payees, rules } = this.cashTxns(pid);
+    const cash = this.cashTxns(pid);
+    const arrivedTxns = new Set([...m.arrived.values(), ...m.out.arrived.values()].map((x) => x.txnId));
+    const txns = cash.txns.map((t) => (arrivedTxns.has(t.id) ? { ...t, settled: t.amount } : t));
+    const { payees, rules } = cash;
     const txnDay = new Map(txns.map((t) => [t.id, t.day]));
     const lastPaid = new Map<string, string>();
     for (const a of this.repo.liveAllocs(pid)) {
