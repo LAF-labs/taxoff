@@ -8,6 +8,7 @@ import { Egress } from '@sax/net';
 import { cloudPorts } from '../dist/remote-cloud.js';
 import { serveAccount } from './fake-account-http.js';
 import { fakeAccount, softKeys } from './fake-account.js';
+import { overlayBounds } from '../dist/secret-window.js';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
 
 registerShellSchemes();
@@ -45,7 +46,7 @@ const callErr = (m: string, p: unknown) => js<string>(`window.sax.call(${JSON.st
 const acctScreen = () => js<string | null>(`document.querySelector('[data-acct-screen]')?.dataset.acctScreen ?? null`);
 const lockStep = () => js<string | null>(`document.querySelector('[data-lock]')?.dataset.lock ?? null`);
 const wipeStep = () => js<string | null>(`document.querySelector('[data-wipe]')?.dataset.wipe ?? null`);
-const pinWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && /\/pin-(enter|create)\.html$/.test(w.webContents.getURL()));
+const pinWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && /\/pin-(enter|create)\.html(\?|$)/.test(w.webContents.getURL()));
 const pinReady = () => until('pin window', async () => !!pinWin() && (await pinWin()!.webContents.executeJavaScript(`document.getElementById('cells').children.length === 6`)));
 const overCells = () =>
   until('pin window over cells', async () => {
@@ -54,7 +55,8 @@ const overCells = () =>
     if (!w || !r) return false;
     const c = S!.win.getContentBounds();
     const b = w.getBounds();
-    return Math.abs(b.x - (c.x + r.x)) <= 2 && Math.abs(b.y - (c.y + r.y)) <= 2 && Math.abs(b.width - r.w) <= 2 && Math.abs(b.height - r.h) <= 2;
+    const want = overlayBounds({ x: c.x + r.x, y: c.y + r.y, width: r.w, height: r.h });
+    return Math.abs(b.x - want.x) <= 2 && Math.abs(b.y - want.y) <= 2 && Math.abs(b.width - want.width) <= 2 && Math.abs(b.height - want.height) <= 2;
   });
 async function typePin(digits: string) {
   const w = pinWin();

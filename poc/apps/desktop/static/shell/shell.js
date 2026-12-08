@@ -3437,9 +3437,11 @@ document.addEventListener('mousedown', (e) => {
 const NO_PIN_CELLS = [0, 0, 0, 0];
 let pinAt = NO_PIN_CELLS.join(',');
 let pinAtQueued = false;
+const moving = (el) => document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target instanceof Element && a.effect.target.contains(el));
 const sendPinAt = () => {
   pinAtQueued = false;
-  const r = document.querySelector('.pin-cells')?.getBoundingClientRect();
+  const el = document.querySelector('.pin-cells');
+  const r = el && !moving(el) ? el.getBoundingClientRect() : null;
   const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : NO_PIN_CELLS;
   const key = k.join(',');
   if (key === pinAt) return;
@@ -3452,7 +3454,7 @@ const queuePinAt = () => {
   requestAnimationFrame(sendPinAt);
 };
 new MutationObserver(queuePinAt).observe(document.body, { childList: true, subtree: true });
-document.addEventListener('animationend', queuePinAt);
+for (const t of ['animationend', 'animationcancel', 'transitionend', 'transitioncancel']) document.addEventListener(t, queuePinAt);
 window.addEventListener('resize', () => {
   queuePinAt();
   applyLayout();
@@ -3489,6 +3491,7 @@ function setBarHeight(px) {
 }
 
 async function boot() {
+  document.body.dataset.platform = window.sax.platform;
   state.lock = await call('lock.view', {}).catch(() => null);
   renderModal();
   state.boot = await call('shell.bootstrap');
@@ -3503,7 +3506,6 @@ async function boot() {
   const L = state.boot.layout;
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
-  document.body.dataset.platform = state.boot.platform;
   applyLayout();
   renderTitlebar();
   buildChat();

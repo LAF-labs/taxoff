@@ -1,3 +1,4 @@
+document.documentElement.style.setProperty('--edge', `${Number(new URLSearchParams(location.search).get('edge')) || 0}px`);
 const mode = document.body.dataset.mode;
 const title = document.getElementById('t');
 const msg = document.getElementById('msg');

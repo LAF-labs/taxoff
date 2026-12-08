@@ -44,7 +44,7 @@ const type = (sel: string, v: string) => js(`(() => { const i = document.querySe
 async function pinTwice(pin: string) {
   for (let i = 0; i < 2; i++) {
     let w: BrowserWindow | undefined;
-    await until('pin window', async () => !!(w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && x.webContents.getURL().endsWith('/pin-create.html'))));
+    await until('pin window', async () => !!(w = BrowserWindow.getAllWindows().find((x) => !x.isDestroyed() && x.webContents.getURL().includes('/pin-create.html'))));
     await sleep(300);
     await w!.webContents.executeJavaScript(`document.getElementById('pin').focus()`);
     for (const d of pin) w!.webContents.insertText(d);
