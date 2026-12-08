@@ -9,7 +9,7 @@ import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from
 import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, arrivalsOf, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -1099,8 +1099,7 @@ export class BankService {
         this.repo.addEvent(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: alloc.id, actor: 'auto', action: 'attach', reason: a.signal, undoOf: null }, at);
       }
     })();
-    const arrived = kind === 'sale' ? arrivalsOf(res.candidates) : new Map<string, Arrival>();
-    const arrivedTxns = new Set([...arrived.values()].map((a) => a.txnId));
+    const arrivedTxns = new Set([...res.arrived.values()].map((a) => a.txnId));
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
@@ -1108,7 +1107,7 @@ export class BankService {
       if (c.length) review.push(t);
       else if (unclassified.has(t)) unknown.push(t);
     }
-    return { autoTxnIds: res.auto.map((a) => a.txnId), review, unknown, candidates: res.candidates, arrived };
+    return { autoTxnIds: res.auto.map((a) => a.txnId), review, unknown, candidates: res.candidates, arrived: res.arrived };
   }
 
   private arrivedOf(m: MatchRun & { out: MatchRun }, kind: Kind): Map<string, Arrival> {
