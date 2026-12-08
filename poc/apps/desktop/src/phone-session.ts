@@ -9,7 +9,7 @@ export const APPROVE_CAPS: readonly string[] = Object.freeze([CAP.approve]);
 
 interface PhoneSessionOptions {
   issue: PhoneIssue;
-  copy: (pairId: string, want: { issued: boolean; amend?: boolean; report: boolean; reportV2?: boolean; reportV3?: boolean; tel?: boolean; prefs?: boolean }) => Promise<PhoneCopyBody>;
+  copy: (pairId: string, want: { issued: boolean; amend?: boolean; report: boolean; reportV2?: boolean; reportV3?: boolean; reportV4?: boolean; tel?: boolean; prefs?: boolean }) => Promise<PhoneCopyBody>;
   approve?: {
     gate: PhoneGate;
     enroll: (pairId: string, body: PxEnrollBody) => Promise<PxAckBody>;
@@ -44,7 +44,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
   const live = new Map<string, Channel>();
   const approves = (ch: Channel) => !!o.approve && !!caps.get(ch)?.has(CAP.approve);
   const sendCopy = async (pairId: string, ch: Channel, have: ReadonlySet<string>): Promise<void> => {
-    const body = await o.copy(pairId, { issued: have.has(CAP.issued), amend: have.has(CAP.amend), report: have.has(CAP.report), reportV2: have.has(CAP.reportV2), reportV3: have.has(CAP.reportV3), tel: have.has(CAP.cpTel), prefs: have.has(CAP.prefs) });
+    const body = await o.copy(pairId, { issued: have.has(CAP.issued), amend: have.has(CAP.amend), report: have.has(CAP.report), reportV2: have.has(CAP.reportV2), reportV3: have.has(CAP.reportV3), reportV4: have.has(CAP.reportV4), tel: have.has(CAP.cpTel), prefs: have.has(CAP.prefs) });
     const fit = fitPhoneCopy(body, { pairId, from: 'desktop', seq: 0xffffffff });
     if (!fit) {
       log('main.phone_copy', { result: 'too_large' });

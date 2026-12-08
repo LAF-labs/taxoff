@@ -324,6 +324,8 @@ export interface CopyReportMonth {
   bank?: { in: number; out: number; done: boolean; bin: CopyBankCats; bout: CopyBankCats };
   /** v1.20 report.v3 폰에만: 작년 같은 달 매출(s), 매입(p) 합계 */
   ly?: { s: CopyLine; p: CopyLine };
+  /** v1.23 report.v4 폰에만: 그달 카드 매출(cs), 사업용 카드(bc)가 홈택스에 다 들어올 날. 이미 다 들어온 것은 없다 */
+  arr?: { cs?: string; bc?: string };
 }
 export interface CopyRank {
   /** i = 거래처 줄만, report.pm의 몇째 칸인가(v1.17) */

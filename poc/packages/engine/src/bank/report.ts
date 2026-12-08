@@ -437,16 +437,18 @@ const LINE_OF: Record<SyncKind, (t: { sales: ReportSales; purchase: ReportPurcha
   business_card: (t) => t.purchase.card,
 };
 
-function arrivalsOf(input: ReportInput, month: string, lines: { sales: ReportSales; purchase: ReportPurchase }): ReportArrival[] {
-  const start = `${month}-01`;
+export function arrivalOn(kind: SyncKind, month: string, today: string): string | null {
+  if (settledThrough(kind, today) >= `${month}-01`) return null;
   const end = lastDay(month);
+  for (let d = addDay(today, 1), i = 0; i < 200; d = addDay(d, 1), i++) if (settledThrough(kind, d) >= end) return d;
+  return null;
+}
+
+function arrivalsOf(input: ReportInput, month: string, lines: { sales: ReportSales; purchase: ReportPurchase }): ReportArrival[] {
   return SYNC_KINDS.map((kind) => {
     const ranges = kind === 'business_card' ? input.cardRanges : (input.hometax ?? []).filter((h) => h.kind === kind);
     const through = ranges.map((r) => r.to).sort().at(-1) ?? null;
-    let expectedOn: string | null = null;
-    if (settledThrough(kind, input.today) < start) {
-      for (let d = addDay(input.today, 1), i = 0; i < 200 && !expectedOn; d = addDay(d, 1), i++) if (settledThrough(kind, d) >= end) expectedOn = d;
-    }
+    const expectedOn = arrivalOn(kind, month, input.today);
     return { kind, through, expectedOn, missing: through !== null && !expectedOn && LINE_OF[kind](lines).amount === null };
   });
 }

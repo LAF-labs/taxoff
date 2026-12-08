@@ -48,6 +48,7 @@ ADR-068은 자료 길을 하나(받기 → 장부 입력 → 변경 알림)로 �
 | 엔진 `bank/report.ts` | `through`를 종류마다, 들어올 날(`expectedOn`) |
 | 엔진 `chat-agent.ts` | `sales_summary`, 매입 질문이 `db.query.bank.report`를 읽음 |
 | PC, 폰 리포트 화면 | 「자료」 카드, 들어올 날 문구(캔버스 승인 뒤) |
+| 폰 사본 `phone.copy` | 달마다 카드 매출(`cs`), 사업용 카드(`bc`)가 다 들어올 날 `months[].arr`(봉투 v1.23, `report.v4` 폰에만). 엔진 `arrivalOn` 하나로 PC 화면과 같은 날을 쓴다(2026-12-08) |
 
 ## 기각한 것
 
