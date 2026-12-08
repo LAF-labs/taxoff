@@ -369,7 +369,7 @@ export function createBulk(ctx) {
     st.modalEl = null;
     ctx.renderModal();
     if (kind === 'list') paintCard(b);
-    (kind === 'list' ? b.cardEl : b.approvalEl)?.querySelector('.sx-btn-primary, .sx-btn-approve')?.focus();
+    (kind === 'list' ? b.cardEl : b.approvalEl)?.querySelector('.sx-btn-primary, .sx-btn-approve')?.focus({ focusVisible: false });
   }
 
   const bulkList = (count, tools, body, footer, attrs) =>

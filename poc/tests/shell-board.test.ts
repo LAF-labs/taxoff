@@ -42,9 +42,9 @@ describe('발급할 세금계산서', () => {
     const a = inv.items[0]!;
     assert.equal(a.showDue, false);
     assert.equal(a.due, '2026-12-10', '정렬은 다음 달 10일');
-    assert.equal(a.detail, '지난달 10월 28일, 1,100,000원, 이번 달은 아직이에요');
+    assert.equal(a.detail, '지난달 10월 28일, 110만원, 이번 달은 아직이에요');
     assert.equal(invoiceSortDue('2026-12'), '2027-01-10', '정렬 키 함수는 따로(팀장 결정 (가), 법률 의견 뒤 (나)로 바꿀 자리)');
-    assert.deepEqual(a.target, { to: 'compose', text: 'A상사에 지난달처럼 세금계산서 끊어 줘' });
+    assert.deepEqual(a.target, { to: 'compose', text: 'A상사에 지난달처럼 세금계산서 발급해 줘' });
     assert.ok(!/가산세|기한|까지/.test(a.detail), '판 문구에 기한·가산세 없음');
   });
 

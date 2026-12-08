@@ -6,7 +6,7 @@ import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
-import { createBankScreen } from './shell-bank.js';
+import { createBankScreen, owedByCp } from './shell-bank.js';
 import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createPackScreen } from './shell-pack.js';
@@ -250,7 +250,7 @@ const act = {
     const prev = state.amendMenu;
     state.amendMenu = id && prev !== id ? id : null;
     renderModal();
-    if (!state.amendMenu && prev) $(`[data-run="${prev}"] [data-act=amend-repick]`)?.focus();
+    if (!state.amendMenu && prev) $(`[data-run="${prev}"] [data-act=amend-repick]`)?.focus({ focusVisible: false });
   },
   certPick: async (id, key, value) => {
     try {
@@ -263,7 +263,7 @@ const act = {
     const prev = state.certMenu;
     state.certMenu = id && !(prev?.id === id && prev.key === key) ? { id, key } : null;
     renderModal();
-    if (!state.certMenu && prev) $(`[data-run="${prev.id}"] [data-cert-row="${prev.key}"] [data-act=cert-pick]`)?.focus();
+    if (!state.certMenu && prev) $(`[data-run="${prev.id}"] [data-cert-row="${prev.key}"] [data-act=cert-pick]`)?.focus({ focusVisible: false });
   },
   amendEditOn: (id, field) => {
     state.amendEdit = { id, field };
@@ -457,7 +457,7 @@ function renderTitlebar() {
     h(
       'div',
       { class: 'tb-profile' },
-      h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: () => toggleMenu() }, cur.name, icon('chevron')),
+      h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: (e) => toggleMenu(!state.menu, e.detail === 0) }, cur.name, icon('chevron')),
       state.menu
         ? h(
             'div',
@@ -487,7 +487,7 @@ function closeUpdateAsk() {
   if (!state.updateAsk) return;
   state.updateAsk = null;
   renderModal();
-  $('#rail [data-act=update-install]')?.focus();
+  $('#rail [data-act=update-install]')?.focus({ focusVisible: false });
 }
 
 async function confirmUpdate() {
@@ -508,11 +508,11 @@ function updateModal() {
   });
 }
 
-function toggleMenu(open = !state.menu) {
+function toggleMenu(open = !state.menu, byKey = false) {
   if (state.menu === open) return;
   state.menu = open;
   renderTitlebar();
-  if (open) $('#titlebar .menu-item[aria-checked=true]')?.focus();
+  if (open) $('#titlebar .menu-item[aria-checked=true]')?.focus({ focusVisible: byKey });
 }
 
 async function setProfile(kind) {
@@ -1208,7 +1208,7 @@ function closeSimple() {
   const id = state.simple?.id;
   state.simple = null;
   render();
-  $(`[data-run="${id}"] [data-act=simple-form]`)?.focus();
+  $(`[data-run="${id}"] [data-act=simple-form]`)?.focus({ focusVisible: false });
 }
 
 function simpleModal() {
@@ -1353,7 +1353,7 @@ function renderToday() {
   const open = state.panel?.kind === 'board';
   const sum = state.monthSum;
   const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, manwon(v))));
-  const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => go('bank')) : null];
+  const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
   chat.today.replaceChildren(
     h('div', { class: 'board-top' }, h(
       'button',
@@ -1459,7 +1459,8 @@ async function boardGo(t) {
     if (state.view !== 'chat') await go('chat');
     sendPrompt(t.text);
   } else if (t.to === 'view') {
-    if (t.filter) state.docFilter = t.filter;
+    if (t.view === 'bank') bankUi.show({ filter: t.filter });
+    else if (t.filter) state.docFilter = t.filter;
     await go(t.view);
   }
 }
@@ -1865,26 +1866,13 @@ const CP_SORTS = [
   ['added', '추가된 순'],
   ['big', '올해 발급 많은 순'],
 ];
-const LATE_DAYS = 30;
-
-function cpDue() {
-  const m = new Map();
-  for (const v of state.cpUnpaid ?? []) {
-    if (!v.counterpartyId) continue;
-    const d = m.get(v.counterpartyId) ?? { left: 0, late: false };
-    d.left += v.remaining;
-    if (v.status !== 'unknown' && dday(v.writtenOn, state.today) <= -LATE_DAYS) d.late = true;
-    m.set(v.counterpartyId, d);
-  }
-  return m;
-}
 
 function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
   const closed = (c) => cpState(c.status)[1] === 'is-attention';
   const yearTotal = (c) => state.cpSales.get(c.id)?.yearTotal ?? 0;
-  const due = cpDue();
+  const due = owedByCp(state.cpUnpaid ?? []);
   const late = (c) => !!due.get(c.id)?.late;
   const chip = state.cpChip;
   const sort = state.cpSort;
@@ -1908,7 +1896,7 @@ function cpsView() {
     rows.push(
       listRow({
         name: c.name,
-        sub: [fmtBiz(c.bizNo), stCls ? [st, 'attention'] : late(c) ? [`${LATE_DAYS}일 넘게 안 줌`, 'attention'] : null],
+        sub: [fmtBiz(c.bizNo), stCls ? [st, 'attention'] : late(c) ? ['기한 지남', 'late'] : null],
         end,
         on: c === sel,
         onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()),
@@ -1918,7 +1906,7 @@ function cpsView() {
   }
   const add = (name) => openPanel({ kind: 'cp-edit', id: null, name });
   const typed = q.trim();
-  const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', `${LATE_DAYS}일 넘게 안 준 곳`, 'is-attention'], ['closed', '휴폐업', 'is-attention']]
+  const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', '기한 지남'], ['closed', '휴폐업', 'is-attention']]
     .map(([k, label, cls]) => [k, label, count(k), cls])
     .filter(([k, , n]) => k === 'all' || k === 'month' || n > 0 || k === chip);
   const lateN = count('late');
@@ -1934,7 +1922,7 @@ function cpsView() {
         : null,
       state.cps.length
         ? [
-            pageHero(`거래처 ${state.cps.length}곳`, [['이번 달 발급한 곳', `${count('month')}곳`], lateN ? [`${LATE_DAYS}일 넘게 안 준 곳`, `${lateN}곳`, 'attention'] : null].filter(Boolean), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            pageHero(`거래처 ${state.cps.length}곳`, [['이번 달 발급한 곳', `${count('month')}곳`], lateN ? ['기한 지난 곳', `${lateN}곳`, 'late'] : null].filter(Boolean), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
             h(
               'div',
               { class: 'pg-split' },
@@ -1992,7 +1980,7 @@ function cpCard(c, due) {
       ['전화번호', c.phone],
       ['받는 메일', c.email],
       ['품목', c.item],
-      due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => go('bank') }, bigWon(due.left)), { state: due.late ? 'attention' : null }] : null,
+      due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => (bankUi.show({ cp: c.id }), go('bank')) }, bigWon(due.left)), { state: due.late ? 'late' : null }] : null,
     ].filter((r) => r && r[1])),
     h(
       'div',
@@ -2577,7 +2565,7 @@ function pairRender(prevStep) {
   if (state.onb?.step === 'phone' && !state.pairShown) return void renderOnboarding();
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
-  if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus();
+  if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus({ focusVisible: false });
 }
 setInterval(() => {
   const t = document.querySelector('[data-pair-ttl]');
@@ -2591,7 +2579,7 @@ function closeLogin() {
   if (loginGate()) return;
   state.login = null;
   render();
-  $('[data-act=account-login]')?.focus();
+  $('[data-act=account-login]')?.focus({ focusVisible: false });
 }
 
 const loginCtx = () => ({
@@ -2722,7 +2710,7 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, openCounterparty: null, bankAuto, goReport: () => go('report') });
+const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => localDate(state.today), openDocs: () => go('docs'), waiting: () => waitingChip() });
 const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
@@ -3054,7 +3042,7 @@ function cancelPassword() {
   call('docs.importCancel', { pickId: state.docImport.pickId }).catch(() => {});
   state.docImport = null;
   render();
-  $('[data-act=doc-import]')?.focus();
+  $('[data-act=doc-import]')?.focus({ focusVisible: false });
 }
 
 async function importDoc(input) {

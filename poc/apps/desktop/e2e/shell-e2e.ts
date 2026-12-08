@@ -166,7 +166,7 @@ async function flow(): Promise<void> {
   if (await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)) {
     await click('[data-board-item^="cp:"]');
     const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
-    check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /에 지난달처럼 세금계산서 끊어 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
+    check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /에 지난달처럼 세금계산서 발급해 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
   } else check('판의 "지난달처럼" 줄(지난달 발급 없음 → 줄 없음)', true, 'no-cp-item');
 
   await type('A상사에 330만원 세금계산서 끊고 메일 보내 줘');
