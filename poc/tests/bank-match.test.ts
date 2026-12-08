@@ -403,7 +403,7 @@ describe('BankService(엔진, 실제 DB)', () => {
   });
 });
 
-describe('자동 확정과 입금 순서(09 §6.3)', () => {
+describe('자동 확정·입금 들어옴과 입금 순서(09 §6.3)', () => {
   let dir: string;
   let db: Db;
   let pid: string;
@@ -436,6 +436,18 @@ describe('자동 확정과 입금 순서(09 §6.3)', () => {
     o = await call<Overview>('db.query.bank.overview');
     assert.deepEqual(o.received, [], '11-11 75,000원이 남은 75,000원에 자동으로 붙지 않는다');
     assert.deepEqual(o.unpaid.map((v) => [v.remaining, v.status]), [[75_000, 'arrived']], '닫지 않고 입금 들어옴으로 두어 사람이 본다');
+  });
+
+  it('매달 같은 금액을 내는 거래처는 앞 입금이 들어온 건을 빼고 그달 건에 입금 들어옴으로 붙는다', async () => {
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678901' })).id;
+    const inv = (i: number, writtenOn: string) => ({ approvalNo: approval(210 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(72), buyerName: '푸른건설', total: 1_100_000, tax: 100_000, receipt: '청구' });
+    await call('bank.importInvoices', { rows: [inv(1, '2026-09-01'), inv(2, '2026-10-01'), inv(3, '2026-11-01')] });
+    const t = (day: string) => ({ occurredAt: `${day} 10:00`, day, direction: 'in', amount: 1_100_000, balance: null, payer: '푸른건설', memo: '타행이체' });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-09-01', to: '2026-12-07' }, rows: [t('2026-09-11'), t('2026-10-12'), t('2026-11-11')] });
+    const o = await call<Overview>('db.query.bank.overview');
+    const mine = o.unpaid.filter((v) => v.cpName === '푸른건설');
+    assert.deepEqual(mine.map((v) => [v.writtenOn, v.status, v.arrival?.day]), [['2026-09-01', 'arrived', '2026-09-11'], ['2026-10-01', 'arrived', '2026-10-12'], ['2026-11-01', 'arrived', '2026-11-11']]);
+    assert.deepEqual(o.review.filter((x) => x.payer === '푸른건설'), [], '둘째 달부터 확인할 입금으로 묻지 않는다');
   });
 });
 

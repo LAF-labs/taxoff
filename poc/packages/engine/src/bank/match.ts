@@ -66,6 +66,8 @@ export interface AutoMatch {
 export interface MatchResult {
   auto: AutoMatch[];
   candidates: Map<string, Candidate[]>;
+  /** 입금 들어옴(09 §6.3): 받을 돈 건 id → 들어온 입금. 받는 쪽만. 거래일 순으로 보며, 앞 입금이 이미 들어온 건은 빼고 첫 후보를 본다 */
+  arrived: Map<string, Arrival>;
 }
 
 export const FEE_TOLERANCE = 1000;
@@ -73,8 +75,10 @@ const SUM_MAX_RECEIVABLES = 10;
 
 export const addDays = (iso: string, d: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10);
 
-function inWindow(r: MatchReceivable, day: string): boolean {
-  return day >= addDays(r.writtenOn, -30) && day <= addDays(r.dueOn ?? r.writtenOn, 90);
+function inWindow(day: string): (r: MatchReceivable) => boolean {
+  const lo = addDays(day, -90);
+  const hi = addDays(day, 30);
+  return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo;
 }
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
@@ -165,7 +169,11 @@ export function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], cps
   const who = isOut ? '받는 분' : '입금자';
   if (amt <= 0) return [];
   const sig = nameSignals(txn, cps);
-  const open = receivables.filter((r) => r.remaining > 0 && inWindow(r, txn.day) && !rejects.has(`${r.id}|${txn.id}`));
+  const fits = inWindow(txn.day);
+  const tail = `|${txn.id}`;
+  const rejected = new Set<string>();
+  for (const k of rejects) if (k.endsWith(tail)) rejected.add(k.slice(0, -tail.length));
+  const open = receivables.filter((r) => r.remaining > 0 && fits(r) && !rejected.has(r.id));
   const byCp = new Map<string, MatchReceivable[]>();
   for (const r of open) byCp.set(r.cpKey, [...(byCp.get(r.cpKey) ?? []), r]);
   const out: Candidate[] = [];
@@ -217,16 +225,6 @@ export interface Arrival {
 
 const ARRIVAL_FITS: ReadonlySet<AmountFit> = new Set(['exact', 'fee', 'sum']);
 
-export function arrivalsOf(candidates: ReadonlyMap<string, Candidate[]>): Map<string, Arrival> {
-  const out = new Map<string, Arrival>();
-  for (const [txnId, cands] of candidates) {
-    const c = cands[0];
-    if (!c || !c.signal || !ARRIVAL_FITS.has(c.fit) || c.receivableIds.some((id) => out.has(id))) continue;
-    for (const id of c.receivableIds) out.set(id, { txnId, candidate: c });
-  }
-  return out;
-}
-
 /**
  * 맞추기 한 번. 줄을 거래일 순서로 보며 자동 확정을 먼저 적용하고(남은 돈을 줄인다), 그 상태에서 남은 줄의 후보를 낸다.
  * 이미 사람이 붙이거나 표시한 것은 입력에서 빠져 있다(unallocated·remaining에 반영).
@@ -250,6 +248,14 @@ export function runMatch(input: MatchInput): MatchResult {
     t.unallocated = 0;
   }
   const candidates = new Map<string, Candidate[]>();
-  for (const t of txns) if (t.unallocated > 0) candidates.set(t.id, candidatesFor(t, recv, cps, input.rejects, tol, side));
-  return { auto, candidates };
+  const arrived = new Map<string, Arrival>();
+  for (const t of txns) {
+    if (t.unallocated <= 0) continue;
+    const cands = candidatesFor(t, recv, cps, input.rejects, tol, side);
+    candidates.set(t.id, cands);
+    if (side !== 'in') continue;
+    const c = (arrived.size ? candidatesFor(t, recv.filter((r) => !arrived.has(r.id)), cps, input.rejects, tol, side) : cands)[0];
+    if (c?.signal && ARRIVAL_FITS.has(c.fit)) for (const id of c.receivableIds) arrived.set(id, { txnId: t.id, candidate: c });
+  }
+  return { auto, candidates, arrived };
 }
