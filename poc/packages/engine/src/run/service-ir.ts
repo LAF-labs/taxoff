@@ -32,7 +32,7 @@ import { judgeVerify, takeBaseline, VerifyBook, type VerifyDeps } from '../core/
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
-import { CERT_ALERT_OK_CSS, CERT_FRAME_CSS, CertSecretPort, type SecretTurnEvent } from '../driver/cert-secret.ts';
+import { CERT_ALERT_MSG_CSS, CERT_ALERT_OK_CSS, CERT_FRAME_CSS, CertSecretPort, type SecretTurnEvent } from '../driver/cert-secret.ts';
 import type { SecretVault } from '../driver/secret.ts';
 import { PopupLookupPort } from '../driver/lookup.ts';
 import { PlaywrightPageReader } from '../driver/reader.ts';
@@ -342,6 +342,7 @@ export class IrRun {
         this.i.journal('rehearsal.secret_refused', { stepId: r.stepId });
         return Promise.resolve({ code: 'rehearsal.secret_after_form' });
       },
+      ...(h.afterLoginConfirm ? { afterLoginConfirm: h.afterLoginConfirm.bind(h) } : {}),
       closed: (reqId, why) => h.closed(reqId, why),
     };
   }
@@ -576,15 +577,21 @@ export class IrRun {
       ? new CertSecretPort({
         vault: sv.vault, targetId: sv.targetId, dict, strings: files.strings, journal: i.journal, signal: this.secretAbort.signal,
         page: {
-          text: async () => {
-            const main = await page.locator('body').innerText({ timeout: 2_000 }).catch(() => '');
-            const cert = await page.frameLocator(CERT_FRAME_CSS).first().locator('body').innerText({ timeout: 1_000 }).catch(() => '');
-            return cert ? `${main}\n${cert}` : main;
+          alertText: async () => {
+            for (const l of [page.frameLocator(CERT_FRAME_CSS).first().locator(CERT_ALERT_MSG_CSS), page.locator(CERT_ALERT_MSG_CSS)]) {
+              const msg = l.first();
+              if (await msg.isVisible().catch(() => false)) return await msg.innerText({ timeout: 1_000 }).catch(() => '');
+            }
+            return '';
           },
           certFrame: () => page.locator(CERT_FRAME_CSS).first().isVisible(),
           dismissAlert: async () => {
-            const ok = page.frameLocator(CERT_FRAME_CSS).first().locator(CERT_ALERT_OK_CSS).first();
-            if (await ok.isVisible().catch(() => false)) await ok.click({ timeout: 2_000 }).catch(() => {});
+            for (const l of [page.frameLocator(CERT_FRAME_CSS).first().locator(CERT_ALERT_OK_CSS), page.locator(CERT_ALERT_OK_CSS)]) {
+              const ok = l.first();
+              if (!(await ok.isVisible().catch(() => false))) continue;
+              await ok.click({ timeout: 2_000 }).catch(() => {});
+              await ok.waitFor({ state: 'hidden', timeout: 2_000 }).catch(() => {});
+            }
           },
         },
         ...(i.secretEvent ? { event: i.secretEvent } : {}),
@@ -644,7 +651,6 @@ export class IrRun {
           fallback.confirmed(d.stepId);
           paths?.confirmed(d.stepId);
         }
-        if (name === 'step.finished' && secretPort) void secretPort.stepFinished(d.type, !!d.code, d.stepId);
       },
       clock, gates: i.gates, tokens: new GateTokens(i.runId), ledgerStates,
       card: (g) => {
@@ -689,7 +695,7 @@ export class IrRun {
       human: this.localGuard(i.human ?? {
         request: () => {},
         secret: secretPort ? (r) => secretPort.secret(r) : async () => 'ttl',
-        ...(secretPort ? { afterSignConfirm: (r: { runId: string; stepId: string; done?: () => boolean }) => secretPort.afterSignConfirm(r) } : {}),
+        ...(secretPort ? { afterLoginConfirm: (r: { runId: string; stepId: string }) => secretPort.afterLoginConfirm(r), afterSignConfirm: (r: { runId: string; stepId: string; done?: () => boolean }) => secretPort.afterSignConfirm(r) } : {}),
         closed: () => {},
       }),
       ...(i.secretTtlMs !== undefined ? { secretTtlMs: i.secretTtlMs } : {}),

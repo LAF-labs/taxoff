@@ -85,7 +85,7 @@ type EngineEvent =
   | { runId: string; type: 'waiting'; reqId: string }
   | { runId: string; type: 'issued'; approvalNo: string }
   | { runId: string; type: 'end'; status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string }
-  | { runId: string; type: 'secret'; state: 'open' | 'closed'; stepId?: string; why?: string }
+  | { runId: string; type: 'secret'; state: 'open' | 'closed'; stepId?: string; why?: string; wrong?: number }
   | { runId: string; type: 'notice'; stepId?: string; key?: string; text?: string; ok?: boolean }
   | { runId: string; type: 'state'; state: RunState; code?: string; portalNotice?: string };
 
@@ -1487,7 +1487,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (e.type === 'secret') {
       if (e.state !== 'open' || !['preparing', 'turn', 'issuing'].includes(r.status)) return;
       const now = r.steps.findLastIndex((s) => s.state === 'now');
-      if (now >= 0) r.steps[now] = { ...r.steps[now]!, note: '앱에 뜬 창에 인증서 비밀번호를 넣어 주세요' };
+      if (now >= 0) r.steps[now] = { ...r.steps[now]!, note: e.wrong ? '인증서 비밀번호가 맞지 않았어요. 앱에 뜬 창에 다시 넣어 주세요' : '앱에 뜬 창에 인증서 비밀번호를 넣어 주세요' };
       this.emit('update', r);
       return;
     }

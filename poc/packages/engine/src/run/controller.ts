@@ -105,6 +105,8 @@ export interface HumanPort {
   request(r: { runId: string; stepId: string; reqId: string; kind: 'captcha' | 'otp' | 'manual'; prompt: string; region?: string; ttlMs: number; inputSpec?: { pattern?: string; maxLength?: number } }): void;
   secret(r: { runId: string; stepId: string; target?: string; prompt?: string; ttlMs: number }): Promise<'done' | 'ttl' | { code: string }>;
   closed(reqId: string, why: 'answered' | 'ttl' | 'aborted'): void;
+  /** secret human 스텝 바로 다음 click(로그인 [확인])이 통과한 뒤에 부른다. wrong이면 같은 비밀번호 차례를 다시 열고 그 click을 다시 누른다. */
+  afterLoginConfirm?(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong'>;
   /** done이 참을 돌려주면(완료 화면이 보이면) 남은 시간을 기다리지 않고 ok로 끝낸다. */
   afterSignConfirm?(r: { runId: string; stepId: string; done?: () => boolean }): Promise<'ok' | 'wrong'>;
 }
@@ -230,6 +232,8 @@ export class RunController {
   private humanWait: { reqId: string; step: StepOf<'human'>; wake: (w: HumanWait) => void } | null = null;
   private signWake: ((w: Exclude<SignTurnEnd, 'clicked'>) => void) | null = null;
   private confirmClicked = false;
+  private typedSecret: StepOf<'human'> | null = null;
+  private loginConfirm: { at: string; secret: StepOf<'human'> } | null = null;
   private readonly signClicked = new Set<string>();
   private armedExp = 0;
   private dispatchMark: { verifyId: string; failBefore: Set<string> } | null = null;
@@ -271,6 +275,7 @@ export class RunController {
     this.soleX = xs.size === 1 ? [...xs][0]! : null;
     const bound = {
       ...i.handlers,
+      ...(i.handlers.click ? { click: this.clickStep(i.handlers.click) } : {}),
       gate: this.gateStep, human: this.humanStep, checkpoint: this.checkpointStep,
       submit: this.submitStep, human_commit: this.refuseIrreversible, send_email: this.refuseIrreversible, sign: this.signStep,
       ...(i.verifyStep ? { verify: this.verifyStep } : {}),
@@ -560,6 +565,8 @@ export class RunController {
     const p = await this.i.beforeStep?.(s);
     if (p && !p.ok) return p;
     if (this.pending === 'abort') return { ok: false, code: 'run.stopped' };
+    if (s.id !== this.loginConfirm?.at) this.loginConfirm = s.type === 'click' && this.typedSecret ? { at: s.id, secret: this.typedSecret } : null;
+    this.typedSecret = null;
     if (this.pending === 'downgrade') {
       this.pending = null;
       this.resumeAt = this.lastCp ?? s.id;
@@ -1142,7 +1149,11 @@ export class RunController {
       return this.handoffWith('portal.captcha');
     }
     if (!this.fire({ t: 'human_reached' }, h.id, null)) return fail('run.state_stop');
-    if (h.kind === 'secret') return this.secretTurn(h.id, { target: h.target, prompt: h.prompt, ttlMs: h.ttlMs }, h.onFail?.then);
+    if (h.kind === 'secret') {
+      const out = await this.secretTurn(h.id, { target: h.target, prompt: h.prompt, ttlMs: h.ttlMs }, h.onFail?.then);
+      if (out.t === 'next') this.typedSecret = h;
+      return out;
+    }
     if (h.kind === 'manual') this.i.guardMode?.('observing');
     const reqId = `${this.i.runId}:${h.id}:${this.i.clock.now()}`;
     this.i.human.request({ runId: this.i.runId, stepId: h.id, reqId, kind: h.kind, prompt: h.prompt, region: h.region, ttlMs: h.ttlMs, inputSpec: h.inputSpec });
@@ -1167,6 +1178,24 @@ export class RunController {
     const f = await this.i.env.act.fill(t.t, value, { keyEvents: true });
     return f.ok ? NEXT : fail(f.code);
   };
+
+  private clickStep(click: Handler<'click'>): Handler<'click'> {
+    return async (s, env) => {
+      const out = await click(s, env);
+      const login = this.loginConfirm;
+      const check = this.i.human.afterLoginConfirm?.bind(this.i.human);
+      if (out.t === 'fail' || !check || login?.at !== s.id) return out;
+      while ((await check({ runId: this.i.runId, stepId: s.id })) === 'wrong') {
+        this.i.journal('human.secret_login_retry', { stepId: s.id });
+        if (!this.fire({ t: 'human_reached' }, s.id, null)) return fail('run.state_stop');
+        const typed = await this.secretTurn(s.id, { target: login.secret.target, prompt: login.secret.prompt, ttlMs: login.secret.ttlMs }, login.secret.onFail?.then);
+        if (typed.t !== 'next') return typed;
+        const again = await click(s, env);
+        if (again.t === 'fail') return again;
+      }
+      return out;
+    };
+  }
 
   private afterHuman(at: string): Outcome {
     if (this.st.pendingDowngrade) this.resumeAt = this.lastCp ?? at;

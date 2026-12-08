@@ -683,6 +683,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     mainClosing = true;
   });
   let secretAsk: { reqId: string; bind: OneShotInputBind } | null = null;
+  let certPwWrongRun: string | null = null;
   const closeSecret = () => {
     if (!secretAsk) return;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'closed' });
@@ -696,7 +697,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind === 'cert_password' ? '처음 한 번만 넣으면 이 Mac 금고에 두고 다음부터 묻지 않아요.' : '이번 실행에서 한 번만 쓰고 저장하지 않아요.';
+    const note = r.kind !== 'cert_password'
+      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
+      : certPwWrongRun === r.runId
+        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
+        : '처음 한 번만 넣으면 이 Mac 금고에 두고 다음부터 묻지 않아요.';
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
@@ -2130,7 +2135,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.cert_memory_forget', { why, removed: r === true });
     },
   };
-  host.on('run', (e: { type?: string; code?: string }) => {
+  host.on('run', (e: { runId?: string; type?: string; code?: string; why?: string }) => {
+    if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
   const certLoginReady = async () => !fixture && profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && setupMissing(profiles().business).length === 0 && chromeReady() && !securityMissing() && (await certMemory.has());
