@@ -33,7 +33,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
 const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId'];
-const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'discard'];
+const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard'];
 
 type Handler = (p: StepParams) => StepResult;
 const reply = (r: Partial<ShownReply>): StepResult => ({ kind: 'reply', reply: { kind: 'answer', text: '확인했어요.', show: [], ask: null, filtered: null, values: {}, unknownName: null, ...r } });
@@ -69,6 +69,13 @@ class FakeDrafts {
   update(runId: string, patch: { amount?: number; vat?: DraftCard['vat']; item?: string }) {
     this.updates.push([runId, patch]);
     Object.assign(this.cards.find((c) => c.runId === runId)!, patch);
+  }
+  redrafts: unknown[][] = [];
+  redraft(runId: string, patch: { amount?: number; vat?: DraftCard['vat']; item?: string }) {
+    this.redrafts.push([runId, patch]);
+    const id = `run-${this.cards.length + 1}`;
+    this.cards.push({ ...this.cards.find((c) => c.runId === runId)!, ...patch, runId: id, status: 'draft' });
+    return { runId: id };
   }
   discard(runId: string) {
     this.discards.push(runId);
@@ -408,7 +415,7 @@ describe('AgentChat 받을 돈·기록 표 제목', () => {
 });
 
 describe('AgentChat 초안 도구', () => {
-  it('승인 전 카드(준비 중, 승인 카드)는 고칠 수 없지만 취소는 된다(대표 인수 시험 11-28), 모르는 카드는 no_such_draft', async () => {
+  it('승인 전 카드(준비 중, 승인 카드)를 고치면 고친 값의 새 카드가 뜨고, 취소는 그 카드를 멈춘다, 모르는 카드는 no_such_draft', async () => {
     const a = chat();
     await say(
       a,
@@ -416,25 +423,35 @@ describe('AgentChat 초안 도구', () => {
       () => tools({ tool: 'invoice_draft', counterpartyId: 'cpB', amount: { value: 300_000 }, vat: null, item: '디자인' }),
       () => reply({ kind: 'did' }),
     );
-    drafts.cards[0]!.status = 'waiting';
+    drafts.cards[0]!.status = 'preparing';
+    const r = agent(
+      await say(
+        a,
+        '세금포함 30만원이야',
+        (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d1'], '준비 중인 건도 프레임에 있다'), tools({ tool: 'draft_edit', draft: 'd1', amount: { value: 300_000 }, vat: 'included', item: null }, { tool: 'draft_edit', draft: 'd77', amount: null, vat: 'included', item: null })),
+        (p) => {
+          assert.deepEqual(
+            outputs(p).map((o) => [o.ref, o.status]),
+            [
+              ['d2', 'card_shown'],
+              [null, 'no_such_draft'],
+            ],
+          );
+          return reply({ kind: 'did' });
+        },
+      ),
+    );
+    assert.deepEqual(drafts.redrafts, [['run-1', { amount: 300_000, vat: 'included' }]]);
+    assert.deepEqual(drafts.updates, []);
+    assert.deepEqual(r.show, [{ type: 'card', runId: 'run-2' }]);
+    drafts.cards[1]!.status = 'waiting';
     await say(
       a,
-      '그거 부가세 포함으로 바꾸고 취소해',
-      (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d1'], '승인 카드가 떠 있는 건도 프레임에 있다'), tools({ tool: 'draft_edit', draft: 'd1', amount: null, vat: 'included', item: null }, { tool: 'draft_discard', draft: 'd1' }, { tool: 'draft_edit', draft: 'd77', amount: null, vat: 'included', item: null })),
-      (p) => {
-        assert.deepEqual(
-          outputs(p).map((o) => [o.ref, o.status]),
-          [
-            ['d1', 'not_editable'],
-            ['d1', 'discarded'],
-            [null, 'no_such_draft'],
-          ],
-        );
-        return reply({ kind: 'did', text: '취소했어요.' });
-      },
+      '그거 취소해',
+      () => tools({ tool: 'draft_discard', draft: 'd2' }),
+      (p) => (assert.deepEqual(outputs(p).map((o) => [o.ref, o.status]), [['d2', 'discarded']]), reply({ kind: 'did', text: '취소했어요.' })),
     );
-    assert.deepEqual(drafts.updates, []);
-    assert.deepEqual(drafts.discards, ['run-1']);
+    assert.deepEqual(drafts.discards, ['run-2']);
   });
 
   it('품목이 문장에도 저장 품목에도 없으면 만들지 않고 needs item, 사업장 등록 전이면 setup_missing', async () => {

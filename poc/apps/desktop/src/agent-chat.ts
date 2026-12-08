@@ -59,6 +59,7 @@ export interface AgentDrafts {
   setupMissing(): boolean;
   create(counterpartyId: string, amount: number, vat: Vat | null, item: string | null, extra?: DraftExtraValues): { runId: string; card?: DraftResultCard } | { setup: true };
   update(runId: string, patch: DraftPatch): DraftResultCard | void;
+  redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. */
@@ -512,7 +513,6 @@ export class AgentChat {
           }
           return out('discarded', ref);
         }
-        if (card.status !== 'draft') return out('not_editable', ref);
         const patch: DraftPatch = {};
         const needs: ToolNeed[] = [];
         const ex = this.extra(s, call);
@@ -540,6 +540,12 @@ export class AgentChat {
         }
         if (patch.amount !== undefined && patch.amount > AMOUNT_MAX) return out('amount_too_large', ref);
         if (needs.length || !Object.keys(patch).length) return out('needs_input', ref, needs.length ? needs : null);
+        if (card.status !== 'draft') {
+          if (this.ports.drafts.setupMissing()) return out('setup_missing', ref);
+          const r = this.ports.drafts.redraft(card.runId, patch);
+          created.push(r.runId);
+          return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
+        }
         try {
           const updated = this.ports.drafts.update(card.runId, patch);
           const changes = (['amount', 'vat', 'writeDate', 'item'] as const).filter((key) => patch[key] !== undefined);

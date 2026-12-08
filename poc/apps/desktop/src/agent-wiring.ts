@@ -118,6 +118,18 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         return { runId: run.id, card: summary(run) };
       },
       update: (runId, patch) => summary(w.runs.updateDraft(runId, patch)),
+      redraft: (runId, patch) => {
+        const old = w.runs.list().find((r) => r.id === runId && beforeApproval(r));
+        const cp = old && w.runs.counterparties.find((c) => c.id === old.counterparty.id);
+        if (!old || !cp) throw new Error('not_draft');
+        const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, {
+          ...(old.writeDateSet ? { writeDate: old.writeDate } : {}),
+          ...(old.quantity && old.unitPrice ? { quantity: old.quantity, unitPrice: old.unitPrice } : {}),
+        });
+        const run = w.runs.updateDraft(copy.id, patch);
+        w.onCreated(run);
+        return { runId: run.id, card: summary(run) };
+      },
       discard: async (runId) => {
         const r = w.runs.list().find((x) => x.id === runId);
         if (r?.status === 'draft') return void w.runs.discardDraft(runId);
