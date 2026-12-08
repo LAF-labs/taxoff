@@ -354,7 +354,7 @@ export function listRow({ mark = null, name, sub = [], end = null, on = false, o
 /** 오른쪽 상세 머리: 이름(ink-2), 큰 값(26/700), 상태 한 줄(tone: true면 attention, 'late'면 기한 지남) */
 export function detailHead(who, big, status, tone = null) {
   const t = tone === true ? 'attention' : tone || null;
-  return h('div', { class: 'pg-detail-hd' }, h('span', { class: 'who' }, who), big ? h('span', { class: 'big' }, big) : null, status ? h('b', { class: t ? `st is-${t}` : 'st' }, status) : null);
+  return h('div', { class: 'pg-detail-hd' }, who ? h('span', { class: 'who' }, who) : null, big ? h('span', { class: 'big' }, big) : null, status ? h('b', { class: t ? `st is-${t}` : 'st' }, status) : null);
 }
 
 const VAT_PICK_LABEL = { separate: (amount) => `${won(amount)} + 부가세`, included: (amount) => `${won(amount)}에 부가세 포함` };

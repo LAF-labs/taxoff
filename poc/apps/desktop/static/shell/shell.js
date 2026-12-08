@@ -1980,7 +1980,7 @@ function cpCard(c, due) {
   return h(
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
-    detailHead(c.name, sales.yearCount ? bigWon(sales.yearTotal) : null, stCls ? st : sales.yearCount ? `올해 발급한 ${sales.yearCount}장 합계` : null, !!stCls),
+    sales.yearCount ? detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급한 ${sales.yearCount}장 합계`, !!stCls) : detailHead(null, c.name, stCls ? st : null, !!stCls),
     h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
