@@ -116,6 +116,21 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.equal(two.candidates.get('t1')![0]!.receivableIds[0], 'r1', '작성일이 이른 건이 첫 후보');
   });
 
+  it('자동 확정은 다른 맞는 묶음이 없을 때만(§6.3 4·5): 같은 금액 한 장과 합이 같은 두 장, 뒤에 들어온 돈을 먼저 붙여 줄어든 남은 돈', () => {
+    const base = { counterparties: [cp('A', { name: 'A상사', aliases: ['김철수'], humanConfirmed: true })], rejects: new Set<string>() };
+    const both = runMatch({ ...base, receivables: [
+      { id: 'old1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 1_100_000 },
+      { id: 'old2', cpKey: 'A', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 1_100_000 },
+      { id: 'new', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 2_200_000 },
+    ], txns: [tx('t1', '2026-11-28', 2_200_000, '김철수')] });
+    assert.equal(both.auto.length, 0);
+    assert.deepEqual(both.candidates.get('t1')!.map((c) => [c.fit, c.receivableIds.join()]), [['exact', 'new'], ['sum', 'old1,old2']], '사람이 둘 중 고른다');
+    const left = (paidThrough: string) => runMatch({ ...base, receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 75_000, paidThrough }], txns: [tx('t1', '2026-11-11', 75_000, '김철수')] });
+    assert.equal(left('2026-12-03').auto.length, 0, '12-03 입금을 붙여 남은 75,000원이다. 11-11 입금 때 남은 돈은 이보다 많았다');
+    assert.equal(left('2026-12-03').candidates.get('t1')![0]!.receivableIds[0], 'r1');
+    assert.equal(left('2026-11-01').auto.length, 1, '앞서 받은 돈의 나머지는 그대로 자동');
+  });
+
   it('상호 일치만으로는 자동이 아니다. 수수료·합산·부분·창 밖·뗀 짝', () => {
     const cps = [cp('A', { name: '(주)에이상사', humanConfirmed: true })];
     const recv = [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 1_000_000 }, { id: 'r2', cpKey: 'A', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 2_000_000 }];
@@ -385,6 +400,42 @@ describe('BankService(엔진, 실제 DB)', () => {
     assert.ok(r.removedAllocs >= 2);
     const o = await call<Overview>('db.query.bank.overview');
     assert.equal(o.received.length, 0);
+  });
+});
+
+describe('자동 확정과 입금 순서(09 §6.3)', () => {
+  let dir: string;
+  let db: Db;
+  let pid: string;
+  let svc: BankService;
+  const me = syntheticBizNo(70);
+  const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+  type Overview = { unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[] };
+
+  before(() => {
+    dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-order-'));
+    db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => new Date('2026-12-08T01:00:00Z') });
+  });
+  after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('나중 입금을 사람이 먼저 붙여 남은 돈이 앞선 입금과 같아져도 앞선 입금은 자동으로 닫지 않는다', async () => {
+    await call('bank.consent', { version: '09-v1' });
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '우리', number: '1002-123-457890' })).id;
+    await call('bank.importInvoices', { rows: [{ approvalNo: approval(200), writtenOn: '2026-10-05', supplierBizNo: me, buyerBizNo: syntheticBizNo(71), buyerName: '에이상사', total: 825_000, tax: 75_000, receipt: '청구' }] });
+    const t = (day: string, amount: number) => ({ occurredAt: `${day} 10:00`, day, direction: 'in', amount, balance: null, payer: '에이상사', memo: '타행이체' });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-10-01', to: '2026-12-07' }, rows: [t('2026-11-11', 75_000), t('2026-12-03', 750_000)] });
+    let o = await call<Overview>('db.query.bank.overview');
+    const late = o.review.find((x) => x.amount === 750_000)!;
+    const acc = await call<{ aliasOffer: { name: string; counterpartyId: string } }>('bank.accept', { txnId: late.id, receivableIds: late.candidates[0]!.receivableIds });
+    await call('bank.addAlias', { counterpartyId: acc.aliasOffer.counterpartyId, name: acc.aliasOffer.name, source: 'learned' });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(o.received, [], '11-11 75,000원이 남은 75,000원에 자동으로 붙지 않는다');
+    assert.deepEqual(o.unpaid.map((v) => [v.remaining, v.status]), [[75_000, 'arrived']], '닫지 않고 입금 들어옴으로 두어 사람이 본다');
   });
 });
 
