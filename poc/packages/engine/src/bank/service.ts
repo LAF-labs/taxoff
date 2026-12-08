@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -40,6 +40,7 @@ function mineRow(kind: Kind, me: string, raw: Record<string, unknown>): boolean 
 }
 
 export const DEFAULT_TERMS: PayTerms = { kind: 'days', n: 30 };
+const CONFIRMED_PAYROLL = `SELECT m.profile_id AS pid, m.month, m.revision FROM payroll_months m WHERE m.profile_id = ? AND m.status = 'confirmed' AND m.revision = (SELECT max(revision) FROM payroll_months x WHERE x.profile_id = m.profile_id AND x.month = m.month AND x.status = 'confirmed')`;
 /** 거래내역 기준일이 이보다 오래되면 "확인 못 함"(09 §8.3) */
 export const STALE_DAYS = 7;
 const BANK_FILE_MAX = 15 * 1024 * 1024;
@@ -1072,12 +1073,13 @@ export class BankService {
 
   rematch(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
-    const sale = this.rematchKind(pid, 'sale');
-    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase') : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>() };
+    const unclassified = new Set(classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31').filter((x) => x.category === 'other').map((x) => x.txn.id));
+    const sale = this.rematchKind(pid, 'sale', unclassified);
+    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', unclassified) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>() };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
   }
 
-  private rematchKind(pid: string, kind: Kind): MatchRun {
+  private rematchKind(pid: string, kind: Kind, unclassified: ReadonlySet<string>): MatchRun {
     const input = this.matchInput(pid, kind);
     const res = runMatch({ counterparties: input.cps, receivables: input.receivables, txns: input.txns, rejects: input.rejects, feeTolerance: FEE_TOLERANCE, side: SIDE[kind] });
     const at = this.at();
@@ -1089,7 +1091,10 @@ export class BankService {
     })();
     const review: string[] = [];
     const unknown: string[] = [];
-    for (const [t, c] of res.candidates) (c.length ? review : unknown).push(t);
+    for (const [t, c] of res.candidates) {
+      if (c.length) review.push(t);
+      else if (unclassified.has(t)) unknown.push(t);
+    }
     return { autoTxnIds: res.auto.map((a) => a.txnId), review, unknown, candidates: res.candidates };
   }
 
@@ -1152,12 +1157,13 @@ export class BankService {
     for (const a of this.repo.liveAllocs(pid)) if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
     const txns = this.repo.txns(pid, { direction: SIDE[kind] });
     const matching = kind === 'sale' || list.length > 0;
+    const asked = new Set(kind === 'sale' ? [...m.review, ...m.unknown] : [...m.out.review, ...m.out.unknown]);
     const review: TxnView[] = [];
     const recent: TxnView[] = [];
     for (const t of [...txns].reverse()) {
       const un = t.amount - (used.get(t.id) ?? 0);
       const v = this.txnView(t, un, acct, m.candidates.get(t.id) ?? [], byId);
-      if (matching && !t.ignoredAt && un > 0) review.push(v);
+      if (matching && !t.ignoredAt && un > 0 && asked.has(t.id)) review.push(v);
       if (recent.length < 200) recent.push(v);
     }
     const unpaid = list.filter((v) => v.status === 'unpaid' || v.status === 'unknown' || v.status === 'partial' || v.status === 'waiting').sort((a, b) => (a.dueIn ?? 99999) - (b.dueIn ?? 99999) || (a.writtenOn < b.writtenOn ? -1 : 1));
@@ -1505,6 +1511,21 @@ export class BankService {
     return (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
   }
 
+  private cashTxns(pid: string): Pick<ReportInput, 'txns' | 'payees' | 'rules'> {
+    const ownHmacs = new Set(this.db.prepare('SELECT number_hmac FROM bank_accounts WHERE profile_id = ?').pluck().all(pid) as string[]);
+    const settled = new Map<string, number>();
+    for (const a of this.repo.liveAllocs(pid)) if (a.txnId) settled.set(a.txnId, (settled.get(a.txnId) ?? 0) + a.amount);
+    const txns: CfTxn[] = this.repo.txns(pid).map((t) => ({
+      id: t.id, accountId: t.accountId, day: t.day, direction: t.direction, amount: t.amount, label: [t.payer, t.memo].filter(Boolean).join(' '), payer: t.payer ?? null,
+      counterOwn: !!t.counterAccountHmac && ownHmacs.has(t.counterAccountHmac), settled: settled.get(t.id) ?? 0, human: t.ignoredAt ? t.ignoredReason : null,
+    }));
+    const payees = (this.db.prepare(`SELECT e.name, l.month, l.net_pay AS net FROM payroll_lines l JOIN (${CONFIRMED_PAYROLL}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision JOIN employees e ON e.id = l.employee_id`).all(pid) as Array<{ name: string; month: string; net: number }>)
+      .map((x) => ({ nameNorm: normalizePayerName(x.name), month: x.month, net: x.net }));
+    const rules = (this.db.prepare('SELECT direction, label_norm AS labelNorm, category FROM txn_category_rules WHERE profile_id = ?').all(pid) as Array<{ direction: 'in' | 'out'; labelNorm: string; category: HumanCategory }>)
+      .filter((r) => (HUMAN_CATEGORIES as readonly string[]).includes(r.category));
+    return { txns, payees, rules };
+  }
+
   ledgerInput(pid: string): ReportInput {
     this.rematch(pid);
     this.backfillLedgerItems(pid);
@@ -1513,7 +1534,6 @@ export class BankService {
     new ReceiptRepo(this.db).confirmPhonePapers(pid, profile?.bizNo ?? null, this.at());
     const today = this.today();
     const accts = this.repo.accounts(pid);
-    const ownHmacs = new Set(this.db.prepare('SELECT number_hmac FROM bank_accounts WHERE profile_id = ?').pluck().all(pid) as string[]);
     const ranges = new Map<string, Array<{ from: string; to: string }>>();
     for (const r of this.db
       .prepare(`SELECT i.account_id AS a, coalesce(i.range_from, min(t.day)) AS f, coalesce(i.range_to, max(t.day)) AS t FROM bank_imports i LEFT JOIN bank_txns t ON t.import_id = i.id
@@ -1525,19 +1545,13 @@ export class BankService {
       const bal = this.db.prepare('SELECT balance, day FROM bank_txns WHERE account_id = ? AND balance IS NOT NULL ORDER BY day DESC, occurred_at DESC, rowid DESC LIMIT 1').get(a.id) as { balance: number; day: string } | undefined;
       return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: rs.length ? rs.map((r) => r.to).sort().at(-1)! : null, balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
     });
-    const settled = new Map<string, number>();
+    const { txns, payees, rules } = this.cashTxns(pid);
+    const txnDay = new Map(txns.map((t) => [t.id, t.day]));
     const lastPaid = new Map<string, string>();
-    const txnDay = new Map<string, string>();
-    const txns: CfTxn[] = this.repo.txns(pid).map((t) => {
-      txnDay.set(t.id, t.day);
-      return { id: t.id, accountId: t.accountId, day: t.day, direction: t.direction, amount: t.amount, label: [t.payer, t.memo].filter(Boolean).join(' '), payer: t.payer ?? null, counterOwn: !!t.counterAccountHmac && ownHmacs.has(t.counterAccountHmac), settled: 0, human: t.ignoredAt ? t.ignoredReason : null };
-    });
     for (const a of this.repo.liveAllocs(pid)) {
-      if (a.txnId) settled.set(a.txnId, (settled.get(a.txnId) ?? 0) + a.amount);
       const d = a.txnId ? txnDay.get(a.txnId) : (a.receivedOn ?? a.createdAt.slice(0, 10));
       if (d && (!lastPaid.has(a.receivableId) || d > lastPaid.get(a.receivableId)!)) lastPaid.set(a.receivableId, d);
     }
-    for (const t of txns) t.settled = settled.get(t.id) ?? 0;
     const STATE: Record<ReceivableStatus, CfInvoice['state']> = { unpaid: 'open', partial: 'open', unknown: 'unknown', waiting: 'waiting', received: 'settled', excluded: 'excluded' };
     const invoices: CfInvoice[] = (['sale', 'purchase'] as const).flatMap((kind) =>
       this.views(pid, kind).list.map((v) => ({
@@ -1562,12 +1576,7 @@ export class BankService {
     const receipts = rows<{ day: string; amount: number; merchantBizNo: string | null }>(
       "SELECT r.issued_on AS day, r.amount, r.merchant_biz_no AS merchantBizNo FROM receipts r JOIN documents d ON d.id = r.doc_id WHERE d.profile_id = ? AND r.issued_on IS NOT NULL AND r.amount IS NOT NULL AND r.amount > 0 AND coalesce(r.doc_kind, 'receipt') = 'receipt'",
     );
-    const confirmed = `SELECT m.profile_id AS pid, m.month, m.revision FROM payroll_months m WHERE m.profile_id = ? AND m.status = 'confirmed' AND m.revision = (SELECT max(revision) FROM payroll_months x WHERE x.profile_id = m.profile_id AND x.month = m.month AND x.status = 'confirmed')`;
-    const payroll = rows<{ month: string; gross: number; net: number }>(`SELECT l.month, sum(l.gross) AS gross, sum(l.net_pay) AS net FROM payroll_lines l JOIN (${confirmed}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision GROUP BY l.month`);
-    const payees = (this.db.prepare(`SELECT e.name, l.month, l.net_pay AS net FROM payroll_lines l JOIN (${confirmed}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision JOIN employees e ON e.id = l.employee_id`).all(pid) as Array<{ name: string; month: string; net: number }>)
-      .map((x) => ({ nameNorm: normalizePayerName(x.name), month: x.month, net: x.net }));
-    const rules = (this.db.prepare('SELECT direction, label_norm AS labelNorm, category FROM txn_category_rules WHERE profile_id = ?').all(pid) as Array<{ direction: 'in' | 'out'; labelNorm: string; category: HumanCategory }>)
-      .filter((r) => (HUMAN_CATEGORIES as readonly string[]).includes(r.category));
+    const payroll = rows<{ month: string; gross: number; net: number }>(`SELECT l.month, sum(l.gross) AS gross, sum(l.net_pay) AS net FROM payroll_lines l JOIN (${CONFIRMED_PAYROLL}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision GROUP BY l.month`);
     const cashReceipts = rows<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo: string | null; tax: number | null; deductible: number | null }>(
       'SELECT side, day, CASE WHEN canceled = 1 THEN -amount ELSE amount END AS amount, cp_biz_no AS cpBizNo, CASE WHEN canceled = 1 THEN -tax ELSE tax END AS tax, deductible FROM cash_receipts WHERE profile_id = ?',
     ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));

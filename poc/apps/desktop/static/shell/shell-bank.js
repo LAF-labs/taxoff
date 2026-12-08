@@ -869,7 +869,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             focusLater(`[data-bank-assign="${CSS.escape(t.id)}"] [data-field="cp"]${cps.length > PICK_MAX ? '' : ' .is-picked'}`);
           }, pick ? 'sx-btn-quiet' : 'sx-btn-primary', { 'data-act': 'bank-assign' })
         : null,
-      btn('상관없음', () => act('bank.ignoreTxn', { txnId: t.id, reason: 'unrelated' }, '상관없는 입금으로 뺐어요'), 'sx-btn-quiet', { 'data-act': 'bank-ignore' }),
+      btn('상관없음', () => act('bank.ignoreTxn', { txnId: t.id, reason: 'other' }, '상관없는 입금으로 뺐어요'), 'sx-btn-quiet', { 'data-act': 'bank-ignore' }),
     ];
     return [
       detailHead(t.payer ?? '이름 없는 입금', won(t.unallocated), md(t.day)),
