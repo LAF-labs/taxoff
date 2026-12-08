@@ -513,6 +513,25 @@ describe('CODEF 원천 어댑터(bank/source.ts TxnSource)', () => {
     assert.deepEqual([tx.body.startDate, tx.body.endDate, tx.body.account], ['20261101', '20261112', FAKE_ACCOUNT]);
   });
 
+  it('한 번에 2만 줄 넘게 오면 줄을 버리지 않고, 다 받은 날까지만 받은 기간으로 둔다(다음 최신화가 이어 받는다)', async () => {
+    const { link, tick, accountId } = await connected();
+    const keep = mock.txns;
+    const rows = Array.from({ length: 20_005 }, (_, i) => ({ resAccountTrDate: `202611${String(1 + Math.floor(i / 1000)).padStart(2, '0')}`, resAccountTrTime: '090000', resAccountOut: '0', resAccountIn: String(1000 + i), resAfterTranBalance: '', resAccountDesc1: '가나상사', resAccountDesc2: '', resAccountDesc3: '', resAccountDesc4: '' }));
+    const fetch = () => codefTxnSource(link).fetch({ id: accountId, profileId: 'p1', bank: '우리은행', number: FAKE_ACCOUNT, last4: '6789' }, { from: '2026-11-01', to: '2026-11-30' }, {});
+    try {
+      tick();
+      mock.txns = rows;
+      const up = await fetch();
+      assert.deepEqual([up.range, up.rows.length, up.rows.at(-1)!.occurredAt.slice(0, 10)], [{ from: '2026-11-01', to: '2026-11-19' }, 19_000, '2026-11-19'], '과거순: 2만 번째 줄의 날은 일부만 왔을 수 있어 그날부터 다음에 받는다');
+      tick();
+      mock.txns = [...rows].reverse();
+      const down = await fetch();
+      assert.deepEqual([down.range, down.rows.length], [{ from: '2026-11-02', to: '2026-11-30' }, 19_005], '최신순이면 앞쪽 날을 받은 기간에서 뺀다');
+    } finally {
+      mock.txns = keep;
+    }
+  });
+
   it('실패는 SourceError(원천 코드), 연결 안 된 계좌는 source.not_linked', async () => {
     const { link, tick, accountId } = await connected();
     await assert.rejects(fetchOf(link, 'nope'), sourceCode('source.not_linked'));
