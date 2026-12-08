@@ -118,8 +118,8 @@ describe('만료가 다가오는 서류', () => {
     assert.deepEqual(ex.items.map((i) => i.tone), ['attention', 'attention', 'attention']);
     assert.equal(ex.items[0]!.detail, '만료됐어요. 다시 발급');
     assert.deepEqual(ex.items[1]!.target, { to: 'doc', id: 'd1' });
-    assert.equal(b.counts.expiringSoon, 2);
-    assert.equal(b.counts.attention, 1);
+    assert.equal(b.counts.expiringSoon, 1, '만료 임박은 아직 안 지난 d1만');
+    assert.equal(b.counts.attention, 2, '이미 만료된 d4는 확인 필요');
   });
 });
 

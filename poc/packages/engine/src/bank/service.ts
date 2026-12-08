@@ -127,7 +127,7 @@ export interface PartnerSales {
   counterpartyId: string;
   yearCount: number;
   yearTotal: number;
-  recent: Array<{ id: string; runId: string | null; day: string; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
+  recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
 }
 
 export interface TxnView {
@@ -1001,7 +1001,7 @@ export class BankService {
   }
 
   /**
-   * 거래처마다 낸 매출 세금계산서: 이번 달 건수, 올해 건수와 합계, 최근 여덟 건. 리포트와 같은 장부 줄이라(ADR-072 결정 1)
+   * 거래처마다 낸 매출 세금계산서: 올해 건수와 합계, 올해 낸 것 모두(여덟 건이 안 되면 그 전 것으로 여덟 건까지). 리포트와 같은 장부 줄이라(ADR-072 결정 1)
    * 앱에서 발급한 것, 홈택스에서 받은 것(앱 밖 발급), 수정분, 확인한 종이 세금계산서를 모두 센다. 거래처 화면이 읽는다.
    */
   private partnerSales(pid: string): PartnerSales[] {
@@ -1018,10 +1018,10 @@ export class BankService {
       }
       const r = rows.get(v.id);
       const tax = v.tax ?? null;
-      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, approvalNo: r?.approvalNo ?? null });
+      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, item: v.item ?? r?.item ?? null, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, approvalNo: r?.approvalNo ?? null });
       by.set(v.counterpartyKey, cur);
     }
-    for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, PARTNER_RECENT);
+    for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, Math.max(p.yearCount, PARTNER_RECENT));
     return [...by.values()];
   }
 

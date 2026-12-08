@@ -112,9 +112,9 @@ export function createBilling(ctx) {
     const v = s.view;
     const signedOut = !v && !s.loading && s.err === 'account_required';
     const body = signedOut
-      ? h('article', { class: 'sx-card', 'data-billing': 'signed-out' }, h('p', { class: 'sx-body-sm is-muted' }, billingErrText(s.err)), ctx.login ? btn('로그인', () => ctx.login(), 'sx-btn-quiet', { 'data-act': 'billing-login' }) : null)
+      ? h('article', { class: 'sx-card', 'data-billing': 'signed-out' }, h('p', { class: 'sx-body-sm is-muted' }, billingErrText(s.err)), ctx.login ? h('div', { class: 'sx-actions' }, btn('로그인', () => ctx.login(), '', { 'data-act': 'billing-login' })) : null)
       : !v
-      ? h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : btn('다시 시도', () => void load(), 'sx-btn-quiet'))
+      ? h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), '')))
       : h('article', { class: 'sx-card', 'data-billing': 'card' }, status(v), actions(v));
     return h(
       'div',

@@ -3,7 +3,7 @@
 // [연결 해제] = CODEF 계정 삭제 + 이 PC에 기억한 비밀번호 삭제. 계좌번호는 끝 4자리만 받는다.
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 카드의 주요 단추는 하나, 나머지는 조용한 단추(v2.0). 화면 글에 CODEF 코드를 쓰지 않는다.
 // 쓰는 곳(설정 > 계좌 연결, bank-mvp 내 계좌 화면)은 createBankAuto({...}).view()를 그린다.
-import { btn, h, icon, josa, note } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon, josa, note } from './shell-views.js';
 
 export const BANKS = [
   ['0020', '우리은행'],
@@ -75,6 +75,7 @@ export function failText(code, bank, clientType) {
       bank_not_ready: '사업장 등록이 아직 끝나지 않아 계좌를 이을 곳이 없어요. 처음 설정을 마친 뒤 다시 해 주세요.',
       bank_consent_required: '받을 돈 화면에서 계좌 기록 동의를 먼저 해 주세요. 동의한 뒤 다시 [자동 연결]을 누르면 돼요.',
       busy: '이미 진행 중이에요. 잠시만 기다려 주세요.',
+      gesture_required: GESTURE_TEXT,
       not_enrolled: `${b} 인터넷뱅킹 가입이 먼저 필요해요. ${b} 지점이나 앱에서 가입한 뒤 [다시 연결]을 눌러 주세요.`,
       banking_kind: `이 인증서와 계좌는 ${b} 기업 인터넷뱅킹에 묶여 있어요. ${b} 기업 인터넷뱅킹에 이 인증서로 한 번 로그인한 뒤 [다시 연결]을 눌러 주세요.`,
       withdraw_account_required: `${b} 계좌번호를 같이 확인해야 해요. [다시 시도]를 누르고 계좌번호를 넣어 주세요.`,
@@ -147,7 +148,7 @@ export function createBankAuto(ctx) {
     try {
       return await ctx.call(m, p || {});
     } catch (e) {
-      return { ok: false, code: /gesture_required/.test(String(e)) ? 'busy' : /account|login/.test(String(e)) ? 'signed_out' : 'unavailable' };
+      return { ok: false, code: /gesture_required/.test(String(e)) ? 'gesture_required' : /account|login/.test(String(e)) ? 'signed_out' : 'unavailable' };
     }
   };
 
@@ -159,7 +160,7 @@ export function createBankAuto(ctx) {
   async function agree() {
     if (!CONSENT_CHECKS.every(([k]) => s.checks[k])) return;
     const r = await ask('bankAuto.consent', { version: CONSENT_VERSION });
-    if (!r.ok) return fail(r);
+    if (!r.ok) return go({ msg: failText(r.code, s.bank, 'B') });
     await toCerts();
   }
   /** 받을 돈 계좌 기록 동의(bank.consent, 받을 돈 화면과 같은 동의)를 남기고 고른 인증서로 이어서 연결한다 */
@@ -268,7 +269,7 @@ export function createBankAuto(ctx) {
     });
 
   function view() {
-    const title = h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '계좌 연결'), h('p', { class: 'sx-body-sm is-muted' }, '은행 입금을 자동으로 가져와 받을 돈과 맞춰요.'));
+    const title = h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '계좌 연결'));
     const b = bankName(s.bank);
     const body = (() => {
       switch (s.step) {
@@ -283,9 +284,9 @@ export function createBankAuto(ctx) {
             {},
             null,
             null,
-            h('div', { class: 'ba-hero' }, h('span', { class: 'ba-hero-ic', 'aria-hidden': 'true' }, icon('money')), h('div', {}, h('h3', { class: 'ba-title' }, '은행 계좌를 이어 두세요'), h('p', { class: 'ba-sub' }, '입금이 들어오면 앱이 받을 돈과 알아서 맞춰요. 공동인증서 비밀번호만 있으면 돼요.'))),
+            h('div', { class: 'ba-conn' }, h('span', { class: 'ba-av', 'aria-hidden': 'true' }, icon('money')), h('span', { class: 'ba-conn-main' }, h('b', {}, '은행 자동 연결')), h('span', { class: 'sx-chip' }, '연결 전')),
             msgLine(),
-            h('div', { class: 'sx-actions' }, btn('자동 연결 시작', () => go({ step: 'consent' }), 'sx-btn-primary', { 'data-bank-connect': '' }), fileLink()),
+            h('div', { class: 'sx-actions' }, btn('은행 연결하기', () => go({ step: 'consent' }), 'sx-btn-primary', { 'data-bank-connect': '' }), fileLink()),
             s.status && s.status.cleanupPending ? foot('지난 연결에서 은행 조회 쪽에 남은 정보는 다음 연결 때 함께 지워요.') : null,
           );
         case 'consent': {
@@ -311,6 +312,7 @@ export function createBankAuto(ctx) {
                 ),
               ),
             ),
+            msgLine(),
             h('div', { class: 'sx-actions' }, btn('동의하고 계속', agree, 'sx-btn-primary', { disabled: !all, 'data-bank-consent': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
           );
         }
