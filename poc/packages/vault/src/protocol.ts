@@ -308,7 +308,7 @@ export interface FillRequest {
 /**
  * typist.authFailed 인자: 포털의 명시적 인증 실패(auth_failed) 1회 뒤 그 kind·scope를 suspect로(ADR-026 결정 7).
  * 인증서 비밀번호(cert_password)는 suspect가 아니라 기억값을 지우고, 이 실행에서 확인을 기다리던 값도 버린다(연속 오류 잠금 방지).
- * typist.authOk도 같은 인자: 인증서 비밀번호를 넣은 뒤 로그인 확인(첫 기다림 스텝 통과) → 기다리던 값을 그때 기억한다.
+ * typist.authOk도 같은 인자: 인증서 비밀번호를 넣고 로그인 [확인]을 누른 뒤 인증서 창이 틀림 안내 없이 닫히면 기다리던 값을 그때 기억한다.
  */
 export interface AuthFailedParams {
   runId: string;

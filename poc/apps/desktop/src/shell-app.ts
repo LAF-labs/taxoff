@@ -45,7 +45,7 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import { openVaultInputWindow, openVaultOverlayWindow } from './secret-window.ts';
+import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
@@ -684,6 +684,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     mainClosing = true;
   });
   let secretAsk: { reqId: string; bind: OneShotInputBind } | null = null;
+  let certPwWrongRun: string | null = null;
   const closeSecret = () => {
     if (!secretAsk) return;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'closed' });
@@ -697,7 +698,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind === 'cert_password' ? '처음 한 번만 넣으면 이 Mac 금고에 두고 다음부터 묻지 않아요.' : '이번 실행에서 한 번만 쓰고 저장하지 않아요.';
+    const note = r.kind !== 'cert_password'
+      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
+      : certPwWrongRun === r.runId
+        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
+        : '처음 한 번만 넣으면 이 Mac 금고에 두고 다음부터 묻지 않아요.';
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
@@ -819,6 +824,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let markLock: (p: Promise<void>) => void = () => {};
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let pinWin: BrowserWindow | null = null;
+  let pinWant: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null = null;
   let pinAt: { x: number; y: number; w: number; h: number } | null = null;
   const pinPlace = (): Electron.Rectangle | null => {
     if (!pinAt || win.isDestroyed()) return null;
@@ -827,19 +833,25 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
   };
   const placePin = () => {
-    const p = pinPlace();
-    if (p && pinWin && !pinWin.isDestroyed()) pinWin.setBounds(p);
+    if (!pinWin || pinWin.isDestroyed()) return;
+    const cells = pinPlace();
+    if (!cells) return void pinWin.setOpacity(0);
+    const p = overlayBounds(cells);
+    const b = pinWin.getBounds();
+    if (b.x !== p.x || b.y !== p.y || b.width !== p.width || b.height !== p.height) pinWin.setBounds(p);
+    pinWin.setOpacity(1);
   };
   win.on('move', placePin);
   win.on('resize', placePin);
-  const openPinWindow = (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null): void => {
-    if (pinWin && !pinWin.isDestroyed()) pinWin.close();
-    pinWin = null;
-    if (!w || mainClosing || win.isDestroyed()) return;
+  const showPinWindow = (): void => {
+    const w = pinWant;
+    const at = pinPlace();
+    if (!w || !at || pinWin || mainClosing || win.isDestroyed()) return;
+    pinWant = null;
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort({ mode: w.mode, reqId: w.reqId } as never);
-      const pw = openVaultOverlayWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', pinPlace(), (n, d) => log.event(n, d));
+      const pw = openVaultOverlayWindow(win, port, `${SHELL_SCHEME}://shell/${w.mode === 'pin_enter' ? 'pin-enter' : 'pin-create'}.html`, '금고', at, (n, d) => log.event(n, d));
       pinWin = pw;
       pw.on('closed', () => {
         if (pinWin !== pw) return;
@@ -850,6 +862,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       port?.close();
       log.event('main.pin_window_failed', { error: (e as Error).message.slice(0, 120) });
     }
+  };
+  const openPinWindow = (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null): void => {
+    if (pinWin && !pinWin.isDestroyed()) pinWin.close();
+    pinWin = null;
+    pinWant = w;
+    showPinWindow();
   };
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
   host.on('vault-event', (name: string, data: unknown) => {
@@ -2118,7 +2136,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.cert_memory_forget', { why, removed: r === true });
     },
   };
-  host.on('run', (e: { type?: string; code?: string }) => {
+  host.on('run', (e: { runId?: string; type?: string; code?: string; why?: string }) => {
+    if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
   const certLoginReady = async () => !fixture && profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && setupMissing(profiles().business).length === 0 && chromeReady() && !securityMissing() && (await certMemory.has());
@@ -2252,7 +2271,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       docs: await listDocs(),
       chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
-      platform: process.platform,
       loginRequired,
       build: opts.buildBadges ?? [],
       version: { app: runVersion(app.isPackaged, process.env, () => app.getVersion()), channel: opts.update?.channel ?? null },
@@ -2730,7 +2748,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const ok = [p.x, p.y, p.w, p.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 10_000) && p.w > 0 && p.h > 0;
       pinAt = ok ? { x: p.x, y: p.y, w: p.w, h: p.h } : null;
       placePin();
-      if (pinAt && pinWin && !pinWin.isDestroyed() && !pinWin.isVisible()) pinWin.show();
+      showPinWindow();
       return lockHost.view();
     },
     'lock.pinGone': async () => {
