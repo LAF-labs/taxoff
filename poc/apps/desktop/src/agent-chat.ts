@@ -135,12 +135,12 @@ export interface AgentChatPorts {
   drafts: AgentDrafts;
   issued(): IssuedRow[] | Promise<IssuedRow[]>;
   receivables(): Promise<ReceivableRow[] | null>;
-  payables?(): Promise<ReceivableRow[] | null>;
+  payables(): Promise<ReceivableRow[] | null>;
   /** 그달 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase */
-  invoices?(kind: 'sale' | 'purchase', month: string): Promise<InvoiceMonth>;
-  cashFlow?(month: string): Promise<CashFlowValues | null>;
+  invoices(kind: 'sale' | 'purchase', month: string): Promise<InvoiceMonth>;
+  cashFlow(month: string): Promise<CashFlowValues | null>;
   /** 다음에 낼 부가세 신고(리포트와 같은 장부) */
-  vat?(): Promise<VatDue | null>;
+  vat(): Promise<VatDue>;
   counterparties(): AgentCounterparty[];
   today(): string;
   onProgress(phase: AgentPhase): void;
@@ -371,8 +371,7 @@ export class AgentChat {
       case 'purchase_summary': {
         const month = monthOf(this.ports.today(), call.monthOffset);
         const sale = call.tool === 'sales_summary';
-        const got = this.ports.invoices ? await this.ports.invoices(sale ? 'sale' : 'purchase', month) : null;
-        if (!got) return out('not_set_up');
+        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month);
         const book = got.book;
         // 장부가 있으면 세금계산서 목록을 못 받았어도 카드, 현금영수증 매출로 답한다. 장부 전체를 모를 때만 not_received다
         const total = book ? book.total.amount : got.line.amount;
@@ -397,8 +396,7 @@ export class AgentChat {
         return { ref, status: 'ok', fields: null, needs: null };
       }
       case 'vat_summary': {
-        const v = await (this.ports.vat?.() ?? null);
-        if (!v) return out('not_set_up');
+        const v = await this.ports.vat();
         const ref = this.ref('r');
         if (v.exempt) {
           s.results.set(ref, { kind: 'vat', title: '면세사업자는 부가세 신고가 없어요', rows: [], vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } });
@@ -430,7 +428,7 @@ export class AgentChat {
       case 'payables': {
         const cp = cpOf(call.counterpartyId);
         if (cp === undefined) return out('unknown_counterparty');
-        const all = call.tool === 'receivables' ? await this.ports.receivables() : call.tool === 'payables' ? await (this.ports.payables?.() ?? null) : await this.ports.issued();
+        const all = call.tool === 'receivables' ? await this.ports.receivables() : call.tool === 'payables' ? await this.ports.payables() : await this.ports.issued();
         if (!all) return out('not_set_up');
         const listed = newestFirst(cp ? all.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : all);
         // 통장 기록 전이라 입금을 볼 수 없던 건은 받을 돈, 낼 돈 결과에 넣지 않고 partial로 알린다(데이터 검증 F16)
@@ -445,7 +443,7 @@ export class AgentChat {
       }
       case 'cash_flow': {
         const month = monthOf(this.ports.today(), call.monthOffset);
-        const cash = await (this.ports.cashFlow?.(month) ?? null);
+        const cash = await this.ports.cashFlow(month);
         if (!cash) return out('not_set_up');
         const ref = this.ref('r');
         const today = this.ports.today();
