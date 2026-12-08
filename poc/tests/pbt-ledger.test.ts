@@ -134,10 +134,16 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
       rows: xs.map((x, i) => ({ approvalNo: approvalOf(i), writtenOn: writtenOn(x), supplierBizNo: ME, buyerBizNo: syntheticBizNo(x.buyer), buyerName: `거래처${x.buyer}`, total: x.total, tax: Math.round(x.total / 11), receipt: x.receipt })),
     });
 
+  const linkBank = async (call: <R>(m: string, p?: Record<string, unknown>) => Promise<R>) => {
+    const accountId = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678901' })).id;
+    await call('bank.importTxns', { accountId, period: { from: '2026-08-01', to: '2026-11-15' }, rows: [{ occurredAt: '2026-11-15 09:00', day: '2026-11-15', direction: 'out', amount: 1_000, balance: 1_000_000, payer: '문구점', memo: null }] });
+  };
+
   it('받을 돈에서 뺀 세금계산서도 매출과 부가세에는 그대로 들고, 남은 받을 돈에서만 빠진다(#54)', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(saleInvoice, { minLength: 1, maxLength: 6 }), async (xs) =>
         withLedger(async (call, db) => {
+          await linkBank(call);
           await syncSales(call, xs.map((x) => ({ ...x, receipt: '청구' })));
           const before = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
           for (const [i, x] of xs.entries()) {
@@ -158,6 +164,7 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
     await fc.assert(
       fc.asyncProperty(fc.array(saleInvoice, { minLength: 1, maxLength: 6 }), async (xs) =>
         withLedger(async (call) => {
+          await linkBank(call);
           await syncSales(call, xs);
           const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
           assert.equal(r.receivable.left, xs.reduce((s, x) => s + (x.receipt === '영수' ? 0 : x.total), 0));
@@ -288,6 +295,7 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
     await fc.assert(
       fc.asyncProperty(fc.array(line, { minLength: 1, maxLength: 6 }), async (xs) =>
         withLedger(async (call) => {
+          await linkBank(call);
           await syncSales(call, xs.map((x) => ({ ...x, total: x.negative ? -x.total : x.total, receipt: '청구' })));
           const r = await call<ReportResult>('db.query.bank.report', { month: '2026-10', months: 1 });
           const byCp = new Map<number, number>();

@@ -312,8 +312,8 @@ describe('BankService(엔진, 실제 DB)', () => {
       new BankHost({ rpc, profileId: async () => pid, pick: async () => null, readSheet: async () => { throw new Error('unused'); }, log: () => {} });
     const rows = await host((m, p) => svc.handle(m, p ?? {})).receivables();
     const o = await call<Overview>('db.query.bank.overview');
-    assert.deepEqual(rows, o.unpaid.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName, date: v.writtenOn, total: v.remaining, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) })));
-    assert.ok(rows!.length >= 1 && rows!.every((r) => r.counterparty !== '(주)에이상사'), '다 받은 건은 없다');
+    assert.deepEqual(rows, o.unpaid.filter((v) => v.status !== 'arrived').map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName, date: v.writtenOn, total: v.remaining, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) })));
+    assert.ok(o.unpaid.some((v) => v.status === 'arrived') && rows!.every((r) => r.counterparty !== '(주)에이상사' && r.counterparty !== '비상사'), '다 받은 건과 입금이 들어온 건은 없다');
     assert.equal(await host(async () => ({ accounts: [], unpaid: [] })).receivables(), null);
   });
 
@@ -385,6 +385,49 @@ describe('BankService(엔진, 실제 DB)', () => {
     assert.ok(r.removedAllocs >= 2);
     const o = await call<Overview>('db.query.bank.overview');
     assert.equal(o.received.length, 0);
+  });
+});
+
+describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
+  let dir: string;
+  let db: Db;
+  let pid: string;
+  let svc: BankService;
+  const me = syntheticBizNo(60);
+  const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+  type Overview = { summary: { unpaidTotal: number }; unpaid: ReceivableView[]; review: TxnView[] };
+
+  before(() => {
+    dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-arrived-'));
+    db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => new Date('2026-12-08T01:00:00Z') });
+  });
+  after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('상호와 금액(수수료 차감 포함)이 맞는 입금은 묻지 않고 받을 돈에서 빠지고, 리포트 통장과 모르는 입금도 같은 판단을 쓴다. [아니에요]면 다시 받을 돈', async () => {
+    await call('bank.consent', { version: '09-v1' });
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '우리', number: '1002-123-451234' })).id;
+    const inv = (i: number, name: string, writtenOn: string, total: number) => ({ approvalNo: approval(100 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(60 + i), buyerName: name, total, tax: Math.round(total / 11), receipt: '청구' });
+    await call('bank.importInvoices', { rows: [inv(1, '에이상사', '2026-11-03', 3_300_000), inv(2, '가나식자재', '2026-11-05', 1_353_000), inv(3, '다물산', '2026-11-06', 990_000)] });
+    const t = (day: string, amount: number, payer: string) => ({ occurredAt: `${day} 10:00`, day, direction: 'in', amount, balance: null, payer, memo: '타행이체' });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-01', to: '2026-12-07' }, rows: [t('2026-12-03', 3_300_000, '에이상사'), t('2026-12-05', 1_352_500, '가나식자재'), t('2026-12-06', 990_000, '김모름')] });
+    let o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(Object.fromEntries(o.unpaid.map((v) => [v.cpName, v.status])), { 에이상사: 'arrived', 가나식자재: 'arrived', 다물산: 'unpaid' }, '처음 보는 이름은 같은 금액이어도 입금 들어옴이 아니다');
+    assert.equal(o.summary.unpaidTotal, 990_000);
+    assert.deepEqual(o.review.map((x) => x.amount), [990_000]);
+    const rep = await call<{ bankLines: { in: Record<string, { amount: number } | undefined> } }>('db.query.bank.report', { month: '2026-12', months: 1 });
+    assert.equal(rep.bankLines.in.receivable?.amount, 4_652_500, '리포트 통장 들어온 돈: 받을 돈 갈래');
+    const cf = await call<{ month: { unknown: { inTotal: number } } }>('db.query.bank.cashflow', { month: '2026-12' });
+    assert.equal(cf.month.unknown.inTotal, 990_000, '어디서 온 돈인지 모르는 입금에 넣지 않는다');
+    const g = o.unpaid.find((v) => v.cpName === '가나식자재')!;
+    await call('bank.reject', { txnId: g.arrival!.txnId, receivableId: g.id });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.equal(o.unpaid.find((v) => v.cpName === '가나식자재')!.status, 'unpaid');
+    assert.equal(o.summary.unpaidTotal, 2_343_000);
   });
 });
 

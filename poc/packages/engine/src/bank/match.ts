@@ -205,6 +205,23 @@ export function autoOf(txn: MatchTxn, all: Candidate[], cps: Map<string, CpIndex
   return c;
 }
 
+export interface Arrival {
+  txnId: string;
+  candidate: Candidate;
+}
+
+const ARRIVAL_FITS: ReadonlySet<AmountFit> = new Set(['exact', 'fee', 'sum']);
+
+export function arrivalsOf(candidates: ReadonlyMap<string, Candidate[]>): Map<string, Arrival> {
+  const out = new Map<string, Arrival>();
+  for (const [txnId, cands] of candidates) {
+    const c = cands[0];
+    if (!c || !c.signal || !ARRIVAL_FITS.has(c.fit) || c.receivableIds.some((id) => out.has(id))) continue;
+    for (const id of c.receivableIds) out.set(id, { txnId, candidate: c });
+  }
+  return out;
+}
+
 /**
  * 맞추기 한 번. 줄을 거래일 순서로 보며 자동 확정을 먼저 적용하고(남은 돈을 줄인다), 그 상태에서 남은 줄의 후보를 낸다.
  * 이미 사람이 붙이거나 표시한 것은 입력에서 빠져 있다(unallocated·remaining에 반영).

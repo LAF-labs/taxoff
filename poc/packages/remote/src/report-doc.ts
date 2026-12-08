@@ -65,7 +65,7 @@ export interface ReportDoc {
   salesRows?: ReportDocLine[];
   purchaseRows?: ReportDocLine[];
   vat?: ReportDocVat | null;
-  receivable?: { received: number; waiting: number; late: number; lateCount: number } | null;
+  receivable?: { waiting: number; late: number; lateCount: number } | null;
   /** 달마다 카드 제목 아래 한 줄("11월 매출은 563만원, 지난달보다 10% 많아요") */
   headline?: string | null;
   /** 왜 늘었을까(줄었을까): 앞 기간보다 많이 바뀐 거래처와 품목 */
@@ -126,7 +126,7 @@ export function shortWon(v: number): string {
 
 /** PC 화면 밝은 색 토큰(sovereign-ax/design-system/tokens.json light) */
 const C = {
-  canvas: '#FCFCFC', card: '#F3F4F5', sunken: '#E9EAEB', ink: '#111112', ink2: '#4B4D4F', ink3: '#686A6E', ink4: '#A1A4A8', attention: '#8A5A0B',
+  canvas: '#FCFCFC', card: '#F3F4F5', sunken: '#E9EAEB', lineStrong: '#8F9296', ink: '#111112', ink2: '#4B4D4F', ink3: '#686A6E', ink4: '#A1A4A8', attention: '#8A5A0B', late: '#C8281C',
   sale: ['#0064D4', '#8DB8EC', '#B8D3F3'], buy: ['#E5484D', '#F3A3A5', '#F8C8C9'],
 };
 type Tone = 'sale' | 'buy';
@@ -162,6 +162,7 @@ dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12p
 dt{color:${C.ink3};display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 dd{margin:0;text-align:right;font-weight:600;white-space:nowrap}
 dd.u{color:${C.attention};font-weight:400}
+dd.late{color:${C.late}}
 dd.later{color:${C.ink2};font-weight:400}
 dt.t,dd.t{color:${C.ink};font-weight:700}
 .dot{width:8px;height:8px;border-radius:2px;flex:none}
@@ -319,11 +320,11 @@ function rankCard(title: string, t: Tone, r: ReportDocPartners | ReportDocRank[]
 }
 
 function receivableCard(r: NonNullable<ReportDoc['receivable']>): string {
-  const all = r.received + r.waiting + r.late;
-  const w = (v: number) => (all ? Math.round((v / all) * 100) : 0);
-  const stack = `<div class="stack"><i style="width:${w(r.received)}%;background:${tone('sale', 0)}"></i><i style="width:${w(r.waiting)}%;background:${tone('sale', 1)}"></i><i style="width:${w(r.late)}%;background:${C.attention}"></i></div>`;
-  const late = r.lateCount ? `<dt>${dot(C.attention)}기한 지남 ${num(r.lateCount)}건</dt><dd class="u">${bigWon(r.late)}</dd>` : '';
-  return card('받을 돈', `${stack}<dl><dt>${dot(tone('sale', 0))}받은 돈</dt><dd>${bigWon(r.received)}</dd><dt>${dot(tone('sale', 1))}기다리는 돈</dt><dd>${bigWon(r.waiting)}</dd>${late}</dl>`);
+  const left = r.waiting + r.late;
+  const w = (v: number) => (left ? Math.round((v / left) * 100) : 0);
+  const stack = `<div class="stack"><i style="width:${w(r.waiting)}%;background:${C.lineStrong}"></i><i style="width:${w(r.late)}%;background:${C.late}"></i></div>`;
+  const late = r.lateCount ? `<dt>${dot(C.late)}기한 지남 ${num(r.lateCount)}건</dt><dd class="late">${bigWon(r.late)}</dd>` : '';
+  return card('받을 돈', `${stack}<dl><dt>${dot(C.lineStrong)}기다리는 돈</dt><dd>${bigWon(r.waiting)}</dd>${late}<dt class="t">남은 돈</dt><dd class="t">${bigWon(left)}</dd></dl>`);
 }
 
 function bankCard(d: ReportDoc): string {
@@ -356,7 +357,7 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
     ? vatCard(d.vat)
     : card('통장', `<dl><dt>들어온 돈</dt><dd>${bigWon(d.bank.in)}</dd><dt>나간 돈</dt><dd>${bigWon(d.bank.out)}</dd><dt class="t">남은 돈</dt><dd class="t">${bigWon(d.bank.net)}</dd></dl>`);
   const pairs = [
-    `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => `${x.name} ${num(x.count)}건`)}${d.receivable ? receivableCard(d.receivable) : ''}</div>`,
+    `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => `${x.name} ${num(x.count)}건`)}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
     `<div class="g2">${bankCard(d)}${d.sources ? sourceCard(d.sources) : ''}</div>`,
   ];
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(`${d.bizName} 리포트 ${d.period}`)}</title><style>${faces}${STYLE}</style></head><body><div class="page">

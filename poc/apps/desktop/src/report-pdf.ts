@@ -167,7 +167,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, waiting: r.vat.waiting },
     headline: headlineText(r),
     why: whyOf(r),
-    receivable: r.sales.invoices.amount === null ? null : { received: r.receivable.received, waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count },
+    receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count },
     bankLinked: r.bank.hasAccounts,
     sources: sources(r),
   };

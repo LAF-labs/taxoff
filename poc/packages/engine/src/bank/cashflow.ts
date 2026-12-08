@@ -54,7 +54,7 @@ export interface CfInvoice {
   credited?: number;
   overdue?: boolean;
   dueOn: string | null;
-  state: 'open' | 'unknown' | 'waiting' | 'settled' | 'excluded';
+  state: 'open' | 'unknown' | 'waiting' | 'arrived' | 'settled' | 'excluded';
   settledOn: string | null;
   /** 품목명(홈택스 목록은 첫 품목, 앱 발급은 실행 입력). 리포트 품목 묶기에만 쓴다 */
   item?: string | null;

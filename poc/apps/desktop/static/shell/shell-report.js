@@ -769,20 +769,20 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   function receivableCard(d) {
     const more = h('div', { class: 'sx-actions' }, btn('받을 돈 보기', goBank, 'sx-btn-quiet', { 'data-act': 'report-receivables' }));
     if (!known(d.sales.invoices)) return card('받을 돈', h('p', {}, waitText(d, ['sale_invoice'])), more);
+    if (!d.bank.hasAccounts) return card('받을 돈', h('p', {}, '통장을 연결하면 보여요'), more);
     const r = d.receivable;
-    const all = r.received + r.left;
-    const w = (v) => `${all ? Math.round((v / all) * 100) : 0}%`;
+    const w = (v) => `${r.left ? Math.round((v / r.left) * 100) : 0}%`;
     return card(
       '받을 돈',
-      h('div', { class: 'rp-stack', 'aria-hidden': 'true' }, sized(h('i', { class: 'is-sale' }), 'width', w(r.received)), sized(h('i', { class: 'is-sale-2' }), 'width', w(r.left - r.late.amount)), sized(h('i', { class: 'is-late' }), 'width', w(r.late.amount))),
+      h('div', { class: 'rp-stack', 'aria-hidden': 'true' }, sized(h('i', { class: 'is-wait' }), 'width', w(r.left - r.late.amount)), sized(h('i', { class: 'is-late' }), 'width', w(r.late.amount))),
       h(
         'dl',
         { class: 'sx-kv rp-mix-kv' },
-        h('dt', {}, h('i', { class: 'rp-dot is-sale' }), '받은 돈'),
-        h('dd', {}, h('span', { class: 'sx-val' }, won(r.received))),
-        h('dt', {}, h('i', { class: 'rp-dot is-sale-2' }), '기다리는 돈'),
+        h('dt', {}, h('i', { class: 'rp-dot is-wait' }), '기다리는 돈'),
         h('dd', {}, h('span', { class: 'sx-val' }, won(r.left - r.late.amount))),
         r.late.count ? [h('dt', {}, h('i', { class: 'rp-dot is-late' }), `기한 지남 ${num(r.late.count)}건`), h('dd', { class: 'is-late' }, h('span', { class: 'sx-val' }, won(r.late.amount)))] : null,
+        h('dt', {}, '남은 돈'),
+        h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(r.left))),
       ),
       more,
     );

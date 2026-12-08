@@ -1379,7 +1379,7 @@ const manwon = (v) => {
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
 async function loadMonthSum() {
   const [r, o] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.overview').catch(() => null)]);
-  const left = o?.accounts?.length ? (o.unpaid ?? []).reduce((t, v) => t + v.remaining, 0) : null;
+  const left = o?.accounts?.length ? o.summary.unpaidTotal : null;
   state.monthSum = r || left ? { month: r?.month ?? null, sales: r?.sales.total.amount ?? null, left } : null;
   renderToday();
 }
