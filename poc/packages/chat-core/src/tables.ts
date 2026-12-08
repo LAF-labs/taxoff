@@ -1,5 +1,6 @@
 
 import { OFFICIAL_ORGS } from './contacts.ts';
+import { OPEN_SCREENS, PHONE_SCREENS } from './features.ts';
 
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const VAT = { type: ['string', 'null'], enum: ['separate', 'included', null] };
@@ -16,13 +17,6 @@ const DRAFT_EXTRA = {
   quantity: NULLABLE_STRING,
   unit_price: NULLABLE_STRING,
 };
-
-/**
- * 앱 안 화면을 바로 여는 도구(open_screen)의 대상(대표 지적 2026-11-19: 앱에서 할 수 있는 일을 말해도 할 수 있는 일 목록만 되풀이했다, "에이전틱하지 않잖아").
- * 화면은 PC 앱에만 있다(폰 도구 표에서 뺀다). 여는 것까지만 하고 값은 사장님이 그 화면에서 넣는다(비밀 값은 대화로 받지 않는다).
- */
-export const OPEN_SCREENS = ['issue_auth', 'business', 'bank', 'devices', 'billing', 'counterparties', 'docs', 'receivables', 'chrome', 'security_program'] as const;
-export type OpenScreen = (typeof OPEN_SCREENS)[number];
 
 export const AGENT_REPLY_KINDS = ['answer', 'did', 'ask', 'cannot', 'tax_advice', 'smalltalk'] as const;
 export const AGENT_ASKS = ['counterparty', 'amount', 'item', 'vat', 'which_card', 'date'] as const;
@@ -117,9 +111,6 @@ export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없다.) 이런 요청은 defer로 답한다. */
 export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact'] as const;
-/** 폰 앱 화면(말 한마디로 여는 곳). capture: 영수증·종이 증빙 찍기, cash: 현금 매출 적기, bizreg: 사업자등록증으로 거래처 추가, issue: 발급 작성(카드 없이) */
-export const PHONE_SCREENS = ['capture', 'cash', 'bizreg', 'issue'] as const;
-export type PhoneScreen = (typeof PHONE_SCREENS)[number];
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 const PHONE_OWN = new Set<string>([...PHONE_OMITTED_TOOLS, ...PHONE_ONLY_TOOLS.map((t) => t.name)]);

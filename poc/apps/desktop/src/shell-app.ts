@@ -154,6 +154,7 @@ const FILES: Record<string, string> = {
   '/bulk-model.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
   '/shell-feedback.js': 'text/javascript',
+  '/shell-screens.js': 'text/javascript',
 };
 
 let codefPage: () => string | null = () => null;

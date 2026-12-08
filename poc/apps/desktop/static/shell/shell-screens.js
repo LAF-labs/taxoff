@@ -1,0 +1,18 @@
+/** 대화의 [이동]이 여는 곳. 열쇠는 chat-core APP_FEATURES의 PC 화면 이름이고, 시험(tests/app-features.test.ts)이 빠진 것을 막는다. */
+export const SCREEN_TARGET = {
+  issue_auth: { tab: 'auth' },
+  business: { tab: 'biz' },
+  bank: { tab: 'bank' },
+  devices: { tab: 'devices' },
+  billing: { tab: 'billing' },
+  lock: { tab: 'lock' },
+  general: { tab: 'general' },
+  counterparties: { view: 'cps' },
+  docs: { view: 'docs' },
+  receivables: { view: 'bank' },
+  report: { view: 'report' },
+  bundle: { view: 'bundle' },
+  activity: { view: 'activity' },
+  chrome: { guide: 'chrome' },
+  security_program: { guide: 'security' },
+};

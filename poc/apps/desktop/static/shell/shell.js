@@ -11,6 +11,7 @@ import { createReportScreen, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
+import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
@@ -739,17 +740,14 @@ async function securityGuide() {
   appendThread(wrap);
 }
 
-const SCREEN_TAB = { issue_auth: 'auth', business: 'biz', bank: 'bank', devices: 'devices', billing: 'billing' };
-const SCREEN_VIEW = { counterparties: 'cps', docs: 'docs', receivables: 'bank' };
+const GUIDE = { chrome: chromeGuide, security: securityGuide };
 function openScreen(screen) {
-  const tab = Object.hasOwn(SCREEN_TAB, screen) ? SCREEN_TAB[screen] : null;
-  const view = Object.hasOwn(SCREEN_VIEW, screen) ? SCREEN_VIEW[screen] : null;
-  if (!tab && !view && screen !== 'chrome' && screen !== 'security_program') return;
-  if (screen === 'chrome') return chromeGuide();
-  if (screen === 'security_program') return securityGuide();
-  if (view) return go(view);
-  state.setTab = tab;
-  void go('settings').then(() => setTab(tab));
+  const t = Object.hasOwn(SCREEN_TARGET, screen) ? SCREEN_TARGET[screen] : null;
+  if (!t) return;
+  if (t.guide) return GUIDE[t.guide]();
+  if (t.view) return go(t.view);
+  state.setTab = t.tab;
+  void go('settings').then(() => setTab(t.tab));
 }
 
 async function reopenSetup(item) {
