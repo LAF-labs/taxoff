@@ -383,6 +383,39 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
 });
 
 describe('월 리포트(ADR-068, 순수 함수)', () => {
+  it('수정세금계산서로 0 아래가 된 거래처: 비율은 0 위 금액끼리 나눠 0~100%이고, 0 아래가 된 달과 마이너스 통장 잔액은 report.v4 폰 사본에 부호 그대로 싣는다', async () => {
+    const input = {
+      ...base({
+        accounts: [acct({ balance: -1_200_000 })],
+        invoices: [
+          inv('a', { writtenOn: '2026-11-03', total: 1_100_000 }),
+          inv('c', { writtenOn: '2026-11-04', total: 2_200_000, counterpartyKey: 'C', cpName: 'C테크' }),
+          inv('b', { writtenOn: '2026-11-10', total: -4_400_000, remaining: 0, counterpartyKey: 'B', cpName: 'B물산' }),
+        ],
+      }),
+      hometaxLastAt: '2026-11-15T22:00:00Z',
+    };
+    const one = analyzeReport(input, '2026-11', 1);
+    assert.deepEqual(one.partners.sale.top.map((p) => [p.name, p.amount, p.share]), [['C테크', 2_200_000, 0.667], ['A상사', 1_100_000, 0.333], ['B물산', -4_400_000, 0]], '합계가 0 아래여도 0 위 거래처의 몫은 보인다');
+    assert.equal(one.partners.sale.total, -1_100_000);
+    assert.equal(one.series.at(-1)!.sales.invoices.amount, -1_100_000);
+    assert.equal(analyzeReport(input, '2026-11', 1, 1).partners.sale.rest!.share, 0.333, '묶인 줄도 같은 기준');
+    const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
+    const { decodeEnvelope, encodeEnvelope, makeEnvelope, ulid } = await import('@sax/remote');
+    const byWindow = new Map(([1, 3, 6, 12] as const).map((w) => [w, analyzeReport(input, '2026-11', w)] as const));
+    const v4 = copyReport(byWindow, null, true, true, null, true)!;
+    const w1 = v4.windows.find((w) => w.months === 1)!;
+    assert.deepEqual(w1.ps.rows.map((r) => [r.name, r.a, r.pct]), [['C테크', 2_200_000, 67], ['A상사', 1_100_000, 33], ['B물산', -4_400_000, 0]]);
+    assert.equal(w1.ps.total, -1_100_000);
+    assert.equal(v4.months.at(-1)!.sales.inv.a, -1_100_000);
+    assert.equal(v4.balances[0]!.a, -1_200_000);
+    const env = makeEnvelope('phone.copy', { asOf: 1, counterparties: [], report: v4 }, { pairId: ulid(), from: 'desktop', seq: 1 });
+    assert.deepEqual(decodeEnvelope(encodeEnvelope(env))?.body, env.body);
+    const v3 = copyReport(byWindow, null, true, true)!;
+    assert.equal(v3.months.at(-1)!.sales.inv.a, null, '그 앞 폰은 0 아래를 받지 못해 확인 못 함');
+    assert.equal(v3.balances[0]!.a, null);
+  });
+
   it('기간 합은 달마다 합과 같고, 거래처와 품목은 금액 큰 순, 앱 발급과 앱 밖 발급을 나눈다, 받을 돈에서 뺀 건은 매출에 들고 남은 돈에는 없다(F8)', async () => {
     const input = {
       ...base({

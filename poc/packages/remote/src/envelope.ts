@@ -310,7 +310,7 @@ export interface CopyIssued {
   adjSupply?: number;
   adjTax?: number;
 }
-/** v1.16 월 리포트 사본(ADR-068 결정 8). a = 금액(null = 받지 못함, 0으로 보이지 않는다), p = 기간 일부만 받음 */
+/** v1.16 월 리포트 사본(ADR-068 결정 8). a = 금액(null = 받지 못함, 0으로 보이지 않는다. v1.23 report.v4 폰에는 수정세금계산서로 음수일 수 있다), p = 기간 일부만 받음 */
 export interface CopyLine {
   a: number | null;
   p: boolean;
