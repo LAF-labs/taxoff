@@ -2,7 +2,7 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions } from './shell-views.js';
+import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions } from './shell-views.js';
 import { findBox } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
@@ -424,7 +424,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   function listView() {
     const d = s.data;
     const sd = side();
-    const today = d?.summary?.today ?? new Date().toISOString().slice(0, 10);
+    const today = d?.summary?.today ?? kstToday();
     const rank = (g) => (g.items.some((v) => v.overdue) ? 0 : { owed: 1, arrived: 2, unknown: 3 }[g.bucket]);
     const all = groups(sd.unpaid).sort((a, b) => rank(a) - rank(b));
     const late = all.filter((g) => g.items.some((v) => v.overdue));
@@ -524,7 +524,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   function calView() {
     const d = s.data;
     const sd = side();
-    const today = d?.summary?.today ?? new Date().toISOString().slice(0, 10);
+    const today = d?.summary?.today ?? kstToday();
     const ym = s.month ?? today.slice(0, 7);
     const [y, m] = ym.split('-').map(Number);
     const shift = (n) => () => {
@@ -702,7 +702,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const open = v.status !== 'received' && v.status !== 'excluded';
     const allocs = d.allocs.filter((a) => !a.removedAt);
     const form = s.form;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = kstToday();
     const close = () => ((s.form = null), (s.formErr = null), rerender());
     /** 폼을 열면 그 폼만 보인다(한 번에 한 가지). sel = 처음 포커스할 칸 */
     const openForm = (f, sel) => {

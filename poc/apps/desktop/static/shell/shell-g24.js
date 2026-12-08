@@ -1,4 +1,4 @@
-import { btn, chip, h, icon, titleWithIcon } from './shell-views.js';
+import { btn, chip, h, hmText, icon, titleWithIcon } from './shell-views.js';
 
 const LINE = '정부24에서 직접 발급해 주세요. 받은 PDF를 문서함에 넣으면 보관해 드려요.';
 const importPdf = (act, id) => act.importDoc({ pick: true, g24: id });
@@ -53,7 +53,7 @@ export function g24Panel(g, act) {
     );
     return panel(
       'pick',
-      h('div', { class: 'sx-app-line' }, `${g.startedAt} 뒤에 새로 생긴 PDF예요. 받은 파일을 골라 주세요.`),
+      h('div', { class: 'sx-app-line' }, `${hmText(g.startedAt)} 뒤에 새로 생긴 PDF예요. 받은 파일을 골라 주세요.`),
       h('div', { class: 'opt-list' }, opts),
       g.picked ? row(btn('문서함에 넣기', () => act.g24Save(g.id), 'sx-btn-primary', { 'data-act': 'g24-save', disabled: g.saving })) : null,
     );
