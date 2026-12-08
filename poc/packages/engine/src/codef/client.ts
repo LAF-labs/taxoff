@@ -93,7 +93,6 @@ export interface CodefTxn {
   desc2: string;
   desc3: string;
   desc4: string;
-  counterAccount: string;
 }
 
 interface CodefTxnPage {
@@ -102,6 +101,9 @@ interface CodefTxnPage {
   endDate: string;
 }
 
+const TXN_ROWS_MAX = 20_000;
+const YMD = /^\d{8}$/;
+const shiftYmd = (ymd: string, d: number): string => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + d)).toISOString().slice(0, 10).replace(/-/g, '');
 const won = (v: unknown): number | null => {
   const s = str(v, 40).replace(/[,\s원]/g, '');
   if (!/^-?\d{1,15}$/.test(s)) return null;
@@ -239,8 +241,8 @@ export class CodefClient {
     const path = clientType === 'B' ? '/v1/kr/bank/b/account/transaction-list' : '/v1/kr/bank/p/account/transaction-list';
     const d = CodefClient.ensure(await this.call(path, { connectedId, organization: org, account, startDate, endDate, orderBy: '1', inquiryType: '1' }));
     const list = Array.isArray(d.resTrHistoryList) ? (d.resTrHistoryList as unknown[]) : [];
-    const txns: CodefTxn[] = [];
-    for (const raw of list.slice(0, 20_000)) {
+    let txns: CodefTxn[] = [];
+    for (const raw of list.slice(0, TXN_ROWS_MAX)) {
       const t = obj(raw);
       if (!t) continue;
       txns.push({
@@ -253,9 +255,18 @@ export class CodefClient {
         desc2: str(t.resAccountDesc2, 120),
         desc3: str(t.resAccountDesc3, 120),
         desc4: str(t.resAccountDesc4, 120),
-        counterAccount: str(t.resCounterAccount, 40).replace(/\D/g, ''),
       });
     }
-    return { txns, startDate: str(d.commStartDate, 8) || startDate, endDate: str(d.commEndDate, 8) || endDate };
+    let from = str(d.commStartDate, 8) || startDate;
+    let to = str(d.commEndDate, 8) || endDate;
+    if (list.length > TXN_ROWS_MAX) {
+      const first = txns[0]?.date;
+      const cut = txns.at(-1)?.date;
+      if (!first || !cut || !YMD.test(first) || !YMD.test(cut) || first === cut) throw new CodefError('bad_response');
+      txns = txns.filter((t) => t.date !== cut);
+      if (first < cut) to = shiftYmd(cut, -1);
+      else from = shiftYmd(cut, 1);
+    }
+    return { txns, startDate: from, endDate: to };
   }
 }
