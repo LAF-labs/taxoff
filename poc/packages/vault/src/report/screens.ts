@@ -1,15 +1,15 @@
 /**
  * 월 리포트 홈택스 자동 받기의 조회 화면 표(ADR-068 결정 6). 금고 고정 스크립트(read.ts)만 이 표를 쓴다. 엔진과 패키지는 바꿀 수 없다.
- * id, 열, 요청(actionId)은 2026-11-25 맥북 실측(/mnt/project-files/hometax-ref/report-probe.md, list-probe.md)이다. id는 앞의 `mf_txppWframe_`를 뺐다.
+ * id, 열, 요청(actionId)은 2026-11-25 맥북 실측(/mnt/project-files/hometax-ref/report-probe.md, list-probe.md)이다. 거래처 목록은 2026-12-08 실측(hometax-partner-probe/README.md). id는 앞의 `mf_txppWframe_`를 뺐다.
  * 시험용 가짜 홈택스(tests/hometax-fake.ts)도 같은 id를 쓴다.
  */
 
 /** 받는 자료 종류. 엔진 bank/hometax-sync.ts SYNC_KINDS와 같은 이름이다. */
-export const REPORT_SCREEN_IDS = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'] as const;
+export const REPORT_SCREEN_IDS = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card', 'partner_list'] as const;
 export type ReportScreenId = (typeof REPORT_SCREEN_IDS)[number];
 
-/** 화면마다 한 번에 고르는 기간. range = 날짜 범위(3개월 이내), month = 달 하나, quarter = 분기 하나. */
-export type PeriodUnit = 'range' | 'month' | 'quarter';
+/** 화면마다 한 번에 고르는 기간. range = 날짜 범위(3개월 이내), month = 달 하나, quarter = 분기 하나, snapshot = 기간 없이 지금 목록 전부(기간은 오늘 하루). */
+export type PeriodUnit = 'range' | 'month' | 'quarter' | 'snapshot';
 
 /** 기간 고르기 방법. 스크립트 PERIOD_SCRIPT가 kind로 갈래를 탄다. */
 export type PeriodSpec =
@@ -20,7 +20,9 @@ export type PeriodSpec =
   /** 사업용 카드: 월별 라디오를 누르고 년월 select를 고른다 */
   | { kind: 'month_radio'; radio: string; month: string }
   /** 카드 매출자료: 결제년도와 분기 from, to select(같은 분기 둘) */
-  | { kind: 'quarter'; year: string; qFrom: string; qTo: string };
+  | { kind: 'quarter'; year: string; qFrom: string; qTo: string }
+  /** 거래처 목록: 고르는 기간이 없다 */
+  | { kind: 'none' };
 
 export interface GridSpec {
   id: string;
@@ -92,6 +94,14 @@ export const SCREENS: Readonly<Record<ReportScreenId, ScreenSpec>> = {
       id: 'grdCshpt', cols: ['aprvDt', 'busnCrdCardNoEncCntn', 'mrntTxprDscmNoEncCntn', 'mrntTxprNm', 'splCft', 'vaTxamt', 'tip', 'totaTrsAmt', 'ddcYnNm', 'busnCrdcTrsBrkdSn'],
       last4: ['busnCrdCardNoEncCntn'],
     }],
+    total: 'txtTotal', pager: 'pglNavi_page_',
+  },
+  partner_list: {
+    menu: 'menuAtag_4601020100', action: 'ATEETBAE001R06', unit: 'snapshot',
+    ready: ['trigger22', 'gridClplc'],
+    period: { kind: 'none' },
+    search: 'trigger22',
+    grids: [{ id: 'gridClplc', cols: ['dmnrTxprDscmNoClCd', 'txprDscmNoEncCntn', 'tnmNm', 'rprsFnm', 'pfbAdr', 'mchrgEmlAdr'] }],
     total: 'txtTotal', pager: 'pglNavi_page_',
   },
 };

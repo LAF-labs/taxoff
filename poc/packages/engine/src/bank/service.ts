@@ -343,6 +343,8 @@ export class BankService {
         return this.reportLines(this.profile(p.profileId), p);
       case 'bank.hometaxSync':
         return this.hometaxSync(p);
+      case 'bank.hometaxPartners':
+        return this.hometaxPartners(p);
       case 'bank.categorize':
         return this.categorize(p);
       case 'db.query.bank.format':
@@ -861,6 +863,33 @@ export class BankService {
       }
     })();
     if (kind === 'sale_invoice' || kind === 'purchase_invoice') this.rematch(pid);
+    return out;
+  }
+
+  /**
+   * 홈택스 거래처 관리 목록을 거래처 장부에 넣는다. 없는 거래처는 만들고(source hometax), 있는 거래처는 빈 칸(대표자, 주소, 메일)만 채운다. 사장님이 적은 값은 바꾸지 않는다.
+   * 사업자등록번호가 아닌 번호로 등록한 거래처와 내 사업자는 넣지 않는다(skipped).
+   */
+  private hometaxPartners(p: Params): { rows: number; created: number; filled: number; skipped: number } {
+    const read = Array.isArray(p.rows) && p.rows.length <= 5000 ? (p.rows as Array<Record<string, unknown>>) : fail('bad_rows');
+    const str = (x: unknown) => (typeof x === 'string' ? x : '');
+    const cps = new CounterpartyRepo(this.db);
+    const out = { rows: read.length, created: 0, filled: 0, skipped: 0 };
+    this.db.transaction(() => {
+      for (const r of read) {
+        const bizNo = str(r.bizNo);
+        const name = str(r.name).replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!isValidBizNo(bizNo) || !name || cps.isOwnBizNo(bizNo)) {
+          out.skipped++;
+          continue;
+        }
+        const had = cps.byBizNo(bizNo);
+        const id = had?.id ?? cps.create({ bizNo, name, source: 'hometax' }).id;
+        const filled = cps.fillFromPortal(id, { repName: str(r.rep), address: str(r.address), email: str(r.email) });
+        if (!had) out.created++;
+        else if (filled.length) out.filled++;
+      }
+    })();
     return out;
   }
 

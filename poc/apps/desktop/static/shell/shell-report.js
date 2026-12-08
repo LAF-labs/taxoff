@@ -65,7 +65,7 @@ const SYNC_KIND = {
 };
 
 const monthNo = (m) => Number(m.slice(5, 7));
-const syncItem = ({ kind, from, to }) => `${SYNC_KIND[kind] ?? '홈택스 자료'} ${monthNo(from) === monthNo(to) ? monthNo(from) : `${monthNo(from)}~${monthNo(to)}`}월분`;
+const syncItem = ({ kind, from, to }) => `${SYNC_KIND[kind]} ${monthNo(from) === monthNo(to) ? monthNo(from) : `${monthNo(from)}~${monthNo(to)}`}월분`;
 
 function syncBar(p) {
   const fill = h('i');
@@ -397,7 +397,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       'div',
       { class: 'sx-note rp-sync', role: 'status', 'data-note': 'report-sync' },
       icon('refresh'),
-      h('div', { class: 'rp-sync-body' }, h('span', {}, p.next ? `${syncItem(p.next)} 받는 중` : '홈택스 자료 받는 중'), syncBar(p)),
+      h('div', { class: 'rp-sync-body' }, h('span', {}, SYNC_KIND[p.next?.kind] ? `${syncItem(p.next)} 받는 중` : '홈택스 자료 받는 중'), syncBar(p)),
       btn('멈추기', stopSync, '', { 'data-act': 'report-stop' }),
     );
   }

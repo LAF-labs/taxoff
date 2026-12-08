@@ -16,7 +16,7 @@ const nextDay = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_40
 
 /**
  * 금고가 읽은 홈택스 구간을 장부(bank.hometaxSync)에 넣는 받는 곳(ADR-068 결정 10 받기 층).
- * 세금계산서, 현금영수증, 카드 매출은 구간마다 바로 넣는다. 사업용 카드는 실행 한 번에 한 번만 넣을 수 있어(card_fetches가 실행마다 한 줄)
+ * 세금계산서, 현금영수증, 카드 매출은 구간마다 바로 넣는다. 거래처 목록은 기간이 없어 받기 기록 없이 거래처 장부에 넣는다(못 받으면 다음 받기가 다시 받는다). 사업용 카드는 실행 한 번에 한 번만 넣을 수 있어(card_fetches가 실행마다 한 줄)
  * 받은 달을 모았다가 done에서 넣는다. 처음으로 이어서 받은 달들만 넣는다: 넣은 구간이 못 받은 달을 덮으면 빈 달이 0원으로 보이기 때문이다.
  * 넣지 않은 달은 덮음으로 치지 않으니 다음 받기가 다시 받는다.
  */
@@ -30,6 +30,10 @@ export function hometaxReportSink(o: ReportSinkPorts): ReportSink {
   };
   return {
     async put(runId: string, item: ReportSinkItem) {
+      if (item.kind === 'partner_list') {
+        if (item.rows) await o.bank.handle('bank.hometaxPartners', { rows: item.rows });
+        return;
+      }
       const c = ctx(runId);
       if (item.kind === 'business_card') {
         const xs = cards.get(runId) ?? [];
