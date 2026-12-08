@@ -232,7 +232,7 @@ describe('BankService(엔진, 실제 DB)', () => {
     ];
     const r = await call<{ newCount: number; match: { auto: number; review: number; unknown: number } }>('bank.importTxns', { accountId: acct, rows, file: { bytes: new TextEncoder().encode('fake bank'), ext: 'csv' } });
     assert.equal(r.newCount, 3);
-    assert.deepEqual(r.match, { auto: 0, review: 1, unknown: 1 });
+    assert.deepEqual(r.match, { auto: 0, review: 1, unknown: 0 }, '이자로 나뉘는 입금은 묻지 않는다');
     const again = await call<{ newCount: number; duplicateCount: number }>('bank.importTxns', { accountId: acct, rows });
     assert.deepEqual([again.newCount, again.duplicateCount], [0, 3]);
     let o = await call<Overview>('db.query.bank.overview');
@@ -294,10 +294,17 @@ describe('BankService(엔진, 실제 DB)', () => {
     assert.equal(r.txn.candidates[0]!.receivableIds[0], b.id);
     const clash = await call<{ conflict: boolean }>('bank.assignTxn', { txnId: t.id, counterpartyId: aId, remember: true });
     assert.equal(clash.conflict, true);
-    const interest = o.review.find((x) => x.amount === 777)!;
-    await call('bank.ignoreTxn', { txnId: interest.id, reason: 'interest' });
+    assert.ok(!o.review.some((x) => x.amount === 777), '이자는 맞춰 볼 입금에 없다');
+    await call('bank.importTxns', { accountId: acct, rows: [{ occurredAt: '2026-11-12', day: '2026-11-12', direction: 'in', amount: 50_000, balance: null, payer: '모르는분', memo: null }] });
     o = await call<Overview>('db.query.bank.overview');
-    assert.ok(!o.review.some((x) => x.id === interest.id));
+    const stray = o.review.find((x) => x.payer === '모르는분')!;
+    assert.deepEqual(stray.candidates, []);
+    await call('bank.ignoreTxn', { txnId: stray.id, reason: 'other' });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.ok(!o.review.some((x) => x.id === stray.id));
+    const rep = await call<{ bankLines: { in: Record<string, { amount: number } | undefined> } }>('db.query.bank.report', { month: '2026-11', months: 1 });
+    assert.equal(rep.bankLines.in.interest?.amount, 777);
+    assert.ok((rep.bankLines.in.other?.amount ?? 0) >= 50_000, '상관없음을 눌러도 리포트 통장 들어온 돈에 남는다');
   });
 
   it('대화 도구 receivables: 아직 받지 않은 건만, 금액은 남은 돈, 계좌가 없으면 null(not_set_up)', async () => {

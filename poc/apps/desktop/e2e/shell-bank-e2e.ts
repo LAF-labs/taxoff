@@ -88,11 +88,12 @@ async function flow() {
 <tr><td>${daysAgo(41).replace(/-/g, '.')} 09:00:00</td><td>출금</td><td>관리비</td><td>100,000</td><td>0</td><td>2,000,000</td></tr>
 <tr><td>${daysAgo(9).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>김철수</td><td>0</td><td>3,300,000</td><td>5,300,000</td></tr>
 <tr><td>${daysAgo(8).replace(/-/g, '.')} 11:00:00</td><td>이체</td><td>${b.name}</td><td>0</td><td>1,100,000</td><td>6,400,000</td></tr>
-<tr><td>${daysAgo(7).replace(/-/g, '.')} 09:00:00</td><td>결산</td><td>이자</td><td>0</td><td>777</td><td>6,400,777</td></tr></table></body></html>`));
+<tr><td>${daysAgo(7).replace(/-/g, '.')} 09:00:00</td><td>결산</td><td>이자</td><td>0</td><td>777</td><td>6,400,777</td></tr>
+<tr><td>${daysAgo(6).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>모르는분</td><td>0</td><td>50,000</td><td>6,450,777</td></tr></table></body></html>`));
   gesture();
   await sleep(30);
   await click('[data-act="bank-statement"]');
-  check('거래내역 미리보기(열 자동 인식, 입금 3줄)', await until('preview', async () => (await text('[data-bank-preview] h2')).includes('입금 3줄')));
+  check('거래내역 미리보기(열 자동 인식, 입금 4줄)', await until('preview', async () => (await text('[data-bank-preview] h2')).includes('입금 4줄')));
   await click('[data-act="bank-commit"]');
   check('넣기 → 확인할 입금 탭', await until('review', async () => (await count('[data-bank-txn]')) >= 3));
   await click('[data-bank-tab="unpaid"]');
@@ -108,8 +109,9 @@ async function flow() {
   await until('offer gone', async () => (await count('[data-bank-offer]')) === 0);
   await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('110만원')).querySelector('[data-act="bank-accept"]').click()`);
   await until('b accepted', async () => !(await text('[data-bank-txn]')).includes('110만원'));
-  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('777')).querySelector('[data-act="bank-ignore"]').click()`);
-  check('확인할 입금이 비었다(이자는 상관없는 입금)', await until('review empty', async () => (await count('[data-bank-txn]')) === 0));
+  check('이자 입금은 묻지 않는다', !(await text('[data-bank-txn]')).includes('이자'));
+  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('모르는분')).querySelector('[data-act="bank-ignore"]').click()`);
+  check('[상관없음] 뒤 확인할 입금이 비었다', await until('review empty', async () => (await count('[data-bank-txn]')) === 0));
 
   await click('[data-bank-tab="received"]');
   check('받은 돈 2건', await until('received', async () => (await count('[data-bank-row]')) === 2));
