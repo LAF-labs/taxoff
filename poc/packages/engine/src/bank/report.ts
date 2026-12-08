@@ -273,13 +273,15 @@ function rank(rows: Array<{ key: string; name: string | null; amount: number; se
   }
   const all = [...by.values()].filter((r) => r.amount !== 0).sort((a, b) => b.amount - a.amount || (a.key < b.key ? -1 : 1));
   const total = all.reduce((s, r) => s + r.amount, 0);
-  for (const r of all) r.share = ratio(r.amount, total);
+  const plus = (xs: RankRow[]) => xs.reduce((s, r) => s + Math.max(0, r.amount), 0);
+  const gross = plus(all);
+  for (const r of all) r.share = ratio(Math.max(0, r.amount), gross);
   const top = all.slice(0, topN);
   const rest = all.slice(topN);
   return {
     top, total,
     rest: rest.length
-      ? { n: rest.length, count: rest.reduce((s, r) => s + r.count, 0), amount: rest.reduce((s, r) => s + r.amount, 0), share: ratio(rest.reduce((s, r) => s + r.amount, 0), total), ...(withMoney ? { remaining: rest.reduce((s, r) => s + (r.remaining ?? 0), 0) } : {}) }
+      ? { n: rest.length, count: rest.reduce((s, r) => s + r.count, 0), amount: rest.reduce((s, r) => s + r.amount, 0), share: ratio(plus(rest), gross), ...(withMoney ? { remaining: rest.reduce((s, r) => s + (r.remaining ?? 0), 0) } : {}) }
       : null,
   };
 }

@@ -204,14 +204,16 @@ const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
 /**
  * 폰 리포트 사본. months는 base(없으면 12개월 결과)의 12달, windows는 기간마다 순위.
  * report.v3 폰은 기간이 달력 기준(이번 분기, 반기, 해, 대표 11-28)이고, 그 앞 폰은 copy.month에서 끝나는 n개월이다.
+ * report.v4 폰에는 수정세금계산서나 마이너스 통장으로 0 아래가 될 수 있는 합계(달 줄, 순위 금액과 합계, 매출 나눔, 부가세, 잔액)를 부호 그대로 싣는다.
  */
 export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false): CopyReport | null {
   // report.v3 폰은 리포트 합계를 10조까지 받는다(envelope reportWon). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
   const max = v3 ? MAX_REPORT_WON : MAX_WON;
   const rw = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : null);
+  const sw = (v: unknown): number | null => (!v4 ? rw(v) : Number.isSafeInteger(v) && Math.abs(v as number) <= max ? (v as number) : null);
   const year = base ?? byWindow.get(12);
   if (!year || !MONTH.test(year.month) || !DAY.test(year.today)) return null;
-  const line = (l: { amount: number | null; partial: boolean }): CopyLine => ({ a: l.amount === null ? null : rw(l.amount), p: !!l.partial });
+  const line = (l: { amount: number | null; partial: boolean }): CopyLine => ({ a: l.amount === null ? null : sw(l.amount), p: !!l.partial });
   const cats = (side: Record<string, { amount: number }>): CopyBankCats => {
     const out: CopyBankCats = {};
     for (const k of BANK_CATS) {
@@ -236,7 +238,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   };
   const rank = (r: ReportResult['partners']['sale'], side?: 'sale' | 'purchase'): CopyRank => ({
     rows: r.top.slice(0, 10).map((x) => {
-      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: rw(x.amount) ?? 0, pct: pct(x.share) };
+      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: sw(x.amount) ?? 0, pct: pct(x.share) };
       if (x.settled !== undefined) row.settled = rw(x.settled) ?? 0;
       if (x.remaining !== undefined) row.left = rw(x.remaining) ?? 0;
       if (v2 && x.late) row.late = rw(x.late) ?? 0;
@@ -244,8 +246,8 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
       if (i !== undefined) row.i = i;
       return row;
     }),
-    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: rw(r.rest.amount) ?? 0, pct: pct(r.rest.share), ...(v2 && r.rest.remaining !== undefined ? { left: rw(r.rest.remaining) ?? 0 } : {}) } : null,
-    total: rw(r.total) ?? 0,
+    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: sw(r.rest.amount) ?? 0, pct: pct(r.rest.share), ...(v2 && r.rest.remaining !== undefined ? { left: rw(r.rest.remaining) ?? 0 } : {}) } : null,
+    total: sw(r.total) ?? 0,
   });
   const months = year.series.slice(-12).map((m) => {
     const row: CopyReport['months'][number] = {
@@ -269,7 +271,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     return [{
       months: w,
       ps: rank(r.partners.sale, 'sale'), pp: rank(r.partners.purchase, 'purchase'), is: rank(r.items.sale), ip: rank(r.items.purchase),
-      ...(split ? { split: { inN: count(split.ledger.count), inA: rw(split.ledger.amount) ?? 0, outN: count(split.outside.count), outA: rw(split.outside.amount) ?? 0 } } : {}),
+      ...(split ? { split: { inN: count(split.ledger.count), inA: sw(split.ledger.amount) ?? 0, outN: count(split.outside.count), outA: sw(split.outside.amount) ?? 0 } } : {}),
       ...(v2
         ? {
             prev: { s: line(r.prev.sales), p: line(r.prev.purchase) },
@@ -284,7 +286,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   const balances = year.balance.accounts
     .filter((x) => /^\d{4}$/.test(x.last4))
     .slice(0, 20)
-    .map((x) => ({ bank: clip(x.bank?.trim() || '계좌', 40), last4: x.last4, a: x.balance === null ? null : rw(x.balance), ...(x.day && DAY.test(x.day) ? { d: x.day } : {}) }));
+    .map((x) => ({ bank: clip(x.bank?.trim() || '계좌', 40), last4: x.last4, a: x.balance === null ? null : sw(x.balance), ...(x.day && DAY.test(x.day) ? { d: x.day } : {}) }));
   const bizName = biz?.name?.trim();
   const v = year.vat;
   return {
@@ -292,7 +294,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     bankTo: year.through.bank && DAY.test(year.through.bank) ? year.through.bank : null,
     hometaxTo: year.through.hometax && DAY.test(year.through.hometax) ? year.through.hometax : null,
     months, windows, balances,
-    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleAll === null ? null : (rw(v.saleAll) ?? null), sn: count(v.saleCount), p: v.purchaseAll === null ? null : (rw(v.purchaseAll) ?? null), dl: v.deadline } } : {}),
+    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleAll === null ? null : sw(v.saleAll), sn: count(v.saleCount), p: v.purchaseAll === null ? null : sw(v.purchaseAll), dl: v.deadline } } : {}),
     ...(pm.length ? { pm } : {}),
     ...(bizName ? { biz: { name: clip(bizName, 60), bizNo: biz?.bizNo ? (bizNoOf(biz.bizNo) ?? null) : null } } : {}),
   };
