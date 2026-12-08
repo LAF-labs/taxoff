@@ -3107,8 +3107,9 @@ async function updateDoc(id, patch, seen) {
     state.docsRev++;
     state.docs = state.docs.map((x) => (x.id === d.id ? d : x));
     if (state.docDraft?.id === id) state.docDraft = null;
-    if (state.docEdit === id) state.docEdit = null;
-    toast(d.vault?.needsUser ? `저장했어요. ${d.vault.reasons.includes('expiry_recomputed') ? '다시 계산한 만료일을' : '남은 칸을'} 확인해 주세요` : '확인했어요');
+    const editing = state.docEdit === id;
+    if (editing) state.docEdit = null;
+    toast(d.vault?.needsUser ? `저장했어요. ${d.vault.reasons.includes('expiry_recomputed') ? '다시 계산한 만료일을' : '남은 칸을'} 확인해 주세요` : editing ? '저장했어요' : '확인했어요');
   } catch (e) {
     const at = DOC_ERR_FIELD[errText(e)];
     if (at && state.docDraft?.id === id) state.docDraft.err = { field: at, text: docErr(e) };
