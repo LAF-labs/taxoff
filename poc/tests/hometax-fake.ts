@@ -90,7 +90,7 @@ export function kstToday(now = Date.now()): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
-type Screen = 'main' | 'login' | 'issue' | 'list' | 'mail' | 'amend' | 'bulk' | 'cashIn' | 'cashOut' | 'cardSales' | 'bizCard';
+type Screen = 'main' | 'login' | 'issue' | 'list' | 'mail' | 'amend' | 'bulk' | 'cashIn' | 'cashOut' | 'cardSales' | 'bizCard' | 'partners';
 
 function screenOf(q: URLSearchParams, loggedIn: boolean, realLoginNav = false): Screen {
   const menu = q.get('menuCd');
@@ -106,6 +106,7 @@ function screenOf(q: URLSearchParams, loggedIn: boolean, realLoginNav = false): 
   else if (m3 === '4605010100') s = 'cashOut';
   else if (m3 === '4607010000') s = 'cardSales';
   else if (m3 === '4608020100') s = 'bizCard';
+  else if (m3 === '4601020100') s = 'partners';
   if (!loggedIn && s !== 'main' && s !== 'login') return realLoginNav ? 'main' : 'login';
   return s;
 }
@@ -172,7 +173,8 @@ const CLIENT = String.raw`
       ' <a id="menuAtag_4606010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4606000000&tm3lIdx=4606010100') + '">현금영수증 매출내역 조회</a>' +
       ' <a id="menuAtag_4605010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4605000000&tm3lIdx=4605010100') + '">현금영수증 매입내역(지출증빙) 조회</a>' +
       ' <a id="menuAtag_4607010000" href="' + menuUrl('&tmIdx=46&tm2lIdx=4607000000&tm3lIdx=4607010000') + '">신용카드, 판매(결제)대행 매출자료 조회</a>' +
-      ' <a id="menuAtag_4608020100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4608000000&tm3lIdx=4608020100') + '">매입세액 공제 확인/변경</a></nav></header>';
+      ' <a id="menuAtag_4608020100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4608000000&tm3lIdx=4608020100') + '">매입세액 공제 확인/변경</a>' +
+      ' <a id="menuAtag_4601020100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601020000&tm3lIdx=4601020100') + '">전자(세금)계산서 거래처 관리</a></nav></header>';
   }
 
 ${REPORT_CLIENT}
@@ -239,6 +241,7 @@ ${REPORT_CLIENT}
     },
     cardSales() { cardSalesScreen(); },
     bizCard() { bizCardScreen(); },
+    partners() { partnerScreen(); },
     mail() { mailScreen(); },
   };
 
@@ -952,6 +955,8 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       case 'ATEETBAA002R03':
         return { supplier };
       case 'ATEETBAE001R06': {
+        const partnerList = body.bsno === undefined;
+        if (partnerList) return reportAct(actionId, body, state.report);
         const d = String(body.bsno ?? '');
         const msg = knobs.registry[d] ?? '등록되어 있지 않은 사업자등록번호입니다.';
         return { ok: msg === '정상적인 사업자번호입니다.', msg };

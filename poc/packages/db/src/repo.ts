@@ -363,13 +363,13 @@ export class CounterpartyRepo {
     return this.get(id)!;
   }
 
-  fillFromPortal(id: string, values: { repName?: string; address?: string }): Array<'repName' | 'address'> {
+  fillFromPortal(id: string, values: { repName?: string; address?: string; email?: string }): Array<'repName' | 'address' | 'email'> {
     const cur = this.get(id);
     if (!cur) throw new ValidationError('not_found');
-    const filled: Array<'repName' | 'address'> = [];
-    for (const [k, col, max] of [['repName', 'rep_name', 100], ['address', 'address', 200]] as const) {
+    const filled: Array<'repName' | 'address' | 'email'> = [];
+    for (const [k, col, max] of [['repName', 'rep_name', 100], ['address', 'address', 200], ['email', 'email', 200]] as const) {
       const v = values[k]?.replace(/\s+/g, ' ').trim().slice(0, max);
-      if (!v || cur[k]?.trim()) continue;
+      if (!v || cur[k]?.trim() || (k === 'email' && !EMAIL.test(v))) continue;
       this.db.prepare(`UPDATE counterparties SET ${col} = ? WHERE id = ?`).run(v, id);
       filled.push(k);
     }

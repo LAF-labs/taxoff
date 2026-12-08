@@ -65,7 +65,7 @@ const SYNC_KIND = {
 };
 
 const monthNo = (m) => Number(m.slice(5, 7));
-const syncItem = ({ kind, from, to }) => `${SYNC_KIND[kind] ?? '홈택스 자료'} ${monthNo(from) === monthNo(to) ? monthNo(from) : `${monthNo(from)}~${monthNo(to)}`}월분`;
+const syncItem = ({ kind, from, to }) => (kind === 'partner_list' ? '거래처 목록' : `${SYNC_KIND[kind] ?? '홈택스 자료'} ${monthNo(from) === monthNo(to) ? monthNo(from) : `${monthNo(from)}~${monthNo(to)}`}월분`);
 
 function syncBar(p) {
   const fill = h('i');

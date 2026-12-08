@@ -184,10 +184,11 @@ const addMonths = (iso: string, n: number) => {
 };
 const validIso = (s: unknown): s is string => typeof s === 'string' && ISO.test(s) && Number(s.slice(8, 10)) <= lastDay(Number(s.slice(0, 4)), Number(s.slice(5, 7)));
 
-/** 화면 단위에 맞는 기간인가. 달 화면은 한 달 안, 분기 화면은 한 분기 안, 날짜 범위 화면은 3개월 이내(홈택스 안내). */
+/** 화면 단위에 맞는 기간인가. 달 화면은 한 달 안, 분기 화면은 한 분기 안, 날짜 범위 화면은 3개월 이내(홈택스 안내), 기간 없는 목록은 하루. */
 export function periodFits(unit: ScreenSpec['unit'], from: string, to: string): boolean {
   if (!validIso(from) || !validIso(to) || from > to) return false;
   if (unit === 'month') return from.slice(0, 7) === to.slice(0, 7);
+  if (unit === 'snapshot') return from === to;
   if (unit === 'quarter') return from.slice(0, 4) === to.slice(0, 4) && Math.floor((Number(from.slice(5, 7)) - 1) / 3) === Math.floor((Number(to.slice(5, 7)) - 1) / 3);
   return to < addMonths(from, 3);
 }
@@ -209,6 +210,9 @@ const bizNo = (s: string) => {
   const d = s.replace(/[^0-9]/g, '');
   return d.length === 10 ? d : '';
 };
+
+/** 거래처 목록의 등록번호 구분(dmnrTxprDscmNoClCd) 중 사업자등록번호. 다른 구분(주민등록번호 등)의 번호는 금고 밖으로 넘기지 않는다. */
+const BIZ_REG_NO_KIND = '01';
 
 type Cells = Record<string, string>;
 type Mapped = { ok: true; rows: Json[] } | { ok: false; reason: string };
@@ -255,6 +259,16 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
         day, approvalNo, amount, supply, tax, canceled: r.trsClNm === '취소거래',
         ...(screen === 'cash_receipt_out' ? { cpBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cpName: r.mrntTxprNm ?? '', deductible: r.prhTxamtDdcClNm === '공제' } : {}),
       });
+    }
+    return { ok: true, rows: out };
+  }
+  if (screen === 'partner_list') {
+    for (const r of grids[0] ?? []) {
+      const business = r.dmnrTxprDscmNoClCd === BIZ_REG_NO_KIND;
+      const no = business ? bizNo(r.txprDscmNoEncCntn ?? '') : '';
+      const name = (r.tnmNm ?? '').trim();
+      if ((business && !no) || !name) return bad;
+      out.push({ bizNo: no, name, rep: r.rprsFnm ?? '', address: r.pfbAdr ?? '', email: r.mchrgEmlAdr ?? '' });
     }
     return { ok: true, rows: out };
   }
@@ -406,21 +420,24 @@ export class ReportReader {
     if (this.blocking(alerts, screen, 'open')) return { ok: false, reason: 'portal_alert' };
     if (!ready?.ready) return { ok: false, reason: 'screen_not_found' };
     // 2. 기간을 고른다(탭이나 라디오 → 칸)
-    const prep = await this.ev<{ ok: boolean; reason?: string; ids?: string[] }>(sid, PERIOD_PREP_SCRIPT, { spec: spec.period });
-    if (!prep?.ok || !prep.ids) return { ok: false, reason: prep?.reason === 'period_missing' ? 'period_missing' : 'screen_lost' };
-    const fields = await this.until<{ ok: boolean; ready: boolean }>(sid, READY_SCRIPT, { ids: prep.ids, quiet }, (v) => v.ready);
-    if (!fields?.ready) return { ok: false, reason: 'period_missing' };
-    const set = await this.ev<{ ok: boolean; reason?: string }>(sid, PERIOD_SET_SCRIPT, { spec: spec.period, period: { from, to } });
-    if (!set?.ok) return { ok: false, reason: set?.reason === 'period_not_set' ? 'period_not_set' : 'screen_lost' };
-    // 칸을 바꾸며 나간 요청이 끝나고도 기간이 그대로인지 보고 조회한다. 조회 뒤에도 보아, 다른 기간의 표를 이 기간 것으로 받지 않는다.
-    const settled = await this.until<{ ok: boolean; ready: boolean }>(sid, READY_SCRIPT, { ids: prep.ids, quiet }, (v) => v.ready);
-    if (!settled?.ready) return { ok: false, reason: 'period_missing' };
-    const kept = () => this.ev<{ ok: boolean }>(sid, PERIOD_SET_SCRIPT, { spec: spec.period, period: { from, to }, check: true });
-    if (!(await kept())?.ok) return { ok: false, reason: 'period_not_set' };
+    const period = spec.period;
+    const kept = async () => period.kind === 'none' || !!(await this.ev<{ ok: boolean }>(sid, PERIOD_SET_SCRIPT, { spec: period, period: { from, to }, check: true }))?.ok;
+    if (period.kind !== 'none') {
+      const prep = await this.ev<{ ok: boolean; reason?: string; ids?: string[] }>(sid, PERIOD_PREP_SCRIPT, { spec: period });
+      if (!prep?.ok || !prep.ids) return { ok: false, reason: prep?.reason === 'period_missing' ? 'period_missing' : 'screen_lost' };
+      const fields = await this.until<{ ok: boolean; ready: boolean }>(sid, READY_SCRIPT, { ids: prep.ids, quiet }, (v) => v.ready);
+      if (!fields?.ready) return { ok: false, reason: 'period_missing' };
+      const set = await this.ev<{ ok: boolean; reason?: string }>(sid, PERIOD_SET_SCRIPT, { spec: period, period: { from, to } });
+      if (!set?.ok) return { ok: false, reason: set?.reason === 'period_not_set' ? 'period_not_set' : 'screen_lost' };
+      // 칸을 바꾸며 나간 요청이 끝나고도 기간이 그대로인지 보고 조회한다. 조회 뒤에도 보아, 다른 기간의 표를 이 기간 것으로 받지 않는다.
+      const settled = await this.until<{ ok: boolean; ready: boolean }>(sid, READY_SCRIPT, { ids: prep.ids, quiet }, (v) => v.ready);
+      if (!settled?.ready) return { ok: false, reason: 'period_missing' };
+      if (!(await kept())) return { ok: false, reason: 'period_not_set' };
+    }
     // 3. 조회
     const s = await this.searchOnce(sid, screen, spec, spec.search);
     if (!s.ok) return s;
-    if (!(await kept())?.ok) return { ok: false, reason: 'period_not_set' };
+    if (!(await kept())) return { ok: false, reason: 'period_not_set' };
     // 4. 쪽을 넘기며 읽는다
     const grids: Cells[][] = spec.grids.map(() => []);
     let total: number | null = null;
