@@ -1,4 +1,6 @@
 
+import { bigWon } from '@sax/remote';
+
 export type BoardKind = 'invoice' | 'receipt' | 'accountant' | 'expiring' | 'unpaid' | 'deposits';
 export const BOARD_KINDS: ReadonlyArray<{ kind: BoardKind; title: string }> = [
   { kind: 'invoice', title: '발급할 세금계산서' },
@@ -20,7 +22,7 @@ export interface BoardItem {
   detail: string;
   due: string | null;
   showDue: boolean;
-  tone: 'attention' | 'progress' | null;
+  tone: 'attention' | 'late' | 'progress' | null;
   target: BoardTarget;
 }
 
@@ -103,7 +105,7 @@ export function daysBetween(a: string, b: string): number {
   const y = parse(b);
   return Math.round((Date.UTC(y.y, y.m - 1, y.day) - Date.UTC(x.y, x.m - 1, x.day)) / 86_400_000);
 }
-const won = (n: number) => `${n.toLocaleString('en-US')}원`;
+const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 
 export function invoiceSortDue(month: string): string {
   return dayOf(addMonths(month, 1), 10);
@@ -126,8 +128,8 @@ export function buildBoard(input: BoardInput): Board {
   for (const x of input.issued) if (monthOf(x.date) === lastMonth && (!prev.has(x.who) || prev.get(x.who)!.date < x.date)) prev.set(x.who, x);
   for (const x of [...prev.values()].sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who))) {
     if (thisMonth.has(x.who) || busy.has(x.who)) continue;
-    const detail = `지난달 ${Number(x.date.slice(5, 7))}월 ${Number(x.date.slice(8))}일${x.total !== null ? `, ${won(x.total)}` : ''}, 이번 달은 아직이에요`;
-    items.push({ id: `cp:${x.who}`, kind: 'invoice', label: x.who, detail, due: invoiceDue, showDue: false, tone: null, target: { to: 'compose', text: `${x.who}에 지난달처럼 세금계산서 끊어 줘` } });
+    const detail = `지난달 ${md(x.date)}${x.total !== null ? `, ${bigWon(x.total)}` : ''}, 이번 달은 아직이에요`;
+    items.push({ id: `cp:${x.who}`, kind: 'invoice', label: x.who, detail, due: invoiceDue, showDue: false, tone: null, target: { to: 'compose', text: `${x.who}에 지난달처럼 세금계산서 발급해 줘` } });
   }
 
   const reminder = dayOf(month, input.reminderDay);
@@ -159,7 +161,7 @@ export function buildBoard(input: BoardInput): Board {
     if (!d.expiresOn) continue;
     const left = daysBetween(input.today, d.expiresOn);
     if (left > EXPIRING_WITHIN_DAYS) continue;
-    items.push({ id: `doc:${d.id}`, kind: 'expiring', label: d.name, detail: left < 0 ? '만료됐어요. 다시 발급' : `만료 ${d.expiresOn}`, due: d.expiresOn, showDue: true, tone: d.needsUser || left <= 7 ? 'attention' : null, target: { to: 'doc', id: d.id } });
+    items.push({ id: `doc:${d.id}`, kind: 'expiring', label: d.name, detail: left < 0 ? '만료됐어요. 다시 발급' : `${md(d.expiresOn)} 만료`, due: d.expiresOn, showDue: true, tone: d.needsUser || left <= 7 ? 'attention' : null, target: { to: 'doc', id: d.id } });
   }
 
   const soon = (x: BoardItem) => x.kind === 'expiring' && !!x.due && daysBetween(input.today, x.due) <= 7;

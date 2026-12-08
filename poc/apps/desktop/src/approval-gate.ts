@@ -313,8 +313,8 @@ export type BarColors = Record<(typeof BAR_COLOR_KEYS)[number], string>;
 export type BarPalette = { light: BarColors; dark: BarColors };
 
 export const BAR_PALETTE_DEFAULT: BarPalette = {
-  light: { accent: '#0064D4', 'on-accent': '#FFFFFF', 'accent-soft': '#EBF3FD', ink: '#111112', 'ink-2': '#4B4D4F', 'ink-3': '#686A6E', surface: '#FCFCFC', 'surface-tint': '#F3F4F5', canvas: '#FCFCFC', 'line-strong': '#8F9296', attention: '#8A5A0B', 'attention-soft': '#FBF3E4', danger: '#D92D20', 'focus-ring': '#0064D4' },
-  dark: { accent: '#4B93FF', 'on-accent': '#0B1226', 'accent-soft': '#17263D', ink: '#F3F4F5', 'ink-2': '#C4C6C9', 'ink-3': '#989B9E', surface: '#181819', 'surface-tint': '#232425', canvas: '#181819', 'line-strong': '#76797D', attention: '#E0AE55', 'attention-soft': '#2E2410', danger: '#FF6B5E', 'focus-ring': '#4B93FF' },
+  light: { accent: '#0064D4', 'on-accent': '#FFFFFF', 'accent-soft': '#EBF3FD', ink: '#111112', 'ink-2': '#4B4D4F', 'ink-3': '#686A6E', surface: '#FCFCFC', 'surface-tint': '#F3F4F5', canvas: '#FCFCFC', 'line-strong': '#8F9296', attention: '#8A5A0B', 'attention-soft': '#FBF3E4', danger: '#D92D20', 'focus-ring': '#111112' },
+  dark: { accent: '#4B93FF', 'on-accent': '#0B1226', 'accent-soft': '#17263D', ink: '#F3F4F5', 'ink-2': '#C4C6C9', 'ink-3': '#989B9E', surface: '#181819', 'surface-tint': '#232425', canvas: '#181819', 'line-strong': '#76797D', attention: '#E0AE55', 'attention-soft': '#2E2410', danger: '#FF6B5E', 'focus-ring': '#F3F4F5' },
 };
 
 const CONTRAST_PAIRS = [

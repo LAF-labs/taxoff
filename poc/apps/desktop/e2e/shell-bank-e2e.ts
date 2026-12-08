@@ -80,7 +80,7 @@ async function flow() {
   gesture();
   await sleep(30);
   await click('[data-act="bank-invoices"]');
-  await click('[data-bank-tab="unpaid"]').catch(() => {});
+  await click('[data-view="bank"] .pg-back').catch(() => {});
   check('발급목록만 있고 거래내역이 없으면 2건 모두 "입금 확인 전"(못 받음이라고 하지 않는다)', await until('unknown', async () => (await count('.bank-items [data-bank-row][data-bank-status="unknown"]')) === 2 && (await text('.bank-items [data-bank-row]')).split('입금 확인 전').length === 3), await text('.bank-items [data-bank-row]'));
   await shot('01-unknown-status');
 
@@ -129,7 +129,7 @@ async function flow() {
   check('상세를 열어도 목록 줄이 모두 보인다(줄 가운데 점이 그 줄)', hits.length >= 2 && hits.every((x) => x.hit === x.row), hits);
   await shot('02-detail-1280x860');
   await click('[data-act="bank-detach"]');
-  await click('[data-bank-tab="unpaid"]');
+  await click('[data-view="bank"] .pg-back');
   check('[연결 끊기] → b 건이 못 받은 돈으로', await until('detached', async () => (await text('[data-bank-row]')).includes(b.name)));
   await click('[data-act="bank-undo"]');
   check('[되돌리기] → 다시 받은 돈', await until('undone', async () => !(await text('[data-bank-row]')).includes(b.name)));

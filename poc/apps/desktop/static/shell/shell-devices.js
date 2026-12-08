@@ -253,7 +253,7 @@ export function createDevices(ctx) {
     if (s.busy || (!s.confirm && !s.pxConfirm)) return false;
     const back = s.pxConfirm ? `[data-device="${s.pxConfirm}"] [data-act=px-off-open]` : s.confirm === 'self' ? '[data-act=device-leave-open]' : s.confirm === 'signout' ? '[data-act=account-signout]' : `[data-device="${s.confirm}"] [data-act=device-unlink-open]`;
     set({ confirm: null, pxConfirm: null });
-    document.querySelector(back)?.focus();
+    document.querySelector(back)?.focus({ focusVisible: false });
     return true;
   }
 
