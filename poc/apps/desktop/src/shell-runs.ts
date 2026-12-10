@@ -1648,7 +1648,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.gateOpened(r, req);
   }
 
-  private gateOpened(r: RunView, req: GateRequest, note = '아래 승인 카드에서 [승인하고 발급]을 눌러 주세요'): void {
+  private gateOpened(r: RunView, req: GateRequest, note = '승인 카드에서 [승인하고 발급]을 눌러 주세요'): void {
     r.confirmed = true;
     r.action = actionText(req);
     this.to(r, 'waiting');
