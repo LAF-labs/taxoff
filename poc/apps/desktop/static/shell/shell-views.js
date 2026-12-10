@@ -965,7 +965,7 @@ export function batchCard(runs, act) {
   );
 }
 
-const DONE_MAIL_TEXT = { sent: '보냈어요', none: '보내지 않았어요' };
+export const DONE_MAIL_TEXT = { sent: '보냈어요', none: '보내지 않았어요' };
 
 const mailState = (run) => (run.result.mailTo ? 'sent' : 'none');
 
@@ -1002,9 +1002,6 @@ export function runPanel(run, act) {
         ['내 사업장', act.supplier()],
         ['거래처', run.counterparty.name],
         ['사업자번호', fmtBiz(run.counterparty.bizNo), { mono: true }],
-        st === 'draft' && !run.amend ? ['부가세', run.vat === 'separate' ? '별도' : '포함'] : null,
-        ['공급가액', won(run.supply)],
-        ['부가세', won(run.tax)],
         ['품목', run.item || null],
         ['작성일', dayText(run.writeDate)],
         ['받는 이메일', run.email.value],

@@ -412,9 +412,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const remaining = own?.unpaidTotal ?? 0;
     const overdue = own?.overdueTotal ?? 0;
     const unsure = own?.unconfirmedCount ?? 0;
+    const got = monthGot(sd, today.slice(0, 7));
     return pageHero(
       remaining > 0 ? `${won(remaining)} 남았어요` : unsure > 0 ? `${sd.pay ? '낼 돈' : '받을 돈'} ${unsure}건, 입금 확인 전` : sd.allDone.replace(/\.$/, ''),
-      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'late'] : null, [`이번 달 ${sd.doneWord}`, won(monthGot(sd, today.slice(0, 7)))]].filter(Boolean),
+      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'late'] : null, sum?.hasAccounts || got ? [`이번 달 ${sd.doneWord}`, won(got)] : null].filter(Boolean),
       ...sourceActs(),
     );
   }

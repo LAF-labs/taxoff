@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack } from './shell-views.js';
+import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1767,7 +1767,7 @@ function docDetail(e) {
       ? [
           ['작성일', mdKo(e.on)],
           ['승인번호', x?.approvalNo, { mono: true }],
-          ['받는 곳 메일', x?.mail ? MAIL_TEXT[x.mail] : null, {}],
+          ['받는 이메일', x?.mail ? DONE_MAIL_TEXT[x.mail] : null, {}],
         ]
       : [
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
@@ -1965,7 +1965,7 @@ function cpCard(c, due) {
               ['공급가액', x.supply != null ? bigWon(x.supply) : null],
               ['부가세', x.tax != null ? bigWon(x.tax) : null],
               ['승인번호', x.approvalNo],
-              ['받는 곳 메일', runOf(x)?.mail ? MAIL_TEXT[runOf(x).mail] : null],
+              ['받는 이메일', runOf(x)?.mail ? DONE_MAIL_TEXT[runOf(x).mail] : null],
             ]),
             docOf(x) ? btn('열기', () => act.openDoc(docOf(x)), 'sx-btn-text', { 'data-act': 'cp-issued-open' }) : null,
           )
@@ -2447,7 +2447,7 @@ function deletionRow() {
       { class: 'sx-card', 'data-account-delete': 'confirm' },
       h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '정말 탈퇴할까요?')),
       meta('구독이 바로 해지되고, 7일 뒤 서버의 계정 정보(이메일/기기/결제 참조)가 지워져요. 7일 안에는 취소할 수 있어요.'),
-      meta('이 Mac에 있는 사업장/거래처/발급 기록은 앱을 지우기 전까지 그대로 남아요.'),
+      meta('이 PC에 있는 사업장/거래처/발급 기록은 앱을 지우기 전까지 그대로 남아요.'),
       h('div', { class: 'sx-actions' }, btn('탈퇴하기', () => deletionAct('account.delete'), 'sx-btn-primary', { 'data-act': 'account-delete' }), btn('그만두기', () => ((state.deletion = { ...d, confirm: false }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-back' })),
     );
   return h('p', { class: 'onb-links', 'data-account-delete': 'none' }, btn('탈퇴', () => ((state.deletion = { ...d, confirm: true }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-open' }));

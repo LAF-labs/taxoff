@@ -2,7 +2,7 @@
 // 값은 main이 엔진 리포트 조회(db.query.bank.report)로 준 것을 그대로 그린다. 합계와 판정은 엔진 몫이다.
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
-import { bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
+import { atText, bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
 import { selectInput, textInput } from './fields.js';
 import { actions, listModal, modal } from './shell-ui.js';
 import { simpleApp, simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
@@ -77,13 +77,6 @@ const shift = (month, d) => {
   const [y, m] = month.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1 + d, 1));
   return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`;
-};
-/** 받은 시각: 오늘이면 "오늘 11:20", 아니면 "11월 27일 11:20" */
-const updatedText = (at) => {
-  const t = new Date(at);
-  const now = new Date();
-  const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-  return t.toDateString() === now.toDateString() ? `오늘 ${hm}` : `${t.getMonth() + 1}월 ${t.getDate()}일 ${hm}`;
 };
 const dayDiff = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const md = (iso) => `${monthNo(iso)}월 ${Number(iso.slice(8, 10))}일`;
@@ -379,7 +372,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
         ? h(
             'span',
             { class: 'rp-updated', 'data-report-updated': '' },
-            `${updatedText(d.hometaxAt)} 기준`,
+            `${atText(d.hometaxAt)} 기준`,
             s.sync ? null : h('button', { type: 'button', class: 'rp-refresh', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled: s.syncing ? true : null, onclick: syncNow }, icon('refresh')),
           )
         : null,
@@ -906,7 +899,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
           h(
             'ol',
             { class: 'rp-steps' },
-            ...(s.needPassword ? [['lock', '인증서 비밀번호 저장', '앱이 대신 홈택스에 들어가요. 이 Mac 금고에만 둬요', 'turn'], ...STEPS.slice(0, 2)] : STEPS).map(([ic, title, sub, tone]) =>
+            ...(s.needPassword ? [['lock', '인증서 비밀번호 저장', '앱이 대신 홈택스에 들어가요. 이 PC 금고에만 둬요', 'turn'], ...STEPS.slice(0, 2)] : STEPS).map(([ic, title, sub, tone]) =>
               h('li', {}, h('span', { class: `rp-step-ic${tone ? ` is-${tone}` : ''}` }, icon(ic)), h('span', {}, h('b', {}, title), h('br'), sub)),
             ),
           ),
