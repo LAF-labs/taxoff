@@ -109,6 +109,12 @@ const won = (v: unknown): number | null => {
   if (!/^-?\d{1,15}$/.test(s)) return null;
   return Number(s);
 };
+const movedWon = (v: unknown): number => {
+  if (str(v, 40) === '') return 0;
+  const n = won(v);
+  if (n === null) throw new CodefError('bad_response');
+  return n;
+};
 
 export class CodefClient {
   private readonly egress: Pick<Egress, 'toGateway' | 'toCodef'>;
@@ -248,8 +254,8 @@ export class CodefClient {
       txns.push({
         date: str(t.resAccountTrDate, 8),
         time: str(t.resAccountTrTime, 6),
-        out: won(t.resAccountOut) ?? 0,
-        in: won(t.resAccountIn) ?? 0,
+        out: movedWon(t.resAccountOut),
+        in: movedWon(t.resAccountIn),
         balance: won(t.resAfterTranBalance),
         desc1: str(t.resAccountDesc1, 120),
         desc2: str(t.resAccountDesc2, 120),

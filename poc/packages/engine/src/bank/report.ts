@@ -1,4 +1,4 @@
-import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
+import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
 import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 
 /**
@@ -422,9 +422,9 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
   };
 }
 
-const bankThrough = (accounts: CashFlowSnapshot['balance']['accounts'], to: string): string | null => {
-  if (!accounts.length || accounts.some((x) => !x.day)) return null;
-  const first = accounts.map((x) => x.day!).sort()[0]!;
+const bankThrough = (accounts: CfAccount[], to: string): string | null => {
+  if (!accounts.length || accounts.some((x) => !x.coverTo)) return null;
+  const first = accounts.map((x) => x.coverTo!).sort()[0]!;
   return first < to ? first : to;
 };
 
@@ -590,7 +590,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },
     bankLines,
     balance,
-    through: { bank: bankThrough(balance.accounts, to), hometax: hometaxDay },
+    through: { bank: bankThrough(input.accounts, to), hometax: hometaxDay },
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now, totals),
