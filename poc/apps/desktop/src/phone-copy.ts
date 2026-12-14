@@ -120,10 +120,12 @@ export interface BankSummaryLike {
   hasAccounts: boolean;
   unpaidCount: number;
   unpaidTotal: number;
+  unconfirmedCount?: number;
+  unconfirmedTotal?: number;
   overdueCount: number;
   overdueTotal: number;
   reviewCount: number;
-  payable: { unpaidCount: number; unpaidTotal: number; overdueCount: number; overdueTotal: number; dueSoonCount: number; dueSoonTotal: number; reviewCount: number };
+  payable: { unpaidCount: number; unpaidTotal: number; unconfirmedCount?: number; unconfirmedTotal?: number; overdueCount: number; overdueTotal: number; dueSoonCount: number; dueSoonTotal: number; reviewCount: number };
 }
 
 export interface CashFlowLike {
@@ -156,7 +158,7 @@ export function alertOf(a: CashFlowLike['alerts'][number]): NonNullable<CopyCash
   }
 }
 
-export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number): PhoneCopyBody['money'] {
+export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number, unconfirmed = false): PhoneCopyBody['money'] {
   const soon = (recv ?? []).filter((r) => !r.overdue && r.dueIn !== null && r.dueIn >= 0 && r.dueIn <= 7);
   const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide => ({
     unpaidCount: count(x.unpaidCount),
@@ -166,6 +168,7 @@ export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: rea
     dueSoonCount: count(x.dueSoonCount),
     dueSoonTotal: won(x.dueSoonTotal) ?? 0,
     reviewCount: count(x.reviewCount),
+    ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: won(x.unconfirmedTotal) ?? 0 } : {}),
   });
   const money: NonNullable<PhoneCopyBody['money']> = {
     asOf: now,
@@ -318,6 +321,8 @@ interface PhoneCopySource {
   reportV2?: boolean;
   reportV3?: boolean;
   reportV4?: boolean;
+  /** money.v2 폰에만 입금 확인 전 건수와 금액을 싣는다 */
+  moneyV2?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
   vatDefault?: () => 'separate' | 'included';
   /** 폰 PDF 머리에 쓰는 사업장 이름과 번호 */
@@ -344,7 +349,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
     const o = (await src.bank('db.query.bank.overview')) as OverviewLike;
     if (o?.summary?.payable && Array.isArray(o.unpaid) && Array.isArray(o.accounts)) {
       const cf = o.accounts.length ? ((await src.bank('db.query.bank.cashflow').catch(() => null)) as CashFlowLike | null) : null;
-      body.money = copyMoney(o.summary, cf, o.unpaid, o.accounts.length, now);
+      body.money = copyMoney(o.summary, cf, o.unpaid, o.accounts.length, now, !!src.moneyV2);
     }
 
   } catch {
