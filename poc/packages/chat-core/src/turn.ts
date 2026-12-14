@@ -83,6 +83,22 @@ export function routeAnswersOf(decisions: unknown): Record<string, RouteAnswer> 
   return out;
 }
 
+export type ReplayKind = 'reasoning' | 'call' | 'output';
+
+export function replayRounds<T>(replay: readonly T[], kindOf: (entry: T) => ReplayKind): number {
+  let rounds = 0;
+  let open = true;
+  for (const entry of replay) {
+    const kind = kindOf(entry);
+    if (kind === 'output') open = true;
+    else if (kind === 'call' && open) {
+      rounds++;
+      open = false;
+    }
+  }
+  return rounds;
+}
+
 export type TurnEndStatus = 'completed' | 'failed' | 'cancelled';
 /** 확률 구간(값을 그대로 남기지 않는다) */
 export type ProbBand = 'gte90' | 'gte80' | 'lt80';

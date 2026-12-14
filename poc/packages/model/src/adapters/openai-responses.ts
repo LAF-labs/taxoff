@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
+import { replayRounds } from '@sax/chat-core';
 import { GatewayError, ModelGuardError, isRespondResponse, type Egress, type GatewayRespondBody } from '@sax/net';
 import type { GatewayTaggedItem, RedactedReplayItem, RespondRequest, RespondResult, ToolCall } from '../contract.ts';
 import { ZERO_USAGE } from '../contract.ts';
@@ -78,7 +79,7 @@ export class OpenAIResponsesAdapter {
   async respond(t: ToolsetDef, req: RespondRequest): Promise<RespondResult> {
     const fail = (reason: string): RespondResult => ({ status: 'incomplete', toolCalls: [], replay: [], usage: ZERO_USAGE, reason });
     if (t.id !== req.toolset) return fail('toolset_mismatch');
-    const turns = req.replay.filter((r) => r.kind === 'model_output' && (r.item.item as { type?: string }).type !== 'reasoning').length;
+    const turns = replayRounds(req.replay, (r) => (r.kind !== 'model_output' ? 'output' : (r.item.item as { type?: string }).type === 'reasoning' ? 'reasoning' : 'call'));
     if (turns >= t.maxTurns) return fail('turn_limit');
     const viaGateway = this.opts.transport === 'gateway';
     if (!viaGateway) for (const r of req.replay) if (r.kind === 'model_output' && r.item.tag !== this.tag(req.runToken, r.item.item)) return fail('replay_tag_mismatch');

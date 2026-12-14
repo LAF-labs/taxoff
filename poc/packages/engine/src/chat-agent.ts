@@ -15,6 +15,7 @@ import {
   SLOT_FIELDS,
   SLOT_MONEY_PATHS,
   gatewayRunToken,
+  replayRounds,
   slotPattern,
   type AgentAsk,
   type AgentReplyKind,
@@ -312,7 +313,7 @@ const CARD_RESULT_SCHEMA = {
 };
 const validOutputs: ValidateFunction = ajv.compile({
   type: 'array',
-  maxItems: CHAT_AGENT.maxTurns,
+  maxItems: REPLAY_MAX + MANY_MAX,
   items: { type: 'object', additionalProperties: false, required: ['callId', 'output'], properties: { callId: { type: 'string', maxLength: 128 }, output: TOOL_OUTPUT_SCHEMA, card: CARD_RESULT_SCHEMA } },
 });
 const validFrame: ValidateFunction = ajv.compile({
@@ -612,7 +613,7 @@ export class ChatAgent {
         turn.replay.push({ kind: 'function_call_output', callId: said.callId, output: s.red.apply(JSON.stringify({ ref: null, status: 'not_looked_up', fields: null, needs: null } satisfies ToolOutput), { frame: 'none' }).redacted });
         continue;
       }
-      const turns = turn.replay.filter((x) => x.kind === 'model_output' && (x.item.item as { type?: string }).type !== 'reasoning').length;
+      const turns = replayRounds(turn.replay, (x) => (x.kind !== 'model_output' ? 'output' : (x.item.item as { type?: string }).type === 'reasoning' ? 'reasoning' : 'call'));
       const key = (c: ToolCall) => `${c.name}:${JSON.stringify(c.arguments)}`;
       const repeat = tc.find((c) => turn.done.has(key(c)));
       if (repeat) return this.finish(s, this.settle(s, turn, turn.done.get(key(repeat))!, false));
