@@ -1141,7 +1141,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const WARM_GAP_MS = 30 * 60_000;
   const WARM_PER_DAY = 4;
-  let warming: Promise<void> | null = null;
+  let warm: { runId: string; stopping: boolean; ended: Promise<void> } | null = null;
   const warmed = { at: 0, day: '', n: 0 };
   /**
    * 미리 로그인: 인증서 비밀번호를 기억하고 있을 때만, 쉬는 동안 홈택스에 로그인해 발급 화면까지 가 둔다(대표 결정 2026-11-23).
@@ -1149,7 +1149,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
    */
   const warmLogin = async (why: string): Promise<void> => {
     if (hometaxYielded) return;
-    if (fixture || !eb || warming || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert) return;
+    if (fixture || !eb || warm || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert) return;
     if (setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing()) return;
     if (runs.anyActive() || reverifying || screenLocked || reportSync?.running) return;
     const now = Date.now();
@@ -1157,30 +1157,47 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (warmed.day !== day) Object.assign(warmed, { day, n: 0 });
     if (now - warmed.at < WARM_GAP_MS || warmed.n >= WARM_PER_DAY) return;
     if (!(await certMemory.has())) return;
-    if (runs.anyActive() || warming) return;
+    if (runs.anyActive() || warm) return;
     Object.assign(warmed, { at: now, n: warmed.n + 1 });
     const runId = `warm-${now.toString(36)}`;
-    warming = new Promise<void>((resolve) => {
+    let capped = false;
+    const ended = new Promise<void>((resolve) => {
       const done = (result: string) => {
         clearTimeout(cap);
         host.removeListener('run', on);
+        host.removeListener('exit', gone);
         void host.control('run.end', { runId }).catch(() => {});
-        warming = null;
+        warm = null;
         if (result !== 'warm.ready') warmed.at = 0;
         else hometaxHeld = true;
         log.event('main.warm_login', { why, result: result.slice(0, 60) });
         resolve();
       };
-      const cap = setTimeout(() => done('timeout'), 120_000);
+      const cap = setTimeout(() => {
+        capped = true;
+        void host.rpc('run.stop', { runId }).catch(() => {});
+      }, 120_000);
       const on = (e: { type?: string; runId?: string; status?: string; code?: string }) => {
-        if (e.runId === runId && e.type === 'end') done(e.code ?? e.status ?? 'end');
+        if (e.runId === runId && e.type === 'end') done(capped ? 'timeout' : (e.code ?? e.status ?? 'end'));
+      };
+      const gone = (who: string) => {
+        if (who === 'engine') done('engine_exit');
       };
       host.on('run', on);
+      host.on('exit', gone);
       host
         .control('run.begin', { runId, trigger: 'local' })
-        .then(() => host.rpc('run.warm', { runId }))
+        .then(() => (warm?.stopping ? done('yielded') : host.rpc('run.warm', { runId })))
         .catch((e: Error) => done(String(e?.message ?? 'failed')));
     });
+    warm = { runId, stopping: false, ended };
+  };
+  const stopWarm = async (): Promise<void> => {
+    const w = warm;
+    if (!w) return;
+    w.stopping = true;
+    await host.rpc('run.stop', { runId: w.runId }).catch(() => {});
+    await w.ended;
   };
   let prewarmDay = '';
   const prewarmForm = async (why: string) => {
@@ -1440,9 +1457,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     await waitReverify();
     await registryFresh();
     await waitReverify();
-    if (warming) {
+    if (warm) {
       runs.say(id, WARM_WAIT_NOTE);
-      await warming;
+      await stopWarm();
       runs.unsay(id, WARM_WAIT_NOTE);
     }
     // 뒤에서 도는 리포트 받기는 사람이 시작한 일에 자리를 비켜 준다(안 그러면 엔진이 busy로 거절한다, 2026-11-26 대표 지적)
@@ -2147,8 +2164,15 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     rpc: (m, p) => host.rpc(m, p),
     control: (m, p) => host.control(m, p),
     onRun: (cb) => {
+      const gone = (who: string) => {
+        if (who === 'engine') cb({ type: 'end', status: 'failed', code: 'engine_exit' });
+      };
       host.on('run', cb);
-      return () => host.removeListener('run', cb);
+      host.on('exit', gone);
+      return () => {
+        host.removeListener('run', cb);
+        host.removeListener('exit', gone);
+      };
     },
     profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
     // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
@@ -2157,7 +2181,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (profiles().business.auth === SIGN_LABEL.simple_auth) return 'simple_auth';
       return (await certLoginReady()) ? 'ready' : 'not_ready';
     },
-    busy: () => runs.anyActive() || !!warming || !!reverifying || screenLocked,
+    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
     remember: (value) => host.rpc('simpleAuth.save', { value }),
     log: (n, d) => log.event(n, d ?? {}),
@@ -2197,7 +2221,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let refreshing = false;
   const refreshTick = async (why: string) => {
     if (refreshing || !refreshList.length) return;
-    if (runs.anyActive() || warming || reverifying || screenLocked || reportSync?.running) return;
+    if (runs.anyActive() || warm || reverifying || screenLocked || reportSync?.running) return;
     refreshing = true;
     try {
       const next = nextToRun(await refreshNow());
