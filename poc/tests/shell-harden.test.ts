@@ -270,7 +270,7 @@ describe('D11 §4 IPC: 수신부 검사, 최상위 프레임, 사용자 동작 �
     const src = read(`${SRC}/shell-app.ts`);
     assert.ok(src.includes('new RateWindow(opts.preparePerMin ?? 6, 60_000)') && src.includes('new RateWindow(5, 60_000)'));
     assert.match(src, /const going = preparing\.get\(id\);\s*if \(going\) return going;/);
-    assert.match(src, /runs\.say\(id, WARM_WAIT_NOTE\);\s*await warming;/);
+    assert.match(src, /runs\.say\(id, WARM_WAIT_NOTE\);\s*await stopWarm\(\);/);
     assert.match(src, /'docs\.open': docsCall\(async \(p\) => \{\s*needGesture\(3_000\);\s*if \(!openRate\.take/);
   });
 

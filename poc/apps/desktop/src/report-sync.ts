@@ -50,7 +50,7 @@ export interface ReportSyncPorts {
   rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** 금고 control. */
   control(method: string, params: Record<string, unknown>): Promise<unknown>;
-  /** 엔진 실행 알림을 듣는다. 돌려준 함수로 끊는다. */
+  /** 엔진 실행 알림을 듣는다. 엔진이 꺼지면 runId 없는 end가 온다. 돌려준 함수로 끊는다. */
   onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number }) => void): () => void;
   profileId(): Promise<string | null>;
   /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다) */
@@ -226,14 +226,15 @@ export class ReportSync {
     try {
       // unlock 실행은 금고가 풀기 뒤 120초 안, 풀기 한 번에 한 번만 연다(unlock_expired면 이번 풀기로는 받지 않는다)
       await o.control('run.begin', why === 'unlock' ? { runId, trigger: 'unlock', playbook: REPORT_PLAYBOOK } : { runId, trigger: 'local' });
+      let capped = false;
       const ended = new Promise<{ status?: string; code?: string }>((resolve) => {
         const cap = setTimeout(() => {
+          capped = true;
           void o.rpc('run.stop', { runId }).catch(() => {});
-          resolve({ status: 'stopped', code: 'report.timeout' });
         }, REPORT_RUN_CAP_MS);
         cap.unref?.();
         off = o.onRun((e) => {
-          if (e.runId !== runId) return;
+          if (e.runId !== undefined && e.runId !== runId) return;
           if (e.type === 'handoff' && why === 'human' && e.code === SIMPLE_AUTH_TURN && !handedOff) return void this.#simpleTurn(runId);
           if (e.type === 'handoff' && !handedOff) {
             // 사람 손이 필요한 곳(간편인증 등)이다. 카드가 없어 아무도 답하지 못하니, 실행 자리를 잡고 기다리지 않고 멈춘다.
@@ -248,7 +249,7 @@ export class ReportSync {
           if (e.type !== 'end') return;
           if (e.status === 'success' || e.status === 'completed_with_issues') this.#proven();
           clearTimeout(cap);
-          resolve(e);
+          resolve(capped ? { status: 'stopped', code: 'report.timeout' } : e);
         });
       });
       this.#runId = runId;

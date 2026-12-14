@@ -28,7 +28,7 @@ describe('제품 모드: 견본 데이터 없음', () => {
     assert.match(src, /void registrySync\('boot'\);/);
     assert.match(src, /setInterval\(\(\) => void registrySync\('timer'\), REGISTRY_EVERY_MS\)/);
     assert.match(src, /const onResume = \(\) => \{[^}]*?\n\s*void registrySync\('resume'\);/);
-    assert.match(src, /await registryFresh\(\);\s*(?:\/\/[^\n]*\n\s*)*await waitReverify\(\);\s*if \(warming\) \{\s*runs\.say\(id, WARM_WAIT_NOTE\);\s*await warming;\s*runs\.unsay\(id, WARM_WAIT_NOTE\);\s*\}[\s\S]{0,400}?const r = await runs\.prepare\(id\);/);
+    assert.match(src, /await registryFresh\(\);\s*(?:\/\/[^\n]*\n\s*)*await waitReverify\(\);\s*if \(warm\) \{\s*runs\.say\(id, WARM_WAIT_NOTE\);\s*await stopWarm\(\);\s*runs\.unsay\(id, WARM_WAIT_NOTE\);\s*\}[\s\S]{0,400}?const r = await runs\.prepare\(id\);/);
     assert.match(src, /setTimeout\(r, 10_000\)/);
     assert.match(src, /clearInterval\(registryTimer\);/);
   });

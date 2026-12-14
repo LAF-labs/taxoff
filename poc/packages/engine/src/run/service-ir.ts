@@ -579,7 +579,7 @@ export class IrRun {
         page: {
           alertText: async () => {
             for (const l of [page.frameLocator(CERT_FRAME_CSS).first().locator(CERT_ALERT_MSG_CSS), page.locator(CERT_ALERT_MSG_CSS)]) {
-              const msg = l.first();
+              const msg = l.visible().first();
               if (await msg.isVisible().catch(() => false)) return await msg.innerText({ timeout: 1_000 }).catch(() => '');
             }
             return '';

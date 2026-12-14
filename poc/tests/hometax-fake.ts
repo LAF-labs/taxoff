@@ -789,7 +789,7 @@ ${REPORT_CLIENT}
 `;
 
 const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, browserFirst = false, pwType: 'password' | 'masked_text' = 'password') => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>인증서 선택창</title>
-<style>td.MLjqui-grid-cell-selected{background:#cde}#popup_alert{display:none}</style></head><body>
+<style>td.MLjqui-grid-cell-selected{background:#cde}#outside_alert,#popup_alert{display:none}</style></head><body>
 <div id="form1"><div id="selectCertContainer"><div id="ML_window" role="dialog"><div id="ML_container">
 <div id="ML_dp_01" class="ML_sub_tit">인증서 저장위치</div>
 <div class="MLstrSlide" id="MLstrSlide"><div class="ML_storage_area"><ul>
@@ -803,6 +803,7 @@ const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, brows
 <div id="ML_status_area" class="ML_status_area"><input type="${pwType === 'masked_text' ? 'text' : 'password'}" id="input_cert_pw" name="input_cert_pw" class="passwd_input"${pwType === 'masked_text' ? ' style="-webkit-text-security:disc" data-tk-kbdType="qwerty"' : ''} title="인증서 비밀번호 입력" placeholder="비밀번호를 입력하시오." autocomplete="off" value=""></div>
 <button type="button" id="btn_confirm_iframe">확인</button> <button type="button" id="btn_cancel">취소</button> <button type="button" id="btn_viewCert">인증서 보기</button>
 </div></div></div></div>
+<div id="outside_alert" class="ML_container_dialog"><div id="outside_alert_msg" class="ML_pw_dialog_txt">msg</div><button type="button">확인</button></div>
 <div id="popup_alert" class="ML_container_dialog"><div id="alert_msg" class="ML_pw_dialog_txt"></div><button type="button" id="btn_alert_confirm">확인</button></div>
 <script>
 const MAIN = ${JSON.stringify(main)};
