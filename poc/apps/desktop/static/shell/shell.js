@@ -2614,16 +2614,16 @@ const AUTH_ASK = {
   memory: ['인증서 비밀번호를 지울까요?', '다음 발급 때 한 번 다시 넣어요.', () => forgetCertMemory()],
 };
 
+const closeAuthAsk = () => ((state.authAsk = null), render());
 function authAskModal() {
   const ask = AUTH_ASK[state.authAsk];
   if (!ask) return null;
-  const close = () => ((state.authAsk = null), render());
   return modal({
     id: 'auth-ask',
     title: ask[0],
     body: [ask[1]],
-    acts: actions(btn('지우기', () => ((state.authAsk = null), void ask[2]()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'auth-ask-yes' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'auth-ask-back' })),
-    onClose: close,
+    acts: actions(btn('지우기', () => ((state.authAsk = null), void ask[2]()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'auth-ask-yes' }), btn('취소', closeAuthAsk, 'sx-btn-lg', { 'data-act': 'auth-ask-back' })),
+    onClose: closeAuthAsk,
     attrs: { 'data-auth-ask': state.authAsk },
   });
 }
@@ -3002,20 +3002,20 @@ function openSimple() {
 }
 
 const LAYERS = [
-  { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe },
+  { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
   { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock },
-  { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword },
-  { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin },
-  { id: 'pair', open: () => pairModalOpen(), show: showPair },
-  { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]') },
-  { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]') },
-  { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal },
-  { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]') },
-  { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]') },
-  { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]') },
-  { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]') },
-  { id: 'simple', open: openSimple, whenCovered: () => (state.simple = null), show: showSimple },
-  { id: 'feedback', open: () => feedback.modal(), show: mountOnce('[data-focus]') },
+  { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
+  { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
+  { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
+  { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'devices' ? devices.close() : closeAuthAsk()) },
+  { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
+  { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
+  { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
+  { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
+  { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
+  { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.certMenuToggle(null) },
+  { id: 'simple', open: openSimple, whenCovered: () => (state.simple = null), show: showSimple, dismiss: () => closeSimple() },
+  { id: 'feedback', open: () => feedback.modal(), show: mountOnce('[data-focus]'), dismiss: () => feedback.close() },
 ];
 
 let topLayer = null;
@@ -3399,22 +3399,7 @@ window.sax.onEvent((ev) => {
 });
 
 /** 떠 있는 창 닫기: Esc와 딤 바깥 누르기가 같은 길로 간다(대표 2026-11-23: 딤을 눌러도 닫히지 않았다) */
-function dismissModal() {
-  if (state.wipe) {
-    if (state.wipe.at === 'warn') WIPE_ACT.keep();
-  } else if (state.login) closeLogin();
-  else if ($('#modal [data-pair-modal]')) PAIR_ACT.cancel();
-  else if ($('#modal [data-device-confirm]')) devices.close();
-  else if (bulk.modalOpen()) bulk.close();
-  else if (state.view === 'report' && reportUi.modalOpen()) reportUi.close();
-  else if (state.view === 'bundle' && packUi.modalOpen()) packUi.close();
-  else if (state.updateAsk) closeUpdateAsk();
-  else if (state.amendMenu) act.amendMenuToggle(null);
-  else if (state.certMenu) act.certMenuToggle(null);
-  else if (state.simple) closeSimple();
-  else if (feedback.modal()) feedback.close();
-  else cancelPassword();
-}
+const dismissModal = () => topLayer?.dismiss?.();
 $('#modal').addEventListener('mousedown', (e) => {
   if (e.button === 0 && isModalBackdrop(e.target)) dismissModal();
 });
