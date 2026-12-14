@@ -254,7 +254,6 @@ export type ShellEvent =
   | { type: 'vat-default'; vat: 'separate' | 'included' }
   | { type: 'past'; past: unknown[] }
   | { type: 'board'; board: unknown }
-  | { type: 'onboarding'; onboarding: unknown }
   | { type: 'account'; account: unknown }
   | { type: 'lock'; lock: unknown }
   | { type: 'pair'; pair: unknown }
