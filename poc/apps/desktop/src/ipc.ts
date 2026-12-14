@@ -3,6 +3,7 @@ import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
+import { TOP_LAYERS } from './native-surfaces.ts';
 import { G24_DOCS } from './shell-model.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
@@ -46,6 +47,7 @@ type Simplify<T> = { [K in keyof T]: T[K] };
 export type ParamsOf<S> = Simplify<{ [K in RequiredKeys<S>]: ValueOf<S[K]> } & { [K in Exclude<keyof S, RequiredKeys<S>>]?: ValueOf<S[K]> }>;
 
 const ID = { t: 'string', max: 128, required: true } as const;
+const RECT = { t: 'object', fields: { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } } as const;
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },
@@ -96,9 +98,8 @@ export const SHELL_METHODS = {
     text: { t: 'string', max: 2000 },
     modifiers: { t: 'number' },
   },
-  'browser.slot': { none: { t: 'boolean' }, x: { t: 'number' }, y: { t: 'number' }, width: { t: 'number' }, height: { t: 'number' } },
   'browser.resize': { width: { t: 'number', required: true } },
-  'shell.view': { chat: { t: 'boolean', required: true } },
+  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT },
   'chrome.check': {},
   'security.check': {},
   'security.install': {},
@@ -161,7 +162,6 @@ export const SHELL_METHODS = {
   'lock.pin': {},
   'lock.pinCreate': {},
   'lock.pinGone': {},
-  'lock.pinAt': { x: { t: 'number', required: true }, y: { t: 'number', required: true }, w: { t: 'number', required: true }, h: { t: 'number', required: true } },
   'lock.now': {},
   'devices.list': {},
   'devices.unlink': { deviceId: { t: 'string', max: 36, required: true } },

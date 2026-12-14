@@ -73,7 +73,7 @@ body.browser-live.browser-embedded #panel > :not(.bp) { flex: 0 1 auto; max-heig
 /* 사람 차례·[브라우저] 크게: 홈택스 인증서 창(높이 600px 남짓)이 잘리지 않게 작업 내용을 접고 화면 칸이 패널 높이를 다 쓴다(진행은 대화 열 카드에 있다) */
 body.browser-big.browser-embedded #panel > :not(.bp) { display: none; }
 /* 실행 중이어도 패널을 닫았고 승인 대기가 아니면 패널 열을 비우지 않는다(레일 화면이 줄고 오른쪽이 비던 것).
-   패널이 닫히면 렌더러가 브라우저 자리(browser.slot)를 보내지 않아 main이 보기를 구석에 치운다. 승인 대기 중 예약(ADR-021)은 그대로다. */
+   패널이 닫히면 렌더러가 브라우저 자리(shell.surface의 slot)를 보내지 않아 main이 보기를 구석에 치운다. 승인 대기 중 예약(ADR-021)은 그대로다. */
 body.browser-live:not(.bar-active) .frame.panel-closed,
 body.browser-big:not(.bar-active) .frame.panel-closed,
 body.browser-live.browser-embedded:not(.bar-active) .frame.panel-closed { grid-template-columns: var(--l-rail) minmax(0, 1fr) 0; }
