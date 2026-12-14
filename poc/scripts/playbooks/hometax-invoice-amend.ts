@@ -10,7 +10,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.0';
+export const AMEND_VERSION = '1.1.2';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소(실측). 처음에는 메뉴를 눌러 들어가고, 이 주소는 발급 확인이 끝나지 않았을 때 다시 열 때만 쓴다. */

@@ -19,7 +19,7 @@ const service = keychainServiceFor(root);
 const log = new FileEventLog(paths.logs, 'vault');
 const human = new HumanSecretVault({ backend: keychainBackend({ service }), log });
 const vault = new Vault({ paths, log, keyStore: new OsKeyStore(service), human });
-if (process.platform === 'win32') void vault.warmDirChecks();
+if (process.platform === 'win32' && process.argv.includes('--external-chrome')) void vault.warmDirChecks();
 
 parentPort.on('message', (e) => {
   const data = e.data as { ports?: PortKind[]; bind?: unknown };

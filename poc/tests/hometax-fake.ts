@@ -48,6 +48,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   certNoticePopup: boolean;
   mainNotice: boolean;
   realLoginNav: boolean;
+  /** 인증서 창 [하드디스크/이동식] 드라이브 메뉴. 첫 항목에 인증서가 있다. 맥은 HardDisk, 한국어 Windows는 "로컬 디스크 (C:)"(1214b 실기기). */
+  drives: string[];
   maintenance: boolean;
   /** 일괄발급: 이 줄(1부터)의 공급받는자가 폐업이라 [일괄발급] 때 줄 확인창이 뜬다(취소하면 그 줄이 빠진다). */
   bulkClosedRow: number;
@@ -788,7 +790,7 @@ ${REPORT_CLIENT}
 })();
 `;
 
-const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, browserFirst = false, pwType: 'password' | 'masked_text' = 'password') => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>인증서 선택창</title>
+const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, browserFirst = false, pwType: 'password' | 'masked_text' = 'password', drives: string[] = ['HardDisk', 'Macintosh HD (0)']) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>인증서 선택창</title>
 <style>td.MLjqui-grid-cell-selected{background:#cde}#outside_alert,#popup_alert{display:none}</style></head><body>
 <div id="form1"><div id="selectCertContainer"><div id="ML_window" role="dialog"><div id="ML_container">
 <div id="ML_dp_01" class="ML_sub_tit">인증서 저장위치</div>
@@ -796,7 +798,7 @@ const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, brows
 <li class="ML_storage_browser on"><a href="#" id="stg_web_kftc" class="stg_01" title="브라우저 선택됨"><span>브라우저</span></a></li>
 <li class="ML_storage_hdd ins"><a href="#" class="stg_01" title="하드디스크/이동식"><span id="MSG_TS703">하드디스크 이동식</span></a></li>
 </ul></div></div>
-<div id="driver_div" class="drive_position pos_03" style="display:none"><ul id="sub_drv_list" class="drive_position_menu wdh_150"><li id="hdd_driver_0"><a href="#" class="wdh_150">HardDisk</a></li><li id="hdd_driver_1"><a href="#" class="wdh_150">Macintosh HD (0)</a></li></ul></div>
+<div id="driver_div" class="drive_position pos_03" style="display:none"><ul id="sub_drv_list" class="drive_position_menu wdh_150">${drives.map((d, i) => `<li id="hdd_driver_${i}"><a href="#" class="wdh_150">${d}</a></li>`).join('')}</ul></div>
 <div id="ML_dp_02" class="ML_sub_tit">사용할 인증서 선택</div>
 <div id="ML_certlist_area" class="ML_cert_list_area"><div id="dataTable" role="grid" align="left"><div role="columnheader">소유자</div><div role="columnheader">용도</div><div role="columnheader">발급자</div><div role="columnheader">만료일</div><table><tbody></tbody></table></div></div>
 <div id="ML_dp_04" class="ML_sub_tit">인증서 비밀번호 입력</div>
@@ -823,8 +825,7 @@ const pick = (n) => {
 const BROWSER_FIRST = ${JSON.stringify(browserFirst)} && mode === 'login';
 const empty = () => { document.querySelector('#dataTable tbody').innerHTML = '<tr><td>인증서 정보가 없습니다.</td></tr>'; };
 document.querySelector('li.ML_storage_hdd a').onclick = (e) => { e.preventDefault(); setTimeout(() => { $('driver_div').style.display = 'block'; }, 300); };
-$('hdd_driver_0').querySelector('a').onclick = (e) => { e.preventDefault(); $('driver_div').style.display = 'none'; setTimeout(draw, 300); };
-$('hdd_driver_1').querySelector('a').onclick = (e) => { e.preventDefault(); $('driver_div').style.display = 'none'; empty(); };
+document.querySelectorAll('#sub_drv_list a').forEach((a, n) => (a.onclick = (e) => { e.preventDefault(); $('driver_div').style.display = 'none'; n === 0 ? setTimeout(draw, 300) : empty(); }));
 function draw() {
   const tb = document.querySelector('#dataTable tbody');
   tb.innerHTML = CERTS.map((c, n) => '<tr data-key="' + n + '" role="row" id="row' + n + 'dataTable">' + [c.cn, c.policy, '가짜인증', '2027-01-01'].map((v) => '<td role="gridcell" class="MLjqui-cell">' + v + '</td>').join('') + '</tr>').join('');
@@ -851,7 +852,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
     renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
-    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
+    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
   };
@@ -903,7 +904,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, realLoginNav: knobs.realLoginNav, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today: kstToday(), loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
     }
-    if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType));
+    if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
       const ok = u.searchParams.get('pw') === (u.searchParams.get('mode') === 'sign' && knobs.signPassword ? knobs.signPassword : knobs.certPassword);
       if (!ok) state.wrongPw++;

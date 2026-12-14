@@ -112,7 +112,7 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       const s21 = stepsOf(p).find((x) => x.id === 's21') as { signFlow?: { openTargets?: string[]; steps?: unknown } };
       assert.deepEqual(s21.signFlow?.openTargets, ['hometax.cert.confirm.apply']);
       assert.equal(s21.signFlow?.steps, undefined, '사람 몫(인증서 비밀번호)은 없다');
-      assert.equal(p.manifest.version, '1.1.1');
+      assert.equal(p.manifest.version, '1.1.2');
     }
     const inputs = h03!.playbook.inputs as Record<string, { values?: string[] }>;
     assert.ok(inputs.purpose!.values!.includes('금융기관제출용') && inputs.submitTo!.values!.includes('금융기관'));

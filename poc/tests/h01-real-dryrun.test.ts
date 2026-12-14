@@ -30,6 +30,13 @@ describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', () => {
     assert.ok(ix('perm:UTEETBAA09') < ix('ATEETBAA002R04'), '미리보기 뒤에 미리보기 [발급하기]');
   });
 
+  it('한국어 Windows 인증서 창: 드라이브 이름이 "로컬 디스크 (C:)"여도 첫 드라이브를 눌러 인증서 비밀번호까지 간다(1214b 실기기)', async () => {
+    const o = await realDryRun({ knobs: { drives: ['로컬 디스크 (C:)', '이동식 디스크 (E:)'] } });
+    assert.equal(o.end?.status, 'success', show(o));
+    const at = (x: string) => o.steps.findIndex((s) => s.startsWith(x));
+    assert.ok(at('s8b') > 0 && at('s8b') < at('s4g') && at('s7e') < 0, o.steps.join(' '));
+  });
+
   it('이미 로그인: s2에서 s10. 화면이 5초 늦게 그려져도(실화면 5~8초) 기다린다', async () => {
     const o = await realDryRun({ loggedIn: true, knobs: { renderDelayMs: 5000 }, maxMs: 150_000 });
     assert.equal(o.end?.status, 'success', show(o));
