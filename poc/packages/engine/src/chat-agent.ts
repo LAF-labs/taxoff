@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_SECRET_HELP_TEXT, type CannotReason, fixJosa, kstDate, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { CHAT_SECRET_HELP_TEXT, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, type ChatErrorCode } from './chat.ts';
 import { INTENT_TEXT_MAX } from './intent.ts';
@@ -69,6 +69,7 @@ export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
   which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
   date: '작성일은 며칠로 할까요?',
 };
+export const CHAT_AGENT_CERT_TEXT = '네, 서류 발급을 준비할게요.';
 export const CHAT_AGENT_TOO_MANY_TEXT = '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.';
 /** 거래처를 못 찾았고 사장님이 적은 사업자번호가 번호 규칙(끝자리 검사)에 맞지 않을 때 */
 export const CHAT_AGENT_BAD_BIZNO_TEXT = '말씀하신 사업자번호는 없는 번호예요. 숫자 10자리를 다시 확인해 주시거나 아래에서 거래처를 골라 주세요.';
@@ -388,7 +389,7 @@ interface Turn {
   replay: RedactedReplayItem[];
   pending: Array<{ callId: string; tool: ChatAgentToolName; key: string; call: DomainCall | null; args: Record<string, unknown>; answer: ToolOutput | null; dupOf?: string; extra?: true }> | null;
   done: Map<string, ToolOutput>;
-  cardResults: Map<string, { shown: boolean; card?: DraftResultCard }>;
+  cardResults: Map<string, { shown: boolean; cert: boolean; card?: DraftResultCard }>;
   made: string[];
   cards: Map<string, string>;
   ledgerAsked: boolean;
@@ -489,6 +490,15 @@ export class ChatAgent {
     return { text, cards: cards as Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> };
   }
 
+  private vatLine(s: Session, user: RedactedText): string {
+    const said = [...new Set(user.match(/\[AMT_\d+\]/g) ?? [])];
+    const amount = said.length === 1 ? parseKrw(s.red.map.valueOf(said[0]!) ?? '') : null;
+    if (!amount) return '';
+    const [apart, inside] = [splitVat(amount, 'separate'), splitVat(amount, 'included')];
+    const t = (n: number) => s.red.map.token('AMT', won(n));
+    return `\n계산: ${said[0]}이 부가세 별도면 부가세 ${t(apart.tax)}, 합계 ${t(apart.total)}. 부가세 포함이면 공급가 ${t(inside.supply)}, 부가세 ${t(inside.tax)}.`;
+  }
+
   private frameLine(s: Session, cards: Array<ScreenFrame['cards'][number] & { cp: { name: string } }>): string {
     const line = cards.length
       ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${s.red.apply(c.cp.name, { frame: 'none' }).redacted}, 금액 ${c.amount ? '있음' : '없음'}, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'})`).join('; ')}`
@@ -518,7 +528,7 @@ export class ChatAgent {
       const said = chatInput(text);
       this.register(s.red, said);
       user = s.red.apply(said, { frame: 'none' }).redacted;
-      frameLine = this.frameLine(s, cards);
+      frameLine = `${this.frameLine(s, cards)}${this.vatLine(s, user)}`;
       if (s.ackReply) frameLine = `${frameLine}\n${ACK_REPLY_HINT}`;
       s.ackReply = false;
     } catch {
@@ -551,7 +561,7 @@ export class ChatAgent {
         if (o.status === 'card_shown' || o.status === 'card_updated') {
           const prev = turn.cardResults.get(o.ref);
           const changes = [...new Set([...(prev?.card?.changes ?? []), ...(card?.changes ?? [])])];
-          turn.cardResults.set(o.ref, { shown: o.status === 'card_shown' || !!prev?.shown, card: card && { ...card, changes } });
+          turn.cardResults.set(o.ref, { shown: o.status === 'card_shown' || !!prev?.shown, cert: c.tool === 'cert_draft', card: card && { ...card, changes } });
         }
       }
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
@@ -668,7 +678,7 @@ export class ChatAgent {
     const asked = askOf(last) ?? (carded ? null : (outs.map(askOf).find((x) => x) ?? null));
     const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
     if (asked) return { kind: 'ask', text: asked.text, show, ask: asked.ask, filtered: 'repeat' };
-    if (!limit && outs.some((o) => o.status === 'card_shown')) return { kind: 'did', text: CHAT_AGENT_DONE_TEXT.card_shown!, show, ask: null, filtered: 'repeat' };
+    if (!limit && outs.some((o) => o.status === 'card_shown')) return { kind: 'did', text: [...turn.cardResults.values()].every((r) => r.cert) ? CHAT_AGENT_CERT_TEXT : CHAT_AGENT_DONE_TEXT.card_shown!, show, ask: null, filtered: 'repeat' };
     if (!limit && outs.some((o) => o.status === 'amend_card_shown')) return { kind: 'did', text: CHAT_AGENT_DONE_TEXT.amend_card_shown!, show, ask: null, filtered: 'repeat' };
     if (!limit && (last.status === 'ok' || last.status === 'partial') && last.ref && s.cashRefs.has(last.ref) && show.includes(last.ref))
       return { kind: 'answer', text: CHAT_AGENT_CASH_TEXT(last.ref, last.status === 'partial'), show, ask: null, filtered: 'repeat' };
@@ -696,7 +706,9 @@ export class ChatAgent {
     const ask = round.flatMap((r) => (r.o.status === 'needs_input' ? (r.o.needs ?? []) : []))[0] ?? null;
     if (ask) return { kind: 'ask', text: CHAT_AGENT_ASK_TEXT[ask], show, ask, filtered: 'closed' };
     if (round.some((r) => r.o.status === 'needs_input')) return null;
-    const cards = [...turn.cardResults.values()];
+    const results = [...turn.cardResults.values()];
+    const cards = results.filter((r) => !r.cert);
+    const certsMade = results.some((r) => r.cert && r.shown);
     const today = kstDate(this.now());
     const saidAmounts = turn.user.match(/\[AMT_\d+\]/g) ?? [];
     const money = (value: number) =>
@@ -741,7 +753,7 @@ export class ChatAgent {
       : `${vals.join(', ')}${fixJosa(vals.at(-1)!, '으로')} 고쳤어요.${item ? ' 품목도 바꿨어요.' : ''}`;
     const text =
       round.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
-      : cards.length && round.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? `${[fixed, made].filter((x) => x).join(' ')}${oneOfMany}`
+      : results.length && round.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? `${[fixed, made, certsMade && CHAT_AGENT_CERT_TEXT].filter((x) => x).join(' ')}${oneOfMany}`
       : (CHAT_AGENT_DONE_TEXT[round.at(-1)!.o.status] ?? CHAT_AGENT_NUMBER_TEXT);
     return { kind: 'did', text, show, ask: null, filtered: 'closed' };
   }
@@ -887,6 +899,7 @@ export class ChatAgent {
         kinds: KINDS,
         asks: ASKS,
         hasToken: (tok) => s.red.map.has(tok),
+        sawToken: (tok) => turn.message.includes(tok),
         hasRef: (ref) => s.refs.has(ref),
         canShow: (ref) => s.refs.has(ref) || turn.frameRefs.has(ref),
         fallbackText: CHAT_AGENT_FALLBACK_TEXT,
@@ -914,7 +927,7 @@ export class ChatAgent {
   }
 
   private finish(s: Session, r: AgentReply): StepResult {
-    const unknownName = r.filtered ? null : (s.turn!.unknownName ?? null);
+    const unknownName = r.filtered && r.filtered !== 'slot' ? null : (s.turn!.unknownName ?? null);
     this.record(s, { user: s.turn!.user, agent: { text: r.text, show: r.show } });
     s.asked = r.ask ?? null;
     s.turn = null;
