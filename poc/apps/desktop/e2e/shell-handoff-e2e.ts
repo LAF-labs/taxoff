@@ -349,9 +349,6 @@ async function flow(): Promise<void> {
   check('(상한) 로그인 차례', await until('turn d', () => runStatus(d) === 'turn', 5000), runStatus(d));
   check('(상한) run.handoff_timeout → 끝 카드: 30분 문구 + "아무것도 발급하지 않았어요" + [다시 준비]', await until('cap end', async () => runStatus(d) === 'attention' && (await card(d)).text.includes(NOTE['run.handoff_timeout']!) && (await card(d)).text.includes('아무것도 발급하지 않았어요') && (await card(d)).acts.some((x) => x.act === 'handoff-again' && x.label === '다시 준비'), 5000), await card(d));
   await shot('05-cap-end');
-  const retried = S.runs.list().find((x) => x.autoRetryOf === d)!.id;
-  await userClick(`[data-run="${retried}"] [data-act=stop]`);
-  await until('auto retry stopped', async () => !['preparing', 'turn'].includes(runStatus(retried) ?? ''), 5000);
 
   plans.push({ login: false });
   const before = S.runs.get(await toDraft('B상사에 44만원 세금계산서'))!;

@@ -392,6 +392,8 @@ async function flow(): Promise<void> {
     const text = await issuedRow();
     return text.includes('A상사') && text.includes('363만원');
   }), await issuedRow());
+  await click(`[data-view=docs] [data-issued-row="${id}"]`);
+  check('문서함 상세에 승인번호가 표시된다', await until('detail approval no', async () => (await js<string>(`document.body.innerText`)).includes(r.result!.approvalNo)));
   await shot('15-docs');
   await click('[data-view=cps]');
   await shot('16-counterparties');
