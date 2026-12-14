@@ -1,4 +1,4 @@
-import { AmendRepo, type ColumnCipher, type Db } from '@sax/db';
+import { AmendRepo, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
 
 /**
  * 실행 입력 요약(runs.inputs_json_enc). 값이라 봉인한다. 이메일은 두지 않는다(카드를 다시 그리는 데 필요한 것만).
@@ -105,11 +105,11 @@ export function runInputsOf(db: Db, cipher: ColumnCipher, runId: string): (RunIn
 export const RUN_HISTORY_MAX = 200;
 
 /** 최근 실행부터 limit건(기본 50, 상한 200). 예행(run.rehearsal)은 발급 이력이 아니라서 뺀다. */
-export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): RunHistoryRow[] {
+export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issuedOnly = false): RunHistoryRow[] {
   const n = Math.max(1, Math.min(RUN_HISTORY_MAX, Number.isInteger(limit) ? limit : 50));
   const runs = db
-    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') ORDER BY started_at DESC, rowid DESC LIMIT ?`)
-    .all(n) as Array<Record<string, unknown>>;
+    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+    .all(issuedOnly ? 1 : 0, n) as Array<Record<string, unknown>>;
   const ended = db.prepare(`SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'run.ended' ORDER BY seq DESC LIMIT 1`).pluck();
   const gated = db.prepare(`SELECT 1 FROM run_events WHERE run_id = ? AND type = 'gate.requested' LIMIT 1`).pluck();
   const ledger = db.prepare('SELECT state, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
@@ -142,7 +142,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): Run
     const inputs = opened?.kind === 'invoice' ? opened.s : null;
     const name = inputs ? cpName.get(inputs.counterpartyId) : undefined;
     const d = doc.get(runId);
-    const approvalNo = l?.state === 'committed' && l.verify_ref ? l.verify_ref : null;
+    const approvalNo = l?.state === 'committed' && l.verify_ref ? portalApprovalNo(l.verify_ref) : null;
     return {
       runId,
       playbookId: String(r.playbook_id),

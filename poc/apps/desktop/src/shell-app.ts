@@ -2344,7 +2344,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return { kind: 'say', text: VAT_DEFAULT_SET_TEXT(vatSaid), vatDefault: vatSaid, via: 'l0', note: null, sent: [] };
       }
       const local = parseRegex(text, runs.counterparties);
-      if (profile === 'business' && local.cert) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
       const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
       if (packFor) return { kind: 'pack', pack: await pack.make(packFor), via: 'l0', note: null, sent: [] };
       const g24Ask = local.intent === 'resident_abstract';
