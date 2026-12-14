@@ -25,7 +25,6 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 
 let S: Shell;
 let chrome = false;
-const focusCalls: unknown[] = [];
 const headful = process.env.SAX_E2E_HEADFUL === '1' && process.platform === 'darwin';
 const frontApp = () => execFileSync('lsappinfo', ['info', '-only', 'name', execFileSync('lsappinfo', ['front']).toString().trim()]).toString();
 const js = <T = unknown>(code: string): Promise<T> => S.win.webContents.executeJavaScript(code) as Promise<T>;
@@ -52,6 +51,7 @@ async function shot(name: string): Promise<void> {
 }
 const lastRunId = () => js<string | null>(`[...document.querySelectorAll('[data-run]')].pop()?.dataset.run ?? null`);
 async function toDraft(text: string): Promise<string> {
+  await sleep(2_100);
   const before = await lastRunId();
   await js(`(() => { const t = document.querySelector('#composer'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); })()`);
   await click('.sx-send');
@@ -205,48 +205,37 @@ async function onbReply(sel: string, next: string): Promise<boolean> {
   return until(`onb ${next}`, async () => (await onbStep()) === next, 10_000);
 }
 async function finishOnboarding(): Promise<boolean> {
+  await until('intro', async () => js<boolean>(`!!document.querySelector('[data-onb=skip]')`), 15_000);
+  await pressOnb('[data-onb=skip]');
   await until('terms', async () => (await onbStep()) === 'terms', 15_000);
   const ok =
     (await onbReply('[data-onb=agree]', 'welcome')) &&
     (await onbReply('[data-onb=upload]', 'biz-confirm')) &&
     (await onbReply('[data-onb=confirm]', 'auth')) &&
-    (await onbReply('[data-onb=simple]', 'model')) &&
-    (await onbReply('[data-onb=agree]', 'telemetry')) &&
-    (await onbReply('[data-onb=off]', 'tasks'));
+    (await pressOnb('[data-auth=simple]'), await onbReply('[data-onb=next-auth]', 'phone')) &&
+    (await onbReply('[data-onb=later]', 'first'));
   if (!ok) return false;
-  if (!(await js<boolean>(`document.querySelector('[data-task=H-01]')?.getAttribute('aria-pressed') === 'true'`))) await pressOnb('[data-task=H-01]');
-  if (!((await onbReply('[data-onb=submit]', 'counterparties')) && (await onbReply('[data-onb=later]', 'summary')) && (await onbReply('[data-onb=ok]', 'first')))) return false;
   await pressOnb('[data-onb=later]');
   return until('onboarding done', async () => !(await js<boolean>(`!!document.querySelector('[data-onb-step]:not([data-onb-step=done])')`)), 8000);
 }
-async function changeAuthInSettings(kind: 'cert' | 'simple'): Promise<{ atAuth: boolean; atSummary: boolean; ended: boolean }> {
+async function changeAuthInSettings(kind: 'cert' | 'simple'): Promise<{ atAuth: boolean; ended: boolean }> {
   await userClick('#rail [data-view=settings]');
+  await userClick('[data-set-tab=auth]');
   await until('settings', () => js<boolean>(`!!document.querySelector('[data-act=auth-reopen]')`), 5000);
   await shot(`06-settings-auth-before-${kind}`);
   await userClick('[data-act=auth-reopen]');
   const atAuth = await until('reopen auth', async () => (await onbStep()) === 'auth', 8000);
-  if (!atAuth) return { atAuth, atSummary: false, ended: false };
-  if (kind === 'cert') {
-    await pressOnb('[data-onb=cert]');
-    await until('certs', () => js<boolean>(`!![...document.querySelectorAll('section.onb')].pop()?.querySelector('[data-onb=cert-pick]:not([disabled])')`), 5000);
-    await pressOnb('[data-onb=cert-pick]');
-  } else await pressOnb(`[data-onb=${kind}]`);
-  const atSummary = await until('summary', async () => (await onbStep()) === 'summary', 8000);
-  await pressOnb('[data-onb=ok]');
-  const ended = await until('reopen ended', async () => (await onbStep()) !== 'summary', 8000);
-  return { atAuth, atSummary, ended };
+  if (!atAuth) return { atAuth, ended: false };
+  await pressOnb(kind === 'cert' ? '[data-cert]:not([disabled])' : '[data-auth=simple]');
+  await pressOnb('[data-onb=next-auth]');
+  const ended = await until('reopen ended', async () => (await onbStep()) !== 'auth', 8000);
+  return { atAuth, ended };
 }
 
 async function flow(): Promise<void> {
   await S.ready;
   scriptHost();
   await S.host.rpc('browser.open', {});
-  const realControl = S.host.control.bind(S.host);
-  S.host.control = (async (m: string, p: Record<string, unknown> = {}) => {
-    const r = await realControl(m, p);
-    if (m === 'browser.focus' || (m === 'browser.place' && p.front === true)) focusCalls.push(r);
-    return r;
-  }) as typeof S.host.control;
   await until('composer', () => js<boolean>(`!!document.querySelector('#composer')`), 15_000);
   check('온보딩을 사업자 간편인증으로 끝낸다', (await finishOnboarding()) && (await S.host.rpc('db.query.profiles.list').then((ps) => (ps as Array<{ kind: string; signMethod: string | null }>).some((x) => x.kind === 'business' && x.signMethod === 'simple_auth'))));
   if (process.env.SAX_E2E_DEBUG) console.log(await js(`document.body.innerText.slice(0, 600)`));
@@ -308,7 +297,7 @@ async function flow(): Promise<void> {
     }
   }
   await userClick(`[data-run="${a}"] [data-act=show-browser]`);
-  check('[홈택스 창 보기] → main → 금고 browser.place(front) → 실행 Chrome 창을 앱 옆에 두고 앞으로', await until('focused', () => focusCalls.length >= 1, 3000) && focusCalls.some((x) => JSON.stringify(x) === '{"placed":true}' || JSON.stringify(x) === '{"focused":true}'), focusCalls);
+  check('[홈택스 창 보기] → 앱 안 홈택스 패널이 커지고 앞에 온다', await until('panel shown', () => js<boolean>(`document.querySelector('[data-act=browser-toggle]')?.getAttribute('aria-pressed') === 'true'`), 3000));
   if (headful) {
     await sleep(1200);
     check('(맥, 화면) Chrome 앱이 맨 앞에 온다', /Google Chrome/.test(frontApp()), frontApp());
@@ -366,17 +355,18 @@ async function flow(): Promise<void> {
   const m = before.id;
   check('(인증 바꿈) 초안은 지금 기본(사업자 간편인증)', before.auth === SIGN_LABEL.simple_auth, before.auth);
   const toCert = await changeAuthInSettings('cert');
-  check('(인증 바꿈) 설정 [바꾸기] → O-03 → 공동인증서 → 요약 [확인했어요]', toCert.atAuth && toCert.atSummary && toCert.ended, toCert);
+  check('(인증 바꿈) 설정 [바꾸기] → O-03 → 공동인증서 → [다음]', toCert.atAuth && toCert.ended, toCert);
   const profileSign = async () => ((await S.host.rpc('db.query.profiles.list')) as Array<{ kind: string; signMethod: string | null }>).find((x) => x.kind === 'business')?.signMethod;
   check('(인증 바꿈) 설정 [바꾸기] → 프로필 signMethod cert', await until('profile cert', async () => (await profileSign()) === 'cert', 5000), await profileSign());
   check('(인증 바꿈) 아직 시작하지 않은 초안은 새 기본을 보인다', await until('draft synced', () => S.runs.get(m)?.auth === SIGN_LABEL.cert, 5000), S.runs.get(m)?.auth);
   await userClick('#rail [data-view=chat]');
   await until('chat', () => js<boolean>(`!!document.querySelector('[data-run="${m}"] [data-act=prepare]')`), 5000);
   await prepare(m);
+  await sleep(1_500);
   check('(인증 바꿈) 승인 → 서명 단계 안내는 엔진이 누를 인증(공동·금융인증서)과 같다', (await approveGate(m)) && (await until('sign now cert', () => S.runs.get(m)?.steps[5]?.note === SIGN_BY_AUTH[SIGN_LABEL.cert]!.now, 5000)) && (await profileSign()) === 'cert', { note: S.runs.get(m)?.steps[5]?.note, auth: S.runs.get(m)?.auth });
   await shot('06-auth-changed-sign-now');
   const toSimple = await changeAuthInSettings('simple');
-  check('(인증 바꿈) 진행 중에 다시 [바꾸기] → 간편인증: 진행 중인 실행은 시작 때 값 그대로(설정 문구 "진행 중인 작업은 원래 인증으로")', toSimple.atSummary && toSimple.ended && await until('profile simple', async () => (await profileSign()) === 'simple_auth', 5000) && S.runs.get(m)?.auth === SIGN_LABEL.cert, S.runs.get(m)?.auth);
+  check('(인증 바꿈) 진행 중에 다시 [바꾸기] → 간편인증: 진행 중인 실행은 시작 때 값 그대로(설정 문구 "진행 중인 작업은 원래 인증으로")', toSimple.atAuth && toSimple.ended && await until('profile simple', async () => (await profileSign()) === 'simple_auth', 5000) && S.runs.get(m)?.auth === SIGN_LABEL.cert, S.runs.get(m)?.auth);
   engineFinishesSign(m);
   await until('done m', () => runStatus(m) === 'done', 5000);
   await userClick('#rail [data-view=chat]');

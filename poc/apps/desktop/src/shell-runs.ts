@@ -427,7 +427,7 @@ const SIMPLE_AUTH_MS = 5 * 60_000;
 const SIMPLE_APP_LABEL: Readonly<Record<string, string>> = { kakao: '카카오톡', naver: '네이버', toss: '토스', pass: 'PASS 앱', kb: 'KB국민은행 앱', shinhan: '신한 앱', woori: '우리은행 앱', hana: '하나은행 앱', nh: 'NH 앱', ibk: 'IBK 앱', kakaobank: '카카오뱅크', samsung: '삼성패스', banksalad: '뱅크샐러드' };
 export const CERT_FAILED_TWICE = { text: '공동인증서 로그인이 두 번 안 됐어요', note: '인증서로 다시 하거나 간편인증으로 로그인해 주세요.' };
 /** 승인 전에 화면이 늦거나 예상과 달라 멈춘 코드. 같은 내용으로 한 번 다시 하면 대개 지나간다. 입력값 문제·사람이 멈춤·차단·점검은 아니다. */
-const TRANSIENT_END = /^(step\.(timeout|selector_miss|target_not_found|port_error|assert_failed|loop_guard)|wait\.timeout|checkpoint\.expect_failed|portal\.(unexpected_page|unknown_screen|unobservable|busy)|verify\.baseline_missing|run\.handoff_timeout)$/;
+const TRANSIENT_END = /^(step\.(timeout|selector_miss|target_not_found|port_error|assert_failed|loop_guard)|wait\.timeout|checkpoint\.expect_failed|portal\.(unexpected_page|unknown_screen|unobservable|busy)|verify\.baseline_missing)$/;
 export const AUTO_RETRY_NOTE = '화면이 늦어 한 번 더 하고 있어요';
 const WAKE_RESUMED_NOTE = 'PC가 잠들었다 깨어나 다시 시작했어요';
 const WAKE_RESUME_MS = 5 * 60_000;
@@ -1134,7 +1134,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
       if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
     } catch (e) {
-      this.end(r, { status: 'failed', code: (e as Error).message });
+      this.end(r, { status: 'failed', code: (e as Error).message === 'engine_exit' ? 'engine.exit_before_approval' : (e as Error).message });
     } finally {
       this.starting.delete(r.id);
       this.stopEarly.delete(r.id);
