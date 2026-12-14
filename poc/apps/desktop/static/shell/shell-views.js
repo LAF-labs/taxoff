@@ -162,8 +162,7 @@ export function museStamp(at, now = new Date()) {
 }
 export function dday(s, today) {
   if (!s) return null;
-  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  return Math.round((parse(s) - t) / 86400000);
+  return Math.round((parse(s) - parse(today)) / 86400000);
 }
 export function expiryOf(until, today) {
   if (!until) return null;
@@ -388,7 +387,8 @@ export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있�
 export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치해 주세요.';
 export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
 export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
-export const kstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+export const kstDay = (ms) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+export const kstToday = () => kstDay(Date.now());
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
 export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
