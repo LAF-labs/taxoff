@@ -89,8 +89,10 @@ const toLedger = (r: Row): LedgerRow => ({
   armedAt: String(r.armed_at),
   dispatchedAt: (r.dispatched_at as string) ?? null,
   resolvedAt: (r.resolved_at as string) ?? null,
-  verifyRef: (r.verify_ref as string) ?? null,
+  verifyRef: portalApprovalNo((r.verify_ref as string) ?? null),
 });
+
+export const portalApprovalNo = <T extends string | null>(ref: T): T => (typeof ref === 'string' && /^[0-9A-Za-z]{24}$/.test(ref) ? (`${ref.slice(0, 8)}-${ref.slice(8, 16)}-${ref.slice(16)}` as T) : ref);
 
 export class LedgerError extends Error {
   readonly code: string;
@@ -312,7 +314,7 @@ export class Ledger {
   }
 
   committedRefs(): Set<string> {
-    return new Set(this.db.prepare(`SELECT verify_ref FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL`).pluck().all() as string[]);
+    return new Set((this.db.prepare(`SELECT verify_ref FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL`).pluck().all() as string[]).map(portalApprovalNo));
   }
 
   promoteInDoubt(): number {

@@ -1,4 +1,4 @@
-import { AmendRepo, type ColumnCipher, type Db } from '@sax/db';
+import { AmendRepo, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
 
 /**
  * 실행 입력 요약(runs.inputs_json_enc). 값이라 봉인한다. 이메일은 두지 않는다(카드를 다시 그리는 데 필요한 것만).
@@ -142,7 +142,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50): Run
     const inputs = opened?.kind === 'invoice' ? opened.s : null;
     const name = inputs ? cpName.get(inputs.counterpartyId) : undefined;
     const d = doc.get(runId);
-    const approvalNo = l?.state === 'committed' && l.verify_ref ? l.verify_ref : null;
+    const approvalNo = l?.state === 'committed' && l.verify_ref ? portalApprovalNo(l.verify_ref) : null;
     return {
       runId,
       playbookId: String(r.playbook_id),

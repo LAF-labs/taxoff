@@ -171,7 +171,6 @@ interface SaleListSettleInput {
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
 const refOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
-const portalForm = (ref: string) => (ref.length === 24 ? `${ref.slice(0, 8)}-${ref.slice(8, 16)}-${ref.slice(16)}` : ref);
 
 type SaleListVerdict = { state: 'committed'; ref: string } | { state: 'not_committed' } | null;
 
@@ -202,7 +201,7 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
     n.checked++;
     if (!v) continue;
     try {
-      if (v.state === 'committed') i.ledger.resolve(row.intentId, row.stepId, 'committed', 'sale_list', portalForm(v.ref));
+      if (v.state === 'committed') i.ledger.resolve(row.intentId, row.stepId, 'committed', 'sale_list', v.ref);
       else i.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'sale_list');
     } catch (e) {
       if (e instanceof LedgerError) continue;
