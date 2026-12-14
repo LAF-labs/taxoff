@@ -140,10 +140,19 @@ const DOC_REASON = {
 
 let slotSent = '';
 let slotDrag = false;
+let chatSent = null;
+const coversWindow = () => !!document.querySelector('#onb, #modal .onb, #modal .lk-screen');
+function syncChatView() {
+  const chat = state.view === 'chat' && !coversWindow();
+  if (chat === chatSent) return;
+  chatSent = chat;
+  void call('shell.view', { chat }).catch(() => {});
+}
 function slotTick() {
   requestAnimationFrame(slotTick);
+  syncChatView();
   if (!state.browser.embedded) return;
-  const box = state.browser.available && !slotDrag && !document.querySelector('.modal') ? document.querySelector('.bp .run-screen') : null;
+  const box = state.browser.available && !slotDrag && !$('#app').inert ? document.querySelector('.bp .run-screen') : null;
   const r = box?.getBoundingClientRect();
   const p = r && r.width > 0 && r.height > 0 ? { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : { none: true };
   const key = JSON.stringify(p);
@@ -2776,7 +2785,7 @@ async function go(v) {
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
-  void call('shell.view', { chat: v === 'chat' }).catch(() => {});
+  syncChatView();
   const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
