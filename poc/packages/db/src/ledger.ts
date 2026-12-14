@@ -92,7 +92,11 @@ const toLedger = (r: Row): LedgerRow => ({
   verifyRef: portalApprovalNo((r.verify_ref as string) ?? null),
 });
 
-export const portalApprovalNo = <T extends string | null>(ref: T): T => (typeof ref === 'string' && /^[0-9A-Za-z]{24}$/.test(ref) ? (`${ref.slice(0, 8)}-${ref.slice(8, 16)}-${ref.slice(16)}` as T) : ref);
+const APPROVAL_NO_SRC = '\\d{8}-\\d{8}-[0-9A-Za-z]{8}';
+export const APPROVAL_NO_RE = new RegExp(`^${APPROVAL_NO_SRC}$`);
+export const APPROVAL_NO_FIND = new RegExp(APPROVAL_NO_SRC);
+
+export const portalApprovalNo = <T extends string | null>(ref: T): T => (typeof ref === 'string' && /^\d{16}[0-9A-Za-z]{8}$/.test(ref) ? (`${ref.slice(0, 8)}-${ref.slice(8, 16)}-${ref.slice(16)}` as T) : ref);
 
 export class LedgerError extends Error {
   readonly code: string;

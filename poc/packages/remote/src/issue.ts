@@ -79,7 +79,7 @@ export interface PhoneAmendRequest {
   values: { issueDate: string; supply: number; tax: number; item: string; counterpartBizNo: string };
 }
 
-const APPROVAL = /^\d{8}-\d{8}-\d{8}$/;
+const APPROVAL = /^\d{8}-\d{8}-[0-9A-Za-z]{8}$/;
 export function checkAmendRequest(r: PhoneAmendRequest): 'original' | 'what' | 'values' | null {
   if (typeof r?.original !== 'string' || !APPROVAL.test(r.original)) return 'original';
   if (!(AMEND_WHATS as readonly string[]).includes(r.what)) return 'what';

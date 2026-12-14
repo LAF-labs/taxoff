@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, BulkRepo, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -375,7 +375,7 @@ export class RunService extends EventEmitter {
     if (!isAmendWhat(p.what)) throw new RunEnd('failed', 'amend.bad_what');
     const what = p.what;
     const o = p.original;
-    if (!o || typeof o.approvalNo !== 'string' || !/^\d{8}-\d{8}-\d{8}$/.test(o.approvalNo)) throw new RunEnd('failed', 'amend.not_amendable');
+    if (!o || typeof o.approvalNo !== 'string' || !APPROVAL_NO_RE.test(o.approvalNo)) throw new RunEnd('failed', 'amend.not_amendable');
     const profile = this.d.data.profiles.byKind('business');
     if (!profile?.bizNo || !profile.signMethod) throw new RunEnd('failed', 'profile_missing');
     const cp = this.d.data.counterparties.get(String(o.counterpartyId));
