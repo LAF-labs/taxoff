@@ -446,13 +446,14 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const cardWith = (title, side, ...body) => h('section', { class: 'sx-card rp-card' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, title), side), ...body);
 
   const prevLabel = (d) => `${PREV[d.months]}보다`;
+  const sameAs = (name) => `${josa(name, '과')} 같아요`;
 
   const trendText = (d, cur, prev, comparable) => {
     if (cur.amount === null) return null;
     if (prev.amount === null || !prev.amount || comparable === false || (prev.partial && !cur.partial)) return `비교할 ${PREV[d.months]} 자료가 없어요`;
     const diff = cur.amount - prev.amount;
     const p = Math.round((diff / prev.amount) * 100);
-    if (!diff) return `${prevLabel(d)} 같아요`;
+    if (!diff) return sameAs(PREV[d.months]);
     return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${diff > 0 ? '+' : '−'}${won(Math.abs(diff))} (${diff > 0 ? '+' : '−'}${Math.abs(p)}%)`));
   };
 
@@ -645,14 +646,14 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       ? (() => {
           const ms = d.series.filter((m) => m.inWindow && m.month <= d.today.slice(0, 7));
           const ok = ms.every((m) => m.lastYear && m.lastYear.sales.amount !== null && !m.lastYear.sales.partial);
-          return ok ? { label: d.months === 12 ? '작년 같은 때보다' : `작년 ${span(d.month, d.months)}보다`, amount: ms.reduce((a, m) => a + m.lastYear.sales.amount, 0) } : null;
+          return ok ? { name: d.months === 12 ? '작년 같은 때' : `작년 ${span(d.month, d.months)}`, amount: ms.reduce((a, m) => a + m.lastYear.sales.amount, 0) } : null;
         })()
       : d.prev.comparable?.sales !== false && d.prev.sales.amount && !(d.prev.sales.partial && !d.sales.total.partial)
-        ? { label: prevLabel(d), amount: d.prev.sales.amount }
+        ? { name: PREV[d.months], amount: d.prev.sales.amount }
         : null;
     if (!base || !base.amount) return `${what}이에요`;
     const p = Math.round(((total - base.amount) / base.amount) * 100);
-    return p === 0 ? `${what}, ${base.label} 같아요` : `${what}, ${base.label} ${Math.abs(p)}% ${p > 0 ? '많아요' : '적어요'}`;
+    return p === 0 ? `${what}, ${sameAs(base.name)}` : `${what}, ${base.name}보다 ${Math.abs(p)}% ${p > 0 ? '많아요' : '적어요'}`;
   }
 
   function whyCard(d) {
