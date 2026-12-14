@@ -69,6 +69,7 @@ export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
   which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
   date: '작성일은 며칠로 할까요?',
 };
+export const CHAT_AGENT_TOO_MANY_TEXT = '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.';
 /** 거래처를 못 찾았고 사장님이 적은 사업자번호가 번호 규칙(끝자리 검사)에 맞지 않을 때 */
 export const CHAT_AGENT_BAD_BIZNO_TEXT = '말씀하신 사업자번호는 없는 번호예요. 숫자 10자리를 다시 확인해 주시거나 아래에서 거래처를 골라 주세요.';
 /**
@@ -620,7 +621,7 @@ export class ChatAgent {
       if (turns >= CHAT_AGENT.maxTurns || turn.replay.length + tc.length > REPLAY_MAX) {
         const last = [...turn.done.values()].at(-1);
         if (last) return this.finish(s, this.settle(s, turn, last, true));
-        throw new ChatError('chat.turn_limit');
+        return this.finish(s, { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show: [], ask: null, filtered: 'closed' });
       }
       const parsed = tc.map((c) => ({ c, p: this.parseCall(s, turn, c) }));
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
@@ -680,7 +681,7 @@ export class ChatAgent {
     if (show.length) return { kind: 'did', text: (limit ? null : CHAT_AGENT_DONE_TEXT[last.status]) ?? CHAT_AGENT_NUMBER_TEXT, show, ask: null, filtered: 'repeat' };
     if (!limit && last.status === 'not_set_up') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.not_set_up!, show, ask: null, filtered: 'repeat' };
     if (!limit && last.status === 'empty') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.empty!, show, ask: null, filtered: 'repeat' };
-    throw new ChatError('chat.turn_limit');
+    return { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show, ask: null, filtered: 'closed' };
   }
 
   private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown> }>): AgentReply | null {
