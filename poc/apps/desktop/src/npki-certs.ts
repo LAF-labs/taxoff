@@ -1,3 +1,4 @@
+import { kstDate } from '@sax/chat-core';
 import type { CertInfo } from '@sax/docparse';
 import type { NpkiCert } from './onboarding.ts';
 
@@ -100,7 +101,8 @@ export async function listNpkiCerts(control: VaultControl, readInfo: CertInfoRea
       continue;
     }
     const owner = certOwner(info.subject);
-    const expiresOn = info.notAfter.slice(0, 10);
+    const notAfterMs = Date.parse(info.notAfter);
+    const expiresOn = Number.isNaN(notAfterMs) ? '' : kstDate(notAfterMs);
     if (!owner || !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn)) {
       invalid++;
       continue;

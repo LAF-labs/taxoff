@@ -1,4 +1,4 @@
-import { AmendRepo, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
 
 /**
  * 실행 입력 요약(runs.inputs_json_enc). 값이라 봉인한다. 이메일은 두지 않는다(카드를 다시 그리는 데 필요한 것만).
@@ -54,7 +54,7 @@ export function recordRunInputs(db: Db, cipher: ColumnCipher, runId: string, s: 
   if (typeof s.counterpartyId !== 'string' || !Number.isSafeInteger(s.supply) || !Number.isSafeInteger(s.tax)) return;
   const issueDate = typeof s.issueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.issueDate) ? s.issueDate : undefined;
   const item = typeof s.item === 'string' && s.item.trim() ? s.item.trim().slice(0, 100) : undefined;
-  const amendOf = typeof s.amendOf === 'string' && /^\d{8}-\d{8}-\d{8}$/.test(s.amendOf) ? s.amendOf : undefined;
+  const amendOf = typeof s.amendOf === 'string' && APPROVAL_NO_RE.test(s.amendOf) ? s.amendOf : undefined;
   const blob = cipher.seal(JSON.stringify({ v: 1, counterpartyId: s.counterpartyId, supply: s.supply, tax: s.tax, ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...(amendOf ? { amendOf } : {}) }), aad(runId));
   db.prepare('UPDATE runs SET inputs_json_enc = ? WHERE id = ?').run(blob, runId);
 }

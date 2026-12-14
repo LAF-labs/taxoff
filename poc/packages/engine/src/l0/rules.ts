@@ -1,3 +1,4 @@
+import { APPROVAL_NO_FIND } from '@sax/db';
 import { dialogText, dialogs, sameScreen, screenText, type AmountObservation, type DocMetaObservation, type IntentObservation, type Observation, type ScreenObservation } from './observation.ts';
 
 /** Decisions 와이어 모양의 답(규칙 어댑터가 가짜 응답 answers[]로 낸다). */
@@ -21,7 +22,7 @@ export const DICT = {
   sessionExpired: /세션이\s*만료|로그인\s*시간이\s*(경과|만료)|다시\s*로그인/,
   errorText: /오류|실패|올바르지\s*않|확인하세요|입력하세요|일치하지\s*않|필수\s*입력/,
   issuedText: /정상적으로\s*발급되었습니다|발급이\s*완료|신청이\s*완료/,
-  approvalNo: /\d{8}-\d{8}-\d{8}/,
+  approvalNo: APPROVAL_NO_FIND,
   duplicate: /이미\s*발급|중복|동일한\s*(건|내역)/,
   rejected: /발급(이|에)?\s*실패|처리할\s*수\s*없|반려|권한이\s*없/,
   pendingAuth: /전자\s*서명|인증서\s*(암호|비밀번호)|서명\s*대기/,

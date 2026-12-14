@@ -1,4 +1,4 @@
-import { LedgerError, type GateRepo, type LedgerState } from '@sax/db';
+import { APPROVAL_NO_FIND, LedgerError, type GateRepo, type LedgerState } from '@sax/db';
 import { flatten, type StepInfo } from '../core/cfg.ts';
 import { evalCond } from '../core/conds.ts';
 import { Interpreter, type InterpHooks, type InterpOptions, type RunStop } from '../core/interp.ts';
@@ -977,7 +977,7 @@ export class RunController {
   /** 포털의 완료 창이 보였다. 창에 승인번호가 적혀 있으면 같이 남긴다(완료 알림을 확인 조회보다 먼저 보내는 데 쓴다). */
   private async doneSeen(s: StepOf<'submit'>, t: Resolved, at?: string): Promise<void> {
     const text = await this.i.env.page.text(t.el).catch(() => '');
-    const approvalNo = /\d{8}-\d{8}-\d{8}/.exec(text)?.[0];
+    const approvalNo = APPROVAL_NO_FIND.exec(text)?.[0];
     this.i.journal('signflow.done_seen', { stepId: s.id, ...(at ? { at } : {}), ...(approvalNo ? { approvalNo } : {}) });
   }
 

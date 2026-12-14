@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { domainToASCII } from 'node:url';
+import { APPROVAL_NO_RE } from '@sax/db';
 import { AMEND_LABEL, isAmendWhat, type AmendWhat } from '@sax/chat-core';
 import { cbor, LOCAL_APPROVAL_TTL_MS, LOCAL_ATTEST_CONTEXT, LOCAL_ATTEST_TTL_MS, type AttestRequest, type GateRequest, type LocalApproval, type LocalAttestation, type Presence } from '@sax/engine/gate';
 
@@ -106,7 +107,7 @@ export function summarize(req: Pick<GateRequest, 'fields'>, todayKst: string = k
   if (count !== undefined && !/^[1-9]\d{0,3}$/.test(count)) return { reason: 'unsafe', label: '품목' };
   const dup = dupState(f);
   if (amend) {
-    if (!/^\d{8}-\d{8}-\d{8}$/.test(amend.original)) return { reason: 'unsafe', label: '원래 계산서' };
+    if (!APPROVAL_NO_RE.test(amend.original)) return { reason: 'unsafe', label: '원래 계산서' };
     return [
       { label: '합계', amount: true, pieces: [...amountParts(f)], flag: dup?.flag, tone: dup?.tone },
       { label: '사유', pieces: [{ text: AMEND_LABEL[amend.what] }] },

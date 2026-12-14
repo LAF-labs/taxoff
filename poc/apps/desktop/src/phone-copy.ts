@@ -1,3 +1,4 @@
+import { APPROVAL_NO_RE } from '@sax/db';
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
 import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
@@ -44,7 +45,6 @@ const ISSUED_MONTHS = 13;
 const ISSUED_MAX = 400;
 
 type IssuedSrc = { counterpartyId: string | null; counterparty: string; date: string; total: number | null; approvalNo?: string | null; supply?: number | null; tax?: number | null; item?: string | null; issueDate?: string | null; amendOf?: string | null; amend?: { cancelled: boolean; replaced: boolean; adjusted: { supply: number; tax: number } } | null };
-const APPROVAL = /^\d{8}-\d{8}-\d{8}$/;
 const signed = (v: unknown): number | null => (Number.isSafeInteger(v) && Math.abs(v as number) <= MAX_WON ? (v as number) : null);
 
 /**
@@ -64,11 +64,11 @@ export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend 
       const adjT = r.amend ? signed(r.amend.adjusted.tax) : null;
       return {
         ...base,
-        ...(r.approvalNo && APPROVAL.test(r.approvalNo) ? { approvalNo: r.approvalNo } : {}),
+        ...(r.approvalNo && APPROVAL_NO_RE.test(r.approvalNo) ? { approvalNo: r.approvalNo } : {}),
         ...(sp !== null && tx !== null ? { supply: sp, tax: tx } : {}),
         ...(r.item?.trim() ? { item: clip(r.item.trim(), 60) } : {}),
         ...(r.issueDate && DAY.test(r.issueDate) ? { wrtDay: r.issueDate } : {}),
-        ...(r.amendOf && APPROVAL.test(r.amendOf) ? { amendOf: r.amendOf } : {}),
+        ...(r.amendOf && APPROVAL_NO_RE.test(r.amendOf) ? { amendOf: r.amendOf } : {}),
         ...(r.amend?.cancelled ? { amendState: 'cancelled' as const } : r.amend?.replaced ? { amendState: 'replaced' as const } : {}),
         ...((adjS || adjT) && adjS !== null && adjT !== null ? { adjSupply: adjS, adjTax: adjT } : {}),
       };
