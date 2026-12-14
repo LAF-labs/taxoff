@@ -1,4 +1,4 @@
-import { btn, GESTURE_TEXT, h, kv } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, kv, won } from './shell-views.js';
 
 const ERR = {
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
@@ -11,7 +11,6 @@ const ERR = {
 };
 export const billingErrText = (code) => ERR[code] ?? (String(code).startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' : '잠시 뒤에 다시 해 주세요.');
 
-const won = (n) => `${Number(n).toLocaleString('ko-KR')}원`;
 const day = (ms) => {
   const d = new Date(ms + 9 * 3600_000);
   return `${d.getUTCFullYear()}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
