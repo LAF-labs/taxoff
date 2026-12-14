@@ -125,10 +125,13 @@ export class EngineHost extends EventEmitter {
   private exited(who: 'engine' | 'vault', code: number): void {
     this.opts.log.event(`main.${who}_exit`, { code });
     if (this.dead === null) this.opts.crash?.report('pc.engine.exit', null, `${who}:${code}`);
+    const shuttingDown = this.dead === 'shutdown';
     this.dead ??= `${who}_exit`;
-    this.failReady?.(new Error(`${who}_exit`));
     if (who === 'vault') this.engine.kill();
-    for (const p of this.pending.values()) p.reject(new Error(`${who}_exit`));
+    if (!shuttingDown) {
+      this.failReady?.(new Error(`${who}_exit`));
+      for (const p of this.pending.values()) p.reject(new Error(`${who}_exit`));
+    }
     this.pending.clear();
     for (const a of this.answers.values()) a({ ok: false, code: `${who}_exit`, verdict: 'unknown' });
     this.answers.clear();

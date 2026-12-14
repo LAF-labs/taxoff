@@ -3047,6 +3047,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         sources: egressUpdateSources({ egress: w.egress, trust, revocation }),
         installer: electronInstaller(u, { origin: w.origin, channel: w.channel, Provider: eu.Provider as unknown as ProviderBase, loopback: w.loopback, relaunch: w.relaunch }),
         channel: w.channel,
+        platform: process.platform === 'darwin' ? 'darwin' : 'win32',
         installedVersion: app.getVersion(),
         stateFile: path.join(appPaths(root ?? defaultAppRoot()).userData, 'updater-state.json'),
         policy: updatePolicy({ testBuild: w.testBuild, setting: w.setting, log: (n, d) => log.event(n, d) }),
@@ -3186,10 +3187,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.rehearsal_failed', { error: (e as Error).message.slice(0, 60) });
     }
   };
+  if (process.platform === 'win32') app.setAboutPanelOptions({ applicationName: '택스오프', applicationVersion: app.getVersion() });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
         role: 'appMenu',
+        label: '택스오프',
         submenu: [
           { role: 'about', label: '택스오프 정보' },
           { type: 'separator' },

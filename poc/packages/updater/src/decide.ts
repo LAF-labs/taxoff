@@ -29,13 +29,21 @@ export interface DecideInput {
   deviceId: string;
   transparency: Transparency;
   now: number;
+  platform: UpdatePlatform;
   policy?: UpdatePolicy;
 }
 
 export type Decision =
   | { action: 'download'; release: VerifiedRelease; file: ReleaseFile; state: UpdaterState }
-  | { action: 'none'; reason: 'up_to_date' | 'rollout_wait'; release: VerifiedRelease; state: UpdaterState }
+  | { action: 'none'; reason: 'up_to_date' | 'rollout_wait' | 'no_installer'; release: VerifiedRelease; state: UpdaterState }
   | { action: 'hold'; code: UpdateCode; security: boolean; state: UpdaterState };
+
+export type UpdatePlatform = 'darwin' | 'win32';
+
+const UPDATE_FILE_EXT: Record<UpdatePlatform, string> = { darwin: '.zip', win32: '.exe' };
+
+/** 한 판의 매니페스트는 Mac zip과 Windows exe를 함께 싣는다. electron-updater도 같은 확장자로 고른다(MacUpdater zip, NsisUpdater exe) */
+export const installerFile = (m: ReleaseManifest, platform: UpdatePlatform): ReleaseFile | undefined => m.files.find((f) => f.url.toLowerCase().endsWith(UPDATE_FILE_EXT[platform]));
 
 /** 롤아웃 버킷 id. 앱 릴리스는 버전마다 다시 섞는다(API.md 공식의 id 자리에 넣는다) */
 export const rolloutId = (version: string): string => `sax-desktop@${version}`;
@@ -61,12 +69,14 @@ export function decideUpdate(input: DecideInput): Decision {
   const highestSeen = below || (prev && semverCmp(prev.version, m.version) > 0) ? prev : { version: m.version, filesDigest: filesDigest(m) };
   const state: UpdaterState = { highestSeen, lastSuccessAt: input.now };
   if (semverCmp(m.version, input.installedVersion) <= 0) return { action: 'none', reason: 'up_to_date', release, state };
+  const file = installerFile(m, input.platform);
+  if (!file) return { action: 'none', reason: 'no_installer', release, state };
   if (policy.requireTransparency && input.transparency !== 'verified') {
     const code: UpdateCode = input.transparency === 'head_mismatch' ? 'registry.head_mismatch' : 'update.transparency_unverified';
     return { action: 'hold', code, security: SECURITY_CODES.has(code), state: { ...input.state, highestSeen } };
   }
   if (rolloutBucket(rolloutId(m.version), input.deviceId) >= m.rolloutPercent) return { action: 'none', reason: 'rollout_wait', release, state };
-  return { action: 'download', release, file: m.files[0]!, state };
+  return { action: 'download', release, file, state };
 }
 
 /** 14일 동안 확인 성공이 없으면 알린다(D11 §4). 매니페스트 유효 기간 상한과 같아 동결 공격이 그 안에 드러난다 */

@@ -109,11 +109,13 @@ export function registryRouter(o: RegistryAppOpts): Router {
   });
   r.add('GET', '/releases/:channel/latest.json', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.json`, POLL, 'application/json'));
   r.add('GET', '/releases/:channel/latest.yml', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.yml`, POLL, 'text/yaml; charset=utf-8'));
-  r.add('GET', '/download/mac', async () => {
-    const url = (await readJson<ReleaseManifest>('releases/beta/latest.json'))?.files[0]?.url ?? '';
-    if (!/^https:\/\/[^/]+\/.+\.zip$/.test(url)) fail('registry.not_found');
-    return { status: 302, headers: { location: url.replace(/\.zip$/, '.dmg'), 'cache-control': POLL }, raw: Buffer.alloc(0) };
-  });
+  const firstInstall = async (ext: '.zip' | '.exe'): Promise<string> => {
+    const url = (await readJson<ReleaseManifest>('releases/beta/latest.json'))?.files.find((f) => /^https:\/\/[^/]+\/.+$/.test(f.url) && f.url.toLowerCase().endsWith(ext))?.url;
+    return url ?? fail('registry.not_found');
+  };
+  const redirect = (location: string): Reply => ({ status: 302, headers: { location, 'cache-control': POLL }, raw: Buffer.alloc(0) });
+  r.add('GET', '/download/mac', async () => redirect((await firstInstall('.zip')).replace(/\.zip$/i, '.dmg')));
+  r.add('GET', '/download/windows', async () => redirect(await firstInstall('.exe')));
   r.add('GET', '/healthz', () => json(200, { ok: true }));
 
   const DEC = /^(0|[1-9][0-9]{0,14})$/;

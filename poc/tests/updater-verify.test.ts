@@ -101,7 +101,7 @@ test('정상: 서명·만료·채널·버전이 맞으면 통과하고 download'
   const v = verifyRelease(base(doc));
   assert.equal(v.releaseKeyId, 'release-1');
   assert.equal(v.manifest.version, '1.2.0');
-  const d = decideUpdate({ ...base(doc), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified' });
+  const d = decideUpdate({ ...base(doc), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', platform: 'win32' });
   assert.equal(d.action, 'download');
   if (d.action !== 'download') return;
   assert.equal(d.file.url, 'SovereignAX-Setup-1.2.0.exe');
@@ -118,7 +118,7 @@ test('서명 불일치: 내용 변조·다른 키·다른 역할 키·폐기 키
   assert.equal(codeOf(() => verifyRelease(base(good, { revocation: { keyIds: new Set(['release-1']), fresh: true } }))), 'registry.key_revoked');
   assert.equal(codeOf(() => verifyRelease(base({ ...good, signature: { ...good.signature, alg: 'rsa' } }))), 'update.manifest_invalid');
   assert.equal(codeOf(() => verifyRelease(base({ ...good, signature: { ...good.signature, sig: good.signature.sig.slice(1) } }))), 'update.manifest_invalid');
-  const d = decideUpdate({ ...base(tampered), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified' });
+  const d = decideUpdate({ ...base(tampered), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([d.action, d.action === 'hold' && d.code, d.action === 'hold' && d.security], ['hold', 'registry.signature_insufficient', true]);
   assert.equal(d.state, INITIAL_STATE, '실패는 상태를 바꾸지 않는다');
 });
@@ -131,7 +131,7 @@ test('만료·미래 발행·유효 기간 초과', () => {
   assert.ok(verifyRelease(base(signRelease(unsigned({ releaseDate: '2026-11-05T06:04:00.000Z' })))));
   const long = signRelease(unsigned({ expiresAt: '2026-11-19T00:00:00.001Z' }));
   assert.equal(codeOf(() => verifyRelease(base(long))), 'update.validity_too_long');
-  const d = decideUpdate({ ...base(doc), now: Date.parse('2026-11-13T00:00:00Z'), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified' });
+  const d = decideUpdate({ ...base(doc), now: Date.parse('2026-11-13T00:00:00Z'), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([d.action, d.action === 'hold' && d.code, d.action === 'hold' && d.security], ['hold', 'registry.expired', false]);
 });
 
@@ -144,13 +144,13 @@ test('버전 역행: 본 것보다 낮은 버전, 같은 버전 다른 설치본
   assert.ok(verifyRelease(base(signRelease(unsigned({ releaseDate: '2026-11-05T01:00:00.000Z' })), { highestSeen })));
   const swapped = signRelease(unsigned({ files: [{ url: 'SovereignAX-Setup-1.2.0.exe', sha512: sha512(Buffer.from('other')), size: 5 }] }));
   assert.equal(codeOf(() => verifyRelease(base(swapped, { highestSeen }))), 'registry.version_rollback');
-  const d = decideUpdate({ ...base(v12), installedVersion: '1.2.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified' });
+  const d = decideUpdate({ ...base(v12), installedVersion: '1.2.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([d.action, d.action === 'none' && d.reason], ['none', 'up_to_date']);
-  const d2 = decideUpdate({ ...base(v11), installedVersion: '1.0.0', state: { highestSeen, lastSuccessAt: NOW - 1 }, deviceId: 'd', transparency: 'verified' });
+  const d2 = decideUpdate({ ...base(v11), installedVersion: '1.0.0', state: { highestSeen, lastSuccessAt: NOW - 1 }, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([d2.action, d2.action === 'hold' && d2.code, d2.action === 'hold' && d2.security], ['hold', 'registry.version_rollback', true]);
-  const low = decideUpdate({ ...base(v11), installedVersion: '1.2.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified' });
+  const low = decideUpdate({ ...base(v11), installedVersion: '1.2.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([low.action, low.state.highestSeen, low.state.lastSuccessAt], ['none', null, NOW]);
-  const keep = decideUpdate({ ...base(v11), installedVersion: '1.2.0', state: { highestSeen, lastSuccessAt: null }, deviceId: 'd', transparency: 'verified' });
+  const keep = decideUpdate({ ...base(v11), installedVersion: '1.2.0', state: { highestSeen, lastSuccessAt: null }, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.equal(keep.action, 'hold', '본 최고 버전보다 낮으면 여전히 롤백');
   assert.equal(codeOf(() => parseManifest(wire(signRelease(unsigned({ version: '1.2.0-beta.1' }))))), 'update.manifest_invalid');
 });
@@ -190,12 +190,12 @@ test('해시 불일치: 받은 파일 크기·sha512가 매니페스트와 다�
 test('electron-updater 피드 대조: 검증한 매니페스트와 다른 latest.yml 값은 거부', () => {
   const v = verifyRelease(base(signRelease(unsigned())));
   const f = v.manifest.files[0]!;
-  assert.deepEqual(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512, size: f.size }], path: f.url, sha512: f.sha512 }), { ok: true });
-  assert.equal(matchFeed(v, { version: '1.2.1', files: [{ url: f.url, sha512: f.sha512 }] }).ok, false);
-  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: sha512(Buffer.from('x')) }] }).ok, false);
-  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: 'other.exe', sha512: f.sha512 }] }).ok, false);
-  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512, size: f.size + 1 }] }).ok, false);
-  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512 }], sha512: sha512(Buffer.from('y')) }).ok, false);
+  assert.deepEqual(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512, size: f.size }], path: f.url, sha512: f.sha512 }, f), { ok: true });
+  assert.equal(matchFeed(v, { version: '1.2.1', files: [{ url: f.url, sha512: f.sha512 }] }, f).ok, false);
+  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: sha512(Buffer.from('x')) }] }, f).ok, false);
+  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: 'other.exe', sha512: f.sha512 }] }, f).ok, false);
+  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512, size: f.size + 1 }] }, f).ok, false);
+  assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512 }], sha512: sha512(Buffer.from('y')) }, f).ok, false);
   const yml = renderLatestYml(v.manifest);
   assert.match(yml, /^version: 1\.2\.0\n/);
   assert.ok(yml.includes(`path: ${f.url}\nsha512: ${f.sha512}\n`));
@@ -228,7 +228,7 @@ test('기간은 서버 도장: 기간만 다시 찍어도 사람 서명은 그�
   assert.equal(verifyRelease(base(later, { now: Date.parse('2026-11-15T00:00:00Z') })).releaseKeyId, 'release-1');
   assert.equal(codeOf(() => verifyRelease(base({ ...doc, expiresAt: '2026-11-13T00:00:00.000Z' }))), 'registry.timestamp_invalid');
   assert.equal(codeOf(() => verifyRelease(base(doc, { revocation: { keyIds: new Set(['timestamp-1']), fresh: true } }))), 'registry.timestamp_invalid');
-  const d = decideUpdate({ ...base({ ...doc, expiresAt: '2026-11-13T00:00:00.000Z' }), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified' });
+  const d = decideUpdate({ ...base({ ...doc, expiresAt: '2026-11-13T00:00:00.000Z' }), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'd', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([d.action, d.action === 'hold' && d.security], ['hold', true]);
   const blob = 'https://abc123.public.blob.vercel-storage.com/releases/stable/SovereignAX-1.2.0-arm64.zip';
   assert.equal(verifyRelease(base(signRelease(unsigned({ files: [{ url: blob, sha512: sha512(INSTALLER), size: INSTALLER.byteLength }] })))).manifest.files[0]!.url, blob);
@@ -264,7 +264,7 @@ test('모양: 모르는 필드·경로가 든 파일 이름·중복 파일·빈 
 
 test('투명성 로그 확인 전에는 받지 않는다(ADR-028 결정 2), 롤아웃 차례가 아니면 기다린다', () => {
   const doc = signRelease(unsigned());
-  const run = (over: Record<string, unknown>) => decideUpdate({ ...base(doc), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', ...over });
+  const run = (over: Record<string, unknown>) => decideUpdate({ ...base(doc), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', platform: 'win32', ...over });
   const un = run({ transparency: 'unverified' });
   assert.deepEqual([un.action, un.action === 'hold' && un.code], ['hold', 'update.transparency_unverified']);
   assert.equal(un.state.lastSuccessAt, null, '로그 미확인은 확인 성공이 아니다');
@@ -272,11 +272,11 @@ test('투명성 로그 확인 전에는 받지 않는다(ADR-028 결정 2), 롤�
   const mm = run({ transparency: 'head_mismatch' });
   assert.deepEqual([mm.action, mm.action === 'hold' && mm.code, mm.action === 'hold' && mm.security], ['hold', 'registry.head_mismatch', true]);
   assert.equal(run({ transparency: 'unverified', policy: { requireTransparency: false } }).action, 'download');
-  const zero = decideUpdate({ ...base(signRelease(unsigned({ rolloutPercent: 0 }))), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified' });
+  const zero = decideUpdate({ ...base(signRelease(unsigned({ rolloutPercent: 0 }))), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', platform: 'win32' });
   assert.deepEqual([zero.action, zero.action === 'none' && zero.reason], ['none', 'rollout_wait']);
   const b = rolloutBucket(rolloutId('1.2.0'), 'dev-a');
   assert.ok(b >= 0 && b < 100);
-  const at = (pct: number) => decideUpdate({ ...base(signRelease(unsigned({ rolloutPercent: pct }))), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified' }).action;
+  const at = (pct: number) => decideUpdate({ ...base(signRelease(unsigned({ rolloutPercent: pct }))), installedVersion: '1.1.0', state: INITIAL_STATE, deviceId: 'dev-a', transparency: 'verified', platform: 'win32' }).action;
   assert.equal(at(b), 'none');
   assert.equal(at(b + 1 > 100 ? 100 : b + 1), 'download');
   const h = createHash('sha256').update('SAX-rollout-v1\0sax-desktop@1.2.0\0dev-a').digest();

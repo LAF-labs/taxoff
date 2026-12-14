@@ -40,7 +40,7 @@ const reply = (res: http.ServerResponse, status: number, body: unknown) => {
 
 /** 이 함수가 받는 경로: 투명성 로그 GET과 게시 PUT. 공개 정적 파일은 버킷 재작성으로 간다 */
 export function registryFunctionPath(method: string, pathname: string): boolean {
-  if (method === 'GET') return pathname.startsWith('/registry/log/') || pathname === '/download/mac';
+  if (method === 'GET') return pathname.startsWith('/registry/log/') || pathname === '/download/mac' || pathname === '/download/windows';
   if (method === 'PUT') return pathname.startsWith('/admin/v1/');
   return false;
 }

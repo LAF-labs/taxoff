@@ -972,15 +972,15 @@ export class Vault {
   async warmDirChecks(): Promise<void> {
     const guard = this.opts.dirGuard ?? dirGuard();
     const t0 = Date.now();
-    let ok = true;
-    for (const d of [this.opts.paths.root, this.opts.paths.chromeProfile]) {
+    const problems: string[] = [];
+    for (const [name, d] of [['root', this.opts.paths.root], ['chrome', this.opts.paths.chromeProfile]] as const) {
       try {
-        if (!(await guard.checkPrivate(d)).ok) ok = false;
+        problems.push(...(await guard.checkPrivate(d)).problems.map((p) => `${name}:${p}`));
       } catch {
-        ok = false;
+        problems.push(`${name}:check_failed`);
       }
     }
-    this.opts.log.event('vault.dir_check_warm', { ms: Date.now() - t0, ok });
+    this.opts.log.event('vault.dir_check_warm', { ms: Date.now() - t0, ok: problems.length === 0, problems: problems.join(',') });
   }
 
   async getDbKeyOnce(): Promise<Uint8Array> {

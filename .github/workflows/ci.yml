@@ -1,7 +1,8 @@
 # CI(D14 M1-1, ADR-035 결정 1 (나)·W-11, RETRO B-01). 비밀·실계정·실 홈택스 접속 없음.
 # 공개 저장소라 GitHub 호스트 러너(Linux·macOS·Windows)가 무료다.
 # 보안: 권한은 contents: read뿐이고, pull_request_target은 쓰지 않는다(fork PR 코드가 쓰기 토큰·비밀과 함께 돌지 않게).
-# 워크플로가 secrets.*를 읽지 않으며, fork PR에는 GitHub이 비밀을 넘기지 않는다. self-hosted 러너는 쓰지 않는다(.github/RUNNER-WINDOWS.md).
+# secrets.*는 windows-installer 잡만, main에서 손으로 sign을 켠 실행에만, 보호 환경 production-signing 안에서 읽는다(서명 비밀 7개, apps/desktop/build/SIGNING-SETUP.md).
+# fork PR에는 GitHub이 비밀을 넘기지 않는다. self-hosted 러너는 쓰지 않는다(.github/RUNNER-WINDOWS.md).
 name: ci
 
 on:
@@ -23,6 +24,18 @@ on:
     inputs:
       all_os:
         description: 'Linux·macOS 잡도 돌린다'
+        type: boolean
+        default: false
+      windows_installer:
+        description: 'Windows 설치본을 만든다'
+        type: boolean
+        default: false
+      version:
+        description: '설치본 판(x.y.z, 비우면 0.0.0)'
+        type: string
+        default: ''
+      sign:
+        description: 'Artifact Signing으로 서명한다(main만)'
         type: boolean
         default: false
 
@@ -312,3 +325,49 @@ jobs:
           path: ${{ runner.temp }}/ci-out/
           retention-days: 14
           if-no-files-found: ignore
+
+  windows-installer:
+    name: Windows 설치본
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_installer && (!inputs.sign || github.ref == 'refs/heads/main') }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    environment: ${{ inputs.sign && 'production-signing' || '' }}
+    defaults:
+      run:
+        working-directory: poc
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: poc/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: poc/.nvmrc
+          cache: pnpm
+          cache-dependency-path: poc/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 설치본
+        env:
+          SAX_APP_VERSION: ${{ inputs.version || '0.0.0' }}
+          SAX_AZSIGN_ENDPOINT: ${{ inputs.sign && secrets.SAX_AZSIGN_ENDPOINT || '' }}
+          SAX_AZSIGN_ACCOUNT: ${{ inputs.sign && secrets.SAX_AZSIGN_ACCOUNT || '' }}
+          SAX_AZSIGN_PROFILE: ${{ inputs.sign && secrets.SAX_AZSIGN_PROFILE || '' }}
+          SAX_AZSIGN_PUBLISHER: ${{ inputs.sign && secrets.SAX_AZSIGN_PUBLISHER || '' }}
+          AZURE_TENANT_ID: ${{ inputs.sign && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.sign && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ inputs.sign && secrets.AZURE_CLIENT_SECRET || '' }}
+        run: node scripts/package-win.mjs --out "$env:RUNNER_TEMP/win"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-installer-${{ inputs.version || '0.0.0' }}
+          path: |
+            ${{ runner.temp }}/win/dist/*.exe
+            ${{ runner.temp }}/win/dist/*.exe.sha256
+            ${{ runner.temp }}/win/report.json
+            ${{ runner.temp }}/win/release-readiness.json
+            ${{ runner.temp }}/win/asar-files.txt
+          retention-days: 30
+          if-no-files-found: error

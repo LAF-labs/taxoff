@@ -180,12 +180,10 @@ export interface SecretHandle {
 
 /**
  * 슬롯 KEK 보호 방식(ADR-026 결정 2, D05 §7).
- * - tpm: Microsoft Platform Crypto Provider 내보낼 수 없는 키(UI 정책 없음) — Windows, S10c
- * - dpapi: DPAPI(CurrentUser) — TPM 없는 Windows
- * - keychain-dev: macOS 개발용(Keychain 항목의 기기 키로 래핑. 하드웨어 결박 아님)
+ * - keychain-dev: OS 키체인 항목의 기기 키로 래핑(Mac Keychain, Windows 자격 증명 관리자). 하드웨어 결박 아님
  * - memory: 시험용
  */
-export type KeyTier = 'tpm' | 'dpapi' | 'keychain-dev' | 'memory';
+export type KeyTier = 'keychain-dev' | 'memory';
 
 /**
  * 동의 레코드(D05 §9, ADR-026). 등록 창에서 저장할 때 금고가 만든다. 값·길이·칸 번호 없이 무엇을·어디에·어떻게 저장했는지만.

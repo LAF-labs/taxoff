@@ -93,8 +93,8 @@ export class HumanSecretVault implements SlotKeks {
       const s = await this.lk.state();
       if (!s.exists) await this.lk.create();
       else if (!s.guarded) await this.lk.openDevice();
-    } catch {
-      this.log.event('vault.lock_boot_failed');
+    } catch (e) {
+      this.log.event('vault.lock_boot_failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'unknown' });
       return;
     }
     if (this.lk.isOpen) await this.opened({ ok: true, via: 'device', scope: 'screen' });

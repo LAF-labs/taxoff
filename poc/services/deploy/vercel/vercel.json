@@ -169,6 +169,10 @@
       "destination": "/api/registry?__p=/download/mac"
     },
     {
+      "source": "/download/windows",
+      "destination": "/api/registry?__p=/download/windows"
+    },
+    {
       "source": "/registry/log/:path*",
       "destination": "/api/registry?__p=/registry/log/:path*"
     },

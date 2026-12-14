@@ -125,7 +125,7 @@ export function open(key: Uint8Array, blob: Uint8Array, aad: string): Uint8Array
 /**
  * 시험용·개발용 래핑: 기기 래핑 키 하나로 슬롯 KEK를 AES-GCM 래핑한다.
  * - MemoryWrapper: 래핑 키를 메모리에만(시험).
- * - DevKeychainWrapper: 래핑 키를 Keychain 항목 `wrapkey/dev`에 둔다(macOS 개발). 하드웨어 결박이 아니며 tier='keychain-dev'로 표시한다.
+ * - DevKeychainWrapper: 래핑 키를 키체인 항목 `wrapkey/dev`에 둔다(Mac Keychain, Windows 자격 증명 관리자). 하드웨어 결박이 아니며 tier='keychain-dev'로 표시한다.
  */
 export class MemoryWrapper implements KekWrapper {
   readonly tier: KeyTier = 'memory';
@@ -175,53 +175,16 @@ export class DevKeychainWrapper implements KekWrapper {
   }
 }
 
-/**
- * Windows 래핑(실측 전). 네이티브 헬퍼가 없으면 wrap·unwrap이 던진다. 금고는 이 경우 저장을 거부한다(조용히 약한 등급으로 내려가지 않는다).
- * - tpm: NCryptOpenStorageProvider(MS_PLATFORM_CRYPTO_PROVIDER) + 내보낼 수 없는 RSA/ECDH 키(UI 정책 없음)로 KEK 래핑
- * - dpapi: CryptProtectData(CurrentUser, 엔트로피 = label)
- */
-export class WindowsNativeWrapper implements KekWrapper {
-  readonly tier: KeyTier;
-  private readonly helper: WindowsKeyHelper | null;
-
-  constructor(tier: 'tpm' | 'dpapi', helper: WindowsKeyHelper | null) {
-    this.tier = tier;
-    this.helper = helper;
-  }
-
-  async wrap(kek: Uint8Array, label: string): Promise<Uint8Array> {
-    if (!this.helper) throw new Error('vault.native_helper_missing');
-    return this.tier === 'tpm' ? this.helper.tpmWrap(kek, label) : this.helper.dpapiProtect(kek, label);
-  }
-
-  async unwrap(blob: Uint8Array, label: string): Promise<Uint8Array> {
-    if (!this.helper) throw new Error('vault.native_helper_missing');
-    return this.tier === 'tpm' ? this.helper.tpmUnwrap(blob, label) : this.helper.dpapiUnprotect(blob, label);
-  }
-}
-
-/** Windows 네이티브 헬퍼(Rust N-API, S10c) 계약. 금고 프로세스 안에서만 불린다(KEK가 다른 프로세스로 가지 않는다). */
-export interface WindowsKeyHelper {
-  tpmAvailable(): Promise<boolean>;
-  tpmWrap(kek: Uint8Array, label: string): Promise<Uint8Array>;
-  tpmUnwrap(blob: Uint8Array, label: string): Promise<Uint8Array>;
-  dpapiProtect(kek: Uint8Array, label: string): Promise<Uint8Array>;
-  dpapiUnprotect(blob: Uint8Array, label: string): Promise<Uint8Array>;
-}
-
 export interface KeychainBackend {
   items: ItemStore;
   wrapper: KekWrapper;
 }
 
 /**
- * 플랫폼별 기본 구성(platform 패키지의 dirGuard(platform)와 같은 모양). 앱 진입점만 부른다. 동기: 금고 진입점이 포트를 받기 전에 끝나야 한다.
- * - win32: 헬퍼가 TPM을 확인했으면 tpm, 아니면 dpapi. 헬퍼 자체가 없으면 저장이 거부된다(실측 전).
- * - darwin: 기기 결박은 개발용 Keychain 래핑.
+ * 플랫폼별 기본 구성. 앱 진입점만 부른다. 동기: 금고 진입점이 포트를 받기 전에 끝나야 한다.
+ * Mac과 Windows 모두 래핑 키를 OS 키체인 항목에 둔다(Windows 자격 증명 관리자는 항목을 사용자 DPAPI로 보호한다).
  */
-export function keychainBackend(o: { platform?: NodeJS.Platform; helper?: WindowsKeyHelper | null; tpmAvailable?: boolean; service?: string } = {}): KeychainBackend {
-  const platform = o.platform ?? process.platform;
+export function keychainBackend(o: { service?: string } = {}): KeychainBackend {
   const items = new KeyringItemStore(o.service);
-  if (platform === 'win32') return { items, wrapper: new WindowsNativeWrapper(o.helper && o.tpmAvailable ? 'tpm' : 'dpapi', o.helper ?? null) };
   return { items, wrapper: new DevKeychainWrapper(items) };
 }
