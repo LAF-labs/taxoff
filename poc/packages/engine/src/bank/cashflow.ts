@@ -34,6 +34,7 @@ export interface CfTxn {
   amount: number;
   label: string;
   payer?: string | null;
+  at?: string | null;
   counterOwn: boolean;
   settled: number;
   human: string | null;
@@ -202,25 +203,34 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
   return 'other';
 }
 
+const clockOf = (at: string | null | undefined): number | null => {
+  const m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})/.exec(at ?? '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+const OWN_PAIR_MINUTES = 10;
+
 function ownPairs(txns: CfTxn[]): Set<string> {
   const out = new Set<string>();
   const byKey = new Map<string, CfTxn[]>();
   for (const t of txns) {
+    if (t.settled !== 0) continue;
     const k = `${t.day}|${t.amount}`;
     const list = byKey.get(k);
     if (list) list.push(t);
     else byKey.set(k, [t]);
   }
   for (const list of byKey.values()) {
-    const ins = list.filter((t) => t.direction === 'in' && t.settled === 0);
-    const outs = list.filter((t) => t.direction === 'out' && t.settled === 0);
-    for (const o of outs) {
-      const i = ins.find((x) => x.accountId !== o.accountId && !out.has(x.id));
-      if (i) {
-        out.add(o.id);
-        out.add(i.id);
-      }
-    }
+    const ins = list.filter((t) => t.direction === 'in');
+    const outs = list.filter((t) => t.direction === 'out');
+    if (ins.length !== 1 || outs.length !== 1) continue;
+    const [i] = ins;
+    const [o] = outs;
+    if (i!.accountId === o!.accountId) continue;
+    const a = clockOf(i!.at);
+    const b = clockOf(o!.at);
+    if (a !== null && b !== null && Math.abs(a - b) > OWN_PAIR_MINUTES) continue;
+    out.add(i!.id);
+    out.add(o!.id);
   }
   return out;
 }
