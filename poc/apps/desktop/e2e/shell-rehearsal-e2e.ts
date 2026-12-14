@@ -198,6 +198,11 @@ function barClick(k: 'approve' | 'stop'): void {
 let prepareCount = 0;
 const armed = () => S!.bar.snapshot().visible && S!.bar.snapshot().armed && S!.bar.snapshot().committed?.mode === 'armed';
 
+async function sayQuiet(text: string): Promise<void> {
+  await paste('#composer', text);
+  await sleep(2_100);
+  await js(`document.querySelector('.sx-send').click()`);
+}
 async function say(text: string): Promise<void> {
   await paste('#composer', text);
   await human(0.5);
@@ -230,9 +235,7 @@ async function mainPhase(): Promise<void> {
   console.log('  look(login):', await look('login'));
 
   await human();
-  await tap('[data-onb=number]');
-  await until('biz-number', async () => (await onbStep()) === 'biz-number');
-  await paste('[data-onb-step=biz-number] input', ME.bizNoText);
+  await paste('[data-onb-step=welcome] input[name=bizNo]', ME.bizNoText);
   await human(1.5);
   await enter();
   check('번호 붙여 넣고 9초 뒤 Enter → O-02 확인 카드', await until('biz-confirm', async () => (await onbStep()) === 'biz-confirm'), { step: await onbStep(), toast: await toast() });
@@ -248,36 +251,16 @@ async function mainPhase(): Promise<void> {
   await tap('[data-onb=confirm-unverified]');
   check('[맞습니다] → O-03 발급 인증', await until('auth', async () => (await onbStep()) === 'auth'));
   await human();
-  await tap('[data-onb=simple]');
-  check('간편인증 → ② 모델 동의', await until('model', async () => (await onbStep()) === 'model'), await onbStep());
-  await human(1.5);
-  await tap('[data-onb=agree]');
-  await until('telemetry', async () => (await onbStep()) === 'telemetry');
+  await tap('[data-auth=simple]');
+  await tap('[data-onb=next-auth]');
+  check('간편인증 → 폰 연결', await until('phone', async () => (await onbStep()) === 'phone'), await onbStep());
   await human(0.5);
-  await tap('[data-onb=off]');
-  await until('tasks', async () => (await onbStep()) === 'tasks');
-  await human(0.5);
-  await tap('[data-task="H-01"]');
-  await human(0.5);
-  await tap('[data-onb=submit]');
-  check('할 일(세금계산서) → O-05 거래처', await until('counterparties', async () => (await onbStep()) === 'counterparties'), await onbStep());
-  console.log('  look(counterparties):', await look('onb-counterparties', '[data-onboarding]'));
-  await human();
   await tap('[data-onb=later]');
-  await until('summary', async () => (await onbStep()) === 'summary');
-  console.log('  look(summary):', await look('onb-summary', '[data-onboarding]'));
-  await human();
-  await tap('[data-onb=ok]');
   await until('first', async () => (await onbStep()) === 'first');
   await human();
   await tap('[data-onb=try]');
   await until('onb done', async () => js<boolean>(`!document.querySelector('[data-onb-step]')`));
-  const filled = await js<string>(`document.querySelector('#composer').value`);
-  check('[지금 해 보기] → 입력창에 "세금계산서 발급해 줘"가 채워진다(보내지 않음)', filled === '세금계산서 발급해 줘', filled);
-  await human();
-  await paste('#composer', '세금계산서 발급해 줘');
-  await human(0.5);
-  await enter();
+  check('[발급해 보기] → "세금계산서 발급해 줘"를 바로 보낸다(입력창은 비어 있다)', await until('sent', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '세금계산서 발급해 줘') && (await js<string>(`document.querySelector('#composer').value`)) === '');
   await until('ask cp 0', async () => /어느 거래처|거래처를 추가/.test(await lastApp()), 8_000);
   const noCpAsk = await lastApp();
   const chips0 = await js<number>(`document.querySelectorAll('.sx-thread > :last-child [data-ask-chip]').length`);
@@ -337,7 +320,7 @@ async function mainPhase(): Promise<void> {
   if (askedItem) {
     seen.push({ at: 'ask-item', text: await lastApp() });
     await human();
-    await say('사무용품');
+    await sayQuiet('사무용품');
   }
   check('금액 → (품목 되묻기 →) 확인 카드', await until('draft', async () => !!(await lastRunId()) && (await lastRunId()) !== before));
   const idNoItem = (await lastRunId())!;
@@ -345,7 +328,7 @@ async function mainPhase(): Promise<void> {
   console.log('  look(card no item):', await look('card-no-item', `[data-run="${idNoItem}"]`));
   repro('F-item-empty-card: 품목 없는 거래처면 카드 품목이 빈 칸인데 카드에서 품목을 고칠 길이 없다', S!.runs.get(idNoItem)?.item === '' && !/품목 (수정|고치기)|품목·이메일 고치기/.test(noItemCard), noItemCard.slice(0, 300));
   await human();
-  await tap(`[data-run="${idNoItem}"] button:not([data-act])`);
+  await tap(`[data-run="${idNoItem}"] [data-act=amount-edit]`);
   const editing = await until('amount edit', async () => js<boolean>(`!!document.querySelector('[data-run="${idNoItem}"] input')`), 5_000);
   if (editing) {
     await paste(`[data-run="${idNoItem}"] input`, '60만원');
@@ -489,7 +472,7 @@ async function mainPhase(): Promise<void> {
 
 async function draftOf(text: string): Promise<string> {
   const before = await lastRunId();
-  await say(text);
+  await sayQuiet(text);
   await until('draft', async () => !!(await lastRunId()) && (await lastRunId()) !== before, 8_000);
   return (await lastRunId())!;
 }
