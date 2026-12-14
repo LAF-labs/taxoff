@@ -5,7 +5,8 @@ type Final = 'none' | 'rieul' | 'other';
 const DIGIT_FINAL: Record<string, Final> = { '0': 'other', '1': 'rieul', '2': 'none', '3': 'other', '4': 'none', '5': 'none', '6': 'other', '7': 'rieul', '8': 'rieul', '9': 'none' };
 
 export function finalOf(value: string): Final | null {
-  const c = value.trimEnd().at(-1);
+  const spoken = value.trimEnd().replace(/\s*\([^()]*\)$/, '') || value;
+  const c = spoken.at(-1);
   if (!c) return null;
   if (c in DIGIT_FINAL) return DIGIT_FINAL[c]!;
   const code = c.charCodeAt(0) - 0xac00;
