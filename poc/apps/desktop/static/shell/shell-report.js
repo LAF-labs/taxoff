@@ -785,6 +785,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   function bankCard(d) {
     if (!d.bank.hasAccounts)
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', goBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
+    const gaps = d.notes.filter((n) => n.kind === 'account_gap');
+    if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.coverTo))
+      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['남은 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
