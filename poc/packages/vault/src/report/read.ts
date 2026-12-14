@@ -463,7 +463,7 @@ export class ReportReader {
         if (total > REPORT_ROWS_MAX) return { ok: false, reason: 'too_many_rows' };
         if (r.page !== null && r.page !== undefined && r.page !== page && !(page === 1 && r.grids[0]!.length === 0)) return { ok: false, reason: 'page_not_moved' };
       }
-      const sig = JSON.stringify(r.grids.map((g) => g[0] ?? null));
+      const sig = JSON.stringify(r.grids);
       if (page > 1 && sig === prevSig) return { ok: false, reason: 'page_not_moved' };
       prevSig = sig;
       r.grids.forEach((g, i) => grids[i]!.push(...g));

@@ -201,6 +201,13 @@ describe('chat.step 도구 결과 경계(C-10)', () => {
     }
   });
 
+  it('한 응답에 도구 호출이 상한보다 많으면 오류 대신 나눠 말해 달라는 답을 낸다', async () => {
+    script(() => Array.from({ length: 14 }, () => fc('sales_summary', { month_offset: 0 })[0]!));
+    const { reply, calls } = await say(agent(), new FakePc(), '이번 달 매출');
+    assert.equal(calls.length, 0);
+    assert.deepEqual([reply.kind, reply.text], ['answer', '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.']);
+  });
+
   it('호출 ID가 맞지 않거나 진행 중인 턴이 없으면 chat.bad_tool_output, 화면 프레임에 값이 섞여도 같다', async () => {
     const a = agent();
     const ok: ToolOutput = { ref: 'r1', status: 'ok', fields: null, needs: null };

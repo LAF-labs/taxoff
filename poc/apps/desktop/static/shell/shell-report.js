@@ -776,6 +776,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
         r.late.count ? [h('dt', {}, h('i', { class: 'rp-dot is-late' }), `기한 지남 ${num(r.late.count)}건`), h('dd', { class: 'is-late' }, h('span', { class: 'sx-val' }, won(r.late.amount)))] : null,
         h('dt', {}, '남은 돈'),
         h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(r.left))),
+        r.unconfirmed?.count ? [h('dt', {}, h('i', { class: 'rp-dot is-wait' }), `입금 확인 전 ${num(r.unconfirmed.count)}건`), h('dd', {}, h('span', { class: 'sx-val' }, won(r.unconfirmed.amount)))] : null,
       ),
       more,
     );

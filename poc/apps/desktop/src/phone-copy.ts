@@ -1,3 +1,4 @@
+import { APPROVAL_NO_RE } from '@sax/db';
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
 import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
@@ -44,7 +45,6 @@ const ISSUED_MONTHS = 13;
 const ISSUED_MAX = 400;
 
 type IssuedSrc = { counterpartyId: string | null; counterparty: string; date: string; total: number | null; approvalNo?: string | null; supply?: number | null; tax?: number | null; item?: string | null; issueDate?: string | null; amendOf?: string | null; amend?: { cancelled: boolean; replaced: boolean; adjusted: { supply: number; tax: number } } | null };
-const APPROVAL = /^\d{8}-\d{8}-\d{8}$/;
 const signed = (v: unknown): number | null => (Number.isSafeInteger(v) && Math.abs(v as number) <= MAX_WON ? (v as number) : null);
 
 /**
@@ -64,11 +64,11 @@ export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend 
       const adjT = r.amend ? signed(r.amend.adjusted.tax) : null;
       return {
         ...base,
-        ...(r.approvalNo && APPROVAL.test(r.approvalNo) ? { approvalNo: r.approvalNo } : {}),
+        ...(r.approvalNo && APPROVAL_NO_RE.test(r.approvalNo) ? { approvalNo: r.approvalNo } : {}),
         ...(sp !== null && tx !== null ? { supply: sp, tax: tx } : {}),
         ...(r.item?.trim() ? { item: clip(r.item.trim(), 60) } : {}),
         ...(r.issueDate && DAY.test(r.issueDate) ? { wrtDay: r.issueDate } : {}),
-        ...(r.amendOf && APPROVAL.test(r.amendOf) ? { amendOf: r.amendOf } : {}),
+        ...(r.amendOf && APPROVAL_NO_RE.test(r.amendOf) ? { amendOf: r.amendOf } : {}),
         ...(r.amend?.cancelled ? { amendState: 'cancelled' as const } : r.amend?.replaced ? { amendState: 'replaced' as const } : {}),
         ...((adjS || adjT) && adjS !== null && adjT !== null ? { adjSupply: adjS, adjTax: adjT } : {}),
       };
@@ -120,10 +120,12 @@ export interface BankSummaryLike {
   hasAccounts: boolean;
   unpaidCount: number;
   unpaidTotal: number;
+  unconfirmedCount?: number;
+  unconfirmedTotal?: number;
   overdueCount: number;
   overdueTotal: number;
   reviewCount: number;
-  payable: { unpaidCount: number; unpaidTotal: number; overdueCount: number; overdueTotal: number; dueSoonCount: number; dueSoonTotal: number; reviewCount: number };
+  payable: { unpaidCount: number; unpaidTotal: number; unconfirmedCount?: number; unconfirmedTotal?: number; overdueCount: number; overdueTotal: number; dueSoonCount: number; dueSoonTotal: number; reviewCount: number };
 }
 
 export interface CashFlowLike {
@@ -156,7 +158,7 @@ export function alertOf(a: CashFlowLike['alerts'][number]): NonNullable<CopyCash
   }
 }
 
-export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number): PhoneCopyBody['money'] {
+export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number, unconfirmed = false): PhoneCopyBody['money'] {
   const soon = (recv ?? []).filter((r) => !r.overdue && r.dueIn !== null && r.dueIn >= 0 && r.dueIn <= 7);
   const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide => ({
     unpaidCount: count(x.unpaidCount),
@@ -166,6 +168,7 @@ export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: rea
     dueSoonCount: count(x.dueSoonCount),
     dueSoonTotal: won(x.dueSoonTotal) ?? 0,
     reviewCount: count(x.reviewCount),
+    ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: won(x.unconfirmedTotal) ?? 0 } : {}),
   });
   const money: NonNullable<PhoneCopyBody['money']> = {
     asOf: now,
@@ -318,6 +321,8 @@ interface PhoneCopySource {
   reportV2?: boolean;
   reportV3?: boolean;
   reportV4?: boolean;
+  /** money.v2 폰에만 입금 확인 전 건수와 금액을 싣는다 */
+  moneyV2?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
   vatDefault?: () => 'separate' | 'included';
   /** 폰 PDF 머리에 쓰는 사업장 이름과 번호 */
@@ -344,7 +349,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
     const o = (await src.bank('db.query.bank.overview')) as OverviewLike;
     if (o?.summary?.payable && Array.isArray(o.unpaid) && Array.isArray(o.accounts)) {
       const cf = o.accounts.length ? ((await src.bank('db.query.bank.cashflow').catch(() => null)) as CashFlowLike | null) : null;
-      body.money = copyMoney(o.summary, cf, o.unpaid, o.accounts.length, now);
+      body.money = copyMoney(o.summary, cf, o.unpaid, o.accounts.length, now, !!src.moneyV2);
     }
 
   } catch {

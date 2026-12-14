@@ -532,6 +532,23 @@ describe('CODEF 원천 어댑터(bank/source.ts TxnSource)', () => {
     }
   });
 
+  it('읽을 수 없는 금액은 0원으로 삼켜 줄을 버리지 않고 실패로 알리고, 시각만 이상하면 00:00:00으로 받는다', async () => {
+    const { link, tick, accountId } = await connected();
+    const keep = mock.txns;
+    const row = (o: Record<string, string>) => ({ resAccountTrDate: '20261110', resAccountTrTime: '093001', resAccountOut: '0', resAccountIn: '1000', resAfterTranBalance: '', resAccountDesc1: '가나상사', resAccountDesc2: '', resAccountDesc3: '', resAccountDesc4: '', ...o });
+    try {
+      tick();
+      mock.txns = [row({ resAccountIn: '12a34' })];
+      await assert.rejects(fetchOf(link, accountId), sourceCode('source.rejected'));
+      tick();
+      mock.txns = [row({ resAccountTrTime: '09:30' })];
+      const ok = await fetchOf(link, accountId);
+      assert.deepEqual([ok.rows.length, ok.rows[0]!.occurredAt, ok.rows[0]!.deposit], [1, '2026-11-10 00:00:00', 1000]);
+    } finally {
+      mock.txns = keep;
+    }
+  });
+
   it('실패는 SourceError(원천 코드), 연결 안 된 계좌는 source.not_linked', async () => {
     const { link, tick, accountId } = await connected();
     await assert.rejects(fetchOf(link, 'nope'), sourceCode('source.not_linked'));
