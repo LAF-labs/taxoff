@@ -41,14 +41,14 @@ const doc = JSON.parse(Buffer.from(bytes).toString('utf8')) as ReleaseManifest;
 const transparency = await sources.transparency(bytes, channel);
 const reg = await sources.registry();
 const now = Date.now();
-const d = decideUpdate({ doc, channel, trust: reg.trust, revocation: reg.revocation, installedVersion: a.installed!, state: INITIAL_STATE, deviceId: 'check-update-feed', transparency, now });
+const decisions = (['darwin', 'win32'] as const).map((platform) => ({ platform, d: decideUpdate({ doc, channel, trust: reg.trust, revocation: reg.revocation, installedVersion: a.installed!, state: INITIAL_STATE, deviceId: 'check-update-feed', transparency, now, platform }) }));
 const left = (Date.parse(doc.expiresAt) - now) / 864e5;
 line('판', `${doc.version} (${channel}, rollout ${doc.rolloutPercent}%)`);
 line('기간', `서명 ${doc.releaseDate}, 서버 도장 ${doc.issuedAt} ~ ${doc.expiresAt} (남은 ${left.toFixed(1)}일${left < 3 ? ', 재서명 cron(api/registry-cron)을 확인' : ''})`);
 line('서명', `${doc.signature?.keyId ?? '-'}, 폐기 목록 ${reg.revocation.fresh ? '신선' : '낡음'}`);
 line('투명성', transparency);
-line('판정', d.action === 'hold' ? `보류 ${d.code}${d.security ? ' (보안 이벤트)' : ''}` : d.action === 'none' ? `받을 것 없음 ${d.reason}` : `받음 ${d.file.url}`);
-let ok = d.action === 'download' || (d.action === 'none' && d.reason === 'up_to_date');
+for (const { platform, d } of decisions) line(`판정 ${platform}`, d.action === 'hold' ? `보류 ${d.code}${d.security ? ' (보안 이벤트)' : ''}` : d.action === 'none' ? `받을 것 없음 ${d.reason}` : `받음 ${d.file.url}`);
+let ok = decisions.every(({ d }) => d.action !== 'hold') && decisions.some(({ d }) => d.action === 'download' || (d.action === 'none' && d.reason === 'up_to_date'));
 if (a.expect && doc.version !== a.expect) {
   line('기대', `${a.expect}인데 ${doc.version}이다(CDN 캐시 60초)`);
   ok = false;

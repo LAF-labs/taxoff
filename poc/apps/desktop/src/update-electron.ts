@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import type { Channel, FeedInfo, VerifiedRelease } from '@sax/updater';
+import type { Channel, FeedInfo, ReleaseFile, VerifiedRelease } from '@sax/updater';
 import type { UpdateInstaller } from './update-host.ts';
 
 interface VerifiedUpdateInfo extends FeedInfo {
@@ -9,13 +9,13 @@ interface VerifiedUpdateInfo extends FeedInfo {
   releaseDate: string;
 }
 
-function updateInfoOf(release: VerifiedRelease): VerifiedUpdateInfo {
+function updateInfoOf(release: VerifiedRelease, installer: ReleaseFile): VerifiedUpdateInfo {
   const m = release.manifest;
   return {
     version: m.version,
     files: m.files.map((f) => ({ url: f.url, sha512: f.sha512, size: f.size })),
-    path: m.files[0]!.url,
-    sha512: m.files[0]!.sha512,
+    path: installer.url,
+    sha512: installer.sha512,
     releaseDate: m.releaseDate,
   };
 }
@@ -78,8 +78,8 @@ export function electronInstaller(u: AppUpdaterLike, o: { origin: string; channe
   let next: VerifiedUpdateInfo | null = null;
   u.setFeedURL({ provider: 'custom', updateProvider: verifiedFeed(o.Provider), url: feedUrl(o.origin, o.channel, { loopback: o.loopback }), info: () => next });
   return {
-    async check(release) {
-      next = updateInfoOf(release);
+    async check(release, installer) {
+      next = updateInfoOf(release, installer);
       const r = await u.checkForUpdates();
       if (!r || r.isUpdateAvailable === false) return null;
       return r.updateInfo;

@@ -47,9 +47,9 @@ export interface FeedInfo {
 
 /**
  * electron-updater가 latest.yml에서 읽은 값이 우리가 검증한 매니페스트와 같은가(ADR-028 결정 2: 검증한 sha512만 넘긴다).
- * 버전이 같고, 모든 파일이 매니페스트에 같은 sha512·크기로 있고, path·sha512가 설치본(files[0])이어야 한다. 아니면 다운로드하지 않는다.
+ * 버전이 같고, 모든 파일이 매니페스트에 같은 sha512·크기로 있고, path·sha512가 이 OS의 설치본(installerFile)이어야 한다. 아니면 다운로드하지 않는다.
  */
-export function matchFeed(release: VerifiedRelease, info: FeedInfo): { ok: true } | { ok: false; code: 'update.feed_mismatch' } {
+export function matchFeed(release: VerifiedRelease, info: FeedInfo, installer: ReleaseFile): { ok: true } | { ok: false; code: 'update.feed_mismatch' } {
   const m = release.manifest;
   const bad = { ok: false, code: 'update.feed_mismatch' } as const;
   if (info.version !== m.version || info.files.length !== m.files.length) return bad;
@@ -58,8 +58,7 @@ export function matchFeed(release: VerifiedRelease, info: FeedInfo): { ok: true 
     const want = byUrl.get(f.url);
     if (!want || f.sha512 !== want.sha512 || (f.size !== undefined && f.size !== want.size)) return bad;
   }
-  const main = m.files[0]!;
-  if (info.path !== undefined && info.path !== main.url) return bad;
-  if (info.sha512 !== undefined && info.sha512 !== main.sha512) return bad;
+  if (info.path !== undefined && info.path !== installer.url) return bad;
+  if (info.sha512 !== undefined && info.sha512 !== installer.sha512) return bad;
   return { ok: true };
 }

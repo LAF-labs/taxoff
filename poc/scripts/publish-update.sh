@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 운영 업데이트 피드에 새 판 올리기(B6). release-mac.sh가 만든 공증 판을 설치된 앱이 받게 한다. 판마다 한 번 실행한다.
 # 순서: ⓪ 점검 → ① zip과 dmg(처음 설치, https://tax.laf-co.com/download/mac이 가리킨다)를 Vercel Blob에 공개로 올림 → ② 매니페스트(판·zip 주소·sha512) 초안에 release-1 서명(Touch ID 1번)
+#       --win이면 같은 커밋 같은 판의 Windows 설치본(CI windows-installer 아티팩트)도 올려 매니페스트에 싣는다(/download/windows, Windows 앱 업데이트). 0.1.53까지의 Mac 앱은 files[0]을 받으므로 zip이 먼저다.
 #       → ③ 게시 관문 PUT(운영자 토큰 1번). 기간·타임스탬프는 서버가 붙이고, 그 뒤 재서명 cron이 7일마다 다시 붙인다(사람 손 없음)
 #       → ④ 앱과 같은 코드로 확인(check-update-feed.ts: 서명·서버 도장·투명성 로그 포함 증명·zip 바이트).
-# 실행(서명 의식 키체인이 있는 대표 Mac): bash poc/scripts/publish-update.sh ~/sax-publish/mac-<판>/out [--rollout 100]
+# 실행(서명 의식 키체인이 있는 대표 Mac): bash poc/scripts/publish-update.sh ~/sax-publish/mac-<판>/out [--rollout 100] [--win ~/sax-publish/win-<판>]
+#   Windows 아티팩트 받기: gh run download <실행 번호> -R LAF-labs/taxoff -n windows-installer-<판> -D ~/sax-publish/win-<판>
 # 처음 한 번은 Blob 저장소(sax-releases, 공개)를 만들어 프로젝트 tex의 development 환경에 잇는다. 쓰기 토큰은 그 환경에서 한 줄만 꺼내
 # 작업 폴더 .env.local(0600)에 두고 끝나면 지운다. 운영자 토큰은 화면에 안 보이게 묻고 node 자식 환경으로만 넘긴다.
 # 묶음 실행(~/sax-publish/ceremony.sh)은 SAX_ADMIN_TOKEN 환경 변수로 넘긴다. 받자마자 셸 변수로 옮기고 환경에서 지워 vercel 등 자식에 가지 않게 한다.
@@ -14,14 +16,17 @@ unset SAX_ADMIN_TOKEN
 OUT=${1:-}
 shift || true
 ROLLOUT=100
+WIN=
 while [ $# -gt 0 ]; do
   case $1 in
     --rollout) ROLLOUT=$2; shift 2 ;;
+    --win) WIN=$2; shift 2 ;;
     *) echo "모르는 인자: $1" >&2; exit 2 ;;
   esac
 done
 [ -f "$OUT/report.json" ] || { echo "사용법: bash poc/scripts/publish-update.sh <release-mac.sh 결과 out 폴더> [--rollout N]" >&2; exit 2; }
 [[ $ROLLOUT =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "--rollout은 0~100" >&2; exit 2; }
+[ -z "$WIN" ] || [ -f "$WIN/report.json" ] || { echo "--win에는 windows-installer 아티팩트 폴더(report.json, *.exe)를 준다" >&2; exit 2; }
 ORIGIN=https://tax.laf-co.com
 STORE=sax-releases
 VERCEL_PROJECT='{"projectId":"prj_11vAAkrHHiuFAOGY4VoGC1DQ7TNR","orgId":"team_UWlDQKZlAWYrSqYCOnKy39Yx"}'
@@ -49,6 +54,26 @@ if (bad.length) { console.error("멈춤: " + bad.join(", ")); process.exit(1); }
 console.log(Object.entries(v).map(([k, [x]]) => `${k}=${x}`).join("\n"));
 ' "$OUT/report.json") || exit 1
 eval "$VARS"
+EXE_NAME=
+if [ -n "$WIN" ]; then
+  WVARS=$(node -e '
+const [winFile, macFile] = process.argv.slice(1);
+const r = JSON.parse(require("fs").readFileSync(winFile, "utf8"));
+const mac = JSON.parse(require("fs").readFileSync(macFile, "utf8")).buildInfo;
+const b = r.buildInfo, i = r.installer ?? {}, bad = [];
+if (b.dirty !== false || b.testBuild !== false || b.devOnlyIncluded.length) bad.push("Windows 제품 빌드 아님(dirty·testBuild·devOnly)");
+if (b.version !== mac.version || b.commit !== mac.commit || b.channel !== mac.channel) bad.push(`Windows 판·커밋·채널이 Mac과 다르다(${b.version} ${b.commit.slice(0, 8)} ${b.channel})`);
+if (r.readiness?.betaDistributable !== true) bad.push("Windows 배포 판정 불가: " + (r.readiness?.blockers ?? []).map((x) => x.code).join(","));
+const v = { EXE_NAME: [i.file, /^[A-Za-z0-9._-]{1,128}\.exe$/], EXE_SIZE: [String(i.size), /^\d{1,10}$/], EXE_SHA512: [i.sha512, /^[A-Za-z0-9+\/]{86}==$/], EXE_SIGNING: [b.signing, /^(azure|unsigned)$/] };
+for (const [k, [x, re]] of Object.entries(v)) if (!re.test(String(x))) bad.push(k);
+if (bad.length) { console.error("멈춤: " + bad.join(", ")); process.exit(1); }
+console.log(Object.entries(v).map(([k, [x]]) => `${k}=${x}`).join("\n"));
+' "$WIN/report.json" "$OUT/report.json") || exit 1
+  eval "$WVARS"
+  EXE=$WIN/dist/$EXE_NAME
+  [ "$(stat -f %z "$EXE")" = "$EXE_SIZE" ] || die "exe 크기가 Windows report.json과 다르다"
+  [ "$(openssl dgst -sha512 -binary "$EXE" | base64)" = "$EXE_SHA512" ] || die "exe sha512가 Windows report.json과 다르다"
+fi
 node --conditions=development scripts/gateway-serves.ts --pc "$(dirname "$OUT")/src/poc" >/dev/null || die "운영 게이트웨이가 이 판의 툴셋 판을 모르면 대화가 모두 실패한다. 게이트웨이를 먼저 배포한다"
 ZIP=$OUT/dist/$ZIP_NAME
 [ "$(stat -f %z "$ZIP")" = "$ZIP_SIZE" ] || die "zip 크기가 report.json과 다르다"
@@ -61,7 +86,7 @@ W=$(dirname "$OUT")/release-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$W/blob/.vercel"
 printf '%s\n' "$VERCEL_PROJECT" > "$W/blob/.vercel/project.json"
 trap 'rm -f "$W/blob/.env.local" "$W/blob/.env.pull"' EXIT
-say "[⓪] $VERSION(채널 $CHANNEL, 지금 피드 ${CUR:-없음}) zip $ZIP_NAME $(( ZIP_SIZE / 1048576 ))MB, 작업 폴더 $W"
+say "[⓪] $VERSION(채널 $CHANNEL, 지금 피드 ${CUR:-없음}) zip $ZIP_NAME $(( ZIP_SIZE / 1048576 ))MB${EXE_NAME:+, exe $EXE_NAME $(( EXE_SIZE / 1048576 ))MB($EXE_SIGNING)}, 작업 폴더 $W"
 
 # ① zip → Vercel Blob(공개). 서명·sha512로 검증하므로 공개여도 된다(부장 결정 2026-11-13)
 cd "$W/blob"
@@ -84,11 +109,21 @@ if [ -n "$URL" ]; then
   DPUT=$(vercel blob put "$OUT/dist/$DMG_NAME" --access public --pathname "releases/$CHANNEL/$DMG_NAME" --content-type application/x-apple-diskimage --cache-control-max-age 31536000 --multipart true 2>&1 || true)
   DMG_URL=${URL%.zip}.dmg
 fi
+EXE_URL=
+if [ -n "$URL" ] && [ -n "$EXE_NAME" ]; then
+  EPUT=$(vercel blob put "$EXE" --access public --pathname "releases/$CHANNEL/$EXE_NAME" --content-type application/vnd.microsoft.portable-executable --cache-control-max-age 31536000 --multipart true 2>&1 || true)
+  EXE_URL=${URL%/*}/$EXE_NAME
+fi
 rm -f .env.local
 [ -n "$URL" ] || die "Blob 업로드 주소를 얻지 못했다: $(tail -3 <<<"$PUT")"
 GOT=$(curl -fsSI "$DMG_URL" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1 || true)
 [ "$GOT" = "$DMG_SIZE" ] || die "dmg $DMG_URL 크기가 ${GOT:-없음}이다(기대 $DMG_SIZE): $(tail -3 <<<"$DPUT")"
 say "[①] dmg → $DMG_URL"
+if [ -n "$EXE_URL" ]; then
+  GOT=$(curl -fsSI "$EXE_URL" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1 || true)
+  [ "$GOT" = "$EXE_SIZE" ] || die "exe $EXE_URL 크기가 ${GOT:-없음}이다(기대 $EXE_SIZE): $(tail -3 <<<"$EPUT")"
+  say "[①] exe → $EXE_URL"
+fi
 cd "$POC"
 GOT=$(curl -fsSI "$URL" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: //p' | tail -1)
 [ "$GOT" = "$ZIP_SIZE" ] || die "$URL 크기가 ${GOT:-없음}이다(기대 $ZIP_SIZE)"
@@ -96,10 +131,12 @@ say "[①] zip → $URL"
 
 # ② 매니페스트 초안(판·파일·주소·사람 서명 시각). 기간은 넣지 않는다(서버 도장)
 node -e '
-const [out, channel, version, url, size, sha512, rollout] = process.argv.slice(1);
-const doc = { channel, version, releaseDate: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"), rolloutPercent: Number(rollout), files: [{ url, sha512, size: Number(size) }] };
+const [out, channel, version, rollout, url, size, sha512, exeUrl, exeSize, exeSha512] = process.argv.slice(1);
+const files = [{ url, sha512, size: Number(size) }];
+if (exeUrl) files.push({ url: exeUrl, sha512: exeSha512, size: Number(exeSize) });
+const doc = { channel, version, releaseDate: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"), rolloutPercent: Number(rollout), files };
 require("fs").writeFileSync(out, JSON.stringify(doc, null, 2) + "\n", { flag: "wx" });
-' "$W/latest.draft.json" "$CHANNEL" "$VERSION" "$URL" "$ZIP_SIZE" "$ZIP_SHA512" "$ROLLOUT"
+' "$W/latest.draft.json" "$CHANNEL" "$VERSION" "$ROLLOUT" "$URL" "$ZIP_SIZE" "$ZIP_SHA512" "$EXE_URL" "${EXE_SIZE:-}" "${EXE_SHA512:-}"
 CODE=$($CLI prepare --kind release "$W/latest.draft.json" | sed -n 's/^확인 코드 \([0-9a-f-]*\).*/\1/p')
 [ -n "$CODE" ] || die "확인 코드를 만들지 못했다"
 say ""
@@ -131,6 +168,7 @@ for i in 1 2 3 4 5 6; do
   if node --conditions=development scripts/check-update-feed.ts --channel "$CHANNEL" --expect "$VERSION" --download | tee "$W/check.txt"; then
     say "[④] 확인 끝: 설치된 앱은 다음 확인(기동·15분마다)에 ${VERSION}을 받는다. 기록 $W/check.txt"
     [ "$CHANNEL" = beta ] && say "    처음 설치 링크: $ORIGIN/download/mac → $(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/mac")"
+    [ "$CHANNEL" = beta ] && [ -n "$EXE_URL" ] && say "    처음 설치 링크: $ORIGIN/download/windows → $(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/windows")"
     exit 0
   fi
   say "    아직 아니다. 30초 뒤 다시 본다($i/6)"

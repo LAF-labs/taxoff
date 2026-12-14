@@ -65,3 +65,10 @@
 - D12 §6 릴리스 절차 갱신. CI 워크플로는 RETRO B-01 순서(A-09·A-10·A-13·A-14 뒤)로 만든다.
 - ADR-013 머리말에 개정 메모를 단다. design-system ApprovalBar 설명에 "색은 앱 내장 팔레트가 정본"을 적는다(디자인 시스템 담당).
 - 문서 반영: D01 §7, D09 §8.2·§8.3, D11 §2·§4·§8, D12 §6, D19 §8.
+
+### 개정(2026-12-14): 한 판 매니페스트에 Mac과 Windows 설치본
+
+- 채널의 `latest.json` 하나가 같은 커밋·같은 판의 Mac zip과 Windows exe를 함께 싣는다. 릴리스 키 서명·투명성 로그·재서명은 그대로 한 번이다.
+- 앱은 자기 OS의 파일을 확장자로 고른다(`@sax/updater` `installerFile`: Mac `.zip`, Windows `.exe`). electron-updater도 같은 규칙(MacUpdater zip, NsisUpdater exe)이다. 자기 OS 파일이 없는 판은 받지 않는다(`no_installer`).
+- 0.1.53까지의 Mac 앱은 `files[0]`을 받으므로 게시(`publish-update.sh --win`)는 zip을 먼저 싣는다.
+- 처음 설치 주소: `/download/mac`(zip 옆 dmg), `/download/windows`(exe).

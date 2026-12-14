@@ -36,6 +36,7 @@ export {
   STALE_NOTICE_MS,
   decideUpdate,
   installGate,
+  installerFile,
   needsStaleNotice,
   renderLatestYml,
   rolloutBucket,
@@ -44,6 +45,7 @@ export {
   type DecideInput,
   type InstallContext,
   type Transparency,
+  type UpdatePlatform,
   type UpdatePolicy,
   type UpdaterState,
 } from './decide.ts';

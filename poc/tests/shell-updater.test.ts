@@ -107,6 +107,7 @@ function rig(over: Partial<UpdateHostOptions> = {}, stateDir = dir()): Rig {
     },
     installer,
     channel: 'stable',
+    platform: 'win32',
     installedVersion: '1.1.0',
     stateFile: path.join(stateDir, 'updater-state.json'),
     policy: { requireTransparency: true },
@@ -435,7 +436,7 @@ describe('update-electron: electron-updater 어댑터', () => {
     const feed = feedOfCall(calls);
     await assert.rejects(feed.getLatestVersion(), /update.no_verified_release/);
     const m = manifest('1.2.0');
-    assert.deepEqual(await ins.check(verified(m)), { version: '1.2.0', files: [] });
+    assert.deepEqual(await ins.check(verified(m), m.files[0]!), { version: '1.2.0', files: [] });
     assert.deepEqual(await feed.getLatestVersion(), { ...feedOf(m), releaseDate: m.releaseDate });
     assert.deepEqual(
       feed.resolveFiles(await feed.getLatestVersion()).map((f) => f.url.href),
@@ -453,9 +454,9 @@ describe('update-electron: electron-updater 어댑터', () => {
   it('새 버전이 없다는 응답은 null', async () => {
     const { u } = fake();
     u.checkForUpdates = async () => ({ updateInfo: { version: '1.1.0', files: [] }, isUpdateAvailable: false });
-    assert.equal(await electronInstaller(u, { origin: 'https://r.example.test', channel: 'stable', Provider: Base }).check(verified(manifest())), null);
+    assert.equal(await electronInstaller(u, { origin: 'https://r.example.test', channel: 'stable', Provider: Base }).check(verified(manifest()), manifest().files[0]!), null);
     u.checkForUpdates = async () => null;
-    assert.equal(await electronInstaller(u, { origin: 'https://r.example.test', channel: 'stable', Provider: Base }).check(verified(manifest())), null);
+    assert.equal(await electronInstaller(u, { origin: 'https://r.example.test', channel: 'stable', Provider: Base }).check(verified(manifest()), manifest().files[0]!), null);
   });
 
   it('피드 origin은 https·경로 없음만, 시험 빌드 loopback만 http://127.0.0.1', () => {

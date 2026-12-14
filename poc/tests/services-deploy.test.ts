@@ -428,8 +428,9 @@ describe('vercel.json 재작성 규칙(tax.laf-co.com 한 origin, 내부 경로 
     for (const { method, path: p } of all) {
       const r = routeOf(p);
       assert.ok(r, `${method} ${p}`);
-      const fn = p.startsWith('/registry/log/') || p.startsWith('/admin/v1/') || p === '/download/mac';
-      assert.equal(fn, method === 'PUT' || p.startsWith('/registry/log/') || p === '/download/mac', `${method} ${p}`);
+      const download = /^\/download\/(mac|windows)$/.test(p);
+      const fn = p.startsWith('/registry/log/') || p.startsWith('/admin/v1/') || download;
+      assert.equal(fn, method === 'PUT' || p.startsWith('/registry/log/') || download, `${method} ${p}`);
       assert.equal(fn, registryFunctionPath(method, p), `${method} ${p}`);
       if (fn) {
         assert.ok(r!.destination.startsWith('/api/registry?__p='), `${p} → ${r!.destination}`);

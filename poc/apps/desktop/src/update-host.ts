@@ -20,6 +20,7 @@ import {
   type Transparency,
   type TrustRoot,
   type UpdateCode,
+  type UpdatePlatform,
   type UpdatePolicy,
   type UpdaterState,
   type VerifiedRelease,
@@ -34,7 +35,7 @@ export interface UpdateSources {
 }
 
 export interface UpdateInstaller {
-  check(release: VerifiedRelease): Promise<FeedInfo | null>;
+  check(release: VerifiedRelease, installer: ReleaseFile): Promise<FeedInfo | null>;
   download(): Promise<string[]>;
   discard(file: string): Promise<void>;
   install(): void;
@@ -50,6 +51,7 @@ export interface UpdateHostOptions {
   sources: UpdateSources;
   installer: UpdateInstaller;
   channel: Channel;
+  platform: UpdatePlatform;
   installedVersion: string;
   stateFile: string;
   policy: UpdatePolicy;
@@ -68,7 +70,7 @@ export type CheckOutcome =
   | { result: 'busy' }
   | { result: 'source_failed' }
   | { result: 'hold'; code: UpdateCode; security: boolean }
-  | { result: 'none'; reason: 'up_to_date' | 'rollout_wait' }
+  | { result: 'none'; reason: 'up_to_date' | 'rollout_wait' | 'no_installer' }
   | { result: 'feed_failed' }
   | { result: 'feed_mismatch' }
   | { result: 'download_failed' }
@@ -186,7 +188,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
 
   const decide = async (doc: unknown, reg: { trust: TrustRoot; revocation: Revocation }, transparency: Transparency): Promise<Decision> =>
     decideUpdate({
-      doc, channel: o.channel, trust: reg.trust, revocation: reg.revocation, installedVersion: o.installedVersion,
+      doc, channel: o.channel, trust: reg.trust, revocation: reg.revocation, installedVersion: o.installedVersion, platform: o.platform,
       state: file.channels[o.channel] ?? INITIAL_STATE, deviceId: file.installId, transparency, now: now(), policy: o.policy,
     });
 
@@ -220,12 +222,12 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   const download = async (release: VerifiedRelease, want: ReleaseFile): Promise<CheckOutcome> => {
     let info: FeedInfo | null;
     try {
-      info = await o.installer.check(release);
+      info = await o.installer.check(release, want);
     } catch {
       log('main.update_check', { result: 'feed_failed' });
       return { result: 'feed_failed' };
     }
-    if (!info || !matchFeed(release, info).ok) {
+    if (!info || !matchFeed(release, info, want).ok) {
       log('main.update_held', { code: 'update.feed_mismatch', security: true });
       return { result: 'feed_mismatch' };
     }
