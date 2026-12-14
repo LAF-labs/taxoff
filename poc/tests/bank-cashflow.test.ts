@@ -52,6 +52,16 @@ describe('현금흐름 갈래(11 §3.3, 순수 함수)', () => {
 });
 
 describe('현금흐름 지표(11 §3.4, 순수 함수)', () => {
+  it('다른 계좌의 같은 날 같은 금액 입금·출금이라도 시각이 다르거나 후보가 둘 이상이면 내 계좌 사이로 보지 않는다', () => {
+    const run = (txns: CfTxn[]) => analyzeCashFlow(base({ accounts: [acct(), acct({ id: 'a2', last4: '2222', bank: '신한' })], txns })).month.cash;
+    const apart = run([tx('i', '2026-11-06', 'in', 2_000_000, '가나상사', { accountId: 'a2', at: '2026-11-06 10:00:00' }), tx('o', '2026-11-06', 'out', 2_000_000, '다라자재', { at: '2026-11-06 15:30:00' })]);
+    assert.deepEqual([apart.in.total, apart.out.total], [2_000_000, 2_000_000]);
+    const twice = run([tx('i', '2026-11-06', 'in', 2_000_000, '가', { accountId: 'a2' }), tx('o1', '2026-11-06', 'out', 2_000_000, '나'), tx('o2', '2026-11-06', 'out', 2_000_000, '다')]);
+    assert.deepEqual([twice.in.total, twice.out.total], [2_000_000, 4_000_000]);
+    const same = run([tx('i', '2026-11-06', 'in', 2_000_000, '내 국민', { accountId: 'a2', at: '2026-11-06 10:00:10' }), tx('o', '2026-11-06', 'out', 2_000_000, '내 신한', { at: '2026-11-06 10:00:40' })]);
+    assert.deepEqual([same.in.total, same.out.total, same.excluded], [0, 0, 4_000_000]);
+  });
+
   it('현금 기준: 받을 돈·낼 돈에 붙은 금액 + 나머지 갈래, 내 계좌 사이·사업과 무관은 뺀다', () => {
     const r = analyzeCashFlow(base({
       accounts: [acct(), acct({ id: 'a2', last4: '2222', bank: '신한' })],

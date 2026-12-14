@@ -1541,7 +1541,7 @@ export class BankService {
     const settled = new Map<string, number>();
     for (const a of this.repo.liveAllocs(pid)) if (a.txnId) settled.set(a.txnId, (settled.get(a.txnId) ?? 0) + a.amount);
     const txns: CfTxn[] = this.repo.txns(pid).map((t) => ({
-      id: t.id, accountId: t.accountId, day: t.day, direction: t.direction, amount: t.amount, label: [t.payer, t.memo].filter(Boolean).join(' '), payer: t.payer ?? null,
+      id: t.id, accountId: t.accountId, day: t.day, direction: t.direction, amount: t.amount, label: [t.payer, t.memo].filter(Boolean).join(' '), payer: t.payer ?? null, at: t.occurredAt,
       counterOwn: !!t.counterAccountHmac && ownHmacs.has(t.counterAccountHmac), settled: settled.get(t.id) ?? 0, human: t.ignoredAt ? t.ignoredReason : null,
     }));
     const payees = (this.db.prepare(`SELECT e.name, l.month, l.net_pay AS net FROM payroll_lines l JOIN (${CONFIRMED_PAYROLL}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision JOIN employees e ON e.id = l.employee_id`).all(pid) as Array<{ name: string; month: string; net: number }>)

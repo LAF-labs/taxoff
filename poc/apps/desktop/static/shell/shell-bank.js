@@ -2,7 +2,7 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions } from './shell-views.js';
+import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon } from './shell-views.js';
 import { findBox } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
@@ -322,7 +322,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return [...m.values()];
   };
   /** 만 원 단위 짧은 금액(달력 칸) */
-  const man = (n) => (n >= 1e8 ? `${(Math.round(n / 1e7) / 10).toLocaleString('en-US')}억` : n >= 1e4 ? `${num(Math.round(n / 1e4))}만` : num(n));
+  const man = (n) => shortWon(n).replace(/원$/, '');
   /** 연결된 금액(입금에서 아직 안 붙은 것을 뺀 것) */
   const used = (t) => t.amount - (t.unallocated ?? 0);
   const gotOf = (sd) => {
