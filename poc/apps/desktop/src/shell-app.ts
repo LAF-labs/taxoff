@@ -35,6 +35,7 @@ import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
 import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStatus } from './security-programs.ts';
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
+import { nativeSurfaces, NOTHING_REPORTED } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -277,6 +278,8 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     addedSeq: c.addedSeq,
   };
 }
+
+const onScreenRect = (r: Electron.Rectangle | undefined): Electron.Rectangle | null => (r && [r.x, r.y, r.width, r.height].every((n) => n >= 0 && n <= 10_000) && r.width > 0 && r.height > 0 ? r : null);
 
 export async function startShell(opts: ShellOptions = {}): Promise<Shell> {
   assertNoDebugSwitches(app);
@@ -810,7 +813,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
-    push: (view) => send({ type: 'lock', lock: view }),
+    push: (view) => {
+      applySurfaces();
+      send({ type: 'lock', lock: view });
+    },
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
@@ -825,12 +831,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const lockReady = new Promise<void>((r) => (markLock = (p) => void p.finally(r)));
   let pinWin: BrowserWindow | null = null;
   let pinWant: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null = null;
-  let pinAt: { x: number; y: number; w: number; h: number } | null = null;
+  let surface = NOTHING_REPORTED;
+  let pinCells: Electron.Rectangle | null = null;
   const pinPlace = (): Electron.Rectangle | null => {
-    if (!pinAt || win.isDestroyed()) return null;
+    if (!pinCells || win.isDestroyed()) return null;
     const c = win.getContentBounds();
     const z = win.webContents.getZoomFactor();
-    return { x: Math.round(c.x + pinAt.x * z), y: Math.round(c.y + pinAt.y * z), width: Math.round(pinAt.w * z), height: Math.round(pinAt.h * z) };
+    return { x: Math.round(c.x + pinCells.x * z), y: Math.round(c.y + pinCells.y * z), width: Math.round(pinCells.width * z), height: Math.round(pinCells.height * z) };
   };
   const placePin = () => {
     if (!pinWin || pinWin.isDestroyed()) return;
@@ -867,6 +874,25 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (pinWin && !pinWin.isDestroyed()) pinWin.close();
     pinWin = null;
     pinWant = w;
+    showPinWindow();
+  };
+  const placeBrowser = (r: { x: number; y: number; width: number; height: number } | null) => {
+    if (!eb) return;
+    if (!r || !browserAvailable || win.isDestroyed()) return eb.setSlot(null);
+    const [cw, ch] = win.getContentSize() as [number, number];
+    const left = cw - panelNow();
+    const x = Math.max(left, Math.round(r.x));
+    const y = Math.max(SHELL.titlebar, Math.round(r.y));
+    const right = Math.min(cw, Math.round(r.x + r.width));
+    const bottom = Math.min(ch, Math.round(r.y + r.height));
+    eb.setSlot(right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null);
+  };
+  const applySurfaces = () => {
+    const s = nativeSurfaces(lockHost.locked, surface);
+    bar.setAway(!s.approvalBar);
+    placeBrowser(s.hometax);
+    pinCells = s.pinCells;
+    placePin();
     showPinWindow();
   };
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
@@ -2033,7 +2059,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (embedded) bar.layoutChanged();
     if (focus) eb?.focus();
   };
-  const showChatView = (chat: boolean) => bar.setAway(!chat);
   const resizeBrowser = (width: number) => {
     if (!embedded || !browserAvailable) return { width: panelNow() };
     browserWant = Math.round(width);
@@ -2041,18 +2066,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     sendBrowserState();
     bar.layoutChanged();
     return { width: panelNow() };
-  };
-  const placeBrowser = (r: { x: number; y: number; width: number; height: number } | null) => {
-    if (!eb) return {};
-    if (!r || !browserAvailable || win.isDestroyed()) return eb.setSlot(null), {};
-    const [cw, ch] = win.getContentSize() as [number, number];
-    const left = cw - panelNow();
-    const x = Math.max(left, Math.round(r.x));
-    const y = Math.max(SHELL.titlebar, Math.round(r.y));
-    const right = Math.min(cw, Math.round(r.x + r.width));
-    const bottom = Math.min(ch, Math.round(r.y + r.height));
-    eb.setSlot(right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null);
-    return {};
   };
   win.on('resize', () => {
     if (embedded && browserAvailable) sendBrowserState();
@@ -2115,7 +2128,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       sendBrowserState();
       send({ type: 'screen', runId: r.id, ended: true });
       if (embedded) {
-        eb?.setSlot(null);
+        applySurfaces();
         bar.layoutChanged();
       } else void host.control('screen.stop').catch(() => {});
     }
@@ -2475,9 +2488,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return toggleBrowser(p.show === true);
     },
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
-    'browser.slot': (p) => placeBrowser(p.none === true ? null : { x: Number(p.x), y: Number(p.y), width: Number(p.width), height: Number(p.height) }),
     'browser.resize': (p) => resizeBrowser(Number(p.width)),
-    'shell.view': (p) => (showChatView(p.chat === true), {}),
+    'shell.surface': (p) => {
+      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin) };
+      applySurfaces();
+      return {};
+    },
     'incident.open': (p) => {
       needGesture(3_000);
       return incidents.open(String(p.id));
@@ -2767,13 +2783,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'lock.pinCreate': async () => {
       needGesture(2_000);
       await lockHost.createPin();
-      return lockHost.view();
-    },
-    'lock.pinAt': async (p) => {
-      const ok = [p.x, p.y, p.w, p.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 10_000) && p.w > 0 && p.h > 0;
-      pinAt = ok ? { x: p.x, y: p.y, w: p.w, h: p.h } : null;
-      placePin();
-      showPinWindow();
       return lockHost.view();
     },
     'lock.pinGone': async () => {

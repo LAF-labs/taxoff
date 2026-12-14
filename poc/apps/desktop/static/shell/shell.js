@@ -138,29 +138,29 @@ const DOC_REASON = {
   subject_mismatch: '내 사업장과 사업자번호가 달라요', subject_unverified: '사업자번호를 읽지 못했어요',
 };
 
-let slotSent = '';
 let slotDrag = false;
-let chatSent = null;
-const coversWindow = () => !!document.querySelector('#onb, #modal .onb, #modal .lk-screen');
-function syncChatView() {
-  const chat = state.view === 'chat' && !coversWindow();
-  if (chat === chatSent) return;
-  chatSent = chat;
-  void call('shell.view', { chat }).catch(() => {});
+let surfaceSent = '';
+const rectOf = (el) => {
+  const r = el?.getBoundingClientRect();
+  return r && r.width > 0 && r.height > 0 ? { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : undefined;
+};
+const moving = (el) => document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target instanceof Element && a.effect.target.contains(el));
+const topLayer = () => (document.querySelector('#onb, #modal .onb, #modal .lk-screen') ? 'cover' : $('#app').inert ? 'modal' : 'none');
+function surfaceTick() {
+  requestAnimationFrame(surfaceTick);
+  const pin = document.querySelector('.pin-cells');
+  const surface = {
+    layer: topLayer(),
+    chat: state.view === 'chat',
+    slot: state.browser.embedded && state.browser.available && !slotDrag ? rectOf(document.querySelector('.bp .run-screen')) : undefined,
+    pin: pin && !moving(pin) ? rectOf(pin) : undefined,
+  };
+  const key = JSON.stringify(surface);
+  if (key === surfaceSent) return;
+  surfaceSent = key;
+  void call('shell.surface', surface).catch(() => {});
 }
-function slotTick() {
-  requestAnimationFrame(slotTick);
-  syncChatView();
-  if (!state.browser.embedded) return;
-  const box = state.browser.available && !slotDrag && !$('#app').inert ? document.querySelector('.bp .run-screen') : null;
-  const r = box?.getBoundingClientRect();
-  const p = r && r.width > 0 && r.height > 0 ? { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : { none: true };
-  const key = JSON.stringify(p);
-  if (key === slotSent) return;
-  slotSent = key;
-  void call('browser.slot', p).catch(() => {});
-}
-requestAnimationFrame(slotTick);
+requestAnimationFrame(surfaceTick);
 
 const AMEND_ERR = {
   bad_amount: '금액을 다시 확인해 주세요. 예: 3,000,000',
@@ -2785,7 +2785,6 @@ async function go(v) {
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
-  syncChatView();
   const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
@@ -3434,29 +3433,7 @@ document.addEventListener('mousedown', (e) => {
   if (state.menu && !e.target.closest('.tb-profile')) toggleMenu(false);
   if (state.pop && !e.target.closest('.ls-pop')) togglePop(null);
 });
-const NO_PIN_CELLS = [0, 0, 0, 0];
-let pinAt = NO_PIN_CELLS.join(',');
-let pinAtQueued = false;
-const moving = (el) => document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target instanceof Element && a.effect.target.contains(el));
-const sendPinAt = () => {
-  pinAtQueued = false;
-  const el = document.querySelector('.pin-cells');
-  const r = el && !moving(el) ? el.getBoundingClientRect() : null;
-  const k = r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(Math.round) : NO_PIN_CELLS;
-  const key = k.join(',');
-  if (key === pinAt) return;
-  pinAt = key;
-  void call('lock.pinAt', { x: k[0], y: k[1], w: k[2], h: k[3] }).catch(() => undefined);
-};
-const queuePinAt = () => {
-  if (pinAtQueued) return;
-  pinAtQueued = true;
-  requestAnimationFrame(sendPinAt);
-};
-new MutationObserver(queuePinAt).observe(document.body, { childList: true, subtree: true });
-for (const t of ['animationend', 'animationcancel', 'transitionend', 'transitioncancel']) document.addEventListener(t, queuePinAt);
 window.addEventListener('resize', () => {
-  queuePinAt();
   applyLayout();
   if (state.barActive) scrollToEnd();
 });
