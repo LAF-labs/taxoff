@@ -736,7 +736,7 @@ export function taskCard(run, act) {
       ),
     );
   } else if (st === 'stopped' && run.replaced) {
-    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, joinShown(won(run.total), '고친 값으로 바꿨어요'))));
+    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
     card.classList.add('is-folded', 'is-replaced');
     return card;
   } else if (st === 'stopped') {
