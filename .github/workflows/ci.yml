@@ -328,10 +328,10 @@ jobs:
 
   windows-installer:
     name: Windows 설치본
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_installer }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_installer && (!inputs.sign || github.ref == 'refs/heads/main') }}
     runs-on: windows-latest
     timeout-minutes: 40
-    environment: ${{ inputs.sign && github.ref == 'refs/heads/main' && 'production-signing' || '' }}
+    environment: ${{ inputs.sign && 'production-signing' || '' }}
     defaults:
       run:
         working-directory: poc
