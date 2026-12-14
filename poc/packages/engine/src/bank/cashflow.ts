@@ -204,7 +204,7 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
 }
 
 const clockOf = (at: string | null | undefined): number | null => {
-  const m = /^\d{4}-\d{2}-\d{2} (\d{2}):(\d{2})/.exec(at ?? '');
+  const m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})/.exec(at ?? '');
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 const OWN_PAIR_MINUTES = 10;
