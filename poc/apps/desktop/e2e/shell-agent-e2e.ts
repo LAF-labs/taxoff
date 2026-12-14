@@ -5,6 +5,7 @@ import { app } from 'electron';
 import type { StepParams, StepResult, ToolOutput, DomainCall } from '@sax/engine';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
 import { FIXTURE_DEV } from '../dist/fixture-dev.js';
+import { kstToday } from '../dist/approval-gate.js';
 
 registerShellSchemes();
 const USER_DATA = path.join(app.getPath('temp'), `sax-e2e-agent-${process.pid}`);
@@ -73,10 +74,19 @@ async function flow() {
   await js(`(() => { window.__phases = []; new MutationObserver(() => { const e = document.querySelector('[data-agent-progress]'); if (e && window.__phases.at(-1) !== e.dataset.agentProgress) window.__phases.push(e.dataset.agentProgress); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-agent-progress'] }); })()`);
 
   const quick0 = await js<string[]>(`[...document.querySelectorAll('#quick [data-prompt]')].map((b) => b.dataset.prompt)`);
-  check('첫 화면: 빠른 실행 칩이 있고 등본 칩도 있다', quick0.length > 0 && quick0.includes('주민등록등본 발급해 줘'), quick0);
+  check('첫 화면: 빠른 실행 칩은 둘, 세금계산서와 사업자등록증명', quick0.join() === '세금계산서 발급해 줘,사업자등록증명 발급해 줘', quick0);
   await turn('세금계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty' }));
   check('카드 없이 되묻는 동안 빠른 실행 칩이 숨는다(M1)', (await cards()).length === 0 && (await js<number>(`document.querySelector('#quick').children.length`)) === 0, await js<number>(`document.querySelector('#quick').children.length`));
 
+  const today = kstToday(Date.now());
+  const lastMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 1));
+  const lastFrom = lastMonth.toISOString().slice(0, 10);
+  const lastTo = new Date(Date.UTC(lastMonth.getUTCFullYear(), lastMonth.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+  const owner = (await S!.host.rpc('profile.upsert', { kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', repName: '김가나', bizType: '서비스업', bizItem: '경영 컨설팅', address: null, email: 'office@ganada.example', signMethod: 'simple_auth', corpNo: null })) as { id: string };
+  await S!.host.rpc('bank.hometaxSync', {
+    profileId: owner.id, kind: 'sale_invoice', trigger: 'human', from: lastFrom, to: lastTo,
+    rows: [{ approvalNo: `${lastFrom.replaceAll('-', '')}-41000000-00000001`, writtenOn: lastFrom, supplierBizNo: '1234567891', buyerBizNo: '2208162517', buyerName: cp.name, item: '컨설팅', supply: 1_000_000, tax: 100_000, total: 1_100_000 }],
+  });
   let ref = '';
   await turn(
     '지난달 매출 얼마야',
@@ -88,7 +98,7 @@ async function flow() {
   );
   let a = await lastAgent();
   check('매출: 문장 슬롯을 채우고 "원이에요"로 조사를 맞춘다', !!a && /^지난달 매출은 \d+건, 공급가 합계 [\d,]+원이에요\.$/.test(a.text), a?.text);
-  check('매출: 슬롯이 가리키는 표가 같이 보이고 제목에 건수·공급가·합계', !!a && a.tables.length === 1 && a.tables[0]!.kind === 'sales' && /발급 \d+건 · 공급가 [\d,]+원 · 합계 [\d,]+원/.test(a.tables[0]!.title), a?.tables);
+  check('매출: 슬롯이 가리키는 표가 같이 보이고 제목에 달·매출 합계', !!a && a.tables.length === 1 && a.tables[0]!.kind === 'sales' && /^\d+월 매출 [\d,]+원/.test(a.tables[0]!.title), a?.tables);
   if (process.env.SAX_E2E_SHOT) writeFileSync(process.env.SAX_E2E_SHOT, (await S!.win.webContents.capturePage()).toPNG());
   check('진행 단계: 생각 중 → 장부 보는 중', JSON.stringify(await js('window.__phases')).includes('"thinking","reading"'), await js('window.__phases'));
 
@@ -117,11 +127,11 @@ async function flow() {
   );
   const edited = (await cards()).find((c) => c.id === runId)!;
   check('고치기: 프레임에 카드 ref와 열거 값만', JSON.stringify(frameSeen).includes('"amount":true') && !JSON.stringify(frameSeen).includes(cp.name) && !/1100000|1,100,000/.test(JSON.stringify(frameSeen)), frameSeen);
-  check('고치기: 카드가 부가세 별도(추정 아님)', edited.text.includes('부가세 별도') && !edited.text.includes('계산했어요'), edited.text);
+  check('고치기: 카드가 부가세 별도(추정 아님)', edited.text.includes('1,100,000원 + 부가세') && !edited.text.includes('계산했어요'), edited.text);
 
   await turn('세금계산서 하나 더', () => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty' }));
   a = await lastAgent();
-  check('되묻기: 장부 거래처 칩 + [거래처 추가]', !!a && a.chips.includes(cp.name) && a.chips.includes('거래처 추가'), a?.chips);
+  check('되묻기: 장부 거래처 칩 + [거래처 추가]', !!a && a.chips.includes(cp.name) && a.chips.includes('새 거래처 추가'), a?.chips);
   check('되묻기: 빠른 실행 칩이 숨는다', (await js<number>(`document.querySelector('#quick').children.length`)) === 0);
   plan = [() => reply({ kind: 'cannot', text: '알겠어요.' })];
   const r0 = await agentReplies();
@@ -158,11 +168,11 @@ async function flow() {
   await recvTurn('받을 돈 있어?');
   await js(`(async () => { await window.sax.call('bank.consent', {}); await window.sax.call('bank.addAccount', { bank: '견본은행', number: '110-000-000001', alias: '시험 계좌' }); })()`);
   await recvTurn('받을 돈 다시 봐줘');
-  check('받을 돈: 계좌 전 not_set_up, 계좌 뒤에는 조회 결과(ok·empty)', recv[0] === 'not_set_up' && (recv[1] === 'ok' || recv[1] === 'empty'), recv);
+  check('받을 돈: 계좌 전 not_set_up, 계좌 뒤에는 조회 결과(ok·partial·empty)', recv[0] === 'not_set_up' && (recv[1] === 'ok' || recv[1] === 'partial' || recv[1] === 'empty'), recv);
 
   const n24 = sent.length;
-  await send('주민등록등본 떼 줘');
-  check('등본 요청 → 정부24 안내 패널, chat.step 부르지 않음', (await until('g24 panel', async () => (await js<number>(`document.querySelectorAll('[data-g24-panel]').length`)) > 0)) && sent.length === n24, sent.length - n24);
+  await send('주민등록표 초본 떼 줘');
+  check('초본 요청 → 정부24 안내 카드, chat.step 부르지 않음', (await until('g24 card', async () => (await js<number>(`document.querySelectorAll('[data-g24]').length`)) > 0)) && sent.length === n24, sent.length - n24);
 
   await turn('라온상사에 세금계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty', unknownName: '라온상사' }));
   const unk = await js<{ text: string; adds: number } | null>(`(() => { const b = [...document.querySelectorAll('[data-agent-reply]')].pop(); const u = b.querySelector('[data-unknown-name]'); return u ? { text: u.textContent, adds: b.querySelectorAll('[data-act="ask-cp-add"]').length } : null; })()`);
@@ -170,7 +180,7 @@ async function flow() {
   await js(`[...document.querySelectorAll('[data-agent-reply]')].pop().querySelector('[data-act="ask-cp-add"]').click()`);
   check('[거래처 추가] → 그 이름이 채워진 추가 폼', await until('cp form', async () => (await js<string>(`document.querySelector('[data-panel-cp-edit="new"] [name="name"]')?.value ?? ''`)) === '라온상사'));
 
-  const conts = sent.filter((p) => 'continue' in p).map((p) => JSON.stringify(p).replace(/"(?:ref|callId)":"[^"]*"/g, ''));
+  const conts = sent.flatMap((p) => ('continue' in p ? [JSON.stringify(p.continue.outputs.map((o) => o.output))] : [])).map((j) => j.replace(/"(?:ref|callId)":"[^"]*"/g, ''));
   check('도구 결과에 숫자·거래처 이름이 없다', conts.length > 0 && conts.every((j) => !/\d/.test(j) && !j.includes(cp.name)), conts);
   check('대화로는 어떤 카드도 준비·발급되지 않았다', (await cards()).every((c) => c.status === 'draft' || c.status === 'discarded'), await cards());
 }

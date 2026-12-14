@@ -176,9 +176,9 @@ async function flow(): Promise<void> {
   const id = (await lastRunId())!;
   const draftText = await js<string>(`document.querySelector('[data-run="${id}"]').textContent`);
   const vat = await js<{ label: string; pressed: string }[]>(`[...document.querySelectorAll('[data-run="${id}"] [aria-label="부가세"] button')].map((b) => ({ label: b.textContent, pressed: b.getAttribute('aria-pressed') }))`);
-  check('초안 카드에 부가세 [별도][포함] 토글', vat.map((b) => b.label).join() === '별도,포함', vat);
+  check('초안 카드에 부가세 [별도][포함] 두 합계를 나란히 토글로 보인다', vat.length === 2 && vat[0]!.label.includes('+ 부가세') && vat[1]!.label.includes('에 부가세 포함'), vat);
   const draft = S.runs.get(id)!;
-  check('초안 카드: 기본값은 부가세 별도(3,300,000 + 330,000 = 3,630,000원)', vat.filter((b) => b.pressed === 'true').map((b) => b.label).join() === '별도' && draftText.includes('3,630,000원') && draft.supply === 3_300_000 && draft.tax === 330_000 && !draftText.includes('승인하고 발급'), draftText.slice(0, 120));
+  check('초안 카드: 기본값은 부가세 별도(3,300,000 + 330,000 = 3,630,000원)', vat[0]!.pressed === 'true' && vat[1]!.pressed === 'false' && draftText.includes('3,630,000원') && draft.supply === 3_300_000 && draft.tax === 330_000 && !draftText.includes('승인하고 발급'), draftText.slice(0, 120));
   const inputBefore = await js<number>(`document.querySelector('.sx-input').getBoundingClientRect().bottom`);
   check('초안 카드에 승인 버튼이 없다(ADR-021)', !(await js<boolean>(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('승인'))`)));
   check('초안이 생기면 판의 "발급할 세금계산서"에 그 실행 줄이 생긴다(main → board 이벤트)', await until('board run row', async () => js<boolean>(`!!document.querySelector('[data-board-item="run:${id}"]')`)));
@@ -205,9 +205,10 @@ async function flow(): Promise<void> {
   check('게이트 요청: 엔진이 되읽은 13칸 + 예약 키, main이 다시 계산한 해시가 맞는다(D03 §3)', !!req && req.v === 2 && gateSelfCheck(req) === null && !S.bar.snapshot().refusal && f.get('supplierBizNo') === '1234567891' && f.get('totalAmount') === '3630000' && f.get('counterpartEmail') === 'tax@asangsa.example', req?.fields);
   check('원장이 비어 있으면 처음 거래·처음 보내는 주소(원장 HMAC 열, 확정 건만 셈)', f.get('$first.bizNo') === 'true' && f.get('$first.email') === 'true' && !f.has('$dup.businessKey'));
   const firstRows = summarize(req) as SummaryLine[];
-  const dateRow = firstRows.find((l) => l.label === '작성일자');
-  check('승인 카드 줄 = 합계(공급가액·세액)·공급받는자·품목·작성일자·받는 이메일, 값은 게이트 요청 fields 그대로', firstRows.map((l) => l.label).join() === '합계,공급받는자,품목,작성일자,받는 이메일' && firstRows[0]!.pieces.map((x) => x.text).join(' / ') === '3,630,000원 / 공급가액 3,300,000원, 세액 330,000원' && firstRows[2]!.pieces[0]!.text === f.get('itemName'), firstRows);
-  check('작성일자 = KST 오늘이면 "오늘 아님" 표시가 없다(가짜 H-01도 KST)', f.get('issueDate') === kstToday(Date.now()) && dateRow?.pieces[0]?.text === f.get('issueDate') && !dateRow?.flag, { issueDate: f.get('issueDate'), dateRow });
+  const dateRow = firstRows.find((l) => l.label === '작성일');
+  const todayShort = `${Number(kstToday(Date.now()).slice(5, 7))}월 ${Number(kstToday(Date.now()).slice(8, 10))}일`;
+  check('승인 카드 줄 = 합계(공급가액·부가세)·거래처·품목·작성일·받는 이메일, 값은 게이트 요청 fields 그대로', firstRows.map((l) => l.label).join() === '합계,거래처,품목,작성일,받는 이메일' && firstRows[0]!.pieces.map((x) => x.text).join(' / ') === '3,630,000원 / 공급가액 3,300,000원 + 부가세 330,000원' && firstRows[2]!.pieces[0]!.text === f.get('itemName'), firstRows);
+  check('작성일 = KST 오늘이면 "오늘 아님" 표시가 없다(가짜 H-01도 KST)', f.get('issueDate') === kstToday(Date.now()) && dateRow?.pieces[0]?.text === todayShort && !dateRow?.flag, { issueDate: f.get('issueDate'), dateRow });
   const folded = await js<string>(`document.querySelector('[data-run="${id}"]').textContent`);
   check('대화의 작성 카드는 제목 한 줄(서류·거래처·합계)로 접히고 되읽은 값 전체·승인·[중지] 버튼을 그리지 않는다(결정 7)', S.runs.get(id)!.confirmed && folded.includes('A상사 세금계산서, 3,630,000원') && !/tax@asangsa|214-86-51233|경영 컨설팅|공급가액|승인하고 발급|승인 카드|승인 바/.test(folded) && (await js<number>(`document.querySelectorAll('[data-run="${id}"] button').length`)) === 0, folded);
   const snap = S.bar.snapshot();
@@ -280,7 +281,7 @@ async function flow(): Promise<void> {
   const clip = await clipboard.readText();
   const docsBefore = S.store.docs.length;
   const sweep: Record<string, string> = {};
-  const all = (m: string): Record<string, unknown> => ({ id: m === 'run.stop' ? 'run-other' : m === 'g24.save' ? 'no-such-file' : id, kind: 'business', text: '승인하고 발급', vat: 'separate', amount: 1, doc: '주민등록표 등본', startedAt: 0 });
+  const all = (m: string): Record<string, unknown> => ({ id: m === 'run.stop' ? 'run-other' : m === 'g24.save' ? 'no-such-file' : id, kind: 'business', text: '승인하고 발급', vat: 'separate', amount: 1, doc: '주민등록표 초본', startedAt: 0 });
   const callCode = (m: string, params: unknown) => `window.sax.call(${JSON.stringify(m)}, ${JSON.stringify(params)}).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`;
   for (const m of S.methods) {
     const fields = Object.keys(SHELL_METHODS[m as keyof typeof SHELL_METHODS] ?? {});
@@ -387,9 +388,9 @@ async function flow(): Promise<void> {
   await shot('14-result');
   await click('[data-view=docs]');
   const issuedRow = () => js<string>(`document.querySelector('[data-view=docs] [data-issued-row="${id}"][data-kind=issued]')?.textContent ?? ''`);
-  check('문서함 발급 목록에 거래처와 승인번호가 표시된다', await until('issued row', async () => {
+  check('문서함 발급 목록에 거래처와 합계가 표시된다', await until('issued row', async () => {
     const text = await issuedRow();
-    return text.includes('A상사') && text.includes(r.result!.approvalNo);
+    return text.includes('A상사') && text.includes('363만원');
   }), await issuedRow());
   await shot('15-docs');
   await click('[data-view=cps]');
@@ -517,10 +518,11 @@ async function flow(): Promise<void> {
   await sleep(200);
   const retryFilled = await js<string>(`document.querySelector('#composer').value`);
   check(
-    '확장 감지 거절: 진행 중 카드는 고정 문장만(ID·개수 없음), 발급 없이 끝나면 [다시 시도] → 같은 요청을 입력창에 채우기만(새 실행·발급 없음)',
-    extLive.text && extLive.btn === 0 && retryBtn === 1 && retryFilled.includes('세금계산서') && S.runs.list().length === runsBeforeRetry && !S.runs.get(id2)!.result,
+    '확장 감지 거절: 진행 중 카드는 고정 문장만(ID·개수 없음), 발급 없이 끝나면 [다시 시도] → 같은 요청을 다시 보내 새 초안만 만든다(앞 카드는 발급 없음)',
+    extLive.text && extLive.btn === 0 && retryBtn === 1 && retryFilled === '' && S.runs.list().length === runsBeforeRetry + 1 && S.runs.list().at(-1)!.counterparty.name === S.runs.get(id2)!.counterparty.name && !S.runs.get(id2)!.result,
     { extLive, retryBtn, retryFilled, runs: [runsBeforeRetry, S.runs.list().length] },
   );
+  await stopRun(S.runs.list().at(-1)!.id);
   await js(`(() => { const t = document.querySelector('#composer'); t.value = ''; t.dispatchEvent(new Event('input')); t.blur(); })()`);
   check('승인 대기에서 카드 [중지](무장 전에도) → 카드가 내려가고 발급하지 않는다(원장 행 없음, 발급 POST 없음)', !S.bar.snapshot().visible && !S.runs.get(id2)!.result && (await inspect(id2)).ledger === null && fx().fixture.posts() === 1);
   const stoppedCard = await js<string>(`document.querySelector('[data-run="${id2}"]').innerText`);
@@ -563,7 +565,7 @@ async function flow(): Promise<void> {
   await click(`[data-run="${nd.id}"] [data-act=cancel]`);
   await until('redo cancel', () => runStatus(nd.id) === 'stopped', 3000);
 
-  await sendText('주민등록등본 떼 줘');
+  await sendText('주민등록표 초본 떼 줘');
   const guideButton = '[data-g24] .sx-btn-primary';
   if (!await until('g24 chat card', () => js<boolean>(`document.querySelector('${guideButton}')?.textContent === '안내 보기'`))) throw new Error('Missing Gov24 guide button');
   await click(guideButton);
@@ -591,7 +593,7 @@ async function flow(): Promise<void> {
   const wide = gate('wide-1');
   const wideDone = S.bar.open(wide);
   await waitArmed();
-  check('값이 넘치면 바를 띠로 넓혀 무장한다(무장 거부로 막히지 않음)', S.bar.snapshot().band && !S.bar.snapshot().refusal && S.bar.snapshot().bounds.x === SHELL.rail, S.bar.snapshot());
+  check('긴 거래처 이름·이메일은 줄여 보여 띠로 넓히지 않고 무장한다(무장 거부로 막히지 않음)', !S.bar.snapshot().band && !S.bar.snapshot().refusal && S.bar.snapshot().armed, S.bar.snapshot());
   check('작성일자가 KST 오늘과 다르면 작성일자 줄에 "오늘 아님"', kstToday(Date.now()) !== '2026-11-01' && (summarize(wide) as SummaryLine[])[3]!.flag === '오늘 아님');
   check('열린 게이트가 있으면 새 게이트로 바꾸지 않는다', (await S.bar.open(gate('wide-2'))).decision === 'closed' && S.bar.snapshot().reqId === 'wide-1');
   await shot('24-wide-band');
