@@ -99,7 +99,7 @@ describe('agentPorts', () => {
     await ports.step({ continue: { outputs: [] } });
     assert.deepEqual(calls.at(-1), ['rpc', 'chat.step', { continue: { outputs: [] } }]);
     assert.deepEqual(await ports.issued(), [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-03', total: 550_000 }]);
-    assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.history', { limit: AGENT_HISTORY_LIMIT }]);
+    assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.history', { limit: AGENT_HISTORY_LIMIT, issuedOnly: true }]);
     assert.equal(ports.today(), '2026-11-12');
     assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890' }]);
   });

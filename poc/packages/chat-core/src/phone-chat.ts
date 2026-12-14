@@ -31,7 +31,7 @@ import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
 import { amendCardNew, amendSaidDelta, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { splitVat } from './fill.ts';
-import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
+import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
 /** 한 번 부를 때의 입력 상한(추정 토큰, 머리말·도구 정의 포함). 주간 한도(한 주 1,000원, ADR-067) 안에서 대화 횟수를 지키는 값이다. */
 export const PHONE_CONTEXT_MAX_TOKENS = 8000;
@@ -664,7 +664,7 @@ export class PhoneChat {
       }
       turn.replay.push(...r.replay);
       if (!r.toolCalls.length) return this.checkReply(st, s, turn, r.output);
-      const turns = turn.replay.filter((x) => 'item' in x && x.item.type !== 'reasoning').length;
+      const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
         const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
         if (show.length) return { kind: 'did', text: PHONE_NUMBER_TEXT, show, ask: null, filtered: 'number' };

@@ -254,7 +254,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (!ALLOWED.has(method)) throw new Error('unknown_method');
   if (method === 'db.query.runs.history') {
     if (!history) throw new Error('db_not_ready');
-    return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50);
+    return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50, params.issuedOnly === true);
   }
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {
