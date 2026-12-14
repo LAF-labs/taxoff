@@ -1,4 +1,4 @@
-import { btn, fmtBiz, h, icon, kv, noteGroup, securityBox } from './shell-views.js';
+import { btn, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
 import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
@@ -292,8 +292,7 @@ const SCREEN = {
 
   cert: (o, u, act) => {
     const reply = replyWith(o, u, act);
-    const today = new Date();
-    const soon = (c) => (new Date(`${c.expiresOn}T00:00:00`) - today) / 86_400_000 <= 30;
+    const soon = (c) => (dday(c.expiresOn, kstToday()) ?? Infinity) <= 30;
     const usable = (c) => c.usable !== false;
     const WHY = { no_key: '이 PC에 개인키 파일이 없어 쓸 수 없어요', expired: '만료되어 쓸 수 없어요' };
     u.pick ??= o.certs.find(usable)?.id ?? 'simple';

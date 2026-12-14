@@ -17,10 +17,9 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack } from './shell-views.js';
+import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
-const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const $ = (s) => document.querySelector(s);
 
 const state = {
@@ -31,7 +30,7 @@ const state = {
   draftMore: new Set(),
   stepsOpen: new Set(),
   boot: null,
-  today: new Date(),
+  today: kstToday(),
   view: 'chat',
   profile: 'business',
   sending: false,
@@ -1014,7 +1013,7 @@ const bulk = createBulk({
   call,
   toast: (t) => toast(t),
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
-  today: () => localDate(new Date()),
+  today: kstToday,
   cps: () => state.cps ?? [],
   renderModal: () => renderModal(),
   composer: {
@@ -1190,7 +1189,7 @@ function agentTable(t) {
 
 function startG24(doc, via, sent) {
   const now = new Date();
-  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: localDate(now), candidates: [], picked: null, saving: false, interp: via, sent };
+  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: kstDay(now.getTime()), candidates: [], picked: null, saving: false, interp: via, sent };
   state.g24.set(g.id, g);
   renderG24(g);
 }
@@ -1816,7 +1815,7 @@ function docsView() {
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   else if (sort === 'until') list.sort((a, b) => (a.doc?.expiresOn ?? '9999').localeCompare(b.doc?.expiresOn ?? '9999') || byOn(a, b));
   else list.sort((a, b) => (tab === 'all' ? DOC_GROUP[docGroup(a)][1] - DOC_GROUP[docGroup(b)][1] : 0) || byOn(a, b));
-  const head = (e) => (sort !== 'recent' ? null : tab === 'all' ? DOC_GROUP[docGroup(e)][0] : e.on ? `${e.on.slice(0, 4) === String(state.today.getFullYear()) ? '' : `${e.on.slice(0, 4)}년 `}${Number(e.on.slice(5, 7))}월` : '날짜 모름');
+  const head = (e) => (sort !== 'recent' ? null : tab === 'all' ? DOC_GROUP[docGroup(e)][0] : e.on ? `${e.on.slice(0, 4) === state.today.slice(0, 4) ? '' : `${e.on.slice(0, 4)}년 `}${Number(e.on.slice(5, 7))}월` : '날짜 모름');
   const sel = list.find((e) => e.key === state.docSel || e.doc?.id === state.docSel) ?? list[0] ?? null;
   const soonN = all.filter((e) => e.kind === 'cert' && expiry(e)?.n >= 0 && expiry(e)?.soon).length;
   const checkN = all.filter((e) => docGroup(e) === 'check').length;
@@ -1869,7 +1868,7 @@ function docsView() {
   );
 }
 
-const thisMonth = () => `${state.today.getFullYear()}-${String(state.today.getMonth() + 1).padStart(2, '0')}`;
+const thisMonth = () => state.today.slice(0, 7);
 const CP_SORTS = [
   ['recent', '최근 발급순'],
   ['az', '가나다순'],
@@ -2195,7 +2194,7 @@ const PAST = {
 };
 
 function activityRows() {
-  const today = localDate(state.today);
+  const today = state.today;
   const rows = [];
   for (const r of [...state.runs.values()].reverse()) {
     if (r.status === 'draft') continue;
@@ -2208,7 +2207,7 @@ function activityRows() {
   const LABEL = { name: '상호', bizNo: '사업자번호', rep: '대표자', bizType: '업태', bizItem: '종목', address: '주소', email: '이메일' };
   for (const [i, e] of [...(state.boot.profileEdits ?? []).entries()].reverse()) {
     const d = new Date(e.at);
-    rows.push({ id: `edit-${i}`, edit: e, day: localDate(d), hm: d.toTimeString().slice(0, 5), what: `내 사업장 ${e.fields.map((f) => LABEL[f] ?? f).join(', ')} 고침`, portal: null, status: 'done', result: '저장함' });
+    rows.push({ id: `edit-${i}`, edit: e, day: kstDay(d.getTime()), hm: d.toTimeString().slice(0, 5), what: `내 사업장 ${e.fields.map((f) => LABEL[f] ?? f).join(', ')} 고침`, portal: null, status: 'done', result: '저장함' });
   }
   for (const p of state.boot.past ?? []) {
     if (state.runs.has(p.runId)) continue;
@@ -2724,7 +2723,7 @@ const laterView = (v) => () => {
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
-const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => localDate(state.today), openDocs: () => go('docs'), waiting: () => waitingChip() });
+const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
 const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
@@ -3445,7 +3444,7 @@ document.addEventListener(
   { capture: true, passive: true },
 );
 setInterval(() => {
-  state.today = new Date();
+  state.today = kstToday();
   renderToday();
   renderRail();
 }, 60_000);
@@ -3463,7 +3462,7 @@ async function boot() {
   renderModal();
   state.boot = await call('shell.bootstrap');
   state.update = state.boot.update === true;
-  state.today = new Date();
+  state.today = kstToday();
   state.profile = state.boot.profile;
   state.docs = [...state.boot.docs];
   state.cps = state.boot.counterparties;
