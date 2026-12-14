@@ -254,6 +254,7 @@ export function parseBankStatement(out: SheetOutput, mapping?: BankMapping | nul
   }
   if (skipped) warnings.add('rows_skipped');
   if (!rows.length) warnings.add('no_rows');
+  if (rows.length > 1 && rows[0]!.day > rows[rows.length - 1]!.day) rows.reverse();
   const days = rows.map((r) => r.day).sort();
   const totals = { in: 0, out: 0, inCount: 0, outCount: 0 };
   for (const r of rows) {

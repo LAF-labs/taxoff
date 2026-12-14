@@ -1188,7 +1188,7 @@ export class BankService {
       const un = t.amount - (used.get(t.id) ?? 0);
       const v = this.txnView(t, un, acct, m.candidates.get(t.id) ?? [], byId);
       if (matching && !t.ignoredAt && un > 0 && asked.has(t.id)) review.push(v);
-      if (recent.length < 200) recent.push(v);
+      recent.push(v);
     }
     const unpaid = list.filter((v) => OWED.has(v.status) || v.status === 'unknown' || v.status === 'arrived').sort((a, b) => (a.dueIn ?? 99999) - (b.dueIn ?? 99999) || (a.writtenOn < b.writtenOn ? -1 : 1));
     // 받은 돈 목록은 돈이 들어온 건만이다. 음수분 줄과 음수분으로 다 지운 당초분은 받은 것이 아니라 싣지 않는다
