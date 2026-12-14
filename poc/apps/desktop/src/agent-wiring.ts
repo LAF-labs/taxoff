@@ -154,7 +154,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         },
       } : {}),
     },
-    issued: async () => [...issuedRows(await w.rpc('db.query.runs.history', { limit: AGENT_HISTORY_LIMIT })), ...(w.pastIssued?.() ?? [])],
+    issued: async () => [...issuedRows(await w.rpc('db.query.runs.history', { limit: AGENT_HISTORY_LIMIT, issuedOnly: true })), ...(w.pastIssued?.() ?? [])],
     receivables: w.receivables,
     payables: w.payables,
     invoices: w.invoices,

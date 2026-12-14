@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { KeyObject } from 'node:crypto';
 import type { ValidateFunction } from 'ajv';
-import { AGENT_TOOLSETS, BROWSER_AGENT, CHAT_AGENT, JEV_LATEST, COMPUTER_USE, DECISION_CHOICE_MAX_CHARS, DECISION_MAX_CHOICES, DECISION_PICK, DECISION_STATE_MAX_CHARS, MASKED_SHOT_MAX_BYTES, CHAT_DIGEST, CHAT_PHONE, CHAT_REPLY, PAGE_JUDGE, PHONE_ONLY_TOOLSETS, PHONE_TOOLSETS, QUERY_PARSE, canonicalJson, readReleasedToolsets, selectorRepair, toolsetVersion, versionDigest, type BundleCatalog, type LoadedBundle, type ReleasedToolsets, type ToolsetDef, type ToolsetVersion } from '@sax/model';
+import { AGENT_TOOLSETS, BROWSER_AGENT, CHAT_AGENT, JEV_LATEST, COMPUTER_USE, DECISION_CHOICE_MAX_CHARS, DECISION_MAX_CHOICES, DECISION_PICK, DECISION_STATE_MAX_CHARS, MASKED_SHOT_MAX_BYTES, CHAT_DIGEST, CHAT_PHONE, CHAT_REPLY, PAGE_JUDGE, PHONE_ONLY_TOOLSETS, PHONE_TOOLSETS, QUERY_PARSE, canonicalJson, readReleasedToolsets, replayRounds, selectorRepair, toolsetVersion, versionDigest, type BundleCatalog, type LoadedBundle, type ReleasedToolsets, type ToolsetDef, type ToolsetVersion } from '@sax/model';
 import { piiTripwire } from '@sax/net';
 import { type CrashReport } from '@sax/redaction';
 import {
@@ -435,17 +435,15 @@ export class GatewayService {
     if (who.role === 'mobile' && rt.k !== 'chat') fail('gateway.run_token_invalid');
     const replay = b.replay ?? [];
     const callIds = new Set<string>();
-    let turns = 0;
     for (const r of replay) {
       if ('item' in r) {
         if (!safeEqual(r.tag, this.tag(who, b.runToken, r.item))) fail('gateway.param_rejected');
         if (r.item.type === 'function_call' && typeof r.item.call_id === 'string') callIds.add(r.item.call_id);
-        if (r.item.type !== 'reasoning') turns++;
       } else if (!callIds.has(r.call_id)) {
         fail('gateway.param_rejected');
       }
     }
-    if (turns >= t!.maxTurns) fail('gateway.run_budget_exceeded');
+    if (replayRounds(replay, (r) => ('item' in r ? (r.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output')) >= t!.maxTurns) fail('gateway.run_budget_exceeded');
     const texts = [...b.messages.flatMap((m) => m.content.flatMap((c) => (c.type === 'input_text' ? [c.text] : []))), ...replay.flatMap((r) => ('output' in r ? [r.output] : []))];
     if (texts.some((x) => piiTripwire(x))) {
       this.event('pii_tripwire');

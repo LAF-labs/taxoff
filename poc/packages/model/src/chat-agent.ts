@@ -17,6 +17,7 @@ export {
   type AgentReplyKind,
   type CashField,
   type ChatAgentToolName,
+  replayRounds,
   type SlotField,
 } from '@sax/chat-core';
 
