@@ -91,6 +91,7 @@ export interface ReportReceivable {
   received: number;
   left: number;
   late: { count: number; amount: number };
+  unconfirmed: { count: number; amount: number };
 }
 
 /** 고른 달이 든 부가세 과세기간(1기 1월부터 6월, 2기 7월부터 12월)에서 고른 달까지. 매입은 세금계산서 부가세만 센다 */
@@ -558,10 +559,12 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     .slice(0, 12);
   const owedNow = input.invoices.filter((v) => v.kind === 'sale' && (v.state === 'open' || v.state === 'waiting'));
   const lateNow = owedNow.filter((v) => v.overdue);
+  const unsureNow = input.invoices.filter((v) => v.kind === 'sale' && v.state === 'unknown');
   const receivable: ReportReceivable = {
     received: sales.reduce((s, v) => s + v.total - owed(v) - credit(v), 0),
     left: owedNow.reduce((s, v) => s + v.remaining, 0),
     late: { count: lateNow.length, amount: lateNow.reduce((s, v) => s + v.remaining, 0) },
+    unconfirmed: { count: unsureNow.length, amount: unsureNow.reduce((s, v) => s + v.remaining, 0) },
   };
   const invoicesKnown = (m: string) => (results.get(m) ?? cfMonth(m)).accrual.invoicesKnown;
 

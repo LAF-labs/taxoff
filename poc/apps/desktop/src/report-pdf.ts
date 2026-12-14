@@ -148,6 +148,8 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
   });
   const order = (side: 'in' | 'out') =>
     (side === 'out' ? OUT_ORDER : IN_ORDER).filter((k) => r.bankLines[side][k]?.amount).map((k) => ({ label: (side === 'out' ? OUT_LABEL : IN_LABEL)[k]!, amount: r.bankLines[side][k]!.amount }));
+  const gapNotes = r.notes.filter((n): n is Extract<typeof n, { kind: 'account_gap' }> => n.kind === 'account_gap');
+  const gapTexts = gapNotes.map((g) => `${g.bank} ${g.last4} 거래내역이 ${g.coverTo ? `${md(g.coverTo)}까지만 있어요` : '아직 없어요'}`);
   const days = r.balance.accounts.map((a) => a.day).filter((d): d is string => !!d).sort();
   return {
     bizName: biz.name, bizNo: biz.bizNo, period: periodText(r.month, r.months), made: kstText(nowMs), bankTo: biz.bankTo, hometaxTo: biz.hometaxTo,
@@ -167,8 +169,10 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, waiting: r.vat.waiting },
     headline: headlineText(r),
     why: whyOf(r),
-    receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count },
+    receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
     bankLinked: r.bank.hasAccounts,
+    bankGaps: gapTexts,
+    bankKnown: !(gapNotes.length > 0 && gapNotes.length >= r.balance.accounts.length && gapNotes.every((g) => g.coverTo === null)),
     sources: sources(r),
   };
 }
