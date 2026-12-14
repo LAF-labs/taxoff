@@ -145,12 +145,12 @@ const rectOf = (el) => {
   return r && r.width > 0 && r.height > 0 ? { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : undefined;
 };
 const moving = (el) => document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target instanceof Element && a.effect.target.contains(el));
-const topLayer = () => (document.querySelector('#onb, #modal .onb, #modal .lk-screen') ? 'cover' : $('#app').inert ? 'modal' : 'none');
+const surfaceLayer = () => (topLayer?.coversWindow || $('#onb') ? 'cover' : topLayer ? 'modal' : 'none');
 function surfaceTick() {
   requestAnimationFrame(surfaceTick);
   const pin = document.querySelector('.pin-cells');
   const surface = {
-    layer: topLayer(),
+    layer: surfaceLayer(),
     chat: state.view === 'chat',
     slot: state.browser.embedded && state.browser.available && !slotDrag ? rectOf(document.querySelector('.bp .run-screen')) : undefined,
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
@@ -2614,16 +2614,16 @@ const AUTH_ASK = {
   memory: ['인증서 비밀번호를 지울까요?', '다음 발급 때 한 번 다시 넣어요.', () => forgetCertMemory()],
 };
 
+const closeAuthAsk = () => ((state.authAsk = null), render());
 function authAskModal() {
   const ask = AUTH_ASK[state.authAsk];
   if (!ask) return null;
-  const close = () => ((state.authAsk = null), render());
   return modal({
     id: 'auth-ask',
     title: ask[0],
     body: [ask[1]],
-    acts: actions(btn('지우기', () => ((state.authAsk = null), void ask[2]()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'auth-ask-yes' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'auth-ask-back' })),
-    onClose: close,
+    acts: actions(btn('지우기', () => ((state.authAsk = null), void ask[2]()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'auth-ask-yes' }), btn('취소', closeAuthAsk, 'sx-btn-lg', { 'data-act': 'auth-ask-back' })),
+    onClose: closeAuthAsk,
     attrs: { 'data-auth-ask': state.authAsk },
   });
 }
@@ -2920,133 +2920,138 @@ function passwordModal() {
   );
 }
 
-let modalOpen = false;
-function shade(on = modalOpen) {
-  modalOpen = on;
+const focusIn = (root, sel) => root.querySelector(sel)?.focus({ focusVisible: false });
+const mountLayer = (sel) => (root, el, focus) => {
+  root.replaceChildren(el);
+  if (focus) focusIn(root, sel);
+};
+const mountOnce = (sel) => (root, el) => {
+  if (root.firstChild === el) return;
+  root.replaceChildren(el);
+  focusIn(root, sel);
+};
+function showWipe(root) {
+  const was = root.firstChild?.dataset?.wipe;
+  root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
+  if (was !== state.wipe.at) focusIn(root, '[data-wipe] .sx-btn-primary');
+}
+function showLock(root) {
+  const view = { ...state.lock, busy: state.lock.busy || !!state.passBusy };
+  const key = JSON.stringify(view);
+  if (root.firstChild?.dataset?.lockKey === key) return;
+  const a = document.activeElement;
+  const focus = root.firstChild?.dataset?.lock !== state.lock.step || !a || a === document.body || root.contains(a);
+  const el = lockScreen(view, LOCK_ACT);
+  el.dataset.lockKey = key;
+  root.replaceChildren(el);
+  if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus({ focusVisible: false });
+}
+function showPassword(root, _open, focus) {
+  root.replaceChildren(passwordModal());
+  const i = focus ? root.querySelector('.doc-pw') : null;
+  if (!i) return;
+  i.focus();
+  i.setSelectionRange(i.value.length, i.value.length);
+}
+function showLogin(root, _open, focus) {
+  root.replaceChildren(loginScreen(loginCtx()));
+  if (focus) focusIn(root, '[data-acct-screen] .onb-left .sx-btn-primary:not(:disabled), [data-acct-screen] .pin-cells');
+}
+function showPair(root, _open, focus) {
+  const shake = !!state.pairShake;
+  root.replaceChildren(pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake));
+  if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus({ focusVisible: false });
+}
+function showReportModal(root, el) {
+  if (el === root.firstChild) return;
+  // 목록 모달은 고를 때마다 다시 그린다. 처음 열 때만 면에 초점을 두고, 그 뒤에는 쓰던 칸을 지킨다
+  const first = !root.querySelector('[data-list-modal]');
+  const keep = document.activeElement?.dataset?.act === 'report-search' ? 'report-search' : null;
+  const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
+  if (!first || root.querySelector('[data-report-auth]')) el.querySelector('.modal')?.classList.add('is-still');
+  root.replaceChildren(el);
+  const list = root.querySelector('.modal-list');
+  if (list) list.scrollTop = scroll;
+  if (keep) {
+    const i = root.querySelector('[data-act=report-search]');
+    i?.focus({ focusVisible: false });
+    i?.setSelectionRange(i.value.length, i.value.length);
+  } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
+}
+function showSimple(root, el, focus) {
+  root.replaceChildren(el);
+  if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
+}
+function openAmendMenu() {
+  const run = state.amendMenu ? state.runs.get(state.amendMenu) : null;
+  const el = run?.amend ? amendWhatModal(run, act) : null;
+  if (!el) state.amendMenu = null;
+  return el;
+}
+function openCertMenu() {
+  const run = state.certMenu ? state.runs.get(state.certMenu.id) : null;
+  const el = run?.cert && run.status === 'draft' ? certPickModal(run, state.certMenu.key, act) : null;
+  if (!el) state.certMenu = null;
+  return el;
+}
+function openSimple() {
+  const run = state.simple ? state.runs.get(state.simple.id) : null;
+  if (run?.handoff?.code === 'login.simple_ask') return simpleModal();
+  if (!run) state.simple = null;
+  return null;
+}
+
+const LAYERS = [
+  { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
+  { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock },
+  { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
+  { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
+  { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
+  { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'devices' ? devices.close() : closeAuthAsk()) },
+  { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
+  { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
+  { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
+  { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
+  { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
+  { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.certMenuToggle(null) },
+  { id: 'simple', open: openSimple, whenCovered: () => (state.simple = null), show: showSimple, dismiss: () => closeSimple() },
+  { id: 'feedback', open: () => feedback.modal(), show: mountOnce('[data-focus]'), dismiss: () => feedback.close() },
+];
+
+let topLayer = null;
+function shade() {
   const onb = $('#onb');
-  $('#app').inert = on || !!onb;
-  if (onb) onb.inert = on;
+  $('#app').inert = !!topLayer || !!onb;
+  if (onb) onb.inert = !!topLayer;
+}
+function syncLoginGate() {
+  if (loginGate() && !state.login) state.login = { busy: false, error: null };
+  if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
+  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) state.signupPin = true;
 }
 
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
-  if (state.wipe) {
-    shade(true);
-    const was = root.firstChild?.dataset?.wipe;
-    root.replaceChildren(wipeScreen(state.wipe.at, { ...WIPE_ACT, busy: state.wipe.busy, error: state.wipe.error }));
-    if (was !== state.wipe.at) root.querySelector('[data-wipe] .sx-btn-primary')?.focus({ focusVisible: false });
-    return;
+  if (!state.wipe && !locked) {
+    if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
+    syncLoginGate();
   }
-  if (locked) {
-    shade(true);
-    const view = { ...state.lock, busy: state.lock.busy || !!state.passBusy };
-    const key = JSON.stringify(view);
-    if (root.firstChild?.dataset?.lockKey === key) return;
-    const a = document.activeElement;
-    const focus = root.firstChild?.dataset?.lock !== state.lock.step || !a || a === document.body || root.contains(a);
-    const el = lockScreen(view, LOCK_ACT);
-    el.dataset.lockKey = key;
-    root.replaceChildren(el);
-    if (focus) (root.querySelector('.lk-center .sx-btn-primary:not(:disabled)') ?? root.querySelector('.lk-center :is(.pin-cells, .onb-opt, .sx-btn):not(:disabled)'))?.focus({ focusVisible: false });
-    return;
+  topLayer = null;
+  let opened = null;
+  for (const layer of LAYERS) {
+    if (!topLayer) {
+      opened = layer.open();
+      if (opened) topLayer = layer;
+    } else if (!topLayer.keepsLowerState) layer.whenCovered?.();
   }
-  if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
-  if (loginGate() && !state.login) state.login = { busy: false, error: null };
-  if (state.login && !loginGate() && state.account?.step === 'signed_in') state.login = null;
-  if (state.login && !state.signupPin && signupStage() === 'pin' && loginGate()) state.signupPin = true;
-  const pw = state.view === 'docs' && !!state.docImport && !state.docBusy;
-  const login = !pw && !!state.login;
-  const pair = !pw && !login && pairModalOpen();
-  const dev = !pw && !login && !pair && state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null;
-  const bk = !pw && !login && !pair && !dev && bulk.modalOpen() ? bulk.modal() : null;
-  const rp = !pw && !login && !pair && !dev && !bk && state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null;
-  const pk = !pw && !login && !pair && !dev && !bk && !rp && state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null;
-  const upd = !pw && !login && !pair && !dev && !bk && !rp && !pk && state.updateAsk ? updateModal() : null;
-  const amendRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && state.amendMenu ? state.runs.get(state.amendMenu) : null;
-  const am = amendRun?.amend ? amendWhatModal(amendRun, act) : null;
-  if (state.amendMenu && !am) state.amendMenu = null;
-  const certRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && state.certMenu ? state.runs.get(state.certMenu.id) : null;
-  const cm = certRun?.cert && certRun.status === 'draft' ? certPickModal(certRun, state.certMenu.key, act) : null;
-  if (state.certMenu && !cm) state.certMenu = null;
-  const simpleRun = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && !cm && state.simple ? state.runs.get(state.simple.id) : null;
-  const sm = simpleRun?.handoff?.code === 'login.simple_ask' ? simpleModal() : null;
-  if (state.simple && !sm && !simpleRun) state.simple = null;
-  const fb = !pw && !login && !pair && !dev && !bk && !rp && !pk && !upd && !am && !cm && !sm ? feedback.modal() : null;
-  const open = pw || login || pair || !!dev || !!bk || !!rp || !!pk || !!upd || !!am || !!cm || !!sm || !!fb;
   const a = document.activeElement;
   const focus = !root.firstChild || !a || a === document.body || root.contains(a);
-  const shake = pair && !!state.pairShake;
-  state.pairShake = false;
-  if (bk) {
-    shade(true);
-    if (root.firstChild !== bk) {
-      root.replaceChildren(bk);
-      bk.querySelector('[role=dialog]')?.focus({ focusVisible: false });
-    }
-    return;
-  }
-  if (fb) {
-    shade(true);
-    if (root.firstChild !== fb) {
-      root.replaceChildren(fb);
-      fb.querySelector('[data-focus]')?.focus({ focusVisible: false });
-    }
-    return;
-  }
-  if (rp && rp === root.firstChild) {
-    shade(true);
-    return;
-  }
-  if (rp) {
-    // 목록 모달은 고를 때마다 다시 그린다. 처음 열 때만 면에 초점을 두고, 그 뒤에는 쓰던 칸을 지킨다
-    const first = !root.querySelector('[data-list-modal]');
-    const keep = document.activeElement?.dataset?.act === 'report-search' ? 'report-search' : null;
-    const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
-    if (!first || root.querySelector('[data-report-auth]')) rp.querySelector('.modal')?.classList.add('is-still');
-    root.replaceChildren(rp);
-    shade(true);
-    const list = root.querySelector('.modal-list');
-    if (list) list.scrollTop = scroll;
-    if (keep) {
-      const i = root.querySelector('[data-act=report-search]');
-      i?.focus({ focusVisible: false });
-      i?.setSelectionRange(i.value.length, i.value.length);
-    } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
-    return;
-  }
-  root.replaceChildren(...(pw ? [passwordModal()] : login ? [loginScreen(loginCtx())] : pair ? [pairModal(state.pair, PAIR_ACT, state.pairBusy, Date.now(), shake)] : dev ? [dev] : pk ? [pk] : upd ? [upd] : am ? [am] : cm ? [cm] : sm ? [sm] : []));
-  shade(open);
-  if (pk) {
-    if (focus) root.querySelector('[data-act=pack-remove-confirm]')?.focus({ focusVisible: false });
-    return;
-  }
-  if (am || cm) {
-    if (focus) root.querySelector('[role=dialog]')?.focus({ focusVisible: false });
-    return;
-  }
-  if (sm) {
-    if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
-    return;
-  }
-  if (upd) {
-    if (focus) root.querySelector('[data-act=update-confirm]')?.focus({ focusVisible: false });
-    return;
-  }
-  if (dev) {
-    if (focus) root.querySelector('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]')?.focus({ focusVisible: false });
-    return;
-  }
-  if (pair) {
-    if (focus || shake) (root.querySelector('.sas-box:not(:disabled)') ? root.querySelectorAll('.sas-box')[Math.min(state.pairCode.length, 5)] : root.querySelector('.modal-acts .sx-btn-primary:not(:disabled)'))?.focus({ focusVisible: false });
-    return;
-  }
-  const i = open && focus ? root.querySelector(pw ? '.doc-pw' : '[data-acct-screen] .onb-left .sx-btn-primary:not(:disabled), [data-acct-screen] .pin-cells') : null;
-  if (pw && i) {
-    i.focus();
-    i.setSelectionRange(i.value.length, i.value.length);
-  } else i?.focus({ focusVisible: false });
+  shade();
+  if (topLayer) topLayer.show(root, opened, focus);
+  else root.replaceChildren();
+  if (!topLayer?.keepsLowerState) state.pairShake = false;
 }
 
 function cancelPassword() {
@@ -3394,22 +3399,7 @@ window.sax.onEvent((ev) => {
 });
 
 /** 떠 있는 창 닫기: Esc와 딤 바깥 누르기가 같은 길로 간다(대표 2026-11-23: 딤을 눌러도 닫히지 않았다) */
-function dismissModal() {
-  if (state.wipe) {
-    if (state.wipe.at === 'warn') WIPE_ACT.keep();
-  } else if (state.login) closeLogin();
-  else if ($('#modal [data-pair-modal]')) PAIR_ACT.cancel();
-  else if ($('#modal [data-device-confirm]')) devices.close();
-  else if (bulk.modalOpen()) bulk.close();
-  else if (state.view === 'report' && reportUi.modalOpen()) reportUi.close();
-  else if (state.view === 'bundle' && packUi.modalOpen()) packUi.close();
-  else if (state.updateAsk) closeUpdateAsk();
-  else if (state.amendMenu) act.amendMenuToggle(null);
-  else if (state.certMenu) act.certMenuToggle(null);
-  else if (state.simple) closeSimple();
-  else if (feedback.modal()) feedback.close();
-  else cancelPassword();
-}
+const dismissModal = () => topLayer?.dismiss?.();
 $('#modal').addEventListener('mousedown', (e) => {
   if (e.button === 0 && isModalBackdrop(e.target)) dismissModal();
 });
