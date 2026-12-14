@@ -1134,7 +1134,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
       if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
     } catch (e) {
-      this.end(r, { status: 'failed', code: (e as Error).message });
+      this.end(r, { status: 'failed', code: (e as Error).message === 'engine_exit' ? 'engine.exit_before_approval' : (e as Error).message });
     } finally {
       this.starting.delete(r.id);
       this.stopEarly.delete(r.id);
