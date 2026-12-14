@@ -322,6 +322,13 @@ describe('폰 사본', () => {
     assert.equal(alertOf({ id: 'x', kind: 'shortfall', gap: 1_200_000 })!.text, '다음 30일에 낼 돈이 통장 잔액과 들어올 돈보다 1,200,000원 많아요');
   });
 
+  it('입금 확인 전은 money.v2 폰에만 싣는다', () => {
+    const s = { ...summary, unconfirmedCount: 3, unconfirmedTotal: 4_730_000, payable: { ...summary.payable, unconfirmedCount: 0, unconfirmedTotal: 0 } };
+    assert.equal('unconfirmedCount' in copyMoney(s, null, [], 2, NOW)!.receivable, false);
+    const m = copyMoney(s, null, [], 2, NOW, true)!;
+    assert.deepEqual([m.receivable.unconfirmedCount, m.receivable.unconfirmedTotal, m.payable.unconfirmedCount], [3, 4_730_000, 0]);
+  });
+
   it('조회가 실패하면 돈 칸 없이 거래처만 보낸다. 만든 사본은 스키마를 지난다', async () => {
     const failed = await buildPhoneCopy({ counterparties: () => [CP], runs: () => [], bank: async () => Promise.reject(new Error('x')), now: () => NOW });
     assert.equal(failed.money, undefined);

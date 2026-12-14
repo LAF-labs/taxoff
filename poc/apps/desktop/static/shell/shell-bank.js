@@ -42,8 +42,14 @@ const SOURCE_ERR = {
   'source.login_failed': '은행 로그인이 안 됐어요. 인증서를 확인해 주세요.',
   'source.cert_expired': '인증서 기간이 끝났어요. 새 인증서로 다시 연결해 주세요.',
   'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
-  'source.rate_limited': '잠시 뒤에 다시 해 주세요.',
-  'source.unsupported_bank': '이 은행은 아직 자동 조회를 못 해요. 파일을 올려 주세요.',
+  'source.login_locked': '인증서 비밀번호를 여러 번 틀려 은행에서 막혔어요. 은행 인터넷뱅킹에서 먼저 풀어 주세요.',
+  'source.cert_missing': '고른 인증서를 이 PC에서 찾지 못했어요. 인증서를 다시 골라 주세요.',
+  'source.not_remembered': '인증서 비밀번호가 저장돼 있지 않아요. 다시 연결해 주세요.',
+  'source.cert_not_registered': '이 인증서가 은행 인터넷뱅킹에 등록돼 있지 않아요. 은행 인터넷뱅킹에서 [인증센터 > 타기관 인증서 등록]을 먼저 해 주세요.',
+  'source.cert_kind': '이 인증서는 이 업무에 쓸 수 없어요. 다시 연결해 주세요.',
+  'source.bank_error': '은행이 조회를 거절했어요. 잠시 뒤 다시 하거나 거래내역 파일을 올려 주세요.',
+  'source.bank_busy': '은행 응답이 늦어요. 잠시 뒤 다시 해 주세요.',
+  'source.unavailable': '연결이 안 돼요. 인터넷과 로그인 상태를 확인하고 다시 해 주세요.',
 };
 const sourceErrText = (code) => SOURCE_ERR[code] ?? '최신화하지 못했어요. 이미 넣은 거래내역은 그대로예요. 다시 해 주세요.';
 /** 원천의 하루 상한(오류 아님) */

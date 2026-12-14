@@ -44,24 +44,21 @@ const clean = (s: string): string | null => {
 };
 
 function codefSourceRows(txns: CodefTxn[]): SourceRow[] {
-  const out: SourceRow[] = [];
-  for (const t of txns) {
-    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(t.date);
-    const tm = /^(\d{2})(\d{2})(\d{2})?$/.exec(t.time || '000000');
-    if (!m || !tm) continue;
+  return txns.map((t) => {
+    const day = /^(\d{4})(\d{2})(\d{2})$/.exec(t.date);
+    const clock = /^(\d{2})(\d{2})(\d{2})?$/.exec(t.time || '000000');
     const remarks = [clean(t.desc1), clean(t.desc2), clean(t.desc3), clean(t.desc4)];
-    out.push({
+    return {
       sourceId: null,
-      occurredAt: `${m[1]}-${m[2]}-${m[3]} ${tm[1]}:${tm[2]}:${tm[3] ?? '00'}`,
+      occurredAt: day ? `${day[1]}-${day[2]}-${day[3]} ${clock ? `${clock[1]}:${clock[2]}:${clock[3] ?? '00'}` : '00:00:00'}` : t.date,
       deposit: t.in > 0 ? t.in : 0,
       withdrawal: t.out > 0 ? t.out : 0,
       balance: t.balance,
       remarks,
       memo: null,
       payer: remarks[0],
-    });
-  }
-  return out;
+    };
+  });
 }
 
 export function codefTxnSource(link: CodefLink): TxnSource {

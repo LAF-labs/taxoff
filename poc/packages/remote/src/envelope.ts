@@ -255,6 +255,9 @@ export interface MoneySide {
   dueSoonCount: number;
   dueSoonTotal: number;
   reviewCount: number;
+  /** v1.24 money.v2 폰에만: 입금 확인 전(통장 기록이 없거나 7일 넘게 오래됨)인 건. unpaid에 들지 않는다 */
+  unconfirmedCount?: number;
+  unconfirmedTotal?: number;
 }
 export interface CopyCashflow {
   month: string;
