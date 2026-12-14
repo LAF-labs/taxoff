@@ -3,7 +3,7 @@
 // [연결 해제] = CODEF 계정 삭제 + 이 PC에 기억한 비밀번호 삭제. 계좌번호는 끝 4자리만 받는다.
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 카드의 주요 단추는 하나, 나머지는 조용한 단추(v2.0). 화면 글에 CODEF 코드를 쓰지 않는다.
 // 쓰는 곳(설정 > 계좌 연결, bank-mvp 내 계좌 화면)은 createBankAuto({...}).view()를 그린다.
-import { btn, GESTURE_TEXT, h, icon, josa, note } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, icon, josa, note, won } from './shell-views.js';
 
 export const BANKS = [
   ['0020', '우리은행'],
@@ -117,7 +117,6 @@ const PHASE_TEXT = {
 const PHASE_STEP = { password: 0, connecting: 1, next_banking: 1, accounts: 2, fetching: 2 };
 const STEPS = ['비밀번호 확인', '은행 연결', '계좌 불러오기'];
 
-const won = (n) => (typeof n === 'number' ? `${n.toLocaleString('ko-KR')}원` : '');
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null);
 const ymd = (iso) => (iso ? `${Number(iso.slice(0, 4))}년 ${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일` : '');
 /** 고르기 카드(ChoiceCard): 점 + 이름 + 작은 글. 고른 것은 is-on */
