@@ -109,7 +109,7 @@ export function parseHometaxIssueList(out: SheetOutput): HometaxListParse {
   let duplicates = 0;
   for (const row of sheet.rows.slice(headerRow + 1)) {
     if (!row.length || row.every((c) => cellText(c).trim() === '') || isTotalRow(row)) continue;
-    const approvalNo = digits(at(row, 'approval'));
+    const approvalNo = cellText(at(row, 'approval') ?? null).replace(/[^0-9A-Za-z]/g, '');
     const writtenOn = dayOf(at(row, 'written'));
     const total = parseWon(at(row, 'total') ?? null);
     if (approvalNo.length !== 24 || !writtenOn || total === null) {
