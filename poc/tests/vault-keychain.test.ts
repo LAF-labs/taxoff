@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import {
-  HumanSecretVault, itemName, keychainBackend, MemoryItemStore, MemoryWrapper, SessionLock, WindowsNativeWrapper,
+  HumanSecretVault, itemName, keychainBackend, MemoryItemStore, MemoryWrapper, SessionLock,
   open, seal, slotName, type KeychainBackend,
 } from '@sax/vault';
 import { fakeRelay } from './fake-relay.ts';
@@ -439,16 +439,18 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
     assert.ok(![...s.items.items.keys()].some((k) => k.includes('securitycard')));
   });
 
-  it('기기 결박 래핑이 안 되면(Windows 네이티브 헬퍼 없음) 저장하지 않고 반쯤 쓴 슬롯도 남기지 않는다', async () => {
+  it('기기 결박 래핑이 안 되면 저장하지 않고 반쯤 쓴 슬롯도 남기지 않는다', async () => {
     const items = new MemoryItemStore();
     const log = new Log();
-    const v = new HumanSecretVault({ backend: { items, wrapper: new WindowsNativeWrapper('tpm', null) }, log });
+    const refuse = async (): Promise<Uint8Array> => {
+      throw new Error('vault.wrap_refused');
+    };
+    const v = new HumanSecretVault({ backend: { items, wrapper: { tier: 'memory', wrap: refuse, unwrap: refuse } }, log });
     v.lock.reportIdle(0);
     await assert.rejects(v.store('portal_password', 'business', pwEntry(), { version: 'v1' }), /vault_locked/);
     assert.ok(log.has('vault.lock_boot_failed'));
     assert.equal(items.items.size, 0);
-    const be = keychainBackend({ platform: 'win32' });
-    assert.equal(be.wrapper.tier, 'dpapi');
+    assert.equal(keychainBackend().wrapper.tier, 'keychain-dev');
   });
 
   it('봉투 형식: 판 바이트·변조 거부', () => {

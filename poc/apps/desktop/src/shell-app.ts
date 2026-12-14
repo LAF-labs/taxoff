@@ -3187,10 +3187,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.rehearsal_failed', { error: (e as Error).message.slice(0, 60) });
     }
   };
+  if (process.platform === 'win32') app.setAboutPanelOptions({ applicationName: '택스오프', applicationVersion: app.getVersion() });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
         role: 'appMenu',
+        label: '택스오프',
         submenu: [
           { role: 'about', label: '택스오프 정보' },
           { type: 'separator' },

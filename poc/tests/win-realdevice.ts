@@ -183,7 +183,7 @@ async function keychain(): Promise<Record<string, unknown>> {
     }
     out.osKeyStore = { emptyFirst: before === null, readBack: !!again && Buffer.compare(Buffer.from(again), Buffer.from(created)) === 0, mismatch };
 
-    const be = keychainBackend({ platform: 'win32' });
+    const be = keychainBackend();
     let wrap: unknown;
     try {
       await be.wrapper.wrap(new Uint8Array(32), 'slot');
