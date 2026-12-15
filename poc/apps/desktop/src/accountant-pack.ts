@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+import { APPROVAL_NO_RE } from '@sax/db';
 import { checkPaperDraft, checkPaperInvoice, type PaperInvoice, type PaperInvoiceDraft } from '@sax/remote';
 import { writePrivateExport } from './private-exports.ts';
 
@@ -145,7 +146,7 @@ const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const dayOk = (d: unknown): d is string => typeof d === 'string' && DAY_RE.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 const amountOk = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 const digits = (b: string | null | undefined) => (b ?? '').replace(/\D/g, '');
-const approvalOk = (a: unknown): string | null => (typeof a === 'string' && /^\d{8}-\d{8}-\d{8}$/.test(a) ? a : null);
+const approvalOk = (a: unknown): string | null => (typeof a === 'string' && APPROVAL_NO_RE.test(a) ? a : null);
 
 /**
  * 장부 증빙 줄 → 꾸러미 증빙. listedMonth는 그 줄을 받아 온 receipt.list의 달이다(확정 전 줄은 받은 날의 달로 나온다).

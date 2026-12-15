@@ -37,7 +37,7 @@ import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStat
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
-import { startUpdateHost, updatePolicy, UpdaterStateFile, type UpdateHost } from './update-host.ts';
+import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
 import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
@@ -325,8 +325,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   wipePlainCopies();
   await prepareExistingExports(ownPdfDir, exportCleanupFailed);
   const embedded = opts.externalChrome !== true;
-  const updaterStateFile = path.join(paths.userData, 'updater-state.json');
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), ...(fixture ? {} : { installId: new UpdaterStateFile(updaterStateFile).load().installId }), embeddedBrowser: embedded, crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -3142,7 +3141,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         channel: w.channel,
         platform: process.platform === 'darwin' ? 'darwin' : 'win32',
         installedVersion: app.getVersion(),
-        stateFile: updaterStateFile,
+        stateFile: path.join(appPaths(root ?? defaultAppRoot()).userData, 'updater-state.json'),
         policy: updatePolicy({ testBuild: w.testBuild, setting: w.setting, log: (n, d) => log.event(n, d) }),
         idle: () => {
           const list = runs.list();

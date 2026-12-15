@@ -38,7 +38,7 @@ export const PASS = {
   /** PC를 기기 목록에 넣는 세션은 방금 PASS로 받은 것만(결정 4) */
   enrollFreshMs: 10 * 60_000,
   startsPerIpHour: 20,
-  redeemsPerIpHour: 60,
+  redeemsPerIpHour: 8000,
   sharePutsPerDeviceHour: 30,
   unlocksPerDeviceHour: 5,
 } as const;
