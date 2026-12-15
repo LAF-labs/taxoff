@@ -693,11 +693,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   let secretAsk: { reqId: string; bind: OneShotInputBind } | null = null;
   let certPwWrongRun: string | null = null;
-  const closeSecret = () => {
+  const closeSecret = (then = false) => {
     if (!secretAsk) return;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'closed' });
     secretAsk = null;
-    secrets.closed();
+    const next = secrets.closed();
+    if (then && next) openSecret(next);
   };
   const openSecret = (data: unknown): void => {
     if (mainClosing || win.isDestroyed()) return log.event('main.secret_needed_ignored');
@@ -943,6 +944,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const cr = name === 'secret.needed' ? parseCodefNeeded(data) : null;
     if (cr) return openCodef(cr);
     if (name === 'secret.needed') return openSecret(data);
+    if (name === 'secret.ask_closed') {
+      const d = data as { runId?: unknown; kind?: unknown } | null;
+      if (secretAsk && secretAsk.bind.runId === d?.runId && secretAsk.bind.kind === d?.kind) {
+        log.event('main.secret_ask_closed', { kind: secretAsk.bind.kind });
+        closeSecret(true);
+      }
+      return;
+    }
     const n = vaultNotice(name, data);
     if (n?.quiet) runs.say(n.runId, n.text);
     else if (n) runs.notice(n.runId, n.text, n.retry);

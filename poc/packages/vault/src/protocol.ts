@@ -499,10 +499,10 @@ export const DOWNLOAD_ARM_TTL_MS = 60_000;
 /**
  * 금고 → main(control)·엔진 이벤트(I-2·I-3).
  * - 엔진 포트: secret_window.refused·secret_window.leak_suspected·secret_window.closed·commit.body_compared·download.completed·download.failed
- * - control 포트: secret.needed·secret.expired·secret_window.refused·secret_window.leak_suspected·vault.state·secret.suspect
+ * - control 포트: secret.needed·secret.ask_closed·secret.expired·secret_window.refused·secret_window.leak_suspected·vault.state·secret.suspect
  */
 export type VaultEventName =
-  | 'secret.needed' | 'secret.expired' | 'secret_window.refused' | 'secret_window.leak_suspected'
+  | 'secret.needed' | 'secret.ask_closed' | 'secret.expired' | 'secret_window.refused' | 'secret_window.leak_suspected'
   | 'commit.body_compared' | 'vault.state' | 'lock.pin' | 'secret.suspect' | 'download.completed' | 'download.failed'
   | 'screen.frame' | 'screen.paused'
   | 'browser.closed' | 'browser.launched'

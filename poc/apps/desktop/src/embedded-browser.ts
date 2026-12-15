@@ -65,6 +65,7 @@ export class EmbeddedBrowser {
   private downloadHost: Tab | null = null;
   private readonly granted = new Map<string, Set<string>>();
   private readonly permLogged = new Set<string>();
+  private readonly oddSeen = new Map<string, number>();
   private readonly topSessions = new Set<string>();
   private readonly pdfStreams = new Map<string, { buf: Buffer; pos: number }>();
   private slot: Rectangle | null = null;
@@ -85,7 +86,12 @@ export class EmbeddedBrowser {
       if (!action) return;
       const type = String(d.responseHeaders?.['content-type']?.[0] ?? d.responseHeaders?.['Content-Type']?.[0] ?? '');
       if (d.statusCode === 200 && /json/i.test(type)) return;
-      this.o.log.event('main.embedded_action_odd', { action, status: d.statusCode, type: type.split(';')[0]!.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40), len: Number(d.responseHeaders?.['content-length']?.[0] ?? -1) });
+      const kind = type.split(';')[0]!.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 40);
+      const len = Number(d.responseHeaders?.['content-length']?.[0] ?? -1);
+      const key = `${action}|${d.statusCode}|${kind}|${len > 0 ? 'body' : len}`;
+      const seen = (this.oddSeen.get(key) ?? 0) + 1;
+      this.oddSeen.set(key, seen);
+      if (seen === 1 || seen === 10 || seen % 100 === 0) this.o.log.event('main.embedded_action_odd', { action, status: d.statusCode, type: kind, len, seen });
     });
     this.ses.setDevicePermissionHandler(() => false);
     this.ses.setSpellCheckerEnabled(false);
