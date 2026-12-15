@@ -41,7 +41,7 @@ export interface ReportSimpleIdentity {
   phone: string;
   carrier?: string;
 }
-export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'cant_login' | 'simple_auth' | 'stopped' | 'yielded';
+export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'cant_login' | 'no_password' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded';
 
 export interface ReportSyncPorts {
   /** 엔진이 준비될 때까지 기다린다. */
@@ -53,8 +53,8 @@ export interface ReportSyncPorts {
   /** 엔진 실행 알림을 듣는다. 엔진이 꺼지면 runId 없는 end가 온다. 돌려준 함수로 끊는다. */
   onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number }) => void): () => void;
   profileId(): Promise<string | null>;
-  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다) */
-  login(): Promise<'ready' | 'simple_auth' | 'not_ready'>;
+  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다), no_password = 비밀번호를 기억하지 않음, cert_expired = 고른 인증서 기간이 끝남 */
+  login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'no_password' | 'cert_expired'>;
   /** 발급, 미리 로그인 같은 다른 실행이 돌고 있나. */
   busy(): boolean;
   /** 이 PC에 기억해 둔 간편인증 정보. 없으면 null. */
@@ -84,6 +84,10 @@ export class ReportSync {
 
   get running(): boolean {
     return !!this.#running;
+  }
+
+  get runId(): string | null {
+    return this.#runId;
   }
 
   get progress(): ReportSyncProgress | null {
@@ -204,6 +208,7 @@ export class ReportSync {
       if (o.busy()) return out('busy');
       const login = await o.login();
       if (login === 'not_ready') return out('cant_login');
+      if (login === 'no_password' || login === 'cert_expired') return out(login);
       if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
       const profileId = await o.profileId();
       if (!profileId) return out('cant_login');

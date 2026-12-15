@@ -3,8 +3,8 @@
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
 import { atText, bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
-import { selectInput, textInput } from './fields.js';
-import { actions, listModal, modal } from './shell-ui.js';
+import { field, fieldError, secretInput, selectInput, textInput } from './fields.js';
+import { actions, listModal, modal, pickModal } from './shell-ui.js';
 import { simpleApp, simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 
 const won = bigWon;
@@ -53,6 +53,8 @@ export const SYNC_ERR = {
   busy: '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   cant_login: '공동인증서 비밀번호를 기억해 두면 받을 수 있어요.',
 };
+const CERT_PROBLEM = { no_password: 'missing', cert_expired: 'expired' };
+const CERT_WRONG = '비밀번호가 맞지 않아요. 다시 넣어 주세요.';
 
 
 const SYNC_KIND = {
@@ -136,7 +138,7 @@ const svg = (tag, attrs, ...kids) => {
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
 
 export function createReportScreen({ call, toast, rerender, errText, goBank, goAuth, goChat }) {
-  const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
+  const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
     const r = await call('bank.reportSyncState', {}).catch(() => null);
@@ -199,11 +201,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   async function syncNow() {
     if (s.syncing) return;
     s.syncing = true;
+    s.certCancelled = false;
     Object.assign(s.auth, { form: false, busy: false, cancelled: false });
     rerender();
     try {
       const r = await call('bank.reportSync', {});
-      if (r?.result !== 'done' && r?.result !== 'not_due' && !(r?.result === 'yielded' && s.auth.cancelled)) toast(SYNC_ERR[r?.result] ?? SYNC_ERR.failed);
+      if (CERT_PROBLEM[r?.result]) openCert(CERT_PROBLEM[r.result]);
+      else if (r?.result !== 'done' && r?.result !== 'not_due' && !(r?.result === 'yielded' && s.auth.cancelled) && !s.certCancelled) toast(SYNC_ERR[r?.result] ?? SYNC_ERR.failed);
     } catch (e) {
       toast(ERR[errText(e)] ?? SYNC_ERR.failed);
     } finally {
@@ -214,6 +218,108 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   }
 
   const stopSync = () => call('bank.reportStop', {}).catch(() => toast('멈추지 못했어요. 다시 눌러 주세요.'));
+
+  function openCert(kind, reqId = null) {
+    s.cert = { kind, reqId, info: null, pick: null, busy: false, node: null, key: '', input: secretInput({ label: '공동인증서 비밀번호', 'data-focus': '' }) };
+    rerender();
+    void loadCert();
+  }
+  async function loadCert() {
+    const c = s.cert;
+    const info = await call('bank.reportCert', {}).catch(() => ({ cert: null, certs: [] }));
+    if (s.cert !== c) return;
+    c.info = info;
+    c.pick = info.certs.find((x) => x.usable)?.id ?? null;
+    rerender();
+  }
+  function onSecret(ev) {
+    if (ev.state === 'open') return openCert(ev.wrong ? 'wrong' : 'missing', ev.reqId);
+    if (s.cert?.reqId !== ev.reqId) return;
+    s.cert = null;
+    rerender();
+  }
+  async function certSubmit() {
+    const c = s.cert;
+    const value = c.input.value;
+    if (!value) return fieldError(c.input, '공동인증서 비밀번호를 넣어 주세요.');
+    c.busy = true;
+    certBusy(c);
+    try {
+      if (c.reqId) await call('secret.answer', { reqId: c.reqId, value });
+      else await call('bank.reportCertUse', c.kind === 'expired' ? { certId: c.pick, value } : { value });
+      c.input.value = '';
+      if (s.cert === c) s.cert = null;
+      rerender();
+      if (!c.reqId) void syncNow();
+    } catch {
+      c.busy = false;
+      certBusy(c);
+      fieldError(c.input, '저장하지 못했어요. 다시 넣어 주세요.');
+      c.input.focus();
+    }
+  }
+  function certCancel() {
+    const c = s.cert;
+    if (!c || c.busy) return;
+    s.cert = null;
+    c.input.value = '';
+    if (c.reqId) {
+      s.certCancelled = true;
+      void call('secret.answer', { reqId: c.reqId, cancel: true }).catch(() => {});
+      void stopSync();
+    }
+    rerender();
+  }
+  const certBusy = (c) => c.node?.querySelectorAll('.modal-acts button, input').forEach((x) => (x.disabled = c.busy));
+  const certDay = (iso) => (iso.slice(0, 4) === (s.data?.today ?? '').slice(0, 4) ? md(iso) : `${iso.slice(0, 4)}년 ${md(iso)}`);
+  const certMeta = (x) => (x.usable ? `${certDay(x.expiresOn)}까지` : x.why === 'expired' ? `${certDay(x.expiresOn)}에 끝났어요` : '쓸 수 없어요');
+  const certRow = (x, attrs = {}) => h('div', { class: 'pick-row rc-cert', ...attrs }, h('span', { class: 'tx' }, h('span', { class: 't1' }, x.owner), h('span', { class: 't3' }, certMeta(x))));
+
+  function certModal() {
+    const c = s.cert;
+    const usable = c.info?.certs.filter((x) => x.usable) ?? [];
+    const none = c.kind === 'expired' && !!c.info && usable.length === 0;
+    const key = [c.kind, !!c.info, none].join('|');
+    if (c.node && c.key === key) return c.node;
+    const cancel = btn('취소', certCancel, 'sx-btn-lg', { 'data-act': 'report-cert-cancel' });
+    const pw = () => field({ label: '공동인증서 비밀번호', input: c.input, error: c.kind === 'wrong' ? CERT_WRONG : null });
+    c.input.onkeydown = (e) => e.key === 'Enter' && void certSubmit();
+    let body;
+    let primary;
+    if (c.kind !== 'expired') {
+      body = [c.info?.cert ? h('div', { class: 'pick-rows' }, certRow(c.info.cert)) : null, pw()];
+      primary = btn(c.kind === 'wrong' ? '다시 받기' : '저장하고 받기', certSubmit, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-cert-save' });
+    } else if (none) {
+      const cur = c.info.cert;
+      body = [cur ? h('div', { class: 'pick-rows' }, certRow(cur, { 'data-late': '' })) : null, h('p', { class: 'modal-body' }, '은행에서 갱신한 인증서를 이 PC에 넣고 다시 찾아 주세요.')];
+      primary = btn('다시 찾기', () => void loadCert(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-cert-rescan', 'data-focus': '' });
+    } else {
+      const rows = (c.info?.certs ?? []).map((x) => {
+        const row = h(
+          'button',
+          { type: 'button', class: 'pick-row', role: 'radio', 'aria-checked': String(x.id === c.pick), 'data-cert': x.id, disabled: x.usable ? null : true },
+          h('span', { class: 'tx' }, h('span', { class: 't1' }, x.owner), h('span', { class: 't3' }, certMeta(x))),
+          x.id === c.pick ? icon('check') : null,
+        );
+        row.addEventListener('click', () => {
+          c.pick = x.id;
+          for (const r of row.parentElement.children) {
+            const on = r.dataset.cert === x.id;
+            r.setAttribute('aria-checked', String(on));
+            r.querySelector('svg')?.remove();
+            if (on) r.append(icon('check'));
+          }
+        });
+        return row;
+      });
+      body = [h('div', { class: 'pick-group' }, h('span', { class: 'pick-label' }, '이 PC의 인증서'), h('div', { class: 'pick-rows', role: 'radiogroup', 'aria-label': '이 PC의 인증서' }, ...rows)), c.info ? pw() : null];
+      primary = btn('이 인증서로 받기', certSubmit, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-cert-save', disabled: c.info ? null : true });
+    }
+    const title = c.kind === 'wrong' ? '공동인증서 비밀번호가 맞지 않아요' : c.kind === 'missing' ? '공동인증서 비밀번호를 넣어 주세요' : '공동인증서 기간이 끝났어요';
+    c.node = pickModal({ id: 'report-cert', title, onClose: certCancel, attrs: { tabindex: null, 'data-report-cert': none ? 'expired-none' : c.kind } }, h('div', { class: 'modal-fields' }, ...body), actions(primary, cancel));
+    c.key = key;
+    return c.node;
+  }
 
   // 간편인증 차례(사람이 누른 받기): 정보 입력 → 휴대폰 승인 → 이어 받기. 승인까지 된 정보는 main이 이 PC에 기억한다
   const authStep = () => {
@@ -345,6 +451,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
 
   function head(d) {
     const today = d?.today ?? null;
+    const wait = d ? waitLine(d) : null;
     const month = s.month ?? today?.slice(0, 7);
     const end = month ? periodEnd(month, s.months) : null;
     const last = !today || end >= today.slice(0, 7);
@@ -368,12 +475,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
         h('div', { class: 'sx-seg', role: 'group', 'aria-label': '기간' }, ...WINDOWS.map(([n, label]) => h('button', { type: 'button', class: s.months === n ? 'is-on' : null, 'aria-pressed': String(s.months === n), 'data-months': String(n), onclick: () => s.months !== n && pick({ months: n }) }, label))),
         btn(s.saving ? '저장하는 중' : 'PDF로 저장', savePdf, '', { 'data-act': 'report-pdf', disabled: s.saving || !d ? true : null }),
       ),
-      d?.hometaxAt
+      d?.hometaxAt || wait
         ? h(
             'span',
             { class: 'rp-updated', 'data-report-updated': '' },
-            `${atText(d.hometaxAt)} 기준`,
-            s.sync ? null : h('button', { type: 'button', class: 'rp-refresh', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled: s.syncing ? true : null, onclick: syncNow }, icon('refresh')),
+            wait,
+            d.hometaxAt ? `${atText(d.hometaxAt)} 기준` : null,
+            d.hometaxAt && !s.sync ? h('button', { type: 'button', class: 'rp-refresh', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled: s.syncing ? true : null, onclick: syncNow }, icon('refresh')) : null,
           )
         : null,
     );
@@ -400,15 +508,16 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const SALE_KINDS = ['sale_invoice', 'cash_receipt_in', 'card_sales'];
   const andJoin = (xs) => xs.map((x, i) => (i < xs.length - 1 ? josa(x, '과') : x)).join(' ');
 
-  function waitNotes(d) {
+  function waitLine(d) {
     const month = `${monthNo(d.month > d.today.slice(0, 7) ? d.today : d.month)}월`;
     const byDay = new Map();
     const add = (day, label) => byDay.set(day, [...(byDay.get(day) ?? []), label]);
     if (!known(d.sales.cardSales) && arrival(d, 'card_sales')) add(arrival(d, 'card_sales'), '카드 매출');
     if (hasPurchase(d) && arrival(d, 'business_card')) add(arrival(d, 'business_card'), '사업용 카드');
-    return [...byDay].map(([day, labels]) =>
-      h('div', { class: 'sx-note', 'data-note': 'report-wait' }, icon('clock'), h('div', {}, `${month} ${josa(andJoin(labels), '은')} ${day === 'tomorrow' ? '내일부터 들어와요' : `${md(day)}쯤 들어와요`}`)),
-    );
+    if (!byDay.size) return null;
+    const soonest = ([a], [b]) => (a === 'tomorrow' ? -1 : b === 'tomorrow' ? 1 : a.localeCompare(b));
+    const parts = [...byDay].sort(soonest).map(([day, labels]) => `${josa(andJoin(labels), '은')} ${day === 'tomorrow' ? '내일부터' : `${md(day)}쯤`}`);
+    return h('span', { class: 'rp-wait', 'data-note': 'report-wait' }, icon('clock'), `${month} ${parts.join(', ')} 들어와요`);
   }
 
   function notes(d) {
@@ -429,7 +538,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-missing' }, icon('warn'), h('div', {}, text), btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null })));
     if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', goBank, '', { 'data-act': 'report-bank' })));
     else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.coverTo ? `${md(gap.coverTo)}까지만 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
-    out.push(...waitNotes(d));
     if (s.saved)
       out.push(
         h(
@@ -1014,13 +1122,16 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     sync: () => s.sync,
     reset: () => pick({ month: null }),
     at: (month) => Object.assign(s, { month, months: 1, saved: null }),
-    modalOpen: () => !!s.modal || !!authStep(),
+    onSecret,
+    asking: (reqId) => !!reqId && s.cert?.reqId === reqId,
+    modalOpen: () => !!s.modal || !!authStep() || !!s.cert,
     modal: () => {
       const step = authStep();
-      return step ? authModal(step) : s.modal?.kind === 'all' ? allModal(s.modal) : s.modal?.kind === 'lines' ? linesModal(s.modal) : null;
+      return step ? authModal(step) : s.cert ? certModal() : s.modal?.kind === 'all' ? allModal(s.modal) : s.modal?.kind === 'lines' ? linesModal(s.modal) : null;
     },
     close: () => {
       const step = authStep();
+      if (s.cert && !step) return certCancel();
       if (!step) return close();
       if (step !== 'sent') authCancel();
     },

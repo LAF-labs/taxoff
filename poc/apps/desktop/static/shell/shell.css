@@ -1508,6 +1508,11 @@ body.is-locked #app { visibility: hidden; }
 .pick-row .t1 { font-size: 14px; line-height: 22px; }
 .pick-row .t3 { font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .pick-row > svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--ink); }
+.pick-row:disabled { cursor: default; opacity: 0.5; }
+.pick-row:disabled:hover { background: none; }
+.rc-cert { cursor: default; }
+.rc-cert:hover { background: none; }
+.rc-cert[data-late] .t3 { color: var(--attention); }
 @media (prefers-color-scheme: dark) {
   .modal .pick-rows { background: var(--surface-sunken); }
   .modal .fb-note { background: var(--surface-sunken); }
@@ -1675,6 +1680,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-dday { padding: 0 8px; border-radius: 999px; background: var(--surface-sunken); color: var(--ink); font-size: 13px; line-height: 22px; font-weight: 600; }
 .rp-dday.is-near { background: var(--attention-soft); color: var(--attention); }
 .rp-updated { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.rp-wait { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.rp-wait svg { width: 14px; height: 14px; flex: none; }
 .rp-refresh { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); cursor: pointer; }
 .rp-refresh:hover { background: var(--surface-sunken); }
 .rp-refresh svg { width: 16px; height: 16px; }
