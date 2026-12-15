@@ -4,12 +4,7 @@ import { kstToday } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-export const dayOffset = (n: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return ymd(d);
-};
+export const dayOffset = (n: number) => kstToday(Date.now() + n * 86_400_000);
 export const hm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export interface Profile {
