@@ -455,12 +455,14 @@ export class RegistrySync {
     report.status = await this.step('status', () => this.syncStatus(revokedIds, !report.revokedFresh));
     report.policy = await this.step('policy', () => this.syncPolicy(revokedIds, !report.revokedFresh));
     report.index = await this.step('index', () => this.syncIndex(revokedIds));
-    const index = this.currentIndex();
+    const stored = this.currentIndex();
+    const index = stored && Date.parse(stored.index.expiresAt) > this.now() ? stored.index : null;
+    const unusable = stored ? 'registry.index_expired' : 'registry.index_missing';
     if (this.o.packages) {
       report.packages = {};
-      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index.index, revokedIds, !report.revokedFresh)) : 'registry.index_missing';
+      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index, revokedIds, !report.revokedFresh)) : unusable;
     }
-    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index.index, revokedIds, !report.revokedFresh)) : 'registry.index_missing';
+    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index, revokedIds, !report.revokedFresh)) : unusable;
     const accepted = (r: Record<string, SyncOutcome> | undefined) => Object.values(r ?? {}).filter((v) => v === 'accepted').length;
     if (this.o.packages) report.installed = this.installedIds();
     this.event('registry.synced', { revoked: report.revoked, status: report.status, policy: report.policy, index: report.index, packages: accepted(report.packages), data: accepted(report.data), fresh: report.revokedFresh });
@@ -556,6 +558,15 @@ export class RegistrySync {
     return typeof v === 'string' ? this.storedPackage(id, v) : null;
   }
 
+  private bytesIntact(s: StoredPackage | null): s is StoredPackage {
+    return !!s && sha256Hex(Buffer.from(s.sxp, 'base64')) === s.sxpDigest;
+  }
+
+  private installedDamaged(current: StoredPackage): boolean {
+    if (!this.bytesIntact(current)) return true;
+    return lookupsUsedOf(this.decodePackage(Buffer.from(current.sxp, 'base64')).manifest).some((l) => !this.bytesIntact(this.storedPackage(l.id, l.version)));
+  }
+
   private loaderCtx(installedLookups: ReadonlyMap<string, LoadedPackage>, installed: StoredPackage | null, hold: boolean, revoked: ReadonlySet<string>): LoaderContext {
     this.bundleCache ??= this.o.packages?.bundles ?? appBundleOutcomes();
     return {
@@ -609,7 +620,7 @@ export class RegistrySync {
     if (!candidates.length) return rolled.length ? 'registry.app_version_low' : 'unchanged';
     const entry = candidates.reduce((a, b) => ((compareSemver(b.version, a.version) ?? 0) > 0 ? b : a));
     const current = this.currentPackage(id);
-    if (current && (compareSemver(entry.version, current.version) ?? -1) <= 0) return 'unchanged';
+    if (current && (compareSemver(entry.version, current.version) ?? -1) <= (this.installedDamaged(current) ? -1 : 0)) return 'unchanged';
     const events: string[] = [];
     try {
       const top = await this.fetchPackage(entry);
@@ -617,7 +628,7 @@ export class RegistrySync {
       const fresh: StoredPackage[] = [];
       for (const l of lookupsUsedOf(top.raw.manifest)) {
         const have = this.storedPackage(l.id, l.version);
-        if (have) {
+        if (this.bytesIntact(have)) {
           if (have.manifestDigest !== l.digest) throw new RegistrySyncError('loader.lookup_mismatch');
           lookups.set(l.id, this.loadStored(have, new Map(), revoked, hold, events));
           continue;

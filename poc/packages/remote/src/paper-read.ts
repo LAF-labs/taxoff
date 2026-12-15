@@ -203,7 +203,7 @@ function amountsOf(row: Row): { n: number; x: number; r: number }[] {
       continue;
     }
     flush();
-    const clean = t.replace(/\d{8}-\d{8}-\d{8}/g, ' ').replace(/\d{3}-\d{2}-\d{5}/g, ' ').replace(/(19|20)\d{2}[-./년]\d{1,2}[-./월]\d{1,2}일?/g, ' ');
+    const clean = t.replace(/\d{8}-\d{8}-[0-9A-Za-z]{8}/g, ' ').replace(/\d{3}-\d{2}-\d{5}/g, ' ').replace(/(19|20)\d{2}[-./년]\d{1,2}[-./월]\d{1,2}일?/g, ' ');
     for (const m of clean.matchAll(/-?\d{1,3}(?:,\d{3})+|-?\d{2,12}/g)) {
       const n = won(m[0]);
       if (n !== null) out.push({ n, x: b.x, r: b.x + b.w });
@@ -366,7 +366,7 @@ export function parsePaperInvoice(boxes: OcrBox[], today = new Date()): PaperRea
   const direction: PaperDirection | null = copyOf === 'buyer' ? 'purchase' : copyOf === 'supplier' ? 'sales' : null;
   if (direction) fc.direction = 0.85;
 
-  const appr = nfkc(rows.map((r) => r.text).join(' ')).match(/(?<!\d)(\d{8})\s*-\s*(\d{8})\s*-\s*(\d{8})(?!\d)/);
+  const appr = nfkc(rows.map((r) => r.text).join(' ')).match(/(?<!\d)(\d{8})\s*-\s*(\d{8})\s*-\s*([0-9A-Za-z]{8})(?![0-9A-Za-z])/);
   const approvalNo = appr ? `${appr[1]}-${appr[2]}-${appr[3]}` : null;
 
   const book = all.match(/책번호(\d{1,4})권(\d{1,4})호/);

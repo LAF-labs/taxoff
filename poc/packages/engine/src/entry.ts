@@ -2,7 +2,7 @@ import { ENV_TAMPERED } from './env-guard.ts';
 import { hkdfSync } from 'node:crypto';
 import type { MessagePortMain } from 'electron';
 import path from 'node:path';
-import { openDatabase, type Db } from '@sax/db';
+import { deviceId, openDatabase, type Db } from '@sax/db';
 import { ColumnCipher, deriveColumnKey, deriveFileKey, FileCipher, sealPlainFiles } from '@sax/db';
 import { BundleService } from '@sax/bundle';
 import { Egress } from '@sax/net';
@@ -156,7 +156,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
   resetRetiredAuth(data.profiles, log);
   payroll = new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports'), files });
-  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
+  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, deviceId: () => deviceId(db), appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
   phone = new PhoneIntake(db, { vaultDir: paths.vault, files });
   pcFiles = new PcFileIntake(db, { vaultDir: paths.vault, files });
   bank = new BankService(db, cipher, bankKey, {
