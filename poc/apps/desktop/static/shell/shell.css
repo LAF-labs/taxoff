@@ -1547,6 +1547,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
 .rp-updated { flex-basis: 100%; text-align: right; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .rp-strong { font-size: 15px; line-height: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rp-strong.is-unknown { display: inline-flex; align-items: center; gap: 6px; color: var(--attention); }
+.rp-strong.is-unknown::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .rp-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; white-space: nowrap; }
 .rp-card .sx-kv dd.is-later .sx-val { color: var(--ink-2); }

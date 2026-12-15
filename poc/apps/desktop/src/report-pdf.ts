@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fixJosa } from '@sax/chat-core';
 import type { ReportChange, ReportResult } from '@sax/engine';
 import { bigWon, reportDocHtml, shortWon, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
 import { invoiceFonts, place, type HtmlToPdf } from './invoice-pdf.ts';
@@ -30,7 +31,21 @@ export function periodText(month: string, months: number): string {
 }
 
 const PREV: Record<number, string> = { 1: '지난달', 3: '앞 분기', 6: '앞 반기', 12: '작년' };
-const SAME_AS: Record<number, string> = { 1: '지난달과', 3: '앞 분기와', 6: '앞 반기와', 12: '작년과' };
+const SAME_DAY_PREV: Record<number, string> = { 3: '지난 분기', 6: '지난 반기', 12: '작년' };
+const VAT_KIND_LABEL: Record<NonNullable<ReportResult['vat']['nextArrivalKind']>, string> = { sale_invoice: '세금계산서', purchase_invoice: '세금계산서', cash_receipt_in: '현금영수증', cash_receipt_out: '현금영수증', card_sales: '카드 매출', business_card: '사업용 카드' };
+
+const dayRange = ({ from, to }: NonNullable<ReportResult['prev']['sameDays']>) => (from === to ? `${Number(from.slice(8))}일` : `${Number(from.slice(8))}~${Number(to.slice(8))}일`);
+
+export function prevNames(months: number, sameDays: ReportResult['prev']['sameDays']): { bare: string; row: string; than: string } {
+  if (!sameDays) return { bare: PREV[months]!, row: PREV[months]!, than: PREV[months]! };
+  if (months === 1) {
+    const name = `지난달 ${dayRange(sameDays)}`;
+    return { bare: '지난달', row: name, than: name };
+  }
+  return { bare: SAME_DAY_PREV[months]!, row: `${SAME_DAY_PREV[months]} 같은 날까지`, than: `${SAME_DAY_PREV[months]} 같은 날` };
+}
+
+const sameAs = (name: string) => `${name}${fixJosa(name, '과')} 같아요`;
 
 export function reportFileName(month: string, months: number): string {
   return `택스오프 리포트 ${periodText(month, months)}.pdf`;
@@ -44,11 +59,12 @@ const kstText = (ms: number) => {
 type Amount = { amount: number | null; partial: boolean };
 
 /** 화면(shell-report.js trendText)과 같은 비교 글 */
-export function trendText(months: number, cur: Amount, change: ReportChange | null): string | null {
+export function trendText(months: number, cur: Amount, change: ReportChange | null, sameDays: ReportResult['prev']['sameDays']): string | null {
   if (cur.amount === null) return null;
-  if (!change) return `비교할 ${PREV[months]} 자료가 없어요`;
-  const label = `${PREV[months]}보다`;
-  if (!change.diff || change.pct === 0) return `${SAME_AS[months]} 같아요`;
+  const names = prevNames(months, sameDays);
+  if (!change) return `비교할 ${names.bare} 자료가 없어요`;
+  const label = `${names.than}보다`;
+  if (!change.diff || change.pct === 0) return sameAs(names.than);
   const sign = change.diff > 0 ? '+' : '−';
   return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
@@ -62,15 +78,21 @@ export function headlineText(r: ReportResult): string | null {
   const what = `${spanText(r)} 매출은 ${shortWon(total)}`;
   const change = r.change.sales;
   if (!change) return `${what}이에요`;
-  const label = `${PREV[r.months]}보다`;
-  if (!change.diff || change.pct === 0) return `${what}, ${SAME_AS[r.months]} 같아요`;
-  return `${what}, ${label} ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
+  const name = prevNames(r.months, r.prev.sameDays).than;
+  if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+  return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
 }
 
 const dday = (today: string, day: string) => {
   const n = Math.round((Date.parse(day) - Date.parse(today)) / 86_400_000);
   return n > 0 ? ` D-${n}` : n === 0 ? ' D-DAY' : '';
 };
+
+function vatArrivalLine(v: ReportResult['vat']): string | undefined {
+  if (!v.nextArrival || !v.nextArrivalKind) return undefined;
+  const what = VAT_KIND_LABEL[v.nextArrivalKind];
+  return `${what}${fixJosa(what, '은')} ${md(v.nextArrival)}쯤 들어와요`;
+}
 
 /** 화면 "왜 늘었을까" 카드와 같은 줄 */
 function whyOf(r: ReportResult): ReportDoc['why'] {
@@ -85,7 +107,7 @@ function whyOf(r: ReportResult): ReportDoc['why'] {
 
 /** 화면 요약 카드와 같은 두 줄: 앞 기간 합계와 평균(1개월은 하루 평균) */
 function summaryRows(r: ReportResult, key: 'sales' | 'purchase', total: Amount, prev: Amount, comparable: boolean): ReportDocLine[] {
-  const prevName = PREV[r.months]!;
+  const prevName = prevNames(r.months, r.prev.sameDays).row;
   const end = r.to < r.today ? r.to : r.today;
   const days = Math.round((Date.parse(end) - Date.parse(r.from)) / 86_400_000) + 1;
   const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
@@ -164,9 +186,9 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     balanceDay: days.length ? md(days.at(-1)!) : null,
     salesRows: summaryRows(r, 'sales', r.sales.total, r.prev.sales, r.prev.comparable.sales),
     purchaseRows: summaryRows(r, 'purchase', r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
-    salesTrend: trendText(r.months, r.sales.total, r.change.sales),
-    purchaseTrend: trendText(r.months, r.purchase.total, r.change.purchase),
-    vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, due: r.vat.due, waiting: r.vat.waiting },
+    salesTrend: trendText(r.months, r.sales.total, r.change.sales, r.prev.sameDays),
+    purchaseTrend: trendText(r.months, r.purchase.total, r.change.purchase, r.prev.sameDays),
+    vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, due: r.vat.due, waiting: r.vat.waiting, arrival: vatArrivalLine(r.vat) },
     headline: headlineText(r),
     why: whyOf(r),
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
