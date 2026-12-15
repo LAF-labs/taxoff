@@ -16,22 +16,6 @@ const ERR = {
 };
 export const accountErrText = (code) => (code ? (ERR[code] ?? (code.startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요' : '잠시 뒤에 다시 해 주세요')) : null);
 
-export function accountCard(view, onLogin, pairRow, onSignOut) {
-  const v = view ?? { step: 'unavailable' };
-  const body =
-    v.step === 'unavailable'
-      ? [h('p', { class: 'sx-body-sm is-muted' }, '이 빌드에서는 아직 계정에 연결할 수 없어요.')]
-      : v.step === 'signed_in'
-        ? [
-            h('div', { class: 'auth-row' }, h('p', { class: 'sx-body-sm set-acct-email', 'data-account-phones': String(v.phones ?? 0) }, '이 PC가 계정에 연결돼 있어요'), onSignOut ? btn('로그아웃', onSignOut, 'sx-btn-text', { 'data-act': 'account-signout' }) : null),
-            v.pairable === false
-              ? h('p', { class: 'sx-meta', 'data-pair-soon': '' }, '폰 앱은 곧 나와요. 나오면 여기서 폰을 연결할 수 있어요.')
-              : pairRow(),
-          ]
-        : [h('p', { class: 'sx-body-sm is-muted' }, '폰을 연결하려면 먼저 로그인해 주세요.'), h('div', { class: 'sx-actions' }, btn('로그인', onLogin, 'sx-btn-primary', { 'data-act': 'account-login' }))];
-  return h('div', { class: 'sx-card', 'data-account': v.step }, h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '계정')), ...body);
-}
-
 const { mark, spinner, ic, cta, mcard, art } = stage;
 const head = (a, b, sub, attrs) => h('div', { class: 'acct-head', ...(attrs ?? {}) }, h('h1', { class: 'onb-h', id: 'acct-title' }, `${a} `, h('br'), b), sub ? h('p', { class: 'onb-line', ...(sub.attrs ?? {}) }, ...sub.kids) : null);
 const sub = (kids, attrs) => ({ kids: Array.isArray(kids) ? kids : [kids], attrs });

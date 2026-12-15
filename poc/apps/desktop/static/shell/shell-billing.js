@@ -1,4 +1,4 @@
-import { btn, GESTURE_TEXT, h, kv, won } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, kv, setHead, won } from './shell-views.js';
 
 const ERR = {
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
@@ -73,7 +73,7 @@ export function createBilling(ctx) {
     else if (sub?.status === 'active') rows.push(['상태', '구독 중'], ['다음 결제', `${sub.renewAt ? day(sub.renewAt) : '-'}, ${won(sub.amountKrw)}`]);
     else if (sub?.status === 'canceled' && e.state === 'paid') rows.push(['상태', '해지함'], ['쓸 수 있는 날', `${e.until ? day(e.until) : '-'}까지, 더 결제되지 않아요`]);
     else rows.push(['상태', '구독 안 함'], ['안내', '무료 체험이 끝났어요. 구독하면 AI 기능을 다시 써요.']);
-    return h('div', { 'data-billing-status': sub?.status ?? e.state }, kv(rows));
+    return h('div', { 'data-billing-status': sub?.status ?? e.state }, kv([['요금', '월 19,900원(부가세 포함)'], ...rows]));
   }
 
   function actions(v) {
@@ -107,23 +107,16 @@ export function createBilling(ctx) {
   }
 
   function view() {
-    const intro = h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '구독'), h('p', { class: 'sx-body-sm is-muted' }, '월 19,900원(부가세 포함). 가입하고 1달은 무료 체험이에요.'));
     const v = s.view;
-    const signedOut = !v && !s.loading && s.err === 'account_required';
-    const body = signedOut
-      ? h('article', { class: 'sx-card', 'data-billing': 'signed-out' }, h('p', { class: 'sx-body-sm is-muted' }, billingErrText(s.err)), ctx.login ? h('div', { class: 'sx-actions' }, btn('로그인', () => ctx.login(), '', { 'data-act': 'billing-login' })) : null)
-      : !v
-      ? h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), '')))
-      : h('article', { class: 'sx-card', 'data-billing': 'card' }, status(v), actions(v));
-    return h(
-      'div',
-      { class: 'set-body', 'data-billing-root': '' },
-      intro,
+    const body = !v
+      ? h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, setHead('구독'), h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), '')))
+      : h('article', { class: 'sx-card', 'data-billing': 'card' }, setHead('구독'), status(v), actions(v));
+    return [
       body,
       s.usage ? usageCard(s.usage) : null,
       s.msg ? h('p', { class: 'sx-body-sm', role: 'status', 'data-billing-msg': '' }, s.msg) : null,
-      s.err && !signedOut ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-billing-err': s.err }, billingErrText(s.err)) : null,
-    );
+      s.err ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-billing-err': s.err }, billingErrText(s.err)) : null,
+    ];
   }
   return { load, view };
 }

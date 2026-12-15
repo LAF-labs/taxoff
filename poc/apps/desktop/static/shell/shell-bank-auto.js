@@ -268,7 +268,7 @@ export function createBankAuto(ctx) {
     });
 
   function view() {
-    const title = h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '계좌 연결'));
+    const title = h('h2', { class: 'set-title' }, '계좌 연결');
     const b = bankName(s.bank);
     const body = (() => {
       switch (s.step) {
