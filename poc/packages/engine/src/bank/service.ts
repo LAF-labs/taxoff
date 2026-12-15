@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -115,7 +115,7 @@ export interface ReceivableView {
   overdue: boolean;
   status: ReceivableStatus;
   arrival: { txnId: string; day: string; amount: number; payer: string | null; bank: string; accountLast4: string; receivableIds: string[]; fit: Candidate['fit'] } | null;
-  via: 'auto' | 'manual' | null;
+  via: 'auto' | 'manual' | 'card' | null;
   offAccount: AllocMethod | null;
   sources: Array<'ledger' | 'hometax'>;
   excludedReason: string | null;
@@ -1141,6 +1141,7 @@ export class BankService {
       for (const a of res.auto) {
         const alloc = this.repo.addAlloc({ profileId: pid, receivableId: a.receivableId, txnId: a.txnId, amount: a.amount, method: 'account', decidedBy: 'auto', reason: a.signal }, at);
         this.repo.addEvent(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: alloc.id, actor: 'auto', action: 'attach', reason: a.signal, undoOf: null }, at);
+        if (a.feeGap) this.repo.addAlloc({ profileId: pid, receivableId: a.receivableId, txnId: null, amount: a.feeGap, method: 'fee', decidedBy: 'auto', reason: 'fee_gap', receivedOn: this.repo.txn(a.txnId)?.day ?? null }, at);
       }
     })();
     const arrivedTxns = new Set([...res.arrived.values()].map((a) => a.txnId));
@@ -1151,7 +1152,7 @@ export class BankService {
       if (c.length) review.push(t);
       else if (cls.unclassified.has(t)) unknown.push(t);
     }
-    return { autoTxnIds: res.auto.map((a) => a.txnId), review, unknown, candidates: res.candidates, arrived: res.arrived };
+    return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived };
   }
 
   private arrivedOf(m: MatchRun & { out: MatchRun }, kind: Kind): Map<string, Arrival> {
@@ -1172,6 +1173,7 @@ export class BankService {
     const rows = this.repo.receivables(pid, kind);
     const credit = this.creditsOf(rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, a]));
+    const byCard = kind === 'purchase' ? new Set(cardInvoicePairs(this.cardRows(pid), rows.map((r) => ({ ...r, kind }))).values()) : new Set<string>();
     const arrivalOf = (id: string): ReceivableView['arrival'] => {
       const a = arrived.get(id);
       const t = a ? this.repo.txn(a.txnId) : null;
@@ -1181,7 +1183,7 @@ export class BankService {
     const list = rows.map((r): ReceivableView => {
       const as = byRecv.get(r.id) ?? [];
       // 영수 계산서는 이미 받은 돈이다(현금, 카드 등). 매출에는 들고 받을 돈에는 없다(파이프라인 점검 11-28 F10)
-      const paidOutside = r.receipt === '영수';
+      const paidOutside = r.receipt === '영수' || byCard.has(r.id);
       const received = paidOutside ? r.total : as.reduce((s, a) => s + a.amount, 0);
       const credited = credit.get(r.id) ?? 0;
       const remaining = Math.max(0, r.total - received - (r.total > 0 ? credited : 0));
@@ -1199,7 +1201,7 @@ export class BankService {
         approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
-        status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : null,
+        status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,
         offAccount: off?.method ?? null, sources: [...(r.fromLedger ? ['ledger' as const] : []), ...(r.fromHometax ? ['hometax' as const] : [])], excludedReason: r.excludedReason,
       };
     });
@@ -1400,6 +1402,7 @@ export class BankService {
     const at = this.at();
     const seq = this.db.transaction(() => {
       this.repo.removeAlloc(a.id, 'user', at);
+      if (a.decidedBy === 'auto' && a.txnId) for (const f of this.repo.liveAllocs(pid)) if (f.receivableId === a.receivableId && f.method === 'fee' && f.decidedBy === 'auto') this.repo.removeAlloc(f.id, 'user', at);
       if (a.txnId) this.repo.addReject(a.receivableId, a.txnId, at);
       return this.event(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, action: 'detach', reason: a.decidedBy === 'auto' ? 'auto_wrong' : null, undoOf: null });
     })();
@@ -1638,11 +1641,7 @@ export class BankService {
     invoices.push(...this.paperInvoices(pid));
     const cashSales = rows<{ day: string; amount: number }>('SELECT day, amount FROM cash_sales WHERE profile_id = ?');
     // 같은 날을 덮은 카드 조회가 여럿이면 가장 늦게 끝난 회차의 줄만 쓴다(겹쳐 받아도 두 번 세지 않는다, ADR-068 결정 10)
-    const cardTxns = rows<{ day: string; amount: number; merchantBizNo: string | null; vat: number | null; deductible: number | null }>(
-      `SELECT t.used_on AS day, CASE WHEN t.canceled = 1 THEN -abs(t.amount) ELSE t.amount END AS amount, t.merchant_biz_no AS merchantBizNo,
-        CASE WHEN t.canceled = 1 THEN -abs(t.vat_amount) ELSE t.vat_amount END AS vat, t.deductible FROM card_txns t JOIN card_fetches f ON f.run_id = t.fetch_run_id
-        WHERE t.profile_id = ? AND f.run_id = (SELECT f2.run_id FROM card_fetches f2 WHERE f2.profile_id = t.profile_id AND t.used_on BETWEEN f2.range_from AND f2.range_to ORDER BY f2.completed_at DESC, f2.rowid DESC LIMIT 1)`,
-    ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
+    const cardTxns = this.cardRows(pid);
     // 받은 구간은 받은 날 기준으로 다 들어와 있던 데까지만 덮음으로 친다(홈택스 카드 자료는 다음 달 15일쯤 들어온다)
     const settle = <K extends HometaxKind>(kind: K, xs: Array<{ from: string; to: string; at: string }>) =>
       xs.map((x) => ({ from: x.from, to: coveredTo(kind, x.to, x.at) })).filter((x) => x.to >= x.from);
@@ -1668,6 +1667,18 @@ export class BankService {
    * 받을 돈과 낼 돈 건은 아니다(state excluded, 남은 돈 0). 종이 계산서(면세)는 면세 전자계산서와 함께 미뤘다(대표 결정 2026-11-28)라 넣지 않는다.
    * 같은 거래가 홈택스 전자세금계산서로 이미 있으면 넣지 않는다: 승인번호가 같거나(전자세금계산서 출력물), 매출 매입과 상대 번호와 작성일과 합계가 같다.
    */
+  private cardRows(pid: string): CfCardTxn[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT t.used_on AS day, CASE WHEN t.canceled = 1 THEN -abs(t.amount) ELSE t.amount END AS amount, t.merchant_biz_no AS merchantBizNo,
+        CASE WHEN t.canceled = 1 THEN -abs(t.vat_amount) ELSE t.vat_amount END AS vat, t.deductible FROM card_txns t JOIN card_fetches f ON f.run_id = t.fetch_run_id
+        WHERE t.profile_id = ? AND f.run_id = (SELECT f2.run_id FROM card_fetches f2 WHERE f2.profile_id = t.profile_id AND t.used_on BETWEEN f2.range_from AND f2.range_to ORDER BY f2.completed_at DESC, f2.rowid DESC LIMIT 1)`,
+        )
+        .all(pid) as Array<{ day: string; amount: number; merchantBizNo: string | null; vat: number | null; deductible: number | null }>
+    ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
+  }
+
   private paperInvoices(pid: string): CfInvoice[] {
     const papers = this.db
       .prepare(`SELECT r.doc_id AS id, r.direction, r.issued_on AS writtenOn, r.merchant AS cpName, r.merchant_biz_no AS cpBizNo, r.vat_amount AS tax, r.amount AS total, r.approval_no AS approvalNo
