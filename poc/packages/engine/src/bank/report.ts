@@ -55,6 +55,27 @@ export interface ReportMonth {
   lastYear: { sales: Line; purchase: Line };
 }
 
+/** pct는 앞 값이 0 이하이거나 지금 값이 음수이거나 10배 넘게 늘면 null(금액 차이만 말한다) */
+export interface Change {
+  diff: number;
+  pct: number | null;
+}
+
+const PCT_MAX = 1000;
+
+function changeOf(cur: Line, prev: Line, comparable = true): Change | null {
+  if (cur.amount === null || prev.amount === null || !comparable || (prev.partial && !cur.partial)) return null;
+  const diff = cur.amount - prev.amount;
+  const pct = prev.amount > 0 && cur.amount >= 0 ? Math.round((diff / prev.amount) * 100) : null;
+  return { diff, pct: pct !== null && pct < PCT_MAX ? pct : null };
+}
+
+function lastYearSalesChange(cur: Line, series: ReportMonth[], today: string): Change | null {
+  const ms = series.filter((m) => m.inWindow && m.month <= today.slice(0, 7));
+  if (!ms.length || !ms.every((m) => m.lastYear.sales.amount !== null && !m.lastYear.sales.partial)) return null;
+  return changeOf(cur, { amount: ms.reduce((a, m) => a + m.lastYear.sales.amount!, 0), partial: false });
+}
+
 /** 앞 기간보다 매출이 많이 바뀐 거래처와 품목(왜 늘었을까/줄었을까). 금액 차이가 큰 것부터 */
 export interface ReportWhy {
   kind: 'partner' | 'item';
@@ -141,6 +162,8 @@ export interface ReportResult {
   bank: ReportBank;
   /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 앞 기간에 받은 자료가 지금 기간보다 적어서 늘고 줄었다고 말하지 않는다 */
   prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean } };
+  /** 앞 기간(lastYearSales는 작년 같은 달들)보다 얼마나 바뀌었나. 비교할 수 없으면 null */
+  change: { sales: Change | null; purchase: Change | null; lastYearSales: Change | null };
   receivable: ReportReceivable;
   /** 앞 기간과 비교할 수 없으면 빈 줄 */
   why: ReportWhy[];
@@ -581,12 +604,14 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
+  const comparable = { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) };
   return {
     today, month, months, from, to,
     ...totals,
-    prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable: { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) } },
+    prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable },
+    change: { sales: changeOf(totals.sales.total, prevTotals.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prevTotals.purchase.total, comparable.purchase), lastYearSales: lastYearSalesChange(totals.sales.total, series, today) },
     receivable,
-    why: covers(prevCover.sales, curCover.sales) ? why : [],
+    why: comparable.sales ? why : [],
     vat: vatOf(input, cfMonth, now, to, invoicesKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },

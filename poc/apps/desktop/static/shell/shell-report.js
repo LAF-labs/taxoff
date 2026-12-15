@@ -554,14 +554,14 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const cardWith = (title, side, ...body) => h('section', { class: 'sx-card rp-card' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, title), side), ...body);
 
   const prevLabel = (d) => `${PREV[d.months]}보다`;
+  const sameAs = (name) => `${josa(name, '과')} 같아요`;
 
-  const trendText = (d, cur, prev, comparable) => {
+  const trendText = (d, cur, change) => {
     if (cur.amount === null) return null;
-    if (prev.amount === null || !prev.amount || comparable === false || (prev.partial && !cur.partial)) return `비교할 ${PREV[d.months]} 자료가 없어요`;
-    const diff = cur.amount - prev.amount;
-    const p = Math.round((diff / prev.amount) * 100);
-    if (!diff) return `${prevLabel(d)} 같아요`;
-    return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${diff > 0 ? '+' : '−'}${won(Math.abs(diff))} (${diff > 0 ? '+' : '−'}${Math.abs(p)}%)`));
+    if (!change) return `비교할 ${PREV[d.months]} 자료가 없어요`;
+    if (!change.diff) return sameAs(PREV[d.months]);
+    const sign = change.diff > 0 ? '+' : '−';
+    return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${sign}${won(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`));
   };
 
   const prevName = (d) => PREV[d.months];
@@ -577,12 +577,12 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
   const prevRow = (d, prev, comparable) => (comparable === false ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]);
-  const totalCard = (d, title, kinds, total, prev, comparable) =>
+  const totalCard = (d, title, kinds, total, prev, comparable, change) =>
     known(total)
       ? cardWith(
           title,
           null,
-          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, amountText(total)), h('span', {}, trendText(d, total, prev, comparable))),
+          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, amountText(total)), h('span', {}, trendText(d, total, change))),
           kv([prevRow(d, prev, comparable), average(d, total)]),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), kv([[prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]]));
@@ -611,8 +611,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     return h(
       'div',
       { class: d.vat.exempt ? 'rp-grid2' : 'rp-grid3' },
-      totalCard(d, '매출', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales),
-      totalCard(d, '매입', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase),
+      totalCard(d, '매출', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales, d.change.sales),
+      totalCard(d, '매입', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase, d.change.purchase),
       d.vat.exempt ? null : vatCard(d),
     );
   }
@@ -749,18 +749,11 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const total = d.sales.total.amount;
     if (total === null) return null;
     const what = `${period(d)} 매출은 ${shortWon(total)}`;
-    const base = compare
-      ? (() => {
-          const ms = d.series.filter((m) => m.inWindow && m.month <= d.today.slice(0, 7));
-          const ok = ms.every((m) => m.lastYear && m.lastYear.sales.amount !== null && !m.lastYear.sales.partial);
-          return ok ? { label: d.months === 12 ? '작년 같은 때보다' : `작년 ${span(d.month, d.months)}보다`, amount: ms.reduce((a, m) => a + m.lastYear.sales.amount, 0) } : null;
-        })()
-      : d.prev.comparable?.sales !== false && d.prev.sales.amount && !(d.prev.sales.partial && !d.sales.total.partial)
-        ? { label: prevLabel(d), amount: d.prev.sales.amount }
-        : null;
-    if (!base || !base.amount) return `${what}이에요`;
-    const p = Math.round(((total - base.amount) / base.amount) * 100);
-    return p === 0 ? `${what}, ${base.label} 같아요` : `${what}, ${base.label} ${Math.abs(p)}% ${p > 0 ? '많아요' : '적어요'}`;
+    const change = compare ? d.change.lastYearSales : d.change.sales;
+    if (!change) return `${what}이에요`;
+    const name = compare ? (d.months === 12 ? '작년 같은 때' : `작년 ${span(d.month, d.months)}`) : PREV[d.months];
+    if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+    return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
   }
 
   function whyCard(d) {
