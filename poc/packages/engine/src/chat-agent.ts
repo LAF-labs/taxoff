@@ -128,13 +128,16 @@ const OLDEST_ASK = /늦게|오래\s*(?:된|못|안)|제일\s*오래|밀린|연�
 /** 승인번호를 물은 조회 되풀이(chat-eval look-approval: 건수·합계만 말하고 물은 승인번호가 빠짐) */
 export const CHAT_AGENT_APPROVAL_TEXT = (ref: string): string => `가장 최근 건({${ref}.first.date})의 승인번호는 {${ref}.first.approvalNo}예요.`;
 const MANY_WORD: Record<string, number> = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
-const MANY_N = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)\\s?(?:장|건)';
-const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩|을|를)?\\s*(?:(?:세금)?계산서(?:를|을|로)?\\s*)?(?:발급|발행|끊|떼|준비|만들)`, 'u');
+const MANY_NUM = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)';
+const MANY_N = `${MANY_NUM}\\s?(?:장|건)`;
+const MANY_VERB = '(?:발급|발행|끊|떼|준비|만들)';
+const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩\\s*(?:(?:세금)?계산서(?:를|을|로)?\\s*)?|(?:을|를)?\\s*(?:세금)?계산서(?:를|을|로)?\\s*)${MANY_VERB}|(?<![가-힣]\\s*)(?<!\\d)${MANY_N}(?:을|를)?\\s*${MANY_VERB}`, 'u');
+const ITEM_COUNTED = new RegExp(`(?<=[가-힣]\\s*)${MANY_NUM}\\s?(?:장|개|건)(?:을|를)?\\s*${MANY_VERB}`, 'u');
 const MANY_MAX = 10;
-/** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 수량("전단지 두 장")은 세지 않는다. 말하지 않았으면 1. */
+/** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 낱말 뒤의 수("전단지 두 장 만들어줘")는 품목 수량이라 세지 않는다. 말하지 않았으면 1. */
 const saidCount = (text: string): number => {
   const m = MANY_SAID.exec(text);
-  const w = m?.[1] ?? m?.[2];
+  const w = m?.slice(1).find((x) => x !== undefined);
   return w === undefined ? 1 : (MANY_WORD[w] ?? Number(w));
 };
 const cardKey = (c: { counterpartyId: string; amount: DraftAmount; quantity?: string | null; unitPrice?: DraftAmount }): string =>
@@ -650,6 +653,9 @@ export class ChatAgent {
         if (p.date) f.p.date = p.date;
         dupOf.set(c.callId, f.callId);
       }
+      const lone = parsed.length === 1 ? parsed[0]!.p : null;
+      if (lone && !('status' in lone) && lone.tool === 'invoice_draft' && !lone.quantity && !lone.unitPrice && !turn.cards.size && saidCount(turn.user) === 1 && ITEM_COUNTED.test(turn.user))
+        return this.finish(s, { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.amount, show: [], ask: 'amount', filtered: 'closed' });
       turn.pending = parsed.map(({ c, p }) => ({ callId: c.callId, tool: c.name as ChatAgentToolName, key: key(c), call: 'status' in p ? null : p, args: c.arguments as Record<string, unknown>, answer: 'status' in p ? p : null, ...(dupOf.has(c.callId) ? { dupOf: dupOf.get(c.callId)! } : {}) }));
       const calls = parsed.flatMap(({ c, p }) => ('status' in p || dupOf.has(c.callId) ? [] : [{ callId: c.callId, ...p }]));
       const many = saidCount(turn.user);
