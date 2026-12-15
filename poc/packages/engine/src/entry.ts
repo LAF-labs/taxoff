@@ -29,7 +29,7 @@ import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
 import { VaultReportPort } from './driver/report.ts';
 import { hometaxReportSink, type SyncTrigger } from './bank/report-sink.ts';
-import { recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
+import { issuedHistory, recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
 import { PHONE_COMMANDS } from './protocol.ts';
 import { PhoneIntake } from '@sax/bundle';
 import { PcFileIntake } from '@sax/bundle';
@@ -256,6 +256,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (method === 'db.query.runs.history') {
     if (!history) throw new Error('db_not_ready');
     return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50, params.issuedOnly === true);
+  }
+  if (method === 'db.query.runs.issued') {
+    if (!history) throw new Error('db_not_ready');
+    return issuedHistory(history.db, history.cipher, typeof params.counterpartyId === 'string' ? params.counterpartyId : null);
   }
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {

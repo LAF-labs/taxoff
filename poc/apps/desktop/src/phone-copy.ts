@@ -1,7 +1,7 @@
 import { APPROVAL_NO_RE } from '@sax/db';
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
-import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
+import { nextDay, type CopyBankCats, type CopyCashflow, type CopyCounterparty, type CopyIssued, type CopyLine, type CopyRank, type CopyReport, type MoneySide, type PhoneCopyBody } from '@sax/remote';
 import type { Counterparty, RunView } from './shell-model.ts';
 
 const CP_REF = /^[A-Za-z0-9_-]{1,40}$/;
@@ -47,13 +47,20 @@ const ISSUED_MAX = 400;
 type IssuedSrc = { counterpartyId: string | null; counterparty: string; date: string; total: number | null; approvalNo?: string | null; supply?: number | null; tax?: number | null; item?: string | null; issueDate?: string | null; amendOf?: string | null; amend?: { cancelled: boolean; replaced: boolean; adjusted: { supply: number; tax: number } } | null };
 const signed = (v: unknown): number | null => (Number.isSafeInteger(v) && Math.abs(v as number) <= MAX_WON ? (v as number) : null);
 
+/** complete가 false면 PC가 읽을 때 오래된 발급 기록을 덜었다(agent-chat IssuedList) */
+type IssuedSrcList = ReadonlyArray<IssuedSrc> & { complete?: false };
+
+const issuedWindow = (rows: ReadonlyArray<IssuedSrc>, today: string, amend: boolean) => {
+  const from = `${monthOf(today, 1 - ISSUED_MONTHS)}-01`;
+  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || !r.amendOf)));
+};
+
 /**
  * 13달 발급 기록(issued.v1). amend.v1 폰에는 수정세금계산서(ADR-058)에 쓰는 칸을 더한다: 승인번호, 부호 있는 공급가액과 세액, 품목, 작성일자,
  * 수정분이면 당초분 승인번호, 당초분이면 수정 상태. amend.v1이 아닌 폰에는 수정분 줄을 보내지 않는다(합계가 음수라 그 폰의 스키마에 맞지 않는다).
  */
 export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend = false): CopyIssued[] {
-  const from = `${monthOf(today, 1 - ISSUED_MONTHS)}-01`;
-  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || !r.amendOf)))
+  return issuedWindow(rows, today, amend)
     .slice(0, ISSUED_MAX)
     .map((r) => {
       const base: CopyIssued = { ...(r.counterpartyId && CP_REF.test(r.counterpartyId) ? { ref: r.counterpartyId } : {}), name: clip(r.counterparty.trim(), 60), day: r.date, total: r.total === null ? null : won(r.total) };
@@ -73,6 +80,18 @@ export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend 
         ...((adjS || adjT) && adjS !== null && adjT !== null ? { adjSupply: adjS, adjTax: adjT } : {}),
       };
     });
+}
+
+/**
+ * 보낸 발급 줄이 빠짐없는 가장 이른 날(issued.v2 폰의 issuedFrom). PC가 읽을 때 덜었거나 400줄 상한으로 자른 줄 다음 날이다. 13달이 다 들어 있으면 없다.
+ */
+export function issuedFromOf(rows: IssuedSrcList, today: string, amend = false): string | undefined {
+  const dated = rows.filter((r) => DAY.test(r.date)).map((r) => r.date);
+  const read = rows.complete === false && dated.length ? nextDay(dated.reduce((a, b) => (a < b ? a : b))) : '';
+  const win = issuedWindow(rows, today, amend);
+  const sent = win.length > ISSUED_MAX ? nextDay(win[ISSUED_MAX]!.date) : '';
+  const from = read > sent ? read : sent;
+  return from > `${monthOf(today, 1 - ISSUED_MONTHS)}-01` ? from : undefined;
 }
 
 export function issueCounts(runs: readonly RunView[]): Map<string, number> {
@@ -336,7 +355,9 @@ interface PhoneCopySource {
   runs: () => readonly RunView[];
   bank: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   approver?: () => boolean;
-  issued?: () => ReadonlyArray<IssuedSrc> | Promise<ReadonlyArray<IssuedSrc>>;
+  issued?: () => IssuedSrcList | Promise<IssuedSrcList>;
+  /** issued.v2 폰에만 발급 줄이 빠짐없는 가장 이른 날을 싣는다 */
+  issuedFrom?: boolean;
   today?: () => string;
   /** 폰이 amend.v1이면 수정세금계산서 칸을 싣는다 */
   amend?: boolean;
@@ -372,7 +393,11 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
   if (src.vatDefault) body.vatDefault = src.vatDefault();
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
-    if (rows) body.issued = copyIssued(rows, src.today(), !!src.amend);
+    if (rows) {
+      body.issued = copyIssued(rows, src.today(), !!src.amend);
+      const from = src.issuedFrom ? issuedFromOf(rows, src.today(), !!src.amend) : undefined;
+      if (from) body.issuedFrom = from;
+    }
   }
   try {
     const o = (await src.bank('db.query.bank.overview')) as OverviewLike;

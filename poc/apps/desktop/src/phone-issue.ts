@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { retryingOnWindows } from '@sax/platform';
-import { certChoices, certDocByCode, certInputsFor, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
+import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
@@ -44,7 +44,8 @@ export function certPhoneInputs(def: NonNullable<ReturnType<typeof certDocByCode
   for (const [k, v] of Object.entries(given)) {
     if (typeof v !== 'string') return null;
     const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? choices[k as (typeof CERT_PICK_KEYS)[number]] : undefined;
-    if (pick ? !pick.includes(v) : base[k] !== v) return null;
+    const period = Object.hasOwn(base, k) ? CERT_PERIOD_VALUE[k] : undefined;
+    if (pick ? !pick.includes(v) : period ? !period.test(v) : base[k] !== v) return null;
   }
   return { ...base, ...(given as Record<string, string>) };
 }

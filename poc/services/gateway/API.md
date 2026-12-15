@@ -60,7 +60,7 @@
 | `429 gateway.run_budget_exceeded` | 실행 예산 소진 |
 | `429 gateway.quota_exceeded` | 월 토큰 하드 상한(플랜 한도 × 2) 이후 안전 판정이 아닌 번들(`riskClass ≠ safety`), 또는 하드 상한 이후 안전 판정 번들이 계정당 분당 6회를 넘을 때. 월 100%~200% 사이 L1은 의도적으로 계속된다(D04 §6 "100% 이후 L1 유지", L2만 100%에서 중단) |
 | `429 gateway.weekly_limit` | 대화 범위(`chatSessionId` runToken) 호출의 이번 주(한국 시간 월요일 0시부터) 금액이 한도(계정마다 1,000원, `GW_WEEKLY_KRW`)를 넘었다(ADR-067). 금액은 공급사가 준 `usage.cost`(OpenRouter, 달러), 없으면 실제 토큰 × 한도 단가(`GW_LIMIT_PRICES_JSON`). `retry-after` = 다음 월요일 0시까지 초. 판정(`/v1/decide`)은 한도를 넘어도 보내고, 대화 판정(`chat_route_v1`)의 `act`가 `task`·`followup`이면 그 대화 범위의 `chat_agent`·`chat_phone` 턴을 3분 동안 보낸다(발급을 시키는 말은 막지 않는다). 실행 범위(`runId`, 발급 같은 실행)는 한도를 세지도 막지도 않는다 |
-| `503 gateway.upstream_error` | 공급사 5xx·429·연결 오류 → 지수 백오프 2회 뒤, 또는 재시도 불가 오류. 엔진은 `unknown` |
+| `503 gateway.upstream_error` | 공급사 5xx·429·연결 오류 → 지수 백오프 2회 뒤, 또는 재시도 불가 오류. 엔진은 `unknown`. 대화 범위(chat) 호출은 상류에 총 10초(`chatDeadlineMs`)까지만 쓴다: 그 안에 끝낼 수 없는 재시도는 하지 않고, 클라이언트 연결이 끊기면 상류 요청도 멈춘다 |
 | `429 policy.rate_limited` | 계정당 분당 60회 |
 
 ## POST /v1/respond
@@ -77,7 +77,7 @@
 - `page_judge`(예상 밖 화면 판정, 2026-11-13): 도구 없음·1턴·effort medium, 공통 판정기 머리말 + `toolsets/page_judge.ko.txt`. 출력 `{situation, prescription(dismiss_dialog·relogin·reload_checkpoint·fix_field·agent_mode·handoff), button, dialog_answer, field, risk_flags}`.
   엔진 폴백 사슬이 실패했거나 예상 밖 상태(JS confirm·공지 레이어·다른 화면·세션 만료)일 때 첫 게이트 앞 스텝에서만 부른다. 처방 실행과 가드는 엔진(`run/judge.ts`)이 한다.
 - `browser_agent`(브라우저 에이전트, 2026-11-13): 도구 없음·1턴·effort medium, 머리말 `toolsets/browser_agent.ko.txt`만. 출력 `{action(click·type·select·scroll·wait·done·fail), index, token, option, step}`. 엔진이 동작마다 한 번 부르고(실행당 최대 25동작) 지난 동작은 글로 싣는다(replay 없음). 값은 `{{inputs.…}}` 값토큰만 오간다.
-- 두 툴셋은 **응답 모델과 따로** `MODEL_AGENT`(기본 `typesafe/jev-router`)로, OpenRouter 공급자 고정·ZDR 없이 부르고([ENV.md](ENV.md)), 예산도 따로다: 실행 범위 runToken만, 실행당 `agentPerRun` 32회(`run_scopes.agent_calls`, 마이그레이션 002), 계정당 분당 40회. 상류는 재시도 없이 한 번만 50초까지 기다린다(`agentUpstreamTimeoutMs`, 함수 상한 60초 안). 클라이언트는 이 두 툴셋만 55초 기다린다(다른 호출 20초). L2 예산(`l2PerRun`)을 쓰지 않는다.
+- 두 툴셋은 **응답 모델과 따로** `MODEL_AGENT`(기본 `typesafe/jev-router`)로, OpenRouter 공급자 고정·ZDR 없이 부르고([ENV.md](ENV.md)), 예산도 따로다: 실행 범위 runToken만, 실행당 `agentPerRun` 32회(`run_scopes.agent_calls`, 마이그레이션 002), 계정당 분당 40회. 상류는 재시도 없이 한 번만 50초까지 기다린다(`agentUpstreamTimeoutMs`, 함수 상한 60초 안). 클라이언트는 이 두 툴셋과 `computer_use`만 55초 기다린다(다른 호출 20초). L2 예산(`l2PerRun`)을 쓰지 않는다.
 - `effort`·`max_output_tokens`·도구 정의·`text.format`·`store:false`·캐시 필드는 툴셋 정의로 게이트웨이가 넣는다. 클라이언트가 `developer` 역할·이미지·`input_file`·도구·`store`를 보내면 `400`(Phase 1 `GW_ALLOW_IMAGES=false`). replay 항목 안의 이미지도 `400`.
 - `tag = HMAC-SHA256(gw_key, accountId ‖ 0 ‖ deviceId ‖ 0 ‖ runToken ‖ 0 ‖ 정규 JSON(item))` hex. replay는 이 태그가 맞는 항목과, 그 항목 중 `function_call`의 `call_id`에 답하는 `function_call_output`만 받는다. 태그는 runToken에 묶여 다른 실행에서 재사용할 수 없다.
 - `selector_repair`의 `scopeId`는 게이트웨이 정의에서 형식 제한(`^[A-Za-z0-9_.-]{1,64}$`)이다. 요청 스키마에 `scopeIds`가 없어서다. 엔진은 로컬 툴셋 정의(열거)로 도구 호출을 다시 검증한다.

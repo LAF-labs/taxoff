@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
-import { agentPorts, AGENT_HISTORY_LIMIT, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
+import { agentPorts, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
@@ -48,7 +48,7 @@ describe('agentPorts', () => {
       stop: async (...a) => (calls.push(['stop', ...a]), run({ status: 'stopped' })),
     };
     const ports = agentPorts({
-      rpc: async (m, p) => (calls.push(['rpc', m, p]), m === 'db.query.runs.history' ? [] : { kind: 'reply' }),
+      rpc: async (m, p) => (calls.push(['rpc', m, p]), m === 'db.query.runs.issued' ? { rows: [], complete: true } : { kind: 'reply' }),
       profileId: () => 'pf-1',
       runs,
       setupMissing: () => missing,
@@ -94,12 +94,12 @@ describe('agentPorts', () => {
     assert.deepEqual(b.calls, []);
   });
 
-  it('step은 엔진 chat.step, 발급 행은 원장(상한 200) + 지난 발급, 오늘은 KST', async () => {
+  it('step은 엔진 chat.step, 발급 행은 원장 + 지난 발급, 오늘은 KST', async () => {
     const { ports, calls } = setup();
     await ports.step({ continue: { outputs: [] } });
     assert.deepEqual(calls.at(-1), ['rpc', 'chat.step', { continue: { outputs: [] } }]);
     assert.deepEqual(await ports.issued(), [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-03', total: 550_000 }]);
-    assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.history', { limit: AGENT_HISTORY_LIMIT, issuedOnly: true }]);
+    assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.issued', {}]);
     assert.equal(ports.today(), '2026-11-12');
     assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890' }]);
   });

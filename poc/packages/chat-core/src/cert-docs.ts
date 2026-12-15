@@ -31,7 +31,7 @@ export interface CertDocDef {
   match: RegExp;
   portal: CertPortal;
   picks: { purposes: readonly string[]; submitTo: readonly string[]; defaults: { purpose: string; submitTo: string } } | null;
-  extra?: (today: string) => Record<string, string>;
+  extra?: (today: string, said: string) => Record<string, string>;
   quick?: boolean;
   noRrn?: true;
 }
@@ -61,11 +61,44 @@ const MATCH: Readonly<Record<(typeof INSTANT_CERTS)[number]['code'], RegExp>> = 
   'H-44': /희망\s*적금/,
   'H-45': /미래\s*적금/,
   'H-40': /출자금|예탁금/,
-  'H-39': /소득\s*확인\s*증명|ISA|개인\s*종합\s*자산/i,
+  'H-39': /(?<![A-Za-z])ISA(?![A-Za-z])|개인\s*종합\s*자산/i,
 };
 
 
 const lastYear = (today: string) => String(Number(today.slice(0, 4)) - 1);
+
+const NOT_MONTH = String.raw`(?!\s*\d{1,2}\s*월)`;
+const YEAR_SAID = new RegExp(String.raw`(20\d{2})\s*년${NOT_MONTH}|(재작년|제작년)${NOT_MONTH}|(작년|지난해|전년)${NOT_MONTH}|(올해|금년|이번\s*해)${NOT_MONTH}`, 'gu');
+const HALF_SAID = /(?<![\d.])([12])\s*기|(상)반기|(하)반기/gu;
+
+export const CERT_PERIOD_VALUE: Readonly<Record<string, RegExp>> = {
+  periodStartYear: /^20\d{2}$/,
+  periodEndYear: /^20\d{2}$/,
+  fiscalYear: /^20\d{2}$/,
+  periodStartHalf: /^[12]기$/,
+  periodEndHalf: /^[12]기$/,
+};
+
+function yearsSaid(said: string, today: string): string[] {
+  const now = Number(today.slice(0, 4));
+  return [...said.matchAll(YEAR_SAID)].map((m) => m[1] ?? String(now - (m[2] ? 2 : m[3] ? 1 : 0)));
+}
+
+function halvesSaid(said: string): Array<'1기' | '2기'> {
+  return [...said.matchAll(HALF_SAID)].map((m) => (m[1] ? `${m[1]}기` : m[2] ? '1기' : '2기') as '1기' | '2기');
+}
+
+function vatPeriod(today: string, said: string): Record<string, string> {
+  const ys = yearsSaid(said, today);
+  const hs = halvesSaid(said);
+  const defaults = { periodStartYear: lastYear(today), periodStartHalf: '1기', periodEndYear: lastYear(today), periodEndHalf: '2기' };
+  if ((!ys.length && !hs.length) || ys.length > 2 || hs.length > 2 || (ys.length === 2 && hs.length === 1)) return defaults;
+  const year = ys[0] ?? lastYear(today);
+  const [y1, y2] = ys.length === 2 ? [ys[0]!, ys[1]!] : [year, year];
+  const [h1, h2] = hs.length === 2 ? hs : hs.length === 1 ? [hs[0]!, hs[0]!] : (['1기', '2기'] as const);
+  const [start, end] = `${y1}${h1}` <= `${y2}${h2}` ? [[y1, h1], [y2, h2]] : [[y2, h2], [y1, h1]];
+  return { periodStartYear: start![0]!, periodStartHalf: start![1]!, periodEndYear: end![0]!, periodEndHalf: end![1]! };
+}
 
 export const CERT_DOCS: readonly CertDocDef[] = [
   {
@@ -82,12 +115,15 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'H-08', playbookId: 'hometax.cert.vat_tax_base', name: '부가가치세 과세표준증명', label: '부가세 과세표준증명', docType: 'vat_tax_base_cert',
     match: /과세\s*표준\s*증명|부가(가치)?세\s*(과표|증명)/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
-    extra: (today) => ({ periodStartYear: lastYear(today), periodStartHalf: '1기', periodEndYear: lastYear(today), periodEndHalf: '2기' }),
+    extra: vatPeriod,
   },
   {
     code: 'H-09', playbookId: 'hometax.cert.financial_statements', name: '표준재무제표증명', label: '표준재무제표증명', docType: 'financial_statements_cert',
     match: /재무\s*제표\s*증명|표준\s*재무/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
-    extra: (today) => ({ fiscalYear: lastYear(today) }),
+    extra: (today, said) => {
+      const ys = yearsSaid(said, today);
+      return { fiscalYear: ys.length === 1 ? ys[0]! : lastYear(today) };
+    },
   },
   ...(Object.keys(MATCH) as Array<keyof typeof MATCH>).map((code): CertDocDef => {
     const d = INSTANT_CERTS.find((x) => x.code === code)!;
@@ -95,7 +131,7 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   }),
   {
     code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
-    match: /등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
+    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
   },
 ];
 
@@ -121,7 +157,7 @@ export function certDocByCode(code: string): CertDocDef | null {
   return CERT_DOCS.find((d) => d.code === code || d.playbookId === code) ?? null;
 }
 
-export function certInputsFor(doc: CertDocDef, text: string, today: string): Record<string, string> {
+export function certInputsFor(doc: CertDocDef, text: string, today: string, said = text): Record<string, string> {
   const picks = doc.picks;
   if (!picks) return {};
   let purpose = picks.defaults.purpose;
@@ -135,7 +171,7 @@ export function certInputsFor(doc: CertDocDef, text: string, today: string): Rec
     }
     break;
   }
-  return { purpose, submitTo, ...(doc.noRrn ? {} : { rrnDisclosure: RRN_CHOICES[0] }), ...(doc.extra ? doc.extra(today) : {}) };
+  return { purpose, submitTo, ...(doc.noRrn ? {} : { rrnDisclosure: RRN_CHOICES[0] }), ...(doc.extra ? doc.extra(today, said) : {}) };
 }
 
 export function certChoices(doc: CertDocDef): Partial<Record<CertPickKey, readonly string[]>> {

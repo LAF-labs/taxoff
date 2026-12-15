@@ -107,11 +107,14 @@ export function parseAmendInputs(inputs: unknown): PhoneAmendRequest | null {
   return checkAmendRequest(r) ? null : r;
 }
 
+export const nextDay = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
 /**
  * phone.copy가 한 프레임(MAX_INNER)에 들어가도록 오래된 발급 기록부터 덜고, 그래도 넘치면 발급 기록을 모두 빼고 거래처 목록을 뒤(오래 안 쓴 쪽)에서부터 줄인다.
  * 줄인 거래처 개수를 함께 돌려준다. 거래처를 모두 빼도 안 들어가면 null.
+ * markCut(issued.v2 폰)이면 덜어 낸 발급 줄의 다음 날을 body.issuedFrom으로 적어 폰이 그 앞을 빠짐없다고 말하지 않게 한다.
  */
-export function fitPhoneCopy(body: PhoneCopyBody, ctx: EnvelopeCtx): { body: PhoneCopyBody; dropped: number } | null {
+export function fitPhoneCopy(body: PhoneCopyBody, ctx: EnvelopeCtx, markCut = false): { body: PhoneCopyBody; dropped: number } | null {
   const size = (b: PhoneCopyBody): number => {
     try {
       return encodeEnvelope(makeEnvelope('phone.copy', b, ctx)).length;
@@ -134,16 +137,21 @@ export function fitPhoneCopy(body: PhoneCopyBody, ctx: EnvelopeCtx): { body: Pho
   const all = body.counterparties.slice(0, 100);
   const full = { ...body, counterparties: all };
   if (fits(full)) return { body: full, dropped: body.counterparties.length - all.length };
-  const { issued, report, ...rest } = full;
+  const { issued, issuedFrom, report, ...rest } = full;
   // 넘치면 지난 발급 줄, 그다음 월 리포트, 마지막에 거래처 순으로 덜어낸다(v1.16)
   const withReport = report ? { ...rest, report } : rest;
+  const kept = (base: Omit<PhoneCopyBody, 'issued' | 'issuedFrom'>, k: number): PhoneCopyBody => {
+    const dropped = k < issued!.length ? nextDay(issued![k]!.day) : undefined;
+    const from = !markCut ? undefined : dropped !== undefined && dropped > (issuedFrom ?? '') ? dropped : issuedFrom;
+    return { ...base, issued: issued!.slice(0, k), ...(from !== undefined ? { issuedFrom: from } : {}) };
+  };
   if (issued?.length && fits({ ...withReport, counterparties: all, issued: [] })) {
-    const keep = longest(issued.length, (k) => fits({ ...withReport, issued: issued.slice(0, k) }));
-    return { body: { ...withReport, issued: issued.slice(0, keep) }, dropped: body.counterparties.length - all.length };
+    const keep = longest(issued.length, (k) => fits(kept(withReport, k)));
+    return { body: kept(withReport, keep), dropped: body.counterparties.length - all.length };
   }
   if (issued?.length && fits({ ...rest, counterparties: all, issued: [] })) {
-    const keep = longest(issued.length, (k) => fits({ ...rest, issued: issued.slice(0, k) }));
-    return { body: { ...rest, issued: issued.slice(0, keep) }, dropped: body.counterparties.length - all.length };
+    const keep = longest(issued.length, (k) => fits(kept(rest, k)));
+    return { body: kept(rest, keep), dropped: body.counterparties.length - all.length };
   }
   if (report && fits(rest)) return { body: rest, dropped: body.counterparties.length - all.length };
   if (!fits({ ...rest, counterparties: [] })) return null;

@@ -103,6 +103,8 @@ export type AgentAsk = (typeof AGENT_ASKS)[number];
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */
 export const CHAT_REPLY_MAX_CHARS = 200;
+/** 사용자 문장 한 번의 글자 상한. 입력창·IPC·대화 기록·엔진·폰이 이 값 하나를 쓴다. */
+export const CHAT_TEXT_MAX = 2000;
 
 /** 도구 결과의 빈 값 종류(needs) */
 export const TOOL_NEEDS = ['amount', 'item', 'counterparty', 'date'] as const;
@@ -126,7 +128,7 @@ export const PHONE_REPLY_KINDS = [...AGENT_REPLY_KINDS, 'defer'] as const;
 export type PhoneReplyKind = (typeof PHONE_REPLY_KINDS)[number];
 
 /** 폰 도구 결과의 status(폰 코어가 만들고 머리말이 뜻을 적는다. 시험이 머리말과 대조한다). */
-export const PHONE_TOOL_STATUSES = ['ok', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left', 'no_script'] as const;
+export const PHONE_TOOL_STATUSES = ['ok', 'partial', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left', 'no_script'] as const;
 export type PhoneToolStatus = (typeof PHONE_TOOL_STATUSES)[number];
 
 /** 사본 상태([사실]의 "사본:" 줄): fresh(받은 지 하루 안), stale(그보다 오래됨), none(아직 받은 적 없음) */

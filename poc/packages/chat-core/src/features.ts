@@ -2,16 +2,18 @@
  * 앱에서 할 수 있는 일 하나하나(대표 2026-12-07 "AI모델은 우리 앱의 모든 기능을 인지 및 안내할 수 있어야 한다").
  * 이 표가 하나뿐인 기준이다. 머리말의 "# 앱 안 화면"과 도구 표(OPEN_SCREENS·PHONE_SCREENS), 셸의 화면 짝(shell-screens.js)이 모두 여기서 나오고,
  * 시험(tests/app-features.test.ts)이 셋이 어긋나면 막는다. can은 사장님 말로 쓴다(앱 안 용어·가운데점 금지).
+ * screen이 false인 것은 열 화면 없이 대화창에서 하는 일이다(open_screen의 screen이 아니다. 머리말에만 오른다).
  */
 export interface AppFeature {
   id: string;
   where: 'pc' | 'phone';
   name: string;
   can: string;
+  screen?: false;
 }
 
 export const APP_FEATURES = [
-  { id: 'issue_auth', where: 'pc', name: '발급 설정', can: '공동인증서나 간편인증 중에서 고르기, 고를 인증서와 이 PC에 저장한 인증서 비밀번호 지우기, 세금계산서 금액을 부가세 별도나 포함으로 정하기' },
+  { id: 'issue_auth', where: 'pc', name: '발급 설정', can: '공동인증서나 간편인증 중에서 고르기, 고를 인증서와 이 PC에 저장한 인증서 비밀번호 지우기, 세금계산서 금액을 부가세 별도나 포함으로 정하기(대화창에 금액 없이 "앞으로 부가세 포함으로 해 줘"라고 말해도 바뀐다)' },
   { id: 'business', where: 'pc', name: '내 사업장', can: '상호, 사업자번호, 대표자, 주소, 업태, 종목, 이메일 보기와 고치기, 사업자등록증 파일에서 읽어 채우기' },
   { id: 'bank', where: 'pc', name: '계좌 연결', can: '은행 계좌 이어서 입금 자동으로 받아 오기, 거래내역 파일 올리기, 연결 끊기' },
   { id: 'devices', where: 'pc', name: '기기', can: '폰 연결하기, 연결된 폰과 PC 보기와 연결 끊기, 연결한 폰이 발급을 승인할 수 있게 켜고 끄기' },
@@ -26,6 +28,7 @@ export const APP_FEATURES = [
   { id: 'activity', where: 'pc', name: '활동 기록', can: '앱이 홈택스와 정부24에서 한 일과 그 결과를 날짜로 보기' },
   { id: 'lock', where: 'pc', name: '이 PC 잠금', can: '이 PC 지금 잠그기, PIN 바꾸기, 안 쓰면 잠기는 시간 고르기' },
   { id: 'general', where: 'pc', name: '일반 설정', can: '이용약관과 개인정보 처리방침 보기, 의견 보내기, 업데이트 확인하기, 앱 판 보기' },
+  { id: 'bulk', where: 'pc', screen: false, name: '여러 건 발급', can: '대화창에 엑셀이나 CSV 파일을 올리거나 엑셀에서 복사한 표를 붙여 넣으면 앱이 읽어 여러 거래처의 세금계산서 목록을 만들기, 목록에서 확인하고 고치기, 확인할 건은 빼고 한 번만 승인하기, 앱 양식 받기. 지금 발급되는 것은 10건까지이고 작성일이 오늘이며 부가세가 공급가액의 10퍼센트인 건뿐이다. 11건부터이거나 작성일이 다른 건, 면세 건은 홈택스 일괄발급이 아직 준비 중이라 발급하지 않는다' },
   { id: 'capture', where: 'phone', name: '영수증 찍기', can: '영수증과 종이 증빙 찍어 올리기' },
   { id: 'cash', where: 'phone', name: '현금 매출', can: '현금으로 받은 매출 적기' },
   { id: 'bizreg', where: 'phone', name: '거래처 추가', can: '사업자등록증 찍어서 거래처 추가하기' },
@@ -33,11 +36,11 @@ export const APP_FEATURES = [
 ] as const satisfies readonly AppFeature[];
 
 type Feature = (typeof APP_FEATURES)[number];
-const where = <W extends AppFeature['where']>(w: W) => (f: Feature): f is Extract<Feature, { where: W }> => f.where === w;
+const screens = <W extends AppFeature['where']>(w: W) => (f: Feature): f is Exclude<Extract<Feature, { where: W }>, { screen: false }> => f.where === w && !('screen' in f);
 
-export const OPEN_SCREENS = APP_FEATURES.filter(where('pc')).map((f) => f.id);
+export const OPEN_SCREENS = APP_FEATURES.filter(screens('pc')).map((f) => f.id);
 export type OpenScreen = (typeof OPEN_SCREENS)[number];
-export const PHONE_SCREENS = APP_FEATURES.filter(where('phone')).map((f) => f.id);
+export const PHONE_SCREENS = APP_FEATURES.filter(screens('phone')).map((f) => f.id);
 export type PhoneScreen = (typeof PHONE_SCREENS)[number];
 
 /** 아직 없는 것. 모델이 있다고 말하지 않게 머리말에 이름만 적는다(열 화면이 없다). */

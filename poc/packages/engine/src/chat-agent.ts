@@ -29,10 +29,9 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_SECRET_HELP_TEXT, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, type ChatErrorCode } from './chat.ts';
-import { INTENT_TEXT_MAX } from './intent.ts';
 import { Judge } from './l0/judge.ts';
 
 /** 한 사용자 턴의 마스킹 입력 상한(바이트). 대화록이 붙어 chat_reply(2048)보다 크다. 넘으면 오래된 턴부터 버린다. */
@@ -128,13 +127,16 @@ const OLDEST_ASK = /늦게|오래\s*(?:된|못|안)|제일\s*오래|밀린|연�
 /** 승인번호를 물은 조회 되풀이(chat-eval look-approval: 건수·합계만 말하고 물은 승인번호가 빠짐) */
 export const CHAT_AGENT_APPROVAL_TEXT = (ref: string): string => `가장 최근 건({${ref}.first.date})의 승인번호는 {${ref}.first.approvalNo}예요.`;
 const MANY_WORD: Record<string, number> = { 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
-const MANY_N = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)\\s?(?:장|건)';
-const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩|을|를)?\\s*(?:(?:세금)?계산서(?:를|을|로)?\\s*)?(?:발급|발행|끊|떼|준비|만들)`, 'u');
+const MANY_NUM = '(두|세|네|다섯|여섯|일곱|여덟|아홉|열|[2-9]|[1-9]\\d)';
+const MANY_N = `${MANY_NUM}\\s?(?:장|건)`;
+const MANY_VERB = '(?:발급|발행|끊|떼|준비|만들)';
+const MANY_SAID = new RegExp(`계산서(?:를|을)?\\s*${MANY_N}(?![가-힣]*[물강설축])|(?<![가-힣\\d])${MANY_N}(?:씩\\s*(?:(?:세금)?계산서(?:를|을|로)?\\s*)?|(?:을|를)?\\s*(?:세금)?계산서(?:를|을|로)?\\s*)${MANY_VERB}|(?<![가-힣]\\s*)(?<!\\d)${MANY_N}(?:을|를)?\\s*${MANY_VERB}`, 'u');
+const ITEM_COUNTED = new RegExp(`(?<=[가-힣]\\s*)${MANY_NUM}\\s?(?:장|개|건)(?:을|를)?\\s*${MANY_VERB}`, 'u');
 const MANY_MAX = 10;
-/** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 수량("전단지 두 장")은 세지 않는다. 말하지 않았으면 1. */
+/** 사장님이 세금계산서를 몇 장 말했는가("세금계산서 두 장", "3건씩 발급"). 품목 낱말 뒤의 수("전단지 두 장 만들어줘")는 품목 수량이라 세지 않는다. 말하지 않았으면 1. */
 const saidCount = (text: string): number => {
   const m = MANY_SAID.exec(text);
-  const w = m?.[1] ?? m?.[2];
+  const w = m?.slice(1).find((x) => x !== undefined);
   return w === undefined ? 1 : (MANY_WORD[w] ?? Number(w));
 };
 const cardKey = (c: { counterpartyId: string; amount: DraftAmount; quantity?: string | null; unitPrice?: DraftAmount }): string =>
@@ -404,11 +406,28 @@ export class ChatAgent {
   private readonly opts: ChatAgentOptions;
   private readonly maps: ChatTokenMaps;
   private current: Session | null = null;
+  private turns: Promise<unknown> = Promise.resolve();
+  private idle: NodeJS.Timeout | null = null;
 
   constructor(db: Db, opts: ChatAgentOptions) {
     this.db = db;
     this.opts = opts;
     this.maps = new ChatTokenMaps(() => this.now());
+  }
+
+  private watchIdle(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => {
+      this.idle = null;
+      const s = this.current;
+      if (s && this.now() - s.lastAt > CHAT_MAP_IDLE_MS) {
+        this.maps.end(s.id);
+        this.current = null;
+      }
+      this.maps.sweep();
+      if (this.current) this.watchIdle();
+    }, CHAT_MAP_IDLE_MS + 1000);
+    this.idle.unref();
   }
 
   private now(): number {
@@ -483,7 +502,7 @@ export class ChatAgent {
 
   private checkStart(p: { text: string; frame: ScreenFrame; profileId: string }): { text: string; cards: Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> } {
     const text = p?.text;
-    if (typeof text !== 'string' || !text.trim() || [...text].length > INTENT_TEXT_MAX) throw new ChatError('bad_text');
+    if (typeof text !== 'string' || [...text].length > CHAT_TEXT_MAX || !chatInput(text)) throw new ChatError('bad_text');
     if (typeof p?.profileId !== 'string' || !p.profileId || p.profileId.length > 128) throw new ChatError('bad_text');
     if (!validFrame(p.frame)) throw new ChatError('chat.bad_tool_output');
     const cps = new CounterpartyRepo(this.db);
@@ -513,9 +532,11 @@ export class ChatAgent {
   async step(p: StepParams): Promise<StepResult> {
     const keys = p && typeof p === 'object' ? Object.keys(p) : [];
     if (keys.length !== 1) throw new ChatError('bad_text');
-    if ('start' in p) return this.start(p.start);
-    if ('continue' in p) return this.cont(p.continue);
-    throw new ChatError('bad_text');
+    const run = 'start' in p ? () => this.start(p.start) : 'continue' in p ? () => this.cont(p.continue) : null;
+    if (!run) throw new ChatError('bad_text');
+    const result = this.turns.then(run, run);
+    this.turns = result.catch(() => undefined);
+    return result;
   }
 
   private async start(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<StepResult> {
@@ -548,6 +569,7 @@ export class ChatAgent {
     if (!s || !turn?.pending || t - s.lastAt > CHAT_MAP_IDLE_MS) throw new ChatError('chat.bad_tool_output');
     s.lastAt = t;
     this.maps.get(s.id, s.profileId);
+    this.watchIdle();
     return this.run(s, async () => {
       const outputs = p?.outputs;
       if (!validOutputs(outputs)) throw new ChatError('chat.bad_tool_output');
@@ -638,6 +660,14 @@ export class ChatAgent {
       const parsed = tc.map((c) => ({ c, p: this.parseCall(s, turn, c) }));
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
       const dupOf = new Map<string, string>();
+      const certs = new Map<string, string>();
+      for (const { c, p } of parsed) {
+        if ('status' in p || p.tool !== 'cert_draft') continue;
+        const code = certDocOf(p.doc)?.code;
+        const same = code && certs.get(`${code}|${p.purpose ?? ''}`);
+        if (same) dupOf.set(c.callId, same);
+        else if (code) certs.set(`${code}|${p.purpose ?? ''}`, c.callId);
+      }
       for (const { c, p } of parsed) {
         if ('status' in p || p.tool !== 'invoice_draft') continue;
         const f = first.get(cardKey(p));
@@ -650,6 +680,9 @@ export class ChatAgent {
         if (p.date) f.p.date = p.date;
         dupOf.set(c.callId, f.callId);
       }
+      const lone = parsed.length === 1 ? parsed[0]!.p : null;
+      if (lone && !('status' in lone) && lone.tool === 'invoice_draft' && !lone.quantity && !lone.unitPrice && !turn.cards.size && saidCount(turn.user) === 1 && ITEM_COUNTED.test(turn.user))
+        return this.finish(s, { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.amount, show: [], ask: 'amount', filtered: 'closed' });
       turn.pending = parsed.map(({ c, p }) => ({ callId: c.callId, tool: c.name as ChatAgentToolName, key: key(c), call: 'status' in p ? null : p, args: c.arguments as Record<string, unknown>, answer: 'status' in p ? p : null, ...(dupOf.has(c.callId) ? { dupOf: dupOf.get(c.callId)! } : {}) }));
       const calls = parsed.flatMap(({ c, p }) => ('status' in p || dupOf.has(c.callId) ? [] : [{ callId: c.callId, ...p }]));
       const many = saidCount(turn.user);
@@ -982,6 +1015,7 @@ export class ChatAgent {
     }
     s.lastAt = t;
     this.maps.get(s.id, profileId);
+    this.watchIdle();
     return s;
   }
 

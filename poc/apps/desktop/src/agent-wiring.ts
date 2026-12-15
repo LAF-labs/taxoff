@@ -1,6 +1,6 @@
 import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
 import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
@@ -143,17 +143,22 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
       } : {}),
       ...(w.runs.createCertDraft ? {
-        cert: (doc: string, purpose: string | null) => {
+        cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
-          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now())));
+          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));
           w.onCreated(run);
           return { runId: run.id };
         },
       } : {}),
     },
-    issued: async () => [...issuedRows(await w.rpc('db.query.runs.history', { limit: AGENT_HISTORY_LIMIT, issuedOnly: true })), ...(w.pastIssued?.() ?? [])],
+    issued: async (counterpartyId) => {
+      const got = (await w.rpc('db.query.runs.issued', counterpartyId === undefined ? {} : { counterpartyId })) as { rows?: unknown; complete?: unknown } | null;
+      const past = (w.pastIssued?.() ?? []).filter((x) => counterpartyId === undefined || x.counterpartyId === counterpartyId);
+      const rows: IssuedList = [...issuedRows(got?.rows), ...past];
+      return got?.complete === false ? Object.assign(rows, { complete: false as const }) : rows;
+    },
     receivables: w.receivables,
     payables: w.payables,
     invoices: w.invoices,

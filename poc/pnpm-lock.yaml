@@ -302,6 +302,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@sax/chat-core':
+        specifier: workspace:*
+        version: link:../chat-core
       '@sax/platform':
         specifier: workspace:*
         version: link:../platform

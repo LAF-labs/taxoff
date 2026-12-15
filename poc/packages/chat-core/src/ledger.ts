@@ -1,6 +1,6 @@
 import { splitVat, won } from './fill.ts';
 
-type Totaled = { total: number | null; supply?: number | null };
+type Totaled = { total: number | null; supply?: number | null; amend?: { replaced: boolean } | null };
 
 export const supplyOf = (total: number): number => splitVat(total, 'included').supply;
 
@@ -8,7 +8,8 @@ export const supplyOf = (total: number): number => splitVat(total, 'included').s
 export const supplyOfRow = (r: { total: number; supply?: number | null }): number => r.supply ?? supplyOf(r.total);
 
 export function sumOf(rows: ReadonlyArray<Totaled>, field: 'supply' | 'total'): number | null {
-  return rows.some((r) => r.total === null) ? null : rows.reduce((a, r) => a + (field === 'total' ? r.total! : supplyOfRow({ total: r.total!, supply: r.supply })), 0);
+  const standing = rows.filter((r) => !r.amend?.replaced);
+  return standing.some((r) => r.total === null) ? null : standing.reduce((a, r) => a + (field === 'total' ? r.total! : supplyOfRow({ total: r.total!, supply: r.supply })), 0);
 }
 
 export function tally(rows: ReadonlyArray<Totaled>): string {

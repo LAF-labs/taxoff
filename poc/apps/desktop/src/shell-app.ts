@@ -22,7 +22,7 @@ import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
@@ -1834,7 +1834,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             runs: () => runs.list(),
             bank: (m, p) => bank.call(m, p ?? {}),
             approver: () => !!phoneLink?.px(pairId),
-            ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend } : {}),
+            ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend, issuedFrom: !!want.issuedFrom } : {}),
             tel: !!want.tel,
             ...(want.prefs ? { vatDefault: () => vatDefault } : {}),
             report: want.report,
@@ -2389,6 +2389,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profileEdits: editLog.list(),
       authReopen: !!onb,
       vatDefault,
+      chatTextMax: CHAT_TEXT_MAX,
     }),
     'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
@@ -2405,7 +2406,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const vat = p.vat === 'separate' || p.vat === 'included' ? (p.vat as Vat) : null;
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
-      const text = String(p.text ?? '').slice(0, 2000);
+      const text = String(p.text ?? '');
       if (p.retry !== true && !chatSecretShaped(text) && !numericSpans(normalizeForRedaction(text)).some((x) => x.kind === 'RRN')) keepChat('me', text);
       const t0 = performance.now();
       const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
