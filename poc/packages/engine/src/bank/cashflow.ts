@@ -190,12 +190,13 @@ const add = (m: Money, k: string, v: number) => {
 const has = (label: string, words: string[]) => words.some((w) => w.length >= 2 && label.includes(w));
 
 const humanOf = (t: CfTxn, rules: Map<string, HumanCategory>): string | null => t.human ?? rules.get(`${t.direction}|${normalizePayerName(t.label)}`) ?? null;
-const whoOf = (t: CfTxn): string => normalizePayerName(t.payer) || normalizePayerName(t.label);
+const namesOf = (t: CfTxn): string[] => [normalizePayerName(t.payer), normalizePayerName(t.label)];
+const isInterest = (name: string) => INTEREST_N.some((w) => (w.length >= 4 ? name.includes(w) : name === w));
 
 function dictionaryOf(t: CfTxn): 'tax' | 'card_payment' | 'card_sales' | 'interest' | null {
-  const who = whoOf(t);
-  if (t.direction === 'out') return has(who, TAX_N) ? 'tax' : has(who, CARD_N) ? 'card_payment' : null;
-  return has(who, CARD_SALES_N) ? 'card_sales' : INTEREST_N.includes(who) ? 'interest' : null;
+  const names = namesOf(t);
+  if (t.direction === 'out') return names.some((n) => has(n, TAX_N)) ? 'tax' : names.some((n) => has(n, CARD_N)) ? 'card_payment' : null;
+  return names.some((n) => has(n, CARD_SALES_N)) ? 'card_sales' : names.some(isInterest) ? 'interest' : null;
 }
 
 /** 줄 하나의 나머지(붙지 않은 금액) 갈래(§3.3). 사람 → 내 계좌 사이 → 사전 → 급여 후보 → 기타 */
@@ -212,7 +213,7 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
   if (t.direction === 'out') {
     const m = monthOf(t.day);
     const prev = shiftMonth(m, -1);
-    const who = whoOf(t);
+    const who = t.payer != null ? normalizePayerName(t.payer) : normalizePayerName(t.label);
     if (who.length >= 2 && payees.some((p) => p.nameNorm === who && p.net === t.amount && (p.month === m || p.month === prev))) return 'payroll';
   }
   return 'other';
