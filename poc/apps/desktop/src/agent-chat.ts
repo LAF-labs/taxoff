@@ -118,9 +118,9 @@ export interface InvoiceMonth {
 export interface CashFlowValues {
   complete: boolean;
   through: string;
-  in: number;
-  out: number;
-  net: number;
+  in: number | null;
+  out: number | null;
+  net: number | null;
   balance: number | null;
   nextIn: number;
   nextOut: number;

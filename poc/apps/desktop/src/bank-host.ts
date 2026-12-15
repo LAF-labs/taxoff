@@ -192,6 +192,7 @@ export class BankHost {
     const m = r.month;
     return {
       month: m.month, through: m.to, complete: m.complete, missingAccounts: m.missing.length,
+      noData: m.missing.length >= r.snapshot.balance.accounts.length && m.missing.every((g) => !g.coverTo),
       in: m.cash.in, out: m.cash.out, net: m.cash.net, accrual: m.accrual, collectionRate: m.collectionRate,
       unknown: { inTotal: m.unknown.inTotal, outTotal: m.unknown.outTotal, inCount: m.unknown.inCount, outCount: m.unknown.outCount },
       balance: r.snapshot.balance.total, balancePartial: r.snapshot.balance.partial, next30: r.snapshot.next30, aging: r.snapshot.aging,
@@ -206,10 +207,10 @@ export class BankHost {
     };
   }
 
-  async cashFlowValues(month: string): Promise<{ complete: boolean; through: string; in: number; out: number; net: number; balance: number | null; nextIn: number; nextOut: number } | null> {
+  async cashFlowValues(month: string): Promise<{ complete: boolean; through: string; in: number | null; out: number | null; net: number | null; balance: number | null; nextIn: number; nextOut: number } | null> {
     const b = await this.cashFlowBrief(month);
     if (!b) return null;
-    return { complete: b.complete, through: b.through, in: b.in.total, out: b.out.total, net: b.net, balance: b.balance, nextIn: b.next30.payIn ?? 0, nextOut: (b.next30.payOut ?? 0) + (b.next30.payOverdue ?? 0) };
+    return { complete: b.complete, through: b.through, in: b.noData ? null : b.in.total, out: b.noData ? null : b.out.total, net: b.noData ? null : b.net, balance: b.balance, nextIn: b.next30.payIn ?? 0, nextOut: (b.next30.payOut ?? 0) + (b.next30.payOverdue ?? 0) };
   }
 
   async boardCards(): Promise<BoardCard[]> {
@@ -263,13 +264,13 @@ export interface ReceivableRow {
 
 interface CashFlowResultLike {
   month: {
-    month: string; to: string; complete: boolean; hasAccounts: boolean; missing: unknown[];
+    month: string; to: string; complete: boolean; hasAccounts: boolean; missing: Array<{ coverTo: string | null }>;
     cash: { in: { total: number; by: Record<string, number> }; out: { total: number; by: Record<string, number> }; net: number };
     accrual: Record<string, number | null>; collectionRate: number | null;
     unknown: { inTotal: number; outTotal: number; inCount: number; outCount: number };
   };
   snapshot: {
-    balance: { total: number | null; partial: boolean };
+    balance: { total: number | null; partial: boolean; accounts: unknown[] };
     next30: Record<string, number>; aging: Record<string, number>; payDays: number | null;
     collectDays: { overall: number | null; byCounterparty: Array<{ cpName: string | null; days: number; count: number }> };
     concentration: { top1: { cpName: string | null; share: number } | null };
@@ -282,6 +283,7 @@ interface CashFlowBrief {
   through: string;
   complete: boolean;
   missingAccounts: number;
+  noData: boolean;
   in: { total: number; by: Record<string, number> };
   out: { total: number; by: Record<string, number> };
   net: number;
