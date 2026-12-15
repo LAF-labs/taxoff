@@ -162,6 +162,16 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(run([tx('t5', '2026-11-03', 1_000_000, '모르는분')], new Set(['r1|t5'])).candidates.get('t5'), [], '뗀 짝은 다시 내지 않는다');
   });
 
+  it('이름 없이 나눠 들어온 돈: 합이 남은 돈과 같은 묶음이 하나뿐이면 묶음으로 내놓고 자동으로 붙이지 않는다. 다른 건에도 맞는 묶음이면 내놓지 않는다', () => {
+    const cps = [cp('A', { name: '다온식품' }), cp('B', { name: '비상사' })];
+    const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 11_000_000 };
+    const txns = [tx('t1', '2026-11-20', 1_000_000, null), tx('t2', '2026-11-28', 10_000_000, null)];
+    const one = runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set() });
+    assert.deepEqual([one.auto, one.arrived.size, one.splits], [[], 0, [{ receivableId: 'r1', txnIds: ['t1', 't2'] }]]);
+    assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1, { ...r1, id: 'r2', cpKey: 'B' }], txns, rejects: new Set() }).splits, [], '두 건 어디에도 맞으면 사람이 고른다');
+    assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set(['r1|t2']) }).splits, [], '뗀 짝은 다시 묶지 않는다');
+  });
+
   it('낼 돈(출금): 규칙은 같고 근거 문구가 "받는 분"이다. 수수료 맞춤은 없다(이체 수수료는 따로 찍힌다)', () => {
     const base = { counterparties: [cp('S', { name: '에스자재' })], rejects: new Set<string>(), side: 'out' as const };
     const exact = runMatch({ ...base, receivables: [{ id: 'p1', cpKey: 'S', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 1_100_000 }], txns: [tx('t1', '2026-11-10', 1_100_000, '에스자재')] });
@@ -372,10 +382,10 @@ describe('BankService(엔진, 실제 DB)', () => {
   });
 
   it('수정세금계산서(ADR-058)를 받을 돈에 한 번만 반영한다: 반품은 당초분을 줄이고, 잘못 적음은 당초분을 지우고 새 장을 둔다', async () => {
-    const issue = (runId: string, n: number, o: { supply: number; tax: number; item?: string; issueDate?: string }, amend?: { of: string; what: string }) => {
+    const issue = (runId: string, n: number | string, o: { supply: number; tax: number; item?: string; issueDate?: string }, amend?: { of: string; what: string }) => {
       new RunRepo(db).create({ id: runId, playbookId: 'hometax.invoice.issue', playbookVersion: '1', packageDigest: 'd', profileId: pid, trigger: 'local', inputsHash: 'i' });
       db.prepare('UPDATE runs SET inputs_json_enc = ? WHERE id = ?').run(cipher.seal(JSON.stringify({ v: 1, counterpartyId: aId, ...o }), `runs.inputs_json_enc|${runId}`), runId);
-      const ap = approval(n);
+      const ap = typeof n === 'string' ? n : approval(n);
       db.prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, verify_ref)
         VALUES (?, 's1', 1, ?, ?, 'hometax.invoice.issue', 'ih', 'pd', 'ah', 'committed', '2026-11-12T09:00:00Z', 'dev', ?)`).run(`i-${runId}`, runId, `bk-${runId}`, `${ap.slice(0, 8)}-${ap.slice(8, 16)}-${ap.slice(16)}`);
       if (amend)
@@ -383,7 +393,7 @@ describe('BankService(엔진, 실제 DB)', () => {
           VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'committed', ?, '2026-11-12T09:00:00Z', '2026-11-12T09:00:00Z')`).run(runId, `i-${runId}`, amend.of, amend.what, o.issueDate ?? '2026-11-12', o.supply, o.tax, o.item ?? '', aBiz, ap);
       return `${ap.slice(0, 8)}-${ap.slice(8, 16)}-${ap.slice(16)}`;
     };
-    const orig = issue('run-amend-orig', 21, { supply: 1_234_000, tax: 123_400, item: '부품 외 2건', issueDate: '2026-11-03' });
+    const orig = issue('run-amend-orig', `${approval(21).slice(0, 16)}AB12CD34`, { supply: 1_234_000, tax: 123_400, item: '부품 외 2건', issueDate: '2026-11-03' });
     let o = await call<Overview>('db.query.bank.overview');
     const first = o.unpaid.find((v) => v.total === 1_357_400)!;
     assert.equal(first.item, '부품 외 2건', '앱 발급 품목은 실행 입력에서 온다');
@@ -478,7 +488,7 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
   let svc: BankService;
   const me = syntheticBizNo(60);
   const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
-  type Overview = { summary: { unpaidTotal: number }; unpaid: ReceivableView[]; review: TxnView[] };
+  type Overview = { summary: { unpaidTotal: number; reviewCount: number }; unpaid: ReceivableView[]; review: TxnView[]; excluded: ReceivableView[]; splits: Array<{ receivableId: string; txnIds: string[] }> };
 
   before(() => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-arrived-'));
@@ -511,6 +521,43 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     o = await call<Overview>('db.query.bank.overview');
     assert.equal(o.unpaid.find((v) => v.cpName === '가나식자재')!.status, 'unpaid');
     assert.equal(o.summary.unpaidTotal, 1_353_000);
+  });
+
+  it('한 번에 맞추기: 입금 들어옴과 나눠 들어온 입금을 한 번에 붙이고, 되돌리면 모두 풀린다. 숨긴 건은 숨긴 날과 함께 숨김 목록에', async () => {
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678901' })).id;
+    const inv = (i: number, name: string, writtenOn: string, total: number) => ({ approvalNo: approval(200 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(80 + i), buyerName: name, total, tax: Math.round(total / 11), receipt: '청구' });
+    await call('bank.importInvoices', { rows: [inv(1, '라온디자인', '2026-11-20', 2_222_000), inv(2, '마루식품', '2026-11-25', 11_000_000), inv(3, '바다상사', '2026-11-26', 4_300_000)] });
+    const t = (day: string, amount: number, payer: string | null) => ({ occurredAt: `${day} 11:00`, day, direction: 'in', amount, balance: null, payer, memo: '타행이체' });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-01', to: '2026-12-07' }, rows: [t('2026-12-01', 2_221_500, '라온디자'), t('2026-11-27', 1_000_000, null), t('2026-11-29', 10_000_000, null)] });
+    let o = await call<Overview>('db.query.bank.overview');
+    const raon = o.unpaid.find((v) => v.cpName === '라온디자인')!;
+    const maru = o.unpaid.find((v) => v.cpName === '마루식품')!;
+    assert.deepEqual([raon.status, maru.status], ['arrived', 'unpaid'], '나눠 들어온 돈은 사람이 맞다고 하기 전까지 받을 돈');
+    assert.deepEqual(o.splits.map((x) => x.receivableId), [maru.id]);
+    assert.equal(o.summary.reviewCount, 3, '입금 들어옴 하나, 나눠 들어온 묶음 하나, 앞에서 아니라고 한 가나식 입금 하나');
+    const r = await call<{ seqs: number[] }>('bank.acceptMany', { items: [{ txnId: raon.arrival!.txnId, receivableIds: [raon.id], closeFee: true }, ...o.splits[0]!.txnIds.map((txnId) => ({ txnId, receivableIds: [maru.id] }))] });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(['라온디자인', '마루식품'].map((n) => o.unpaid.some((v) => v.cpName === n)), [false, false]);
+    for (const seq of [...r.seqs].reverse()) await call('bank.undo', { seq });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(['라온디자인', '마루식품'].map((n) => o.unpaid.find((v) => v.cpName === n)?.status), ['arrived', 'unpaid']);
+    await call('bank.exclude', { receivableId: o.unpaid.find((v) => v.cpName === '바다상사')!.id, reason: '숨김' });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(o.excluded.map((v) => [v.cpName, v.excludedOn]), [['바다상사', '2026-12-08']]);
+  });
+
+  it('통장 사이에 빠진 날이 있으면 그 전에 쓴 계산서는 못 받음이 아니라 확인 못 함', async () => {
+    const inv = (i: number, name: string, writtenOn: string, total: number) => ({ approvalNo: approval(300 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(90 + i), buyerName: name, total, tax: Math.round(total / 11), receipt: '청구' });
+    await call('bank.importInvoices', { rows: [inv(1, '하늘공방', '2026-11-10', 1_234_000), inv(2, '구름상회', '2026-11-25', 2_345_000)] });
+    const before = (await call<Overview>('db.query.bank.overview')).unpaid.filter((v) => v.status === 'unpaid');
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '신한', number: '110-123-456789' })).id;
+    const t = (day: string) => ({ occurredAt: `${day} 09:00`, day, direction: 'out', amount: 1_000, balance: null, payer: '수수료', memo: null });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-01', to: '2026-11-15' }, rows: [t('2026-11-15')] });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-21', to: '2026-12-07' }, rows: [t('2026-12-07')] });
+    const after = new Map((await call<Overview>('db.query.bank.overview')).unpaid.map((v) => [v.id, v.status]));
+    const early = before.filter((v) => v.writtenOn < '2026-11-21');
+    assert.ok(early.length && early.length < before.length);
+    assert.deepEqual(before.map((v) => after.get(v.id)), before.map((v) => (v.writtenOn < '2026-11-21' ? 'unknown' : 'unpaid')));
   });
 });
 
