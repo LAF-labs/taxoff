@@ -838,7 +838,7 @@ export class PhoneChat {
       case 'cert_draft': {
         const def = certDocOf(call.doc);
         if (!def) return out('no_script');
-        turn.certs.push({ id: this.ports.newId(), code: def.code, inputs: certInputsFor(def, call.purpose ?? '', kstDate(now)) });
+        turn.certs.push({ id: this.ports.newId(), code: def.code, inputs: certInputsFor(def, call.purpose ?? '', kstDate(now), `${call.doc} ${turn.text}`) });
         return out('card_shown');
       }
       case 'draft_edit':

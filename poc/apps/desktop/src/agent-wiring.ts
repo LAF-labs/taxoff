@@ -144,11 +144,11 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
       } : {}),
       ...(w.runs.createCertDraft ? {
-        cert: (doc: string, purpose: string | null) => {
+        cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
-          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now())));
+          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));
           w.onCreated(run);
           return { runId: run.id };
         },
