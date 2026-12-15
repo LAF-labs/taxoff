@@ -143,7 +143,7 @@ export class LockHost {
       this.#endChange();
       await this.#o.control('lock.now');
       this.#s = (await this.#o.control('lock.state')) as VaultLockState;
-    } else if (this.#repin && !(this.#s.open && this.#s.scope === 'screen')) this.#endChange();
+    }
     if (!wasScreen && this.#s?.open && this.#s.scope === 'screen') this.#o.screenOpened?.();
     if (!this.locked) {
       this.#step = 'start';
