@@ -22,7 +22,8 @@ import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
@@ -2394,7 +2395,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const text = String(p.text ?? '').slice(0, 2000);
-      if (p.retry !== true) keepChat('me', text);
+      if (p.retry !== true && !chatSecretShaped(text) && !numericSpans(normalizeForRedaction(text)).some((x) => x.kind === 'RRN')) keepChat('me', text);
       const t0 = performance.now();
       const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
       if (vatSaid) {
