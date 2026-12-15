@@ -825,7 +825,7 @@ export class PhoneChat {
         const item = (call.item === null ? null : cleanItem(call.item)) ?? cleanItem(cp.item ?? '');
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item ? [] : ['item' as const])];
         if (needs.length) return out('needs_input', null, needs);
-        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat: call.vat ?? amount!.vat, item, state: 'open', at: now };
+        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat: amount!.vat ?? call.vat, item, state: 'open', at: now };
         st.drafts.push(d);
         turn.created.push(d.ref);
         return out('card_shown', d.ref);
@@ -849,6 +849,7 @@ export class PhoneChat {
         }
         const needs: ToolNeed[] = [];
         const patch: Partial<Pick<PhoneDraft, 'amount' | 'vat' | 'item'>> = {};
+        if (call.vat) patch.vat = call.vat;
         if (call.amount !== null) {
           const a = this.amount(call.amount);
           if (a) {
@@ -856,7 +857,6 @@ export class PhoneChat {
             if (a.vat) patch.vat = a.vat;
           } else needs.push('amount');
         }
-        if (call.vat) patch.vat = call.vat;
         if (call.item !== null) {
           const item = cleanItem(call.item);
           if (item) patch.item = item;
@@ -893,7 +893,7 @@ export class PhoneChat {
     if (d && d !== 'bad') said.issueDate = d;
     const amt = this.amount(call.amount);
     if (amt) {
-      const v = splitVat(amt.value, call.vat ?? amt.vat ?? 'separate');
+      const v = splitVat(amt.value, amt.vat ?? call.vat ?? 'separate');
       said.supply = v.supply;
       said.tax = v.tax;
       if (amendSaidDelta(turn.text)) said.delta = true;
@@ -911,7 +911,7 @@ export class PhoneChat {
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
     const v = this.slotValue(m[1]!, m[2]!);
-    return typeof v === 'number' && validAmount(v) ? { value: v, vat: field === 'total' ? 'included' : null } : null;
+    return typeof v === 'number' && validAmount(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
 
   private slotValue(ref: string, path: string): number | string | null {
