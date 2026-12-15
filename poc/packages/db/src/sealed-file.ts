@@ -1,6 +1,7 @@
 import { hkdfSync, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { retryingOnWindows } from '@sax/platform';
 import { openGcm, sealGcm } from './column.ts';
 
 const HEAD = Buffer.from('SAXF1', 'latin1');
@@ -88,7 +89,7 @@ export async function sealPlainFiles(dir: string, seal: (plain: Buffer) => Uint8
       } finally {
         await fh.close();
       }
-      await fs.rename(tmp, file);
+      await retryingOnWindows(() => fs.rename(tmp, file));
       out.sealed++;
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {});

@@ -131,6 +131,11 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
       const fn = m === 'account.verify' || m === 'pair.submit' ? 'needTyping' : 'needGesture';
       assert.ok(body.includes(`${fn}(${t})`), `${m}: ${fn}(${ms})`);
     }
+    const heads = [...table.matchAll(/\n {4}'([A-Za-z0-9.]+)': /g)];
+    heads.forEach((h, i) => {
+      const body = table.slice(h.index, heads[i + 1]?.index);
+      if (/need(Gesture|Typing)\(/.test(body)) assert.ok(h[1]! in USER_ACTION_METHODS, `${h[1]}: USER_ACTION_METHODS에 없다`);
+    });
   });
 });
 

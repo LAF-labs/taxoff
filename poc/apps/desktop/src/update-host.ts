@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { retryingOnWindowsSync } from '@sax/platform';
 import path from 'node:path';
 import {
   CHANNELS,
@@ -144,7 +145,7 @@ export class UpdaterStateFile {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(s));
-    fs.renameSync(tmp, this.file);
+    retryingOnWindowsSync(() => fs.renameSync(tmp, this.file));
   }
   private fresh(): UpdaterFile {
     const s: UpdaterFile = { v: 1, installId: randomUUID(), installedAt: this.now(), channels: {}, staleNotifiedAt: null };

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import {
   approveMessage, b64, fromB64, ulid, verifyApprove,
   type GateRefreshBody, type GateRequestBody, type GateResolvedBody, type GateResolvedBy, type GateResponseBody, type PxHw,
@@ -63,7 +64,7 @@ export class ApprovalLog {
     const run = async () => {
       const tmp = `${this.#file}.tmp`;
       await fs.writeFile(tmp, snapshot, { mode: 0o600 });
-      await fs.rename(tmp, this.#file);
+      await retryingOnWindows(() => fs.rename(tmp, this.#file));
     };
     const p = this.#write.then(run, run);
     this.#write = p.catch(() => undefined);

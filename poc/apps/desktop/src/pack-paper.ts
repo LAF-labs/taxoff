@@ -48,13 +48,14 @@ export async function addPaper(o: {
   profileId: string;
   myBizNo: string | null;
   sandbox: PaperSandbox;
+  dir: string;
   rpc: Rpc;
   log: Log;
 }): Promise<{ docId: string; duplicate: boolean; confirmed: boolean; month: string }> {
   const format = sniffPaper(o.bytes);
   if (!format) throw new Error('bad_format');
   // readPaper는 원시값(엔진, 낱말 수, ms, 찾음)만 남긴다
-  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, log: o.log }).catch((e: unknown) => {
+  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, dir: o.dir, log: o.log }).catch((e: unknown) => {
     o.log('pack.paper_read', { result: 'failed', code: String((e as { code?: unknown }).code ?? (e as Error).message ?? 'failed').slice(0, 40) });
     return null;
   });
@@ -89,6 +90,7 @@ export interface PaperEdit {
 export function packPaper(o: {
   rpc: Rpc;
   sandbox: PaperSandbox;
+  dir: string;
   profileId: () => string;
   myBizNo: () => string | null;
   read: (docId: string) => Promise<Uint8Array>;
@@ -96,7 +98,7 @@ export function packPaper(o: {
 }) {
   const thumbs = new Map<string, string>();
   return {
-    add: (bytes: Uint8Array, month: string) => addPaper({ bytes, month, profileId: o.profileId(), myBizNo: o.myBizNo(), sandbox: o.sandbox, rpc: o.rpc, log: o.log }),
+    add: (bytes: Uint8Array, month: string) => addPaper({ bytes, month, profileId: o.profileId(), myBizNo: o.myBizNo(), sandbox: o.sandbox, dir: o.dir, rpc: o.rpc, log: o.log }),
     async thumb(docId: string): Promise<{ src: string }> {
       const hit = thumbs.get(docId);
       if (hit) return { src: hit };

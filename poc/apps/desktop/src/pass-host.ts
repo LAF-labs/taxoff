@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
 import type { AccountClient } from './remote-ports.ts';
 
@@ -73,7 +74,7 @@ export class PendingPassFile {
     const body = JSON.stringify({ sealed: this.#seal.seal(new TextEncoder().encode(JSON.stringify(c))), expiresAt: now + PENDING_TTL_MS });
     const tmp = `${this.file}.${process.pid}.tmp`;
     await fs.writeFile(tmp, body, { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    await retryingOnWindows(() => fs.rename(tmp, this.file));
   }
   async take(now = Date.now()): Promise<PassCheck | null> {
     let raw: string;
