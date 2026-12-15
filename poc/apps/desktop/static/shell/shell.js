@@ -607,7 +607,7 @@ function buildChat() {
       send();
     }
   });
-  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: send }, icon('send'));
+  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => void send() }, icon('send'));
   const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': 'PDF 가져오기', title: 'PDF 가져오기', onclick: () => importDoc({ pick: true }) }, icon('plus'));
   chat.chipSlot = h('div', { class: 'bk-chip-row', hidden: '' });
   chat.input.addEventListener('paste', (e) => bulk.onPaste(e));
@@ -964,8 +964,7 @@ function renderQuick() {
 
 function sendPrompt(text) {
   if (state.view !== 'chat') go('chat');
-  chat.input.value = text;
-  send();
+  void send(text);
 }
 
 function prepareRefusal(c) {
@@ -991,16 +990,19 @@ async function addCpFromAsk(name) {
   openPanel({ kind: 'cp-edit', id: null, name: String(name ?? ''), ask: true });
 }
 
-async function send() {
-  const text = chat.input.value.trim();
-  if (bulk.pending()) return sendBulk(text);
+async function send(said) {
+  const typed = said === undefined;
+  const text = (typed ? chat.input.value : said).trim();
+  if (typed && bulk.pending()) return sendBulk(text);
   if (!text || state.sending) return;
   const vat = state.vat;
-  chat.input.value = '';
-  chat.input.placeholder = nextExample();
   state.vat = null;
-  state.composing = false;
   state.asking = false;
+  if (typed) {
+    chat.input.value = '';
+    chat.input.placeholder = nextExample();
+    state.composing = false;
+  }
   for (const b of chat.thread.querySelectorAll('[data-act="intent-retry"], [data-agent-chip], [data-ask-chip]')) b.disabled = true;
   autoGrow();
   renderQuick();
