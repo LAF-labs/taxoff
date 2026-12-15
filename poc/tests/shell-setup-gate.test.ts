@@ -42,7 +42,7 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     const ui = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');
     const auths = ui.slice(ui.indexOf('const AUTHS = ['), ui.indexOf('];', ui.indexOf('const AUTHS = [')));
     assert.ok(!auths.includes('보안카드') && !auths.includes('발급 인증 미설정'), '인증 목록에 없는 값이면 고르지 않은 것으로 그린다');
-    assert.match(ui, /known \? auth : '발급 인증을 아직 고르지 않았어요'/);
+    assert.match(ui, /known \? auth : '아직 고르지 않았어요'/);
   });
   it('안내 문장은 빠진 것을 말한다, 버튼 이름', () => {
     assert.match(setupText('invoice', ['biz']), /^세금계산서를 발급하려면 먼저 사업자 정보\(사업자번호\)를 등록해 주세요/);

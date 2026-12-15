@@ -108,7 +108,7 @@ async function main() {
 
   await press('[data-view=settings]');
   await press('[data-set-tab=auth]');
-  check('설정 > 발급 인증: 고른 인증 한 줄과 [바꾸기]', await until('settings auth', async () => js<boolean>(`(() => { const c = document.querySelector('[data-auth-card]'); return !!c && c.innerText.includes('사업자 간편인증') && !!c.querySelector('[data-act=auth-reopen]'); })()`)));
+  check('설정 > 발급: 고른 인증 한 줄과 [바꾸기]', await until('settings auth', async () => js<boolean>(`(() => { const c = document.querySelector('[data-auth-card]'); return !!c && c.innerText.includes('사업자 간편인증') && !!c.querySelector('[data-act=auth-reopen]'); })()`)));
   await press('[data-act=auth-reopen]');
   check('설정 [바꾸기] → 대화로 돌아가 O-03 발급 인증 질문이 다시 열린다', await until('reopen auth', async () => (await js<string | null>(`[...document.querySelectorAll('[data-onb-step]')].pop()?.dataset.onbStep ?? null`)) === 'auth' && (await js<boolean>(`!!document.querySelector('[data-view=chat].is-on')`))));
 
