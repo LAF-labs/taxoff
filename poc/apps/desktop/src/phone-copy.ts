@@ -229,28 +229,34 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   const pm: NonNullable<CopyReport['pm']> = [];
   const pmAt = new Map<string, number>();
   const pmOf = (side: string, x: ReportResult['partners']['sale']['top'][number]): number | undefined => {
-    if (!x.monthly || x.monthly.length !== 12) return undefined;
+    if (!x.monthly || x.monthly.length !== 12 || !x.monthly.every((v) => Number.isSafeInteger(v) && Math.abs(v) <= max)) return undefined;
     const k = `${side} ${x.key}`;
     let i = pmAt.get(k);
     if (i === undefined) {
       i = pm.length;
-      pm.push({ m: x.monthly.map((v) => (Number.isSafeInteger(v) && Math.abs(v) <= max ? v : 0)), d: typeof x.days === 'number' && Number.isInteger(x.days) && x.days >= 0 && x.days <= 3650 ? x.days : null });
+      pm.push({ m: x.monthly, d: typeof x.days === 'number' && Number.isInteger(x.days) && x.days >= 0 && x.days <= 3650 ? x.days : null });
       pmAt.set(k, i);
     }
     return i;
   };
+  const opt = <K extends string>(k: K, v: unknown): { [P in K]?: number } => {
+    const n = rw(v);
+    return n === null ? {} : ({ [k]: n } as { [P in K]?: number });
+  };
+  let intact = true;
+  const sure = (v: number | null): number => {
+    if (v === null) intact = false;
+    return v ?? 0;
+  };
   const rank = (r: ReportResult['partners']['sale'], side?: 'sale' | 'purchase'): CopyRank => ({
     rows: r.top.slice(0, 10).map((x) => {
-      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: sw(x.amount) ?? 0, pct: pct(x.share) };
-      if (x.settled !== undefined) row.settled = rw(x.settled) ?? 0;
-      if (x.remaining !== undefined) row.left = rw(x.remaining) ?? 0;
-      if (v2 && x.late) row.late = rw(x.late) ?? 0;
+      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: sure(sw(x.amount)), pct: pct(x.share), ...opt('settled', x.settled), ...opt('left', x.remaining), ...(v2 && x.late ? opt('late', x.late) : {}) };
       const i = side ? pmOf(side, x) : undefined;
       if (i !== undefined) row.i = i;
       return row;
     }),
-    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: sw(r.rest.amount) ?? 0, pct: pct(r.rest.share), ...(v2 && r.rest.remaining !== undefined ? { left: rw(r.rest.remaining) ?? 0 } : {}) } : null,
-    total: sw(r.total) ?? 0,
+    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: sure(sw(r.rest.amount)), pct: pct(r.rest.share), ...(v2 ? opt('left', r.rest.remaining) : {}) } : null,
+    total: sure(sw(r.total)),
   });
   const months = year.series.slice(-12).map((m) => {
     const row: CopyReport['months'][number] = {
@@ -258,7 +264,9 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
       sales: { inv: line(m.sales.invoices), cr: line(m.sales.cashReceipts), card: line(m.sales.cardSales), cash: line(m.sales.cashSales) },
       purchase: { inv: line(m.purchase.invoices), card: line(m.purchase.card), cr: line(m.purchase.cashReceipts), rcpt: line(m.purchase.receipts), pay: line(m.purchase.payroll) },
     };
-    if (m.bank.hasAccounts) row.bank = { in: rw(m.bank.in) ?? 0, out: rw(m.bank.out) ?? 0, done: m.bank.complete, bin: cats(m.bankLines.in), bout: cats(m.bankLines.out) };
+    const bankIn = rw(m.bank.in);
+    const bankOut = rw(m.bank.out);
+    if (m.bank.hasAccounts && bankIn !== null && bankOut !== null) row.bank = { in: bankIn, out: bankOut, done: m.bank.complete, bin: cats(m.bankLines.in), bout: cats(m.bankLines.out) };
     if (v3 && m.lastYear) row.ly = { s: line(m.lastYear.sales), p: line(m.lastYear.purchase) };
     if (v4 && m.month <= year.today.slice(0, 7)) {
       const cs = arrivalOn('card_sales', m.month, year.today);
@@ -271,20 +279,27 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     const r = byWindow.get(w);
     if (!r || r.month !== (v3 ? periodEnd(year.month, w as ReportWindow) : year.month)) return [];
     const split = r.partners.sale.split;
-    return [{
+    const inA = split ? sw(split.ledger.amount) : null;
+    const outA = split ? sw(split.outside.amount) : null;
+    const got = rw(r.receivable.received);
+    const left = rw(r.receivable.left);
+    const lateA = rw(r.receivable.late.amount);
+    intact = true;
+    const copy = {
       months: w,
       ps: rank(r.partners.sale, 'sale'), pp: rank(r.partners.purchase, 'purchase'), is: rank(r.items.sale), ip: rank(r.items.purchase),
-      ...(split ? { split: { inN: count(split.ledger.count), inA: sw(split.ledger.amount) ?? 0, outN: count(split.outside.count), outA: sw(split.outside.amount) ?? 0 } } : {}),
+      ...(split && inA !== null && outA !== null ? { split: { inN: count(split.ledger.count), inA, outN: count(split.outside.count), outA } } : {}),
       ...(v2
         ? {
             prev: { s: line(r.prev.sales), p: line(r.prev.purchase) },
-            recv: { got: rw(r.receivable.received) ?? 0, left: rw(r.receivable.left) ?? 0, lateN: count(r.receivable.late.count), lateA: rw(r.receivable.late.amount) ?? 0 },
+            ...(got !== null && left !== null && lateA !== null ? { recv: { got, left, lateN: count(r.receivable.late.count), lateA } } : {}),
           }
         : {}),
       ...(v3
         ? { why: r.why.filter((x) => Number.isSafeInteger(x.delta) && Math.abs(x.delta) <= max).slice(0, 12).map((x) => ({ k: x.kind === 'item' ? ('i' as const) : ('p' as const), name: x.name?.trim() ? clip(x.name.trim(), 60) : null, d: x.delta })) }
         : {}),
-    }];
+    };
+    return intact ? [copy] : [];
   });
   const balances = year.balance.accounts
     .filter((x) => /^\d{4}$/.test(x.last4))
