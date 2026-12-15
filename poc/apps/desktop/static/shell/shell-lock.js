@@ -75,11 +75,3 @@ const WRONG = {
   failed: '처리하지 못했어요. 잠시 뒤 다시 해 주세요',
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
-
-/**
- * 설정 > 잠금(캔버스 PC 9). 이 PC는 PIN으로만 연다(ADR-080 결정 2).
- * @param {{ lockNow: Function }} act
- */
-export function lockSettings(act) {
-  return h('div', { class: 'set-body', 'data-lock-settings': '' }, h('div', { class: 'set-intro lk-intro' }, h('h2', { class: 'sx-card-title' }, '잠금'), btn('지금 잠그기', () => act.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' })));
-}

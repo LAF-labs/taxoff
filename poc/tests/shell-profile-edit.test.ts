@@ -290,8 +290,7 @@ describe('배선(main·IPC·렌더러)', () => {
     assert.match(biz, /ctx\.call\('profile\.edit', \{ fields: \{ \.\.\.e\.values \}, \.\.\.\(confirmUnverified \? \{ confirmUnverified: true \} : \{\}\) \}\)/);
     assert.match(biz, /btn\('이 번호로 저장', \(\) => save\(true\)/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /reopenAuth: \(\) => reopenSetup\('auth'\),/);
-    assert.match(shell, /authReopen: !!state\.boot\.authReopen,/);
+    assert.match(shell, /state\.boot\.authReopen \? btn\(known \? '바꾸기' : '고르기', \(\) => reopenSetup\('auth'\), 'sx-btn-quiet', \{ 'data-act': 'auth-reopen' \}\) : null/);
     assert.doesNotMatch(shell, /바꿀 때는 대화로 말해 주세요/);
     assert.match(src, /authReopen: !!onb,/);
   });

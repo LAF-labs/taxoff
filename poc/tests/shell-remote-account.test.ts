@@ -110,13 +110,13 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     assert.equal((await account(softDesktopKeys(seed)).init()).step, 'signed_out', '다시 켜도 로그아웃');
   });
 
-  it('폰 연결을 닫은 빌드(운영 룸 호스트·폰 앱 출시 전): 로그인 뷰에 pairable:false, 렌더러는 [폰 연결] 대신 안내, main은 pair_unavailable', async () => {
+  it('폰 연결을 닫은 빌드(운영 룸 호스트·폰 앱 출시 전): 로그인 뷰에 pairable:false, 렌더러는 [폰 연결]을 빼고, main은 pair_unavailable', async () => {
     const a = new DesktopAccount({ client: s.client, keys: async () => softDesktopKeys(), identity: new RemoteIdentityFile(dir), platform: 'windows', deviceName: 'Windows PC', pairing: false, now: s.clock.now });
     const v = await signIn(a);
     assert.equal(v.step, 'signed_in');
     assert.equal(v.pairable, false);
     const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-    assert.match(read('apps/desktop/static/shell/shell-account.js'), /v\.pairable === false\s*\? h\('p', \{ class: 'sx-meta', 'data-pair-soon': '' \}/);
+    assert.match(read('apps/desktop/static/shell/shell.js'), /pairRow: \(\) => \(state\.account\?\.pairable === false \? null : pairRow\(\)\)/);
     assert.match(read('apps/desktop/src/shell-app.ts'), /if \(opts\.remote\?\.pairing === false\) throw new Error\('pair_unavailable'\);/);
   });
 
@@ -124,10 +124,8 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
     const src = read('apps/desktop/src/shell-app.ts');
     assert.match(src, /'account\.signOut': async \(\) => \{\s*needGesture\(3_000\);\s*await accountInit\(\);\s*if \(runs\.anyActive\(\)\) throw new Error\('run_active'\);\s*pairReset\(\);/);
-    const acct = read('apps/desktop/static/shell/shell-account.js');
-    assert.match(acct, /onSignOut \? btn\('로그아웃', onSignOut, 'sx-btn-text', \{ 'data-act': 'account-signout' \}\)/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /accountCard\(state\.account, openLogin, pairRow, devices\.askSignOut\)/);
+    assert.match(shell, /setLink\('로그아웃', devices\.askSignOut, \{ 'data-act': 'account-signout' \}\)/);
     assert.match(shell, /state\.account = await call\('account\.signOut', \{\}\);\s*state\.login = null;\s*render\(\);/);
   });
 

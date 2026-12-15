@@ -293,6 +293,10 @@ export function noteGroup(items, attention = true, ic = attention ? 'warn' : 'in
 const tagged = (el, key, value) => ((el.dataset[key] = value), el);
 
 export const btn = (label, onclick, kind = '', attrs = {}) => h('button', { type: 'button', class: `sx-btn ${kind}`.trim(), onclick, ...attrs }, label);
+export const setList = (attrs, ...rows) => h('div', { class: 'sx-card set-list', ...attrs }, ...rows.flat().filter(Boolean));
+export const setHead = (title, ...right) => h('div', { class: 'sx-card-hd set-hd' }, h('h3', { class: 'sx-card-title' }, title), ...right.filter(Boolean));
+export const setItem = (label, value, attrs = {}, ...acts) => h('div', { class: 'set-item', ...attrs }, h('span', { class: 'set-k' }, label), value == null ? null : h('span', { class: 'set-v' }, value), ...acts.filter(Boolean));
+export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-item set-link', onclick, ...attrs }, h('span', { class: 'set-k' }, label), icon('chevron'));
 
 /*
  * 화면 틀 부품(받을 돈 v31, 세무사 꾸러미 보드, 대표 승인 2026-11-28): 가운데 960 칸에 탭 줄, 큰 글씨 머리, 목록과 머리카락 선 상세.

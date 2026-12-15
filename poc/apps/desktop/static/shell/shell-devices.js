@@ -125,7 +125,7 @@ export function createDevices(ctx) {
       'div',
       { class: 'auth-row dev-row', ...attrs },
       h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, name), ...[sub].flat().filter(Boolean).map((t, i) => h('span', { class: `sx-meta${attention && !i ? ' is-attention' : ''}` }, t))),
-      ...acts,
+      ...acts.filter(Boolean),
     );
 
   function pxSwitch(d, px) {
@@ -152,22 +152,22 @@ export function createDevices(ctx) {
     const pxAct = px === 'on' || px === 'paused' || asked ? pxSwitch(d, px) : null;
     let act = null;
     if (d.self) {
-      act = activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null;
+      act = [btn('지금 잠그기', () => ctx.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' }), activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null];
     } else if (d.state !== 'pending') {
       act = btn('연결 끊기', () => set({ confirm: d.deviceId, pxConfirm: null, msg: null }), 'sx-btn-quiet', { 'data-act': 'device-unlink-open' });
     }
     if (px) attrs['data-px'] = px;
     if (d.live) attrs['data-live'] = d.live;
     const relink = d.live === 'relink' && ctx.openPair ? btn('다시 연결', () => ctx.openPair(), 'sx-btn-primary', { disabled: s.busy, 'data-act': 'device-relink' }) : null;
-    return row(attrs, name, sub, asked || d.state === 'suspended' || d.live === 'relink', relink, pxAct, act);
+    return row(attrs, name, sub, asked || d.state === 'suspended' || d.live === 'relink', relink, pxAct, ...[act].flat());
   }
 
-  function group(title, list, activePcs, role) {
+  function group(title, list, activePcs, role, headAct = null) {
     const full = list.length >= MAX_PER_ROLE;
     return h(
       'article',
       { class: 'sx-card dev-group', 'data-device-group': role, ...(full ? { 'data-device-full': '' } : {}) },
-      h('div', { class: 'sx-card-hd', 'data-device-count': String(list.length) }, h('h2', { class: 'sx-card-title' }, title)),
+      h('div', { class: 'sx-card-hd set-hd', 'data-device-count': String(list.length) }, h('h3', { class: 'sx-card-title' }, title), headAct),
       list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요' : '연결한 PC가 없어요'),
       full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, FULL_NOTE) : null,
     );
@@ -178,7 +178,7 @@ export function createDevices(ctx) {
       'article',
       { class: 'sx-card dev-group', 'data-device-gone': '' },
       h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, '이 PC는 연결이 끊겼어요')),
-      h('p', { class: 'sx-body-sm' }, '다른 기기에서 이 PC를 끊었거나 정지했어요. 정지라면 쓰던 다른 PC의 기기 연결 화면에서 풀 수 있어요.'),
+      h('p', { class: 'sx-body-sm' }, '다른 기기에서 이 PC를 끊었거나 정지했어요. 정지라면 쓰던 다른 PC의 설정 > 기기에서 풀 수 있어요.'),
       h('div', { class: 'sx-actions' }, btn('다시 로그인', ctx.relogin, 'sx-btn-primary', { 'data-act': 'device-relogin' })),
     );
   }
@@ -201,7 +201,7 @@ export function createDevices(ctx) {
     const phones = shownDevices(s.list).filter((d) => d.role === 'mobile');
     const activePcs = pcs.filter((d) => d.state === 'active').length;
     pcs.sort((a, b) => (a.self === b.self ? 0 : a.self ? -1 : 1));
-    return [msg, group('PC', pcs, activePcs, 'desktop'), group('폰', phones, activePcs, 'mobile')];
+    return [msg, group('PC', pcs, activePcs, 'desktop'), group('폰', phones, activePcs, 'mobile', ctx.pairRow())];
   }
 
   function signOutModal() {

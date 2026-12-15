@@ -1,6 +1,6 @@
 import { g24Card, g24Panel } from './shell-g24.js';
 import { onboardingView, showOnbError } from './shell-onboarding.js';
-import { accountCard, accountErrText, loginScreen, wipeScreen } from './shell-account.js';
+import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBankAuto } from './shell-bank-auto.js';
@@ -15,9 +15,9 @@ import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
-import { lockScreen, lockSettings } from './shell-lock.js';
+import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
+import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -2123,7 +2123,6 @@ function bizCard() {
   return bizProfileCard({
     b,
     edit: state.bizEdit,
-    authReopen: !!state.boot.authReopen,
     call,
     toast,
     rerender: render,
@@ -2144,7 +2143,6 @@ function bizCard() {
       renderToday();
       toast(r.changed.length ? '저장했어요' : '바뀐 것이 없어요');
     },
-    reopenAuth: () => reopenSetup('auth'),
   });
 }
 
@@ -2152,7 +2150,8 @@ function bizBody() {
   const col = bizView().querySelector('.rs-col');
   col.classList.add('set-body');
   col.querySelector('.rs-head')?.remove();
-  col.prepend(h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '내 사업장')));
+  col.querySelector('.rs-sec')?.remove();
+  col.prepend(setTitle('내 사업장'));
   return col;
 }
 
@@ -2290,20 +2289,23 @@ function activityDetail(row) {
   );
 }
 
-const SETTINGS_TABS = [
-  ['biz', '내 사업장'],
-  ['auth', '발급 인증'],
-  ['devices', '기기 연결'],
-  ['lock', '잠금'],
-  ['bank', '계좌 연결'],
-  ['billing', '구독'],
-  ['general', '일반'],
+const SETTINGS_NAV = [
+  [
+    ['biz', '내 사업장'],
+    ['auth', '발급'],
+    ['bank', '계좌 연결'],
+  ],
+  [
+    ['account', '계정'],
+    ['devices', '기기'],
+  ],
+  [['general', '일반']],
 ];
 const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
-const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), login: () => setTab('devices') });
+const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), });
 const devices = createDevices({
   call,
-  rerender: () => state.view === 'settings' && state.setTab === 'devices' && render(),
+  rerender: () => state.view === 'settings' && (state.setTab === 'devices' || state.setTab === 'account') && render(),
   errText: (e) => errText(e),
   signedIn: () => state.account?.step === 'signed_in',
   onAccount: (v) => {
@@ -2316,6 +2318,8 @@ const devices = createDevices({
     if (state.account?.step !== 'signed_in' && !state.login) openLogin();
   },
   openPair: () => PAIR_ACT.open(),
+  pairRow: () => (state.account?.pairable === false ? null : pairRow()),
+  lockNow: () => lockNow(),
   signOut,
 });
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
@@ -2352,11 +2356,7 @@ function certMemorySaveRow() {
     }
     render();
   });
-  return h(
-    'div',
-    { class: 'sx-card auth-row', 'data-cert-memory': '' },
-    h('span', { class: 'opt-main' }, form),
-  );
+  return h('div', { class: 'set-item', 'data-cert-memory': '' }, form);
 }
 async function forgetCertMemory() {
   try {
@@ -2384,7 +2384,7 @@ function setTab(tab) {
   if (tab === 'auth') void loadCertMemory();
   if (tab === 'devices') void refreshAccount().then(() => devices.load());
   if (tab === 'bank') void bankAuto.load();
-  if (tab === 'billing') void billing.load();
+  if (tab === 'account') void Promise.all([refreshAccount(), billing.load()]);
 }
 
 const LOCK_ACT = {
@@ -2404,11 +2404,9 @@ async function lockCall(m, p = {}) {
   renderModal();
   return ok;
 }
-const lockSetAct = () => ({
-  lockNow: async () => {
-    if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
-  },
-});
+async function lockNow() {
+  if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
+}
 
 async function refreshAccount() {
   try {
@@ -2443,7 +2441,7 @@ const ymd = (ms) => {
   const d = new Date(ms);
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
 };
-function deletionRow() {
+function deletionCard() {
   const d = state.deletion;
   if (state.account?.step !== 'signed_in' || !d) return null;
   const meta = (t) => h('p', { class: 'sx-meta' }, t);
@@ -2464,7 +2462,7 @@ function deletionRow() {
       meta('이 PC에 있는 사업장/거래처/발급 기록은 앱을 지우기 전까지 그대로 남아요.'),
       h('div', { class: 'sx-actions' }, btn('탈퇴하기', () => deletionAct('account.delete'), 'sx-btn-primary', { 'data-act': 'account-delete' }), btn('그만두기', () => ((state.deletion = { ...d, confirm: false }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-back' })),
     );
-  return h('p', { class: 'onb-links', 'data-account-delete': 'none' }, btn('탈퇴', () => ((state.deletion = { ...d, confirm: true }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-open' }));
+  return null;
 }
 
 function openLogin() {
@@ -2633,33 +2631,26 @@ function authAskModal() {
   });
 }
 
-const authValue = (k, v, onClear, act) => h('div', { class: 'sx-card auth-row', [`data-${act}`]: '' }, h('span', { class: 'opt-main auth-kv' }, h('span', { class: 'k' }, k), h('span', {}, v)), btn('지우기', onClear, '', { 'data-act': `${act}-clear` }));
-
 function authCard() {
   const auth = state.boot.profiles.business.auth;
   const known = AUTHS.includes(auth);
-  const canChange = state.boot.authReopen;
   const ask = (k) => () => ((state.authAsk = k), render());
-  return [
-    h(
-      'div',
-      { class: 'sx-card auth-row', 'data-auth-card': '' },
-      h('span', { class: 'opt-main' }, h('span', { class: 'auth-name' }, known ? auth : '발급 인증을 아직 고르지 않았어요')),
-      canChange ? btn(known ? '바꾸기' : '고르기', () => reopenSetup('auth'), '', { 'data-act': 'auth-reopen' }) : null,
-    ),
-    state.certName?.set ? authValue('고를 인증서', state.certName.owner, ask('name'), 'cert-name') : null,
-    state.certMemory === true ? authValue('인증서 비밀번호', '이 PC에 저장됨', ask('memory'), 'cert-memory') : state.certMemory === false && auth === '공동/금융인증서' ? certMemorySaveRow() : null,
-  ];
+  const clear = (k, act) => btn('지우기', ask(k), 'sx-btn-quiet', { 'data-act': `${act}-clear` });
+  return setList(
+    { 'data-auth-card': '' },
+    setHead('발급 인증'),
+    setItem('인증 방식', known ? auth : '아직 고르지 않았어요', {}, state.boot.authReopen ? btn(known ? '바꾸기' : '고르기', () => reopenSetup('auth'), 'sx-btn-quiet', { 'data-act': 'auth-reopen' }) : null),
+    state.certName?.set ? setItem('고를 인증서', state.certName.owner, { 'data-cert-name': '' }, clear('name', 'cert-name')) : null,
+    state.certMemory === true ? setItem('인증서 비밀번호', '이 PC에 저장됨', { 'data-cert-memory': '' }, clear('memory', 'cert-memory')) : state.certMemory === false && auth === '공동/금융인증서' ? certMemorySaveRow() : null,
+  );
 }
 
-const linkRow = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-link', onclick, ...attrs }, h('span', {}, label), icon('chevron'));
 const generalBody = () =>
   h(
     'div',
     { class: 'set-body', 'data-set-general': '' },
-    h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '일반')),
-    vatDefaultRow(),
-    h('div', { class: 'sx-card set-links', 'data-legal-row': '' }, linkRow('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), linkRow('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' }), linkRow('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' })),
+    setTitle('일반'),
+    setList({ 'data-legal-row': '' }, setLink('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' }), setLink('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), setLink('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
     versionLine(),
   );
 const vatDefaultRow = () => {
@@ -2672,15 +2663,18 @@ const vatDefaultRow = () => {
     }
     render();
   };
-  return h(
-    'div',
-    { class: 'sx-card set-row', 'data-set-vat': cur },
-    h('span', {}, '세금계산서 금액'),
-    h(
+  return setList(
+    {},
+    setItem(
+      '세금계산서 금액',
+      null,
+      { 'data-set-vat': cur },
+      h(
       'div',
       { class: 'sx-seg', role: 'group', 'aria-label': '세금계산서 금액' },
       ...[['separate', '부가세 별도'], ['included', '부가세 포함']].map(([v, label]) =>
         h('button', { type: 'button', class: cur === v ? 'is-on' : null, 'aria-pressed': String(cur === v), 'data-vat-default': v, onclick: cur === v ? null : () => pick(v) }, label),
+        ),
       ),
     ),
   );
@@ -2691,32 +2685,35 @@ const versionLine = () => {
   return v?.app ? h('p', { class: 'set-version', 'data-app-version': '' }, [`택스오프 ${v.app}`, CHANNEL_TEXT[v.channel]].filter(Boolean).join(' ')) : null;
 };
 
+const setTitle = (title) => h('h2', { class: 'set-title' }, title);
+const loginCard = () => {
+  const v = state.account ?? { step: 'unavailable' };
+  if (v.step === 'signed_in') return null;
+  return setList({ 'data-account': v.step }, v.step === 'unavailable' ? setItem('이 빌드에서는 아직 계정에 연결할 수 없어요') : setItem('로그인', null, {}, btn('로그인', openLogin, 'sx-btn-primary', { 'data-act': 'account-login' })));
+};
+const accountLinks = () =>
+  state.account?.step === 'signed_in' && !devices.gone()
+    ? setList({ 'data-account': 'signed_in' }, setLink('로그아웃', devices.askSignOut, { 'data-act': 'account-signout' }), state.deletion && !state.deletion.deleteAfter && !state.deletion.confirm ? setLink('탈퇴', () => ((state.deletion = { ...state.deletion, confirm: true }), render()), { 'data-act': 'account-delete-open' }) : null)
+    : null;
+const SETTINGS_BODY = {
+  general: generalBody,
+  biz: bizBody,
+  bank: () => bankAuto.view(),
+  account: () => h('div', { class: 'set-body', 'data-set-account': '' }, setTitle('계정'), loginCard(), ...(state.account?.step === 'signed_in' ? billing.view() : []), deletionCard(), accountLinks()),
+  devices: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('기기'), loginCard(), ...devices.view()),
+  auth: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('발급'), authCard(), vatDefaultRow()),
+};
+
 function settingsView() {
+  const tab = (t, label) => {
+    const on = t === state.setTab;
+    return h('button', { type: 'button', class: on ? 'is-on' : null, 'aria-current': on ? 'page' : null, 'data-set-tab': t, onclick: () => setTab(t) }, label);
+  };
   return h(
     'section',
     { class: 'rail-screen settings', 'data-view': 'settings' },
-    h(
-      'nav',
-      { class: 'set-nav', 'aria-label': '설정 항목' },
-      h('h1', { class: 'title-screen' }, '설정'),
-      SETTINGS_TABS.map(([tab, label]) => {
-        const on = tab === state.setTab;
-        return h('button', { type: 'button', class: on ? 'is-on' : null, 'aria-current': on ? 'page' : null, 'data-set-tab': tab, onclick: () => setTab(tab) }, label);
-      }),
-    ),
-    state.setTab === 'general'
-      ? generalBody()
-      : state.setTab === 'biz'
-      ? bizBody()
-      : state.setTab === 'billing'
-      ? billing.view()
-      : state.setTab === 'bank'
-      ? bankAuto.view()
-      : state.setTab === 'lock'
-      ? lockSettings(lockSetAct())
-      : state.setTab === 'devices'
-      ? h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '기기 연결')), devices.gone() ? null : accountCard(state.account, openLogin, pairRow, devices.askSignOut), ...devices.view(), deletionRow())
-      : h('div', { class: 'set-body' }, waitingChip(), h('div', { class: 'set-intro' }, h('h2', { class: 'sx-card-title' }, '발급 인증')), authCard()),
+    h('nav', { class: 'set-nav', 'aria-label': '설정 항목' }, h('h1', { class: 'title-screen' }, '설정'), SETTINGS_NAV.map((group) => h('div', { class: 'set-nav-g' }, group.map(([t, label]) => tab(t, label))))),
+    SETTINGS_BODY[state.setTab](),
   );
 }
 
@@ -3010,7 +3007,7 @@ const LAYERS = [
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
-  { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'devices' ? devices.close() : closeAuthAsk()) },
+  { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' || state.setTab === 'account' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'auth' ? closeAuthAsk() : devices.close()) },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
   { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
   { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
@@ -3298,7 +3295,7 @@ window.sax.onEvent((ev) => {
       state.signupPin = false;
       if (loginGate()) return render();
     }
-    if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'lock') render();
+    if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     return renderModal();
   }
   if (ev.type === 'account') {
