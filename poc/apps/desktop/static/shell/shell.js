@@ -1397,10 +1397,11 @@ function renderToday() {
 
 /** 맨 위 줄 금액: 1억 넘으면 "12억 3,457만원", 1만 넘으면 "1,284만원", 그 밑은 원 */
 const manwon = (v) => {
+  if (Math.abs(v) < 10_000) return wonText(v);
   const man = Math.round(Math.abs(v) / 10_000);
   const sign = v < 0 ? '−' : '';
   if (man >= 10_000) return `${sign}${num(Math.floor(man / 10_000))}억${man % 10_000 ? ` ${num(man % 10_000)}만` : ''}원`;
-  return man ? `${sign}${num(man)}만원` : wonText(v);
+  return `${sign}${num(man)}만원`;
 };
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
