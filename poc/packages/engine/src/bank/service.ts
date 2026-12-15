@@ -1530,9 +1530,13 @@ export class BankService {
           this.repo.setExcluded(e.receivableId!, e.reason, at);
           break;
         case 'ignore':
-        case 'unignore':
+        case 'unignore': {
           if (e.txnId) this.repo.setIgnored(e.txnId, e.reason, at);
+          const rule = e.allocId ? /^rule:(in|out):([a-z_]*):(.+)$/.exec(e.allocId) : null;
+          if (rule && rule[2]) this.db.prepare('UPDATE txn_category_rules SET category = ? WHERE profile_id = ? AND direction = ? AND label_norm = ?').run(rule[2], pid, rule[1], rule[3]);
+          else if (rule) this.db.prepare('DELETE FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ?').run(pid, rule[1], rule[3]);
           break;
+        }
         case 'alias_learned':
           if (e.allocId) this.repo.deleteAlias(e.allocId);
           if (e.txnId) this.repo.assignTxn(e.txnId, null);
@@ -1801,16 +1805,17 @@ export class BankService {
     if (cat && this.repo.liveAllocs(pid, { txnId: t.id }).length) return fail('txn_settled');
     const reason = cat === 'unrelated' ? 'unrelated' : cat;
     this.repo.setIgnored(t.id, reason, this.at());
-    let rule: { labelNorm: string } | null = null;
+    let rule: { labelNorm: string; before: string } | null = null;
     if (cat && p.remember === true) {
       const labelNorm = normalizePayerName([t.payer, t.memo].filter(Boolean).join(' '));
       if (labelNorm.length >= 2) {
+        const before = (this.db.prepare('SELECT category FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ?').pluck().get(pid, t.direction, labelNorm) as string | undefined) ?? '';
         this.db.prepare('INSERT INTO txn_category_rules (profile_id, direction, label_norm, category, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, direction, label_norm) DO UPDATE SET category = excluded.category')
           .run(pid, t.direction, labelNorm, cat, this.at());
-        rule = { labelNorm };
+        rule = { labelNorm, before };
       }
     }
-    const seq = this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: reason ? 'ignore' : 'unignore', reason: t.ignoredReason, undoOf: null });
+    const seq = this.event(pid, { receivableId: null, txnId: t.id, allocId: rule ? `rule:${t.direction}:${rule.before}:${rule.labelNorm}` : null, action: reason ? 'ignore' : 'unignore', reason: t.ignoredReason, undoOf: null });
     return { seq, remembered: !!rule };
   }
 
