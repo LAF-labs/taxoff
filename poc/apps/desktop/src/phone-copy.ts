@@ -160,21 +160,32 @@ export function alertOf(a: CashFlowLike['alerts'][number]): NonNullable<CopyCash
 
 export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number, unconfirmed = false): PhoneCopyBody['money'] {
   const soon = (recv ?? []).filter((r) => !r.overdue && r.dueIn !== null && r.dueIn >= 0 && r.dueIn <= 7);
-  const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide => ({
-    unpaidCount: count(x.unpaidCount),
-    unpaidTotal: won(x.unpaidTotal) ?? 0,
-    overdueCount: count(x.overdueCount),
-    overdueTotal: won(x.overdueTotal) ?? 0,
-    dueSoonCount: count(x.dueSoonCount),
-    dueSoonTotal: won(x.dueSoonTotal) ?? 0,
-    reviewCount: count(x.reviewCount),
-    ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: won(x.unconfirmedTotal) ?? 0 } : {}),
-  });
+  const total = (v: unknown): number | null => (v === undefined ? 0 : won(v));
+  const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide | null => {
+    const unpaidTotal = total(x.unpaidTotal);
+    const overdueTotal = total(x.overdueTotal);
+    const dueSoonTotal = total(x.dueSoonTotal);
+    const unconfirmedTotal = total(x.unconfirmedTotal);
+    if (unpaidTotal === null || overdueTotal === null || dueSoonTotal === null || (unconfirmed && unconfirmedTotal === null)) return null;
+    return {
+      unpaidCount: count(x.unpaidCount),
+      unpaidTotal,
+      overdueCount: count(x.overdueCount),
+      overdueTotal,
+      dueSoonCount: count(x.dueSoonCount),
+      dueSoonTotal,
+      reviewCount: count(x.reviewCount),
+      ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: unconfirmedTotal! } : {}),
+    };
+  };
+  const receivable = side({ ...s, dueSoonCount: soon.length, dueSoonTotal: soon.reduce((t, r) => t + r.remaining, 0) });
+  const payable = side(s.payable);
+  if (!receivable || !payable) return undefined;
   const money: NonNullable<PhoneCopyBody['money']> = {
     asOf: now,
     accounts: Math.min(count(accounts), 20),
-    receivable: side({ ...s, dueSoonCount: soon.length, dueSoonTotal: soon.reduce((t, r) => t + (won(r.remaining) ?? 0), 0) }),
-    payable: side(s.payable),
+    receivable,
+    payable,
   };
   if (cf && cf.month.hasAccounts && /^\d{4}-(0[1-9]|1[0-2])$/.test(cf.month.month)) {
     const sure = cf.month.complete;

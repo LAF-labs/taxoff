@@ -5,7 +5,8 @@ import type { AmendSaid, AmendSource } from '@sax/chat-core';
 import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import type { Counterparty, RunView } from './shell-model.ts';
+import { draftExtraOf, type Counterparty, type RunView } from './shell-model.ts';
+import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
 interface HistoryRow {
@@ -122,10 +123,8 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         const old = w.runs.list().find((r) => r.id === runId && beforeApproval(r));
         const cp = old && w.runs.counterparties.find((c) => c.id === old.counterparty.id);
         if (!old || !cp) throw new Error('not_draft');
-        const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, {
-          ...(old.writeDateSet ? { writeDate: old.writeDate } : {}),
-          ...(old.quantity && old.unitPrice ? { quantity: old.quantity, unitPrice: old.unitPrice } : {}),
-        });
+        const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
+        if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         const run = w.runs.updateDraft(copy.id, patch);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };

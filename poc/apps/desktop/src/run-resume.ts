@@ -1,9 +1,10 @@
-import type { Vat } from '@sax/chat-core';
-import { pastGate, type RunView } from './shell-model.ts';
+import { isIsoDay, type Vat } from '@sax/chat-core';
+import type { DraftExtraValues } from './agent-chat.ts';
+import { draftExtraOf, pastGate, type RunView } from './shell-model.ts';
 
 const RESUME_MAX_MS = 6 * 3_600_000;
 
-export interface ResumeItem {
+export interface ResumeItem extends DraftExtraValues {
   from: string;
   counterpartyId: string;
   amount: number;
@@ -41,6 +42,7 @@ export function pendingWork(list: RunView[], queued: (r: RunView) => boolean, bo
       amount: r.amount,
       vat: r.vatGuessed ? null : r.vat,
       item: r.itemGuessed ? null : r.item,
+      ...draftExtraOf(r),
       ...(r.email.value !== (bookEmail(r.counterparty.id) ?? '') ? { email: r.email.value } : {}),
       ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
     }));
@@ -59,6 +61,9 @@ const itemOk = (x: unknown): x is ResumeItem => {
     (o.vat === null || o.vat === 'separate' || o.vat === 'included') &&
     (o.item === null || typeof o.item === 'string') &&
     (o.email === undefined || typeof o.email === 'string') &&
+    (o.writeDate === undefined || (typeof o.writeDate === 'string' && isIsoDay(o.writeDate))) &&
+    (o.quantity === undefined || (Number.isSafeInteger(o.quantity) && o.quantity! > 0)) &&
+    (o.unitPrice === undefined || (Number.isSafeInteger(o.unitPrice) && o.unitPrice! > 0)) &&
     (o.batch === undefined || typeof o.batch === 'string') &&
     (o.index === undefined || Number.isSafeInteger(o.index))
   );
