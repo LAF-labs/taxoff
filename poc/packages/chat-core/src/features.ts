@@ -11,11 +11,11 @@ export interface AppFeature {
 }
 
 export const APP_FEATURES = [
-  { id: 'issue_auth', where: 'pc', name: '발급 인증', can: '공동인증서나 간편인증 중에서 고르기, 고를 인증서와 이 PC에 저장한 인증서 비밀번호 지우기' },
+  { id: 'issue_auth', where: 'pc', name: '발급 설정', can: '공동인증서나 간편인증 중에서 고르기, 고를 인증서와 이 PC에 저장한 인증서 비밀번호 지우기, 세금계산서 금액을 부가세 별도나 포함으로 정하기' },
   { id: 'business', where: 'pc', name: '내 사업장', can: '상호, 사업자번호, 대표자, 주소, 업태, 종목, 이메일 보기와 고치기, 사업자등록증 파일에서 읽어 채우기' },
   { id: 'bank', where: 'pc', name: '계좌 연결', can: '은행 계좌 이어서 입금 자동으로 받아 오기, 거래내역 파일 올리기, 연결 끊기' },
-  { id: 'devices', where: 'pc', name: '기기 연결', can: '폰 연결하기, 연결된 폰과 PC 보기와 연결 끊기, 로그아웃, 탈퇴' },
-  { id: 'billing', where: 'pc', name: '구독', can: '구독 시작하기, 카드 바꾸기, 해지하기' },
+  { id: 'devices', where: 'pc', name: '기기', can: '폰 연결하기, 연결된 폰과 PC 보기와 연결 끊기' },
+  { id: 'billing', where: 'pc', name: '계정과 구독', can: '구독 시작하기, 카드 바꾸기, 해지하기, 로그아웃, 탈퇴' },
   { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가하기와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록 보기' },
   { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 모아 보기, 증명서 새로 발급하기, PDF 넣기, 세 달마다 새로 발급 켜기' },
   { id: 'receivables', where: 'pc', name: '받을 돈', can: '아직 못 받은 돈과 낼 돈 보기, 통장 입금과 맞추기, 받을 날 적기, 계좌 관리' },
@@ -24,8 +24,8 @@ export const APP_FEATURES = [
   { id: 'report', where: 'pc', name: '리포트', can: '달마다 매출과 매입, 통장에 들어온 돈과 나간 돈, 거래처와 품목 순위 보기, 홈택스 자료 받기, PDF로 저장하기' },
   { id: 'bundle', where: 'pc', name: '세무사 꾸러미', can: '그달 매출 매입 파일과 종이 증빙 모으기, 세무사에게 보내기' },
   { id: 'activity', where: 'pc', name: '활동 기록', can: '앱이 홈택스와 정부24에서 한 일과 그 결과를 날짜로 보기' },
-  { id: 'lock', where: 'pc', name: '잠금', can: '이 PC 지금 잠그기' },
-  { id: 'general', where: 'pc', name: '일반 설정', can: '세금계산서 금액을 부가세 별도나 포함으로 정하기, 이용약관과 개인정보 처리방침 보기, 의견 보내기, 앱 판 보기' },
+  { id: 'lock', where: 'pc', name: '이 PC 잠그기', can: '이 PC 지금 잠그기' },
+  { id: 'general', where: 'pc', name: '일반 설정', can: '이용약관과 개인정보 처리방침 보기, 의견 보내기, 앱 판 보기' },
   { id: 'capture', where: 'phone', name: '영수증 찍기', can: '영수증과 종이 증빙 찍어 올리기' },
   { id: 'cash', where: 'phone', name: '현금 매출', can: '현금으로 받은 매출 적기' },
   { id: 'bizreg', where: 'phone', name: '거래처 추가', can: '사업자등록증 찍어서 거래처 추가하기' },

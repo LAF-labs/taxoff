@@ -228,8 +228,8 @@ async function main() {
   check('[나중에] → 그 전 인증 그대로(간편인증), 할 일 없음', (await business()).signMethod === 'simple_auth' && (await business()).bizNo === '2208162517' && !(await js<boolean>(`!!document.querySelector('[data-setup-needed]:last-of-type [data-act=setup-auth]')`)));
 
   await js(`document.querySelector('#rail [data-view="settings"]')?.click()`);
-  await until('settings', async () => js<boolean>(`!!document.querySelector('[data-set-tab=devices]')`), 5_000);
-  await js(`document.querySelector('[data-set-tab=devices]').click()`);
+  await until('settings', async () => js<boolean>(`!!document.querySelector('[data-set-tab=account]')`), 5_000);
+  await js(`document.querySelector('[data-set-tab=account]').click()`);
   check('설정 > 계정: 로그인했고 [로그아웃]', await until('account card', async () => js<boolean>(`document.querySelector('[data-account]')?.dataset.account === 'signed_in' && !!document.querySelector('[data-act=account-signout]')`), 10_000));
   await press('[data-act=account-signout]');
   check('[로그아웃] → 확인 창', await until('signout confirm', async () => js<boolean>(`!!document.querySelector('[data-device-confirm=signout] [data-act=account-signout-go]')`), 5_000));

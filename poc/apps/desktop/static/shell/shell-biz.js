@@ -59,7 +59,6 @@ function viewCard(ctx) {
         ['종목', b.bizItem || null, ht('bizItem')],
         ['주소', b.address || null, ht('address')],
         ['이메일', b.email || null, ht('email')],
-        ['발급 인증', b.auth, ctx.authReopen ? { copy: ctx.reopenAuth, copyLabel: '바꾸기' } : {}],
       ],
       true,
     ),
