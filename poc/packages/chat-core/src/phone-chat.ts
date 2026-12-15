@@ -3,7 +3,7 @@ import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.t
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
 import { newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
-import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
+import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { chatInput, gluedName, issueIntent, parseKrw, registerChatRecords, type ChatRecord, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
@@ -732,6 +732,8 @@ export class PhoneChat {
       if (!r.ok) throw bad();
       return String(r.value).trim() || null;
     };
+    const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
+    const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
@@ -747,11 +749,13 @@ export class PhoneChat {
       invoice_draft: () => {
         if (pcOnly()) return out('not_on_phone');
         const id = cp(a.counterparty);
+        if (id && badItem(a.item)) return itemAsk(null);
         return id ? { tool: 'invoice_draft', counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item) } : unknown(a.counterparty);
       },
       draft_edit: () => {
         if (pcOnly()) return out('not_on_phone');
         const d = draft(a.draft);
+        if (d && badItem(a.item)) return itemAsk(d);
         return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item) } : out('no_such_draft');
       },
       draft_discard: () => {
@@ -765,6 +769,7 @@ export class PhoneChat {
         if (ref !== null && !/^r[1-9]\d{0,5}$/.test(ref)) throw bad();
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
         if (a.counterparty !== null && a.counterparty !== undefined && !id) return unknown(a.counterparty);
+        if (badItem(a.item)) return itemAsk(null);
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
