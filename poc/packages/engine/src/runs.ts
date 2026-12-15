@@ -568,12 +568,15 @@ export class RunService extends EventEmitter {
     if (check.kind !== 'new') throw new RunEnd('failed', 'ledger.intent_not_new');
     try {
       site.rate.pinRun();
-      site.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
+      this.d.db.transaction(() => {
+        site.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
+        this.runs.create({ id: runId, playbookId, playbookVersion, packageDigest: digest, profileId: profile.id, trigger: 'local', inputsHash });
+      })();
     } catch (e) {
+      site.rate.unpinRun();
       if (e instanceof RunEnd) this.d.log.event('run.policy_refused', { kind, code: e.code });
       throw e;
     }
-    this.runs.create({ id: runId, playbookId, playbookVersion, packageDigest: digest, profileId: profile.id, trigger: 'local', inputsHash });
     this.journal.append(runId, 'run.started', { intentId, portal: kind, conservative: this.rate.clock().conservative });
     if (issueKey) this.journal.append(runId, 'issue.rung', { issueKey, rung: 'hometax.auto' });
     if (rehearsal) this.journal.append(runId, 'run.rehearsal');
