@@ -152,7 +152,7 @@ export function createDevices(ctx) {
     const pxAct = px === 'on' || px === 'paused' || asked ? pxSwitch(d, px) : null;
     let act = null;
     if (d.self) {
-      act = [btn('지금 잠그기', () => ctx.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' }), activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null];
+      act = [activePcs > 1 ? btn('연결 끊기', () => set({ confirm: 'self', msg: null }), 'sx-btn-quiet', { 'data-act': 'device-leave-open' }) : null];
     } else if (d.state !== 'pending') {
       act = btn('연결 끊기', () => set({ confirm: d.deviceId, pxConfirm: null, msg: null }), 'sx-btn-quiet', { 'data-act': 'device-unlink-open' });
     }

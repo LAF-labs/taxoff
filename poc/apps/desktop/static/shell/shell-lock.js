@@ -15,11 +15,12 @@ let lastStep = null;
 
 /**
  * @param {object} v 잠금 상태(main LockView)
- * @param {{ step: Function, pin: Function, pinCreate: Function, pass: Function, now: () => number }} act
+ * @param {{ step: Function, pin: Function, pinCreate: Function, pass: Function, changeCancel: Function, now: () => number }} act
  */
 export function lockScreen(v, act) {
   const links = (...kids) => h('div', { class: 'lk-links' }, ...kids.filter(Boolean));
   const back = textBtn('뒤로', () => act.step('start'), 'lock-back');
+  const cancel = v.change ? textBtn('취소', () => act.changeCancel(), 'pin-change-cancel') : null;
   let body;
   if (v.step === 'blocked')
     body = [
@@ -34,10 +35,10 @@ export function lockScreen(v, act) {
     const wrong = v.pinLeft > 0;
     body = [
       mark('keypad', 'is-soft'),
-      ...head(wrong ? 'PIN이 맞지 않아요' : 'PIN 6자리', wrong ? `${v.pinLeft}번 더 틀리면 PASS로 확인해야 해요` : null),
+      ...head(wrong ? 'PIN이 맞지 않아요' : v.change ? '지금 PIN 6자리' : 'PIN 6자리', wrong ? `${v.pinLeft}번 더 틀리면 PASS로 확인해야 해요` : null),
       h('div', { class: 'lk-code' }, pinCells(() => act.pin(), 'lock-pin-cells', wrong)),
       wrongLine(v),
-      links(textBtn('PIN을 잊었어요', () => act.step('pass'), 'lock-forgot'), back),
+      links(textBtn('PIN을 잊었어요', () => act.step('pass'), 'lock-forgot'), cancel ?? back),
     ];
   } else if (v.step === 'repin') {
     const again = v.pinStage === 'again';
@@ -46,7 +47,7 @@ export function lockScreen(v, act) {
       ...head(again ? '한 번 더 눌러 주세요' : '새 PIN 6자리'),
       h('div', { class: 'lk-code' }, pinCells(() => act.pinCreate(), 'lock-repin-cells', v.mismatch)),
       v.mismatch ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': 'mismatch' }, icon('warn'), '두 번 넣은 PIN이 달라요') : wrongLine(v),
-      links(again ? textBtn('처음부터', () => act.pinCreate(), 'lock-pin-restart') : null),
+      links(again ? textBtn('처음부터', () => act.pinCreate(), 'lock-pin-restart') : null, cancel),
     ];
   } else {
     body = [

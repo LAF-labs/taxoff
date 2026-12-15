@@ -2319,7 +2319,6 @@ const devices = createDevices({
   },
   openPair: () => PAIR_ACT.open(),
   pairRow: () => (state.account?.pairable === false ? null : pairRow()),
-  lockNow: () => lockNow(),
   signOut,
 });
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
@@ -2392,6 +2391,7 @@ const LOCK_ACT = {
   pin: () => lockCall('lock.pin'),
   pinCreate: () => lockCall('lock.pinCreate'),
   pass: () => passStart(),
+  changeCancel: () => lockCall('lock.pinChangeCancel'),
 };
 async function lockCall(m, p = {}) {
   let ok = false;
@@ -2651,6 +2651,7 @@ const generalBody = () =>
     { class: 'set-body', 'data-set-general': '' },
     setTitle('일반'),
     setList({ 'data-legal-row': '' }, setLink('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' }), setLink('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), setLink('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
+    setList({}, updateRow()),
     versionLine(),
   );
 const vatDefaultRow = () => {
@@ -2695,12 +2696,50 @@ const accountLinks = () =>
   state.account?.step === 'signed_in' && !devices.gone()
     ? setList({ 'data-account': 'signed_in' }, setLink('로그아웃', devices.askSignOut, { 'data-act': 'account-signout' }), state.deletion && !state.deletion.deleteAfter && !state.deletion.confirm ? setLink('탈퇴', () => ((state.deletion = { ...state.deletion, confirm: true }), render()), { 'data-act': 'account-delete-open' }) : null)
     : null;
+const IDLE_LOCK = [[5, '5분'], [15, '15분'], [30, '30분'], [60, '1시간']];
+const lockCard = () => {
+  const v = state.lock;
+  if (!v?.pin || state.account?.step !== 'signed_in' || devices.gone()) return null;
+  return setList(
+    { 'data-lock-card': '' },
+    setHead('이 PC 잠금', btn('지금 잠그기', () => lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' })),
+    setItem('PIN', null, {}, btn('바꾸기', () => lockCall('lock.pinChange'), 'sx-btn-quiet', { 'data-act': 'pin-change' })),
+    setItem(
+      '자동 잠금',
+      null,
+      { 'data-idle-lock': String(v.idleMin) },
+      h(
+        'div',
+        { class: 'sx-seg', role: 'group', 'aria-label': '자동 잠금' },
+        ...IDLE_LOCK.map(([min, label]) => h('button', { type: 'button', class: v.idleMin === min ? 'is-on' : null, 'aria-pressed': String(v.idleMin === min), 'data-idle-min': String(min), onclick: v.idleMin === min ? null : () => lockCall('lock.idleSet', { min }).then(render) }, label)),
+      ),
+    ),
+  );
+};
+const UPDATE_TEXT = { none: '최신 버전이에요', ready: '새 버전을 받았어요', failed: '확인하지 못했어요' };
+async function checkUpdate() {
+  state.updateCheck = 'busy';
+  render();
+  state.updateCheck = await call('update.check').then((r) => r.state, () => 'failed');
+  if (state.updateCheck === 'ready') state.update = true;
+  render();
+  renderRail();
+}
+const updateRow = () => {
+  const s = state.update ? 'ready' : state.updateCheck;
+  return setItem(
+    '업데이트',
+    UPDATE_TEXT[s] ?? null,
+    { 'data-update-check': s ?? '' },
+    s === 'ready' ? btn('업데이트', () => void installUpdate(), 'sx-btn-primary', { 'data-act': 'update-install-settings' }) : btn(s === 'busy' ? '확인하는 중' : '확인', () => void checkUpdate(), 'sx-btn-quiet', { 'data-act': 'update-check', disabled: s === 'busy' }),
+  );
+};
 const SETTINGS_BODY = {
   general: generalBody,
   biz: bizBody,
   bank: () => bankAuto.view(),
   account: () => h('div', { class: 'set-body', 'data-set-account': '' }, setTitle('계정'), loginCard(), ...(state.account?.step === 'signed_in' ? billing.view() : []), deletionCard(), accountLinks()),
-  devices: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('기기'), loginCard(), ...devices.view()),
+  devices: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('기기'), loginCard(), lockCard(), ...devices.view()),
   auth: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('발급'), authCard(), vatDefaultRow()),
 };
 
@@ -3005,7 +3044,7 @@ function openSimple() {
 
 const LAYERS = [
   { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
-  { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock },
+  { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked || !!state.lock?.change, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
@@ -3035,7 +3074,7 @@ function syncLoginGate() {
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
-  document.body.classList.toggle('is-locked', locked);
+  document.body.classList.toggle('is-locked', locked || !!state.lock?.change);
   if (!state.wipe && !locked) {
     if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
     syncLoginGate();
