@@ -419,7 +419,8 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .sx-quick button svg { width: 12px; height: 12px; flex: none; color: var(--ink-3); }
 /* 대화 말풍선·시간 줄·입력중 점: Muse 12.1 채팅 값 그대로(모서리 22, 여백 11/15, 글자 16/22, 묶음 간격 4, 묶음 사이 16). */
 .chat { --chat-bg: var(--canvas); }
-.thread-scroll .sx-thread { gap: 16px; }
+.thread-scroll .sx-thread { gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.sx-thread .sx-reply > span, .sx-thread > .sx-app > .sx-meta { min-width: 0; overflow-wrap: anywhere; }
 .sx-thread > .sx-me, .sx-app:not(:has(> :not(p))), .sx-app:has(> :not(p)) > p:not([class]) { box-sizing: border-box; min-height: 44px; max-width: 90%; width: fit-content; padding: 11px 15px; border-radius: 22px; font-size: 16px; line-height: 22px; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
 .sx-thread > .sx-me { justify-self: end; background: var(--bubble-me); color: var(--bubble-me-ink, var(--ink)); }
 /* 말풍선은 양쪽 모두 글만큼, 맞은편 끝 전에 줄을 바꾼다(최대 90%, 폰과 같음). 카드만 대화 폭 전체(대표 결정 2026-11-19). */
