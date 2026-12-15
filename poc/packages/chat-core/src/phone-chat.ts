@@ -920,7 +920,7 @@ export class PhoneChat {
     if (field === 'counterparty') return row.counterparty;
     if (field === 'approvalNo') return row.approvalNo ?? null;
     if (row.total === null) return null;
-    return field === 'total' ? row.total : supplyOf(row.total);
+    return field === 'total' ? row.total : supplyOf({ total: row.total, supply: row.supply });
   }
 
   private checkReply(st: State, s: Session, turn: Turn, output: unknown): CheckedReply<PhoneReplyKind, AgentAsk> {
