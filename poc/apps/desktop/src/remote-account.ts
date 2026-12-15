@@ -161,19 +161,22 @@ export class DesktopAccount {
     return this.#id;
   }
 
-  /** 방금 PASS로 확인한 세션으로 이 PC를 계정 기기 목록에 넣는다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다. */
-  async signIn(session: string, accountId: string): Promise<AccountView> {
+  /**
+   * 방금 PASS로 확인한 세션으로 이 PC를 계정 기기 목록에 넣는다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다.
+   * 잠금 사본이 묶인 기기 번호(bound)를 주면 그 번호로 다시 등록하고 세션은 PC 열기에 쓰도록 남긴다(결정 5).
+   */
+  async signIn(session: string, accountId: string, bound: string | null = null): Promise<AccountView> {
     const client = this.#need();
     this.#error = null;
     await this.#run(async () => {
       try {
-        const id = await this.#enroll(client, session, accountId);
+        const id = await this.#enroll(client, session, accountId, bound);
         if (id) {
           this.#id = id;
           this.#log('main.account_enroll', { result: 'ok' });
         }
       } finally {
-        await client.logout(session).catch(() => {});
+        if (!bound) await client.logout(session).catch(() => {});
       }
     }, 'main.account_enroll');
     return this.view();
@@ -216,12 +219,12 @@ export class DesktopAccount {
     }
   }
 
-  async #enroll(client: AccountClient, session: string, accountId: string): Promise<RemoteIdentity> {
+  async #enroll(client: AccountClient, session: string, accountId: string, bound: string | null): Promise<RemoteIdentity> {
     const k = await this.#o.keys();
     const Sd = b64(k.noise.publicKey);
     const Vd = b64(k.vd.publicKey);
     const prev = await this.#o.identity.loadPending();
-    const deviceId = prev && prev.accountId === accountId && prev.Sd === Sd && prev.Vd === Vd ? prev.deviceId : randomUUID();
+    const deviceId = bound ?? (prev && prev.accountId === accountId && prev.Sd === Sd && prev.Vd === Vd ? prev.deviceId : randomUUID());
     await this.#o.identity.savePending({ accountId, deviceId, Sd, Vd });
     try {
       await client.enrollDesktop(session, { deviceId, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40), Sx: Sd, Vx: Vd });
