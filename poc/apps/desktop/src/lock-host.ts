@@ -3,6 +3,8 @@
  * 열쇠와 비밀은 여기를 지나지 않는다. PIN은 금고 창에서만 오간다.
  */
 
+import { PIN_WRONG_MAX } from '@sax/vault';
+
 export type LockStep = 'start' | 'pin' | 'blocked' | 'pass' | 'repin';
 
 /** 렌더러 잠금 화면이 그리는 값. 기기 번호와 오류 코드는 없다. */
@@ -11,13 +13,17 @@ export interface LockView {
   step: LockStep;
   /** 이 PC에 PIN이 있다. */
   pin: boolean;
-  /** PIN을 더 틀릴 수 있는 횟수(틀린 뒤에만 0이 아니다). */
+  /** PIN을 더 틀릴 수 있는 횟수. */
   pinLeft: number;
+  /** 이미 틀린 적이 있다(앱을 다시 켠 뒤에도 남는다). */
+  pinUsed: boolean;
+  /** 이번 입력에서 방금 틀렸다. */
+  pinWrong: boolean;
   /** PIN을 만들 때: 첫 6자리인지 한 번 더인지, 두 번이 달랐는지. */
   pinStage: 'first' | 'again';
   mismatch: boolean;
   busy: boolean;
-  wrong: 'offline' | 'failed' | null;
+  wrong: 'offline' | 'failed' | 'no_pass' | null;
   change: boolean;
   idleMin: number;
 }
@@ -74,7 +80,7 @@ export class LockHost {
   #passRetryAt = 0;
   #passJob: Promise<unknown> = Promise.resolve();
   #pin: { reqId: string; mode: 'pin_enter' | 'pin_create' } | null = null;
-  #pinLeft = 0;
+  #pinLeft: number | null = null;
   #pinStage: LockView['pinStage'] = 'first';
   #mismatch = false;
   #repin = false;
@@ -120,7 +126,9 @@ export class LockHost {
       locked: this.locked,
       step: blocked && (this.#step === 'start' || this.#step === 'pin') ? 'blocked' : this.#step,
       pin: !!s?.pin,
-      pinLeft: this.#pinLeft,
+      pinLeft: this.#pinLeft ?? (s?.pin ? s.pinLeft : 0),
+      pinUsed: !!s?.pin && (this.#pinLeft ?? s.pinLeft) < PIN_WRONG_MAX,
+      pinWrong: this.#pinLeft !== null,
       pinStage: this.#pinStage,
       mismatch: this.#mismatch,
       busy: this.#busy,
@@ -270,7 +278,7 @@ export class LockHost {
     if (!this.locked || this.#repin || !this.#s?.pin) return;
     this.#step = 'pin';
     this.#wrong = null;
-    this.#pinLeft = 0;
+    this.#pinLeft = null;
     this.#push();
     await this.#armPin('enter');
   }
@@ -363,8 +371,9 @@ export class LockHost {
       try {
         sealed = await cloud.releasePass({ session, Tx: tx });
       } catch (e) {
-        this.#o.log('main.lock_pass', { step: 'release', result: (e as { code?: string }).code ?? 'error' });
-        this.#wrong = 'offline';
+        const code = (e as { code?: string }).code ?? 'error';
+        this.#o.log('main.lock_pass', { step: 'release', result: code });
+        this.#wrong = code === 'account.unlock_pass_off' ? 'no_pass' : code.startsWith('net.') ? 'offline' : 'failed';
         return false;
       }
       const o = (await this.#o.control('lock.passOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };
