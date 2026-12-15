@@ -496,7 +496,7 @@ describe('CODEF 원천: 호출 아끼기(데모 하루 100회)', () => {
 });
 
 describe('CODEF 원천 어댑터(bank/source.ts TxnSource)', () => {
-  it('연결한 계좌의 기간을 가져와 SourceRow로(비고1~4 순서, 비고1 = payer, sourceId null), 진행 requested→waiting→running→done, 조회 뒤 connectedId 삭제', async () => {
+  it('연결한 계좌의 기간을 가져와 SourceRow로(비고1~4 순서 그대로, sourceId null), 진행 requested→waiting→running→done, 조회 뒤 connectedId 삭제', async () => {
     const { link, tick, accountId } = await connected();
     tick();
     const src = codefTxnSource(link);
@@ -506,8 +506,8 @@ describe('CODEF 원천 어댑터(bank/source.ts TxnSource)', () => {
     const r = await src.fetch({ id: accountId, profileId: 'p1', bank: '우리은행', number: FAKE_ACCOUNT, last4: '6789' }, { from: '2026-11-01', to: '2026-11-12' }, { onProgress: (p) => prog.push(p) });
     assert.deepEqual(prog.map((p) => p.state), ['requested', 'waiting', 'running', 'done']);
     assert.deepEqual(r.range, { from: '2026-11-01', to: '2026-11-12' });
-    assert.deepEqual(r.rows[0], { sourceId: null, occurredAt: '2026-11-10 09:30:01', deposit: 1100000, withdrawal: 0, balance: 5100000, remarks: ['가나상사', '타행이체', null, null], memo: null, payer: '가나상사' });
-    assert.equal(r.rows[1]!.payer, null);
+    assert.deepEqual(r.rows[0], { sourceId: null, occurredAt: '2026-11-10 09:30:01', deposit: 1100000, withdrawal: 0, balance: 5100000, remarks: ['가나상사', '타행이체', null, null], memo: null });
+    assert.deepEqual(r.rows[1]!.remarks, [null, '카드', '통신비', null]);
     assert.equal(mock.live.size, 0);
     const tx = mock.calls.filter((x) => x.path.endsWith('/transaction-list')).at(-1)!;
     assert.deepEqual([tx.body.startDate, tx.body.endDate, tx.body.account], ['20261101', '20261112', FAKE_ACCOUNT]);

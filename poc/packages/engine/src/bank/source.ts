@@ -22,7 +22,6 @@ export interface SourceRow {
   balance: number | null;
   remarks: Array<string | null>;
   memo: string | null;
-  payer?: string | null;
 }
 
 export type SourceProgress =
