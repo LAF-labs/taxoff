@@ -165,7 +165,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   const now = o.now ?? Date.now;
   const store = new UpdaterStateFile(o.stateFile, now);
   let file = store.load(log);
-  let running = false;
+  let inflight: Promise<CheckOutcome> | null = null;
   let pending: { path: string } | null = null;
   let installed = false;
   let wanted = false;
@@ -284,15 +284,17 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
     return download(d.release, d.file);
   };
 
-  const check = async (): Promise<CheckOutcome> => {
-    if (running || installed) return { result: 'busy' };
-    running = true;
-    try {
-      return await checkOnce();
-    } finally {
-      running = false;
-      stale();
-    }
+  const check = (): Promise<CheckOutcome> => {
+    if (installed) return Promise.resolve({ result: 'busy' });
+    inflight ??= (async () => {
+      try {
+        return await checkOnce();
+      } finally {
+        inflight = null;
+        stale();
+      }
+    })();
+    return inflight;
   };
 
   const timers = o.timers ?? { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>) };

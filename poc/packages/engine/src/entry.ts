@@ -156,7 +156,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
   resetRetiredAuth(data.profiles, log);
   payroll = new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports'), files });
-  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
+  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, deviceId: () => (typeof msg.installId === 'string' ? msg.installId : null), appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
   phone = new PhoneIntake(db, { vaultDir: paths.vault, files });
   pcFiles = new PcFileIntake(db, { vaultDir: paths.vault, files });
   bank = new BankService(db, cipher, bankKey, {
