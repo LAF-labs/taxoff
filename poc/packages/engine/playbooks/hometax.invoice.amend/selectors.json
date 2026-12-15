@@ -431,16 +431,15 @@
   "hometax.cert.driveHdd": {
    "candidates": [
     {
-     "kind": "role",
-     "role": "link",
-     "name": "HardDisk"
+     "kind": "css",
+     "value": "#hdd_driver_0"
     }
    ],
    "expect": {
     "visible": true
    },
-   "role": "link",
-   "namePattern": "^HardDisk$",
+   "role": "listitem",
+   "namePattern": "^.{0,60}$",
    "frame": "dscert",
    "landmark": "hometax.cert.root",
    "commits": false,

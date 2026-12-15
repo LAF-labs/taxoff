@@ -36,6 +36,13 @@ export interface Rect {
   height: number;
 }
 
+export function fitInto(b: Rect, area: Rect): Rect | null {
+  if (b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height) return null;
+  const width = Math.min(b.width, area.width);
+  const height = Math.min(b.height, area.height);
+  return { x: area.x + Math.floor((area.width - width) / 2), y: area.y + Math.floor((area.height - height) / 2), width, height };
+}
+
 export function barBounds(contentWidth: number, contentHeight: number, wide = false, height: number = SHELL.barHeight, panel: number = SHELL.panel): Rect & { band: boolean } {
   const region = contentWidth - SHELL.rail - panel;
   const col = Math.min(SHELL.chatMax, region - SHELL.gutter * 2);

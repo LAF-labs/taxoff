@@ -1305,11 +1305,13 @@ function putRun(run) {
     renderToday();
     return;
   }
+  const follows = !state.runs.has(run.id) && run.resumedFrom && state.panel?.kind === 'run' && state.panel.id === run.resumedFrom;
   state.runs.set(run.id, run);
   renderRun(run);
   renderHandoff();
   renderQuick();
-  if (state.panel?.kind === 'run' && state.panel.id === run.id) renderPanel();
+  if (follows) openPanel({ kind: 'run', id: run.id });
+  else if (state.panel?.kind === 'run' && state.panel.id === run.id) renderPanel();
   renderToday();
 }
 

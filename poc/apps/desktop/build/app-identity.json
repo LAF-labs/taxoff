@@ -7,7 +7,7 @@
   "description": "사장님 PC에서 홈택스 일을 대신하는 로컬 하네스",
   "companyName": "LAF",
   "copyright": "Copyright © 2026 LAF",
-  "publisherName": null,
+  "publisherName": "LAF Co., Ltd.",
   "entry": "dist/shell.js",
   "channel": "beta"
 }

@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.taxpayment",
- "version": "1.1.0",
+ "version": "1.1.1",
  "portal": "hometax",
  "profileKinds": [
   "business"

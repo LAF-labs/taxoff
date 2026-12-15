@@ -10,7 +10,7 @@ import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-report-playbook.ts`로 다시 만든다.
  */
 export const REPORT_ID = 'hometax.report.sync';
-export const REPORT_VERSION = '1.0.0';
+export const REPORT_VERSION = '1.0.2';
 const VERIFIED = '2026-11-25';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');

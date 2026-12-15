@@ -13,7 +13,7 @@ import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type Rela
 import { admission, appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, ShareMenu, shell as desktop } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { runVersion } from './run-version.ts';
 import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
@@ -48,7 +48,7 @@ import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.t
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
-import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from './shell-layout.ts';
+import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
@@ -347,9 +347,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
     runs.syncAuth();
   };
+  const businessProfileId = async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null;
   const bank = new BankHost({
     rpc: (m, p) => host.rpc(m, p ?? {}),
-    profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
+    profileId: businessProfileId,
     pick: (kind) =>
       opts.bankPick
         ? opts.bankPick(kind)
@@ -366,6 +367,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
+  const setupBlocked = () => setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing();
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
@@ -435,6 +437,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       preload: path.join(STATIC, 'preload-shell.cjs'),
     },
   });
+  const fitted = fitInto(win.getBounds(), screen.getDisplayMatching(win.getBounds()).workArea);
+  if (fitted) win.setBounds(fitted);
   win.on('page-title-updated', (e) => e.preventDefault());
   const wc = win.webContents;
   hardenWindow(win);
@@ -820,7 +824,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
-    screenOpened: () => {
+    screenOpened: async () => {
+      const pid = await businessProfileId().catch((e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), undefined));
+      if (pid === null) log.event('main.unlock_sync', { skipped: 'no_business' });
+      if (!pid) return;
       // 앱을 켠 뒤 처음 풀 때는 통장도 언제나 받는다(대표 11-28: 켤 때마다 한 번). 홈택스 받기(ReportSync)와 같은 규칙.
       void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: ++bankUnlocks === 1 }).then((r) => log.event('main.bank_auto_refresh', { started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { error: e.message.slice(0, 40) }));
       if (reportSync) void reportSync.screenOpened();
@@ -1176,7 +1183,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const warmLogin = async (why: string): Promise<void> => {
     if (hometaxYielded) return;
     if (fixture || !eb || warm || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert) return;
-    if (setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing()) return;
+    if (setupBlocked()) return;
     if (runs.anyActive() || reverifying || screenLocked || reportSync?.running) return;
     const now = Date.now();
     const day = new Date(now).toDateString();
@@ -1344,7 +1351,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     onReaction: (reaction) => send({ type: 'chat-reaction', reaction }),
     profileId: () => businessId,
     runs,
-    setupMissing: () => setupMissing(profiles().business).length > 0 || !chromeReady(),
+    setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
