@@ -31,7 +31,7 @@ export interface NumericRule {
 
 /** 숫자형 식별자 규칙. 마스킹·트립와이어 공용. */
 export const NUMERIC_RULES: NumericRule[] = [
-  { kind: 'APPROVAL', re: new RegExp(`${D}\\d{8}-\\d{8}-\\d{8}${E}`, 'g') },
+  { kind: 'APPROVAL', re: new RegExp(`${D}\\d{8}-?\\d{8}-?[0-9A-Za-z]{8}(?![0-9A-Za-z])`, 'g') },
   { kind: 'CARD', re: new RegExp(`${D}\\d{4}${S}(?:\\d{4}|\\*{4})${S}(?:\\d{4}|\\*{4})${S}\\d{4}${E}`, 'g') },
   { kind: 'RRN', re: new RegExp(`${D}\\d{6}${S}[1-8]\\d{6}${E}`, 'g') },
   { kind: 'CORPNO', re: new RegExp(`${D}\\d{6}${S}\\d{7}${E}`, 'g') },
