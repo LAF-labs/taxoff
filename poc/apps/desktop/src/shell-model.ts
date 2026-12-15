@@ -123,7 +123,7 @@ function parseSegment(seg: string): number | null {
 
 const FROM_NOW_ON = /앞으로|이제부터|다음부터|기본|항상|늘|매번/;
 const SET_ASK = /(?:해|하|바꿔|바꾸|변경|설정|봐|보|잡아|맞춰)\s?(?:줘|주세요|주라|줄래|요|라|자)?\s*[.!~]*$|(?:으로|로)\s?(?:할게|할래|하자)/u;
-const NOT_SET = /[?？]|끊|떼|발급|발행|계산서|세계|어떻게|왜|뭐|지\s?마|말아|말고|한\s?번|이번/u;
+const NOT_SET = /[?？]|끊|발급|발행|계산서|세계|어떻게|왜|뭐|지\s?마|말아|말고|한\s?번|이번/u;
 /** "앞으로 금액은 부가세 포함으로 해 줘"처럼 말한 금액을 볼 방식을 바꾸는 말. 금액(한글 수 포함)이 든 말, 물음, 발급·이번 한 번 말은 아니다. */
 export function vatDefaultSaid(text: string): Vat | null {
   const m = /(?:부가세|VAT)\s*(포함|별도)/i.exec(text);
