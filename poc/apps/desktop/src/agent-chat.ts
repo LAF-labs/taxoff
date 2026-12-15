@@ -97,6 +97,8 @@ export interface IssuedRow {
 }
 /** unconfirmed: 통장 기록 전에 쓴 계산서라 입금을 볼 수 없었다(못 받은 돈으로 세지 않는다) */
 export type ReceivableRow = IssuedRow & { unconfirmed?: boolean };
+/** complete가 false면 조건에 맞는 발급 기록이 더 있었으나 오래된 쪽을 덜었다(없으면 다 읽은 것) */
+export type IssuedList = IssuedRow[] & { complete?: false };
 type BookLine = { amount: number | null; partial: boolean };
 /** 리포트의 그달 매출이나 매입 묶음(ADR-072): 합계와 갈래(세금계산서, 카드, 현금영수증 …) */
 export interface InvoiceBook {
@@ -134,7 +136,7 @@ export interface AgentChatPorts {
   step(p: StepParams): Promise<StepResult>;
   profileId(): string | null;
   drafts: AgentDrafts;
-  issued(): IssuedRow[] | Promise<IssuedRow[]>;
+  issued(counterpartyId?: string): IssuedList | Promise<IssuedList>;
   receivables(): Promise<ReceivableRow[] | null>;
   payables(): Promise<ReceivableRow[] | null>;
   /** 그달 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase */
@@ -430,18 +432,19 @@ export class AgentChat {
       case 'payables': {
         const cp = cpOf(call.counterpartyId);
         if (cp === undefined) return out('unknown_counterparty');
-        const all = call.tool === 'receivables' ? await this.ports.receivables() : call.tool === 'payables' ? await this.ports.payables() : await this.ports.issued();
+        const all = call.tool === 'receivables' ? await this.ports.receivables() : call.tool === 'payables' ? await this.ports.payables() : await this.ports.issued(cp?.id);
         if (!all) return out('not_set_up');
+        const cut = call.tool === 'invoice_history' && (all as IssuedList).complete === false;
         const listed = newestFirst(cp ? all.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : all);
         // 통장 기록 전이라 입금을 볼 수 없던 건은 받을 돈, 낼 돈 결과에 넣지 않고 partial로 알린다(데이터 검증 F16)
         const rows = listed.filter((x) => !(x as ReceivableRow).unconfirmed);
         const unsure = listed.length - rows.length;
-        if (!rows.length && unsure) return out('partial');
+        if (!rows.length && (unsure || cut)) return out('partial');
         const name = cp ? `${cp.name} ` : '';
         const skip = unsure ? `, 통장 기록 전이라 모르는 ${unsure}건 빼고` : '';
-        const title = call.tool === 'receivables' ? `${name}못 받은 돈 ${tally(rows)}${skip}` : call.tool === 'payables' ? `${name}안 낸 돈 ${tally(rows)}${skip}` : `${name}발급 기록 ${tally(rows)}`;
+        const title = call.tool === 'receivables' ? `${name}못 받은 돈 ${tally(rows)}${skip}` : call.tool === 'payables' ? `${name}안 낸 돈 ${tally(rows)}${skip}` : `${name}발급 기록 ${tally(rows)}${cut ? '(확인된 것만)' : ''}`;
         const o = this.remember(s, { kind: call.tool === 'invoice_history' ? 'history' : call.tool, title, rows });
-        return unsure && o.status === 'ok' ? { ...o, status: 'partial' } : o;
+        return (unsure || cut) && o.status === 'ok' ? { ...o, status: 'partial' } : o;
       }
       case 'cash_flow': {
         const month = monthOf(this.ports.today(), call.monthOffset);
@@ -566,7 +569,7 @@ export class AgentChat {
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
-    const history = await this.ports.issued();
+    const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
     const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
     if (!rows.length) return out('empty');

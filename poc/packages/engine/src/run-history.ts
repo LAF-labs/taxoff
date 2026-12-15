@@ -110,6 +110,33 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issu
   const runs = db
     .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
     .all(issuedOnly ? 1 : 0, n) as Array<Record<string, unknown>>;
+  return rowsOf(db, cipher, runs);
+}
+
+/**
+ * 발급한 세금계산서(수정분 포함) 기록. 거래처로 좁히면 상한 전에 좁힌다(거래처는 봉인된 입력에 있어 한 건씩 열어 본다).
+ * complete가 false면 조건에 맞는 기록이 limit건보다 더 있어 오래된 쪽을 덜었다.
+ */
+export function issuedHistory(db: Db, cipher: ColumnCipher | null, counterpartyId: string | null = null, limit = RUN_HISTORY_MAX): { rows: RunHistoryRow[]; complete: boolean } {
+  const n = Math.max(1, Math.min(RUN_HISTORY_MAX, Number.isInteger(limit) ? limit : RUN_HISTORY_MAX));
+  const sel = db.prepare(
+    `SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND playbook_id IN ('hometax.invoice.issue', 'hometax.invoice.amend') AND id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '') ORDER BY started_at DESC, rowid DESC${counterpartyId === null ? ' LIMIT ?' : ''}`,
+  );
+  let runs: Array<Record<string, unknown>>;
+  if (counterpartyId === null) runs = sel.all(n + 1) as Array<Record<string, unknown>>;
+  else {
+    runs = [];
+    for (const r of sel.iterate() as Iterable<Record<string, unknown>>) {
+      const o = openInputs(cipher, String(r.id), r.inputs_json_enc);
+      if (o?.kind !== 'invoice' || o.s.counterpartyId !== counterpartyId) continue;
+      runs.push(r);
+      if (runs.length > n) break;
+    }
+  }
+  return { rows: rowsOf(db, cipher, runs.slice(0, n)), complete: runs.length <= n };
+}
+
+function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, unknown>>): RunHistoryRow[] {
   const ended = db.prepare(`SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'run.ended' ORDER BY seq DESC LIMIT 1`).pluck();
   const gated = db.prepare(`SELECT 1 FROM run_events WHERE run_id = ? AND type = 'gate.requested' LIMIT 1`).pluck();
   const ledger = db.prepare('SELECT state, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
