@@ -1,7 +1,7 @@
 import { CHAT_MAP_IDLE_MS, Redactor, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
 import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.ts';
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
-import { newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
+import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { chatInput, gluedName, issueIntent, parseKrw, registerChatRecords, type ChatRecord, type IssueIntent } from './rules.ts';
@@ -123,6 +123,8 @@ export interface PhoneCopy {
   profile: { id: string; name: string; repName?: string | null; bizNo?: string | null } | null;
   counterparties: CopyCounterparty[];
   issued: CopyRow[] | null;
+  /** 이 날 이후의 발급 줄은 빠짐없다(phone.copy issuedFrom). 그 앞은 PC가 덜어 낸 것이 있을 수 있다. 없으면 다 들어 있다. */
+  issuedFrom?: string | null;
   receivables: CopyRow[] | null;
   sales?: CopyRow[] | null;
 }
@@ -211,6 +213,7 @@ interface Result {
   title: string;
   rows: CopyRow[];
   copy: PhoneCopyState;
+  partial?: true;
 }
 
 interface Session {
@@ -274,6 +277,7 @@ export function intentMissed(turn: Pick<Turn, 'intent' | 'done' | 'retry'>, repl
 }
 const ASKS: ReadonlySet<AgentAsk> = new Set(AGENT_ASKS);
 const VAT_LABEL = { separate: '별도', included: '포함' } as const;
+const CUT_TITLE = '(확인된 것만)';
 const out = (status: PhoneToolStatus, ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
 function messageOf(v: unknown): ChatMessage | null {
   const m = v as Partial<ChatMessage> | null;
@@ -585,7 +589,7 @@ export class PhoneChat {
         lines: (['invoice_history', 'receivables'] as const).map((tool) => {
           const key = `${tool}:${cpId}:${copy.asOf}`;
           const cached = s.facts.get(key);
-          if (cached && this.results.has(cached)) return { tool, output: { ref: cached, status: 'ok' as const, fields: [...SLOT_FIELDS], needs: null } };
+          if (cached && this.results.has(cached)) return { tool, output: { ref: cached, status: this.results.get(cached)!.partial ? ('partial' as const) : ('ok' as const), fields: [...SLOT_FIELDS], needs: null } };
           const output = this.lookup(st, copy, now, tool, cpId);
           if (output.ref) s.facts.set(key, output.ref);
           return { tool, output };
@@ -793,15 +797,16 @@ export class PhoneChat {
   private sales(st: State, copy: PhoneCopy | null, now: number, monthOffset: number): ToolOutput {
     if (!copy?.sales) return out('not_on_phone');
     const r = salesOf(copy.sales, kstDate(now), monthOffset);
-    if (!r.rows.length) return out('empty');
-    return this.keep(st, { kind: 'sales', ...r, copy: this.copyState(copy, now) });
+    const cut = !!copy.issuedFrom && `${monthOf(kstDate(now), monthOffset)}-01` < copy.issuedFrom;
+    if (!r.rows.length) return out(cut ? 'partial' : 'empty');
+    return this.keep(st, { kind: 'sales', ...r, ...(cut ? { title: `${r.title}${CUT_TITLE}`, partial: true as const } : {}), copy: this.copyState(copy, now) });
   }
 
   private keep(st: State, r: Result): ToolOutput {
     const ref = this.ref(st, 'r');
     this.results.set(ref, r);
     if (this.results.size > RESULTS_MAX) this.results.delete(this.results.keys().next().value!);
-    return { ref, status: 'ok', fields: [...SLOT_FIELDS], needs: null };
+    return { ref, status: r.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
   }
 
   private lookup(st: State, copy: PhoneCopy | null, now: number, tool: 'invoice_history' | 'receivables', cpId: string | null): ToolOutput {
@@ -811,9 +816,10 @@ export class PhoneChat {
     const all = tool === 'receivables' ? copy.receivables : copy.issued;
     if (!all) return out('not_on_phone');
     const rows = newestFirst(cp ? all.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : all);
-    if (!rows.length) return out('empty');
+    const cut = !!copy.issuedFrom;
+    if (!rows.length) return out(cut ? 'partial' : 'empty');
     const name = cp ? `${cp.name} ` : '';
-    return this.keep(st, { kind: tool === 'receivables' ? 'receivables' : 'history', title: tool === 'receivables' ? `${name}입금 확인 전 ${tally(rows)}` : `${name}발급 기록 ${tally(rows)}`, rows, copy: this.copyState(copy, now) });
+    return this.keep(st, { kind: tool === 'receivables' ? 'receivables' : 'history', title: `${tool === 'receivables' ? `${name}입금 확인 전 ${tally(rows)}` : `${name}발급 기록 ${tally(rows)}`}${cut ? CUT_TITLE : ''}`, rows, ...(cut ? { partial: true as const } : {}), copy: this.copyState(copy, now) });
   }
 
   private exec(st: State, copy: PhoneCopy | null, now: number, call: DomainCall, turn: Turn): ToolOutput {
@@ -890,7 +896,7 @@ export class PhoneChat {
     if (res && res.kind === 'receivables') return out('not_amendable');
     const pool = newestFirst(res ? res.rows : copy.issued);
     const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
-    if (!rows.length) return out('empty');
+    if (!rows.length) return out(copy.issuedFrom ? 'partial' : 'empty');
     const sources = amendSourcesOf(copy, rows);
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
