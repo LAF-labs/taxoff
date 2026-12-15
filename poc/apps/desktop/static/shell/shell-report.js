@@ -554,11 +554,12 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const cardWith = (title, side, ...body) => h('section', { class: 'sx-card rp-card' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, title), side), ...body);
 
   const prevLabel = (d) => `${PREV[d.months]}보다`;
+  const sameAs = (name) => `${josa(name, '과')} 같아요`;
 
   const trendText = (d, cur, change) => {
     if (cur.amount === null) return null;
     if (!change) return `비교할 ${PREV[d.months]} 자료가 없어요`;
-    if (!change.diff) return `${prevLabel(d)} 같아요`;
+    if (!change.diff) return sameAs(PREV[d.months]);
     const sign = change.diff > 0 ? '+' : '−';
     return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${sign}${won(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`));
   };
@@ -750,9 +751,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const what = `${period(d)} 매출은 ${shortWon(total)}`;
     const change = compare ? d.change.lastYearSales : d.change.sales;
     if (!change) return `${what}이에요`;
-    const label = compare ? (d.months === 12 ? '작년 같은 때보다' : `작년 ${span(d.month, d.months)}보다`) : prevLabel(d);
-    if (!change.diff || change.pct === 0) return `${what}, ${label} 같아요`;
-    return `${what}, ${label} ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
+    const name = compare ? (d.months === 12 ? '작년 같은 때' : `작년 ${span(d.month, d.months)}`) : PREV[d.months];
+    if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+    return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
   }
 
   function whyCard(d) {

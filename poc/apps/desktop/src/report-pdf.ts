@@ -29,6 +29,7 @@ export function periodText(month: string, months: number): string {
 }
 
 const PREV: Record<number, string> = { 1: '지난달', 3: '앞 분기', 6: '앞 반기', 12: '작년' };
+const SAME_AS: Record<number, string> = { 1: '지난달과', 3: '앞 분기와', 6: '앞 반기와', 12: '작년과' };
 
 export function reportFileName(month: string, months: number): string {
   return `택스오프 리포트 ${periodText(month, months)}.pdf`;
@@ -46,7 +47,7 @@ export function trendText(months: number, cur: Amount, change: ReportChange | nu
   if (cur.amount === null) return null;
   if (!change) return `비교할 ${PREV[months]} 자료가 없어요`;
   const label = `${PREV[months]}보다`;
-  if (!change.diff) return `${label} 같아요`;
+  if (!change.diff) return `${SAME_AS[months]} 같아요`;
   const sign = change.diff > 0 ? '+' : '−';
   return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
@@ -61,7 +62,7 @@ export function headlineText(r: ReportResult): string | null {
   const change = r.change.sales;
   if (!change) return `${what}이에요`;
   const label = `${PREV[r.months]}보다`;
-  if (!change.diff || change.pct === 0) return `${what}, ${label} 같아요`;
+  if (!change.diff || change.pct === 0) return `${what}, ${SAME_AS[r.months]} 같아요`;
   return `${what}, ${label} ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
 }
 
