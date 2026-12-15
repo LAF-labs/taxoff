@@ -536,13 +536,19 @@ export class PhoneChat {
     const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
-    const message = this.compose(st, s, copy, now, turn, facts, cards);
-    let reply = await this.advance(st, s, copy, now, turn, message);
-    if (intentMissed(turn, reply)) {
-      turn.retry = true;
-      turn.replay.length = 0;
-      turn.done.clear();
+    const drafts = st.drafts.map((d) => ({ ...d }));
+    let reply: CheckedReply<PhoneReplyKind, AgentAsk>;
+    try {
       reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+      if (intentMissed(turn, reply)) {
+        turn.retry = true;
+        turn.replay.length = 0;
+        turn.done.clear();
+        reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+      }
+    } catch (e) {
+      st.drafts = drafts;
+      throw e;
     }
     return this.finish(st, s, copy, now, text, turn, reply);
   }
