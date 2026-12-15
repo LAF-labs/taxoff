@@ -1,7 +1,12 @@
 const NOT_TYPABLE = /[^\x20-\x7E]/;
 const SVG = 'http://www.w3.org/2000/svg';
-let capsOn = false;
-for (const type of ['keydown', 'keyup', 'mousedown']) window.addEventListener(type, (e) => (capsOn = e.getModifierState('CapsLock')), true);
+let capsOn = null;
+
+function watchCaps() {
+  if (capsOn !== null) return;
+  capsOn = false;
+  for (const type of ['keydown', 'keyup', 'mousedown']) window.addEventListener(type, (e) => (capsOn = e.getModifierState('CapsLock')), true);
+}
 
 function capsIcon() {
   const s = document.createElementNS(SVG, 'svg');
@@ -15,6 +20,7 @@ function capsIcon() {
 }
 
 export function guardSecret(input) {
+  watchCaps();
   const caps = document.createElement('span');
   caps.className = 'sx-field-caps';
   caps.setAttribute('role', 'status');
