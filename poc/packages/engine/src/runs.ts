@@ -769,20 +769,14 @@ export class RunService extends EventEmitter {
         const done = result.status === 'success' || result.status === 'completed_with_issues';
         new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
       }
-      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.markCounterpartyUsed(a.runId, inputs.counterpart.id);
+      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.d.data.counterparties.markUsed(inputs.counterpart.id);
+    } catch (e) {
+      this.d.log.event('run.finish_failed', { runId: a.runId, err: (e as Error)?.name ?? 'unknown' });
     } finally {
       this.active = null;
       const notice = a.policy?.notice ?? a.ir?.notice;
       const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
       this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
-    }
-  }
-
-  private markCounterpartyUsed(runId: string, counterpartyId: string): void {
-    try {
-      this.d.data.counterparties.markUsed(counterpartyId);
-    } catch (e) {
-      this.d.log.event('run.counterparty_used_failed', { runId, err: (e as Error)?.name ?? 'unknown' });
     }
   }
 
