@@ -1,5 +1,5 @@
 import type { AmendCard } from '@sax/chat-core';
-import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
+import { cleanItem, fixJosa, numberShaped, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
@@ -130,7 +130,7 @@ const FROM_NOW_ON = /앞으로|이제부터|다음부터|기본|항상|늘|매�
 /** "앞으로 금액은 부가세 포함으로 해 줘"처럼 말한 금액을 볼 방식을 바꾸는 말. 금액이 든 말은 발급 요청이라 아니다. */
 export function vatDefaultSaid(text: string): Vat | null {
   const m = /(?:부가세|VAT)\s*(포함|별도)/i.exec(text);
-  if (!m || !FROM_NOW_ON.test(text) || parseAmount(text) !== null) return null;
+  if (!m || !FROM_NOW_ON.test(text) || numberShaped(text)) return null;
   return m[1] === '포함' ? 'included' : 'separate';
 }
 export const VAT_DEFAULT_SET_TEXT = (vat: Vat) => `네, 앞으로 말씀하신 금액은 부가세 ${vat === 'included' ? '포함' : '별도'}으로 볼게요.`;
