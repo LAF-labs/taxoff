@@ -780,7 +780,8 @@ export class IrRun {
       if (phase) i.phase(phase, 'done');
       enforcer.finish({ userStopped: this.stopRequested });
       await this.wiring?.dispose().catch(() => {});
-      await reader.release().catch(() => {});
+      raw.dispose();
+      await reader.dispose().catch(() => {});
     }
     if (this.mail === undefined && kind === 'invoice' && scope.vars.get('approvalNo')) this.mail = typeof i.inputs.email === 'string' && i.inputs.email !== '';
     const r = this.result(out, kind === 'cert' ? scope.vars.get('issueNo') : scope.vars.get('approvalNo'), ir, kind);

@@ -85,7 +85,7 @@ async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promi
   try {
     return await portalLoggedIn(reader, dict, strings);
   } finally {
-    await reader.release().catch(() => {});
+    await reader.dispose().catch(() => {});
   }
 }
 
