@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { retryingOnWindowsSync } from './windows-retry.ts';
 
 export type LogFields = Record<string, string | number | boolean | undefined>;
 
@@ -31,11 +32,14 @@ export function diagSafe(v: DiagValue, depth = 0, key = ''): DiagValue {
 
 const SAFE_VALUE = /^[A-Za-z0-9_.:-]{0,80}$/;
 const RESERVED = new Set(['at', 'c', 'code']);
+const LOG_FILE_MAX_BYTES = 5 * 1024 * 1024;
+const LOG_LINES_KEPT = 2_000;
 
 export class FileEventLog implements EventLog {
   private readonly file: string;
   private readonly component: string;
   readonly lines: string[] = [];
+  private fileBytes: number | null = null;
 
   constructor(dir: string | null, component: string) {
     this.component = component;
@@ -57,10 +61,16 @@ export class FileEventLog implements EventLog {
   }
 
   private write(line: string): void {
-    this.lines.push(line);
+    if (this.lines.push(line) > LOG_LINES_KEPT) this.lines.shift();
     if (!this.file) return;
     try {
+      this.fileBytes ??= fs.statSync(this.file, { throwIfNoEntry: false })?.size ?? 0;
       fs.appendFileSync(this.file, line + '\n', { mode: 0o600 });
+      this.fileBytes += Buffer.byteLength(line) + 1;
+      if (this.fileBytes >= LOG_FILE_MAX_BYTES) {
+        this.fileBytes = 0;
+        retryingOnWindowsSync(() => fs.renameSync(this.file, `${this.file}.1`));
+      }
     } catch {
       // 로그 폴더가 사라졌으면(종료 중) 메모리 기록만 남긴다
     }

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { dirGuard, type AclCheck, type AclProblem, type DirGuard } from './acl.ts';
 import { appPaths, type AppPaths } from './paths.ts';
+import { retryingOnWindows } from './windows-retry.ts';
 
 export interface PreparedLayout {
   paths: AppPaths;
@@ -26,7 +27,7 @@ export async function prepareLayout(root?: string, guard: DirGuard = dirGuard())
   }
   let stagingCleared = 0;
   for (const name of await fs.readdir(paths.staging)) {
-    await fs.rm(path.join(paths.staging, name), { recursive: true, force: true });
+    await retryingOnWindows(() => fs.rm(path.join(paths.staging, name), { recursive: true, force: true }));
     stagingCleared++;
   }
   return { paths, root: rootCheck, stagingCleared, setAside };
@@ -107,16 +108,4 @@ async function moveAside(entry: string): Promise<string> {
   const name = `${path.basename(entry)}.untrusted-${Date.now()}-${randomBytes(3).toString('hex')}`;
   await retryingOnWindows(() => fs.rename(entry, path.join(path.dirname(entry), name)));
   return name;
-}
-
-async function retryingOnWindows<T>(op: () => Promise<T>): Promise<T> {
-  for (let i = 0; ; i++) {
-    try {
-      return await op();
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code ?? '';
-      if (process.platform !== 'win32' || i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw e;
-      await new Promise((r) => setTimeout(r, 100 * (i + 1)));
-    }
-  }
 }

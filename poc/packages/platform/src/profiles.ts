@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appPaths } from './paths.ts';
+import { retryingOnWindowsSync } from './windows-retry.ts';
 
 /**
  * PC 주인은 한 계정이다(ADR-080 결정 6). 데이터 폴더의 `owner.json`에 주인 계정 ID를 적고, 다른 계정이 들어오면 그 폴더를 지우고 새 폴더로 시작한다.
@@ -20,7 +21,7 @@ const ownerFile = (root: string): string => path.join(appPaths(root).userData, '
 const wipeFile = (base: string): string => `${base}.wipe`;
 const ACCOUNT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function newProfile(base: string): string {
+export function newProfile(base: string): string {
   return path.join(path.dirname(base), `${path.basename(base)}-p${randomBytes(6).toString('hex')}`);
 }
 
@@ -28,7 +29,7 @@ export function activate(base: string, root: string): void {
   fs.mkdirSync(path.dirname(base), { recursive: true });
   const tmp = `${pointerFile(base)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, path.basename(root), { mode: 0o600 });
-  fs.renameSync(tmp, pointerFile(base));
+  retryingOnWindowsSync(() => fs.renameSync(tmp, pointerFile(base)));
 }
 
 /** 앱을 켤 때 쓸 폴더. 고른 적이 없으면 장부가 있는 예전 폴더를, 그것도 없으면 새 프로필을 고른다. */
@@ -63,7 +64,7 @@ export function setProfileOwner(root: string, owner: ProfileOwner): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ accountId: owner.accountId }), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  retryingOnWindowsSync(() => fs.renameSync(tmp, file));
 }
 
 /** 누군가 쓰던 폴더인데 주인 계정 ID를 모른다(예전 판이 이메일로 적은 주인, 깨진 주인 파일, 주인 없이 장부가 있는 예전 base 폴더). ADR-080 결정 9. */
@@ -84,16 +85,18 @@ export function isOwnerless(root: string): boolean {
   return !fs.existsSync(ownerFile(root)) && !fs.existsSync(path.join(appPaths(root).db, 'db.sqlite'));
 }
 
-/** 다른 계정으로 새로 시작한다: 새 빈 프로필을 고르고, 지금 폴더는 다음에 켤 때 지우도록 적는다. 새 폴더를 돌려준다. */
-export function startOver(base: string, from: string): string {
-  const next = newProfile(base);
-  const names = new Set([...pendingWipes(base).map((r) => path.basename(r)), path.basename(from)]);
-  fs.mkdirSync(path.dirname(base), { recursive: true });
+function writeWipeList(base: string, names: Iterable<string>): void {
   const tmp = `${wipeFile(base)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify([...names]), { mode: 0o600 });
-  fs.renameSync(tmp, wipeFile(base));
+  retryingOnWindowsSync(() => fs.renameSync(tmp, wipeFile(base)));
+}
+
+/** 다른 계정으로 새로 시작한다: next 프로필을 고르고, 지금 폴더는 다음에 켤 때 지우도록 적는다. */
+export function startOver(base: string, from: string, next: string): void {
+  const names = new Set([...pendingWipes(base).map((r) => path.basename(r)), path.basename(from)]);
+  fs.mkdirSync(path.dirname(base), { recursive: true });
+  writeWipeList(base, names);
   activate(base, next);
-  return next;
 }
 
 /** 지우기로 한 폴더들(base 자신이나 base 옆 프로필만). */
@@ -112,6 +115,6 @@ export function pendingWipes(base: string): string[] {
 export function finishWipe(base: string, root: string): void {
   fs.rmSync(root, { recursive: true, force: true });
   const left = pendingWipes(base).filter((r) => r !== root);
-  if (left.length) fs.writeFileSync(wipeFile(base), JSON.stringify(left.map((r) => path.basename(r))), { mode: 0o600 });
+  if (left.length) writeWipeList(base, left.map((r) => path.basename(r)));
   else fs.rmSync(wipeFile(base), { force: true });
 }
