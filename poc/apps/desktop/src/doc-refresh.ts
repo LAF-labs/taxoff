@@ -32,7 +32,7 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
     const mine = docs.filter((d) => d.docType === def.docType).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? '') || b.createdAt.localeCompare(a.createdAt));
     const r = list.find((x) => x.code === def.code);
     if (!mine.length && !r) return [];
-    const lastOn = mine.find((d) => d.issuedOn)?.issuedOn ?? null;
+    const lastOn = mine.find((d) => d.issuedOn && d.issuedOn <= today)?.issuedOn ?? null;
     const dueOn = r ? (lastOn ? addMonths(lastOn, REFRESH_MONTHS) : today) : null;
     return [{
       code: def.code,
