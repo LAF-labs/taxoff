@@ -170,13 +170,13 @@ function detect(out: SheetOutput): { sheet: SheetTable; headerRow: number; colum
   return best;
 }
 
+const balanceChains = (xs: BankRow[]): boolean =>
+  xs.every((r, i) => i === 0 || (r.balance !== null && xs[i - 1]!.balance !== null && r.balance === xs[i - 1]!.balance! + (r.direction === 'in' ? r.amount : -r.amount)));
+
 /**
  * 거래내역 표 읽기. mapping이 있으면(사람이 고른 열·기억한 서식) 그것을 쓰고, 없으면 머리글 사전으로 찾는다.
  * 결과의 rows는 날짜·금액을 읽은 줄만이다. 같은 줄이 두 번 있으면 둘 다 둔다(중복 판단은 엔진이 줄 열쇠로 한다).
  */
-const balanceChains = (xs: BankRow[]): boolean =>
-  xs.every((r, i) => i === 0 || (r.balance !== null && xs[i - 1]!.balance !== null && r.balance === xs[i - 1]!.balance! + (r.direction === 'in' ? r.amount : -r.amount)));
-
 export function parseBankStatement(out: SheetOutput, mapping?: BankMapping | null): BankParse {
   const warnings = new Set<BankWarning>(sheetWarnings(out).filter((w) => w === 'sheet_truncated' || w === 'encoding_euc_kr' || w === 'hidden_rows_skipped'));
   let sheet: SheetTable | undefined;
