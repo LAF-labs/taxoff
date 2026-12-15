@@ -420,11 +420,13 @@ export class BankRepo {
            ORDER BY (t.balance IS ?) DESC, t.rowid`,
         )
         .pluck();
+      const stored = this.db.prepare('SELECT 1 FROM bank_txns WHERE account_id = ? AND row_key = ?').pluck();
       const paired = new Set<string>();
       const newIds: string[] = [];
       let crossSkipped = 0;
       for (const r of input.rows) {
         if (!Number.isSafeInteger(r.amount) || r.amount <= 0 || r.amount > AMOUNT_MAX) throw new ValidationError('bad_amount');
+        if (stored.get(input.accountId, r.rowKey) !== undefined) continue;
         let ch: string | null = null;
         let cl: string | null = null;
         if (r.counterAccount) {

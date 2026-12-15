@@ -104,6 +104,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
           await sink.put(runId, code ? { ...part, code } : { ...part, rows });
         } catch {
           env.journal?.('report.sink_failed', { stepId: s.id, kind: item.kind });
+          await done();
           return { t: 'fail', code: 'report.sink_failed' };
         }
         itemCode ??= code;
