@@ -136,6 +136,8 @@ export interface ReportVat {
   purchaseComplete: boolean;
   /** 못 받은 자료가 다 들어오는 날. 날짜로 말할 수 없으면(받기를 못 했다 등) null */
   nextArrival: string | null;
+  /** nextArrival이 가리키는, 가장 늦게 들어오는 자료의 받기 종류. nextArrival이 null이면 null */
+  nextArrivalKind: SyncKind | null;
   /** 면세사업자(사업자번호 90~99)는 부가세 신고가 없다. PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
   exempt: boolean;
   /** 홈택스 매출이나 매입 세금계산서 목록을 아직 다 받지 못한 달(YYYY-MM). 이 달이 있으면 세액 합을 모른다 */
@@ -351,7 +353,7 @@ function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month:
   const end = [to, lastDay(p.lastM)].sort()[0]!;
   const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
   const estimate = vatEstimate(input, cfMonth, p, end);
-  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, exempt: !!input.exempt, waiting };
+  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, exempt: !!input.exempt, waiting };
 }
 
 /**
@@ -388,6 +390,7 @@ export interface VatDue {
   saleComplete: boolean;
   purchaseComplete: boolean;
   nextArrival: string | null;
+  nextArrivalKind: SyncKind | null;
   prepaid: boolean;
   exempt: boolean;
 }
@@ -455,7 +458,8 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     channel('business_card', card.through === through, (a) => a.card !== null),
     channel('cash_receipt_out', cashReceipts.through === through, (a) => a.cashReceiptsOut !== null),
   ];
-  const arrivals = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => arrivalOn(c.kind, m, input.today)) : [null]));
+  const arrivals = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => ({ kind: c.kind, day: arrivalOn(c.kind, m, input.today) })) : [{ kind: c.kind, day: null }]));
+  const latest = arrivals.length && arrivals.every((a) => a.day !== null) ? arrivals.sort((a, b) => a.day!.localeCompare(b.day!)).at(-1)! : null;
   return {
     half: p.half, final: p.final, corporate, from, to, through, deadline: p.deadline, sale, purchase,
     card: card.tax, cardThrough: card.through, cashReceipts: cashReceipts.tax, cashReceiptsThrough: cashReceipts.through,
@@ -463,7 +467,8 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     cashSales: cash.length ? Math.round(cash.reduce((t, c) => t + c.amount, 0) / 11) : null,
     saleComplete: saleSide.every((c) => c.have),
     purchaseComplete: purchaseSide.every((c) => c.have),
-    nextArrival: arrivals.length && arrivals.every((d) => d !== null) ? arrivals.sort().at(-1)! : null,
+    nextArrival: latest?.day ?? null,
+    nextArrivalKind: latest?.kind ?? null,
     prepaid: !corporate && through > middle,
     exempt: !!input.exempt,
   };

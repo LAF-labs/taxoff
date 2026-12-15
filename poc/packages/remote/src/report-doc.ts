@@ -85,11 +85,14 @@ export interface ReportDocVat {
   title: string;
   /** "1월 25일까지" */
   deadline: string;
+  /** 그 쪽(매출, 매입) 자료를 기간 끝까지 다 받았을 때만 금액이다. null이면 일부만 받았다 */
   sale: DocAmount;
   purchase: DocAmount;
   /** 엔진이 정한 낼 돈(음수는 돌려받을 돈). null이면 모른다. 없으면(옛 폰 사본) 매출에서 매입을 뺀 값이 0 이상일 때만 쓴다 */
   due?: DocAmount;
-  /** 세금계산서를 다 받지 못한 달("2026-10"). 매출 부가세를 모를 때 까닭 줄에 쓴다 */
+  /** 못 받은 자료가 들어오는 날 글("카드 매출은 1월 18일쯤 들어와요"). 낼 돈을 모를 때 까닭 줄로 쓴다 */
+  arrival?: string;
+  /** 세금계산서를 다 받지 못한 달("2026-10"). 낼 돈을 모를 때 arrival이 없으면 까닭 줄에 쓴다 */
   waiting?: string[];
 }
 
@@ -160,6 +163,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:700}
 .hd h2{margin:0;font-size:12px;line-height:18px;font-weight:700}
 .hd .side{color:${C.ink2}}
 .strong{font-size:14px;line-height:20px;font-weight:700}
+.strong.u{color:${C.attention}}
 .nw{white-space:nowrap}
 .sub{color:${C.ink2}}
 .total .sub,.total .strong{white-space:nowrap}
@@ -218,19 +222,18 @@ function totalCard(title: string, total: ReportDocLine, trend: string | null | u
 
 /** 부가세를 계산하지 못한 까닭 한 줄. PC 리포트 화면과 같은 글 */
 export function vatWaitingLine(waiting: readonly string[] = []): string {
-  return waiting.length ? `${waiting.map((m) => `${Number(m.slice(5, 7))}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '세금계산서 세액을 다 읽지 못했어요';
+  return waiting.length ? `${waiting.map((m) => `${Number(m.slice(5, 7))}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '홈택스에서 아직 못 받은 자료가 있어요';
 }
 
 function vatCard(v: ReportDocVat): string {
   const net = v.sale !== null && v.purchase !== null && v.sale >= v.purchase ? v.sale - v.purchase : null;
   const due = v.due === undefined ? net : v.due;
-  const row = (k: string, a: DocAmount) => (a === null ? '' : `<dt>${k}</dt><dd>${bigWon(a)}</dd>`);
-  const rows = row('매출 부가세', v.sale) + row('매입 부가세', v.purchase);
+  const row = (k: string, a: DocAmount) => `<dt>${k}</dt><dd${a === null ? ' class="u"' : ''}>${a === null ? '일부만 받았어요' : bigWon(a)}</dd>`;
   const head =
-    v.sale === null
-      ? `<div class="lines"><span class="strong">아직 계산하지 못했어요</span><span class="sub">${esc(vatWaitingLine(v.waiting))}</span></div>`
-      : `<span class="strong">${due === null ? `매출 부가세 <span class="nw">${bigWon(v.sale)}</span>` : due >= 0 ? `<span class="nw">${bigWon(due)}</span> 낼 것 같아요` : `<span class="nw">${bigWon(-due)}</span> 돌려받을 것 같아요`}</span>${meter(v.sale && due !== null ? Math.max(0, due) / v.sale : 0, tone('sale', 0))}`;
-  return card(v.title, `${head}${rows ? `<dl>${rows}</dl>` : ''}`, `<span class="side">${esc(v.deadline)}</span>`);
+    due === null
+      ? `<div class="lines"><span class="strong u">확인 못 함</span><span class="sub">${esc(v.arrival ?? vatWaitingLine(v.waiting))}</span></div>`
+      : `<span class="strong">${due >= 0 ? `<span class="nw">${bigWon(due)}</span> 낼 것 같아요` : `<span class="nw">${bigWon(-due)}</span> 돌려받을 것 같아요`}</span>${meter(v.sale ? Math.max(0, due) / v.sale : 0, tone('sale', 0))}`;
+  return card(v.title, `${head}<dl>${row('매출 부가세', v.sale)}${row('매입 부가세', v.purchase)}</dl>`, `<span class="side">${esc(v.deadline)}</span>`);
 }
 
 function niceStep(max: number): number {

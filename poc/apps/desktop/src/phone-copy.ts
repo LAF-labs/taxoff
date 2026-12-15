@@ -216,6 +216,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   const sw = (v: unknown): number | null => (!v4 ? rw(v) : Number.isSafeInteger(v) && Math.abs(v as number) <= max ? (v as number) : null);
   const year = base ?? byWindow.get(12);
   if (!year || !MONTH.test(year.month) || !DAY.test(year.today)) return null;
+  const UNKNOWN_LINE = { amount: null, partial: false };
   const line = (l: { amount: number | null; partial: boolean }): CopyLine => ({ a: l.amount === null ? null : sw(l.amount), p: !!l.partial });
   const cats = (side: Record<string, { amount: number }>): CopyBankCats => {
     const out: CopyBankCats = {};
@@ -291,7 +292,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
       ...(split && inA !== null && outA !== null ? { split: { inN: count(split.ledger.count), inA, outN: count(split.outside.count), outA } } : {}),
       ...(v2
         ? {
-            prev: { s: line(r.prev.sales), p: line(r.prev.purchase) },
+            prev: r.prev.sameDays ? { s: line(UNKNOWN_LINE), p: line(UNKNOWN_LINE) } : { s: line(r.prev.sales), p: line(r.prev.purchase) },
             ...(got !== null && left !== null && lateA !== null ? { recv: { got, left, lateN: count(r.receivable.late.count), lateA } } : {}),
           }
         : {}),
@@ -312,7 +313,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     bankTo: year.through.bank && DAY.test(year.through.bank) ? year.through.bank : null,
     hometaxTo: year.through.hometax && DAY.test(year.through.hometax) ? year.through.hometax : null,
     months, windows, balances,
-    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleAll === null ? null : sw(v.saleAll), sn: count(v.saleCount), p: v.purchaseAll === null ? null : sw(v.purchaseAll), dl: v.deadline } } : {}),
+    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleComplete ? sw(v.saleAll) : null, sn: count(v.saleCount), p: v.purchaseComplete ? sw(v.purchaseAll) : null, dl: v.deadline } } : {}),
     ...(pm.length ? { pm } : {}),
     ...(bizName ? { biz: { name: clip(bizName, 60), bizNo: biz?.bizNo ? (bizNoOf(biz.bizNo) ?? null) : null } } : {}),
   };
