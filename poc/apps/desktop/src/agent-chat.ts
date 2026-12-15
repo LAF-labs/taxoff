@@ -181,6 +181,7 @@ interface Result {
   book?: InvoiceBook;
   vat?: Record<VatField, string | number | null>;
   sources?: { list: TableSource[]; month: string; asOf: string | null };
+  rowsUnknown?: true;
   compareTo?: number | null;
   contact?: Record<ContactField, string>;
 }
@@ -391,7 +392,7 @@ export class AgentChat {
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, compareTo: call.compareTo });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: call.compareTo });
         return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
@@ -647,7 +648,7 @@ export class AgentChat {
     if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
     if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
     const rows = res && !res.cash && !res.vat ? res.rows : undefined;
-    if (!rows) return null;
+    if (!rows || (res?.rowsUnknown && (path === 'count' || path.startsWith('sum.')))) return null;
     if (path === 'count') return rows.length;
     const [pos, field] = path.split('.') as [string, string];
     if (pos === 'sum') return sumOf(rows, field as 'supply' | 'total');
