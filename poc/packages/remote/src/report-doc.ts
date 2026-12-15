@@ -87,6 +87,8 @@ export interface ReportDocVat {
   deadline: string;
   sale: DocAmount;
   purchase: DocAmount;
+  /** 엔진이 정한 낼 돈(음수는 돌려받을 돈). null이면 모른다. 없으면(옛 폰 사본) 매출에서 매입을 뺀 값이 0 이상일 때만 쓴다 */
+  due?: DocAmount;
   /** 세금계산서를 다 받지 못한 달("2026-10"). 매출 부가세를 모를 때 까닭 줄에 쓴다 */
   waiting?: string[];
 }
@@ -100,9 +102,11 @@ export interface ReportDocFonts {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const num = (n: number) => Math.round(n).toLocaleString('en-US').replace(/^-/, '−');
 const WON_UNITS: Array<[number, string]> = [[1e12, '조'], [1e8, '억'], [1e4, '만']];
-/** 화면과 같은 큰 금액 표기: 886억 5,627만 3,113원 */
+/** 화면과 같은 큰 금액 표기: 886억 5,627만 3,113원. 숫자가 아니면 빈 글 */
 export function bigWon(n: number): string {
-  let rest = Math.abs(Math.round(n));
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.round(Math.abs(n));
+  let rest = abs;
   const parts: string[] = [];
   for (const [u, name] of WON_UNITS) {
     const q = Math.floor(rest / u);
@@ -110,14 +114,15 @@ export function bigWon(n: number): string {
     rest -= q * u;
   }
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
-  return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
+  return `${n < 0 && abs ? '−' : ''}${parts.join(' ')}원`;
 }
 const won = (n: DocAmount) => (n === null ? '확인 못 함' : bigWon(n));
 const pct = (s: number) => `${Math.round(s * 100)}%`;
 /** 화면과 같은 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
 export function shortWon(v: number): string {
+  if (!Number.isFinite(v)) return '';
   const a = Math.abs(v);
-  if (a < 1e4) return `${num(v)}원`;
+  if (a < 1e4) return bigWon(v);
   const at = (i: number): [number, string] => {
     const [u, name] = WON_UNITS[i]!;
     const n = a / u;
@@ -175,7 +180,8 @@ dt.t,dd.t{color:${C.ink};font-weight:700}
 .mix{display:grid;grid-template-columns:96px 1fr;gap:16px;align-items:center}
 .ranks{display:flex;flex-direction:column;gap:8px}
 .rank{display:grid;grid-template-columns:minmax(0,1fr) auto 34px;column-gap:8px;row-gap:4px;align-items:center}
-.rank .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.e{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank .n{display:flex;gap:4px;min-width:0}
 .rank .v{font-weight:600;white-space:nowrap}
 .rank .p{color:${C.ink3};text-align:right}
 .rank .meter{grid-column:1/-1}
@@ -216,7 +222,8 @@ export function vatWaitingLine(waiting: readonly string[] = []): string {
 }
 
 function vatCard(v: ReportDocVat): string {
-  const due = v.sale !== null && v.purchase !== null ? v.sale - v.purchase : null;
+  const net = v.sale !== null && v.purchase !== null && v.sale >= v.purchase ? v.sale - v.purchase : null;
+  const due = v.due === undefined ? net : v.due;
   const row = (k: string, a: DocAmount) => (a === null ? '' : `<dt>${k}</dt><dd>${bigWon(a)}</dd>`);
   const rows = row('매출 부가세', v.sale) + row('매입 부가세', v.purchase);
   const head =
@@ -230,7 +237,7 @@ function niceStep(max: number): number {
   const raw = max / 5;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const n = raw / mag;
-  return Math.max(10_000, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag);
+  return Math.max(10_000, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 && mag >= 1e5 ? 2.5 : n <= 5 ? 5 : 10) * mag);
 }
 
 function chart(d: ReportDoc): string {
@@ -246,7 +253,7 @@ function chart(d: ReportDoc): string {
   const col = (W - AX) / Math.max(1, ms.length);
   const bw = ms.length > 8 ? 12 : 20;
   const y = (v: number) => base - (v / topV) * H;
-  const h = (v: DocAmount) => (v ? Math.max(2, (v / topV) * H) : 0);
+  const h = (v: DocAmount) => (v !== null && v > 0 ? Math.max(2, (v / topV) * H) : 0);
   // 이번 기간의 남은 달(값 없음) 앞, 마지막으로 값이 있는 달을 굵게
   const known = ms.map((m) => m.sales !== null || m.purchase !== null);
   const cur = known.lastIndexOf(true) >= 0 ? known.lastIndexOf(true) : ms.length - 1;
@@ -309,17 +316,17 @@ function whereCard(title: string, t: Tone, partners: ReportDocPartners | null, r
   ].filter(([, v]) => v > 0);
   if (!parts.length) return '';
   const sum = parts.reduce((a, [, v]) => a + v, 0);
-  const kv = parts.map(([label, v, c]) => `<dt>${dot(WHERE[t][c]!)}${esc(`${label} ${pct(v / sum)}`)}</dt><dd>${bigWon(v)}</dd>`).join('');
+  const kv = parts.map(([label, v, c]) => `<dt>${dot(WHERE[t][c]!)}<span class="e">${esc(label)}</span> <span class="nw">${pct(v / sum)}</span></dt><dd>${bigWon(v)}</dd>`).join('');
   return card(title, `<div class="mix">${ring(parts.map(([, v]) => v), t, (i) => WHERE[t][parts[i]![2]]!)}<dl>${kv}</dl></div>`);
 }
 
-function rankCard(title: string, t: Tone, r: ReportDocPartners | ReportDocRank[] | null, empty: string, label: (x: ReportDocRank) => string): string {
+function rankCard(title: string, t: Tone, r: ReportDocPartners | ReportDocRank[] | null, empty: string, label: (x: ReportDocRank) => [string, string]): string {
   if (!r) return '';
   const list = Array.isArray(r) ? r : r.rows;
   const total = Array.isArray(r) ? r.reduce((a, x) => a + x.amount, 0) : r.total;
   const share = (x: ReportDocRank) => x.share ?? (total ? x.amount / total : 0);
-  const row = (x: ReportDocRank) => `<div class="rank"><span class="n">${esc(label(x))}</span><span class="v">${bigWon(x.amount)}</span><span class="p">${pct(share(x))}</span>${meter(share(x), tone(t, 0))}</div>`;
-  const rest = !Array.isArray(r) && r.rest ? `<div class="rank"><span class="n">${esc(r.rest.name)}</span><span class="v">${bigWon(r.rest.amount)}</span><span class="p">${pct(share(r.rest))}</span>${meter(share(r.rest), tone(t, 1))}</div>` : '';
+  const row = (x: ReportDocRank) => `<div class="rank"><span class="n"><span class="e">${esc(label(x)[0])}</span> <span class="nw">${esc(label(x)[1])}</span></span><span class="v">${bigWon(x.amount)}</span><span class="p">${pct(share(x))}</span>${meter(share(x), tone(t, 0))}</div>`;
+  const rest = !Array.isArray(r) && r.rest ? `<div class="rank"><span class="n"><span class="e">${esc(r.rest.name)}</span></span><span class="v">${bigWon(r.rest.amount)}</span><span class="p">${pct(share(r.rest))}</span>${meter(share(r.rest), tone(t, 1))}</div>` : '';
   return card(title, list.length ? `<div class="ranks">${list.slice(0, 5).map(row).join('')}${rest}</div>` : `<span class="sub">${esc(empty)}</span>`);
 }
 
@@ -366,7 +373,7 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
       ? card('통장', `<dl><dt>들어온 돈</dt><dd class="u">확인 못 함</dd><dt>나간 돈</dt><dd class="u">확인 못 함</dd><dt class="t">남은 돈</dt><dd class="t u">확인 못 함</dd></dl>`)
       : card('통장', `<dl><dt>들어온 돈</dt><dd>${bigWon(d.bank.in)}</dd><dt>나간 돈</dt><dd>${bigWon(d.bank.out)}</dd><dt class="t">남은 돈</dt><dd class="t">${bigWon(d.bank.net)}</dd></dl>`);
   const pairs = [
-    `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => `${x.name} ${num(x.count)}건`)}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
+    `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => [x.name, `${num(x.count)}건`])}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
     `<div class="g2">${bankCard(d)}${d.sources ? sourceCard(d.sources) : ''}</div>`,
   ];
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(`${d.bizName} 리포트 ${d.period}`)}</title><style>${faces}${STYLE}</style></head><body><div class="page">
