@@ -96,6 +96,7 @@ const ROUTE_BUNDLE = 'chat_route_v1';
 const WORK_ACTS: ReadonlySet<string> = new Set(['task', 'followup']);
 /** 한도에 닿은 뒤 일 시키는 대화에서만 부르는 툴셋(PC 대화 에이전트, 폰 대화). 다른 대화 툴셋은 한도에서 멈춘다 */
 const WORK_TOOLSETS: ReadonlySet<string> = new Set([CHAT_AGENT.id, CHAT_PHONE.id]);
+const CHAT_SCOPE_TOOLSETS: ReadonlySet<string> = new Set([CHAT_REPLY.id, CHAT_AGENT.id, CHAT_PHONE.id, CHAT_DIGEST.id]);
 
 /** 판정 답 배열에서 act 선택 값. 꼴이 다르면 null */
 export function routeAct(answers: unknown): string | null {
@@ -432,7 +433,7 @@ export class GatewayService {
     const decision = t!.id === DECISION_PICK.id ? (b.messages.length === 1 && b.messages[0]!.content.length === 1 && b.messages[0]!.content[0]!.type === 'input_text' && !b.replay?.length ? decisionInput(b.messages[0]!.content[0]!.text) : null) : undefined;
     if (decision === null) fail('gateway.param_rejected');
     const rt = this.verifyRunToken(b.runToken, who);
-    if (who.role === 'mobile' && rt.k !== 'chat') fail('gateway.run_token_invalid');
+    if ((who.role === 'mobile' || CHAT_SCOPE_TOOLSETS.has(t!.id)) && rt.k !== 'chat') fail('gateway.run_token_invalid');
     const replay = b.replay ?? [];
     const callIds = new Set<string>();
     for (const r of replay) {
