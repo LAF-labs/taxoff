@@ -16,9 +16,7 @@ export const GATEWAY = {
   hardCapMultiplier: 2,
   safetyAfterCapPerMinute: 6,
   providerRetries: 2,
-  // 대화 호출이 상류에 쓰는 총시간: 기다리는 쪽이 먼저 떠난다(엔진 egress 20초, 데스크톱 chat_reply 12초). 호출마다 따로 센다. 실측 호출 지연 p95 3.3초(reports/chat-eval/2026-11-19-chat-ux.json)의 3배
   chatDeadlineMs: 10_000,
-  // 재시도가 끝낼 수 있는 최소 남은 시간(같은 p95를 올림). 이보다 적게 남으면 재시도하지 않는다
   chatRetryMinMs: 4_000,
   backoffBaseMs: 250,
   callRecordRetentionDays: 35,
