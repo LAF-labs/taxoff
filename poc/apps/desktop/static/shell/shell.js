@@ -1009,7 +1009,24 @@ async function send(said) {
   const me = h('div', { class: 'sx-me' }, text);
   appendThread(me, true, true);
   state.lastMe = me;
-  await ask(text, vat);
+  if (await ask(text, vat)) return;
+  unsend(me, was);
+  state.vat ??= vat;
+  if (!chat.input.value) {
+    chat.input.value = text;
+    state.composing = true;
+    autoGrow();
+    renderQuick();
+  }
+}
+
+function unsend(me, was) {
+  const stamp = me.previousElementSibling;
+  if (stamp?.classList.contains('sx-stamp')) stamp.remove();
+  if (me.classList.contains('is-joined-prev')) was.clock.el?.classList.remove('is-joined-next');
+  if (clock.el === me) Object.assign(clock, was.clock);
+  if (state.lastMe === me) state.lastMe = was.lastMe;
+  me.remove();
 }
 
 async function sendBulk(text) {
@@ -1059,24 +1076,26 @@ function reactTo(el, reaction) {
   el.append(h('span', { class: 'sx-react', role: 'img', 'aria-label': REACTION_LABEL[reaction] }, REACTION_EMOJI[reaction]));
 }
 
-async function ask(text, vat, retry = false) {
+async function ask(text, vat, retryBox = null) {
   let r;
   state.sending = true;
   const waitEl = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': PROGRESS_TEXT.thinking, 'data-agent-progress': 'thinking' }, h('i'), h('i'), h('i'));
   state.waitEl = waitEl;
   const waitTimer = setTimeout(() => waitEl.isConnected || appendThread(waitEl), 180);
   try {
-    r = await call('request.send', { text, vat, retry });
+    r = await call('request.send', { text, vat, retry: retryBox !== null });
   } catch (e) {
     toast(human(e));
-    return;
+    if (retryBox) appendThread(retryBox);
+    return retryBox !== null;
   } finally {
     clearTimeout(waitTimer);
     waitEl.remove();
     state.waitEl = null;
     state.sending = false;
   }
-  showReply(r, () => void ask(text, vat, true));
+  showReply(r, (box) => void ask(text, vat, box));
+  return true;
 }
 
 async function getDoc(name) {
@@ -1105,7 +1124,7 @@ function showReply(r, again) {
       () => {
         if (state.sending) return;
         box.remove();
-        again();
+        again(box);
       },
       'sx-btn-primary',
       { 'data-act': 'intent-retry' },
