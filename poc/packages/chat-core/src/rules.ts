@@ -26,6 +26,7 @@ export function emailFragmentRes(emails: readonly string[]): RegExp[] {
   return [...frags].sort((x, y) => y.length - x.length).map((f) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(f)}(?![A-Za-z0-9])`, 'giu'));
 }
 
+const SPACED_UNIT_HEAD = new RegExp(`(?<![가-힣\\d])(?<![${SINO}] )([십백천만억]) (?=[${SINO}]+(?:원|(?![가-힣])))`, 'gu');
 const KO_AMOUNT_SPACED = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])+${NUM_TAIL}`, 'gu');
 const KO_JO_AMOUNT = new RegExp(`(?<![가-힣])[일이삼사오육륙칠팔구십백천]+조(?: ?[${SINO}](?: ?[${SINO}])*)?${NUM_TAIL}`, 'gu');
 const JO_AMOUNT = (m: string, after: string) => {
@@ -42,6 +43,7 @@ export function chatInput(text: string): string {
   return normalizeForRedaction(text)
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(SPACED_UNIT_HEAD, '$1')
     .replace(/(?<![\d.,] ?)\d{1,3}(?: \d{3})+(?! ?\d)/gu, (v) => v.replace(/ /g, ','))
     .replace(/(?<![\d.,] ?)\d{1,4} \d{4}(?! ?\d)/gu, (v) => v.replace(/ /g, ''));
 }
