@@ -361,6 +361,11 @@ const MAINTENANCE_BUSY_RETRY_MS = 60_000;
 const MAINTENANCE_MAX_MS = 12 * 3_600_000;
 const KST_MS = 9 * 3_600_000;
 
+export const draftExtraOf = (r: RunView): DraftExtraValues => ({
+  ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
+  ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
+});
+
 export function invoiceDraftError(r: RunView, today = dayOffset(0)): string | null {
   if (!cleanItem(r.item)) return 'item_required';
   if (!(r.supply + r.tax > 0)) return 'amount_zero';
@@ -1166,7 +1171,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
-    const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item);
+    const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item, draftExtraOf(r));
     if (emailOk(r.email.value)) d.email = { value: r.email.value };
     return this.markRestarted(r, d);
   }
