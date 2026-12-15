@@ -131,11 +131,12 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
   }
 
   private async markWrong(runId: string, stepId: string): Promise<void> {
-    this.wrong++;
     this.signRetried = true;
+    const forgotten = await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).then(() => true, () => false);
+    this.wrong = forgotten ? this.wrong + 1 : MAX_WRONG;
+    if (!forgotten) this.i.journal('human.secret_forget_failed', { stepId });
     this.i.journal('human.secret_password_wrong', { stepId, wrong: this.wrong, alert: this.alert.slice(0, 80) });
     this.i.event?.({ state: 'closed', stepId, why: this.wrong >= MAX_WRONG ? 'retry_limit' : 'password_wrong' });
-    await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).catch(() => {});
     await this.i.page.dismissAlert().catch(() => {});
   }
 
