@@ -710,7 +710,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       : certPwWrongRun === r.runId
         ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
         : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
-    send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note });
+    send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
     app.focus({ steal: true });
@@ -2095,6 +2095,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.cert_name_cleared', { had: p?.certName ? 1 : 0 });
     return { set: false, owner: null };
   };
+  const useReportCert = async (certId: string | undefined, value: string) => {
+    const row = await businessRow();
+    if (!row) throw new Error('profile_missing');
+    let name: string | null = null;
+    if (certId) {
+      const c = (await onbExternal.findCerts()).find((x) => x.id === certId);
+      name = c?.usable ? (certNames.get(c.id) ?? null) : null;
+      if (!name) throw new Error('cert_unusable');
+    }
+    await saveCertMemory(value);
+    if (name && name !== row.certName) await host.rpc('profile.setCertName', { id: row.id, name });
+    log.event('main.report_cert_used', { picked: name ? 1 : 0 });
+  };
   const showRunBrowser = async (id: string) => {
     if (!runs.isActive(id)) throw new Error('not_running');
     setPanelBig(true, true);
@@ -2179,7 +2192,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
-  const certLoginReady = async () => !fixture && profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && setupMissing(profiles().business).length === 0 && chromeReady() && !securityMissing() && (await certMemory.has());
+  const myCerts = async () => {
+    const all = await onbExternal.findCerts();
+    const name = (await businessRow())?.certName ?? null;
+    return { all, mine: name ? all.filter((c) => certNames.get(c.id) === name) : all };
+  };
+  const certLogin = async (): Promise<'ready' | 'not_ready' | 'no_password' | 'cert_expired'> => {
+    if (fixture || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert || setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing()) return 'not_ready';
+    const { mine } = await myCerts();
+    if (mine.length > 0 && mine.every((c) => c.why === 'expired')) return 'cert_expired';
+    return (await certMemory.has()) ? 'ready' : 'no_password';
+  };
+  const certLoginReady = async () => (await certLogin()) === 'ready';
   reportSync = new ReportSync({
     ready: () => host.ready,
     rpc: (m, p) => host.rpc(m, p),
@@ -2200,7 +2224,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     login: async () => {
       if (fixture || profile !== 'business') return 'not_ready';
       if (profiles().business.auth === SIGN_LABEL.simple_auth) return 'simple_auth';
-      return (await certLoginReady()) ? 'ready' : 'not_ready';
+      return certLogin();
     },
     busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
@@ -2962,6 +2986,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { result: await reportSync!.start('human') };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),
+    'bank.reportCert': async () => {
+      const { all, mine } = await myCerts();
+      const cur = [...mine].sort((a, b) => Number(b.usable) - Number(a.usable) || b.expiresOn.localeCompare(a.expiresOn))[0] ?? null;
+      const view = (c: (typeof all)[number]) => ({ id: c.id, owner: c.owner, expiresOn: c.expiresOn, usable: c.usable, ...(c.why ? { why: c.why } : {}) });
+      return { cert: cur ? view(cur) : null, certs: all.map(view) };
+    },
+    'bank.reportCertUse': async (p) => {
+      needGesture(3_000);
+      await useReportCert(p.certId, p.value);
+      return {};
+    },
     'bank.reportStop': async () => {
       needGesture(3_000);
       await reportSync!.stop();

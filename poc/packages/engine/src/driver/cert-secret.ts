@@ -91,9 +91,7 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     }
     if (await this.passwordWrong(AFTER_TYPING_MS)) {
       await this.markWrong(r.runId, r.stepId);
-      const limit = this.wrong >= MAX_WRONG;
-      this.i.event?.({ state: 'closed', stepId: r.stepId, why: limit ? 'retry_limit' : 'password_wrong' });
-      return { code: limit ? 'sign.password_retry_limit' : 'sign.password_wrong' };
+      return { code: this.wrong >= MAX_WRONG ? 'sign.password_retry_limit' : 'sign.password_wrong' };
     }
     this.i.event?.({ state: 'closed', stepId: r.stepId, why: 'done' });
     return 'done';
@@ -131,6 +129,7 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     this.wrong++;
     this.signRetried = true;
     this.i.journal('human.secret_password_wrong', { stepId, wrong: this.wrong });
+    this.i.event?.({ state: 'closed', stepId, why: this.wrong >= MAX_WRONG ? 'retry_limit' : 'password_wrong' });
     await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).catch(() => {});
     await this.i.page.dismissAlert().catch(() => {});
   }

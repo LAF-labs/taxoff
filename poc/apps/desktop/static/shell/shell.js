@@ -818,6 +818,10 @@ async function loadOlder() {
 }
 
 function onSecretAsk(ev) {
+  if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
+    if (ev.state === 'open' && state.view !== 'report') void go('report');
+    return reportUi.onSecret(ev);
+  }
   const card = () => document.querySelector(`[data-secret-ask="${CSS.escape(ev.reqId)}"]`);
   if (ev.state !== 'open') {
     const c = card();
