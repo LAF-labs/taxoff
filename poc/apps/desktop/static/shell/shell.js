@@ -96,7 +96,7 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 2400);
 }
-const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (Error: )?/, '');
+const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (\w*Error: )?/, '');
 const COMMON_ERR = {
   gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
@@ -2503,7 +2503,7 @@ async function passStart() {
     state.account = r.account;
     state.lock = r.lock;
     if (r.result === 'wipe_ask') state.wipe = { at: 'warn', busy: false, error: null };
-    else if (r.result === 'failed') state.passError = 'account.pass_failed';
+    else if (r.result === 'failed') state.passError = r.account?.error ?? 'account.pass_failed';
     else if (r.result === 'signed_in') state.login = null;
   } catch (err) {
     state.passError = errText(err);
