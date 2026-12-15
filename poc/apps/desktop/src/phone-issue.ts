@@ -130,14 +130,12 @@ export class CmdLog {
     return (await this.#load()).find((x) => x.cmdId === cmdId)?.runId ?? null;
   }
   async put(cmdId: string, runId: string, at: number): Promise<void> {
-    const rows = await this.#load();
-    rows.push({ cmdId, runId, at });
-    if (rows.length > CMD_KEEP) rows.splice(0, rows.length - CMD_KEEP);
-    const snapshot = JSON.stringify({ v: 1, cmds: rows });
     const run = async () => {
+      const next = [...(await this.#load()), { cmdId, runId, at }].slice(-CMD_KEEP);
       const tmp = `${this.#file}.tmp`;
-      await fs.writeFile(tmp, snapshot, { mode: 0o600 });
+      await fs.writeFile(tmp, JSON.stringify({ v: 1, cmds: next }), { mode: 0o600 });
       await fs.rename(tmp, this.#file);
+      this.#rows = Promise.resolve(next);
     };
     this.#write = this.#write.then(run, run);
     await this.#write;
