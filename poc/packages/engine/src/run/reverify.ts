@@ -3,7 +3,7 @@ import type { EventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { stringPattern } from '../core/conds.ts';
 import { normalizeName } from '../core/constants.ts';
-import { systemClock } from '../core/page.ts';
+import { systemClock, type PageReader } from '../core/page.ts';
 import { domValue } from '../core/readback.ts';
 import { resolveTarget } from '../core/resolve.ts';
 import { newScope } from '../core/scope.ts';
@@ -67,16 +67,23 @@ function wantOf(i: ReverifyInput, row: LedgerRow): Want | null {
   return match ? { step, match } : null;
 }
 
-async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promise<boolean | null> {
+export async function portalLoggedIn(reader: PageReader, dict: SelectorDict, strings: Strings): Promise<boolean | null> {
   const re = stringPattern(strings, LOGIN_PROBE.pattern);
   const entry = dict.entries[LOGIN_PROBE.target];
-  if (!re || !entry || page.isClosed()) return null;
-  const reader = new PlaywrightPageReader(page);
+  if (!re || !entry) return null;
   try {
     const r = await resolveTarget(reader, dict, LOGIN_PROBE.target);
     return r.ok ? re.test(normalizeName(await domValue(reader, entry, r.t.el))) : null;
   } catch {
     return null;
+  }
+}
+
+async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promise<boolean | null> {
+  if (page.isClosed()) return null;
+  const reader = new PlaywrightPageReader(page);
+  try {
+    return await portalLoggedIn(reader, dict, strings);
   } finally {
     await reader.release().catch(() => {});
   }

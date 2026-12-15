@@ -88,13 +88,14 @@ export async function reenterCheckpoint(cp: StepOf<'checkpoint'>, probe: Reentry
   tokens.discardAll('checkpoint_return');
   if (cp.sessionRequired && cp.name !== 'session' && !(await probe.loggedIn())) return 'escalate_session';
   const mode = cp.reentry ?? 'reuse';
+  const unresumable = async (): Promise<ReentryOutcome> => (cp.sessionRequired && cp.name !== 'session' && !(await probe.loggedIn()) ? 'escalate_session' : 'handoff');
   if (mode === 'reload') {
     if (!cp.url) return 'handoff';
     await probe.navigate(cp.url);
-    return (await probe.expect()) ? 'resumed' : 'handoff';
+    return (await probe.expect()) ? 'resumed' : unresumable();
   }
   if (await probe.expect()) return 'resumed';
   if (!cp.url) return 'handoff';
   await probe.navigate(cp.url);
-  return (await probe.expect()) ? 'resumed' : 'handoff';
+  return (await probe.expect()) ? 'resumed' : unresumable();
 }
