@@ -70,6 +70,19 @@ export const EXCLUDE = [
   '!build/**',
   '!pnpm-lock.yaml',
   '!pnpm-workspace.yaml',
+  '!**/*.{mts,cts}',
+  '!node_modules/tesseract.js-core/!(package.json|tesseract-core-*lstm.wasm.js)',
+  '!node_modules/pdfjs-dist/{legacy,web,image_decoders,iccs}/**',
+  '!node_modules/pdfjs-dist/build/{pdf.mjs,pdf.worker.mjs,pdf.sandbox.mjs,pdf.sandbox.min.mjs}',
+  '!node_modules/pdfjs-dist/wasm/quickjs-eval.*',
+  '!node_modules/{zlibjs,idb-keyval,bmp-js,is-url,node-fetch,opencollective-postinstall,regenerator-runtime,wasm-feature-detect,whatwg-url,tr46,webidl-conversions,node-addon-api}/**',
+  '!node_modules/tesseract.js/src/**',
+  '!node_modules/playwright-core/lib/vite/**',
+  '!node_modules/xml2js/lib/xml2js.bc.js',
+  '!node_modules/@zip.js/zip.js/dist/*.js',
+  '!node_modules/@zip.js/zip.js/{index.cjs,index-native.cjs,index.min.js,index-native.min.js}',
+  '!e2e-dist/**',
+  '!scripts/**',
 ];
 
 export function makeConfig({ identity, version, buildDir, outDir, signing, icon, target = { os: 'win32', cpus: ['x64'], arch: 'x64' } }) {

@@ -13,6 +13,8 @@ export type SyncKind = (typeof SYNC_KINDS)[number];
 export const SYNC_AGAIN_MS = 6 * 3_600_000;
 const FIRST_MONTHS = 12;
 const CHUNK_MONTHS = 3;
+const INVOICE_LOOKBACK_MONTHS = 3;
+const INVOICE_REREAD_DAYS = 7;
 
 export interface SyncRecord {
   kind: HometaxKind;
@@ -79,6 +81,12 @@ function finalThrough(kind: HometaxKind, today: string): string {
   return addDays(addMonths(monthStart(today), Number(today.slice(8, 10)) >= 11 ? 0 : -1), -1);
 }
 
+function freshThrough(kind: HometaxKind, finishedAt: string, today: string): string {
+  if (kind !== 'sale_invoice' && kind !== 'purchase_invoice') return today;
+  if (kstDayOf(finishedAt) > addDays(today, -INVOICE_REREAD_DAYS)) return today;
+  return addDays(monthStart(addMonths(today, -INVOICE_LOOKBACK_MONTHS)), -1);
+}
+
 /** 받을 차례인가: 앱을 켠 뒤 첫 잠금 풀기이거나, 마지막 성공에서 6시간이 지났을 때 */
 export function syncDue(records: readonly SyncRecord[], nowMs: number, firstUnlock: boolean): boolean {
   if (firstUnlock) return true;
@@ -105,7 +113,7 @@ const UNIT_MONTHS = { month: 1, quarter: 3 } as const;
 /**
  * 받을 구간들. 맨 끝에 홈택스 거래처 관리 목록을 오늘 하루 구간으로 한 번 받는다(기간 없는 목록이라 받기 기록과 덮음이 없다).
  * 지난 12개월에서 성공한 받기가 더 바뀌지 않는 자료로 덮지 못한 날(finalThrough 밖)을 모두 화면 단위로 잘라 이른 날부터 받는다.
- * 실패한 구간과 덜 들어온 달, 분기, 아직 늦은 발급이 들어올 수 있는 달의 세금계산서는 덮음으로 치지 않으니 뒤 구간이 성공했어도 다음 받기가 다시 받는다(ADR-072 결정 3).
+ * 실패한 구간과 덜 들어온 달, 분기, 아직 늦은 발급이 들어올 수 있는 달의 세금계산서, 일주일 넘게 다시 읽지 않은 지난 3개월의 세금계산서(수정세금계산서는 당초 작성일자로 나중에 발급된다)는 덮음으로 치지 않으니 뒤 구간이 성공했어도 다음 받기가 다시 받는다(ADR-072 결정 3).
  */
 export function syncPlan(records: readonly SyncRecord[], today: string): SyncStep[] {
   const out: SyncStep[] = [];
@@ -113,7 +121,7 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
   for (const kind of SYNC_KINDS) {
     const covered = records
       .filter((r) => r.kind === kind && r.code === null)
-      .map((r) => ({ from: r.from, to: min(r.to, finalThrough(kind, kstDayOf(r.finishedAt))) }))
+      .map((r) => ({ from: r.from, to: min(min(r.to, finalThrough(kind, kstDayOf(r.finishedAt))), freshThrough(kind, r.finishedAt, today)) }))
       .filter((c) => c.from <= c.to);
     const unit = SYNC_UNIT[kind];
     const starts = new Set<string>();

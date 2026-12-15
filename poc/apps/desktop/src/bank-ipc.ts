@@ -29,6 +29,7 @@ export const BANK_SHELL_METHODS = {
   'bank.cancelStatement': {},
   'bank.pickInvoices': {},
   'bank.accept': { txnId: ID, ids: { t: 'string', max: 1400, required: true }, closeFee: { t: 'boolean' } },
+  'bank.acceptMany': { items: { t: 'string', max: 90000, required: true } },
   'bank.attach': { txnId: ID, receivableId: ID },
   'bank.detach': { allocId: ID },
   'bank.reject': { txnId: ID, receivableId: ID },

@@ -227,13 +227,14 @@ export class ReportSync {
       kinds: kinds.map((kind) => ({ kind, done: steps.slice(0, done).filter((x) => x.kind === kind).length, total: steps.filter((x) => x.kind === kind).length })),
     });
     let off = () => {};
+    let cap: ReturnType<typeof setTimeout> | undefined;
     let handedOff = '';
     try {
       // unlock 실행은 금고가 풀기 뒤 120초 안, 풀기 한 번에 한 번만 연다(unlock_expired면 이번 풀기로는 받지 않는다)
       await o.control('run.begin', why === 'unlock' ? { runId, trigger: 'unlock', playbook: REPORT_PLAYBOOK } : { runId, trigger: 'local' });
       let capped = false;
       const ended = new Promise<{ status?: string; code?: string }>((resolve) => {
-        const cap = setTimeout(() => {
+        cap = setTimeout(() => {
           capped = true;
           void o.rpc('run.stop', { runId }).catch(() => {});
         }, REPORT_RUN_CAP_MS);
@@ -268,6 +269,7 @@ export class ReportSync {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
     } finally {
       off();
+      clearTimeout(cap);
       this.#report(null);
       await o.control('run.end', { runId }).catch(() => {});
     }

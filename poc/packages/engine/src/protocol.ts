@@ -149,7 +149,7 @@ export const BANK_READ_QUERIES = ['db.query.bank.accounts', 'db.query.bank.overv
 export const BANK_COMMANDS = [
   'bank.consent', 'bank.addAccount', 'bank.updateAccount', 'bank.deleteAccount', 'bank.revealAccount', 'bank.setLink', 'bank.refresh', 'bank.autoRefresh',
   'bank.importTxns', 'bank.importInvoices', 'bank.hometaxSync', 'bank.rematch',
-  'bank.accept', 'bank.attach', 'bank.detach', 'bank.reject', 'bank.markReceived', 'bank.closeFee', 'bank.ignoreTxn', 'bank.assignTxn', 'bank.setPromised', 'bank.exclude', 'bank.undo',
+  'bank.accept', 'bank.acceptMany', 'bank.attach', 'bank.detach', 'bank.reject', 'bank.markReceived', 'bank.closeFee', 'bank.ignoreTxn', 'bank.assignTxn', 'bank.setPromised', 'bank.exclude', 'bank.undo',
   'bank.addCpAccount', 'bank.deleteCpAccount', 'bank.revealCpAccount', 'bank.addAlias', 'bank.deleteAlias', 'bank.setPayTerms', 'bank.setDefaultTerms', 'bank.categorize',
 ] as const;
 /** 폰에 보낼 보관함 목록(ADR-070). main의 doc-push.ts만 부른다(렌더러에 열지 않는다). */

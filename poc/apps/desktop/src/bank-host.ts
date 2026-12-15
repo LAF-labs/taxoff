@@ -339,7 +339,16 @@ export function bankShellHandlers(b: BankHost, after: () => void): Handlers {
     'bank.previewStatement': (p) => b.previewStatement(p.token, p.columns),
     'bank.commitStatement': (p) => changed(b.commitStatement(p.token, p.accountId, p.columns)),
     'bank.cancelStatement': () => b.cancelStatement(),
-    'bank.accept': (p) => changed(b.call('bank.accept', { txnId: p.txnId, receivableIds: p.ids.split(',').filter(Boolean).slice(0, 10), closeFee: p.closeFee === true })),
+    'bank.accept': (p) => changed(b.call('bank.accept', { txnId: p.txnId, receivableIds: p.ids.split(',').filter(Boolean), closeFee: p.closeFee === true })),
+    'bank.acceptMany': (p) =>
+      changed(
+        b.call('bank.acceptMany', {
+          items: p.items.split(';').filter(Boolean).map((x) => {
+            const [txnId, ids = '', fee] = x.split('>');
+            return { txnId, receivableIds: ids.split(',').filter(Boolean), closeFee: fee === '1' };
+          }),
+        }),
+      ),
     'bank.attach': (p) => changed(b.call('bank.attach', { txnId: p.txnId, receivableId: p.receivableId })),
     'bank.detach': (p) => changed(b.call('bank.detach', { allocId: p.allocId })),
     'bank.reject': (p) => changed(b.call('bank.reject', { txnId: p.txnId, receivableId: p.receivableId })),

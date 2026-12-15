@@ -41,10 +41,19 @@ export function checkIdentity(v: unknown): RemoteIdentity | null {
   return i as RemoteIdentity;
 }
 
+interface PendingEnroll {
+  accountId: string;
+  deviceId: string;
+  Sd: string;
+  Vd: string;
+}
+
 export class RemoteIdentityFile {
   readonly file: string;
+  readonly pendingFile: string;
   constructor(dir: string) {
     this.file = path.join(dir, 'remote-identity.json');
+    this.pendingFile = path.join(dir, 'remote-enroll-pending.json');
   }
   async load(): Promise<RemoteIdentity | null> {
     let raw: string;
@@ -66,6 +75,22 @@ export class RemoteIdentityFile {
   }
   async clear(): Promise<void> {
     await fs.rm(this.file, { force: true });
+  }
+  async loadPending(): Promise<PendingEnroll | null> {
+    try {
+      const p = JSON.parse(await fs.readFile(this.pendingFile, 'utf8')) as Partial<PendingEnroll> | null;
+      return p && typeof p.accountId === 'string' && typeof p.deviceId === 'string' && UUID4.test(p.deviceId) && typeof p.Sd === 'string' && typeof p.Vd === 'string' ? (p as PendingEnroll) : null;
+    } catch {
+      return null;
+    }
+  }
+  async savePending(p: PendingEnroll): Promise<void> {
+    const tmp = `${this.pendingFile}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(p), { mode: 0o600 });
+    await fs.rename(tmp, this.pendingFile);
+  }
+  async clearPending(): Promise<void> {
+    await fs.rm(this.pendingFile, { force: true });
   }
 }
 
@@ -144,7 +169,7 @@ export class DesktopAccount {
     this.#error = null;
     await this.#run(async () => {
       try {
-        const id = await this.#enroll(client, session, accountId, bound ?? randomUUID());
+        const id = await this.#enroll(client, session, accountId, bound);
         if (id) {
           this.#id = id;
           this.#log('main.account_enroll', { result: 'ok' });
@@ -193,13 +218,22 @@ export class DesktopAccount {
     }
   }
 
-  async #enroll(client: AccountClient, session: string, accountId: string, deviceId: string): Promise<RemoteIdentity> {
+  async #enroll(client: AccountClient, session: string, accountId: string, bound: string | null): Promise<RemoteIdentity> {
     const k = await this.#o.keys();
     const Sd = b64(k.noise.publicKey);
     const Vd = b64(k.vd.publicKey);
-    await client.enrollDesktop(session, { deviceId, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40), Sx: Sd, Vx: Vd });
+    const prev = await this.#o.identity.loadPending();
+    const deviceId = bound ?? (prev && prev.accountId === accountId && prev.Sd === Sd && prev.Vd === Vd ? prev.deviceId : randomUUID());
+    await this.#o.identity.savePending({ accountId, deviceId, Sd, Vd });
+    try {
+      await client.enrollDesktop(session, { deviceId, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40), Sx: Sd, Vx: Vd });
+    } catch (e) {
+      if (codeOf(e) === 'request.param_rejected') await this.#o.identity.clearPending();
+      throw e;
+    }
     const id: RemoteIdentity = { v: 2, accountId, deviceId, Sd, Vd, enrolledAt: this.#now(), desktops: 1, phones: 0 };
     await this.#o.identity.save(id);
+    await this.#o.identity.clearPending();
     return id;
   }
 }
