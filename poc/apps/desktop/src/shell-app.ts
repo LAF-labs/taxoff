@@ -2095,6 +2095,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.cert_name_cleared', { had: p?.certName ? 1 : 0 });
     return { set: false, owner: null };
   };
+  const useReportCert = async (certId: string | undefined, value: string) => {
+    const row = await businessRow();
+    if (!row) throw new Error('profile_missing');
+    let name: string | null = null;
+    if (certId) {
+      const c = (await onbExternal.findCerts()).find((x) => x.id === certId);
+      name = c?.usable ? (certNames.get(c.id) ?? null) : null;
+      if (!name) throw new Error('cert_unusable');
+    }
+    await saveCertMemory(value);
+    if (name && name !== row.certName) await host.rpc('profile.setCertName', { id: row.id, name });
+    log.event('main.report_cert_used', { picked: name ? 1 : 0 });
+  };
   const showRunBrowser = async (id: string) => {
     if (!runs.isActive(id)) throw new Error('not_running');
     setPanelBig(true, true);
@@ -2981,17 +2994,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'bank.reportCertUse': async (p) => {
       needGesture(3_000);
-      const row = await businessRow();
-      if (!row) throw new Error('profile_missing');
-      let name: string | null = null;
-      if (p.certId) {
-        const c = (await onbExternal.findCerts()).find((x) => x.id === p.certId);
-        name = c?.usable ? (certNames.get(c.id) ?? null) : null;
-        if (!name) throw new Error('cert_unusable');
-      }
-      await saveCertMemory(p.value);
-      if (name && name !== row.certName) await host.rpc('profile.setCertName', { id: row.id, name });
-      log.event('main.report_cert_used', { picked: name ? 1 : 0 });
+      await useReportCert(p.certId, p.value);
       return {};
     },
     'bank.reportStop': async () => {
