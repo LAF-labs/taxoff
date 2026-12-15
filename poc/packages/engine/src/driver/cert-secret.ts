@@ -125,7 +125,7 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
   }
 
   async afterSignConfirm(r: { runId: string; stepId: string; done?: () => boolean }): Promise<'ok' | 'wrong'> {
-    if (await this.passwordWrong(undefined, r.done)) {
+    if (await this.passwordWrong(undefined, async () => r.done?.() === true || (await this.i.page.certFrame().catch(() => true)) === false)) {
       await this.markWrong(r.runId, r.stepId);
       return 'wrong';
     }
@@ -163,12 +163,12 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     return 'open';
   }
 
-  private async passwordWrong(settleMs = this.i.settleMs ?? 3_000, done?: () => boolean): Promise<boolean> {
+  private async passwordWrong(settleMs = this.i.settleMs ?? 3_000, settled?: () => Promise<boolean>): Promise<boolean> {
     const until = Date.now() + settleMs;
     const sleep = this.i.sleep ?? defaultSleep;
     do {
       if (await this.wrongShown()) return true;
-      if (this.i.signal?.aborted || done?.()) return false;
+      if (this.i.signal?.aborted || (await settled?.())) return false;
       await sleep(250);
     } while (Date.now() < until);
     return false;
