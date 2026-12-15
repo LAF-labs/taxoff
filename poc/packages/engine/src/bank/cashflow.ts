@@ -472,12 +472,12 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   const in30 = addDays(today, 30);
   const next30 = { payOut: 0, payOverdue: 0, payIn: 0, noDuePay: 0, noDueRecv: 0 };
   for (const v of live) {
-    if (!open(v) && v.state !== 'unknown') continue;
+    if (!open(v)) continue;
     if (v.kind === 'purchase') {
       if (!v.dueOn) next30.noDuePay++;
       else if (v.dueOn < today) next30.payOverdue += v.remaining;
       else if (v.dueOn <= in30) next30.payOut += v.remaining;
-    } else if (open(v)) {
+    } else {
       if (!v.dueOn) next30.noDueRecv++;
       else if (v.dueOn >= today && v.dueOn <= in30) next30.payIn += v.remaining;
     }
