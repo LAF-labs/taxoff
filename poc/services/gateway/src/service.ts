@@ -231,9 +231,9 @@ export class GatewayService {
   }
 
   /** 대화 범위 호출의 주간 한도. pass면 한도를 넘어도 보낸다(판정, 일 시키는 대화의 에이전트 턴) */
-  async weeklyCheck(who: Who, pass = false): Promise<void> {
+  async weeklyCheck(who: Who, pass?: () => Promise<boolean>): Promise<void> {
     const { spent, budget, resetAt } = await this.weekSpent(who.acc);
-    if (spent < budget || pass) return;
+    if (spent < budget || (pass && (await pass()))) return;
     this.event('weekly_limit');
     fail('gateway.weekly_limit', { retryAfterSec: Math.max(1, Math.ceil((resetAt - this.now()) / 1000)) });
   }
@@ -453,7 +453,7 @@ export class GatewayService {
     }
     if ((await this.tokensThisMonth(who.acc)) >= (this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault)) fail('gateway.quota_exceeded');
     const agent = (AGENT_TOOLSETS as readonly string[]).includes(t!.id);
-    if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) && (await this.workPass(rt.sh)));
+    if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) ? () => this.workPass(rt.sh) : undefined);
     await this.consume(rt.sh, rt.k, agent ? 'agent' : replay.length ? 'l2_turn' : 'l2_new', t!.maxTurns);
     const input: unknown[] = [...b.messages, ...replay.map((r) => ('item' in r ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
     const started = this.now();
