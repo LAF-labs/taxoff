@@ -73,7 +73,14 @@ const runWipes = async (log: FileEventLog): Promise<void> => {
       log.event('main.profile_wipe_failed', { what: w.what, error: r.error });
       continue;
     }
-    if (w.what === 'folder') finishWipe(base, w.root);
+    if (w.what === 'folder') {
+      try {
+        finishWipe(base, w.root);
+      } catch (e) {
+        log.event('main.profile_wipe_failed', { what: w.what, error: (e as NodeJS.ErrnoException).code ?? 'unknown' });
+        continue;
+      }
+    }
     if (w.what === 'folder' || r.items > 0) log.event('main.profile_wiped', { what: w.what, items: r.items });
   }
 };
