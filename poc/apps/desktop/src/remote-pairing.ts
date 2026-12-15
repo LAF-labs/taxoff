@@ -105,10 +105,10 @@ export class PairingHost {
       this.#log('main.pair', { step: 'qr' });
       this.#timer = setTimeout(() => this.#expire(gen), Math.max(0, expiresAt - this.#now()));
       this.#timer.unref?.();
-      void p.run(link).then(() => {
-        if (gen !== this.#gen) return;
-        if (p.state === 'awaiting_sas') this.#set({ step: 'awaiting_sas', qr: null, phoneName: p.phoneName, triesLeft: SAS_MAX_TRIES, error: null });
-        else this.#fail('pair.handshake');
+      void p.run(link).then((end) => {
+        if (gen !== this.#gen || this.#view.step !== 'waiting_phone') return;
+        if (end === 'awaiting_sas') this.#set({ step: 'awaiting_sas', qr: null, phoneName: p.phoneName, triesLeft: SAS_MAX_TRIES, error: null });
+        else this.#fail(end === 'no_phone' ? 'pair.expired' : 'pair.handshake');
       });
     } catch (e) {
       if (gen === this.#gen) this.#fail(codeOf(e, 'pair.open_failed'));
