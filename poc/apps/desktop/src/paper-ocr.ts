@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { retryingOnWindows } from '@sax/platform';
 import { parsePaperInvoice, toRows, type OcrBox, type PaperRead } from '@sax/remote';
 
 /**
@@ -163,10 +163,11 @@ export function boxesFromOs(out: string, width: number, height: number): OcrBox[
 }
 
 /** OS 글자 읽기. 이 OS에 없거나(리눅스), 한국어가 없거나, 실패하면 null */
-export async function osOcr(raster: { width: number; height: number; rgb: Uint8Array }, o: { platform?: NodeJS.Platform; log?: Log } = {}): Promise<{ engine: PaperEngine; boxes: OcrBox[] } | null> {
+export async function osOcr(raster: { width: number; height: number; rgb: Uint8Array }, o: { dir: string; platform?: NodeJS.Platform; log?: Log }): Promise<{ engine: PaperEngine; boxes: OcrBox[] } | null> {
   const platform = o.platform ?? process.platform;
   if (platform !== 'darwin' && platform !== 'win32') return null;
-  const file = path.join(os.tmpdir(), `sax-paper-${randomBytes(8).toString('hex')}.bmp`);
+  const file = path.join(o.dir, `sax-paper-${randomBytes(8).toString('hex')}.bmp`);
+  await fs.mkdir(o.dir, { recursive: true, mode: 0o700 });
   await fs.writeFile(file, bmp(raster.rgb, raster.width, raster.height), { mode: 0o600 });
   try {
     const out = platform === 'darwin'
@@ -183,17 +184,17 @@ export async function osOcr(raster: { width: number; height: number; rgb: Uint8A
     o.log?.('paper.os_ocr_failed', { platform, error: ((e as NodeJS.ErrnoException).code ?? (e as Error).name ?? 'error').toString().slice(0, 40), killed: (e as { killed?: boolean }).killed === true });
     return null;
   } finally {
-    await fs.rm(file, { force: true });
+    await retryingOnWindows(() => fs.rm(file, { force: true })).catch((e: NodeJS.ErrnoException) => o.log?.('paper.os_ocr_cleanup_failed', { platform, error: String(e.code ?? 'error').slice(0, 40) }));
   }
 }
 
-export async function osOcrText(bytes: Uint8Array, kind: 'image' | 'pdf', o: { sandbox: Pick<PaperSandbox, 'raster'>; platform?: NodeJS.Platform; log?: Log }): Promise<string | null> {
+export async function osOcrText(bytes: Uint8Array, kind: 'image' | 'pdf', o: { sandbox: Pick<PaperSandbox, 'raster'>; dir: string; platform?: NodeJS.Platform; log?: Log }): Promise<string | null> {
   const got = await osOcr(await o.sandbox.raster(bytes, kind), o);
   return got ? toRows(got.boxes).map((r) => r.text).join('\n') : null;
 }
 
 /** 종이 계산서 파일(jpg, png, pdf) → 칸 후보. 원본은 샌드박스만 연다 */
-export async function readPaper(bytes: Uint8Array, format: 'jpg' | 'png' | 'pdf', o: { sandbox: PaperSandbox; today?: Date; platform?: NodeJS.Platform; log?: Log }): Promise<PaperOcrResult> {
+export async function readPaper(bytes: Uint8Array, format: 'jpg' | 'png' | 'pdf', o: { sandbox: PaperSandbox; dir: string; today?: Date; platform?: NodeJS.Platform; log?: Log }): Promise<PaperOcrResult> {
   const t0 = Date.now();
   const kind = format === 'pdf' ? 'pdf' : 'image';
   const raster = await o.sandbox.raster(bytes, kind);

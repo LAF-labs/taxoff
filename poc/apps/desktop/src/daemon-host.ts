@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { retryingOnWindowsSync } from '@sax/platform';
 import path from 'node:path';
 import { DaemonScheduler, emptyDaemonState, notificationText, type DaemonClock, type DaemonNotification, type DaemonSnapshot, type DaemonState, type DaemonStateStore, type TickResult, type TimerPort } from '@sax/daemon';
 
@@ -28,7 +29,7 @@ export class FileDaemonStateStore implements DaemonStateStore {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(s));
-    fs.renameSync(tmp, this.file);
+    retryingOnWindowsSync(() => fs.renameSync(tmp, this.file));
   }
 }
 

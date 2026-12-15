@@ -15,5 +15,5 @@
   "exclude": [
     "src/**/*.test.ts"
   ],
-  "references": [{ "path": "../chat-core" }]
+  "references": [{ "path": "../chat-core" }, { "path": "../platform" }]
 }

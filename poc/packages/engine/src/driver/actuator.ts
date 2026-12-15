@@ -1,4 +1,4 @@
-import type { ElementHandle, Page } from 'playwright-core';
+import type { ElementHandle, Frame, Page } from 'playwright-core';
 import type { ActResult, Actuator, Resolved } from '../core/page.ts';
 import type { PressStep } from '../core/types.ts';
 import type { PlaywrightPageReader } from './reader.ts';
@@ -257,18 +257,23 @@ export class PlaywrightActuator implements Actuator {
   }
 
   private navs = 0;
-  private hooked = false;
+  private onNavigated: ((f: Frame) => void) | null = null;
   private lastClick: { el: unknown; why: string } | null = null;
 
   private navCount(): number {
-    if (!this.hooked) {
-      this.hooked = true;
+    if (!this.onNavigated) {
       const main = this.i.page.mainFrame();
-      this.i.page.on('framenavigated', (f) => {
+      this.onNavigated = (f) => {
         if (f === main) this.navs++;
-      });
+      };
+      this.i.page.on('framenavigated', this.onNavigated);
     }
     return this.navs;
+  }
+
+  dispose(): void {
+    if (this.onNavigated) this.i.page.off('framenavigated', this.onNavigated);
+    this.onNavigated = null;
   }
 
   private async fail(op: string, e: unknown, el?: unknown): Promise<ActResult> {

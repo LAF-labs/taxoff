@@ -10,7 +10,7 @@ import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type RelayClient } from '@sax/remote';
-import { admission, appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
+import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
@@ -1290,7 +1290,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let onbShow = true;
   const onbStore = new EngineOnboardingStore((m, p) => host.rpc(m, p));
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
-  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, log: (n, d) => log.event(n, d) });
+  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
     pdfText: async (b, o) => (o.forceOcr ? ((await certOsText(b, 'pdf')) ?? (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: true })).text) : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
@@ -1563,6 +1563,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return 'wipe_ask';
     }
     if (lockHost.locked) {
+      if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId, (await lockHost.binding()).pc));
       if (!account.device() || !(await lockHost.openByPass(c.session))) return 'failed';
       setProfileOwner(dataRoot, { accountId: c.accountId });
       return 'opened';
@@ -1576,10 +1577,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const p = opts.profiles;
     if (!p) throw new Error('profile_switch_unavailable');
     if (runs.anyActive()) throw new Error('run_active');
-    const leave = account.device() ? devicesOf().leave().catch(() => log.event('main.profile_wipe', { step: 'leave', result: 'error' })) : null;
-    await leave;
-    const next = startOver(p.base, dataRoot);
+    const next = newProfile(p.base);
     await passFile(next).save(c);
+    startOver(p.base, dataRoot, next);
+    if (account.device()) await devicesOf().leave().catch(() => log.event('main.profile_wipe', { step: 'leave', result: 'error' }));
     log.event('main.profile_wipe', { step: 'start_over', result: 'ok' });
     p.relaunch();
   };
@@ -2012,6 +2013,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const paper = packPaper({
     rpc: (m, p) => host.rpc(m, p),
     sandbox: paperSandbox,
+    dir: openDir,
     profileId: packProfile,
     myBizNo: () => profiles().business.bizNo || null,
     read: async (id) => (await docBytes(id)).bytes,

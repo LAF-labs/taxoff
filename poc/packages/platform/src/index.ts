@@ -7,3 +7,4 @@ export * from './port.ts';
 export * from './profiles.ts';
 export * from './safe-read.ts';
 export * from './simple-auth.ts';
+export * from './windows-retry.ts';

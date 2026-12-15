@@ -438,7 +438,7 @@ export function withH01Login(f: PackageFiles): PackageFiles {
   pb.closeLayers = { targets: h.closeLayers.targets, until: 's12' };
   const sel = f.selectors as unknown as { entries: Record<string, SelectorEntry> };
   for (const k of OLD_LOGIN_KEYS) delete sel.entries[k];
-  sel.entries = { ...h.entries, ...sel.entries, 'hometax.page.root': { ...pageEntries()['hometax.page.root']!.entry, candidates: pageEntries()['hometax.page.root']!.entry.candidates!, frame: 'main', lastVerified: VERIFIED } as SelectorEntry };
+  sel.entries = { ...sel.entries, ...h.entries, 'hometax.page.root': { ...pageEntries()['hometax.page.root']!.entry, candidates: pageEntries()['hometax.page.root']!.entry.candidates!, frame: 'main', lastVerified: VERIFIED } as SelectorEntry };
   const st = f.strings as Record<string, string>;
   delete st['captcha.prompt'];
   Object.assign(st, h.strings);

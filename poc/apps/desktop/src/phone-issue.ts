@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
@@ -123,7 +124,7 @@ export class CmdLog {
     const run = async () => {
       const tmp = `${this.#file}.tmp`;
       await fs.writeFile(tmp, snapshot, { mode: 0o600 });
-      await fs.rename(tmp, this.#file);
+      await retryingOnWindows(() => fs.rename(tmp, this.#file));
     };
     this.#write = this.#write.then(run, run);
     await this.#write;
