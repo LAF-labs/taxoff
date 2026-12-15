@@ -109,7 +109,7 @@ export async function openXfer(outer: unknown, o: { hpkeOpen: HpkeOpenFn; pairId
     const padded = await o.hpkeOpen({ enc, ct: fromB64(e.ct), info: INFO, aad: aadOf(o.mbxEpoch) });
     const pt = unpadEnv(padded);
     if (!pt) return null;
-    const m = decodeCbor(pt, { maxBytes: pt.length, maxItems: 256 }) as { xfer?: CborValue; sig?: CborValue };
+    const m = decodeCbor(pt, { maxBytes: pt.length, maxItems: pt.length }) as { xfer?: CborValue; sig?: CborValue };
     if (!m || typeof m !== 'object' || Object.keys(m).sort().join() !== 'sig,xfer' || !(m.sig instanceof Uint8Array)) return null;
     const msg = encodeCbor(m.xfer!);
     if (!ed25519Verify(o.phoneVm, CTX.env, msg, m.sig)) return null;

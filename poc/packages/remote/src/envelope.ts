@@ -551,7 +551,7 @@ export function encodeEnvelope(e: Envelope): Uint8Array {
 /** 실패는 null(조용히 버림). */
 export function decodeEnvelope(b: Uint8Array): Envelope | null {
   try {
-    const m = fromCborModel(decodeCbor(b, { maxBytes: MAX_INNER, maxItems: 8192 }));
+    const m = fromCborModel(decodeCbor(b, { maxBytes: MAX_INNER, maxItems: MAX_INNER }));
     return validateEnvelope(m) ? m : null;
   } catch {
     return null;
