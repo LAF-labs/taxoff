@@ -597,7 +597,7 @@ function buildChat() {
   });
   chat.input.addEventListener('pointerdown', () => ((state.composing = true), renderQuick()));
   chat.input.addEventListener('blur', () => {
-    if (chat.input.value.trim()) return;
+    if (chat.input.value.trim() || !state.composing) return;
     state.composing = false;
     renderQuick();
   });
@@ -607,7 +607,7 @@ function buildChat() {
       send();
     }
   });
-  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: send }, icon('send'));
+  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => (void send(), chat.input.focus()) }, icon('send'));
   const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': 'PDF 가져오기', title: 'PDF 가져오기', onclick: () => importDoc({ pick: true }) }, icon('plus'));
   chat.chipSlot = h('div', { class: 'bk-chip-row', hidden: '' });
   chat.input.addEventListener('paste', (e) => bulk.onPaste(e));
@@ -964,8 +964,7 @@ function renderQuick() {
 
 function sendPrompt(text) {
   if (state.view !== 'chat') go('chat');
-  chat.input.value = text;
-  send();
+  void send(text);
 }
 
 function prepareRefusal(c) {
@@ -991,16 +990,19 @@ async function addCpFromAsk(name) {
   openPanel({ kind: 'cp-edit', id: null, name: String(name ?? ''), ask: true });
 }
 
-async function send() {
-  const text = chat.input.value.trim();
-  if (bulk.pending()) return sendBulk(text);
+async function send(said) {
+  const typed = said === undefined;
+  const text = (typed ? chat.input.value : said).trim();
+  if (typed && bulk.pending()) return sendBulk(text);
   if (!text || state.sending) return;
   const vat = state.vat;
-  chat.input.value = '';
-  chat.input.placeholder = nextExample();
   state.vat = null;
-  state.composing = false;
   state.asking = false;
+  if (typed) {
+    chat.input.value = '';
+    chat.input.placeholder = nextExample();
+    state.composing = false;
+  }
   for (const b of chat.thread.querySelectorAll('[data-act="intent-retry"], [data-agent-chip], [data-ask-chip]')) b.disabled = true;
   autoGrow();
   renderQuick();
@@ -1397,10 +1399,11 @@ function renderToday() {
 
 /** 맨 위 줄 금액: 1억 넘으면 "12억 3,457만원", 1만 넘으면 "1,284만원", 그 밑은 원 */
 const manwon = (v) => {
+  if (Math.abs(v) < 10_000) return wonText(v);
   const man = Math.round(Math.abs(v) / 10_000);
   const sign = v < 0 ? '−' : '';
   if (man >= 10_000) return `${sign}${num(Math.floor(man / 10_000))}억${man % 10_000 ? ` ${num(man % 10_000)}만` : ''}원`;
-  return man ? `${sign}${num(man)}만원` : wonText(v);
+  return `${sign}${num(man)}만원`;
 };
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
