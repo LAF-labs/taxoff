@@ -304,11 +304,11 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.equal(readState(r2).channels.stable.highestSeen.version, '1.3.0');
   });
 
-  it('확인이 겹치면 두 번째는 busy', async () => {
+  it('확인이 겹치면 두 번째는 진행 중인 확인의 결과를 받는다', async () => {
     const r = rig();
     const h = startUpdateHost(r.opts);
     const [a, b] = await Promise.all([h.check(), h.check()]);
-    assert.deepEqual(b, { result: 'busy' });
+    assert.deepEqual(b, a);
     assert.equal(a.result, 'downloaded');
     assert.equal(r.calls.filter((c) => c.startsWith('latest:')).length, 1);
   });

@@ -6,10 +6,10 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -121,6 +121,7 @@ export interface ReceivableView {
   offAccount: AllocMethod | null;
   sources: Array<'ledger' | 'hometax'>;
   excludedReason: string | null;
+  excludedOn: string | null;
 }
 
 const PARTNER_RECENT = 8;
@@ -187,6 +188,7 @@ interface MatchRun {
   unknown: string[];
   candidates: Map<string, Candidate[]>;
   arrived: Map<string, Arrival>;
+  splits: SplitSuggestion[];
 }
 
 interface BankServiceOptions {
@@ -267,8 +269,10 @@ export class BankService {
     this.rereadSourcePayers();
   }
 
-  /** 거래 구분 낱말(대체입금 등)을 입금자로 넣었던 자동 원천 줄: 메모에 남은 적요에서 이름을 다시 고르고, 그 줄로 기억한 분류도 새 글로 옮긴다 */
+  /** 거래 구분 낱말(대체입금 등)을 입금자로 넣었던 자동 원천 줄: 메모에 남은 적요에서 이름을 다시 고르고, 그 줄로 기억한 분류도 새 글로 옮긴다. 한 번만 한다(그 뒤 줄은 넣을 때 이름을 고른다) */
   private rereadSourcePayers(): void {
+    const DONE = 'bank.payers_reread';
+    if (this.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(DONE)) return;
     const rows = this.db
       .prepare(`SELECT t.id, t.profile_id AS pid, t.direction, t.payer, t.memo FROM bank_txns t JOIN bank_imports i ON i.id = t.import_id WHERE i.source = 'auto' AND t.memo IS NOT NULL`)
       .all() as Array<{ id: string; pid: string; direction: 'in' | 'out'; payer: string | null; memo: string }>;
@@ -281,7 +285,6 @@ export class BankService {
       const memo = [r.payer, ...words.slice(0, at), ...words.slice(at + 1)].filter(Boolean).join(' ');
       return [{ ...r, next: { payer, memo } }];
     });
-    if (!fixes.length) return;
     const setTxn = this.db.prepare('UPDATE bank_txns SET payer = ?, memo = ? WHERE id = ?');
     const moveRule = this.db.prepare(`INSERT INTO txn_category_rules (profile_id, direction, label_norm, category, created_at)
       SELECT profile_id, direction, ?, category, created_at FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ? ON CONFLICT(profile_id, direction, label_norm) DO NOTHING`);
@@ -291,8 +294,9 @@ export class BankService {
         setTxn.run(f.next.payer, f.next.memo, f.id);
         moveRule.run(labelOf(f.next.payer, f.next.memo), f.pid, f.direction, labelOf(f.payer, f.memo));
       }
+      this.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO NOTHING').run(DONE, '1');
     })();
-    this.opts.log?.('bank.payers_reread', { rows: fixes.length });
+    if (fixes.length) this.opts.log?.('bank.payers_reread', { rows: fixes.length });
   }
 
   registerSource(src: TxnSource): void {
@@ -415,6 +419,8 @@ export class BankService {
         return this.rematch(this.profile(p.profileId));
       case 'bank.accept':
         return this.accept(p);
+      case 'bank.acceptMany':
+        return this.acceptMany(p);
       case 'bank.attach':
         return this.attach(p);
       case 'bank.detach':
@@ -974,7 +980,7 @@ export class BankService {
       const total = supply + tax;
       const writtenOn = typeof inputs.issueDate === 'string' && ISO.test(inputs.issueDate) ? inputs.issueDate : kstDay(new Date(r.armed_at));
       if (r.amend_of && !this.repo.adjusted(r.run_id)) {
-        const orig = this.repo.byApproval(pid, r.amend_of.replace(/\D/g, ''));
+        const orig = this.repo.byApproval(pid, approvalKey(r.amend_of));
         const whole = r.amend_what === 'wrong_entry' || r.amend_what === 'local_lc';
         if (orig && orig.kind === 'sale' && (whole || total < 0)) {
           const d = whole ? { supply: -(orig.supply ?? orig.total), tax: -(orig.tax ?? 0), total: -orig.total } : { supply, tax, total };
@@ -983,7 +989,7 @@ export class BankService {
       }
       if (total <= 0 || this.repo.byRun(r.run_id)) continue;
       const cp = cps.get(inputs.counterpartyId);
-      const approval = r.verify_ref ? r.verify_ref.replace(/\D/g, '') : '';
+      const approval = r.verify_ref ? approvalKey(r.verify_ref) : '';
       const item = typeof inputs.item === 'string' && inputs.item.trim() ? inputs.item.trim().slice(0, 100) : null;
       this.repo.upsertReceivable(pid, {
         approvalNo: approval.length === 24 ? approval : null, runId: r.run_id, counterpartyId: cp?.id ?? null, cpBizNo: cp?.bizNo ?? null, cpName: cp?.name ?? null, cpRep: cp?.repName ?? null, item,
@@ -1131,7 +1137,7 @@ export class BankService {
     const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
     const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other').map((x) => x.txn.id)) };
     const sale = this.rematchKind(pid, 'sale', cls);
-    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>() };
+    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>(), splits: [] };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
   }
 
@@ -1147,14 +1153,15 @@ export class BankService {
       }
     })();
     const arrivedTxns = new Set([...res.arrived.values()].map((a) => a.txnId));
+    const inSplit = new Set(res.splits.flatMap((x) => x.txnIds));
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
-      if (c.length) review.push(t);
+      if (c.length || inSplit.has(t)) review.push(t);
       else if (cls.unclassified.has(t)) unknown.push(t);
     }
-    return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived };
+    return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived, splits: res.splits };
   }
 
   private arrivedOf(m: MatchRun & { out: MatchRun }, kind: Kind): Map<string, Arrival> {
@@ -1164,7 +1171,7 @@ export class BankService {
   private views(pid: string, kind: Kind, arrived: ReadonlyMap<string, Arrival>): { list: ReceivableView[]; byId: Map<string, ReceivableView> } {
     this.syncLedger(pid);
     const today = this.today();
-    const { from: coveredFrom, to: latestDay } = this.repo.coverage(pid, SIDE[kind]);
+    const { to: latestDay, accounts: seenRanges } = this.repo.coverage(pid, SIDE[kind]);
     const stale = !latestDay || latestDay < addDays(today, -STALE_DAYS);
     const def = this.defaultTerms(pid, kind);
     const terms = new Map<string, PayTerms>();
@@ -1191,10 +1198,10 @@ export class BankService {
       const remaining = Math.max(0, r.total - received - (r.total > 0 ? credited : 0));
       const due = this.dueOf(r, terms, def);
       const waiting = !!r.promisedOn && r.promisedOn >= today;
-      // 통장 기록이 시작되기 전에 쓴 계산서는 그 사이 입금을 앱이 못 봤다. 못 받았다고 하지 않는다(대형 사업자 시험 11-28 B2).
-      const before = coveredFrom === null || r.writtenOn < coveredFrom;
+      // 계산서를 쓴 날부터 거래내역을 다 받지 못한 계좌가 있으면(기록 시작 전이거나 사이에 빠진 달) 그 사이 입금을 앱이 못 봤다. 못 받았다고 하지 않는다(대형 사업자 시험 11-28 B2, 리포트 점검 12-15).
+      const unseen = latestDay === null || !seenRanges.length || seenRanges.some((rs) => !rangesCover(rs, r.writtenOn, latestDay));
       const arrival = r.excludedAt || remaining === 0 ? null : arrivalOf(r.id);
-      const status: ReceivableStatus = r.excludedAt ? 'excluded' : remaining === 0 ? 'received' : arrival ? 'arrived' : waiting ? 'waiting' : received > 0 ? 'partial' : stale || before ? 'unknown' : 'unpaid';
+      const status: ReceivableStatus = r.excludedAt ? 'excluded' : remaining === 0 ? 'received' : arrival ? 'arrived' : waiting ? 'waiting' : received > 0 ? 'partial' : stale || unseen ? 'unknown' : 'unpaid';
       const eff = r.promisedOn ?? due;
       const dueIn = eff ? Math.round((Date.parse(`${eff}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null;
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
@@ -1204,7 +1211,7 @@ export class BankService {
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
         status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,
-        offAccount: off?.method ?? null, sources: [...(r.fromLedger ? ['ledger' as const] : []), ...(r.fromHometax ? ['hometax' as const] : [])], excludedReason: r.excludedReason,
+        offAccount: off?.method ?? null, sources: [...(r.fromLedger ? ['ledger' as const] : []), ...(r.fromHometax ? ['hometax' as const] : [])], excludedReason: r.excludedReason, excludedOn: r.excludedAt ? kstDay(new Date(r.excludedAt)) : null,
       };
     });
     return { list, byId: new Map(list.map((v) => [v.id, v])) };
@@ -1250,7 +1257,7 @@ export class BankService {
     const s = this.sideLists(pid, 'sale', m);
     const o = this.sideLists(pid, 'purchase', m);
     return {
-      consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent,
+      consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits,
       accounts: this.accounts(pid), defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
     };
@@ -1268,7 +1275,7 @@ export class BankService {
     };
   }
 
-  private summaryOf(pid: string, list: ReceivableView[], review: TxnView[], payList: ReceivableView[], payReview: TxnView[]): BankSummary {
+  private summaryOf(pid: string, list: ReceivableView[], review: TxnView[], payList: ReceivableView[], payReview: TxnView[], splits: SplitSuggestion[]): BankSummary {
     const today = this.today();
     const latestDay = this.repo.coverage(pid, 'in').to;
     const stale = !latestDay || latestDay < addDays(today, -STALE_DAYS);
@@ -1283,7 +1290,8 @@ export class BankService {
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0),
       oldestOverdue: over[0] ? { cpName: over[0].cpName, writtenOn: over[0].writtenOn, daysOver: -(over[0].dueIn ?? 0) } : null,
-      reviewCount: review.filter((t) => !t.ignoredReason).length, autoCount,
+      reviewCount: new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : []))).size + review.filter((t) => !t.ignoredReason).length - splits.reduce((n, x) => n + x.txnIds.length - 1, 0),
+      autoCount,
       payable: this.payableOf(payList, payReview),
     };
   }
@@ -1386,6 +1394,25 @@ export class BankService {
     }
     const cpId = this.ensureCounterparty(recvs[0]!);
     return { seqs, aliasOffer: this.aliasOffer(txn, cpId) };
+  }
+
+  private acceptMany(p: Params) {
+    const pid = this.profile(p.profileId);
+    if (!Array.isArray(p.items) || !p.items.length || p.items.length > 60) return fail('bad_request');
+    const items = (p.items as Array<Record<string, unknown>>).map((x) => {
+      const ids = Array.isArray(x?.receivableIds) && x.receivableIds.length && x.receivableIds.length <= 10 ? (x.receivableIds as unknown[]) : fail('bad_request');
+      return { txn: this.ownTxn(pid, x.txnId), recvs: ids.map((id) => this.ownReceivable(pid, id)), closeFee: x.closeFee === true };
+    });
+    const seqs: number[] = [];
+    this.db.transaction(() => {
+      for (const it of items) {
+        seqs.push(...this.allocate(pid, it.txn, it.recvs, null, 'candidate', 'confirmed'));
+        if (!it.closeFee || it.recvs.length !== 1) continue;
+        const gap = this.recvFree(pid, it.recvs[0]!);
+        if (gap > 0 && gap <= FEE_TOLERANCE) seqs.push(...this.closeFeeNow(pid, it.recvs[0]!, gap));
+      }
+    })();
+    return { seqs };
   }
 
   private attach(p: Params) {
@@ -1530,9 +1557,13 @@ export class BankService {
           this.repo.setExcluded(e.receivableId!, e.reason, at);
           break;
         case 'ignore':
-        case 'unignore':
+        case 'unignore': {
           if (e.txnId) this.repo.setIgnored(e.txnId, e.reason, at);
+          const rule = e.allocId ? /^rule:(in|out):([a-z_]*):(.+)$/.exec(e.allocId) : null;
+          if (rule && rule[2]) this.db.prepare('UPDATE txn_category_rules SET category = ? WHERE profile_id = ? AND direction = ? AND label_norm = ?').run(rule[2], pid, rule[1], rule[3]);
+          else if (rule) this.db.prepare('DELETE FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ?').run(pid, rule[1], rule[3]);
           break;
+        }
         case 'alias_learned':
           if (e.allocId) this.repo.deleteAlias(e.allocId);
           if (e.txnId) this.repo.assignTxn(e.txnId, null);
@@ -1689,12 +1720,12 @@ export class BankService {
       .all(pid) as Array<{ id: string; direction: 'sales' | 'purchase'; writtenOn: string; cpName: string | null; cpBizNo: string | null; tax: number | null; total: number; approvalNo: string | null }>;
     if (!papers.length) return [];
     const etax = this.db.prepare('SELECT kind, approval_no AS approvalNo, cp_biz_no AS cpBizNo, written_on AS writtenOn, total FROM receivables WHERE profile_id = ?').all(pid) as Array<{ kind: 'sale' | 'purchase'; approvalNo: string | null; cpBizNo: string | null; writtenOn: string; total: number }>;
-    const approvals = new Set(etax.map((v) => (v.approvalNo ?? '').replace(/\D/g, '')).filter(Boolean));
+    const approvals = new Set(etax.map((v) => approvalKey(v.approvalNo ?? '')).filter(Boolean));
     const same = new Set(etax.map((v) => `${v.kind} ${v.cpBizNo ?? ''} ${v.writtenOn} ${v.total}`));
     const cpIds = new Map((this.db.prepare('SELECT id, biz_no AS bizNo FROM counterparties').all() as Array<{ id: string; bizNo: string }>).map((c) => [c.bizNo.replace(/\D/g, ''), c.id]));
     return papers.flatMap((p): CfInvoice[] => {
       const kind = p.direction === 'sales' ? 'sale' : 'purchase';
-      if (p.approvalNo && approvals.has(p.approvalNo.replace(/\D/g, ''))) return [];
+      if (p.approvalNo && approvals.has(approvalKey(p.approvalNo))) return [];
       if (p.cpBizNo && same.has(`${kind} ${p.cpBizNo} ${p.writtenOn} ${p.total}`)) return [];
       return [{
         id: `paper:${p.id}`, kind, counterpartyKey: (p.cpBizNo && cpIds.get(p.cpBizNo)) || (p.cpBizNo ? `biz:${p.cpBizNo}` : `paper:${p.id}`), cpName: p.cpName, cpBizNo: p.cpBizNo,
@@ -1801,16 +1832,17 @@ export class BankService {
     if (cat && this.repo.liveAllocs(pid, { txnId: t.id }).length) return fail('txn_settled');
     const reason = cat === 'unrelated' ? 'unrelated' : cat;
     this.repo.setIgnored(t.id, reason, this.at());
-    let rule: { labelNorm: string } | null = null;
+    let rule: { labelNorm: string; before: string } | null = null;
     if (cat && p.remember === true) {
       const labelNorm = normalizePayerName([t.payer, t.memo].filter(Boolean).join(' '));
       if (labelNorm.length >= 2) {
+        const before = (this.db.prepare('SELECT category FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ?').pluck().get(pid, t.direction, labelNorm) as string | undefined) ?? '';
         this.db.prepare('INSERT INTO txn_category_rules (profile_id, direction, label_norm, category, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, direction, label_norm) DO UPDATE SET category = excluded.category')
           .run(pid, t.direction, labelNorm, cat, this.at());
-        rule = { labelNorm };
+        rule = { labelNorm, before };
       }
     }
-    const seq = this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: reason ? 'ignore' : 'unignore', reason: t.ignoredReason, undoOf: null });
+    const seq = this.event(pid, { receivableId: null, txnId: t.id, allocId: rule ? `rule:${t.direction}:${rule.before}:${rule.labelNorm}` : null, action: reason ? 'ignore' : 'unignore', reason: t.ignoredReason, undoOf: null });
     return { seq, remembered: !!rule };
   }
 

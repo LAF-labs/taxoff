@@ -20,6 +20,7 @@ export class VaultClient {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private readonly listeners = new Map<string, Set<(data: Json) => void>>();
   private current: { transport: CdpTransport; end: (reason: string) => void } | null = null;
+  private gone = false;
 
   constructor(port: PortLike) {
     this.port = port;
@@ -39,9 +40,16 @@ export class VaultClient {
         this.current?.end('chrome closed');
       }
     });
+    port.onClose?.(() => {
+      this.gone = true;
+      for (const p of this.pending.values()) p.reject(new Error('vault: port_closed'));
+      this.pending.clear();
+      this.current?.end('vault closed');
+    });
   }
 
   rpc<T>(method: string, params: Json = {}): Promise<T> {
+    if (this.gone) return Promise.reject(new Error('vault: port_closed'));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });

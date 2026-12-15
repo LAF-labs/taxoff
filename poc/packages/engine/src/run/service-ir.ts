@@ -22,6 +22,7 @@ import { AgentPathMemory, type AgentPathFile } from './agent-path.ts';
 import { DecisionFirstLocateModel, GatewayLocateModel, type LocateResponder } from './locate-port.ts';
 import { GatewayAgentModel, GatewayJudgeModel, GatewayVisionModel } from './agent-port.ts';
 import { BrowserAgent } from './browser-agent.ts';
+import { portalLoggedIn } from './reverify.ts';
 import { PageJudge } from './judge.ts';
 import { GateTokens, wmaxMs } from '../core/token.ts';
 import type { RunStateName } from '../core/machine.ts';
@@ -699,7 +700,7 @@ export class IrRun {
         closed: () => {},
       }),
       ...(i.secretTtlMs !== undefined ? { secretTtlMs: i.secretTtlMs } : {}),
-      reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => true },
+      reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => (await portalLoggedIn(reader, dict, files.strings)) !== false },
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, o);
         this.verified = true;
@@ -779,7 +780,8 @@ export class IrRun {
       if (phase) i.phase(phase, 'done');
       enforcer.finish({ userStopped: this.stopRequested });
       await this.wiring?.dispose().catch(() => {});
-      await reader.release().catch(() => {});
+      raw.dispose();
+      await reader.dispose().catch(() => {});
     }
     if (this.mail === undefined && kind === 'invoice' && scope.vars.get('approvalNo')) this.mail = typeof i.inputs.email === 'string' && i.inputs.email !== '';
     const r = this.result(out, kind === 'cert' ? scope.vars.get('issueNo') : scope.vars.get('approvalNo'), ir, kind);

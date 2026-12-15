@@ -1,7 +1,7 @@
 import { CHAT_MAP_IDLE_MS, Redactor, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
 import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.ts';
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
-import { newestFirst, salesOf, sumOf, supplyOf, tally } from './ledger.ts';
+import { newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { chatInput, gluedName, issueIntent, parseKrw, registerChatRecords, type ChatRecord, type IssueIntent } from './rules.ts';
@@ -536,13 +536,19 @@ export class PhoneChat {
     const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
-    const message = this.compose(st, s, copy, now, turn, facts, cards);
-    let reply = await this.advance(st, s, copy, now, turn, message);
-    if (intentMissed(turn, reply)) {
-      turn.retry = true;
-      turn.replay.length = 0;
-      turn.done.clear();
+    const drafts = st.drafts.map((d) => ({ ...d }));
+    let reply: CheckedReply<PhoneReplyKind, AgentAsk>;
+    try {
       reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+      if (intentMissed(turn, reply)) {
+        turn.retry = true;
+        turn.replay.length = 0;
+        turn.done.clear();
+        reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+      }
+    } catch (e) {
+      st.drafts = drafts;
+      throw e;
     }
     return this.finish(st, s, copy, now, text, turn, reply);
   }
@@ -628,8 +634,11 @@ export class PhoneChat {
           `[사실]\n${copyLine}${nFacts ? `\n${factBlocks.slice(0, nFacts).join('\n')}` : ''}`,
           nowBlock,
         ].filter(Boolean);
-        const text = mask(parts.join('\n'));
-        if (PHONE_PREFIX_EST_TOKENS + estimateTokens(text) <= PHONE_CONTEXT_MAX_TOKENS) return text;
+        const joined = parts.join('\n');
+        if (PHONE_PREFIX_EST_TOKENS + estimateTokens(joined) <= PHONE_CONTEXT_MAX_TOKENS) {
+          const text = mask(joined);
+          if (PHONE_PREFIX_EST_TOKENS + estimateTokens(text) <= PHONE_CONTEXT_MAX_TOKENS) return text;
+        }
         if (nFacts > 0) nFacts--;
         else if (from < past.length) {
           from++;
@@ -819,7 +828,7 @@ export class PhoneChat {
         const item = (call.item === null ? null : cleanItem(call.item)) ?? cleanItem(cp.item ?? '');
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item ? [] : ['item' as const])];
         if (needs.length) return out('needs_input', null, needs);
-        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat: call.vat ?? amount!.vat, item, state: 'open', at: now };
+        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat: amount!.vat ?? call.vat, item, state: 'open', at: now };
         st.drafts.push(d);
         turn.created.push(d.ref);
         return out('card_shown', d.ref);
@@ -843,6 +852,7 @@ export class PhoneChat {
         }
         const needs: ToolNeed[] = [];
         const patch: Partial<Pick<PhoneDraft, 'amount' | 'vat' | 'item'>> = {};
+        if (call.vat) patch.vat = call.vat;
         if (call.amount !== null) {
           const a = this.amount(call.amount);
           if (a) {
@@ -850,7 +860,6 @@ export class PhoneChat {
             if (a.vat) patch.vat = a.vat;
           } else needs.push('amount');
         }
-        if (call.vat) patch.vat = call.vat;
         if (call.item !== null) {
           const item = cleanItem(call.item);
           if (item) patch.item = item;
@@ -887,7 +896,7 @@ export class PhoneChat {
     if (d && d !== 'bad') said.issueDate = d;
     const amt = this.amount(call.amount);
     if (amt) {
-      const v = splitVat(amt.value, call.vat ?? amt.vat ?? 'separate');
+      const v = splitVat(amt.value, amt.vat ?? call.vat ?? 'separate');
       said.supply = v.supply;
       said.tax = v.tax;
       if (amendSaidDelta(turn.text)) said.delta = true;
@@ -905,7 +914,7 @@ export class PhoneChat {
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
     const v = this.slotValue(m[1]!, m[2]!);
-    return typeof v === 'number' && validAmount(v) ? { value: v, vat: field === 'total' ? 'included' : null } : null;
+    return typeof v === 'number' && validAmount(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
 
   private slotValue(ref: string, path: string): number | string | null {
@@ -920,7 +929,7 @@ export class PhoneChat {
     if (field === 'counterparty') return row.counterparty;
     if (field === 'approvalNo') return row.approvalNo ?? null;
     if (row.total === null) return null;
-    return field === 'total' ? row.total : supplyOf(row.total);
+    return field === 'total' ? row.total : supplyOfRow({ total: row.total, supply: row.supply });
   }
 
   private checkReply(st: State, s: Session, turn: Turn, output: unknown): CheckedReply<PhoneReplyKind, AgentAsk> {

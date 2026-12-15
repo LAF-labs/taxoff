@@ -4,16 +4,16 @@
 
 | 폴더 = 패키지 id | 종류 | 버전 |
 |---|---|---|
-| `hometax.invoice.issue` | playbook(H-01 전자세금계산서 발급) | 2.3.9 |
+| `hometax.invoice.issue` | playbook(H-01 전자세금계산서 발급) | 2.4.1 |
 | `hometax.invoice.lookup` | lookup(발급 목록 조회, 기간 구분 발급일자) | 1.3.0 |
-| `hometax.invoice.amend` | playbook(H-06 수정세금계산서 발급, ADR-058. 다섯 사유, 내국신용장은 2차) | 1.1.0 |
-| `hometax.invoice.email_status` | lookup(메일 발송 상태) | 1.3.0 |
-| `hometax.cert.taxpayment` | playbook(H-04 납세증명서(국세) 발급) | 1.0.0 |
-| `hometax.cert.issued_list` | lookup(민원신청 처리결과 조회. 민원증명 공통: H-04 verify, H-03·H-08·H-09도 같이 쓴다) | 1.0.0 |
-| `hometax.cert.biz_registration` | playbook(H-03 사업자등록증명) | 1.0.0 |
-| `hometax.cert.vat_tax_base` | playbook(H-08 부가가치세 과세표준증명) | 1.0.0 |
-| `hometax.cert.financial_statements` | playbook(H-09 표준재무제표증명) | 1.0.0 |
-| `hometax.report.sync` | playbook(월 리포트 홈택스 자동 받기, ADR-069. 읽기 전용, 조회 화면은 금고 `report.readScreen`) | 1.0.0 |
+| `hometax.invoice.amend` | playbook(H-06 수정세금계산서 발급, ADR-058. 다섯 사유, 내국신용장은 2차) | 1.1.2 |
+| `hometax.invoice.email_status` | lookup(메일 발송 상태) | 1.4.0 |
+| `hometax.cert.taxpayment` | playbook(H-04 납세증명서(국세) 발급) | 1.1.2 |
+| `hometax.cert.issued_list` | lookup(민원신청 처리결과 조회. 민원증명 공통: H-04 verify, H-03·H-08·H-09도 같이 쓴다) | 1.0.1 |
+| `hometax.cert.biz_registration` | playbook(H-03 사업자등록증명) | 1.1.2 |
+| `hometax.cert.vat_tax_base` | playbook(H-08 부가가치세 과세표준증명) | 1.1.2 |
+| `hometax.cert.financial_statements` | playbook(H-09 표준재무제표증명) | 1.1.2 |
+| `hometax.report.sync` | playbook(월 리포트 홈택스 자동 받기, ADR-069. 읽기 전용, 조회 화면은 금고 `report.readScreen`) | 1.0.2 |
 
 - 파일: `manifest.json`·`playbook.json`·`selectors.json`·`strings.ko.json`.
 - manifest의 `contentDigests`·`lookupsUsed[].digest`·`signatures`는 자리표시다. 게시 도구가 원시 바이트로 채우고 package 키 2개로 서명한다(클라우드 트랙 게시 도구, 서명은 사용자).

@@ -350,7 +350,7 @@ async function papers(): Promise<Record<string, unknown>> {
         continue;
       }
       try {
-        const r = await readPaper(bytes, tilt ? 'jpg' : 'png', { sandbox, today: new Date(2026, 10, 16) });
+        const r = await readPaper(bytes, tilt ? 'jpg' : 'png', { sandbox, dir: path.join(app.getPath('userData'), 'ocr'), today: new Date(2026, 10, 16) });
         const inv = r.read?.invoice;
         const want: Record<string, unknown> = { docKind: p.docKind, writtenOn: p.writtenOn, supplierBizNo: p.supplier.bizNo, supplierName: p.supplier.name, buyerBizNo: p.buyer.bizNo, buyerName: p.buyer.name, supply: p.supplyAmount, vat: p.vatAmount, total: p.total };
         const got: Record<string, unknown> = inv ? { docKind: inv.docKind, writtenOn: inv.writtenOn, supplierBizNo: inv.supplier.bizNo, supplierName: inv.supplier.name, buyerBizNo: inv.buyer.bizNo, buyerName: inv.buyer.name, supply: inv.supplyAmount, vat: inv.vatAmount, total: inv.total } : {};

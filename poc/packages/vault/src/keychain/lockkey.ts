@@ -1,4 +1,4 @@
-import { createHash, hkdfSync, randomBytes, scrypt } from 'node:crypto';
+import { createHash, hkdfSync, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import { hpkeOpenBase, x25519FromSeed } from '../crypto/ops.ts';
 import { open, seal, type KeychainBackend } from './backend.ts';
@@ -58,6 +58,7 @@ interface Meta {
   pc?: string;
   /** 예전 판이 적은 폰 사본 목록. dropRetired가 지운다. */
   phones?: string[];
+  retiredDropped?: boolean;
 }
 
 export interface LockKeyOptions {
@@ -106,8 +107,12 @@ export class LockKeyStore {
   }
 
   private async meta(): Promise<Meta> {
+    return (await this.metaOrNull()) ?? { v: 1 };
+  }
+
+  private async metaOrNull(): Promise<Meta | null> {
     const raw = await this.b.items.get(ITEM_META);
-    if (!raw) return { v: 1 };
+    if (!raw) return null;
     const m = JSON.parse(Buffer.from(raw).toString('utf8')) as Meta;
     if (m?.v !== 1 || (m.phones !== undefined && (!Array.isArray(m.phones) || !m.phones.every((p) => typeof p === 'string' && ID_RE.test(p))))) throw new Error('vault.item_corrupt');
     if (m.pc !== undefined && (typeof m.pc !== 'string' || !ID_RE.test(m.pc))) throw new Error('vault.item_corrupt');
@@ -115,13 +120,12 @@ export class LockKeyStore {
   }
 
   private async saveMeta(m: Meta): Promise<void> {
-    const out: Meta = { v: 1, ...(m.pc ? { pc: m.pc } : {}), ...(m.phones?.length ? { phones: m.phones } : {}) };
+    const out: Meta = { v: 1, ...(m.pc ? { pc: m.pc } : {}), ...(m.phones?.length ? { phones: m.phones } : {}), ...(m.retiredDropped ? { retiredDropped: true } : {}) };
     await this.b.items.set(ITEM_META, enc.encode(JSON.stringify(out)));
   }
 
   async state(): Promise<LockKeyState> {
-    const raw = await this.b.items.get(ITEM_META);
-    const m = raw ? await this.meta() : null;
+    const m = await this.metaOrNull();
     const pin = !!(await this.b.items.get(ITEM_PIN));
     const pass = !!(await this.b.items.get(ITEM_PASS));
     const device = !!(await this.b.items.get(ITEM_DEVICE));
@@ -195,10 +199,11 @@ export class LockKeyStore {
   /** 예전 판의 폰, 이메일, 복구 코드, 생체인식 사본을 지운다(ADR-080 결정 9). 열 길이가 없어진 사본이다. */
   async dropRetired(): Promise<void> {
     const m = await this.meta();
+    if (m.retiredDropped) return;
     const names = [...(m.phones ?? []).map(retiredPhone), RETIRED_EMAIL, RETIRED_EMAIL_NEXT, RETIRED_RECOVERY, RETIRED_LOCAL];
     let n = 0;
     for (const name of names) if (await this.b.items.delete(name)) n++;
-    if (m.phones) await this.saveMeta({ ...m, phones: [] });
+    await this.saveMeta({ ...m, phones: [], retiredDropped: true });
     if (n) this.log.event('vault.lock_copy_removed', { kind: 'retired', n });
   }
 
@@ -248,8 +253,11 @@ export class LockKeyStore {
   }
 
   private opened(lk: Uint8Array, via: UnlockVia, scope: UnlockScope): UnlockResult {
-    this.lk?.fill(0);
-    this.lk = lk;
+    if (this.lk && this.lk.length === lk.length && timingSafeEqual(this.lk, lk)) lk.fill(0);
+    else {
+      this.lk?.fill(0);
+      this.lk = lk;
+    }
     this.scope = scope;
     this.log.event('vault.unlocked', { via, scope });
     return { ok: true, via, scope };
@@ -327,11 +335,18 @@ export class LockKeyStore {
     const wrong = await this.pinWrong();
     if (wrong >= PIN_WRONG_MAX) return { ok: false, reason: 'pin_blocked', pinLeft: 0 };
     if (!PIN_RE.test(pin)) return { ok: false, reason: 'wrong', pinLeft: PIN_WRONG_MAX - wrong };
+    let sealed: Uint8Array | null = null;
+    try {
+      sealed = await this.b.wrapper.unwrap(raw.subarray(PIN_BODY_AT), 'lk|pin');
+    } catch (e) {
+      if ((e as Error).message !== 'vault.item_corrupt') throw e;
+    }
     await this.setPinWrong(wrong + 1);
     const k = await this.pinKey(pin, raw.subarray(1, PIN_BODY_AT));
     let lk: Uint8Array;
     try {
-      lk = open(k, await this.b.wrapper.unwrap(raw.subarray(PIN_BODY_AT), 'lk|pin'), 'lk-pin');
+      if (!sealed) throw new Error('vault.item_corrupt');
+      lk = open(k, sealed, 'lk-pin');
     } catch {
       const left = PIN_WRONG_MAX - (wrong + 1);
       this.log.event('vault.unlock_failed', { via: 'pin' });

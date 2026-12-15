@@ -32,7 +32,7 @@ export * from './run/index.ts';
 export * from './gateway-auth.ts';
 export * from './run-history.ts';
 export * from './issue/index.ts';
-export { autoOf, candidatesFor, FEE_TOLERANCE, nameSignals, runMatch, type AmountFit, type AutoMatch, type Candidate, type MatchCounterparty, type MatchInput, type MatchReceivable, type MatchResult, type MatchTxn, type NameSignal } from './bank/match.ts';
+export { FEE_TOLERANCE, nameSignals, runMatch, type AmountFit, type AutoMatch, type Candidate, type MatchCounterparty, type MatchInput, type MatchReceivable, type MatchResult, type MatchTxn, type NameSignal } from './bank/match.ts';
 export { analyzeCashFlow, categorize as categorizeTxn, HUMAN_CATEGORIES, rangesCover, type CashFlowAlert, type CashFlowMonth, type CashFlowResult, type CashFlowSnapshot, type CfInput, type CfInvoice, type CfTxn, type HumanCategory } from './bank/cashflow.ts';
 export { analyzeReport, type Change as ReportChange, HOMETAX_STALE_DAYS, itemKey, periodEnd, REPORT_WINDOWS, reportLines, type ReportLineRow, type Line as ReportLine, type Ranking, type RankRow, type ReportInput, type ReportMonth, type ReportNote, type ReportResult, type ReportWhy, type ReportWindow, type VatDue, vatNet } from './bank/report.ts';
 export { coveredTo, settledThrough, SYNC_KINDS, SYNC_UNIT, syncDue, syncPlan, type SyncKind, type SyncRecord, type SyncStep } from './bank/hometax-sync.ts';

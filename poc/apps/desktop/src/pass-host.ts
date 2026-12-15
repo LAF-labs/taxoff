@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
 import type { AccountClient } from './remote-ports.ts';
 
@@ -24,6 +25,7 @@ export interface RunPassOptions {
 
 const PASS_POLL_MS = 1_500;
 const codeOf = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? 'account.failed');
+const TRANSIENT = new Set(['net.network', 'net.timeout', 'server.internal', 'server.unknown']);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -31,7 +33,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
  */
 export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
-  const { passId, url } = await o.client.startPass();
+  const { passId, url, expiresInSec } = await o.client.startPass();
+  const expiresAt = Date.now() + expiresInSec * 1000;
   const win = o.open(url);
   let closed = false;
   void win.closed.then(() => (closed = true));
@@ -43,7 +46,8 @@ export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
         o.log('main.pass', { result: r.created ? 'created' : 'found' });
         return r;
       } catch (e) {
-        if (codeOf(e) !== 'account.pass_pending') throw e;
+        const code = codeOf(e);
+        if (code !== 'account.pass_pending' && !(TRANSIENT.has(code) && !last && Date.now() < expiresAt)) throw e;
       }
       if (last) {
         o.log('main.pass', { result: 'closed' });
@@ -73,7 +77,7 @@ export class PendingPassFile {
     const body = JSON.stringify({ sealed: this.#seal.seal(new TextEncoder().encode(JSON.stringify(c))), expiresAt: now + PENDING_TTL_MS });
     const tmp = `${this.file}.${process.pid}.tmp`;
     await fs.writeFile(tmp, body, { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    await retryingOnWindows(() => fs.rename(tmp, this.file));
   }
   async take(now = Date.now()): Promise<PassCheck | null> {
     let raw: string;

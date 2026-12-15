@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
 import {
   acceptDesktopSession,
@@ -159,16 +160,7 @@ export class PhoneStore {
       await fs.mkdir(path.dirname(this.#file), { recursive: true });
       const tmp = `${this.#file}.${process.pid}.tmp`;
       await fs.writeFile(tmp, JSON.stringify({ v: FILE_VERSION, phones: [...phones], ...(this.#trash.length ? { trash: this.#trash } : {}) } satisfies FileShape), { mode: 0o600 });
-      for (let i = 0; ; i++) {
-        try {
-          await fs.rename(tmp, this.#file);
-          return;
-        } catch (e) {
-          const code = (e as NodeJS.ErrnoException).code;
-          if (i >= 9 || !(code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) throw e;
-          await new Promise((r) => setTimeout(r, 20 * (i + 1)));
-        }
-      }
+      await retryingOnWindows(() => fs.rename(tmp, this.#file));
     };
     const p = this.#chain.then(run, run);
     this.#chain = p.catch(() => undefined);
