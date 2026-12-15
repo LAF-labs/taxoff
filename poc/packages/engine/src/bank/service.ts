@@ -1126,7 +1126,28 @@ export class BankService {
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
+  private memo = new Map<string, { version: string; day: string; value: unknown }>();
+
+  private dbVersion(): string {
+    return `${this.db.prepare('SELECT total_changes()').pluck().get()}|${this.db.pragma('data_version', { simple: true })}`;
+  }
+
+  private memoized<T>(name: string, pid: string, run: () => T): T {
+    const version = this.dbVersion();
+    const day = this.today();
+    const key = `${name}|${pid}`;
+    const hit = this.memo.get(key);
+    if (hit && hit.version === version && hit.day === day) return hit.value as T;
+    const value = run();
+    if (this.dbVersion() === version) this.memo.set(key, { version, day, value });
+    return value;
+  }
+
   rematch(pid: string): MatchRun & { out: MatchRun } {
+    return this.memoized('rematch', pid, () => this.rematchRun(pid));
+  }
+
+  private rematchRun(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
     const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
     const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other').map((x) => x.txn.id)) };
@@ -1171,7 +1192,7 @@ export class BankService {
     const allocs = this.repo.liveAllocs(pid);
     const byRecv = new Map<string, Alloc[]>();
     for (const a of allocs) byRecv.set(a.receivableId, [...(byRecv.get(a.receivableId) ?? []), a]);
-    const cps = new CounterpartyRepo(this.db);
+    const cpNames = new Map((this.db.prepare('SELECT id, name FROM counterparties').all() as Array<{ id: string; name: string }>).map((c) => [c.id, c.name]));
     const rows = this.repo.receivables(pid, kind);
     const credit = this.creditsOf(rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, a]));
@@ -1199,7 +1220,7 @@ export class BankService {
       const dueIn = eff ? Math.round((Date.parse(`${eff}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null;
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
       return {
-        id: r.id, counterpartyId: r.counterpartyId, cpName: (r.counterpartyId ? cps.get(r.counterpartyId)?.name : null) ?? r.cpName, cpBizNo: r.cpBizNo, item: r.item,
+        id: r.id, counterpartyId: r.counterpartyId, cpName: (r.counterpartyId ? cpNames.get(r.counterpartyId) : null) ?? r.cpName, cpBizNo: r.cpBizNo, item: r.item,
         approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
@@ -1246,12 +1267,20 @@ export class BankService {
   }
 
   overview(pid: string) {
+    const b = this.memoized('overview', pid, () => this.overviewBody(pid));
+    return {
+      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent,
+      accounts: this.accounts(pid), defaultTerms: b.defaultTerms, payables: b.payables,
+    };
+  }
+
+  private overviewBody(pid: string) {
     const m = this.rematch(pid);
     const s = this.sideLists(pid, 'sale', m);
     const o = this.sideLists(pid, 'purchase', m);
     return {
       consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent,
-      accounts: this.accounts(pid), defaultTerms: this.defaultTerms(pid),
+      defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
     };
   }
@@ -1603,6 +1632,10 @@ export class BankService {
   }
 
   ledgerInput(pid: string): ReportInput {
+    return this.memoized('ledgerInput', pid, () => this.ledgerInputRun(pid));
+  }
+
+  private ledgerInputRun(pid: string): ReportInput {
     const m = this.rematch(pid);
     this.backfillLedgerItems(pid);
     const profile = new ProfileRepo(this.db).get(pid);
