@@ -250,8 +250,23 @@ export class RunService extends EventEmitter {
     const promoted = this.ledger.promoteInDoubt();
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
-    if (promoted || expired || interrupted) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted });
+    const settled = this.settleInterruptedInvoiceRows();
+    if (promoted || expired || interrupted || settled) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
     this.deviceId = this.loadDeviceId();
+  }
+
+  private settleInterruptedInvoiceRows(): number {
+    const stateOf = (runId: string) => {
+      const states = this.ledger.statesByRun(runId);
+      return states.includes('committed') ? 'committed' : states.some((st) => st !== 'not_committed') ? 'in_doubt' : 'failed';
+    };
+    const amends = new AmendRepo(this.d.db);
+    const bulk = new BulkRepo(this.d.db);
+    const amendRuns = amends.runningRunIds();
+    const bulkRuns = bulk.runningRunIds();
+    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), null);
+    for (const runId of bulkRuns) bulk.finish(runId, stateOf(runId), null);
+    return amendRuns.length + bulkRuns.length;
   }
 
   private loadDeviceId(): string {
