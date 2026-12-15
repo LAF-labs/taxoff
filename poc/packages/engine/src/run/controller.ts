@@ -601,7 +601,7 @@ export class RunController {
       return NEXT;
     }
     if (outcome === 'escalate_session') {
-      const session = [...this.info.values()].find((v) => v.step.type === 'checkpoint' && v.step.name === 'session')?.step.id;
+      const session = this.checkpointNamed('session');
       if (session && session !== cp.id) {
         this.visitedCp.add(session);
         return { t: 'jump', to: session };
@@ -1131,6 +1131,10 @@ export class RunController {
     return this.secretTurn(s.id, { ttlMs: this.i.secretTtlMs ?? 120_000 });
   };
 
+  private checkpointNamed(name: string): string | undefined {
+    return [...this.info.values()].find((v) => v.step.type === 'checkpoint' && v.step.name === name)?.step.id;
+  }
+
   private async secretTurn(at: string, r: { target?: string; prompt?: string; ttlMs: number }, onFailThen?: string): Promise<Outcome> {
     const out = await this.i.human.secret({ runId: this.i.runId, stepId: at, ...r }).catch(() => 'ttl' as const);
     if (this.pending === 'abort') return this.abortInTurn(at);
@@ -1138,7 +1142,8 @@ export class RunController {
     if (out !== 'ttl' && CERT_PW_FAILED.has(out.code) && onFailThen?.startsWith('checkpoint:')) {
       this.i.journal('human.secret_fallback', { stepId: at, code: out.code });
       const n = this.afterHuman(at);
-      return n.t === 'fail' ? n : fail(out.code);
+      const to = this.checkpointNamed(onFailThen.slice('checkpoint:'.length));
+      return n.t === 'fail' ? n : to ? { t: 'jump', to } : fail(out.code);
     }
     return this.ttl(at, out === 'ttl' ? undefined : out.code);
   }

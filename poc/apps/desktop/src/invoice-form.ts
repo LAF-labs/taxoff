@@ -51,7 +51,7 @@ const num = (n: number | null | undefined) => (typeof n === 'number' && Number.i
 const qtyText = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : '');
 const digits = (v: string) => v.replace(/-/g, '');
 const biz = (v: string) => (/^\d{10}$/.test(digits(v)) ? formatBizNo(digits(v)) : v);
-const approval = (v: string) => (/^\d{24}$/.test(digits(v)) ? `${digits(v).slice(0, 8)}-${digits(v).slice(8, 16)}-${digits(v).slice(16)}` : v);
+const approval = (v: string) => (/^\d{16}[0-9A-Za-z]{8}$/.test(digits(v)) ? `${digits(v).slice(0, 8)}-${digits(v).slice(8, 16)}-${digits(v).slice(16)}` : v);
 
 /** 금액 칸: 자리가 많으면 글자를 줄여 칸 안에 넣는다(1조 원대까지). */
 function amount(n: number | null | undefined, o: { bold?: boolean; wide?: boolean } = {}): string {

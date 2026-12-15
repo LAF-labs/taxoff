@@ -1,4 +1,4 @@
-import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
+import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, weightedDays, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
 import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 
 /**
@@ -66,13 +66,14 @@ const PCT_MAX = 1000;
 function changeOf(cur: Line, prev: Line, comparable = true): Change | null {
   if (cur.amount === null || prev.amount === null || !comparable || (prev.partial && !cur.partial)) return null;
   const diff = cur.amount - prev.amount;
-  const pct = prev.amount > 0 && cur.amount >= 0 ? Math.round((diff / prev.amount) * 100) : null;
+  const ratio = (diff / prev.amount) * 100;
+  const pct = prev.amount > 0 && cur.amount >= 0 ? Math.sign(ratio) * Math.round(Math.abs(ratio)) : null;
   return { diff, pct: pct !== null && pct < PCT_MAX ? pct : null };
 }
 
 function lastYearSalesChange(cur: Line, series: ReportMonth[], today: string): Change | null {
   const ms = series.filter((m) => m.inWindow && m.month <= today.slice(0, 7));
-  if (!ms.length || !ms.every((m) => m.lastYear.sales.amount !== null && !m.lastYear.sales.partial)) return null;
+  if (cur.partial || !ms.length || !ms.every((m) => m.lastYear.sales.amount !== null && !m.lastYear.sales.partial)) return null;
   return changeOf(cur, { amount: ms.reduce((a, m) => a + m.lastYear.sales.amount!, 0), partial: false });
 }
 
@@ -266,7 +267,7 @@ function coverage(ms: CashFlowMonth[]): { sales: number[]; purchase: number[] } 
     purchase: [n((a) => a.invoicesKnown.purchase), n((a) => a.card !== null), n((a) => a.cashReceiptsOut !== null)],
   };
 }
-const covers = (prev: number[], cur: number[]) => cur.every((c, i) => prev[i]! >= c);
+const sameCoverage = (prev: number[], cur: number[]) => cur.every((c, i) => prev[i]! === c);
 
 function linesOf(ms: CashFlowMonth[]): BankLines {
   const out: BankLines = { in: {}, out: {} };
@@ -538,8 +539,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
       const mine = year.get(`${kind} ${row.key}`) ?? [];
       row.monthly = yearMonths.map((m) => mine.filter((v) => v.writtenOn.startsWith(m)).reduce((s, v) => s + v.total, 0));
       const done = mine.filter((v) => v.state === 'settled' && v.settledOn);
-      const w = done.reduce((s, v) => s + v.total, 0);
-      row.days = w > 0 ? Math.round(done.reduce((s, v) => s + v.total * daysBetween(v.writtenOn, v.settledOn!), 0) / w) : null;
+      row.days = weightedDays(done);
     }
   }
   const filedSales = filed.filter((v) => v.kind === 'sale');
@@ -604,7 +604,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
-  const comparable = { sales: covers(prevCover.sales, curCover.sales), purchase: covers(prevCover.purchase, curCover.purchase) };
+  const comparable = { sales: sameCoverage(prevCover.sales, curCover.sales), purchase: sameCoverage(prevCover.purchase, curCover.purchase) };
   return {
     today, month, months, from, to,
     ...totals,

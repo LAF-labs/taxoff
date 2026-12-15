@@ -95,7 +95,7 @@ export function mailContent(kind: MailKind): { subject: string; text: string } {
 
 const oneLine = (v: string, max: number) => [...v].map((c) => (c.charCodeAt(0) < 0x20 || c === '\u007f' || c === '\u2028' || c === '\u2029' ? ' ' : c)).join('').replace(/\s+/g, ' ').trim().slice(0, max);
 const won = (n: number) => `${Math.round(n).toLocaleString('ko-KR')}원`;
-const approvalText = (v: string) => (/^\d{24}$/.test(v.replace(/-/g, '')) ? v.replace(/-/g, '').replace(/^(\d{8})(\d{8})(\d{8})$/, '$1-$2-$3') : v);
+const approvalText = (v: string) => (/^\d{16}[0-9A-Za-z]{8}$/.test(v.replace(/-/g, '')) ? v.replace(/-/g, '').replace(/^(\d{8})(\d{8})([0-9A-Za-z]{8})$/, '$1-$2-$3') : v);
 
 /** 세금계산서 메일의 제목, 본문, 첨부 이름. 값은 한 줄로 접고 길이를 자른다(헤더·본문 주입 방어). */
 /**

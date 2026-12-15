@@ -34,18 +34,19 @@ export function re2Problem(pattern: string): Re2Problem | null {
         if (n === '>' || n === '(' || n === '|') return 'unsupported_group';
       }
       groupHasQuant.push(false);
+      if (pattern[i + 1] === '?') i += pattern[i + 2] === '<' && pattern[i + 3] !== '=' && pattern[i + 3] !== '!' ? pattern.indexOf('>', i) - i : 2;
       continue;
     }
     if (c === ')') {
       const inner = groupHasQuant.pop() ?? false;
       const q = pattern[i + 1];
       const quantified = q === '*' || q === '+' || q === '?' || q === '{';
-      if (inner && (q === '*' || q === '+' || (q === '{' && /^\{\d+,/.test(pattern.slice(i + 1))))) return 'nested_quantifier';
+      if (inner && (q === '*' || q === '+' || q === '{')) return 'nested_quantifier';
       if (groupHasQuant.length && (inner || quantified)) groupHasQuant[groupHasQuant.length - 1] = true;
       continue;
     }
-    if ((c === '*' || c === '+') && groupHasQuant.length) groupHasQuant[groupHasQuant.length - 1] = true;
-    if (c === '{' && /^\{\d+,\}/.test(pattern.slice(i)) && groupHasQuant.length) groupHasQuant[groupHasQuant.length - 1] = true;
+    const variable = c === '*' || c === '+' || c === '?' || c === '|' || (c === '{' && /^\{\d+,\d*\}/.test(pattern.slice(i)));
+    if (variable && groupHasQuant.length) groupHasQuant[groupHasQuant.length - 1] = true;
   }
   if (inClass) return 'syntax';
   try {

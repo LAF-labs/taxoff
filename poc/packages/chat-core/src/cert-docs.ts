@@ -129,9 +129,10 @@ export function certInputsFor(doc: CertDocDef, text: string, today: string): Rec
   for (const [re, ps, ss] of PURPOSE_WORDS) {
     if (!re.test(text)) continue;
     const p = ps.find((x) => picks.purposes.includes(x));
-    const s = ss.find((x) => picks.submitTo.includes(x));
-    if (p) purpose = p;
-    if (s) submitTo = s;
+    if (p) {
+      purpose = p;
+      submitTo = ss.find((x) => picks.submitTo.includes(x)) ?? submitTo;
+    }
     break;
   }
   return { purpose, submitTo, ...(doc.noRrn ? {} : { rrnDisclosure: RRN_CHOICES[0] }), ...(doc.extra ? doc.extra(today) : {}) };

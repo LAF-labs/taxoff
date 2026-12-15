@@ -24,7 +24,7 @@ import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
-import { certRows, nextToRun, type DocRefresh } from './doc-refresh.ts';
+import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
@@ -1174,8 +1174,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .rpc('registry.sync', {})
       .then(
         (r) => {
-          registryAt = Date.now();
-          const x = (r ?? {}) as { index?: unknown; policy?: unknown; packages?: Record<string, unknown>; installed?: unknown };
+          const x = (r ?? {}) as { index?: unknown; policy?: unknown; packages?: Record<string, unknown>; installed?: unknown; reached?: unknown };
+          if (x.reached === true) registryAt = Date.now();
           if (Array.isArray(x.installed)) installedPkgs = new Set(x.installed.filter((v): v is string => typeof v === 'string'));
           log.event('main.registry_sync', { why, index: String(x.index ?? ''), policy: String(x.policy ?? ''), h01: String(x.packages?.['hometax.invoice.issue'] ?? '') });
         },
@@ -2304,22 +2304,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       refreshRuns.add(run.id);
       log.event('main.doc_refresh_start', { why, code: def.code });
       send({ type: 'run', run });
-      await prepareNow(run.id).catch((e: Error) => log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) }));
+      await prepareNow(run.id).catch(async (e: Error) => {
+        log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) });
+        if (runs.get(run.id)?.status !== 'draft') return;
+        refreshEnded.set(run.id, 'stopped:false');
+        endRefresh(def.code, { ok: false, failure: 'stopped' });
+        await runs.stop(run.id).catch(() => {});
+      });
     } catch (e) {
       log.event('main.doc_refresh_failed', { why, error: String((e as Error)?.message ?? e).slice(0, 80) });
     } finally {
       refreshing = false;
     }
   };
+  const endRefresh = (code: string, end: RefreshEnd) => {
+    log.event('main.doc_refresh_end', { code, ok: end.ok });
+    void saveRefresh(settleRefresh(refreshList, code, end, kstToday(Date.now()))).catch((e: Error) => log.event('main.doc_refresh_save_failed', { error: e.message.slice(0, 80) }));
+  };
   runs.on('update', (r: RunView) => {
     if (r.certRetryOf && refreshRuns.has(r.certRetryOf)) refreshRuns.add(r.id);
-    if (!refreshRuns.has(r.id) || !r.cert || r.replaced || !['done', 'attention', 'stopped'].includes(r.status) || r.inDoubt || refreshEnded.get(r.id) === r.status) return;
-    refreshEnded.set(r.id, r.status);
-    const code = r.cert.code;
-    const ok = r.status === 'done';
-    log.event('main.doc_refresh_end', { code, ok });
-    const list = refreshList.map((x) => (x.code !== code ? x : ok ? { code, purpose: x.purpose, submitTo: x.submitTo } : { ...x, failedOn: kstToday(Date.now()), failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped' }));
-    void saveRefresh(list).catch((e: Error) => log.event('main.doc_refresh_save_failed', { error: e.message.slice(0, 80) }));
+    const end = r.cert && refreshRuns.has(r.id) ? refreshEndOf(r) : null;
+    if (!end || refreshEnded.get(r.id) === refreshEndKey(r)) return;
+    refreshEnded.set(r.id, refreshEndKey(r));
+    endRefresh(r.cert!.code, end);
   });
   void host.ready
     .then(async () => {
@@ -2748,7 +2755,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.profile_wipe', { step: 'ask', result: c ? 'cancel' : 'none' });
         return { result: 'cancelled' as const };
       }
-      await startOverWith(c);
+      try {
+        await startOverWith(c);
+      } catch (e) {
+        wipeAsk = c;
+        throw e;
+      }
       return { result: 'restarting' as const };
     },
     'account.signOut': async () => {
