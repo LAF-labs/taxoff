@@ -182,10 +182,11 @@ export function normalizeAccountNumber(raw: unknown): string {
 
 const LEGAL_FORMS = /주식회사|유한회사|합자회사|합명회사|사단법인|재단법인|\(주\)|\(유\)|\(합\)|\(사\)|\(재\)|㈜|㈲/g;
 const BANK_WORDS = /^(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹|오픈뱅킹)+|(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹)+$/;
+const TXN_KIND_ONLY = /^(?:건별|대체|입금|출금|이체|송금|지급|당행|타행|자동|계좌|현금|창구|일괄|뱅킹|전자금융|인터넷|모바일|스마트|폰|텔레|오픈|펌|cms|fbs|fb|ib|atm|cd)+$/;
 
 /**
  * 이름 다듬기(09 §6.1): NFKC(전각→반각), 법인 표기·공백·점·괄호·하이픈 제거, 영문 소문자, 앞뒤 은행 표기 낱말 제거.
- * 다듬은 뒤 빈 글이면 ''(신호로 쓰지 않는다).
+ * 다듬은 뒤 빈 글이거나 거래 구분 낱말(대체입금, 타행건별 등)뿐이면 ''(이름이 아니다. 신호로 쓰지 않는다).
  */
 export function normalizePayerName(raw: string | null | undefined): string {
   if (!raw) return '';
@@ -193,7 +194,7 @@ export function normalizePayerName(raw: string | null | undefined): string {
   s = s.replace(LEGAL_FORMS, '');
   s = s.replace(/[\s.·,()[\]{}<>_\-/\\'"`~!@#$%^&*+=:;?|]/g, '');
   s = s.replace(BANK_WORDS, '');
-  return s;
+  return TXN_KIND_ONLY.test(s) ? '' : s;
 }
 
 const last4 = (d: string) => d.slice(-4);

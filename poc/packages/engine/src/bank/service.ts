@@ -217,7 +217,10 @@ export interface RefreshJob {
   result: { rows: number; newCount: number; duplicateCount: number; match: { auto: number; review: number; unknown: number } } | null;
 }
 
-/** 원천 행 → 넣기 줄. 입금자는 원천이 아는 칸, 없으면 적요 첫 칸. 나머지 적요는 메모로 */
+/** 적요 칸들 중 입금자: 이름인 첫 칸. 은행마다 이름이 든 칸이 달라 거래 구분 낱말(대체입금 등) 칸은 건너뛴다. 이름이 없으면 첫 칸 */
+const payerOf = (remarks: readonly string[]): string | null => remarks.find((x) => normalizePayerName(x).length >= 2) ?? remarks[0] ?? null;
+
+/** 원천 행 → 넣기 줄. 나머지 적요는 메모로 */
 export function sourceRowsToInput(provider: string, rows: SourceRow[]): Array<Record<string, unknown>> {
   return rows.flatMap((r) => {
     const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?$/.exec(typeof r.occurredAt === 'string' ? r.occurredAt : '');
@@ -226,10 +229,10 @@ export function sourceRowsToInput(provider: string, rows: SourceRow[]): Array<Re
     if (!m && money) throw new SourceError('source.bad_rows');
     if (!m) return [];
     const remarks = (Array.isArray(r.remarks) ? r.remarks : []).map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean);
-    const payer = typeof r.payer === 'string' && r.payer.trim() ? r.payer.trim() : (remarks[0] ?? null);
+    const payer = payerOf(remarks);
     const rest = remarks.filter((x) => x !== payer);
     const memo = [...rest, typeof r.memo === 'string' ? r.memo.trim() : ''].filter(Boolean).join(' ') || null;
-    const base = { day: m[1], occurredAt: m[2] ? `${m[1]} ${m[2]}` : m[1], balance: Number.isSafeInteger(r.balance) ? r.balance : null, payer, memo };
+    const base = { day: m[1], occurredAt: m[2] ? `${m[1]} ${m[2]}` : m[1], balance: Number.isSafeInteger(r.balance) ? r.balance : null, payer, memo, keyRemark: remarks[0] ?? null };
     const sid = typeof r.sourceId === 'string' && r.sourceId ? createHash('sha256').update(`${provider}|${r.sourceId}`).digest('hex').slice(0, 32) : null;
     const out: Array<Record<string, unknown>> = [];
     if (Number.isSafeInteger(r.deposit) && r.deposit > 0) out.push({ ...base, direction: 'in', amount: r.deposit, sourceKey: sid && `${sid}:in` });
@@ -252,6 +255,35 @@ export class BankService {
     this.cipher = cipher;
     this.repo = new BankRepo(db, cipher, hmacKey);
     this.opts = opts;
+    this.rereadSourcePayers();
+  }
+
+  /** 거래 구분 낱말(대체입금 등)을 입금자로 넣었던 자동 원천 줄: 메모에 남은 적요에서 이름을 다시 고르고, 그 줄로 기억한 분류도 새 글로 옮긴다 */
+  private rereadSourcePayers(): void {
+    const rows = this.db
+      .prepare(`SELECT t.id, t.profile_id AS pid, t.direction, t.payer, t.memo FROM bank_txns t JOIN bank_imports i ON i.id = t.import_id WHERE i.source = 'auto' AND t.memo IS NOT NULL`)
+      .all() as Array<{ id: string; pid: string; direction: 'in' | 'out'; payer: string | null; memo: string }>;
+    const fixes = rows.flatMap((r) => {
+      if (normalizePayerName(r.payer).length >= 2) return [];
+      const words = r.memo.split(' ');
+      const payer = payerOf(words);
+      if (!payer || normalizePayerName(payer).length < 2) return [];
+      const at = words.indexOf(payer);
+      const memo = [r.payer, ...words.slice(0, at), ...words.slice(at + 1)].filter(Boolean).join(' ');
+      return [{ ...r, next: { payer, memo } }];
+    });
+    if (!fixes.length) return;
+    const setTxn = this.db.prepare('UPDATE bank_txns SET payer = ?, memo = ? WHERE id = ?');
+    const moveRule = this.db.prepare(`INSERT INTO txn_category_rules (profile_id, direction, label_norm, category, created_at)
+      SELECT profile_id, direction, ?, category, created_at FROM txn_category_rules WHERE profile_id = ? AND direction = ? AND label_norm = ? ON CONFLICT(profile_id, direction, label_norm) DO NOTHING`);
+    const labelOf = (payer: string | null, memo: string | null) => normalizePayerName([payer, memo].filter(Boolean).join(' '));
+    this.db.transaction(() => {
+      for (const f of fixes) {
+        setTxn.run(f.next.payer, f.next.memo, f.id);
+        moveRule.run(labelOf(f.next.payer, f.next.memo), f.pid, f.direction, labelOf(f.payer, f.memo));
+      }
+    })();
+    this.opts.log?.('bank.payers_reread', { rows: fixes.length });
   }
 
   registerSource(src: TxnSource): void {
@@ -628,7 +660,10 @@ export class BankService {
       const sourceKey = typeof o.sourceKey === 'string' && /^[0-9a-f]{32}:(in|out)$/.test(o.sourceKey) ? o.sourceKey : null;
       return { day, occurredAt, direction, amount, balance, payer: text(o.payer), memo: text(o.memo), counterAccount: typeof o.counterAccount === 'string' ? o.counterAccount.slice(0, 40) : null, sourceKey };
     });
-    const keys = rowKeys(rows);
+    const keys = rowKeys(rows.map((r, i) => {
+      const o = v[i] as Record<string, unknown>;
+      return 'keyRemark' in o ? { ...r, payer: typeof o.keyRemark === 'string' ? o.keyRemark.trim().slice(0, 120) || null : null } : r;
+    }));
     return rows.map(({ sourceKey, ...r }, i) => ({ ...r, rowKey: sourceKey ? createHash('sha256').update(`src|${sourceKey}`).digest('hex').slice(0, 32) : keys[i]! }));
   }
 
