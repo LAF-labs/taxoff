@@ -471,7 +471,7 @@ export class AgentChat {
         const item = call.item === null ? null : cleanItem(call.item);
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item || cleanItem(cp.item ?? '') ? [] : ['item' as const]), ...(ex.date === 'bad' ? ['date' as const] : [])];
         if (needs.length) return out('needs_input', null, needs);
-        const r = this.ports.drafts.create(cp.id, amount!.value, call.vat ?? amount!.vat, item, {
+        const r = this.ports.drafts.create(cp.id, amount!.value, amount!.vat ?? call.vat, item, {
           ...(ex.date && ex.date !== this.ports.today() ? { writeDate: ex.date as string } : {}),
           ...(ex.line && ex.line !== 'bad' ? { quantity: ex.line.quantity, unitPrice: ex.line.unitPrice } : {}),
         });
@@ -530,7 +530,7 @@ export class AgentChat {
             if (a.vat) patch.vat = a.vat;
           } else needs.push('amount');
         }
-        if (call.vat) patch.vat = call.vat;
+        if (call.vat && !patch.vat) patch.vat = call.vat;
         if (call.item !== null) {
           const item = cleanItem(call.item);
           if (item) patch.item = item;
@@ -595,7 +595,7 @@ export class AgentChat {
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
     if (a) {
-      const v = splitVat(a.value, call.vat ?? a.vat ?? 'separate');
+      const v = splitVat(a.value, a.vat ?? call.vat ?? 'separate');
       said.supply = v.supply;
       said.tax = v.tax;
       const text = s.said ?? '';
@@ -631,7 +631,7 @@ export class AgentChat {
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
     const v = this.slotValue(s, m[1]!, m[2]!);
-    return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : null } : null;
+    return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
 
   private slotValue(s: Session, ref: string, path: string): number | string | null {
