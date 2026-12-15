@@ -214,7 +214,7 @@ export class DataService {
           return v ?? null;
         })();
       case 'chat.append':
-        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number);
+        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number, p.card ?? null);
       case 'chat.page':
         return this.chatLog.page(p.before === null || p.before === undefined ? null : (p.before as number), p.limit as number);
       case 'simpleAuth.save': {

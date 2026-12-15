@@ -710,6 +710,14 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .sx-handoff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .sx-handoff-pill .sx-btn { flex: none; }
 [data-folded] .sx-card-title { flex: none; }
+/* 다시 켠 뒤 대화 기록의 끝난 카드: 한 줄(시안 2026-12-15 승인). 제목이 길면 말줄임, 시각과 단추는 오른쪽. */
+.sx-card.is-history { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px var(--space-4); }
+.sx-card.is-history .sx-card-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sx-card.is-history .sx-card-t { display: block; }
+.sx-card.is-history .sx-card-t svg { display: inline-block; vertical-align: -4px; margin-right: 8px; }
+.sx-card.is-history > .sx-meta { flex: none; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.sx-card.is-history > .sx-btn { flex: none; height: 32px; padding: 0 12px; }
+.sx-card.is-history:not(:has(> .sx-btn)) { padding-right: var(--space-4); }
 
 /* 로그인(A-01): 앱 위를 덮는 전체 화면, 가운데 340 한 열. 채움 입력 칸, 큰 글씨 없음. */
 .acct-screen { z-index: 9; }
