@@ -76,7 +76,7 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
   it('폐기 목록 → status → 인덱스 → 급여 시행일 표를 받아 엔진이 검증하고 DB에 넣는다', async () => {
     const s = setup();
     const r = await s.sync.sync();
-    assert.deepEqual(r, { revoked: 'accepted', status: 'accepted', policy: 'accepted', index: 'accepted', data: { 'payroll.rate-tables': 'accepted' }, revokedFresh: true });
+    assert.deepEqual(r, { revoked: 'accepted', status: 'accepted', policy: 'accepted', index: 'accepted', data: { 'payroll.rate-tables': 'accepted' }, revokedFresh: true, reached: true });
     assert.deepEqual(s.reg.calls.map((c) => c.path), [REGISTRY_PATHS.revoked, REGISTRY_PATHS.status, REGISTRY_PATHS.policy, REGISTRY_PATHS.index, DATA_PATH], '이 다섯 경로 말고는 부르지 않는다(핫픽스 인덱스 없음)');
     assert.deepEqual(s.sync.revocation(), { keyIds: ['package-0'], fresh: true, monotonic: 1, expiresAt: '2026-11-06T00:00:00Z' });
     assert.deepEqual(s.sync.pins(), TRUST);
@@ -94,7 +94,7 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
     await s.sync.sync();
     s.reg.calls.length = 0;
     const r = await s.sync.sync();
-    assert.deepEqual(r, { revoked: 'unchanged', status: 'unchanged', policy: 'unchanged', index: 'unchanged', data: { 'payroll.rate-tables': 'unchanged' }, revokedFresh: true });
+    assert.deepEqual(r, { revoked: 'unchanged', status: 'unchanged', policy: 'unchanged', index: 'unchanged', data: { 'payroll.rate-tables': 'unchanged' }, revokedFresh: true, reached: true });
     assert.ok(s.reg.calls.every((c) => c.etag), 'If-None-Match를 보낸다');
     assert.ok(!s.reg.calls.some((c) => c.path === DATA_PATH), '.sxp를 다시 받지 않는다');
   });
@@ -114,7 +114,7 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
     const b = new RegistrySync({ trust: TRUST, fetch: null, store: settingsRegistryStore(db), sinks: [rateTableSink(db)], now: () => SAMPLE_NOW });
     assert.deepEqual(b.revocation().keyIds, ['package-0']);
     assert.equal(b.status().monotonic, 10);
-    assert.deepEqual(await b.sync(), { revoked: 'registry.fetch_unavailable', status: 'registry.fetch_unavailable', policy: 'registry.fetch_unavailable', index: 'registry.fetch_unavailable', data: {}, revokedFresh: true });
+    assert.deepEqual(await b.sync(), { revoked: 'registry.fetch_unavailable', status: 'registry.fetch_unavailable', policy: 'registry.fetch_unavailable', index: 'registry.fetch_unavailable', data: {}, revokedFresh: true, reached: false });
     const keys = (db.prepare("SELECT key FROM settings WHERE key LIKE 'registry.%' ORDER BY key").pluck().all() as string[]);
     assert.deepEqual(keys, ['registry.etag.index.stable', 'registry.etag.policy', 'registry.etag.revoked', 'registry.etag.status', 'registry.index.stable', 'registry.policy', 'registry.revoked', 'registry.status', 'registry.status_quorum']);
   });
