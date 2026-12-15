@@ -7,7 +7,7 @@ const SELECT_ONLY = '*only';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const H01_LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
-const H01_LOGIN_STRINGS = ['login.loggedIn', 'hometax.login.successMarker', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
+const H01_LOGIN_STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 interface H01Login { steps: Step[]; entries: Record<string, SelectorEntry>; strings: Record<string, string>; closeWindows: string[]; closeLayers: { targets: string[]; until: string } }
 let h01Cache: H01Login | null = null;
 export function h01Login(): H01Login {
@@ -38,7 +38,7 @@ export function h01Login(): H01Login {
   return h01Cache;
 }
 
-export const CERT_VERSION = '1.0.1';
+export const CERT_VERSION = '1.0.2';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
 /** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). */
 export const LOOKUP_VERSION = '1.0.1';
@@ -125,12 +125,12 @@ export const CERT_DOCS: readonly CertDoc[] = [
     title: '사업자등록증명 발급', confirm: '사업자등록증명을 발급할까요?', fields: [],
     menuCode: '4315010800', formTitle: '사업자등록증명 발급 신청',
     submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.2',
+    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.3',
   },
   {
     code: 'H-08', id: 'hometax.cert.vat_tax_base', docType: 'vat_tax_base_cert', name: '부가가치세 과세표준증명',
     title: '부가가치세 과세표준증명 발급', confirm: '부가가치세 과세표준증명을 발급할까요?',
-    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.2',
+    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.3',
     fields: [
       { input: 'periodStartYear', inputDef: { type: 'string', required: true }, fieldKey: 'taxPeriodStartYear', label: '과세기간 시작년도', screenName: '과세기간', namePattern: '^과세기간( 시작년도)?$', role: 'combobox', css: '#mf_txppWframe_sbx_txnrmStrtYear' },
       { input: 'periodStartHalf', inputDef: { type: 'enum', required: true, values: HALF }, fieldKey: 'taxPeriodStartHalf', label: '과세기간 시작년도 분기', role: 'combobox', css: '#mf_txppWframe_sbx_strtHt' },
@@ -147,7 +147,7 @@ export const CERT_DOCS: readonly CertDoc[] = [
     ],
     menuCode: '4315011800', formTitle: '표준재무제표증명(개인/법인) 신청',
     submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.2',
+    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.3',
   },
   ...INSTANT_CERTS.map(instantDoc),
 ];
@@ -440,7 +440,7 @@ export function withH01Login(f: PackageFiles): PackageFiles {
   for (const k of OLD_LOGIN_KEYS) delete sel.entries[k];
   sel.entries = { ...h.entries, ...sel.entries, 'hometax.page.root': { ...pageEntries()['hometax.page.root']!.entry, candidates: pageEntries()['hometax.page.root']!.entry.candidates!, frame: 'main', lastVerified: VERIFIED } as SelectorEntry };
   const st = f.strings as Record<string, string>;
-  delete st['captcha.prompt'];
+  for (const k of ['captcha.prompt', 'hometax.login.successMarker']) delete st[k];
   Object.assign(st, h.strings);
   f.manifest.bundlesUsed = f.manifest.bundlesUsed.filter((b) => b.id !== 'screen_state' && (b.id !== 'form_ready' || pb.steps.some((s) => s.type === 'decide')));
   return f;

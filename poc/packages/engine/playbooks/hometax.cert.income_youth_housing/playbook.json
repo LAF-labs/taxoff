@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.income_youth_housing",
- "version": "1.0.1",
+ "version": "1.0.2",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -75,7 +75,17 @@
    "type": "checkpoint",
    "name": "session",
    "expect": {
-    "exists": "hometax.header.logo"
+    "any": [
+     {
+      "exists": "hometax.header.userInfo"
+     },
+     {
+      "textMatches": {
+       "target": "hometax.header.loginLink",
+       "patternRef": "login.loggedOut"
+      }
+     }
+    ]
    },
    "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml",
    "sessionRequired": true,
@@ -85,10 +95,7 @@
    "id": "s2",
    "type": "branch",
    "on": {
-    "textMatches": {
-     "target": "hometax.header.loginLink",
-     "patternRef": "login.loggedIn"
-    }
+    "exists": "hometax.header.userInfo"
    },
    "cases": {
     "true": "s10"
@@ -223,8 +230,8 @@
   {
    "id": "s5",
    "type": "wait",
-   "for": "text",
-   "value": "hometax.login.successMarker",
+   "for": "gone",
+   "value": "hometax.login.certTab",
    "timeoutMs": 60000,
    "pace": "slow",
    "onFail": {
@@ -236,12 +243,15 @@
    "id": "s6",
    "type": "branch",
    "on": {
-    "exists": "hometax.header.logo"
+    "textMatches": {
+     "target": "hometax.header.loginLink",
+     "patternRef": "login.loggedIn"
+    }
    },
    "cases": {
     "true": "s10"
    },
-   "default": "handoff"
+   "default": "s7"
   },
   {
    "id": "s7",
@@ -285,8 +295,8 @@
   {
    "id": "s7f",
    "type": "wait",
-   "for": "text",
-   "value": "hometax.login.successMarker",
+   "for": "gone",
+   "value": "hometax.login.certTab",
    "timeoutMs": 60000,
    "pace": "slow",
    "onFail": {
@@ -298,7 +308,10 @@
    "id": "s7g",
    "type": "branch",
    "on": {
-    "exists": "hometax.header.logo"
+    "textMatches": {
+     "target": "hometax.header.loginLink",
+     "patternRef": "login.loggedIn"
+    }
    },
    "cases": {
     "true": "s10"

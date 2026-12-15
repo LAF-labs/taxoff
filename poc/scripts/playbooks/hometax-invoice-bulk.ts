@@ -10,7 +10,7 @@ import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-bulk-playbook.ts`로 다시 만든다.
  */
 export const BULK_ID = 'hometax.invoice.bulk';
-export const BULK_VERSION = '1.0.2';
+export const BULK_VERSION = '1.0.3';
 /**
  * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup은 쪽 크기 10에 총 건수를 읽지 않아 하루 10건을 넘으면 결론을 못 낸다.
  * 이 패키지는 받는 곳 번호로 거르고(selectbox5 사업자등록번호 + txprDscmNoA) 쪽 크기 50으로 조회한 뒤 총 건수(txtTotal)로 다 읽었는지 본다.
@@ -25,7 +25,7 @@ const BULK_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
-const STRINGS = ['login.loggedIn', 'hometax.login.successMarker', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
+const STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 /** 발급 패키지에서 가져오는 서명 셀렉터(인증 유형 창 UTEETZZA08과 인증서 창은 건별발급과 같은 공통 팝업, bulk-probe.md). */
 const SIGN_KEYS = ['hometax.invoice.auth.cert', 'hometax.invoice.auth.simpleAuth', 'hometax.invoice.sign.certTable', 'hometax.invoice.sign.confirm', 'hometax.common.processing'];
 
