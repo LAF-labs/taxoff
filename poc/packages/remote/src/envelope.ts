@@ -372,6 +372,8 @@ export interface PhoneCopyBody {
   asOf: number;
   counterparties: CopyCounterparty[];
   issued?: CopyIssued[];
+  /** v1.25 issued.v2 폰에만: 이 날 이후의 발급 줄은 빠짐없다. 그 앞은 PC가 덜어 낸 것이 있을 수 있다. 없으면 13달이 다 들어 있다. */
+  issuedFrom?: string;
   toIssue?: { ref: string; supply: number; item: string; due?: string }[];
   money?: { asOf: number; accounts?: number; receivable: MoneySide; payable: MoneySide; cashflow?: CopyCashflow };
   todayApprovalsLeft?: number;

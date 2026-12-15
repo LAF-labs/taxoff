@@ -1833,7 +1833,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             runs: () => runs.list(),
             bank: (m, p) => bank.call(m, p ?? {}),
             approver: () => !!phoneLink?.px(pairId),
-            ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend } : {}),
+            ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend, issuedFrom: !!want.issuedFrom } : {}),
             tel: !!want.tel,
             ...(want.prefs ? { vatDefault: () => vatDefault } : {}),
             report: want.report,
