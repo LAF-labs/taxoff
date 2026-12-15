@@ -8,6 +8,7 @@ export interface DecideSpec {
   questions: Question[];
   cacheKey: string;
   safetyId: string;
+  signal?: AbortSignal;
 }
 
 export interface RespondSpec {
@@ -22,6 +23,7 @@ export interface RespondSpec {
   safetyId: string;
   unpinned?: true;
   timeoutMs?: number;
+  signal?: AbortSignal;
   decision?: { state: string; choices: Record<string, string> };
 }
 
@@ -99,11 +101,15 @@ export interface RespondResult {
 /** retryable: 5xx·429·연결 오류(지수 백오프 2회), fatal: 그 밖 */
 export class ProviderError extends Error {
   readonly retryable: boolean;
-  constructor(kind: 'retryable' | 'fatal') {
+  readonly usage?: ProviderUsage;
+  constructor(kind: 'retryable' | 'fatal', usage?: ProviderUsage) {
     super(kind);
     this.retryable = kind === 'retryable';
+    this.usage = usage;
   }
 }
+
+const limitedBy = (timeoutMs: number, signal?: AbortSignal): AbortSignal => (signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs));
 
 export interface ModelProvider {
   readonly name: string;
@@ -171,7 +177,7 @@ export class OpenAICompatProvider implements ModelProvider {
     this.o = { baseUrl: o.baseUrl.replace(/\/$/, ''), apiKey: o.apiKey, timeoutMs: o.timeoutMs ?? 30_000, fetchFn: o.fetchFn ?? fetch };
   }
 
-  private async post(path: string, body: unknown, timeoutMs = this.o.timeoutMs): Promise<Record<string, unknown>> {
+  private async post(path: string, body: unknown, timeoutMs = this.o.timeoutMs, signal?: AbortSignal): Promise<Record<string, unknown>> {
     let res: Response;
     try {
       res = await this.o.fetchFn(this.o.baseUrl + path, {
@@ -179,7 +185,7 @@ export class OpenAICompatProvider implements ModelProvider {
         headers: { authorization: `Bearer ${this.o.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: limitedBy(timeoutMs, signal),
       });
     } catch {
       throw new ProviderError('retryable');
@@ -194,13 +200,13 @@ export class OpenAICompatProvider implements ModelProvider {
   }
 
   async decide(s: DecideSpec): Promise<DecideResult> {
-    const d = await this.post('/v1/decisions', openAIDecisionsBody(s));
+    const d = await this.post('/v1/decisions', openAIDecisionsBody(s), undefined, s.signal);
     return { model: String(d.model ?? s.model), answers: d.answers, usage: usageOf(d.usage) };
   }
 
   async respond(s: RespondSpec): Promise<RespondResult> {
     if (s.decision) throw new ProviderError('fatal');
-    const d = await this.post('/v1/responses', openAIResponsesBody(s), s.timeoutMs);
+    const d = await this.post('/v1/responses', openAIResponsesBody(s), s.timeoutMs, s.signal);
     return { model: String(d.model ?? s.model), status: String(d.status ?? ''), output: Array.isArray(d.output) ? (d.output as Array<Record<string, unknown>>) : [], usage: usageOf(d.usage) };
   }
 }
@@ -301,7 +307,7 @@ export class OpenRouterProvider implements ModelProvider {
         headers: { authorization: `Bearer ${this.o.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
+        signal: limitedBy(15_000, s.signal),
       });
     } catch {
       throw new ProviderError('retryable');
@@ -333,7 +339,7 @@ export class OpenRouterProvider implements ModelProvider {
         headers: { authorization: `Bearer ${this.o.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(s.timeoutMs ?? this.o.timeoutMs),
+        signal: limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal),
       });
     } catch {
       throw new ProviderError('retryable');
@@ -349,7 +355,7 @@ export class OpenRouterProvider implements ModelProvider {
     }
     if (!s.unpinned && typeof d.provider === 'string' && !this.routing.only.some((x) => x.toLowerCase() === String(d.provider).toLowerCase())) {
       this.o.onEvent('upstream_provider_mismatch');
-      throw new ProviderError('fatal');
+      throw new ProviderError('fatal', usageOf(d.usage));
     }
     return { model: String(d.model ?? s.model), status: String(d.status ?? ''), output: Array.isArray(d.output) ? (d.output as Array<Record<string, unknown>>) : [], usage: usageOf(d.usage) };
   }
@@ -363,7 +369,7 @@ export class OpenRouterProvider implements ModelProvider {
         headers: { authorization: `Bearer ${this.o.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(s.timeoutMs ?? this.o.timeoutMs),
+        signal: limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal),
       });
     } catch {
       throw new ProviderError('retryable');
@@ -560,7 +566,7 @@ export class AnthropicProvider implements ModelProvider {
         headers: { 'x-api-key': this.o.apiKey, 'anthropic-version': '2026-10-21', ...(anthropicFallbacks(s.model) ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {}), 'content-type': 'application/json' },
         body: JSON.stringify(anthropicMessagesBody(s, messages)),
         redirect: 'error',
-        signal: AbortSignal.timeout(s.timeoutMs ?? this.o.timeoutMs),
+        signal: limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal),
       });
     } catch {
       throw new ProviderError('retryable');
