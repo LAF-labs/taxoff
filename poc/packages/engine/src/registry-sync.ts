@@ -225,6 +225,7 @@ export interface SyncReport {
   installed?: string[];
   data: Record<string, SyncOutcome>;
   revokedFresh: boolean;
+  reached: boolean;
 }
 
 export interface PolicyView {
@@ -441,7 +442,7 @@ export class RegistrySync {
   }
 
   private async syncOnce(): Promise<SyncReport> {
-    const report: SyncReport = { revoked: 'skipped', status: 'skipped', policy: 'skipped', index: 'skipped', data: {}, revokedFresh: false };
+    const report: SyncReport = { revoked: 'skipped', status: 'skipped', policy: 'skipped', index: 'skipped', data: {}, revokedFresh: false, reached: false };
     if (!this.o.fetch) {
       report.revoked = report.status = report.policy = report.index = 'registry.fetch_unavailable';
       report.revokedFresh = revokedFresh(this.currentRevoked(), this.now());
@@ -463,6 +464,7 @@ export class RegistrySync {
       for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index, revokedIds, !report.revokedFresh)) : unusable;
     }
     for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index, revokedIds, !report.revokedFresh)) : unusable;
+    report.reached = ![report.revoked, report.status, report.policy, report.index].includes('registry.fetch_failed');
     const accepted = (r: Record<string, SyncOutcome> | undefined) => Object.values(r ?? {}).filter((v) => v === 'accepted').length;
     if (this.o.packages) report.installed = this.installedIds();
     this.event('registry.synced', { revoked: report.revoked, status: report.status, policy: report.policy, index: report.index, packages: accepted(report.packages), data: accepted(report.data), fresh: report.revokedFresh });
