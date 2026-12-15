@@ -24,7 +24,6 @@ export const REPORT_SETTLE_MS = 300;
  */
 export const REPORT_QUIET_MS = 500;
 const POLL_MS = 150;
-/** 쪽 넘김 한 번이 끝났는지 보는 간격. 쪽 수만큼 되풀이돼 기본 간격이 그대로 쪽당 시간이 된다. */
 const TURN_POLL_MS = 50;
 
 /** 조회 결과가 없다는 안내. 이 문장 그대로일 때만 0건으로 본다. 다른 안내(세션 만료, 권한 없음 포함)는 받기 실패(portal_alert)다. */
