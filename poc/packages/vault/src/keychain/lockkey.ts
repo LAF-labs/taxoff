@@ -335,11 +335,17 @@ export class LockKeyStore {
     const wrong = await this.pinWrong();
     if (wrong >= PIN_WRONG_MAX) return { ok: false, reason: 'pin_blocked', pinLeft: 0 };
     if (!PIN_RE.test(pin)) return { ok: false, reason: 'wrong', pinLeft: PIN_WRONG_MAX - wrong };
-    const sealed = await this.b.wrapper.unwrap(raw.subarray(PIN_BODY_AT), 'lk|pin');
+    let sealed: Uint8Array | null = null;
+    try {
+      sealed = await this.b.wrapper.unwrap(raw.subarray(PIN_BODY_AT), 'lk|pin');
+    } catch (e) {
+      if ((e as Error).message !== 'vault.item_corrupt') throw e;
+    }
     await this.setPinWrong(wrong + 1);
     const k = await this.pinKey(pin, raw.subarray(1, PIN_BODY_AT));
     let lk: Uint8Array;
     try {
+      if (!sealed) throw new Error('vault.item_corrupt');
       lk = open(k, sealed, 'lk-pin');
     } catch {
       const left = PIN_WRONG_MAX - (wrong + 1);
