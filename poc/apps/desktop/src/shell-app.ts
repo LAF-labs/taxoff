@@ -823,6 +823,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
+    pinChanged: () => send({ type: 'pin-changed' }),
     log: (n, d) => log.event(n, d ?? {}),
     screenOpened: async () => {
       const pid = await businessProfileId().catch((e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), undefined));
@@ -905,7 +906,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
-    if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown });
+    if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown; ok?: unknown });
     if (name === 'screen.frame' || name === 'screen.paused') {
       if (!mirrorRun) return;
       const d = (data ?? {}) as { data?: unknown; w?: unknown; h?: unknown; url?: unknown; paused?: unknown };
@@ -2820,6 +2821,20 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       lockHost.pinGone();
       return lockHost.view();
     },
+    'lock.pinChange': async () => {
+      needGesture(2_000);
+      await lockHost.startChange();
+      return lockHost.view();
+    },
+    'lock.pinChangeCancel': async () => {
+      lockHost.cancelChange();
+      return lockHost.view();
+    },
+    'lock.idleSet': async (p) => {
+      needGesture(3_000);
+      await lockHost.setIdleMin(Number(p.min));
+      return lockHost.view();
+    },
     'lock.now': async () => {
       try {
         needGesture(3_000);
@@ -3038,6 +3053,15 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
     },
     'update.view': () => ({ ready: updater?.ready() === true, waits: updater?.installWaits() === true }),
+    'update.check': async () => {
+      needGesture(3_000);
+      if (!updater) return { state: 'none' };
+      if (updater.ready()) return { state: 'ready' };
+      const r = await updater.check();
+      log.event('main.update_check_asked', { result: r.result });
+      if (updater.ready()) return { state: 'ready' };
+      return { state: r.result === 'none' ? 'none' : 'failed' };
+    },
     'update.install': () => {
       needGesture(3_000);
       return { result: updater?.requestInstall() ?? 'none' };

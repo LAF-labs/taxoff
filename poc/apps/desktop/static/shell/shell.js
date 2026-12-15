@@ -3044,7 +3044,7 @@ function openSimple() {
 
 const LAYERS = [
   { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
-  { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked || !!state.lock?.change, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
+  { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
@@ -3074,7 +3074,7 @@ function syncLoginGate() {
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
-  document.body.classList.toggle('is-locked', locked || !!state.lock?.change);
+  document.body.classList.toggle('is-locked', locked);
   if (!state.wipe && !locked) {
     if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
     syncLoginGate();
@@ -3339,6 +3339,7 @@ window.sax.onEvent((ev) => {
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     return renderModal();
   }
+  if (ev.type === 'pin-changed') return toast('PIN을 바꿨어요');
   if (ev.type === 'account') {
     state.account = ev.account;
     if (state.view === 'settings' || loginGate()) render();

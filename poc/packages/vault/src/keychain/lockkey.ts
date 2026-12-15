@@ -37,6 +37,7 @@ const ITEM_PIN = 'lk/pin';
 const ITEM_PIN_WRONG = 'lk/pin-wrong';
 const ITEM_PASS = 'lk/pass';
 const ITEM_PASS_NEXT = 'lk/pass-next';
+const ITEM_IDLE = 'lk/idle';
 const RETIRED_EMAIL = 'lk/email';
 const RETIRED_EMAIL_NEXT = 'lk/email-next';
 const RETIRED_RECOVERY = 'lk/recovery';
@@ -281,6 +282,15 @@ export class LockKeyStore {
   private async setPinWrong(n: number): Promise<void> {
     if (n === 0) await this.b.items.delete(ITEM_PIN_WRONG);
     else await this.b.items.set(ITEM_PIN_WRONG, Uint8Array.of(Math.min(n, PIN_WRONG_MAX)));
+  }
+
+  async idleMin(): Promise<number | null> {
+    const raw = await this.b.items.get(ITEM_IDLE);
+    return raw?.length === 1 ? raw[0]! : null;
+  }
+
+  async setIdleMin(min: number): Promise<void> {
+    await this.b.items.set(ITEM_IDLE, Uint8Array.of(min));
   }
 
   /** PIN을 만들거나 바꾼다. 열려 있을 때만 된다. 틀린 횟수는 0이 된다. */

@@ -30,7 +30,7 @@ export function lockScreen(v, act) {
       wrongLine(v),
     ];
   else if (v.step === 'pass')
-    body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(back)];
+    body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(cancel ?? back)];
   else if (v.step === 'pin') {
     const wrong = v.pinLeft > 0;
     body = [
