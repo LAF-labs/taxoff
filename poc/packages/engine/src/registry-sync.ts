@@ -353,6 +353,9 @@ const parseDoc = (b: Uint8Array | undefined): unknown => {
   }
 };
 
+type DocFetch = { notModified: true } | { notModified: false; body: Uint8Array; etag?: string };
+type Deferred<T> = () => Promise<T>;
+
 export class RegistrySync {
   private readonly o: RegistrySyncOptions;
   private readonly roots: TrustRoots;
@@ -428,7 +431,19 @@ export class RegistrySync {
     return this.running;
   }
 
-  private async get(path: string, etagKey: string | null): Promise<{ notModified: true } | { notModified: false; body: Uint8Array; etag?: string }> {
+  private deferred<T>(p: Promise<T>): Deferred<T> {
+    const settled = p.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    return async () => {
+      const r = await settled;
+      if ('error' in r) throw r.error;
+      return r.value;
+    };
+  }
+
+  private async get(path: string, etagKey: string | null): Promise<DocFetch> {
     const etag = etagKey ? ((this.o.store.get(`etag.${etagKey}`) as string | null) ?? undefined) : undefined;
     let r: RegistryResponse;
     try {
@@ -449,13 +464,19 @@ export class RegistrySync {
       if (this.o.packages) report.installed = this.installedIds();
       return report;
     }
-    report.revoked = await this.step('revoked', () => this.syncRevoked());
+    const docs = {
+      revoked: this.deferred(this.get(REGISTRY_PATHS.revoked, 'revoked')),
+      status: this.deferred(this.get(REGISTRY_PATHS.status, 'status')),
+      policy: this.deferred(this.get(REGISTRY_PATHS.policy, 'policy')),
+      index: this.deferred(this.get(REGISTRY_PATHS.index, 'index.stable')),
+    };
+    report.revoked = await this.step('revoked', () => this.syncRevoked(docs.revoked));
     const revoked = this.currentRevoked();
     report.revokedFresh = revokedFresh(revoked, this.now());
     const revokedIds = revoked?.keyIds ?? new Set<string>();
-    report.status = await this.step('status', () => this.syncStatus(revokedIds, !report.revokedFresh));
-    report.policy = await this.step('policy', () => this.syncPolicy(revokedIds, !report.revokedFresh));
-    report.index = await this.step('index', () => this.syncIndex(revokedIds));
+    report.status = await this.step('status', () => this.syncStatus(docs.status, revokedIds, !report.revokedFresh));
+    report.policy = await this.step('policy', () => this.syncPolicy(docs.policy, revokedIds, !report.revokedFresh));
+    report.index = await this.step('index', () => this.syncIndex(docs.index, revokedIds));
     const stored = this.currentIndex();
     const index = stored && Date.parse(stored.index.expiresAt) > this.now() ? stored.index : null;
     const unusable = stored ? 'registry.index_expired' : 'registry.index_missing';
@@ -481,8 +502,8 @@ export class RegistrySync {
     }
   }
 
-  private async syncRevoked(): Promise<SyncOutcome> {
-    const r = await this.get(REGISTRY_PATHS.revoked, 'revoked');
+  private async syncRevoked(doc: Deferred<DocFetch>): Promise<SyncOutcome> {
+    const r = await doc();
     if (r.notModified) return 'unchanged';
     const d = acceptRevoked(parseDoc(r.body) as RevokedKeys, { roots: this.roots, current: this.currentRevoked(), now: this.now() });
     if (!d.ok) throw new RegistrySyncError(d.code);
@@ -491,8 +512,8 @@ export class RegistrySync {
     return 'accepted';
   }
 
-  private async syncStatus(revoked: ReadonlySet<string>, hold: boolean): Promise<SyncOutcome> {
-    const r = await this.get(REGISTRY_PATHS.status, 'status');
+  private async syncStatus(doc: Deferred<DocFetch>, revoked: ReadonlySet<string>, hold: boolean): Promise<SyncOutcome> {
+    const r = await doc();
     if (r.notModified) return 'unchanged';
     const d = acceptStatus(parseDoc(r.body) as RegistryStatus, { roots: this.roots, revoked, current: this.storedStatus('status'), hold, now: this.now() });
     for (const ev of d.events) this.event(ev, { what: 'status' });
@@ -505,8 +526,8 @@ export class RegistrySync {
     return 'accepted';
   }
 
-  private async syncPolicy(revoked: ReadonlySet<string>, hold: boolean): Promise<SyncOutcome> {
-    const r = await this.get(REGISTRY_PATHS.policy, 'policy');
+  private async syncPolicy(doc: Deferred<DocFetch>, revoked: ReadonlySet<string>, hold: boolean): Promise<SyncOutcome> {
+    const r = await doc();
     if (r.notModified) return 'unchanged';
     const d = acceptPolicy(parseDoc(r.body) as Policy, { roots: this.roots, revoked, current: this.storedPolicy(), hold, now: this.now() });
     for (const ev of d.events) this.event(ev, { what: 'policy' });
@@ -516,8 +537,8 @@ export class RegistrySync {
     return 'accepted';
   }
 
-  private async syncIndex(revoked: ReadonlySet<string>): Promise<SyncOutcome> {
-    const r = await this.get(REGISTRY_PATHS.index, 'index.stable');
+  private async syncIndex(doc: Deferred<DocFetch>, revoked: ReadonlySet<string>): Promise<SyncOutcome> {
+    const r = await doc();
     if (r.notModified) return 'unchanged';
     const d = acceptIndex(parseDoc(r.body) as RegistryIndex, { roots: this.roots, revoked, current: this.currentIndex(), now: this.now() });
     for (const ev of d.events) this.event(ev, { what: 'index' });
