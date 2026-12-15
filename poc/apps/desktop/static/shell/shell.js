@@ -597,7 +597,7 @@ function buildChat() {
   });
   chat.input.addEventListener('pointerdown', () => ((state.composing = true), renderQuick()));
   chat.input.addEventListener('blur', () => {
-    if (chat.input.value.trim()) return;
+    if (chat.input.value.trim() || !state.composing) return;
     state.composing = false;
     renderQuick();
   });
