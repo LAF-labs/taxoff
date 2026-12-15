@@ -3,6 +3,7 @@ import type { EventLog, PortLike } from '@sax/platform';
 import type { InboundMessage, LockWindowBind } from '../protocol.ts';
 import type { HumanSecretVault } from './human.ts';
 import { PIN_RE, type UnlockResult } from './lockkey.ts';
+import { IDLE_LOCK_MINUTES, VAULT_IDLE_LOCK_SEC } from './session.ts';
 
 /**
  * 잠금 화면과 설정 > 잠금이 부르는 control 메서드(lock.*)와 PIN 금고 창(ADR-080 결정 2, 3, 5).
@@ -67,6 +68,7 @@ export class LockControl {
       open: v.open,
       scope: v.open ? v.scope : null,
       reason: v.open ? null : v.reason,
+      idleMin: (await this.lk.idleMin()) ?? VAULT_IDLE_LOCK_SEC / 60,
     };
   }
 
@@ -81,6 +83,14 @@ export class LockControl {
       }
       case 'lock.now':
         return this.o.human.lock.lockNow();
+      case 'lock.idleSet': {
+        const min = IDLE_LOCK_MINUTES.find((m) => m === p.min);
+        if (!min) throw new Error('bad_params');
+        if (!this.openScreen()) return { ok: false, reason: 'needs_open' };
+        await this.lk.setIdleMin(min);
+        this.o.human.lock.setIdleLock(min * 60);
+        return { ok: true };
+      }
       case 'lock.pinArm': {
         if (p.mode !== 'enter' && p.mode !== 'create') throw new Error('bad_params');
         if (p.mode === 'create' && !this.openScreen()) return { ok: false, reason: 'needs_open' };
@@ -129,6 +139,7 @@ export class LockControl {
     if (b.mode === 'pin_enter' && msg.method === 'pin.enter') {
       const r = await this.settle(await this.lk.unlockPin(pin));
       if (r.ok || r.reason === 'pin_blocked') this.pin = null;
+      if (r.ok) this.o.emit('lock.pin', { reqId: b.reqId, ok: true });
       if (!r.ok && r.reason === 'pin_blocked') this.o.emit('vault.state', { open: false, pinBlocked: true });
       else if (!r.ok) this.o.emit('lock.pin', { reqId: b.reqId, left: r.pinLeft ?? 0 });
       return reply(r.ok ? { ok: true } : { ok: false, reason: r.reason, pinLeft: r.pinLeft ?? 0 });
