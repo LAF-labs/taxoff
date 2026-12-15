@@ -1,5 +1,6 @@
 import type { AmendCard } from '@sax/chat-core';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
+import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
@@ -411,6 +412,11 @@ export interface RunViewBase {
   /** 수정세금계산서 카드(ADR-058). 있으면 이 실행은 hometax.invoice.amend이고, 금액은 나가는 장의 부호 있는 값이다. */
   amend?: AmendCard;
 }
+
+export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' | 'quantity' | 'unitPrice'>): DraftExtraValues => ({
+  ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
+  ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
+});
 
 export interface DocStore {
   readonly docs: Doc[];

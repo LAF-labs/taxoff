@@ -5,7 +5,7 @@ import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-g
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
@@ -360,11 +360,6 @@ const MAINTENANCE_GRACE_MS = 2 * 60_000;
 const MAINTENANCE_BUSY_RETRY_MS = 60_000;
 const MAINTENANCE_MAX_MS = 12 * 3_600_000;
 const KST_MS = 9 * 3_600_000;
-
-export const draftExtraOf = (r: RunView): DraftExtraValues => ({
-  ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
-  ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
-});
 
 export function invoiceDraftError(r: RunView, today = dayOffset(0)): string | null {
   if (!cleanItem(r.item)) return 'item_required';
@@ -1040,7 +1035,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const it of items) {
       const cp = this.src.counterparties().find((c) => c.id === it.counterpartyId);
       if (!cp) continue;
-      const d = this.createDraft(cp, it.amount, it.vat, it.item);
+      const d = this.createDraft(cp, it.amount, it.vat, it.item, it);
       if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
       d.resumedFrom = it.from;
       d.info = RESUMED_NOTE;

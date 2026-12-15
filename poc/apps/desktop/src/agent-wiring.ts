@@ -5,9 +5,9 @@ import type { AmendSaid, AmendSource } from '@sax/chat-core';
 import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import type { Counterparty, RunView } from './shell-model.ts';
+import { draftExtraOf, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
-import { draftExtraOf, invoiceDraftError } from './shell-runs.ts';
+import { invoiceDraftError } from './shell-runs.ts';
 
 interface HistoryRow {
   playbookId: string;
