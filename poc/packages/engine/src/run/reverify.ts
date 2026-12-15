@@ -78,7 +78,7 @@ async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promi
   } catch {
     return null;
   } finally {
-    await reader.release().catch(() => {});
+    await reader.dispose().catch(() => {});
   }
 }
 
