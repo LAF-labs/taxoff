@@ -566,10 +566,11 @@ export class AgentChat {
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
-    const pool = res ? res.rows : newestFirst(await this.ports.issued());
+    const history = await this.ports.issued();
+    const pool = res ? res.rows : newestFirst(history);
     const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
     if (!rows.length) return out('empty');
-    const issued = new Map((await this.ports.issued()).filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
+    const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
     const sources = rows.flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
