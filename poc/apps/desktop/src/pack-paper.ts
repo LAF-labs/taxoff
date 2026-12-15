@@ -1,3 +1,4 @@
+import { APPROVAL_NO_RE } from '@sax/db';
 import { checkPaperDraft, type PaperInvoiceDraft } from '@sax/remote';
 import type { PackPcOcr } from './accountant-pack.ts';
 import { bmp, readPaper, type PaperSandbox } from './paper-ocr.ts';
@@ -31,7 +32,7 @@ export function draftConfirm(d: PaperInvoiceDraft | null, myBizNo: string | null
   const otherNo = digits(other.bizNo);
   return {
     issuedOn: d.writtenOn, amount: d.total, merchant: other.name?.trim().slice(0, 100) || null, merchantBizNo: otherNo.length === 10 ? otherNo : null,
-    paper: { docKind: d.docKind, direction, supply: d.supplyAmount, vat, approvalNo: d.approvalNo && /^\d{8}-\d{8}-\d{8}$/.test(d.approvalNo) ? d.approvalNo : null },
+    paper: { docKind: d.docKind, direction, supply: d.supplyAmount, vat, approvalNo: d.approvalNo && APPROVAL_NO_RE.test(d.approvalNo) ? d.approvalNo : null },
   };
 }
 
