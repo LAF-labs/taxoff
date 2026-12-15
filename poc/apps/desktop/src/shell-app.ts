@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import type { ChatCard, ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -482,9 +482,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
   const bar: ApprovalBar = new ApprovalBar(win, key, (w, h, wide, height) => barBounds(w, h, wide, height, panelNow()), { log });
-  const keepChat = (side: ChatSide, text: string) => {
+  const keepChat = (side: ChatSide, text: string, card: ChatCard | null = null) => {
     if (!text.trim()) return;
-    host.rpc('chat.append', { side, text, at: Date.now() }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
+    host.rpc('chat.append', { side, text, at: Date.now(), card }).catch((e: Error) => log.event('main.chat_log_failed', { code: e.message.slice(0, 60) }));
+  };
+  const carded = new Set<string>();
+  const keepRunCard = (run: RunView) => {
+    if ((run.status !== 'done' && run.status !== 'stopped') || run.replaced || run.discarded || carded.has(run.id)) return;
+    carded.add(run.id);
+    const title = run.cert ? run.cert.name : run.amend ? run.amend.view.title : `${run.counterparty.name} 세금계산서`;
+    keepChat('app', `${title} ${run.status === 'done' ? '발급 완료' : '중지함'}`, {
+      id: run.id,
+      status: run.status,
+      total: run.cert ? null : run.total,
+      cert: run.cert ? { name: run.cert.name, portal: run.cert.portal } : null,
+      amend: run.amend ? { view: { title: run.amend.view.title, icon: run.amend.view.icon } } : null,
+      counterparty: { name: run.counterparty.name },
+    });
   };
   const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
@@ -578,6 +592,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const settled = new Map<string, string>();
   runs.on('update', (run) => {
     send({ type: 'run', run });
+    keepRunCard(run);
     if (['waiting', 'done', 'stopped', 'attention'].includes(run.status) && settled.get(run.id) !== run.status) {
       settled.set(run.id, run.status);
       void refresh().then(pushBoard, () => {});

@@ -566,6 +566,17 @@ function progressCount(run) {
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
 }
+/** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
+export function historyCard(card, at, act) {
+  const total = card.cert || card.status !== 'done' ? '' : won(card.total);
+  return h(
+    'section',
+    { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
+    cardTitle(card, '', total ? `, ${total}` : ''),
+    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
+    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : btn('자세히', () => act.openRunDetail(card), 'sx-btn-quiet', { 'data-act': 'history-more' }),
+  );
+}
 const LIVE = ['draft', 'preparing', 'turn', 'waiting', 'issuing'];
 const stopBtn = (run, act) => btn('중지', () => act.stop(run.id), '', { 'data-act': 'stop' });
 

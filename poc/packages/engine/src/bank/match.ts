@@ -124,8 +124,14 @@ function indexCps(list: MatchCounterparty[]): Map<string, CpIndex> {
 }
 
 /** 줄 하나에 대해 거래처별 가장 센 이름 신호 */
+function payerNames(raw: string | null): string[] {
+  const whole = normalizePayerName(raw);
+  if (!raw || !/[()]/.test(raw)) return [whole];
+  return [...new Set([whole, ...raw.split(/[()]/).map((x) => normalizePayerName(x))])];
+}
+
 export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<string, NameSignal> {
-  const p = normalizePayerName(txn.payer);
+  const names = payerNames(txn.payer);
   const out = new Map<string, NameSignal>();
   const put = (key: string, s: NameSignal) => {
     const cur = out.get(key);
@@ -134,14 +140,16 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
   if (txn.assignedCpKey && cps.has(txn.assignedCpKey)) put(txn.assignedCpKey, 'assigned');
   for (const [key, c] of cps) {
     if (txn.counterAccountHmac && c.acctSet.has(txn.counterAccountHmac)) put(key, 'cp_account');
-    if (!p || p.length < 2) continue;
-    if (c.aliasSet.has(p)) put(key, 'alias');
-    if (c.holderSet.has(p)) put(key, 'holder');
-    if (c.nameNorm && c.nameNorm === p) put(key, 'name');
-    if (c.repNorm && c.repNorm === p) put(key, 'rep');
-    if (p.length >= 3) {
-      const prefixOf = (x: string) => x.length > p.length && x.startsWith(p);
-      if (prefixOf(c.nameNorm) || [...c.aliasSet].some(prefixOf) || [...c.holderSet].some(prefixOf)) put(key, 'prefix');
+    for (const p of names) {
+      if (p.length < 2) continue;
+      if (c.aliasSet.has(p)) put(key, 'alias');
+      if (c.holderSet.has(p)) put(key, 'holder');
+      if (c.nameNorm && c.nameNorm === p) put(key, 'name');
+      if (c.repNorm && c.repNorm === p) put(key, 'rep');
+      if (p.length >= 3) {
+        const prefixOf = (x: string) => x.length > p.length && x.startsWith(p);
+        if (prefixOf(c.nameNorm) || [...c.aliasSet].some(prefixOf) || [...c.holderSet].some(prefixOf)) put(key, 'prefix');
+      }
     }
   }
   return out;

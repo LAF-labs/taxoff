@@ -612,4 +612,11 @@ CREATE TABLE chat_messages (
 CREATE INDEX ix_bank_txns_account_day ON bank_txns(account_id, day);
 `,
   },
+  {
+    version: 28,
+    name: 'chat_messages_card',
+    sql: `
+ALTER TABLE chat_messages ADD COLUMN card TEXT;
+`,
+  },
 ];
