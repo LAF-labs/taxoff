@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOf, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -652,7 +652,7 @@ export class AgentChat {
     if (field === 'counterparty') return row.counterparty;
     if (field === 'approvalNo') return row.approvalNo ?? null;
     if (row.total === null) return null;
-    return field === 'total' ? row.total : supplyOf(row.total);
+    return field === 'total' ? row.total : supplyOfRow({ total: row.total, supply: row.supply });
   }
 
   private fill(s: Session, reply: ShownReply): string {

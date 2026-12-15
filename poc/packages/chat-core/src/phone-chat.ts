@@ -1,7 +1,7 @@
 import { CHAT_MAP_IDLE_MS, Redactor, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
 import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.ts';
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
-import { newestFirst, salesOf, sumOf, supplyOf, tally } from './ledger.ts';
+import { newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { chatInput, gluedName, issueIntent, parseKrw, registerChatRecords, type ChatRecord, type IssueIntent } from './rules.ts';
@@ -920,7 +920,7 @@ export class PhoneChat {
     if (field === 'counterparty') return row.counterparty;
     if (field === 'approvalNo') return row.approvalNo ?? null;
     if (row.total === null) return null;
-    return field === 'total' ? row.total : supplyOf(row.total);
+    return field === 'total' ? row.total : supplyOfRow({ total: row.total, supply: row.supply });
   }
 
   private checkReply(st: State, s: Session, turn: Turn, output: unknown): CheckedReply<PhoneReplyKind, AgentAsk> {
