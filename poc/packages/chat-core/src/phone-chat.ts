@@ -634,8 +634,11 @@ export class PhoneChat {
           `[사실]\n${copyLine}${nFacts ? `\n${factBlocks.slice(0, nFacts).join('\n')}` : ''}`,
           nowBlock,
         ].filter(Boolean);
-        const text = mask(parts.join('\n'));
-        if (PHONE_PREFIX_EST_TOKENS + estimateTokens(text) <= PHONE_CONTEXT_MAX_TOKENS) return text;
+        const joined = parts.join('\n');
+        if (PHONE_PREFIX_EST_TOKENS + estimateTokens(joined) <= PHONE_CONTEXT_MAX_TOKENS) {
+          const text = mask(joined);
+          if (PHONE_PREFIX_EST_TOKENS + estimateTokens(text) <= PHONE_CONTEXT_MAX_TOKENS) return text;
+        }
         if (nFacts > 0) nFacts--;
         else if (from < past.length) {
           from++;
