@@ -149,6 +149,12 @@ interface Ticket {
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
+const RECORDS_MAX = 1000;
+function record<T>(list: T[], entry: T): void {
+  list.push(entry);
+  if (list.length > RECORDS_MAX) list.shift();
+}
+
 export interface EgressResponse {
   status: number;
   json: unknown;
@@ -236,7 +242,7 @@ export class Egress {
         signal: ctl.signal,
         redirect: 'error',
       });
-      this.modelAudit.push({ dest: 'gateway', path, status: res.status, ms: performance.now() - started, rateLimit: {} });
+      record(this.modelAudit, { dest: 'gateway', path, status: res.status, ms: performance.now() - started, rateLimit: {} });
       const text = await res.text();
       let json: unknown = null;
       try {
@@ -248,7 +254,7 @@ export class Egress {
       return json;
     } catch (e) {
       if (e instanceof GatewayError) throw e;
-      this.modelAudit.push({ dest: 'gateway', path, status: 'error', ms: performance.now() - started, rateLimit: {} });
+      record(this.modelAudit, { dest: 'gateway', path, status: 'error', ms: performance.now() - started, rateLimit: {} });
       throw new GatewayError((e as Error).name === 'AbortError' ? 'gateway.timeout' : 'gateway.unavailable');
     } finally {
       clearTimeout(timer);
@@ -292,10 +298,10 @@ export class Egress {
       res.headers.forEach((v, k) => {
         if (k.startsWith('x-ratelimit-') || k === 'retry-after' || k === 'retry-after-ms') rateLimit[k] = v;
       });
-      this.modelAudit.push({ dest: t.dest, path: t.path, status: res.status, ms: performance.now() - started, rateLimit });
+      record(this.modelAudit, { dest: t.dest, path: t.path, status: res.status, ms: performance.now() - started, rateLimit });
       return res;
     } catch (e) {
-      this.modelAudit.push({ dest: t.dest, path: t.path, status: 'error', ms: performance.now() - started, rateLimit: {} });
+      record(this.modelAudit, { dest: t.dest, path: t.path, status: 'error', ms: performance.now() - started, rateLimit: {} });
       throw e;
     }
   };
@@ -313,7 +319,7 @@ export class Egress {
     const timer = setTimeout(() => ctl.abort(), this.opts.timeoutMs ?? 10_000);
     try {
       const res = await fetch(origin + target, { method: 'GET', headers: { accept: 'application/json' }, signal: ctl.signal, redirect: 'error' });
-      this.audit.push({ dest: 'registry', path, status: res.status });
+      record(this.audit, { dest: 'registry', path, status: res.status });
       const len = Number(res.headers.get('content-length') ?? '0');
       if (len > REGISTRY_MAX_BYTES) {
         await res.body?.cancel();
@@ -330,7 +336,7 @@ export class Egress {
       return { status: res.status, json };
     } catch (e) {
       if (e instanceof EgressError) throw e;
-      this.audit.push({ dest: 'registry', path, status: 'error' });
+      record(this.audit, { dest: 'registry', path, status: 'error' });
       throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
@@ -349,7 +355,7 @@ export class Egress {
     const timer = setTimeout(() => ctl.abort(), this.opts.timeoutMs ?? (max === REGISTRY_MAX_BYTES ? 10_000 : 60_000));
     try {
       const res = await fetch(origin + target, { method: 'GET', headers, signal: ctl.signal, redirect: 'error' });
-      this.audit.push({ dest: 'registry', path, status: res.status });
+      record(this.audit, { dest: 'registry', path, status: res.status });
       const tag = res.headers.get('etag');
       const etag = tag && ETAG.test(tag) ? tag : undefined;
       if (res.status !== 200) {
@@ -366,7 +372,7 @@ export class Egress {
       return { status: 200, body: new Uint8Array(buf), ...(etag ? { etag } : {}) };
     } catch (e) {
       if (e instanceof EgressError) throw e;
-      this.audit.push({ dest: 'registry', path, status: 'error' });
+      record(this.audit, { dest: 'registry', path, status: 'error' });
       throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
@@ -403,7 +409,7 @@ export class Egress {
         signal: ctl.signal,
         redirect: 'error',
       });
-      this.audit.push({ dest: 'cloud', path: check.route, status: res.status });
+      record(this.audit, { dest: 'cloud', path: check.route, status: res.status });
       const maxBytes = cloudMaxBytes(check.route);
       if (Number(res.headers.get('content-length') ?? '0') > maxBytes) {
         await res.body?.cancel();
@@ -420,7 +426,7 @@ export class Egress {
       return { status: res.status, json };
     } catch (e) {
       if (e instanceof EgressError) throw e;
-      this.audit.push({ dest: 'cloud', path: check.route, status: 'error' });
+      record(this.audit, { dest: 'cloud', path: check.route, status: 'error' });
       throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
@@ -435,7 +441,7 @@ export class Egress {
     if (!h) throw new EgressError('header_not_allowed');
     if (this.envTampered.length) throw new EgressError('egress_env_tampered');
     const target = check.kind === 'prod' && this.opts.testOrigins?.cloudWs ? this.opts.testOrigins.cloudWs + new URL(url).pathname : url;
-    this.audit.push({ dest: 'cloud.ws', path: check.route, status: 101 });
+    record(this.audit, { dest: 'cloud.ws', path: check.route, status: 101 });
     return new WebSocket(target, (Object.keys(h).length ? { headers: h } : undefined) as never);
   }
 
@@ -458,7 +464,7 @@ export class Egress {
         signal: ctl.signal,
         redirect: 'error',
       });
-      this.audit.push({ dest: 'codef', path: req.path, status: res.status });
+      record(this.audit, { dest: 'codef', path: req.path, status: res.status });
       if (Number(res.headers.get('content-length') ?? '0') > CODEF_MAX_BYTES) {
         await res.body?.cancel();
         throw new EgressError('bad_response', res.status);
@@ -470,7 +476,7 @@ export class Egress {
       return { status: res.status, json };
     } catch (e) {
       if (e instanceof EgressError) throw e;
-      this.audit.push({ dest: 'codef', path: req.path, status: 'error' });
+      record(this.audit, { dest: 'codef', path: req.path, status: 'error' });
       throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
@@ -493,7 +499,7 @@ export class Egress {
         signal: ctl.signal,
         redirect: 'error',
       });
-      this.audit.push({ dest, path, status: res.status });
+      record(this.audit, { dest, path, status: res.status });
       const text = await res.text();
       let json: unknown = null;
       try {
@@ -504,7 +510,7 @@ export class Egress {
       return { status: res.status, json };
     } catch (e) {
       if (e instanceof EgressError) throw e;
-      this.audit.push({ dest, path, status: 'error' });
+      record(this.audit, { dest, path, status: 'error' });
       throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
