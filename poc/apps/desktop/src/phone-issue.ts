@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import { certChoices, certDocByCode, certInputsFor, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
@@ -134,7 +135,7 @@ export class CmdLog {
       const next = [...(await this.#load()), { cmdId, runId, at }].slice(-CMD_KEEP);
       const tmp = `${this.#file}.tmp`;
       await fs.writeFile(tmp, JSON.stringify({ v: 1, cmds: next }), { mode: 0o600 });
-      await fs.rename(tmp, this.#file);
+      await retryingOnWindows(() => fs.rename(tmp, this.#file));
       this.#rows = Promise.resolve(next);
     };
     this.#write = this.#write.then(run, run);
@@ -376,8 +377,8 @@ export class PhoneIssue {
     if (!cp) return reject('counterparty_unknown');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
-    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     const draft = this.#o.createDraft(cp, req.supply, req.item.trim());
+    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     return this.#start(pairId, body, runId, draft);
   }
 
@@ -408,8 +409,9 @@ export class PhoneIssue {
     if (!inputs) return reject('input_invalid');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
+    const draft = this.#o.createCert!(def.code, inputs);
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
-    return this.#start(pairId, body, runId, this.#o.createCert!(def.code, inputs));
+    return this.#start(pairId, body, runId, draft);
   }
 
   #start(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {

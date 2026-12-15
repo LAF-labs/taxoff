@@ -10,7 +10,7 @@ import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
 import type { Egress } from '@sax/net';
 import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type RelayClient } from '@sax/remote';
-import { admission, appPaths, defaultAppRoot, FileEventLog, profileOwner, setProfileOwner, startOver } from '@sax/platform';
+import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
@@ -22,7 +22,8 @@ import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
@@ -51,7 +52,7 @@ import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, 
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
-import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
+import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
@@ -1289,7 +1290,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let onbShow = true;
   const onbStore = new EngineOnboardingStore((m, p) => host.rpc(m, p));
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
-  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, log: (n, d) => log.event(n, d) });
+  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
     pdfText: async (b, o) => (o.forceOcr ? ((await certOsText(b, 'pdf')) ?? (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: true })).text) : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
@@ -1575,10 +1576,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const p = opts.profiles;
     if (!p) throw new Error('profile_switch_unavailable');
     if (runs.anyActive()) throw new Error('run_active');
-    const leave = account.device() ? devicesOf().leave().catch(() => log.event('main.profile_wipe', { step: 'leave', result: 'error' })) : null;
-    await leave;
-    const next = startOver(p.base, dataRoot);
+    const next = newProfile(p.base);
     await passFile(next).save(c);
+    startOver(p.base, dataRoot, next);
+    if (account.device()) await devicesOf().leave().catch(() => log.event('main.profile_wipe', { step: 'leave', result: 'error' }));
     log.event('main.profile_wipe', { step: 'start_over', result: 'ok' });
     p.relaunch();
   };
@@ -1839,6 +1840,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             reportV2: want.reportV2,
             reportV3: want.reportV3,
             reportV4: want.reportV4,
+            reportV5: want.reportV5,
             moneyV2: want.moneyV2,
             biz: () => {
               const b = profiles().business;
@@ -2010,6 +2012,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const paper = packPaper({
     rpc: (m, p) => host.rpc(m, p),
     sandbox: paperSandbox,
+    dir: openDir,
     profileId: packProfile,
     myBizNo: () => profiles().business.bizNo || null,
     read: async (id) => (await docBytes(id)).bytes,
@@ -2402,7 +2405,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const text = String(p.text ?? '').slice(0, 2000);
-      if (p.retry !== true) keepChat('me', text);
+      if (p.retry !== true && !chatSecretShaped(text) && !numericSpans(normalizeForRedaction(text)).some((x) => x.kind === 'RRN')) keepChat('me', text);
       const t0 = performance.now();
       const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
       if (vatSaid) {
@@ -2445,6 +2448,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const mark = gwSeq;
       const r = await intent.resolve(text);
       log.event('main.interpret', { path: r.route ? `engine.${r.route.via}` : `unavailable.${r.fallback ?? 'none'}`, outcome: r.route?.outcome ?? 'unavailable', ms: Math.round(performance.now() - t0) });
+      if (!r.route && r.fallback && Object.hasOwn(CHAT_ERROR_TEXT, r.fallback)) return { kind: 'unavailable', ...CHAT_ERROR_TEXT[r.fallback as ChatErrorCode], via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
       if (!r.route) return { kind: 'unavailable', text: INTENT_UNAVAILABLE_TEXT, retry: true, via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
       const via = 'model';
       if (r.route.outcome === 'unknown' && !answersPending(local, runs, text)) {

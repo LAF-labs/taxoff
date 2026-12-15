@@ -632,4 +632,12 @@ CREATE INDEX ix_recv_events_txn ON receivable_events(txn_id);
 CREATE INDEX ix_match_rejects_txn ON match_rejects(txn_id);
 `,
   },
+  {
+    version: 30,
+    name: 'documents_run_undo_indexes',
+    sql: `
+CREATE INDEX ix_documents_run ON documents(run_id);
+CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
+`,
+  },
 ];

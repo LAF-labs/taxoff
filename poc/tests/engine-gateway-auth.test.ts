@@ -197,7 +197,7 @@ describe('entry 배선', () => {
   it('init 셋째 포트(auth)가 있으면 portGatewayAuth로 Egress 게이트웨이를 구성하고, 없으면 게이트웨이 없이 둔다', () => {
     assert.match(entry, /init\(msg as unknown as EngineInit, e\.ports\[0\], e\.ports\[1\], e\.ports\[2\]\)/);
     assert.match(entry, /const auth = authPort \? wrapPort\(authPort, 'electron'\) : null;/);
-    assert.match(entry, /new Egress\(auth \? \{ gateway: \{ auth: portGatewayAuth\(auth\), bundles: BundleCatalog\.load\(\)\.allowEntries\(\) \} \} : \{\}\)/);
+    assert.match(entry, /new Egress\(auth \? \{ gateway: \{ auth: portGatewayAuth\(auth\), bundles: catalog\.allowEntries\(\) \} \} : \{\}\)/);
   });
   it('엔진 소스는 기기 토큰·키를 만들거나 금고 crypto.*를 부르지 않는다', () => {
     const dir = path.join(import.meta.dirname, '../packages/engine/src');

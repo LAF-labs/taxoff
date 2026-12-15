@@ -10,6 +10,7 @@ const CHAT_MASKS = new WeakMap<Redactor, { names: Array<{ re: RegExp }>; emails:
 const BARE_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z.,\-/_])/gu;
 const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} \d{4})(?![\dA-Za-z,\-/_]|\.\d)/gu;
 const CURRENCY_AMOUNT = /(?<![A-Za-z\d])(?:(?:KRW|₩|x)\s?(?:\d{1,3}(?:,\d{3})+|\d{4,})|(?:\d{1,3}(?:,\d{3})+|\d{4,})\s?KRW)(?![A-Za-z\d])/giu;
+const UNIT_AMOUNT = /(?<![가-힣\d.,])[백천만억]\s?원(?!래|칙|인)/gu;
 const BIZNO_SLASH = /(?<![\d,])\d{3} ?[/_,:] ?\d{2} ?[/_,:] ?\d{5}(?![\d,])/gu;
 const EMAIL_GENERIC = new Set(['www', 'mail', 'com', 'net', 'org', 'gmail', 'naver', 'daum', 'hanmail', 'kakao', 'nate', 'hotmail', 'outlook', 'yahoo', 'icloud']);
 const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -56,11 +57,12 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
   for (const re of emails) for (const m of t.matchAll(re)) push(m, 'EMAIL');
   for (const m of t.matchAll(BIZNO_SLASH)) push(m, 'BIZNO');
   for (const m of t.matchAll(CURRENCY_AMOUNT)) push(m, 'AMT');
+  for (const m of t.matchAll(UNIT_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(BARE_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(SPLIT_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(KO_JO_AMOUNT)) if (JO_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
-  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
   for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length))) push(m, 'AMT');
+  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
   return out;
 }
 
@@ -295,7 +297,7 @@ export function typoAliases(text: string, cps: Array<{ recordId: string; name: s
 
 const ISSUE_VERB_RE = /(?:끊|떼|뗴|발급|발행|세금\s?계산서|세계|계산서|전자\s?세금|세금계산|tax\s?invoice)/iu;
 const ASK_END_RE = /^\s?(?:줘|주|줄|달|해|하|할|자|게|께|ㄱ|고고|부탁|드|요청|좀|요|\?|$)/u;
-const NOT_ISSUE_RE = /(?:끊은|끊었|뗀|뗐|발급한|발급했|발행한|발행했|발급된|발급 된|기록|내역|목록|보여|알려|얼마|몇\s?건|몇 개|언제|있어\?|있나|했어\?|했나|됐어|됐나|취소|수정|정정|지워|삭제|받을\s?돈|못\s?받|입금|매출|합계|어떻게|뭐야|무슨|왜)/u;
+const NOT_ISSUE_RE = /(?:끊은|끊었|뗀|뗐|발급한|발급했|발행한|발행했|발급된|발급 된|기록|내역|목록|보여|알려|얼마|몇\s?건|몇 개|언제|있어\?|있나|했어\?|했나|됐어|됐나|취소|수정|정정|지워|삭제|깎|반품|환불|돌려\s?받|조회|확인|받았|줬|맞아|맞지|지\s?마|말고|말아|안\s?해|받을\s?돈|못\s?받|입금|매출|합계|어떻게|뭐야|무슨|왜)/u;
 const AMOUNT_ASK_RE = /\[AMT_\d+\]\s?(?:짜리|어치|만큼|으로|로)?\s?(?:하나|한 장|한장|한 건|한건)?\s?(?:해|좀|부탁|ㄱㄱ|고고|요청|줘|주세요)/u;
 
 export interface IssueIntent {

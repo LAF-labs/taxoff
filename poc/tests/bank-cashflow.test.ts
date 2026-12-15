@@ -245,7 +245,8 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.equal(cf.month.cash.excluded, 121_000);
     await call('bank.undo', { seq: r.seq });
     cf = await call<CashFlowResult>('db.query.bank.cashflow');
-    assert.equal(cf.month.cash.excluded, 121_000, '되돌려도 기억한 규칙은 남는다(규칙은 [갈래 정하기]로 다시 바꾼다)');
+    assert.equal(cf.month.cash.excluded, 0, '되돌리면 기억한 규칙도 사라져 두 줄이 다시 센다');
+    assert.equal(db.prepare('SELECT count(*) FROM txn_category_rules').pluck().get(), 0);
     await code(call('bank.categorize', { txnId: coupang[0], category: 'loan' }), 'bad_category');
     await code(call('db.query.bank.cashflow', { month: '2026-13' }), 'bad_month');
     await code(call('db.query.bank.cashflow', { month: '2026-12' }), 'bad_month');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
 import { b64, DeviceTokenCache, deviceAuthHeaders, fromB64, type DesktopKeys } from '@sax/remote';
 import type { AccountClient, DeviceAuth, ServerDevice } from './remote-ports.ts';
@@ -71,7 +72,7 @@ export class RemoteIdentityFile {
   async save(i: RemoteIdentity): Promise<void> {
     const tmp = `${this.file}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(i), { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    await retryingOnWindows(() => fs.rename(tmp, this.file));
   }
   async clear(): Promise<void> {
     await fs.rm(this.file, { force: true });
