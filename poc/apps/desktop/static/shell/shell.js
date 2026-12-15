@@ -607,7 +607,7 @@ function buildChat() {
       send();
     }
   });
-  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => void send() }, icon('send'));
+  const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => (void send(), chat.input.focus()) }, icon('send'));
   const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': 'PDF 가져오기', title: 'PDF 가져오기', onclick: () => importDoc({ pick: true }) }, icon('plus'));
   chat.chipSlot = h('div', { class: 'bk-chip-row', hidden: '' });
   chat.input.addEventListener('paste', (e) => bulk.onPaste(e));
