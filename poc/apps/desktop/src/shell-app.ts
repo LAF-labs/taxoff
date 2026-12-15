@@ -52,7 +52,7 @@ import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, 
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
-import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatResponder } from './chat-reply.ts';
+import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
@@ -2438,6 +2438,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const mark = gwSeq;
       const r = await intent.resolve(text);
       log.event('main.interpret', { path: r.route ? `engine.${r.route.via}` : `unavailable.${r.fallback ?? 'none'}`, outcome: r.route?.outcome ?? 'unavailable', ms: Math.round(performance.now() - t0) });
+      if (!r.route && r.fallback && Object.hasOwn(CHAT_ERROR_TEXT, r.fallback)) return { kind: 'unavailable', ...CHAT_ERROR_TEXT[r.fallback as ChatErrorCode], via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
       if (!r.route) return { kind: 'unavailable', text: INTENT_UNAVAILABLE_TEXT, retry: true, via: 'model', note: null, sent: sentFromGateway(gwIssuedSince(mark)) };
       const via = 'model';
       if (r.route.outcome === 'unknown' && !answersPending(local, runs, text)) {
