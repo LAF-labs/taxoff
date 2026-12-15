@@ -750,26 +750,37 @@ export class RunService extends EventEmitter {
     this.d.log.event('run.timing', a.timing.fields(a.runId, { status: result.status, ...(result.code ? { code: result.code } : {}), playbook: a.playbookId }));
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
-    this.closeGate(a, 'run_ended');
-    if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
-    a.rate.unpinRun();
-    this.runs.finish(a.runId, result.status);
-    this.journal.append(a.runId, 'run.ended', { status: result.status, code: result.code ?? '', ...(result.mailConfirmed !== undefined ? { mailConfirmed: result.mailConfirmed } : {}), ...(result.stoppedAt ? { stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, ...(result.stoppedAt.target ? { target: result.stoppedAt.target } : {}) } : {}) });
-    if (result.stoppedAt) this.d.log.event('run.stopped_at', { runId: a.runId, status: result.status, code: result.code ?? '', stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, target: result.stoppedAt.target ?? '', playbook: a.playbookId });
-    if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.d.data.counterparties.markUsed(inputs.counterpart.id);
-    if (a.bulk && !a.rehearsal) {
-      const done = result.status === 'success' || result.status === 'completed_with_issues';
-      const nos = done && result.approvalNos?.length === a.bulk.plan.rows.length ? result.approvalNos : null;
-      new BulkRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', nos);
+    try {
+      this.closeGate(a, 'run_ended');
+      if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
+      a.rate.unpinRun();
+      this.runs.finish(a.runId, result.status);
+      this.journal.append(a.runId, 'run.ended', { status: result.status, code: result.code ?? '', ...(result.mailConfirmed !== undefined ? { mailConfirmed: result.mailConfirmed } : {}), ...(result.stoppedAt ? { stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, ...(result.stoppedAt.target ? { target: result.stoppedAt.target } : {}) } : {}) });
+      if (result.stoppedAt) this.d.log.event('run.stopped_at', { runId: a.runId, status: result.status, code: result.code ?? '', stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, target: result.stoppedAt.target ?? '', playbook: a.playbookId });
+      if (a.bulk && !a.rehearsal) {
+        const done = result.status === 'success' || result.status === 'completed_with_issues';
+        const nos = done && result.approvalNos?.length === a.bulk.plan.rows.length ? result.approvalNos : null;
+        new BulkRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', nos);
+      }
+      if (a.amend && !a.rehearsal) {
+        const done = result.status === 'success' || result.status === 'completed_with_issues';
+        new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
+      }
+      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.markCounterpartyUsed(a.runId, inputs.counterpart.id);
+    } finally {
+      this.active = null;
+      const notice = a.policy?.notice ?? a.ir?.notice;
+      const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
+      this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
     }
-    if (a.amend && !a.rehearsal) {
-      const done = result.status === 'success' || result.status === 'completed_with_issues';
-      new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
+  }
+
+  private markCounterpartyUsed(runId: string, counterpartyId: string): void {
+    try {
+      this.d.data.counterparties.markUsed(counterpartyId);
+    } catch (e) {
+      this.d.log.event('run.counterparty_used_failed', { runId, err: (e as Error)?.name ?? 'unknown' });
     }
-    this.active = null;
-    const notice = a.policy?.notice ?? a.ir?.notice;
-    const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
-    this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
   }
 
   private siteOf(pkg: IrPackage | undefined): { portal: PortalConfig; rate: RateGuard } {
