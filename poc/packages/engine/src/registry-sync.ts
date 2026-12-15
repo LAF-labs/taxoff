@@ -556,6 +556,15 @@ export class RegistrySync {
     return typeof v === 'string' ? this.storedPackage(id, v) : null;
   }
 
+  private bytesIntact(s: StoredPackage | null): s is StoredPackage {
+    return !!s && sha256Hex(Buffer.from(s.sxp, 'base64')) === s.sxpDigest;
+  }
+
+  private installedDamaged(current: StoredPackage): boolean {
+    if (!this.bytesIntact(current)) return true;
+    return lookupsUsedOf(this.decodePackage(Buffer.from(current.sxp, 'base64')).manifest).some((l) => !this.bytesIntact(this.storedPackage(l.id, l.version)));
+  }
+
   private loaderCtx(installedLookups: ReadonlyMap<string, LoadedPackage>, installed: StoredPackage | null, hold: boolean, revoked: ReadonlySet<string>): LoaderContext {
     this.bundleCache ??= this.o.packages?.bundles ?? appBundleOutcomes();
     return {
@@ -609,7 +618,7 @@ export class RegistrySync {
     if (!candidates.length) return rolled.length ? 'registry.app_version_low' : 'unchanged';
     const entry = candidates.reduce((a, b) => ((compareSemver(b.version, a.version) ?? 0) > 0 ? b : a));
     const current = this.currentPackage(id);
-    if (current && (compareSemver(entry.version, current.version) ?? -1) <= 0) return 'unchanged';
+    if (current && (compareSemver(entry.version, current.version) ?? -1) <= (this.installedDamaged(current) ? -1 : 0)) return 'unchanged';
     const events: string[] = [];
     try {
       const top = await this.fetchPackage(entry);
@@ -617,7 +626,7 @@ export class RegistrySync {
       const fresh: StoredPackage[] = [];
       for (const l of lookupsUsedOf(top.raw.manifest)) {
         const have = this.storedPackage(l.id, l.version);
-        if (have) {
+        if (this.bytesIntact(have)) {
           if (have.manifestDigest !== l.digest) throw new RegistrySyncError('loader.lookup_mismatch');
           lookups.set(l.id, this.loadStored(have, new Map(), revoked, hold, events));
           continue;
