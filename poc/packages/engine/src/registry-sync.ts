@@ -455,12 +455,14 @@ export class RegistrySync {
     report.status = await this.step('status', () => this.syncStatus(revokedIds, !report.revokedFresh));
     report.policy = await this.step('policy', () => this.syncPolicy(revokedIds, !report.revokedFresh));
     report.index = await this.step('index', () => this.syncIndex(revokedIds));
-    const index = this.currentIndex();
+    const stored = this.currentIndex();
+    const index = stored && Date.parse(stored.index.expiresAt) > this.now() ? stored.index : null;
+    const unusable = stored ? 'registry.index_expired' : 'registry.index_missing';
     if (this.o.packages) {
       report.packages = {};
-      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index.index, revokedIds, !report.revokedFresh)) : 'registry.index_missing';
+      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index, revokedIds, !report.revokedFresh)) : unusable;
     }
-    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index.index, revokedIds, !report.revokedFresh)) : 'registry.index_missing';
+    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index, revokedIds, !report.revokedFresh)) : unusable;
     const accepted = (r: Record<string, SyncOutcome> | undefined) => Object.values(r ?? {}).filter((v) => v === 'accepted').length;
     if (this.o.packages) report.installed = this.installedIds();
     this.event('registry.synced', { revoked: report.revoked, status: report.status, policy: report.policy, index: report.index, packages: accepted(report.packages), data: accepted(report.data), fresh: report.revokedFresh });
