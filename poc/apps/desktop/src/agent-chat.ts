@@ -318,6 +318,7 @@ export class AgentChat {
     } catch (e) {
       const err = e as { code?: unknown; message?: unknown } | null;
       const code = [err?.code, err?.message].find((c): c is string => typeof c === 'string' && Object.hasOwn(AGENT_ERROR_TEXT, c)) ?? 'chat.unavailable';
+      for (const runId of created) await this.ports.drafts.discard(runId);
       return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]! };
     }
   }
