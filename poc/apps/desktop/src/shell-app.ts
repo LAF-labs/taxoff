@@ -1280,9 +1280,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const onResume = () => {
     hometaxHeld = false;
     void keepHometax('resume');
-    void registrySync('resume');
+    void registrySync('resume').then(() => {
+      void updater?.check();
+    });
     daemon?.requestReload();
-    void updater?.check();
   };
   let onb: OnboardingFlow | null = null;
   let onbShow = true;
