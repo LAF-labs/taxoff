@@ -619,4 +619,12 @@ CREATE INDEX ix_bank_txns_account_day ON bank_txns(account_id, day);
 ALTER TABLE chat_messages ADD COLUMN card TEXT;
 `,
   },
+  {
+    version: 29,
+    name: 'run_events_run_index',
+    sql: `
+CREATE INDEX ix_run_events_run ON run_events(run_id, seq);
+CREATE INDEX ix_run_events_type ON run_events(type, run_id);
+`,
+  },
 ];
