@@ -6,6 +6,8 @@ export type SecretOutcome = 'done' | 'ttl' | { code: string };
 
 /** 사람이 홈택스 인증서 창에서 직접 넣는다(B3 사람 대기로 기다린다). */
 export const CERT_WAITING = 'human.cert_waiting';
+/** 로그인 [확인] 뒤 인증서 창에 틀린 비밀번호가 아닌 안내(만료·폐지·잠김 등)가 떠서 이 인증서로는 더 못 간다. */
+export const CERT_LOGIN_BLOCKED = 'login.cert_blocked';
 /** 홈택스 인증서 선택창(DreamSecurity MagicLine4, 2026-11-11 실화면): 다른 출처 iframe. 떠 있으면 금고 창으로 채울 수 없다. */
 export const CERT_FRAME_CSS = 'iframe#dscert[src*="/ML4Web/"]';
 /** 인증서 창(ML4Web) 경고 창의 [확인](실화면 정적 사본 ML4Web_Main·Popup과 가짜가 같은 id). 틀린 비밀번호 안내를 닫는다. */
@@ -102,11 +104,16 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     return 'done';
   }
 
-  async afterLoginConfirm(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong'> {
+  async afterLoginConfirm(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong' | { code: string }> {
     const seen = await this.loginOutcome();
     if (seen === 'wrong') {
       await this.markWrong(r.runId, r.stepId);
       return 'wrong';
+    }
+    if (seen === 'blocked') {
+      this.i.journal('human.secret_login_blocked', { stepId: r.stepId, alert: this.alert.slice(0, 80) });
+      await this.i.page.dismissAlert().catch(() => {});
+      return { code: CERT_LOGIN_BLOCKED };
     }
     if (seen === 'open') {
       this.i.journal('human.secret_login_unconfirmed', { stepId: r.stepId });
@@ -140,11 +147,15 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     await this.i.page.dismissAlert().catch(() => {});
   }
 
-  private async loginOutcome(): Promise<'wrong' | 'closed' | 'open'> {
+  private async loginOutcome(): Promise<'wrong' | 'blocked' | 'closed' | 'open'> {
     const until = Date.now() + (this.i.settleMs ?? LOGIN_SETTLE_MS);
     const sleep = this.i.sleep ?? defaultSleep;
     do {
-      if (await this.wrongShown()) return 'wrong';
+      const text = await this.alertShown();
+      if (text) {
+        this.alert = text;
+        return this.isWrong(text) ? 'wrong' : 'blocked';
+      }
       if ((await this.i.page.certFrame().catch(() => true)) === false) return 'closed';
       if (this.i.signal?.aborted) return 'open';
       await sleep(250);
@@ -164,6 +175,17 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
   }
 
   private async wrongShown(): Promise<boolean> {
+    const text = await this.alertShown();
+    if (!this.isWrong(text)) return false;
+    this.alert = text;
+    return true;
+  }
+
+  private async alertShown(): Promise<string> {
+    return (await this.i.page.alertText().catch(() => '')).normalize('NFKC').replace(/\s+/g, ' ').trim();
+  }
+
+  private isWrong(text: string): boolean {
     let re = WRONG_DEFAULT;
     const p = this.i.strings[STRING_KEY];
     if (p) {
@@ -173,9 +195,6 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
         // 패턴이 틀리면 내장 모양(로더 V-01이 먼저 거른다)
       }
     }
-    const text = (await this.i.page.alertText().catch(() => '')).normalize('NFKC');
-    if (!re.test(text)) return false;
-    this.alert = text.replace(/\s+/g, ' ').trim();
-    return true;
+    return re.test(text);
   }
 }
