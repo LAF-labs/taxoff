@@ -1,15 +1,10 @@
 import type { AmendCard } from '@sax/chat-core';
-import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
+import { cleanItem, fixJosa, numberShaped, type Vat } from '@sax/chat-core';
 import { kstToday } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-export const dayOffset = (n: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return ymd(d);
-};
+export const dayOffset = (n: number) => kstToday(Date.now() + n * 86_400_000);
 export const hm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export interface Profile {
@@ -127,10 +122,12 @@ function parseSegment(seg: string): number | null {
 }
 
 const FROM_NOW_ON = /앞으로|이제부터|다음부터|기본|항상|늘|매번/;
-/** "앞으로 금액은 부가세 포함으로 해 줘"처럼 말한 금액을 볼 방식을 바꾸는 말. 금액이 든 말은 발급 요청이라 아니다. */
+const SET_ASK = /(?:해|하|바꿔|바꾸|변경|설정|봐|보|잡아|맞춰)\s?(?:줘|주세요|주라|줄래|요|라|자)?\s*[.!~]*$|(?:으로|로)\s?(?:할게|할래|하자)/u;
+const NOT_SET = /[?？]|끊|떼|발급|발행|계산서|세계|어떻게|왜|뭐|지\s?마|말아|말고|한\s?번|이번/u;
+/** "앞으로 금액은 부가세 포함으로 해 줘"처럼 말한 금액을 볼 방식을 바꾸는 말. 금액(한글 수 포함)이 든 말, 물음, 발급·이번 한 번 말은 아니다. */
 export function vatDefaultSaid(text: string): Vat | null {
   const m = /(?:부가세|VAT)\s*(포함|별도)/i.exec(text);
-  if (!m || !FROM_NOW_ON.test(text) || parseAmount(text) !== null) return null;
+  if (!m || !FROM_NOW_ON.test(text) || !SET_ASK.test(text.trim()) || NOT_SET.test(text) || numberShaped(text)) return null;
   return m[1] === '포함' ? 'included' : 'separate';
 }
 export const VAT_DEFAULT_SET_TEXT = (vat: Vat) => `네, 앞으로 말씀하신 금액은 부가세 ${vat === 'included' ? '포함' : '별도'}으로 볼게요.`;
