@@ -55,6 +55,7 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
   private readonly vaultPort: VaultSecretPort;
   private wrong = 0;
   private signRetried = false;
+  private alert = '';
 
   constructor(i: CertSecretInput) {
     this.i = i;
@@ -83,6 +84,10 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
     const key = this.targetKey(r.target);
     if (!key) return manual('no_field');
     if (this.i.dict.entries[key]?.frame === 'main' && (await this.i.page.certFrame().catch(() => false))) return manual('cert_frame');
+    if (await this.wrongShown()) {
+      await this.i.page.dismissAlert().catch(() => {});
+      if (await this.wrongShown()) return manual('alert_open');
+    }
     const out = await this.vaultPort.open({ ...r, target: key, ...(this.i.signal ? { signal: this.i.signal } : {}) });
     if (typeof out !== 'string') return manual(out.refused);
     if (out !== 'done') {
@@ -128,7 +133,7 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
   private async markWrong(runId: string, stepId: string): Promise<void> {
     this.wrong++;
     this.signRetried = true;
-    this.i.journal('human.secret_password_wrong', { stepId, wrong: this.wrong });
+    this.i.journal('human.secret_password_wrong', { stepId, wrong: this.wrong, alert: this.alert.slice(0, 80) });
     this.i.event?.({ state: 'closed', stepId, why: this.wrong >= MAX_WRONG ? 'retry_limit' : 'password_wrong' });
     await this.i.vault.rpc('typist.authFailed', { runId, kind: 'cert_password', scope: this.i.scope ?? 'business' }).catch(() => {});
     await this.i.page.dismissAlert().catch(() => {});
@@ -167,6 +172,9 @@ export class CertSecretPort implements Pick<HumanPort, 'secret' | 'afterLoginCon
         // 패턴이 틀리면 내장 모양(로더 V-01이 먼저 거른다)
       }
     }
-    return re.test((await this.i.page.alertText().catch(() => '')).normalize('NFKC'));
+    const text = (await this.i.page.alertText().catch(() => '')).normalize('NFKC');
+    if (!re.test(text)) return false;
+    this.alert = text.replace(/\s+/g, ' ').trim();
+    return true;
   }
 }

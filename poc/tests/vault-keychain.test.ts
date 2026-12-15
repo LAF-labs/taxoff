@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import {
   HumanSecretVault, itemName, keychainBackend, MemoryItemStore, MemoryWrapper, SessionLock,
   open, seal, slotName, type KeychainBackend,
 } from '@sax/vault';
+import { KeyringItemStore, wipeKeychainService, winItemNames } from '../packages/vault/src/keychain/backend.ts';
 import { fakeRelay } from './fake-relay.ts';
 import { startHarness, type Harness } from './harness.ts';
 
@@ -682,5 +684,31 @@ describe('타이피스트가 저장된 사람 비밀을 칸 하나씩 쓴다', (
     f.ops.runTriggers.set('r1', 'unlock');
     assert.deepEqual(await f.ops.fill(req()), { ok: true });
     assert.deepEqual(reads, ['portal_password/business']);
+  });
+});
+
+describe('데이터 폴더 지우기의 키체인 항목(ADR-080 결정 6)', () => {
+  it('cmdkey 목록(영어·한국어 Windows)에서 이 서비스 항목 이름만 고른다', () => {
+    const listing = [
+      'Currently stored credentials:',
+      '',
+      '    Target: LegacyGeneric:target=lk/pin.SovereignAX-p79d1d6129c8b',
+      '    Type: Generic ',
+      '    User: lk/pin',
+      '    대상: LegacyGeneric:target=cert/business/pw.SovereignAX-p79d1d6129c8b  ',
+      '    대상: LegacyGeneric:target=lk/pin.SovereignAX-other',
+      '    대상: LegacyGeneric:target=SovereignAX-p79d1d6129c8b',
+      '    Target: WindowsLive:target=virtualapp/didlogical',
+    ].join('\r\n');
+    assert.deepEqual(winItemNames(listing, 'SovereignAX-p79d1d6129c8b'), ['lk/pin', 'cert/business/pw']);
+  });
+
+  it('바이트 값 항목도 모두 지우고 남은 것이 없다(실제 OS 키체인, Windows)', { skip: process.platform !== 'win32' }, async () => {
+    const service = `SovereignAX-wipe-test-${randomBytes(4).toString('hex')}`;
+    const store = new KeyringItemStore(service);
+    for (const [n, size] of [['lk/pin', 33], ['lk/meta', 120], ['kek/a/device', 61]] as const) await store.set(n, new Uint8Array(randomBytes(size)));
+    assert.deepEqual((await store.names()).sort(), ['kek/a/device', 'lk/meta', 'lk/pin']);
+    assert.equal(await wipeKeychainService(service), 3);
+    assert.deepEqual(await store.names(), []);
   });
 });

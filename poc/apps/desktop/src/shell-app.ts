@@ -825,9 +825,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinSet: () => send({ type: 'account', account: account.view() }),
     log: (n, d) => log.event(n, d ?? {}),
     screenOpened: async () => {
-      const pid = await businessProfileId().catch((e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), undefined));
-      if (pid === null) log.event('main.unlock_sync', { skipped: 'no_business' });
-      if (!pid) return;
+      const loaded = await refresh().then(() => true, (e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), false));
+      if (!loaded) return;
+      if (!businessId) return void log.event('main.unlock_sync', { skipped: 'no_business' });
       // 앱을 켠 뒤 처음 풀 때는 통장도 언제나 받는다(대표 11-28: 켤 때마다 한 번). 홈택스 받기(ReportSync)와 같은 규칙.
       void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: ++bankUnlocks === 1 }).then((r) => log.event('main.bank_auto_refresh', { started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { error: e.message.slice(0, 40) }));
       if (reportSync) void reportSync.screenOpened();
