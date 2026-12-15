@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ReportResult } from '@sax/engine';
+import type { ReportChange, ReportResult } from '@sax/engine';
 import { bigWon, reportDocHtml, shortWon, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
 import { invoiceFonts, type HtmlToPdf } from './invoice-pdf.ts';
 import { writePrivateExport } from './private-exports.ts';
@@ -42,15 +42,13 @@ const kstText = (ms: number) => {
 type Amount = { amount: number | null; partial: boolean };
 
 /** 화면(shell-report.js trendText)과 같은 비교 글 */
-export function trendText(months: number, cur: Amount, prev: Amount, comparable: boolean): string | null {
+export function trendText(months: number, cur: Amount, change: ReportChange | null): string | null {
   if (cur.amount === null) return null;
-  if (prev.amount === null || !prev.amount || !comparable || (prev.partial && !cur.partial)) return `비교할 ${PREV[months]} 자료가 없어요`;
+  if (!change) return `비교할 ${PREV[months]} 자료가 없어요`;
   const label = `${PREV[months]}보다`;
-  const diff = cur.amount - prev.amount;
-  const p = Math.round((diff / prev.amount) * 100);
-  if (!diff) return `${label} 같아요`;
-  const sign = diff > 0 ? '+' : '−';
-  return `${label} ${sign}${bigWon(Math.abs(diff))} (${sign}${Math.abs(p)}%)`;
+  if (!change.diff) return `${label} 같아요`;
+  const sign = change.diff > 0 ? '+' : '−';
+  return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
 
 const spanText = (r: ReportResult) => spanName(r.month, r.months);
@@ -60,11 +58,11 @@ export function headlineText(r: ReportResult): string | null {
   const total = r.sales.total.amount;
   if (total === null) return null;
   const what = `${spanText(r)} 매출은 ${shortWon(total)}`;
-  const prev = r.prev.sales;
-  if (!r.prev.comparable.sales || !prev.amount || (prev.partial && !r.sales.total.partial)) return `${what}이에요`;
+  const change = r.change.sales;
+  if (!change) return `${what}이에요`;
   const label = `${PREV[r.months]}보다`;
-  const p = Math.round(((total - prev.amount) / prev.amount) * 100);
-  return p === 0 ? `${what}, ${label} 같아요` : `${what}, ${label} ${Math.abs(p)}% ${p > 0 ? '많아요' : '적어요'}`;
+  if (!change.diff || change.pct === 0) return `${what}, ${label} 같아요`;
+  return `${what}, ${label} ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
 }
 
 const dday = (today: string, day: string) => {
@@ -164,8 +162,8 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     balanceDay: days.length ? md(days.at(-1)!) : null,
     salesRows: summaryRows(r, r.sales.total, r.prev.sales, r.prev.comparable.sales),
     purchaseRows: summaryRows(r, r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
-    salesTrend: trendText(r.months, r.sales.total, r.prev.sales, r.prev.comparable.sales),
-    purchaseTrend: trendText(r.months, r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
+    salesTrend: trendText(r.months, r.sales.total, r.change.sales),
+    purchaseTrend: trendText(r.months, r.purchase.total, r.change.purchase),
     vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, waiting: r.vat.waiting },
     headline: headlineText(r),
     why: whyOf(r),
