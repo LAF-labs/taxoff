@@ -363,8 +363,8 @@ export class PhoneIssue {
     if (!cp) return reject('counterparty_unknown');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
-    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     const draft = this.#o.createDraft(cp, req.supply, req.item.trim());
+    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     return this.#start(pairId, body, runId, draft);
   }
 
@@ -395,8 +395,9 @@ export class PhoneIssue {
     if (!inputs) return reject('input_invalid');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
+    const draft = this.#o.createCert!(def.code, inputs);
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
-    return this.#start(pairId, body, runId, this.#o.createCert!(def.code, inputs));
+    return this.#start(pairId, body, runId, draft);
   }
 
   #start(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {
