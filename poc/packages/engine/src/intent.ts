@@ -97,6 +97,7 @@ export class IntentResolver {
   private async resolve(text: string): Promise<IntentResolution> {
     const m = this.opts.model;
     if (!m) throw new IntentError('decide.unavailable');
+    if (chatSecretShaped(text)) return { outcome: 'unknown', via: 'l0' };
     const s = this.chatSession();
     let input;
     try {

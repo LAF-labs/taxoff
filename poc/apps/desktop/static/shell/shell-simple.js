@@ -42,7 +42,7 @@ export function simpleForm({ id, attrs, draft: d, busy, onRequest, onCancel, rer
     const input = h('input', { type: 'text', class: 'modal-input', autocomplete: 'off', spellcheck: 'false', maxlength: max, placeholder, 'data-auth': k, ...more });
     input.value = d[k];
     input.addEventListener('input', () => (d[k] = input.value));
-    input.addEventListener('keydown', (e) => e.key === 'Enter' && onRequest());
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && onRequest());
     return box(label, input);
   };
   const pick = (k, options, label) => {
