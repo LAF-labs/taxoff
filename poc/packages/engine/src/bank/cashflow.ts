@@ -9,12 +9,22 @@ export const HUMAN_CATEGORIES = ['own_transfer', 'tax', 'card_payment', 'payroll
 export type HumanCategory = (typeof HUMAN_CATEGORIES)[number];
 
 const CARD_COMPANIES = ['삼성카드', '신한카드', '현대카드', '국민카드', 'KB카드', '롯데카드', '하나카드', '우리카드', '비씨카드', 'BC카드', '농협카드', 'NH카드', '씨티카드', '카카오뱅크카드', '토스카드'];
+const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코'];
 const TAX_WORDS = ['국세', '지방세', '국민연금', '건강보험', '고용보험', '산재보험', '근로복지공단', '국민건강보험', '위택스', '세무서', '부가세', '종합소득세', '원천세'];
 const INTEREST_WORDS = ['이자', '결산이자', '예금이자'];
 const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boolean);
 const CARD_N = norm(CARD_COMPANIES);
+const CARD_SALES_N = norm([...CARD_COMPANIES, ...PG_COMPANIES]);
 const TAX_N = norm(TAX_WORDS);
 const INTEREST_N = norm(INTEREST_WORDS);
+const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
+
+export function isOwnerAccount(payer: string | null, ownerNorm: string): boolean {
+  const p = normalizePayerName(payer);
+  if (ownerNorm.length < 2 || !p.endsWith(ownerNorm)) return false;
+  const head = p.slice(0, p.length - ownerNorm.length);
+  return head === '' || BANK_SHORT_N.includes(head);
+}
 
 export interface CfAccount {
   id: string;
@@ -198,7 +208,7 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
     if (who.length >= 2 && payees.some((p) => p.nameNorm === who && p.net === t.amount && (p.month === m || p.month === prev))) return 'payroll';
     return 'other';
   }
-  if (has(label, CARD_N)) return 'card_sales';
+  if (has(label, CARD_SALES_N)) return 'card_sales';
   if (has(label, INTEREST_N)) return 'interest';
   return 'other';
 }
@@ -262,6 +272,11 @@ const CARD_INVOICE_DAYS = 3;
  * 계산서 한 장에 카드 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다.
  */
 export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly CfInvoice[]): CfCardTxn[] {
+  const paired = cardInvoicePairs(cards, invoices);
+  return cards.map((c, i) => (paired.has(i) ? { ...c, onInvoice: true } : c));
+}
+
+export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>[]): Map<number, string> {
   const digits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
   const free = new Map<string, number[]>();
   cards.forEach((c, i) => {
@@ -270,16 +285,16 @@ export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly 
     const k = `${biz} ${c.amount}`;
     free.set(k, [...(free.get(k) ?? []), i]);
   });
-  const matched = new Set<number>();
+  const matched = new Map<number, string>();
   const purchases = invoices.filter((v) => v.kind === 'purchase' && digits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
   for (const v of purchases) {
     const pool = free.get(`${digits(v.cpBizNo)} ${v.total}`);
     if (!pool) continue;
     const gap = (i: number) => Math.abs(daysBetween(cards[i]!.day, v.writtenOn));
     const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || cards[a]!.day.localeCompare(cards[b]!.day) || a - b)[0];
-    if (near !== undefined) matched.add(near);
+    if (near !== undefined) matched.set(near, v.id);
   }
-  return cards.map((c, i) => (matched.has(i) ? { ...c, onInvoice: true } : c));
+  return matched;
 }
 
 /** 구간들의 합이 [from, to]를 빈틈없이 덮는가 */

@@ -362,6 +362,9 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.deepEqual([bc.created, bc.skipped], [1, 1]);
     assert.deepEqual(db.prepare(`SELECT fetch_run_id AS run, amount FROM card_txns WHERE used_on BETWEEN '2026-11-01' AND '2026-11-16'`).all(), [{ run: 'sync-1', amount: 50_000 }], '받은 구간의 줄을 새 회차로 바꾼다');
     assert.equal((await call<CashFlowResult>('db.query.bank.cashflow', { month: '2026-11' })).month.accrual.card, null, '이번 달 카드는 다음 달 15일쯤까지 모른다');
+    await call('bank.importInvoices', { rows: [{ approvalNo: approval(39), writtenOn: '2026-11-05', supplierBizNo: syntheticBizNo(66), supplierName: '문구점', buyerBizNo: me, total: 50_000, receipt: '청구' }] });
+    const paid = (await call<{ payables: { paid: Array<{ total: number; via: string | null }> } }>('db.query.bank.overview')).payables.paid;
+    assert.deepEqual(paid.map((v) => [v.total, v.via]), [[50_000, 'card']], '사업용 카드로 낸 매입은 낼 돈에 남지 않는다(리포트 카드 합계에서 빼는 짝과 같다)');
     await code(sync({ kind: 'business_card', runId: 'sync-1', rows: [] }), 'already_synced');
     await code(sync({ kind: 'business_card', runId: 'nope', rows: [] }), 'bad_run');
     await code(sync({ kind: 'unknown', rows: [] }), 'bad_kind');

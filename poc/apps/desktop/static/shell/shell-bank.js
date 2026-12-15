@@ -63,7 +63,7 @@ const LOAD_FAIL = '받을 돈을 불러오지 못했어요.';
 const REFRESH_STEP = { requested: '요청함', waiting: '은행 응답 기다리는 중', running: '받는 중' };
 
 function statusText(v) {
-  if (v.status === 'received') return v.via === 'auto' ? '입금 확인' : v.via === null ? '영수 계산서' : v.offAccount ? `직접 받음(${METHOD_LABEL[v.offAccount] ?? '기타'})` : '직접 받음';
+  if (v.status === 'received') return v.via === 'auto' ? '입금 확인' : v.via === 'card' ? '카드로 냄' : v.via === null ? '영수 계산서' : v.offAccount ? `직접 받음(${METHOD_LABEL[v.offAccount] ?? '기타'})` : '직접 받음';
   return { unpaid: '못 받음', unknown: '입금 확인 전', partial: '일부 받음', waiting: '아직 기다려요', arrived: '입금 들어옴', excluded: '지움' }[v.status];
 }
 const bucket = (v) => (v.status === 'arrived' || v.status === 'unknown' ? v.status : 'owed');
