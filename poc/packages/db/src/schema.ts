@@ -621,18 +621,23 @@ ALTER TABLE chat_messages ADD COLUMN card TEXT;
   },
   {
     version: 29,
-    name: 'run_events_run_index',
+    name: 'hot_path_indexes',
     sql: `
 CREATE INDEX ix_run_events_run ON run_events(run_id, seq);
 CREATE INDEX ix_run_events_type ON run_events(type, run_id);
-CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
+CREATE INDEX ix_recv_issue ON receivables(profile_id, kind, cp_biz_no, written_on, total);
+CREATE INDEX ix_bank_txns_import ON bank_txns(import_id, day);
+CREATE INDEX ix_bank_txns_cp ON bank_txns(assigned_counterparty_id);
+CREATE INDEX ix_recv_events_txn ON receivable_events(txn_id);
+CREATE INDEX ix_match_rejects_txn ON match_rejects(txn_id);
 `,
   },
   {
     version: 30,
-    name: 'documents_run_index',
+    name: 'documents_run_undo_indexes',
     sql: `
 CREATE INDEX ix_documents_run ON documents(run_id);
+CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
 `,
   },
 ];

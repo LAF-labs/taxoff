@@ -1173,8 +1173,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .rpc('registry.sync', {})
       .then(
         (r) => {
-          registryAt = Date.now();
-          const x = (r ?? {}) as { index?: unknown; policy?: unknown; packages?: Record<string, unknown>; installed?: unknown };
+          const x = (r ?? {}) as { index?: unknown; policy?: unknown; packages?: Record<string, unknown>; installed?: unknown; reached?: unknown };
+          if (x.reached === true) registryAt = Date.now();
           if (Array.isArray(x.installed)) installedPkgs = new Set(x.installed.filter((v): v is string => typeof v === 'string'));
           log.event('main.registry_sync', { why, index: String(x.index ?? ''), policy: String(x.policy ?? ''), h01: String(x.packages?.['hometax.invoice.issue'] ?? '') });
         },
@@ -1280,9 +1280,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const onResume = () => {
     hometaxHeld = false;
     void keepHometax('resume');
-    void registrySync('resume');
+    void registrySync('resume').then(() => {
+      void updater?.check();
+    });
     daemon?.requestReload();
-    void updater?.check();
   };
   let onb: OnboardingFlow | null = null;
   let onbShow = true;
