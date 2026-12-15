@@ -184,6 +184,7 @@ describe('스키마 마이그레이션(D07 §7)', () => {
       [27, 'bank_txns_account_day', '52fff68b3a2c0ec5bc178a472ae3b9dda6c224d09c1269f7ce92b057ecb51425'],
       [28, 'chat_messages_card', 'ff45adda0afeef8676b8d19225a203fc3c9b05cab9dd74689487c58168f04528'],
       [29, 'run_events_run_index', '4698b85ddb63533704f77b93ad5a8500d440da535517c8af4b0fdd1fe6ab7665'],
+      [30, 'documents_run_index', '80845b2d6df1984ec6e93d7123e2c961587272e82c916978fb95574f58d8b582'],
     ], '합쳐진 마이그레이션은 고치지 않는다. 새 판은 끝에 더하고 이 표에 한 줄을 더한다');
     for (let n = 1; n <= MIGRATIONS.length; n++) {
       const db = openDatabase(file, k, { migrations: MIGRATIONS.slice(0, n) });

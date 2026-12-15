@@ -627,4 +627,11 @@ CREATE INDEX ix_run_events_run ON run_events(run_id, seq);
 CREATE INDEX ix_run_events_type ON run_events(type, run_id);
 `,
   },
+  {
+    version: 30,
+    name: 'documents_run_index',
+    sql: `
+CREATE INDEX ix_documents_run ON documents(run_id);
+`,
+  },
 ];
