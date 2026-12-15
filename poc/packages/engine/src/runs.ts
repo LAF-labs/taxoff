@@ -1,6 +1,6 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, deviceId, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -251,15 +251,7 @@ export class RunService extends EventEmitter {
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
     if (promoted || expired || interrupted) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted });
-    this.deviceId = this.loadDeviceId();
-  }
-
-  private loadDeviceId(): string {
-    const r = this.d.db.prepare(`SELECT value_json FROM settings WHERE key = 'device.id'`).get() as { value_json: string } | undefined;
-    if (r) return JSON.parse(r.value_json) as string;
-    const id = randomUUID();
-    this.d.db.prepare(`INSERT INTO settings (key, value_json) VALUES ('device.id', ?)`).run(JSON.stringify(id));
-    return id;
+    this.deviceId = deviceId(d.db);
   }
 
   private hmac(kind: 'bizno' | 'email' | 'cert' | 'bulk', v: string): string {

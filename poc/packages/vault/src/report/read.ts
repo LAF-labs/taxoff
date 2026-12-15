@@ -195,7 +195,7 @@ export function periodFits(unit: ScreenSpec['unit'], from: string, to: string): 
 
 /** 금액 칸: 쉼표 있거나 없는 정수, 음수 있음. 빈칸은 null. 숫자가 아니면 undefined(읽기 실패). */
 function won(s: string): number | null | undefined {
-  const t = s.replace(/\s|원|\(|\)/g, '');
+  const t = s.replace(/\s|\(원\)|원/g, '');
   if (t === '') return null;
   if (!/^-?\d{1,3}(,\d{3})*$|^-?\d+$/.test(t)) return undefined;
   const n = Number(t.replace(/,/g, ''));
@@ -206,6 +206,7 @@ const isoDay = (s: string): string | null => {
   const iso = d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : '';
   return validIso(iso) ? iso : null;
 };
+const deductibleOf = (s: string): boolean | null => (s === '공제' ? true : s === '불공제' ? false : null);
 const bizNo = (s: string) => {
   const d = s.replace(/[^0-9]/g, '');
   return d.length === 10 ? d : '';
@@ -257,7 +258,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
       // 취소거래도 금액이 양수로 온다(실측). 취소 표시로 뺀다.
       out.push({
         day, approvalNo, amount, supply, tax, canceled: r.trsClNm === '취소거래',
-        ...(screen === 'cash_receipt_out' ? { cpBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cpName: r.mrntTxprNm ?? '', deductible: r.prhTxamtDdcClNm === '공제' } : {}),
+        ...(screen === 'cash_receipt_out' ? { cpBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cpName: r.mrntTxprNm ?? '', deductible: deductibleOf(r.prhTxamtDdcClNm ?? '') } : {}),
       });
     }
     return { ok: true, rows: out };
@@ -282,7 +283,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
       const last4 = (r.busnCrdCardNoEncCntn ?? '').replace(/[^0-9]/g, '');
       out.push({
         usedOn, merchant: r.mrntTxprNm ?? '', merchantBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cardLast4: last4.length === 4 ? last4 : '',
-        approvalNo: (r.busnCrdcTrsBrkdSn ?? '').trim(), amount, supplyAmount, vatAmount, canceled: amount < 0, deductible: r.ddcYnNm === '공제',
+        approvalNo: (r.busnCrdcTrsBrkdSn ?? '').trim(), amount, supplyAmount, vatAmount, canceled: amount < 0, deductible: deductibleOf(r.ddcYnNm ?? ''),
       });
     }
     return { ok: true, rows: out };

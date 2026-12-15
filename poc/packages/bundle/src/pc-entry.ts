@@ -1,4 +1,4 @@
-import { BundleRepo, CashSalesRepo, DocumentRepo, ReceiptRepo, type BundleEntry, type BundleEntryStatus, type CashSale, type Db, type Receipt, type ReceiptPaper } from '@sax/db';
+import { APPROVAL_NO_RE, BundleRepo, CashSalesRepo, DocumentRepo, ReceiptRepo, type BundleEntry, type BundleEntryStatus, type CashSale, type Db, type Receipt, type ReceiptPaper } from '@sax/db';
 import { monthRange, periodFor } from './items.ts';
 
 export class PcEntryError extends Error {
@@ -94,7 +94,7 @@ function paperOf(v: unknown, amount: number): ReceiptPaper | null {
   const supply = won(q.supply) ?? fail('bad_paper_amount');
   const vat = won(q.vat) ?? fail('bad_paper_amount');
   if (supply + vat !== amount || (docKind === 'invoice' && vat !== 0)) fail('bad_paper_amount');
-  const approvalNo = q.approvalNo === undefined || q.approvalNo === null || q.approvalNo === '' ? null : typeof q.approvalNo === 'string' && /^\d{8}-\d{8}-\d{8}$/.test(q.approvalNo) ? q.approvalNo : fail('bad_approval_no');
+  const approvalNo = q.approvalNo === undefined || q.approvalNo === null || q.approvalNo === '' ? null : typeof q.approvalNo === 'string' && APPROVAL_NO_RE.test(q.approvalNo) ? q.approvalNo : fail('bad_approval_no');
   return { docKind, direction, supply, vat, approvalNo };
 }
 

@@ -296,11 +296,10 @@ export class LockKeyStore {
   /** PIN을 만들거나 바꾼다. 열려 있을 때만 된다. 틀린 횟수는 0이 된다. */
   async setPin(pin: string): Promise<void> {
     if (!PIN_RE.test(pin)) throw new Error('bad_pin');
-    const lk = this.need();
     const salt = new Uint8Array(randomBytes(PIN_BODY_AT - 1));
     const k = await this.pinKey(pin, salt);
     try {
-      const inner = await this.b.wrapper.wrap(seal(k, lk, 'lk-pin'), 'lk|pin');
+      const inner = await this.b.wrapper.wrap(seal(k, this.need(), 'lk-pin'), 'lk|pin');
       await this.b.items.set(ITEM_PIN, cat(Uint8Array.of(PIN_COPY_V1), salt, inner));
     } finally {
       k.fill(0);
@@ -354,14 +353,14 @@ export class LockKeyStore {
 
   /** 새 조각으로 다음 사본을 만든다. 돌려준 Sp는 서버에 맡기고 버린다. 서버가 받은 뒤 commitPass(Sp)가 쓰던 사본과 바꾼다. */
   preparePass(): Promise<Uint8Array> {
-    return this.preparePassFor(this.need());
+    return this.preparePassFor(() => this.need());
   }
 
-  private async preparePassFor(lk: Uint8Array): Promise<Uint8Array> {
+  private async preparePassFor(lk: () => Uint8Array): Promise<Uint8Array> {
     const sp = new Uint8Array(randomBytes(32));
     const k = await this.passKey(sp);
     try {
-      await this.b.items.set(ITEM_PASS_NEXT, await this.b.wrapper.wrap(seal(k, lk, 'lk-pass'), 'lk|pass'));
+      await this.b.items.set(ITEM_PASS_NEXT, await this.b.wrapper.wrap(seal(k, lk(), 'lk-pass'), 'lk|pass'));
     } finally {
       k.fill(0);
     }
@@ -444,7 +443,7 @@ export class LockKeyStore {
     try {
       if (fromNext && next) await this.promoteNext(next);
       await this.setPinWrong(0);
-      nextShare = await this.preparePassFor(lk);
+      nextShare = await this.preparePassFor(() => lk!);
     } catch (e) {
       lk.fill(0);
       throw e;

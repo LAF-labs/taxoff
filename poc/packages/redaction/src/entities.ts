@@ -46,7 +46,7 @@ export const NUMERIC_RULES: NumericRule[] = [
   },
 ];
 
-export const EMAIL_RE = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+export const EMAIL_RE = /[\p{L}\p{N}._%+-]{1,254}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 export const PASSPORT_RE = /(?<![A-Za-z0-9])[A-Z]{1,2}\d{7,8}(?![0-9])/g;
 
 const LEADING_UNITS = '(?:\\d+(?:\\.\\d+)?[천백십]\\s?)*';

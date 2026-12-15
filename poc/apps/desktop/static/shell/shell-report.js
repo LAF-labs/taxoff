@@ -559,31 +559,30 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const trendText = (d, cur, change) => {
     if (cur.amount === null) return null;
     if (!change) return `비교할 ${PREV[d.months]} 자료가 없어요`;
-    if (!change.diff) return sameAs(PREV[d.months]);
+    if (!change.diff || change.pct === 0) return sameAs(PREV[d.months]);
     const sign = change.diff > 0 ? '+' : '−';
     return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${sign}${won(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`));
   };
 
   const prevName = (d) => PREV[d.months];
   const dayCount = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-  function average(d, total) {
+  function average(d, total, key) {
     if (total.amount === null) return ['평균', '확인 못 함', { state: 'unknown' }];
     if (d.months === 1) return ['하루 평균', won(total.amount / dayCount(d.from, d.to < d.today ? d.to : d.today)), {}];
-    // 이번 기간은 지난 달 수로 나눈다(4분기의 11월이면 두 달)
-    const gone = d.series.filter((m) => m.inWindow && m.month <= d.today.slice(0, 7)).length;
-    return ['한 달 평균', won(total.amount / Math.max(1, gone)), {}];
+    const received = d.series.filter((m) => m.inWindow && m.month <= d.today.slice(0, 7) && m[key].total.amount !== null).length;
+    return received ? ['한 달 평균', won(total.amount / received), {}] : ['한 달 평균', '확인 못 함', { state: 'unknown' }];
   }
 
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
   const prevRow = (d, prev, comparable) => (comparable === false ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]);
-  const totalCard = (d, title, kinds, total, prev, comparable, change) =>
+  const totalCard = (d, title, key, kinds, total, prev, comparable, change) =>
     known(total)
       ? cardWith(
           title,
           null,
           h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, amountText(total)), h('span', {}, trendText(d, total, change))),
-          kv([prevRow(d, prev, comparable), average(d, total)]),
+          kv([prevRow(d, prev, comparable), average(d, total, key)]),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), kv([[prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]]));
 
@@ -611,8 +610,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     return h(
       'div',
       { class: d.vat.exempt ? 'rp-grid2' : 'rp-grid3' },
-      totalCard(d, '매출', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales, d.change.sales),
-      totalCard(d, '매입', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase, d.change.purchase),
+      totalCard(d, '매출', 'sales', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales, d.change.sales),
+      totalCard(d, '매입', 'purchase', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase, d.change.purchase),
       d.vat.exempt ? null : vatCard(d),
     );
   }
@@ -622,16 +621,19 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const raw = max / 5;
     const mag = 10 ** Math.floor(Math.log10(raw));
     const n = raw / mag;
-    return Math.max(10_000, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag);
+    return Math.max(10_000, (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 && mag >= 1e5 ? 2.5 : n <= 5 ? 5 : 10) * mag);
   };
   const tickText = (v) => (v ? shortWon(v).replace(/([만억조])원$/, '$1') : '0');
 
   function chart(d) {
     const H = 168;
-    const most = Math.max(1, ...d.series.flatMap((m) => [m.sales.total.amount ?? 0, m.purchase.total.amount ?? 0]));
+    const ly = (m) => m.lastYear?.sales.amount ?? null;
+    const lyOk = d.series.some((m) => ly(m));
+    const compare = s.compare && lyOk;
+    const most = Math.max(1, ...d.series.flatMap((m) => [m.sales.total.amount ?? 0, m.purchase.total.amount ?? 0, compare ? (ly(m) ?? 0) : 0]));
     const step = niceStep(most);
     const top = step * Math.ceil(most / step);
-    const px = (v) => Math.max(v ? 2 : 0, Math.round(((v ?? 0) / top) * H));
+    const px = (v) => (v > 0 ? Math.max(2, Math.round((v / top) * H)) : 0);
     const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
     const half = d.series.length / 2;
     const tipRows = (m) => {
@@ -653,9 +655,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     const cur = d.series.at(-1);
     const label = `${monthNo(d.series[0].month)}월부터 ${monthNo(cur.month)}월까지 달마다 매출과 매입. ${monthNo(cur.month)}월 매출 ${amountText(cur.sales.total)}, 매입 ${amountText(cur.purchase.total)}`;
     const line = (v) => sized(h('i', {}), 'bottom', `${px(v)}px`);
-    const ly = (m) => m.lastYear?.sales.amount ?? null;
-    const lyOk = d.series.some((m) => ly(m));
-    const compare = s.compare && lyOk;
     const n = d.series.length;
     const overlay = compare
       ? svg(

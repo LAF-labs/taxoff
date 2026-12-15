@@ -99,7 +99,8 @@ const WON_UNITS = [[1e12, '조'], [1e8, '억'], [1e4, '만']];
 /** 큰 금액은 조, 억, 만으로 나눠 쓴다(886억 5,627만 3,113원). */
 export const bigWon = (n) => {
   if (!Number.isFinite(n)) return '';
-  let rest = Math.abs(Math.round(n));
+  const abs = Math.round(Math.abs(n));
+  let rest = abs;
   const parts = [];
   for (const [u, name] of WON_UNITS) {
     const q = Math.floor(rest / u);
@@ -107,12 +108,13 @@ export const bigWon = (n) => {
     rest -= q * u;
   }
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
-  return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
+  return `${n < 0 && abs ? '−' : ''}${parts.join(' ')}원`;
 };
 /** 차트와 한 줄 글의 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
 export const shortWon = (v) => {
+  if (!Number.isFinite(v)) return '';
   const a = Math.abs(v);
-  if (a < 1e4) return won(v);
+  if (a < 1e4) return bigWon(v);
   const at = (i) => {
     const [u, name] = WON_UNITS[i];
     const n = a / u;

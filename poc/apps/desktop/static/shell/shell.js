@@ -96,7 +96,7 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 2400);
 }
-const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (Error: )?/, '');
+const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (\w*Error: )?/, '');
 const COMMON_ERR = {
   gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
@@ -1381,7 +1381,7 @@ function renderToday() {
     : [];
   const open = state.panel?.kind === 'board';
   const sum = state.monthSum;
-  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, manwon(v))));
+  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(Math.abs(v) < 10_000 ? v : Math.sign(v) * Math.round(Math.abs(v) / 10_000) * 10_000))));
   const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
   chat.today.replaceChildren(
     h('div', { class: 'board-top' }, h(
@@ -1396,15 +1396,6 @@ function renderToday() {
   );
   if (open) renderPanel();
 }
-
-/** 맨 위 줄 금액: 1억 넘으면 "12억 3,457만원", 1만 넘으면 "1,284만원", 그 밑은 원 */
-const manwon = (v) => {
-  if (Math.abs(v) < 10_000) return wonText(v);
-  const man = Math.round(Math.abs(v) / 10_000);
-  const sign = v < 0 ? '−' : '';
-  if (man >= 10_000) return `${sign}${num(Math.floor(man / 10_000))}억${man % 10_000 ? ` ${num(man % 10_000)}만` : ''}원`;
-  return `${sign}${num(man)}만원`;
-};
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
 async function loadMonthSum() {
@@ -2506,7 +2497,7 @@ async function passStart() {
     state.account = r.account;
     state.lock = r.lock;
     if (r.result === 'wipe_ask') state.wipe = { at: 'warn', busy: false, error: null };
-    else if (r.result === 'failed') state.passError = 'account.pass_failed';
+    else if (r.result === 'failed') state.passError = r.account?.error ?? 'account.pass_failed';
     else if (r.result === 'signed_in') state.login = null;
   } catch (err) {
     state.passError = errText(err);

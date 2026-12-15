@@ -546,7 +546,9 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
   engineLoadAll(raws, o.trust, revoked, o.now);
 
   const newIds = new Set(entries.map((e) => e.id));
-  const carried = o.carry === false ? [] : (current?.entries ?? []).filter((e) => !newIds.has(e.id));
+  const staged = plan.rolloutPercent < 100;
+  const replaced = (e: IndexEntry) => newIds.has(e.id) && !(staged && e.rolloutPercent === 100 && !entries.some((n) => n.id === e.id && n.version === e.version));
+  const carried = o.carry === false ? [] : (current?.entries ?? []).filter((e) => !replaced(e));
   for (const e of carried) {
     const b = (await o.registry.get(`/packages/${e.id}@${e.version}.sxp`)) ?? err('publish.registry_changed', `${e.id}@${e.version} 없음`);
     verifyPackageBytes(b, e);
