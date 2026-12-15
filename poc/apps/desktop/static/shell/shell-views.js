@@ -573,7 +573,7 @@ export function historyCard(card, at, act) {
     'section',
     { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
     cardTitle(card, '', total ? `, ${total}` : ''),
-    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함 · ${clockText(at)}`),
+    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
     card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : btn('자세히', () => act.openRunDetail(card), 'sx-btn-quiet', { 'data-act': 'history-more' }),
   );
 }
