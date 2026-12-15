@@ -348,7 +348,7 @@ function receiptsNotCounted(input: Omit<CfInput, 'month'>): CfInput['receipts'] 
   return input.receipts.filter((r) => !inCards(r) && !inCashReceipts(r));
 }
 
-export function cashFlowMonths(input: Omit<CfInput, 'month'>): (month: string) => CashFlowMonth {
+export function cashFlowMonths(input: Omit<CfInput, 'month'>, upTo?: string): (month: string) => CashFlowMonth {
   const rules = new Map(input.rules.map((r) => [`${r.direction}|${r.labelNorm}`, r.category]));
   const pairs = ownPairs(input.txns, rules);
   const receipts = receiptsNotCounted(input);
@@ -356,18 +356,18 @@ export function cashFlowMonths(input: Omit<CfInput, 'month'>): (month: string) =
   return (month) => {
     let m = months.get(month);
     if (!m) {
-      m = cashFlowMonth(input, month, rules, pairs, receipts);
+      m = cashFlowMonth(input, month, rules, pairs, receipts, upTo);
       months.set(month, m);
     }
     return m;
   };
 }
 
-function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<string, HumanCategory>, pairs: Set<string>, uncounted: CfInput['receipts']): CashFlowMonth {
+function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<string, HumanCategory>, pairs: Set<string>, uncounted: CfInput['receipts'], upTo?: string): CashFlowMonth {
   const { today } = input;
   const from = `${ym}-01`;
   const monthEnd = lastDay(ym);
-  const to = monthEnd < today ? monthEnd : today;
+  const to = [monthEnd, today, upTo ?? monthEnd].sort()[0]!;
   const accounts = input.accounts;
   const missing = accounts.filter((a) => !covers(a, from, to, today)).map((a) => ({ accountId: a.id, last4: a.last4, bank: a.bank, coverTo: a.coverTo }));
 
@@ -420,7 +420,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   // 아직 아무 날도 다 들어올 수 없는 달(이번 달 카드)은 모른다. 받은 구간은 ledgerInput이 받은 날 기준으로 이미 줄여 준다
   const knownBy = (ranges: Array<{ from: string; to: string }>, kind: HometaxKind) => {
     const settled = settledThrough(kind, today);
-    const end = [monthEnd, today, settled].sort()[0]!;
+    const end = [to, settled].sort()[0]!;
     return end >= from && rangesCover(ranges, from, end);
   };
   const cardKnown = knownBy(input.cardRanges, 'business_card');
