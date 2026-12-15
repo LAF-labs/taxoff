@@ -25,6 +25,26 @@ function deleteMacItem(service: string, name: string): Promise<boolean> {
   });
 }
 
+export function winItemNames(listing: string, service: string): string[] {
+  const suffix = `.${service}`;
+  const out = new Set<string>();
+  for (const line of listing.split(/\r?\n/)) {
+    const t = /target=(.+?)\s*$/.exec(line)?.[1];
+    if (t && t.endsWith(suffix) && t.length > suffix.length) out.add(t.slice(0, -suffix.length));
+  }
+  return [...out];
+}
+
+function listWinItems(service: string): Promise<string[]> {
+  const exe = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\cmdkey.exe`;
+  return new Promise((resolve, reject) => {
+    execFile(exe, ['/list'], { windowsHide: true, encoding: 'latin1', maxBuffer: 8 * 1024 * 1024 }, (e, stdout) => {
+      if (e) reject(new Error('vault.item_list_failed'));
+      else resolve(winItemNames(stdout, service));
+    });
+  });
+}
+
 /**
  * OS 키체인 바이트 항목(@napi-rs/keyring 2.1.x). Windows는 지속성 LOCAL_MACHINE(vault.credPersist)이어야 한다(S10b 실측 필요).
  * Phase 1 한계(D05 §8): getSecret이 JS 배열 사본을 만든다(0으로 덮을 수 없음, 금고 힙 안).
@@ -57,6 +77,7 @@ export class KeyringItemStore implements ItemStore {
   }
 
   async names(): Promise<string[]> {
+    if (process.platform === 'win32') return listWinItems(this.#service);
     const { findCredentialsAsync } = await import('@napi-rs/keyring');
     return (await findCredentialsAsync(this.#service)).map((c) => c.account);
   }
