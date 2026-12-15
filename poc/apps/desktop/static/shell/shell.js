@@ -16,7 +16,7 @@ import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen, lockSettings } from './shell-lock.js';
-import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
 import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
@@ -834,11 +834,11 @@ function onSecretAsk(ev) {
   }
   if (card()) return;
   if (state.view !== 'chat') void go('chat');
-  const input = h('input', { type: 'password', class: 'sx-input secret-ask-input', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': ev.label || '비밀번호' });
+  const input = secretInput({ label: ev.label || '비밀번호', 'aria-label': ev.label || '비밀번호' });
   const msg = h('p', { class: 'sx-meta secret-ask-msg', role: 'status' });
   const send = h('button', { type: 'submit', class: 'sx-btn sx-btn-primary' }, '넘기기');
   const cancel = h('button', { type: 'button', class: 'sx-btn', 'data-act': 'secret-cancel' }, '취소');
-  const form = h('form', { class: 'secret-ask-form', autocomplete: 'off' }, input, send, cancel);
+  const form = h('form', { class: 'secret-ask-form', autocomplete: 'off' }, fieldBox(input), send, cancel);
   const box = h(
     'div',
     { class: 'sx-app secret-ask', 'data-secret-ask': ev.reqId, 'data-label': ev.label || '비밀번호' },
@@ -2899,9 +2899,8 @@ const lockMark = () => h('span', { class: 'doc-lock', role: 'img', 'aria-label':
 
 function passwordModal() {
   const imp = state.docImport;
-  const input = h('input', { type: imp.show ? 'text' : 'password', class: 'doc-pw', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'PDF 열기 암호' });
+  const input = secretInput({ label: 'PDF 열기 암호', cls: 'doc-pw', oninput: () => (imp.pw = input.value) });
   input.value = imp.pw ?? '';
-  input.addEventListener('input', () => (imp.pw = input.value));
   const submit = () => {
     if (state.docBusy) return;
     const password = imp.pw ?? '';
@@ -2909,7 +2908,6 @@ function passwordModal() {
     importDoc({ pickId: imp.pickId, password });
   };
   input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
-  const eye = h('button', { type: 'button', class: 'pw-eye', 'aria-label': imp.show ? '암호 가리기' : '암호 보기', 'aria-pressed': String(!!imp.show), onclick: () => ((imp.show = !imp.show), renderModal()) }, icon(imp.show ? 'eyeOff' : 'eye'));
   return pickModal(
     {
       id: 'pw',
@@ -2918,7 +2916,7 @@ function passwordModal() {
       subtitle: h('p', { class: 'sx-body-sm' }, '이 PDF에 열기 암호가 걸려 있어요. 암호는 이번에 열 때만 쓰고 저장하지 않아요.'),
       attrs: { tabindex: null, 'data-doc-password': '' },
     },
-    h('label', { class: 'modal-field' }, h('span', { class: 'sx-meta' }, 'PDF 열기 암호'), h('span', { class: 'pw-box' }, input, eye)),
+    field({ label: 'PDF 열기 암호', input }),
     imp.wrong ? note('암호가 맞지 않아요. 다시 넣어 주세요.', true) : null,
     h('div', { class: 'modal-note' }, icon('lock'), h('span', {}, '이 PC 안에서만 열어요. 암호와 파일 내용은 모델과 우리 서버로 보내지 않아요.')),
     actions(btn('열기', submit, 'sx-btn-primary sx-btn-lg', { 'data-act': 'doc-password' }), btn('취소', cancelPassword, 'sx-btn-lg', { 'data-act': 'doc-password-cancel' })),

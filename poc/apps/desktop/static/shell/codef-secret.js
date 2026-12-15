@@ -1,4 +1,8 @@
+import { guardSecret } from './secret-keys.js';
+
 const ds = document.body.dataset;
+const secret = document.getElementById('v');
+if (secret.classList.contains('is-secret')) secret.after(guardSecret(secret));
 let port = null;
 window.addEventListener('message', (ev) => {
   if (ev.data === 'vault-secret-port' && ev.ports[0]) {

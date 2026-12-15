@@ -145,6 +145,7 @@ const FILES: Record<string, string> = {
   '/shell-pair.js': 'text/javascript',
   '/secret.css': 'text/css',
   '/codef-secret.js': 'text/javascript',
+  '/secret-keys.js': 'text/javascript',
   '/vault-window.css': 'text/css',
   '/pin.js': 'text/javascript',
   '/pin.css': 'text/css',
