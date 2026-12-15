@@ -798,7 +798,7 @@ export class ChatAgent {
         if (!s.refs.has(slot[1]!) || !SLOT_MONEY_PATHS.includes(slot[2]!)) throw new ChatError('chat.bad_response');
         return { slot: t };
       }
-      const raw = /^\[AMT_\d+\]$/.test(t) ? s.red.map.valueOf(t) : undefined;
+      const raw = /^\[AMT_\d+\]$/.test(t) && turn.message.includes(t) ? s.red.map.valueOf(t) : undefined;
       if (raw === undefined) throw new ChatError('chat.bad_response');
       const n = parseKrw(raw);
       return n === null ? null : { value: n };
