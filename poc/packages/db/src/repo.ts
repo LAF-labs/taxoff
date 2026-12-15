@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { isValidBizNo, normalizeBizNo } from './bizno.ts';
 import type { Db } from './open.ts';
 
+export function deviceId(db: Db): string {
+  const r = db.prepare(`SELECT value_json FROM settings WHERE key = 'device.id'`).get() as { value_json: string } | undefined;
+  if (r) return JSON.parse(r.value_json) as string;
+  const id = randomUUID();
+  db.prepare(`INSERT INTO settings (key, value_json) VALUES ('device.id', ?)`).run(JSON.stringify(id));
+  return id;
+}
+
 export type ProfileKind = 'personal' | 'business';
 /**
  * 발급 인증. 보안카드는 지원 안 함(대표 결정 2026-11-19). v1 DDL의 CHECK에는 옛 값 'security_card'가 남아 있지만(배포한 판의 SQL은 고치지 않는다)
