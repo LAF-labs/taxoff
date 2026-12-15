@@ -100,16 +100,31 @@ export class CmdLog {
     this.#file = file;
   }
   #load(): Promise<Array<{ cmdId: string; runId: string; at: number }>> {
-    this.#rows ??= fs.readFile(this.#file, 'utf8').then(
-      (t) => {
-        const j = JSON.parse(t) as { v?: number; cmds?: unknown };
-        return Array.isArray(j.cmds)
-          ? (j.cmds as unknown[]).filter((x): x is { cmdId: string; runId: string; at: number } => isObj(x) && typeof x.cmdId === 'string' && ULID.test(x.cmdId) && typeof x.runId === 'string' && ULID.test(x.runId) && Number.isSafeInteger(x.at))
-          : [];
-      },
-      () => [],
-    ).catch(() => []);
+    this.#rows ??= this.#read().catch((e: unknown) => {
+      this.#rows = null;
+      throw e;
+    });
     return this.#rows;
+  }
+  async #read(): Promise<Array<{ cmdId: string; runId: string; at: number }>> {
+    let text: string;
+    try {
+      text = await fs.readFile(this.#file, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw e;
+    }
+    let cmds: unknown;
+    try {
+      cmds = (JSON.parse(text) as { cmds?: unknown }).cmds;
+    } catch {
+      cmds = null;
+    }
+    if (!Array.isArray(cmds)) {
+      await fs.rename(this.#file, `${this.#file}.corrupt`);
+      throw new Error('cmd_log.corrupt');
+    }
+    return cmds.filter((x): x is { cmdId: string; runId: string; at: number } => isObj(x) && typeof x.cmdId === 'string' && ULID.test(x.cmdId) && typeof x.runId === 'string' && ULID.test(x.runId) && Number.isSafeInteger(x.at));
   }
   async get(cmdId: string): Promise<string | null> {
     return (await this.#load()).find((x) => x.cmdId === cmdId)?.runId ?? null;
