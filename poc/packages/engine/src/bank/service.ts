@@ -587,7 +587,8 @@ export class BankService {
     const src = this.sources.get(acct.linkProvider) ?? fail('source.not_available');
     const today = this.today();
     const last = this.db.prepare('SELECT max(day) FROM bank_txns WHERE account_id = ?').pluck().get(id) as string | null;
-    const from = typeof p.from === 'string' && ISO.test(p.from) ? p.from : last ? addDays(last, -1) : addDays(today, -365);
+    const askedYear = this.db.prepare(`SELECT 1 FROM bank_imports WHERE account_id = ? AND source = 'auto' AND coalesce(json_extract(format_json, '$.asked.from'), range_from) <= date(created_at, '-364 days')`).pluck().get(id) !== undefined;
+    const from = typeof p.from === 'string' && ISO.test(p.from) ? p.from : last && askedYear ? addDays(last, -1) : addDays(today, -365);
     const to = typeof p.to === 'string' && ISO.test(p.to) && p.to <= today ? p.to : today;
     if (from > to) return fail('bad_range');
     const job: RefreshJob & { abort: AbortController } = {
@@ -620,7 +621,7 @@ export class BankService {
       const got = await src.fetch({ id: a.id, profileId: pid, bank: a.bank, number, last4: a.last4 }, job.range, { onProgress, signal: job.abort.signal, unattended, firstOpen });
       if (job.abort.signal.aborted) throw new SourceError('source.cancelled');
       const rows = sourceRowsToInput(src.provider, Array.isArray(got?.rows) ? got.rows : []);
-      const result = await this.serial(() => this.importAuto(pid, accountId, src.provider, rows, got?.range ?? job.range));
+      const result = await this.serial(() => this.importAuto(pid, accountId, src.provider, rows, got?.range ?? job.range, job.range));
       job.result = { rows: rows.length, ...(result as Omit<NonNullable<RefreshJob['result']>, 'rows'>) };
       finish('done', null);
       this.changed(pid, 'bank.auto');
@@ -637,12 +638,12 @@ export class BankService {
     this.opts.log?.('bank.refresh_end', { unattended, provider: src.provider, code: job.code ?? 'ok', rows: job.result?.rows ?? 0, newCount: job.result?.newCount ?? 0 });
   }
 
-  private importAuto(pid: string, accountId: string, provider: string, raw: Array<Record<string, unknown>>, range: unknown) {
+  private importAuto(pid: string, accountId: string, provider: string, raw: Array<Record<string, unknown>>, range: unknown, asked: { from: string; to: string }) {
     if (!this.repo.account(accountId)) return fail('account_not_found');
     const rows = this.txnRows(raw);
     const period = periodOf(range);
     if (!rows.length && !period) return { newCount: 0, duplicateCount: 0, match: { auto: 0, review: 0, unknown: 0 } };
-    const { import: imp, newIds } = this.repo.importTxns({ profileId: pid, accountId, source: 'auto', provider, documentId: null, format: { range }, rows, period }, this.at());
+    const { import: imp, newIds } = this.repo.importTxns({ profileId: pid, accountId, source: 'auto', provider, documentId: null, format: { range, asked }, rows, period }, this.at());
     const r = this.afterImport(pid, imp, rows.length, newIds);
     return { newCount: r.newCount, duplicateCount: r.duplicateCount, match: r.match };
   }
@@ -1075,7 +1076,7 @@ export class BankService {
     return dueDate(r.writtenOn, t);
   }
 
-  private matchInput(pid: string, kind: Kind) {
+  private matchInput(pid: string, kind: Kind, unclassified: ReadonlySet<string>) {
     const recvs = this.repo.receivables(pid, kind);
     const paid = this.remainingOf(pid);
     const def = this.defaultTerms(pid, kind);
@@ -1112,7 +1113,7 @@ export class BankService {
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt)
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId }));
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: unclassified.has(t.id) }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
@@ -1125,7 +1126,7 @@ export class BankService {
   }
 
   private rematchKind(pid: string, kind: Kind, unclassified: ReadonlySet<string>): MatchRun {
-    const input = this.matchInput(pid, kind);
+    const input = this.matchInput(pid, kind, unclassified);
     const res = runMatch({ counterparties: input.cps, receivables: input.receivables, txns: input.txns, rejects: input.rejects, feeTolerance: FEE_TOLERANCE, side: SIDE[kind] });
     const at = this.at();
     this.db.transaction(() => {
