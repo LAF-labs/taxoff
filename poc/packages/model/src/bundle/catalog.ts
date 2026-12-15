@@ -38,7 +38,15 @@ export class BundleCatalog {
     this.byWireId = new Map(items.map((b) => [b.wireId, b]));
   }
 
+  private static shipped: BundleCatalog | null = null;
+
   static load(opts: { dir?: URL; prefixDir?: URL; allow?: ReadonlyArray<{ id: string; digest: string }> } = {}): BundleCatalog {
+    if (opts.dir || opts.prefixDir || opts.allow) return BundleCatalog.read(opts);
+    BundleCatalog.shipped ??= BundleCatalog.read(opts);
+    return BundleCatalog.shipped;
+  }
+
+  private static read(opts: { dir?: URL; prefixDir?: URL; allow?: ReadonlyArray<{ id: string; digest: string }> }): BundleCatalog {
     const allow = opts.allow ?? BUNDLE_ALLOWLIST;
     const items: LoadedBundle[] = [];
     const violations: Array<BvViolation & { bundle: string }> = [];

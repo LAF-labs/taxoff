@@ -1,12 +1,13 @@
 export interface PortLike {
   postMessage(msg: unknown): void;
   onMessage(fn: (msg: unknown) => void): void;
+  onClose?(fn: () => void): void;
   close(): void;
 }
 
 interface NodeStylePort {
   postMessage(msg: unknown): void;
-  on(ev: 'message', fn: (arg: unknown) => void): unknown;
+  on(ev: 'message' | 'close', fn: (arg: unknown) => void): unknown;
   start?(): void;
   close(): void;
 }
@@ -19,6 +20,7 @@ export function wrapPort(raw: NodeStylePort, kind: 'node' | 'electron'): PortLik
       raw.on('message', (arg) => fn(kind === 'electron' ? (arg as { data: unknown }).data : arg));
       raw.start?.();
     },
+    onClose: (fn) => void raw.on('close', () => fn()),
     close: () => raw.close(),
   };
 }
@@ -34,6 +36,7 @@ export function tapPort(port: PortLike, sink: (dir: 'in' | 'out', msg: unknown) 
       sink('in', m);
       fn(m);
     }),
+    ...(port.onClose ? { onClose: (fn: () => void) => port.onClose!(fn) } : {}),
     close: () => port.close(),
   };
 }

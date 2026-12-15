@@ -9,12 +9,15 @@ export const CHAT_ADVICE_TEXT = '세무 판단은 하지 않아요. 세무 대�
 export const CHAT_SECRET_HELP_TEXT = '비밀번호는 보여 드릴 수 없어요. 공동인증서 비밀번호를 잊으셨다면 인증서를 받은 은행이나 기관에서 인증서를 다시 발급받아 주세요.';
 const SECRET_WORD = /비밀\s?번호|비번|패스워드|암호|password/i;
 
+const SECRET_LABEL = '(?:^|[^a-z])(?:비밀\\s?번호|비번|패스워드|암호|password|passwd|pw|pin)';
+const SECRET_SAID = new RegExp(`${SECRET_LABEL}\\s*(?:(?:는|은|이|가|을|를|:|=)\\s*["'“”‘’]*[!-~]{4,}|\\s["'“”‘’]*(?=[!-~]*\\d)[!-~]{4,})`, 'i');
+
 /**
  * 대화창 비밀 DLP(D04 §4 B-15, 최소판): "비밀번호는 abcd1234"처럼 비밀 값을 적은 문장은 모델로 보내지 않는다(chat.secret_rejected,
  * 화면은 "비밀번호는 대화창에 입력하지 마세요"). "비밀번호 잊어버렸어" 같은 말은 값이 없어 걸리지 않는다.
  */
 export function chatSecretShaped(text: string): boolean {
-  return /(비밀\s?번호|비번|패스워드|암호|password|passwd|pw)\s*(는|은|이|가|:|=)\s*[A-Za-z0-9!@#$%^&*()_+\-=.]{4,}/i.test(text);
+  return SECRET_SAID.test(normalizeForRedaction(text));
 }
 
 /**
