@@ -407,11 +407,28 @@ export class ChatAgent {
   private readonly opts: ChatAgentOptions;
   private readonly maps: ChatTokenMaps;
   private current: Session | null = null;
+  private turns: Promise<unknown> = Promise.resolve();
+  private idle: NodeJS.Timeout | null = null;
 
   constructor(db: Db, opts: ChatAgentOptions) {
     this.db = db;
     this.opts = opts;
     this.maps = new ChatTokenMaps(() => this.now());
+  }
+
+  private watchIdle(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => {
+      this.idle = null;
+      const s = this.current;
+      if (s && this.now() - s.lastAt > CHAT_MAP_IDLE_MS) {
+        this.maps.end(s.id);
+        this.current = null;
+      }
+      this.maps.sweep();
+      if (this.current) this.watchIdle();
+    }, CHAT_MAP_IDLE_MS + 1000);
+    this.idle.unref();
   }
 
   private now(): number {
@@ -486,7 +503,7 @@ export class ChatAgent {
 
   private checkStart(p: { text: string; frame: ScreenFrame; profileId: string }): { text: string; cards: Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> } {
     const text = p?.text;
-    if (typeof text !== 'string' || !text.trim() || [...text].length > INTENT_TEXT_MAX) throw new ChatError('bad_text');
+    if (typeof text !== 'string' || [...text].length > INTENT_TEXT_MAX || !chatInput(text)) throw new ChatError('bad_text');
     if (typeof p?.profileId !== 'string' || !p.profileId || p.profileId.length > 128) throw new ChatError('bad_text');
     if (!validFrame(p.frame)) throw new ChatError('chat.bad_tool_output');
     const cps = new CounterpartyRepo(this.db);
@@ -516,9 +533,11 @@ export class ChatAgent {
   async step(p: StepParams): Promise<StepResult> {
     const keys = p && typeof p === 'object' ? Object.keys(p) : [];
     if (keys.length !== 1) throw new ChatError('bad_text');
-    if ('start' in p) return this.start(p.start);
-    if ('continue' in p) return this.cont(p.continue);
-    throw new ChatError('bad_text');
+    const run = 'start' in p ? () => this.start(p.start) : 'continue' in p ? () => this.cont(p.continue) : null;
+    if (!run) throw new ChatError('bad_text');
+    const result = this.turns.then(run, run);
+    this.turns = result.catch(() => undefined);
+    return result;
   }
 
   private async start(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<StepResult> {
@@ -551,6 +570,7 @@ export class ChatAgent {
     if (!s || !turn?.pending || t - s.lastAt > CHAT_MAP_IDLE_MS) throw new ChatError('chat.bad_tool_output');
     s.lastAt = t;
     this.maps.get(s.id, s.profileId);
+    this.watchIdle();
     return this.run(s, async () => {
       const outputs = p?.outputs;
       if (!validOutputs(outputs)) throw new ChatError('chat.bad_tool_output');
@@ -988,6 +1008,7 @@ export class ChatAgent {
     }
     s.lastAt = t;
     this.maps.get(s.id, profileId);
+    this.watchIdle();
     return s;
   }
 

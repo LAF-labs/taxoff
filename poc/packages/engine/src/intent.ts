@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { chatInput } from '@sax/chat-core';
 import { CounterpartyRepo, ProfileRepo, type Db } from '@sax/db';
 import { BundleCatalog, CHAT_REPLY, DefaultModelLayer, GatewayDecideAdapter, L1_MODEL, OpenAIResponsesAdapter, ThresholdProfiles, gatewayRunToken, type DecideResult, type RunToken } from '@sax/model';
 import type { Egress } from '@sax/net';
@@ -55,7 +56,7 @@ export class IntentResolver {
   async handle(method: string, p: Record<string, unknown>): Promise<IntentResolution | ChatReply> {
     if (method !== 'intent.resolve' && method !== 'chat.respond') throw new IntentError('unknown_method');
     const text = p?.text;
-    if (typeof text !== 'string' || !text.trim() || [...text].length > INTENT_TEXT_MAX) throw new IntentError('bad_text');
+    if (typeof text !== 'string' || [...text].length > INTENT_TEXT_MAX || !chatInput(text)) throw new IntentError('bad_text');
     return method === 'chat.respond' ? this.chat(text) : this.resolve(text);
   }
 
