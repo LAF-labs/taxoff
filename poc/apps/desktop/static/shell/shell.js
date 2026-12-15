@@ -815,8 +815,8 @@ async function loadOlder() {
       prev = it;
     }
     const height = chat.scroll.scrollHeight;
-    const first = chat.thread.firstElementChild;
-    if (prev && first?.dataset.stamp && !startsStamp(prev.at, Number(first.dataset.stamp))) first.remove();
+    const first = chat.thread.querySelector(':scope > .sx-stamp');
+    if (prev && first && !startsStamp(prev.at, Number(first.dataset.stamp))) first.remove();
     chat.thread.prepend(older);
     chat.scroll.scrollTop += chat.scroll.scrollHeight - height;
     history.oldest = page.items[0]?.seq ?? history.oldest;
@@ -1010,6 +1010,7 @@ async function send(said) {
   appendThread(me, true, true);
   state.lastMe = me;
   if (await ask(text, vat)) return;
+  const was = { clock: { ...clock }, lastMe: state.lastMe };
   unsend(me, was);
   state.vat ??= vat;
   if (!chat.input.value) {
