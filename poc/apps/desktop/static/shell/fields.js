@@ -1,3 +1,4 @@
+import { guardSecret } from './secret-keys.js';
 import { h, icon } from './shell-views.js';
 
 export const LIMITS = Object.freeze({
@@ -137,24 +138,34 @@ export function selectInput(options, { value, ...attrs } = {}) {
   return base('select', attrs, (el) => el.append(...options.map(([v, label]) => h('option', { value: v, selected: v === value }, label))));
 }
 
-export function secretInput({ label = '비밀번호', ...attrs } = {}) {
-  const input = base('input', { type: 'password', spellcheck: 'false', autocapitalize: 'off', cls: 'is-secret', ...attrs });
+export function secretInput({ label = '비밀번호', cls, ...attrs } = {}) {
+  const input = base('input', { type: 'password', spellcheck: 'false', autocapitalize: 'off', cls: cls ? `is-secret ${cls}` : 'is-secret', ...attrs });
   let timer = null;
+  const plain = h('span', { class: 'sx-field-plain', 'aria-hidden': 'true' });
   const eye = h('button', { type: 'button', class: 'sx-field-eye', 'aria-pressed': 'false', 'aria-label': `${label} 보기` }, icon('eye'));
+  const shown = () => eye.getAttribute('aria-pressed') === 'true';
   const show = (on) => {
     clearTimeout(timer);
-    input.type = on ? 'text' : 'password';
+    plain.textContent = on ? input.value : '';
+    input.classList.toggle('is-shown', on);
     eye.setAttribute('aria-pressed', String(on));
     eye.setAttribute('aria-label', `${label} ${on ? '가리기' : '보기'}`);
     eye.replaceChildren(icon(on ? 'eyeOff' : 'eye'));
     if (on) timer = setTimeout(() => show(false), 30_000);
   };
+  eye.addEventListener('mousedown', (e) => e.preventDefault());
   eye.addEventListener('click', () => {
-    show(input.type === 'password');
+    show(!shown());
     input.focus();
   });
-  extras.set(input, eye);
+  input.addEventListener('input', () => shown() && show(false));
+  extras.set(input, [plain, guardSecret(input), eye]);
   return input;
+}
+
+export function fieldBox(input) {
+  const parts = extras.get(input);
+  return parts ? h('span', { class: 'sx-field-box' }, input, ...parts) : input;
 }
 
 function wire(input, help, error) {
@@ -178,9 +189,7 @@ function wire(input, help, error) {
     if (t) set(t);
   });
   input.addEventListener('input', () => !errEl.hidden && set(null));
-  const eye = extras.get(input);
-  const box = eye ? h('span', { class: 'sx-field-box' }, input, eye) : input;
-  return { id, box, helpEl, errEl };
+  return { id, box: fieldBox(input), helpEl, errEl };
 }
 
 export function field({ label, input, help, error, after, attrs = {} }) {
