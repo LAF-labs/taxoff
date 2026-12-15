@@ -26,9 +26,11 @@ type Params = Record<string, unknown>;
 /** 홈택스 목록의 승인번호. 끝 8자리는 발급 사업자가 매긴 일련번호라 영문이 섞일 수 있다 */
 const approvalKey = (v: string) => v.replace(/[^0-9A-Za-z]/g, '');
 
+const isWon = (x: unknown): x is number => Number.isSafeInteger(x) && Math.abs(x as number) <= AMOUNT_MAX;
+
 /** 장부 줄로 넣을 수 있는 세금계산서 줄인가. 수정분(음수 합계)도 제 승인번호를 가진 한 줄이다 */
 function usableInvoice(raw: Record<string, unknown>): boolean {
-  return typeof raw.approvalNo === 'string' && approvalKey(raw.approvalNo).length === 24 && Number.isSafeInteger(raw.total);
+  return typeof raw.approvalNo === 'string' && approvalKey(raw.approvalNo).length === 24 && isWon(raw.total);
 }
 
 /** 받은 목록의 줄이 내 것인가: 내 쪽 번호가 있으면 내 번호여야 하고, 상대 쪽 번호가 내 번호면 안 된다(ADR-072 결정 2) */
@@ -731,7 +733,7 @@ export class BankService {
   private upsertHometaxInvoice(pid: string, me: string | null, cps: CounterpartyRepo, raw: Record<string, unknown>, at: string, listKind?: Kind): { kind: Kind; created: boolean; newCounterparty: boolean } | null {
     const approval = typeof raw.approvalNo === 'string' ? approvalKey(raw.approvalNo) : '';
     const writtenOn = typeof raw.writtenOn === 'string' && ISO.test(raw.writtenOn) ? raw.writtenOn : null;
-    const total = Number.isSafeInteger(raw.total) ? (raw.total as number) : null;
+    const total = isWon(raw.total) ? raw.total : null;
     if (approval.length !== 24 || !writtenOn || !total) return null;
     const buyer = typeof raw.buyerBizNo === 'string' ? raw.buyerBizNo.replace(/\D/g, '') : '';
     const supplier = typeof raw.supplierBizNo === 'string' ? raw.supplierBizNo.replace(/\D/g, '') : '';
@@ -816,14 +818,14 @@ export class BankService {
     const listKind: Kind | null = kind === 'sale_invoice' ? 'sale' : kind === 'purchase_invoice' ? 'purchase' : null;
     const me = listKind ? (new ProfileRepo(this.db).get(pid)?.bizNo?.replace(/\D/g, '') || fail('profile_missing')) : null;
     const inRange = (d: unknown): d is string => typeof d === 'string' && ISO.test(d) && d >= from && d <= to;
-    const won = (x: unknown) => (Number.isSafeInteger(x) && Math.abs(x as number) <= AMOUNT_MAX ? (x as number) : null);
+    const won = (x: unknown) => (isWon(x) ? x : null);
     const text = (x: unknown, n: number) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, n) : null);
     const receiptNo = (x: unknown) => (typeof x === 'string' ? x.replace(/[^0-9A-Za-z]/g, '').slice(0, 40) : '');
     const usable = (r: Record<string, unknown>): boolean => {
       if (listKind) return usableInvoice(r) && inRange(r.writtenOn);
       if (kind === 'cash_receipt_in' || kind === 'cash_receipt_out') return typeof r.day === 'string' && ISO.test(r.day) && receiptNo(r.approvalNo).length >= 6 && (won(r.amount) ?? -1) >= 0;
       if (kind === 'business_card') return typeof r.usedOn === 'string' && ISO.test(r.usedOn) && won(r.amount) !== null;
-      return typeof r.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.month) && !!text(r.issuer, 40) && (won(r.amount) ?? -1) >= 0 && Number.isSafeInteger(r.count) && (r.count as number) >= 0;
+      return typeof r.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.month) && !!text(r.issuer, 40) && won(r.amount) !== null && Number.isSafeInteger(r.count) && (r.count as number) >= 0;
     };
     const code = given ?? (listKind && read.some((r) => !mineRow(listKind, me!, r)) ? 'report.not_mine' : read.some((r) => !usable(r)) ? 'report.row_unusable' : null);
     const rows = code ? [] : read;
@@ -1610,8 +1612,7 @@ export class BankService {
     const accts = this.repo.accounts(pid);
     const ranges = new Map<string, Array<{ from: string; to: string }>>();
     for (const r of this.db
-      .prepare(`SELECT i.account_id AS a, coalesce(i.range_from, min(t.day)) AS f, coalesce(i.range_to, max(t.day)) AS t FROM bank_imports i LEFT JOIN bank_txns t ON t.import_id = i.id
-        WHERE i.profile_id = ? GROUP BY i.id`)
+      .prepare('SELECT account_id AS a, range_from AS f, range_to AS t FROM bank_imports WHERE profile_id = ?')
       .all(pid) as Array<{ a: string; f: string | null; t: string | null }>)
       if (r.f && r.t) ranges.set(r.a, [...(ranges.get(r.a) ?? []), { from: r.f, to: r.t }]);
     const accounts: CfAccount[] = accts.map((a) => {
@@ -1668,15 +1669,17 @@ export class BankService {
    * 같은 거래가 홈택스 전자세금계산서로 이미 있으면 넣지 않는다: 승인번호가 같거나(전자세금계산서 출력물), 매출 매입과 상대 번호와 작성일과 합계가 같다.
    */
   private cardRows(pid: string): CfCardTxn[] {
+    const fetches = this.db.prepare('SELECT run_id AS runId, range_from AS "from", range_to AS "to" FROM card_fetches WHERE profile_id = ? ORDER BY completed_at DESC, rowid DESC').all(pid) as Array<{ runId: string; from: string; to: string }>;
     return (
       this.db
         .prepare(
-          `SELECT t.used_on AS day, CASE WHEN t.canceled = 1 THEN -abs(t.amount) ELSE t.amount END AS amount, t.merchant_biz_no AS merchantBizNo,
-        CASE WHEN t.canceled = 1 THEN -abs(t.vat_amount) ELSE t.vat_amount END AS vat, t.deductible FROM card_txns t JOIN card_fetches f ON f.run_id = t.fetch_run_id
-        WHERE t.profile_id = ? AND f.run_id = (SELECT f2.run_id FROM card_fetches f2 WHERE f2.profile_id = t.profile_id AND t.used_on BETWEEN f2.range_from AND f2.range_to ORDER BY f2.completed_at DESC, f2.rowid DESC LIMIT 1)`,
+          `SELECT t.fetch_run_id AS runId, t.used_on AS day, CASE WHEN t.canceled = 1 THEN -abs(t.amount) ELSE t.amount END AS amount, t.merchant_biz_no AS merchantBizNo,
+        CASE WHEN t.canceled = 1 THEN -abs(t.vat_amount) ELSE t.vat_amount END AS vat, t.deductible FROM card_txns t WHERE t.profile_id = ?`,
         )
-        .all(pid) as Array<{ day: string; amount: number; merchantBizNo: string | null; vat: number | null; deductible: number | null }>
-    ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
+        .all(pid) as Array<{ runId: string; day: string; amount: number; merchantBizNo: string | null; vat: number | null; deductible: number | null }>
+    )
+      .filter((c) => fetches.find((f) => c.day >= f.from && c.day <= f.to)?.runId === c.runId)
+      .map(({ runId: _, ...c }) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
   }
 
   private paperInvoices(pid: string): CfInvoice[] {
