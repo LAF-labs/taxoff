@@ -1,5 +1,7 @@
 const NOT_TYPABLE = /[^\x20-\x7E]/;
 const SVG = 'http://www.w3.org/2000/svg';
+let capsOn = false;
+for (const type of ['keydown', 'keyup', 'mousedown']) window.addEventListener(type, (e) => (capsOn = e.getModifierState('CapsLock')), true);
 
 function capsIcon() {
   const s = document.createElementNS(SVG, 'svg');
@@ -19,13 +21,14 @@ export function guardSecret(input) {
   caps.setAttribute('aria-label', 'Caps Lock 켜짐');
   caps.hidden = true;
   caps.append(capsIcon(), 'Caps Lock');
-  const sense = (e) => (caps.hidden = !e.getModifierState('CapsLock'));
+  const sense = () => (caps.hidden = !capsOn);
   input.addEventListener('beforeinput', (e) => {
     if (e.data && NOT_TYPABLE.test(e.data)) e.preventDefault();
   });
   input.addEventListener('keydown', sense);
   input.addEventListener('keyup', sense);
   input.addEventListener('mousedown', sense);
+  input.addEventListener('focus', sense);
   input.addEventListener('blur', () => (caps.hidden = true));
   return caps;
 }
