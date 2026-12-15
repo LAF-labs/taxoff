@@ -3,10 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
-  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Receivable, type ReceivableEvent, type TxnInput,
+  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -216,6 +216,13 @@ export interface RefreshJob {
   retryAt?: string | null;
   result: { rows: number; newCount: number; duplicateCount: number; match: { auto: number; review: number; unknown: number } } | null;
 }
+
+interface TxnClasses {
+  counted: ReadonlySet<string>;
+  unclassified: ReadonlySet<string>;
+}
+
+const isCorporate = (p: Profile | null): boolean => !!p?.corpNo || bizNoKind(p?.bizNo) === 'corporate';
 
 /** 적요 칸들 중 입금자: 이름인 첫 칸. 은행마다 이름이 든 칸이 달라 거래 구분 낱말(대체입금 등) 칸은 건너뛴다. 이름이 없으면 첫 칸 */
 const payerOf = (remarks: readonly string[]): string | null => remarks.find((x) => normalizePayerName(x).length >= 2) ?? remarks[0] ?? null;
@@ -1076,7 +1083,7 @@ export class BankService {
     return dueDate(r.writtenOn, t);
   }
 
-  private matchInput(pid: string, kind: Kind, unclassified: ReadonlySet<string>) {
+  private matchInput(pid: string, kind: Kind, cls: TxnClasses) {
     const recvs = this.repo.receivables(pid, kind);
     const paid = this.remainingOf(pid);
     const def = this.defaultTerms(pid, kind);
@@ -1112,21 +1119,22 @@ export class BankService {
       .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
     const txns: MatchTxn[] = rows
-      .filter((t) => !t.ignoredAt)
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: unclassified.has(t.id) }));
+      .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id) }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
   rematch(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
-    const unclassified = new Set(classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31').filter((x) => x.category === 'other').map((x) => x.txn.id));
-    const sale = this.rematchKind(pid, 'sale', unclassified);
-    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', unclassified) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>() };
+    const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
+    const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other').map((x) => x.txn.id)) };
+    const sale = this.rematchKind(pid, 'sale', cls);
+    const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>() };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
   }
 
-  private rematchKind(pid: string, kind: Kind, unclassified: ReadonlySet<string>): MatchRun {
-    const input = this.matchInput(pid, kind, unclassified);
+  private rematchKind(pid: string, kind: Kind, cls: TxnClasses): MatchRun {
+    const input = this.matchInput(pid, kind, cls);
     const res = runMatch({ counterparties: input.cps, receivables: input.receivables, txns: input.txns, rejects: input.rejects, feeTolerance: FEE_TOLERANCE, side: SIDE[kind] });
     const at = this.at();
     this.db.transaction(() => {
@@ -1141,7 +1149,7 @@ export class BankService {
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
       if (c.length) review.push(t);
-      else if (unclassified.has(t)) unknown.push(t);
+      else if (cls.unclassified.has(t)) unknown.push(t);
     }
     return { autoTxnIds: res.auto.map((a) => a.txnId), review, unknown, candidates: res.candidates, arrived: res.arrived };
   }
@@ -1574,11 +1582,13 @@ export class BankService {
 
   private cashTxns(pid: string): Pick<ReportInput, 'txns' | 'payees' | 'rules'> {
     const ownHmacs = new Set(this.db.prepare('SELECT number_hmac FROM bank_accounts WHERE profile_id = ?').pluck().all(pid) as string[]);
+    const profile = new ProfileRepo(this.db).get(pid);
+    const owner = isCorporate(profile) ? '' : normalizePayerName(profile?.repName);
     const settled = new Map<string, number>();
     for (const a of this.repo.liveAllocs(pid)) if (a.txnId) settled.set(a.txnId, (settled.get(a.txnId) ?? 0) + a.amount);
     const txns: CfTxn[] = this.repo.txns(pid).map((t) => ({
       id: t.id, accountId: t.accountId, day: t.day, direction: t.direction, amount: t.amount, label: [t.payer, t.memo].filter(Boolean).join(' '), payer: t.payer ?? null, at: t.occurredAt,
-      counterOwn: !!t.counterAccountHmac && ownHmacs.has(t.counterAccountHmac), settled: settled.get(t.id) ?? 0, human: t.ignoredAt ? t.ignoredReason : null,
+      counterOwn: (!!t.counterAccountHmac && ownHmacs.has(t.counterAccountHmac)) || isOwnerAccount(t.payer, owner), settled: settled.get(t.id) ?? 0, human: t.ignoredAt ? t.ignoredReason : null,
     }));
     const payees = (this.db.prepare(`SELECT e.name, l.month, l.net_pay AS net FROM payroll_lines l JOIN (${CONFIRMED_PAYROLL}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision JOIN employees e ON e.id = l.employee_id`).all(pid) as Array<{ name: string; month: string; net: number }>)
       .map((x) => ({ nameNorm: normalizePayerName(x.name), month: x.month, net: x.net }));
@@ -1649,9 +1659,8 @@ export class BankService {
       'SELECT kind, range_from AS "from", range_to AS "to", finished_at AS at FROM hometax_syncs WHERE profile_id = ? AND code IS NULL',
     ).flatMap((h) => settle(h.kind, [h]).map((r) => ({ kind: h.kind, ...r })));
     const hometaxLastAt = this.hometaxLastAt(pid);
-    const kind = bizNoKind(profile?.bizNo);
-    const corporate = !!profile?.corpNo || kind === 'corporate';
-    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && kind === 'exempt' };
+    const corporate = isCorporate(profile);
+    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && bizNoKind(profile?.bizNo) === 'exempt' };
   }
 
   /**

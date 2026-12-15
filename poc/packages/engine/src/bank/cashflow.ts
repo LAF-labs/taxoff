@@ -15,6 +15,14 @@ const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boole
 const CARD_N = norm(CARD_COMPANIES);
 const TAX_N = norm(TAX_WORDS);
 const INTEREST_N = norm(INTEREST_WORDS);
+const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
+
+export function isOwnerAccount(payer: string | null, ownerNorm: string): boolean {
+  const p = normalizePayerName(payer);
+  if (ownerNorm.length < 2 || !p.endsWith(ownerNorm)) return false;
+  const head = p.slice(0, p.length - ownerNorm.length);
+  return head === '' || BANK_SHORT_N.includes(head);
+}
 
 export interface CfAccount {
   id: string;
