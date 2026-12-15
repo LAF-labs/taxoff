@@ -426,9 +426,10 @@ export class ChatAgent {
     const { text, cards } = this.checkStart(p);
     if (chatSecretShaped(text)) throw new ChatError('chat.secret_rejected');
     const fail: RouteStep = { kind: 'route', mode: 'answer', reaction: null, act: null, domain: null, band: 'lt80', unsure: true, failed: true };
+    const s = this.session(p.profileId);
+    s.ledgerAsked = true;
     const route = this.opts.model?.route;
     if (!route) return fail;
-    const s = this.session(p.profileId);
     let user: RedactedText;
     let input: RedactedText;
     try {
@@ -465,7 +466,8 @@ export class ChatAgent {
     };
     const mode = pick('reply_mode');
     const conf = Math.min(mode?.confidence ?? 0, pick('act')?.confidence ?? 0, pick('domain')?.confidence ?? 0);
-    s.ledgerAsked = pick('act')?.value === 'lookup' && pick('domain')?.value === 'records';
+    const act = pick('act')?.value;
+    s.ledgerAsked = !act || act === 'unknown' || (act === 'lookup' && pick('domain')?.value === 'records');
     if (ack.mode === 'reaction_only') {
       this.record(s, { user, agent: { text: `${REACTED_PREFIX}${REACTIONS[ack.reaction!]})`, show: [] } });
       s.asked = null;
@@ -535,7 +537,7 @@ export class ChatAgent {
       throw new ChatError('chat.unavailable');
     }
     s.turn = { user, message: this.compose(s, user, frameLine), frameRefs: new Set(cards.map((c) => c.ref)), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked };
-    s.ledgerAsked = false;
+    s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
 
@@ -975,7 +977,7 @@ export class ChatAgent {
     }
     if (!s) {
       const id = `chat_${randomUUID()}`;
-      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: false };
+      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true };
       this.current = s;
     }
     s.lastAt = t;
