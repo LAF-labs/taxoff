@@ -2746,7 +2746,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.profile_wipe', { step: 'ask', result: c ? 'cancel' : 'none' });
         return { result: 'cancelled' as const };
       }
-      await startOverWith(c);
+      try {
+        await startOverWith(c);
+      } catch (e) {
+        wipeAsk = c;
+        throw e;
+      }
       return { result: 'restarting' as const };
     },
     'account.signOut': async () => {
