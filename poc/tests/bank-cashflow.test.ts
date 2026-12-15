@@ -532,14 +532,14 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
 describe('BankHost 대화 포트(낼 돈·돈 흐름 요약)', () => {
   it('payables: 아직 내지 않은 건만, 계좌가 없으면 null. cashFlowBrief: 계좌 끝 4자리·줄 id·거래처 열쇠가 없다', async () => {
     const { BankHost } = await import('../apps/desktop/src/bank-host.ts');
-    const overview = { accounts: [{ id: 'a' }], payables: { unpaid: [{ counterpartyId: 'c1', cpName: '에스자재', writtenOn: '2026-11-03', remaining: 330_000, dueOn: '2026-12-03', promisedOn: null }] } };
+    const overview = { accounts: [{ id: 'a' }], payables: { unpaid: [{ counterpartyId: 'c1', cpName: '에스자재', writtenOn: '2026-11-03', total: 330_000, tax: 30_000, remaining: 330_000, dueOn: '2026-12-03', promisedOn: null }] } };
     const cf = analyzeCashFlow(base({
       accounts: [acct({ last4: '9876' })],
       txns: [tx('secret-id', '2026-11-04', 'in', 400_000, '모름')],
       invoices: [inv('1', { writtenOn: '2026-09-05', total: 3_000_000, counterpartyKey: 'cp-uuid' }), inv('2', { writtenOn: '2026-10-05', counterpartyKey: 'cp-uuid' }), inv('3', { writtenOn: '2026-10-06', counterpartyKey: 'cp-uuid' }), inv('4', { writtenOn: '2026-10-07', counterpartyKey: 'cp-uuid' }), inv('5', { writtenOn: '2026-10-08', counterpartyKey: 'B', total: 10 })],
     }));
     const host = new BankHost({ rpc: async (m) => (m === 'db.query.bank.overview' ? overview : cf), profileId: async () => 'p', pick: async () => null, readSheet: async () => { throw new Error('unused'); }, log: () => {} });
-    assert.deepEqual(await host.payables(), [{ counterpartyId: 'c1', counterparty: '에스자재', date: '2026-11-03', total: 330_000, dueOn: '2026-12-03' }]);
+    assert.deepEqual(await host.payables(), [{ counterpartyId: 'c1', counterparty: '에스자재', date: '2026-11-03', total: 330_000, supply: 300_000, dueOn: '2026-12-03' }]);
     const brief = (await host.cashFlowBrief())!;
     assert.equal(brief.in.total, 400_000);
     assert.equal(brief.topCustomer?.counterparty, 'A상사');

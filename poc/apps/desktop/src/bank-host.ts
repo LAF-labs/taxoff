@@ -156,16 +156,16 @@ export class BankHost {
     return { ok: true, rows: r.rows.length, duplicates: r.duplicates, period: r.period, ...res };
   }
 
-  async receivables(): Promise<ReceivableRow[] | null> {
-    const o = await this.call<{ accounts: unknown[]; unpaid: Array<{ counterpartyId: string | null; cpName: string | null; writtenOn: string; remaining: number; status: string }> }>('db.query.bank.overview');
+  async receivables(): Promise<UnpaidRow[] | null> {
+    const o = await this.call<{ accounts: unknown[]; unpaid: UnpaidView[] }>('db.query.bank.overview');
     if (!o.accounts.length) return null;
-    return o.unpaid.filter((v) => v.status !== 'arrived').map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName ?? '거래처', date: v.writtenOn, total: v.remaining, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) }));
+    return o.unpaid.filter((v) => v.status !== 'arrived').map((v) => unpaidRow(v));
   }
 
-  async payables(): Promise<Array<ReceivableRow & { dueOn: string | null }> | null> {
-    const o = await this.call<{ accounts: unknown[]; payables: { unpaid: Array<{ counterpartyId: string | null; cpName: string | null; writtenOn: string; remaining: number; dueOn: string | null; promisedOn: string | null; status: string }> } }>('db.query.bank.overview');
+  async payables(): Promise<Array<UnpaidRow & { dueOn: string | null }> | null> {
+    const o = await this.call<{ accounts: unknown[]; payables: { unpaid: Array<UnpaidView & { dueOn: string | null; promisedOn: string | null }> } }>('db.query.bank.overview');
     if (!o.accounts.length) return null;
-    return o.payables.unpaid.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.cpName ?? '거래처', date: v.writtenOn, total: v.remaining, dueOn: v.promisedOn ?? v.dueOn, ...(v.status === 'unknown' ? { unconfirmed: true } : {}) }));
+    return o.payables.unpaid.map((v) => ({ ...unpaidRow(v), dueOn: v.promisedOn ?? v.dueOn }));
   }
 
   /** 그달 매출이나 매입 세금계산서 칸(리포트와 같은 숫자, ADR-072). amount가 null이면 홈택스 목록을 아직 못 받았다 */
@@ -222,6 +222,23 @@ export class BankHost {
     return bankBoardCards(s);
   }
 }
+
+interface UnpaidView {
+  counterpartyId: string | null;
+  cpName: string | null;
+  writtenOn: string;
+  total: number;
+  tax: number | null;
+  remaining: number;
+  status: string;
+}
+type UnpaidRow = ReceivableRow & { supply: number | null; unconfirmed?: true };
+
+const unpaidRow = (v: UnpaidView): UnpaidRow => ({
+  counterpartyId: v.counterpartyId, counterparty: v.cpName ?? '거래처', date: v.writtenOn, total: v.remaining,
+  supply: v.tax === null ? null : Math.round((v.remaining * (v.total - v.tax)) / v.total),
+  ...(v.status === 'unknown' ? { unconfirmed: true as const } : {}),
+});
 
 /** 리포트 그달 칸의 이름(세금계산서 다음 갈래들). 순서대로 보인다 */
 const BOOK_SALE_PARTS = [['invoices', '세금계산서'], ['cardSales', '카드'], ['cashReceipts', '현금영수증'], ['cashSales', '현금']] as const;
