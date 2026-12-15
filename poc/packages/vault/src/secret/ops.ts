@@ -442,7 +442,9 @@ export class SecretOps {
   }
 
   private stopHuman(targetId: string): void {
+    const ask = this.appAsk.get(targetId);
     this.appAsk.delete(targetId);
+    if (ask) this.emit(['control'], 'secret.ask_closed', { runId: ask.runId, kind: 'cert_password' });
     const w = this.human.get(targetId);
     if (w) clearInterval(w.timer);
     this.human.delete(targetId);
@@ -467,7 +469,7 @@ export class SecretOps {
       }
     }
     this.relay.deactivateWindow(t);
-    this.log.event('secret.used', { kind, viaTypist: false });
+    this.log.event(w ? 'secret.used' : 'secret.window_closed', { kind, viaTypist: false });
     if (empty) await this.scrubTainted(t);
   }
 

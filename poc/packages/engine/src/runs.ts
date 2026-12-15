@@ -863,7 +863,7 @@ export class RunService extends EventEmitter {
         }
         // 서명 구간이 어디서 어긋났는지 로그만으로 보이게 한다(저널은 암호화된 DB에 있어 현장에서 못 읽는다). 값은 남기지 않는다.
         if (/^(signflow\.|sign\.turn_|human\.secret_)/.test(type)) {
-          this.d.log.event('run.sign', { runId: a.runId, type, ...(typeof payload?.reason === 'string' ? { reason: payload.reason } : {}), ...(typeof payload?.code === 'string' ? { code_: payload.code } : {}), ...(typeof payload?.why === 'string' ? { why: payload.why } : {}) });
+          this.d.log.event('run.sign', { runId: a.runId, type, ...(typeof payload?.reason === 'string' ? { reason: payload.reason } : {}), ...(typeof payload?.code === 'string' ? { code_: payload.code } : {}), ...(typeof payload?.why === 'string' ? { why: payload.why } : {}), ...(typeof payload?.wrong === 'number' ? { wrong: payload.wrong } : {}), ...(typeof payload?.alert === 'string' ? { alert: payload.alert } : {}) });
         }
         if (type === 'lookup.step_failed' && payload) this.d.log.event('run.lookup_failed', { runId: a.runId, ...payload });
         if (type === 'verify.baseline_threw' && payload) this.d.log.event('run.baseline_threw', { runId: a.runId, ...payload });
