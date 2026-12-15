@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -236,6 +236,12 @@ const act = {
   openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
   supplier: () => state.boot.profiles.business.name,
   open: (id) => openPanel({ kind: 'run', id }),
+  openRunDetail: async (run) => {
+    if (state.runs.has(run.id)) return act.open(run.id);
+    const d = await runDoc(run);
+    if (!d) return toast(NO_FILE_TEXT);
+    await boardGo({ to: 'doc', id: d.id });
+  },
   openG24: (id) => openPanel({ kind: 'g24', id }),
   closePanel: () => openPanel(null),
   importDoc: (o) => importDoc(o),
@@ -779,7 +785,12 @@ async function reopenSetup(item) {
 }
 
 const history = { oldest: null, more: false, loading: false };
-const historyBubble = (it) => h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app', 'data-history': String(it.seq) }, it.text);
+const historyBubble = (it) => {
+  if (!it.card) return h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app', 'data-history': String(it.seq) }, it.text);
+  const el = historyCard(it.card, it.at, act);
+  el.dataset.history = String(it.seq);
+  return el;
+};
 function showHistory(page) {
   for (const it of page.items) {
     const el = historyBubble(it);
