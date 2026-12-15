@@ -42,6 +42,10 @@ export class BulkRepo {
     })();
   }
 
+  runningRunIds(): string[] {
+    return this.db.prepare(`SELECT DISTINCT run_id FROM invoice_bulk_rows WHERE state = 'running'`).pluck().all() as string[];
+  }
+
   byRun(runId: string): BulkRowRecord[] {
     return (this.db.prepare('SELECT * FROM invoice_bulk_rows WHERE run_id = ? ORDER BY row_no').all(runId) as Raw[]).map(row);
   }
