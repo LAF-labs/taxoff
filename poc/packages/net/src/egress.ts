@@ -78,7 +78,7 @@ function bizStatusBodyOk(b: unknown): boolean {
   return Array.isArray(n) && n.length >= 1 && n.length <= BIZ_STATUS_PER_CALL && n.every((x) => typeof x === 'string' && /^[0-9]{10}$/.test(x));
 }
 
-const SLOW_TOOLSETS: ReadonlySet<string> = new Set(['page_judge', 'browser_agent']);
+const SLOW_TOOLSETS: ReadonlySet<string> = new Set(['page_judge', 'browser_agent', 'computer_use']);
 export const SLOW_TOOLSET_TIMEOUT_MS = 55_000;
 
 export interface GatewayConfig {
