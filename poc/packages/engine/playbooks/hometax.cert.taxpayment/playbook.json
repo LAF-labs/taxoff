@@ -362,7 +362,8 @@
       "certSubmitTo"
      ]
     }
-   }
+   },
+   "code": "assert.fields_missing"
   },
   {
    "id": "s19b",
