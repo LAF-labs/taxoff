@@ -589,7 +589,7 @@ function buildChat() {
   chat.today = h('section', { class: 'col sx-board', 'aria-label': '이번 달 판', 'data-board': '' });
   chat.handoff = h('div', { class: 'col sx-handoff', role: 'status', 'data-handoff-band': '', hidden: '' });
   chat.quick = h('div', { class: 'sx-quick', id: 'quick' });
-  chat.input = h('textarea', { rows: '1', placeholder: nextExample(), 'aria-label': '입력창', id: 'composer' });
+  chat.input = h('textarea', { rows: '1', placeholder: nextExample(), 'aria-label': '입력창', id: 'composer', maxlength: String(state.boot.chatTextMax) });
   chat.input.addEventListener('input', () => {
     state.composing = true;
     autoGrow();

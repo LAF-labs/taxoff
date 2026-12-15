@@ -9,6 +9,7 @@ import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
   CHAT_DIGEST_MAX_CHARS,
+  CHAT_TEXT_MAX,
   CHAT_PHONE_MAX_TURNS,
   PHONE_REPLY_KINDS,
   SLOT_FIELDS,
@@ -41,8 +42,6 @@ export const PHONE_PREFIX_EST_TOKENS = 6200;
 export const PHONE_TURNS_MAX = 20;
 /** [사실]에 미리 조회해 넣는 거래처 수 상한 */
 export const PHONE_FACT_COUNTERPARTIES_MAX = 5;
-/** 사용자 문장 글자 상한(PC intent와 같다) */
-export const PHONE_TEXT_MAX = 2000;
 /** 판정 입력 상한(바이트, chat_route_v1 maxInputBytes와 같다). 넘으면 판정 없이 돈다. */
 export const PHONE_ROUTE_MAX_BYTES = 4096;
 const REPLAY_MAX = 12;
@@ -500,7 +499,7 @@ export class PhoneChat {
   }
 
   private async turnIn(text: string, rec: TurnRecorder, replyTo: string | null): Promise<PhoneTurnResult> {
-    if (typeof text !== 'string' || !text.trim() || [...text].length > PHONE_TEXT_MAX) return this.unavailable('bad_text');
+    if (typeof text !== 'string' || !text.trim() || [...text].length > CHAT_TEXT_MAX) return this.unavailable('bad_text');
     if (chatSecretShaped(text)) return this.unavailable('chat.secret_rejected');
     const st = await this.load();
     const now = this.ports.now();

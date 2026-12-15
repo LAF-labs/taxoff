@@ -1,3 +1,4 @@
+import { CHAT_TEXT_MAX } from '@sax/chat-core';
 import type { Db } from './open.ts';
 import { ValidationError } from './repo.ts';
 
@@ -26,7 +27,6 @@ export interface ChatLogPage {
   more: boolean;
 }
 
-export const CHAT_LOG_TEXT_MAX = 4000;
 export const CHAT_LOG_PAGE_MAX = 100;
 const CHAT_CARD_MAX = 2000;
 
@@ -56,7 +56,7 @@ export class ChatLogRepo {
 
   append(side: ChatSide, text: string, at: number, card: unknown = null): ChatLogItem {
     if (side !== 'me' && side !== 'app') throw new ValidationError('bad_chat_side');
-    if (typeof text !== 'string' || !text.trim() || text.length > CHAT_LOG_TEXT_MAX) throw new ValidationError('bad_chat_text');
+    if (typeof text !== 'string' || !text.trim() || text.length > CHAT_TEXT_MAX) throw new ValidationError('bad_chat_text');
     if (!Number.isSafeInteger(at) || at <= 0) throw new ValidationError('bad_chat_at');
     const kept = card === null || card === undefined ? null : chatCard(card);
     const json = kept ? JSON.stringify(kept) : null;

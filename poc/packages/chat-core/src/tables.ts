@@ -103,6 +103,8 @@ export type AgentAsk = (typeof AGENT_ASKS)[number];
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */
 export const CHAT_REPLY_MAX_CHARS = 200;
+/** 사용자 문장 한 번의 글자 상한. 입력창·IPC·대화 기록·엔진·폰이 이 값 하나를 쓴다. */
+export const CHAT_TEXT_MAX = 2000;
 
 /** 도구 결과의 빈 값 종류(needs) */
 export const TOOL_NEEDS = ['amount', 'item', 'counterparty', 'date'] as const;

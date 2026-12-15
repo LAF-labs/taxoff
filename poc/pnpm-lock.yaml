@@ -302,6 +302,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@sax/chat-core':
+        specifier: workspace:*
+        version: link:../chat-core
       better-sqlite3-multiple-ciphers:
         specifier: 13.0.3
         version: 13.0.3

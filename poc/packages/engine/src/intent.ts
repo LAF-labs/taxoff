@@ -3,14 +3,13 @@ import { chatInput } from '@sax/chat-core';
 import { CounterpartyRepo, ProfileRepo, type Db } from '@sax/db';
 import { BundleCatalog, CHAT_REPLY, DefaultModelLayer, GatewayDecideAdapter, L1_MODEL, OpenAIResponsesAdapter, ThresholdProfiles, gatewayRunToken, type DecideResult, type RunToken } from '@sax/model';
 import type { Egress } from '@sax/net';
+import { CHAT_TEXT_MAX } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, Redactor } from '@sax/redaction';
 import { Judge } from './l0/judge.ts';
 import { loadPromotions } from './l0/promotion.ts';
 import { CHAT_INPUT_MAX_BYTES, ChatError, ChatScope, SCOPE_SPENT, chatRespond, chatSecretShaped, type ChatModel, type ChatReply } from './chat.ts';
 
 export const INTENT_BUNDLE = 'intent_route_v1';
-/** 입력창 문장 상한(계약 ≤ 2000자) */
-export const INTENT_TEXT_MAX = 2000;
 const ADVICE_GTE = 0.75;
 const UNCERTAIN = new Set(['mapping_unknown', 'core_refusal', 'injection_prefilter']);
 
@@ -56,7 +55,7 @@ export class IntentResolver {
   async handle(method: string, p: Record<string, unknown>): Promise<IntentResolution | ChatReply> {
     if (method !== 'intent.resolve' && method !== 'chat.respond') throw new IntentError('unknown_method');
     const text = p?.text;
-    if (typeof text !== 'string' || [...text].length > INTENT_TEXT_MAX || !chatInput(text)) throw new IntentError('bad_text');
+    if (typeof text !== 'string' || [...text].length > CHAT_TEXT_MAX || !chatInput(text)) throw new IntentError('bad_text');
     return method === 'chat.respond' ? this.chat(text) : this.resolve(text);
   }
 
