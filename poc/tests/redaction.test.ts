@@ -12,6 +12,16 @@ describe('마스킹 최소판', () => {
     assert.equal(stats.replaced, 7);
   });
 
+  it('아멕스 15자리 카드와 대시 앞뒤에 공백을 둔 주민번호도 가리고 트립와이어가 잡는다', () => {
+    const one = (s: string) => apply(s, { runId: 'r' }, { frame: 'none' }).redacted;
+    for (const s of ['3782 822463 10005', '378282246310005', '3782-822463-10005']) assert.equal(one(`카드 ${s}`), '카드 [CARD_1]', s);
+    for (const s of ['900101 - 1234567', '900101 -1234567', '900101- 1234567']) {
+      assert.equal(one(`주민 ${s}`), '주민 [RRN_1]', s);
+      assert.equal(piiTripwire(s), true, s);
+    }
+    assert.equal(piiTripwire('378282246310005'), true);
+  });
+
   it('같은 실행에서 같은 값은 같은 번호, 이름 사전 등재', () => {
     const r = new Redactor({ runId: 'r' }, { names: ['가나상사'] });
     const a = r.apply('가나상사 123-45-67890').redacted;
