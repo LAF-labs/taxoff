@@ -184,7 +184,11 @@ export class DevKeychainWrapper implements KekWrapper {
       await this.items.set('wrapkey/dev', fresh);
       return fresh;
     })();
-    return this.keyP;
+    const p = this.keyP;
+    p.catch(() => {
+      if (this.keyP === p) this.keyP = null;
+    });
+    return p;
   }
 
   async wrap(kek: Uint8Array, label: string): Promise<Uint8Array> {

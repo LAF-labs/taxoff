@@ -138,6 +138,7 @@ export class LockHost {
     const was = this.locked;
     const wasScreen = !!this.#s?.open && this.#s.scope === 'screen';
     this.#s = (await this.#o.control('lock.state')) as VaultLockState;
+    if (this.#repin && !(this.#s.open && this.#s.scope === 'screen')) this.#endChange();
     if (this.#change && this.#s.pin && this.#s.pinLeft === 0) {
       this.#endChange();
       await this.#o.control('lock.now');
@@ -356,6 +357,7 @@ export class LockHost {
     const cloud = this.#o.cloud();
     if (!this.#boundTo(cloud) || !this.locked) return false;
     const r = await this.#run(async () => {
+      this.#wrong = null;
       const { tx } = (await this.#o.control('lock.passBegin')) as { tx: string };
       let sealed: { enc: string; ct: string };
       try {
