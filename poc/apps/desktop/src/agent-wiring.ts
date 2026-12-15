@@ -6,6 +6,7 @@ import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
 import type { Counterparty, RunView } from './shell-model.ts';
+import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
 interface HistoryRow {
@@ -126,6 +127,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           ...(old.writeDateSet ? { writeDate: old.writeDate } : {}),
           ...(old.quantity && old.unitPrice ? { quantity: old.quantity, unitPrice: old.unitPrice } : {}),
         });
+        if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         const run = w.runs.updateDraft(copy.id, patch);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };
