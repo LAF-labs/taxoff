@@ -625,6 +625,7 @@ ALTER TABLE chat_messages ADD COLUMN card TEXT;
     sql: `
 CREATE INDEX ix_run_events_run ON run_events(run_id, seq);
 CREATE INDEX ix_run_events_type ON run_events(type, run_id);
+CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
 `,
   },
   {
