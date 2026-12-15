@@ -286,9 +286,11 @@ export class AccountService {
       this.d.onEvent?.('account.pass_result_rejected');
       return { status: 400, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
     }
-    const n = await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), this.now(), r.txn]);
-    if (!n) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
-    this.d.onEvent?.('account.pass_verified');
+    const ci = hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci);
+    const now = this.now();
+    const n = await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [ci, now, r.txn]);
+    if (n) this.d.onEvent?.('account.pass_verified');
+    else if (!(await this.db.one('SELECT txn FROM pass_checks WHERE txn = $1 AND ci_hmac = $2 AND expires_at > $3', [r.txn, ci, now]))) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
     return { status: 200, html: passDonePage('done', nonce), csp: passPageCsp(nonce) };
   }
 
