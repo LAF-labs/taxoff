@@ -114,10 +114,11 @@ export class PlaywrightPageReader implements PageReader {
     const h = this.held.get(el.ref);
     if (!h) return { role: '', name: '', visible: false, enabled: false, editable: false };
     const [visible, enabled, editable] = await Promise.all([h.handle.isVisible().catch(() => false), h.handle.isEnabled().catch(() => false), h.handle.isEditable().catch(() => false)]);
-    const same = await h.loc.evaluate((a, b) => a === b, h.handle).catch(() => false);
-    if (!same) return { role: '', name: '', visible, enabled, editable, stale: true };
+    const stale = { role: '', name: '', visible, enabled, editable, stale: true };
+    if (!(await this.current(h))) return stale;
     if (await h.handle.evaluate((n) => { const e = n as Element; return (e.tagName === 'DIV' || e.tagName === 'SPAN') && !e.hasAttribute('role'); }).catch(() => false)) return { role: 'generic', name: '', visible, enabled, editable };
     const snap = await h.loc.ariaSnapshot({ timeout: this.timeoutMs }).catch(() => '');
+    if (!(await this.current(h))) return stale;
     const head = ariaHead(snap);
     if (!visible && !head.role) return { ...(await h.handle.evaluate(hiddenIdentity).catch(() => ({ role: '', name: '' }))), visible, enabled, editable };
     return { ...head, visible, enabled, editable };
@@ -176,9 +177,13 @@ export class PlaywrightPageReader implements PageReader {
     if (!el) return this.page.mainFrame().locator('body').ariaSnapshot({ timeout: this.timeoutMs }).catch(() => null);
     const h = this.held.get(el.ref);
     if (!h) return null;
-    const same = await h.loc.evaluate((a, b) => a === b, h.handle).catch(() => false);
-    if (!same) return null;
-    return h.loc.ariaSnapshot({ timeout: this.timeoutMs }).catch(() => null);
+    if (!(await this.current(h))) return null;
+    const snap = await h.loc.ariaSnapshot({ timeout: this.timeoutMs }).catch(() => null);
+    return (await this.current(h)) ? snap : null;
+  }
+
+  private current(h: Held): Promise<boolean> {
+    return h.loc.evaluate((a, b) => a === b, h.handle).catch(() => false);
   }
 
   async listRole(frame: string, role: string): Promise<Array<{ el: ElementRef; name: string; id: string | null; visible: boolean; enabled: boolean }>> {
