@@ -213,7 +213,7 @@ export function createDevices(ctx) {
     return confirmModal({
       id: 'dev-m',
       title: '로그아웃할까요?',
-      subtitle: h('p', { class: 'sx-body-sm', id: 'dev-m-body' }, '다시 쓰려면 이메일로 로그인해요.'),
+      subtitle: h('p', { class: 'sx-body-sm', id: 'dev-m-body' }, '다시 쓰려면 PASS로 확인해요.'),
       acts: actions(btn(s.busy ? '로그아웃하는 중…' : '로그아웃', go, 'sx-btn-primary sx-btn-lg', { disabled: s.busy, 'data-act': 'account-signout-go' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'device-confirm-back' })),
       onClose: close,
       attrs: { class: 'dev-modal', 'data-device-confirm': 'signout' },
@@ -231,7 +231,7 @@ export function createDevices(ctx) {
     const kind = px ? 'px' : d.self ? 'self' : 'unlink';
     const T = {
       px: [`${name}의 발급 승인을 끌까요?`, '이 폰으로는 세금계산서 발급을 승인할 수 없어요.', '연결은 그대로예요.', '끄기', 'px-off'],
-      self: ['이 PC 연결을 끊을까요?', '이 PC는 로그아웃되고 목록에서 빠져요.', '다시 쓰려면 로그인한 뒤 다른 PC에서 승인해야 해요.', '연결 끊기', 'device-leave'],
+      self: ['이 PC 연결을 끊을까요?', '이 PC는 로그아웃되고 목록에서 빠져요.', '다시 쓰려면 PASS로 확인해요.', '연결 끊기', 'device-leave'],
       unlink: [`${name} 연결을 끊을까요?`, d.role === 'mobile' ? '이 폰은 바로 계정을 쓸 수 없고 목록에서 빠져요.' : '그 PC는 바로 계정을 쓸 수 없어요.', d.role === 'mobile' ? '다시 쓰려면 폰에서 [PC와 연결]로 QR을 다시 찍으면 돼요.' : '다시 쓰려면 그 PC에서 다시 로그인해 주세요.', '연결 끊기', 'device-unlink'],
     }[kind];
     const go = () => (px ? setPx(d, false) : d.self ? leave() : unlink(d));
