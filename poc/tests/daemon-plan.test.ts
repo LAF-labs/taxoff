@@ -99,21 +99,20 @@ describe('월초 세무사 꾸러미 준비됨(bundle.reminderDay)', () => {
     assert.deepEqual(bundlePeriod('2027-07-05', 5, true)?.period, '2027-06');
     const n = planNotifications(snap({ settings: { reminderDay: 5, halfYearWithholding: true }, cardFetchedOn: '2027-01-02' }), '2027-01-05').notifications[0]!.notification;
     assert.equal(n.kind, 'bundle.ready');
-    assert.deepEqual(notificationText(n).body, '12월까지 반기 꾸러미, 다 모였어요');
+    assert.deepEqual(notificationText(n).body, '12월까지 반기 꾸러미, 미리보고 보내기');
   });
   it('reminderDay가 그 달 날 수를 넘으면 말일', () => {
     assert.deepEqual(bundlePeriod('2027-02-28', 31, false)?.remindOn, '2027-02-28');
   });
-  it('빠진 것 수는 @sax/bundle missingReport에서, 보낸 꾸러미는 다시 알리지 않는다', () => {
-    const m = missing({ emptyItems: [{ itemId: 'i1', name: '급여대장', tier: 1, period: '2026-10', status: 'missing' }, { itemId: 'i2', name: '종이 증빙', tier: 1, period: '2026-10', status: 'partial' }] });
-    const n = planNotifications(snap({ missing: m }), '2026-11-05').notifications.find((x) => x.notification.kind === 'bundle.ready')!.notification;
-    assert.deepEqual(n.payload, { month: '2026-10', halfYear: false, missingCount: 2 });
-    assert.equal(notificationText(n).body, '10월 꾸러미, 빠진 것 2개');
-    assert.deepEqual(ids(snap({ missing: m, bundleSentPeriods: ['2026-10'] }), '2026-11-05'), []);
+  it('꾸러미가 다 모였다고 말하지 않고 미리보기로 부른다, 보낸 꾸러미는 다시 알리지 않는다', () => {
+    const n = planNotifications(snap(), '2026-11-05').notifications.find((x) => x.notification.kind === 'bundle.ready')!.notification;
+    assert.deepEqual(n.payload, { month: '2026-10', halfYear: false });
+    assert.equal(notificationText(n).body, '10월 꾸러미, 미리보고 보내기');
+    assert.deepEqual(ids(snap({ bundleSentPeriods: ['2026-10'] }), '2026-11-05').filter((i) => i.startsWith('bundle.')), []);
   });
-  it('다른 달의 missingReport는 쓰지 않는다(빠진 것 0으로)', () => {
-    const n = planNotifications(snap({ missing: missing({ month: '2026-09', emptyItems: [{ itemId: 'i', name: 'x', tier: 1, period: '2026-09', status: 'missing' }] }) }), '2026-11-05').notifications[0]!.notification;
-    assert.equal((n.payload as { missingCount: number }).missingCount, 0);
+  it('다른 달의 missingReport는 쓰지 않는다', () => {
+    const m = missing({ month: '2026-09', payroll: { state: 'draft', revision: 1, employeesWithoutLine: [] } });
+    assert.ok(!ids(snap({ missing: m }), '2026-11-05').some((i) => i.startsWith('payroll.')));
   });
 });
 
