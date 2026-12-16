@@ -1,5 +1,5 @@
 import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
-import { stage } from './shell-onboarding.js';
+import { flowDots, stage } from './shell-onboarding.js';
 import { passArt, pinCells } from './shell-lock.js';
 
 const ERR = {
@@ -45,7 +45,6 @@ const lockedArt = () =>
   );
 
 const SIGNUP = ['pass', 'pin', 'pin2'];
-const signupDots = (at) => h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SIGNUP.map((k, n) => h('i', { class: `${k === at ? 'is-at' : ''}${n <= SIGNUP.indexOf(at) ? ' is-past' : ''}`.trim() || null })));
 
 let lastScreen = null;
 
@@ -80,7 +79,7 @@ export function loginScreen(ctx) {
     { class: `onb acct-screen${still ? ' is-still' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), ctx.onClose ? btn('닫기', ctx.onClose, 'sx-btn-quiet', { 'data-act': 'account-close' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...body.filter(Boolean)), side),
-    signup ? signupDots(screen) : null,
+    signup ? flowDots(screen, true) : null,
   );
 }
 

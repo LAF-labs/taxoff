@@ -8,7 +8,7 @@ const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
 const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
 const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
 
-let intro = 0;
+let intro = 3;
 let shown = null;
 let ui = { step: null, editing: false, pick: null, busy: false };
 const uiFor = (step) => {
@@ -59,6 +59,13 @@ const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
 const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
+const FLOW = ['terms', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
+const FLOW_AT = { confirm: 'biz', pin2: 'pin' };
+export const flowDots = (key, signup) => {
+  const flow = signup ? FLOW : FLOW.filter((k) => k !== 'pass' && k !== 'pin');
+  const at = flow.indexOf(FLOW_AT[key] ?? key);
+  return h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...flow.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null })));
+};
 const tile = (name, cls = '') => h('span', { class: `onb-tile ${cls}`.trim() }, ic(name));
 export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, tile };
 const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
@@ -79,7 +86,7 @@ export function onboardingView(o, act) {
     { class: `onb${still ? ' is-still' : ''}`, 'data-onboarding': o.step, 'data-onb-step': o.step, 'data-onb-screen': key, 'aria-label': '처음 설정' },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), isIntro ? btn('건너뛰기', () => ((intro = 3), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'skip' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
-    o.redo ? null : h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SCREENS.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null }))),
+    o.redo || isIntro ? null : flowDots(key, act.signup),
   );
 }
 
@@ -176,7 +183,7 @@ const SCREEN = {
         title('내 정보는', '이 PC에만 둬요'),
         h('ul', { class: 'onb-rows', 'data-consent': n?.key, 'data-consent-version': n?.version }, ...rows),
         n?.links?.length ? h('div', { class: 'onb-links' }, ...n.links.map((x) => btn(x.label, () => act.legal(x.doc), 'sx-btn-quiet', { 'data-legal': x.doc }))) : null,
-        cta(btn(o.step === 'model' ? '동의하고 계속' : '동의하고 시작', () => reply('agree'), 'sx-btn-primary', { 'data-onb': 'agree' }), o.step === 'terms' ? btn('이전', () => ((intro = 2), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'prev' }) : null),
+        cta(btn(o.step === 'model' ? '동의하고 계속' : '동의하고 시작', () => reply('agree'), 'sx-btn-primary', { 'data-onb': 'agree' })),
       ],
       right: art(
         '비밀번호, 인증서, 거래처, 서류는 이 PC에 남고, 이름을 가린 문장만 AI로 가요',
@@ -467,6 +474,7 @@ const SCREEN = {
     const rows = [
       ['사업자', b && !skipped.has('biz') ? b.name || fmtBiz(b.bizNo) : '나중에 등록'],
       ['인증', o.auth && !skipped.has('auth') ? (AUTH_NAME[o.auth] ?? '공동인증서') : '나중에 고르기'],
+      ['거래처', act.cps().state === 'done' ? `${act.cps().total}곳` : '홈택스에서 가져오는 중'],
     ];
     const first = o.step === 'first';
     return {
