@@ -67,6 +67,7 @@ export interface HometaxFake {
   knobs: FakeKnobs;
   state: {
     loggedIn: boolean;
+    ssoPending: boolean;
     stage: 'idle' | 'cert' | 'signed' | 'issued' | 'cancelled';
     invoices: FakeInvoice[];
     lastScreen: { screen: string; at: number } | null;
@@ -169,10 +170,14 @@ const CLIENT = String.raw`
     f.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
     f.src = '/MagicLine4XML/ML4Web/Child.html?lgUrl=' + location.host + '&mode=' + mode + '&random=' + Math.random().toString(36).slice(2);
   }
+  let checked = null;
   function header() {
+    const t = checked === false ? '로그인' : '로그아웃';
     return '<header id="mf_wfHeader_hdGroup000"><a id="mf_wfHeader_hdGroup001" title="국세청 홈택스" href="' + menuUrl('') + '">국세청 홈택스 HomeTax</a> ' +
-      '<a id="mf_wfHeader_group1502" href="#">회원정보조회</a> ' +
-      '<a id="mf_wfHeader_group1503" href="' + (C.loggedIn || C.realLoginNav ? '#' : menuUrl('&menuCd=index3')) + '" title="' + (C.loggedIn ? '로그아웃' : '로그인') + '">' + (C.loggedIn ? '로그아웃' : '로그인') + '</a>' +
+      '<ul class="top_info"><li id="mf_wfHeader_memUserInfo"' + (checked ? '' : ' style="display:none"') + '><p><span id="mf_wfHeader_memUserTxt">' + (checked ? '<em class="txt_blue" id="tmpUsrNm">가나다컴퍼니</em> ' : '') + '</span></p></li>' +
+      '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
+      '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
+      '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
       ' <nav><a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
       ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
@@ -182,6 +187,16 @@ const CLIENT = String.raw`
       ' <a id="menuAtag_4608020100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4608000000&tm3lIdx=4608020100') + '">매입세액 공제 확인/변경</a>' +
       ' <a id="menuAtag_4601020100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601020000&tm3lIdx=4601020100') + '">전자(세금)계산서 거래처 관리</a></nav></header>';
   }
+  const sessionCheck = () => fetch('/_fx/session').then((r) => r.json()).then((s) => {
+    checked = s.loggedIn;
+    $('mf_wfHeader_hdGroup000').outerHTML = header();
+  });
+  const show = (name) => { C.screen = name; fetch('/_fx/screen?s=' + name); screens[name](); };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#mf_wfHeader_group1503')) return;
+    e.preventDefault();
+    if (!checked) show('login');
+  });
 
 ${REPORT_CLIENT}
   const screens = {
@@ -189,24 +204,6 @@ ${REPORT_CLIENT}
       if (C.loggedIn && !/menuCd=index4/.test(location.search)) history.replaceState(null, '', menuUrl('&menuCd=index4'));
       document.title = '국세청 홈택스 - 메인';
       wrap.innerHTML = header() + '<div id="mf_txppWframe"><p>국세청 홈택스에 오신 것을 환영합니다.</p></div>';
-      // 실화면(2026-11-13 예행 run-b9aa50fb, 1280 배치): 로그인 상태 메인에서는 머리말 링크(로그아웃·회원정보조회·인증센터)가 숨어 있고,
-      // "로그아웃" 글은 다른 보이는 자리(가정: 첫 화면 사용자 상자)에 있다(s5 로그인 글 기다림이 실화면에서 통과).
-      // 부장 가설(2026-11-14): 같은 id의 숨은 사본이 옛 글을 들고 남아 있다. 보이는 머리말이 있는 로그아웃 메인에 숨은 "로그아웃" 사본을 뒤에 둔다.
-      if (C.realLoginNav && !C.loggedIn) wrap.insertAdjacentHTML('beforeend', '<div style="display:none"><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="로그아웃">로그아웃</a></div>');
-      if (C.realLoginNav && C.loggedIn) {
-        for (const id of ['mf_wfHeader_group1502', 'mf_wfHeader_group1503']) $(id).style.display = 'none';
-        // 실화면(예행 run-1278f5d4·c1d6fe9c): 로드·로그인 직후 숨은 머리말 글은 한동안 "로그인"이고, 세션 확인 요청이 끝난 뒤 "로그아웃"이 된다.
-        $('mf_wfHeader_group1503').textContent = '로그인';
-        fetch('/_fx/slow?ms=1500').then(() => { $('mf_wfHeader_group1503').textContent = '로그아웃'; });
-        $('mf_txppWframe').insertAdjacentHTML('beforeend', '<div id="mf_txppWframe_userBox"><span>가나다컴퍼니님</span> <a href="#" id="mf_txppWframe_userLogout">로그아웃</a></div>');
-      }
-      // 실화면: 머리말 [로그인]이 그 자리에서 로그인 화면을 그린다(주소는 index3로 바뀐다).
-      // 실화면(2026-11-13 탐침): 로그아웃이어도 로고가 보인 순간 머리말 링크는 "로그아웃"이고, 약 0.2초 뒤 요소가 "로그인"으로 다시 그려진다.
-      if (C.realLoginNav && !C.loggedIn) {
-        const bind = () => { $('mf_wfHeader_group1503').onclick = (e) => { e.preventDefault(); C.screen = 'login'; screens.login(); }; };
-        $('mf_wfHeader_group1503').outerHTML = '<a id="mf_wfHeader_group1503" href="#" title="로그아웃">로그아웃</a>';
-        setTimeout(() => { $('mf_wfHeader_group1503').outerHTML = '<a id="mf_wfHeader_group1503" href="#" title="로그인">로그인</a>'; bind(); }, 250);
-      }
     },
     login() {
       if (!/menuCd=index3/.test(location.search)) history.replaceState(null, '', menuUrl('&menuCd=index3'));
@@ -215,9 +212,10 @@ ${REPORT_CLIENT}
       wrap.innerHTML = header() + '<div id="mf_txppWframe"><div>' + tab('anchor13', '공동·금융 인증') + tab('anchor1412', '사업자용 간편인증 (민간인증서)') + tab('anchor14', '개인용 간편인증 (민간인증서)') +
         tab('anchor15', '아이디 로그인') + tab('anchor17', '생체(얼굴·지문) 인증') + tab('anchor19', '비회원 로그인') + '</div>' +
         '<p>공동·금융인증서로 로그인하려면 해당 인증서가 홈택스에 사전등록되어 있어야 합니다</p>' +
-        '<a id="' + P + 'anchor22" role="button" href="#" title="공동·금융인증서 새창열림">공동·금융인증서</a> <a id="' + P + 'anchor50" role="button" href="#">사업자용 간편인증(민간인증서)</a></div>';
-      // [공동·금융인증서] → 인증서 창(dscert, 로그인 모드). 비밀번호가 맞으면 서버가 로그인 상태가 되고 메인으로 넘어간다.
-      // 사람이 다른 길로 로그인을 마쳐도(시험: fx.login()) 메인으로 넘어간다. 공동인증서 로그인 실화면은 캡처 전이라 창 모양은 발급 서명 창과 같다고 둔다(가정).
+        '<a id="' + P + 'anchor22" role="button" href="#" title="공동·금융인증서 새창열림">공동·금융인증서</a> <a id="' + P + 'anchor50" role="button" href="#">사업자용 간편인증(민간인증서)</a>' +
+        '<p>개인정보보호를 위하여 홈택스 서비스를 이용하신 후 반드시 [로그아웃]을 하시기 바랍니다.</p></div>';
+      // [공동·금융인증서] → 인증서 창(dscert, 로그인 모드). 비밀번호가 맞으면 이 화면에 머무는 동안 로그인이 끝나고 그 자리에서 메인을 그린다.
+      // 사람이 다른 길로 로그인을 마쳐도(시험: fx.login()) 메인을 그린다. 공동인증서 로그인 실화면은 캡처 전이라 창 모양은 발급 서명 창과 같다고 둔다(가정).
       $(P + 'anchor22').onclick = (e) => {
         e.preventDefault();
         // 실화면: 새 창(안내 팝업)도 같이 뜬다. 닫히면 서버에 알린다(시험이 닫혔는지 본다).
@@ -230,8 +228,14 @@ ${REPORT_CLIENT}
       window.addEventListener('message', (e) => {
         if (e.source !== $('dscert').contentWindow || !e.data || e.data.ml4 !== 'login') return;
         $('dscert').style.cssText = 'width:0;height:0;border:0'; $('dscertContainer').style.cssText = 'display:none';
+        fetch('/_fx/slow?ms=1500').then(() => fetch('/_fx/sso'));
       });
-      const t = setInterval(() => fetch('/_fx/state').then((r) => r.json()).then((s) => { if (s.loggedIn) { clearInterval(t); location.href = menuUrl('&menuCd=index4'); } }), 200);
+      let done = false;
+      const t = setInterval(() => fetch('/_fx/state').then((r) => r.json()).then((s) => {
+        if (!s.loggedIn || done) return;
+        done = true; clearInterval(t);
+        sessionCheck().then(() => { C.loggedIn = true; show('main'); });
+      }), 200);
     },
     issue() { issueScreen(); },
     amend() { amendScreen(); },
@@ -792,7 +796,7 @@ ${REPORT_CLIENT}
     box.querySelector('#' + id + '_wframe_trigger2').onclick = close;
     box.querySelector('#' + id + '_wframe_btnClose').onclick = close;
   }
-  setTimeout(() => { screens[C.screen](); noticeLayer(); if (!busy) proc.style.display = 'none'; }, C.renderDelayMs);
+  setTimeout(() => { screens[C.screen](); noticeLayer(); sessionCheck(); if (!busy) proc.style.display = 'none'; }, C.renderDelayMs);
 })();
 `;
 
@@ -863,7 +867,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     ...o,
   };
   const supplier = { ...SUPPLIER, ...o.supplier };
-  const state: HometaxFake['state'] = { loggedIn: o.loggedIn ?? false, stage: 'idle', invoices: [...(o.invoices ?? [])], lastScreen: null, certAt: 0, certActedAt: 0, certUses: [], wrongPw: 0, noticeOpened: 0, noticeClosed: 0, layerShown: 0, layerClosed: 0, report: { ...emptyReport(), ...o.report } };
+  const state: HometaxFake['state'] = { loggedIn: o.loggedIn ?? false, ssoPending: false, stage: 'idle', invoices: [...(o.invoices ?? [])], lastScreen: null, certAt: 0, certActedAt: 0, certUses: [], wrongPw: 0, noticeOpened: 0, noticeClosed: 0, layerShown: 0, layerClosed: 0, report: { ...emptyReport(), ...o.report } };
   const reqs: FakeRequest[] = [];
   const bulkUploads: number[] = [];
   let certAction: 'confirm' | 'cancel' | null = null;
@@ -907,8 +911,9 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     }
     if (u.pathname === W2 && req.method === 'GET') {
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
+      state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, realLoginNav: knobs.realLoginNav, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today: kstToday(), loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today: kstToday(), loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
@@ -920,7 +925,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       const mode = u.searchParams.get('mode') === 'login' ? 'login' : 'sign';
       const cn = knobs.certs[Number(u.searchParams.get('sel') ?? 0)]?.cn ?? '';
       state.certUses.push({ mode, how: u.searchParams.get('how') === 'typed' ? 'typed' : 'human', cn });
-      if (mode === 'login') state.loggedIn = true;
+      if (mode === 'login') state.ssoPending = true;
       return json(res, { ok: true });
     }
     if (u.pathname === '/_fx/slow') {
@@ -934,6 +939,16 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       return json(res, {});
     }
     if (u.pathname === '/_fx/state') return json(res, { loggedIn: state.loggedIn });
+    if (u.pathname === '/_fx/screen') {
+      state.lastScreen = { screen: u.searchParams.get('s') ?? '', at: Date.now() };
+      return json(res, {});
+    }
+    if (u.pathname === '/_fx/session') return void setTimeout(() => json(res, { loggedIn: state.loggedIn }), 450);
+    if (u.pathname === '/_fx/sso') {
+      if (state.ssoPending) state.loggedIn = true;
+      state.ssoPending = false;
+      return json(res, {});
+    }
     if (u.pathname === '/pp/certNotice.html') {
       state.noticeOpened++;
       return send(res, 200, 'text/html; charset=utf-8', '<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>크롬,엣지 이용자에 대한 공동인증서 로그인 시 팝업</title></head><body><p>크롬(구글), 엣지(마이크로소프트) 보안정책 업데이트로 인해 하드디스크(이동식디스크) 공동인증서 이용 시 아래와 같이 사이트 권한 추가 설정이 필요합니다.</p><button type="button" onclick="window.close()">닫기</button></body></html>');

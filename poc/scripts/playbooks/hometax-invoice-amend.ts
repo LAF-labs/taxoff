@@ -10,7 +10,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.2';
+export const AMEND_VERSION = '1.1.3';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소(실측). 처음에는 메뉴를 눌러 들어가고, 이 주소는 발급 확인이 끝나지 않았을 때 다시 열 때만 쓴다. */
@@ -18,7 +18,7 @@ const AMEND_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
-const STRINGS = ['login.loggedIn', 'hometax.login.successMarker', 'form.amountShown', 'counterpart.bizNoOk', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close', 'card.window', 'card.ok', 'card.wrong', 'card.locked'];
+const STRINGS = ['login.loggedIn', 'login.loggedOut', 'form.amountShown', 'counterpart.bizNoOk', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close', 'card.window', 'card.ok', 'card.wrong', 'card.locked'];
 
 /** 1차에 여는 사유(내국신용장은 2차). 사유 값은 카드에서 사장님이 누른 것만 온다. */
 export const AMEND_RUN_WHATS = AMEND_WHATS.filter((w) => AMEND_READY[w]);

@@ -112,7 +112,7 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       assert.deepEqual([r().status, r().steps[0]!.state, r().steps[0]!.note], ['preparing', 'now', LOGIN_NOW]);
       assert.ok(await until(() => fx.state.lastScreen?.screen === 'login', 30_000), '로그인 화면이 열리지 않음');
       await sleep(fx.knobs.renderDelayMs + 800);
-      assert.equal(r().status, 'preparing', '사람이 로그인하는 동안 실행은 끝나지 않는다');
+      assert.ok(['preparing', 'turn'].includes(r().status), `사람이 로그인하는 동안 실행은 끝나지 않는다: ${r().status}`);
       const certLogin = () => {
         if (fx.state.stage === 'cert' && Date.now() - fx.state.certAt > 1500) fx.cert('confirm');
       };

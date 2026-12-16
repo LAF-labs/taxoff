@@ -45,6 +45,27 @@
    "lastVerified": "2026-11-11",
    "navigationOnly": true
   },
+  "hometax.header.userInfo": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_memUserInfo"
+    },
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_nonMemUserInfo"
+    }
+   ],
+   "expect": {
+    "visible": true
+   },
+   "role": "listitem",
+   "namePattern": "^$",
+   "frame": "main",
+   "landmark": "hometax.header.userInfo",
+   "commits": false,
+   "lastVerified": "2026-12-15"
+  },
   "hometax.login.certTab": {
    "candidates": [
     {

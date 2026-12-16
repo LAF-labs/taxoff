@@ -10,12 +10,12 @@ import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-report-playbook.ts`로 다시 만든다.
  */
 export const REPORT_ID = 'hometax.report.sync';
-export const REPORT_VERSION = '1.0.2';
+export const REPORT_VERSION = '1.0.3';
 const VERIFIED = '2026-11-25';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
-const STRINGS = ['login.loggedIn', 'hometax.login.successMarker', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
+const STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 /** 조회 화면의 요청(실측). 조회만이라 commitEndpoints는 비우고 knownEndpoints로만 둔다(커밋 가드는 발급 패키지 커밋 요청을 계속 막는다). */
 const READ_HOSTS: ReadonlyArray<[string, string]> = [['tecr.hometax.go.kr', '^/wqAction\\.do$'], ['teht.hometax.go.kr', '^/wqAction\\.do$'], ['tecr.hometax.go.kr', '^/permission\\.do$'], ['teht.hometax.go.kr', '^/permission\\.do$']];
 

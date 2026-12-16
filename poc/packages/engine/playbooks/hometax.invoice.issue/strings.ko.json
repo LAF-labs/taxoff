@@ -2,7 +2,7 @@
  "invoice.title": "전자세금계산서 건별 발급",
  "invoice.confirm": "전자세금계산서를 발급할까요?",
  "login.loggedIn": "^로그아웃$",
- "hometax.login.successMarker": "로그아웃",
+ "login.loggedOut": "^로그인$",
  "form.bizNoInBody": "[0-9]{3}-[0-9]{2}-[0-9]{5}",
  "form.bizNoShown": "^[0-9]{3}-[0-9]{2}-[0-9]{5}$",
  "form.amountShown": "^-?[0-9][0-9,]*$",

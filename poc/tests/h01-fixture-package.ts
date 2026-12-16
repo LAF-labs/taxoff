@@ -90,7 +90,7 @@ export function h01FixtureFiles(origin: string): PackageFiles {
     entries[PREFIX + gid] = fixtureEntry(golden, p, key);
   }
   const strings = { ...g.strings };
-  for (const k of ['captcha.prompt', 'hometax.login.successMarker', 'confirm.issue']) delete strings[k];
+  for (const k of ['captcha.prompt', 'confirm.issue']) delete strings[k];
   strings['invoice.emailNotConfirmed'] = '발급은 완료되었습니다. 메일 발송은 메일발송목록에서 확인해 주세요';
   return {
     manifest: {
