@@ -163,20 +163,24 @@ export class DesktopAccount {
 
   /**
    * 방금 PASS로 확인한 세션으로 이 PC를 계정 기기 목록에 넣는다(ADR-080 결정 1, 4). 세션은 등록에만 쓰고 버린다.
-   * 잠금 사본이 묶인 기기 번호(bound)를 주면 그 번호로 다시 등록하고 세션은 PC 열기에 쓰도록 남긴다(결정 5).
+   * 금고가 묶인 기기 번호(bound)가 있으면 그 번호로 다시 등록한다. 서버가 그 번호·기기 키를 받아 주지 않을 때만 새 번호로 등록한다.
+   * keep이면 세션을 PC 열기에 쓰도록 남긴다(결정 5).
    */
-  async signIn(session: string, accountId: string, bound: string | null = null): Promise<AccountView> {
+  async signIn(session: string, accountId: string, bound: string | null = null, keep = false): Promise<AccountView> {
     const client = this.#need();
     this.#error = null;
     await this.#run(async () => {
       try {
-        const id = await this.#enroll(client, session, accountId, bound);
+        const id = await this.#enroll(client, session, accountId, bound).catch((e: unknown) => {
+          if (!bound || keep || codeOf(e) !== 'request.param_rejected') throw e;
+          return this.#enroll(client, session, accountId, null);
+        });
         if (id) {
           this.#id = id;
           this.#log('main.account_enroll', { result: 'ok' });
         }
       } finally {
-        if (!bound) await client.logout(session).catch(() => {});
+        if (!keep) await client.logout(session).catch(() => {});
       }
     }, 'main.account_enroll');
     return this.view();
