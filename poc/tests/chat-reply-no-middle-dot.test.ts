@@ -6,6 +6,7 @@ const ctx = {
   kinds: new Set(['answer', 'smalltalk']),
   asks: new Set<string>(),
   hasToken: () => true,
+  sawToken: () => true,
   hasRef: () => true,
   canShow: () => true,
   fallbackText: '다시 말씀해 주세요.',

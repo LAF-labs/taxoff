@@ -73,6 +73,7 @@ describe('V-01 스키마·RE2', () => {
     assert.equal(re2Problem('^(?>ab)$'), 'unsupported_group');
     assert.equal(re2Problem('^(a+)+$'), 'nested_quantifier');
     assert.equal(re2Problem(''), 'empty');
+    assert.equal(re2Problem('^(?<a'), 'syntax', '이름 그룹의 > 가 없으면 멈추지 않고 문법 오류');
     assert.equal(re2Problem('^[(]$'), null);
     assert.equal(re2Problem('^발급(이|에) 실패했습니다.*$'), null);
   });

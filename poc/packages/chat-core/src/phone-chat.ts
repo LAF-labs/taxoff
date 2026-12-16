@@ -244,6 +244,7 @@ type DomainCall =
 
 interface Turn {
   user: RedactedText;
+  message: RedactedText;
   replay: ReplayItem[];
   done: Map<string, ToolOutput>;
   made: string[];
@@ -536,18 +537,20 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
     const drafts = st.drafts.map((d) => ({ ...d }));
     let reply: CheckedReply<PhoneReplyKind, AgentAsk>;
     try {
-      reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+      turn.message = this.compose(st, s, copy, now, turn, facts, cards);
+      reply = await this.advance(st, s, copy, now, turn);
       if (intentMissed(turn, reply)) {
         turn.retry = true;
         turn.replay.length = 0;
         turn.done.clear();
-        reply = await this.advance(st, s, copy, now, turn, this.compose(st, s, copy, now, turn, facts, cards));
+        turn.message = this.compose(st, s, copy, now, turn, facts, cards);
+        reply = await this.advance(st, s, copy, now, turn);
       }
     } catch (e) {
       st.drafts = drafts;
@@ -653,13 +656,13 @@ export class PhoneChat {
     }
   }
 
-  private async advance(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn, message: RedactedText): Promise<CheckedReply<PhoneReplyKind, AgentAsk>> {
+  private async advance(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn): Promise<CheckedReply<PhoneReplyKind, AgentAsk>> {
     const model = this.ports.model;
     let renewed = false;
     for (;;) {
       let r: PhoneRespondResult;
       try {
-        r = await model.respond({ toolset: 'chat_phone', text: message, replay: [...turn.replay], runToken: await this.runToken(s) });
+        r = await model.respond({ toolset: 'chat_phone', text: turn.message, replay: [...turn.replay], runToken: await this.runToken(s) });
       } catch (e) {
         s.token = null;
         throw e instanceof PhoneChatError ? e : new PhoneChatError('chat.unavailable');
@@ -706,6 +709,7 @@ export class PhoneChat {
     const cp = (v: unknown): string | null => {
       if (typeof v !== 'string') return null;
       const t = v.trim();
+      if (/^\[NAME_\d+\]$/.test(t) && !turn.message.includes(t)) return null;
       if (gluedName(turn.user, t, /\s/.test(s.red.map.valueOf(t) ?? ''))) return null;
       const r = detokenize({ counterparty: t }, s.red.map, { recordFields: ['counterparty'] });
       const id = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
@@ -724,14 +728,16 @@ export class PhoneChat {
         if (!this.results.has(slot[1]!) || !SLOT_MONEY_PATHS.includes(slot[2]!)) throw bad();
         return { slot: t };
       }
-      const raw = /^\[AMT_\d+\]$/.test(t) ? s.red.map.valueOf(t) : undefined;
+      const raw = /^\[AMT_\d+\]$/.test(t) && turn.message.includes(t) ? s.red.map.valueOf(t) : undefined;
       if (raw === undefined) throw bad();
       const n = parseKrw(raw);
       return n === null ? null : { value: n };
     };
     const item = (v: unknown): string | null => {
       if (v === null) return null;
-      const r = detokenize(String(v), s.red.map);
+      const t = String(v);
+      if ([...t.matchAll(TOKEN_RE)].some(([tok]) => !turn.message.includes(tok))) throw bad();
+      const r = detokenize(t, s.red.map);
       if (!r.ok) throw bad();
       return String(r.value).trim() || null;
     };
@@ -948,6 +954,7 @@ export class PhoneChat {
         kinds: KINDS,
         asks: ASKS,
         hasToken: (tok) => s.red.map.has(tok),
+        sawToken: (tok) => turn.message.includes(tok),
         hasRef: (ref) => this.results.has(ref),
         canShow: (ref) => this.results.has(ref) || turn.frameRefs.has(ref) || st.drafts.some((d) => d.ref === ref && d.state !== 'discarded'),
         fallbackText: PHONE_FALLBACK_TEXT,
