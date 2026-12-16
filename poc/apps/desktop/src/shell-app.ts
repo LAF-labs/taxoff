@@ -370,7 +370,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const setupBlocked = () => setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing();
+  const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
+  const setupBlocked = () => setupNeeds().length > 0;
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
@@ -1962,9 +1963,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setupGate = (parsed: Parsed) => {
     if (profile !== 'business') return null;
     if (!(parsed.intent === 'invoice' || parsed.intent === 'cert' || answersPending(parsed, runs))) return null;
-    const needsChrome = !chromeReady();
-    const needsSecurity = securityMissing();
-    const missing: SetupItem[] = [...setupMissing(profiles().business), ...(needsChrome ? (['chrome'] as const) : []), ...(needsSecurity ? (['security'] as const) : [])];
+    const missing = setupNeeds();
     if (!missing.length) return null;
     runs.pending.asked = null;
     return { kind: 'setup' as const, text: setupText(parsed.intent === 'cert' ? 'cert' : 'invoice', missing), missing: missing.map((id) => ({ id, label: SETUP_LABEL[id] })) };
@@ -2236,8 +2235,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const name = (await businessRow())?.certName ?? null;
     return { all, mine: name ? all.filter((c) => certNames.get(c.id) === name) : all };
   };
-  const certLogin = async (): Promise<'ready' | 'not_ready' | 'no_password' | 'cert_expired'> => {
-    if (fixture || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert || setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing()) return 'not_ready';
+  const certLogin = async (): Promise<'ready' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
+    if (profile !== 'business') return 'not_ready';
+    if (setupBlocked()) return 'setup';
+    if (fixture || profiles().business.auth !== SIGN_LABEL.cert) return 'not_ready';
     const { mine } = await myCerts();
     if (mine.length > 0 && mine.every((c) => c.why === 'expired')) return 'cert_expired';
     return (await certMemory.has()) ? 'ready' : 'no_password';
@@ -2261,9 +2262,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
     // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
     login: async () => {
-      if (fixture || profile !== 'business') return 'not_ready';
-      if (profiles().business.auth === SIGN_LABEL.simple_auth) return 'simple_auth';
-      return certLogin();
+      if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
+      if (profile !== 'business') return 'not_ready';
+      if (setupBlocked()) return 'setup';
+      return fixture ? 'not_ready' : 'simple_auth';
     },
     busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
@@ -2449,7 +2451,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           const run = runs.get(x.runId);
           return run ? [{ type: 'card', run }] : [];
         });
-        const missing: SetupItem[] = r.setup ? [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])] : [];
+        const missing = r.setup ? setupNeeds() : [];
         return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
       }
       if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
@@ -3052,7 +3054,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportSync': async () => {
       needGesture(3_000);
       if (warm) await stopWarm();
-      return { result: await reportSync!.start('human') };
+      const result = await reportSync!.start('human');
+      return result === 'setup' ? { result, setup: setupNeeds() } : { result };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),
     'bank.reportCert': async () => {
