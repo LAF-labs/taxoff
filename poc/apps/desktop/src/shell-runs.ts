@@ -142,6 +142,7 @@ export const NOTE: Record<string, string> = {
   'assert.cancel_mismatch': '홈택스가 만든 취소 금액이 원래 계산서와 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'amend.original_not_found': '홈택스에서 원래 계산서를 찾지 못했어요. 아무것도 발급하지 않았어요.',
   'amend.reason_unsupported': '이 사유는 아직 고칠 수 없어요. 아무것도 발급하지 않았어요.',
+  'remark.unsupported': '이 PC에서는 비고를 넣어 발급할 수 없어요. 아무것도 발급하지 않았어요. 비고를 지우고 다시 발급해 주세요.',
   'assert.input_mismatch': '홈택스 화면 값이 준비한 거래처 사업자번호/공급가액/세액/이메일과 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'counterpart.bizno_rejected': '홈택스가 이 거래처 사업자번호를 정상으로 확인해 주지 않았어요. 아래 홈택스 안내를 확인해 주세요. 아무것도 발급하지 않았어요.',
   'assert.issue_date_mismatch': '홈택스 작성일자가 오늘(한국 시간)과 달라 멈췄어요. 아무것도 발급하지 않았어요.',
