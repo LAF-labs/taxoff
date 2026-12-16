@@ -1563,12 +1563,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return 'wipe_ask';
     }
     if (lockHost.locked) {
-      if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId, (await lockHost.binding()).pc));
+      if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId, (await lockHost.binding()).pc, true));
       if (!account.device() || !(await lockHost.openByPass(c.session))) return 'failed';
       setProfileOwner(dataRoot, { accountId: c.accountId });
       return 'opened';
     }
-    if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId));
+    if (!account.device()) afterAccount(await account.signIn(c.session, c.accountId, (await lockHost.binding()).pc));
     if (!account.device()) return 'failed';
     setProfileOwner(dataRoot, { accountId: c.accountId });
     return 'signed_in';

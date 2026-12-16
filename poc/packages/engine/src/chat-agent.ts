@@ -986,13 +986,20 @@ export class ChatAgent {
   }
 
   private compose(s: Session, user: RedactedText, frameLine: string): RedactedText {
-    const now = `[지금]\n${frameLine}\n사용자: ${user}`;
     const line = (r: AgentTurnRecord) => `사용자: ${r.user}\n앱: ${r.agent ? `${r.agent.text}${r.agent.show.length ? ` (보임: ${r.agent.show.join(', ')})` : ''}` : '(답 없음)'}`;
+    const book = new CounterpartyRepo(this.db);
+    const listed = (text: string) => [...new Set(text.match(/\[NAME_\d+\]/g) ?? [])].filter((tok) => {
+      const rec = s.red.map.recordOf(tok);
+      return rec?.startsWith('cp:') && book.get(rec.slice(3)) !== null;
+    });
     for (let from = 0; from <= s.transcript.length; from++) {
       const past = s.transcript.slice(from);
+      const text = (bookLine: string) => `${past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n` : ''}[지금]\n${frameLine}${bookLine}\n사용자: ${user}`;
       let out: RedactedText;
       try {
-        out = s.red.apply(past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n${now}` : now, { frame: 'none' }).redacted;
+        out = s.red.apply(text(''), { frame: 'none' }).redacted;
+        const names = listed(out);
+        if (names.length) out = s.red.apply(text(`\n거래처 목록에 있음: ${names.join(', ')}`), { frame: 'none' }).redacted;
       } catch {
         throw new ChatError('chat.unavailable');
       }
