@@ -678,6 +678,8 @@ const onbAct = {
     return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
   },
   pairStage: () => pairStage(state.pair, state.phonePaired),
+  cps: () => state.onbCps ?? { state: 'ask', names: [], total: 0, error: null },
+  cpsStart: () => {},
   get security() {
     return securityOps;
   },
@@ -3548,3 +3550,4 @@ async function boot() {
 }
 
 void boot();
+

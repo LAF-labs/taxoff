@@ -1,9 +1,9 @@
 import { btn, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
-import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, secretInput, textInput } from './fields.js';
 import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
-const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'phone', 'ready'];
-const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', summary: 'ready', phone: 'phone', first: 'ready' };
+const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'cps', 'phone', 'ready'];
+const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', customers: 'cps', summary: 'ready', phone: 'phone', first: 'ready' };
 const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
 const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
 const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
@@ -330,7 +330,7 @@ const SCREEN = {
     return {
       left: [
         title('홈택스에 들어갈', '방법을 골라 주세요'),
-        line(picked ? '비밀번호는 첫 발급 때 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
+        line(picked ? '비밀번호는 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
         sec,
         noCert,
         h('div', { class: 'onb-opts', role: 'group', 'aria-label': '홈택스 인증', 'data-onb-certs': '' }, ...certs, opt('simple', AUTH_NAME.simple, '발급할 때마다 휴대폰 앱에서 승인해요', false, { 'data-auth': 'simple' })),
@@ -351,6 +351,44 @@ const SCREEN = {
           ),
         ),
       ),
+    };
+  },
+
+  cps: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const c = act.cps();
+    const cert = o.auth !== 'simple';
+    u.pw ??= secretInput({ label: '공동인증서 비밀번호', 'data-onb-cps-pw': '' });
+    const shown = c.names.slice(0, 4);
+    const list = (rows) => mcard('is-roomy onb-cps-card', hd('cps', '거래처'), h('div', { class: 'onb-cps-rows' }, ...rows));
+    const row = (name) => h('div', { class: 'onb-cps-row' }, h('span', { class: 'onb-cps-ini' }, name.slice(0, 1)), h('span', {}, name));
+    const bone = () => h('div', { class: 'onb-cps-row is-bone' }, h('span', { class: 'onb-cps-ini' }), h('i'));
+    const right = (label, rows, more) => art(label, h('div', { class: 'onb-mock is-cps' }, list(rows), more ? h('div', { class: 'onb-cps-more' }, more) : null));
+    if (c.state === 'done' && c.total > 0)
+      return {
+        left: [title(`거래처 ${c.total}곳을`, '가져왔어요'), line('발급할 때 이름만 말하면 돼요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
+        right: right(`홈택스 거래처 ${c.total}곳을 가져왔어요`, shown.map(row), c.total > shown.length ? `외 ${c.total - shown.length}곳` : null),
+      };
+    if (c.state === 'done')
+      return {
+        left: [title('홈택스에 등록한', '거래처가 없어요'), line('발급하면 받는 곳이 거래처로 들어와요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
+        right: right('홈택스에 등록한 거래처가 없어요', [bone(), bone(), bone()]),
+      };
+    if (c.state === 'working')
+      return {
+        left: [title('홈택스에서', '거래처를 가져오고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('넘어가기', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }))],
+        right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
+      };
+    const go = () => act.cpsStart(cert ? u.pw.value : null);
+    return {
+      left: [
+        title('홈택스에 등록한 거래처를', '가져올까요?'),
+        line(cert ? '비밀번호는 이 PC 금고에만 둬요' : '휴대폰 앱에서 한 번 승인하면 가져와요'),
+        cert ? field({ label: '공동인증서 비밀번호', input: u.pw, error: c.error === 'password' ? '비밀번호가 맞지 않아요. 다시 넣어 주세요.' : null }) : null,
+        c.error && c.error !== 'password' ? h('p', { class: 'form-msg is-bad', role: 'status' }, '홈택스에서 가져오지 못했어요. 다시 해 주세요.') : null,
+        cta(btn(c.error && c.error !== 'password' ? '다시 하기' : '가져오기', go, 'sx-btn-primary', { 'data-onb': 'cps-start' }), btn('나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' })),
+      ].filter(Boolean),
+      right: right('홈택스 거래처 관리에 등록한 거래처를 택스오프 거래처로 가져와요', [bone(), bone(), bone()]),
     };
   },
 
