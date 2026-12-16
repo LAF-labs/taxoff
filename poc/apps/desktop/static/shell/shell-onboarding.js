@@ -59,7 +59,7 @@ const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
 const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
-const FLOW = ['terms', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
+const FLOW = ['pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
 const FLOW_AT = { confirm: 'biz', pin2: 'pin' };
 export const flowDots = (key, signup) => {
   const flow = signup ? FLOW : FLOW.filter((k) => k !== 'pass' && k !== 'pin');
@@ -243,6 +243,7 @@ const SCREEN = {
     return {
       left: [
         title('사업자번호를', '알려 주세요'),
+        o.step === 'welcome' ? line('등록증 PDF를 업로드할 수도 있어요') : null,
         noteGroup([o.notice]),
         form,
         cta(
