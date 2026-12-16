@@ -53,7 +53,7 @@ import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shel
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
@@ -1068,11 +1068,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (kind === 'gate' && incidentOpen) setTimeout(() => incidentOpen && showAttest(incidentOpen), 0);
   });
 
-  const g24Doc = (v: unknown): G24Doc => {
-    const doc = G24_DOCS.find((d) => d.doc === v)?.doc;
-    if (!doc) throw new Error('bad_doc');
-    return doc;
-  };
   let daemon: DaemonHost | null = null;
   const liveNotices = new Set<Notification>();
   const showOsNotification: ShowNotification = (t, onClick) => {
@@ -1391,7 +1386,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     invoices: (kind, month) => bank.invoices(kind, month),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
-    pastIssued: () => [],
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
     setRemarks: async (ids, remark) => {
@@ -2742,8 +2736,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await refresh();
       return profiles();
     },
-    'g24.candidates': () => [],
-    'g24.save': (p) => store.g24Save(String(p.id), g24Doc(p.doc)),
     'account.view': async () => {
       await accountInit();
       return account.view();

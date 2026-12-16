@@ -2,6 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import noSecretStringify from './eslint-rules/no-secret-stringify.mjs';
+import noConstantPort from './eslint-rules/no-constant-port.mjs';
 
 const NET_MODULES = ['http', 'https', 'http2', 'net', 'tls', 'dgram', 'undici', 'node-fetch', 'axios', 'ws'];
 const withNode = (ms) => ms.flatMap((m) => [m, `node:${m}`]);
@@ -49,6 +50,8 @@ const VENDOR_ALLOWED = ['packages/model/src/adapters/**', 'tests/**', 'scripts/*
 const SECRET_SCOPE = ['packages/**/*.ts', 'apps/desktop/src/**/*.ts'];
 const SECRET_EXEMPT = ['packages/vault/src/leak/scanner.ts', 'packages/vault/src/relay/sanitize.ts', 'packages/vault/src/secret/ops.ts'];
 const VAULT_PORT_LISTS = ['packages/vault/src/constants.ts', 'packages/vault/src/chrome/launch.ts'];
+const COMPOSITION_ROOTS = ['apps/desktop/src/shell.ts', 'apps/desktop/src/shell-app.ts', 'apps/desktop/src/*-wiring.ts', 'packages/engine/src/entry.ts', 'services/*/src/main.ts', 'services/cloud/src/index.ts'];
+const sax = { rules: { 'no-secret-stringify': noSecretStringify, 'no-constant-port': noConstantPort } };
 
 export default tseslint.config(
   { ignores: ['**/dist/**', 'apps/desktop/e2e-dist/**', '**/node_modules/**', 'reports/**', '.tmp/**'] },
@@ -105,8 +108,13 @@ export default tseslint.config(
   {
     files: SECRET_SCOPE,
     ignores: SECRET_EXEMPT,
-    plugins: { sax: { rules: { 'no-secret-stringify': noSecretStringify } } },
+    plugins: { sax },
     rules: { 'sax/no-secret-stringify': 'error' },
+  },
+  {
+    files: COMPOSITION_ROOTS,
+    plugins: { sax },
+    rules: { 'sax/no-constant-port': 'error' },
   },
   {
     files: ['packages/engine/**/*.ts', 'packages/model/**/*.ts', 'packages/vault/**/*.ts'],

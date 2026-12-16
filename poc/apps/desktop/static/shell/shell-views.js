@@ -1143,36 +1143,6 @@ function checkListGuide(run, act) {
 const EXPIRY_TAG = { document: '문서', rule: '추정', user: '확인함' };
 export const expiryTag = (doc) => (doc.vault.needsUser ? '추정' : (EXPIRY_TAG[doc.vault.expirySource] ?? ''));
 
-const docKind = (doc) => (doc.kind === doc.source ? doc.kind : `${doc.kind}, ${doc.source}`);
-
-function docCells(doc, today) {
-  const ex = expiryOf(doc.expiresOn, today);
-  const v = doc.vault;
-  const inferred = v && doc.expiresOn && (v.expirySource === 'rule' || v.needsUser);
-  return h(
-    'div',
-    { class: 'sx-cells' },
-    h('div', {}, h('span', { class: 'label sx-meta' }, '발급일'), h('span', { class: 'value' }, doc.issuedOn ? h('span', { class: 'doc-date' }, dayText(doc.issuedOn)) : '—', doc.issuedOn && doc.issuedAt ? h('span', { class: 'doc-date doc-time' }, hmText(doc.issuedAt)) : null)),
-    h('div', {}, h('span', { class: 'label sx-meta' }, '용도'), h('span', { class: `value${doc.purpose ? '' : ' is-none'}` }, doc.purpose || '—')),
-    h(
-      'div',
-      { class: inferred ? 'is-inferred' : null },
-      h('span', { class: 'label sx-meta' }, '쓸 수 있는 날'),
-      h('span', { class: `value sx-val${ex?.soon ? ' is-attention' : ''}${ex ? '' : ' is-none'}` }, ex?.text ?? '—'),
-    ),
-  );
-}
-
-export function docCard(doc, today) {
-  return h(
-    'section',
-    { class: 'sx-card sx-doc', 'data-doc': doc.id },
-    h('div', { class: 'sx-doc-kind' }, docKind(doc)),
-    h('div', { class: 'sx-doc-name' }, doc.docName),
-    docCells(doc, today),
-  );
-}
-
 export function securityBox(st, ops, onOk) {
   const box = h('div', { class: 'sx-note is-attention onb-security', role: 'alert', 'data-security': st.state });
   const recheck = () => (box.isConnected ? void ops.check().then((r) => r?.state && draw(r), () => {}) : window.removeEventListener('focus', recheck));

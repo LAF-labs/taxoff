@@ -29,7 +29,7 @@ describe('H-01 승인 경계(ADR-021)', () => {
   it('shell-app: answerGate는 승인 바 결과 처리에서 한 번만, 렌더러 처리기 표에는 승인·게이트 경로가 없다', () => {
     const src = read('apps/desktop/src/shell-app.ts');
     assert.equal(count(src, 'answerGate('), 1);
-    const onGate = between(src, "runs.on('gate',", 'const g24Doc');
+    const onGate = between(src, "runs.on('gate',", 'let daemon: DaemonHost | null');
     assert.ok(onGate.includes('bar.open(req, auth, offer)') && onGate.includes("o.decision === 'approve'") && onGate.includes('host.answerGate(approval)') && onGate.includes('await sendApproval(o.approval)'));
     assert.equal(count(onGate, 'issueLocalApproval('), 3);
     assert.ok(between(onGate, "if (req.docType === 'cert' || req.docType === 'gov24') {", 'runs.batchAutoApprove').includes("if (gateSelfCheck(req) !== null) return void runs.abortGate(runId, 'gate.self_check');\n      return void sendApproval(issueLocalApproval(key, req, 'click'), refreshRuns.has(runId) ? DOC_REFRESH_NOTE : CERT_ISSUE_NOTE);"));

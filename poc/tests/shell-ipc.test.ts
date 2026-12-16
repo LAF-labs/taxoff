@@ -69,8 +69,6 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
       ['docs.import', { pick: 'yes' }],
       ['docs.update', { id: 'd1', patch: { docType: 'x', path: '/etc/passwd' } }],
       ['docs.update', { id: 'd1', patch: [] }],
-      ['g24.save', { id: 'c1', doc: '가족관계증명서' }],
-      ['g24.candidates', { doc: '주민등록표 등본' }],
       ['docs.importCancel', {}],
       ['docs.importCancel', { pickId: 1 }],
       ['docs.importCancel', { pickId: 'p'.repeat(129) }],
@@ -88,7 +86,6 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
       ['docs.importCancel', { pickId: 'p1' }],
       ['docs.update', { id: 'd1', patch: { expiresOn: null }, seen: { docType: 'other', issuedOn: null, expiresOn: null } }],
       ['docs.update', { id: 'd1', patch: {}, seen: undefined }],
-      ['g24.candidates', { doc: '주민등록표 초본', startedAt: 0 }],
       ['clipboard.copy', { text: '123-45-67890' }],
     ];
     for (const [method, params] of good) assert.ok(checkParams(SHELL_METHODS[method as keyof typeof SHELL_METHODS], params), `${method} ${JSON.stringify(params)}`);
