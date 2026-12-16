@@ -90,6 +90,8 @@ export function phoneErrorOf(code: string | undefined): { code: PhoneChatErrorCo
       return { code: 'chat.subscription_required' };
     case 'gateway.device_suspended':
       return { code: 'chat.device_suspended' };
+    case 'gateway.pii_tripwire':
+      return { code: 'chat.secret_rejected' };
     case 'policy.rate_limited':
       return { code: 'chat.rate_limited' };
     default:

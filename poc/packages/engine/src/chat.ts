@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CHAT_CAPABILITIES, CHAT_REPLY, CHAT_REPLY_KINDS, CHAT_REPLY_MAX_CHARS, CHAT_SUGGEST_MAX, type RedactedText, type RespondRequest, type RespondResult, type RunToken } from '@sax/model';
 import { CHAT_ADVICE_TEXT, chatAdviceMentioned, unsafeText } from '@sax/chat-core';
+import { GatewayError } from '@sax/net';
 import { TOKEN_RE, normalizeForRedaction, utf8Length } from '@sax/redaction';
 
 export { CHAT_ADVICE_PATTERNS, CHAT_ADVICE_TEXT, chatAdviceMentioned, chatSecretShaped, unsafeText } from '@sax/chat-core';
@@ -32,6 +33,7 @@ export type ChatErrorCode =
   | 'chat.quota_exceeded'
   | 'chat.weekly_limit'
   | 'chat.subscription_required'
+  | 'chat.device_suspended'
   | 'chat.input_too_large'
   | 'chat.secret_rejected'
   | 'chat.turn_limit'
@@ -92,9 +94,13 @@ export function errorOf(reason: string | undefined): ChatErrorCode {
   if (reason === 'gateway:quota_exceeded') return 'chat.quota_exceeded';
   if (reason === 'gateway:weekly_limit') return 'chat.weekly_limit';
   if (reason === 'gateway:scope_denied') return 'chat.subscription_required';
+  if (reason === 'gateway:device_suspended') return 'chat.device_suspended';
+  if (reason === 'gateway:pii_tripwire' || reason === 'guard:pii_tripwire') return 'chat.secret_rejected';
   if (reason && ['output_schema_mismatch', 'toolset_digest_mismatch', 'unexpected_item', 'tool_call_rejected', 'gateway:bad_response', 'toolset_mismatch'].includes(reason)) return 'chat.bad_response';
   return 'chat.unavailable';
 }
+
+export const thrownErrorOf = (e: unknown): ChatErrorCode => (e instanceof GatewayError ? errorOf(`gateway:${e.code.slice('gateway.'.length)}`) : 'chat.unavailable');
 
 /**
  * 마스킹된 문장 하나로 chat_reply를 부르고 결과를 검증한다. runToken은 대화 세션 범위(intent.resolve와 같은 토큰·예산).
@@ -111,8 +117,8 @@ export async function chatRespond(model: ChatModel, input: RedactedText, runToke
       runToken,
       chatSessionId: chatSessionId as RespondRequest['chatSessionId'],
     });
-  } catch {
-    throw new ChatError('chat.unavailable');
+  } catch (e) {
+    throw new ChatError(thrownErrorOf(e));
   }
   if (r.status === 'refusal') return { reply: CHAT_FALLBACK_TEXT, kind: 'out_of_scope', suggest: [], filtered: 'refusal' };
   if (r.status !== 'completed') throw new ChatError(errorOf(r.reason));
