@@ -211,7 +211,7 @@ const SCREEN = {
   biz: (o, u, act) => {
     const reply = replyWith(o, u, act);
     const no = bizNoInput({ name: 'bizNo', required: true, value: u.vals?.bizNo });
-    const name = textInput({ name: 'name', max: LIMITS.name, value: u.vals?.name });
+    const name = textInput({ name: 'name', max: LIMITS.name, value: u.vals?.name, required: true });
     const showNo = h('span', { class: 'v' });
     const showName = h('span', { class: 'sx-card-title' });
     const checking = h('div', { class: 'onb-checking', hidden: true }, spinner(), '확인하는 중');
@@ -367,6 +367,7 @@ const SCREEN = {
     const reply = replyWith(o, u, act);
     const c = act.cps();
     const cert = o.auth !== 'simple';
+    const askPw = cert && !c.remembered;
     u.pw ??= secretInput({ label: '공동인증서 비밀번호', 'data-onb-cps-pw': '' });
     const shown = c.names.slice(0, 4);
     const list = (rows) => mcard('is-roomy onb-cps-card', hd('cps', '거래처'), h('div', { class: 'onb-cps-rows' }, ...rows));
@@ -389,15 +390,15 @@ const SCREEN = {
         right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
       };
     const go = () => {
-      const value = cert ? u.pw.value : null;
+      const value = askPw ? u.pw.value : null;
       if (value) u.pw.value = '';
       act.cpsStart(value);
     };
     return {
       left: [
         title('홈택스에 등록한 거래처를', '가져올까요?'),
-        line(cert ? '비밀번호는 이 PC 금고에만 둬요' : '휴대폰 앱에서 한 번 승인하면 가져와요'),
-        cert ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[c.error] ?? null }) : null,
+        askPw ? line('비밀번호는 이 PC 금고에만 둬요') : cert ? null : line('휴대폰 앱에서 한 번 승인하면 가져와요'),
+        askPw ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[c.error] ?? null }) : null,
         c.error === 'failed' ? h('p', { class: 'form-msg is-bad', role: 'status' }, '홈택스에서 가져오지 못했어요. 다시 해 주세요.') : null,
         cta(btn(c.error === 'failed' ? '다시 하기' : '가져오기', go, 'sx-btn-primary', { 'data-onb': 'cps-start' }), btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' })),
       ].filter(Boolean),

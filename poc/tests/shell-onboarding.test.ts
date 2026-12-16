@@ -378,7 +378,7 @@ describe('요약·첫 작업·이어 하기', () => {
     assert.equal(r.request, '세금계산서 발급해 줘', 'F-13: 지금 되는 일(세금계산서)을 바로 요청한다');
     assert.ok(flow.done);
     assert.equal(await code(flow.answer({ step: 'first', choice: 'try' })), 'onboarding_done');
-    assert.deepEqual(onboardingTodos(flow.state), []);
+    assert.deepEqual(onboardingTodos(flow.state).map((t) => t.id), ['counterparties'], '건너뛴 거래처 가져오기는 할 일로 남는다');
 
     const skipped = make();
     await walk(skipped.flow, [

@@ -642,6 +642,7 @@ const ONB_ERR = {
 };
 function applyOnb(r) {
   const was = state.onb?.step;
+  const redo = state.onb?.redo ?? null;
   if (r.onboarding !== undefined) state.onb = r.onboarding;
   onbPairStep(was);
   if (r.profiles) state.boot.profiles = r.profiles;
@@ -650,7 +651,7 @@ function applyOnb(r) {
   renderRail();
   renderToday();
   if (loginGate()) renderModal();
-  if (was && was !== 'done' && state.onb?.step === 'done' && state.onb.biz && !state.onb.skipped?.includes('biz') && !r.request) bizReady(state.onb.biz);
+  if (was && was !== 'done' && (!redo || redo === 'biz') && state.onb?.step === 'done' && state.onb.biz && !state.onb.skipped?.includes('biz') && !r.request) bizReady(state.onb.biz);
   if (r.request) sendPrompt(r.request);
 }
 const NEXT_ASKS = ['이번 달 매출', '받을 돈', '사업자등록증명 발급', '세금계산서 발급'];
@@ -817,10 +818,11 @@ async function reopenSetup(item) {
   if (item === 'chrome') return chromeGuide();
   if (item === 'security') return securityGuide();
   try {
+    if (item === 'customers') state.onbCps = { ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered };
     const r = await call('onboarding.reopen', { item });
     state.onb = r.onboarding;
     if (r.profiles) state.boot.profiles = r.profiles;
-    if (state.view !== 'chat') go('chat');
+    if (item !== 'customers' && state.view !== 'chat') go('chat');
     renderOnboarding();
     renderTitlebar();
     renderToday();
@@ -1013,6 +1015,7 @@ function renderQuick() {
 function sendPrompt(text) {
   if (state.view !== 'chat') go('chat');
   void send(text);
+  chat.input.focus();
 }
 
 function prepareRefusal(c) {
@@ -2077,7 +2080,7 @@ function cpsView() {
               sel ? cpCard(sel, due.get(sel.id)) : h('section', { class: 'pg-detail' }),
             ),
           ]
-        : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' }))),
+        : (loadState('cps', '거래처 목록', () => void loadCps()) ?? emptyState('아직 거래처가 없어요.', null, h('div', { class: 'sx-actions' }, btn('홈택스에서 가져오기', () => reopenSetup('customers'), 'sx-btn-primary', { 'data-act': 'cp-import' }), btn('거래처 추가', () => add(''), '', { 'data-act': 'cp-add' })))),
     ),
   );
 }

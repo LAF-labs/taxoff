@@ -164,6 +164,7 @@ const NOW_TASKS = new Set(ONB_TASKS.filter((t) => t.now).map((t) => t.id));
 export type SkipItem = 'biz' | 'auth' | 'tasks' | 'counterparties';
 const SKIP_LABEL: Record<SkipItem, string> = { biz: '사업자 등록 마치기', auth: '발급 인증 고르기', tasks: '맡길 업무 고르기', counterparties: '거래처 등록하기' };
 
+export type RedoItem = 'biz' | 'auth' | 'customers';
 export interface OnbState {
   step: OnbStep;
   biz: BizFields | null;
@@ -178,7 +179,7 @@ export interface OnbState {
   skipped: SkipItem[];
   log: Array<{ step: OnbStep; text: string }>;
   resumeStep: OnbStep | null;
-  redo: 'biz' | 'auth' | null;
+  redo: RedoItem | null;
   redoFrom: number | null;
   redoPrev: { auth: AuthKind; certId: string | null } | null;
 }
@@ -196,7 +197,7 @@ export function parseOnbState(x: unknown): OnbState | null {
   if (!strs(o.tasks) || !strs(o.skipped) || !(o.skipped as string[]).every((t) => Object.hasOwn(SKIP_LABEL, t))) return null;
   if (!Array.isArray(o.log) || !o.log.every((l) => typeof l === 'object' && l !== null && typeof (l as { text?: unknown }).text === 'string')) return null;
   if (typeof o.consents !== 'object' || o.consents === null || Array.isArray(o.consents)) return null;
-  if (o.redo !== undefined && o.redo !== null && o.redo !== 'biz' && o.redo !== 'auth') return null;
+  if (o.redo !== undefined && o.redo !== null && o.redo !== 'biz' && o.redo !== 'auth' && o.redo !== 'customers') return null;
   if (o.redoFrom !== undefined && o.redoFrom !== null && !(Number.isSafeInteger(o.redoFrom) && (o.redoFrom as number) >= 0)) return null;
   if (o.redoPrev !== undefined && o.redoPrev !== null) {
     const r = o.redoPrev as Record<string, unknown>;
@@ -290,10 +291,11 @@ export class OnboardingFlow {
     return [...(!s.biz || s.skipped.includes('biz') ? (['biz'] as const) : []), ...(!s.auth || s.skipped.includes('auth') ? (['auth'] as const) : [])];
   }
 
-  async reopen(item: 'biz' | 'auth'): Promise<OnbResult> {
+  async reopen(want: RedoItem): Promise<OnbResult> {
     if (this.s.step !== 'done') throw new Error('onboarding_not_done');
+    const item = want === 'customers' ? (this.missing()[0] ?? want) : want;
     const change = item === 'auth' && !this.missing().includes('auth');
-    if (!change && !this.missing().includes(item)) throw new Error('nothing_to_reopen');
+    if (item !== 'customers' && !change && !this.missing().includes(item)) throw new Error('nothing_to_reopen');
     if (this.busy) throw new Error('busy');
     this.busy = true;
     const before = structuredClone(this.s);
@@ -303,6 +305,7 @@ export class OnboardingFlow {
       this.s.redoPrev = change && this.s.auth ? { auth: this.s.auth, certId: this.s.certId } : null;
       this.s.notice = null;
       if (item === 'biz') this.s.step = 'welcome';
+      else if (item === 'customers') this.s.step = 'customers';
       else await this.toAuth();
       await this.ports.save(this.state);
       return { state: this.state };
@@ -604,7 +607,10 @@ export class OnboardingFlow {
         return;
       case 'customers':
         this.say(a.choice === 'done' ? '거래처를 가져왔어요' : '나중에 할게요');
-        s.step = 'phone';
+        if (a.choice === 'done') this.unskip('counterparties');
+        else this.skip('counterparties');
+        if (s.redo) this.endRedo();
+        else s.step = 'phone';
         return;
       case 'phone':
         this.say(a.choice === 'done' ? '연결했어요' : '나중에 할게요');

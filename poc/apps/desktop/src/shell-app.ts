@@ -29,7 +29,7 @@ import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
-import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields } from './onboarding.ts';
+import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
 import { openBillingCheckout, openExternalKey } from './external-links.ts';
@@ -1015,7 +1015,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const offer = runs.batchOffer(runId);
     const manyShown = !!offer && actionText(req) === ACTION_TEXT;
     if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
-    void bar.open(req, gr?.auth, offer).then(async (o) => {
+    void (async () => {
+      const auth = gr?.auth === SIGN_LABEL.cert && (await certMemory.has()) ? undefined : gr?.auth;
+      if (runs.get(runId)?.status !== 'waiting') return;
+      const o = await bar.open(req, auth, offer);
       if (o.decision === 'approve') {
         if (!verifyLocalApproval(key, o.approval)) return runs.abortGate(runId, 'answer.rejected');
         if (offer && o.batch === offer.count && !runs.batchApproved(runId, offer)) send({ type: 'say', text: BATCH_CHANGED_NOTE });
@@ -1024,7 +1027,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         await runs.stop(runId).catch((e: Error) => log.event('main.card_stop_failed', { error: e.message.slice(0, 80) }));
       } else if (o.reason === 'load_failed') await runs.abortGate(runId, 'bar.load_failed');
       else if (o.reason === 'busy') log.event('main.gate_while_open');
-    });
+    })();
   });
 
   let incidentOpen: string | null = null;
@@ -3011,7 +3014,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       await needLogin();
       if (!onb) throw new Error('onboarding_unavailable');
-      await onb.reopen(p.item as 'biz' | 'auth');
+      await onb.reopen(p.item as RedoItem);
       onbShow = true;
       pushBoard();
       return { onboarding: await onbView(), profiles: profiles() };
