@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { addMonths, BOARD_KINDS, buildBoard, dayOf, daysBetween, dueLabel, invoiceSortDue, type BoardInput } from '../apps/desktop/src/board.ts';
+import { addMonths, BOARD_KINDS, buildBoard, dayOf, daysBetween, dueLabel, invoiceSortDue, issuedFromSales, type BoardInput } from '../apps/desktop/src/board.ts';
 
 const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', reminderDay: 5, issued: [], runs: [], docs: [], bundle: null, cardFetchedOn: '2026-11-02', ...o });
 const ids = (b: ReturnType<typeof buildBoard>) => b.cards.flatMap((c) => c.items.map((i) => i.id));
@@ -46,6 +46,19 @@ describe('발급할 세금계산서', () => {
     assert.equal(invoiceSortDue('2026-12'), '2027-01-10', '정렬 키 함수는 따로(팀장 결정 (가), 법률 의견 뒤 (나)로 바꿀 자리)');
     assert.deepEqual(a.target, { to: 'compose', text: 'A상사에 지난달처럼 세금계산서 발급해 줘' });
     assert.ok(!/가산세|기한|까지/.test(a.detail), '판 문구에 기한·가산세 없음');
+  });
+
+  it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고', () => {
+    const issued = issuedFromSales(
+      [
+        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000 }, { day: '2026-10-04', total: 3_630_000 }] },
+        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0 }] },
+        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000 }] },
+      ],
+      [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }],
+    );
+    const inv = buildBoard(base({ issued })).cards.find((c) => c.kind === 'invoice')!;
+    assert.deepEqual(inv.items.map((i) => [i.label, i.detail]), [['A상사', '지난달 10월 28일, 110만원, 이번 달은 아직이에요']]);
   });
 
   it('진행 중인 실행은 그 실행으로 간다. 같은 거래처의 "아직" 항목은 겹쳐 두지 않는다. 끝난 실행은 판에 없다', () => {

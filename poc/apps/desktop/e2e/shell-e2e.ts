@@ -163,11 +163,17 @@ async function flow(): Promise<void> {
 
   const board = await js<{ title: string; cards: string[]; approve: boolean }>(`(() => { document.querySelector('[data-act=board-toggle][aria-expanded=false]')?.click(); const b = document.querySelector('[data-board-panel]'); return { title: document.querySelector('[data-board] .board-title')?.textContent ?? '', cards: [...b.querySelectorAll('[data-board-card]')].map((c) => c.dataset.boardCard), approve: [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
   check('홈 = 이번 달 판: "N월 할 일", 카드는 4종 안에서만, 승인 버튼 없음', /^\d+월 할 일$/.test(board.title) && board.cards.every((k) => ['invoice', 'receipt', 'accountant', 'expiring'].includes(k)) && !board.approve, board);
-  if (await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)) {
-    await click('[data-board-item^="cp:"]');
-    const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
-    check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /에 지난달처럼 세금계산서 발급해 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
-  } else check('판의 "지난달처럼" 줄(지난달 발급 없음 → 줄 없음)', true, 'no-cp-item');
+  check('판의 "지난달처럼" 줄: 매출 장부에 지난달 발급이 없으면 없다', !(await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)));
+  const me = ((await S.host.rpc('db.query.profiles.list')) as Array<{ id: string; kind: string; bizNo: string }>).find((p) => p.kind === 'business')!;
+  const ct = S.runs.counterparties.find((c) => c.name === 'C테크')!;
+  const [ty, tm] = kstToday(Date.now()).split('-').map(Number) as [number, number];
+  const lastMonthDay = `${tm === 1 ? ty - 1 : ty}-${String(tm === 1 ? 12 : tm - 1).padStart(2, '0')}-11`;
+  await S.host.rpc('bank.importInvoices', { profileId: me.id, rows: [{ approvalNo: '202610114100001200000444', writtenOn: lastMonthDay, supplierBizNo: me.bizNo, buyerBizNo: ct.bizNo, buyerName: ct.name, total: 440_000 }] });
+  const cpItem = () => js<string>(`document.querySelector('[data-board-item="cp:C테크"]')?.textContent ?? ''`);
+  check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 줄이 생긴다(앱을 다시 켜도 장부에서 온다)', await until('board cp item', async () => (await cpItem()).includes(`지난달 ${tm === 1 ? 12 : tm - 1}월 11일, 44만원, 이번 달은 아직이에요`)), await cpItem());
+  await click('[data-board-item="cp:C테크"]');
+  const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
+  check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /C테크에 지난달처럼 세금계산서 발급해 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
 
   await type('A상사에 330만원 세금계산서 끊고 메일 보내 줘');
   await shot('02-invoice-request');

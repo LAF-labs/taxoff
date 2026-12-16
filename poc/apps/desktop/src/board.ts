@@ -50,6 +50,17 @@ export interface IssuedInvoice {
   date: string;
   total: number | null;
 }
+export interface PartnerSale {
+  counterpartyId: string;
+  recent: Array<{ day: string; total: number }>;
+}
+export function issuedFromSales(sales: PartnerSale[], cps: Array<{ id: string; name: string }>): IssuedInvoice[] {
+  const names = new Map(cps.map((c) => [c.id, c.name]));
+  return sales.flatMap((s) => {
+    const who = names.get(s.counterpartyId);
+    return who ? s.recent.filter((r) => r.total > 0).map((r) => ({ who, date: r.day, total: r.total })) : [];
+  });
+}
 export interface BoardRun {
   id: string;
   status: string;

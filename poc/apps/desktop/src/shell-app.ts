@@ -25,7 +25,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { buildBoard, type Board, type IssuedInvoice } from './board.ts';
+import { buildBoard, issuedFromSales, type Board, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -528,8 +528,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     win.on('hide', () => log.event('main.window_hide', { visible: win.isVisible(), minimized: win.isMinimized() }));
     win.on('show', () => log.event('main.window_show', { visible: win.isVisible(), minimized: win.isMinimized() }));
   }
-  const issuedInvoices = (): IssuedInvoice[] => {
-    return store.docs.filter((d) => d.kind === '세금계산서' && d.issuedOn).map((d) => ({ who: d.name.replace(/^세금계산서 (?:\u00b7 )?/, ''), date: d.issuedOn!, total: null }));
+  const issuedInvoices = async () => {
+    const pid = await businessProfileId();
+    return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
   let boardDay = '';
   const boardNow = async (): Promise<Board> => {
@@ -540,10 +541,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
     boardDay = today;
     const money = profile === 'business' ? await bank.boardCards() : [];
+    const issued = profile === 'business' ? await issuedInvoices() : [];
     return buildBoard({
       today,
       reminderDay: REMINDER_DAY_DEFAULT,
-      issued: issuedInvoices(),
+      issued,
       runs: runs.list().flatMap((r) => (r.cert ? [] : [{ id: r.id, status: r.status, who: r.counterparty.name, inDoubt: r.inDoubt === true }])),
       docs: docsNow.map((d) => ({ id: d.id, name: d.name, expiresOn: d.expiresOn, needsUser: !!d.vault?.needsUser })),
       bundle: null,
