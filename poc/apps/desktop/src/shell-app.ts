@@ -15,6 +15,7 @@ import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/v
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
 import { deviceModel } from './device-model.ts';
+import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
 import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
@@ -49,7 +50,7 @@ import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.t
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
-import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shell-layout.ts';
+import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
@@ -425,8 +426,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
     height: Math.max(opts.height ?? 820, WINDOW_MIN.height),
     useContentSize: true,
-    minWidth: WINDOW_MIN.width,
-    minHeight: WINDOW_MIN.height,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
@@ -441,8 +440,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       preload: path.join(STATIC, 'preload-shell.cjs'),
     },
   });
-  const fitted = fitInto(win.getBounds(), screen.getDisplayMatching(win.getBounds()).workArea);
-  if (fitted) win.setBounds(fitted);
+  const fitToDisplay = () => {
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    const outer = win.getBounds();
+    const content = win.getContentBounds();
+    const min = windowMinimum({ width: outer.width - content.width, height: outer.height - content.height }, area);
+    win.setMinimumSize(min.width, min.height);
+    if (win.isMaximized() || win.isFullScreen()) return;
+    const fitted = fitInto(win.getBounds(), area);
+    if (fitted) win.setBounds(fitted);
+  };
+  fitToDisplay();
+  screen.on('display-metrics-changed', fitToDisplay);
+  win.once('closed', () => screen.off('display-metrics-changed', fitToDisplay));
   win.on('page-title-updated', (e) => e.preventDefault());
   const wc = win.webContents;
   hardenWindow(win);
@@ -1599,6 +1609,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     identity: new RemoteIdentityFile(appPaths(root ?? defaultAppRoot()).userData),
     platform: process.platform === 'darwin' ? 'macos' : 'windows',
     deviceName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
+    seat: () => pcSeat(),
     model: deviceModel,
     pairing: opts.remote?.pairing !== false,
     passed: () => !!profileOwner(dataRoot),

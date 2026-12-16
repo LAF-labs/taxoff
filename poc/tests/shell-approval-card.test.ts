@@ -18,7 +18,7 @@ import {
   type SummaryLine,
 } from '../apps/desktop/src/approval-gate.ts';
 import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
-import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN } from '../apps/desktop/src/shell-layout.ts';
+import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN, windowMinimum } from '../apps/desktop/src/shell-layout.ts';
 
 const root = path.join(import.meta.dirname, '..');
 const read = (p: string) => readFileSync(path.join(root, p), 'utf8');
@@ -153,7 +153,11 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
     assert.ok(browserPanelWidth(w, null, false, false) >= SHELL.browserMin, '홈택스 화면도 browserMin 이상');
     assert.ok(w - SHELL.rail - SHELL.panel >= SHELL.chatMin, '상세 패널');
     const app = read('apps/desktop/src/shell-app.ts');
-    assert.match(app, /minWidth: WINDOW_MIN\.width,/);
+    const frame = { width: 16, height: 39 };
+    assert.deepEqual(windowMinimum(frame, { x: 0, y: 0, width: 1366, height: 728 }), { width: WINDOW_MIN.width + 16, height: WINDOW_MIN.height + 39 });
+    assert.deepEqual(windowMinimum(frame, { x: 0, y: 0, width: 1093, height: 582 }), { width: WINDOW_MIN.width + 16, height: 582 }, '1366×768 125%: 최소 크기가 작업 영역보다 크지 않다(Windows 실기기 1216)');
+    assert.match(app, /win\.setMinimumSize\(min\.width, min\.height\)/);
+    assert.match(app, /screen\.on\('display-metrics-changed', fitToDisplay\)/, '배율을 바꾸면 다시 맞춘다');
     assert.match(app, /width: Math\.max\(opts\.width \?\? 1280, WINDOW_MIN\.width\)/, '더 작은 크기로 열라고 해도 최소 폭으로 올려 연다');
   });
 

@@ -36,6 +36,10 @@ export interface Rect {
   height: number;
 }
 
+export function windowMinimum(frame: { width: number; height: number }, area: Rect): { width: number; height: number } {
+  return { width: Math.min(WINDOW_MIN.width + frame.width, area.width), height: Math.min(WINDOW_MIN.height + frame.height, area.height) };
+}
+
 export function fitInto(b: Rect, area: Rect): Rect | null {
   if (b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height) return null;
   const width = Math.min(b.width, area.width);
