@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.issue",
- "version": "2.4.2",
+ "version": "2.4.3",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -367,14 +367,6 @@
    "keyEvents": true
   },
   {
-   "id": "s14a",
-   "type": "fill",
-   "target": "hometax.invoice.form.counterpartRepName",
-   "value": "$inputs.counterpart.repName",
-   "keyEvents": true,
-   "ifAbsent": "keep"
-  },
-  {
    "id": "s15",
    "type": "fill",
    "target": "hometax.invoice.form.counterpartEmailId",
@@ -561,13 +553,6 @@
        "fieldKey": "counterpartEmail",
        "ref": "$inputs.email",
        "ifAbsent": "empty"
-      }
-     },
-     {
-      "readbackEquals": {
-       "fieldKey": "counterpartRepName",
-       "ref": "$inputs.counterpart.repName",
-       "ifAbsent": "skip"
       }
      }
     ]
