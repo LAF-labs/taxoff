@@ -54,6 +54,7 @@ export const SYNC_ERR = {
   cant_login: '공동인증서 비밀번호를 기억해 두면 받을 수 있어요.',
 };
 const CERT_PROBLEM = { no_password: 'missing', cert_expired: 'expired' };
+export const neverFetched = (d) => d.notes.some((n) => n.kind === 'hometax_stale' && !n.lastAt);
 const CERT_WRONG = '비밀번호가 맞지 않아요. 다시 넣어 주세요.';
 
 
@@ -955,8 +956,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       ),
     );
   }
-
-  const neverFetched = (d) => d.notes.some((n) => n.kind === 'hometax_stale' && !n.lastAt);
 
   const STEPS = [
     ['docs', '홈택스에서 가져와요', '지난 12개월 세금계산서, 카드, 현금영수증', 'sale'],

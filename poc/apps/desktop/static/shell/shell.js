@@ -7,7 +7,7 @@ import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen, owedByCp } from './shell-bank.js';
-import { createReportScreen, SYNC_ERR } from './shell-report.js';
+import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
@@ -1518,7 +1518,7 @@ function renderToday() {
 async function loadMonthSum() {
   const [r, o] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.overview').catch(() => null)]);
   const left = o?.accounts?.length ? o.summary.unpaidTotal : null;
-  state.monthSum = r || left ? { month: r?.month ?? null, sales: r?.sales.total.amount ?? null, left } : null;
+  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
   renderToday();
 }
 // 홈택스나 은행 받기 중에는 장부 소식이 잇달아 온다. 잠깐 모아 한 번만 다시 읽는다
