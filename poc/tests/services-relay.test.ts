@@ -217,22 +217,30 @@ describe('M7-3 릴레이: 우편함 등록·능력 토큰·기기 토큰', () =>
     await e.svc.createMailbox(owner, newMailbox());
   });
 
-  it('토큰이 틀리면 우편함이 없을 때와 같은 응답, IP당 10분 20회 실패 뒤에는 맞는 토큰도 거부', async () => {
+  it('토큰이 틀리면 우편함이 없을 때와 같은 응답, 틀린 횟수는 기기마다 세고(10분 20회) 맞는 토큰은 한도를 넘어도 통과', async () => {
     const m = newMailbox();
     await e.call(e.pc, 'POST', '/v1/mailboxes', { body: m });
-    const none = await e.call(e.pc, 'GET', `/v1/mailboxes/${id32()}/envelopes`, { headers: { 'x-mbx-read': m.tokRead } });
-    const wrong = await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': m.tokWrite } });
+    const get = (tok: string, id = m.mbxId) => e.call(e.pc, 'GET', `/v1/mailboxes/${id}/envelopes`, { headers: { 'x-mbx-read': tok } });
+    const post = (tok: string) => e.call(e.phone, 'POST', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-write': tok }, body: envelope() });
+    const none = await get(m.tokRead, id32());
+    const wrong = await get(m.tokWrite);
     assert.deepEqual([none.status, none.json], [wrong.status, wrong.json]);
     assert.deepEqual(wrong.json, { error: 'relay.mailbox_not_found' });
-    for (let i = 2; i < RELAY.authFailuresPerIp; i++) await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': id32() } });
-    assert.equal((await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': m.tokRead } })).json.error, 'policy.rate_limited');
+    for (let i = 2; i < RELAY.authFailuresPerDevice; i++) assert.equal((await get(id32())).json.error, 'relay.mailbox_not_found');
+    const over = await get(id32());
+    assert.equal(over.json.error, 'policy.rate_limited', '한도를 넘은 기기의 틀린 토큰은 429');
+    assert.ok(Number(over.headers.get('retry-after')) >= 1);
+    assert.equal((await get(m.tokRead)).status, 200, '맞는 토큰은 한도를 넘은 기기에서도 통과한다');
+    assert.equal((await post(id32())).json.error, 'relay.mailbox_not_found', '같은 IP의 다른 기기는 자기 횟수만 센다');
+    assert.equal((await post(m.tokWrite)).status, 202, '같은 IP의 다른 기기가 틀려도 이 기기의 맞는 토큰은 통과한다');
     e.s.clock.advance(RELAY.authFailureWindowMs);
-    assert.equal((await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': m.tokRead } })).status, 200);
+    assert.equal((await get(id32())).json.error, 'relay.mailbox_not_found', '창이 지나면 다시 센다');
     const auth = e.svc.auth.bind(e.svc);
     e.svc.auth = () => Promise.reject(new Error('db down'));
-    for (let i = 0; i < RELAY.authFailuresPerIp + 2; i++) assert.equal((await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': m.tokRead } })).status, 500);
+    for (let i = 0; i < RELAY.authFailuresPerDevice + 2; i++) assert.equal((await get(m.tokRead)).status, 500);
     e.svc.auth = auth;
-    assert.equal((await e.call(e.pc, 'GET', `/v1/mailboxes/${m.mbxId}/envelopes`, { headers: { 'x-mbx-read': m.tokRead } })).status, 200);
+    for (let i = 1; i < RELAY.authFailuresPerDevice; i++) assert.equal((await get(id32())).json.error, 'relay.mailbox_not_found', '서버 장애는 틀린 횟수에 넣지 않는다');
+    assert.equal((await get(m.tokRead)).status, 200);
   });
 });
 
@@ -392,6 +400,25 @@ describe('M7-3 릴레이: 라이브 우편함(WSS)', () => {
     const path = `/v1/mailboxes/${m.mbxId}/live`;
     return open(e.wsBase + path, await e.wsHeaders(who, path, { 'x-mbx-read': m.tokRead, 'x-mbx-write': m.tokWrite }));
   }
+
+  it('라이브 참가의 토큰 실패도 기기마다 센다: 한도를 넘긴 PC도 맞는 토큰이면 붙고, 틀린 토큰이면 429', async () => {
+    const m = newMailbox();
+    await e.call(e.pc, 'POST', '/v1/mailboxes', { body: m });
+    const path = `/v1/mailboxes/${m.mbxId}/live`;
+    const join = async (who: Who, tokRead: string) => open(e.wsBase + path, await e.wsHeaders(who, path, { 'x-mbx-read': tokRead, 'x-mbx-write': m.tokWrite }));
+    for (let i = 0; i < RELAY.authFailuresPerDevice; i++) assert.equal(await join(e.pc, id32()), null);
+    const lastLive = () => JSON.parse(e.logs.filter((l) => l.includes('/v1/mailboxes/:id/live')).at(-1)!) as { status: number; code: string };
+    assert.deepEqual([lastLive().status, lastLive().code], [404, 'relay.mailbox_not_found']);
+    assert.equal(await join(e.pc, id32()), null);
+    assert.deepEqual([lastLive().status, lastLive().code], [429, 'policy.rate_limited']);
+    const pc = (await join(e.pc, m.tokRead))!;
+    assert.ok(pc, '맞는 토큰은 한도를 넘은 기기에서도 붙는다');
+    assert.deepEqual(await pc.next(isPeer), { t: 'peer', online: false });
+    const ph = (await join(e.phone, m.tokRead))!;
+    assert.ok(ph, '같은 IP의 폰은 PC의 실패와 상관없이 붙는다');
+    pc.ws.close();
+    ph.ws.close();
+  });
 
   it('PC·폰이 붙으면 상대 온라인 알림, HS·DATA 프레임만 상대에게 그대로, 형식이 틀린 프레임 5번이면 끊는다', async () => {
     const m = newMailbox();

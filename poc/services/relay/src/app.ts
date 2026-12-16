@@ -92,14 +92,17 @@ export class RelayHub {
     return this.auth.check(ctx, 'relay', 'relay.unauthorized', 'relay.device_suspended');
   }
 
-  private async mailbox(ip: string, mbxId: string, token: unknown, which: 'read' | 'write'): Promise<string> {
-    const k = `authf:${await this.ipSalt.hash(ip)}`;
-    const f = await this.limits.limiter.count(k, RELAY.authFailureWindowMs);
-    if (f.n >= RELAY.authFailuresPerIp) fail('policy.rate_limited', { retryAfterSec: f.retryAfterSec });
+  /**
+   * 우편함 능력 토큰 확인. 틀린 횟수는 기기 토큰으로 확인된 기기마다 센다(같은 IP의 다른 기기와 섞이지 않는다).
+   * 맞는 토큰은 한도와 상관없이 통과하고, 한도를 넘긴 기기의 틀린 요청만 창이 끝날 때까지 429다.
+   */
+  private async mailbox(dev: string, mbxId: string, token: unknown, which: 'read' | 'write'): Promise<string> {
     try {
       return await this.o.svc.auth(mbxId, token, which);
     } catch (e) {
-      if (e instanceof ServiceError && e.code === 'relay.mailbox_not_found') await this.limits.limiter.hit(k, RELAY.authFailuresPerIp, RELAY.authFailureWindowMs);
+      if (!(e instanceof ServiceError) || e.code !== 'relay.mailbox_not_found') throw e;
+      const h = await this.limits.limiter.hit(`authf:${await this.limitSalt.hash(dev)}`, RELAY.authFailuresPerDevice, RELAY.authFailureWindowMs);
+      if (!h.ok) fail('policy.rate_limited', { retryAfterSec: h.retryAfterSec });
       throw e;
     }
   }
@@ -132,7 +135,7 @@ export class RelayHub {
     r.add('DELETE', '/v1/mailboxes/:id', async (ctx) => {
       const c = await this.device(ctx);
       if (c.role !== 'desktop') fail('account.scope_denied');
-      const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
+      const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
       const peer = ctx.headers['x-mbx-peer'];
       await svc.deleteMailbox(c.dev, key, typeof peer === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(peer) ? peer : undefined);
       this.closeMailbox(key, CLOSE.gone);
@@ -145,7 +148,7 @@ export class RelayHub {
         const c = await this.device(ctx);
         if (c.role !== 'mobile') fail('account.scope_denied');
         const env = V.envelope(ctx.body);
-        const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
+        const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
         await this.limit(`mbx:${key}`, RELAY.msgPerSecPerMailbox, 1000);
         const out = await svc.enqueue(key, env);
         this.mailboxes.get(key)?.d?.ws.send(JSON.stringify({ t: 'env' }));
@@ -159,27 +162,27 @@ export class RelayHub {
       const keys = [...ctx.query.keys()];
       const afterRaw = ctx.query.get('after');
       if (keys.some((k) => k !== 'after') || ctx.query.getAll('after').length > 1 || (afterRaw !== null && !/^(0|[1-9]\d{0,14})$/.test(afterRaw))) fail('request.param_rejected');
-      const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
+      const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
       return json(200, await svc.list(key, afterRaw === null ? 0 : Number(afterRaw)));
     });
     r.add('POST', '/v1/mailboxes/:id/ack', async (ctx) => {
       const c = await this.device(ctx);
       if (c.role !== 'desktop') fail('account.scope_denied');
       const { seq } = V.ack(ctx.body);
-      const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
+      const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
       return json(200, { deleted: await svc.ack(key, seq) });
     });
     r.add('PUT', '/v1/mailboxes/:id/bundle', async (ctx) => {
       const c = await this.device(ctx);
       if (c.role !== 'desktop') fail('account.scope_denied');
       const { bundle } = V.bundle(ctx.body);
-      const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
+      const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-write'), 'write');
       await svc.putBundle(key, Buffer.from(bundle, 'base64'));
       return json(204, undefined);
     });
     r.add('GET', '/v1/mailboxes/:id/bundle', async (ctx) => {
-      await this.device(ctx);
-      const key = await this.mailbox(ctx.ip, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
+      const c = await this.device(ctx);
+      const key = await this.mailbox(c.dev, ctx.params.id!, tok(ctx, 'x-mbx-read'), 'read');
       const b = await svc.getBundle(key);
       if (!b) fail('relay.mailbox_not_found');
       return json(200, { bundle: b!.toString('base64') });
@@ -253,7 +256,7 @@ export class RelayHub {
       void (async () => {
         try {
           await this.limit(`up:${await this.ipSalt.hash(ip)}`, RELAY.attemptsPerIpMinute, 60_000);
-          if (mbx && this.o.live !== false) await this.joinMailbox(req, socket, ip, mbx[1]!, url.pathname);
+          if (mbx && this.o.live !== false) await this.joinMailbox(req, socket, mbx[1]!, url.pathname);
           else if (room && this.o.rooms !== false) this.joinRoom(req, socket, room[1]!);
           else throw new ServiceError('request.not_found');
           done(route, 101);
@@ -264,11 +267,11 @@ export class RelayHub {
     });
   }
 
-  private async joinMailbox(req: IncomingMessage, socket: Duplex, ip: string, mbxId: string, path: string): Promise<void> {
+  private async joinMailbox(req: IncomingMessage, socket: Duplex, mbxId: string, path: string): Promise<void> {
     const c = await this.wsAuth.check({ method: 'GET', path, headers: req.headers }, 'relay', 'relay.unauthorized', 'relay.device_suspended');
     const h = (n: string) => (Array.isArray(req.headers[n]) ? undefined : req.headers[n]);
-    const key = await this.mailbox(ip, mbxId, h('x-mbx-read'), 'read');
-    await this.mailbox(ip, mbxId, h('x-mbx-write'), 'write');
+    const key = await this.mailbox(c.dev, mbxId, h('x-mbx-read'), 'read');
+    await this.mailbox(c.dev, mbxId, h('x-mbx-write'), 'write');
     if (!acceptUpgrade(req, socket)) return;
     const side: Side = c.role === 'desktop' ? 'd' : 'm';
     const ws = new WsConn(socket, { maxPayload: RELAY.frameMax, idleMs: RELAY.idleMs });
