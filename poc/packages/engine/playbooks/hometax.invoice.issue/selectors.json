@@ -172,26 +172,6 @@
     "editable": true
    }
   },
-  "hometax.invoice.form.counterpartAddress": {
-   "candidates": [
-    {
-     "kind": "css",
-     "value": "#mf_txppWframe_edtDmnrPfbAdrTop"
-    }
-   ],
-   "role": "textbox",
-   "namePattern": "^.{0,60}$",
-   "frame": "main",
-   "landmark": "hometax.invoice.form.root",
-   "commits": false,
-   "lastVerified": "2026-11-13",
-   "inputType": "text",
-   "expect": {
-    "visible": true,
-    "enabled": true,
-    "editable": true
-   }
-  },
   "hometax.invoice.form.counterpartEmailId": {
    "candidates": [
     {

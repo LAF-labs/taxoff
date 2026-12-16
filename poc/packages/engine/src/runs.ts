@@ -1418,13 +1418,12 @@ export class RunService extends EventEmitter {
 }
 
 /**
- * IR 실행 입력. 실화면 H-01(hometax.invoice.issue 2.2.0)은 공급받는자 성명·사업장을 직접 넣고(조회로 채워지지 않는다), 이메일은 아이디·도메인 두 칸,
- * 품목 행의 일(日)은 따로 넣는다. 그래서 거래처의 대표자·주소와 이메일 두 조각, 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다).
+ * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 거래처의 대표자와 이메일 두 조각,
+ * 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다). 사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다.
  */
-export function irInputs(inputs: RunInputs, cp: { repName?: string | null; address?: string | null } | null | undefined): Record<string, unknown> {
+export function irInputs(inputs: RunInputs, cp: { repName?: string | null } | null | undefined): Record<string, unknown> {
   const counterpart: Record<string, string> = { ...inputs.counterpart };
   if (cp?.repName) counterpart.repName = cp.repName;
-  if (cp?.address) counterpart.address = cp.address;
   const at = inputs.email ? inputs.email.lastIndexOf('@') : -1;
   return {
     counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),

@@ -14,6 +14,7 @@ export interface FakeInvoice {
   sumSplCftStr: string;
   sumTxamtStr: string;
   dmnrEmail: string;
+  dmnrAdr?: string;
   visibleAt: number;
   /** 수정분이면 당초 승인번호(목록 종류 칸은 '수정'). */
   amendOf?: string;
@@ -35,6 +36,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   renderDelayMs: number;
   xhrDelayMs: number;
   registry: Record<string, string>;
+  /** 등록번호 [확인]이 정상일 때 홈택스가 공급받는자 사업장 칸에 채우는 주소(등록번호별). */
+  lookupAddress: Record<string, string>;
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
@@ -304,6 +307,7 @@ ${REPORT_CLIENT}
       if (r.ok) {
         v('edtDmnrBsnoTop').value = bizFmt(d);
         for (const id of ['edtDmnrTnmNmTop', 'edtDmnrRprsFnmTop', 'edtDmnrPfbAdrTop', 'edtDmnrBcNmTop', 'edtDmnrItmNmTop', 'edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop', 'edtDmnrSchrgEmlIdTop', 'edtDmnrSchrgEmlDmanTop']) v(id).readOnly = false;
+        if (r.pfbAdr) v('edtDmnrPfbAdrTop').value = r.pfbAdr;
       }
     });
     // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다.
@@ -851,7 +855,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookupAddress: {}, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -961,7 +965,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         if (partnerList) return reportAct(actionId, body, state.report);
         const d = String(body.bsno ?? '');
         const msg = knobs.registry[d] ?? '등록되어 있지 않은 사업자등록번호입니다.';
-        return { ok: msg === '정상적인 사업자번호입니다.', msg };
+        return { ok: msg === '정상적인 사업자번호입니다.', msg, pfbAdr: knobs.lookupAddress[d] ?? '' };
       }
       case 'ATEETBAA002C04':
         state.stage = 'cert';
@@ -988,7 +992,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         state.invoices.push({
           ...(amend ? { amendOf: amend.etan } : {}),
           etan, wrtDt: String(body.wrtDt ?? today), dmnrTxprDscmNo: fmtBiz(String(body.dmnrNo ?? '')), tnmNm: String(body.dmnrNm ?? ''), rprsFnm: String(body.dmnrRep ?? ''), lsatNm: line?.nm ?? '',
-          totaAmtStr: String(body.tota ?? ''), sumSplCftStr: String(body.spl ?? ''), sumTxamtStr: String(body.tx ?? ''), dmnrEmail: String(body.dmnrEml ?? ''), visibleAt: Date.now() + knobs.listLagMs, isnDt: today,
+          totaAmtStr: String(body.tota ?? ''), sumSplCftStr: String(body.spl ?? ''), sumTxamtStr: String(body.tx ?? ''), dmnrEmail: String(body.dmnrEml ?? ''), dmnrAdr: String(body.dmnrAdr ?? ''), visibleAt: Date.now() + knobs.listLagMs, isnDt: today,
         });
         state.stage = 'issued';
         return { etan };
