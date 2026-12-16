@@ -1,6 +1,6 @@
 import type { EventLog } from '@sax/platform';
 import type { TargetState } from '../relay/relay.ts';
-import { REPORT_SCREEN_IDS, SCREENS, type ReportScreenId, type ScreenSpec } from './screens.ts';
+import { MY_BIZ, MY_BIZ_SCREEN, REPORT_SCREEN_IDS, SCREENS, type ReportScreenId, type ScreenSpec } from './screens.ts';
 
 type Json = Record<string, unknown>;
 
@@ -164,6 +164,15 @@ export const READ_SCRIPT = script(`hook();
   const page = act ? Number(act.id.slice((a.P + a.pager).length)) : null;
   return { ok: true, grids: out, total: Number.isSafeInteger(total) ? total : null, sum: Number.isSafeInteger(sum) ? sum : null, page: Number.isSafeInteger(page) ? page : null };`);
 
+export const FORM_SCRIPT = script(`hook();
+  const out = {};
+  for (const [k, id] of Object.entries(a.fields)) {
+    const el = $(id);
+    const v = !el ? '' : typeof el.value === 'string' ? el.value : el.textContent;
+    out[k] = String(v || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+  }
+  return { ok: true, fields: out };`);
+
 export interface ReportReaderOptions {
   log: EventLog;
   send: <T = Json>(method: string, params: Json, sessionId?: string) => Promise<T>;
@@ -175,7 +184,7 @@ export interface ReportReaderOptions {
   pollMs?: number;
 }
 
-export type ReportReadResult = { ok: true; screen: ReportScreenId; from: string; to: string; total: number; rows: Json[] } | { ok: false; reason: string };
+export type ReportReadResult = { ok: true; screen: ReportScreenId | typeof MY_BIZ_SCREEN; from: string; to: string; total: number; rows: Json[] } | { ok: false; reason: string };
 
 const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const addMonths = (iso: string, n: number) => {
@@ -332,13 +341,13 @@ export class ReportReader {
 
   async read(p: Json): Promise<ReportReadResult> {
     if (typeof p.runId !== 'string' || !RUN_ID_RE.test(p.runId) || typeof p.targetId !== 'string' || !TARGET_ID_RE.test(p.targetId)) return this.refuse('bad_params');
-    if (typeof p.screen !== 'string' || !(REPORT_SCREEN_IDS as readonly string[]).includes(p.screen)) return this.refuse('bad_screen');
-    const screen = p.screen as ReportScreenId;
-    const spec = SCREENS[screen];
+    const form = p.screen === MY_BIZ_SCREEN;
+    if (typeof p.screen !== 'string' || !(form || (REPORT_SCREEN_IDS as readonly string[]).includes(p.screen))) return this.refuse('bad_screen');
+    const screen = p.screen as ReportScreenId | typeof MY_BIZ_SCREEN;
     const per = p.period as { from?: unknown; to?: unknown } | undefined;
     const from = per?.from;
     const to = per?.to;
-    if (typeof from !== 'string' || typeof to !== 'string' || !periodFits(spec.unit, from, to)) return this.refuse('bad_period', screen);
+    if (typeof from !== 'string' || typeof to !== 'string' || !periodFits(screen === MY_BIZ_SCREEN ? 'snapshot' : SCREENS[screen].unit, from, to)) return this.refuse('bad_period', screen);
     const t = this.o.exposed(p.targetId);
     if (!t) return this.refuse('target_not_exposed', screen);
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
@@ -346,7 +355,7 @@ export class ReportReader {
     if (this.busy) return this.refuse('busy', screen);
     this.busy = true;
     try {
-      const r = await this.run(t.vaultSession, screen, spec, from, to);
+      const r = screen === MY_BIZ_SCREEN ? await this.readMyBiz(t.vaultSession, from) : await this.run(t.vaultSession, screen, SCREENS[screen], from, to);
       if (!r.ok) return this.refuse(r.reason, screen);
       this.o.log.event('vault.report_read', { screen, rows: r.rows.length });
       return r;
@@ -373,7 +382,7 @@ export class ReportReader {
   }
 
   /** 안내 문구 하나가 받기를 막는가. 결과 없음 안내는 막지 않는다(0건). */
-  private blocking(alerts: unknown, screen: ReportScreenId, at: string): boolean {
+  private blocking(alerts: unknown, screen: string, at: string): boolean {
     const xs = Array.isArray(alerts) ? alerts.filter((x): x is string => typeof x === 'string') : [];
     const other = xs.filter((x) => !isNoData(x));
     if (other.length) this.o.log.event('vault.report_alert', { screen, at, text: other[0]!.replace(/\s+/g, ' ').slice(0, 80) });
@@ -408,19 +417,38 @@ export class ReportReader {
     return { ok: true, noData: false };
   }
 
-  private async run(sid: string, screen: ReportScreenId, spec: ScreenSpec, from: string, to: string): Promise<ReportReadResult> {
-    // 1. 메뉴를 눌러 화면에 들어간다
+  private async open(sid: string, screen: string, menu: string, ids: readonly string[]): Promise<{ ok: true } | { ok: false; reason: string }> {
     // 앞 화면이 아직 그리는 중이면 메뉴가 늦게 생긴다. 메뉴가 생길 때까지 기다렸다가 한 번 누른다.
-    const nav = await this.until<{ ok: boolean; reason?: string }>(sid, NAV_SCRIPT, { menu: spec.menu, ready: spec.ready }, (v) => v.ok || v.reason !== 'menu_missing');
+    const nav = await this.until<{ ok: boolean; reason?: string }>(sid, NAV_SCRIPT, { menu, ready: ids }, (v) => v.ok || v.reason !== 'menu_missing');
     if (!nav?.ok) return { ok: false, reason: nav?.reason === 'menu_missing' ? 'menu_missing' : 'screen_lost' };
     let alerts: unknown[] = [];
-    const quiet = this.o.quietMs ?? REPORT_QUIET_MS;
-    const ready = await this.until<{ ok: boolean; ready: boolean; alerts: unknown[] }>(sid, READY_SCRIPT, { ids: spec.ready, quiet }, (v) => {
+    const ready = await this.until<{ ok: boolean; ready: boolean; alerts: unknown[] }>(sid, READY_SCRIPT, { ids, quiet: this.o.quietMs ?? REPORT_QUIET_MS }, (v) => {
       alerts = [...alerts, ...(v.alerts ?? [])];
       return v.ready;
     });
     if (this.blocking(alerts, screen, 'open')) return { ok: false, reason: 'portal_alert' };
     if (!ready?.ready) return { ok: false, reason: 'screen_not_found' };
+    return { ok: true };
+  }
+
+  private async readMyBiz(sid: string, day: string): Promise<ReportReadResult> {
+    const opened = await this.open(sid, MY_BIZ_SCREEN, MY_BIZ.menu, MY_BIZ.ready);
+    if (!opened.ok) return opened;
+    const digits = (s: unknown) => String(s ?? '').replace(/[^0-9]/g, '');
+    const r = await this.until<{ ok: boolean; fields?: Record<string, string> }>(sid, FORM_SCRIPT, { fields: MY_BIZ.fields }, (v) => v.ok && digits(v.fields?.bizNo).length === 10);
+    if (!r?.ok || !r.fields) return { ok: false, reason: 'screen_lost' };
+    const f = r.fields;
+    const bizNo = digits(f.bizNo);
+    const email = f.emailId && f.emailDomain ? `${f.emailId}@${f.emailDomain}` : '';
+    const rows = bizNo.length === 10 ? [{ bizNo, name: f.name ?? '', rep: f.rep ?? '', address: f.address ?? '', bizType: f.bizType ?? '', bizItem: f.bizItem ?? '', email }] : [];
+    return { ok: true, screen: MY_BIZ_SCREEN, from: day, to: day, total: rows.length, rows };
+  }
+
+  private async run(sid: string, screen: ReportScreenId, spec: ScreenSpec, from: string, to: string): Promise<ReportReadResult> {
+    // 1. 메뉴를 눌러 화면에 들어간다
+    const opened = await this.open(sid, screen, spec.menu, spec.ready);
+    if (!opened.ok) return opened;
+    const quiet = this.o.quietMs ?? REPORT_QUIET_MS;
     // 2. 기간을 고른다(탭이나 라디오 → 칸)
     const period = spec.period;
     const kept = async () => period.kind === 'none' || !!(await this.ev<{ ok: boolean }>(sid, PERIOD_SET_SCRIPT, { spec: period, period: { from, to }, check: true }))?.ok;

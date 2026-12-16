@@ -40,6 +40,16 @@ describe('월 리포트 홈택스 자동 받기: hometax.report.sync 건조 실�
     assert.deepEqual(items.map((x) => [x.kind, x.rows?.length ?? x.code]), [['cash_receipt_out', 'report.portal_alert'], ['business_card', 1]]);
   });
 
+  it('처음 설정의 사업자번호 찾기: 같은 패키지로 로그인한 뒤 발급 화면의 공급자 칸을 읽어 found로 주고, 장부에는 넣지 않는다', async () => {
+    const report = { data: {}, plan: [], items: [] as never[] };
+    const o = await realDryRun({ loggedIn: true, report, find: { certName: '가나다컴퍼니()0001234567891' }, maxMs: 90_000 });
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(o.found, { runId: 'r1', type: 'found', biz: { bizNo: '1234567891', name: '가나다컴퍼니', rep: '김대표', address: '서울특별시 가짜구 가짜로 1', bizType: '서비스', bizItem: '소프트웨어', email: 'tax@ganada.example' } });
+    assert.ok(o.eventTypes.indexOf('found') < o.eventTypes.indexOf('end'));
+    assert.deepEqual(report.items, [], '찾은 사업자는 장부 받는 곳으로 가지 않는다');
+    assert.deepEqual(writes(o), []);
+  });
+
   it('report_sync가 있는 패키지에 효과나 승인 스텝이 있으면 로더가 거부한다(V-27)', () => {
     assert.throws(() => loadReal('http://127.0.0.1:9', '127.0.0.1:9', (f) => {
       f.playbook.effects = ['send'];

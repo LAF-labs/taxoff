@@ -82,6 +82,7 @@ import { APPROVE_CAPS, phoneSession, SESSION_CAPS } from './phone-session.ts';
 import { DocPush } from './doc-push.ts';
 import { LockHost, type UnlockCloud } from './lock-host.ts';
 import { ReportSync, type ReportSimpleIdentity } from './report-sync.ts';
+import { BizFind } from './biz-find.ts';
 import { DeviceManager, type DeviceView } from './remote-devices.ts';
 import { phoneReceiver } from './phone-receive.ts';
 import { closeAction, shouldStartPhones, shouldStayAwake, StayAwake } from './phone-presence.ts';
@@ -742,7 +743,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       : certPwWrongRun === r.runId
         ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
         : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
-    send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId });
+    send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId, find: !!bizFind.runId && bizFind.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
     app.focus({ steal: true });
@@ -1311,6 +1312,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log: (n, d) => log.event(n, d),
   };
   const certNames = new Map<string, string>();
+  const bizFind = new BizFind({
+    rpc: (m, p) => host.rpc(m, p),
+    control: (m, p) => host.control(m, p),
+    onRun: (cb) => {
+      const gone = (who: string) => {
+        if (who === 'engine') cb({ type: 'end', status: 'failed', code: 'engine_exit' });
+      };
+      host.on('run', cb);
+      host.on('exit', gone);
+      return () => {
+        host.removeListener('run', cb);
+        host.removeListener('exit', gone);
+      };
+    },
+    busy: () => runs.anyActive() || !!warm || !!reverifying || !!reportSync?.running,
+    log: (n, d) => log.event(n, d),
+  });
   const onbExternal: OnboardingExternal = fixture
     ? dev!.onboarding()
     : {
@@ -1321,6 +1339,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         certName: async (id) => {
           if (!certNames.has(id)) await onbExternal.findCerts();
           return certNames.get(id) || null;
+        },
+        findBiz: async (certId) => {
+          const name = await onbExternal.certName!(certId);
+          return name ? bizFind.run(name) : { result: 'failed', code: 'no_cert_name' };
         },
       };
   const onbPorts = onboardingPorts(onbExternal, onbStore, refresh);
@@ -2944,6 +2966,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const r = await onb.answer({ step: p.step, choice: p.choice, fields: p.fields, certId: p.certId, tasks: p.tasks } as Parameters<OnboardingFlow['answer']>[0]);
       if (onb.done) pushBoard();
       return { onboarding: await onbView(), request: r.request ?? null, profiles: profiles() };
+    },
+    'onboarding.findBiz': async (p) => {
+      needGesture(3_000);
+      await needLogin();
+      if (!onb) throw new Error('onboarding_done');
+      if (onb.state.step !== 'biz-find') throw new Error('stale_step');
+      const cert = onb.state.certs.find((c) => c.id === p.certId);
+      if (!cert || cert.usable === false) throw new Error('bad_cert');
+      await saveCertMemory(p.value);
+      const r = await onbExternal.findBiz(cert.id);
+      await onb.found(cert.id, r);
+      return { onboarding: await onbView(), result: r.result };
+    },
+    'onboarding.findStop': async () => {
+      needGesture(3_000);
+      await bizFind.stop();
+      return { ok: true };
     },
     'certMemory.status': async () => ({ remembered: await certMemory.has() }),
     'certName.status': () => certNameStatus(),

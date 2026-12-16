@@ -178,7 +178,8 @@ const CLIENT = String.raw`
       '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
       '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
       '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
-      ' <nav><a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
+      ' <nav><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
+      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
       ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
       ' <a id="menuAtag_4606010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4606000000&tm3lIdx=4606010100') + '">현금영수증 매출내역 조회</a>' +
