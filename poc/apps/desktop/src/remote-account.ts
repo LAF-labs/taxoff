@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
 import { b64, DeviceTokenCache, deviceAuthHeaders, fromB64, type DesktopKeys } from '@sax/remote';
+import { seatDeviceId } from './pc-seat.ts';
 import type { AccountClient, DeviceAuth, ServerDevice } from './remote-ports.ts';
 
 export const GATEWAY_SCOPES: readonly string[] = Object.freeze(['gateway']);
@@ -108,6 +109,7 @@ interface DesktopAccountOptions {
   identity: RemoteIdentityFile;
   platform: 'windows' | 'macos';
   deviceName: string;
+  seat?: () => Promise<string | null>;
   model?: () => Promise<string | undefined>;
   pairing?: boolean;
   /** 이 PC 주인을 PASS로 확인했다. 예전 판에서 이메일로 들어온 PC는 아니다(ADR-080 결정 9): 기기는 그대로 두고 로그인 전으로 보인다. */
@@ -228,7 +230,9 @@ export class DesktopAccount {
     const Sd = b64(k.noise.publicKey);
     const Vd = b64(k.vd.publicKey);
     const prev = await this.#o.identity.loadPending();
-    const deviceId = bound ?? (prev && prev.accountId === accountId && prev.Sd === Sd && prev.Vd === Vd ? prev.deviceId : randomUUID());
+    const resumed = prev && prev.accountId === accountId && prev.Sd === Sd && prev.Vd === Vd ? prev.deviceId : null;
+    const seat = (bound ?? resumed) ? null : await this.#o.seat?.();
+    const deviceId = bound ?? resumed ?? (seat ? seatDeviceId(seat, accountId) : randomUUID());
     await this.#o.identity.savePending({ accountId, deviceId, Sd, Vd });
     try {
       await client.enrollDesktop(session, { deviceId, platform: this.#o.platform, name: this.#o.deviceName.slice(0, 40), Sx: Sd, Vx: Vd });
