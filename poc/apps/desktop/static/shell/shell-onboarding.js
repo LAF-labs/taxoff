@@ -1,14 +1,15 @@
 import { btn, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
-import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, secretInput, textInput } from './fields.js';
 import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
-const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'phone', 'ready'];
-const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', summary: 'ready', phone: 'phone', first: 'ready' };
+const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'cps', 'phone', 'ready'];
+const STEP_SCREEN = { model: 'terms', welcome: 'biz', 'biz-number': 'biz', 'biz-confirm': 'confirm', auth: 'cert', customers: 'cps', summary: 'ready', phone: 'phone', first: 'ready' };
 const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
 const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
 const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
 
 let intro = 0;
+export const introDone = () => intro >= 3;
 let shown = null;
 let ui = { step: null, editing: false, pick: null, busy: false };
 const uiFor = (step) => {
@@ -59,6 +60,14 @@ const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
 const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
+const CPS_PW_ERR = { empty: '공동인증서 비밀번호를 넣어 주세요.', password: '비밀번호가 맞지 않아요. 다시 넣어 주세요.' };
+const FLOW = ['talk', 'money', 'docs', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
+const FLOW_AT = { confirm: 'biz', pin2: 'pin' };
+export const flowDots = (key, signup) => {
+  const flow = signup ? FLOW : FLOW.flatMap((k) => (k === 'pass' ? ['terms'] : k === 'pin' ? [] : [k]));
+  const at = flow.indexOf(FLOW_AT[key] ?? key);
+  return h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...flow.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null })));
+};
 const tile = (name, cls = '') => h('span', { class: `onb-tile ${cls}`.trim() }, ic(name));
 export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, tile };
 const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
@@ -73,13 +82,12 @@ export function onboardingView(o, act) {
   const err = u.error && !u.errorField ? h('p', { class: 'form-msg is-bad', role: 'status', 'data-onb-error': '' }, u.error) : null;
   if (err) left.splice(Math.max(1, left.length - 1), 0, err);
   const isIntro = o.step === 'terms' && intro < 3;
-  const at = SCREENS.indexOf(key);
   return h(
     'section',
     { class: `onb${still ? ' is-still' : ''}`, 'data-onboarding': o.step, 'data-onb-step': o.step, 'data-onb-screen': key, 'aria-label': '처음 설정' },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), isIntro ? btn('건너뛰기', () => ((intro = 3), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'skip' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
-    o.redo ? null : h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SCREENS.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null }))),
+    o.redo ? null : flowDots(key, act.signup),
   );
 }
 
@@ -236,12 +244,13 @@ const SCREEN = {
     return {
       left: [
         title('사업자번호를', '알려 주세요'),
+        o.step === 'welcome' ? line('등록증 PDF를 업로드할 수도 있어요') : null,
         noteGroup([o.notice]),
         form,
         cta(
           h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'data-onb': 'submit', onclick: () => form.requestSubmit() }, '확인'),
           o.step === 'welcome' ? btn('등록증으로 할게요', () => reply('upload'), 'sx-btn-quiet', { 'data-onb': 'upload' }) : null,
-          btn('나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
+          btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' }),
         ),
       ],
       right: art('입력한 사업자를 국세청에서 확인해요', h('div', { class: 'onb-mock is-biz' }, mcard('is-roomy', h('div', { class: 'sx-card-hd' }, ic('biz'), showName), h('div', { class: 'onb-pairs' }, h('div', {}, h('span', { class: 'k' }, '사업자번호'), showNo)), checking, h('i', { class: 'onb-skel k-shimmer' }), h('i', { class: 'onb-skel is-short k-shimmer' })))),
@@ -330,7 +339,7 @@ const SCREEN = {
     return {
       left: [
         title('홈택스에 들어갈', '방법을 골라 주세요'),
-        line(picked ? '비밀번호는 첫 발급 때 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
+        line(picked ? '비밀번호는 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
         sec,
         noCert,
         h('div', { class: 'onb-opts', role: 'group', 'aria-label': '홈택스 인증', 'data-onb-certs': '' }, ...certs, opt('simple', AUTH_NAME.simple, '발급할 때마다 휴대폰 앱에서 승인해요', false, { 'data-auth': 'simple' })),
@@ -351,6 +360,48 @@ const SCREEN = {
           ),
         ),
       ),
+    };
+  },
+
+  cps: (o, u, act) => {
+    const reply = replyWith(o, u, act);
+    const c = act.cps();
+    const cert = o.auth !== 'simple';
+    u.pw ??= secretInput({ label: '공동인증서 비밀번호', 'data-onb-cps-pw': '' });
+    const shown = c.names.slice(0, 4);
+    const list = (rows) => mcard('is-roomy onb-cps-card', hd('cps', '거래처'), h('div', { class: 'onb-cps-rows' }, ...rows));
+    const row = (name) => h('div', { class: 'onb-cps-row' }, h('span', { class: 'onb-cps-ini' }, name.slice(0, 1)), h('span', {}, name));
+    const bone = () => h('div', { class: 'onb-cps-row is-bone' }, h('span', { class: 'onb-cps-ini' }), h('i'));
+    const right = (label, rows, more) => art(label, h('div', { class: 'onb-mock is-cps' }, list(rows), more ? h('div', { class: 'onb-cps-more' }, more) : null));
+    if (c.state === 'done' && c.total > 0)
+      return {
+        left: [title(`거래처 ${c.total}곳을`, '가져왔어요'), line('발급할 때 이름만 말하면 돼요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
+        right: right(`홈택스 거래처 ${c.total}곳을 가져왔어요`, shown.map(row), c.total > shown.length ? `외 ${c.total - shown.length}곳` : null),
+      };
+    if (c.state === 'done')
+      return {
+        left: [title('홈택스에 등록한', '거래처가 없어요'), line('발급하면 받는 곳이 거래처로 들어와요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
+        right: right('홈택스에 등록한 거래처가 없어요', [bone(), bone(), bone()]),
+      };
+    if (c.state === 'working')
+      return {
+        left: [title('홈택스에서', '거래처를 가져오고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('넘어가기', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' }))],
+        right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
+      };
+    const go = () => {
+      const value = cert ? u.pw.value : null;
+      if (value) u.pw.value = '';
+      act.cpsStart(value);
+    };
+    return {
+      left: [
+        title('홈택스에 등록한 거래처를', '가져올까요?'),
+        line(cert ? '비밀번호는 이 PC 금고에만 둬요' : '휴대폰 앱에서 한 번 승인하면 가져와요'),
+        cert ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[c.error] ?? null }) : null,
+        c.error === 'failed' ? h('p', { class: 'form-msg is-bad', role: 'status' }, '홈택스에서 가져오지 못했어요. 다시 해 주세요.') : null,
+        cta(btn(c.error === 'failed' ? '다시 하기' : '가져오기', go, 'sx-btn-primary', { 'data-onb': 'cps-start' }), btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' })),
+      ].filter(Boolean),
+      right: right('홈택스 거래처 관리에 등록한 거래처를 택스오프 거래처로 가져와요', [bone(), bone(), bone()]),
     };
   },
 
@@ -429,7 +480,8 @@ const SCREEN = {
     const rows = [
       ['사업자', b && !skipped.has('biz') ? b.name || fmtBiz(b.bizNo) : '나중에 등록'],
       ['인증', o.auth && !skipped.has('auth') ? (AUTH_NAME[o.auth] ?? '공동인증서') : '나중에 고르기'],
-    ];
+      act.cps().state === 'done' ? ['거래처', `${act.cps().total}곳`] : act.cps().state === 'working' ? ['거래처', '홈택스에서 가져오는 중'] : null,
+    ].filter(Boolean);
     const first = o.step === 'first';
     return {
       left: [

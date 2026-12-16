@@ -56,6 +56,7 @@ export interface Counterparty {
   email: string;
   phone: string;
   item: string;
+  remark: string;
   status: string;
   checkedOn: string;
   lastIssuedOn: string | null;
@@ -357,6 +358,7 @@ export interface RunViewBase {
   otherTotal?: number;
   item: string;
   itemGuessed: boolean;
+  remark?: string;
   redo?: boolean;
   endCode?: string;
   browserClosed?: boolean;

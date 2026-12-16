@@ -640,4 +640,9 @@ CREATE INDEX ix_documents_run ON documents(run_id);
 CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
 `,
   },
+  {
+    version: 31,
+    name: 'counterparty_remark',
+    sql: `ALTER TABLE counterparties ADD COLUMN remark TEXT;`,
+  },
 ];

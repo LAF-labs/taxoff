@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { onboardingView, showOnbError } from './shell-onboarding.js';
+import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
@@ -334,15 +334,16 @@ const act = {
       draftError(id, errText(e) === 'no_counterparty' ? '거래처 목록에 없는 이름이에요. 거래처 화면에서 확인해 주세요' : '바꾸지 못했어요. 다시 해 주세요', 'counterparty');
     }
   },
-  saveFields: async (id, item, email) => {
+  saveFields: async (id, item, email, remark) => {
     try {
-      putRun(await call('draft.update', { id, item: String(item), email: String(email) }));
+      putRun(await call('draft.update', { id, item: String(item), email: String(email), remark: String(remark ?? '') }));
       state.editingFields = null;
       state.draftErr = null;
       renderRun(state.runs.get(id));
     } catch (e) {
       const c = errText(e);
-      draftError(id, c === 'item_required' ? '품목을 넣어 주세요. 예: 컨설팅 용역' : c === 'bad_email' ? '이메일 주소 모양이 맞지 않아요' : '바꾸지 못했어요. 다시 해 주세요', c === 'item_required' ? 'item' : c === 'bad_email' ? 'email' : null, { item: String(item), email: String(email) });
+      const field = { item_required: 'item', bad_email: 'email', remark_too_long: 'remark' }[c] ?? null;
+      draftError(id, c === 'item_required' ? '품목을 넣어 주세요. 예: 컨설팅 용역' : c === 'bad_email' ? '이메일 주소 모양이 맞지 않아요' : c === 'remark_too_long' ? '비고가 너무 길어요' : '바꾸지 못했어요. 다시 해 주세요', field, { item: String(item), email: String(email), remark: String(remark ?? '') });
     }
   },
   saveAmount: async (id, text) => {
@@ -671,17 +672,63 @@ const onbAct = {
   go: (v) => go(v),
   toast,
   legal: (doc) => openLegal(doc),
-  rerender: () => renderOnboarding(),
+  rerender: () => (renderOnboarding(), loginGate() && renderModal()),
   pair: () => {
     const shake = !!state.pairShake;
     state.pairShake = false;
     return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
   },
   pairStage: () => pairStage(state.pair, state.phonePaired),
+  get signup() {
+    return !!state.boot?.loginRequired;
+  },
+  cps: () => state.onbCps ?? CPS_ASK,
+  cpsStart: (value) => cpsStart(value),
+  cpsLater: () => cpsLater(),
   get security() {
     return securityOps;
   },
 };
+const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null };
+const setCps = (patch) => {
+  state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
+  if (onbActive()) renderOnboarding();
+};
+const cpsWorking = () => state.onbCps?.state === 'working';
+async function cpsStart(value) {
+  if (cpsWorking()) return;
+  const reqId = state.onbCps?.reqId ?? null;
+  if (value !== null && !value) return setCps({ error: 'empty' });
+  setCps({ state: 'working', error: null, reqId: null });
+  try {
+    if (reqId) return void (await call('secret.answer', { reqId, value }));
+    if (value !== null) await call('certMemory.save', { value });
+  } catch {
+    return setCps({ state: 'ask', error: 'failed' });
+  }
+  const r = await call('bank.reportSync', {}).catch(() => null);
+  if (r?.result === 'busy' && reportUi.sync()) return;
+  if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+}
+async function cpsSync(p) {
+  if (!cpsWorking()) return;
+  const k = p?.kinds?.find((x) => x.kind === 'partner_list');
+  if (!k || k.done < 1) return;
+  if (k.failed > 0) return setCps({ state: 'ask', error: 'failed' });
+  const list = await call('counterparties.list').catch(() => null);
+  if (!cpsWorking()) return;
+  if (!list) return setCps({ state: 'ask', error: 'failed' });
+  setCps({ state: 'done', total: list.length, names: list.slice(0, 4).map((c) => c.name) });
+}
+function cpsSecret(ev) {
+  if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
+  if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
+}
+async function cpsLater() {
+  const reqId = state.onbCps?.reqId;
+  if (reqId) await call('secret.answer', { reqId, cancel: true }).catch(() => {});
+  await onbAct.reply('customers', 'later');
+}
 async function openLegal(doc) {
   try {
     await call('legal.open', { doc });
@@ -829,6 +876,7 @@ async function loadOlder() {
 }
 
 function onSecretAsk(ev) {
+  if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsSecret(ev);
   if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
     if (ev.state === 'open' && state.view !== 'report') void go('report');
     return reportUi.onSecret(ev);
@@ -2071,6 +2119,7 @@ function cpCard(c, due) {
       ['전화번호', c.phone],
       ['받는 이메일', c.email],
       ['품목', c.item],
+      ['비고', c.remark],
       due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => (bankUi.show({ cp: c.id }), go('bank')) }, bigWon(due.left)), { state: due.late ? 'late' : null }] : null,
     ].filter((r) => r && r[1])),
     h(
@@ -2084,8 +2133,8 @@ function cpCard(c, due) {
   );
 }
 
-const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '품목은 20개까지 넣을 수 있어요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 거래처 번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요' };
-const CP_ERR_FIELD = { invalid_biz_no: 'bizNo', duplicate_biz_no: 'bizNo', own_biz_no: 'bizNo', name_required: 'name', invalid_email: 'email', bad_item_name: 'item', too_many_items: 'item' };
+const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '품목은 20개까지 넣을 수 있어요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 거래처 번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요', remark_too_long: '비고가 너무 길어요' };
+const CP_ERR_FIELD = { invalid_biz_no: 'bizNo', duplicate_biz_no: 'bizNo', own_biz_no: 'bizNo', name_required: 'name', invalid_email: 'email', bad_item_name: 'item', too_many_items: 'item', remark_too_long: 'remark' };
 
 async function showCp(id) {
   state.cpChip = 'all';
@@ -2102,6 +2151,7 @@ function cpEditPanel(c, add = null) {
     phone: textInput({ name: 'phone', value: c?.phone, max: LIMITS.phone, type: 'tel', inputmode: 'tel', placeholder: '예: 02-123-4567', compact: true }),
     email: emailInput({ name: 'email', value: c?.email, compact: true }),
     item: textInput({ name: 'item', value: c?.item, max: LIMITS.item, placeholder: '예: 컨설팅 용역', compact: true }),
+    remark: textInput({ name: 'remark', value: c?.remark, max: LIMITS.remark, placeholder: '예: 입금 국민 123-45-6789 홍길동', compact: true }),
   };
   const cancel = () => openPanel(c ? { kind: 'cp', id: c.id } : null);
   let saving = false;
@@ -2152,7 +2202,7 @@ function cpEditPanel(c, add = null) {
         const f = new FormData(form);
         const no = f.get('bizNo');
         try {
-          const r = await call('counterparty.save', { id: c?.id ?? null, name: f.get('name'), bizNo: no === null ? null : bizDigits(no), rep: f.get('rep'), phone: f.get('phone'), email: f.get('email'), item: f.get('item'), certHold });
+          const r = await call('counterparty.save', { id: c?.id ?? null, name: f.get('name'), bizNo: no === null ? null : bizDigits(no), rep: f.get('rep'), phone: f.get('phone'), email: f.get('email'), item: f.get('item'), remark: f.get('remark'), certHold });
           state.cps = r.counterparties;
           const savedName = String(f.get('name') ?? '').trim();
           if (!c && add?.ask) {
@@ -2186,6 +2236,7 @@ function cpEditPanel(c, add = null) {
     field({ label: '전화번호', input: inputs.phone }),
     field({ label: '받는 이메일', input: inputs.email }),
     field({ label: '품목', input: inputs.item }),
+    field({ label: '비고', input: inputs.remark }),
     msg,
     h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'cp-save' }, c ? '저장' : '추가'), btn('취소', cancel, 'sx-btn-quiet')),
   );
@@ -2552,7 +2603,7 @@ function signupStage() {
 
 function loginGate() {
   if (!state.boot?.loginRequired) return false;
-  if (state.onb && state.onb.consents?.terms?.choice !== 'agreed') return false;
+  if (state.onb?.step === 'terms' && !introDone()) return false;
   return signupStage() !== null;
 }
 
@@ -2562,6 +2613,7 @@ async function passStart() {
   state.passError = null;
   renderModal();
   try {
+    if (state.onb?.step === 'terms' && loginGate()) applyOnb(await call('onboarding.reply', { step: 'terms', choice: 'agree' }));
     const r = await call('account.pass', {});
     state.account = r.account;
     state.lock = r.lock;
@@ -2681,6 +2733,7 @@ const loginCtx = () => ({
   gate: loginGate(),
   onClose: loginGate() ? null : closeLogin,
   pass: passStart,
+  legal: (doc) => openLegal(doc),
   pinOpen: () => lockCall('lock.pinCreate'),
   pinRestart: () => lockCall('lock.pinCreate'),
 });
@@ -2840,7 +2893,7 @@ const laterView = (v) => () => {
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -3122,7 +3175,7 @@ const LAYERS = [
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
   { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' || state.setTab === 'account' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'auth' ? closeAuthAsk() : devices.close()) },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
-  { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
+  { id: 'report', open: () => ((state.view === 'report' || state.onb?.step === 'customers') && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
   { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
   { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
   { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
@@ -3380,6 +3433,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
+    void cpsSync(ev.sync);
     reportUi.onSync(ev.sync);
     if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
     return renderRail();
@@ -3597,3 +3651,4 @@ async function boot() {
 }
 
 void boot();
+

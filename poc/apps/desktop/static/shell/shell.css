@@ -207,6 +207,16 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-mock.is-money { width: 440px; }
 .onb-mock.is-terms { width: 460px; gap: 0; align-items: stretch; }
 .onb-mock.is-cert { width: 380px; gap: 18px; }
+.onb-mock.is-cps { width: 380px; gap: 10px; }
+.onb-cps-rows { display: flex; flex-direction: column; }
+.onb-cps-row { display: flex; align-items: center; gap: 12px; height: 48px; font-size: 15px; font-weight: 600; }
+.onb-cps-row + .onb-cps-row { border-top: 1px solid var(--line); }
+.onb-cps-ini { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-tint); color: var(--ink-2); font-size: 13px; }
+.onb-cps-row.is-bone .onb-cps-ini { background: var(--surface-sunken); }
+.onb-cps-row.is-bone i { width: 46%; height: 12px; border-radius: 6px; background: var(--surface-sunken); }
+.onb-cps-more { padding: 0 22px; font-size: 13px; color: var(--ink-2); }
+.onb-cps-wait { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.onb-cps-wait svg { width: 20px; height: 20px; }
 .onb-mock.is-docs { width: 500px; flex-direction: row; align-items: center; gap: 0; }
 .onb-mock.is-edit { width: 480px; }
 .onb-mcard { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 18px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line); }

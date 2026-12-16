@@ -1,6 +1,6 @@
 {
  "id": "hometax.invoice.issue",
- "version": "2.4.3",
+ "version": "2.5.1",
  "kind": "playbook",
  "portal": "hometax",
  "title": "invoice.title",

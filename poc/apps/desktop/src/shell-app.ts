@@ -274,6 +274,7 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     email: c.email ?? '',
     phone: c.phone ?? '',
     item: saved || (items[c.bizNo] ?? ''),
+    remark: c.remark ?? '',
     status: c.verifiedStatus ?? '확인 전',
     checkedOn: c.verifiedAt?.slice(0, 10) ?? '',
     lastIssuedOn: c.lastUsedAt?.slice(0, 10) ?? null,
@@ -1389,6 +1390,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pastIssued: () => [],
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
+    setRemarks: async (ids, remark) => {
+      await host.rpc('counterparty.setRemark', { ids, remark });
+      await refresh();
+    },
   });
   const agent = new AgentChat(agentReads);
   const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[]) => {
@@ -2496,6 +2501,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         amountText: typeof p.amountText === 'string' ? p.amountText.slice(0, 100) : undefined,
         item: typeof p.item === 'string' ? p.item : undefined,
         email: typeof p.email === 'string' ? p.email : undefined,
+        remark: typeof p.remark === 'string' ? p.remark : undefined,
         counterpartyId: typeof p.counterpartyId === 'string' ? p.counterpartyId : undefined,
       }),
     'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
@@ -3042,6 +3048,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async () => {
       needGesture(3_000);
+      if (warm) await stopWarm();
       return { result: await reportSync!.start('human') };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),
