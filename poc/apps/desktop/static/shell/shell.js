@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, docCard, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -413,36 +413,11 @@ const act = {
     sendPrompt(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
   },
   go: (v) => go(v),
-  g24Saved: async (id) => {
+  g24Saved: (id) => {
     const g = state.g24.get(id);
     if (g.stage !== 'guide') return;
-    const candidates = await call('g24.candidates', { doc: g.doc, startedAt: g.startedMs });
-    if (g.stage !== 'guide') return;
-    g.candidates = candidates;
     g.stage = 'pick';
     renderG24(g);
-  },
-  g24Pick: (id, cid) => {
-    const g = state.g24.get(id);
-    g.picked = cid;
-    renderG24(g);
-  },
-  g24Save: async (id) => {
-    const g = state.g24.get(id);
-    if (g.saving || g.stage !== 'pick') return;
-    g.saving = true;
-    let doc;
-    try {
-      doc = await call('g24.save', { id: g.picked, doc: g.doc });
-    } catch (e) {
-      g.saving = false;
-      return toast(human(e));
-    }
-    if (g.stage !== 'pick') return;
-    g.stage = 'saved';
-    renderG24(g);
-    addDoc(doc);
-    appendThread(docCard(doc, state.today, act, true));
   },
   g24Stop: (id) => {
     const g = state.g24.get(id);
@@ -1341,7 +1316,7 @@ function agentTable(t) {
 
 function startG24(doc, via, sent) {
   const now = new Date();
-  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedMs: now.getTime(), startedAt: now.toTimeString().slice(0, 5), today: kstDay(now.getTime()), candidates: [], picked: null, saving: false, interp: via, sent };
+  const g = { id: `g24-${now.getTime()}-${state.g24.size}`, doc, stage: 'guide', startedAt: now.toTimeString().slice(0, 5), today: kstDay(now.getTime()), interp: via, sent };
   state.g24.set(g.id, g);
   renderG24(g);
 }

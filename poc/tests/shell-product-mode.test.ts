@@ -10,7 +10,6 @@ describe('제품 모드: 견본 데이터 없음', () => {
     assert.doesNotMatch(src, /\bsample\b|demoSeed|DemoModel/);
     assert.match(src, /const store: DocStore = emptyDocStore\(\);/);
     assert.match(src, /chat: await chatPage\(null\),/);
-    assert.match(src, /'g24\.candidates': \(\) => \[\],/);
     assert.match(src, /bundle: null,/);
     assert.match(src, /cardEnabled: false,/);
     assert.doesNotMatch(js, /mock-badge' \}, '견본/);

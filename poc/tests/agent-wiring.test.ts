@@ -59,7 +59,6 @@ describe('agentPorts', () => {
       invoices: async () => { throw new Error('unused'); },
       cashFlow: async () => null,
       vat: async () => { throw new Error('unused'); },
-      pastIssued: () => [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-03', total: 550_000 }],
       now: () => Date.parse('2026-11-12T03:00:00Z'),
     });
     return { ports, calls, created };
@@ -94,11 +93,11 @@ describe('agentPorts', () => {
     assert.deepEqual(b.calls, []);
   });
 
-  it('step은 엔진 chat.step, 발급 행은 원장 + 지난 발급, 오늘은 KST', async () => {
+  it('step은 엔진 chat.step, 발급 행은 원장, 오늘은 KST', async () => {
     const { ports, calls } = setup();
     await ports.step({ continue: { outputs: [] } });
     assert.deepEqual(calls.at(-1), ['rpc', 'chat.step', { continue: { outputs: [] } }]);
-    assert.deepEqual(await ports.issued(), [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-03', total: 550_000 }]);
+    assert.deepEqual(await ports.issued(), []);
     assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.issued', {}]);
     assert.equal(ports.today(), '2026-11-12');
     assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null }]);

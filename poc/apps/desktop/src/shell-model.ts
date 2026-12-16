@@ -424,16 +424,10 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
 
 export interface DocStore {
   readonly docs: Doc[];
-  g24Save(candidateId: string, doc: G24Doc): Doc;
 }
 
 export function emptyDocStore(): DocStore {
-  return {
-    docs: [],
-    g24Save: () => {
-      throw new Error('bad_candidate');
-    },
-  };
+  return { docs: [] };
 }
 
 export const REMINDER_DAY_DEFAULT = 5;
