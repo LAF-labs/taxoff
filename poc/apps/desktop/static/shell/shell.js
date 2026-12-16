@@ -825,6 +825,10 @@ function openScreen(screen) {
   void go('settings').then(() => setTab(t.tab));
 }
 
+const setupTodo = (id) => {
+  const t = state.board?.setup?.find((x) => x.id === id);
+  return t ? { label: t.label, run: () => reopenSetup(id) } : null;
+};
 async function reopenSetup(item) {
   if (item === 'chrome') return chromeGuide();
   if (item === 'security') return securityGuide();
@@ -2914,9 +2918,9 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
+const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {

@@ -152,7 +152,7 @@ const svg = (tag, attrs, ...kids) => {
 };
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
 
-export function createReportScreen({ call, toast, rerender, errText, goBank, goChat, fixSetup }) {
+export function createReportScreen({ call, toast, rerender, errText, goBank, goChat, fixSetup, setupTodo }) {
   const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
@@ -183,9 +183,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
       s.data = r;
       // 이번 기간은 끝 달이 오늘 뒤일 수 있다. 고른 달은 오늘이 든 달로 둔다
       s.month = r.month > r.today.slice(0, 7) ? r.today.slice(0, 7) : r.month;
-    } catch {
+    } catch (e) {
       if (seq !== s.seq) return;
-      s.failed = true;
+      s.failed = errText(e) || true;
     } finally {
       if (seq === s.seq) s.busy = false;
       rerender();
@@ -1059,8 +1059,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
   function view() {
     const d = s.data;
     if (d && neverFetched(d)) return h('section', { class: 'rail-screen report-screen is-first', 'data-view': 'report', 'data-screen': 'ADR-068' }, firstPage());
+    const fix = s.failed === 'profile_not_found' ? setupTodo('biz') : null;
     const body = s.failed && !d
-      ? [h('div', { class: 'sx-note is-attention', role: 'alert' }, icon('warn'), h('div', {}, '리포트를 불러오지 못했어요'), btn('다시 시도', load, '', { 'data-act': 'report-retry' }))]
+      ? [h('div', { class: 'sx-note is-attention', role: 'alert' }, icon('warn'), h('div', {}, fix ? '내 사업장을 먼저 등록해 주세요' : '리포트를 불러오지 못했어요'), fix ? btn(fix.label, fix.run, '', { 'data-act': 'report-setup' }) : btn('다시 시도', load, '', { 'data-act': 'report-retry' }))]
       : !d
         ? [skeleton()]
         : [...notes(d), summary(d), chart(d), whyCard(d), mix(d), ranks(d), h('div', { class: 'rp-grid2' }, receivableCard(d), bankCard(d)), sourceCard(d)];

@@ -99,7 +99,7 @@ const pickRows = (opts, value, onPick, attrs = {}) =>
     ),
   );
 
-export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, bankAuto, goReport, pop }) {
+export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, bankAuto, goReport, pop, setupTodo }) {
   const s = {
     tab: 'unpaid',
     data: null,
@@ -108,7 +108,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     detail: null,
     form: null, // { kind: 'received'|'promise'|'exclude', ... }
     formErr: null, // { where: 'form'|'account'|'import', text } 폼 안에 보이는 까닭
-    notice: null, // { text, extra?, bad?, load?, retry?: [단추 글, 할 일] } 화면 위 알림 한 줄
+    notice: null, // { text, extra?, bad?, load?, fix?: 등록 할 일, retry?: [단추 글, 할 일] } 화면 위 알림 한 줄
     preview: null, // 거래내역 미리보기(main)
     cols: null, // 열 고르기(사람이 고친 것)
     previewAccount: null,
@@ -173,7 +173,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       for (const a of s.data?.accounts ?? []) if (a.refresh && !['done', 'failed'].includes(a.refresh.state) && !s.refreshing[a.id]) watchRefresh(a.id, a.refresh);
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
     } catch (e) {
-      tell(ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, retry: ['다시 시도', refresh] });
+      const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
+      tell(ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
     } finally {
       s.loading = false;
     }
@@ -1330,7 +1331,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       offerBar(),
       !d && !s.preview
         ? s.notice?.load && !s.loading
-          ? emptyState(s.notice.text.replace(/\.$/, ''), s.notice.text === LOAD_FAIL ? '이 PC의 앱 엔진이 잠시 답하지 않았어요. 넣어 둔 거래내역과 맞춘 기록은 그대로예요.' : null, btn('다시 시도', () => ((s.notice = null), rerender(), void refresh()), 'sx-btn-primary', { 'data-act': 'bank-retry' }), { role: 'alert', 'data-bank-load': 'error' })
+          ? emptyState(s.notice.text.replace(/\.$/, ''), s.notice.text === LOAD_FAIL ? '이 PC의 앱 엔진이 잠시 답하지 않았어요. 넣어 둔 거래내역과 맞춘 기록은 그대로예요.' : null, s.notice.fix ? btn(s.notice.fix.label, s.notice.fix.run, 'sx-btn-primary', { 'data-act': 'bank-setup' }) : btn('다시 시도', () => ((s.notice = null), rerender(), void refresh()), 'sx-btn-primary', { 'data-act': 'bank-retry' }), { role: 'alert', 'data-bank-load': 'error' })
           : emptyState('불러오는 중이에요', null, null, { 'aria-busy': 'true', 'data-bank-load': 'loading' })
         : null,
       d && home
