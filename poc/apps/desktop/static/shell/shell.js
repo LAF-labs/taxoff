@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { onboardingView, showOnbError } from './shell-onboarding.js';
+import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
@@ -672,17 +672,63 @@ const onbAct = {
   go: (v) => go(v),
   toast,
   legal: (doc) => openLegal(doc),
-  rerender: () => renderOnboarding(),
+  rerender: () => (renderOnboarding(), loginGate() && renderModal()),
   pair: () => {
     const shake = !!state.pairShake;
     state.pairShake = false;
     return { view: state.pair, act: PAIR_ACT, busy: state.pairBusy, shake, paired: state.phonePaired };
   },
   pairStage: () => pairStage(state.pair, state.phonePaired),
+  get signup() {
+    return !!state.boot?.loginRequired;
+  },
+  cps: () => state.onbCps ?? CPS_ASK,
+  cpsStart: (value) => cpsStart(value),
+  cpsLater: () => cpsLater(),
   get security() {
     return securityOps;
   },
 };
+const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null };
+const setCps = (patch) => {
+  state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
+  if (onbActive()) renderOnboarding();
+};
+const cpsWorking = () => state.onbCps?.state === 'working';
+async function cpsStart(value) {
+  if (cpsWorking()) return;
+  const reqId = state.onbCps?.reqId ?? null;
+  if (value !== null && !value) return setCps({ error: 'empty' });
+  setCps({ state: 'working', error: null, reqId: null });
+  try {
+    if (reqId) return void (await call('secret.answer', { reqId, value }));
+    if (value !== null) await call('certMemory.save', { value });
+  } catch {
+    return setCps({ state: 'ask', error: 'failed' });
+  }
+  const r = await call('bank.reportSync', {}).catch(() => null);
+  if (r?.result === 'busy' && reportUi.sync()) return;
+  if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+}
+async function cpsSync(p) {
+  if (!cpsWorking()) return;
+  const k = p?.kinds?.find((x) => x.kind === 'partner_list');
+  if (!k || k.done < 1) return;
+  if (k.failed > 0) return setCps({ state: 'ask', error: 'failed' });
+  const list = await call('counterparties.list').catch(() => null);
+  if (!cpsWorking()) return;
+  if (!list) return setCps({ state: 'ask', error: 'failed' });
+  setCps({ state: 'done', total: list.length, names: list.slice(0, 4).map((c) => c.name) });
+}
+function cpsSecret(ev) {
+  if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
+  if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
+}
+async function cpsLater() {
+  const reqId = state.onbCps?.reqId;
+  if (reqId) await call('secret.answer', { reqId, cancel: true }).catch(() => {});
+  await onbAct.reply('customers', 'later');
+}
 async function openLegal(doc) {
   try {
     await call('legal.open', { doc });
@@ -830,6 +876,7 @@ async function loadOlder() {
 }
 
 function onSecretAsk(ev) {
+  if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsSecret(ev);
   if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
     if (ev.state === 'open' && state.view !== 'report') void go('report');
     return reportUi.onSecret(ev);
@@ -2556,7 +2603,7 @@ function signupStage() {
 
 function loginGate() {
   if (!state.boot?.loginRequired) return false;
-  if (state.onb && state.onb.consents?.terms?.choice !== 'agreed') return false;
+  if (state.onb?.step === 'terms' && !introDone()) return false;
   return signupStage() !== null;
 }
 
@@ -2566,6 +2613,7 @@ async function passStart() {
   state.passError = null;
   renderModal();
   try {
+    if (state.onb?.step === 'terms' && loginGate()) applyOnb(await call('onboarding.reply', { step: 'terms', choice: 'agree' }));
     const r = await call('account.pass', {});
     state.account = r.account;
     state.lock = r.lock;
@@ -2685,6 +2733,7 @@ const loginCtx = () => ({
   gate: loginGate(),
   onClose: loginGate() ? null : closeLogin,
   pass: passStart,
+  legal: (doc) => openLegal(doc),
   pinOpen: () => lockCall('lock.pinCreate'),
   pinRestart: () => lockCall('lock.pinCreate'),
 });
@@ -2844,7 +2893,7 @@ const laterView = (v) => () => {
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'report' && render(), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goAuth: () => ((state.setTab = 'auth'), go('settings')), goChat: (text) => sendPrompt(text) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -3126,7 +3175,7 @@ const LAYERS = [
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
   { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' || state.setTab === 'account' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'auth' ? closeAuthAsk() : devices.close()) },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
-  { id: 'report', open: () => (state.view === 'report' && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
+  { id: 'report', open: () => ((state.view === 'report' || state.onb?.step === 'customers') && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
   { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
   { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
   { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
@@ -3384,6 +3433,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
+    void cpsSync(ev.sync);
     reportUi.onSync(ev.sync);
     if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
     return renderRail();
@@ -3601,3 +3651,4 @@ async function boot() {
 }
 
 void boot();
+

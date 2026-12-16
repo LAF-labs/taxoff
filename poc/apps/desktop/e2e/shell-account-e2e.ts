@@ -94,17 +94,18 @@ async function main() {
   await S.ready;
   await until('renderer ready', async () => (await js('document.body.dataset.ready')) === '1', 60_000);
 
+  check('소개 화면에서는 가입 화면이 덮지 않는다', (await acctScreen()) === null && (await js<boolean>(`!!document.querySelector('[data-onb=skip]')`)));
   await press('[data-onb=skip]');
-  await until('terms', async () => js<boolean>(`!!document.querySelector('[data-onb=agree]')`));
-  await press('[data-onb=agree]');
-  check('약관 동의 → 가입 PASS 화면(닫기 없음, 앱 틀 inert)', await until('gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
-  check('제목 "휴대폰으로 본인 확인을 해요", 단추 [PASS로 확인], 이메일 칸 없음', await js<boolean>(`document.querySelector('#acct-title').textContent === '휴대폰으로 본인 확인을 해요' && document.querySelector('[data-act=account-pass]').textContent === 'PASS로 확인' && !document.querySelector('#modal input')`));
+  check('소개를 넘기면 약관 화면 없이 바로 가입 PASS 화면(닫기 없음, 앱 틀 inert)', await until('gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
+  check('제목 "서비스 이용을 위해 본인확인을 부탁드려요", 약관 두 링크, 단추 [동의하고 본인 확인], 이메일 칸 없음', await js<boolean>(`document.querySelector('#acct-title').textContent === '서비스 이용을 위해 본인확인을 부탁드려요' && [...document.querySelectorAll('#modal [data-legal]')].map((b) => b.dataset.legal).join() === 'terms,privacy' && document.querySelector('[data-act=account-pass]').textContent === '동의하고 본인 확인' && !document.querySelector('#modal input')`));
+  check('누르기 전에는 약관 동의가 없다', (await js<string | null>(`document.querySelector('section.onb')?.dataset.onboarding ?? null`)) === 'terms');
   await shot('a1-signup-pass');
   await sleep(3_100);
   check('PASS는 실제 입력 뒤에만', (await callErr('account.pass', {})) === 'gesture_required');
 
   await press('[data-act=account-pass]');
-  check('[PASS로 확인] → PIN 만들기 화면(가입 둘째 점)', await until('pin', async () => (await acctScreen()) === 'pin', 20_000), await js(`document.querySelector('#modal .acct-err')?.textContent ?? document.querySelector('#toast')?.textContent`));
+  check('[동의하고 본인 확인] → PIN 만들기 화면', await until('pin', async () => (await acctScreen()) === 'pin', 20_000), await js(`document.querySelector('#modal .acct-err')?.textContent ?? document.querySelector('#toast')?.textContent`));
+  check('[동의하고 본인 확인]이 약관·AI 동의를 남기고 사업자번호 단계로 간다', (await js<string | null>(`document.querySelector('section.onb')?.dataset.onboarding ?? null`)) === 'welcome');
   check('PASS 확인은 제품 클라이언트와 Egress 허용 목록을 지났다', front.hits.includes('POST /v1/pass/start') && egress.audit.some((x) => x.path === 'pass.redeem' && x.status === 200), front.hits);
   await shot('a2-pin-create');
   await press('[data-act=account-pin-cells]');
