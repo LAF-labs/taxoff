@@ -7,7 +7,7 @@ import { CHAT_TEXT_MAX } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, Redactor } from '@sax/redaction';
 import { Judge } from './l0/judge.ts';
 import { loadPromotions } from './l0/promotion.ts';
-import { CHAT_INPUT_MAX_BYTES, ChatError, ChatScope, SCOPE_SPENT, chatRespond, chatSecretShaped, type ChatModel, type ChatReply } from './chat.ts';
+import { CHAT_INPUT_MAX_BYTES, ChatError, ChatScope, SCOPE_SPENT, chatRespond, chatSecretShaped, thrownErrorOf, type ChatModel, type ChatReply } from './chat.ts';
 
 export const INTENT_BUNDLE = 'intent_route_v1';
 const ADVICE_GTE = 0.75;
@@ -77,8 +77,8 @@ export class IntentResolver {
       let token: RunToken;
       try {
         token = await s.scope.runToken();
-      } catch {
-        throw new ChatError('chat.unavailable');
+      } catch (e) {
+        throw new ChatError(thrownErrorOf(e));
       }
       return chatRespond(chat, input, token, s.id);
     };
