@@ -1,3 +1,4 @@
+import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
 import { formatBizNo } from '@sax/db';
 
 /**
@@ -130,7 +131,8 @@ export function invoiceFormHtml(f: InvoiceForm, opts: { extra?: string; fonts?: 
   const d = ymd(f.issueDate);
   const t = invoiceTotals(f);
   const title = f.amend ? '수정전자세금계산서' : '전자세금계산서';
-  const remark = [f.amend?.originalApprovalNo ? `당초 승인번호 ${approval(f.amend.originalApprovalNo)}` : '', f.remark ?? ''].filter(Boolean).join(' ');
+  const original = f.amend?.originalApprovalNo && !(f.remark ?? '').includes(f.amend.originalApprovalNo) ? `당초 승인번호 ${approval(f.amend.originalApprovalNo)}` : '';
+  const remark = [original, f.remark ?? ''].filter(Boolean).join(' ');
   const rows = f.items.map((x) => {
     const xd = x.date ? ymd(x.date) : d;
     return `<tr><td class="c">${esc(xd.mm)}</td><td class="c">${esc(xd.dd)}</td><td>${esc(x.name)}</td><td>${esc(x.spec)}</td><td class="n">${qtyText(x.qty)}</td>${amount(x.unitPrice)}${amount(x.supply)}${amount(x.tax)}<td>${esc(x.note)}</td></tr>`;
@@ -160,7 +162,7 @@ export const receiptOf = (v: string | null | undefined): '영수' | '청구' => 
 
 /** 발급 끝난 실행 → 양식 값. 홈택스 되읽기 값이 먼저고, 없는 칸만 실행 값/장부로 채운다. */
 export function formFromRun(
-  run: { counterparty: { name: string; bizNo: string }; email: { value: string }; item: string; supply: number; tax: number; writeDate: string; result: { approvalNo: string } | null },
+  run: { counterparty: { name: string; bizNo: string }; email: { value: string }; item: string; supply: number; tax: number; writeDate: string; result: { approvalNo: string } | null; amend?: AmendCard | null },
   rb: ReadonlyMap<string, string> | undefined,
   me: { bizNo?: string; name: string; rep?: string; address?: string; bizType?: string; bizItem?: string; email?: string },
   cp: { repName?: string | null; address?: string | null; bizType?: string | null; bizItem?: string | null } | null,
@@ -180,6 +182,7 @@ export function formFromRun(
     receipt: receiptOf(g('receiptType')),
     supplier: { bizNo: g('supplierBizNo') || me.bizNo || '', name: g('supplierName') || me.name, rep: g('supplierRepName') || me.rep || null, address: g('supplierAddress') || me.address || null, bizType: g('supplierBizType') || me.bizType || null, bizItem: g('supplierBizItem') || me.bizItem || null, email: supplierEmail },
     buyer: { bizNo: g('counterpartBizNo') || run.counterparty.bizNo, name: g('counterpartName') || run.counterparty.name, rep: g('counterpartRepName') || cp?.repName || null, address: g('counterpartAddress') || cp?.address || null, bizType: cp?.bizType ?? null, bizItem: cp?.bizItem ?? null, email: g('counterpartEmail') || run.email.value },
+    ...(run.amend ? { amend: { reason: g('amendReason'), originalApprovalNo: amendCardOriginal(run.amend)?.approvalNo ?? null } } : {}),
   };
 }
 

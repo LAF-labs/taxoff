@@ -609,7 +609,7 @@ export class ReceiptRepo {
   list(profileId: string, from: string, to: string): Receipt[] {
     return this.db
       .prepare(`SELECT r.* FROM receipts r JOIN documents d ON d.id = r.doc_id WHERE d.profile_id = ?
-          AND COALESCE(r.issued_on, substr(d.created_at, 1, 10)) >= ? AND COALESCE(r.issued_on, substr(d.created_at, 1, 10)) <= ? ORDER BY COALESCE(r.issued_on, d.created_at)`)
+          AND COALESCE(r.issued_on, date(d.created_at, '+9 hours')) >= ? AND COALESCE(r.issued_on, date(d.created_at, '+9 hours')) <= ? ORDER BY COALESCE(r.issued_on, d.created_at)`)
       .all(profileId, from, to)
       .map((r) => toReceipt(r as Row));
   }

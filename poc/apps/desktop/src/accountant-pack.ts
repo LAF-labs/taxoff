@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import { APPROVAL_NO_RE } from '@sax/db';
+import { APPROVAL_NO_RE, escapeFormulaText } from '@sax/db';
 import { checkPaperDraft, checkPaperInvoice, type PaperInvoice, type PaperInvoiceDraft } from '@sax/remote';
 import { writePrivateExport } from './private-exports.ts';
 
@@ -15,7 +15,7 @@ interface PackGap {
   total: number | null;
 }
 
-/** 엔진 db.query.bank.packRows 답: 그달 통장(계좌마다 거래와 다 받은 날)과 사장님이 적은 현금 매출 */
+/** 엔진 db.query.bank.packRows 답: 그달 통장(계좌마다 거래와, 그달 1일부터 빈틈없이 받은 마지막 날)과 사장님이 적은 현금 매출 */
 interface PackRows {
   bank: Array<{ bank: string; last4: string; coverTo: string | null; txns: Array<{ at: string; direction: 'in' | 'out'; amount: number; balance: number | null; payer: string | null; memo: string | null }> }>;
   cashSales: Array<{ day: string; amount: number }>;
@@ -48,7 +48,7 @@ interface PackSummary {
   label: string;
   entries: PackEntry[];
   gaps: PackGap[];
-  /** 계좌마다. coverTo는 거래내역을 받은 마지막 날, full이면 그달 끝까지 받았다 */
+  /** 계좌마다. coverTo는 그달 1일부터 빈틈없이 받은 마지막 날, full이면 그달 끝까지 받았다 */
   bank: Array<{ who: string; coverTo: string | null; full: boolean; txns: number }>;
   payroll: { people: number; gross: number } | null;
   cash: { days: number; total: number } | null;
@@ -248,7 +248,7 @@ const SAFE = (s: string) => s.replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').replace(/\s+/
 const ymd = (d: string | null) => (d ? d.replaceAll('-', '') : '날짜모름');
 
 type XCell = string | number | null | undefined;
-const xCell = (v: XCell) => (v === null || v === undefined ? null : typeof v === 'number' ? { value: v, type: Number, format: '#,##0' } : { value: v, type: String });
+const xCell = (v: XCell) => (v === null || v === undefined ? null : typeof v === 'number' ? { value: v, type: Number, format: '#,##0' } : { value: escapeFormulaText(v), type: String });
 /** 시트 하나짜리 엑셀. 첫 줄은 열 이름(굵게)이고 고정한다 */
 const xlsx = async (sheet: string, head: string[], rows: XCell[][]): Promise<Buffer> => {
   const { default: writeXlsxFile } = await import('write-excel-file/node');
@@ -309,18 +309,18 @@ export class AccountantPack {
     const bank: PackSummary['bank'] = [];
     for (const a of rows?.bank ?? []) {
       const who = `${a.bank} ${a.last4}`;
-      const short = !a.coverTo || a.coverTo < end;
-      const coverTo = a.coverTo && a.coverTo >= `${month}-01` ? (a.coverTo < end ? a.coverTo : end) : null;
+      const coverTo = a.coverTo;
+      const short = coverTo !== end;
       bank.push({ who, coverTo, full: !short, txns: a.txns.length });
       if (short) gaps.push({ kind: 'bank_short', who, day: coverTo, total: null });
-      const upTo = short ? (a.coverTo && a.coverTo >= `${month}-01` ? `${Number(a.coverTo.slice(8))}일까지` : '못 받음') : '전부';
+      const upTo = short ? (coverTo ? `${Number(coverTo.slice(8))}일까지` : '못 받음') : '전부';
       if (!a.txns.length) {
         index.push(`통장 ${who}: ${upTo}, 거래 없음`);
         continue;
       }
       const name = `01 통장 거래내역 ${SAFE(who)}.xlsx`;
-      put(name, await xlsx('거래내역', ['거래일시', '적요', '메모', '출금', '입금', '잔액'],
-        a.txns.map((t) => [t.at.replace('T', ' ').slice(0, 19), t.payer ?? '', t.memo ?? '', t.direction === 'out' ? t.amount : null, t.direction === 'in' ? t.amount : null, t.balance])));
+      put(name, await xlsx('거래내역', ['거래일시', '적요', '기재내용', '출금', '입금', '잔액'],
+        a.txns.map((t) => [t.at.replace('T', ' ').slice(0, 19), t.memo ?? '', t.payer ?? '', t.direction === 'out' ? t.amount : null, t.direction === 'in' ? t.amount : null, t.balance])));
       entries.push({ name, kind: 'xlsx', note: count(a.txns.length) });
       index.push(`통장 ${who}: ${upTo}, ${count(a.txns.length)}`);
     }
@@ -349,7 +349,7 @@ export class AccountantPack {
       return n;
     };
     const myBiz = this.ports.businessBizNo?.() ?? null;
-    const src = ((await this.ports.evidence?.(month).catch(() => [])) ?? [])
+    const src = ((await this.ports.evidence?.(month)) ?? [])
       .filter((x) => x.month === month)
       .sort((a, b) => (a.day ?? `${month}-99`).localeCompare(b.day ?? `${month}-99`) || a.docId.localeCompare(b.docId));
     const evidence: PackEvidence[] = [];

@@ -171,7 +171,7 @@ export interface CashFlowResult {
 }
 
 const monthOf = (day: string) => day.slice(0, 7);
-const lastDay = (month: string) => {
+export const lastDay = (month: string) => {
   const [y, m] = month.split('-').map(Number) as [number, number];
   return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
 };
@@ -310,15 +310,20 @@ export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'writtenOn' | '
   return w ? Math.round(paid.reduce((s, v) => s + v.total * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
 }
 
-/** 구간들의 합이 [from, to]를 빈틈없이 덮는가 */
-export function rangesCover(ranges: Array<{ from: string; to: string }>, from: string, to: string): boolean {
+/** [from, to] 안에서 from부터 빈틈없이 덮인 마지막 날. from도 덮이지 않았으면 null */
+export function coveredThrough(ranges: ReadonlyArray<{ from: string; to: string }>, from: string, to: string): string | null {
   let reach = addDays(from, -1);
   for (const r of [...ranges].sort((a, b) => (a.from < b.from ? -1 : 1))) {
     if (r.from > addDays(reach, 1)) break;
     if (r.to > reach) reach = r.to;
-    if (reach >= to) return true;
+    if (reach >= to) return to;
   }
-  return reach >= to;
+  return reach >= from ? reach : null;
+}
+
+/** 구간들의 합이 [from, to]를 빈틈없이 덮는가 */
+export function rangesCover(ranges: ReadonlyArray<{ from: string; to: string }>, from: string, to: string): boolean {
+  return to < from || coveredThrough(ranges, from, to) === to;
 }
 
 const covers = (a: CfAccount, from: string, to: string, today: string) => {
