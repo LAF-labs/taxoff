@@ -19,7 +19,6 @@ export interface DocExpiringPayload {
 export interface BundleReadyPayload {
   month: string;
   halfYear: boolean;
-  missingCount: number;
 }
 export interface PayrollUnconfirmedPayload {
   month: string;
@@ -79,7 +78,7 @@ export function notificationText(n: DaemonNotification): { title: string; body: 
     case 'bundle.ready': {
       const p = n.payload;
       const what = p.halfYear ? `${monthLabel(p.month)}까지 반기` : monthLabel(p.month);
-      return { title: '세무사 꾸러미 준비됨', body: p.missingCount ? `${what} 꾸러미, 빠진 것 ${p.missingCount}개` : `${what} 꾸러미, 다 모였어요` };
+      return { title: '세무사 꾸러미 준비됨', body: `${what} 꾸러미, 미리보고 보내기` };
     }
     case 'payroll.unconfirmed': {
       const p = n.payload;

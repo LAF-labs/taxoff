@@ -105,7 +105,7 @@ export function planNotifications(s: ProfileSnapshot, today: string): Plan {
           profileId: s.profileId,
           dueOn: bp.remindOn,
           title: TITLE_KEY['bundle.ready'],
-          payload: { month: bp.period, halfYear: s.settings.halfYearWithholding, missingCount: Math.min(missing?.emptyItems.length ?? 0, 999) },
+          payload: { month: bp.period, halfYear: s.settings.halfYearWithholding },
           target: { to: 'view', view: 'bundle' },
         },
         defaultWindow(),
