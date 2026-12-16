@@ -33,7 +33,8 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
     const mine = docs.filter((d) => d.docType === def.docType).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? '') || b.createdAt.localeCompare(a.createdAt));
     const r = list.find((x) => x.code === def.code);
     if (!mine.length && !r) return [];
-    const lastOn = mine.find((d) => d.issuedOn && d.issuedOn <= today)?.issuedOn ?? null;
+    const fileOn = mine.find((d) => d.issuedOn && d.issuedOn <= today)?.issuedOn ?? null;
+    const lastOn = [fileOn, r?.issuedOn ?? null].filter((d): d is string => !!d).sort().at(-1) ?? null;
     const dueOn = r ? (lastOn ? addMonths(lastOn, REFRESH_MONTHS) : today) : null;
     return [{
       code: def.code,
@@ -43,7 +44,7 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
       dueOn,
       due: !!dueOn && dueOn <= today,
       failedToday: r?.failedOn === today,
-      failure: r?.failedOn && r.failedOn > (lastOn ?? '') ? (r.failure ?? null) : null,
+      failure: r?.failedOn && r.failedOn > (fileOn ?? '') ? (r.failure ?? null) : null,
     }];
   });
 }
@@ -52,17 +53,22 @@ export function nextToRun(rows: readonly CertRow[]): CertRow | null {
   return rows.filter((s) => s.on && s.due && !s.failedToday).sort((a, b) => a.dueOn!.localeCompare(b.dueOn!))[0] ?? null;
 }
 
-export type RefreshEnd = { ok: true } | { ok: false; failure: string };
+export type RefreshEnd = { ok: true; file: boolean } | { ok: false; failure: string; maybeIssued: boolean };
 
-export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced'>): RefreshEnd | null {
+export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced' | 'result' | 'inDoubt'>): RefreshEnd | null {
   if (r.replaced) return null;
-  if (r.status === 'done') return { ok: true };
-  if (r.status === 'attention' || r.status === 'stopped') return { ok: false, failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped' };
+  if (r.status === 'done') return { ok: true, file: !r.result?.noFile };
+  if (r.status === 'attention' || r.status === 'stopped') return { ok: false, failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped', maybeIssued: r.inDoubt === true };
   return null;
 }
 
 export const refreshEndKey = (r: Pick<RunView, 'status' | 'inDoubt'>): string => `${r.status}:${r.inDoubt === true}`;
 
 export function settleRefresh(list: readonly DocRefresh[], code: string, end: RefreshEnd, today: string): DocRefresh[] {
-  return list.map((x) => (x.code !== code ? x : end.ok ? { code, purpose: x.purpose, submitTo: x.submitTo } : { ...x, failedOn: today, failure: end.failure }));
+  const issued = end.ok ? !end.file : end.maybeIssued;
+  return list.map((x) => {
+    if (x.code !== code) return x;
+    const kept = issued ? { issuedOn: today } : x.issuedOn ? { issuedOn: x.issuedOn } : {};
+    return end.ok ? { code, purpose: x.purpose, submitTo: x.submitTo, ...kept } : { ...x, ...kept, failedOn: today, failure: end.failure };
+  });
 }

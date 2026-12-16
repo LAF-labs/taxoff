@@ -13,7 +13,6 @@ const addMonth = (m, n) => {
   return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
 };
 const ERR = {
-  pack_missing: '꾸러미를 다시 만들었어요. 한 번 더 눌러 주세요.',
   gesture_required: GESTURE_TEXT,
   bad_format: '사진이나 PDF만 넣을 수 있어요.',
   format_mismatch: '사진이나 PDF만 넣을 수 있어요.',
@@ -69,9 +68,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       const r = await call(method, { month });
       if (method === 'pack.share' && r?.via === 'folder') toast('파일을 보여 드렸어요. 메일에 붙여 보내 주세요.');
     } catch (e) {
-      const c = errText(e);
-      if (c === 'pack_missing') await make(month);
-      toast(ERR[c] ?? '열지 못했어요. 다시 눌러 주세요.');
+      toast(ERR[errText(e)] ?? '열지 못했어요. 다시 눌러 주세요.');
     }
   }
 
@@ -103,7 +100,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       direction: x.direction,
       day: x.day ?? '',
       name: x.name ?? '',
-      supply: x.supply ?? (x.kind === 'receipt' ? null : x.amount),
+      supply: x.supply ?? (x.kind === 'invoice' ? x.amount : x.kind === 'tax_invoice' && x.amount !== null && x.vat !== null ? x.amount - x.vat : null),
       vat: x.kind === 'invoice' ? 0 : x.vat,
       amount: x.amount,
       parties: { supplier: x.supplier, buyer: x.buyer },

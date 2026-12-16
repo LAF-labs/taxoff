@@ -4,7 +4,7 @@ import { REPORT_PLAYBOOK, ReportSync, type ReportSyncPorts } from '../apps/deskt
 
 type RunEv = { type?: string; runId?: string; status?: string; code?: string };
 
-function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_auth' | 'not_ready'; busy?: boolean; beginFails?: string } = {}) {
+function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_auth' | 'not_ready' | 'setup'; busy?: boolean; beginFails?: string; handoff?: string } = {}) {
   const calls: Array<[string, Record<string, unknown>]> = [];
   const listeners = new Set<(e: RunEv) => void>();
   const logs: Array<Record<string, unknown>> = [];
@@ -13,7 +13,8 @@ function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_
     rpc: async (m, p) => {
       calls.push([m, p]);
       if (m === 'db.query.bank.hometaxPlan') return p.firstUnlock || o.due ? { due: true, steps: [{ kind: 'sale_invoice', from: '2026-11-01', to: '2026-11-24' }] } : { due: false, steps: [] };
-      if (m === 'run.startReport') setTimeout(() => listeners.forEach((l) => l({ type: 'end', runId: String(p.runId), status: o.status ?? 'success' })), 0);
+      if (m === 'run.startReport') setTimeout(() => listeners.forEach((l) => l(o.handoff ? { type: 'handoff', runId: String(p.runId), code: o.handoff } : { type: 'end', runId: String(p.runId), status: o.status ?? 'success' })), 0);
+      if (m === 'run.stop') setTimeout(() => listeners.forEach((l) => l({ type: 'end', runId: String(p.runId), status: 'stopped' })), 0);
       return {};
     },
     control: async (m, p) => {
@@ -68,7 +69,8 @@ describe('월 리포트 자동 받기 예약(PC, ADR-068 결정 6)', () => {
   });
 
   it('사람 없이 로그인할 수 없거나 다른 실행이 돌면 묻지도 않는다. 한 번에 하나만', async () => {
-    assert.equal(await harness({ login: 'not_ready' }).sync.screenOpened(), 'cant_login');
+    assert.equal(await harness({ login: 'not_ready' }).sync.screenOpened(), 'failed');
+    assert.equal(await harness({ login: 'setup' }).sync.start('human'), 'setup');
     const busy = harness({ busy: true });
     assert.equal(await busy.sync.screenOpened(), 'busy');
     assert.equal(busy.calls.length, 0);
@@ -84,5 +86,13 @@ describe('월 리포트 자동 받기 예약(PC, ADR-068 결정 6)', () => {
     assert.deepEqual(late.calls.map(([m]) => m), ['db.query.bank.hometaxPlan', 'run.begin', 'run.end']);
     assert.equal(late.logs.at(-1)!.code, 'unlock_expired');
     assert.equal(await harness({ status: 'failed' }).sync.screenOpened(), 'failed');
+  });
+
+  it('홈택스가 사람을 부르며 멈추면 이유대로 돌려준다: 비밀번호 틀림·여러 번 틀림은 따로, 나머지는 failed(비밀번호를 기억해 둔 사람에게 "기억해 두면" 하지 않는다)', async () => {
+    assert.equal(await harness({ handoff: 'sign.password_wrong' }).sync.start('human'), 'password_wrong');
+    assert.equal(await harness({ handoff: 'sign.password_retry_limit' }).sync.start('human'), 'password_locked');
+    const other = harness({ handoff: 'login.notice' });
+    assert.equal(await other.sync.start('human'), 'failed');
+    assert.equal(other.logs.at(-1)!.code, 'login.notice');
   });
 });

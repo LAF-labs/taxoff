@@ -155,12 +155,14 @@ export class DocumentService {
     if (!business) throw new ValidationError('profile_required');
     const none: Field = { value: null, reason: 'not_applicable' };
     const issuer = isGov24Doc(docType) ? '정부24' : '국세청 홈택스';
+    const rule = DOC_TYPES.includes(docType as DocType) ? VALIDITY_RULES[docType as DocType] : null;
+    const expiresAt = rule ? addDays(today, rule.days - 1) : null;
     const stored: StoredMeta = {
       v: 1,
       extractor: 'run_artifact',
       kind: 'unknown',
       fields: { issuedOn: { value: today, reason: null }, validUntil: none, issuer: { value: issuer, reason: null }, docNo: none, subjectBizNo: business.bizNo && !isGov24Doc(docType) ? { value: business.bizNo, reason: null } : none },
-      expiry: { source: null, needsUser: false, reasons: [] },
+      expiry: { source: expiresAt ? 'rule' : null, needsUser: false, reasons: [] },
       text: { pages: 0, totalPages: 0, hasTextLayer: false, scanned: false, ocrConfidence: null, source: 'text' },
       subjectMismatch: false,
       confirmedAt: today,
@@ -168,7 +170,7 @@ export class DocumentService {
     const file = await this.writeFile(bytes, docType, today);
     try {
       const row = this.repo.insert({
-        id: randomUUID(), profileId: business.id, docType, displayName: DISPLAY[docType], issuedAt: today, expiresAt: null, issuer,
+        id: randomUUID(), profileId: business.id, docType, displayName: DISPLAY[docType], issuedAt: today, expiresAt, issuer,
         path: file, bytes: bytes.length, sha256, meta: stored as unknown as Record<string, unknown>, runId: o.runId,
       });
       return this.view(row, today);

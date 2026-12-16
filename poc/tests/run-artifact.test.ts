@@ -83,6 +83,7 @@ describe('VaultPdfPort.store(artifact)', () => {
       const open = t.mock.method(fs, 'open');
       const doc = await data.documents.importRunArtifact(PDF, { runId: 'cert-run', docType: 'national_tax_cert' });
       assert.deepEqual((await data.documents.read(doc.id)).bytes, PDF);
+      assert.deepEqual([doc.daysLeft, doc.expirySource, doc.needsUser], [29, 'rule', false], '납세증명서는 발급일부터 30일(추정)');
       assert.equal(open.mock.calls.some(({ arguments: [file, flags] }) => file === path.join(dir, 'vault') && flags === 'r'), process.platform !== 'win32');
     } finally {
       db.close();
@@ -210,6 +211,7 @@ describe('IR 실행 + save_pdf 포트(가짜 H-01 페이지)', () => {
     const docs = data.documents.list().filter((d) => d.docType === 'tax_invoice');
     assert.equal(docs.length, 1);
     assert.equal((db.prepare('SELECT run_id FROM documents WHERE id = ?').get(docs[0]!.id) as { run_id: string }).run_id, 'pdf-1');
+    assert.equal(end.documentId, docs[0]!.id, '끝 알림이 보관한 문서를 알린다');
     assert.deepEqual(await fs.readdir(staging), [], 'staging을 비운다');
   });
 
@@ -225,6 +227,7 @@ describe('IR 실행 + save_pdf 포트(가짜 H-01 페이지)', () => {
       const h = runHistory(db, cipher).find((r) => r.runId === `pdffail-${name}`)!;
       assert.equal(h.ledger, 'committed', name);
       assert.equal(h.documentId, null, name);
+      assert.equal(end.documentId, undefined, name);
       assert.ok(Date.now() - t0 < 30_000, `${name}: 상한 안에 끝난다`);
       console.log(`  ${name}: end code ${end.code}`);
     }

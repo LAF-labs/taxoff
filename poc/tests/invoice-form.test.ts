@@ -79,6 +79,17 @@ describe('앱이 만드는 세금계산서 PDF: 양식 값', () => {
     assert.ok(html.includes('20261123-41000012-00000123'));
   });
 
+  it('수정세금계산서 실행으로 만든 PDF도 수정세금계산서 양식이다(홈택스 비고에 당초 승인번호가 있으면 두 번 쓰지 않는다)', () => {
+    const original = { approvalNo: '202611014100001200000001' };
+    const amend = { originals: [original], pick: 0 } as never;
+    const rb = new Map([['supplyAmount', '-3000000'], ['taxAmount', '-300000'], ['amendReason', '계약의 해제'], ['remark', '당초 작성일자 (20261101), 당초 승인번호 (202611014100001200000001)']]);
+    const html = invoiceFormHtml(formFromRun({ ...run, amend, result: { approvalNo: '202612104100001200000002' } }, rb, me, null)!);
+    for (const k of ['수정전자세금계산서', '>계약의 해제<', '당초 작성일자 (20261101), 당초 승인번호 (202611014100001200000001)']) assert.ok(html.includes(k), k);
+    assert.equal(html.split('202611014100001200000001').length + html.split('20261101-41000012-00000001').length, 3);
+    const bare = invoiceFormHtml(formFromRun({ ...run, amend, result: { approvalNo: '202612104100001200000002' } }, undefined, me, null)!);
+    assert.ok(bare.includes('수정전자세금계산서') && bare.includes('당초 승인번호 20261101-41000012-00000001'));
+  });
+
   it('수정세금계산서(ADR-058): 제목, 수정사유, 비고의 당초 승인번호, 음수 금액', () => {
     const html = invoiceFormHtml(form({ amend: { reason: '계약의 해제', originalApprovalNo: '202611014100001200000001' }, items: [{ name: '컨설팅', supply: -3_000_000, tax: -300_000 }] }));
     for (const k of ['수정전자세금계산서', '>계약의 해제<', '당초 승인번호 20261101-41000012-00000001', '-3,300,000']) assert.ok(html.includes(k), k);

@@ -161,7 +161,7 @@ export interface PdfSaverOptions {
   send: <T = Json>(method: string, params: Json, sessionId?: string) => Promise<T>;
   exposed: (targetId: string) => TargetState | undefined;
   /** 노출된 targetId가 연 팝업 중 노출된 것(먼저 연 것부터). pdf.original이 뷰어 창을 찾는다. */
-  popupsOf?: (openerId: string) => TargetState[];
+  popups?: () => TargetState[];
   viewerWaitMs?: number;
   scrub?: (t: TargetState) => Promise<boolean>;
   emit: (name: 'download.completed' | 'download.failed', data: Record<string, unknown>) => void;
@@ -258,7 +258,7 @@ export class PdfSaver {
       const until = Date.now() + waitMs;
       let v: TargetState | undefined;
       for (;;) {
-        v = (this.o.popupsOf?.(p.targetId) ?? []).filter((t) => isOriginalViewer(t.url) || isPrintedViewer(t.url)).at(-1);
+        v = this.viewers().filter((t) => t.openerId === p.targetId).at(-1);
         if (v || Date.now() >= until || this.closed) break;
         await new Promise((r) => setTimeout(r, 200));
       }
@@ -291,6 +291,16 @@ export class PdfSaver {
       this.printing = false;
       this.sweepStaging();
     }
+  }
+
+  /** 실행이 시작될 때 남아 있는 원본 서류 뷰어는 앞 실행의 것이다. 이번 실행이 그 창의 서류를 받지 않게 닫는다. */
+  async closeViewers(): Promise<void> {
+    if (this.printing) return;
+    for (const v of this.viewers()) await this.o.send('Target.closeTarget', { targetId: v.targetId }).catch(() => {});
+  }
+
+  private viewers(): TargetState[] {
+    return (this.o.popups?.() ?? []).filter((t) => isOriginalViewer(t.url) || isPrintedViewer(t.url));
   }
 
   private async printViewer(v: TargetState, until: number): Promise<PdfPrintResult> {

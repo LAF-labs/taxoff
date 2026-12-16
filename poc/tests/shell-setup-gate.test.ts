@@ -62,10 +62,10 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.match(src, /const chromeReady = opts\.chromeReady \?\? \(\(\) => (?:embedded \|\| )?findInstalledChrome\(\) !== null\);/);
     assert.match(src, /new ShellRuns\(host, \{ [^}]*chromeReady, /);
     assert.match(src, /profile === 'business' && !chromeReady\(\) \? \[\{ id: 'chrome', label: SETUP_LABEL\.chrome, view: 'chrome' as const \}\]/);
-    assert.match(src, /const needsChrome = !chromeReady\(\);/);
-    assert.match(src, /const missing: SetupItem\[\] = \[\.\.\.setupMissing\(profiles\(\)\.business\), \.\.\.\(needsChrome \? \(\['chrome'\] as const\) : \[\]\), \.\.\.\(needsSecurity \? \(\['security'\] as const\) : \[\]\)\];/);
+    assert.match(src, /const setupNeeds = \(\): SetupItem\[\] => \[\.\.\.setupMissing\(profiles\(\)\.business\), \.\.\.\(chromeReady\(\) \? \[\] : \(\['chrome'\] as const\)\), \.\.\.\(securityMissing\(\) \? \(\['security'\] as const\) : \[\]\)\];/);
+    assert.match(src, /const setupBlocked = \(\) => setupNeeds\(\)\.length > 0;/);
     assert.match(src, /const securityMissing = \(\) => profile === 'business' && profiles\(\)\.business\.auth === SIGN_LABEL\.cert && securityBlocks\(securityNow\(\)\);/);
-    assert.match(src, /const needsSecurity = securityMissing\(\);/);
+    assert.match(src.slice(src.indexOf('const setupGate = '), src.indexOf('const bankAutoH')), /const missing = setupNeeds\(\);/);
     const check = src.slice(src.indexOf("'chrome.check': async"), src.indexOf("'onboarding.reopen': async"));
     assert.ok(check.includes('const ready = chromeReady();') && check.includes('pushBoard();') && !/host\.|needGesture|openExternal/.test(check), check);
     const shell = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');

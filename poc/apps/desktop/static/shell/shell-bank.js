@@ -1459,10 +1459,17 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return box;
   }
 
+  async function addFile() {
+    s.connect = false;
+    if (!s.data) await load();
+    if (s.data?.accounts?.length) return pickStatement();
+    goAccounts();
+  }
+
   function show({ cp = null, filter = null } = {}) {
     Object.assign(s, { tab: 'unpaid', side: 'recv', filter: filter ?? 'open', cp, cpAll: false, q: '', sel: null, detail: null, form: null }, cp || filter ? { view: 'list' } : {});
     rerender();
   }
 
-  return { load, view, cpSection, ledgerChanged: () => cpFresh.clear(), show, state: s, icon };
+  return { load, view, cpSection, ledgerChanged: () => cpFresh.clear(), show, addFile, state: s, icon };
 }

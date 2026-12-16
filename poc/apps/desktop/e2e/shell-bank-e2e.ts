@@ -62,11 +62,13 @@ async function flow() {
 
   await click('[data-view="bank"]');
   check('레일 "받을 돈" → D-09', await until('bank view', async () => (await count('section[data-view="bank"]')) === 1));
-  await until('tabs', async () => (await count('[data-bank-tab="accounts"]')) === 1);
-  await click('[data-bank-tab="accounts"]');
-  await until('accounts', async () => (await count('[data-act="bank-account-add"]')) === 1);
-  await click('[data-act="bank-account-add"]');
-  check('처음 계좌 추가 때 동의 카드', await until('consent', async () => (await count('[data-bank-consent]')) === 1));
+  check('처음 받을 돈: 홈택스 자료 전 빈 화면', await until('empty', async () => (await count('[data-bank-empty="unfetched"]')) === 1));
+  await click('[data-act="bank-go-accounts"]');
+  await until('auto consent', async () => (await count('[data-bank-auto="consent"]')) === 1);
+  await js(`[...document.querySelectorAll('[data-bank-auto="consent"] button')].find((b) => b.textContent === '그만두기').click()`);
+  await until('auto idle', async () => (await count('[data-bank-file]')) === 1);
+  await click('[data-bank-file]');
+  check('은행 연결 대신 거래내역 파일 → 계좌 추가 동의 카드', await until('consent', async () => (await count('article[data-bank-consent]')) === 1 && (await count('[data-bank-auto]')) === 0));
   await click('[data-act="bank-consent"]');
   await until('account form', async () => (await count('[data-bank-account-form]')) === 1);
   await setValue('[data-bank-account-form] [data-field="number"]', '999-88-7776665');
@@ -80,8 +82,8 @@ async function flow() {
   gesture();
   await sleep(30);
   await click('[data-act="bank-invoices"]');
-  await click('[data-view="bank"] .pg-back').catch(() => {});
-  check('발급목록만 있고 거래내역이 없으면 2건 모두 "입금 확인 전"(못 받음이라고 하지 않는다)', await until('unknown', async () => (await count('.bank-items [data-bank-row][data-bank-status="unknown"]')) === 2 && (await text('.bank-items [data-bank-row]')).split('입금 확인 전').length === 3), await text('.bank-items [data-bank-row]'));
+  await click('[data-view="bank"] .pg-back');
+  check('발급목록만 있고 거래내역이 없으면 2건 모두 "입금 확인 전"(못 받음이라고 하지 않는다)', await until('unknown', async () => (await count('.bank-items [data-bank-row][data-bank-status="unknown"]')) === 2 && (await text('.bank-items .pg-group b')) === '입금 확인 전' && (await text('.pg-hero')).includes('2건, 입금 확인 전') && !(await text('.pg-hero')).includes('남았어요')), await text('[data-view="bank"]'));
   await shot('01-unknown-status');
 
   queue.push(enc(`<html><head><meta charset="utf-8"></head><body><table><tr><td>계좌번호 : 999-88-7776665</td></tr><tr><th>거래일시</th><th>적요</th><th>기재내용</th><th>찾으신금액</th><th>맡기신금액</th><th>잔액</th></tr>
@@ -92,34 +94,41 @@ async function flow() {
 <tr><td>${daysAgo(6).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>모르는분</td><td>0</td><td>50,000</td><td>6,450,777</td></tr></table></body></html>`));
   gesture();
   await sleep(30);
+  await click('[data-act="bank-file-menu"]');
   await click('[data-act="bank-statement"]');
   check('거래내역 미리보기(열 자동 인식, 입금 4줄)', await until('preview', async () => (await text('[data-bank-preview] h2')).includes('입금 4줄')));
   await click('[data-act="bank-commit"]');
-  check('넣기 → 확인할 입금 탭', await until('review', async () => (await count('[data-bank-txn]')) >= 3));
+  const review = async () => text('[data-bank-review] [data-bank-match]');
+  check('넣기 → 맞춰 볼 입금 2건(a 후보 하나, 모르는분)', await until('review', async () => (await count('[data-bank-review] [data-bank-match]')) === 2 && (await review()).includes(a.name) && (await review()).includes('모르는분')), await review());
+  check('이름과 금액이 같은 b 입금은 앱이 맞춘다', !(await review()).includes(b.name) && (await text('[data-bank-tab="received"]')).includes('1'));
+  check('이자 입금은 묻지 않는다', !(await review()).includes('이자'));
   await click('[data-bank-tab="unpaid"]');
-  check('새 거래내역을 넣으면 "못 받음"으로 바뀐다', await until('unpaid', async () => (await count('.bank-items [data-bank-row][data-bank-status="unpaid"]')) === 2), await text('.bank-items [data-bank-row]'));
+  check('새 거래내역을 넣으면 a 건은 "못 받음"으로 바뀐다', await until('unpaid', async () => (await count('.bank-items [data-bank-row][data-bank-status="unpaid"]')) === 1 && (await count('.bank-items [data-bank-status="unknown"]')) === 0 && (await text('.bank-items [data-bank-row]')).includes(a.name)), await text('.bank-items'));
   await click('[data-bank-tab="review"]');
 
-  const candText = await text('[data-bank-txn]');
-  check('김철수 입금의 후보는 a 건(처음 보는 이름)', candText.includes(a.name) && (await count('[data-bank-txn] [title*="처음 보는 이름"]')) >= 1, candText.slice(0, 300));
-  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('김철수')).querySelector('[data-act="bank-accept"]').click()`);
+  await until('review list', async () => (await count('[data-bank-review]')) === 1);
+  await js(`[...document.querySelectorAll('[data-bank-review] [data-bank-match]')].find((e) => e.textContent.includes(${JSON.stringify(a.name)})).click()`);
+  await until('cands', async () => (await count('[data-bank-txn] [data-bank-cands]')) === 1);
+  const candText = await text('[data-bank-txn] [data-bank-cands]');
+  check('김철수 입금의 후보는 a 건', (await text('[data-bank-txn] .bank-pane-name')) === '김철수' && candText.includes(a.name) && !candText.includes(b.name), candText.slice(0, 300));
+  await click('[data-bank-txn] [data-act="bank-accept"]');
   check('[맞아요] → 별칭 제안', await until('offer', async () => (await text('[data-bank-offer]')).includes('김철수')));
   check('[맞아요] 뒤 되돌리기 띠', (await count('[data-bank-undo]')) === 1);
   await click('[data-act="bank-alias-remember"]');
   await until('offer gone', async () => (await count('[data-bank-offer]')) === 0);
-  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('110만원')).querySelector('[data-act="bank-accept"]').click()`);
-  await until('b accepted', async () => !(await text('[data-bank-txn]')).includes('110만원'));
-  check('이자 입금은 묻지 않는다', !(await text('[data-bank-txn]')).includes('이자'));
-  await js(`[...document.querySelectorAll('[data-bank-txn]')].find((e) => e.textContent.includes('모르는분')).querySelector('[data-act="bank-ignore"]').click()`);
-  check('[상관없음] 뒤 확인할 입금이 비었다', await until('review empty', async () => (await count('[data-bank-txn]')) === 0));
+  await until('one left', async () => (await count('[data-bank-review] [data-bank-match]')) === 1);
+  await js(`[...document.querySelectorAll('[data-bank-review] [data-bank-match]')].find((e) => e.textContent.includes('모르는분')).click()`);
+  await until('ignore btn', async () => (await count('[data-bank-txn] [data-act="bank-ignore"]')) === 1);
+  await click('[data-bank-txn] [data-act="bank-ignore"]');
+  check('[상관없음] 뒤 맞춰 볼 입금이 비었다', await until('review empty', async () => (await count('[data-bank-review] [data-bank-match]')) === 0 && (await count('[data-bank-tab="review"]')) === 0));
 
   await click('[data-bank-tab="received"]');
-  check('받은 돈 2건', await until('received', async () => (await count('[data-bank-row]')) === 2));
-  await js(`[...document.querySelectorAll('[data-bank-row]')].find((e) => e.textContent.includes(${JSON.stringify(b.name)})).click()`);
-  await until('detail', async () => (await count('[data-act="bank-detach"]')) === 1);
+  check('받은 돈 2건', await until('received', async () => (await count('.pg-list [data-bank-row]')) === 2), await text('.pg-list'));
+  await js(`[...document.querySelectorAll('.pg-list [data-bank-row]')].find((e) => e.textContent.includes(${JSON.stringify(b.name)})).click()`);
+  await until('detail', async () => (await count('[data-bank-detail] [data-act="bank-detach"]')) === 1);
   S!.win.setContentSize(1280, 860);
   await sleep(150);
-  const hits = await js<Array<{ row: string; hit: string | null }>>(`[...document.querySelectorAll('[data-view="bank"] [data-bank-row]')].map((r) => {
+  const hits = await js<Array<{ row: string; hit: string | null }>>(`[...document.querySelectorAll('[data-view="bank"] .pg-list [data-bank-row]')].map((r) => {
     r.scrollIntoView({ block: 'nearest' });
     const b = r.getBoundingClientRect();
     const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -128,23 +137,25 @@ async function flow() {
   })`);
   check('상세를 열어도 목록 줄이 모두 보인다(줄 가운데 점이 그 줄)', hits.length >= 2 && hits.every((x) => x.hit === x.row), hits);
   await shot('02-detail-1280x860');
-  await click('[data-act="bank-detach"]');
+  await click('[data-bank-detail] [data-act="bank-detach"]');
   await click('[data-view="bank"] .pg-back');
-  check('[연결 끊기] → b 건이 못 받은 돈으로', await until('detached', async () => (await text('[data-bank-row]')).includes(b.name)));
+  check('[연결 끊기] → b 건이 못 받은 돈으로', await until('detached', async () => (await text('.bank-items')).includes(b.name)), await text('.bank-items'));
   await click('[data-act="bank-undo"]');
-  check('[되돌리기] → 다시 받은 돈', await until('undone', async () => !(await text('[data-bank-row]')).includes(b.name)));
+  check('[되돌리기] → 다시 받은 돈', await until('undone', async () => !(await text('.bank-items')).includes(b.name)), await text('.bank-items'));
 
   queue.push(enc(`작성일자,승인번호,공급받는자사업자등록번호,상호,합계금액\n${daysAgo(40)},${ap(3)},${a.bizNo},${a.name},"550,000"\n`));
   gesture();
   await sleep(30);
+  await click('[data-act="bank-file-menu"]');
   await click('[data-act="bank-invoices"]');
-  await until('third', async () => (await text('[data-bank-row]')).includes('55만원'));
-  await js(`[...document.querySelectorAll('[data-bank-row]')].find((e) => e.textContent.includes('55만원')).click()`);
-  await until('mark btn', async () => (await count('[data-act="bank-mark"]')) === 1);
+  await until('third', async () => (await text('.bank-items [data-bank-cust]')).includes('55만원'));
+  await js(`[...document.querySelectorAll('.bank-items [data-bank-cust]')].find((e) => e.textContent.includes(${JSON.stringify(a.name)})).click()`);
+  await until('mark btn', async () => (await count('[data-bank-detail] [data-act="bank-mark"]')) === 1 && (await text('[data-bank-detail] .bank-pane-amt')) === '550,000원');
   await click('[data-act="bank-mark"]');
   await click('[data-act="bank-mark-save"]');
+  await until('marked', async () => (await count('.bank-items [data-bank-cust]')) === 0);
   await click('[data-bank-tab="received"]');
-  check('[받았어요] → 직접 받음(현금)', await until('cash', async () => (await text('[data-bank-row]')).includes('직접 받음(현금)')));
+  check('[받았어요] → 직접 받음(현금)', await until('cash', async () => (await text('.pg-list [data-bank-row]')).includes('직접 받음(현금)')), await text('.pg-list'));
 
   await click('[data-view="cps"]');
   await until('cps', async () => (await count('[data-cp-row]')) > 0);

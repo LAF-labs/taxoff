@@ -370,7 +370,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
-  const setupBlocked = () => setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing();
+  const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
+  const setupBlocked = () => setupNeeds().length > 0;
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
@@ -1962,9 +1963,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setupGate = (parsed: Parsed) => {
     if (profile !== 'business') return null;
     if (!(parsed.intent === 'invoice' || parsed.intent === 'cert' || answersPending(parsed, runs))) return null;
-    const needsChrome = !chromeReady();
-    const needsSecurity = securityMissing();
-    const missing: SetupItem[] = [...setupMissing(profiles().business), ...(needsChrome ? (['chrome'] as const) : []), ...(needsSecurity ? (['security'] as const) : [])];
+    const missing = setupNeeds();
     if (!missing.length) return null;
     runs.pending.asked = null;
     return { kind: 'setup' as const, text: setupText(parsed.intent === 'cert' ? 'cert' : 'invoice', missing), missing: missing.map((id) => ({ id, label: SETUP_LABEL[id] })) };
@@ -1991,18 +1990,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     businessBizNo: () => (businessId ? profiles().business.bizNo || null : null),
     evidence: async (month) => {
       if (!businessId) return [];
-      // 확정한 것은 확정한 날의 달 목록에, 확정 전 것은 받은 날의 달 목록에 나온다. 그달부터 이번 달까지 모두 본다(달 넘기기는 12달 안)
       const out: PackEvidenceSource[] = [];
       const seen = new Set<string>();
       const myBiz = profiles().business.bizNo || null;
       const last = kstToday(Date.now()).slice(0, 7);
-      for (let mm = month, n = 0; mm <= last && n < 13; mm = nextMonth(mm), n++) {
+      for (let mm = shiftMonth(month, -1), n = 0; mm <= last && n < 14; mm = shiftMonth(mm, 1), n++) {
         const r = (await host.rpc('db.query.receipt.list', { profileId: businessId, month: mm })) as { receipts: PackReceiptRow[] };
         for (const x of r.receipts) {
           if (seen.has(x.docId)) continue;
           seen.add(x.docId);
           const e = packEvidence(x, myBiz, mm);
-          if (e.month === month) out.push({ ...e, doc: await docBytes(x.docId).catch(() => null) });
+          if (e.month === month) out.push({ ...e, doc: await docBytes(x.docId) });
         }
       }
       return out;
@@ -2013,7 +2011,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!isPackMonth(m)) throw new Error('bad_request');
     return m;
   };
-  const nextMonth = (m: string) => (m.endsWith('-12') ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 5)}${String(Number(m.slice(5)) + 1).padStart(2, '0')}`);
+  const shiftMonth = (m: string, d: number) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + d, 1)).toISOString().slice(0, 7);
   const paperSandbox = { raster: (b: Uint8Array, k: 'image' | 'pdf') => paperRasterInSandbox(b, k), words: (b: Uint8Array, k: 'image' | 'pdf') => paperWordsInSandbox(b, k) };
   const packProfile = () => businessId ?? (() => {
     throw new Error('profile_required');
@@ -2027,11 +2025,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     read: async (id) => (await docBytes(id)).bytes,
     log: (n, d) => log.event(n, d),
   });
-  const packZip = async (m: unknown) => {
-    const f = pack.zipPath(packMonth(m));
-    if (!(await fs.stat(f).then((x) => x.isFile(), () => false))) throw new Error('pack_missing');
-    return f;
-  };
+  const packZip = async (m: unknown) => pack.zipPath((await pack.make(packMonth(m))).month);
 
   // 수정세금계산서가 끝나면 당초분 줄의 상태(취소됨, 고침, 줄임)와 수정분 줄이 바뀐다. 발급 기록을 다시 읽어 보낸다(ADR-058 결정 7).
   const amendDone = new Set<string>();
@@ -2236,8 +2230,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const name = (await businessRow())?.certName ?? null;
     return { all, mine: name ? all.filter((c) => certNames.get(c.id) === name) : all };
   };
-  const certLogin = async (): Promise<'ready' | 'not_ready' | 'no_password' | 'cert_expired'> => {
-    if (fixture || profile !== 'business' || profiles().business.auth !== SIGN_LABEL.cert || setupMissing(profiles().business).length > 0 || !chromeReady() || securityMissing()) return 'not_ready';
+  const certLogin = async (): Promise<'ready' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
+    if (profile !== 'business') return 'not_ready';
+    if (setupBlocked()) return 'setup';
+    if (fixture || profiles().business.auth !== SIGN_LABEL.cert) return 'not_ready';
     const { mine } = await myCerts();
     if (mine.length > 0 && mine.every((c) => c.why === 'expired')) return 'cert_expired';
     return (await certMemory.has()) ? 'ready' : 'no_password';
@@ -2261,9 +2257,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
     // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
     login: async () => {
-      if (fixture || profile !== 'business') return 'not_ready';
-      if (profiles().business.auth === SIGN_LABEL.simple_auth) return 'simple_auth';
-      return certLogin();
+      if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
+      if (profile !== 'business') return 'not_ready';
+      if (setupBlocked()) return 'setup';
+      return fixture ? 'not_ready' : 'simple_auth';
     },
     busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
@@ -2320,7 +2317,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) });
         if (runs.get(run.id)?.status !== 'draft') return;
         refreshEnded.set(run.id, 'stopped:false');
-        endRefresh(def.code, { ok: false, failure: 'stopped' });
+        endRefresh(def.code, { ok: false, failure: 'stopped', maybeIssued: false });
         await runs.stop(run.id).catch(() => {});
       });
     } catch (e) {
@@ -2449,7 +2446,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           const run = runs.get(x.runId);
           return run ? [{ type: 'card', run }] : [];
         });
-        const missing: SetupItem[] = r.setup ? [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])] : [];
+        const missing = r.setup ? setupNeeds() : [];
         return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
       }
       if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
@@ -3052,7 +3049,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportSync': async () => {
       needGesture(3_000);
       if (warm) await stopWarm();
-      return { result: await reportSync!.start('human') };
+      const result = await reportSync!.start('human');
+      return result === 'setup' ? { result, setup: setupNeeds() } : { result };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),
     'bank.reportCert': async () => {

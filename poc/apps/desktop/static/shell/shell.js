@@ -1891,7 +1891,8 @@ async function checkUnsure(x) {
   if (state.docChecking) return;
   state.docChecking = true;
   render();
-  const result = await call('bank.reportSync', {}).then((r) => r?.result ?? 'failed', () => 'failed');
+  const r = await call('bank.reportSync', {}).catch(() => null);
+  const result = r?.result ?? 'failed';
   state.issued = await call('issued.list').then((rows) => (Array.isArray(rows) ? rows : state.issued), () => state.issued);
   state.docChecking = false;
   const kind = (state.issued ?? []).find((r) => r.runId === x.runId)?.kind;
@@ -1899,6 +1900,7 @@ async function checkUnsure(x) {
   if (kind === 'not_issued') toast(`${what} 발급되지 않았어요. 필요하면 다시 발급해 주세요.`);
   else if (kind === 'issued') toast(`${what} 발급된 것으로 확인했어요.`);
   else if (result === 'done' || result === 'not_due') toast('아직 확인하지 못했어요. 앱이 계속 확인할게요.');
+  else if (result === 'setup') void reopenSetup(r.setup[0]);
   else toast(SYNC_ERR[result] ?? SYNC_ERR.failed);
   if (state.view === 'docs') render();
 }
@@ -2460,7 +2462,7 @@ const devices = createDevices({
   pairRow: () => (state.account?.pairable === false ? null : pairRow()),
   signOut,
 });
-const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
+const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => (void bankUi.addFile(), void go('bank')), openBank: () => void go('bank') });
 
 async function loadCertMemory() {
   try {
@@ -2914,7 +2916,7 @@ const laterView = (v) => () => {
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop } });
 const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text) });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item) });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {

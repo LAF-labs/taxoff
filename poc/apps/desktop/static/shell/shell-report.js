@@ -51,9 +51,12 @@ export const SYNC_ERR = {
   failed: '홈택스 자료를 받지 못했어요. 다시 눌러 주세요.',
   stopped: '홈택스 자료를 받지 못했어요. 다시 눌러 주세요.',
   busy: '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
-  cant_login: '공동인증서 비밀번호를 기억해 두면 받을 수 있어요.',
+  no_password: '공동인증서 비밀번호를 기억해 두면 받을 수 있어요.',
+  password_wrong: '공동인증서 비밀번호를 기억해 두면 받을 수 있어요.',
+  password_locked: '비밀번호가 여러 번 틀렸어요. 인증서가 잠기지 않게 멈췄어요. 홈택스에서 직접 확인해 주세요.',
+  cert_expired: '공동인증서 기간이 끝났어요.',
 };
-const CERT_PROBLEM = { no_password: 'missing', cert_expired: 'expired' };
+const CERT_PROBLEM = { no_password: 'missing', password_wrong: 'wrong', cert_expired: 'expired' };
 export const neverFetched = (d) => d.notes.some((n) => n.kind === 'hometax_stale' && !n.lastAt);
 const CERT_WRONG = '비밀번호가 맞지 않아요. 다시 넣어 주세요.';
 
@@ -149,7 +152,7 @@ const svg = (tag, attrs, ...kids) => {
 };
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
 
-export function createReportScreen({ call, toast, rerender, errText, goBank, goChat }) {
+export function createReportScreen({ call, toast, rerender, errText, goBank, goChat, fixSetup }) {
   const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
@@ -219,6 +222,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     try {
       const r = await call('bank.reportSync', {});
       if (CERT_PROBLEM[r?.result]) openCert(CERT_PROBLEM[r.result]);
+      else if (r?.result === 'setup') fixSetup(r.setup[0]);
       else if (r?.result !== 'done' && r?.result !== 'not_due' && !(r?.result === 'yielded' && s.auth.cancelled) && !s.certCancelled) toast(SYNC_ERR[r?.result] ?? SYNC_ERR.failed);
     } catch (e) {
       toast(ERR[errText(e)] ?? SYNC_ERR.failed);

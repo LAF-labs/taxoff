@@ -1545,7 +1545,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.emit('update', r);
   }
 
-  private end(r: RunView, e: { status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string }): void {
+  private end(r: RunView, e: { status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string; documentId?: string }): void {
     const live = this.liveInDoubt.delete(r.id) || this.paused.delete(r.id);
     const settling = r.settling === true;
     r.settling = false;
@@ -1577,9 +1577,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const doc = issuedDoc(r);
       this.to(r, 'done');
       r.steps = r.steps.map((s) => (s.state === 'now' ? { ...s, state: 'done', note: undefined } : s));
-      r.result = { approvalNo: e.approvalNo ?? '', mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: e.mailConfirmed === true, noFile: e.code === 'save_pdf.failed' };
+      const noFile = r.cert ? !e.documentId : e.code === 'save_pdf.failed';
+      r.result = { approvalNo: e.approvalNo ?? '', mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: e.mailConfirmed === true, noFile };
       if (e.code === 'portal.blocked_after_commit') r.warnings = [...r.warnings, NOTE['portal.blocked_after_commit']!];
-      if (e.code === 'save_pdf.failed') r.warnings = [...r.warnings, note('save_pdf.failed', r)];
+      if (noFile) r.warnings = [...r.warnings, note('save_pdf.failed', r)];
       this.emit('doc', doc);
     } else if (e.status === 'stopped' || e.status === 'expired') {
       this.to(r, 'stopped');
