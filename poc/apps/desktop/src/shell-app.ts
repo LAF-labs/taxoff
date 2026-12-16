@@ -1390,6 +1390,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pastIssued: () => [],
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
+    setRemarks: async (ids, remark) => {
+      await host.rpc('counterparty.setRemark', { ids, remark });
+      await refresh();
+    },
   });
   const agent = new AgentChat(agentReads);
   const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[]) => {

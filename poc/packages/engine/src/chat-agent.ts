@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, registerChatRecords, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, type ChatErrorCode } from './chat.ts';
 import { Judge } from './l0/judge.ts';
@@ -103,6 +103,14 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   amend_not_ready: '수정세금계산서는 이 PC에서 아직 발급할 수 없어요. 앱이 홈택스 작업 정보를 받으면 바로 쓸 수 있어요.',
   gov24_guide: '정부24에서 발급하는 서류라 안내를 띄웠어요.',
 };
+const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
+  remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
+  remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.remark.text}예요.`,
+  remark_none: (r) => (r ? `{${r}.first.counterparty}은 비고가 없어요.` : '비고를 넣은 거래처가 아직 없어요.'),
+  remark_set: (r) => `{${r}.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.`,
+  remark_cleared: (r) => `{${r}.count}곳 비고를 지웠어요.`,
+  remark_too_long: () => '비고가 너무 길어요. 한글로 75자 안으로 말씀해 주세요.',
+};
 /** 엔진이 조회 되풀이로 턴을 닫을 때의 문장. 슬롯은 main이 결과 값으로 채운다. */
 export const CHAT_AGENT_LOOKUP_TEXT = (ref: string): string => `{${ref}.count}건, 합계 {${ref}.sum.total}이에요. 가장 최근은 {${ref}.first.date} {${ref}.first.counterparty} 건이에요.`;
 /** 돈 흐름 조회 되풀이(값은 main이 채운다). partial이면 확인 못 한 계좌가 있다고 같이 말한다(11 §3.4: 모르는 것을 0으로 세지 않는다). */
@@ -151,7 +159,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const RETRY_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -216,7 +224,9 @@ export type DomainCall =
   | { tool: 'open_screen'; screen: OpenScreen }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
   /** 수정세금계산서(ADR-058 결정 4). invoice는 발급 기록 결과 ref, 금액·품목·날짜는 "고친 뒤"의 값이나 바뀐 날 그대로다. 사유는 없다. */
-  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: DraftExtra['date'] };
+  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
+  | { tool: 'counterparty_remarks'; counterpartyId: string | null }
+  | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null };
 
 /** 검사를 마친 답. filtered가 있으면 text는 엔진 고정 문구다. */
 export interface AgentReply {
@@ -344,7 +354,7 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
-const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', reply: 'r' };
+const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', reply: 'r' };
 const engineAnswer = (status: 'unknown_counterparty' | 'no_such_draft'): ToolOutput => ({ ref: null, status, fields: null, needs: null });
 const NAME_MAX = 40;
 function typedName(s: { red: { map: { valueOf(tok: string): string | undefined; recordOf(tok: string): string | undefined } } }, turn: { user: string }, v: unknown): string | null {
@@ -591,7 +601,7 @@ export class ChatAgent {
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
       const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args }));
       this.answer(s, turn);
-      const closed = this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null;
+      const closed = this.closeOnRemarks(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
       return closed ? this.finish(s, closed) : this.advance(s);
     });
   }
@@ -727,6 +737,12 @@ export class ChatAgent {
     if (!limit && last.status === 'not_set_up') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.not_set_up!, show, ask: null, filtered: 'repeat' };
     if (!limit && last.status === 'empty') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.empty!, show, ask: null, filtered: 'repeat' };
     return { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show, ask: null, filtered: 'closed' };
+  }
+
+  private closeOnRemarks(round: Array<{ o: ToolOutput }>): AgentReply | null {
+    if (!round.length || !round.every((r) => REMARK_TEXT[r.o.status])) return null;
+    const last = round.at(-1)!.o;
+    return { kind: 'did', text: REMARK_TEXT[last.status]!(last.ref), show: [], ask: null, filtered: 'closed' };
   }
 
   private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown> }>): AgentReply | null {
@@ -914,6 +930,20 @@ export class ChatAgent {
         const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
         if (!doc) throw new ChatError('chat.bad_response');
         return { tool: 'cert_draft', doc, purpose: typeof a.purpose === 'string' && a.purpose.trim() ? a.purpose.trim().slice(0, 80) : null };
+      },
+      counterparty_remarks: () => {
+        const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
+        return a.counterparty !== null && a.counterparty !== undefined && !id ? unknown(a.counterparty) : { tool: 'counterparty_remarks', counterpartyId: id };
+      },
+      counterparty_remark_set: () => {
+        if (!(REMARK_SCOPES as readonly unknown[]).includes(a.scope) || !Array.isArray(a.counterparties)) throw new ChatError('chat.bad_response');
+        const scope = a.scope as RemarkScope;
+        const named = scope === 'listed' ? a.counterparties : [];
+        const ids = named.map(cp);
+        const missing = named.find((_, i) => !ids[i]);
+        if (missing !== undefined) return unknown(missing);
+        if (scope === 'listed' && !ids.length) return engineAnswer('unknown_counterparty');
+        return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(a.remark ?? null) };
       },
       reply: () => {
         throw new ChatError('chat.bad_response');

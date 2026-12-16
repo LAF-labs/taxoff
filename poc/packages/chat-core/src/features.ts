@@ -18,7 +18,7 @@ export const APP_FEATURES = [
   { id: 'bank', where: 'pc', name: '계좌 연결', can: '은행 계좌 이어서 입금 자동으로 받아 오기, 거래내역 파일 올리기, 연결 끊기' },
   { id: 'devices', where: 'pc', name: '기기', can: '폰 연결하기, 연결된 폰과 PC 보기와 연결 끊기, 연결한 폰이 발급을 승인할 수 있게 켜고 끄기' },
   { id: 'billing', where: 'pc', name: '계정과 구독', can: '구독 시작하기, 결제가 안 됐을 때 다른 카드로 다시 등록하기, 결제한 지 7일 안이면 환불받기, 해지하기, 이번 주 남은 대화 보기, 로그아웃, 탈퇴' },
-  { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가하기와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록 보기' },
+  { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가하기와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록 보기, 거래처마다 세금계산서 비고 넣기(대화창에 "이 거래처들 비고에 입금 계좌 넣어 줘"라고 말해도 한 번에 바뀐다)' },
   { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 모아 보기, 증명서 새로 발급하기, PDF 넣기, 세 달마다 새로 발급 켜기' },
   { id: 'receivables', where: 'pc', name: '받을 돈', can: '아직 못 받은 돈과 낼 돈 보기, 통장 입금과 맞추기, 받을 날 적기, 계좌 관리' },
   { id: 'chrome', where: 'pc', name: 'Chrome 설치 안내', can: '발급에 쓰는 Chrome 설치하는 길 보기' },

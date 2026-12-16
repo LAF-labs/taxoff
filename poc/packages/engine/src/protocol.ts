@@ -10,7 +10,7 @@ export const COMMANDS = [
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',
-  'counterparty.setItems', 'counterparty.getItems',
+  'counterparty.setItems', 'counterparty.getItems', 'counterparty.setRemark',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
@@ -42,6 +42,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
+  'counterparty.setRemark',
 ];
 /**
  * 급여대장·세무사 꾸러미·S-06 조회와 명령(팀장 결정 2026-11-06, ADR-031·032·034). 처리는 @sax/bundle BundleService(엔진 프로세스)다.

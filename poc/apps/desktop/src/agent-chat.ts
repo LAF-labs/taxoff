@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -130,6 +130,7 @@ export interface AgentCounterparty {
   name: string;
   item: string | null;
   bizNo?: string;
+  remark?: string | null;
 }
 
 export interface AgentChatPorts {
@@ -145,6 +146,7 @@ export interface AgentChatPorts {
   /** 다음에 낼 부가세 신고(리포트와 같은 장부) */
   vat(): Promise<VatDue>;
   counterparties(): AgentCounterparty[];
+  setRemarks?(ids: string[], remark: string | null): Promise<void>;
   today(): string;
   onProgress(phase: AgentPhase): void;
   route?(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<RouteStep>;
@@ -154,7 +156,7 @@ export interface AgentChatPorts {
   now?: () => number;
 }
 
-type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact';
+type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact' | 'remarks';
 interface TableRow {
   date: string;
   counterparty: string;
@@ -184,6 +186,7 @@ interface Result {
   rowsUnknown?: true;
   compareTo?: number | null;
   contact?: Record<ContactField, string>;
+  remark?: Record<RemarkField, string>;
 }
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
@@ -215,9 +218,11 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   open_screen: 'reading',
   cert_draft: 'drafting',
   official_contact: 'reading',
+  counterparty_remarks: 'reading',
+  counterparty_remark_set: 'drafting',
 };
 
-
+const REMARK_NAMES_SHOWN = 3;
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
 const wholeWon = (n: number) => Number.isSafeInteger(n) && n > 0;
 
@@ -486,6 +491,31 @@ export class AgentChat {
       }
       case 'invoice_amend':
         return this.amend(s, call, created);
+      case 'counterparty_remarks': {
+        const one = cpOf(call.counterpartyId);
+        if (one === undefined) return out('unknown_counterparty');
+        const has = one ? [one] : book.filter((c) => c.remark);
+        if (!one && !has.length) return out('remark_none');
+        const ref = this.ref('r');
+        const names = has.slice(0, REMARK_NAMES_SHOWN).map((c) => c.name).join(', ') + (has.length > REMARK_NAMES_SHOWN ? ` 외 ${has.length - REMARK_NAMES_SHOWN}곳` : '');
+        s.results.set(ref, { kind: 'remarks', title: '', rows: has.map((c) => ({ counterpartyId: c.id, counterparty: c.name, date: '', total: null })), remark: { names, text: one?.remark ? `"${one.remark}"` : '' } });
+        return { ref, status: one ? (one.remark ? 'remark_shown' : 'remark_none') : 'remarks_listed', fields: null, needs: null };
+      }
+      case 'counterparty_remark_set': {
+        if (!this.ports.setRemarks) return out('not_set_up');
+        const targets = call.scope === 'all' && call.remark ? book : call.scope === 'listed' ? call.counterpartyIds.map((id) => cpOf(id)) : book.filter((c) => c.remark);
+        if (targets.some((c) => !c)) return out('unknown_counterparty');
+        if (!targets.length) return out(call.remark ? 'empty' : 'remark_none');
+        try {
+          await this.ports.setRemarks(targets.map((c) => c!.id), call.remark);
+        } catch (e) {
+          if ((e as Error).message === 'remark_too_long') return out('remark_too_long');
+          throw e;
+        }
+        const ref = this.ref('r');
+        s.results.set(ref, { kind: 'remarks', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
+        return { ref, status: call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
+      }
       case 'open_screen': {
         if (!s.screens.includes(call.screen)) s.screens.push(call.screen);
         return out('opened');
@@ -647,6 +677,7 @@ export class AgentChat {
     if (path === 'book.total') return res?.book?.total.amount ?? null;
     if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
     if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
+    if (path.startsWith('remark.')) return res?.remark?.[path.slice(7) as RemarkField] ?? null;
     const rows = res && !res.cash && !res.vat ? res.rows : undefined;
     if (!rows || (res?.rowsUnknown && (path === 'count' || path.startsWith('sum.')))) return null;
     if (path === 'count') return rows.length;
@@ -687,7 +718,7 @@ export class AgentChat {
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
-      if (res?.kind === 'contact') continue;
+      if (res?.kind === 'contact' || res?.kind === 'remarks') continue;
       if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
