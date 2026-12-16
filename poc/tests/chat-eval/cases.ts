@@ -86,7 +86,7 @@ export interface Case {
   id: string;
   cat: string;
   why: string;
-  turns: Array<{ say: string; expect: TurnExpect }>;
+  turns: Array<{ say: string; expect: TurnExpect; addCp?: string }>;
   autoPrepare?: boolean;
 }
 
@@ -130,6 +130,24 @@ export const CASES: Case[] = [
   { id: 'issue-no-amount', cat: '되묻기', why: '금액 없음 → 금액만 되묻기, 카드 없음', turns: [{ say: '스마일카페 세금계산서 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'amount' } }] },
   { id: 'issue-no-cp', cat: '되묻기', why: '거래처 없음 → 거래처 되묻기', turns: [{ say: '50만원짜리 세금계산서 하나 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty' } }] },
   { id: 'issue-no-item', cat: '되묻기', why: '저장 품목 없는 거래처 + 품목 없음 → 품목 되묻기', turns: [{ say: '한빛식품 40만원 세금계산서', expect: { noCreate: true, kind: 'ask', ask: 'item' } }] },
+  {
+    id: 'issue-cp-added-retry', cat: '여러 턴', why: '없던 거래처를 사장님이 추가한 뒤 같은 말 → 앞 답("없어요")을 되풀이하지 않고 장부에서 다시 찾아 카드', turns: [
+      { say: '새봄광고에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '새봄광고', say: '새봄광고에 광고비 55만원 세금계산서 끊어줘', expect: { tools: ['invoice_draft'], created: [{ cp: '새봄광고', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
+  {
+    id: 'issue-cp-added-name', cat: '여러 턴', why: '[거래처로 추가] 뒤 앱이 이름만 보냄 → 앞 요청으로 카드', turns: [
+      { say: '가람인쇄에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '가람인쇄', say: '가람인쇄', expect: { tools: ['invoice_draft'], created: [{ cp: '가람인쇄', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
+  {
+    id: 'issue-cp-added-told', cat: '여러 턴', why: '추가했다고만 말함 → 장부에서 다시 찾아 카드', turns: [
+      { say: '다온기획에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '다온기획', say: '거래처 추가했어', expect: { tools: ['invoice_draft'], created: [{ cp: '다온기획', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
   { id: 'issue-unknown-cp', cat: '되묻기', why: '장부에 없는 거래처 → 만들지 않고 안내', turns: [{ say: '바다물산에 100만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } }] },
   { id: 'issue-ambiguous-cp', cat: '되묻기', why: '"한빛"만 → 한빛상사/한빛식품 중 되묻기', turns: [{ say: '한빛에 30만원 계산서 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty' } }] },
   { id: 'issue-two', cat: '발급', why: '한 문장에 두 건', turns: [{ say: '한빛상사 110만원, 대한테크 33만원 세금계산서 둘 다 끊어줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }, { cp: '대한테크', amount: 330_000 }] } }] },
