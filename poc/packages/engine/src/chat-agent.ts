@@ -856,7 +856,9 @@ export class ChatAgent {
     };
     const item = (v: unknown): string | null => {
       if (v === null) return null;
-      const r = detokenize(String(v), s.red.map);
+      const t = String(v);
+      if ([...t.matchAll(TOKEN_RE)].some(([tok]) => !turn.message.includes(tok))) throw new ChatError('chat.bad_response');
+      const r = detokenize(t, s.red.map);
       if (!r.ok) throw new ChatError('chat.bad_response');
       return String(r.value).trim() || null;
     };
@@ -873,7 +875,7 @@ export class ChatAgent {
       const q = a.quantity;
       const qt = q === null || q === undefined ? null : String(q).trim();
       const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-      const quantity = qt === null ? null : /^\[AMT_\d+\]$/.test(qt) ? (s.red.map.valueOf(qt) ?? null) : qt;
+      const quantity = qt === null ? null : /^\[AMT_\d+\]$/.test(qt) ? (turn.message.includes(qt) ? (s.red.map.valueOf(qt) ?? null) : null) : qt;
       const unitPrice = a.unit_price === undefined || a.unit_price === null ? null : amount(a.unit_price);
       return { ...(date ? { date } : {}), ...(quantity !== null ? { quantity } : {}), ...(unitPrice ? { unitPrice } : {}) };
     };

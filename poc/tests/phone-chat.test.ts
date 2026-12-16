@@ -243,6 +243,20 @@ describe('폰 대화: 도구와 카드', () => {
     assert.equal((t.reqs.at(-1)!.replay[1] as { output: string }).output, '{"ref":"d3","status":"not_editable","fields":null,"needs":null}');
   });
 
+  it('이번 차례에 모델에게 보이지 않은 토큰은 풀지 않는다: 다른 거래처 이름을 품목·거래처·답에 넣어도 원값이 나오지 않는다', async () => {
+    const t = rig({ script: (r, n) => (r.replay.length ? say(n, 'did', '카드를 만들었어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_4]', amount: '[AMT_1]', vat: null, item: '[NAME_2] 납품' })) });
+    const a = await t.chat.send('A상사에 55만원 끊어줘');
+    assert.ok(['[NAME_1]', '[NAME_2]', '[NAME_3]'].every((tok) => !t.reqs[0]!.text.includes(tok)));
+    assert.deepEqual([a.kind, a.kind === 'unavailable' && a.code], ['unavailable', 'chat.bad_response']);
+    t.setScript((r, n) => (r.replay.length ? say(n, 'did', '카드를 만들었어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null })));
+    await t.chat.send('A상사에 55만원 끊어줘');
+    assert.equal((t.reqs.at(-1)!.replay[1] as { output: string }).output, '{"ref":null,"status":"unknown_counterparty","fields":null,"needs":null}');
+    assert.deepEqual(await t.chat.drafts(), []);
+    t.setScript((_r, n) => say(n, 'answer', '[NAME_3]에도 보낼까요?'));
+    const c = reply(await t.chat.send('A상사 고마워'));
+    assert.ok(!c.text.includes('서울상사'), c.text);
+  });
+
   it('금액·품목이 비면 만들지 않고 needs_input, "같은 금액"은 결과 슬롯으로 받는다(합계 슬롯이면 부가세 포함)', async () => {
     const t = rig({
       script: (r, n) => {

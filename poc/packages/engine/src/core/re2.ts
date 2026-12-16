@@ -34,7 +34,11 @@ export function re2Problem(pattern: string): Re2Problem | null {
         if (n === '>' || n === '(' || n === '|') return 'unsupported_group';
       }
       groupHasQuant.push(false);
-      if (pattern[i + 1] === '?') i += pattern[i + 2] === '<' && pattern[i + 3] !== '=' && pattern[i + 3] !== '!' ? pattern.indexOf('>', i) - i : 2;
+      if (pattern[i + 1] === '?') {
+        const end = pattern[i + 2] === '<' ? pattern.indexOf('>', i) : i + 2;
+        if (end < 0) return 'syntax';
+        i = end;
+      }
       continue;
     }
     if (c === ')') {

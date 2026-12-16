@@ -266,6 +266,18 @@ describe('chat.step 역치환', () => {
     }
   });
 
+  it('비고·품목 글의 토큰은 이번 차례에 모델에게 보인 것만 푼다. 보이지 않은 다른 거래처 이메일·사업자번호 토큰은 chat.bad_response', async () => {
+    script((b) => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: `입금 계좌 ${toks(nowLine(b), 'ACCT')[0]}` }));
+    const r = await agent().step({ start: { text: '모든 거래처 비고를 입금 계좌 123-456-789012로 해줘', frame: { cards: [] }, profileId } });
+    assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), ['입금 계좌 123-456-789012']);
+    for (const remark of ['[EMAIL_2]', '[BIZNO_3] 감사합니다']) {
+      script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark }));
+      await code(agent().step({ start: { text: '모든 거래처 비고를 감사합니다로 해줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+    }
+    script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '[NAME_2] 납품' }));
+    await code(agent().step({ start: { text: 'A상사에 110만원 끊어줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+  });
+
   it('사장님이 쓴 금액이 양수로 읽히지 않으면("0원") 오류가 아니라 금액 없는 호출로 main에 넘긴다', async () => {
     const a = agent();
     script((body) => fc('invoice_draft', { counterparty: toks(nowLine(body), 'NAME')[0], amount: toks(nowLine(body), 'AMT')[0], vat: null, item: null }));

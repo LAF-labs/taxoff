@@ -83,7 +83,7 @@ export interface ReplyCheckCtx<K extends string, A extends string> {
   kinds: ReadonlySet<K>;
   asks: ReadonlySet<A>;
   hasToken(token: string): boolean;
-  sawToken?(token: string): boolean;
+  sawToken(token: string): boolean;
   hasRef(ref: string): boolean;
   canShow(ref: string): boolean;
   fallbackText: string;
@@ -145,7 +145,7 @@ export function checkAgentReply<K extends string, A extends string>(out: unknown
   for (const m of text.matchAll(TOKEN_RE)) if (!ctx.hasToken(m[0])) throw bad();
   const refs = [...new Set(show as string[])];
   if (!refs.every((r) => REF.test(r) && ctx.canShow(r))) throw bad();
-  const unseen = !!ctx.sawToken && [...text.matchAll(TOKEN_RE)].some((m) => !ctx.sawToken!(m[0]));
+  const unseen = [...text.matchAll(TOKEN_RE)].some((m) => !ctx.sawToken(m[0]));
   if (unseen || [...text.matchAll(slotAnywhere())].some((m) => !ctx.hasRef(m[1]!)) || /[{}]/.test(text.replace(slotAnywhere(), ''))) {
     if (ctx.badSlot) return ctx.badSlot(k, a, refs);
     throw bad();
