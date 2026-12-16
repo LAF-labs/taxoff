@@ -15,6 +15,7 @@ export interface FakeInvoice {
   sumTxamtStr: string;
   dmnrEmail: string;
   dmnrAdr?: string;
+  rmrk?: string;
   visibleAt: number;
   /** 수정분이면 당초 승인번호(목록 종류 칸은 '수정'). */
   amendOf?: string;
@@ -337,7 +338,7 @@ ${REPORT_CLIENT}
         splrEml: em('edtSplrEmlIdTop', 'edtSplrEmlDmanTop'),
         dmnrNo: v('edtDmnrBsnoTop').value, dmnrNm: v('edtDmnrTnmNmTop').value, dmnrRep: v('edtDmnrRprsFnmTop').value, dmnrAdr: v('edtDmnrPfbAdrTop').value, dmnrBc: v('edtDmnrBcNmTop').value, dmnrItm: v('edtDmnrItmNmTop').value,
         dmnrEml: em('edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop'),
-        wrtDt: v('calWrtDtTop_input').value, tota: v('edtTotaAmtTop').textContent, spl: v('edtSumSplCftTop').textContent, tx: v('edtSumTxamtTop').textContent,
+        wrtDt: v('calWrtDtTop_input').value, rmrk: v('edtRmrkCntnTop').value, tota: v('edtTotaAmtTop').textContent, spl: v('edtSumSplCftTop').textContent, tx: v('edtSumTxamtTop').textContent,
         rec: v('rdoRecApeClCdTop_input_1').checked ? '영수' : '청구', lines, ...(C.amend ? { amend: C.amend } : {}),
         // 기재사항 착오 정정은 아래 칸(새 계산서)이 발급할 내용이다.
         ...(C.amendSheet ? C.amendSheet() : {}),
@@ -992,7 +993,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         state.invoices.push({
           ...(amend ? { amendOf: amend.etan } : {}),
           etan, wrtDt: String(body.wrtDt ?? today), dmnrTxprDscmNo: fmtBiz(String(body.dmnrNo ?? '')), tnmNm: String(body.dmnrNm ?? ''), rprsFnm: String(body.dmnrRep ?? ''), lsatNm: line?.nm ?? '',
-          totaAmtStr: String(body.tota ?? ''), sumSplCftStr: String(body.spl ?? ''), sumTxamtStr: String(body.tx ?? ''), dmnrEmail: String(body.dmnrEml ?? ''), dmnrAdr: String(body.dmnrAdr ?? ''), visibleAt: Date.now() + knobs.listLagMs, isnDt: today,
+          totaAmtStr: String(body.tota ?? ''), sumSplCftStr: String(body.spl ?? ''), sumTxamtStr: String(body.tx ?? ''), dmnrEmail: String(body.dmnrEml ?? ''), dmnrAdr: String(body.dmnrAdr ?? ''), rmrk: String(body.rmrk ?? ''), visibleAt: Date.now() + knobs.listLagMs, isnDt: today,
         });
         state.stage = 'issued';
         return { etan };

@@ -11,6 +11,7 @@ export const LIMITS = Object.freeze({
   address: 200,
   email: 254,
   item: 100,
+  remark: 75,
   account: 20,
   accountAlias: 60,
   holder: 60,

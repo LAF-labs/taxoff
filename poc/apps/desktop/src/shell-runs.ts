@@ -7,6 +7,7 @@ import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKe
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
+import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
@@ -544,6 +545,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   rehearsalDraft(cp: Counterparty): RunView {
     const d = this.createDraft(cp, REHEARSAL.supply, 'separate', REHEARSAL.item);
     d.email = { value: '' };
+    d.remark = '';
     d.rehearsal = true;
     return d;
   }
@@ -565,6 +567,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       ...s,
       item: cleanItem(item ?? '') ?? cleanItem(cp.item ?? '') ?? '',
       itemGuessed: !cleanItem(item ?? ''),
+      remark: cp.remark ?? '',
       writeDate: extra.writeDate ?? dayOffset(0),
       ...(extra.writeDate ? { writeDateSet: true } : {}),
       ...(extra.quantity && extra.unitPrice ? { quantity: extra.quantity, unitPrice: extra.unitPrice } : {}),
@@ -738,7 +741,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.dupToday = [...this.runs.values()].some((x) => x.id !== r.id && (x.status === 'done' || x.inDoubt === true) && x.writeDate === today && x.counterparty.id === r.counterparty.id && x.total === r.total);
   }
 
-  updateDraft(id: string, patch: { vat?: Vat; amount?: number; amountText?: string; item?: string; email?: string; counterpartyId?: string } & DraftExtraValues): RunView {
+  updateDraft(id: string, patch: { vat?: Vat; amount?: number; amountText?: string; item?: string; email?: string; remark?: string; counterpartyId?: string } & DraftExtraValues): RunView {
     if (patch.amountText !== undefined) {
       const t = patch.amountText.trim();
       const v = parseAmount(/^[\d,]+$/.test(t) ? `${t}원` : t);
@@ -752,6 +755,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (!cp) throw new Error('no_counterparty');
       r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo };
       r.email = { value: cp.email };
+      r.remark = cp.remark ?? '';
       if (r.itemGuessed || !cleanItem(r.item)) {
         r.item = cleanItem(cp.item ?? '') ?? '';
         r.itemGuessed = true;
@@ -789,6 +793,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (!emailOk(v)) throw new Error('bad_email');
       r.email = { ...r.email, value: v };
     }
+    if (patch.remark !== undefined) r.remark = cleanRemark(patch.remark) ?? '';
     Object.assign(r, draftSplit(r.amount, r.vat));
     this.markDup(r);
     this.markScale(r);
@@ -1131,7 +1136,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const rehearsal = r.rehearsal ? { rehearsal: true } : {};
       if (r.amend) await this.startAmend(r, rehearsal);
       else if (r.cert) await this.host.rpc('run.startCert', { runId: r.id, playbookId: r.cert.playbookId, inputs: r.cert.inputs, ...rehearsal });
-      else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
+      else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, remark: r.remark || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
       if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
     } catch (e) {
       this.end(r, { status: 'failed', code: (e as Error).message === 'engine_exit' ? 'engine.exit_before_approval' : (e as Error).message });
@@ -1634,7 +1639,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     this.readbacks.set(r.id, new Map(req.fields.map((x) => [String(x.fieldKey), String(x.value)])));
     const num = (k: string) => Number(f.get(k as never) ?? NaN);
-    const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
+    const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark ?? '' };
     r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '' };
     r.email = { value: f.get('counterpartEmail') ?? '' };
     r.supply = num('supplyAmount');
@@ -1642,7 +1647,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.total = num('totalAmount');
     r.item = f.get('itemName') ?? '';
     r.writeDate = f.get('issueDate') ?? r.writeDate;
-    const after = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
+    r.remark = f.get('remark') ?? '';
+    const after = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark };
     r.readbackDiffers = JSON.stringify(before) !== JSON.stringify(after);
     r.warnings = dupWarnings(req);
     this.gateOpened(r, req);
