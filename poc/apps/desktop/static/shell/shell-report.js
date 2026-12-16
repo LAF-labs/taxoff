@@ -571,7 +571,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
   const trendText = (d, cur, change) => {
     if (cur.amount === null) return null;
     if (!change) return `비교할 ${prevNames(d).bare} 자료가 없어요`;
-    if (!change.diff || change.pct === 0) return sameAs(prevNames(d).than);
+    if (!change.diff) return sameAs(prevNames(d).than);
     const sign = change.diff > 0 ? '+' : '−';
     return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${sign}${won(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`));
   };
@@ -766,7 +766,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     if (!change) return `${what}이에요`;
     const unfinished = dayDiff(d.today, `${shift(d.month, 1)}-01`) > 1;
     const name = compare ? (d.months === 12 ? `작년 ${unfinished ? '같은 날' : '같은 때'}` : `작년 ${span(d.month, d.months)}${unfinished ? ' 같은 날' : ''}`) : prevNames(d).than;
-    if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+    if (!change.diff) return `${what}, ${sameAs(name)}`;
     return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
   }
 
