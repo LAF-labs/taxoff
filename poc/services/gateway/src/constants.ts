@@ -47,7 +47,7 @@ export const ZERO_PRICES: Prices = { decideIn: 0, decideOut: 0, respondIn: 0, re
 /**
  * 주간 한도용 기본 단가(마이크로 달러 / 100만 토큰). 공급사가 금액(usage.cost)을 주지 않은 호출만 이 값으로 센다(Anthropic, 모의, 금액 없는 응답).
  * decide = gpt-6-luna Decisions(R1 §A.7: 입력 $0.10, 캐시 $0.01, 출력 무료).
- * respond = DeepSeek V4.1 Flash 1017(사용자 확인 2026-11-16). OpenRouter 표시가는 입력 $0.02·출력 $0.108이지만 제공사 라우팅에 따라 달라서,
+ * respond = DeepSeek V4.1 Flash 1214(사용자 확인 2026-12-16). OpenRouter 표시가는 입력 $0.15·출력 $0.60(crusoe $0.21·$0.876)이지만 제공사 라우팅에 따라 달라서,
  * 한도는 DeepSeek 공식 피크 단가(입력 $0.30, 캐시 $0.006, 출력 $1.20)로 센다(실제보다 많게 세는 쪽).
  * 에이전트 라우터(jev-router) 단가는 모르므로 gpt-6.1-terra(입력 $1, 캐시 $0.05, 출력 $5)로 잡는다(보수적).
  */

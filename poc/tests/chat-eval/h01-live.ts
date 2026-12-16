@@ -5,7 +5,7 @@ import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { realDryRun, type Outcome } from '../h01-real-dryrun.ts';
 
 const KEY = process.env.OPENROUTER_API_KEY ?? '';
-const MODEL = process.env.EVAL_MODEL ?? 'deepseek/deepseek-v4.1-flash-1017';
+const MODEL = process.env.EVAL_MODEL ?? 'deepseek/deepseek-v4.1-flash-1214';
 const AGENT_MODEL = process.env.EVAL_AGENT_MODEL ?? 'typesafe/jev-router';
 const ONLY_PROVIDERS = (process.env.EVAL_PROVIDERS ?? '').split(',').filter(Boolean);
 const AGENT_PRIVACY = process.env.EVAL_AGENT_PRIVACY ?? 'off';

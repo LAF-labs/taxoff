@@ -52,7 +52,7 @@ const provider: ModelProvider = { name: 'openrouter-live', decide: (s) => inner.
 const db = openSqlite();
 await migrate(db, 'gateway', MIGRATIONS_DIR);
 const k32 = () => randomBytes(32);
-const models = { decide: 'unused', respond: env.MODEL_RESPOND ?? 'deepseek/deepseek-v4.1-flash-1017', ...(env.MODEL_AGENT ? { agent: env.MODEL_AGENT } : {}), ...(env.MODEL_VISION ? { vision: env.MODEL_VISION } : {}) };
+const models = { decide: 'unused', respond: env.MODEL_RESPOND ?? 'deepseek/deepseek-v4.1-flash-1214', ...(env.MODEL_AGENT ? { agent: env.MODEL_AGENT } : {}), ...(env.MODEL_VISION ? { vision: env.MODEL_VISION } : {}) };
 const svc = new GatewayService({ db, provider, catalog: BundleCatalog.load(), runKey: generateKeyPairSync('ed25519').privateKey, cacheSecret: k32(), sidKey: k32(), tagKey: k32(), scopeKey: k32(), models, nts: new MockNtsSource(), daily: { trialKrw: 100_000, paidKrw: 100_000, krwPerUsd: 1400 } });
 const who = { acc: 'acc-ladder-live', dev: 'dev-ladder-live', tier: 'paid' as const };
 const tokens = new Map<string, string>();
