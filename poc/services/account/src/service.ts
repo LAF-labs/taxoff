@@ -843,13 +843,17 @@ export class AccountService {
     const r = await this.db.tx(async (q) => {
       await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [s.accountId]);
       const d = await q.one<DeviceRow>('SELECT * FROM devices WHERE device_id = $1', [o.deviceId]);
-      if (d) {
-        if (d.account_id === s.accountId && d.role === 'desktop' && d.state === 'active' && d.sx === o.Sx && d.vx === o.Vx) return { created: false };
-        return fail('request.param_rejected');
-      }
+      const mine = !!d && d.account_id === s.accountId && d.role === 'desktop' && d.sx === o.Sx && d.vx === o.Vx;
+      if (d && mine && d.state === 'active') return { created: false };
+      if (d && !(mine && d.state === 'revoked')) return fail('request.param_rejected');
       if (!(await this.countOk(q, s.accountId, 'desktop'))) fail('account.device_limit');
       if (!(await this.churnOk(q, s.accountId, 'desktop'))) fail('account.device_churn_limit');
       const now = this.now();
+      if (d) {
+        await q.run("UPDATE devices SET state = 'active', name = $2, registered_at = $3, delete_after = NULL, revoke_record = NULL WHERE device_id = $1", [d.device_id, o.name, now]);
+        await q.run("INSERT INTO device_events (account_id, role, kind, day) VALUES ($1, 'desktop', 'add', $2)", [s.accountId, kstDay(now)]);
+        return { created: true };
+      }
       await q.run("INSERT INTO devices (device_id, account_id, role, platform, name, sx, vx, registered_at, state) VALUES ($1, $2, 'desktop', $3, $4, $5, $6, $7, 'active')", [
         o.deviceId,
         s.accountId,
