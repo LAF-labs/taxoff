@@ -89,7 +89,7 @@ describe('음성 ①: main이 관찰한 [승인하고 발급] 클릭 없이는 �
     assert.ok(stopped.includes('runs.stop(runId)') && !stopped.includes('answerGate'));
     const send = between(onGate, 'const sendApproval = async', '    };');
     assert.ok(send.includes('host.answerGate(approval)'));
-    const onBar = between(onGate, 'void bar.open(', "o.reason === 'stopped'");
+    const onBar = between(onGate, 'await bar.open(req, auth, offer)', "o.reason === 'stopped'");
     assert.ok(onBar.indexOf("if (o.decision === 'approve')") >= 0 && onBar.indexOf("if (o.decision === 'approve')") < onBar.indexOf('await sendApproval(o.approval)'), '게이트 답은 승인 결과일 때만');
   });
 

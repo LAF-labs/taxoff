@@ -142,6 +142,27 @@ describe('건너뛴 사업자·인증 다시 열기(reopen)', () => {
     await flow.answer({ step: 'auth', choice: 'later' });
     assert.equal(flow.state.step, 'done');
   });
+  it('거래처 가져오기: 사업자·인증이 있으면 그 단계만 다시 열고, 빠졌으면 빠진 단계부터', async () => {
+    const { flow } = await skippedBoth();
+    await flow.reopen('customers');
+    assert.equal(flow.state.redo, 'biz');
+    await walk(flow, [
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
+      { step: 'auth', choice: 'cert', certId: 'npki-1' },
+    ]);
+    assert.equal(flow.state.step, 'done');
+    await flow.reopen('customers');
+    assert.equal(flow.state.step, 'customers');
+    await flow.answer({ step: 'customers', choice: 'later' });
+    assert.equal(flow.state.step, 'done');
+    assert.deepEqual(onboardingTodos(flow.state).map((t) => t.id), ['counterparties']);
+    await flow.reopen('customers');
+    await flow.answer({ step: 'customers', choice: 'done' });
+    assert.equal(flow.state.step, 'done');
+    assert.deepEqual(onboardingTodos(flow.state), []);
+    assert.ok(parseOnbState(JSON.parse(JSON.stringify(flow.state))));
+  });
   it('끝나지 않았거나 빠진 것이 아니면 거부', async () => {
     const ports = new MockOnboardingPorts({ saveProfile: async () => {} });
     const flow = new OnboardingFlow(ports, null, NOW);

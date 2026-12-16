@@ -179,7 +179,7 @@ export const SHELL_METHODS = {
   'billing.cancel': {},
   'billing.refund': {},
   'onboarding.reply': ONB_ANSWER,
-  'onboarding.reopen': { item: { t: 'enum', of: ['biz', 'auth'], required: true } },
+  'onboarding.reopen': { item: { t: 'enum', of: ['biz', 'auth', 'customers'], required: true } },
   'profile.edit': { fields: { t: 'object', required: true, fields: ONB_ANSWER.fields.fields }, confirmUnverified: { t: 'boolean' } },
   'profile.readCert': {},
   'bankAuto.status': {},
