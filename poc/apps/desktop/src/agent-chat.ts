@@ -169,7 +169,7 @@ interface TableRow {
 type TableSource = { name: string; amount: number | null };
 type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
-  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string; text: string } }
+  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
   | { kind: 'reaction'; reaction: ReactionId };
 
@@ -697,10 +697,11 @@ export class AgentChat {
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
     show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
     const name = reply.unknownName?.trim();
-    const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'}` } : null;
+    const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
+    const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
     return {
       kind: 'agent',
-      text: slotted ? this.fill(s, reply) : reply.text,
+      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : slotted ? this.fill(s, reply) : reply.text,
       show,
       ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask) } : null,
       filtered: reply.filtered,

@@ -991,6 +991,55 @@ async function addCpFromAsk(name) {
   openPanel({ kind: 'cp-edit', id: null, name: String(name ?? ''), ask: true });
 }
 
+function cpAskForm(name, again) {
+  const inputs = {
+    name: textInput({ name: 'name', value: name, max: LIMITS.name, required: '상호를 넣어 주세요.', compact: true }),
+    bizNo: bizNoInput({ name: 'bizNo', required: true, compact: true }),
+  };
+  const msg = h('p', { class: 'form-msg is-bad', role: 'status', hidden: true });
+  let saving = false;
+  const form = h(
+    'form',
+    {
+      class: 'cp-form',
+      novalidate: true,
+      'data-cp-ask': name,
+      oninput: () => (msg.hidden = true),
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (saving || state.sending || !checkFields(form)) return;
+        saving = true;
+        const f = new FormData(form);
+        const bizNo = bizDigits(f.get('bizNo'));
+        try {
+          state.cps = (await call('counterparty.save', { id: null, name: f.get('name'), bizNo, rep: '', phone: '', email: '', item: '', certHold: null })).counterparties;
+          form.remove();
+          again(form);
+        } catch (err) {
+          const same = errText(err) === 'duplicate_biz_no' ? state.cps.find((x) => x.bizNo === bizNo) : null;
+          if (same) {
+            form.remove();
+            return sendPrompt(same.name);
+          }
+          const at = inputs[CP_ERR_FIELD[errText(err)]];
+          if (at) fieldError(at, human(err, CP_ERR));
+          else {
+            msg.textContent = human(err, CP_ERR);
+            msg.hidden = false;
+          }
+        } finally {
+          saving = false;
+        }
+      },
+    },
+    field({ label: '상호', input: inputs.name }),
+    field({ label: '사업자번호', input: inputs.bizNo }),
+    msg,
+    h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'cp-ask-save' }, '추가하고 만들기')),
+  );
+  return form;
+}
+
 async function send(said) {
   const typed = said === undefined;
   const text = (typed ? chat.input.value : said).trim();
@@ -1140,7 +1189,7 @@ function showReply(r, again) {
     appendThread(box);
     return;
   }
-  if (r.kind === 'agent') return renderAgent(r);
+  if (r.kind === 'agent') return renderAgent(r, again);
   if (r.kind === 'reaction') return void reactTo(state.lastMe, r.reaction);
   if (r.kind === 'pack') {
     appendThread(h('div', { class: 'sx-app', 'data-pack-reply': r.pack.month }, h('p', {}, `${r.pack.label} 세무사 꾸러미를 만들었어요.`), packUi.chatCard(r.pack, (m) => (packUi.select(m), go('bundle')))));
@@ -1232,13 +1281,13 @@ function startG24(doc, via, sent) {
   renderG24(g);
 }
 
-function renderAgent(r) {
+function renderAgent(r, again) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
   const screens = r.show.filter((x) => x.type === 'screen');
   if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
-  if (r.unknown) box.append(h('p', { class: 'sx-meta', 'data-unknown-name': r.unknown.name }, r.unknown.text), replyOptions([{ label: `${josa(r.unknown.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.unknown.name), act: 'ask-cp-add', lock: false }]));
+  if (r.unknown) box.append(cpAskForm(r.unknown.name, again));
   if (r.ask) {
     const opts = r.ask.chips.map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-agent-chip': r.ask.kind } }));
     if (r.ask.kind === 'counterparty' && !r.unknown) opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
