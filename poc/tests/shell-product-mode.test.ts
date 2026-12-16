@@ -16,8 +16,8 @@ describe('제품 모드: 견본 데이터 없음', () => {
     assert.doesNotMatch(js, /mock-badge' \}, '견본/);
     assert.match(src, /consentConfig: async \(\) => structuredClone\(CONSENT_CONFIG\),/);
   });
-  it('온보딩: 진위확인은 견본 결과 대신 조회하지 못함, 금고 위임 등록(보안카드, 지원 안 함)은 길 자체가 없다', () => {
-    assert.match(src, /checkBizNo: async \(\) => \(\{ status: 'unknown', label: '조회하지 못했어요'/);
+  it('온보딩: 진위확인은 견본 결과 대신 엔진의 국세청 조회, 금고 위임 등록(보안카드, 지원 안 함)은 길 자체가 없다', () => {
+    assert.match(src, /checkBizNo: engineBizCheck\(\(m, p\) => host\.rpc\(m, p\), \(n, d\) => log\.event\(n, d\)\),/);
     assert.doesNotMatch(src, /registerSecrets/);
     const product = src.slice(src.indexOf('const onbExternal: OnboardingExternal = fixture'), src.indexOf('const onbPorts = onboardingPorts('));
     assert.ok(!/onbMock|MockOnboardingPorts/.test(product));

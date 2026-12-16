@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import type { Profile as DbProfile } from '@sax/db';
-import { parseOnbState, type AppConsentRecord, type OnboardingPorts, type OnbProfile, type OnbState } from './onboarding.ts';
+import { bizCheckOf, parseOnbState, type AppConsentRecord, type BizCheck, type OnboardingPorts, type OnbProfile, type OnbState } from './onboarding.ts';
 
 export type EngineRpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -75,6 +75,17 @@ export class EngineOnboardingStore {
 export type OnboardingExternal = Pick<OnboardingPorts, 'recognizeBizCert' | 'checkBizNo' | 'findCerts' | 'consentConfig'> & {
   certName?(certId: string): Promise<string | null>;
 };
+
+export function engineBizCheck(rpc: EngineRpc, log: (name: string, data: Record<string, string | number>) => void): (bizNo: string) => Promise<BizCheck> {
+  return async (bizNo) => {
+    const r = (await rpc('bizverify.statusMany', { bizNos: [bizNo] }).catch((e: Error) => ({ code: e.message }))) as { statuses?: unknown; code?: unknown } | null;
+    const got = Array.isArray(r?.statuses) ? (r.statuses as Array<{ bizNo?: unknown; statusCode?: unknown; taxType?: unknown }>).find((x) => x?.bizNo === bizNo) : undefined;
+    if (got) return bizCheckOf(got);
+    const code = String(r?.code ?? 'no_answer').slice(0, 40);
+    log('onb.biz_check_failed', { why: code });
+    throw new Error(code);
+  };
+}
 
 export function onboardingPorts(external: OnboardingExternal, store: EngineOnboardingStore, afterProfile: () => Promise<void> = async () => {}): OnboardingPorts {
   return {
