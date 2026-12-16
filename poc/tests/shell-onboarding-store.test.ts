@@ -10,7 +10,7 @@ import { BizVerifier, DataService } from '@sax/engine';
 import { MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
 import { MockOnboardingPorts, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { EngineOnboardingStore, ONB_STORE_METHODS, onboardingPorts } from '../apps/desktop/src/onboarding-store.ts';
+import { EngineOnboardingStore, engineBizCheck, ONB_STORE_METHODS, onboardingPorts } from '../apps/desktop/src/onboarding-store.ts';
 import { CONSENT_NOTICES, OnboardingFlow, type OnbAnswer } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-06T01:00:00Z');
@@ -50,6 +50,36 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
 
   it('부르는 엔진 명령은 main 전용 온보딩 명령과 profile.upsert뿐이다', () => {
     for (const m of ONB_STORE_METHODS) assert.ok(m === 'profile.upsert' || (MAIN_ONLY as readonly string[]).includes(m), m);
+  });
+
+  it('사업자 확인은 엔진의 국세청 조회(게이트웨이)로 묻고, 못 물으면 까닭을 남기고 던진다', async () => {
+    const nts: Record<string, { b_stt_cd: string; b_stt: string; tax_type: string }> = {
+      '1234567891': { b_stt_cd: '01', b_stt: '계속사업자', tax_type: '부가가치세 일반과세자' },
+      '1234567892': { b_stt_cd: '02', b_stt: '휴업자', tax_type: '부가가치세 간이과세자' },
+      '1234567893': { b_stt_cd: '03', b_stt: '폐업자', tax_type: '부가가치세 일반과세자' },
+      '1234567894': { b_stt_cd: '', b_stt: '', tax_type: '국세청에 등록되지 않은 사업자등록번호입니다.' },
+    };
+    let down = false;
+    const asked: unknown[] = [];
+    const egress = {
+      toGateway: async (req: { surface: string; body: { b_no: string[] } }) => {
+        asked.push(req);
+        if (down) throw new Error('offline');
+        return { data: req.body.b_no.map((b) => ({ b_no: b, ...nts[b] })) };
+      },
+    } as unknown as Egress;
+    const data = new DataService(db, new BizVerifier(egress), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(root, 'vault') });
+    const logged: unknown[] = [];
+    const check = engineBizCheck((m, p) => data.handle(m, p), (n, d) => logged.push([n, d]));
+    assert.deepEqual(await check('1234567891'), { status: 'active', label: '계속사업자', taxType: '부가가치세 일반과세자', source: '국세청 조회' });
+    assert.deepEqual(asked, [{ surface: 'bizStatus', body: { b_no: ['1234567891'] } }]);
+    assert.deepEqual(await check('1234567892'), { status: 'suspended', label: '휴업자', taxType: '부가가치세 간이과세자', source: '국세청 조회' });
+    assert.equal((await check('1234567893')).status, 'closed');
+    assert.deepEqual(await check('1234567894'), { status: 'unknown', label: '국세청에 없는 번호', taxType: null, source: '국세청 조회' });
+    assert.deepEqual(logged, []);
+    down = true;
+    await assert.rejects(check('1234567891'), /network/);
+    assert.deepEqual(logged, [['onb.biz_check_failed', { why: 'network' }]]);
   });
 
   it('끝까지: 동의 2행(약관·모델, 한 화면)이 프로필에 이어지고, 고른 인증서 이름(CN)이 profiles.cert_name에, 이어 하기는 한 행', async () => {

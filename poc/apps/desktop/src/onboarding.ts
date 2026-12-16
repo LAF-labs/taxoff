@@ -133,6 +133,14 @@ export interface BizCheck {
   source: '국세청 조회';
 }
 
+export function bizCheckOf(x: { statusCode?: unknown; taxType?: unknown }): BizCheck {
+  const taxType = typeof x.taxType === 'string' && x.taxType ? x.taxType : null;
+  if (x.statusCode === '01') return { status: 'active', label: '계속사업자', taxType, source: '국세청 조회' };
+  if (x.statusCode === '02') return { status: 'suspended', label: '휴업자', taxType, source: '국세청 조회' };
+  if (x.statusCode === '03') return { status: 'closed', label: '폐업자', taxType, source: '국세청 조회' };
+  return { status: 'unknown', label: '국세청에 없는 번호', taxType: null, source: '국세청 조회' };
+}
+
 export interface NpkiCert {
   id: string;
   owner: string;

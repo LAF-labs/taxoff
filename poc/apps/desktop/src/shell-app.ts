@@ -30,7 +30,7 @@ import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
-import { EngineOnboardingStore, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
+import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
 import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
@@ -1303,7 +1303,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     ? dev!.onboarding()
     : {
         recognizeBizCert: () => readBizCert(bizCertPorts),
-        checkBizNo: async () => ({ status: 'unknown', label: '조회하지 못했어요', taxType: null, source: '국세청 조회' }),
+        checkBizNo: engineBizCheck((m, p) => host.rpc(m, p), (n, d) => log.event(n, d)),
         consentConfig: async () => structuredClone(CONSENT_CONFIG),
         findCerts: () => listNpkiCerts((m, p) => host.control(m, p), (der) => certInfoInSandbox(der), { today: kstToday(Date.now()), log: (n, d) => log.event(n, d), names: certNames }),
         certName: async (id) => {
