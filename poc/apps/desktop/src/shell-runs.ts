@@ -135,6 +135,7 @@ export const NOTE: Record<string, string> = {
   'bulk.grid_failed': '홈택스 목록을 읽지 못해 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'report.no_sink': '홈택스 자료를 받아 둘 곳이 아직 없어 시작하지 않았어요.',
   'report.bad_plan': '받을 기간이 맞지 않아 시작하지 않았어요.',
+  'find.bad_cert': '고른 공동인증서를 찾지 못해 시작하지 않았어요.',
   'report.nothing_read': '홈택스에서 자료를 하나도 받지 못했어요. 다음에 다시 받을게요.',
   'report.sink_failed': '받은 홈택스 자료를 저장하지 못해 멈췄어요.',
   'assert.total_mismatch': '홈택스 화면의 공급가액과 세액을 더한 값이 합계와 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',

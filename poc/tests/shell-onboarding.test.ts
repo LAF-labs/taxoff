@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { dayOffset } from '../apps/desktop/src/shell-model.ts';
 import { MockOnboardingPorts, MOCK_BIZ_CERT, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { AUTH_LABEL, AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, ONB_STEPS, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
+import { AUTH_LABEL, AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, ONB_STEPS, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-05T01:00:00Z');
 function make(o: Partial<ConstructorParameters<typeof MockOnboardingPorts>[0]> = {}) {
@@ -154,24 +154,84 @@ describe('온보딩: 한 번에 하나씩', () => {
     const unsure = make();
     await walk(unsure.flow, [
       { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
       { step: 'auth', choice: 'unsure' },
     ]);
-    assert.equal(unsure.flow.state.step, 'phone');
+    assert.equal(unsure.flow.state.step, 'customers');
     assert.equal(unsure.flow.state.auth, 'cert');
     assert.ok(unsure.flow.state.certId);
 
     const { flow } = make();
     await walk(flow, [
       { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
     ]);
     assert.equal(flow.state.step, 'auth');
     assert.equal(await code(flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-x' })), 'bad_cert');
     await flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-1' });
-    assert.equal(flow.state.step, 'phone', '모델 동의는 약관 화면에서 받았으니 바로 첫 작업 제안(B4)');
+    assert.equal(flow.state.step, 'customers', '모델 동의는 약관 화면에서 받았으니 바로 거래처 가져오기(B4)');
     assert.equal(flow.state.certId, 'npki-1');
     assert.equal(flow.state.log.at(-1)?.text, '공동인증서, 가나다컴퍼니');
+  });
+});
+
+describe('사업자번호는 처음 설정에서 건너뛸 수 없다, 기억이 안 나면 공동인증서로 홈택스에서 찾는다', () => {
+  it('처음 설정의 사업자번호·확인 화면에 [나중에]가 없다. 할 일에서 다시 열면 [나중에]가 그대로 있다', async () => {
+    const { flow } = make();
+    await flow.answer({ step: 'terms', choice: 'agree' });
+    assert.equal(await code(flow.answer({ step: 'welcome', choice: 'later' })), 'bad_choice');
+    await flow.answer({ step: 'welcome', choice: 'number' });
+    assert.equal(await code(flow.answer({ step: 'biz-number', choice: 'later' })), 'bad_choice');
+    await flow.answer({ step: 'biz-number', choice: 'submit', fields: { bizNo: '1234567891', name: '가나다컴퍼니' } });
+    assert.equal(await code(flow.answer({ step: 'biz-confirm', choice: 'later' })), 'bad_choice');
+    assert.equal(flow.state.step, 'biz-confirm');
+    const redo = new OnboardingFlow(make().ports, { ...flow.state, step: 'done', biz: null, check: null, skipped: ['biz'] }, NOW);
+    await redo.reopen('biz');
+    await redo.answer({ step: 'welcome', choice: 'later' });
+    assert.equal(redo.state.step, 'done');
+  });
+
+  it('[기억이 안 나요] → 이 PC 인증서로 찾기 → 찾은 사업자 확인 → 고른 인증서 그대로 써서 인증서 단계 없이 거래처로', async () => {
+    const { flow, saved } = make();
+    await walk(flow, [
+      { step: 'terms', choice: 'agree' },
+      { step: 'welcome', choice: 'forgot' },
+    ]);
+    assert.equal(flow.state.step, 'biz-find');
+    assert.deepEqual(flow.state.certs.map((c) => c.id), ['npki-1', 'npki-2']);
+    await assert.rejects(flow.found('npki-x', { result: 'found', biz: MOCK_BIZ_CERT }), /bad_cert/);
+    await flow.found('npki-1', { result: 'found', biz: MOCK_BIZ_CERT });
+    assert.equal(flow.state.step, 'biz-confirm');
+    assert.equal(flow.state.biz?.bizNo, MOCK_BIZ_CERT.bizNo);
+    assert.equal(flow.state.check?.status, 'active');
+    await flow.answer({ step: 'biz-confirm', choice: 'confirm' });
+    assert.equal(flow.state.step, 'customers');
+    assert.deepEqual([saved[0]?.bizNo, saved[0]?.signMethod, saved[0]?.certId], [MOCK_BIZ_CERT.bizNo, 'cert', 'npki-1']);
+  });
+
+  it('못 찾거나 실패하면 사업자번호 화면에 안내 한 줄, 비밀번호가 틀리면 그 화면 그대로, [그만두기]는 사업자번호 화면으로', async () => {
+    for (const r of [{ result: 'none' }, { result: 'failed', code: 'busy' }] as const) {
+      const { flow } = make();
+      await walk(flow, [{ step: 'terms', choice: 'agree' }, { step: 'welcome', choice: 'forgot' }]);
+      await flow.found('npki-1', r);
+      assert.deepEqual([flow.state.step, flow.state.notice, flow.state.auth], ['welcome', BIZ_NOT_FOUND_NOTICE, null], r.result);
+    }
+    const { flow } = make();
+    await walk(flow, [
+      { step: 'terms', choice: 'agree' },
+      { step: 'welcome', choice: 'number' },
+      { step: 'biz-number', choice: 'forgot' },
+    ]);
+    await flow.found('npki-1', { result: 'password', code: 'sign.password_wrong' });
+    assert.equal(flow.state.step, 'biz-find');
+    await flow.found('npki-1', { result: 'stopped' });
+    assert.deepEqual([flow.state.step, flow.state.notice], ['welcome', null]);
+    await flow.answer({ step: 'welcome', choice: 'forgot' });
+    await flow.answer({ step: 'biz-find', choice: 'stop' });
+    assert.equal(flow.state.step, 'welcome');
+    assert.equal(await code(flow.found('npki-1', { result: 'none' })), 'stale_step');
   });
 });
 
@@ -246,7 +306,8 @@ describe('동의 화면 4종', () => {
     const a = make();
     await walk(a.flow, [
       { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
     ]);
     const cur = JSON.parse(JSON.stringify(a.flow.state)) as { consents: Record<string, unknown> };
     const old = parseOnbState({ ...cur, step: 'delegation', auth: 'card', log: [{ step: 'delegation', text: '동의하고 금고에 등록했어요' }], consents: { ...cur.consents, delegation: { version: 'f06-pre.1', choice: 'agreed', at: 'x' } } });
@@ -261,7 +322,7 @@ describe('동의 화면 4종', () => {
     assert.equal(v.consent, null, '① 위임 동의 고지를 보이지 않는다');
     assert.doesNotMatch(JSON.stringify(v), /대신 입력|알아서 입력|금고에 한 번 등록/);
     await resumed.answer({ step: 'auth', choice: 'simple' });
-    assert.equal(resumed.state.step, 'phone', '다른 인증을 고르면 ①을 거치지 않는다');
+    assert.equal(resumed.state.step, 'customers', '다른 인증을 고르면 ①을 거치지 않는다');
     const parked = parseOnbState({ ...JSON.parse(JSON.stringify(a.flow.state)), step: 'model', resumeStep: 'delegation', auth: 'card' });
     assert.equal(parked?.resumeStep, 'auth');
     assert.equal(parked?.auth, null);
@@ -299,7 +360,8 @@ describe('동의 화면 4종', () => {
     assert.equal(flow.modelAllowed(), false, '동의 전에는 모델을 쓰지 않는다');
     await walk(flow, [
       { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
       { step: 'auth', choice: 'simple' },
     ]);
     assert.deepEqual(
@@ -310,7 +372,7 @@ describe('동의 화면 4종', () => {
       ],
     );
     assert.equal(flow.modelAllowed(), true);
-    assert.equal(flow.state.step, 'phone');
+    assert.equal(flow.state.step, 'customers');
     const old = make();
     const s0 = parseOnbState({ step: 'auth', tasks: [], skipped: ['biz'], log: [], consents: { terms: { version: 'f06-pre.1', choice: 'agreed', at: 'x' } } })!;
     const f = new OnboardingFlow(old.ports, s0, NOW);
@@ -349,15 +411,16 @@ describe('요약·첫 작업·이어 하기', () => {
     const { flow } = make();
     await walk(flow, [
       { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
       { step: 'auth', choice: 'later' },
     ]);
-    assert.equal(flow.state.step, 'phone');
+    assert.equal(flow.state.step, 'customers');
     assert.deepEqual(flow.state.tasks, ['H-01', 'H-03', 'H-04']);
     const old = make();
     const f = new OnboardingFlow(old.ports, { ...flow.state, step: 'summary' }, NOW);
     await f.answer({ step: 'summary', choice: 'ok' });
-    assert.equal(f.state.step, 'phone');
+    assert.equal(f.state.step, 'customers');
   });
 
   it('마칠 때 프로필을 저장하고(건너뛴 사업자는 저장하지 않음, 고른 인증서 id 포함), 첫 작업은 입력창에 채우기만', async () => {
@@ -381,14 +444,12 @@ describe('요약·첫 작업·이어 하기', () => {
     assert.deepEqual(onboardingTodos(flow.state).map((t) => t.id), ['counterparties'], '건너뛴 거래처 가져오기는 할 일로 남는다');
 
     const skipped = make();
-    await walk(skipped.flow, [
-      { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'later' },
-      { step: 'auth', choice: 'later' },
-    ]);
-    assert.equal(skipped.saved.length, 0);
+    await walk(skipped.flow, [{ step: 'terms', choice: 'agree' }]);
+    const legacy = new OnboardingFlow(skipped.ports, { ...skipped.flow.state, step: 'summary', auth: 'cert', certId: 'npki-1', skipped: ['biz'] }, NOW);
+    await legacy.answer({ step: 'summary', choice: 'ok' });
+    assert.equal(skipped.saved.length, 0, '예전 판에서 건너뛴 사업자는 저장하지 않는다');
     assert.deepEqual(
-      onboardingTodos({ ...skipped.flow.state, step: 'done' }).map((t) => t.id),
+      onboardingTodos({ ...legacy.state, step: 'done' }).map((t) => t.id),
       ['biz'],
     );
   });

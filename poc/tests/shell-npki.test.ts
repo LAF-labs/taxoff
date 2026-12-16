@@ -140,7 +140,8 @@ describe('공동인증서 목록: 금고 열거 → 샌드박스 해석 → 표�
     ];
     const flow = new OnboardingFlow(ports, null, () => new Date('2026-11-06T01:00:00Z'));
     await flow.answer({ step: 'terms', choice: 'agree' });
-    await flow.answer({ step: 'welcome', choice: 'later' });
+    await flow.answer({ step: 'welcome', choice: 'upload' });
+    await flow.answer({ step: 'biz-confirm', choice: 'confirm' });
     assert.equal(flow.state.step, 'auth');
     assert.equal(await flow.answer({ step: 'auth', choice: 'cert', certId: 'a' }).then(() => 'ok', (e: Error) => e.message), 'bad_cert');
     await flow.answer({ step: 'auth', choice: 'cert', certId: 'b' });

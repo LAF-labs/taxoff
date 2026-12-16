@@ -1,6 +1,6 @@
 import { dayOffset } from './shell-model.ts';
 import { CONSENT_CONFIG } from './onboarding.ts';
-import type { AppConsentRecord, BizFields, ConsentConfig, OnbProfile, OnbState, OnboardingPorts } from './onboarding.ts';
+import type { AppConsentRecord, BizFields, BizFindResult, ConsentConfig, OnbProfile, OnbState, OnboardingPorts } from './onboarding.ts';
 
 export const MOCK_BIZ_CERT: BizFields = { name: '가나다컴퍼니', bizNo: '1234567891', rep: '김가나', bizType: '서비스업', bizItem: '경영 컨설팅', address: '서울특별시 가나구 다라로 12, 3층', email: 'office@ganada.example' };
 export const MOCK_CP_CERT: BizFields = { name: '견본상사', bizNo: '3148601237', rep: '이견본', bizType: '도매', bizItem: '사무용품', address: '서울특별시 견본구 시험로 34', email: '' };
@@ -11,6 +11,7 @@ export interface MockOnboardingOptions {
   saveProfile: (p: OnbProfile) => Promise<void>;
   bizCert?: BizFields | null;
   bizStatus?: 'active' | 'suspended' | 'closed';
+  found?: BizFindResult;
 }
 
 export class MockOnboardingPorts implements OnboardingPorts {
@@ -36,6 +37,9 @@ export class MockOnboardingPorts implements OnboardingPorts {
   }
   async certName(certId: string) {
     return ({ 'npki-1': '가나다컴퍼니()0001234567891', 'npki-2': '김가나()0009876543210' } as Record<string, string>)[certId] ?? null;
+  }
+  async findBiz(_certId: string): Promise<BizFindResult> {
+    return this.o.found ?? { result: 'found', biz: { ...MOCK_BIZ_CERT } };
   }
   async consentConfig() {
     return structuredClone(MOCK_CONSENT_CONFIG);

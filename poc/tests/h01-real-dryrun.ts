@@ -92,6 +92,8 @@ export interface Scenario {
   bulk?: { rows: BulkStartRow[] };
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 가짜 홈택스 조회 화면 자료와 받기 계획. 받는 곳이 받은 구간은 report.items에 모인다. */
   report?: { data: Partial<FakeReportData>; plan: Array<{ kind: string; from: string; to: string }>; items?: ReportSinkItem[] };
+  /** 처음 설정의 사업자번호 찾기: report와 같은 읽기 전용 패키지로 startFind를 돈다. */
+  find?: { certName: string };
 }
 
 export interface LadderScenario {
@@ -120,6 +122,7 @@ export interface Outcome {
   fx: HometaxFake;
   actions: string[];
   ladder?: LadderOutcome;
+  found?: RunEvent;
 }
 
 export const defaultHuman = (fx: HometaxFake) => {
@@ -177,6 +180,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       const base = amendStart({ ...o, counterpartBizNo: original.dmnrTxprDscmNo.replace(/-/g, ''), counterpartName: original.tnmNm }, what, kstToday());
       runs.startAmend({ runId: 'r1', original: o, what, values: { ...base, ...sc.amend.values } });
     } else if (sc.bulk) runs.startBulk({ runId: 'r1', rows: sc.bulk.rows });
+    else if (sc.find) runs.startFind({ runId: 'r1', certName: sc.find.certName });
     else if (sc.report) runs.startReport({ runId: 'r1', plan: sc.report.plan });
     else if (ladder) ladder.request({ issueKey, runId: 'r1', ...draft });
     else runs.start({ runId: 'r1', ...draft } as never);
@@ -234,7 +238,8 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     }
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);
-    return { end: events.find((e) => e.type === 'end') as Outcome['end'], journal, eventTypes: events.map((e) => e.type), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
+    const found = events.find((e) => e.type === 'found');
+    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
   } finally {
     db.close();
     await h.close();

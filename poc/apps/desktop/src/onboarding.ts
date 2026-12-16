@@ -2,13 +2,14 @@
 import { isValidBizNo } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
 
-export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
+export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-find', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
 
 export const ONB_CHOICES = {
   terms: ['agree'],
-  welcome: ['upload', 'number', 'submit', 'later'],
-  'biz-number': ['submit', 'back', 'later'],
+  welcome: ['upload', 'number', 'submit', 'forgot', 'later'],
+  'biz-number': ['submit', 'back', 'forgot', 'later'],
+  'biz-find': ['stop'],
   'biz-confirm': ['confirm', 'confirm_unverified', 'edit', 'recheck', 'later'],
   auth: ['simple', 'cert', 'fincert', 'unsure', 'later', 'rescan'],
   model: ['agree'],
@@ -124,6 +125,7 @@ export const BIZ_FIELD_MAX: Record<(typeof BIZ_FIELD_KEYS)[number], number> = { 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const emailOk = (s: string) => s === '' || EMAIL_SHAPE.test(s);
 export const BIZ_NAME_NOTICE = '상호가 비어 있어요. [고칠게요]에서 상호를 넣어 주세요.';
+export const BIZ_NOT_FOUND_NOTICE = '이 인증서로는 사업자번호를 찾지 못했어요.';
 const EMPTY_BIZ: BizFields = { name: '', bizNo: '', rep: '', bizType: '', bizItem: '', address: '', email: '' };
 
 export interface BizCheck {
@@ -240,6 +242,8 @@ export interface OnbProfile {
   certId: string | null;
 }
 
+export type BizFindResult = { result: 'found'; biz: BizFields } | { result: 'none' | 'password' | 'stopped' | 'failed'; code?: string };
+
 export interface OnboardingPorts {
   recognizeBizCert(): Promise<BizFields | null>;
   checkBizNo(bizNo: string): Promise<BizCheck>;
@@ -340,6 +344,37 @@ export class OnboardingFlow {
     }
   }
 
+  async found(certId: string, r: BizFindResult): Promise<OnbResult> {
+    if (this.s.step !== 'biz-find') throw new Error('stale_step');
+    if (this.busy) throw new Error('busy');
+    this.busy = true;
+    const before = structuredClone(this.s);
+    try {
+      const s = this.s;
+      s.notice = null;
+      if (r.result === 'found') {
+        const c = s.certs.find((x) => x.id === certId);
+        if (!c) throw new Error('bad_cert');
+        s.auth = 'cert';
+        s.certId = c.id;
+        this.unskip('auth');
+        this.say(`${AUTH_LABEL.cert}, ${c.owner}`);
+        await this.setBiz(r.biz);
+      } else if (r.result === 'stopped') this.stopFind();
+      else if (r.result !== 'password') {
+        s.step = 'welcome';
+        s.notice = BIZ_NOT_FOUND_NOTICE;
+      }
+      await this.ports.save(this.state);
+      return { state: this.state };
+    } catch (e) {
+      this.s = before;
+      throw e;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async view(): Promise<OnbView> {
     const kind = CONSENT_STEP[this.s.step] ?? null;
     return { ...this.state, consent: kind ? CONSENT_NOTICES[kind] : null, config: this.s.step === 'model' || this.s.step === 'terms' ? await this.ports.consentConfig() : null, tasksCatalog: ONB_TASKS };
@@ -385,9 +420,19 @@ export class OnboardingFlow {
     this.s.step = 'auth';
     this.s.certs = await this.ports.findCerts().catch(() => []);
   }
+  private stopFind() {
+    this.say('그만둘게요');
+    this.s.step = 'welcome';
+  }
+  private async laterBiz() {
+    if (!this.s.redo) throw new Error('bad_choice');
+    this.say('나중에 할게요');
+    this.skip('biz');
+    await this.afterBiz(true);
+  }
   private async afterBiz(skipped: boolean) {
     const s = this.s;
-    if (!s.redo) return this.toAuth();
+    if (!s.redo) return s.auth && !s.skipped.includes('auth') ? this.afterAuth() : this.toAuth();
     if (skipped) return this.endRedo();
     if (s.auth && !s.skipped.includes('auth')) s.step = 'summary';
     else await this.toAuth();
@@ -458,10 +503,11 @@ export class OnboardingFlow {
           s.step = 'welcome';
           return;
         }
-        if (a.choice === 'later') {
-          this.say('나중에 할게요');
-          this.skip('biz');
-          await this.afterBiz(true);
+        if (a.choice === 'later') return void (await this.laterBiz());
+        if (a.choice === 'forgot') {
+          this.say('사업자번호가 기억이 안 나요');
+          s.step = 'biz-find';
+          s.certs = await this.ports.findCerts().catch(() => []);
           return;
         }
         if (a.choice === 'number') {
@@ -488,13 +534,11 @@ export class OnboardingFlow {
           await this.setBiz({ ...EMPTY_BIZ, name, bizNo: no });
         }
         return;
+      case 'biz-find':
+        this.stopFind();
+        return;
       case 'biz-confirm':
-        if (a.choice === 'later') {
-          this.say('나중에 할게요');
-          this.skip('biz');
-          await this.afterBiz(true);
-          return;
-        }
+        if (a.choice === 'later') return void (await this.laterBiz());
         if (a.choice === 'edit') {
           const cur = s.biz ?? { ...EMPTY_BIZ };
           const next = { ...cur };

@@ -14,16 +14,9 @@ async function skippedBoth() {
   const profiles: OnbProfile[] = [];
   const ports = Object.assign(new MockOnboardingPorts({ saveProfile: async (p) => void profiles.push(p) }), { profiles });
   const flow = new OnboardingFlow(ports, null, NOW);
-  await walk(flow, [
-    { step: 'terms', choice: 'agree' },
-    { step: 'welcome', choice: 'later' },
-    { step: 'auth', choice: 'later' },
-    { step: 'phone', choice: 'later' },
-    { step: 'first', choice: 'later' },
-  ]);
-  assert.deepEqual(flow.state.skipped, ['biz']);
-  const legacy = { ...flow.state, auth: null, certId: null, skipped: ['biz', 'auth'] } as unknown as typeof flow.state;
-  return { ports, flow: new OnboardingFlow(ports, legacy, NOW) };
+  await walk(flow, [{ step: 'terms', choice: 'agree' }]);
+  const legacy = { ...flow.state, step: 'done', tasks: ['H-01', 'H-03', 'H-04'], skipped: ['biz', 'auth'] } as const;
+  return { ports, flow: new OnboardingFlow(ports, parseOnbState(legacy), NOW) };
 }
 
 describe('카드 전 검사: 무엇이 빠졌는지', () => {

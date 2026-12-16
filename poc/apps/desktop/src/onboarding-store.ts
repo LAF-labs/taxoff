@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import type { Profile as DbProfile } from '@sax/db';
-import { bizCheckOf, parseOnbState, type AppConsentRecord, type BizCheck, type OnboardingPorts, type OnbProfile, type OnbState } from './onboarding.ts';
+import { bizCheckOf, parseOnbState, type AppConsentRecord, type BizCheck, type BizFindResult, type OnboardingPorts, type OnbProfile, type OnbState } from './onboarding.ts';
 
 export type EngineRpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -74,6 +74,7 @@ export class EngineOnboardingStore {
 
 export type OnboardingExternal = Pick<OnboardingPorts, 'recognizeBizCert' | 'checkBizNo' | 'findCerts' | 'consentConfig'> & {
   certName?(certId: string): Promise<string | null>;
+  findBiz(certId: string): Promise<BizFindResult>;
 };
 
 export function engineBizCheck(rpc: EngineRpc, log: (name: string, data: Record<string, string | number>) => void): (bizNo: string) => Promise<BizCheck> {
