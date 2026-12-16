@@ -158,6 +158,8 @@ export class DataService {
         return this.counterparties.delete(String(p.id));
       case 'counterparty.getItems':
         return this.counterparties.getItems(cpId(p.id));
+      case 'counterparty.setRemark':
+        return this.counterparties.setRemark(Array.isArray(p.ids) ? p.ids.map(String) : [], p.remark == null ? null : String(p.remark));
       case 'counterparty.setItems':
         return this.counterparties.setItems(cpId(p.id), p.items);
       case 'counterparty.status': {
