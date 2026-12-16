@@ -2460,7 +2460,7 @@ const devices = createDevices({
   pairRow: () => (state.account?.pairable === false ? null : pairRow()),
   signOut,
 });
-const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => void go('bank'), openBank: () => void go('bank') });
+const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => (void bankUi.addFile(), void go('bank')), openBank: () => void go('bank') });
 
 async function loadCertMemory() {
   try {
