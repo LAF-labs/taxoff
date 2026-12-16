@@ -801,6 +801,16 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
     return svg('svg', { viewBox: '0 0 120 120', class: 'rp-ring', role: 'img', 'aria-label': label }, svg('circle', { cx: '60', cy: '60', r: '44', class: 'rp-ring-bg' }), ...arcs);
   }
 
+  function wholePercents(values) {
+    const sum = values.reduce((a, v) => a + v, 0);
+    const exact = values.map((v) => (v / sum) * 100);
+    const out = exact.map(Math.floor);
+    const order = exact.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const short = 100 - out.reduce((a, v) => a + v, 0);
+    for (const [, i] of order.slice(0, short)) out[i]++;
+    return out;
+  }
+
   // 매출은 어디서, 매입은 어디로: 거래처별(2026-11-28 대표: 계산서인지 카드인지보다 어디인지가 궁금하다). 위 세 곳, 그 밖에, 계산서가 없는 몫
   function mixCard(d, title, side, otherLabel, others) {
     const tone = side === 'sale' ? 'sale' : 'buy';
@@ -816,16 +826,15 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
       ...(other > 0 ? [[otherLabel, other, 4]] : []),
     ].filter(([, v]) => v > 0);
     if (!parts.length) return null;
-    const sum = parts.reduce((a, [, v]) => a + v, 0);
-    const share = (v) => `${Math.round((v / sum) * 100)}%`;
+    const shares = wholePercents(parts.map(([, v]) => v));
     return cardWith(
       title,
       null,
       h(
         'div',
         { class: 'rp-mix' },
-        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label, v]) => `${label} ${share(v)}`).join(', ')}`, parts.map(([, , c]) => c)),
-        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c]) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${share(v)}`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
+        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label], i) => `${label} ${shares[i]}%`).join(', ')}`, parts.map(([, , c]) => c)),
+        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c], i) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${shares[i]}%`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
       ),
       restN > 0 ? h('div', { class: 'sx-actions' }, btn('거래처 전체 보기', () => open({ kind: 'all', what: 'partners', side, q: '' }), 'sx-btn-quiet', { 'data-act': `report-${tone}-partners-all` })) : null,
     );
