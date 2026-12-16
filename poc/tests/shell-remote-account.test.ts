@@ -152,7 +152,7 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     assert.match(src, /'account\.signOut': async \(\) => \{\s*needGesture\(3_000\);\s*await accountInit\(\);\s*if \(runs\.anyActive\(\)\) throw new Error\('run_active'\);\s*pairReset\(\);/);
     const shell = read('apps/desktop/static/shell/shell.js');
     assert.match(shell, /setLink\('로그아웃', devices\.askSignOut, \{ 'data-act': 'account-signout' \}\)/);
-    assert.match(shell, /state\.account = await call\('account\.signOut', \{\}\);\s*state\.login = null;\s*render\(\);/);
+    assert.match(shell, /setAccount\(await call\('account\.signOut', \{\}\)\);\s*state\.login = null;\s*render\(\);/);
   });
 
   it('로그에 세션·토큰이 없다', async () => {
