@@ -2434,7 +2434,7 @@ const devices = createDevices({
   errText: (e) => errText(e),
   signedIn: () => state.account?.step === 'signed_in',
   onAccount: (v) => {
-    state.account = v;
+    setAccount(v);
     state.login = null;
     render();
   },
@@ -2506,7 +2506,7 @@ function setTab(tab) {
   state.setTab = tab;
   render();
   if (tab === 'auth') void loadCertMemory();
-  if (tab === 'devices') void refreshAccount().then(() => devices.load());
+  if (tab === 'devices') void refreshAccount();
   if (tab === 'bank') void bankAuto.load();
   if (tab === 'account') void Promise.all([refreshAccount(), billing.load()]);
 }
@@ -2533,11 +2533,18 @@ async function lockNow() {
   if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
 }
 
+function setAccount(v) {
+  const was = state.account?.step === 'signed_in';
+  state.account = v;
+  if (was !== (v?.step === 'signed_in')) devices.reset();
+  if (state.view === 'settings' && state.setTab === 'devices') void devices.load();
+}
+
 async function refreshAccount() {
   try {
-    state.account = await call('account.view', {});
+    setAccount(await call('account.view', {}));
   } catch {
-    state.account = { step: 'unavailable', error: null, phones: 0 };
+    setAccount({ step: 'unavailable', error: null, phones: 0 });
   }
   render();
   if (state.account?.step === 'signed_in') await loadDeletion();
@@ -2615,7 +2622,7 @@ async function passStart() {
   try {
     if (state.onb?.step === 'terms' && loginGate()) applyOnb(await call('onboarding.reply', { step: 'terms', choice: 'agree' }));
     const r = await call('account.pass', {});
-    state.account = r.account;
+    setAccount(r.account);
     state.lock = r.lock;
     if (r.result === 'wipe_ask') state.wipe = { at: 'warn', busy: false, error: null };
     else if (r.result === 'failed') state.passError = r.account?.error ?? 'account.pass_failed';
@@ -2656,7 +2663,7 @@ const WIPE_ACT = {
 
 async function signOut() {
   try {
-    state.account = await call('account.signOut', {});
+    setAccount(await call('account.signOut', {}));
     state.login = null;
     render();
   } catch (err) {
@@ -3467,7 +3474,7 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'pin-changed') return toast('PIN을 바꿨어요');
   if (ev.type === 'account') {
-    state.account = ev.account;
+    setAccount(ev.account);
     if (state.view === 'settings' || loginGate()) render();
     else renderRail();
     return;
