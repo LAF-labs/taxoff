@@ -455,6 +455,7 @@ export class Vault {
         }
         this.setTrigger(runId, p.trigger as RunTrigger);
         this.human.lock.runBegan(runId);
+        await this.pdf?.closeViewers();
         return {};
       }
       case 'run.end': {
@@ -889,7 +890,7 @@ export class Vault {
       log: this.opts.log,
       send: (m, params, sid) => relay.send(m, params, sid),
       exposed: (id) => relay.exposedTarget(id),
-      popupsOf: (id) => relay.exposedPopupsOf(id),
+      popups: () => relay.exposedPopups(),
       viewerWaitMs: this.opts.pdf?.viewerWaitMs,
       scrub,
       emit: (name, data) => emit(['engine'], name, data),

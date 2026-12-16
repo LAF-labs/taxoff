@@ -891,8 +891,8 @@ export class Relay {
   }
 
   /** 노출된 opener가 연 팝업 중 지금 노출된 페이지(붙은 순서). */
-  exposedPopupsOf(openerId: string): TargetState[] {
-    return [...this.targets.values()].filter((t) => t.type === 'page' && t.exposed && !t.revoked && t.openerId === openerId);
+  exposedPopups(): TargetState[] {
+    return [...this.targets.values()].filter((t) => t.type === 'page' && t.exposed && !t.revoked && !!t.openerId);
   }
 }
 

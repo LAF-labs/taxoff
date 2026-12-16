@@ -407,3 +407,34 @@ describe('금고 기동·종료 때 staging 정리(실제 Chrome, WIN-REALDEVICE
     }
   });
 });
+
+describe('원본 서류 뷰어(ADR-062)', () => {
+  it('앞 실행이 남긴 뷰어는 다음 실행이 시작될 때 닫혀, 다음 실행이 앞 서류를 받지 않는다', async () => {
+    const staging = await fs.mkdtemp(path.join(os.tmpdir(), 'sax-viewer-'));
+    type T = { targetId: string; type: string; url: string; openerId?: string; vaultSession: string; paused: boolean; exposed: boolean; secretBackendIds: Set<number> };
+    const tab: T = { targetId: 'tab', type: 'page', url: 'https://hometax.go.kr/', vaultSession: 's-tab', paused: false, exposed: true, secretBackendIds: new Set() };
+    const viewer = (id: string): T => ({ targetId: id, type: 'page', url: 'https://sesw.hometax.go.kr/serp/clipreport.do', openerId: 'tab', vaultSession: `s-${id}`, paused: false, exposed: true, secretBackendIds: new Set() });
+    const pdfOf = (label: string) => Buffer.from(`%PDF-1.4\n${label}\n%%EOF\n`).toString('base64');
+    let popups: T[] = [viewer('A')];
+    let ready = false;
+    try {
+      const saver = new PdfSaver({
+        staging, log: { event: () => {} } as never, exposed: (id) => (id === 'tab' ? (tab as never) : undefined), popups: () => popups as never, viewerWaitMs: 500, emit: () => {},
+        send: (async (method: string, p: { targetId?: string }, sid?: string) => {
+          if (method === 'Target.closeTarget') popups = popups.filter((t) => t.targetId !== p.targetId);
+          if (method !== 'Runtime.evaluate') return {};
+          return { result: { value: ready ? { ok: true, b64: pdfOf(sid === 's-A' ? '앞 실행 서류' : '이번 실행 서류'), pagesKnown: true } : { ok: false, reason: 'viewer_not_ready' } } };
+        }) as never,
+      });
+      assert.deepEqual(await saver.original({ runId: 'runA', targetId: 'tab' }), { ok: false, reason: 'viewer_not_ready' });
+      await saver.closeViewers();
+      assert.deepEqual(popups, []);
+      ready = true;
+      popups.push(viewer('B'));
+      const b = (await saver.original({ runId: 'runB', targetId: 'tab' })) as { ok: true; fileId: string };
+      assert.equal(await fs.readFile(path.join(staging, `${b.fileId}.pdf`), 'utf8'), '%PDF-1.4\n이번 실행 서류\n%%EOF\n');
+    } finally {
+      await fs.rm(staging, { recursive: true, force: true });
+    }
+  });
+});

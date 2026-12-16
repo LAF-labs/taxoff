@@ -2320,7 +2320,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) });
         if (runs.get(run.id)?.status !== 'draft') return;
         refreshEnded.set(run.id, 'stopped:false');
-        endRefresh(def.code, { ok: false, failure: 'stopped' });
+        endRefresh(def.code, { ok: false, failure: 'stopped', maybeIssued: false });
         await runs.stop(run.id).catch(() => {});
       });
     } catch (e) {

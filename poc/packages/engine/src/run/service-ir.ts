@@ -6,7 +6,7 @@ import type { SimpleAuthIdentity } from '@sax/platform';
 import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
 import { isFixtureGrant, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
 import { systemClock, type ActResult, type Clock } from '../core/page.ts';
-import type { PdfPort } from '../core/savepdf.ts';
+import { PDF_ARTIFACT, type PdfPort } from '../core/savepdf.ts';
 import { bulkHandlers, type BulkPort } from '../core/bulk-steps.ts';
 import { reportHandlers, type ReportPort, type ReportSink } from '../core/report-steps.ts';
 import { compileRe2 } from '../core/re2.ts';
@@ -161,6 +161,8 @@ export interface IrRunResult {
   mailConfirmed?: boolean;
   state: RunStateName;
   stoppedAt?: StoppedAt;
+  /** save_pdf가 문서함에 넣은 문서 */
+  documentId?: string;
 }
 
 export interface StoppedAt {
@@ -786,7 +788,8 @@ export class IrRun {
     if (this.mail === undefined && kind === 'invoice' && scope.vars.get('approvalNo')) this.mail = typeof i.inputs.email === 'string' && i.inputs.email !== '';
     const r = this.result(out, kind === 'cert' ? scope.vars.get('issueNo') : scope.vars.get('approvalNo'), ir, kind);
     const many = scope.vars.get('approvalNos');
-    return typeof many === 'string' && many ? { ...r, approvalNos: many.split(',') } : r;
+    const documentId = scope.artifacts.get(PDF_ARTIFACT);
+    return { ...r, ...(typeof many === 'string' && many ? { approvalNos: many.split(',') } : {}), ...(documentId ? { documentId } : {}) };
   }
 
   private result(out: RunOutcome, approvalNo: string | undefined, ir: PlaybookIR, kind: 'invoice' | 'cert' | 'report'): IrRunResult {

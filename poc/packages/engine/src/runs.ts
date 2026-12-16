@@ -92,7 +92,7 @@ export type RunEvent =
   | { runId: string; type: 'waiting'; reqId: string }
   | ({ runId: string; type: 'secret' } & SecretTurnEvent)
   | { runId: string; type: 'notice'; stepId: string; key: string; text: string; ok: boolean }
-  | { runId: string; type: 'end'; status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; portalNotice?: string; stoppedAt?: StoppedAt; maintenanceUntil?: string }
+  | { runId: string; type: 'end'; status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; portalNotice?: string; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
@@ -696,7 +696,7 @@ export class RunService extends EventEmitter {
   }
 
   private async execute(a: ActiveRun, inputs: RunInputs | null, profile: Profile): Promise<void> {
-    let result: { status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string };
+    let result: { status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string };
     let thrown: unknown;
     try {
       this.ev({ runId: a.runId, type: 'phase', phase: 'login', state: 'now' });
@@ -820,7 +820,7 @@ export class RunService extends EventEmitter {
     throw new RunEnd('failed', 'package.load_failed');
   }
 
-  private async executeIr(a: ActiveRun, page: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<{ status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string }> {
+  private async executeIr(a: ActiveRun, page: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<{ status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }> {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const run = new IrRun({
@@ -936,7 +936,7 @@ export class RunService extends EventEmitter {
     a.ir = run;
     const r = await run.run();
     a.armed = run.armed;
-    return { status: r.status, ...(r.maintenanceUntil ? { maintenanceUntil: r.maintenanceUntil } : {}), ...(r.code ? { code: r.code } : {}), ...(r.approvalNo ? { approvalNo: r.approvalNo } : {}), ...(r.approvalNos ? { approvalNos: r.approvalNos } : {}), ...(r.mailConfirmed !== undefined ? { mailConfirmed: r.mailConfirmed } : {}), ...(r.stoppedAt ? { stoppedAt: r.stoppedAt } : {}) };
+    return { status: r.status, ...(r.maintenanceUntil ? { maintenanceUntil: r.maintenanceUntil } : {}), ...(r.code ? { code: r.code } : {}), ...(r.approvalNo ? { approvalNo: r.approvalNo } : {}), ...(r.approvalNos ? { approvalNos: r.approvalNos } : {}), ...(r.mailConfirmed !== undefined ? { mailConfirmed: r.mailConfirmed } : {}), ...(r.stoppedAt ? { stoppedAt: r.stoppedAt } : {}), ...(r.documentId ? { documentId: r.documentId } : {}) };
   }
 
   /** 일괄발급 승인(ADR-063): 묶음 전체 해시, 합계, 첫 거래처를 예약 키로 묶는다. 장부 줄은 묶음 하나를 의도 하나로 적는다. */
