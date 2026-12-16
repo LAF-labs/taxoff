@@ -103,13 +103,14 @@ export function runInputsOf(db: Db, cipher: ColumnCipher, runId: string): (RunIn
 }
 
 export const RUN_HISTORY_MAX = 200;
+const INVOICE_PLAYBOOKS = "('hometax.invoice.issue', 'hometax.invoice.amend')";
 
-/** 최근 실행부터 limit건(기본 50, 상한 200). 예행(run.rehearsal)은 발급 이력이 아니라서 뺀다. */
-export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issuedOnly = false): RunHistoryRow[] {
+/** 최근 실행부터 limit건(기본 50, 상한 200). invoicesOnly면 세금계산서 발급·수정 실행 안에서 센다. 예행(run.rehearsal)은 발급 이력이 아니라서 뺀다. */
+export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issuedOnly = false, invoicesOnly = false): RunHistoryRow[] {
   const n = Math.max(1, Math.min(RUN_HISTORY_MAX, Number.isInteger(limit) ? limit : 50));
   const runs = db
-    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
-    .all(issuedOnly ? 1 : 0, n) as Array<Record<string, unknown>>;
+    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) AND (? = 0 OR playbook_id IN ${INVOICE_PLAYBOOKS}) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+    .all(issuedOnly ? 1 : 0, invoicesOnly ? 1 : 0, n) as Array<Record<string, unknown>>;
   return rowsOf(db, cipher, runs);
 }
 
@@ -120,7 +121,7 @@ export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issu
 export function issuedHistory(db: Db, cipher: ColumnCipher | null, counterpartyId: string | null = null, limit = RUN_HISTORY_MAX): { rows: RunHistoryRow[]; complete: boolean } {
   const n = Math.max(1, Math.min(RUN_HISTORY_MAX, Number.isInteger(limit) ? limit : RUN_HISTORY_MAX));
   const sel = db.prepare(
-    `SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND playbook_id IN ('hometax.invoice.issue', 'hometax.invoice.amend') AND id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '') ORDER BY started_at DESC, rowid DESC${counterpartyId === null ? ' LIMIT ?' : ''}`,
+    `SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND playbook_id IN ${INVOICE_PLAYBOOKS} AND id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '') ORDER BY started_at DESC, rowid DESC${counterpartyId === null ? ' LIMIT ?' : ''}`,
   );
   let runs: Array<Record<string, unknown>>;
   if (counterpartyId === null) runs = sel.all(n + 1) as Array<Record<string, unknown>>;

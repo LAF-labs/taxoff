@@ -92,7 +92,7 @@ export function pastRuns(rows: readonly RunHistoryRow[], onBad: (runId: unknown)
 
 export async function readPastRuns(rpc: (method: string, params: Record<string, unknown>) => Promise<unknown>, logEvent: (name: string, data: LogFields) => void, limit = 50): Promise<PastRun[]> {
   try {
-    const r = await rpc('db.query.runs.history', { limit });
+    const r = await rpc('db.query.runs.history', { limit, invoices: true });
     return pastRuns(Array.isArray(r) ? (r as RunHistoryRow[]) : [], () => logEvent('main.past_row_skipped', {}));
   } catch (e) {
     logEvent('main.past_failed', { error: String((e as Error)?.message ?? e).slice(0, 80) });

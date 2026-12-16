@@ -81,6 +81,8 @@ const DISPLAY: Record<StoredDocType, string> = {
   tax_invoice: '전자세금계산서',
   other: '서류',
 };
+/** 문서함 서류 종류(증명서·세금계산서·직접 넣은 서류). 같은 표의 꾸러미 증빙·통장 파일·정산 파일은 문서함 서류가 아니다. */
+export const BOX_DOC_TYPES: readonly string[] = Object.keys(DISPLAY);
 export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', 'national_tax_cert', 'biz_registration_cert', 'vat_tax_base_cert', 'financial_statements_cert', ...INSTANT_CERTS.map((d) => d.docType), ...GOV24_CERTS.map((d) => d.docType)]);
 const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', biz_registration: '사업자등록증', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
 const MAX_PDF = 15 * 1024 * 1024;
@@ -124,7 +126,7 @@ export class DocumentService {
 
   list(): DocumentView[] {
     const today = kstToday(this.now());
-    return this.repo.list().map((r) => this.view(r, today));
+    return this.repo.list(BOX_DOC_TYPES).map((r) => this.view(r, today));
   }
 
   import(bytes: unknown, extract: unknown, opts: { altText?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
@@ -147,7 +149,7 @@ export class DocumentService {
     const docType = o.docType as StoredDocType;
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
-    const existing = this.repo.bySha256(sha256);
+    const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
     if (existing) return { ...this.view(await this.restoreFile(existing, bytes), today), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
@@ -185,7 +187,7 @@ export class DocumentService {
     if (opts.altText !== undefined && opts.altText !== null && (typeof opts.altText !== 'string' || opts.altText.length > MAX_TEXT)) throw new ValidationError('bad_extract');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
-    const existing = this.repo.bySha256(sha256);
+    const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
     if (existing) return { ...this.view(await this.restoreFile(existing, bytes), today), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
@@ -242,7 +244,7 @@ export class DocumentService {
 
   update(id: string, patch: { docType?: unknown; issuedOn?: unknown; expiresOn?: unknown }, seen?: unknown): DocumentView {
     const row = this.repo.get(id);
-    if (!row) throw new ValidationError('not_found');
+    if (!row || !BOX_DOC_TYPES.includes(row.docType)) throw new ValidationError('not_found');
     const s = (seen ?? null) as Record<string, unknown> | null;
     const dateOrNull = (v: unknown) => v === null || typeof v === 'string';
     if (typeof s !== 'object' || s === null || typeof s.docType !== 'string' || !dateOrNull(s.issuedOn) || !dateOrNull(s.expiresOn)) throw new ValidationError('seen_required');
