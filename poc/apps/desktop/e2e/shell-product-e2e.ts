@@ -162,16 +162,15 @@ async function main() {
   const runCount = () => js<number>(`document.querySelectorAll('[data-run]').length`);
   plan.push(() => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty', unknownName: '견본무품목상사' }));
   await say('세금계산서 1000원 견본무품목상사에 끊자');
-  check('장부에 없는 거래처면 카드 없이 [거래처 추가]', await until('ask cp', async () => js<boolean>(`(() => { const a = [...document.querySelectorAll('.sx-thread .sx-app')].pop(); return !!a && !!a.querySelector('[data-unknown-name]') && !!a.querySelector('[data-act=ask-cp-add]'); })()`)) && (await runCount()) === 0);
-  await press('[data-act=ask-cp-add]');
-  const formOpen = await until('ask cp form', async () => js<boolean>(`!!document.querySelector('section[data-view=cps]') && !!document.querySelector('[data-panel-cp-edit=new] form')`), 5_000);
-  await js(`(() => { const f = document.querySelector('[data-panel-cp-edit=new] form'); f.querySelector('[name=name]').value = '견본무품목상사'; f.querySelector('[name=bizNo]').value = '101-01-11113'; f.querySelector('[name=email]').value = 'noitem@gyeonbon-test.example'; })()`);
+  check('장부에 없는 거래처면 카드 없이 대화 안 거래처 칸', await until('ask cp', async () => js<boolean>(`(() => { const a = [...document.querySelectorAll('.sx-thread .sx-app')].pop(); return !!a && a.querySelector('[data-cp-ask] [name=name]')?.value === '견본무품목상사'; })()`)) && (await runCount()) === 0);
+  await js(`document.querySelector('[data-cp-ask] [name=bizNo]').value = '101-01-11113'`);
   const savedCp = async () => (await js<Array<{ id: string; name: string }>>(`window.sax.call('counterparties.list', {})`)).find((c) => c.name === '견본무품목상사');
   plan.push(async () => tools({ tool: 'invoice_draft', counterpartyId: (await savedCp())?.id ?? '', amount: { value: 1000 }, vat: null, item: null }));
   plan.push(() => reply({ kind: 'ask', text: '어떤 품목으로 발급할까요?', ask: 'item' }));
-  await press('[data-panel-cp-edit=new] [data-act=cp-save]');
-  const back = await until('back to chat', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '견본무품목상사', 8_000);
-  check('[거래처 추가] → 거래처 화면의 추가 폼 → [추가] → 대화로 돌아와 그 이름으로 바로 이어 간다(카드는 아직 없다)', formOpen && back && (await runCount()) === 0, { formOpen, me: await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`) });
+  const meCount = await js<number>(`document.querySelectorAll('.sx-me').length`);
+  await press('[data-cp-ask] [data-act=cp-ask-save]');
+  const asked = await until('ask item', async () => js<boolean>(`[...document.querySelectorAll('.sx-thread [data-agent-reply]')].pop()?.textContent.includes('어떤 품목으로 발급할까요') ?? false`), 8_000);
+  check('[추가하고 만들기] → 거래처에 저장, 칸은 닫히고 내 말 없이 아까 요청을 그대로 이어 간다(카드는 아직 없다)', asked && !!(await savedCp()) && !(await js<boolean>(`!!document.querySelector('[data-cp-ask]')`)) && (await js<number>(`document.querySelectorAll('.sx-me').length`)) === meCount && (await runCount()) === 0);
   const saved = await savedCp();
   const signMethod = ((await S!.host.rpc('db.query.profiles.list')) as Array<{ kind: string; signMethod: string | null }>).find((x) => x.kind === 'business')?.signMethod;
   check(
