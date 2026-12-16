@@ -28,7 +28,7 @@ export function isValidBizNo(d: string): boolean {
 }
 
 /**
- * 금액 글자 → 원 단위 정수. "12,000", "12.000"(점 천 단위), "₩12,000", "12,000원", "-3,000", "(3,000)"(음수 표기).
+ * 금액 글자 → 원 단위 정수. "12,000", "12.000"(점 천 단위), "₩12,000", "12,000원", "+12,000", "-3,000", "(3,000)"(음수 표기).
  * 소수점 금액(1,234.50)은 원 단위로 내림하지 않고 null(원화 서류에 없다. 다른 칸일 가능성이 크다).
  */
 export function parseWon(raw: string | number | boolean | null | undefined): number | null {
@@ -43,7 +43,7 @@ export function parseWon(raw: string | number | boolean | null | undefined): num
   if (s.startsWith('-')) {
     neg = !neg;
     s = s.slice(1);
-  }
+  } else if (s.startsWith('+')) s = s.slice(1);
   if (/^\d{1,3}([,.]\d{3})+$/.test(s) && !/,\d{3}\.\d{3}/.test(s)) s = s.replace(/[,.]/g, '');
   if (!/^\d{1,13}$/.test(s)) return null;
   const n = Number(s);

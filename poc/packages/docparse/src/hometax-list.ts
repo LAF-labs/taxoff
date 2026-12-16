@@ -53,7 +53,7 @@ function roleOfHeader(h: string, group: 'supplier' | 'buyer' | null, nth: number
   if (c.includes('합계금액') || c === '합계') return 'total';
   if (c.includes('공급가액')) return 'supply';
   if (c === '세액' || c.endsWith('세액')) return 'tax';
-  if (c.includes('품목')) return 'item';
+  if (c === '품목' || c === '품목명' || c === '품명') return 'item';
   if (c.includes('등록번호') || c.includes('사업자번호')) return buyer && !supplier ? 'buyer_biz' : 'supplier_biz';
   if (c.includes('상호') || c.includes('법인명')) return buyer && !supplier ? 'buyer_name' : 'supplier_name';
   if (c.includes('대표자') || c === '성명') return buyer && !supplier ? 'buyer_rep' : 'supplier_rep';

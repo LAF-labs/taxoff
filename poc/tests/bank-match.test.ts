@@ -77,6 +77,13 @@ describe('은행 거래내역 파일 읽기(docparse bank-v1)', () => {
     assert.equal(r.rows[0]!.payer, '마상사');
     assert.equal(r.rows[0]!.amount, 220_000);
   });
+
+  it('지급(원)·입금(원) 머리글의 출금 줄, 부호 붙은 거래금액(+100,000)도 읽는다', () => {
+    const a = parseBankStatement(sheet([['No.', '거래일시', '적요', '기재내용', '지급(원)', '입금(원)', '거래후 잔액(원)'], [1, '2026.11.03 10:00:00', '타행이체', '가나상사', 0, 100000, 1100000], [2, '2026.11.04 11:00:00', '인터넷', '다라상사', 30000, 0, 1070000]]));
+    assert.deepEqual([a.totals.inCount, a.totals.outCount, a.skipped], [1, 1, 0]);
+    const b = parseBankStatement(sheet([['거래일시', '적요', '거래금액', '거래후잔액'], ['2026-11-03 10:00', '입금', '+100,000', '1,100,000'], ['2026-11-04 10:00', '출금', '-30,000', '1,070,000']]));
+    assert.deepEqual([b.totals.in, b.totals.out, b.skipped], [100000, 30000, 0]);
+  });
 });
 
 describe('홈택스 발급 목록 엑셀(docparse hometax-issue-list-v1)', () => {
@@ -104,6 +111,14 @@ describe('홈택스 발급 목록 엑셀(docparse hometax-issue-list-v1)', () =>
     assert.equal(r.rows[0]!.buyerBizNo, buyer);
     assert.equal(r.rows[0]!.buyerName, '비상사');
     assert.equal(r.rows[0]!.total, 1_100_000);
+  });
+
+  it('품목일자·품목명·품목규격 칸이 함께 있으면 품목은 품목명', () => {
+    const me = syntheticBizNo(30);
+    const buyer = syntheticBizNo(31);
+    const head = ['작성일자', '승인번호', '발급일자', '전송일자', '공급자사업자등록번호', '종사업장번호', '상호', '대표자명', '주소', '공급받는자사업자등록번호', '종사업장번호', '상호', '대표자명', '주소', '합계금액', '공급가액', '세액', '전자세금계산서분류', '전자세금계산서종류', '발급유형', '비고', '영수/청구 구분', '공급자 이메일', '공급받는자 이메일1', '공급받는자 이메일2', '품목일자', '품목명', '품목규격', '품목수량', '품목단가', '품목공급가액', '품목세액', '품목비고'];
+    const row: Cell[] = ['2026-10-05', '20261005-41000000-12345678', '2026-10-05', '2026-10-06', me, null, '하늘상회', '김하늘', '서울', buyer, null, '(주)에이상사', '이에이', '부산', 3300000, 3000000, 300000, '세금계산서', '일반', '건별발급', null, '청구', 'a@example.com', 'b@example.com', null, '20261005', '컨설팅', null, 1, 3000000, 3000000, 300000, null];
+    assert.equal(parseHometaxIssueList(sheet([head, row])).rows[0]!.item, '컨설팅');
   });
 });
 

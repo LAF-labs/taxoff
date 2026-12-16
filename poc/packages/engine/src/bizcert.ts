@@ -77,7 +77,7 @@ const SUB = `(?:\\s*[(（]\\s*(?:${['법인명', '단체명', '대표자', '성�
 const LINE_HEAD = '^[^가-힣A-Za-z\\n]{0,6}';
 const ALL_LABELS = ['상호', '법인명', '단체명', '대표자성명', '대표자', '성명', '생년월일', '주민등록번호', '개업연월일', '개업일', '사업자등록일', '법인등록번호', '등록번호', '사업장소재지', '본점소재지', '소재지', '사업의종류', '업태', '종목', '발급사유', '교부사유', '공동사업자', '사업자단위과세', '전자세금계산서', '전자우편주소'];
 const ANY_LABEL = ALL_LABELS.map(label).join('|');
-const HARD_STOP = new RegExp(`(?:${['생년월일', '주민등록번호', '법인등록번호', '개업연월일', '사업의종류', '발급사유', '교부사유', '공동사업자'].map(label).join('|')})`, 'u');
+const HARD_STOP = new RegExp(`(?:${['생년월일', '주민등록번호', '주민(법인)등록번호', '사업자등록번호', '법인등록번호', '개업연월일', '사업의종류', '발급사유', '교부사유', '공동사업자'].map(label).join('|')})`, 'u');
 const SOFT_STOP = new RegExp(`(?:^|[^가-힣])(?:${ANY_LABEL})\\s*${SUB}[ \\t_.]*[:：;]`, 'u');
 const STARTS_WITH_LABEL = new RegExp(`${LINE_HEAD}(?:${ANY_LABEL})(?![가-힣])`, 'u');
 const LABEL_ONLY = new RegExp(`${LINE_HEAD}(?:${ANY_LABEL})${SUB}${SEP_CHARS}$`, 'u');
@@ -156,7 +156,7 @@ const openParens = (v: string) => (v.match(/[(（]/gu)?.length ?? 0) - (v.match(
 const squash = (v: string) => v.replace(/\s+/gu, '');
 
 function withWrappedTail(lines: string[], v: string | null): string | null {
-  if (!v || openParens(v) <= 0) return v;
+  if (!v) return v;
   const key = squash(v);
   const rest = (l: string) => {
     const s = squash(l);
@@ -164,9 +164,11 @@ function withWrappedTail(lines: string[], v: string | null): string | null {
     return k >= 0 && /^[^0-9A-Za-z가-힣()（）]*$/u.test(s.slice(k + key.length)) ? s.slice(k + key.length) : null;
   };
   const at = lines.findIndex((l) => rest(l) !== null);
-  const next = at >= 0 ? lines[at + 1] : undefined;
-  if (next === undefined || STARTS_WITH_LABEL.test(next)) return v;
-  const joined = v + (/[,，]/u.test(rest(lines[at]!)!) ? ', ' : '') + tidyOcrValue(cutValue(next));
+  if (at < 0) return v;
+  const comma = /[,，]/u.test(rest(lines[at]!)!);
+  const next = lines[at + 1];
+  if ((openParens(v) <= 0 && !comma) || next === undefined || STARTS_WITH_LABEL.test(next)) return v;
+  const joined = v + (comma ? ', ' : '') + tidyOcrValue(cutValue(next));
   return valueLike(joined) ? joined : v;
 }
 
