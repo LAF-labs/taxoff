@@ -69,6 +69,11 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.ok(b.warnings.includes('amount_basis_assumed'));
   });
 
+  it('금액 칸과 합계 칸이 함께 있으면 금액이 공급가액이고 세액은 합계와의 차이(합계를 1.1로 나누지 않는다)', async () => {
+    const p = parseInvoiceBatch(await xlsx([['거래처', '사업자번호', '품목', '금액', '합계'], ['가나상사', biz(41), '컨설팅', 10007, 11007]]), { today: TODAY });
+    assert.deepEqual([p.rows[0]!.supply, p.rows[0]!.vat, p.rows[0]!.total, p.rows[0]!.issues, p.amountBasis], [10007, 1000, 11007, [], 'supply']);
+  });
+
   it('수량과 단가만 있으면 곱해서 공급가액, 영세율은 세액 0', async () => {
     const p = parseInvoiceBatch(await xlsx([['거래처', '품명', '규격', '수량', '단가', '과세구분'], ['동서기계', '베어링', 'B-12', 40, 920000, '과세'], ['마루전자', '수출 부품', null, 3, 2450000, '영세율']]), { today: TODAY });
     assert.deepEqual(p.rows.map((r) => [r.supply, r.vat, r.taxType]), [[36800000, 3680000, 'taxable'], [7350000, 0, 'zero']]);

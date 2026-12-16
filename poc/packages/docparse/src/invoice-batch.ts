@@ -366,7 +366,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   const headers = head.map((c) => cellText(c).slice(0, 80));
   const lineNos = [...new Set(lineCols.map((l) => l.n))].sort((a, b) => a - b);
   const amountBasis: InvoiceBatchParse['amountBasis'] =
-    col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') ? 'supply' : col('total') !== undefined ? 'total' : 'assumed_supply';
+    col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : 'assumed_supply';
   if (amountBasis === 'assumed_supply') warnings.add('amount_basis_assumed');
 
   const rows: InvoiceDraftRow[] = [];
@@ -409,7 +409,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const loose = amt('amount');
     if (supply === null && lines.some((l) => l.supply !== null)) supply = lines.reduce((s, l) => s + (l.supply ?? 0), 0);
     if (supply === null && mainQty !== null && mainUnit !== null) supply = mainQty * mainUnit;
-    if (supply === null && col('supply') === undefined && loose !== null && col('total') === undefined) supply = loose;
+    if (supply === null && col('supply') === undefined && loose !== null) supply = loose;
     if (supply === null && col('supply') === undefined && mainUnit !== null && mainQty === null && col('qty') === undefined) supply = mainUnit;
     if (vat === null && lines.some((l) => l.vat !== null)) vat = lines.reduce((s, l) => s + (l.vat ?? 0), 0);
     const total0 = fileTotal;
