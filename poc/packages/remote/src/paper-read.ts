@@ -203,7 +203,7 @@ function amountsOf(row: Row): { n: number; x: number; r: number }[] {
       continue;
     }
     flush();
-    const clean = t.replace(/\d{8}-\d{8}-\d{8}/g, ' ').replace(/\d{3}-\d{2}-\d{5}/g, ' ').replace(/(19|20)\d{2}[-./년]\d{1,2}[-./월]\d{1,2}일?/g, ' ');
+    const clean = t.replace(/\d{8}-\d{8}-[0-9A-Za-z]{8}/g, ' ').replace(/\d{3}-\d{2}-\d{5}/g, ' ').replace(/(19|20)\d{2}[-./년]\d{1,2}[-./월]\d{1,2}일?/g, ' ');
     for (const m of clean.matchAll(/-?\d{1,3}(?:,\d{3})+|-?\d{2,12}/g)) {
       const n = won(m[0]);
       if (n !== null) out.push({ n, x: b.x, r: b.x + b.w });
@@ -366,7 +366,7 @@ export function parsePaperInvoice(boxes: OcrBox[], today = new Date()): PaperRea
   const direction: PaperDirection | null = copyOf === 'buyer' ? 'purchase' : copyOf === 'supplier' ? 'sales' : null;
   if (direction) fc.direction = 0.85;
 
-  const appr = nfkc(rows.map((r) => r.text).join(' ')).match(/(?<!\d)(\d{8})\s*-\s*(\d{8})\s*-\s*(\d{8})(?!\d)/);
+  const appr = nfkc(rows.map((r) => r.text).join(' ')).match(/(?<!\d)(\d{8})\s*-\s*(\d{8})\s*-\s*([0-9A-Za-z]{8})(?![0-9A-Za-z])/);
   const approvalNo = appr ? `${appr[1]}-${appr[2]}-${appr[3]}` : null;
 
   const book = all.match(/책번호(\d{1,4})권(\d{1,4})호/);
@@ -432,7 +432,8 @@ export function parsePaperInvoice(boxes: OcrBox[], today = new Date()): PaperRea
   if (writtenOn) fc.writtenOn = sumHead >= 0 ? 0.85 : 0.6;
 
   const itemHead = rows.findIndex((r) => /품목/.test(key(r.text)));
-  const totalRowIdx = rows.findIndex((r, i) => i > Math.max(itemHead, sumHead) && /합계금액|영수|청구/.test(key(r.text)));
+  const rowAfter = (re: RegExp) => rows.findIndex((r, i) => i > Math.max(itemHead, sumHead) && re.test(key(r.text)));
+  const totalRowIdx = rowAfter(/합계금액/) >= 0 ? rowAfter(/합계금액/) : rowAfter(/영수|청구/);
   const summaryRows = rows.slice(Math.max(0, sumHead), itemHead > sumHead ? itemHead : Math.max(0, sumHead) + 3);
   let supplyAmount: number | null = null;
   let vatAmount: number | null = null;
@@ -569,6 +570,7 @@ export function parsePaperInvoice(boxes: OcrBox[], today = new Date()): PaperRea
   }
 
   const items: PaperItemDraft[] = [];
+  const stopWord = totalRowIdx >= 0 && /합계금액/.test(key(rows[totalRowIdx]!.text)) ? /합계|현금|수표|어음|외상/ : /합계|영수|청구|현금|수표|어음|외상/;
   if (itemHead >= 0) {
     const end = totalRowIdx > itemHead ? totalRowIdx : rows.length;
     for (const r of rows.slice(itemHead + 1, end)) {
@@ -578,7 +580,7 @@ export function parsePaperInvoice(boxes: OcrBox[], today = new Date()): PaperRea
       let prev: WordBox | null = null;
       for (const b of r.boxes) {
         const t = b.text;
-        const isName = /[가-힣A-Za-z]/.test(t) && !ANY_LABEL.test(key(t)) && !/합계|영수|청구|현금|수표|어음|외상/.test(key(t));
+        const isName = /[가-힣A-Za-z]/.test(t) && !ANY_LABEL.test(key(t)) && !stopWord.test(key(t));
         if (isName && prev && prev.group !== undefined && prev.group === b.group) names[names.length - 1] += ` ${t}`;
         else if (isName) names.push(t);
         prev = isName ? b : null;

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
-import { certChoices, certDocByCode, certInputsFor, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
+import { retryingOnWindows } from '@sax/platform';
+import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
@@ -43,7 +44,8 @@ export function certPhoneInputs(def: NonNullable<ReturnType<typeof certDocByCode
   for (const [k, v] of Object.entries(given)) {
     if (typeof v !== 'string') return null;
     const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? choices[k as (typeof CERT_PICK_KEYS)[number]] : undefined;
-    if (pick ? !pick.includes(v) : base[k] !== v) return null;
+    const period = Object.hasOwn(base, k) ? CERT_PERIOD_VALUE[k] : undefined;
+    if (pick ? !pick.includes(v) : period ? !period.test(v) : base[k] !== v) return null;
   }
   return { ...base, ...(given as Record<string, string>) };
 }
@@ -100,29 +102,42 @@ export class CmdLog {
     this.#file = file;
   }
   #load(): Promise<Array<{ cmdId: string; runId: string; at: number }>> {
-    this.#rows ??= fs.readFile(this.#file, 'utf8').then(
-      (t) => {
-        const j = JSON.parse(t) as { v?: number; cmds?: unknown };
-        return Array.isArray(j.cmds)
-          ? (j.cmds as unknown[]).filter((x): x is { cmdId: string; runId: string; at: number } => isObj(x) && typeof x.cmdId === 'string' && ULID.test(x.cmdId) && typeof x.runId === 'string' && ULID.test(x.runId) && Number.isSafeInteger(x.at))
-          : [];
-      },
-      () => [],
-    ).catch(() => []);
+    this.#rows ??= this.#read().catch((e: unknown) => {
+      this.#rows = null;
+      throw e;
+    });
     return this.#rows;
+  }
+  async #read(): Promise<Array<{ cmdId: string; runId: string; at: number }>> {
+    let text: string;
+    try {
+      text = await fs.readFile(this.#file, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw e;
+    }
+    let cmds: unknown;
+    try {
+      cmds = (JSON.parse(text) as { cmds?: unknown }).cmds;
+    } catch {
+      cmds = null;
+    }
+    if (!Array.isArray(cmds)) {
+      await fs.rename(this.#file, `${this.#file}.corrupt`);
+      throw new Error('cmd_log.corrupt');
+    }
+    return cmds.filter((x): x is { cmdId: string; runId: string; at: number } => isObj(x) && typeof x.cmdId === 'string' && ULID.test(x.cmdId) && typeof x.runId === 'string' && ULID.test(x.runId) && Number.isSafeInteger(x.at));
   }
   async get(cmdId: string): Promise<string | null> {
     return (await this.#load()).find((x) => x.cmdId === cmdId)?.runId ?? null;
   }
   async put(cmdId: string, runId: string, at: number): Promise<void> {
-    const rows = await this.#load();
-    rows.push({ cmdId, runId, at });
-    if (rows.length > CMD_KEEP) rows.splice(0, rows.length - CMD_KEEP);
-    const snapshot = JSON.stringify({ v: 1, cmds: rows });
     const run = async () => {
+      const next = [...(await this.#load()), { cmdId, runId, at }].slice(-CMD_KEEP);
       const tmp = `${this.#file}.tmp`;
-      await fs.writeFile(tmp, snapshot, { mode: 0o600 });
-      await fs.rename(tmp, this.#file);
+      await fs.writeFile(tmp, JSON.stringify({ v: 1, cmds: next }), { mode: 0o600 });
+      await retryingOnWindows(() => fs.rename(tmp, this.#file));
+      this.#rows = Promise.resolve(next);
     };
     this.#write = this.#write.then(run, run);
     await this.#write;
@@ -363,8 +378,8 @@ export class PhoneIssue {
     if (!cp) return reject('counterparty_unknown');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
-    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     const draft = this.#o.createDraft(cp, req.supply, req.item.trim());
+    await this.#o.cmds.put(body.cmdId, runId, this.#now());
     return this.#start(pairId, body, runId, draft);
   }
 
@@ -395,8 +410,9 @@ export class PhoneIssue {
     if (!inputs) return reject('input_invalid');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
+    const draft = this.#o.createCert!(def.code, inputs);
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
-    return this.#start(pairId, body, runId, this.#o.createCert!(def.code, inputs));
+    return this.#start(pairId, body, runId, draft);
   }
 
   #start(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {

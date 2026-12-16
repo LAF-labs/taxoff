@@ -1,7 +1,7 @@
 import { APPROVAL_NO_RE } from '@sax/db';
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
-import type { CopyBankCats, CopyCashflow, CopyCounterparty, CopyIssued, CopyLine, CopyRank, CopyReport, MoneySide, PhoneCopyBody } from '@sax/remote';
+import { nextDay, type CopyBankCats, type CopyCashflow, type CopyCounterparty, type CopyIssued, type CopyLine, type CopyRank, type CopyReport, type MoneySide, type PhoneCopyBody } from '@sax/remote';
 import type { Counterparty, RunView } from './shell-model.ts';
 
 const CP_REF = /^[A-Za-z0-9_-]{1,40}$/;
@@ -47,13 +47,20 @@ const ISSUED_MAX = 400;
 type IssuedSrc = { counterpartyId: string | null; counterparty: string; date: string; total: number | null; approvalNo?: string | null; supply?: number | null; tax?: number | null; item?: string | null; issueDate?: string | null; amendOf?: string | null; amend?: { cancelled: boolean; replaced: boolean; adjusted: { supply: number; tax: number } } | null };
 const signed = (v: unknown): number | null => (Number.isSafeInteger(v) && Math.abs(v as number) <= MAX_WON ? (v as number) : null);
 
+/** complete가 false면 PC가 읽을 때 오래된 발급 기록을 덜었다(agent-chat IssuedList) */
+type IssuedSrcList = ReadonlyArray<IssuedSrc> & { complete?: false };
+
+const issuedWindow = (rows: ReadonlyArray<IssuedSrc>, today: string, amend: boolean) => {
+  const from = `${monthOf(today, 1 - ISSUED_MONTHS)}-01`;
+  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || !r.amendOf)));
+};
+
 /**
  * 13달 발급 기록(issued.v1). amend.v1 폰에는 수정세금계산서(ADR-058)에 쓰는 칸을 더한다: 승인번호, 부호 있는 공급가액과 세액, 품목, 작성일자,
  * 수정분이면 당초분 승인번호, 당초분이면 수정 상태. amend.v1이 아닌 폰에는 수정분 줄을 보내지 않는다(합계가 음수라 그 폰의 스키마에 맞지 않는다).
  */
 export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend = false): CopyIssued[] {
-  const from = `${monthOf(today, 1 - ISSUED_MONTHS)}-01`;
-  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || !r.amendOf)))
+  return issuedWindow(rows, today, amend)
     .slice(0, ISSUED_MAX)
     .map((r) => {
       const base: CopyIssued = { ...(r.counterpartyId && CP_REF.test(r.counterpartyId) ? { ref: r.counterpartyId } : {}), name: clip(r.counterparty.trim(), 60), day: r.date, total: r.total === null ? null : won(r.total) };
@@ -73,6 +80,18 @@ export function copyIssued(rows: ReadonlyArray<IssuedSrc>, today: string, amend 
         ...((adjS || adjT) && adjS !== null && adjT !== null ? { adjSupply: adjS, adjTax: adjT } : {}),
       };
     });
+}
+
+/**
+ * 보낸 발급 줄이 빠짐없는 가장 이른 날(issued.v2 폰의 issuedFrom). PC가 읽을 때 덜었거나 400줄 상한으로 자른 줄 다음 날이다. 13달이 다 들어 있으면 없다.
+ */
+export function issuedFromOf(rows: IssuedSrcList, today: string, amend = false): string | undefined {
+  const dated = rows.filter((r) => DAY.test(r.date)).map((r) => r.date);
+  const read = rows.complete === false && dated.length ? nextDay(dated.reduce((a, b) => (a < b ? a : b))) : '';
+  const win = issuedWindow(rows, today, amend);
+  const sent = win.length > ISSUED_MAX ? nextDay(win[ISSUED_MAX]!.date) : '';
+  const from = read > sent ? read : sent;
+  return from > `${monthOf(today, 1 - ISSUED_MONTHS)}-01` ? from : undefined;
 }
 
 export function issueCounts(runs: readonly RunView[]): Map<string, number> {
@@ -160,21 +179,32 @@ export function alertOf(a: CashFlowLike['alerts'][number]): NonNullable<CopyCash
 
 export function copyMoney(s: BankSummaryLike, cf: CashFlowLike | null, recv: readonly ReceivableLike[] | null, accounts: number, now: number, unconfirmed = false): PhoneCopyBody['money'] {
   const soon = (recv ?? []).filter((r) => !r.overdue && r.dueIn !== null && r.dueIn >= 0 && r.dueIn <= 7);
-  const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide => ({
-    unpaidCount: count(x.unpaidCount),
-    unpaidTotal: won(x.unpaidTotal) ?? 0,
-    overdueCount: count(x.overdueCount),
-    overdueTotal: won(x.overdueTotal) ?? 0,
-    dueSoonCount: count(x.dueSoonCount),
-    dueSoonTotal: won(x.dueSoonTotal) ?? 0,
-    reviewCount: count(x.reviewCount),
-    ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: won(x.unconfirmedTotal) ?? 0 } : {}),
-  });
+  const total = (v: unknown): number | null => (v === undefined ? 0 : won(v));
+  const side = (x: Omit<MoneySide, 'dueSoonCount' | 'dueSoonTotal'> & Partial<MoneySide>): MoneySide | null => {
+    const unpaidTotal = total(x.unpaidTotal);
+    const overdueTotal = total(x.overdueTotal);
+    const dueSoonTotal = total(x.dueSoonTotal);
+    const unconfirmedTotal = total(x.unconfirmedTotal);
+    if (unpaidTotal === null || overdueTotal === null || dueSoonTotal === null || (unconfirmed && unconfirmedTotal === null)) return null;
+    return {
+      unpaidCount: count(x.unpaidCount),
+      unpaidTotal,
+      overdueCount: count(x.overdueCount),
+      overdueTotal,
+      dueSoonCount: count(x.dueSoonCount),
+      dueSoonTotal,
+      reviewCount: count(x.reviewCount),
+      ...(unconfirmed ? { unconfirmedCount: count(x.unconfirmedCount), unconfirmedTotal: unconfirmedTotal! } : {}),
+    };
+  };
+  const receivable = side({ ...s, dueSoonCount: soon.length, dueSoonTotal: soon.reduce((t, r) => t + r.remaining, 0) });
+  const payable = side(s.payable);
+  if (!receivable || !payable) return undefined;
   const money: NonNullable<PhoneCopyBody['money']> = {
     asOf: now,
     accounts: Math.min(count(accounts), 20),
-    receivable: side({ ...s, dueSoonCount: soon.length, dueSoonTotal: soon.reduce((t, r) => t + (won(r.remaining) ?? 0), 0) }),
-    payable: side(s.payable),
+    receivable,
+    payable,
   };
   if (cf && cf.month.hasAccounts && /^\d{4}-(0[1-9]|1[0-2])$/.test(cf.month.month)) {
     const sure = cf.month.complete;
@@ -209,13 +239,15 @@ const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
  * report.v3 폰은 기간이 달력 기준(이번 분기, 반기, 해, 대표 11-28)이고, 그 앞 폰은 copy.month에서 끝나는 n개월이다.
  * report.v4 폰에는 수정세금계산서나 마이너스 통장으로 0 아래가 될 수 있는 합계(달 줄, 순위 금액과 합계, 매출 나눔, 부가세, 잔액)를 부호 그대로 싣는다.
  */
-export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false): CopyReport | null {
+export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false, v5 = false): CopyReport | null {
   // report.v3·v4 폰은 리포트 합계를 10조까지 받는다(envelope reportWon, reportSigned). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
   const max = v3 || v4 ? MAX_REPORT_WON : MAX_WON;
   const rw = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : null);
-  const sw = (v: unknown): number | null => (!v4 ? rw(v) : Number.isSafeInteger(v) && Math.abs(v as number) <= max ? (v as number) : null);
+  const signedWon = (v: unknown): number | null => (Number.isSafeInteger(v) && Math.abs(v as number) <= max ? (v as number) : null);
+  const sw = (v: unknown): number | null => (!v4 ? rw(v) : signedWon(v));
   const year = base ?? byWindow.get(12);
   if (!year || !MONTH.test(year.month) || !DAY.test(year.today)) return null;
+  const UNKNOWN_LINE = { amount: null, partial: false };
   const line = (l: { amount: number | null; partial: boolean }): CopyLine => ({ a: l.amount === null ? null : sw(l.amount), p: !!l.partial });
   const cats = (side: Record<string, { amount: number }>): CopyBankCats => {
     const out: CopyBankCats = {};
@@ -229,28 +261,34 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   const pm: NonNullable<CopyReport['pm']> = [];
   const pmAt = new Map<string, number>();
   const pmOf = (side: string, x: ReportResult['partners']['sale']['top'][number]): number | undefined => {
-    if (!x.monthly || x.monthly.length !== 12) return undefined;
+    if (!x.monthly || x.monthly.length !== 12 || !x.monthly.every((v) => Number.isSafeInteger(v) && Math.abs(v) <= max)) return undefined;
     const k = `${side} ${x.key}`;
     let i = pmAt.get(k);
     if (i === undefined) {
       i = pm.length;
-      pm.push({ m: x.monthly.map((v) => (Number.isSafeInteger(v) && Math.abs(v) <= max ? v : 0)), d: typeof x.days === 'number' && Number.isInteger(x.days) && x.days >= 0 && x.days <= 3650 ? x.days : null });
+      pm.push({ m: x.monthly, d: typeof x.days === 'number' && Number.isInteger(x.days) && x.days >= 0 && x.days <= 3650 ? x.days : null });
       pmAt.set(k, i);
     }
     return i;
   };
+  const opt = <K extends string>(k: K, v: unknown): { [P in K]?: number } => {
+    const n = rw(v);
+    return n === null ? {} : ({ [k]: n } as { [P in K]?: number });
+  };
+  let intact = true;
+  const sure = (v: number | null): number => {
+    if (v === null) intact = false;
+    return v ?? 0;
+  };
   const rank = (r: ReportResult['partners']['sale'], side?: 'sale' | 'purchase'): CopyRank => ({
     rows: r.top.slice(0, 10).map((x) => {
-      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: sw(x.amount) ?? 0, pct: pct(x.share) };
-      if (x.settled !== undefined) row.settled = rw(x.settled) ?? 0;
-      if (x.remaining !== undefined) row.left = rw(x.remaining) ?? 0;
-      if (v2 && x.late) row.late = rw(x.late) ?? 0;
+      const row: CopyRank['rows'][number] = { name: x.name?.trim() ? clip(x.name.trim(), 60) : null, n: count(x.count), a: sure(sw(x.amount)), pct: pct(x.share), ...opt('settled', x.settled), ...opt('left', x.remaining), ...(v2 && x.late ? opt('late', x.late) : {}) };
       const i = side ? pmOf(side, x) : undefined;
       if (i !== undefined) row.i = i;
       return row;
     }),
-    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: sw(r.rest.amount) ?? 0, pct: pct(r.rest.share), ...(v2 && r.rest.remaining !== undefined ? { left: rw(r.rest.remaining) ?? 0 } : {}) } : null,
-    total: sw(r.total) ?? 0,
+    rest: r.rest ? { k: count(r.rest.n), n: count(r.rest.count), a: sure(sw(r.rest.amount)), pct: pct(r.rest.share), ...(v2 ? opt('left', r.rest.remaining) : {}) } : null,
+    total: sure(sw(r.total)),
   });
   const months = year.series.slice(-12).map((m) => {
     const row: CopyReport['months'][number] = {
@@ -258,7 +296,9 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
       sales: { inv: line(m.sales.invoices), cr: line(m.sales.cashReceipts), card: line(m.sales.cardSales), cash: line(m.sales.cashSales) },
       purchase: { inv: line(m.purchase.invoices), card: line(m.purchase.card), cr: line(m.purchase.cashReceipts), rcpt: line(m.purchase.receipts), pay: line(m.purchase.payroll) },
     };
-    if (m.bank.hasAccounts) row.bank = { in: rw(m.bank.in) ?? 0, out: rw(m.bank.out) ?? 0, done: m.bank.complete, bin: cats(m.bankLines.in), bout: cats(m.bankLines.out) };
+    const bankIn = rw(m.bank.in);
+    const bankOut = rw(m.bank.out);
+    if (m.bank.hasAccounts && bankIn !== null && bankOut !== null) row.bank = { in: bankIn, out: bankOut, done: m.bank.complete, bin: cats(m.bankLines.in), bout: cats(m.bankLines.out) };
     if (v3 && m.lastYear) row.ly = { s: line(m.lastYear.sales), p: line(m.lastYear.purchase) };
     if (v4 && m.month <= year.today.slice(0, 7)) {
       const cs = arrivalOn('card_sales', m.month, year.today);
@@ -271,20 +311,27 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     const r = byWindow.get(w);
     if (!r || r.month !== (v3 ? periodEnd(year.month, w as ReportWindow) : year.month)) return [];
     const split = r.partners.sale.split;
-    return [{
+    const inA = split ? sw(split.ledger.amount) : null;
+    const outA = split ? sw(split.outside.amount) : null;
+    const got = rw(r.receivable.received);
+    const left = rw(r.receivable.left);
+    const lateA = rw(r.receivable.late.amount);
+    intact = true;
+    const copy = {
       months: w,
       ps: rank(r.partners.sale, 'sale'), pp: rank(r.partners.purchase, 'purchase'), is: rank(r.items.sale), ip: rank(r.items.purchase),
-      ...(split ? { split: { inN: count(split.ledger.count), inA: sw(split.ledger.amount) ?? 0, outN: count(split.outside.count), outA: sw(split.outside.amount) ?? 0 } } : {}),
+      ...(split && inA !== null && outA !== null ? { split: { inN: count(split.ledger.count), inA, outN: count(split.outside.count), outA } } : {}),
       ...(v2
         ? {
-            prev: { s: line(r.prev.sales), p: line(r.prev.purchase) },
-            recv: { got: rw(r.receivable.received) ?? 0, left: rw(r.receivable.left) ?? 0, lateN: count(r.receivable.late.count), lateA: rw(r.receivable.late.amount) ?? 0 },
+            prev: r.prev.sameDays ? { s: line(UNKNOWN_LINE), p: line(UNKNOWN_LINE) } : { s: line(r.prev.sales), p: line(r.prev.purchase) },
+            ...(got !== null && left !== null && lateA !== null ? { recv: { got, left, lateN: count(r.receivable.late.count), lateA } } : {}),
           }
         : {}),
       ...(v3
         ? { why: r.why.filter((x) => Number.isSafeInteger(x.delta) && Math.abs(x.delta) <= max).slice(0, 12).map((x) => ({ k: x.kind === 'item' ? ('i' as const) : ('p' as const), name: x.name?.trim() ? clip(x.name.trim(), 60) : null, d: x.delta })) }
         : {}),
-    }];
+    };
+    return intact ? [copy] : [];
   });
   const balances = year.balance.accounts
     .filter((x) => /^\d{4}$/.test(x.last4))
@@ -297,7 +344,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     bankTo: year.through.bank && DAY.test(year.through.bank) ? year.through.bank : null,
     hometaxTo: year.through.hometax && DAY.test(year.through.hometax) ? year.through.hometax : null,
     months, windows, balances,
-    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleAll === null ? null : sw(v.saleAll), sn: count(v.saleCount), p: v.purchaseAll === null ? null : sw(v.purchaseAll), dl: v.deadline } } : {}),
+    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleComplete ? sw(v.saleAll) : null, sn: count(v.saleCount), p: v.purchaseComplete ? sw(v.purchaseAll) : null, dl: v.deadline, ...(v5 ? { d: signedWon(v.due), f: v.final } : {}) } } : {}),
     ...(pm.length ? { pm } : {}),
     ...(bizName ? { biz: { name: clip(bizName, 60), bizNo: biz?.bizNo ? (bizNoOf(biz.bizNo) ?? null) : null } } : {}),
   };
@@ -308,7 +355,9 @@ interface PhoneCopySource {
   runs: () => readonly RunView[];
   bank: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   approver?: () => boolean;
-  issued?: () => ReadonlyArray<IssuedSrc> | Promise<ReadonlyArray<IssuedSrc>>;
+  issued?: () => IssuedSrcList | Promise<IssuedSrcList>;
+  /** issued.v2 폰에만 발급 줄이 빠짐없는 가장 이른 날을 싣는다 */
+  issuedFrom?: boolean;
   today?: () => string;
   /** 폰이 amend.v1이면 수정세금계산서 칸을 싣는다 */
   amend?: boolean;
@@ -321,6 +370,7 @@ interface PhoneCopySource {
   reportV2?: boolean;
   reportV3?: boolean;
   reportV4?: boolean;
+  reportV5?: boolean;
   /** money.v2 폰에만 입금 확인 전 건수와 금액을 싣는다 */
   moneyV2?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
@@ -343,7 +393,11 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
   if (src.vatDefault) body.vatDefault = src.vatDefault();
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
-    if (rows) body.issued = copyIssued(rows, src.today(), !!src.amend);
+    if (rows) {
+      body.issued = copyIssued(rows, src.today(), !!src.amend);
+      const from = src.issuedFrom ? issuedFromOf(rows, src.today(), !!src.amend) : undefined;
+      if (from) body.issuedFrom = from;
+    }
   }
   try {
     const o = (await src.bank('db.query.bank.overview')) as OverviewLike;
@@ -370,7 +424,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
         src.log?.('main.phone_copy_report', { result: 'query_failed', months, code: String((e as Error)?.message ?? 'error').slice(0, 60) });
       }
     }
-    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base, !!src.reportV4);
+    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base, !!src.reportV4, !!src.reportV5);
     if (report) body.report = report;
     else if (byWindow.has(12)) src.log?.('main.phone_copy_report', { result: 'invalid', months: 12 });
   }

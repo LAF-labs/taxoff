@@ -182,10 +182,11 @@ export function normalizeAccountNumber(raw: unknown): string {
 
 const LEGAL_FORMS = /주식회사|유한회사|합자회사|합명회사|사단법인|재단법인|\(주\)|\(유\)|\(합\)|\(사\)|\(재\)|㈜|㈲/g;
 const BANK_WORDS = /^(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹|오픈뱅킹)+|(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹)+$/;
+const TXN_KIND_ONLY = /^(?:건별|대체|입금|출금|이체|송금|지급|당행|타행|자동|계좌|현금|창구|일괄|뱅킹|전자금융|인터넷|모바일|스마트|폰|텔레|오픈|펌|cms|fbs|fb|ib|atm|cd)+$/;
 
 /**
  * 이름 다듬기(09 §6.1): NFKC(전각→반각), 법인 표기·공백·점·괄호·하이픈 제거, 영문 소문자, 앞뒤 은행 표기 낱말 제거.
- * 다듬은 뒤 빈 글이면 ''(신호로 쓰지 않는다).
+ * 다듬은 뒤 빈 글이거나 거래 구분 낱말(대체입금, 타행건별 등)뿐이면 ''(이름이 아니다. 신호로 쓰지 않는다).
  */
 export function normalizePayerName(raw: string | null | undefined): string {
   if (!raw) return '';
@@ -193,7 +194,7 @@ export function normalizePayerName(raw: string | null | undefined): string {
   s = s.replace(LEGAL_FORMS, '');
   s = s.replace(/[\s.·,()[\]{}<>_\-/\\'"`~!@#$%^&*+=:;?|]/g, '');
   s = s.replace(BANK_WORDS, '');
-  return s;
+  return TXN_KIND_ONLY.test(s) ? '' : s;
 }
 
 const last4 = (d: string) => d.slice(-4);
@@ -419,11 +420,13 @@ export class BankRepo {
            ORDER BY (t.balance IS ?) DESC, t.rowid`,
         )
         .pluck();
+      const stored = this.db.prepare('SELECT 1 FROM bank_txns WHERE account_id = ? AND row_key = ?').pluck();
       const paired = new Set<string>();
       const newIds: string[] = [];
       let crossSkipped = 0;
       for (const r of input.rows) {
         if (!Number.isSafeInteger(r.amount) || r.amount <= 0 || r.amount > AMOUNT_MAX) throw new ValidationError('bad_amount');
+        if (stored.get(input.accountId, r.rowKey) !== undefined) continue;
         let ch: string | null = null;
         let cl: string | null = null;
         if (r.counterAccount) {
@@ -482,23 +485,27 @@ export class BankRepo {
    * 거래내역으로 입금(in)이나 출금(out)을 볼 수 있는 구간. 돈은 어느 계좌로든 들어올 수 있어 계좌마다 받은 구간을 구하고
    * 시작은 가장 늦은 계좌, 끝은 가장 이른 계좌를 쓴다. 한 계좌만 늦어도 그 날 뒤는 모른다(데이터 검증 F15).
    * 거래내역을 한 번도 받지 않은 계좌는 세지 않는다. 받은 계좌가 없으면 둘 다 null이다.
+   * accounts는 계좌마다 실제로 받은 구간들이다. 시작과 끝 사이에 받지 않은 달이 있을 수 있어, 어떤 날부터 다 봤는지는 이것으로 판단한다.
    */
-  coverage(profileId: string, side: 'in' | 'out'): { from: string | null; to: string | null } {
+  coverage(profileId: string, side: 'in' | 'out'): { from: string | null; to: string | null; accounts: Array<Array<{ from: string; to: string }>> } {
     const rows = this.db
       .prepare(
-        `SELECT (SELECT min(range_from) FROM bank_imports i WHERE i.account_id = a.id) AS rf, (SELECT max(range_to) FROM bank_imports i WHERE i.account_id = a.id) AS rt,
+        `SELECT a.id AS id, (SELECT min(range_from) FROM bank_imports i WHERE i.account_id = a.id) AS rf, (SELECT max(range_to) FROM bank_imports i WHERE i.account_id = a.id) AS rt,
            (SELECT min(day) FROM bank_txns t WHERE t.account_id = a.id) AS d0, (SELECT max(day) FROM bank_txns t WHERE t.account_id = a.id) AS d1
          FROM bank_accounts a WHERE a.profile_id = ? AND a.usage IN ('both', ?)`,
       )
-      .all(profileId, side) as Array<{ rf: string | null; rt: string | null; d0: string | null; d1: string | null }>;
-    const spans = rows.map((r) => ({ f: r.rf ?? r.d0, t: [r.rt, r.d1].filter((x): x is string => x !== null).sort().at(-1) ?? null })).filter((x) => x.f !== null || x.t !== null);
-    if (!spans.length) return { from: null, to: null };
+      .all(profileId, side) as Array<{ id: string; rf: string | null; rt: string | null; d0: string | null; d1: string | null }>;
+    const ranges = new Map<string, Array<{ from: string; to: string }>>();
+    for (const r of this.db.prepare('SELECT account_id AS a, range_from AS f, range_to AS t FROM bank_imports WHERE profile_id = ? AND range_from IS NOT NULL AND range_to IS NOT NULL').all(profileId) as Array<{ a: string; f: string; t: string }>)
+      ranges.set(r.a, [...(ranges.get(r.a) ?? []), { from: r.f, to: r.t }]);
+    const spans = rows.map((r) => ({ id: r.id, f: r.rf ?? r.d0, t: [r.rt, r.d1].filter((x): x is string => x !== null).sort().at(-1) ?? null })).filter((x) => x.f !== null || x.t !== null);
+    if (!spans.length) return { from: null, to: null, accounts: [] };
     // 한 계좌라도 시작이나 끝을 모르면 그 쪽은 모른다(null)
     const fs = spans.map((x) => x.f);
     const ts = spans.map((x) => x.t);
     const from = fs.includes(null) ? null : (fs as string[]).sort().at(-1)!;
     const to = ts.includes(null) ? null : (ts as string[]).sort()[0]!;
-    return { from, to };
+    return { from, to, accounts: spans.map((x) => ranges.get(x.id) ?? (x.f && x.t ? [{ from: x.f, to: x.t }] : [])) };
   }
 
   setIgnored(txnId: string, reason: string | null, at: string): void {

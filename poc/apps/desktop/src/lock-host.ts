@@ -3,6 +3,8 @@
  * 열쇠와 비밀은 여기를 지나지 않는다. PIN은 금고 창에서만 오간다.
  */
 
+import { PIN_WRONG_MAX } from '@sax/vault';
+
 export type LockStep = 'start' | 'pin' | 'blocked' | 'pass' | 'repin';
 
 /** 렌더러 잠금 화면이 그리는 값. 기기 번호와 오류 코드는 없다. */
@@ -11,13 +13,19 @@ export interface LockView {
   step: LockStep;
   /** 이 PC에 PIN이 있다. */
   pin: boolean;
-  /** PIN을 더 틀릴 수 있는 횟수(틀린 뒤에만 0이 아니다). */
+  /** PIN을 더 틀릴 수 있는 횟수. */
   pinLeft: number;
+  /** 이미 틀린 적이 있다(앱을 다시 켠 뒤에도 남는다). */
+  pinUsed: boolean;
+  /** 이번 입력에서 방금 틀렸다. */
+  pinWrong: boolean;
   /** PIN을 만들 때: 첫 6자리인지 한 번 더인지, 두 번이 달랐는지. */
   pinStage: 'first' | 'again';
   mismatch: boolean;
   busy: boolean;
-  wrong: 'offline' | 'failed' | null;
+  wrong: 'offline' | 'failed' | 'no_pass' | null;
+  change: boolean;
+  idleMin: number;
 }
 
 interface VaultLockState {
@@ -29,6 +37,7 @@ interface VaultLockState {
   pass: boolean;
   pc: string | null;
   guarded: boolean;
+  idleMin: number;
 }
 
 export interface UnlockCloud {
@@ -47,6 +56,7 @@ export interface LockHostPorts {
   pinWindow: (w: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null) => void;
   /** PIN을 새로 만들었다(가입이나 PASS로 연 뒤). */
   pinSet?: () => void;
+  pinChanged?: () => void;
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
   /** 사람이 화면까지 금고를 열었다(앱을 켜고 처음 본 열린 상태 포함). 월 리포트 자동 받기가 듣는다. */
   screenOpened?: () => void;
@@ -70,10 +80,11 @@ export class LockHost {
   #passRetryAt = 0;
   #passJob: Promise<unknown> = Promise.resolve();
   #pin: { reqId: string; mode: 'pin_enter' | 'pin_create' } | null = null;
-  #pinLeft = 0;
+  #pinLeft: number | null = null;
   #pinStage: LockView['pinStage'] = 'first';
   #mismatch = false;
   #repin = false;
+  #change = false;
 
   constructor(o: LockHostPorts) {
     this.#o = o;
@@ -85,7 +96,7 @@ export class LockHost {
 
   get locked(): boolean {
     const s = this.#s;
-    return this.#repin || (!!s && s.guarded && !(s.open && s.scope === 'screen'));
+    return this.#repin || this.#change || (!!s && s.guarded && !(s.open && s.scope === 'screen'));
   }
 
   /** 이 PC 잠금 열쇠에 PIN이 아직 없다(가입에서 만든다). */
@@ -115,11 +126,15 @@ export class LockHost {
       locked: this.locked,
       step: blocked && (this.#step === 'start' || this.#step === 'pin') ? 'blocked' : this.#step,
       pin: !!s?.pin,
-      pinLeft: this.#pinLeft,
+      pinLeft: this.#pinLeft ?? (s?.pin ? s.pinLeft : 0),
+      pinUsed: !!s?.pin && (this.#pinLeft ?? s.pinLeft) < PIN_WRONG_MAX,
+      pinWrong: this.#pinLeft !== null,
       pinStage: this.#pinStage,
       mismatch: this.#mismatch,
       busy: this.#busy,
       wrong: this.#wrong,
+      change: this.#change,
+      idleMin: s?.idleMin ?? 15,
     };
   }
 
@@ -131,6 +146,12 @@ export class LockHost {
     const was = this.locked;
     const wasScreen = !!this.#s?.open && this.#s.scope === 'screen';
     this.#s = (await this.#o.control('lock.state')) as VaultLockState;
+    if (this.#repin && !(this.#s.open && this.#s.scope === 'screen')) this.#endChange();
+    if (this.#change && this.#s.pin && this.#s.pinLeft === 0) {
+      this.#endChange();
+      await this.#o.control('lock.now');
+      this.#s = (await this.#o.control('lock.state')) as VaultLockState;
+    }
     if (!wasScreen && this.#s?.open && this.#s.scope === 'screen') this.#o.screenOpened?.();
     if (!this.locked) {
       this.#step = 'start';
@@ -225,6 +246,7 @@ export class LockHost {
 
   setStep(step: 'start' | 'pass'): void {
     if (!this.locked || this.#repin) return;
+    if (this.#change && step === 'start') return this.cancelChange();
     this.#closePin();
     this.#step = step;
     this.#wrong = null;
@@ -256,7 +278,7 @@ export class LockHost {
     if (!this.locked || this.#repin || !this.#s?.pin) return;
     this.#step = 'pin';
     this.#wrong = null;
-    this.#pinLeft = 0;
+    this.#pinLeft = null;
     this.#push();
     await this.#armPin('enter');
   }
@@ -269,21 +291,65 @@ export class LockHost {
     return ok;
   }
 
+  #endChange(): void {
+    this.#closePin();
+    this.#change = false;
+    this.#repin = false;
+    this.#mismatch = false;
+    this.#wrong = null;
+    this.#step = 'start';
+  }
+
+  async startChange(): Promise<void> {
+    const s = this.#s;
+    if (this.locked || !s?.pin || !s.open || s.scope !== 'screen') return;
+    this.#change = true;
+    await this.openPin();
+    if (!this.#pin) {
+      this.#endChange();
+      this.#push();
+    }
+  }
+
+  cancelChange(): void {
+    if (!this.#change) return;
+    this.#endChange();
+    this.#push();
+  }
+
+  async setIdleMin(min: number): Promise<void> {
+    await this.#o.control('lock.idleSet', { min });
+    await this.refresh();
+  }
+
   /** PIN 칸이 화면에서 사라졌다. */
   pinGone(): void {
     this.#closePin();
   }
 
   /** 금고 창의 진행(lock.pin): 틀린 횟수, 만들 때 두 번째 칸, 만들기 끝. */
-  async onPinEvent(d: { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown }): Promise<void> {
+  async onPinEvent(d: { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown; ok?: unknown }): Promise<void> {
     if (!this.#pin || d.reqId !== this.#pin.reqId) return;
+    if (d.ok === true) {
+      if (!this.#change) return;
+      this.#closePin();
+      this.#repin = true;
+      this.#step = 'repin';
+      if (!(await this.createPin())) {
+        this.#endChange();
+        this.#push();
+      }
+      return;
+    }
     if (typeof d.left === 'number') this.#pinLeft = d.left;
     if (d.stage === 'again' || d.stage === 'first') this.#pinStage = d.stage;
     this.#mismatch = d.mismatch === true;
     if (d.set === true) {
       this.#pin = null;
       this.#o.pinWindow(null);
-      this.#o.log('main.lock_pin', { step: this.#repin ? 'repin' : 'set', result: 'ok' });
+      this.#o.log('main.lock_pin', { step: this.#change ? 'change' : this.#repin ? 'repin' : 'set', result: 'ok' });
+      if (this.#change) this.#o.pinChanged?.();
+      this.#change = false;
       this.#repin = false;
       this.#step = 'start';
       this.#passRetryAt = 0;
@@ -299,13 +365,15 @@ export class LockHost {
     const cloud = this.#o.cloud();
     if (!this.#boundTo(cloud) || !this.locked) return false;
     const r = await this.#run(async () => {
+      this.#wrong = null;
       const { tx } = (await this.#o.control('lock.passBegin')) as { tx: string };
       let sealed: { enc: string; ct: string };
       try {
         sealed = await cloud.releasePass({ session, Tx: tx });
       } catch (e) {
-        this.#o.log('main.lock_pass', { step: 'release', result: (e as { code?: string }).code ?? 'error' });
-        this.#wrong = 'offline';
+        const code = (e as { code?: string }).code ?? 'error';
+        this.#o.log('main.lock_pass', { step: 'release', result: code });
+        this.#wrong = code === 'account.unlock_pass_off' ? 'no_pass' : code.startsWith('net.') ? 'offline' : 'failed';
         return false;
       }
       const o = (await this.#o.control('lock.passOpen', sealed)) as { ok: boolean; reason?: string; nextShare?: string | null };

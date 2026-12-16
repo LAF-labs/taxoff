@@ -110,13 +110,39 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     assert.equal((await account(softDesktopKeys(seed)).init()).step, 'signed_out', '다시 켜도 로그아웃');
   });
 
-  it('폰 연결을 닫은 빌드(운영 룸 호스트·폰 앱 출시 전): 로그인 뷰에 pairable:false, 렌더러는 [폰 연결] 대신 안내, main은 pair_unavailable', async () => {
+  it('로그아웃 뒤 다시 로그인하면 금고가 묶인 같은 기기 번호로 등록하고, 연결을 끊었던 번호도 PASS 확인으로 되살아난다', async () => {
+    const a = account(softDesktopKeys(new Uint8Array(32).fill(7)));
+    await signIn(a);
+    const first = a.device()!.deviceId;
+    await a.signOut();
+    const l = await login();
+    await a.signIn(l.session, l.accountId, first);
+    assert.equal(a.device()!.deviceId, first);
+    assert.equal(((await s.svc.listDevices(l.accountId)) as Array<{ state: string }>).filter((d) => d.state === 'active').length, 1, '같은 PC가 두 번 올라가지 않는다');
+    await s.client.putPassShare(a.device()!.auth, 'A'.repeat(43));
+    await a.signOut();
+    await (s.svc as unknown as { db: { run(q: string, p: unknown[]): Promise<number> } }).db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [first]);
+    const l2 = await login();
+    await a.signIn(l2.session, l2.accountId, first, true);
+    assert.equal(a.device()!.deviceId, first);
+    assert.deepEqual(((await s.svc.listDevices(l.accountId)) as Array<{ deviceId: string; state: string }>).map((d) => [d.deviceId, d.state]), [[first, 'active']]);
+    const l4 = await login();
+    const sealed = await s.client.releasePass(a.device()!.auth, { session: l4.session, Tx: b64(softDesktopKeys().noise.publicKey) });
+    assert.ok(sealed.enc && sealed.ct, '되살아난 PC는 끊기 전에 맡긴 PASS 조각을 그대로 받는다');
+    const other = account(softDesktopKeys(new Uint8Array(32).fill(8)), s.client);
+    await other.init();
+    const l3 = await login();
+    await other.signIn(l3.session, l3.accountId, first);
+    assert.notEqual(other.device()!.deviceId, first, '다른 기기 키는 그 번호를 받지 못해 새 번호로 등록한다');
+  });
+
+  it('폰 연결을 닫은 빌드(운영 룸 호스트·폰 앱 출시 전): 로그인 뷰에 pairable:false, 렌더러는 [폰 연결]을 빼고, main은 pair_unavailable', async () => {
     const a = new DesktopAccount({ client: s.client, keys: async () => softDesktopKeys(), identity: new RemoteIdentityFile(dir), platform: 'windows', deviceName: 'Windows PC', pairing: false, now: s.clock.now });
     const v = await signIn(a);
     assert.equal(v.step, 'signed_in');
     assert.equal(v.pairable, false);
     const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-    assert.match(read('apps/desktop/static/shell/shell-account.js'), /v\.pairable === false\s*\? h\('p', \{ class: 'sx-meta', 'data-pair-soon': '' \}/);
+    assert.match(read('apps/desktop/static/shell/shell.js'), /pairRow: \(\) => \(state\.account\?\.pairable === false \? null : pairRow\(\)\)/);
     assert.match(read('apps/desktop/src/shell-app.ts'), /if \(opts\.remote\?\.pairing === false\) throw new Error\('pair_unavailable'\);/);
   });
 
@@ -124,10 +150,8 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
     const src = read('apps/desktop/src/shell-app.ts');
     assert.match(src, /'account\.signOut': async \(\) => \{\s*needGesture\(3_000\);\s*await accountInit\(\);\s*if \(runs\.anyActive\(\)\) throw new Error\('run_active'\);\s*pairReset\(\);/);
-    const acct = read('apps/desktop/static/shell/shell-account.js');
-    assert.match(acct, /onSignOut \? btn\('로그아웃', onSignOut, 'sx-btn-text', \{ 'data-act': 'account-signout' \}\)/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /accountCard\(state\.account, openLogin, pairRow, devices\.askSignOut\)/);
+    assert.match(shell, /setLink\('로그아웃', devices\.askSignOut, \{ 'data-act': 'account-signout' \}\)/);
     assert.match(shell, /state\.account = await call\('account\.signOut', \{\}\);\s*state\.login = null;\s*render\(\);/);
   });
 

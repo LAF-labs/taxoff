@@ -53,7 +53,7 @@ const V = {
         supplierEmail: MAIL_ADDRESS,
         supplierName: NAME70,
         buyerName: { type: 'string', maxLength: 70 },
-        approvalNo: { type: 'string', pattern: '^[0-9]{8}-?[0-9]{8}-?[0-9]{8}$' },
+        approvalNo: { type: 'string', pattern: '^[0-9]{8}-?[0-9]{8}-?[0-9A-Za-z]{8}$' },
         issueDate: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' },
         total: { type: 'integer', minimum: -1e15, maximum: 1e15 },
         pdf: { type: 'string', minLength: 8, maxLength: Math.ceil(INVOICE_MAIL.pdfMaxBytes / 3) * 4, pattern: '^[A-Za-z0-9+/]+={0,2}$' },

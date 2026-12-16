@@ -16,6 +16,7 @@ export type EntityKind =
   | 'NAME';
 
 const S = '[-. ]?';
+const S_WIDE = '(?: ?- ?|[. ])?';
 const D = '(?<![\\d])';
 const E = '(?![\\d])';
 
@@ -31,10 +32,10 @@ export interface NumericRule {
 
 /** 숫자형 식별자 규칙. 마스킹·트립와이어 공용. */
 export const NUMERIC_RULES: NumericRule[] = [
-  { kind: 'APPROVAL', re: new RegExp(`${D}\\d{8}-\\d{8}-\\d{8}${E}`, 'g') },
-  { kind: 'CARD', re: new RegExp(`${D}\\d{4}${S}(?:\\d{4}|\\*{4})${S}(?:\\d{4}|\\*{4})${S}\\d{4}${E}`, 'g') },
-  { kind: 'RRN', re: new RegExp(`${D}\\d{6}${S}[1-8]\\d{6}${E}`, 'g') },
-  { kind: 'CORPNO', re: new RegExp(`${D}\\d{6}${S}\\d{7}${E}`, 'g') },
+  { kind: 'APPROVAL', re: new RegExp(`${D}\\d{8}-?\\d{8}-?[0-9A-Za-z]{8}(?![0-9A-Za-z])`, 'g') },
+  { kind: 'CARD', re: new RegExp(`${D}\\d{4}${S}(?:\\d{4}|\\*{4})${S}(?:\\d{4}|\\*{4})${S}\\d{4}${E}|${D}3[47]\\d{2}${S}\\d{6}${S}\\d{5}${E}`, 'g') },
+  { kind: 'RRN', re: new RegExp(`${D}\\d{6}${S_WIDE}[1-8]\\d{6}${E}`, 'g') },
+  { kind: 'CORPNO', re: new RegExp(`${D}\\d{6}${S_WIDE}\\d{7}${E}`, 'g') },
   { kind: 'DLN', re: new RegExp(`${D}\\d{2}-\\d{2}-\\d{6}-\\d{2}${E}`, 'g') },
   { kind: 'NHIS', re: new RegExp(`${D}\\d-\\d{10}${E}`, 'g') },
   { kind: 'BIZNO', re: new RegExp(`${D}\\d{3}${S}\\d{2}${S}\\d{5}${E}`, 'g') },
@@ -46,7 +47,7 @@ export const NUMERIC_RULES: NumericRule[] = [
   },
 ];
 
-export const EMAIL_RE = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+export const EMAIL_RE = /[\p{L}\p{N}._%+-]{1,254}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 export const PASSPORT_RE = /(?<![A-Za-z0-9])[A-Z]{1,2}\d{7,8}(?![0-9])/g;
 
 const LEADING_UNITS = '(?:\\d+(?:\\.\\d+)?[천백십]\\s?)*';
@@ -59,7 +60,7 @@ export const AMOUNT_RE = new RegExp(
     '(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])',
     '(?<![가-힣])(?!구조\\s*원)[일이삼사오육륙칠팔구십백천]+조(?:\\s?[영공일이삼사오육륙칠팔구십백천만억]+)?\\s*원',
     '(?<![가-힣])[영공일이삼사오육륙칠팔구십백천만억]+[만억천백](?:\\s?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?(?:[천백십]?만|억|천|백)?)+\\s*원',
-    '[영공일이삼사오육륙칠팔구십백천만억]{2,}(?: [영공일이삼사오육륙칠팔구십백천만억]+)*\\s*원',
+    '(?:[영공일이삼사오육륙칠팔구십백천만억]{2,}|(?<![가-힣])[십백천만억](?= [영공일이삼사오육륙칠팔구십백천만억])|(?<![가-힣])[삼사오육륙칠팔구](?= [십백천만억]))(?: [영공일이삼사오육륙칠팔구십백천만억]+)*\\s*원',
   ].join('|'),
   'gu',
 );

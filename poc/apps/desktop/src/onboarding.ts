@@ -2,7 +2,7 @@
 import { isValidBizNo } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
 
-export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'phone', 'first', 'done'] as const;
+export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
 
 export const ONB_CHOICES = {
@@ -16,6 +16,7 @@ export const ONB_CHOICES = {
   tasks: ['submit', 'later'],
   counterparties: ['done', 'later'],
   summary: ['ok'],
+  customers: ['done', 'later'],
   phone: ['done', 'later'],
   first: ['try', 'later'],
 } as const satisfies Record<Exclude<OnbStep, 'done'>, readonly string[]>;
@@ -394,7 +395,11 @@ export class OnboardingFlow {
     if (!s.tasks.length && !s.skipped.includes('tasks')) s.tasks = ONB_TASKS.filter((t) => t.now).map((t) => t.id);
     await this.saveProfile();
     if (s.redo) this.endRedo();
-    else s.step = 'phone';
+    else s.step = this.afterSetup();
+  }
+  private afterSetup(): OnbStep {
+    const s = this.s;
+    return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : 'phone';
   }
   private async saveProfile() {
     const s = this.s;
@@ -595,7 +600,11 @@ export class OnboardingFlow {
         await this.saveProfile();
         this.say('확인했어요');
         if (s.redo) this.endRedo();
-        else s.step = 'phone';
+        else s.step = this.afterSetup();
+        return;
+      case 'customers':
+        this.say(a.choice === 'done' ? '거래처를 가져왔어요' : '나중에 할게요');
+        s.step = 'phone';
         return;
       case 'phone':
         this.say(a.choice === 'done' ? '연결했어요' : '나중에 할게요');

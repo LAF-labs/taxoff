@@ -158,6 +158,8 @@ export class DataService {
         return this.counterparties.delete(String(p.id));
       case 'counterparty.getItems':
         return this.counterparties.getItems(cpId(p.id));
+      case 'counterparty.setRemark':
+        return this.counterparties.setRemark(Array.isArray(p.ids) ? p.ids.map(String) : [], p.remark == null ? null : String(p.remark));
       case 'counterparty.setItems':
         return this.counterparties.setItems(cpId(p.id), p.items);
       case 'counterparty.status': {
@@ -214,7 +216,7 @@ export class DataService {
           return v ?? null;
         })();
       case 'chat.append':
-        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number);
+        return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number, p.card ?? null);
       case 'chat.page':
         return this.chatLog.page(p.before === null || p.before === undefined ? null : (p.before as number), p.limit as number);
       case 'simpleAuth.save': {

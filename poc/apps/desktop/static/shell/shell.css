@@ -207,6 +207,16 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-mock.is-money { width: 440px; }
 .onb-mock.is-terms { width: 460px; gap: 0; align-items: stretch; }
 .onb-mock.is-cert { width: 380px; gap: 18px; }
+.onb-mock.is-cps { width: 380px; gap: 10px; }
+.onb-cps-rows { display: flex; flex-direction: column; }
+.onb-cps-row { display: flex; align-items: center; gap: 12px; height: 48px; font-size: 15px; font-weight: 600; }
+.onb-cps-row + .onb-cps-row { border-top: 1px solid var(--line); }
+.onb-cps-ini { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--surface-tint); color: var(--ink-2); font-size: 13px; }
+.onb-cps-row.is-bone .onb-cps-ini { background: var(--surface-sunken); }
+.onb-cps-row.is-bone i { width: 46%; height: 12px; border-radius: 6px; background: var(--surface-sunken); }
+.onb-cps-more { padding: 0 22px; font-size: 13px; color: var(--ink-2); }
+.onb-cps-wait { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.onb-cps-wait svg { width: 20px; height: 20px; }
 .onb-mock.is-docs { width: 500px; flex-direction: row; align-items: center; gap: 0; }
 .onb-mock.is-edit { width: 480px; }
 .onb-mcard { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 18px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line); }
@@ -419,7 +429,8 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .sx-quick button svg { width: 12px; height: 12px; flex: none; color: var(--ink-3); }
 /* 대화 말풍선·시간 줄·입력중 점: Muse 12.1 채팅 값 그대로(모서리 22, 여백 11/15, 글자 16/22, 묶음 간격 4, 묶음 사이 16). */
 .chat { --chat-bg: var(--canvas); }
-.thread-scroll .sx-thread { gap: 16px; }
+.thread-scroll .sx-thread { gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.sx-thread .sx-reply > span, .sx-thread > .sx-app > .sx-meta { min-width: 0; overflow-wrap: anywhere; }
 .sx-thread > .sx-me, .sx-app:not(:has(> :not(p))), .sx-app:has(> :not(p)) > p:not([class]) { box-sizing: border-box; min-height: 44px; max-width: 90%; width: fit-content; padding: 11px 15px; border-radius: 22px; font-size: 16px; line-height: 22px; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
 .sx-thread > .sx-me { justify-self: end; background: var(--bubble-me); color: var(--bubble-me-ink, var(--ink)); }
 /* 말풍선은 양쪽 모두 글만큼, 맞은편 끝 전에 줄을 바꾼다(최대 90%, 폰과 같음). 카드만 대화 폭 전체(대표 결정 2026-11-19). */
@@ -607,22 +618,29 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-nav button { height: 36px; text-align: left; padding: 0 12px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-2); font-size: 14px; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
 .set-nav button:hover { color: var(--ink); background: var(--surface-tint); }
 .set-nav button.is-on { background: var(--surface-tint); color: var(--ink); font-weight: 600; }
-.set-links { padding: 4px 20px; gap: 0; }
-.set-link { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.set-nav-g { display: flex; flex-direction: column; gap: 2px; }
+.set-nav-g + .set-nav-g { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.set-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.set-list { padding: 4px 20px; gap: 0; }
+.set-list > .set-hd { min-height: 44px; margin-bottom: -4px; }
+.set-hd .sx-card-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.set-item { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 14px; }
+.set-body > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
+.set-item + .set-item { border-top: 1px solid var(--line); }
+.set-k { flex: 1; min-width: 0; }
+.set-v { color: var(--ink-2); text-align: right; overflow-wrap: anywhere; }
+.set-item > .sx-btn-quiet { flex: none; margin-right: -10px; }
+.set-item > form { flex: 1; min-width: 0; }
+button.set-link { width: 100%; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .set-link + .set-link { border-top: 1px solid var(--line); }
-.set-link svg { width: 16px; height: 16px; color: var(--ink-3); transform: rotate(-90deg); }
-.set-link:hover span { text-decoration: underline; text-underline-offset: 3px; }
-.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 12px 20px; }
+.set-link svg { flex: none; width: 16px; height: 16px; color: var(--ink-3); transform: rotate(-90deg); }
+.set-link:hover .set-k { text-decoration: underline; text-underline-offset: 3px; }
 .set-version { margin: 24px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .set-body { flex: 1 1 480px; min-width: 0; max-width: 640px; display: flex; flex-direction: column; gap: var(--space-4); }
 .set-body > .rs-waiting { align-self: flex-end; }
-.set-intro { display: grid; gap: 2px; }
-.set-intro h2 { margin: 0; }
 .auth-row { display: flex; align-items: center; gap: 12px; }
-.auth-row .opt-main, .set-acct-email { flex: 1; min-width: 0; }
+.auth-row .opt-main { flex: 1; min-width: 0; }
 .auth-name { font-size: 14px; font-weight: 600; }
-.auth-kv { display: flex; justify-content: space-between; gap: 16px; padding-right: 12px; }
-.auth-kv .k { color: var(--ink-3); }
 
 /* 토스트: 반전 알약 하나 */
 #toast { position: fixed; top: calc(var(--l-titlebar) + 8px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--on-ink); border-radius: var(--radius-full); padding: 7px 16px; font-size: 13px; line-height: 20px; z-index: 30; pointer-events: none; box-shadow: var(--shadow-overlay); max-width: min(560px, calc(100% - 48px)); text-align: center; }
@@ -649,10 +667,6 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .modal-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 14px; }
 .modal-input::placeholder { color: var(--ink-3); }
 .pw-box:focus-within { background: var(--surface-overlay); box-shadow: var(--shadow-field); }
-.doc-pw { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-family: var(--font-mono); font-size: 14px; letter-spacing: 0.18em; }
-.pw-eye { width: 32px; height: 32px; flex: none; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; padding: 0; }
-.pw-eye:hover { background: var(--surface-sunken); color: var(--ink-2); }
-.pw-eye svg { width: 16px; height: 16px; }
 .modal-note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-tint); color: var(--ink-2); font-size: 13px; line-height: 20px; }
 .modal-note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .sx-check-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
@@ -707,6 +721,14 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .sx-handoff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .sx-handoff-pill .sx-btn { flex: none; }
 [data-folded] .sx-card-title { flex: none; }
+/* 다시 켠 뒤 대화 기록의 끝난 카드: 한 줄(시안 2026-12-15 승인). 제목이 길면 말줄임, 시각과 단추는 오른쪽. */
+.sx-card.is-history { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; box-sizing: border-box; padding: 6px 8px 6px var(--space-4); }
+.sx-card.is-history .sx-card-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sx-card.is-history .sx-card-t { display: block; }
+.sx-card.is-history .sx-card-t svg { display: inline-block; vertical-align: -4px; margin-right: 8px; }
+.sx-card.is-history > .sx-meta { flex: none; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.sx-card.is-history > .sx-btn { flex: none; height: 32px; padding: 0 12px; }
+.sx-card.is-history:not(:has(> .sx-btn)) { padding-right: var(--space-4); }
 
 /* 로그인(A-01): 앱 위를 덮는 전체 화면, 가운데 340 한 열. 채움 입력 칸, 큰 글씨 없음. */
 .acct-screen { z-index: 9; }
@@ -886,13 +908,10 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .secret-ask { display: grid; gap: 6px; }
 .secret-ask-q { margin: 0; font-weight: 600; }
 .secret-ask-form { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.secret-ask-form > .sx-field-box { flex: 1; }
 /* 비밀값 칸(40) 옆 단추도 같은 높이 */
 .secret-ask-form .sx-btn, .card-ask .sx-btn { height: var(--control-height-lg); padding: 0 16px; }
-.secret-ask-input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); border-radius: var(--radius-full); background: var(--canvas); color: var(--ink); font: inherit; letter-spacing: 0.1em; }
-.secret-ask-input:focus { outline: none; background: var(--surface-overlay); box-shadow: var(--shadow-field); }
 .secret-ask-msg:empty { display: none; }
-/* 설정의 인증서 비밀번호 칸은 sx-input(입력창 모양)을 같이 달고 있다. 한 줄 칸 크기로 되돌린다. */
-.secret-ask-form .secret-ask-input.sx-input { min-height: 0; height: 40px; padding: 0 14px; border-radius: var(--radius-full); background: var(--canvas); }
 
 /* 문서함 맨 위 발급한 세금계산서(B5) */
 .issued-state.is-attention { color: var(--attention); }
@@ -986,13 +1005,16 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .sx-batch-list .sx-card .sx-btn:not(.sx-btn-primary):not(.sx-btn-quiet):hover { background: var(--surface-sunken); }
 
 /* 설정 > 기기 연결: 계정 기기 목록·새 PC 연결 요청(shell-devices.js). 줄은 발급 인증 줄(auth-row)과 같은 모양, 줄 사이는 안쪽 선 */
-.dev-group .sx-card-hd { justify-content: flex-start; gap: var(--space-2); }
-.dev-group .sx-card-hd .sx-card-title { margin: 0; }
+.dev-group { padding: 4px 20px; gap: 0; }
+.dev-group > .set-hd { min-height: 44px; }
+.dev-group > .set-hd .sx-actions { margin: 0; }
+.dev-group > p { margin: 0; padding: 0 0 14px; }
 .dev-rows { display: grid; }
 .dev-rows > * + * { border-top: 1px solid var(--line); }
 .dev-row { min-height: 52px; padding: 6px 0; }
 .dev-row .opt-main { display: grid; gap: 2px; }
 .dev-row .sx-btn { flex: none; }
+.dev-row > .sx-btn-quiet:last-child { margin-right: -10px; }
 .dev-px { flex: none; display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
 .dev-confirm { display: grid; gap: var(--space-2); padding: 10px 0; }
 .dev-code-row { display: flex; align-items: center; gap: var(--space-2); }
@@ -1176,13 +1198,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-cp-due.is-attention { color: var(--attention); font-weight: 600; }
 .bank-cp.is-review .bank-cp-name { color: var(--accent); }
 .bank-cps-empty { padding: 16px 10px; }
-.bank-pane { display: grid; align-content: start; gap: 14px; padding: 16px 0 32px 28px; overflow-y: auto; min-height: 0; min-width: 0; }
-.bank-pane-hd { display: flex; align-items: flex-end; gap: 16px; }
-.bank-pane-id { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.bank-pane-title { margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; }
-.bank-pane-help { margin: 0; font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: pre; }
-.bank-pane-bal { display: grid; justify-items: end; gap: 2px; }
-.bank-pane-amt { font-size: 20px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 세금계산서 표: 머리 줄 + 선으로 나눈 줄. 숫자는 오른쪽 정렬 */
 .bank-table { display: grid; }
 .bank-due { font-size: 12px; color: var(--ink-3); }
@@ -1257,25 +1272,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-items { display: grid; align-content: start; max-height: calc(100vh - 290px); overflow-y: auto; }
 .bank-items-empty { padding: 16px 12px; }
 .bank-list .bank-review { gap: 0; }
-.bank-card { display: grid; gap: 14px; padding: 26px 30px; border-radius: var(--radius-xl); background: var(--surface-tint); position: sticky; top: 0; }
-.bank-card-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.bank-card-hd h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; }
-.bank-card-amt { font-size: 22px; line-height: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.bank-card-sub { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 20px; color: var(--ink-2); margin-top: -8px; }
-.bank-card-sub .is-late { color: var(--late); font-weight: 600; }
-.bank-card-sep { height: 1px; background: var(--line); }
-.bank-card h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink-2); }
-.bank-card-hint { margin: 4px 0 -6px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
-.bank-card .bank-dep { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 0; border-radius: var(--radius-lg); background: var(--canvas); }
-.bank-dep-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.bank-dep-name { font-size: 14px; line-height: 20px; font-weight: 600; }
-.bank-dep-note { font-size: 12px; line-height: 16px; color: var(--ink-3); }
-.bank-dep-amt { font-size: 14px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.bank-dep-acts { display: flex; gap: 4px; }
-.bank-card .bank-dep .sx-btn-quiet:hover { background: var(--surface-tint); }
-.bank-card-acts { display: flex; align-items: center; gap: 6px; padding-top: 4px; }
-.bank-card-acts .sx-btn:not(.sx-btn-primary):not(.sx-btn-quiet) { background: var(--canvas); }
-.bank-card-acts .sx-btn-quiet:hover { background: var(--canvas); }
 .bank-card-form { padding-top: 4px; }
 .bank-card-form .bank-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .bank-card-form .bank-pick .sx-reply { min-height: 32px; padding: 4px 12px; border-radius: var(--radius-full); background: var(--canvas); }
@@ -1303,19 +1299,12 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-cal-key .is-late { color: var(--late); font-weight: 600; }
 .bank-card-back { justify-self: start; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-more { justify-self: start; }
-/* 계산서 하나(대표 11-23 승인): 막대, 입금 줄, 버튼 셋 */
-.bank-inv { gap: 20px; padding: 24px 32px 28px; }
-.bank-inv-hd { display: grid; gap: 6px; }
-.bank-inv .bank-card-sub { margin-top: 0; color: var(--ink-3); }
-.bank-inv .bank-card-amt { font-size: 26px; line-height: 34px; }
 .bank-paid { display: grid; gap: 6px; }
 .bank-paid-bar { display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--line); overflow: hidden; appearance: none; -webkit-appearance: none; }
 .bank-paid-bar::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
 .bank-paid-bar::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 .bank-paid-k { display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .bank-paid-k b { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
-.bank-deps { display: grid; }
-.bank-deps h3 { margin: 0 0 4px; }
 .bank-dep2 { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto 28px; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; }
 .bank-dep2-day { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .bank-dep2-name { min-width: 0; display: grid; gap: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1327,10 +1316,53 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-dep2-acts { display: flex; align-items: center; gap: 8px; }
 .bank-dep2-acts .sx-btn { height: 28px; font-size: 12px; }
 .bank-dep2 .sx-btn-quiet { height: 28px; font-size: 12px; }
-.bank-pick-btn { justify-self: start; padding: 10px 0 0; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink-3); cursor: pointer; }
-.bank-pick-btn:hover { color: var(--ink); }
 .bank-grow { flex: 1; }
-.bank-dim { color: var(--ink-3); }
+/* 오른쪽 칸: 이름(줄 바꿈) · 정확한 금액 · 한 줄, 채운 단추, 입금과 계산서 묶음(대표 12-15 승인) */
+.bank-pane { display: flex; flex-direction: column; gap: 16px; }
+.bank-pane > * { flex: none; }
+.bank-pane > .bank-card-back { align-self: flex-start; }
+.bank-pane-hd { display: flex; flex-direction: column; gap: 4px; }
+.bank-pane-name { font-size: 15px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.bank-pane-amt { font-size: 26px; line-height: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bank-pane-sub { flex-wrap: wrap; font-size: 14px; color: var(--ink-2); white-space: normal; }
+.bank-pane-sub.is-strong { font-weight: 600; }
+.bank-pane-acts { align-items: center; }
+.bank-pane-sec { display: flex; flex-direction: column; }
+.bank-pane-sec-hd { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; }
+.bank-pane-sec-hd span { color: var(--ink-3); }
+.bank-pane-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; }
+.bank-pane-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bank-pane-row-name { font-weight: 600; overflow-wrap: anywhere; }
+.bank-pane-row .pg-row-sub { font-size: 13px; }
+.bank-pane-row-amt { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bank-pane-total { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.bank-pick-btn { justify-content: space-between; width: 100%; height: 44px; margin-top: 10px; padding: 0 14px; border-radius: 12px; font-size: 14px; }
+.bank-pick-btn svg { width: 16px; height: 16px; color: var(--ink-3); }
+/* 맞춰 볼 입금 고르기: 줄 앞 체크, 묶음 체크, 전체 선택, 아래 일괄 띠 */
+.bank-chk { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: inherit; cursor: pointer; }
+span.bank-chk { cursor: default; }
+.bank-chk .sx-chk { width: 18px; height: 18px; }
+.bank-chk[aria-checked='false'] .sx-chk { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-4); }
+.bank-chk:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.bank-crow { flex: none; display: flex; align-items: center; padding-left: 10px; border-radius: 12px; }
+.bank-crow:hover, .bank-crow.is-on { background: var(--surface-tint); }
+.bank-crow > .pg-row { flex: 1; min-width: 0; padding: 7px 16px 7px 12px; }
+.bank-crow > .pg-row:hover, .bank-crow > .pg-row.is-on { background: transparent; }
+.bank-cgroup { justify-content: flex-start; gap: 12px; margin-left: 10px; padding-top: 14px; padding-bottom: 6px; }
+.bank-cgroup.is-first { padding-top: 4px; }
+.bank-cgroup > b { flex: 1; }
+.bank-all { flex: none; display: flex; align-items: center; gap: 12px; padding-left: 10px; }
+.bank-all-t { flex: none; font-size: 13px; line-height: 20px; font-weight: 600; }
+.bank-all > .ls-find { flex: 1; min-width: 0; }
+.bank-bulk { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-radius: 16px; background: var(--surface-tint); font-variant-numeric: tabular-nums; }
+.bank-bulk-k { color: var(--ink-3); }
+.bank-bulk-acts { display: flex; gap: 8px; }
+.bank-bulk .sx-btn { height: 40px; padding: 0 16px; font-size: 14px; }
+.bank-bulk .sx-btn-primary { padding: 0 18px; }
+.bank-bulk .sx-btn:not(.sx-btn-primary) { background: var(--canvas); }
+.bank-screen { position: relative; }
+.sx-card.bank-undo { position: absolute; top: 12px; left: 50%; z-index: 5; width: 420px; max-width: calc(100% - 64px); box-sizing: border-box; transform: translateX(-50%); background: var(--surface-overlay); box-shadow: var(--shadow-overlay); }
+.bank-undo > svg { flex: none; width: 20px; height: 20px; }
 .bank-mark-form { display: grid; gap: 12px; padding: 16px 0 0; border-top: 1px solid var(--line); }
 .bank-mark-form h3 { margin: 0; font-size: 14px; color: var(--ink); }
 .bank-mark-grid { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 12px; }
@@ -1491,8 +1523,6 @@ body.is-locked #app { visibility: hidden; }
 .lk-ask b { font-size: 13px; font-weight: 600; }
 .lk-ask-btn { height: 26px; border-radius: var(--radius-full); background: var(--ink); color: var(--canvas); display: grid; place-items: center; font-weight: 600; animation: onb-press 3s 1s infinite; }
 @media (prefers-reduced-motion: reduce) { .lk-screen *, .lk-screen *::before, .lk-screen *::after { animation: none !important; } }
-.lk-intro { display: flex; align-items: center; justify-content: space-between; }
-.lk-intro > .sx-btn { margin: -5px 0; }
 .lk-row { gap: 12px; }
 .lk-row-ic { display: grid; place-items: center; color: var(--ink-2); }
 .lk-row-ic svg { width: 16px; height: 16px; }
@@ -1508,6 +1538,11 @@ body.is-locked #app { visibility: hidden; }
 .pick-row .t1 { font-size: 14px; line-height: 22px; }
 .pick-row .t3 { font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .pick-row > svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--ink); }
+.pick-row:disabled { cursor: default; opacity: 0.5; }
+.pick-row:disabled:hover { background: none; }
+.rc-cert { cursor: default; }
+.rc-cert:hover { background: none; }
+.rc-cert[data-late] .t3 { color: var(--attention); }
 @media (prefers-color-scheme: dark) {
   .modal .pick-rows { background: var(--surface-sunken); }
   .modal .fb-note { background: var(--surface-sunken); }
@@ -1522,6 +1557,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
 .rp-updated { flex-basis: 100%; text-align: right; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .rp-strong { font-size: 15px; line-height: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rp-strong.is-unknown { display: inline-flex; align-items: center; gap: 6px; color: var(--attention); }
+.rp-strong.is-unknown::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .rp-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; white-space: nowrap; }
 .rp-card .sx-kv dd.is-later .sx-val { color: var(--ink-2); }
@@ -1675,6 +1712,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-dday { padding: 0 8px; border-radius: 999px; background: var(--surface-sunken); color: var(--ink); font-size: 13px; line-height: 22px; font-weight: 600; }
 .rp-dday.is-near { background: var(--attention-soft); color: var(--attention); }
 .rp-updated { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.rp-wait { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.rp-wait svg { width: 14px; height: 14px; flex: none; }
 .rp-refresh { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); cursor: pointer; }
 .rp-refresh:hover { background: var(--surface-sunken); }
 .rp-refresh svg { width: 16px; height: 16px; }
@@ -1760,7 +1799,6 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .bank-screen > .pg-col { max-width: 960px; }
 .bank-list.pg-list { display: flex; }
 .bank-list .pg-rows { margin: 0; }
-.pg-detail > .bank-card { padding: 0; border-radius: 0; background: none; position: static; }
 .pg-acts .bank-basis { align-self: center; color: var(--ink-3); font-size: 14px; line-height: 20px; }
 .pg-acts .bank-basis.is-attention { color: var(--attention); font-weight: 600; }
 .bank-done { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }

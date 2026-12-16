@@ -11,7 +11,7 @@ export interface PassProvider {
 }
 
 const TXN = /^[A-Za-z0-9_-]{43}$/;
-const MOCK_NAME = /^[\p{L}\p{N} ]{1,20}$/u;
+const MOCK_NAME = /^[\p{L}\p{N}][\p{L}\p{N} .'’-]{0,19}$/u;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 

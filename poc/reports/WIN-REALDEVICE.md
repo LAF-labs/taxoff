@@ -255,7 +255,7 @@ $env:SAX_ACL_TARGET = $env:TEMP
 | # | 항목 | 결과 |
 |---|---|---|
 | 준비 | install·build·`pnpm test` | install 20초, build 58초. 시험 2,506개 **pass 2,479 · fail 7 · cancelled 3** · skipped 7 · todo 10. 11-06의 27 fail은 모두 사라졌다. 남은 실패는 부하에 따른 시간 초과, 시험 환경(openssl, 심볼릭 링크 권한), staging guid 파일이다(§10.1) |
-| 4 | 설치·첫 실행 | ⚠️ 다음 조건은 모두 맞다: UAC 없이 `%LOCALAPPDATA%\Programs\SovereignAX\SovereignAX.exe`에 설치, `Programs\sovereign-ax` 없음, "예상 밖 설치 위치" 배지 없음, 설정 > 앱 제거 뒤 `Programs\SovereignAX`는 사라지고 `%LOCALAPPDATA%\SovereignAX`는 남음. 다만 자기 점검 배지가 "미서명 빌드" 하나가 아니라 **"개발용 코드 포함 빌드"도 함께** 뜬다(§10.2) |
+| 4 | 설치·첫 실행 | ✅ 2026-12-15 재시험 1214d, 0.1.54 설치본(main `d6f7621`, CI 실행 49464095410, 미서명), Windows 10 Pro 19045·1366×768: 탐색기에서 설치하면 51초 뒤 앱이 저절로 켜짐, 예전 계정 자격 증명 13개를 첫 실행이 지우고 소개 화면, 가입 → PIN → 사업자 등록 → 인증서 로그인 → 증명서 발급 → 다시 켜서 PIN으로 풀면 홈택스 받기까지 통과(1214c `99c23f2`도 통과). 11-09 판에서 본 배지 두 개 문제는 §10.2 |
 | — | 금고 ACL 속도(ADR-041) | ✅ 전용 Chrome 기동 10/10 성공, 회당 2.7~3.7초. 11-06에는 Get-Acl이 3.4~15초 걸렸고 부하 때 30초를 넘어 기동이 실패했다(§10.3) |
 | — | Chrome 잔존물·staging(#178·#209) | ✅ 다운로드 중 강제 종료 10회 뒤 잔존물 삭제 10/10, EBUSY 0건. ❌ staging에 `*.crdownload`가 매회 남아 쌓이고, 다시 기동해도 지워지지 않는다(§10.4) |
 | — | NPKI(#199) | ✅ LocalLow 인증서 1개, 연 파일은 `signCert.der` 1개, `signPri.key` 접근 0회(§10.5) |

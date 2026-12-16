@@ -13,6 +13,7 @@ export interface Ctx {
   body: unknown;
   rawBody: Buffer;
   ip: string;
+  signal: AbortSignal;
   logAid?: string;
 }
 
@@ -119,14 +120,14 @@ export function clientIp(req: http.IncomingMessage, trustProxy: boolean): string
   return req.socket.remoteAddress ?? '';
 }
 
-export async function dispatch(router: Router, req: http.IncomingMessage, opts: ServeOpts): Promise<{ reply: Reply; route: string; bytesIn: number; code: string; aid?: string }> {
+export async function dispatch(router: Router, req: http.IncomingMessage, opts: ServeOpts, signal: AbortSignal = new AbortController().signal): Promise<{ reply: Reply; route: string; bytesIn: number; code: string; aid?: string }> {
   const url = new URL(req.url ?? '/', 'http://x');
   const m = router.match(req.method ?? 'GET', url.pathname);
   if (m === null) return { reply: errorReply('request.not_found'), route: '-', bytesIn: 0, code: 'request.not_found' };
   if (m === 'method') return { reply: errorReply('request.method_not_allowed'), route: '-', bytesIn: 0, code: 'request.method_not_allowed' };
   const { route, params } = m;
   let bytesIn = 0;
-  const ctx: Ctx = { method: route.method, route: route.pattern, path: url.pathname, params, query: url.searchParams, headers: req.headers, body: undefined, rawBody: Buffer.alloc(0), ip: clientIp(req, opts.trustProxy ?? false) };
+  const ctx: Ctx = { method: route.method, route: route.pattern, path: url.pathname, params, query: url.searchParams, headers: req.headers, body: undefined, rawBody: Buffer.alloc(0), ip: clientIp(req, opts.trustProxy ?? false), signal };
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const raw = await readBody(req, route.maxBodyBytes);
@@ -177,7 +178,11 @@ export function send(res: http.ServerResponse, reply: Reply, extra: Record<strin
 export function requestListener(router: Router, opts: ServeOpts): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
   return async (req, res) => {
     const started = performance.now();
-    const { reply, route, bytesIn, code, aid } = await dispatch(router, req, opts);
+    const gone = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    const { reply, route, bytesIn, code, aid } = await dispatch(router, req, opts, gone.signal);
     const bytesOut = send(res, reply, opts.headers);
     opts.logger.access({ m: req.method ?? '-', route, status: reply.status, code, bytesIn, bytesOut, ms: performance.now() - started, aid });
   };

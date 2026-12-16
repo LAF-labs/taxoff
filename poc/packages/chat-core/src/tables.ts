@@ -21,6 +21,8 @@ const DRAFT_EXTRA = {
 export const AGENT_REPLY_KINDS = ['answer', 'did', 'ask', 'cannot', 'tax_advice', 'smalltalk'] as const;
 export const AGENT_ASKS = ['counterparty', 'amount', 'item', 'vat', 'which_card', 'date'] as const;
 /** 할 수 없는 일의 이유(reply kind cannot). 문장은 앱이 이유별 고정 문구로 쓴다. */
+export const REMARK_SCOPES = ['listed', 'all', 'with_remark'] as const;
+export type RemarkScope = (typeof REMARK_SCOPES)[number];
 export const CANNOT_REASONS = ['local_files', 'other_program', 'other_site', 'secret', 'other'] as const;
 export type CannotReason = (typeof CANNOT_REASONS)[number];
 
@@ -43,6 +45,8 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: OPEN_SCREENS }, say: { type: 'string' } }) },
   { name: 'cert_draft', parameters: obj({ doc: { type: 'string' }, purpose: NULLABLE_STRING }) },
   { name: 'official_contact', parameters: obj({ org: { type: 'string', enum: OFFICIAL_ORGS } }) },
+  { name: 'counterparty_remarks', parameters: obj({ counterparty: NULLABLE_STRING }) },
+  { name: 'counterparty_remark_set', parameters: obj({ scope: { type: 'string', enum: REMARK_SCOPES }, counterparties: { type: 'array', items: { type: 'string' } }, remark: NULLABLE_STRING }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -78,6 +82,8 @@ export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const VAT_FIELDS = ['deadline', 'from', 'to', 'sale', 'purchase', 'due'] as const;
 export type VatField = (typeof VAT_FIELDS)[number];
 export const VAT_DATE_FIELDS: readonly VatField[] = ['deadline', 'from', 'to'];
+export const REMARK_FIELDS = ['names', 'text'] as const;
+export type RemarkField = (typeof REMARK_FIELDS)[number];
 /** 합계를 낼 수 있는 칸(돈) */
 export const SLOT_SUM_FIELDS = ['supply', 'total'] as const satisfies readonly SlotField[];
 /** 슬롯 경로 전부(ref 뒤). 슬롯 문법은 이 목록 하나에서 나온다. */
@@ -89,6 +95,7 @@ export const SLOT_PATHS: readonly string[] = [
   ...BOOK_FIELDS.map((f) => `book.${f}`),
   ...CONTACT_FIELDS.map((f) => `contact.${f}`),
   ...VAT_FIELDS.map((f) => `vat.${f}`),
+  ...REMARK_FIELDS.map((f) => `remark.${f}`),
 ];
 /** 금액 인자로 쓸 수 있는 경로(돈인 칸만) */
 export const SLOT_MONEY_PATHS: readonly string[] = SLOT_PATHS.filter((x) => /^(first|last|sum)\.(supply|total)$/.test(x));
@@ -103,6 +110,8 @@ export type AgentAsk = (typeof AGENT_ASKS)[number];
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */
 export const CHAT_REPLY_MAX_CHARS = 200;
+/** 사용자 문장 한 번의 글자 상한. 입력창·IPC·대화 기록·엔진·폰이 이 값 하나를 쓴다. */
+export const CHAT_TEXT_MAX = 2000;
 
 /** 도구 결과의 빈 값 종류(needs) */
 export const TOOL_NEEDS = ['amount', 'item', 'counterparty', 'date'] as const;
@@ -110,7 +119,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 const PHONE_OWN = new Set<string>([...PHONE_OMITTED_TOOLS, ...PHONE_ONLY_TOOLS.map((t) => t.name)]);
@@ -126,7 +135,7 @@ export const PHONE_REPLY_KINDS = [...AGENT_REPLY_KINDS, 'defer'] as const;
 export type PhoneReplyKind = (typeof PHONE_REPLY_KINDS)[number];
 
 /** 폰 도구 결과의 status(폰 코어가 만들고 머리말이 뜻을 적는다. 시험이 머리말과 대조한다). */
-export const PHONE_TOOL_STATUSES = ['ok', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left', 'no_script'] as const;
+export const PHONE_TOOL_STATUSES = ['ok', 'partial', 'empty', 'unknown_counterparty', 'not_on_phone', 'card_shown', 'needs_input', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'screen_shown', 'amend_card_shown', 'not_amendable', 'nothing_left', 'no_script'] as const;
 export type PhoneToolStatus = (typeof PHONE_TOOL_STATUSES)[number];
 
 /** 사본 상태([사실]의 "사본:" 줄): fresh(받은 지 하루 안), stale(그보다 오래됨), none(아직 받은 적 없음) */

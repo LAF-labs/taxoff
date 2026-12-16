@@ -2,7 +2,7 @@ import { ENV_TAMPERED } from './env-guard.ts';
 import { hkdfSync } from 'node:crypto';
 import type { MessagePortMain } from 'electron';
 import path from 'node:path';
-import { openDatabase, type Db } from '@sax/db';
+import { deviceId, openDatabase, type Db } from '@sax/db';
 import { ColumnCipher, deriveColumnKey, deriveFileKey, FileCipher, sealPlainFiles } from '@sax/db';
 import { BundleService } from '@sax/bundle';
 import { Egress } from '@sax/net';
@@ -29,7 +29,7 @@ import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
 import { VaultReportPort } from './driver/report.ts';
 import { hometaxReportSink, type SyncTrigger } from './bank/report-sink.ts';
-import { recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
+import { issuedHistory, recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
 import { PHONE_COMMANDS } from './protocol.ts';
 import { PhoneIntake } from '@sax/bundle';
 import { PcFileIntake } from '@sax/bundle';
@@ -134,6 +134,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   const vault = new VaultClient(wrapPort(vaultPort, 'electron'));
   const slot = new RunBrowserSlot(() => connectRunBrowser(vault), () => vault.rpc('browser.shutdown'));
   browser = slot;
+  const catalog = BundleCatalog.load();
   const key = await vault.rpc<Uint8Array>('getDbKeyOnce');
   const db = openDatabase(path.join(paths.db, 'db.sqlite'), key);
   closeOnShutdown(() => db.close());
@@ -151,12 +152,12 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   if (old.sealed || old.failed.length) log.event('engine.files_sealed', { sealed: old.sealed, failed: old.failed.length, ...(old.failed[0] ? { error: old.failed[0].code } : {}) });
   const auth = authPort ? wrapPort(authPort, 'electron') : null;
   const issueLock = auth ? portIssueLock(auth) : null;
-  const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: BundleCatalog.load().allowEntries() } } : {});
+  const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: catalog.allowEntries() } } : {});
   if (egress.envTampered.length) log.event('egress.env_tampered', { keys: egress.envTampered.join(',') });
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
   resetRetiredAuth(data.profiles, log);
   payroll = new BundleService(db, cipher, { exportDir: path.join(paths.root, 'exports'), files });
-  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
+  if (REGISTRY_TRUST_PIN) registry = new RegistrySync({ trust: REGISTRY_TRUST_PIN, fetch: egressRegistryFetch(egress), store: settingsRegistryStore(db), packages: { ids: PRODUCT_PACKAGE_IDS }, sinks: [rateTableSink(db)], log, deviceId: () => deviceId(db), appVersion: typeof msg.appVersion === 'string' ? msg.appVersion : null });
   phone = new PhoneIntake(db, { vaultDir: paths.vault, files });
   pcFiles = new PcFileIntake(db, { vaultDir: paths.vault, files });
   bank = new BankService(db, cipher, bankKey, {
@@ -255,6 +256,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (method === 'db.query.runs.history') {
     if (!history) throw new Error('db_not_ready');
     return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50, params.issuedOnly === true);
+  }
+  if (method === 'db.query.runs.issued') {
+    if (!history) throw new Error('db_not_ready');
+    return issuedHistory(history.db, history.cipher, typeof params.counterpartyId === 'string' ? params.counterpartyId : null);
   }
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {

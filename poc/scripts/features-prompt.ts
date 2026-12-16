@@ -13,11 +13,11 @@ if (process.argv.includes('--help')) {
 }
 
 const check = process.argv.includes('--check');
-const stale = FEATURE_PROMPTS.filter((p) => readFeatureSection(p.file) !== featureSection(p.where));
+const stale = FEATURE_PROMPTS.filter((p) => readFeatureSection(p.file, p.use) !== featureSection(p.where, p.use));
 if (check) {
   if (stale.length) {
     console.error(`머리말이 APP_FEATURES와 어긋난다: ${stale.map((p) => p.file.pathname).join(', ')}. node --conditions=development scripts/features-prompt.ts 를 돌린다.`);
     process.exit(1);
   }
-} else for (const p of stale) writeFeatureSection(p.file, p.where);
+} else for (const p of stale) writeFeatureSection(p.file, p.where, p.use);
 console.log(JSON.stringify({ written: check ? [] : stale.map((p) => p.file.pathname) }));

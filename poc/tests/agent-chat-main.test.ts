@@ -359,20 +359,25 @@ describe('조사 맞추기', () => {
 });
 
 describe('AgentChat 장부에 없는 거래처(U8-1)', () => {
-  it('엔진이 준 이름이 장부에 없으면 안내 문장(조사 맞춤)과 이름을 싣고, 장부에 있는 이름이면 싣지 않는다', async () => {
+  it('엔진이 준 이름이 장부에 없으면 이름을 싣고, 그 거래처만 되묻는 답이면 앱 문장(조사 맞춤)으로 사업자번호를 부탁한다', async () => {
     const a = chat();
     const r1 = agent(await say(a, '라온상사에 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty', unknownName: '라온상사' })));
-    assert.deepEqual(r1.unknown, { name: '라온상사', text: '라온상사는 거래처 목록에 없어요.' });
+    assert.deepEqual(r1.unknown, { name: '라온상사' });
+    assert.equal(r1.text, '라온상사는 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.');
     const r2 = agent(await say(a, '가온전자 건', () => reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty', unknownName: '가온전자' })));
-    assert.equal(r2.unknown?.text, '가온전자는 거래처 목록에 없어요.');
+    assert.equal(r2.text, '가온전자는 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.');
     const r3 = agent(await say(a, '한빛통신 건', () => reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty', unknownName: '한빛통신' })));
-    assert.equal(r3.unknown?.text, '한빛통신은 거래처 목록에 없어요.');
+    assert.equal(r3.text, '한빛통신은 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.');
     const r4 = agent(await say(a, 'ACME 건', () => reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty', unknownName: 'ACME' })));
-    assert.equal(r4.unknown?.text, 'ACME은(는) 거래처 목록에 없어요.', '받침을 모르면 은(는)');
+    assert.equal(r4.text, 'ACME은(는) 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.', '받침을 모르면 은(는)');
     const r5 = agent(await say(a, 'A상사 건', () => reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty', unknownName: 'A상사' })));
     assert.equal(r5.unknown, undefined, '장부에 있는 이름은 안내하지 않는다');
+    assert.equal(r5.text, '어느 거래처인지 알려 주세요.');
     const r6 = agent(await say(a, '안녕', () => reply({ text: '안녕하세요.' })));
     assert.equal(r6.unknown, undefined);
+    const r7 = agent(await say(a, '라온상사 건이랑 지난달 매출', () => reply({ kind: 'answer', text: '라온상사는 목록에 없고, 지난달 매출은 아직 못 받았어요.', unknownName: '라온상사' })));
+    assert.deepEqual(r7.unknown, { name: '라온상사' });
+    assert.equal(r7.text, '라온상사는 목록에 없고, 지난달 매출은 아직 못 받았어요.', '거래처만 되묻는 답이 아니면 모델 문장을 그대로 둔다');
   });
 });
 

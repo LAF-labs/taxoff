@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { retryingOnWindowsSync } from '@sax/platform';
 import path from 'node:path';
 import { isValidBizNo, nameMissing, type Profile as DbProfile } from '@sax/db';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, emailOk, type BizCheck, type BizFields } from './onboarding.ts';
@@ -138,7 +139,7 @@ export class ProfileEditLog {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    retryingOnWindowsSync(() => fs.renameSync(tmp, this.file));
     return all;
   }
 }

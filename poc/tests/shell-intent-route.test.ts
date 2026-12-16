@@ -119,12 +119,13 @@ describe('오프라인 해석 없음·로그인 먼저(사용자 결정 2026-11-
     assert.match(reply, /if \(p\.step !== 'terms'\) await needLogin\(\);/);
     assert.ok(reply.indexOf('needLogin') < reply.indexOf('onb.answer'));
   });
-  it('렌더러: 제목줄 해석 표시 없음, 연결 안 됨에 [다시 시도], 로그인 화면은 약관 뒤·로그인 전 닫을 수 없음', () => {
+  it('렌더러: 제목줄 해석 표시 없음, 연결 안 됨에 [다시 시도], 로그인 화면은 소개 뒤·로그인 전 닫을 수 없고, 본인 확인 단추가 약관 동의를 겸함', () => {
     const shell = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');
     assert.doesNotMatch(shell, /오프라인 해석|모델 해석|tb-interp/);
     assert.match(shell, /r\.kind === 'unavailable'/);
     assert.match(shell, /'data-act': 'intent-retry'/);
-    assert.match(shell, /function loginGate\(\) \{\s*if \(!state\.boot\?\.loginRequired\) return false;\s*if \(state\.onb && state\.onb\.consents\?\.terms\?\.choice !== 'agreed'\) return false;/);
+    assert.match(shell, /function loginGate\(\) \{\s*if \(!state\.boot\?\.loginRequired\) return false;\s*if \(state\.onb\?\.step === 'terms' && !introDone\(\)\) return false;/);
+    assert.match(shell, /if \(state\.onb\?\.step === 'terms' && loginGate\(\)\) applyOnb\(await call\('onboarding\.reply', \{ step: 'terms', choice: 'agree' \}\)\);\s*const r = await call\('account\.pass', \{\}\);/);
     assert.match(shell, /onClose: loginGate\(\) \? null : closeLogin,/);
     const onb = fs.readFileSync(new URL('../apps/desktop/static/shell/shell-onboarding.js', import.meta.url), 'utf8');
     assert.doesNotMatch(onb, /모델 없이|'decline'/);

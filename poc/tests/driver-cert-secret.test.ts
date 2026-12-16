@@ -145,9 +145,11 @@ describe('CertSecretPort(공동인증서 비밀번호, B1·B2)', () => {
   it('입력 뒤 화면에 틀린 비밀번호 안내가 보이면 sign.password_wrong, MAX_WRONG번째는 sign.password_retry_limit, 그 뒤로는 창을 열지 않는다', async () => {
     const screen: string[] = [];
     const h = mk({ screen });
-    h.vault.onOpen = () => h.vault.close('T1');
-    for (let n = 1; n <= MAX_WRONG; n++) {
+    h.vault.onOpen = () => {
       screen.push('인증서 암호가 일치하지 않습니다. (남은 횟수 안내)');
+      h.vault.close('T1');
+    };
+    for (let n = 1; n <= MAX_WRONG; n++) {
       const r = await h.port.secret(REQ);
       assert.deepEqual(r, { code: n < MAX_WRONG ? 'sign.password_wrong' : 'sign.password_retry_limit' });
       assert.deepEqual(h.events.at(-1), { state: 'closed', stepId: 's4', why: n < MAX_WRONG ? 'password_wrong' : 'retry_limit' });
@@ -162,8 +164,28 @@ describe('CertSecretPort(공동인증서 비밀번호, B1·B2)', () => {
     h.vault.onOpen = () => h.vault.close('T1');
     assert.equal(await h.port.secret(REQ), 'done');
 
-    const k = mk({ strings: { 'cert.passwordWrong': '^오류코드 W-1$' }, screen: ['오류코드 W-1'] });
-    k.vault.onOpen = () => k.vault.close('T1');
+    const kScreen: string[] = [];
+    const k = mk({ strings: { 'cert.passwordWrong': '^오류코드 W-1$' }, screen: kScreen });
+    k.vault.onOpen = () => {
+      kScreen.push('오류코드 W-1');
+      k.vault.close('T1');
+    };
     assert.deepEqual(await k.port.secret(REQ), { code: 'sign.password_wrong' });
+    assert.deepEqual(k.journal.find(([t]) => t === 'human.secret_password_wrong')?.[1], { stepId: 's4', wrong: 1, alert: '오류코드 W-1' });
+  });
+
+  it('넣기 전에 이미 떠 있던 틀림 안내는 이번 입력의 틀림으로 세지 않는다: 닫고 넣고, 닫히지 않으면 사람에게 넘긴다', async () => {
+    const shown = { text: '인증서 암호가 일치하지 않습니다.' as string, dismissed: 0 };
+    const page = { alertText: async () => shown.text, certFrame: async () => false, dismissAlert: async () => void (shown.dismissed++, (shown.text = '')) };
+    const h = mk({ page });
+    h.vault.onOpen = () => h.vault.close('T1');
+    assert.equal(await h.port.secret(REQ), 'done');
+    assert.equal(shown.dismissed, 1);
+    assert.ok(!h.journal.some(([t]) => t === 'human.secret_password_wrong'));
+
+    const stuck = mk({ page: { ...page, alertText: async () => '인증서 암호가 일치하지 않습니다.', dismissAlert: async () => {} } });
+    assert.deepEqual(await stuck.port.secret(REQ), { code: CERT_WAITING });
+    assert.deepEqual(stuck.journal.at(-1), ['human.secret_manual', { stepId: 's4', reason: 'alert_open' }]);
+    assert.equal(stuck.vault.calls.length, 0, '창을 열지 않는다');
   });
 });

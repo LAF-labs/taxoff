@@ -59,10 +59,19 @@ export class PlaywrightPageReader implements PageReader {
   constructor(page: Page, o: { timeoutMs?: number } = {}) {
     this.page = page;
     this.timeoutMs = o.timeoutMs ?? 5_000;
-    const done = (r: Request) => void this.inflight.delete(r);
-    page.on('request', (r) => void this.inflight.add(r));
-    page.on('requestfinished', done);
-    page.on('requestfailed', done);
+    page.on('request', this.onRequest);
+    page.on('requestfinished', this.onRequestDone);
+    page.on('requestfailed', this.onRequestDone);
+  }
+
+  private readonly onRequest = (r: Request): void => void this.inflight.add(r);
+  private readonly onRequestDone = (r: Request): void => void this.inflight.delete(r);
+
+  async dispose(): Promise<void> {
+    this.page.off('request', this.onRequest);
+    this.page.off('requestfinished', this.onRequestDone);
+    this.page.off('requestfailed', this.onRequestDone);
+    await this.release();
   }
 
   url(): string {

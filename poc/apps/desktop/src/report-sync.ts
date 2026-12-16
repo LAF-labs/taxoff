@@ -23,7 +23,7 @@ export interface ReportSyncProgress {
   done: number;
   total: number;
   next: PlanStep | null;
-  kinds: Array<{ kind: string; done: number; total: number }>;
+  kinds: Array<{ kind: string; done: number; total: number; failed: number }>;
   /** 간편인증 차례. ask: 정보를 받아 요청을 보낼 때, sent: 휴대폰 승인을 기다리는 중, missed: 승인을 확인하지 못함 */
   auth?: ReportSyncAuth;
 }
@@ -41,7 +41,7 @@ export interface ReportSimpleIdentity {
   phone: string;
   carrier?: string;
 }
-export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'cant_login' | 'simple_auth' | 'stopped' | 'yielded';
+export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'cant_login' | 'no_password' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded';
 
 export interface ReportSyncPorts {
   /** 엔진이 준비될 때까지 기다린다. */
@@ -51,10 +51,10 @@ export interface ReportSyncPorts {
   /** 금고 control. */
   control(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** 엔진 실행 알림을 듣는다. 엔진이 꺼지면 runId 없는 end가 온다. 돌려준 함수로 끊는다. */
-  onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number }) => void): () => void;
+  onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number; ok?: boolean }) => void): () => void;
   profileId(): Promise<string | null>;
-  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다) */
-  login(): Promise<'ready' | 'simple_auth' | 'not_ready'>;
+  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다), no_password = 비밀번호를 기억하지 않음, cert_expired = 고른 인증서 기간이 끝남 */
+  login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'no_password' | 'cert_expired'>;
   /** 발급, 미리 로그인 같은 다른 실행이 돌고 있나. */
   busy(): boolean;
   /** 이 PC에 기억해 둔 간편인증 정보. 없으면 null. */
@@ -84,6 +84,10 @@ export class ReportSync {
 
   get running(): boolean {
     return !!this.#running;
+  }
+
+  get runId(): string | null {
+    return this.#runId;
   }
 
   get progress(): ReportSyncProgress | null {
@@ -204,6 +208,7 @@ export class ReportSync {
       if (o.busy()) return out('busy');
       const login = await o.login();
       if (login === 'not_ready') return out('cant_login');
+      if (login === 'no_password' || login === 'cert_expired') return out(login);
       if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
       const profileId = await o.profileId();
       if (!profileId) return out('cant_login');
@@ -217,18 +222,25 @@ export class ReportSync {
     const runId = `report-${(o.now ?? Date.now)().toString(36)}`;
     const steps = plan.steps;
     const kinds = [...new Set(steps.map((x) => x.kind))];
+    const failedAt = new Set<number>();
     const at = (done: number): ReportSyncProgress => ({
       done, total: steps.length, next: steps[done] ?? null,
-      kinds: kinds.map((kind) => ({ kind, done: steps.slice(0, done).filter((x) => x.kind === kind).length, total: steps.filter((x) => x.kind === kind).length })),
+      kinds: kinds.map((kind) => ({
+        kind,
+        done: steps.slice(0, done).filter((x) => x.kind === kind).length,
+        total: steps.filter((x) => x.kind === kind).length,
+        failed: [...failedAt].filter((n) => steps[n]?.kind === kind).length,
+      })),
     });
     let off = () => {};
+    let cap: ReturnType<typeof setTimeout> | undefined;
     let handedOff = '';
     try {
       // unlock 실행은 금고가 풀기 뒤 120초 안, 풀기 한 번에 한 번만 연다(unlock_expired면 이번 풀기로는 받지 않는다)
       await o.control('run.begin', why === 'unlock' ? { runId, trigger: 'unlock', playbook: REPORT_PLAYBOOK } : { runId, trigger: 'local' });
       let capped = false;
       const ended = new Promise<{ status?: string; code?: string }>((resolve) => {
-        const cap = setTimeout(() => {
+        cap = setTimeout(() => {
           capped = true;
           void o.rpc('run.stop', { runId }).catch(() => {});
         }, REPORT_RUN_CAP_MS);
@@ -243,6 +255,7 @@ export class ReportSync {
             return;
           }
           if (e.type === 'progress' && typeof e.done === 'number') {
+            if (e.ok === false) failedAt.add(e.done - 1);
             this.#proven();
             return this.#report(at(e.done));
           }
@@ -263,6 +276,7 @@ export class ReportSync {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
     } finally {
       off();
+      clearTimeout(cap);
       this.#report(null);
       await o.control('run.end', { runId }).catch(() => {});
     }

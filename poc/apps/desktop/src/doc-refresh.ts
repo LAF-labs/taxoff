@@ -1,5 +1,6 @@
 import { CERT_DOCS } from '@sax/chat-core';
 import type { DocRefresh, DocumentView } from '@sax/engine';
+import type { RunView } from './shell-model.ts';
 
 export type { DocRefresh };
 
@@ -32,7 +33,7 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
     const mine = docs.filter((d) => d.docType === def.docType).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? '') || b.createdAt.localeCompare(a.createdAt));
     const r = list.find((x) => x.code === def.code);
     if (!mine.length && !r) return [];
-    const lastOn = mine.find((d) => d.issuedOn)?.issuedOn ?? null;
+    const lastOn = mine.find((d) => d.issuedOn && d.issuedOn <= today)?.issuedOn ?? null;
     const dueOn = r ? (lastOn ? addMonths(lastOn, REFRESH_MONTHS) : today) : null;
     return [{
       code: def.code,
@@ -49,4 +50,19 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
 
 export function nextToRun(rows: readonly CertRow[]): CertRow | null {
   return rows.filter((s) => s.on && s.due && !s.failedToday).sort((a, b) => a.dueOn!.localeCompare(b.dueOn!))[0] ?? null;
+}
+
+export type RefreshEnd = { ok: true } | { ok: false; failure: string };
+
+export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced'>): RefreshEnd | null {
+  if (r.replaced) return null;
+  if (r.status === 'done') return { ok: true };
+  if (r.status === 'attention' || r.status === 'stopped') return { ok: false, failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped' };
+  return null;
+}
+
+export const refreshEndKey = (r: Pick<RunView, 'status' | 'inDoubt'>): string => `${r.status}:${r.inDoubt === true}`;
+
+export function settleRefresh(list: readonly DocRefresh[], code: string, end: RefreshEnd, today: string): DocRefresh[] {
+  return list.map((x) => (x.code !== code ? x : end.ok ? { code, purpose: x.purpose, submitTo: x.submitTo } : { ...x, failedOn: today, failure: end.failure }));
 }

@@ -96,6 +96,7 @@ const ROUTE_BUNDLE = 'chat_route_v1';
 const WORK_ACTS: ReadonlySet<string> = new Set(['task', 'followup']);
 /** 한도에 닿은 뒤 일 시키는 대화에서만 부르는 툴셋(PC 대화 에이전트, 폰 대화). 다른 대화 툴셋은 한도에서 멈춘다 */
 const WORK_TOOLSETS: ReadonlySet<string> = new Set([CHAT_AGENT.id, CHAT_PHONE.id]);
+const CHAT_SCOPE_TOOLSETS: ReadonlySet<string> = new Set([CHAT_REPLY.id, CHAT_AGENT.id, CHAT_PHONE.id, CHAT_DIGEST.id]);
 
 /** 판정 답 배열에서 act 선택 값. 꼴이 다르면 null */
 export function routeAct(answers: unknown): string | null {
@@ -167,6 +168,26 @@ export interface GatewayDeps {
 
 type Who = Pick<DeviceClaims, 'acc' | 'dev'> & { tier?: DeviceClaims['tier']; role?: DeviceClaims['role'] };
 
+/** 호출한 쪽: 연결이 끊기면 상류를 멈추는 신호와, 요청을 받은 때(performance.now). 없으면 서비스 진입 시각 */
+export interface CallOrigin {
+  signal?: AbortSignal;
+  t0?: number;
+}
+
+interface ChatBound {
+  signal: AbortSignal;
+  endAt: number;
+  gone?: AbortSignal;
+}
+
+function chatBound(origin: CallOrigin | undefined): ChatBound {
+  const left = Math.max(0, Math.floor(GATEWAY.chatDeadlineMs - (performance.now() - (origin?.t0 ?? performance.now()))));
+  const deadline = AbortSignal.timeout(left);
+  return { signal: origin?.signal ? AbortSignal.any([deadline, origin.signal]) : deadline, endAt: performance.now() + left, gone: origin?.signal };
+}
+
+const failOutcome = (bound: ChatBound | undefined) => (bound?.gone?.aborted ? 'client_gone' : bound?.signal.aborted ? 'deadline' : 'upstream_error');
+
 export class GatewayService {
   readonly now: () => number;
   private readonly d: GatewayDeps;
@@ -230,9 +251,9 @@ export class GatewayService {
   }
 
   /** 대화 범위 호출의 주간 한도. pass면 한도를 넘어도 보낸다(판정, 일 시키는 대화의 에이전트 턴) */
-  async weeklyCheck(who: Who, pass = false): Promise<void> {
+  async weeklyCheck(who: Who, pass?: () => Promise<boolean>): Promise<void> {
     const { spent, budget, resetAt } = await this.weekSpent(who.acc);
-    if (spent < budget || pass) return;
+    if (spent < budget || (pass && (await pass()))) return;
     this.event('weekly_limit');
     fail('gateway.weekly_limit', { retryAfterSec: Math.max(1, Math.ceil((resetAt - this.now()) / 1000)) });
   }
@@ -282,14 +303,17 @@ export class GatewayService {
     }
   }
 
-  private async withRetry<T>(fn: () => Promise<T>, retries: number = GATEWAY.providerRetries): Promise<T> {
+  private async withRetry<T>(fn: () => Promise<T>, retries: number = GATEWAY.providerRetries, bound?: ChatBound, spent?: { usage: ProviderUsage | null }): Promise<T> {
     const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     for (let i = 0; ; i++) {
       try {
         return await fn();
       } catch (e) {
+        if (spent && e instanceof ProviderError && e.usage) spent.usage = e.usage;
         if (!(e instanceof ProviderError) || !e.retryable || i >= retries) fail('gateway.upstream_error');
-        await sleep(GATEWAY.backoffBaseMs * 2 ** i + Math.floor(Math.random() * GATEWAY.backoffBaseMs));
+        const backoff = GATEWAY.backoffBaseMs * 2 ** i + Math.floor(Math.random() * GATEWAY.backoffBaseMs);
+        if (bound && (bound.signal.aborted || bound.endAt - performance.now() - backoff < GATEWAY.chatRetryMinMs)) fail('gateway.upstream_error');
+        await sleep(backoff);
       }
     }
   }
@@ -353,7 +377,7 @@ export class GatewayService {
     });
   }
 
-  async decide(who: Who, body: unknown): Promise<{ model: string; answers: unknown; usage: { input_tokens: number; output_tokens: number }; questionsDigest: string }> {
+  async decide(who: Who, body: unknown, origin?: CallOrigin): Promise<{ model: string; answers: unknown; usage: { input_tokens: number; output_tokens: number }; questionsDigest: string }> {
     if (!this.v.decide(body)) fail('gateway.param_rejected');
     const b = body as { bundleId: string; bundleDigest: string; input: string; runToken: string };
     if (!decideAllowed(who.role ?? 'desktop', b.bundleId)) fail('account.scope_denied');
@@ -376,10 +400,13 @@ export class GatewayService {
     }
     await this.consume(rt.sh, rt.k, 'l1', 1);
     const started = this.now();
+    const bound = rt.k === 'chat' ? chatBound(origin) : undefined;
+    const spent: { usage: ProviderUsage | null } = { usage: null };
     let res;
     try {
       res = await this.withRetry(() =>
         this.d.provider.decide({
+          ...(bound ? { signal: bound.signal } : {}),
           model: this.d.models.decide,
           prefix: bundle!.prefixText,
           input: b.input,
@@ -387,9 +414,12 @@ export class GatewayService {
           cacheKey: this.cacheKey(who.acc, 'b', bundle!.wireId),
           safetyId: this.safetyId(who.acc),
         }),
+        GATEWAY.providerRetries,
+        bound,
+        spent,
       );
     } catch (e) {
-      await this.meter(who, bundle!.wireId, null, 'upstream_error', this.now() - started, 'decide', rt.k);
+      await this.meter(who, bundle!.wireId, spent.usage, failOutcome(bound), this.now() - started, 'decide', rt.k);
       throw e;
     }
     const refused = Array.isArray(res.answers) && res.answers.some((a) => (a as { type?: string })?.type === 'refusal');
@@ -411,6 +441,7 @@ export class GatewayService {
   async respond(
     who: Who,
     body: unknown,
+    origin?: CallOrigin,
   ): Promise<{ model: string; status: string; output: Array<{ item: unknown; tag: string }>; usage: { input_tokens: number; output_tokens: number }; toolsetDigest: string }> {
     if (!this.v.respond(body)) fail('gateway.param_rejected');
     const b = body as {
@@ -432,7 +463,7 @@ export class GatewayService {
     const decision = t!.id === DECISION_PICK.id ? (b.messages.length === 1 && b.messages[0]!.content.length === 1 && b.messages[0]!.content[0]!.type === 'input_text' && !b.replay?.length ? decisionInput(b.messages[0]!.content[0]!.text) : null) : undefined;
     if (decision === null) fail('gateway.param_rejected');
     const rt = this.verifyRunToken(b.runToken, who);
-    if (who.role === 'mobile' && rt.k !== 'chat') fail('gateway.run_token_invalid');
+    if ((who.role === 'mobile' || CHAT_SCOPE_TOOLSETS.has(t!.id)) && rt.k !== 'chat') fail('gateway.run_token_invalid');
     const replay = b.replay ?? [];
     const callIds = new Set<string>();
     for (const r of replay) {
@@ -452,14 +483,17 @@ export class GatewayService {
     }
     if ((await this.tokensThisMonth(who.acc)) >= (this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault)) fail('gateway.quota_exceeded');
     const agent = (AGENT_TOOLSETS as readonly string[]).includes(t!.id);
-    if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) && (await this.workPass(rt.sh)));
+    if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) ? () => this.workPass(rt.sh) : undefined);
     await this.consume(rt.sh, rt.k, agent ? 'agent' : replay.length ? 'l2_turn' : 'l2_new', t!.maxTurns);
     const input: unknown[] = [...b.messages, ...replay.map((r) => ('item' in r ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
     const started = this.now();
+    const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin) : undefined;
+    const spent: { usage: ProviderUsage | null } = { usage: null };
     let res;
     try {
       res = await this.withRetry(() =>
         this.d.provider.respond({
+          ...(bound ? { signal: bound.signal } : {}),
           ...(agent ? { timeoutMs: GATEWAY.agentUpstreamTimeoutMs } : {}),
           model: decision ? (this.d.models.decision ?? DEFAULT_DECISION_MODEL) : t!.id === COMPUTER_USE.id ? (this.d.models.vision ?? this.d.models.agent ?? DEFAULT_AGENT_MODEL) : agent ? (this.d.models.agent ?? DEFAULT_AGENT_MODEL) : this.d.models.respond,
           ...(decision ? { decision, timeoutMs: 15_000 } : {}),
@@ -473,10 +507,12 @@ export class GatewayService {
           safetyId: this.safetyId(who.acc),
           ...(agent && t!.id !== COMPUTER_USE.id ? { unpinned: true as const } : {}),
         }),
-      agent ? 0 : GATEWAY.providerRetries,
+        agent ? 0 : GATEWAY.providerRetries,
+        bound,
+        spent,
       );
     } catch (e) {
-      await this.meter(who, t!.id, null, 'upstream_error', this.now() - started, 'respond', rt.k);
+      await this.meter(who, t!.id, spent.usage, failOutcome(bound), this.now() - started, 'respond', rt.k);
       throw e;
     }
     const refused = res.output.some((i) => i.type === 'message' && Array.isArray(i.content) && (i.content as Array<{ type?: string }>).some((c) => c?.type === 'refusal'));

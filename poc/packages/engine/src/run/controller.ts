@@ -106,7 +106,7 @@ export interface HumanPort {
   secret(r: { runId: string; stepId: string; target?: string; prompt?: string; ttlMs: number }): Promise<'done' | 'ttl' | { code: string }>;
   closed(reqId: string, why: 'answered' | 'ttl' | 'aborted'): void;
   /** secret human 스텝 바로 다음 click(로그인 [확인])이 통과한 뒤에 부른다. wrong이면 같은 비밀번호 차례를 다시 열고 그 click을 다시 누른다. */
-  afterLoginConfirm?(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong'>;
+  afterLoginConfirm?(r: { runId: string; stepId: string }): Promise<'ok' | 'wrong' | { code: string }>;
   /** done이 참을 돌려주면(완료 화면이 보이면) 남은 시간을 기다리지 않고 ok로 끝낸다. */
   afterSignConfirm?(r: { runId: string; stepId: string; done?: () => boolean }): Promise<'ok' | 'wrong'>;
 }
@@ -601,7 +601,7 @@ export class RunController {
       return NEXT;
     }
     if (outcome === 'escalate_session') {
-      const session = [...this.info.values()].find((v) => v.step.type === 'checkpoint' && v.step.name === 'session')?.step.id;
+      const session = this.checkpointNamed('session');
       if (session && session !== cp.id) {
         this.visitedCp.add(session);
         return { t: 'jump', to: session };
@@ -1131,6 +1131,15 @@ export class RunController {
     return this.secretTurn(s.id, { ttlMs: this.i.secretTtlMs ?? 120_000 });
   };
 
+  private checkpointNamed(name: string): string | undefined {
+    return [...this.info.values()].find((v) => v.step.type === 'checkpoint' && v.step.name === name)?.step.id;
+  }
+
+  private fallbackTo(then: string | undefined, code: string): Outcome {
+    const to = then?.startsWith('checkpoint:') ? this.checkpointNamed(then.slice('checkpoint:'.length)) : undefined;
+    return to ? { t: 'jump', to } : fail(code);
+  }
+
   private async secretTurn(at: string, r: { target?: string; prompt?: string; ttlMs: number }, onFailThen?: string): Promise<Outcome> {
     const out = await this.i.human.secret({ runId: this.i.runId, stepId: at, ...r }).catch(() => 'ttl' as const);
     if (this.pending === 'abort') return this.abortInTurn(at);
@@ -1138,7 +1147,7 @@ export class RunController {
     if (out !== 'ttl' && CERT_PW_FAILED.has(out.code) && onFailThen?.startsWith('checkpoint:')) {
       this.i.journal('human.secret_fallback', { stepId: at, code: out.code });
       const n = this.afterHuman(at);
-      return n.t === 'fail' ? n : fail(out.code);
+      return n.t === 'fail' ? n : this.fallbackTo(onFailThen, out.code);
     }
     return this.ttl(at, out === 'ttl' ? undefined : out.code);
   }
@@ -1185,7 +1194,10 @@ export class RunController {
       const login = this.loginConfirm;
       const check = this.i.human.afterLoginConfirm?.bind(this.i.human);
       if (out.t === 'fail' || !check || login?.at !== s.id) return out;
-      while ((await check({ runId: this.i.runId, stepId: s.id })) === 'wrong') {
+      for (;;) {
+        const seen = await check({ runId: this.i.runId, stepId: s.id });
+        if (seen === 'ok') return out;
+        if (seen !== 'wrong') return this.fallbackTo(login.secret.onFail?.then, seen.code);
         this.i.journal('human.secret_login_retry', { stepId: s.id });
         if (!this.fire({ t: 'human_reached' }, s.id, null)) return fail('run.state_stop');
         const typed = await this.secretTurn(s.id, { target: login.secret.target, prompt: login.secret.prompt, ttlMs: login.secret.ttlMs }, login.secret.onFail?.then);
@@ -1193,7 +1205,6 @@ export class RunController {
         const again = await click(s, env);
         if (again.t === 'fail') return again;
       }
-      return out;
     };
   }
 

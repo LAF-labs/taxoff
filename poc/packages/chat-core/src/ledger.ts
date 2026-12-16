@@ -1,11 +1,15 @@
 import { splitVat, won } from './fill.ts';
 
-type Totaled = { total: number | null };
+type Totaled = { total: number | null; supply?: number | null; amend?: { replaced: boolean } | null };
 
 export const supplyOf = (total: number): number => splitVat(total, 'included').supply;
 
+/** 줄에 공급가액이 적혀 있으면 그 값, 없을 때만 합계에서 10%를 떼어 구한다(영세율·세액을 올려 적은 계산서는 합계로 거꾸로 구하면 틀린다). */
+export const supplyOfRow = (r: { total: number; supply?: number | null }): number => r.supply ?? supplyOf(r.total);
+
 export function sumOf(rows: ReadonlyArray<Totaled>, field: 'supply' | 'total'): number | null {
-  return rows.some((r) => r.total === null) ? null : rows.reduce((a, r) => a + (field === 'total' ? r.total! : supplyOf(r.total!)), 0);
+  const standing = rows.filter((r) => !r.amend?.replaced);
+  return standing.some((r) => r.total === null) ? null : standing.reduce((a, r) => a + (field === 'total' ? r.total! : supplyOfRow({ total: r.total!, supply: r.supply })), 0);
 }
 
 export function tally(rows: ReadonlyArray<Totaled>): string {

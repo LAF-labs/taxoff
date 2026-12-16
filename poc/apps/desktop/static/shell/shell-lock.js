@@ -15,11 +15,12 @@ let lastStep = null;
 
 /**
  * @param {object} v 잠금 상태(main LockView)
- * @param {{ step: Function, pin: Function, pinCreate: Function, pass: Function, now: () => number }} act
+ * @param {{ step: Function, pin: Function, pinCreate: Function, pass: Function, changeCancel: Function, now: () => number }} act
  */
 export function lockScreen(v, act) {
   const links = (...kids) => h('div', { class: 'lk-links' }, ...kids.filter(Boolean));
   const back = textBtn('뒤로', () => act.step('start'), 'lock-back');
+  const cancel = v.change ? textBtn('취소', () => act.changeCancel(), 'pin-change-cancel') : null;
   let body;
   if (v.step === 'blocked')
     body = [
@@ -29,15 +30,14 @@ export function lockScreen(v, act) {
       wrongLine(v),
     ];
   else if (v.step === 'pass')
-    body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(back)];
+    body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(cancel ?? back)];
   else if (v.step === 'pin') {
-    const wrong = v.pinLeft > 0;
     body = [
       mark('keypad', 'is-soft'),
-      ...head(wrong ? 'PIN이 맞지 않아요' : 'PIN 6자리', wrong ? `${v.pinLeft}번 더 틀리면 PASS로 확인해야 해요` : null),
-      h('div', { class: 'lk-code' }, pinCells(() => act.pin(), 'lock-pin-cells', wrong)),
+      ...head(v.pinWrong ? 'PIN이 맞지 않아요' : v.change ? '지금 PIN 6자리' : 'PIN 6자리', v.pinUsed ? `${v.pinLeft}번 더 틀리면 PASS로 확인해야 해요` : null),
+      h('div', { class: 'lk-code' }, pinCells(() => act.pin(), 'lock-pin-cells', v.pinWrong)),
       wrongLine(v),
-      links(textBtn('PIN을 잊었어요', () => act.step('pass'), 'lock-forgot'), back),
+      links(textBtn('PIN을 잊었어요', () => act.step('pass'), 'lock-forgot'), cancel ?? back),
     ];
   } else if (v.step === 'repin') {
     const again = v.pinStage === 'again';
@@ -46,7 +46,7 @@ export function lockScreen(v, act) {
       ...head(again ? '한 번 더 눌러 주세요' : '새 PIN 6자리'),
       h('div', { class: 'lk-code' }, pinCells(() => act.pinCreate(), 'lock-repin-cells', v.mismatch)),
       v.mismatch ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': 'mismatch' }, icon('warn'), '두 번 넣은 PIN이 달라요') : wrongLine(v),
-      links(again ? textBtn('처음부터', () => act.pinCreate(), 'lock-pin-restart') : null),
+      links(again ? textBtn('처음부터', () => act.pinCreate(), 'lock-pin-restart') : null, cancel),
     ];
   } else {
     body = [
@@ -73,13 +73,6 @@ export function lockScreen(v, act) {
 const WRONG = {
   offline: '지금은 연결할 수 없어요. 잠시 뒤 다시 해 주세요',
   failed: '처리하지 못했어요. 잠시 뒤 다시 해 주세요',
+  no_pass: '이 PC에는 PASS로 여는 방법이 없어요',
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
-
-/**
- * 설정 > 잠금(캔버스 PC 9). 이 PC는 PIN으로만 연다(ADR-080 결정 2).
- * @param {{ lockNow: Function }} act
- */
-export function lockSettings(act) {
-  return h('div', { class: 'set-body', 'data-lock-settings': '' }, h('div', { class: 'set-intro lk-intro' }, h('h2', { class: 'sx-card-title' }, '잠금'), btn('지금 잠그기', () => act.lockNow(), 'sx-btn-quiet', { 'data-act': 'lock-now' })));
-}

@@ -56,7 +56,6 @@ function codefSourceRows(txns: CodefTxn[]): SourceRow[] {
       balance: t.balance,
       remarks,
       memo: null,
-      payer: remarks[0],
     };
   });
 }

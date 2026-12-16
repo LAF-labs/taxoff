@@ -24,6 +24,7 @@ export const REPORT_SETTLE_MS = 300;
  */
 export const REPORT_QUIET_MS = 500;
 const POLL_MS = 150;
+const TURN_POLL_MS = 50;
 
 /** 조회 결과가 없다는 안내. 이 문장 그대로일 때만 0건으로 본다. 다른 안내(세션 만료, 권한 없음 포함)는 받기 실패(portal_alert)다. */
 const NO_DATA = new Set(['조회된 자료가 없습니다.', '조회된 내역이 없습니다.']);
@@ -195,7 +196,7 @@ export function periodFits(unit: ScreenSpec['unit'], from: string, to: string): 
 
 /** 금액 칸: 쉼표 있거나 없는 정수, 음수 있음. 빈칸은 null. 숫자가 아니면 undefined(읽기 실패). */
 function won(s: string): number | null | undefined {
-  const t = s.replace(/\s|원|\(|\)/g, '');
+  const t = s.replace(/\s|\(원\)|원/g, '');
   if (t === '') return null;
   if (!/^-?\d{1,3}(,\d{3})*$|^-?\d+$/.test(t)) return undefined;
   const n = Number(t.replace(/,/g, ''));
@@ -206,6 +207,7 @@ const isoDay = (s: string): string | null => {
   const iso = d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : '';
   return validIso(iso) ? iso : null;
 };
+const deductibleOf = (s: string): boolean | null => (s === '공제' ? true : s === '불공제' ? false : null);
 const bizNo = (s: string) => {
   const d = s.replace(/[^0-9]/g, '');
   return d.length === 10 ? d : '';
@@ -257,7 +259,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
       // 취소거래도 금액이 양수로 온다(실측). 취소 표시로 뺀다.
       out.push({
         day, approvalNo, amount, supply, tax, canceled: r.trsClNm === '취소거래',
-        ...(screen === 'cash_receipt_out' ? { cpBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cpName: r.mrntTxprNm ?? '', deductible: r.prhTxamtDdcClNm === '공제' } : {}),
+        ...(screen === 'cash_receipt_out' ? { cpBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cpName: r.mrntTxprNm ?? '', deductible: deductibleOf(r.prhTxamtDdcClNm ?? '') } : {}),
       });
     }
     return { ok: true, rows: out };
@@ -282,7 +284,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
       const last4 = (r.busnCrdCardNoEncCntn ?? '').replace(/[^0-9]/g, '');
       out.push({
         usedOn, merchant: r.mrntTxprNm ?? '', merchantBizNo: bizNo(r.mrntTxprDscmNoEncCntn ?? ''), cardLast4: last4.length === 4 ? last4 : '',
-        approvalNo: (r.busnCrdcTrsBrkdSn ?? '').trim(), amount, supplyAmount, vatAmount, canceled: amount < 0, deductible: r.ddcYnNm === '공제',
+        approvalNo: (r.busnCrdcTrsBrkdSn ?? '').trim(), amount, supplyAmount, vatAmount, canceled: amount < 0, deductible: deductibleOf(r.ddcYnNm ?? ''),
       });
     }
     return { ok: true, rows: out };
@@ -378,18 +380,18 @@ export class ReportReader {
     return other.length > 0;
   }
 
-  private async until<T extends Json>(sid: string, fn: string, args: Json, done: (v: T) => boolean): Promise<T | null> {
-    const end = Date.now() + (this.o.waitMs ?? REPORT_WAIT_MS);
+  private async until<T extends Json>(sid: string, fn: string, args: Json, done: (v: T) => boolean, o: { waitMs?: number; pollMs?: number } = {}): Promise<T | null> {
+    const end = Date.now() + (o.waitMs ?? this.o.waitMs ?? REPORT_WAIT_MS);
     for (;;) {
       const v = await this.ev<T>(sid, fn, args);
       if (v && done(v)) return v;
       if (Date.now() >= end) return v;
-      await this.sleep(this.o.pollMs ?? POLL_MS);
+      await this.sleep(o.pollMs ?? this.o.pollMs ?? POLL_MS);
     }
   }
 
   /** 단추를 누르고 그 조회 요청이 하나 더 끝나고 처리 중 표시가 사라질 때까지 기다린다. */
-  private async searchOnce(sid: string, screen: ReportScreenId, spec: ScreenSpec, button: string): Promise<{ ok: true; noData: boolean } | { ok: false; reason: string }> {
+  private async searchOnce(sid: string, screen: ReportScreenId, spec: ScreenSpec, button: string, turn = false): Promise<{ ok: true; noData: boolean } | { ok: false; reason: string }> {
     const armed = await this.ev<{ ok: boolean; n: number }>(sid, ARM_SCRIPT, { action: spec.action });
     if (!armed?.ok) return { ok: false, reason: 'screen_lost' };
     const c = await this.ev<{ ok: boolean; reason?: string }>(sid, CLICK_SCRIPT, { id: button });
@@ -398,11 +400,11 @@ export class ReportReader {
     const d = await this.until<{ ok: boolean; n: number; busy: boolean; alerts: unknown[] }>(sid, DONE_SCRIPT, { action: spec.action }, (v) => {
       alerts = v.alerts ?? [];
       return (v.n > armed.n && !v.busy) || alerts.length > 0;
-    });
+    }, turn ? { pollMs: this.o.pollMs ?? TURN_POLL_MS } : {});
     if (this.blocking(alerts, screen, 'search')) return { ok: false, reason: 'portal_alert' };
     if (alerts.length) return { ok: true, noData: true };
     if (!d || d.n <= armed.n || d.busy) return { ok: false, reason: 'search_timeout' };
-    await this.sleep(this.o.settleMs ?? REPORT_SETTLE_MS);
+    if (!turn) await this.sleep(this.o.settleMs ?? REPORT_SETTLE_MS);
     return { ok: true, noData: false };
   }
 
@@ -443,11 +445,12 @@ export class ReportReader {
     let total: number | null = null;
     let sum: number | null = null;
     let prevSig = '';
+    type Read = { ok: boolean; reason?: string; grids?: Cells[][]; total?: number | null; sum?: number | null; page?: number | null };
+    const readArgs = { grids: spec.grids, total: spec.total ?? null, sum: spec.sum ?? null, pager: spec.pager ?? null, maxRows: 1_000 };
+    let turned: Read | null = null;
     for (let page = 1; ; page++) {
       if (page > REPORT_PAGES_MAX) return { ok: false, reason: 'too_many_pages' };
-      const r = await this.ev<{ ok: boolean; reason?: string; grids?: Cells[][]; total?: number | null; sum?: number | null; page?: number | null }>(sid, READ_SCRIPT, {
-        grids: spec.grids, total: spec.total ?? null, sum: spec.sum ?? null, pager: spec.pager ?? null, maxRows: 1_000,
-      });
+      const r = turned ?? (await this.ev<Read>(sid, READ_SCRIPT, readArgs));
       if (!r?.ok || !r.grids) return { ok: false, reason: r?.reason === 'grid_too_many' ? 'grid_too_many' : 'grid_unreadable' };
       // 결과 없음 안내가 떴는데 표에 줄이 남아 있으면 앞 조회의 줄이다. 그 줄을 이번 기간 것으로 받지 않는다.
       if (s.noData) {
@@ -473,9 +476,11 @@ export class ReportReader {
       if (!spec.total || !spec.pager) break;
       if (got >= total!) break;
       if (r.grids[0]!.length === 0) return { ok: false, reason: 'rows_short' };
-      let next = await this.searchOnce(sid, screen, spec, `${spec.pager}${page + 1}`);
-      if (!next.ok && next.reason === 'button_missing') next = await this.searchOnce(sid, screen, spec, spec.pager.replace(/page_$/, 'nextPage_btn'));
+      let next = await this.searchOnce(sid, screen, spec, `${spec.pager}${page + 1}`, true);
+      if (!next.ok && next.reason === 'button_missing') next = await this.searchOnce(sid, screen, spec, spec.pager.replace(/page_$/, 'nextPage_btn'), true);
       if (!next.ok) return next.reason === 'button_missing' ? { ok: false, reason: 'rows_short' } : next;
+      const expected = Math.min(r.grids[0]!.length, total! - got);
+      turned = await this.until<Read>(sid, READ_SCRIPT, readArgs, (v) => v.ok && v.page === page + 1 && v.grids?.[0]?.length === expected, { waitMs: this.o.settleMs ?? REPORT_SETTLE_MS, pollMs: this.o.pollMs ?? TURN_POLL_MS });
     }
     if (spec.total && total !== null && grids[0]!.length !== total) return { ok: false, reason: 'rows_short' };
     const m = mapRows(screen, grids);

@@ -28,7 +28,7 @@ const INPUT = {
   email: (o) => emailInput(o),
 };
 const ERR_FIELD = { name_required: 'name', bad_biz_no: 'bizNo', biz_inactive: 'bizNo', bad_email: 'email' };
-const errCode = (e) => String(e?.message ?? e).replace(/^Error invoking remote method 'sax': (Error: )?/, '');
+const errCode = (e) => String(e?.message ?? e).replace(/^Error invoking remote method 'sax': (\w*Error: )?/, '');
 
 export function bizEditStart(b) {
   return { values: { name: b.bizNo && !b.nameMissing ? b.name : '', bizNo: b.bizNo ?? '', rep: b.rep ?? '', bizType: b.bizType ?? '', bizItem: b.bizItem ?? '', address: b.address ?? '', email: b.email ?? '' }, origNo: b.bizNo ?? '', confirm: null, busy: false };
@@ -59,7 +59,6 @@ function viewCard(ctx) {
         ['종목', b.bizItem || null, ht('bizItem')],
         ['주소', b.address || null, ht('address')],
         ['이메일', b.email || null, ht('email')],
-        ['발급 인증', b.auth, ctx.authReopen ? { copy: ctx.reopenAuth, copyLabel: '바꾸기' } : {}],
       ],
       true,
     ),

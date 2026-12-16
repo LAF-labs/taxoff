@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { APPROVAL_NO_RE } from './ledger.ts';
 import type { Db } from './open.ts';
 import { ValidationError } from './repo.ts';
 
@@ -546,7 +547,7 @@ export class ReceiptRepo {
       need(p.docKind === 'tax_invoice' || p.docKind === 'invoice', 'invalid_doc_kind');
       need(p.direction === 'sales' || p.direction === 'purchase', 'invalid_direction');
       need(isInt(p.supply, 0) && isInt(p.vat, 0) && p.supply + p.vat === v.amount && (p.docKind === 'tax_invoice' || p.vat === 0), 'invalid_paper_amount');
-      need(p.approvalNo === null || /^\d{8}-\d{8}-\d{8}$/.test(p.approvalNo), 'invalid_approval_no');
+      need(p.approvalNo === null || APPROVAL_NO_RE.test(p.approvalNo), 'invalid_approval_no');
     }
     need(
       this.db
@@ -578,7 +579,7 @@ export class ReceiptRepo {
     try {
       this.confirm(docId, {
         issuedOn: p.writtenOn, merchant: name, merchantBizNo: otherNo.length === 10 ? otherNo : null, amount: p.total,
-        paper: { docKind: p.docKind, direction, supply: p.supplyAmount, vat: p.vatAmount, approvalNo: typeof p.approvalNo === 'string' && /^\d{8}-\d{8}-\d{8}$/.test(p.approvalNo) ? p.approvalNo : null },
+        paper: { docKind: p.docKind, direction, supply: p.supplyAmount, vat: p.vatAmount, approvalNo: typeof p.approvalNo === 'string' && APPROVAL_NO_RE.test(p.approvalNo) ? p.approvalNo : null },
       }, at);
       return true;
     } catch (e) {

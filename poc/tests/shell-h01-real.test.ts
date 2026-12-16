@@ -77,7 +77,7 @@ class EngineHost extends EventEmitter {
 
 describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택스, 실제 엔진)', () => {
   it('로그아웃 시작 · 공동·금융인증서: 로그인 안내 → 로그인 → 승인 → 서명 단계 안내 → 인증서 [확인] → 발급 완료. 홈택스 칸에 장부·초안 값이 2.2.0 모양으로 들어간다', { timeout: 150_000 }, async () => {
-    const fx = await startHometaxFake({ renderDelayMs: 600, loggedIn: false });
+    const fx = await startHometaxFake({ renderDelayMs: 600, loggedIn: false, lookup: { '2148651233': { repName: '이등록', address: '부산광역시 등록구 2' } } });
     const h = await startHarness();
     const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-shell-real-'));
     const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
@@ -105,10 +105,10 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       const cp: Counterparty = { id: cpId, name: '에이상사', bizNo: '2148651233', rep: '이대표', email: 'old@asangsa.example', item: '경영 컨설팅', status: '계속사업자', checkedOn: '', lastIssuedOn: null };
       const shell = new ShellRuns(host as never, { counterparties: () => [cp], auth: () => SIGN_LABEL.cert });
       const d = shell.createDraft(cp, 1_234_000, null);
-      shell.updateDraft(d.id, { item: '경영 컨설팅 11월', email: 'Tax.Team@asangsa.example' });
+      shell.updateDraft(d.id, { item: '경영 컨설팅 11월', email: 'Tax.Team@asangsa.example', remark: '입금 국민 123-45-6789 김대표' });
       const r = () => shell.get(d.id)!;
       await shell.prepare(d.id);
-      assert.deepEqual(host.starts[0], { runId: d.id, counterpartyId: cpId, supply: r().supply, tax: r().tax, itemName: '경영 컨설팅 11월', email: 'Tax.Team@asangsa.example' });
+      assert.deepEqual(host.starts[0], { runId: d.id, counterpartyId: cpId, supply: r().supply, tax: r().tax, itemName: '경영 컨설팅 11월', email: 'Tax.Team@asangsa.example', remark: '입금 국민 123-45-6789 김대표' });
       assert.deepEqual([r().status, r().steps[0]!.state, r().steps[0]!.note], ['preparing', 'now', LOGIN_NOW]);
       assert.ok(await until(() => fx.state.lastScreen?.screen === 'login', 30_000), '로그인 화면이 열리지 않음');
       await sleep(fx.knobs.renderDelayMs + 800);
@@ -139,9 +139,10 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       assert.equal(fx.state.invoices.length, 1);
       const inv = fx.state.invoices[0]!;
       assert.deepEqual(
-        [inv.dmnrTxprDscmNo.replace(/\D/g, ''), inv.tnmNm, inv.rprsFnm, inv.lsatNm, inv.sumSplCftStr.replace(/\D/g, ''), inv.sumTxamtStr.replace(/\D/g, ''), inv.dmnrEmail, inv.wrtDt.replace(/\D/g, '')],
-        ['2148651233', '에이상사', '이대표', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', kstToday().replace(/\D/g, '')],
+        [inv.dmnrTxprDscmNo.replace(/\D/g, ''), inv.tnmNm, inv.rprsFnm, inv.lsatNm, inv.sumSplCftStr.replace(/\D/g, ''), inv.sumTxamtStr.replace(/\D/g, ''), inv.dmnrEmail, inv.wrtDt.replace(/\D/g, ''), inv.rmrk],
+        ['2148651233', '에이상사', '이등록', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', kstToday().replace(/\D/g, ''), '입금 국민 123-45-6789 김대표'],
       );
+      assert.ok(await until(() => data.counterparties.get(cpId)!.remark === '입금 국민 123-45-6789 김대표', 10_000), '발급한 비고가 거래처 비고로 남지 않음');
       const acts = fx.requests().map((x) => x.actionId).filter(Boolean);
       assert.deepEqual(acts.filter((a) => /^ATEETBAA002C0[458]$/.test(a!)), ['ATEETBAA002C04', 'ATEETBAA002C05', 'ATEETBAA002C08'], JSON.stringify(acts));
     } finally {

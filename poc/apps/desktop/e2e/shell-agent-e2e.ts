@@ -31,7 +31,7 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 8_000): Prom
   return false;
 }
 
-type Step = (p: StepParams) => StepResult | Error;
+type Step = (p: StepParams) => StepResult | Error | Promise<StepResult>;
 let plan: Step[] = [];
 const sent: StepParams[] = [];
 const step = async (p: StepParams): Promise<StepResult> => {
@@ -39,7 +39,7 @@ const step = async (p: StepParams): Promise<StepResult> => {
   await sleep(250);
   const f = plan.shift();
   if (!f) throw new Error('chat.unavailable');
-  const r = f(p);
+  const r = await f(p);
   if (r instanceof Error) throw r;
   return r;
 };
@@ -175,10 +175,19 @@ async function flow() {
   check('초본 요청 → 정부24 안내 카드, chat.step 부르지 않음', (await until('g24 card', async () => (await js<number>(`document.querySelectorAll('[data-g24]').length`)) > 0)) && sent.length === n24, sent.length - n24);
 
   await turn('라온상사에 세금계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty', unknownName: '라온상사' }));
-  const unk = await js<{ text: string; adds: number } | null>(`(() => { const b = [...document.querySelectorAll('[data-agent-reply]')].pop(); const u = b.querySelector('[data-unknown-name]'); return u ? { text: u.textContent, adds: b.querySelectorAll('[data-act="ask-cp-add"]').length } : null; })()`);
-  check('장부에 없는 이름: 안내 문장(조사 맞춤)과 [거래처 추가] 하나', unk?.text === '라온상사는 거래처 목록에 없어요.' && unk.adds === 1, unk);
-  await js(`[...document.querySelectorAll('[data-agent-reply]')].pop().querySelector('[data-act="ask-cp-add"]').click()`);
-  check('[거래처 추가] → 그 이름이 채워진 추가 폼', await until('cp form', async () => (await js<string>(`document.querySelector('[data-panel-cp-edit="new"] [name="name"]')?.value ?? ''`)) === '라온상사'));
+  const unk = await js<{ text: string; name: string; bizNo: string } | null>(`(() => { const b = [...document.querySelectorAll('[data-agent-reply]')].pop(); const f = b.querySelector('[data-cp-ask]'); return f ? { text: b.querySelector('p').textContent, name: f.querySelector('[name="name"]').value, bizNo: f.querySelector('[name="bizNo"]').value } : null; })()`);
+  check('장부에 없는 이름: 앱 문장(조사 맞춤)과 그 이름이 채워진 대화 안 거래처 칸', unk?.text === '라온상사는 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.' && unk.name === '라온상사' && unk.bizNo === '', unk);
+  const raon = () => js<{ id: string } | undefined>(`window.sax.call('counterparties.list', {}).then((l) => l.find((c) => c.name === '라온상사'))`);
+  plan = [async () => tools({ tool: 'invoice_draft', counterpartyId: (await raon())?.id ?? '', amount: { value: 550_000 }, vat: 'separate', item: '광고비' }), () => reply({ text: '카드를 만들었어요.' })];
+  const before = { me: await js<number>(`document.querySelectorAll('.sx-me').length`), cards: (await cards()).length, starts: sent.filter((p) => 'start' in p).length };
+  await js(`(() => { const f = [...document.querySelectorAll('[data-cp-ask]')].pop(); f.querySelector('[name="bizNo"]').value = '101-01-11113'; f.querySelector('[data-act="cp-ask-save"]').click(); })()`);
+  const made = await until('cp ask card', async () => (await cards()).length > before.cards);
+  const again = sent.filter((p) => 'start' in p).slice(before.starts);
+  check(
+    '[추가하고 만들기] → 거래처에 저장, 칸은 닫히고 내 말 없이 아까 요청을 그대로 다시 보내 카드를 만든다',
+    made && plan.length === 0 && !!(await raon()) && !(await js<boolean>(`!!document.querySelector('[data-cp-ask]')`)) && (await js<number>(`document.querySelectorAll('.sx-me').length`)) === before.me && again.length === 1 && 'start' in again[0]! && again[0].start.text.includes('세금계산서 끊어줘'),
+    { made, left: plan.length, again: again.map((p) => ('start' in p ? p.start.text : '')) },
+  );
 
   const conts = sent.flatMap((p) => ('continue' in p ? [JSON.stringify(p.continue.outputs.map((o) => o.output))] : [])).map((j) => j.replace(/"(?:ref|callId)":"[^"]*"/g, ''));
   check('도구 결과에 숫자·거래처 이름이 없다', conts.length > 0 && conts.every((j) => !/\d/.test(j) && !j.includes(cp.name)), conts);

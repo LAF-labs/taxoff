@@ -96,7 +96,7 @@ describe('셸 목업', () => {
     assert.ok(a.kind === 'draft' && b.kind === 'draft');
     await runs.prepare(a.run.id);
     assert.deepEqual(host.calls.map(([m]) => m), ['run.begin', 'run.start']);
-    assert.deepEqual(host.calls[1]![1], { runId: a.run.id, counterpartyId: 'cp-a', supply: 100_000, tax: 10_000, itemName: '경영 컨설팅', email: 'tax@asangsa.example' });
+    assert.deepEqual(host.calls[1]![1], { runId: a.run.id, counterpartyId: 'cp-a', supply: 100_000, tax: 10_000, itemName: '경영 컨설팅', email: 'tax@asangsa.example', remark: null });
     await assert.rejects(runs.prepare(b.run.id), /busy/);
     host.emit('run', { runId: a.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
     assert.equal(runs.get(a.run.id)!.status, 'stopped');

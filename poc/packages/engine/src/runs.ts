@@ -1,6 +1,6 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -43,6 +43,7 @@ export interface StartParams {
   tax: number;
   itemName: string;
   email?: string | null;
+  remark?: string | null;
   issueKey?: string;
   rehearsal?: boolean;
   issueDate?: string;
@@ -95,7 +96,7 @@ export type RunEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
-  | { runId: string; type: 'progress'; done: number };
+  | { runId: string; type: 'progress'; done: number; ok: boolean };
 
 const WARM_CHECKPOINT = 'form';
 /** 미리 열어 둔 발급 화면을 그대로 쓰는 시간. 지나면 다시 연다. */
@@ -250,16 +251,23 @@ export class RunService extends EventEmitter {
     const promoted = this.ledger.promoteInDoubt();
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
-    if (promoted || expired || interrupted) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted });
-    this.deviceId = this.loadDeviceId();
+    const settled = this.settleInterruptedInvoiceRows();
+    if (promoted || expired || interrupted || settled) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
+    this.deviceId = deviceId(d.db);
   }
 
-  private loadDeviceId(): string {
-    const r = this.d.db.prepare(`SELECT value_json FROM settings WHERE key = 'device.id'`).get() as { value_json: string } | undefined;
-    if (r) return JSON.parse(r.value_json) as string;
-    const id = randomUUID();
-    this.d.db.prepare(`INSERT INTO settings (key, value_json) VALUES ('device.id', ?)`).run(JSON.stringify(id));
-    return id;
+  private settleInterruptedInvoiceRows(): number {
+    const stateOf = (runId: string) => {
+      const states = this.ledger.statesByRun(runId);
+      return states.includes('committed') ? 'committed' : states.some((st) => st !== 'not_committed') ? 'in_doubt' : 'failed';
+    };
+    const amends = new AmendRepo(this.d.db);
+    const bulk = new BulkRepo(this.d.db);
+    const amendRuns = amends.runningRunIds();
+    const bulkRuns = bulk.runningRunIds();
+    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), null);
+    for (const runId of bulkRuns) bulk.finish(runId, stateOf(runId), null);
+    return amendRuns.length + bulkRuns.length;
   }
 
   private hmac(kind: 'bizno' | 'email' | 'cert' | 'bulk', v: string): string {
@@ -290,6 +298,7 @@ export class RunService extends EventEmitter {
     const issueKey = p.issueKey === undefined ? null : parseIssueKey(p.issueKey);
     if (p.issueKey !== undefined && !issueKey) throw new RunEnd('failed', 'issue.bad_key');
     const { profile, inputs } = this.draft(p);
+    if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark.unsupported');
     if (issueKey) this.refuseIssued(issueKey);
     const intentId = ulid();
     const inputsHash = sha256hex(jcs(inputs));
@@ -561,12 +570,15 @@ export class RunService extends EventEmitter {
     if (check.kind !== 'new') throw new RunEnd('failed', 'ledger.intent_not_new');
     try {
       site.rate.pinRun();
-      site.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
+      this.d.db.transaction(() => {
+        site.rate.admit(profile.id, { irreversible: o.irreversible ?? !rehearsal });
+        this.runs.create({ id: runId, playbookId, playbookVersion, packageDigest: digest, profileId: profile.id, trigger: 'local', inputsHash });
+      })();
     } catch (e) {
+      site.rate.unpinRun();
       if (e instanceof RunEnd) this.d.log.event('run.policy_refused', { kind, code: e.code });
       throw e;
     }
-    this.runs.create({ id: runId, playbookId, playbookVersion, packageDigest: digest, profileId: profile.id, trigger: 'local', inputsHash });
     this.journal.append(runId, 'run.started', { intentId, portal: kind, conservative: this.rate.clock().conservative });
     if (issueKey) this.journal.append(runId, 'issue.rung', { issueKey, rung: 'hometax.auto' });
     if (rehearsal) this.journal.append(runId, 'run.rehearsal');
@@ -601,12 +613,14 @@ export class RunService extends EventEmitter {
     const itemName = String(p.itemName ?? '').trim().slice(0, 100);
     if (!itemName) throw new RunEnd('failed', 'item_missing');
     const email = p.email === undefined ? cp.email : p.email ? String(p.email).trim() : null;
+    const remark = cleanRemark(p.remark === undefined ? cp.remark : p.remark);
     const inputs: RunInputs = {
       counterpart: { id: cp.id, bizNo: cp.bizNo, name: cp.name },
       amounts: { supply: String(supply), tax: String(tax), total: String(supply + tax) },
       items: [{ name: itemName }],
       issueDate: this.issueDate(p.issueDate),
       email,
+      ...(remark ? { remark } : {}),
     };
     return { profile, inputs };
   }
@@ -743,26 +757,34 @@ export class RunService extends EventEmitter {
     this.d.log.event('run.timing', a.timing.fields(a.runId, { status: result.status, ...(result.code ? { code: result.code } : {}), playbook: a.playbookId }));
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
-    this.closeGate(a, 'run_ended');
-    if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
-    a.rate.unpinRun();
-    this.runs.finish(a.runId, result.status);
-    this.journal.append(a.runId, 'run.ended', { status: result.status, code: result.code ?? '', ...(result.mailConfirmed !== undefined ? { mailConfirmed: result.mailConfirmed } : {}), ...(result.stoppedAt ? { stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, ...(result.stoppedAt.target ? { target: result.stoppedAt.target } : {}) } : {}) });
-    if (result.stoppedAt) this.d.log.event('run.stopped_at', { runId: a.runId, status: result.status, code: result.code ?? '', stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, target: result.stoppedAt.target ?? '', playbook: a.playbookId });
-    if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.d.data.counterparties.markUsed(inputs.counterpart.id);
-    if (a.bulk && !a.rehearsal) {
-      const done = result.status === 'success' || result.status === 'completed_with_issues';
-      const nos = done && result.approvalNos?.length === a.bulk.plan.rows.length ? result.approvalNos : null;
-      new BulkRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', nos);
+    try {
+      this.closeGate(a, 'run_ended');
+      if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
+      a.rate.unpinRun();
+      this.runs.finish(a.runId, result.status);
+      this.journal.append(a.runId, 'run.ended', { status: result.status, code: result.code ?? '', ...(result.mailConfirmed !== undefined ? { mailConfirmed: result.mailConfirmed } : {}), ...(result.stoppedAt ? { stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, ...(result.stoppedAt.target ? { target: result.stoppedAt.target } : {}) } : {}) });
+      if (result.stoppedAt) this.d.log.event('run.stopped_at', { runId: a.runId, status: result.status, code: result.code ?? '', stepId: result.stoppedAt.stepId, stepType: result.stoppedAt.type, target: result.stoppedAt.target ?? '', playbook: a.playbookId });
+      if (a.bulk && !a.rehearsal) {
+        const done = result.status === 'success' || result.status === 'completed_with_issues';
+        const nos = done && result.approvalNos?.length === a.bulk.plan.rows.length ? result.approvalNos : null;
+        new BulkRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', nos);
+      }
+      if (a.amend && !a.rehearsal) {
+        const done = result.status === 'success' || result.status === 'completed_with_issues';
+        new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
+      }
+      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) {
+        this.d.data.counterparties.markUsed(inputs.counterpart.id);
+        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
+      }
+    } catch (e) {
+      this.d.log.event('run.finish_failed', { runId: a.runId, err: (e as Error)?.name ?? 'unknown' });
+    } finally {
+      this.active = null;
+      const notice = a.policy?.notice ?? a.ir?.notice;
+      const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
+      this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
     }
-    if (a.amend && !a.rehearsal) {
-      const done = result.status === 'success' || result.status === 'completed_with_issues';
-      new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
-    }
-    this.active = null;
-    const notice = a.policy?.notice ?? a.ir?.notice;
-    const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
-    this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
   }
 
   private siteOf(pkg: IrPackage | undefined): { portal: PortalConfig; rate: RateGuard } {
@@ -815,7 +837,7 @@ export class RunService extends EventEmitter {
       },
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
-      inputs: inputs ? { ...irInputs(inputs, this.d.data.counterparties.get(inputs.counterpart.id)), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
+      inputs: inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
       ...(a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
@@ -855,7 +877,7 @@ export class RunService extends EventEmitter {
           this.ev({ runId: a.runId, type: 'issued', approvalNo: payload.approvalNo });
         }
         if ((type === 'report.read_ok' || type === 'report.read_failed') && a.report) {
-          this.ev({ runId: a.runId, type: 'progress', done: ++a.report.read });
+          this.ev({ runId: a.runId, type: 'progress', done: ++a.report.read, ok: type === 'report.read_ok' });
         }
         if (type === 'ledger.committed' && a.kind === 'invoice' && payload?.stepId === 's21') {
           const approvalNo = this.ledger.get(a.intentId, 's21')?.verifyRef;
@@ -863,7 +885,7 @@ export class RunService extends EventEmitter {
         }
         // 서명 구간이 어디서 어긋났는지 로그만으로 보이게 한다(저널은 암호화된 DB에 있어 현장에서 못 읽는다). 값은 남기지 않는다.
         if (/^(signflow\.|sign\.turn_|human\.secret_)/.test(type)) {
-          this.d.log.event('run.sign', { runId: a.runId, type, ...(typeof payload?.reason === 'string' ? { reason: payload.reason } : {}), ...(typeof payload?.code === 'string' ? { code_: payload.code } : {}), ...(typeof payload?.why === 'string' ? { why: payload.why } : {}) });
+          this.d.log.event('run.sign', { runId: a.runId, type, ...(typeof payload?.reason === 'string' ? { reason: payload.reason } : {}), ...(typeof payload?.code === 'string' ? { code_: payload.code } : {}), ...(typeof payload?.why === 'string' ? { why: payload.why } : {}), ...(typeof payload?.wrong === 'number' ? { wrong: payload.wrong } : {}), ...(typeof payload?.alert === 'string' ? { alert: payload.alert } : {}) });
         }
         if (type === 'lookup.step_failed' && payload) this.d.log.event('run.lookup_failed', { runId: a.runId, ...payload });
         if (type === 'verify.baseline_threw' && payload) this.d.log.event('run.baseline_threw', { runId: a.runId, ...payload });
@@ -1324,8 +1346,8 @@ export class RunService extends EventEmitter {
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
-        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows);
         await sink.put(runId, item);
+        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };
@@ -1403,17 +1425,15 @@ export class RunService extends EventEmitter {
 }
 
 /**
- * IR 실행 입력. 실화면 H-01(hometax.invoice.issue 2.2.0)은 공급받는자 성명·사업장을 직접 넣고(조회로 채워지지 않는다), 이메일은 아이디·도메인 두 칸,
- * 품목 행의 일(日)은 따로 넣는다. 그래서 거래처의 대표자·주소와 이메일 두 조각, 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다).
+ * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 이메일 두 조각과 작성일자의 일을 더 준다
+ * (값이 없으면 키를 넣지 않는다). 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
  */
-export function irInputs(inputs: RunInputs, cp: { repName?: string | null; address?: string | null } | null | undefined): Record<string, unknown> {
-  const counterpart: Record<string, string> = { ...inputs.counterpart };
-  if (cp?.repName) counterpart.repName = cp.repName;
-  if (cp?.address) counterpart.address = cp.address;
+export function irInputs(inputs: RunInputs): Record<string, unknown> {
   const at = inputs.email ? inputs.email.lastIndexOf('@') : -1;
   return {
-    counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
+    counterpart: inputs.counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
     ...(inputs.email ? { email: inputs.email } : {}),
+    ...(inputs.remark ? { remark: inputs.remark } : {}),
     ...(inputs.email && at > 0 ? { emailLocal: inputs.email.slice(0, at), emailDomain: inputs.email.slice(at + 1) } : {}),
   };
 }

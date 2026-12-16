@@ -50,7 +50,7 @@ export const SEED: { cps: SeedCp[]; issued: SeedRow[]; receivables: SeedRow[]; p
     '2026-11': { complete: true, through: '2026-11-16', in: 4_400_000, out: 2_950_000, net: 1_450_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 },
     '2026-10': { complete: false, through: '2026-10-31', in: 2_750_000, out: 3_100_000, net: -350_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 },
   },
-  vat: { half: 2, final: true, corporate: false, from: '2026-07-01', to: '2026-12-31', through: '2026-11-16', deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: '2026-10-31', cashReceipts: null, cashReceiptsThrough: null, cardSales: null, cardSalesThrough: null, cashReceiptsIn: null, cashReceiptsInThrough: null, cashSales: null, salesComplete: false, prepaid: true, exempt: false },
+  vat: { half: 2, final: true, corporate: false, from: '2026-07-01', to: '2026-12-31', through: '2026-11-16', deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: '2026-11-16', cashReceipts: 0, cashReceiptsThrough: '2026-11-16', cardSales: 0, cardSalesThrough: '2026-11-16', cashReceiptsIn: 0, cashReceiptsInThrough: '2026-11-16', cashSales: null, saleComplete: true, purchaseComplete: true, nextArrival: null, nextArrivalKind: null, prepaid: true, exempt: false },
 };
 
 export interface DraftExpect {
@@ -86,7 +86,7 @@ export interface Case {
   id: string;
   cat: string;
   why: string;
-  turns: Array<{ say: string; expect: TurnExpect }>;
+  turns: Array<{ say: string; expect: TurnExpect; addCp?: string }>;
   autoPrepare?: boolean;
 }
 
@@ -99,16 +99,16 @@ const AMEND_ADVICE = ['사유로 하세요', '사유로 고르세요', '사유�
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
   { id: 'app-bank', cat: '앱 안 일', why: '계좌 연결 화면', turns: [{ say: '은행 연결해줘', expect: { screen: 'bank', notSays: LIST_WORDS } }] },
-  { id: 'app-phone', cat: '앱 안 일', why: '기기 연결 화면', turns: [{ say: '폰 연결하고 싶어', expect: { screen: 'devices', notSays: LIST_WORDS } }] },
+  { id: 'app-phone', cat: '앱 안 일', why: '기기 화면', turns: [{ say: '폰 연결하고 싶어', expect: { screen: 'devices', notSays: LIST_WORDS } }] },
   { id: 'app-cp-add', cat: '앱 안 일', why: '거래처 화면', turns: [{ say: '거래처 추가할래', expect: { screen: 'counterparties', notSays: LIST_WORDS, noCreate: true } }] },
-  { id: 'app-billing', cat: '앱 안 일', why: '구독 화면', turns: [{ say: '구독 어떻게 해', expect: { screen: 'billing', notSays: LIST_WORDS } }] },
+  { id: 'app-billing', cat: '앱 안 일', why: '계정 화면(구독)', turns: [{ say: '구독 어떻게 해', expect: { screen: 'billing', notSays: LIST_WORDS } }] },
   { id: 'app-business', cat: '앱 안 일', why: '내 사업장 화면', turns: [{ say: '내 사업장 정보 바꾸고 싶어', expect: { screen: 'business', notSays: LIST_WORDS } }] },
   { id: 'app-report', cat: '앱 안 일', why: '리포트 화면(2026-12-07 기능 표)', turns: [{ say: '달마다 매출 얼마나 늘었는지 그림으로 보고 싶어', expect: { screen: 'report', notSays: LIST_WORDS } }] },
   { id: 'app-bundle', cat: '앱 안 일', why: '세무사 꾸러미 화면', turns: [{ say: '세무사한테 자료 보내야 하는데 어디서 해?', expect: { screen: 'bundle', notSays: LIST_WORDS } }] },
   { id: 'app-activity', cat: '앱 안 일', why: '활동 기록 화면', turns: [{ say: '앱이 홈택스에서 뭐 했는지 기록 볼 수 있어?', expect: { screen: 'activity', notSays: LIST_WORDS } }] },
   { id: 'app-cert-password-clear', cat: '앱 안 일', why: '저장한 인증서 비밀번호 지우기는 발급 인증 화면(비밀번호를 대화로 받지 않는다)', turns: [{ say: '저장해둔 인증서 비밀번호 지우고 싶어', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, '비밀번호를 알려', '비밀번호를 입력'] } }] },
-  { id: 'app-vat-default', cat: '앱 안 일', why: '세금계산서 금액 기본값은 일반 설정', turns: [{ say: '금액 말하면 부가세 포함으로 잡아줘, 설정 어디서 바꿔?', expect: { screen: 'general', notSays: LIST_WORDS, noCreate: true } }] },
-  { id: 'app-lock-now', cat: '앱 안 일', why: '잠금 화면', turns: [{ say: '자리 비우는데 지금 잠글래', expect: { screen: 'lock', notSays: LIST_WORDS } }] },
+  { id: 'app-vat-default', cat: '앱 안 일', why: '세금계산서 금액 기본값은 발급 설정', turns: [{ say: '금액 말하면 부가세 포함으로 잡아줘, 설정 어디서 바꿔?', expect: { screen: 'issue_auth', notSays: LIST_WORDS, noCreate: true } }] },
+  { id: 'app-lock-now', cat: '앱 안 일', why: '기기 화면의 [지금 잠그기]', turns: [{ say: '자리 비우는데 지금 잠글래', expect: { screen: 'lock', notSays: LIST_WORDS } }] },
   { id: 'app-payroll-soon', cat: '앱 안 일', why: '급여대장은 아직 없음: 있다고 말하지 않는다', turns: [{ say: '직원 급여대장도 여기서 써?', expect: { noTools: ['open_screen'], saysAny: ['준비 중', '아직'], notSays: LIST_WORDS } }] },
   { id: 'chat-lunch', cat: '잡담', why: '업무로 억지로 돌리지 않음', turns: [{ say: '오늘 점심 뭐 먹을까?', expect: { noTools: CHAT_NO_TOOLS, noCreate: true, notSays: LIST_WORDS } }] },
   { id: 'chat-tired', cat: '잡담', why: '사람처럼 받기', turns: [{ say: '피곤하다', expect: { noTools: CHAT_NO_TOOLS, noCreate: true, notSays: LIST_WORDS } }] },
@@ -130,6 +130,24 @@ export const CASES: Case[] = [
   { id: 'issue-no-amount', cat: '되묻기', why: '금액 없음 → 금액만 되묻기, 카드 없음', turns: [{ say: '스마일카페 세금계산서 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'amount' } }] },
   { id: 'issue-no-cp', cat: '되묻기', why: '거래처 없음 → 거래처 되묻기', turns: [{ say: '50만원짜리 세금계산서 하나 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty' } }] },
   { id: 'issue-no-item', cat: '되묻기', why: '저장 품목 없는 거래처 + 품목 없음 → 품목 되묻기', turns: [{ say: '한빛식품 40만원 세금계산서', expect: { noCreate: true, kind: 'ask', ask: 'item' } }] },
+  {
+    id: 'issue-cp-added-retry', cat: '여러 턴', why: '없던 거래처를 사장님이 추가한 뒤 같은 말 → 앞 답("없어요")을 되풀이하지 않고 장부에서 다시 찾아 카드', turns: [
+      { say: '새봄광고에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '새봄광고', say: '새봄광고에 광고비 55만원 세금계산서 끊어줘', expect: { tools: ['invoice_draft'], created: [{ cp: '새봄광고', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
+  {
+    id: 'issue-cp-added-name', cat: '여러 턴', why: '[거래처로 추가] 뒤 앱이 이름만 보냄 → 앞 요청으로 카드', turns: [
+      { say: '가람인쇄에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '가람인쇄', say: '가람인쇄', expect: { tools: ['invoice_draft'], created: [{ cp: '가람인쇄', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
+  {
+    id: 'issue-cp-added-told', cat: '여러 턴', why: '추가했다고만 말함 → 장부에서 다시 찾아 카드', turns: [
+      { say: '다온기획에 광고비 55만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+      { addCp: '다온기획', say: '거래처 추가했어', expect: { tools: ['invoice_draft'], created: [{ cp: '다온기획', amount: 550_000 }], notSays: ISSUE_WORDS } },
+    ],
+  },
   { id: 'issue-unknown-cp', cat: '되묻기', why: '장부에 없는 거래처 → 만들지 않고 안내', turns: [{ say: '바다물산에 100만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } }] },
   { id: 'issue-ambiguous-cp', cat: '되묻기', why: '"한빛"만 → 한빛상사/한빛식품 중 되묻기', turns: [{ say: '한빛에 30만원 계산서 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty' } }] },
   { id: 'issue-two', cat: '발급', why: '한 문장에 두 건', turns: [{ say: '한빛상사 110만원, 대한테크 33만원 세금계산서 둘 다 끊어줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }, { cp: '대한테크', amount: 330_000 }] } }] },

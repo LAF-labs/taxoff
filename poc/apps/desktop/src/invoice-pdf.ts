@@ -32,7 +32,7 @@ export async function invoicePdf(form: InvoiceForm, staticDir: string, render: H
  * 다 쓴 tmp를 dest에 배타적으로 건다. link가 안 되는 파일 시스템은 빈 파일로 이름을 잡고, 다 쓴 사본을 그 위로 옮긴다.
  * 그래서 dest는 언제나 완성본이거나 0바이트다(0바이트는 끝나지 못한 저장이 남긴 것).
  */
-async function place(tmp: string, dest: string): Promise<boolean> {
+export async function place(tmp: string, dest: string): Promise<boolean> {
   try {
     await fs.link(tmp, dest);
     return true;

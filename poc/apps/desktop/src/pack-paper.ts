@@ -1,3 +1,4 @@
+import { APPROVAL_NO_RE } from '@sax/db';
 import { checkPaperDraft, type PaperInvoiceDraft } from '@sax/remote';
 import type { PackPcOcr } from './accountant-pack.ts';
 import { bmp, readPaper, type PaperSandbox } from './paper-ocr.ts';
@@ -31,7 +32,7 @@ export function draftConfirm(d: PaperInvoiceDraft | null, myBizNo: string | null
   const otherNo = digits(other.bizNo);
   return {
     issuedOn: d.writtenOn, amount: d.total, merchant: other.name?.trim().slice(0, 100) || null, merchantBizNo: otherNo.length === 10 ? otherNo : null,
-    paper: { docKind: d.docKind, direction, supply: d.supplyAmount, vat, approvalNo: d.approvalNo && /^\d{8}-\d{8}-\d{8}$/.test(d.approvalNo) ? d.approvalNo : null },
+    paper: { docKind: d.docKind, direction, supply: d.supplyAmount, vat, approvalNo: d.approvalNo && APPROVAL_NO_RE.test(d.approvalNo) ? d.approvalNo : null },
   };
 }
 
@@ -47,13 +48,14 @@ export async function addPaper(o: {
   profileId: string;
   myBizNo: string | null;
   sandbox: PaperSandbox;
+  dir: string;
   rpc: Rpc;
   log: Log;
 }): Promise<{ docId: string; duplicate: boolean; confirmed: boolean; month: string }> {
   const format = sniffPaper(o.bytes);
   if (!format) throw new Error('bad_format');
   // readPaper는 원시값(엔진, 낱말 수, ms, 찾음)만 남긴다
-  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, log: o.log }).catch((e: unknown) => {
+  const read = await readPaper(o.bytes, format, { sandbox: o.sandbox, dir: o.dir, log: o.log }).catch((e: unknown) => {
     o.log('pack.paper_read', { result: 'failed', code: String((e as { code?: unknown }).code ?? (e as Error).message ?? 'failed').slice(0, 40) });
     return null;
   });
@@ -88,6 +90,7 @@ export interface PaperEdit {
 export function packPaper(o: {
   rpc: Rpc;
   sandbox: PaperSandbox;
+  dir: string;
   profileId: () => string;
   myBizNo: () => string | null;
   read: (docId: string) => Promise<Uint8Array>;
@@ -95,7 +98,7 @@ export function packPaper(o: {
 }) {
   const thumbs = new Map<string, string>();
   return {
-    add: (bytes: Uint8Array, month: string) => addPaper({ bytes, month, profileId: o.profileId(), myBizNo: o.myBizNo(), sandbox: o.sandbox, rpc: o.rpc, log: o.log }),
+    add: (bytes: Uint8Array, month: string) => addPaper({ bytes, month, profileId: o.profileId(), myBizNo: o.myBizNo(), sandbox: o.sandbox, dir: o.dir, rpc: o.rpc, log: o.log }),
     async thumb(docId: string): Promise<{ src: string }> {
       const hit = thumbs.get(docId);
       if (hit) return { src: hit };

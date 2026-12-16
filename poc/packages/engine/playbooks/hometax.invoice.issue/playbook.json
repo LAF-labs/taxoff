@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.issue",
- "version": "2.4.2",
+ "version": "2.5.2",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -41,6 +41,10 @@
    "required": false
   },
   "emailDomain": {
+   "type": "string",
+   "required": false
+  },
+  "remark": {
    "type": "string",
    "required": false
   }
@@ -380,22 +384,6 @@
    "keyEvents": true
   },
   {
-   "id": "s14a",
-   "type": "fill",
-   "target": "hometax.invoice.form.counterpartRepName",
-   "value": "$inputs.counterpart.repName",
-   "keyEvents": true,
-   "ifAbsent": "keep"
-  },
-  {
-   "id": "s14b",
-   "type": "fill",
-   "target": "hometax.invoice.form.counterpartAddress",
-   "value": "$inputs.counterpart.address",
-   "keyEvents": true,
-   "ifAbsent": "clear"
-  },
-  {
    "id": "s15",
    "type": "fill",
    "target": "hometax.invoice.form.counterpartEmailId",
@@ -424,6 +412,14 @@
    "target": "hometax.invoice.form.item1.name",
    "value": "$inputs.items[0].name",
    "keyEvents": true
+  },
+  {
+   "id": "s16b",
+   "type": "fill",
+   "target": "hometax.invoice.form.remark",
+   "value": "$inputs.remark",
+   "keyEvents": true,
+   "ifAbsent": "clear"
   },
   {
    "id": "s17",
@@ -586,15 +582,8 @@
      },
      {
       "readbackEquals": {
-       "fieldKey": "counterpartRepName",
-       "ref": "$inputs.counterpart.repName",
-       "ifAbsent": "skip"
-      }
-     },
-     {
-      "readbackEquals": {
-       "fieldKey": "counterpartAddress",
-       "ref": "$inputs.counterpart.address",
+       "fieldKey": "remark",
+       "ref": "$inputs.remark",
        "ifAbsent": "empty"
       }
      }

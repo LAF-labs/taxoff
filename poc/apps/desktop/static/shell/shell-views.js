@@ -48,6 +48,7 @@ const ICONS = {
   search: [16, 'M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0z', 'M10.5 10.5 14 14'],
   repeat: [20, 'M14 2.5l2.5 2.5L14 7.5', 'M3.5 9.5V8a3 3 0 0 1 3-3h10', 'M6 17.5L3.5 15 6 12.5', 'M16.5 10.5V12a3 3 0 0 1-3 3h-10'],
   check: [16, 'M3.5 8.5 6.5 11.5 12.5 4.5'],
+  minus: [16, 'M4 8h8'],
   info: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M8 7.5v3.5M8 5v.5'],
   clock: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M8 4.8V8l2.2 1.6'],
   refresh: [16, 'M13 8a5 5 0 1 1-1.46-3.54', 'M13 2.5v3h-3'],
@@ -99,7 +100,8 @@ const WON_UNITS = [[1e12, '조'], [1e8, '억'], [1e4, '만']];
 /** 큰 금액은 조, 억, 만으로 나눠 쓴다(886억 5,627만 3,113원). */
 export const bigWon = (n) => {
   if (!Number.isFinite(n)) return '';
-  let rest = Math.abs(Math.round(n));
+  const abs = Math.round(Math.abs(n));
+  let rest = abs;
   const parts = [];
   for (const [u, name] of WON_UNITS) {
     const q = Math.floor(rest / u);
@@ -107,12 +109,13 @@ export const bigWon = (n) => {
     rest -= q * u;
   }
   if (rest || !parts.length) parts.push(rest.toLocaleString('en-US'));
-  return `${n < 0 ? '−' : ''}${parts.join(' ')}원`;
+  return `${n < 0 && abs ? '−' : ''}${parts.join(' ')}원`;
 };
 /** 차트와 한 줄 글의 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
 export const shortWon = (v) => {
+  if (!Number.isFinite(v)) return '';
   const a = Math.abs(v);
-  if (a < 1e4) return won(v);
+  if (a < 1e4) return bigWon(v);
   const at = (i) => {
     const [u, name] = WON_UNITS[i];
     const n = a / u;
@@ -293,6 +296,10 @@ export function noteGroup(items, attention = true, ic = attention ? 'warn' : 'in
 const tagged = (el, key, value) => ((el.dataset[key] = value), el);
 
 export const btn = (label, onclick, kind = '', attrs = {}) => h('button', { type: 'button', class: `sx-btn ${kind}`.trim(), onclick, ...attrs }, label);
+export const setList = (attrs, ...rows) => h('div', { class: 'sx-card set-list', ...attrs }, ...rows.flat().filter(Boolean));
+export const setHead = (title, ...right) => h('div', { class: 'sx-card-hd set-hd' }, h('h3', { class: 'sx-card-title' }, title), ...right.filter(Boolean));
+export const setItem = (label, value, attrs = {}, ...acts) => h('div', { class: 'set-item', ...attrs }, h('span', { class: 'set-k' }, label), value == null ? null : h('span', { class: 'set-v' }, value), ...acts.filter(Boolean));
+export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-item set-link', onclick, ...attrs }, h('span', { class: 'set-k' }, label), icon('chevron'));
 
 /*
  * 화면 틀 부품(받을 돈 v31, 세무사 꾸러미 보드, 대표 승인 2026-11-28): 가운데 960 칸에 탭 줄, 큰 글씨 머리, 목록과 머리카락 선 상세.
@@ -562,6 +569,17 @@ function progressCount(run) {
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
 }
+/** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
+export function historyCard(card, at, act) {
+  const total = card.cert || card.status !== 'done' ? '' : won(card.total);
+  return h(
+    'section',
+    { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
+    cardTitle(card, '', total ? `, ${total}` : ''),
+    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
+    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : btn('자세히', () => act.openRunDetail(card), 'sx-btn-quiet', { 'data-act': 'history-more' }),
+  );
+}
 const LIVE = ['draft', 'preparing', 'turn', 'waiting', 'issuing'];
 const stopBtn = (run, act) => btn('중지', () => act.stop(run.id), '', { 'data-act': 'stop' });
 
@@ -622,16 +640,18 @@ export function taskCard(run, act) {
     } else if (act.editingFields === run.id) {
       const item = textInput({ name: 'item', value: kept.item ?? run.item, max: LIMITS.item, required: '품목을 넣어 주세요. 예: 컨설팅 용역', placeholder: '예: 컨설팅 용역', compact: true });
       const email = emailInput({ name: 'email', value: kept.email ?? run.email.value, compact: true });
-      const save = () => checkFields([item, email]) && act.saveFields(run.id, item.value, email.value);
+      const remark = textInput({ name: 'remark', value: kept.remark ?? run.remark ?? '', max: LIMITS.remark, placeholder: '예: 입금 국민 123-45-6789 홍길동', compact: true });
+      const save = () => checkFields([item, email, remark]) && act.saveFields(run.id, item.value, email.value, remark.value);
       const cancel = () => act.editFields(null);
-      for (const i of [item, email]) i.addEventListener('keydown', keys(save, cancel));
+      for (const i of [item, email, remark]) i.addEventListener('keydown', keys(save, cancel));
       rows = [
         ...kvField({ label: '품목', input: item, error: errAt('item') }),
         ...kvField({ label: '받는 이메일', input: email, help: '비우면 메일을 보내지 않아요', error: errAt('email') }),
+        ...kvField({ label: '비고', input: remark, error: errAt('remark') }),
         h('dt', {}, ''),
         h('dd', { class: 'is-editing' }, h('div', { class: 'sx-actions' }, btn('바꾸기', save, 'sx-btn-primary', { 'data-act': 'fields-save' }), btn('그만두기', cancel, 'sx-btn-quiet', { 'data-act': 'fields-cancel' }))),
       ];
-      setTimeout(() => (act.editingFocus === 'email' ? email : item).focus(), 0);
+      setTimeout(() => (act.editingFocus === 'email' ? email : act.editingFocus === 'remark' ? remark : item).focus(), 0);
     } else {
       const amountBtn = valBtn('금액', won(run.supply) || '0원', () => act.editAmount(run.id), { act: 'amount-edit', cls: noAmount ? 'is-missing' : '' });
       rows = [
@@ -647,6 +667,8 @@ export function taskCard(run, act) {
         h('dd', { 'data-draft-item': run.item ?? '' }, valBtn('품목', `${noItem ? '비어 있음' : run.item}`, () => act.editFields(run.id, 'item'), { act: 'fields-edit', cls: noItem ? 'is-missing' : run.itemGuessed ? 'is-guessed' : '' })),
         h('dt', {}, '받는 이메일'),
         h('dd', { 'data-draft-email': run.email.value ?? '' }, valBtn('받는 이메일', run.email.value || '보내지 않아요', () => act.editFields(run.id, 'email'), { act: 'email-edit', cls: run.email.value ? '' : 'is-none' })),
+        h('dt', {}, '비고'),
+        h('dd', { 'data-draft-remark': run.remark ?? '' }, valBtn('비고', run.remark || '없음', () => act.editFields(run.id, 'remark'), { act: 'remark-edit', cls: run.remark ? '' : 'is-none' })),
       ];
     }
     const editing = act.editingCp === run.id || act.editing === run.id || act.editingFields === run.id;

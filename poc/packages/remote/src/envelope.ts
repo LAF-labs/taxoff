@@ -359,8 +359,8 @@ export interface CopyReport {
     /** v1.20 report.v3 폰에만: 앞 기간보다 매출이 많이 바뀐 거래처(k p)와 품목(k i), 차이 d가 큰 것부터 */
     why?: { k: 'p' | 'i'; name: string | null; d: number }[];
   }[];
-  /** v1.19 month가 든 부가세 과세기간(h 1기, 2기)의 from부터 to까지. s 매출 부가세, sn 건수, p 매입 세금계산서 부가세(null = 모름), dl 신고 기한 */
-  vat?: { h: 1 | 2; from: string; to: string; s: number | null; sn: number; p: number | null; dl: string };
+  /** v1.19 month가 든 부가세 과세기간(h 1기, 2기)의 from부터 to까지. s 매출 부가세, sn 건수, p 매입 세금계산서 부가세(null = 모름), dl 신고 기한. v1.25 report.v5 폰에만: d 엔진이 정한 낼 돈(음수는 돌려받을 돈, null = 모름), f 확정 신고 기간이면 true(false는 예정 신고) */
+  vat?: { h: 1 | 2; from: string; to: string; s: number | null; sn: number; p: number | null; dl: string; d?: number | null; f?: boolean };
   /** d = 잔액을 읽은 날(v1.17) */
   balances: { bank: string; last4: string; a: number | null; d?: string }[];
   /** v1.17 사업장 이름과 번호(폰 PDF 머리) */
@@ -372,6 +372,8 @@ export interface PhoneCopyBody {
   asOf: number;
   counterparties: CopyCounterparty[];
   issued?: CopyIssued[];
+  /** v1.25 issued.v2 폰에만: 이 날 이후의 발급 줄은 빠짐없다. 그 앞은 PC가 덜어 낸 것이 있을 수 있다. 없으면 13달이 다 들어 있다. */
+  issuedFrom?: string;
   toIssue?: { ref: string; supply: number; item: string; due?: string }[];
   money?: { asOf: number; accounts?: number; receivable: MoneySide; payable: MoneySide; cashflow?: CopyCashflow };
   todayApprovalsLeft?: number;
@@ -551,7 +553,7 @@ export function encodeEnvelope(e: Envelope): Uint8Array {
 /** 실패는 null(조용히 버림). */
 export function decodeEnvelope(b: Uint8Array): Envelope | null {
   try {
-    const m = fromCborModel(decodeCbor(b, { maxBytes: MAX_INNER, maxItems: 8192 }));
+    const m = fromCborModel(decodeCbor(b, { maxBytes: MAX_INNER, maxItems: MAX_INNER }));
     return validateEnvelope(m) ? m : null;
   } catch {
     return null;

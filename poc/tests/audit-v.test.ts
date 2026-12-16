@@ -504,6 +504,19 @@ describe('기억한 인증서 비밀번호 입력이 실패할 때(실화면 202
     assert.equal(h.s.t.win?.kind, 'human');
     assert.equal(h.s.events.filter((e) => e.name === 'secret.needed').length, 1);
   });
+
+  it('앱에 물은 칸을 엔진이 시간이 다 돼 닫으면 앱에도 끝났다고 알리고, 쓴 적 없는 비밀은 secret.used로 남기지 않는다', async () => {
+    const h = await remembered(2);
+    assert.deepEqual(await h.ops.openForHuman(human), { ok: true });
+    h.s.page.active = false;
+    assert.deepEqual(await h.ops.requestClose({ runId: 'r1', targetId: 'RUN' }), { ok: true });
+    assert.deepEqual(h.s.events.filter((e) => e.name === 'secret.ask_closed').map((e) => [e.to, e.data]), [[['control'], { runId: 'r1', kind: 'cert_password' }]]);
+    const codes = h.s.log.lines.map((l) => (JSON.parse(l) as Json).code);
+    assert.ok(codes.includes('secret.window_closed'));
+    assert.equal(codes.filter((c) => c === 'secret.used').length, 1, '저장된 값을 넣은 한 번만 secret.used');
+    await h.ops.appProvided({ runId: 'r1', kind: 'cert_password', scope: 'business' });
+    assert.equal(h.s.events.filter((e) => e.name === 'secret.ask_closed').length, 1);
+  });
 });
 
 describe('audit-v V6 사람 입력 창 정착', () => {

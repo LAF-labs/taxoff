@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ReportResult } from '@sax/engine';
+import { fixJosa } from '@sax/chat-core';
+import type { ReportChange, ReportResult } from '@sax/engine';
 import { bigWon, reportDocHtml, shortWon, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
-import { invoiceFonts, type HtmlToPdf } from './invoice-pdf.ts';
+import { invoiceFonts, place, type HtmlToPdf } from './invoice-pdf.ts';
 import { writePrivateExport } from './private-exports.ts';
 
 /**
@@ -29,6 +31,21 @@ export function periodText(month: string, months: number): string {
 }
 
 const PREV: Record<number, string> = { 1: '지난달', 3: '앞 분기', 6: '앞 반기', 12: '작년' };
+const SAME_DAY_PREV: Record<number, string> = { 3: '지난 분기', 6: '지난 반기', 12: '작년' };
+const VAT_KIND_LABEL: Record<NonNullable<ReportResult['vat']['nextArrivalKind']>, string> = { sale_invoice: '세금계산서', purchase_invoice: '세금계산서', cash_receipt_in: '현금영수증', cash_receipt_out: '현금영수증', card_sales: '카드 매출', business_card: '사업용 카드' };
+
+const dayRange = ({ from, to }: NonNullable<ReportResult['prev']['sameDays']>) => (from === to ? `${Number(from.slice(8))}일` : `${Number(from.slice(8))}~${Number(to.slice(8))}일`);
+
+export function prevNames(months: number, sameDays: ReportResult['prev']['sameDays']): { bare: string; row: string; than: string } {
+  if (!sameDays) return { bare: PREV[months]!, row: PREV[months]!, than: PREV[months]! };
+  if (months === 1) {
+    const name = `지난달 ${dayRange(sameDays)}`;
+    return { bare: '지난달', row: name, than: name };
+  }
+  return { bare: SAME_DAY_PREV[months]!, row: `${SAME_DAY_PREV[months]} 같은 날까지`, than: `${SAME_DAY_PREV[months]} 같은 날` };
+}
+
+const sameAs = (name: string) => `${name}${fixJosa(name, '과')} 같아요`;
 
 export function reportFileName(month: string, months: number): string {
   return `택스오프 리포트 ${periodText(month, months)}.pdf`;
@@ -42,15 +59,14 @@ const kstText = (ms: number) => {
 type Amount = { amount: number | null; partial: boolean };
 
 /** 화면(shell-report.js trendText)과 같은 비교 글 */
-export function trendText(months: number, cur: Amount, prev: Amount, comparable: boolean): string | null {
+export function trendText(months: number, cur: Amount, change: ReportChange | null, sameDays: ReportResult['prev']['sameDays']): string | null {
   if (cur.amount === null) return null;
-  if (prev.amount === null || !prev.amount || !comparable || (prev.partial && !cur.partial)) return `비교할 ${PREV[months]} 자료가 없어요`;
-  const label = `${PREV[months]}보다`;
-  const diff = cur.amount - prev.amount;
-  const p = Math.round((diff / prev.amount) * 100);
-  if (!diff) return `${label} 같아요`;
-  const sign = diff > 0 ? '+' : '−';
-  return `${label} ${sign}${bigWon(Math.abs(diff))} (${sign}${Math.abs(p)}%)`;
+  const names = prevNames(months, sameDays);
+  if (!change) return `비교할 ${names.bare} 자료가 없어요`;
+  const label = `${names.than}보다`;
+  if (!change.diff || change.pct === 0) return sameAs(names.than);
+  const sign = change.diff > 0 ? '+' : '−';
+  return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
 
 const spanText = (r: ReportResult) => spanName(r.month, r.months);
@@ -60,17 +76,23 @@ export function headlineText(r: ReportResult): string | null {
   const total = r.sales.total.amount;
   if (total === null) return null;
   const what = `${spanText(r)} 매출은 ${shortWon(total)}`;
-  const prev = r.prev.sales;
-  if (!r.prev.comparable.sales || !prev.amount || (prev.partial && !r.sales.total.partial)) return `${what}이에요`;
-  const label = `${PREV[r.months]}보다`;
-  const p = Math.round(((total - prev.amount) / prev.amount) * 100);
-  return p === 0 ? `${what}, ${label} 같아요` : `${what}, ${label} ${Math.abs(p)}% ${p > 0 ? '많아요' : '적어요'}`;
+  const change = r.change.sales;
+  if (!change) return `${what}이에요`;
+  const name = prevNames(r.months, r.prev.sameDays).than;
+  if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+  return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
 }
 
 const dday = (today: string, day: string) => {
   const n = Math.round((Date.parse(day) - Date.parse(today)) / 86_400_000);
   return n > 0 ? ` D-${n}` : n === 0 ? ' D-DAY' : '';
 };
+
+function vatArrivalLine(v: ReportResult['vat']): string | undefined {
+  if (!v.nextArrival || !v.nextArrivalKind) return undefined;
+  const what = VAT_KIND_LABEL[v.nextArrivalKind];
+  return `${what}${fixJosa(what, '은')} ${md(v.nextArrival)}쯤 들어와요`;
+}
 
 /** 화면 "왜 늘었을까" 카드와 같은 줄 */
 function whyOf(r: ReportResult): ReportDoc['why'] {
@@ -84,12 +106,12 @@ function whyOf(r: ReportResult): ReportDoc['why'] {
 }
 
 /** 화면 요약 카드와 같은 두 줄: 앞 기간 합계와 평균(1개월은 하루 평균) */
-function summaryRows(r: ReportResult, total: Amount, prev: Amount, comparable: boolean): ReportDocLine[] {
-  const prevName = PREV[r.months]!;
+function summaryRows(r: ReportResult, key: 'sales' | 'purchase', total: Amount, prev: Amount, comparable: boolean): ReportDocLine[] {
+  const prevName = prevNames(r.months, r.prev.sameDays).row;
   const end = r.to < r.today ? r.to : r.today;
   const days = Math.round((Date.parse(end) - Date.parse(r.from)) / 86_400_000) + 1;
-  const gone = Math.max(1, r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7)).length);
-  const avg = total.amount === null ? null : r.months === 1 ? total.amount / days : total.amount / gone;
+  const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
+  const avg = total.amount === null ? null : r.months === 1 ? total.amount / days : received ? total.amount / received : null;
   return [
     comparable ? { label: prevName, amount: prev.amount } : { label: prevName, amount: null, note: '일부만 받았어요' },
     { label: total.amount === null ? '평균' : r.months === 1 ? '하루 평균' : '한 달 평균', amount: avg },
@@ -158,15 +180,15 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     bank: { in: r.bank.in, out: r.bank.out, net: r.bank.net },
     months: r.series.map((m) => (m.month > r.today.slice(0, 7) ? { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: null, purchase: null, in: 0, out: 0 } : { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: m.sales.total.amount, purchase: m.purchase.total.amount, in: m.bank.in, out: m.bank.out })),
     partnersSale: r.sales.invoices.amount === null ? null : rank(r.partners.sale), partnersPurchase: r.purchase.invoices.amount === null ? null : rank(r.partners.purchase),
-    itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount })),
+    itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount, share: x.share })),
     bankOut: order('out'), bankIn: order('in'),
     balances: r.balance.accounts.map((a) => ({ label: `${a.bank} ${a.last4}`, amount: a.balance })),
     balanceDay: days.length ? md(days.at(-1)!) : null,
-    salesRows: summaryRows(r, r.sales.total, r.prev.sales, r.prev.comparable.sales),
-    purchaseRows: summaryRows(r, r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
-    salesTrend: trendText(r.months, r.sales.total, r.prev.sales, r.prev.comparable.sales),
-    purchaseTrend: trendText(r.months, r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
-    vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleAll, purchase: r.vat.purchaseAll, waiting: r.vat.waiting },
+    salesRows: summaryRows(r, 'sales', r.sales.total, r.prev.sales, r.prev.comparable.sales),
+    purchaseRows: summaryRows(r, 'purchase', r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
+    salesTrend: trendText(r.months, r.sales.total, r.change.sales, r.prev.sameDays),
+    purchaseTrend: trendText(r.months, r.purchase.total, r.change.purchase, r.prev.sameDays),
+    vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, due: r.vat.due, waiting: r.vat.waiting, arrival: vatArrivalLine(r.vat) },
     headline: headlineText(r),
     why: whyOf(r),
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
@@ -177,18 +199,20 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
   };
 }
 
-/** 다운로드 폴더에 같은 이름이 있으면 (2), (3)을 붙인다. 쓰기는 .part를 거쳐 한 번에 옮긴다 */
+/** 다운로드 폴더에 같은 이름이 있으면 (2), (3)을 붙인다. 쓰기는 .part를 거쳐 이름 잡기와 함께 한 번에 건다 */
 export async function saveReportPdf(dir: string, name: string, html: string, render: HtmlToPdf): Promise<string> {
-  const bytes = await render(html);
-  const stem = name.replace(/\.pdf$/, '');
-  for (let i = 1; i < 100; i++) {
-    const file = path.join(dir, i === 1 ? name : `${stem} (${i}).pdf`);
-    const taken = await fs.access(file).then(() => true, () => false);
-    if (taken) continue;
-    await writePrivateExport(file, bytes);
-    return file;
+  const tmp = path.join(dir, `${randomUUID()}.part`);
+  await writePrivateExport(tmp, await render(html));
+  try {
+    const stem = name.replace(/\.pdf$/, '');
+    for (let i = 1; i < 100; i++) {
+      const file = path.join(dir, i === 1 ? name : `${stem} (${i}).pdf`);
+      if (await place(tmp, file)) return file;
+    }
+    throw new Error('save_failed');
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => {});
   }
-  throw new Error('save_failed');
 }
 
 export async function reportPdfHtml(doc: ReportDoc, staticDir: string): Promise<string> {

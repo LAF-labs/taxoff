@@ -91,6 +91,8 @@ export class HumanSecretVault implements SlotKeks {
     await this.b.items.delete(RETIRED_STRICT_ITEM).catch(() => false);
     try {
       const s = await this.lk.state();
+      const idleMin = await this.lk.idleMin();
+      if (idleMin !== null) this.lock.setIdleLock(idleMin * 60);
       if (!s.exists) await this.lk.create();
       else if (!s.guarded) await this.lk.openDevice();
     } catch (e) {

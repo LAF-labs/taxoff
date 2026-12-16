@@ -10,7 +10,7 @@ describe('앱 기능 표(APP_FEATURES)', () => {
     const ids = APP_FEATURES.map((f) => f.id);
     assert.equal(new Set(ids).size, ids.length);
     for (const id of ids) assert.match(id, /^[a-z][a-z_]*$/, id);
-    assert.deepEqual([...OPEN_SCREENS, ...PHONE_SCREENS].sort(), [...ids].sort());
+    assert.deepEqual([...OPEN_SCREENS, ...PHONE_SCREENS].sort(), APP_FEATURES.filter((f) => !('screen' in f)).map((f) => f.id).sort());
   });
   it('할 수 있는 일은 사장님 말로 적는다(앱 안 용어·가운데점 없이)', () => {
     for (const f of APP_FEATURES) {
@@ -39,7 +39,7 @@ describe('셸 창이 renderer 묶음을 다 받는다', () => {
 
 describe('기능 표와 머리말·셸이 어긋나지 않는다', () => {
   it('대화 머리말의 화면 토막이 표에서 나온 것과 같다(어긋나면 scripts/features-prompt.ts를 돌린다)', () => {
-    for (const p of FEATURE_PROMPTS) assert.equal(readFeatureSection(p.file), featureSection(p.where), p.file.pathname);
+    for (const p of FEATURE_PROMPTS) assert.equal(readFeatureSection(p.file, p.use), featureSection(p.where, p.use), p.file.pathname);
   });
   it('PC 화면마다 셸이 열 곳을 알고, 모르는 이름은 없다', () => {
     assert.deepEqual(Object.keys(SCREEN_TARGET).sort(), [...OPEN_SCREENS].sort());

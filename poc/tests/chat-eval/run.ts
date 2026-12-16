@@ -20,6 +20,7 @@ const PROVIDERS = (process.env.EVAL_PROVIDERS ?? process.env.OPENROUTER_PROVIDER
 const RUNS = Number(arg('runs') ?? 1);
 const JOBS = Number(arg('jobs') ?? 4);
 const ONLY = arg('only')?.split(',');
+let addedCps = 0;
 const OUT = arg('out') ?? path.join(import.meta.dirname, '../../reports/chat-eval/latest.json');
 const COST_CAP = Number(arg('cap') ?? 1);
 const PRICE = { in: 0.3, cached: 0.006, out: 1.2 };
@@ -244,7 +245,23 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   });
   const view = (d: DraftCard) => ({ ...d, name: nameOf.get(d.counterpartyId) ?? '?', itemShown: d.item ?? cps.find((x) => x.id === d.counterpartyId)?.item ?? null });
   const logs: TurnLog[] = [];
-  for (const t of c.turns) {
+  const added: string[] = [];
+  try {
+    for (const t of c.turns) {
+      if (t.addCp) {
+        const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(90 + addedCps++), email: null }).id;
+        added.push(id);
+        nameOf.set(id, t.addCp);
+        cps.push({ id, name: t.addCp, item: null });
+      }
+      logs.push(await runTurn(t));
+    }
+  } finally {
+    for (const id of added) new CounterpartyRepo(env.db).delete(id);
+  }
+  return logs;
+
+  async function runTurn(t: Case['turns'][number]): Promise<TurnLog> {
     cur = { calls: [], model: null };
     sink.trace = [];
     sink.err = '';
@@ -259,10 +276,9 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     const open = drafts.filter((d) => d.status === 'draft').map(view);
     const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore).flatMap((a) => a.names), checks: [] };
     log.checks = score(t.expect, log, sink.err);
-    logs.push(log);
     if (c.autoPrepare) for (const d of drafts) if (!before.has(d.runId) && d.status === 'draft' && view(d).itemShown) d.status = 'preparing';
+    return log;
   }
-  return logs;
 }
 
 type EvalCard = DraftCard & { writeDate: string | null; quantity: number | null; unitPrice: number | null };

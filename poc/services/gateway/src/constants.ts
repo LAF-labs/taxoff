@@ -16,6 +16,8 @@ export const GATEWAY = {
   hardCapMultiplier: 2,
   safetyAfterCapPerMinute: 6,
   providerRetries: 2,
+  chatDeadlineMs: 10_000,
+  chatRetryMinMs: 4_000,
   backoffBaseMs: 250,
   callRecordRetentionDays: 35,
   abuseWindowMs: MS.H,

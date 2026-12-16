@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { retryingOnWindows } from '@sax/platform';
 
 const EXPORT_PART = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/;
 
@@ -13,7 +14,7 @@ export async function writePrivateExport(file: string, bytes: Uint8Array): Promi
     } finally {
       await handle.close();
     }
-    await fs.rename(part, file);
+    await retryingOnWindows(() => fs.rename(part, file));
   } catch (e) {
     // 못 지운 .part는 시작할 때 prepareExistingExports가 지운다. 정리 실패가 실제 오류를 가리지 않게 한다.
     await fs.rm(part, { force: true }).catch(() => {});

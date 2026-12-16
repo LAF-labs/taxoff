@@ -5,8 +5,9 @@ import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-g
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
+import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
@@ -141,6 +142,7 @@ export const NOTE: Record<string, string> = {
   'assert.cancel_mismatch': '홈택스가 만든 취소 금액이 원래 계산서와 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'amend.original_not_found': '홈택스에서 원래 계산서를 찾지 못했어요. 아무것도 발급하지 않았어요.',
   'amend.reason_unsupported': '이 사유는 아직 고칠 수 없어요. 아무것도 발급하지 않았어요.',
+  'remark.unsupported': '이 PC에서는 비고를 넣어 발급할 수 없어요. 아무것도 발급하지 않았어요. 비고를 지우고 다시 발급해 주세요.',
   'assert.input_mismatch': '홈택스 화면 값이 준비한 거래처 사업자번호/공급가액/세액/이메일과 달라 승인을 열지 않았어요. 아무것도 발급하지 않았어요.',
   'counterpart.bizno_rejected': '홈택스가 이 거래처 사업자번호를 정상으로 확인해 주지 않았어요. 아래 홈택스 안내를 확인해 주세요. 아무것도 발급하지 않았어요.',
   'assert.issue_date_mismatch': '홈택스 작성일자가 오늘(한국 시간)과 달라 멈췄어요. 아무것도 발급하지 않았어요.',
@@ -544,6 +546,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   rehearsalDraft(cp: Counterparty): RunView {
     const d = this.createDraft(cp, REHEARSAL.supply, 'separate', REHEARSAL.item);
     d.email = { value: '' };
+    d.remark = '';
     d.rehearsal = true;
     return d;
   }
@@ -565,6 +568,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       ...s,
       item: cleanItem(item ?? '') ?? cleanItem(cp.item ?? '') ?? '',
       itemGuessed: !cleanItem(item ?? ''),
+      remark: cp.remark ?? '',
       writeDate: extra.writeDate ?? dayOffset(0),
       ...(extra.writeDate ? { writeDateSet: true } : {}),
       ...(extra.quantity && extra.unitPrice ? { quantity: extra.quantity, unitPrice: extra.unitPrice } : {}),
@@ -738,7 +742,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.dupToday = [...this.runs.values()].some((x) => x.id !== r.id && (x.status === 'done' || x.inDoubt === true) && x.writeDate === today && x.counterparty.id === r.counterparty.id && x.total === r.total);
   }
 
-  updateDraft(id: string, patch: { vat?: Vat; amount?: number; amountText?: string; item?: string; email?: string; counterpartyId?: string } & DraftExtraValues): RunView {
+  updateDraft(id: string, patch: { vat?: Vat; amount?: number; amountText?: string; item?: string; email?: string; remark?: string; counterpartyId?: string } & DraftExtraValues): RunView {
     if (patch.amountText !== undefined) {
       const t = patch.amountText.trim();
       const v = parseAmount(/^[\d,]+$/.test(t) ? `${t}원` : t);
@@ -752,6 +756,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (!cp) throw new Error('no_counterparty');
       r.counterparty = { id: cp.id, name: cp.name, bizNo: cp.bizNo };
       r.email = { value: cp.email };
+      r.remark = cp.remark ?? '';
       if (r.itemGuessed || !cleanItem(r.item)) {
         r.item = cleanItem(cp.item ?? '') ?? '';
         r.itemGuessed = true;
@@ -789,6 +794,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (!emailOk(v)) throw new Error('bad_email');
       r.email = { ...r.email, value: v };
     }
+    if (patch.remark !== undefined) r.remark = cleanRemark(patch.remark) ?? '';
     Object.assign(r, draftSplit(r.amount, r.vat));
     this.markDup(r);
     this.markScale(r);
@@ -1035,7 +1041,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const it of items) {
       const cp = this.src.counterparties().find((c) => c.id === it.counterpartyId);
       if (!cp) continue;
-      const d = this.createDraft(cp, it.amount, it.vat, it.item);
+      const d = this.createDraft(cp, it.amount, it.vat, it.item, it);
       if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
       d.resumedFrom = it.from;
       d.info = RESUMED_NOTE;
@@ -1131,7 +1137,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const rehearsal = r.rehearsal ? { rehearsal: true } : {};
       if (r.amend) await this.startAmend(r, rehearsal);
       else if (r.cert) await this.host.rpc('run.startCert', { runId: r.id, playbookId: r.cert.playbookId, inputs: r.cert.inputs, ...rehearsal });
-      else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
+      else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, remark: r.remark || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
       if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
     } catch (e) {
       this.end(r, { status: 'failed', code: (e as Error).message === 'engine_exit' ? 'engine.exit_before_approval' : (e as Error).message });
@@ -1166,7 +1172,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
-    const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item);
+    const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item, draftExtraOf(r));
     if (emailOk(r.email.value)) d.email = { value: r.email.value };
     return this.markRestarted(r, d);
   }
@@ -1634,7 +1640,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     this.readbacks.set(r.id, new Map(req.fields.map((x) => [String(x.fieldKey), String(x.value)])));
     const num = (k: string) => Number(f.get(k as never) ?? NaN);
-    const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
+    const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark ?? '' };
     r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '' };
     r.email = { value: f.get('counterpartEmail') ?? '' };
     r.supply = num('supplyAmount');
@@ -1642,7 +1648,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.total = num('totalAmount');
     r.item = f.get('itemName') ?? '';
     r.writeDate = f.get('issueDate') ?? r.writeDate;
-    const after = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item };
+    r.remark = f.get('remark') ?? '';
+    const after = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark };
     r.readbackDiffers = JSON.stringify(before) !== JSON.stringify(after);
     r.warnings = dupWarnings(req);
     this.gateOpened(r, req);

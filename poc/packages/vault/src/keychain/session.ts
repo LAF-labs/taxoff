@@ -2,6 +2,7 @@ import { SESSION_IDLE_STALE_MS, UNLOCK_RUN_WINDOW_SEC, type SessionEventKind, ty
 import type { UnlockScope } from './lockkey.ts';
 
 export const VAULT_IDLE_LOCK_SEC = 900;
+export const IDLE_LOCK_MINUTES = [5, 15, 30, 60] as const;
 export const VAULT_UNLOCK_MAX_SEC = 28_800;
 /** 폰이 맡긴 일로만 연 금고(scope remote)가 마지막 일이 끝난 뒤 열려 있는 시간. */
 export const VAULT_REMOTE_LINGER_SEC = 600;
@@ -26,7 +27,7 @@ export type OpenVerdict = { open: true; scope: UnlockScope } | { open: false; re
  */
 export class SessionLock {
   private readonly now: () => number;
-  private readonly idleLockSec: number;
+  private idleLockSec: number;
   private readonly unlockMaxSec: number;
   private readonly remoteLingerMs: number;
   private readonly idleStaleMs: number;
@@ -104,6 +105,11 @@ export class SessionLock {
     if (!v.open || v.scope !== 'screen' || this.unlockRunTaken || this.now() - this.screenOpenedAt > this.unlockRunMs) return false;
     this.unlockRunTaken = true;
     return true;
+  }
+
+  setIdleLock(sec: number): OpenVerdict {
+    this.idleLockSec = sec;
+    return this.check();
   }
 
   lockNow(): OpenVerdict {

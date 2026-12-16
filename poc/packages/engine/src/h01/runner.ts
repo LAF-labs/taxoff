@@ -14,6 +14,7 @@ export interface RunInputs {
   items: Array<{ name: string }>;
   issueDate: string;
   email: string | null;
+  remark?: string;
 }
 
 export type Readback = Record<ReadbackKey, string>;

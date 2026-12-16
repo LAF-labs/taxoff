@@ -1,11 +1,12 @@
 import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
 import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import type { Counterparty, RunView } from './shell-model.ts';
+import { draftExtraOf, type Counterparty, type RunView } from './shell-model.ts';
+import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
 interface HistoryRow {
@@ -56,6 +57,7 @@ interface AgentWiring {
   pastIssued?: () => IssuedRow[];
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
+  setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   now?: () => number;
 }
 
@@ -122,10 +124,8 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         const old = w.runs.list().find((r) => r.id === runId && beforeApproval(r));
         const cp = old && w.runs.counterparties.find((c) => c.id === old.counterparty.id);
         if (!old || !cp) throw new Error('not_draft');
-        const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, {
-          ...(old.writeDateSet ? { writeDate: old.writeDate } : {}),
-          ...(old.quantity && old.unitPrice ? { quantity: old.quantity, unitPrice: old.unitPrice } : {}),
-        });
+        const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
+        if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         const run = w.runs.updateDraft(copy.id, patch);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };
@@ -144,23 +144,29 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
       } : {}),
       ...(w.runs.createCertDraft ? {
-        cert: (doc: string, purpose: string | null) => {
+        cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
-          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now())));
+          const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));
           w.onCreated(run);
           return { runId: run.id };
         },
       } : {}),
     },
-    issued: async () => [...issuedRows(await w.rpc('db.query.runs.history', { limit: AGENT_HISTORY_LIMIT, issuedOnly: true })), ...(w.pastIssued?.() ?? [])],
+    issued: async (counterpartyId) => {
+      const got = (await w.rpc('db.query.runs.issued', counterpartyId === undefined ? {} : { counterpartyId })) as { rows?: unknown; complete?: unknown } | null;
+      const past = (w.pastIssued?.() ?? []).filter((x) => counterpartyId === undefined || x.counterpartyId === counterpartyId);
+      const rows: IssuedList = [...issuedRows(got?.rows), ...past];
+      return got?.complete === false ? Object.assign(rows, { complete: false as const }) : rows;
+    },
     receivables: w.receivables,
     payables: w.payables,
     invoices: w.invoices,
     cashFlow: w.cashFlow,
     vat: w.vat,
-    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo })),
+    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null })),
+    ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),
     ...(w.now ? { now: w.now } : {}),

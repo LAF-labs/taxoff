@@ -1,10 +1,10 @@
 import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
-import { stage } from './shell-onboarding.js';
+import { flowDots, stage } from './shell-onboarding.js';
 import { passArt, pinCells } from './shell-lock.js';
 
 const ERR = {
   'account.pass_failed': '본인 확인을 마치지 못했어요. 다시 해 주세요',
-  'account.device_limit': '이 계정에는 PC가 3대 연결돼 있어요. 쓰던 PC의 설정 > 기기 연결에서 하나를 끊은 뒤 다시 로그인해 주세요',
+  'account.device_limit': '이 계정에는 PC가 3대 연결돼 있어요. 쓰던 PC의 설정 > 기기에서 하나를 끊은 뒤 다시 로그인해 주세요',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요',
   'account.keys_unavailable': '금고가 열려 있지 않아요. 앱을 다시 켠 뒤 해 주세요',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요',
@@ -15,22 +15,6 @@ const ERR = {
   busy: '처리 중이에요. 잠시만 기다려 주세요',
 };
 export const accountErrText = (code) => (code ? (ERR[code] ?? (code.startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요' : '잠시 뒤에 다시 해 주세요')) : null);
-
-export function accountCard(view, onLogin, pairRow, onSignOut) {
-  const v = view ?? { step: 'unavailable' };
-  const body =
-    v.step === 'unavailable'
-      ? [h('p', { class: 'sx-body-sm is-muted' }, '이 빌드에서는 아직 계정에 연결할 수 없어요.')]
-      : v.step === 'signed_in'
-        ? [
-            h('div', { class: 'auth-row' }, h('p', { class: 'sx-body-sm set-acct-email', 'data-account-phones': String(v.phones ?? 0) }, '이 PC가 계정에 연결돼 있어요'), onSignOut ? btn('로그아웃', onSignOut, 'sx-btn-text', { 'data-act': 'account-signout' }) : null),
-            v.pairable === false
-              ? h('p', { class: 'sx-meta', 'data-pair-soon': '' }, '폰 앱은 곧 나와요. 나오면 여기서 폰을 연결할 수 있어요.')
-              : pairRow(),
-          ]
-        : [h('p', { class: 'sx-body-sm is-muted' }, '폰을 연결하려면 먼저 로그인해 주세요.'), h('div', { class: 'sx-actions' }, btn('로그인', onLogin, 'sx-btn-primary', { 'data-act': 'account-login' }))];
-  return h('div', { class: 'sx-card', 'data-account': v.step }, h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '계정')), ...body);
-}
 
 const { mark, spinner, ic, cta, mcard, art } = stage;
 const head = (a, b, sub, attrs) => h('div', { class: 'acct-head', ...(attrs ?? {}) }, h('h1', { class: 'onb-h', id: 'acct-title' }, `${a} `, h('br'), b), sub ? h('p', { class: 'onb-line', ...(sub.attrs ?? {}) }, ...sub.kids) : null);
@@ -61,7 +45,6 @@ const lockedArt = () =>
   );
 
 const SIGNUP = ['pass', 'pin', 'pin2'];
-const signupDots = (at) => h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...SIGNUP.map((k, n) => h('i', { class: `${k === at ? 'is-at' : ''}${n <= SIGNUP.indexOf(at) ? ' is-past' : ''}`.trim() || null })));
 
 let lastScreen = null;
 
@@ -85,7 +68,7 @@ export function loginScreen(ctx) {
     side = lockedArt();
   } else {
     screen = 'pass';
-    body = [head('휴대폰으로', '본인 확인을 해요', null, ctx.gate ? { 'data-login-gate': '' } : null), errNote(ctx.error), cta(primary('PASS로 확인', () => !busy && ctx.pass(), 'account-pass', busy))];
+    body = [(ctx.gate ? head('서비스 이용을 위해', '본인확인을 부탁드려요', null, { 'data-login-gate': '' }) : head('휴대폰으로', '본인 확인을 해요')), errNote(ctx.error), ctx.gate ? h('div', { class: 'onb-links' }, ...[['terms', '이용약관'], ['privacy', '개인정보 처리방침']].map(([doc, label]) => btn(label, () => ctx.legal?.(doc), 'sx-btn-quiet', { 'data-legal': doc }))) : null, cta(primary(ctx.gate ? '동의하고 본인 확인' : 'PASS로 확인', () => !busy && ctx.pass(), 'account-pass', busy))];
     side = art('휴대폰에서 본인 확인을 마치면 가입이 이어져요', passArt(['택스오프 가입', '김*장']));
   }
   const still = lastScreen === screen;
@@ -96,7 +79,7 @@ export function loginScreen(ctx) {
     { class: `onb acct-screen${still ? ' is-still' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), ctx.onClose ? btn('닫기', ctx.onClose, 'sx-btn-quiet', { 'data-act': 'account-close' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...body.filter(Boolean)), side),
-    signup ? signupDots(screen) : null,
+    signup ? flowDots(screen, true) : null,
   );
 }
 

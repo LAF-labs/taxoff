@@ -78,7 +78,10 @@ async function main() {
   check('공동인증서 목록: 30일 안에 끝나는 인증서는 "에 만료돼요"', await js<boolean>(`document.querySelector('[data-onb-certs]').textContent.includes('에 만료돼요')`));
 
   await press('[data-auth=simple]');
-  check('사업자 간편인증 → 금고 위임 단계 없이 바로 폰 연결', (await reply('[data-onb=next-auth]', 'phone')) && !(await js<boolean>(`!!document.querySelector('[data-consent="consent.delegation"]')`)));
+  check('사업자 간편인증 → 금고 위임 단계 없이 홈택스 거래처 가져오기', (await reply('[data-onb=next-auth]', 'customers')) && !(await js<boolean>(`!!document.querySelector('[data-consent="consent.delegation"]')`)) && (await js<boolean>(`!!document.querySelector('[data-onb=cps-start]') && !document.querySelector('[data-onb-cps-pw]')`)));
+  await press('[data-onb=cps-start]');
+  check('홈택스에 들어갈 수 없으면 숫자 없이 "가져오지 못했어요"와 [다시 하기]', await until('cps failed', async () => js<boolean>(`document.querySelector('section.onb').textContent.includes('홈택스에서 가져오지 못했어요') && document.querySelector('[data-onb=cps-start]').textContent === '다시 하기' && !document.querySelector('section.onb').textContent.includes('곳을')`)));
+  check('[나중에] → 폰 연결', await reply('[data-onb=later]', 'phone'));
   check('프로필 저장(엔진 profile.upsert, 고친 이메일·간편인증)', await S.host.rpc('db.query.profiles.list').then((ps) => (ps as DbProfile[]).some((p) => p.kind === 'business' && p.email === 'billing@ganada.example' && p.signMethod === 'simple_auth')));
   {
     const host = S.host;
@@ -108,7 +111,7 @@ async function main() {
 
   await press('[data-view=settings]');
   await press('[data-set-tab=auth]');
-  check('설정 > 발급 인증: 고른 인증 한 줄과 [바꾸기]', await until('settings auth', async () => js<boolean>(`(() => { const c = document.querySelector('[data-auth-card]'); return !!c && c.innerText.includes('사업자 간편인증') && !!c.querySelector('[data-act=auth-reopen]'); })()`)));
+  check('설정 > 발급: 고른 인증 한 줄과 [바꾸기]', await until('settings auth', async () => js<boolean>(`(() => { const c = document.querySelector('[data-auth-card]'); return !!c && c.innerText.includes('사업자 간편인증') && !!c.querySelector('[data-act=auth-reopen]'); })()`)));
   await press('[data-act=auth-reopen]');
   check('설정 [바꾸기] → 대화로 돌아가 O-03 발급 인증 질문이 다시 열린다', await until('reopen auth', async () => (await js<string | null>(`[...document.querySelectorAll('[data-onb-step]')].pop()?.dataset.onbStep ?? null`)) === 'auth' && (await js<boolean>(`!!document.querySelector('[data-view=chat].is-on')`))));
 

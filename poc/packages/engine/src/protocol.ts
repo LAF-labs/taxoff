@@ -10,7 +10,7 @@ export const COMMANDS = [
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',
-  'counterparty.setItems', 'counterparty.getItems',
+  'counterparty.setItems', 'counterparty.getItems', 'counterparty.setRemark',
   'resume.save', 'resume.take',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
@@ -42,6 +42,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
+  'counterparty.setRemark',
 ];
 /**
  * 급여대장·세무사 꾸러미·S-06 조회와 명령(팀장 결정 2026-11-06, ADR-031·032·034). 처리는 @sax/bundle BundleService(엔진 프로세스)다.
@@ -149,7 +150,7 @@ export const BANK_READ_QUERIES = ['db.query.bank.accounts', 'db.query.bank.overv
 export const BANK_COMMANDS = [
   'bank.consent', 'bank.addAccount', 'bank.updateAccount', 'bank.deleteAccount', 'bank.revealAccount', 'bank.setLink', 'bank.refresh', 'bank.autoRefresh',
   'bank.importTxns', 'bank.importInvoices', 'bank.hometaxSync', 'bank.rematch',
-  'bank.accept', 'bank.attach', 'bank.detach', 'bank.reject', 'bank.markReceived', 'bank.closeFee', 'bank.ignoreTxn', 'bank.assignTxn', 'bank.setPromised', 'bank.exclude', 'bank.undo',
+  'bank.accept', 'bank.acceptMany', 'bank.attach', 'bank.detach', 'bank.reject', 'bank.markReceived', 'bank.closeFee', 'bank.ignoreTxn', 'bank.assignTxn', 'bank.setPromised', 'bank.exclude', 'bank.undo',
   'bank.addCpAccount', 'bank.deleteCpAccount', 'bank.revealCpAccount', 'bank.addAlias', 'bank.deleteAlias', 'bank.setPayTerms', 'bank.setDefaultTerms', 'bank.categorize',
 ] as const;
 /** 폰에 보낼 보관함 목록(ADR-070). main의 doc-push.ts만 부른다(렌더러에 열지 않는다). */
@@ -163,7 +164,7 @@ export const DOC_PHONE_QUERIES = ['db.query.docs.phone'] as const;
  */
 export const RUN_COMMANDS = ['run.start', 'run.startCert', 'run.startAmend', 'run.startReport', 'run.stop', 'run.inspect', 'run.resume', 'run.manualDone', 'run.reverify', 'run.simpleAuth', 'run.prewarm', 'run.warm'] as const;
 /** 실행 이력(재시작 뒤 활동 기록·결과 카드·지난 실행 안내, run-history.ts). main만 부른다. */
-export const RUN_HISTORY_QUERIES = ['db.query.runs.history'] as const;
+export const RUN_HISTORY_QUERIES = ['db.query.runs.history', 'db.query.runs.issued'] as const;
 /** 중계 통로로 오면 거부하고 보안 이벤트(security.gate_answer_from_relay)를 남기는 이름. */
 export const GATE_ONLY_METHODS = ['gate.answer', 'answerGate', 'attestNotCommitted'] as const;
 

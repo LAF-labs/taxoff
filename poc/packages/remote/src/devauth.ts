@@ -102,6 +102,7 @@ export async function deviceAuthHeaders(token: string, key: DpopSigner, htm: str
 /** 만료 1분 전에 새로 받는 토큰 보관(메모리만, 영속하지 않는다). */
 export class DeviceTokenCache {
   #t: DeviceToken | null = null;
+  #pending: Promise<DeviceToken> | null = null;
   readonly #get: () => Promise<DeviceToken>;
   readonly #now: () => number;
   constructor(get: () => Promise<DeviceToken>, now: () => number = Date.now) {
@@ -109,8 +110,17 @@ export class DeviceTokenCache {
     this.#now = now;
   }
   async token(): Promise<string> {
-    if (!this.#t || this.#t.expiresAt - 60_000 <= this.#now()) this.#t = await this.#get();
-    return this.#t.token;
+    if (this.#t && this.#t.expiresAt - 60_000 > this.#now()) return this.#t.token;
+    this.#pending ??= this.#fetch();
+    return (await this.#pending).token;
+  }
+  async #fetch(): Promise<DeviceToken> {
+    try {
+      this.#t = await this.#get();
+      return this.#t;
+    } finally {
+      this.#pending = null;
+    }
   }
   clear(): void {
     this.#t = null;

@@ -56,7 +56,13 @@ function decodePhoneHello(b: Uint8Array): PhoneHello | null {
   }
 }
 
+const hsBody = (f: Uint8Array | null): Uint8Array | null => {
+  const p = f ? parseFrame(f) : null;
+  return p && p.kind === KIND.HS ? p.body : null;
+};
+
 export type DesktopPairState = 'idle' | 'waiting_phone' | 'awaiting_sas' | 'paired' | 'failed';
+export type DesktopRunEnd = 'awaiting_sas' | 'no_phone' | 'failed';
 
 export interface DesktopPairingOptions {
   keys: DesktopKeys;
@@ -122,7 +128,7 @@ export class DesktopPairing {
     return this.#now() / 1000 > this.#exp;
   }
 
-  async run(link: Link): Promise<void> {
+  async run(link: Link): Promise<DesktopRunEnd> {
     if (this.state !== 'waiting_phone') throw new Error('pairing: not waiting');
     this.#link = link;
     attachQueue(link);
@@ -132,27 +138,29 @@ export class DesktopPairing {
         prologue: pairPrologue(this.roomId, this.#o.relayHost, this.#exp),
       });
       this.#hs = hs;
-      const m1 = await this.#readHs();
-      if (!m1 || this.expired) return this.#fail();
+      const f1 = await nextFrame(link, this.#exp * 1000 - this.#now());
+      if (!f1 && !link.closed) return this.#end('no_phone');
+      const m1 = hsBody(f1);
+      if (!m1 || this.expired) return this.#end('failed');
       await hs.readMessage(m1);
       link.send(encodeHs(await hs.writeMessage(encodeCbor({ name: 'PC' }))));
-      const m3 = await this.#readHs();
-      if (!m3 || this.expired) return this.#fail();
+      const m3 = hsBody(await nextFrame(link, HS_TIMEOUT_MS));
+      if (!m3 || this.expired) return this.#end('failed');
       const hello = decodePhoneHello(await hs.readMessage(m3));
       const Sm = hs.remoteStatic;
-      if (!hello || !Sm) return this.#fail();
+      if (!hello || !Sm) return this.#end('failed');
       this.#phone = { ...hello, Sm };
       this.#sas = deriveSas(hs.handshakeHash);
       this.#set('awaiting_sas');
+      return 'awaiting_sas';
     } catch {
-      this.#fail();
+      return this.#end('failed');
     }
   }
 
-  async #readHs(): Promise<Uint8Array | null> {
-    const f = await nextFrame(this.#link!, HS_TIMEOUT_MS);
-    const p = f ? parseFrame(f) : null;
-    return p && p.kind === KIND.HS ? p.body : null;
+  #end(e: Exclude<DesktopRunEnd, 'awaiting_sas'>): DesktopRunEnd {
+    this.#fail();
+    return e;
   }
 
   #fail(): void {

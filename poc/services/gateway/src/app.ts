@@ -67,10 +67,11 @@ export function gatewayRouter(o: GatewayAppOpts): Router {
     'POST',
     '/v1/decide',
     async (ctx) => {
+      const t0 = performance.now();
       const c = await chatter(ctx);
       if (!decideAllowed(c.role, (ctx.body as { bundleId?: unknown } | null)?.bundleId)) fail('account.scope_denied');
       await limit('l1', c.acc, GATEWAY.l1PerMinute, MIN);
-      return json(200, await svc.decide(c, ctx.body));
+      return json(200, await svc.decide(c, ctx.body, { signal: ctx.signal, t0 }));
     },
     { maxBodyBytes: 64 * 1024 },
   );
@@ -78,12 +79,13 @@ export function gatewayRouter(o: GatewayAppOpts): Router {
     'POST',
     '/v1/respond',
     async (ctx) => {
+      const t0 = performance.now();
       const c = await chatter(ctx);
       const toolset = (ctx.body as { toolset?: unknown } | null)?.toolset;
       if (!toolsetAllowed(c.role, toolset)) fail('account.scope_denied');
       if ((AGENT_TOOLSETS as readonly unknown[]).includes(toolset)) await limit('agent', c.acc, GATEWAY.agentPerMinute, MIN);
       else await limit('l2', c.acc, GATEWAY.l2PerMinute, MIN);
-      return json(200, await svc.respond(c, ctx.body));
+      return json(200, await svc.respond(c, ctx.body, { signal: ctx.signal, t0 }));
     },
     { maxBodyBytes: 1024 * 1024 },
   );

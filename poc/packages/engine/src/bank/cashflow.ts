@@ -9,12 +9,22 @@ export const HUMAN_CATEGORIES = ['own_transfer', 'tax', 'card_payment', 'payroll
 export type HumanCategory = (typeof HUMAN_CATEGORIES)[number];
 
 const CARD_COMPANIES = ['삼성카드', '신한카드', '현대카드', '국민카드', 'KB카드', '롯데카드', '하나카드', '우리카드', '비씨카드', 'BC카드', '농협카드', 'NH카드', '씨티카드', '카카오뱅크카드', '토스카드'];
+const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코'];
 const TAX_WORDS = ['국세', '지방세', '국민연금', '건강보험', '고용보험', '산재보험', '근로복지공단', '국민건강보험', '위택스', '세무서', '부가세', '종합소득세', '원천세'];
 const INTEREST_WORDS = ['이자', '결산이자', '예금이자'];
 const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boolean);
 const CARD_N = norm(CARD_COMPANIES);
+const CARD_SALES_N = norm([...CARD_COMPANIES, ...PG_COMPANIES]);
 const TAX_N = norm(TAX_WORDS);
 const INTEREST_N = norm(INTEREST_WORDS);
+const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
+
+export function isOwnerAccount(payer: string | null, ownerNorm: string): boolean {
+  const p = normalizePayerName(payer);
+  if (ownerNorm.length < 2 || !p.endsWith(ownerNorm)) return false;
+  const head = p.slice(0, p.length - ownerNorm.length);
+  return head === '' || BANK_SHORT_N.includes(head);
+}
 
 export interface CfAccount {
   id: string;
@@ -179,41 +189,48 @@ const add = (m: Money, k: string, v: number) => {
 };
 const has = (label: string, words: string[]) => words.some((w) => w.length >= 2 && label.includes(w));
 
+const humanOf = (t: CfTxn, rules: Map<string, HumanCategory>): string | null => t.human ?? rules.get(`${t.direction}|${normalizePayerName(t.label)}`) ?? null;
+const namesOf = (t: CfTxn): string[] => [normalizePayerName(t.payer), normalizePayerName(t.label)];
+const isInterest = (name: string) => INTEREST_N.some((w) => (w.length >= 4 ? name.includes(w) : name === w));
+
+function dictionaryOf(t: CfTxn): 'tax' | 'card_payment' | 'card_sales' | 'interest' | null {
+  const names = namesOf(t);
+  if (t.direction === 'out') return names.some((n) => has(n, TAX_N)) ? 'tax' : names.some((n) => has(n, CARD_N)) ? 'card_payment' : null;
+  return names.some((n) => has(n, CARD_SALES_N)) ? 'card_sales' : names.some(isInterest) ? 'interest' : null;
+}
+
 /** 줄 하나의 나머지(붙지 않은 금액) 갈래(§3.3). 사람 → 내 계좌 사이 → 사전 → 급여 후보 → 기타 */
 export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanCategory>, payees: CfInput['payees']): OutCategory | InCategory | 'unrelated' {
-  const label = normalizePayerName(t.label);
-  const human = (t.human ?? rules.get(`${t.direction}|${label}`) ?? null) as string | null;
+  const human = humanOf(t, rules);
   if (human === 'unrelated') return 'unrelated';
   if (human) {
     if (t.direction === 'out' && ['own_transfer', 'tax', 'card_payment', 'payroll', 'other'].includes(human)) return human as OutCategory;
     if (t.direction === 'in' && ['own_transfer', 'card_sales', 'interest', 'other'].includes(human)) return human as InCategory;
   }
   if (t.counterOwn || ownPair) return 'own_transfer';
+  const dictionary = dictionaryOf(t);
+  if (dictionary) return dictionary;
   if (t.direction === 'out') {
-    if (has(label, TAX_N)) return 'tax';
-    if (has(label, CARD_N)) return 'card_payment';
     const m = monthOf(t.day);
     const prev = shiftMonth(m, -1);
-    const who = t.payer != null ? normalizePayerName(t.payer) : label;
+    const who = t.payer != null ? normalizePayerName(t.payer) : normalizePayerName(t.label);
     if (who.length >= 2 && payees.some((p) => p.nameNorm === who && p.net === t.amount && (p.month === m || p.month === prev))) return 'payroll';
-    return 'other';
   }
-  if (has(label, CARD_N)) return 'card_sales';
-  if (has(label, INTEREST_N)) return 'interest';
   return 'other';
 }
 
 const clockOf = (at: string | null | undefined): number | null => {
   const m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})/.exec(at ?? '');
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  return m && (m[1] !== '00' || m[2] !== '00') ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 const OWN_PAIR_MINUTES = 10;
 
-function ownPairs(txns: CfTxn[]): Set<string> {
+function ownPairs(txns: CfTxn[], rules: Map<string, HumanCategory>): Set<string> {
   const out = new Set<string>();
   const byKey = new Map<string, CfTxn[]>();
   for (const t of txns) {
-    if (t.settled !== 0) continue;
+    const human = humanOf(t, rules);
+    if (t.settled !== 0 || (human && human !== 'own_transfer') || dictionaryOf(t)) continue;
     const k = `${t.day}|${t.amount}`;
     const list = byKey.get(k);
     if (list) list.push(t);
@@ -241,7 +258,7 @@ function ownPairs(txns: CfTxn[]): Set<string> {
  */
 export function classifyTxns(input: Pick<CfInput, 'txns' | 'rules' | 'payees'>, from: string, to: string): Array<{ txn: CfTxn; category: string; amount: number }> {
   const rules = new Map(input.rules.map((r) => [`${r.direction}|${r.labelNorm}`, r.category]));
-  const pairs = ownPairs(input.txns);
+  const pairs = ownPairs(input.txns, rules);
   const out: Array<{ txn: CfTxn; category: string; amount: number }> = [];
   for (const t of input.txns) {
     if (t.day < from || t.day > to) continue;
@@ -262,6 +279,11 @@ const CARD_INVOICE_DAYS = 3;
  * 계산서 한 장에 카드 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다.
  */
 export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly CfInvoice[]): CfCardTxn[] {
+  const paired = cardInvoicePairs(cards, invoices);
+  return cards.map((c, i) => (paired.has(i) ? { ...c, onInvoice: true } : c));
+}
+
+export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>[]): Map<number, string> {
   const digits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
   const free = new Map<string, number[]>();
   cards.forEach((c, i) => {
@@ -270,16 +292,22 @@ export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly 
     const k = `${biz} ${c.amount}`;
     free.set(k, [...(free.get(k) ?? []), i]);
   });
-  const matched = new Set<number>();
+  const matched = new Map<number, string>();
   const purchases = invoices.filter((v) => v.kind === 'purchase' && digits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
   for (const v of purchases) {
     const pool = free.get(`${digits(v.cpBizNo)} ${v.total}`);
     if (!pool) continue;
     const gap = (i: number) => Math.abs(daysBetween(cards[i]!.day, v.writtenOn));
     const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || cards[a]!.day.localeCompare(cards[b]!.day) || a - b)[0];
-    if (near !== undefined) matched.add(near);
+    if (near !== undefined) matched.set(near, v.id);
   }
-  return cards.map((c, i) => (matched.has(i) ? { ...c, onInvoice: true } : c));
+  return matched;
+}
+
+export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'writtenOn' | 'settledOn'>>): number | null {
+  const paid = xs.filter((v) => v.total > 0);
+  const w = paid.reduce((s, v) => s + v.total, 0);
+  return w ? Math.round(paid.reduce((s, v) => s + v.total * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
 }
 
 /** 구간들의 합이 [from, to]를 빈틈없이 덮는가 */
@@ -294,21 +322,52 @@ export function rangesCover(ranges: Array<{ from: string; to: string }>, from: s
 }
 
 const covers = (a: CfAccount, from: string, to: string, today: string) => {
+  if (from > today) return false;
   const need = to >= today ? addDays(today, -7) : to;
   return rangesCover(a.ranges, from, need < from ? from : need) || (need < from && a.ranges.some((r) => r.from <= from && r.to >= need));
 };
 
-export function cashFlowMonths(input: Omit<CfInput, 'month'>): (month: string) => CashFlowMonth {
-  const rules = new Map(input.rules.map((r) => [`${r.direction}|${r.labelNorm}`, r.category]));
-  const pairs = ownPairs(input.txns);
-  return (month) => cashFlowMonth(input, month, rules, pairs);
+function receiptsNotCounted(input: Omit<CfInput, 'month'>): CfInput['receipts'] {
+  const absorber = <T extends { day: string; amount: number }>(rows: T[], bizNo: (x: T) => string | null | undefined) => {
+    const byAmount = new Map<number, number[]>();
+    rows.forEach((x, i) => {
+      const same = byAmount.get(x.amount);
+      if (same) same.push(i);
+      else byAmount.set(x.amount, [i]);
+    });
+    const used = new Set<number>();
+    return (r: CfInput['receipts'][number]) => {
+      const i = byAmount.get(r.amount)?.find((k) => !used.has(k) && Math.abs(daysBetween(rows[k]!.day, r.day)) <= 1 && (!r.merchantBizNo || !bizNo(rows[k]!) || r.merchantBizNo === bizNo(rows[k]!)));
+      if (i === undefined) return false;
+      used.add(i);
+      return true;
+    };
+  };
+  const inCards = absorber(input.cardTxns, (c) => c.merchantBizNo);
+  const inCashReceipts = absorber((input.cashReceipts ?? []).filter((c) => c.side === 'out'), (c) => c.cpBizNo);
+  return input.receipts.filter((r) => !inCards(r) && !inCashReceipts(r));
 }
 
-function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<string, HumanCategory>, pairs: Set<string>): CashFlowMonth {
+export function cashFlowMonths(input: Omit<CfInput, 'month'>, upTo?: string): (month: string) => CashFlowMonth {
+  const rules = new Map(input.rules.map((r) => [`${r.direction}|${r.labelNorm}`, r.category]));
+  const pairs = ownPairs(input.txns, rules);
+  const receipts = receiptsNotCounted(input);
+  const months = new Map<string, CashFlowMonth>();
+  return (month) => {
+    let m = months.get(month);
+    if (!m) {
+      m = cashFlowMonth(input, month, rules, pairs, receipts, upTo);
+      months.set(month, m);
+    }
+    return m;
+  };
+}
+
+function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<string, HumanCategory>, pairs: Set<string>, uncounted: CfInput['receipts'], upTo?: string): CashFlowMonth {
   const { today } = input;
   const from = `${ym}-01`;
   const monthEnd = lastDay(ym);
-  const to = monthEnd < today ? monthEnd : today;
+  const to = [monthEnd, today, upTo ?? monthEnd].sort()[0]!;
   const accounts = input.accounts;
   const missing = accounts.filter((a) => !covers(a, from, to, today)).map((a) => ({ accountId: a.id, last4: a.last4, bank: a.bank, coverTo: a.coverTo }));
 
@@ -347,7 +406,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   }
   unknown.topIds = unknownRows.sort((a, b) => b.amount - a.amount || (a.day < b.day ? -1 : 1)).slice(0, 5).map((t) => t.id);
 
-  const inMonth = (d: string) => d >= from && d <= monthEnd;
+  const inMonth = (d: string) => d >= from && d <= to;
   // 매출과 매입은 홈택스에 낸 계산서 그대로다. '받지 않기로 함'이나 '거래 취소'로 받을 돈에서 뺀 건(excluded)도 매출에서는 빠지지 않는다.
   // 매출을 바꾸는 것은 수정세금계산서뿐이다(그것은 음수 계산서로 들어온다). 받을 돈, 회수, 나이 계산만 live를 쓴다(파이프라인 점검 11-28 F8).
   const filed = input.invoices;
@@ -361,27 +420,13 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   // 아직 아무 날도 다 들어올 수 없는 달(이번 달 카드)은 모른다. 받은 구간은 ledgerInput이 받은 날 기준으로 이미 줄여 준다
   const knownBy = (ranges: Array<{ from: string; to: string }>, kind: HometaxKind) => {
     const settled = settledThrough(kind, today);
-    const end = [monthEnd, today, settled].sort()[0]!;
+    const end = [to, settled].sort()[0]!;
     return end >= from && rangesCover(ranges, from, end);
   };
   const cardKnown = knownBy(input.cardRanges, 'business_card');
-  const usedCard = new Set<number>();
   const crs = (input.cashReceipts ?? []).filter((c) => inMonth(c.day));
   const crOut = crs.filter((c) => c.side === 'out');
-  const usedCr = new Set<number>();
-  let receipts = 0;
-  // 종이 영수증은 같은 거래가 카드 내역이나 현금영수증 매입으로 이미 들어왔으면 세지 않는다(두 번 세지 않기, ADR-068 결정 10)
-  for (const r of input.receipts.filter((x) => inMonth(x.day))) {
-    const same = (amount: number, day: string, biz: string | null | undefined) => amount === r.amount && Math.abs(daysBetween(day, r.day)) <= 1 && (!r.merchantBizNo || !biz || r.merchantBizNo === biz);
-    const i = cards.findIndex((c, k) => !usedCard.has(k) && same(c.amount, c.day, c.merchantBizNo));
-    if (i >= 0) {
-      usedCard.add(i);
-      continue;
-    }
-    const j = crOut.findIndex((c, k) => !usedCr.has(k) && same(c.amount, c.day, c.cpBizNo));
-    if (j >= 0) usedCr.add(j);
-    else receipts += r.amount;
-  }
+  const receipts = uncounted.filter((r) => inMonth(r.day)).reduce((s, r) => s + r.amount, 0);
   const htKnown = (kind: HometaxKind) => knownBy((input.hometax ?? []).filter((h) => h.kind === kind), kind);
   const sum = (xs: Array<{ amount: number }>) => xs.reduce((a, x) => a + x.amount, 0);
   const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
@@ -427,12 +472,12 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   const in30 = addDays(today, 30);
   const next30 = { payOut: 0, payOverdue: 0, payIn: 0, noDuePay: 0, noDueRecv: 0 };
   for (const v of live) {
-    if (!open(v) && v.state !== 'unknown') continue;
+    if (!open(v)) continue;
     if (v.kind === 'purchase') {
       if (!v.dueOn) next30.noDuePay++;
       else if (v.dueOn < today) next30.payOverdue += v.remaining;
       else if (v.dueOn <= in30) next30.payOut += v.remaining;
-    } else if (open(v)) {
+    } else {
       if (!v.dueOn) next30.noDueRecv++;
       else if (v.dueOn >= today && v.dueOn <= in30) next30.payIn += v.remaining;
     }
@@ -453,10 +498,6 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
     else aging.d90p += v.remaining;
   }
 
-  const weighted = (xs: CfInvoice[]) => {
-    const w = xs.reduce((s, v) => s + v.total, 0);
-    return w ? Math.round(xs.reduce((s, v) => s + v.total * daysBetween(v.writtenOn, v.settledOn!), 0) / w) : null;
-  };
   const doneSales = live.filter((v) => v.kind === 'sale' && v.state === 'settled' && v.settledOn);
   const donePurch = live.filter((v) => v.kind === 'purchase' && v.state === 'settled' && v.settledOn);
   const byCp = new Map<string, CfInvoice[]>();
@@ -467,7 +508,7 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
       const sorted = [...xs].sort((a, b) => (a.settledOn! < b.settledOn! ? -1 : 1));
       const recent = sorted.slice(-3);
       const prior = sorted.slice(0, -3);
-      return { key, cpName: xs[xs.length - 1]!.cpName, days: weighted(xs)!, count: xs.length, recentDays: prior.length ? weighted(recent) : null, priorDays: prior.length ? weighted(prior) : null };
+      return { key, cpName: xs[xs.length - 1]!.cpName, days: weightedDays(xs)!, count: xs.length, recentDays: prior.length ? weightedDays(recent) : null, priorDays: prior.length ? weightedDays(prior) : null };
     })
     .sort((a, b) => b.days - a.days || (a.key < b.key ? -1 : 1));
 
@@ -475,8 +516,8 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
   const recentSales = filed.filter((v) => v.kind === 'sale' && months.includes(monthOf(v.writtenOn)));
   const shares = new Map<string, { total: number; cpName: string | null }>();
   for (const v of recentSales) shares.set(v.counterpartyKey, { total: (shares.get(v.counterpartyKey)?.total ?? 0) + v.total, cpName: v.cpName });
-  const all = recentSales.reduce((s, v) => s + v.total, 0);
-  const ranked = [...shares].sort((a, b) => b[1].total - a[1].total || (a[0] < b[0] ? -1 : 1));
+  const ranked = [...shares].map(([key, x]) => [key, { ...x, total: Math.max(0, x.total) }] as const).sort((a, b) => b[1].total - a[1].total || (a[0] < b[0] ? -1 : 1));
+  const all = ranked.reduce((s, [, x]) => s + x.total, 0);
   const enough = recentSales.length >= 5 && all > 0;
   const share = (n: number) => Math.round((n / all) * 1000) / 1000;
   const concentration = {
@@ -487,7 +528,7 @@ export function analyzeCashFlow(input: CfInput): CashFlowResult {
 
   const snapshot: CashFlowSnapshot = {
     today, balance, next30, aging,
-    collectDays: { overall: weighted(doneSales), byCounterparty }, payDays: weighted(donePurch), concentration,
+    collectDays: { overall: weightedDays(doneSales), byCounterparty }, payDays: weightedDays(donePurch), concentration,
   };
 
   const alerts: CashFlowAlert[] = [];

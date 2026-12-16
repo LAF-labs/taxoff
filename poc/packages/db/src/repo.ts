@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { isValidBizNo, normalizeBizNo } from './bizno.ts';
 import type { Db } from './open.ts';
 
+export function deviceId(db: Db): string {
+  const r = db.prepare(`SELECT value_json FROM settings WHERE key = 'device.id'`).get() as { value_json: string } | undefined;
+  if (r) return JSON.parse(r.value_json) as string;
+  const id = randomUUID();
+  db.prepare(`INSERT INTO settings (key, value_json) VALUES ('device.id', ?)`).run(JSON.stringify(id));
+  return id;
+}
+
 export type ProfileKind = 'personal' | 'business';
 /**
  * 발급 인증. 보안카드는 지원 안 함(대표 결정 2026-11-19). v1 DDL의 CHECK에는 옛 값 'security_card'가 남아 있지만(배포한 판의 SQL은 고치지 않는다)
@@ -62,6 +70,7 @@ export interface Counterparty {
   /** 연결된 폰이 장부에 넣은 때(ADR-066). 이 거래처는 처음 발급도 폰에서 승인한다. */
   phoneAddedAt: string | null;
   phone: string | null;
+  remark: string | null;
   /** 장부에 넣은 차례(SQLite rowid). 클수록 나중에 넣었다. */
   addedSeq: number;
 }
@@ -79,7 +88,7 @@ export const COUNTERPARTY_ITEM_NAME_MAX = 100;
 export const COUNTERPARTY_ITEM_UNIT_MAX = 20;
 const ITEM_PRICE_MAX = 999_999_999_999;
 
-export type CounterpartyInput = Pick<Counterparty, 'bizNo' | 'name'> & Partial<Pick<Counterparty, 'repName' | 'address' | 'email' | 'phone' | 'source'>> & { phoneAdded?: boolean };
+export type CounterpartyInput = Pick<Counterparty, 'bizNo' | 'name'> & Partial<Pick<Counterparty, 'repName' | 'address' | 'email' | 'phone' | 'remark' | 'source'>> & { phoneAdded?: boolean };
 
 export class ValidationError extends Error {
   readonly code: string;
@@ -126,8 +135,17 @@ const toCounterparty = (r: Row): Counterparty => ({
   localApprovedAt: (r.local_approved_at as string) ?? null,
   phoneAddedAt: (r.phone_added_at as string) ?? null,
   phone: (r.phone as string) ?? null,
+  remark: (r.remark as string) ?? null,
   addedSeq: Number(r.seq ?? 0),
 });
+
+export const REMARK_MAX_BYTES = 150;
+
+export function cleanRemark(v: string | null | undefined): string | null {
+  const t = (v ?? '').replace(/\s+/g, ' ').trim();
+  if ([...t].reduce((n, ch) => n + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0) > REMARK_MAX_BYTES) throw new ValidationError('remark_too_long');
+  return t || null;
+}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -344,6 +362,7 @@ export class CounterpartyRepo {
         .prepare(`INSERT INTO counterparties (id, biz_no, name, rep_name, address, email, source) VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(id, bizNo, input.name.trim(), input.repName ?? null, input.address ?? null, input.email ?? null, input.source ?? 'manual');
       if (input.phone) this.db.prepare('UPDATE counterparties SET phone = ? WHERE id = ?').run(input.phone, id);
+      if (input.remark?.trim()) this.db.prepare('UPDATE counterparties SET remark = ? WHERE id = ?').run(cleanRemark(input.remark), id);
       if (input.phoneAdded === true) this.db.prepare('UPDATE counterparties SET phone_added_at = ? WHERE id = ?').run(now(), id);
     })();
     return this.get(id)!;
@@ -360,7 +379,17 @@ export class CounterpartyRepo {
       .prepare(`UPDATE counterparties SET name=?, rep_name=?, address=?, email=?, verified_at=?, verified_status=? WHERE id=?`)
       .run(next.name, next.repName ?? null, next.address ?? null, next.email ?? null, changed ? null : cur.verifiedAt, changed ? null : cur.verifiedStatus, id);
     if (patch.phone !== undefined) this.db.prepare('UPDATE counterparties SET phone = ? WHERE id = ?').run(patch.phone, id);
+    if (patch.remark !== undefined) this.setRemark([id], patch.remark);
     return this.get(id)!;
+  }
+
+  setRemark(ids: readonly string[], remark: string | null): number {
+    const v = cleanRemark(remark);
+    const put = this.db.prepare('UPDATE counterparties SET remark = ? WHERE id = ?');
+    return this.db.transaction(() => {
+      for (const id of ids) if (put.run(v, id).changes !== 1) throw new ValidationError('not_found');
+      return ids.length;
+    })();
   }
 
   fillFromPortal(id: string, values: { repName?: string; address?: string; email?: string }): Array<'repName' | 'address' | 'email'> {
