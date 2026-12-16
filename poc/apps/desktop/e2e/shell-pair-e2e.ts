@@ -144,7 +144,7 @@ async function main() {
   await press('[data-act=account-login]');
   await until('login', async () => js<boolean>(`!!document.querySelector('[data-act=account-pass]')`));
   await press('[data-act=account-pass]');
-  check('로그인 끝: 연결된 폰 0대', await until('signed in', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '0'`)));
+  check('로그인 끝: 기기 화면에 폰 0대와 [폰 연결]', await until('signed in', async () => (await js<boolean>(`document.querySelector('[data-device-group=mobile] [data-device-count]')?.dataset.deviceCount === '0'`)) && js<boolean>(`!!document.querySelector('[data-device-group=mobile] [data-act=pair-open]')`)));
   check('폰이 없으면 왼쪽 줄에 [폰 연결]', await until('rail pair', async () => js<boolean>(`!!document.querySelector('#rail [data-act=rail-pair]')`)));
 
   const windowsBefore = BrowserWindow.getAllWindows().length;
@@ -190,7 +190,7 @@ async function main() {
   const ident = JSON.parse((await import('node:fs')).readFileSync(path.join(S.fixture!.root, 'userData', 'remote-identity.json'), 'utf8')) as { deviceId: string };
   check('폰: pair.ok의 계정과 이 PC 번호', m?.identity.accountId === ACCOUNT_ID && m.desktopDeviceId === ident.deviceId, phone.failure);
   check('PC 단계 순서(PASS → 이 PC 등록 → 룸(취소한 첫 QR, 새 QR) → 대리 등록 → 우편함)', JSON.stringify(calls.filter((c) => c !== 'token')) === JSON.stringify(['pass', 'redeem', 'enroll_pc', 'room', 'room', 'enroll', 'mailbox']), calls);
-  check('셸 계정 줄: 연결된 폰 1대', await until('phones 1', async () => js<boolean>(`document.querySelector('[data-account-phones]')?.dataset.accountPhones === '1'`)));
+  check('기기 화면: 연결된 폰 1대', await until('phones 1', async () => js<boolean>(`document.querySelector('[data-device-group=mobile] [data-device-count]')?.dataset.deviceCount === '1'`)));
   check('연결하면 왼쪽 줄 [폰 연결]이 사라진다', await until('rail pair gone', async () => js<boolean>(`!document.querySelector('#rail [data-act=rail-pair]')`)));
   await press('[data-act=pair-close]');
   check('[닫기]: 쉬는 자리([폰 연결])로', await until('closed', async () => (await step()) === 'idle' && (await js<boolean>(`!!document.querySelector('[data-act=pair-open]')`))));

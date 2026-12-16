@@ -54,6 +54,7 @@ export function createDevices(ctx) {
     confirm: null,
     pxConfirm: null,
     busy: false,
+    gen: 0,
   };
   const set = (p) => {
     Object.assign(s, p);
@@ -63,14 +64,16 @@ export function createDevices(ctx) {
 
   async function load() {
     if (!ctx.signedIn()) return;
+    const gen = s.gen;
     set({ loading: true, err: null });
     try {
-      s.list = (await ctx.call('devices.list', {})).devices;
-      set({ loading: false });
+      const list = (await ctx.call('devices.list', {})).devices;
+      if (gen === s.gen) set({ loading: false, list });
     } catch (e) {
-      set({ loading: false, err: code(e) });
+      if (gen === s.gen) set({ loading: false, err: code(e) });
     }
   }
+  const reset = () => Object.assign(s, { gen: s.gen + 1, loading: false, list: null, err: null, msg: null, confirm: null, pxConfirm: null });
 
   async function act(f) {
     if (s.busy) return;
@@ -259,5 +262,5 @@ export function createDevices(ctx) {
 
   const gone = () => ctx.signedIn() && s.err === 'account.device_suspended';
   const askSignOut = () => set({ confirm: 'signout', pxConfirm: null, msg: null });
-  return { load, view, gone, modal, close, askSignOut, state: s };
+  return { load, reset, view, gone, modal, close, askSignOut, state: s };
 }
