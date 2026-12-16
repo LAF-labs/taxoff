@@ -290,6 +290,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       throw e;
     }
   }
+  if (method === 'run.startFind') {
+    if (!runs) throw new Error('runs_not_ready');
+    return runs.startFind({ runId: String(params.runId), certName: String(params.certName ?? '') });
+  }
   if (method === 'run.startAmend') {
     if (!runs) throw new Error('runs_not_ready');
     const p = params as unknown as AmendStartParams;

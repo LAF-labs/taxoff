@@ -105,3 +105,16 @@ export const SCREENS: Readonly<Record<ReportScreenId, ScreenSpec>> = {
     total: 'txtTotal', pager: 'pglNavi_page_',
   },
 };
+
+export const MY_BIZ_SCREEN = 'my_biz';
+export const MY_BIZ_FIELDS = ['bizNo', 'name', 'rep', 'address', 'bizType', 'bizItem', 'emailId', 'emailDomain'] as const;
+export interface FormSpec {
+  menu: string;
+  ready: readonly string[];
+  fields: Readonly<Record<(typeof MY_BIZ_FIELDS)[number], string>>;
+}
+export const MY_BIZ: FormSpec = {
+  menu: 'menuAtag_4601010100',
+  ready: ['edtSplrTxprNoDispTop'],
+  fields: { bizNo: 'edtSplrTxprNoDispTop', name: 'edtSplrTnmNmTop', rep: 'edtSplrRprsFnmTop', address: 'edtSplrPfbAdrTop', bizType: 'edtSplrBcNmTop', bizItem: 'edtSplrItmNmTop', emailId: 'edtSplrEmlIdTop', emailDomain: 'edtSplrEmlDmanTop' },
+};

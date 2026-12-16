@@ -29,7 +29,7 @@ import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watc
 import { reverifyInDoubt, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow } from './run/reverify.ts';
 import type { RunInputsSummary } from './run-history.ts';
 import { BULK_PLAYBOOK_ID, bulkPlan, type BulkPlan, type BulkStartParams } from './bulk-run.ts';
-import { isReportPlan, type ReportPlanItem, type ReportSink } from './core/report-steps.ts';
+import { isReportPlan, type ReportPlanItem, type ReportSink, type ReportSinkItem } from './core/report-steps.ts';
 
 const AI_LOG = /^(locate|fallback|judge|heal|agentpath)\.|^agent\.(start|end|no_plan)$|^(page_judge|browser_agent)\.unavailable$|^actuator\.(why|box_click)$|^branch\.settled$|^portal\.maintenance$/;
 
@@ -96,7 +96,16 @@ export type RunEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
-  | { runId: string; type: 'progress'; done: number; ok: boolean };
+  | { runId: string; type: 'progress'; done: number; ok: boolean }
+  | { runId: string; type: 'found'; biz: FoundBiz | null };
+
+export const FOUND_BIZ_KEYS = ['bizNo', 'name', 'rep', 'address', 'bizType', 'bizItem', 'email'] as const;
+export type FoundBiz = Record<(typeof FOUND_BIZ_KEYS)[number], string>;
+const FIND_PROFILE_ID = 'onboarding-find';
+function foundBiz(row: Record<string, unknown> | undefined): FoundBiz | null {
+  if (!row || typeof row.bizNo !== 'string' || !/^[0-9]{10}$/.test(row.bizNo)) return null;
+  return Object.fromEntries(FOUND_BIZ_KEYS.map((k) => [k, typeof row[k] === 'string' ? (row[k] as string).slice(0, 200) : ''])) as FoundBiz;
+}
 
 const WARM_CHECKPOINT = 'form';
 /** 미리 열어 둔 발급 화면을 그대로 쓰는 시간. 지나면 다시 연다. */
@@ -143,6 +152,7 @@ interface ActiveRun {
   cert: { inputs: Record<string, string>; businessKey: string } | null;
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 받기 계획 입력. */
   report?: { inputs: { plan: ReportPlanItem[] }; read: number } | null;
+  find?: { biz: FoundBiz | null } | null;
   /** 수정세금계산서 실행이면 사유와 원본, 플레이북 입력에 더할 값. */
   amend?: { what: AmendWhat; originalApprovalNo: string; extra: Record<string, string>; sheet: { counterpartyId: string; supply: number; tax: number; issueDate: string; item: string; amendOf: string } } | null;
   /** 홈택스 일괄발급 한 묶음(ADR-063): 검사한 줄과 플레이북 입력. */
@@ -510,6 +520,41 @@ export class RunService extends EventEmitter {
     return { runId: p.runId, intentId };
   }
 
+  startFind(p: { runId: string; certName: string }): { runId: string; intentId: string } {
+    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
+    if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
+    if (typeof p.certName !== 'string' || !p.certName.trim() || p.certName.length > 200) throw new RunEnd('failed', 'find.bad_cert');
+    const irPkg = this.reportPackageFor();
+    const files = irPkg.pkg.files;
+    if (files.manifest.id !== REPORT_PLAYBOOK_ID || !files.playbook.steps.some((s) => s.type === 'report_sync') || files.playbook.steps.some((s) => s.type === 'gate' || s.type === 'submit')) throw new RunEnd('failed', 'package.not_loaded');
+    if (!irPkg.report) throw new RunEnd('failed', 'package.not_loaded');
+    const day = kstDay(this.rate.clock().now);
+    const inputs = { plan: [{ kind: 'my_biz' as const, from: day, to: day }] };
+    const now = new Date(this.rate.clock().now).toISOString();
+    const profile: Profile = {
+      id: FIND_PROFILE_ID, kind: 'business', displayName: '', bizNo: '', corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null,
+      signMethod: 'cert', keepSession: false, portalLoginId: null, certName: p.certName, createdAt: now, updatedAt: now, fromPortal: [],
+    };
+    const intentId = ulid();
+    const a = this.launch({
+      runId: p.runId, intentId, inputsHash: sha256hex(jcs({ find: inputs })), irPkg, playbookId: REPORT_PLAYBOOK_ID, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
+      issueKey: null, rehearsal: false, kind: 'report', cert: null, irreversible: false,
+    });
+    a.report = { inputs, read: 0 };
+    a.find = { biz: null };
+    void this.execute(a, null, profile);
+    return { runId: p.runId, intentId };
+  }
+
+  private findSink(find: { biz: FoundBiz | null }): ReportSink {
+    return {
+      put: (_runId: string, x: ReportSinkItem) => {
+        if (x.kind === 'my_biz') find.biz = foundBiz(x.rows?.[0]);
+      },
+    };
+  }
+
   private reportPackageFor(): IrPackage {
     if (this.d.ir && this.d.ir.pkg.files.manifest.id === REPORT_PLAYBOOK_ID) return this.d.ir;
     const r = this.d.reportSource?.() ?? { ok: false as const, code: 'package.not_loaded' };
@@ -783,6 +828,7 @@ export class RunService extends EventEmitter {
       this.active = null;
       const notice = a.policy?.notice ?? a.ir?.notice;
       const showNotice = notice && (result.status === 'failed' || result.status === 'handoff' || result.status === 'in_doubt');
+      if (a.find && (result.status === 'success' || result.status === 'completed_with_issues')) this.ev({ runId: a.runId, type: 'found', biz: a.find.biz });
       this.ev({ runId: a.runId, type: 'end', ...result, ...(showNotice ? { portalNotice: notice } : {}) });
     }
   }
@@ -838,7 +884,7 @@ export class RunService extends EventEmitter {
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
       inputs: inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
-      ...(a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
+      ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
       history: (rb, card) => {

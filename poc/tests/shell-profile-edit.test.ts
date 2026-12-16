@@ -195,13 +195,15 @@ async function onboarded(skipBiz: boolean) {
   const flow = new OnboardingFlow(ports, null, NOW);
   await walk(flow, [
     { step: 'terms', choice: 'agree' },
-    ...(skipBiz ? [{ step: 'welcome', choice: 'later' } as OnbAnswer] : [{ step: 'welcome', choice: 'upload' } as OnbAnswer, { step: 'biz-confirm', choice: 'confirm' } as OnbAnswer]),
+    { step: 'welcome', choice: 'upload' },
+    { step: 'biz-confirm', choice: 'confirm' },
     { step: 'auth', choice: 'simple' },
-    ...(skipBiz ? [] : [{ step: 'customers', choice: 'later' } as OnbAnswer]),
+    { step: 'customers', choice: 'later' },
     { step: 'phone', choice: 'later' },
     { step: 'first', choice: 'later' },
   ]);
-  return { ports, flow };
+  if (!skipBiz) return { ports, flow };
+  return { ports, flow: new OnboardingFlow(ports, { ...flow.state, biz: null, check: null, skipped: ['biz'] }, NOW) };
 }
 const edited: BizFields = { name: '고친상사', bizNo: NO_B, rep: '박다라', bizType: '도소매', bizItem: '전자', address: '부산', email: '' };
 

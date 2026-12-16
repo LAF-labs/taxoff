@@ -170,6 +170,7 @@ const DEV: ShellDev = {
     checkBizNo: async () => ({ status: 'unknown', label: '조회하지 못했어요', taxType: null, source: '국세청 조회' }),
     consentConfig: async () => structuredClone(CONSENT_CONFIG),
     findCerts: async () => [],
+    findBiz: async () => ({ result: 'none' }),
   }),
   cpCert: { ...CERT_CP },
 };

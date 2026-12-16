@@ -673,7 +673,9 @@ function bizReady(b) {
 const onbAct = {
   reply: async (step, choice, extra = {}) => {
     try {
-      applyOnb(await call('onboarding.reply', { step, choice, ...extra }));
+      const r = await call('onboarding.reply', { step, choice, ...extra });
+      if (r.onboarding?.step === 'customers' && state.onb?.step !== 'customers') state.onbCps = await cpsAsk().catch(() => ({ ...CPS_ASK }));
+      applyOnb(r);
       return true;
     } catch (e) {
       showOnbError(step, ONB_ERR[errText(e)] ?? '다시 해 주세요', errText(e));
@@ -697,11 +699,15 @@ const onbAct = {
   cps: () => state.onbCps ?? CPS_ASK,
   cpsStart: (value) => cpsStart(value),
   cpsLater: () => cpsLater(),
+  find: () => state.onbFind ?? FIND_ASK,
+  findStart: (certId, value) => findStart(certId, value),
+  findStop: () => findStop(),
   get security() {
     return securityOps;
   },
 };
 const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null };
+const cpsAsk = async () => ({ ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered });
 const setCps = (patch) => {
   state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
   if (onbActive()) renderOnboarding();
@@ -735,6 +741,46 @@ async function cpsSync(p) {
 function cpsSecret(ev) {
   if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
   if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
+}
+const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false };
+const setFind = (patch) => {
+  state.onbFind = { ...(state.onbFind ?? FIND_ASK), ...patch };
+  if (onbActive()) renderOnboarding();
+};
+function findFailed(e) {
+  state.onbFind = null;
+  showOnbError('biz-find', ONB_ERR[errText(e)] ?? '다시 해 주세요', errText(e));
+  renderOnboarding();
+}
+async function findStart(certId, value) {
+  const f = state.onbFind ?? FIND_ASK;
+  if (f.state === 'working') return;
+  if (!value) return setFind({ error: 'empty' });
+  if (f.reqId) {
+    setFind({ state: 'working', error: null, reqId: null });
+    return void (await call('secret.answer', { reqId: f.reqId, value }).catch(findFailed));
+  }
+  setFind({ state: 'working', error: null, running: true });
+  try {
+    const r = await call('onboarding.findBiz', { certId, value });
+    state.onbFind = r.result === 'password' ? { ...FIND_ASK, error: 'password' } : null;
+    applyOnb(r);
+  } catch (e) {
+    findFailed(e);
+  }
+}
+function findSecret(ev) {
+  if (ev.state === 'open') return setFind({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
+  if (state.onbFind?.reqId === ev.reqId) setFind({ reqId: null });
+}
+async function findStop() {
+  const f = state.onbFind ?? FIND_ASK;
+  if (!f.running) {
+    state.onbFind = null;
+    return onbAct.reply('biz-find', 'stop');
+  }
+  if (f.reqId) await call('secret.answer', { reqId: f.reqId, cancel: true }).catch(() => {});
+  await call('onboarding.findStop', {}).catch(() => {});
 }
 async function cpsLater() {
   const reqId = state.onbCps?.reqId;
@@ -833,7 +879,7 @@ async function reopenSetup(item) {
   if (item === 'chrome') return chromeGuide();
   if (item === 'security') return securityGuide();
   try {
-    if (item === 'customers') state.onbCps = { ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered };
+    if (item === 'customers') state.onbCps = await cpsAsk();
     const r = await call('onboarding.reopen', { item });
     state.onb = r.onboarding;
     if (r.profiles) state.boot.profiles = r.profiles;
@@ -893,6 +939,7 @@ async function loadOlder() {
 }
 
 function onSecretAsk(ev) {
+  if (state.onb?.step === 'biz-find' && (ev.state === 'open' ? ev.find : state.onbFind?.reqId === ev.reqId)) return findSecret(ev);
   if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsSecret(ev);
   if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
     if (ev.state === 'open' && state.view !== 'report') void go('report');
