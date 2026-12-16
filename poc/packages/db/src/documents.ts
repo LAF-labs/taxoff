@@ -56,13 +56,15 @@ export class DocumentRepo {
     return r ? toDocument(r as Row) : null;
   }
 
-  bySha256(sha256: string): DocumentRow | null {
-    const r = this.db.prepare('SELECT * FROM documents WHERE sha256 = ? ORDER BY created_at LIMIT 1').get(sha256);
+  bySha256(sha256: string, docTypes: readonly string[]): DocumentRow | null {
+    const r = this.db.prepare('SELECT * FROM documents WHERE sha256 = ? AND doc_type IN (SELECT value FROM json_each(?)) ORDER BY created_at LIMIT 1').get(sha256, JSON.stringify(docTypes));
     return r ? toDocument(r as Row) : null;
   }
 
-  list(): DocumentRow[] {
-    return this.db.prepare('SELECT * FROM documents ORDER BY COALESCE(issued_at, substr(created_at, 1, 10)) DESC, created_at DESC').all().map((r) => toDocument(r as Row));
+  list(docTypes?: readonly string[]): DocumentRow[] {
+    const order = 'ORDER BY COALESCE(issued_at, substr(created_at, 1, 10)) DESC, created_at DESC';
+    const rows = docTypes ? this.db.prepare(`SELECT * FROM documents WHERE doc_type IN (SELECT value FROM json_each(?)) ${order}`).all(JSON.stringify(docTypes)) : this.db.prepare(`SELECT * FROM documents ${order}`).all();
+    return rows.map((r) => toDocument(r as Row));
   }
 
   update(id: string, patch: DocumentPatch): DocumentRow {

@@ -1825,7 +1825,7 @@ function docEntries() {
     .map((x) => ({ key: `run:${x.runId}`, kind: 'tax', name: `${x.who ?? '거래처 없음'} 세금계산서`, on: x.day, issuer: '홈택스', issued: x, doc: (x.documentId && docsById.get(x.documentId)) || taxByRun.get(x.runId) || null }));
   const taken = new Set(issued.map((e) => e.doc?.id).filter(Boolean));
   const own = state.docs
-    .filter((d) => !d.noFile && !taken.has(d.id) && !(d.kind === '세금계산서' && d.source === '앱이 발급') && !olderCopy(d))
+    .filter((d) => !d.noFile && !taken.has(d.id) && !olderCopy(d))
     .map((d) => {
       const issuer = d.kind === '세금계산서' ? null : docIssuer(d);
       return { key: d.id, kind: d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine', name: d.name, on: d.issuedOn, issuer, doc: d };

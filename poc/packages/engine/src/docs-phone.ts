@@ -1,4 +1,5 @@
-import type { Db } from '@sax/db';
+import { DocumentRepo, type Db } from '@sax/db';
+import { BOX_DOC_TYPES } from './documents.ts';
 
 export interface DocPhoneRow {
   id: string;
@@ -11,9 +12,7 @@ export interface DocPhoneRow {
 }
 
 export function docsForPhone(db: Db): DocPhoneRow[] {
-  const rows = db.prepare('SELECT id, doc_type, display_name, issued_at, expires_at, bytes, sha256 FROM documents ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
-  return rows.map((r) => ({
-    id: String(r.id), name: String(r.display_name ?? '서류'), docType: String(r.doc_type), issuedOn: (r.issued_at as string | null) ?? null, expiresOn: (r.expires_at as string | null) ?? null,
-    bytes: Number(r.bytes), sha256: String(r.sha256),
+  return new DocumentRepo(db).list(BOX_DOC_TYPES).map((r) => ({
+    id: r.id, name: r.displayName ?? '서류', docType: r.docType, issuedOn: r.issuedAt, expiresOn: r.expiresAt, bytes: r.bytes, sha256: r.sha256,
   }));
 }

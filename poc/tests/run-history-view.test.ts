@@ -119,7 +119,7 @@ describe('지난 실행 읽기는 기동을 막지 않는다(이력 한 줄이 �
     const events: string[] = [];
     const log = (n: string) => events.push(n);
     const ok = await readPastRuns(async (m, p) => (calls.push([m, p]), [row({ runId: 'a' }), row({ runId: 'g', startedAt: 'garbage' }), row({ runId: 'x', startedAt: Symbol('x') as unknown as string })]), log);
-    assert.deepEqual(calls, [['db.query.runs.history', { limit: 50 }]]);
+    assert.deepEqual(calls, [['db.query.runs.history', { limit: 50, invoices: true }]]);
     assert.deepEqual(ok.map((p) => [p.runId, p.day]), [['a', '2026-11-12'], ['g', null]]);
     assert.deepEqual(events, ['main.past_row_skipped']);
     assert.deepEqual(await readPastRuns(async () => { throw new Error('db_not_ready'); }, log), []);
