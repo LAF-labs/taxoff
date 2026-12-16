@@ -274,6 +274,7 @@ describe('동의 화면 4종', () => {
       { step: 'welcome', choice: 'upload' },
       { step: 'biz-confirm', choice: 'confirm' },
       { step: 'auth', choice: 'simple' },
+      { step: 'customers', choice: 'done' },
       { step: 'phone', choice: 'later' },
       { step: 'first', choice: 'later' },
     ]);
@@ -368,6 +369,9 @@ describe('요약·첫 작업·이어 하기', () => {
       { step: 'auth', choice: 'cert', certId: 'npki-1' },
     ]);
     assert.deepEqual(saved, [{ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', repName: '김가나', bizType: '서비스업', bizItem: '경영 컨설팅', address: '서울특별시 가나구 다라로 12, 3층', email: 'office@ganada.example', signMethod: 'cert', certId: 'npki-1' }]);
+    assert.equal(flow.state.step, 'customers');
+    await flow.answer({ step: 'customers', choice: 'later' });
+    assert.equal(flow.state.step, 'phone');
     await flow.answer({ step: 'phone', choice: 'later' });
     assert.equal(await code(flow.answer({ step: 'first', choice: 'invoice' as never })), 'bad_choice', '첫 작업 선택지는 [지금 해 보기]·[나중에] 둘');
     const r = await flow.answer({ step: 'first', choice: 'try' });

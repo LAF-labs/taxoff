@@ -58,7 +58,7 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
     const consents = new ConsentRepo(db);
     assert.deepEqual(consents.history(null).map((c) => [c.kind, c.via]), [['terms', 'onboarding'], ['model', 'onboarding']]);
     await walk(flow, TO_SUMMARY);
-    assert.equal(flow.state.step, 'phone');
+    assert.equal(flow.state.step, 'customers', '사업자와 인증을 마치면 홈택스 거래처를 가져올지 묻는다');
     const list = async () => ((await svc.handle('db.query.profiles.list', {})) as Profile[]).find((x) => x.kind === 'business')!;
     const p = await list();
     assert.equal(p.signMethod, 'cert');
@@ -72,9 +72,10 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
     assert.equal(model.noticeVersion, CONSENT_NOTICES.model.version);
     assert.equal(rows.find((c) => c.kind === 'terms')!.noticeKey, CONSENT_NOTICES.terms.key);
     const st = (await svc.handle('onboarding.load', { profileKind: 'business' })) as { step: string; profileId: string | null };
-    assert.equal(st.step, 'phone');
+    assert.equal(st.step, 'customers');
     assert.equal(st.profileId, p.id);
     assert.ok(!calls.includes('consent.latest') && !calls.some((m) => m.startsWith('secret')));
+    await flow.answer({ step: 'customers', choice: 'later' });
     await flow.answer({ step: 'phone', choice: 'later' });
     await flow.answer({ step: 'first', choice: 'later' });
     await flow.reopen('auth');

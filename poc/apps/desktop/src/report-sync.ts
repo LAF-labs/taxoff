@@ -23,7 +23,7 @@ export interface ReportSyncProgress {
   done: number;
   total: number;
   next: PlanStep | null;
-  kinds: Array<{ kind: string; done: number; total: number }>;
+  kinds: Array<{ kind: string; done: number; total: number; failed: number }>;
   /** 간편인증 차례. ask: 정보를 받아 요청을 보낼 때, sent: 휴대폰 승인을 기다리는 중, missed: 승인을 확인하지 못함 */
   auth?: ReportSyncAuth;
 }
@@ -51,7 +51,7 @@ export interface ReportSyncPorts {
   /** 금고 control. */
   control(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** 엔진 실행 알림을 듣는다. 엔진이 꺼지면 runId 없는 end가 온다. 돌려준 함수로 끊는다. */
-  onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number }) => void): () => void;
+  onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number; ok?: boolean }) => void): () => void;
   profileId(): Promise<string | null>;
   /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다), no_password = 비밀번호를 기억하지 않음, cert_expired = 고른 인증서 기간이 끝남 */
   login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'no_password' | 'cert_expired'>;
@@ -222,9 +222,15 @@ export class ReportSync {
     const runId = `report-${(o.now ?? Date.now)().toString(36)}`;
     const steps = plan.steps;
     const kinds = [...new Set(steps.map((x) => x.kind))];
+    const failedAt = new Set<number>();
     const at = (done: number): ReportSyncProgress => ({
       done, total: steps.length, next: steps[done] ?? null,
-      kinds: kinds.map((kind) => ({ kind, done: steps.slice(0, done).filter((x) => x.kind === kind).length, total: steps.filter((x) => x.kind === kind).length })),
+      kinds: kinds.map((kind) => ({
+        kind,
+        done: steps.slice(0, done).filter((x) => x.kind === kind).length,
+        total: steps.filter((x) => x.kind === kind).length,
+        failed: [...failedAt].filter((n) => steps[n]?.kind === kind).length,
+      })),
     });
     let off = () => {};
     let cap: ReturnType<typeof setTimeout> | undefined;
@@ -249,6 +255,7 @@ export class ReportSync {
             return;
           }
           if (e.type === 'progress' && typeof e.done === 'number') {
+            if (e.ok === false) failedAt.add(e.done - 1);
             this.#proven();
             return this.#report(at(e.done));
           }

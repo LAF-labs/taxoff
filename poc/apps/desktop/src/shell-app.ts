@@ -3042,6 +3042,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async () => {
       needGesture(3_000);
+      if (warm) await stopWarm();
       return { result: await reportSync!.start('human') };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),

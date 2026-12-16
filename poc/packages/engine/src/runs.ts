@@ -95,7 +95,7 @@ export type RunEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
-  | { runId: string; type: 'progress'; done: number };
+  | { runId: string; type: 'progress'; done: number; ok: boolean };
 
 const WARM_CHECKPOINT = 'form';
 /** 미리 열어 둔 발급 화면을 그대로 쓰는 시간. 지나면 다시 연다. */
@@ -870,7 +870,7 @@ export class RunService extends EventEmitter {
           this.ev({ runId: a.runId, type: 'issued', approvalNo: payload.approvalNo });
         }
         if ((type === 'report.read_ok' || type === 'report.read_failed') && a.report) {
-          this.ev({ runId: a.runId, type: 'progress', done: ++a.report.read });
+          this.ev({ runId: a.runId, type: 'progress', done: ++a.report.read, ok: type === 'report.read_ok' });
         }
         if (type === 'ledger.committed' && a.kind === 'invoice' && payload?.stepId === 's21') {
           const approvalNo = this.ledger.get(a.intentId, 's21')?.verifyRef;
