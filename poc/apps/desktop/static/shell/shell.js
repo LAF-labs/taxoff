@@ -145,8 +145,10 @@ const rectOf = (el) => {
 };
 const moving = (el) => document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target instanceof Element && a.effect.target.contains(el));
 const surfaceLayer = () => (topLayer?.coversWindow || $('#onb') ? 'cover' : topLayer ? 'modal' : 'none');
+const LAYOUT_EVENTS = ['resize', 'scroll', 'load', 'focusin', 'focusout', 'pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'keydown', 'keyup', 'input', 'change', 'toggle', 'animationstart', 'transitionrun'];
+let surfaceFrame = 0;
 function surfaceTick() {
-  requestAnimationFrame(surfaceTick);
+  surfaceFrame = 0;
   const pin = document.querySelector('.pin-cells');
   const surface = {
     layer: surfaceLayer(),
@@ -155,11 +157,20 @@ function surfaceTick() {
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
   };
   const key = JSON.stringify(surface);
-  if (key === surfaceSent) return;
-  surfaceSent = key;
-  void call('shell.surface', surface).catch(() => {});
+  if (key !== surfaceSent) {
+    surfaceSent = key;
+    void call('shell.surface', surface).catch(() => {});
+    wakeSurface();
+  } else if (document.getAnimations().some((a) => a.playState === 'running')) wakeSurface();
 }
-requestAnimationFrame(surfaceTick);
+function wakeSurface() {
+  surfaceFrame ||= requestAnimationFrame(surfaceTick);
+}
+new MutationObserver(wakeSurface).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+for (const type of LAYOUT_EVENTS) window.addEventListener(type, wakeSurface, { capture: true, passive: true });
+document.fonts.addEventListener('loadingdone', wakeSurface);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', wakeSurface);
+wakeSurface();
 
 const AMEND_ERR = {
   bad_amount: '금액을 다시 확인해 주세요. 예: 3,000,000',
@@ -1516,8 +1527,8 @@ function renderToday() {
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
 async function loadMonthSum() {
-  const [r, o] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.overview').catch(() => null)]);
-  const left = o?.accounts?.length ? o.summary.unpaidTotal : null;
+  const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
+  const left = s?.hasAccounts ? s.unpaidTotal : null;
   state.monthSum = r || left ? { month: r?.month ?? null, sales: r?.sales.total.amount ?? null, left } : null;
   renderToday();
 }
@@ -3440,6 +3451,7 @@ window.sax.onEvent((ev) => {
   }
   // 장부가 바뀌면 열려 있는 돈 화면과 거래처 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다
   if (ev.type === 'ledger') {
+    bankUi.ledgerChanged();
     reloadMonthSum();
     if (state.view === 'cps') void loadCps();
     if (state.view === 'bank') void bankUi.load().then(() => state.view === 'bank' && render());

@@ -1343,6 +1343,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   // ---- 거래처 상세: 계좌·입금자 이름·결제 조건 ----
 
   const cpCache = new Map();
+  const cpFresh = new Set();
   function cpSection(c) {
     const box = h('div', { class: 'cp-bank', 'data-bank-cp': c.id }, h('div', { class: 'sx-panel-sec' }, '계좌와 입금자 이름'));
     // 상세 패널은 보는 자리다. 더하는 폼은 [계좌 더하기]·[입금자 이름 더하기]를 눌렀을 때만 연다(빈 폼을 늘 펼쳐 두지 않는다, v2.0).
@@ -1444,10 +1445,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const reload = async () => {
       const info = await call('bank.cpBanking', { counterpartyId: c.id }).catch(() => null);
       cpCache.set(c.id, info);
+      if (info) cpFresh.add(c.id);
       draw(info);
     };
     draw(cpCache.get(c.id));
-    void reload();
+    if (!cpFresh.has(c.id)) void reload();
     return box;
   }
 
@@ -1456,5 +1458,5 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rerender();
   }
 
-  return { load, view, cpSection, show, state: s, icon };
+  return { load, view, cpSection, ledgerChanged: () => cpFresh.clear(), show, state: s, icon };
 }
