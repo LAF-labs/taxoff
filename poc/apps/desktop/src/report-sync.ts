@@ -41,7 +41,8 @@ export interface ReportSimpleIdentity {
   phone: string;
   carrier?: string;
 }
-export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'cant_login' | 'no_password' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded';
+export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'setup' | 'no_password' | 'password_wrong' | 'password_locked' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded';
+const HANDOFF_RESULT: Readonly<Record<string, ReportSyncResult>> = { 'sign.password_wrong': 'password_wrong', 'sign.password_retry_limit': 'password_locked' };
 
 export interface ReportSyncPorts {
   /** 엔진이 준비될 때까지 기다린다. */
@@ -53,8 +54,8 @@ export interface ReportSyncPorts {
   /** 엔진 실행 알림을 듣는다. 엔진이 꺼지면 runId 없는 end가 온다. 돌려준 함수로 끊는다. */
   onRun(cb: (e: { type?: string; runId?: string; status?: string; code?: string; done?: number; ok?: boolean }) => void): () => void;
   profileId(): Promise<string | null>;
-  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다), no_password = 비밀번호를 기억하지 않음, cert_expired = 고른 인증서 기간이 끝남 */
-  login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'no_password' | 'cert_expired'>;
+  /** 사람 없이 홈택스에 로그인할 수 있나. ready = 공동인증서 비밀번호를 기억함, simple_auth = 간편인증 사업자(폰 승인이 있어야 해서 받지 않는다), setup = 처음 설정(사업자·발급 인증·Chrome·보안 프로그램)이 덜 됨, no_password = 비밀번호를 기억하지 않음, cert_expired = 고른 인증서 기간이 끝남 */
+  login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'>;
   /** 발급, 미리 로그인 같은 다른 실행이 돌고 있나. */
   busy(): boolean;
   /** 이 PC에 기억해 둔 간편인증 정보. 없으면 null. */
@@ -207,11 +208,11 @@ export class ReportSync {
       await o.ready();
       if (o.busy()) return out('busy');
       const login = await o.login();
-      if (login === 'not_ready') return out('cant_login');
-      if (login === 'no_password' || login === 'cert_expired') return out(login);
+      if (login === 'not_ready') return out('failed', { code: 'not_ready' });
+      if (login === 'setup' || login === 'no_password' || login === 'cert_expired') return out(login);
       if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
       const profileId = await o.profileId();
-      if (!profileId) return out('cant_login');
+      if (!profileId) return out('failed', { code: 'no_profile' });
       plan = (await o.rpc('db.query.bank.hometaxPlan', { profileId, firstUnlock: always })) as typeof plan;
     } catch (e) {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
@@ -270,7 +271,7 @@ export class ReportSync {
       await o.rpc('run.startReport', { runId, plan: plan.steps, trigger: why });
       if (this.#yield) void o.rpc('run.stop', { runId }).catch(() => {});
       const e = await ended;
-      if (handedOff) return out('cant_login', { steps: plan.steps.length, code: handedOff.slice(0, 60) });
+      if (handedOff) return out(HANDOFF_RESULT[handedOff] ?? 'failed', { steps: plan.steps.length, code: handedOff.slice(0, 60) });
       return out(this.#yield ? 'yielded' : e.status === 'success' || e.status === 'completed_with_issues' ? 'done' : e.status === 'stopped' ? 'stopped' : 'failed', { steps: plan.steps.length, ...(e.code ? { code: e.code.slice(0, 60) } : {}) });
     } catch (e) {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
