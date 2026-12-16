@@ -250,7 +250,7 @@ const SCREEN = {
         cta(
           h('button', { type: 'button', class: 'sx-btn sx-btn-primary', 'data-onb': 'submit', onclick: () => form.requestSubmit() }, '확인'),
           o.step === 'welcome' ? btn('등록증으로 할게요', () => reply('upload'), 'sx-btn-quiet', { 'data-onb': 'upload' }) : null,
-          btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' }),
+          btn('나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
         ),
       ],
       right: art('입력한 사업자를 국세청에서 확인해요', h('div', { class: 'onb-mock is-biz' }, mcard('is-roomy', h('div', { class: 'sx-card-hd' }, ic('biz'), showName), h('div', { class: 'onb-pairs' }, h('div', {}, h('span', { class: 'k' }, '사업자번호'), showNo)), checking, h('i', { class: 'onb-skel k-shimmer' }), h('i', { class: 'onb-skel is-short k-shimmer' })))),

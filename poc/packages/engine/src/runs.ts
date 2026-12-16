@@ -837,7 +837,7 @@ export class RunService extends EventEmitter {
       },
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
-      inputs: inputs ? { ...irInputs(inputs, this.d.data.counterparties.get(inputs.counterpart.id)), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
+      inputs: inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
       ...(a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
@@ -1425,15 +1425,13 @@ export class RunService extends EventEmitter {
 }
 
 /**
- * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 거래처의 대표자와 이메일 두 조각,
- * 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다). 사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
+ * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 이메일 두 조각과 작성일자의 일을 더 준다
+ * (값이 없으면 키를 넣지 않는다). 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
  */
-export function irInputs(inputs: RunInputs, cp: { repName?: string | null } | null | undefined): Record<string, unknown> {
-  const counterpart: Record<string, string> = { ...inputs.counterpart };
-  if (cp?.repName) counterpart.repName = cp.repName;
+export function irInputs(inputs: RunInputs): Record<string, unknown> {
   const at = inputs.email ? inputs.email.lastIndexOf('@') : -1;
   return {
-    counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
+    counterpart: inputs.counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
     ...(inputs.email ? { email: inputs.email } : {}),
     ...(inputs.remark ? { remark: inputs.remark } : {}),
     ...(inputs.email && at > 0 ? { emailLocal: inputs.email.slice(0, at), emailDomain: inputs.email.slice(at + 1) } : {}),

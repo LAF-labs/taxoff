@@ -121,7 +121,7 @@ async function main() {
   await typePin('123456');
   await until('pin2 again', async () => (await acctScreen()) === 'pin2');
   await typePin('123456');
-  check('같은 PIN 두 번 → 가입이 끝나고 화면이 걷힌다', await until('signup done', async () => (await acctScreen()) === null && !(await js<boolean>(`document.querySelector('#app').inert`)), 20_000));
+  check('같은 PIN 두 번 → 가입이 끝나고 사업자번호 화면', await until('signup done', async () => (await acctScreen()) === null && (await js<string | null>(`document.querySelector('section.onb')?.dataset.onboarding ?? null`)) === 'welcome', 20_000));
   check('금고에 PIN이 있다', await js<boolean>(`window.sax.call('lock.view', {}).then((v) => v.pin === true)`));
 
   S.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });

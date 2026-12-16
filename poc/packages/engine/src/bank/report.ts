@@ -55,7 +55,7 @@ export interface ReportMonth {
   lastYear: { sales: Line; purchase: Line };
 }
 
-/** pct는 앞 값이 0 이하이거나 지금 값이 음수이거나 10배 넘게 늘면 null(금액 차이만 말한다) */
+/** pct는 앞 값이 0 이하이거나 지금 값이 음수이거나 10배 넘게 늘거나 반올림해 0%면 null(금액 차이만 말한다) */
 export interface Change {
   diff: number;
   pct: number | null;
@@ -68,7 +68,7 @@ function changeOf(cur: Line, prev: Line, comparable = true): Change | null {
   const diff = cur.amount - prev.amount;
   const ratio = (diff / prev.amount) * 100;
   const pct = prev.amount > 0 && cur.amount >= 0 ? Math.sign(ratio) * Math.round(Math.abs(ratio)) : null;
-  return { diff, pct: pct !== null && pct < PCT_MAX ? pct : null };
+  return { diff, pct: pct !== null && pct !== 0 && pct < PCT_MAX ? pct : null };
 }
 
 function lastYearSalesChange(cur: Line, lastYear: Line[]): Change | null {

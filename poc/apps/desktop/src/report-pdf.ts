@@ -64,7 +64,7 @@ export function trendText(months: number, cur: Amount, change: ReportChange | nu
   const names = prevNames(months, sameDays);
   if (!change) return `비교할 ${names.bare} 자료가 없어요`;
   const label = `${names.than}보다`;
-  if (!change.diff || change.pct === 0) return sameAs(names.than);
+  if (!change.diff) return sameAs(names.than);
   const sign = change.diff > 0 ? '+' : '−';
   return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
@@ -79,7 +79,7 @@ export function headlineText(r: ReportResult): string | null {
   const change = r.change.sales;
   if (!change) return `${what}이에요`;
   const name = prevNames(r.months, r.prev.sameDays).than;
-  if (!change.diff || change.pct === 0) return `${what}, ${sameAs(name)}`;
+  if (!change.diff) return `${what}, ${sameAs(name)}`;
   return `${what}, ${name}보다 ${change.pct === null ? shortWon(Math.abs(change.diff)) : `${Math.abs(change.pct)}%`} ${change.diff > 0 ? '많아요' : '적어요'}`;
 }
 
