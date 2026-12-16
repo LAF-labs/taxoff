@@ -1991,18 +1991,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     businessBizNo: () => (businessId ? profiles().business.bizNo || null : null),
     evidence: async (month) => {
       if (!businessId) return [];
-      // 확정한 것은 확정한 날의 달 목록에, 확정 전 것은 받은 날의 달 목록에 나온다. 그달부터 이번 달까지 모두 본다(달 넘기기는 12달 안)
       const out: PackEvidenceSource[] = [];
       const seen = new Set<string>();
       const myBiz = profiles().business.bizNo || null;
       const last = kstToday(Date.now()).slice(0, 7);
-      for (let mm = month, n = 0; mm <= last && n < 13; mm = nextMonth(mm), n++) {
+      for (let mm = shiftMonth(month, -1), n = 0; mm <= last && n < 14; mm = shiftMonth(mm, 1), n++) {
         const r = (await host.rpc('db.query.receipt.list', { profileId: businessId, month: mm })) as { receipts: PackReceiptRow[] };
         for (const x of r.receipts) {
           if (seen.has(x.docId)) continue;
           seen.add(x.docId);
           const e = packEvidence(x, myBiz, mm);
-          if (e.month === month) out.push({ ...e, doc: await docBytes(x.docId).catch(() => null) });
+          if (e.month === month) out.push({ ...e, doc: await docBytes(x.docId) });
         }
       }
       return out;
@@ -2013,7 +2012,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!isPackMonth(m)) throw new Error('bad_request');
     return m;
   };
-  const nextMonth = (m: string) => (m.endsWith('-12') ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 5)}${String(Number(m.slice(5)) + 1).padStart(2, '0')}`);
+  const shiftMonth = (m: string, d: number) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + d, 1)).toISOString().slice(0, 7);
   const paperSandbox = { raster: (b: Uint8Array, k: 'image' | 'pdf') => paperRasterInSandbox(b, k), words: (b: Uint8Array, k: 'image' | 'pdf') => paperWordsInSandbox(b, k) };
   const packProfile = () => businessId ?? (() => {
     throw new Error('profile_required');
@@ -2027,11 +2026,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     read: async (id) => (await docBytes(id)).bytes,
     log: (n, d) => log.event(n, d),
   });
-  const packZip = async (m: unknown) => {
-    const f = pack.zipPath(packMonth(m));
-    if (!(await fs.stat(f).then((x) => x.isFile(), () => false))) throw new Error('pack_missing');
-    return f;
-  };
+  const packZip = async (m: unknown) => pack.zipPath((await pack.make(packMonth(m))).month);
 
   // 수정세금계산서가 끝나면 당초분 줄의 상태(취소됨, 고침, 줄임)와 수정분 줄이 바뀐다. 발급 기록을 다시 읽어 보낸다(ADR-058 결정 7).
   const amendDone = new Set<string>();

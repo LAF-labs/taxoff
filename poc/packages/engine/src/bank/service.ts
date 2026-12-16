@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, HUMAN_CATEGORIES, isOwnerAccount, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -1830,16 +1830,16 @@ export class BankService {
   }
 
   /**
-   * 세무사 꾸러미에 넣을 그달 줄: 세무사가 홈택스에서 볼 수 없는 통장 거래내역(계좌마다 그달 거래와 다 받은 날 coverTo)과 사장님이 적은 현금 매출.
+   * 세무사 꾸러미에 넣을 그달 줄: 세무사가 홈택스에서 볼 수 없는 통장 거래내역(계좌마다 그달 거래와, 그달 1일부터 빈틈없이 받은 마지막 날 coverTo)과 사장님이 적은 현금 매출.
    * 홈택스 자료(세금계산서, 카드, 현금영수증, 카드 매출)는 세무사가 홈택스에서 직접 보므로 넣지 않는다(대표 결정 2026-11-28).
    */
   private packRows(pid: string, month: unknown) {
     const { m } = this.reportWindow(month, 1);
     const ranges = this.importRanges(pid);
     const from = `${m}-01`;
-    const to = `${m}-31`;
+    const to = lastDay(m);
     const bank = this.repo.accounts(pid).map((acct) => ({
-      bank: acct.bank, last4: acct.last4, coverTo: coverToOf(ranges.get(acct.id) ?? []),
+      bank: acct.bank, last4: acct.last4, coverTo: coveredThrough(ranges.get(acct.id) ?? [], from, to),
       txns: this.db.prepare('SELECT occurred_at AS at, direction, amount, balance, payer, memo FROM bank_txns WHERE account_id = ? AND day BETWEEN ? AND ? ORDER BY occurred_at, rowid').all(acct.id, from, to) as Array<{ at: string; direction: 'in' | 'out'; amount: number; balance: number | null; payer: string | null; memo: string | null }>,
     }));
     const cashSales = this.db.prepare('SELECT day, amount FROM cash_sales WHERE profile_id = ? AND day BETWEEN ? AND ? ORDER BY day').all(pid, from, to) as Array<{ day: string; amount: number }>;
