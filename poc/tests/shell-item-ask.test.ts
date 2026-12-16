@@ -176,7 +176,7 @@ describe('배선', () => {
     assert.match(v, /btn\(noAmount \? '발급하기' : `\$\{won\(run\.total\)\} 발급하기`, \(\) => act\.prepare\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'prepare', disabled: noItem \|\| noAmount \|\| !!run\.issueDateHeld \}\)/);
     assert.match(v, /valBtn\('품목', `\$\{noItem \? '비어 있음' : run\.item\}`, \(\) => act\.editFields\(run\.id, 'item'\), \{ act: 'fields-edit', cls: noItem \? 'is-missing'/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /putRun\(await call\('draft\.update', \{ id, item: String\(item\), email: String\(email\) \}\)\);/);
+    assert.match(shell, /putRun\(await call\('draft\.update', \{ id, item: String\(item\), email: String\(email\), remark: String\(remark \?\? ''\) \}\)\);/);
   });
   it('카드 거래처 값: 장부(state.cps)에서 고르고 draft.update counterpartyId로 main이 바꾼다', () => {
     const v = read('apps/desktop/static/shell/shell-views.js');

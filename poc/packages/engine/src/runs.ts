@@ -298,7 +298,7 @@ export class RunService extends EventEmitter {
     const issueKey = p.issueKey === undefined ? null : parseIssueKey(p.issueKey);
     if (p.issueKey !== undefined && !issueKey) throw new RunEnd('failed', 'issue.bad_key');
     const { profile, inputs } = this.draft(p);
-    if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark_unsupported');
+    if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark.unsupported');
     if (issueKey) this.refuseIssued(issueKey);
     const intentId = ulid();
     const inputsHash = sha256hex(jcs(inputs));
