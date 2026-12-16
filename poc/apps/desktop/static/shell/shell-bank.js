@@ -690,15 +690,21 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const dueOf = (v) => v.promisedOn ?? v.dueOn;
     const got = gotOf(sd);
     const owed = owedOnly(sd.unpaid);
+    const due = sd.unpaid.filter((v) => bucket(v) !== 'arrived');
+    const sure = (v) => bucket(v) === 'owed';
     const flows = sd.recent.filter((t) => got(t) > 0);
     const inMap = new Map();
     const dueMap = new Map();
     for (const t of flows) if (t.day.startsWith(ym)) inMap.set(t.day, (inMap.get(t.day) ?? 0) + got(t));
-    for (const v of owed) {
+    for (const v of due) {
       const k = dueOf(v);
-      if (k?.startsWith(ym)) dueMap.set(k, (dueMap.get(k) ?? 0) + v.remaining);
+      if (!k?.startsWith(ym)) continue;
+      const c = dueMap.get(k) ?? { sum: 0, sure: 0 };
+      dueMap.set(k, { sum: c.sum + v.remaining, sure: c.sure + (sure(v) ? v.remaining : 0) });
     }
     const monthDue = owed.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
+    const monthUnsure = due.filter((v) => !sure(v) && dueOf(v)?.startsWith(ym)).length;
+    const monthText = !monthUnsure ? won(monthDue) : monthDue ? `${won(monthDue)}, 입금 확인 전 ${monthUnsure}건` : `${monthUnsure}건, 입금 확인 전`;
     const monthOf = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).getUTCMonth() + 1;
     const first = new Date(Date.UTC(y, m - 1, 1));
     const lead = (first.getUTCDay() + 6) % 7;
@@ -714,7 +720,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           { type: 'button', class: `bank-day${iso === today ? ' is-today' : ''}${pickDay === iso ? ' is-on' : ''}`, 'data-bank-day': iso, 'aria-pressed': String(pickDay === iso), onclick: () => ((s.day = iso), rerender()) },
           h('span', { class: 'bank-day-n' }, String(n)),
           inMap.get(iso) ? h('span', { class: 'bank-day-v is-in' }, `+${man(inMap.get(iso))}`) : null,
-          dueMap.get(iso) ? h('span', { class: `bank-day-v${iso < today ? ' is-late' : ''}` }, man(dueMap.get(iso))) : null,
+          dueMap.get(iso) ? h('span', { class: `bank-day-v${!dueMap.get(iso).sure ? ' is-unsure' : iso < today ? ' is-late' : ''}` }, man(dueMap.get(iso).sum)) : null,
         ),
       );
     }
@@ -735,9 +741,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         rerender();
       }
     };
-    const dueList = pickDay ? owed.filter((v) => dueOf(v) === pickDay) : [];
+    const dueList = pickDay ? due.filter((v) => dueOf(v) === pickDay) : [];
     const inList = pickDay ? flows.filter((t) => t.day === pickDay) : [];
-    const past = pickDay && pickDay < today;
+    const past = pickDay && pickDay < today && dueList.some(sure);
     const dueSum = dueList.reduce((t, v) => t + v.remaining, 0);
     const inSum = inList.reduce((t, x) => t + got(x), 0);
     const dueWord = sd.pay ? '낼 돈' : '받을 돈';
@@ -754,7 +760,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             'div',
             { class: 'pg-list-hd' },
             monthStep(`${y}년 ${m}월`, { label: `${monthOf(-1)}월 보기`, onclick: shift(-1) }, { label: `${monthOf(1)}월 보기`, onclick: shift(1) }, 'bank-month'),
-            h('span', { class: 'pg-hero-sub' }, h('span', {}, h('span', { class: 'k' }, `${m}월에 ${dueWord}`), ' ', h('b', {}, won(monthDue)))),
+            h('span', { class: 'pg-hero-sub' }, h('span', {}, h('span', { class: 'k' }, `${m}월에 ${dueWord}`), ' ', h('b', {}, monthText))),
           ),
           h('div', { class: 'bank-cal-hd' }, ...['월', '화', '수', '목', '금', '토', '일'].map((w) => h('span', {}, w))),
           h('div', { class: 'bank-cal-grid' }, ...weeks),
@@ -767,7 +773,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             ? [
                 detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? `+${won(inSum)}` : null, past && dueSum ? '기한 지남' : null, past && dueSum ? 'late' : null),
                 dueList.length
-                  ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, `${dueList.length}건`, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`], end: won(v.remaining), onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
+                  ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, `${dueList.length}건`, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`, sure(v) ? null : '입금 확인 전'].filter(Boolean), end: sure(v) ? won(v.remaining) : [won(v.remaining), 'dim'], onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
                   : null,
                 inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, `${inList.length}건`, !dueList.length), ...inList.map((t) => listRow({ name: t.payer ?? '이름 없음', end: `+${won(got(t))}`, attrs: { role: 'listitem' } }))) : null,
                 !dueList.length && !inList.length ? h('p', { class: 'pg-none' }, '이날은 없어요.') : null,

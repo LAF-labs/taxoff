@@ -1294,6 +1294,7 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-day-v { align-self: flex-end; font-size: 13px; line-height: 16px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bank-day-v.is-in { color: var(--ink); font-weight: 600; }
 .bank-day-v.is-late { color: var(--late); font-weight: 600; }
+.bank-day-v.is-unsure { color: var(--ink-3); }
 .bank-cal-key { display: flex; gap: 16px; padding-top: 4px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
 .bank-cal-key .is-in { color: var(--ink); font-weight: 600; }
 .bank-cal-key .is-late { color: var(--late); font-weight: 600; }

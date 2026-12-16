@@ -149,7 +149,7 @@ const svg = (tag, attrs, ...kids) => {
 };
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
 
-export function createReportScreen({ call, toast, rerender, errText, goBank, goAuth, goChat }) {
+export function createReportScreen({ call, toast, rerender, errText, goBank, goChat }) {
   const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
@@ -1033,7 +1033,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goA
             'div',
             { class: 'rp-first-act is-col' },
             s.needPassword
-              ? btn('비밀번호 저장하기', goAuth, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-password' })
+              ? btn('비밀번호 저장하기', () => openCert('missing'), 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-password' })
               : btn('홈택스 자료 받기', syncNow, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-sync', disabled: s.syncing ? true : null }),
             s.needPassword ? null : h('span', {}, s.simpleAuth ? '처음 한 번 몇 분 걸려요. 받을 때마다 휴대폰에서 승인해요' : '처음 한 번 몇 분 걸리고, 다음부터는 앱이 알아서 받아요'),
           ),
