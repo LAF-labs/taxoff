@@ -334,15 +334,16 @@ const act = {
       draftError(id, errText(e) === 'no_counterparty' ? '거래처 목록에 없는 이름이에요. 거래처 화면에서 확인해 주세요' : '바꾸지 못했어요. 다시 해 주세요', 'counterparty');
     }
   },
-  saveFields: async (id, item, email) => {
+  saveFields: async (id, item, email, remark) => {
     try {
-      putRun(await call('draft.update', { id, item: String(item), email: String(email) }));
+      putRun(await call('draft.update', { id, item: String(item), email: String(email), remark: String(remark ?? '') }));
       state.editingFields = null;
       state.draftErr = null;
       renderRun(state.runs.get(id));
     } catch (e) {
       const c = errText(e);
-      draftError(id, c === 'item_required' ? '품목을 넣어 주세요. 예: 컨설팅 용역' : c === 'bad_email' ? '이메일 주소 모양이 맞지 않아요' : '바꾸지 못했어요. 다시 해 주세요', c === 'item_required' ? 'item' : c === 'bad_email' ? 'email' : null, { item: String(item), email: String(email) });
+      const field = { item_required: 'item', bad_email: 'email', remark_too_long: 'remark' }[c] ?? null;
+      draftError(id, c === 'item_required' ? '품목을 넣어 주세요. 예: 컨설팅 용역' : c === 'bad_email' ? '이메일 주소 모양이 맞지 않아요' : c === 'remark_too_long' ? '비고가 너무 길어요' : '바꾸지 못했어요. 다시 해 주세요', field, { item: String(item), email: String(email), remark: String(remark ?? '') });
     }
   },
   saveAmount: async (id, text) => {
@@ -2071,6 +2072,7 @@ function cpCard(c, due) {
       ['전화번호', c.phone],
       ['받는 이메일', c.email],
       ['품목', c.item],
+      ['비고', c.remark],
       due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => (bankUi.show({ cp: c.id }), go('bank')) }, bigWon(due.left)), { state: due.late ? 'late' : null }] : null,
     ].filter((r) => r && r[1])),
     h(
@@ -2084,8 +2086,8 @@ function cpCard(c, due) {
   );
 }
 
-const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '품목은 20개까지 넣을 수 있어요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 거래처 번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요' };
-const CP_ERR_FIELD = { invalid_biz_no: 'bizNo', duplicate_biz_no: 'bizNo', own_biz_no: 'bizNo', name_required: 'name', invalid_email: 'email', bad_item_name: 'item', too_many_items: 'item' };
+const CP_ERR = { bad_item_name: '품목 이름을 확인해 주세요', too_many_items: '품목은 20개까지 넣을 수 있어요', invalid_biz_no: '사업자번호가 맞지 않아요(10자리, 검증 숫자)', duplicate_biz_no: '이미 있는 거래처 번호예요', own_biz_no: '내 사업자번호예요. 거래처 번호를 넣어 주세요', name_required: '상호를 넣어 주세요', invalid_email: '이메일 형식이 아니에요', unsupported: '이 모드에서는 바꿀 수 없어요', busy: '등록증을 읽는 중이에요', remark_too_long: '비고가 너무 길어요' };
+const CP_ERR_FIELD = { invalid_biz_no: 'bizNo', duplicate_biz_no: 'bizNo', own_biz_no: 'bizNo', name_required: 'name', invalid_email: 'email', bad_item_name: 'item', too_many_items: 'item', remark_too_long: 'remark' };
 
 async function showCp(id) {
   state.cpChip = 'all';
@@ -2102,6 +2104,7 @@ function cpEditPanel(c, add = null) {
     phone: textInput({ name: 'phone', value: c?.phone, max: LIMITS.phone, type: 'tel', inputmode: 'tel', placeholder: '예: 02-123-4567', compact: true }),
     email: emailInput({ name: 'email', value: c?.email, compact: true }),
     item: textInput({ name: 'item', value: c?.item, max: LIMITS.item, placeholder: '예: 컨설팅 용역', compact: true }),
+    remark: textInput({ name: 'remark', value: c?.remark, max: LIMITS.remark, placeholder: '예: 입금 국민 123-45-6789 홍길동', compact: true }),
   };
   const cancel = () => openPanel(c ? { kind: 'cp', id: c.id } : null);
   let saving = false;
@@ -2152,7 +2155,7 @@ function cpEditPanel(c, add = null) {
         const f = new FormData(form);
         const no = f.get('bizNo');
         try {
-          const r = await call('counterparty.save', { id: c?.id ?? null, name: f.get('name'), bizNo: no === null ? null : bizDigits(no), rep: f.get('rep'), phone: f.get('phone'), email: f.get('email'), item: f.get('item'), certHold });
+          const r = await call('counterparty.save', { id: c?.id ?? null, name: f.get('name'), bizNo: no === null ? null : bizDigits(no), rep: f.get('rep'), phone: f.get('phone'), email: f.get('email'), item: f.get('item'), remark: f.get('remark'), certHold });
           state.cps = r.counterparties;
           const savedName = String(f.get('name') ?? '').trim();
           if (!c && add?.ask) {
@@ -2186,6 +2189,7 @@ function cpEditPanel(c, add = null) {
     field({ label: '전화번호', input: inputs.phone }),
     field({ label: '받는 이메일', input: inputs.email }),
     field({ label: '품목', input: inputs.item }),
+    field({ label: '비고', input: inputs.remark }),
     msg,
     h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'cp-save' }, c ? '저장' : '추가'), btn('취소', cancel, 'sx-btn-quiet')),
   );

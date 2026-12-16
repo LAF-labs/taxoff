@@ -640,16 +640,18 @@ export function taskCard(run, act) {
     } else if (act.editingFields === run.id) {
       const item = textInput({ name: 'item', value: kept.item ?? run.item, max: LIMITS.item, required: '품목을 넣어 주세요. 예: 컨설팅 용역', placeholder: '예: 컨설팅 용역', compact: true });
       const email = emailInput({ name: 'email', value: kept.email ?? run.email.value, compact: true });
-      const save = () => checkFields([item, email]) && act.saveFields(run.id, item.value, email.value);
+      const remark = textInput({ name: 'remark', value: kept.remark ?? run.remark ?? '', max: LIMITS.remark, placeholder: '예: 입금 국민 123-45-6789 홍길동', compact: true });
+      const save = () => checkFields([item, email, remark]) && act.saveFields(run.id, item.value, email.value, remark.value);
       const cancel = () => act.editFields(null);
-      for (const i of [item, email]) i.addEventListener('keydown', keys(save, cancel));
+      for (const i of [item, email, remark]) i.addEventListener('keydown', keys(save, cancel));
       rows = [
         ...kvField({ label: '품목', input: item, error: errAt('item') }),
         ...kvField({ label: '받는 이메일', input: email, help: '비우면 메일을 보내지 않아요', error: errAt('email') }),
+        ...kvField({ label: '비고', input: remark, error: errAt('remark') }),
         h('dt', {}, ''),
         h('dd', { class: 'is-editing' }, h('div', { class: 'sx-actions' }, btn('바꾸기', save, 'sx-btn-primary', { 'data-act': 'fields-save' }), btn('그만두기', cancel, 'sx-btn-quiet', { 'data-act': 'fields-cancel' }))),
       ];
-      setTimeout(() => (act.editingFocus === 'email' ? email : item).focus(), 0);
+      setTimeout(() => (act.editingFocus === 'email' ? email : act.editingFocus === 'remark' ? remark : item).focus(), 0);
     } else {
       const amountBtn = valBtn('금액', won(run.supply) || '0원', () => act.editAmount(run.id), { act: 'amount-edit', cls: noAmount ? 'is-missing' : '' });
       rows = [
@@ -665,6 +667,8 @@ export function taskCard(run, act) {
         h('dd', { 'data-draft-item': run.item ?? '' }, valBtn('품목', `${noItem ? '비어 있음' : run.item}`, () => act.editFields(run.id, 'item'), { act: 'fields-edit', cls: noItem ? 'is-missing' : run.itemGuessed ? 'is-guessed' : '' })),
         h('dt', {}, '받는 이메일'),
         h('dd', { 'data-draft-email': run.email.value ?? '' }, valBtn('받는 이메일', run.email.value || '보내지 않아요', () => act.editFields(run.id, 'email'), { act: 'email-edit', cls: run.email.value ? '' : 'is-none' })),
+        h('dt', {}, '비고'),
+        h('dd', { 'data-draft-remark': run.remark ?? '' }, valBtn('비고', run.remark || '없음', () => act.editFields(run.id, 'remark'), { act: 'remark-edit', cls: run.remark ? '' : 'is-none' })),
       ];
     }
     const editing = act.editingCp === run.id || act.editing === run.id || act.editingFields === run.id;

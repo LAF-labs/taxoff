@@ -4,7 +4,7 @@
 
 | 폴더 = 패키지 id | 종류 | 버전 |
 |---|---|---|
-| `hometax.invoice.issue` | playbook(H-01 전자세금계산서 발급) | 2.4.2 |
+| `hometax.invoice.issue` | playbook(H-01 전자세금계산서 발급) | 2.5.0 |
 | `hometax.invoice.lookup` | lookup(발급 목록 조회, 기간 구분 발급일자) | 1.3.0 |
 | `hometax.invoice.amend` | playbook(H-06 수정세금계산서 발급, ADR-058. 다섯 사유, 내국신용장은 2차) | 1.1.2 |
 | `hometax.invoice.email_status` | lookup(메일 발송 상태) | 1.4.0 |
@@ -63,6 +63,7 @@ H-04 패키지(`hometax.cert.taxpayment`·`hometax.cert.issued_list`)의 셀렉�
 - 2.3.10(2026-11-27): 로그인은 별도 로그인 페이지의 [공동·금융인증서] 단추를 바로 누르고 인증서 창 루트를 기다린다(창이 뜨면 단추가 가려져 재클릭은 실패한다). 창이 안 뜨면 간편인증으로 넘긴다. 판을 올린 8개 패키지에 같이 적용한다.
 - 2.4.1(2026-12-14): 인증서 창 드라이브는 이름(`HardDisk`) 대신 드라이브 메뉴 첫 항목(`#hdd_driver_0`)을 누른다. 한국어 Windows의 MagicLine4NX 1.0.0.32는 같은 항목을 "로컬 디스크 (C:)"로 보여 s8a가 15초 기다리다 간편인증으로 넘어갔다(Windows 실기기 1214b). 첫 드라이브에 인증서가 없으면 s4d가 사람에게 고르게 한다. `hometax.cert.driveHdd`를 쓰는 24개 패키지의 판을 올렸다(민원증명 기본판 1.0.1).
 - 2.4.2(2026-12-16): 공급받는자 사업장 주소 칸을 건드리지 않는다. 등록번호 [확인] 뒤 홈택스가 등록된 사업장 주소를 채우는데, s14b가 장부 주소로 덮거나(장부에 다른 주소가 있을 때) 비웠다(장부에 주소가 없을 때, 대표 실화면 확인). 주소는 세금계산서 필요적 기재사항이 아니라 홈택스 조회 값을 그대로 쓴다. s14b와 `hometax.invoice.form.counterpartAddress`를 빼고, s19f의 주소 대조를 뺐다. 미리보기 주소는 s19b가 계속 읽어 빈 장부 주소를 채운다.
+- 2.5.0(2026-12-16): 비고를 넣는다. 거래처마다 저장한 비고(입금 계좌 안내 등)가 있으면 s16b가 `hometax.invoice.form.remark`에 넣고, 없으면 칸을 비운다. s19f가 미리보기 비고를 입력과 대조한다(비고가 없으면 빈 칸이어야 한다). 입력 `remark`(선택)를 더했다. 길이는 표준 비고 150바이트(한글 2바이트)로 앱이 자른다. 실홈택스 길이 셈은 맥 묶음에서 확인.
 - 2.3.1(2026-11-13, IR rev v1.3.7, 앱 0.1.13 이상, 게시 minAppVersion 0.1.13. 0.1.12 엔진 스키마는 최상위 closeLayers를 거부한다): 실화면 첫 실행(0.1.12 + 2.3.0)이 메인에서 멈췄다. 같은 날 실제 hometax.go.kr 로그인 전 구간을 headless 스크래치 프로필로 돌려(로그인·입력 없음) 고쳤다. ① 직접 주소 `menuCd=index3`은 실화면에서 메인을 그린다 → s3을 머리말 [로그인] 클릭으로(2.3.0 멈춤의 직접 원인). ② 메인 공지 레이어(`mf_txppWframe_A_<숫자>` w2popup_window, [닫기] `_wframe_btnClose`) → `closeLayers{targets, until:"s12"}`. ③ 인증서 창 `#ML_window`의 실제 역할은 dialog(로그인 [확인]·발급 서명 [확인]의 landmark) → cert.root·invoice.sign.root 역할 고침. ④ 새 프로필의 인증서 창은 [브라우저] 저장 위치라 목록이 비어 있다 → s8 [하드디스크/이동식] → s8a·s8b 드라이브 [HardDisk]. ⑤ 공동인증서 로그인이 안 되면(창·목록 안 뜸 s4c·s8~s8b, 인증서 없음 s4d, 비밀번호 틀림·로그인 글 안 보임 s4g·s5) `checkpoint:simple_login`(s7~s7g): 메인 → [로그인] → [개인용 간편인증] → 핸드오프 login.simple_auth(휴대폰 확인만 사람) → 로그인 확인. ⑥ 로그인 전 처리 표시 기다림(s0a·s3a) 삭제, `wait gone`은 여럿이거나 계속 보이면 지나간다. ⑦ session 체크포인트 재진입은 로그아웃이어도 핸드오프하지 않는다(s2→s3 자동 로그인).
 - 2.3.2(2026-11-13, 앱 0.1.13 이상, 게시 minAppVersion 0.1.13): 대표 지시 "불필요한 홈택스 기본 팝업은 바로 닫거나 아예 안 뜨게". 금고 일반 장치(desktop-2)가 읽는 strings 넷: `popup.hide`(새 문서마다 display:none, 메인 공지 `div[id^="mf_txppWframe_A_"].w2popup_window.pop`만), `popup.hide.idPrefix`·`popup.hide.cookie`(숨긴 공지마다 "오늘 하루 보지 않기"와 같은 쿠키 `https://hometax.go.kr?openPopCheck<A_공지번호>`, 24시간), `popup.window.close`(공동인증서 안내 새 창 UTXPPABC14를 주소로 즉시 닫음). 알림(.msg)·미리보기·발급 확인·인증유형·발급 완료·#dscert는 숨기지 않는다. 실측: 실제 hometax.go.kr 공개 화면 headless 스크래치 프로필. `cert.pickOne` 글의 [다 했어요]를 앱 버튼 이름 [이어서]로.
 - 2.3.3(2026-11-13): 실화면 예행 run-ff36aa3e(0.1.17, 2.3.2)가 s12 [등록번호]에서 step.identity_mismatch로 멈췄다. 2.3.0에서 넣은 영역 landmark(`counterpartArea` #grpDmnr1000Top table·caption, `itemArea` #grpLsat2002Top)는 실화면 접근성 트리로 확인한 적이 없었다(실화면은 공급자·공급받는자가 한 표에 나란히). 공급받는자 칸 7개·품목 칸 3개의 landmark를 실화면에서 통과한(s11) `form.root`로 바꾸고 두 영역 항목을 뺐다. 칸 자체는 고유 id·역할·이름(실기록 빈 이름)·editable 그대로.

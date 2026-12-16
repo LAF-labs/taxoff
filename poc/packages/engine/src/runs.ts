@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, deviceId, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -43,6 +43,7 @@ export interface StartParams {
   tax: number;
   itemName: string;
   email?: string | null;
+  remark?: string | null;
   issueKey?: string;
   rehearsal?: boolean;
   issueDate?: string;
@@ -297,6 +298,7 @@ export class RunService extends EventEmitter {
     const issueKey = p.issueKey === undefined ? null : parseIssueKey(p.issueKey);
     if (p.issueKey !== undefined && !issueKey) throw new RunEnd('failed', 'issue.bad_key');
     const { profile, inputs } = this.draft(p);
+    if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark.unsupported');
     if (issueKey) this.refuseIssued(issueKey);
     const intentId = ulid();
     const inputsHash = sha256hex(jcs(inputs));
@@ -611,12 +613,14 @@ export class RunService extends EventEmitter {
     const itemName = String(p.itemName ?? '').trim().slice(0, 100);
     if (!itemName) throw new RunEnd('failed', 'item_missing');
     const email = p.email === undefined ? cp.email : p.email ? String(p.email).trim() : null;
+    const remark = cleanRemark(p.remark === undefined ? cp.remark : p.remark);
     const inputs: RunInputs = {
       counterpart: { id: cp.id, bizNo: cp.bizNo, name: cp.name },
       amounts: { supply: String(supply), tax: String(tax), total: String(supply + tax) },
       items: [{ name: itemName }],
       issueDate: this.issueDate(p.issueDate),
       email,
+      ...(remark ? { remark } : {}),
     };
     return { profile, inputs };
   }
@@ -769,7 +773,10 @@ export class RunService extends EventEmitter {
         const done = result.status === 'success' || result.status === 'completed_with_issues';
         new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
       }
-      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) this.d.data.counterparties.markUsed(inputs.counterpart.id);
+      if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) {
+        this.d.data.counterparties.markUsed(inputs.counterpart.id);
+        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
+      }
     } catch (e) {
       this.d.log.event('run.finish_failed', { runId: a.runId, err: (e as Error)?.name ?? 'unknown' });
     } finally {
@@ -1419,7 +1426,7 @@ export class RunService extends EventEmitter {
 
 /**
  * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 거래처의 대표자와 이메일 두 조각,
- * 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다). 사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다.
+ * 작성일자의 일을 더 준다(값이 없으면 키를 넣지 않는다). 사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
  */
 export function irInputs(inputs: RunInputs, cp: { repName?: string | null } | null | undefined): Record<string, unknown> {
   const counterpart: Record<string, string> = { ...inputs.counterpart };
@@ -1428,6 +1435,7 @@ export function irInputs(inputs: RunInputs, cp: { repName?: string | null } | nu
   return {
     counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
     ...(inputs.email ? { email: inputs.email } : {}),
+    ...(inputs.remark ? { remark: inputs.remark } : {}),
     ...(inputs.email && at > 0 ? { emailLocal: inputs.email.slice(0, at), emailDomain: inputs.email.slice(at + 1) } : {}),
   };
 }
