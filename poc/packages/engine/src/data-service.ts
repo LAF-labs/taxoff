@@ -26,11 +26,13 @@ export interface DocRefresh {
   code: string;
   purpose: string;
   submitTo: string;
+  issuedOn?: string;
   failedOn?: string;
   failure?: string;
 }
 
 const shortText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 80;
+const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 function docRefreshList(v: unknown): DocRefresh[] | null {
   if (!Array.isArray(v) || v.length > DOC_REFRESH_MAX) return null;
@@ -38,8 +40,8 @@ function docRefreshList(v: unknown): DocRefresh[] | null {
   for (const x of v as Record<string, unknown>[]) {
     if (!x || typeof x.code !== 'string' || !/^H-\d{2}$/.test(x.code) || !shortText(x.purpose) || !shortText(x.submitTo)) return null;
     if (out.some((o) => o.code === x.code)) return null;
-    const failed = typeof x.failedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.failedOn) ? { failedOn: x.failedOn, failure: typeof x.failure === 'string' && x.failure.length > 0 && x.failure.length <= 200 ? x.failure : 'unknown' } : {};
-    out.push({ code: x.code, purpose: x.purpose, submitTo: x.submitTo, ...failed });
+    const failed = isDay(x.failedOn) ? { failedOn: x.failedOn, failure: typeof x.failure === 'string' && x.failure.length > 0 && x.failure.length <= 200 ? x.failure : 'unknown' } : {};
+    out.push({ code: x.code, purpose: x.purpose, submitTo: x.submitTo, ...(isDay(x.issuedOn) ? { issuedOn: x.issuedOn } : {}), ...failed });
   }
   return out;
 }
