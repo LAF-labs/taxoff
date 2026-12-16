@@ -1,4 +1,4 @@
-import { btn, chip, h, hmText, icon, titleWithIcon } from './shell-views.js';
+import { btn, chip, h, icon, titleWithIcon } from './shell-views.js';
 
 const LINE = '정부24에서 직접 발급해 주세요. 받은 PDF를 문서함에 넣으면 보관해 드려요.';
 const importPdf = (act, id) => act.importDoc({ pick: true, g24: id });
@@ -41,23 +41,7 @@ export function g24Panel(g, act) {
       p(LINE),
       row(btn('출력/저장했어요', () => act.g24Saved(g.id), 'sx-btn-primary', { 'data-act': 'g24-saved' })),
     );
-  if (g.stage === 'pick') {
-    if (!g.candidates.length) return panel('pick', p(LINE), row(btn('PDF 가져오기', () => importPdf(act, g.id), 'sx-btn-primary', { 'data-act': 'g24-import' })));
-    const opts = g.candidates.map((c) =>
-      h(
-        'button',
-        { type: 'button', class: `sx-opt${g.picked === c.id ? ' is-on' : ''}`, 'data-candidate': c.id, 'aria-pressed': String(g.picked === c.id), onclick: () => act.g24Pick(g.id, c.id) },
-        h('span', { class: 'sx-radio' }),
-        h('span', { class: 'opt-main' }, h('span', {}, c.name), h('span', { class: 'sx-meta' }, `${c.size}, ${c.at} 생성`)),
-      ),
-    );
-    return panel(
-      'pick',
-      h('div', { class: 'sx-app-line' }, `${hmText(g.startedAt)} 뒤에 새로 생긴 PDF예요. 받은 파일을 골라 주세요.`),
-      h('div', { class: 'opt-list' }, opts),
-      g.picked ? row(btn('문서함에 넣기', () => act.g24Save(g.id), 'sx-btn-primary', { 'data-act': 'g24-save', disabled: g.saving })) : null,
-    );
-  }
+  if (g.stage === 'pick') return panel('pick', p(LINE), row(btn('PDF 가져오기', () => importPdf(act, g.id), 'sx-btn-primary', { 'data-act': 'g24-import' })));
   if (g.stage === 'stopped') return panel('stopped', p('그만뒀어요. 문서함에는 아무것도 넣지 않았어요.', true));
   return panel('saved', p('문서함에 넣었어요.'), row(btn('문서함 보기', () => act.go('docs'))));
 }

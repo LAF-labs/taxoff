@@ -133,7 +133,10 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     await other.init();
     const l3 = await login();
     await other.signIn(l3.session, l3.accountId, first);
-    assert.notEqual(other.device()!.deviceId, first, '다른 기기 키는 그 번호를 받지 못해 새 번호로 등록한다');
+    assert.equal(other.device()!.deviceId, first, '같은 번호가 다른 기기 키로 오면 다시 설치한 같은 PC라 키를 바꾼다');
+    assert.deepEqual(((await s.svc.listDevices(l.accountId)) as Array<{ deviceId: string; state: string }>).map((d) => [d.deviceId, d.state]), [[first, 'active']], '기기 자리가 늘지 않는다');
+    const l5 = await login();
+    await assert.rejects(s.client.releasePass(other.device()!.auth, { session: l5.session, Tx: b64(softDesktopKeys().noise.publicKey) }), (e: { code?: string }) => e.code === 'account.unlock_pass_off', '이전 키의 PASS 조각은 지운다');
   });
 
   it('폰 연결을 닫은 빌드(운영 룸 호스트·폰 앱 출시 전): 로그인 뷰에 pairable:false, 렌더러는 [폰 연결]을 빼고, main은 pair_unavailable', async () => {

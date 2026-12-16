@@ -836,21 +836,27 @@ export class AccountService {
   /**
    * 방금 PASS로 확인한 세션으로 이 PC를 계정의 기기 목록에 넣는다(ADR-080 결정 4). 기기 목록은 서버가 정한다: 바로 활성이고 계정의 기기에 알린다.
    * 폰은 이 길로 들어오지 않는다. 폰은 PC와 QR로 맺고 그 PC가 넣는다(enrollByDesktop).
-   * 같은 기기 키로 다시 부르면(응답을 잃은 경우) 그대로 둔다.
+   * 같은 기기 키로 다시 부르면(응답을 잃은 경우) 그대로 둔다. 같은 계정의 같은 번호가 다른 기기 키로 오면 그 PC를 다시 설치한 것이라 키를 바꾸고 PASS 조각을 지운다(결정 5).
    */
   async enroll(s: Session, o: { deviceId: string; platform: string; name: string; Sx: string; Vx: string }): Promise<{ created: boolean }> {
     if (s.authMethod !== 'pass' || s.authAt + PASS.enrollFreshMs <= this.now()) fail('account.unauthorized');
     const r = await this.db.tx(async (q) => {
       await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [s.accountId]);
       const d = await q.one<DeviceRow>('SELECT * FROM devices WHERE device_id = $1', [o.deviceId]);
-      const mine = !!d && d.account_id === s.accountId && d.role === 'desktop' && d.sx === o.Sx && d.vx === o.Vx;
-      if (d && mine && d.state === 'active') return { created: false };
-      if (d && !(mine && d.state === 'revoked')) return fail('request.param_rejected');
+      if (d && (d.account_id !== s.accountId || d.role !== 'desktop')) return fail('request.param_rejected');
+      const sameKeys = !!d && d.sx === o.Sx && d.vx === o.Vx;
+      if (d && sameKeys && d.state === 'active') return { created: false };
+      const now = this.now();
+      if (d && d.state !== 'revoked') {
+        await q.run("UPDATE devices SET state = 'active', name = $2, sx = $3, vx = $4, registered_at = $5, delete_after = NULL, revoke_record = NULL WHERE device_id = $1", [d.device_id, o.name, o.Sx, o.Vx, now]);
+        await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [d.device_id]);
+        return { created: true, rekeyed: true };
+      }
       if (!(await this.countOk(q, s.accountId, 'desktop'))) fail('account.device_limit');
       if (!(await this.churnOk(q, s.accountId, 'desktop'))) fail('account.device_churn_limit');
-      const now = this.now();
       if (d) {
-        await q.run("UPDATE devices SET state = 'active', name = $2, registered_at = $3, delete_after = NULL, revoke_record = NULL WHERE device_id = $1", [d.device_id, o.name, now]);
+        await q.run("UPDATE devices SET state = 'active', name = $2, sx = $3, vx = $4, registered_at = $5, delete_after = NULL, revoke_record = NULL WHERE device_id = $1", [d.device_id, o.name, o.Sx, o.Vx, now]);
+        if (!sameKeys) await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [d.device_id]);
         await q.run("INSERT INTO device_events (account_id, role, kind, day) VALUES ($1, 'desktop', 'add', $2)", [s.accountId, kstDay(now)]);
         return { created: true };
       }
@@ -866,8 +872,9 @@ export class AccountService {
       await q.run("INSERT INTO device_events (account_id, role, kind, day) VALUES ($1, 'desktop', 'add', $2)", [s.accountId, kstDay(now)]);
       return { created: true };
     });
+    if ('rekeyed' in r) await this.stopped(o.deviceId);
     if (r.created) await this.notify(s.accountId, 'device_enrolled');
-    return r;
+    return { created: r.created };
   }
 
   /**

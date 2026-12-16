@@ -217,7 +217,7 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-cps-more { padding: 0 22px; font-size: 13px; color: var(--ink-2); }
 .onb-cps-wait { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
 .onb-cps-wait svg { width: 20px; height: 20px; }
-.onb-mock.is-docs { width: 500px; flex-direction: row; align-items: center; gap: 0; }
+.onb-mock.is-docs { width: 516px; flex-direction: row; align-items: center; gap: 0; }
 .onb-mock.is-edit { width: 480px; }
 .onb-mcard { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 18px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line); }
 .onb-mcard.is-roomy { padding: 22px; gap: 16px; }
@@ -404,9 +404,16 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
   .onb-mock.is-edit { width: calc(100% - 32px); }
 }
 @media (max-height: 700px) {
-  .onb-art { height: 440px; }
-  .onb-art:not(.is-form) > .onb-mock, .onb-art > .onb-win { transform: scale(.86); }
+  .onb-art { height: min(440px, calc(100vh - 136px)); }
+  .onb-art:not(.is-form) > .onb-mock, .onb-art > .onb-win { transform: scale(.84); }
   .onb-dots { bottom: 16px; }
+}
+@media (max-height: 600px) {
+  .onb-stage { padding: 64px 28px 48px; }
+  .onb-art { height: calc(100vh - 112px); }
+  .onb-left { gap: 20px; }
+  .onb-line { margin-top: -10px; }
+  .onb-opt { min-height: 60px; }
 }
 @media (prefers-reduced-motion: reduce) { .onb *, .onb *::before, .onb *::after { animation: none !important; transition: none !important; } }
 .sx-meta.is-attention { color: var(--attention); }

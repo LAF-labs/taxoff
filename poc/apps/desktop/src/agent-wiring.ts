@@ -54,7 +54,6 @@ interface AgentWiring {
   invoices: (kind: 'sale' | 'purchase', month: string) => Promise<InvoiceMonth>;
   cashFlow: (month: string) => Promise<CashFlowValues | null>;
   vat: () => Promise<VatDue>;
-  pastIssued?: () => IssuedRow[];
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
@@ -156,8 +155,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     },
     issued: async (counterpartyId) => {
       const got = (await w.rpc('db.query.runs.issued', counterpartyId === undefined ? {} : { counterpartyId })) as { rows?: unknown; complete?: unknown } | null;
-      const past = (w.pastIssued?.() ?? []).filter((x) => counterpartyId === undefined || x.counterpartyId === counterpartyId);
-      const rows: IssuedList = [...issuedRows(got?.rows), ...past];
+      const rows: IssuedList = issuedRows(got?.rows);
       return got?.complete === false ? Object.assign(rows, { complete: false as const }) : rows;
     },
     receivables: w.receivables,

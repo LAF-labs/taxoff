@@ -287,17 +287,17 @@ async function flow(): Promise<void> {
   const clip = await clipboard.readText();
   const docsBefore = S.store.docs.length;
   const sweep: Record<string, string> = {};
-  const all = (m: string): Record<string, unknown> => ({ id: m === 'run.stop' ? 'run-other' : m === 'g24.save' ? 'no-such-file' : id, kind: 'business', text: '승인하고 발급', vat: 'separate', amount: 1, doc: '주민등록표 초본', startedAt: 0 });
+  const all = (m: string): Record<string, unknown> => ({ id: m === 'run.stop' ? 'run-other' : id, kind: 'business', text: '승인하고 발급', vat: 'separate', amount: 1, doc: '주민등록표 초본' });
   const callCode = (m: string, params: unknown) => `window.sax.call(${JSON.stringify(m)}, ${JSON.stringify(params)}).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`;
   for (const m of S.methods) {
     const fields = Object.keys(SHELL_METHODS[m as keyof typeof SHELL_METHODS] ?? {});
     const params = Object.fromEntries(Object.entries(all(m)).filter(([k]) => fields.includes(k)));
     sweep[m] = await js<string>(callCode(m, params));
   }
-  const extra = await Promise.all([js<string>(callCode('g24.save', all('g24.save'))), js<string>(callCode('run.stop', { id: 'run-other', approve: true })), js<string>(callCode('profile.set', { kind: 'admin' }))]);
+  const extra = await Promise.all([js<string>(callCode('run.stop', { id: 'run-other', approve: true })), js<string>(callCode('profile.set', { kind: 'admin' }))]);
   check('IPC 표: 표에 없는 필드·틀린 열거값은 처리기에 닿기 전에 bad_request(D11 §4 IPC)', extra.every((x) => x === 'bad_request') && runStatus(id) === 'waiting', extra);
   clipboard.writeText(clip);
-  check('렌더러 메서드 전부를 불러도 승인되지 않는다(바 그대로, 문서 목록 그대로, 발급 POST 없음)', runStatus(id) === 'waiting' && S.bar.snapshot().visible && S.bar.runId === id && S.store.docs.length === docsBefore && sweep['g24.save'] === 'bad_candidate' && fx().fixture.posts() === 0, sweep);
+  check('렌더러 메서드 전부를 불러도 승인되지 않는다(바 그대로, 문서 목록 그대로, 발급 POST 없음)', runStatus(id) === 'waiting' && S.bar.snapshot().visible && S.bar.runId === id && S.store.docs.length === docsBefore && fx().fixture.posts() === 0, sweep);
   check('메인 창 webPreferences 자기 점검 통과(sandbox·contextIsolation·nodeIntegration 끔·webview 끔)', webPrefsProblems(lastWebPrefs(S.win.webContents)).length === 0, lastWebPrefs(S.win.webContents));
   check('승인 바 webPreferences: 스크립트 끔·자기 점검 통과', lastWebPrefs(barWc())?.javascript === false && webPrefsProblems(lastWebPrefs(barWc())).length === 0);
   const barJs = await Promise.race([barWc().executeJavaScript('1+1').then((v) => `ran:${v}`, (e: Error) => `blocked:${e.message.slice(0, 40)}`), sleep(500).then(() => 'no-result')]);

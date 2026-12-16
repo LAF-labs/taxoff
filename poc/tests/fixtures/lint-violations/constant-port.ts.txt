@@ -1,0 +1,16 @@
+// as: apps/desktop/src/shell-app.ts
+// expect: sax/no-constant-port=4
+// 제품 조립 코드에서 입력과 상관없이 고정값을 돌려주는 포트는 실제 설치본에서 조용히 실패한다. 실제 구현을 잇는 포트와 반환값 없는 알림은 통과한다.
+declare const host: { rpc(m: string, p: unknown): Promise<unknown> };
+declare const store: { docs: unknown[] };
+export const ports = {
+  checkBizNo: async () => ({ status: 'unknown', label: '조회하지 못했어요', taxType: null }),
+  pastIssued: () => [],
+  'g24.candidates': () => [] as const,
+  hasCash() {
+    return false;
+  },
+  bizStatus: (bizNo: string) => host.rpc('biz.status', { bizNo }),
+  docs: () => store.docs,
+  onProgress: () => {},
+};

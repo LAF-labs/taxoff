@@ -15,6 +15,7 @@ import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/v
 import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
 import { deviceModel } from './device-model.ts';
+import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
 import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
@@ -30,7 +31,7 @@ import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
-import { EngineOnboardingStore, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
+import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
 import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
@@ -49,11 +50,11 @@ import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.t
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
-import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN } from './shell-layout.ts';
+import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, type G24Doc, G24_DOCS, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
@@ -425,8 +426,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
     height: Math.max(opts.height ?? 820, WINDOW_MIN.height),
     useContentSize: true,
-    minWidth: WINDOW_MIN.width,
-    minHeight: WINDOW_MIN.height,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
@@ -441,8 +440,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       preload: path.join(STATIC, 'preload-shell.cjs'),
     },
   });
-  const fitted = fitInto(win.getBounds(), screen.getDisplayMatching(win.getBounds()).workArea);
-  if (fitted) win.setBounds(fitted);
+  const fitToDisplay = () => {
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    const outer = win.getBounds();
+    const content = win.getContentBounds();
+    const min = windowMinimum({ width: outer.width - content.width, height: outer.height - content.height }, area);
+    win.setMinimumSize(min.width, min.height);
+    if (win.isMaximized() || win.isFullScreen()) return;
+    const fitted = fitInto(win.getBounds(), area);
+    if (fitted) win.setBounds(fitted);
+  };
+  fitToDisplay();
+  screen.on('display-metrics-changed', fitToDisplay);
+  win.once('closed', () => screen.off('display-metrics-changed', fitToDisplay));
   win.on('page-title-updated', (e) => e.preventDefault());
   const wc = win.webContents;
   hardenWindow(win);
@@ -1070,11 +1080,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (kind === 'gate' && incidentOpen) setTimeout(() => incidentOpen && showAttest(incidentOpen), 0);
   });
 
-  const g24Doc = (v: unknown): G24Doc => {
-    const doc = G24_DOCS.find((d) => d.doc === v)?.doc;
-    if (!doc) throw new Error('bad_doc');
-    return doc;
-  };
   let daemon: DaemonHost | null = null;
   const liveNotices = new Set<Notification>();
   const showOsNotification: ShowNotification = (t, onClick) => {
@@ -1310,7 +1315,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     ? dev!.onboarding()
     : {
         recognizeBizCert: () => readBizCert(bizCertPorts),
-        checkBizNo: async () => ({ status: 'unknown', label: '조회하지 못했어요', taxType: null, source: '국세청 조회' }),
+        checkBizNo: engineBizCheck((m, p) => host.rpc(m, p), (n, d) => log.event(n, d)),
         consentConfig: async () => structuredClone(CONSENT_CONFIG),
         findCerts: () => listNpkiCerts((m, p) => host.control(m, p), (der) => certInfoInSandbox(der), { today: kstToday(Date.now()), log: (n, d) => log.event(n, d), names: certNames }),
         certName: async (id) => {
@@ -1393,7 +1398,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     invoices: (kind, month) => bank.invoices(kind, month),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
-    pastIssued: () => [],
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
     setRemarks: async (ids, remark) => {
@@ -1601,6 +1605,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     identity: new RemoteIdentityFile(appPaths(root ?? defaultAppRoot()).userData),
     platform: process.platform === 'darwin' ? 'macos' : 'windows',
     deviceName: opts.remote?.deviceName ?? (process.platform === 'darwin' ? 'Mac PC' : 'Windows PC'),
+    seat: () => pcSeat(),
     model: deviceModel,
     pairing: opts.remote?.pairing !== false,
     passed: () => !!profileOwner(dataRoot),
@@ -2744,8 +2749,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await refresh();
       return profiles();
     },
-    'g24.candidates': () => [],
-    'g24.save': (p) => store.g24Save(String(p.id), g24Doc(p.doc)),
     'account.view': async () => {
       await accountInit();
       return account.view();

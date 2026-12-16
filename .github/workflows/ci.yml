@@ -328,7 +328,7 @@ jobs:
 
   windows-installer:
     name: Windows 설치본
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_installer && (!inputs.sign || github.ref == 'refs/heads/main') }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.windows_installer && (!inputs.sign || github.ref == 'refs/heads/main')) }}
     runs-on: windows-latest
     timeout-minutes: 40
     environment: ${{ inputs.sign && 'production-signing' || '' }}
@@ -362,7 +362,7 @@ jobs:
         run: node scripts/package-win.mjs --out "$env:RUNNER_TEMP/win"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-installer-${{ inputs.version || '0.0.0' }}
+          name: windows-installer-${{ inputs.version || format('0.0.0-{0}', github.sha) }}
           path: |
             ${{ runner.temp }}/win/dist/*.exe
             ${{ runner.temp }}/win/dist/*.exe.sha256
