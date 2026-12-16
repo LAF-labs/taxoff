@@ -8,7 +8,7 @@ const AUTH_NAME = { cert: '공동인증서', simple: '사업자 간편인증' };
 const STATUS = { active: '영업 중', suspended: '휴업', closed: '폐업', unknown: '확인하지 못했어요' };
 const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
 
-let intro = 3;
+let intro = 0;
 let shown = null;
 let ui = { step: null, editing: false, pick: null, busy: false };
 const uiFor = (step) => {
@@ -59,7 +59,7 @@ const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
 const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
-const FLOW = ['pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
+const FLOW = ['talk', 'money', 'docs', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
 const FLOW_AT = { confirm: 'biz', pin2: 'pin' };
 export const flowDots = (key, signup) => {
   const flow = signup ? FLOW : FLOW.filter((k) => k !== 'pass' && k !== 'pin');
@@ -86,7 +86,7 @@ export function onboardingView(o, act) {
     { class: `onb${still ? ' is-still' : ''}`, 'data-onboarding': o.step, 'data-onb-step': o.step, 'data-onb-screen': key, 'aria-label': '처음 설정' },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), isIntro ? btn('건너뛰기', () => ((intro = 3), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'skip' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
-    o.redo || isIntro ? null : flowDots(key, act.signup),
+    o.redo ? null : flowDots(key, act.signup),
   );
 }
 
