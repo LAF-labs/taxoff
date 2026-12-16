@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { migrate, type MigrateOptions } from './migrate.ts';
+import { poolStatements } from './statement-pool.ts';
 
 export type Db = Database.Database;
 
@@ -25,6 +26,7 @@ export function openDatabase(file: string, key: Uint8Array, opts: Omit<MigrateOp
     db.pragma('journal_mode=WAL');
     db.pragma('synchronous=FULL');
     migrate(db, { ...opts, file });
+    poolStatements(db);
     if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
     return db;
   } catch (e) {

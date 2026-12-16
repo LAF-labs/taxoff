@@ -42,6 +42,7 @@ function mineRow(kind: Kind, me: string, raw: Record<string, unknown>): boolean 
 }
 
 export const DEFAULT_TERMS: PayTerms = { kind: 'days', n: 30 };
+const coverToOf = (ranges: ReadonlyArray<{ to: string }>): string | null => (ranges.length ? ranges.map((r) => r.to).sort().at(-1)! : null);
 const CONFIRMED_PAYROLL = `SELECT m.profile_id AS pid, m.month, m.revision FROM payroll_months m WHERE m.profile_id = ? AND m.status = 'confirmed' AND m.revision = (SELECT max(revision) FROM payroll_months x WHERE x.profile_id = m.profile_id AND x.month = m.month AND x.status = 'confirmed')`;
 /** 거래내역 기준일이 이보다 오래되면 "확인 못 함"(09 §8.3) */
 export const STALE_DAYS = 7;
@@ -1666,6 +1667,15 @@ export class BankService {
     return this.memoized('ledgerInput', pid, () => this.ledgerInputRun(pid));
   }
 
+  private importRanges(pid: string): Map<string, Array<{ from: string; to: string }>> {
+    const ranges = new Map<string, Array<{ from: string; to: string }>>();
+    for (const r of this.db
+      .prepare('SELECT account_id AS a, range_from AS f, range_to AS t FROM bank_imports WHERE profile_id = ?')
+      .all(pid) as Array<{ a: string; f: string | null; t: string | null }>)
+      if (r.f && r.t) ranges.set(r.a, [...(ranges.get(r.a) ?? []), { from: r.f, to: r.t }]);
+    return ranges;
+  }
+
   private ledgerInputRun(pid: string): ReportInput {
     const m = this.rematch(pid);
     this.backfillLedgerItems(pid);
@@ -1674,15 +1684,11 @@ export class BankService {
     new ReceiptRepo(this.db).confirmPhonePapers(pid, profile?.bizNo ?? null, this.at());
     const today = this.today();
     const accts = this.repo.accounts(pid);
-    const ranges = new Map<string, Array<{ from: string; to: string }>>();
-    for (const r of this.db
-      .prepare('SELECT account_id AS a, range_from AS f, range_to AS t FROM bank_imports WHERE profile_id = ?')
-      .all(pid) as Array<{ a: string; f: string | null; t: string | null }>)
-      if (r.f && r.t) ranges.set(r.a, [...(ranges.get(r.a) ?? []), { from: r.f, to: r.t }]);
+    const ranges = this.importRanges(pid);
     const accounts: CfAccount[] = accts.map((a) => {
       const rs = ranges.get(a.id) ?? [];
       const bal = this.db.prepare('SELECT balance, day FROM bank_txns WHERE account_id = ? AND balance IS NOT NULL ORDER BY day DESC, occurred_at DESC, rowid DESC LIMIT 1').get(a.id) as { balance: number; day: string } | undefined;
-      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: rs.length ? rs.map((r) => r.to).sort().at(-1)! : null, balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
+      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: coverToOf(rs), balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
     });
     const cash = this.cashTxns(pid);
     const arrivedTxns = new Set([...m.arrived.values(), ...m.out.arrived.values()].map((x) => x.txnId));
@@ -1829,11 +1835,11 @@ export class BankService {
    */
   private packRows(pid: string, month: unknown) {
     const { m } = this.reportWindow(month, 1);
-    const input = this.ledgerInput(pid);
+    const ranges = this.importRanges(pid);
     const from = `${m}-01`;
     const to = `${m}-31`;
     const bank = this.repo.accounts(pid).map((acct) => ({
-      bank: acct.bank, last4: acct.last4, coverTo: input.accounts.find((x) => x.id === acct.id)?.coverTo ?? null,
+      bank: acct.bank, last4: acct.last4, coverTo: coverToOf(ranges.get(acct.id) ?? []),
       txns: this.db.prepare('SELECT occurred_at AS at, direction, amount, balance, payer, memo FROM bank_txns WHERE account_id = ? AND day BETWEEN ? AND ? ORDER BY occurred_at, rowid').all(acct.id, from, to) as Array<{ at: string; direction: 'in' | 'out'; amount: number; balance: number | null; payer: string | null; memo: string | null }>,
     }));
     const cashSales = this.db.prepare('SELECT day, amount FROM cash_sales WHERE profile_id = ? AND day BETWEEN ? AND ? ORDER BY day').all(pid, from, to) as Array<{ day: string; amount: number }>;
