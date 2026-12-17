@@ -1,5 +1,3 @@
-export * from './consent.ts';
-export * from './expiry.ts';
 export * from './notification.ts';
 export * from './plan.ts';
 export * from './scheduler.ts';

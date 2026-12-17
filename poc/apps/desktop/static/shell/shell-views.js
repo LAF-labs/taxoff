@@ -167,13 +167,9 @@ export function dday(s, today) {
   if (!s) return null;
   return Math.round((parse(s) - parse(today)) / 86400000);
 }
-export function expiryOf(until, today) {
-  if (!until) return null;
-  const n = dday(until, today);
-  if (n < 0) return { n, text: '만료됐어요', soon: true };
-  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
-  return { n, text: `${dayText(until)}까지`, soon: false };
-}
+export const ISSUE_AGE_DAYS = 30;
+export const ISSUE_AGE_TEXT = '발급한 지 30일이 지났어요';
+export const issuedLongAgo = (doc, today) => doc?.kind === '증명서' && !!doc.issuedOn && -dday(doc.issuedOn, today) >= ISSUE_AGE_DAYS;
 export function agoText(s, today) {
   const n = dday(s, today);
   return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
@@ -194,7 +190,8 @@ export const CHIP = {
 export const chip = (status, label) => h('span', { class: `sx-chip ${CHIP[status][1]}` }, label ?? CHIP[status][0]);
 
 export const verifying = (run) => run.status === 'issuing' && run.steps[6]?.state === 'now';
-export const shownStatus = (run) => (verifying(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
+const settling = (run) => run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+export const shownStatus = (run) => (verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
 
 export function amount(total, supply, tax, note, split = true) {
   if (!num(total)) return null;
@@ -470,7 +467,7 @@ export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ?
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;
   const failed = (st === 'stopped' || st === 'attention') && !run.inDoubt;
-  const doubt = run.inDoubt && st === 'attention';
+  const doubt = run.inDoubt && st === 'attention' && !settling(run);
   const name = st === 'done' ? 'doneCircle' : failed ? 'failCircle' : doubt ? 'warn' : run.amend ? (run.amend.view.icon === 'cancel' ? 'cancel' : 'amend') : 'doc';
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
   return titleWithIcon(name, `${prefix}${runTitle(run)}${st === 'done' && !run.amend ? ' 발급 완료' : ''}${suffix}`, tone);
@@ -766,6 +763,9 @@ export function taskCard(run, act) {
     card.append(line(run.stoppedNote || '중지했어요.', true));
     if (run.browserClosed) card.append(h('div', { class: 'sx-actions' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'restart' })));
     else if (run.redo) card.append(h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'redraft' })));
+  } else if (settling(run)) {
+    card.dataset.inDoubt = '1';
+    fold(card, run, act, '발급됐는지 확인하고 있어요');
   } else if (st === 'attention' && run.inDoubt) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, stepLine(now, false));
@@ -1047,7 +1047,7 @@ export function runPanel(run, act) {
     { class: 'panel-in', 'data-panel-run': run.id },
     h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, runTitle(run)), chip(shownStatus(run)), panelX(act)),
     run.cert ? null : amount(run.total, run.supply, run.tax, run.amend ? null : vatText(run)),
-    st === 'attention' && run.inDoubt ? checkListGuide(run, act) : null,
+    st === 'attention' && run.inDoubt && !settling(run) ? checkListGuide(run, act) : null,
     kv(rows),
     h('div', { class: 'sx-source' }, source),
     h('div', { class: 'sx-panel-sec' }, '실행 단계'),
@@ -1140,8 +1140,6 @@ function checkListGuide(run, act) {
   );
 }
 
-const EXPIRY_TAG = { document: '문서', rule: '추정', user: '확인함' };
-export const expiryTag = (doc) => (doc.vault.needsUser ? '추정' : (EXPIRY_TAG[doc.vault.expirySource] ?? ''));
 
 export function securityBox(st, ops, onOk) {
   const box = h('div', { class: 'sx-note is-attention onb-security', role: 'alert', 'data-security': st.state });

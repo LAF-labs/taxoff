@@ -54,7 +54,6 @@ const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string',
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },
-  expiresOn: { t: 'string', max: 32, nullable: true },
 } as const;
 const ONB_BIZ_MAX = BIZ_FIELD_MAX;
 const ONB_ANSWER = {

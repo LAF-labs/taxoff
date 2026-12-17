@@ -1,6 +1,4 @@
 import type { MissingReport } from '@sax/bundle';
-import { decideSchedules, type ScheduleDecision, type ScheduleRow } from './consent.ts';
-import { computeExpiries, type Expiry, type ExpiryDocInput, type ExpiryOptions, type ValidityRuleRow } from './expiry.ts';
 import { assertSafePayload, TITLE_KEY, type DaemonNotification } from './notification.ts';
 import { addMonths, daysBetween, dayOf, isDate, lastDayOf, MONTH_RE } from './time.ts';
 import { DEFAULT_WINDOW, type RunWindow } from './window.ts';
@@ -8,19 +6,13 @@ import { DEFAULT_WINDOW, type RunWindow } from './window.ts';
 /** 프로필 하나의 데몬 입력. 엔진 읽기 전용 질의로 모은다(main은 DB 키가 없다, D10 §3) */
 export interface ProfileSnapshot {
   profileId: string;
-  documents: readonly ExpiryDocInput[];
-  validityRules: readonly ValidityRuleRow[];
-  schedules: readonly ScheduleRow[];
   settings: {
     reminderDay: number;
     halfYearWithholding: boolean;
-    fiscalYearEndMonth?: number;
-    leadDays?: number;
   };
   bundleSentPeriods: readonly string[];
   missing: MissingReport | null;
   cardFetchedOn: string | null;
-  submitOn?: ExpiryOptions['submitOn'];
 }
 
 export interface PlannedNotification {
@@ -30,8 +22,6 @@ export interface PlannedNotification {
 }
 
 export interface Plan {
-  expiries: Expiry[];
-  schedules: Map<string, ScheduleDecision>;
   notifications: PlannedNotification[];
 }
 
@@ -48,13 +38,6 @@ export function bundlePeriod(today: string, reminderDay: number, halfYear: boole
   return { period: addMonths(month, -1), remindOn, until };
 }
 
-/** remind_days 중 지금 들어간 단계(남은 날 ≤ 단계인 것 중 가장 작은 것). 없으면 null. 지난 서류는 null(판이 보여 준다) */
-export function expiryStage(daysLeft: number, remindDays: readonly number[]): number | null {
-  if (daysLeft < 0) return null;
-  const hit = remindDays.filter((o) => daysLeft <= o);
-  return hit.length ? Math.min(...hit) : null;
-}
-
 function push(out: PlannedNotification[], n: DaemonNotification, window: RunWindow, priority: number) {
   assertSafePayload(n.payload as unknown as Record<string, unknown>);
   out.push({ notification: n, window, priority });
@@ -63,33 +46,8 @@ function push(out: PlannedNotification[], n: DaemonNotification, window: RunWind
 /** 프로필 하나의 오늘 알림 후보 */
 export function planNotifications(s: ProfileSnapshot, today: string): Plan {
   if (!isDate(today)) throw new Error('daemon.invalid_today');
-  const schedules = decideSchedules(s.schedules.filter((r) => r.profileId === s.profileId));
-  const expiries = computeExpiries(s.documents, s.validityRules, { today, leadDays: s.settings.leadDays, fiscalYearEndMonth: s.settings.fiscalYearEndMonth, submitOn: s.submitOn });
   const out: PlannedNotification[] = [];
   const defaultWindow = (): RunWindow => ({ ...DEFAULT_WINDOW, days: [...DEFAULT_WINDOW.days] });
-
-  for (const e of expiries) {
-    if (e.superseded || !e.expiresOn || e.daysLeft === null) continue;
-    const sched = schedules.get(e.docType);
-    if (sched && !sched.notify) continue;
-    const stage = expiryStage(e.daysLeft, e.remindDays);
-    if (stage === null) continue;
-    push(
-      out,
-      {
-        id: `doc.expiring:${e.docId}:${e.expiresOn}:${stage}`,
-        kind: 'doc.expiring',
-        profileId: s.profileId,
-        docId: e.docId,
-        dueOn: e.expiresOn,
-        title: TITLE_KEY['doc.expiring'],
-        payload: { docType: e.docType, daysLeft: e.daysLeft, stage, estimated: e.estimated },
-        target: { to: 'doc', id: e.docId },
-      },
-      sched?.window ?? defaultWindow(),
-      e.daysLeft,
-    );
-  }
 
   const bp = bundlePeriod(today, s.settings.reminderDay, s.settings.halfYearWithholding);
   if (bp && MONTH_RE.test(bp.period)) {
@@ -149,5 +107,5 @@ export function planNotifications(s: ProfileSnapshot, today: string): Plan {
   }
 
   out.sort((a, b) => a.priority - b.priority || a.notification.id.localeCompare(b.notification.id));
-  return { expiries, schedules, notifications: out };
+  return { notifications: out };
 }

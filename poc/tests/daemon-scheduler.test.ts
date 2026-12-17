@@ -37,18 +37,15 @@ class FakeClock {
   }
 }
 
-const doc = (id: string, docType: string, expiresAt: string) => ({ id, docType, displayName: docType, issuedAt: '2026-11-01', expiresAt, meta: null });
 const profile = (o: Partial<ProfileSnapshot> = {}): ProfileSnapshot => ({
   profileId: 'p1',
-  documents: [doc('d1', 'national_tax_cert', '2026-11-30')],
-  validityRules: [],
-  schedules: [],
   settings: { reminderDay: 5, halfYearWithholding: false },
   bundleSentPeriods: ['2026-10'],
   missing: null,
-  cardFetchedOn: '2026-11-02',
+  cardFetchedOn: '2026-10-20',
   ...o,
 });
+const CARD = 'card.stale:p1:2026-10';
 const policy = (expiresAt = '2026-12-31T00:00:00Z', jitter = 0) => ({ expiresAt, daemon: { windowJitterMin: jitter, gapBetweenRunsMin: [5, 15] as [number, number], startupGraceMin: 10, retryAfterMin: 30, autoAllowed: false as const } });
 const snapshot = (o: Partial<DaemonSnapshot> = {}): DaemonSnapshot => ({ policy: policy(), status: { issuedAt: '2026-11-23T00:00:00Z', expiresAt: '2026-11-25T00:00:00Z' }, profiles: [profile()], ...o });
 
@@ -107,8 +104,8 @@ describe('실행 창과 지터', () => {
     const r = rig({ at: '2026-11-23T07:00:00', snap: jitterSnap });
     r.clock.add(11 * MIN);
     let t = await r.s.tick();
-    assert.deepEqual(t.deferred, [{ id: 'doc.expiring:d1:2026-11-30:7', reason: 'window' }]);
-    const fire = fireMinute(DEFAULT_WINDOW, 'doc.expiring:d1:2026-11-30:7', '2026-11-23', 30);
+    assert.deepEqual(t.deferred, [{ id: CARD, reason: 'window' }]);
+    const fire = fireMinute(DEFAULT_WINDOW, CARD, '2026-11-23', 30);
     r.clock.set(`2026-11-23T${String(Math.floor((fire - 1) / 60)).padStart(2, '0')}:${String((fire - 1) % 60).padStart(2, '0')}:00`);
     t = await r.s.tick();
     assert.equal(t.delivered.length, 0);
@@ -129,7 +126,7 @@ describe('기동 유예와 억제', () => {
     assert.equal(t.status, 'ok');
     assert.equal(t.delivered.length, 1);
   });
-  it('같은 알림은 한 번만: 같은 날 다시 틱해도, 다음 날에도 같은 단계는 다시 내지 않는다', async () => {
+  it('같은 알림은 한 번만: 같은 날 다시 틱해도, 다음 날에도 다시 내지 않는다', async () => {
     const r = rig({ at: '2026-11-23T10:00:00' });
     r.clock.add(10 * MIN);
     await r.s.tick();
@@ -137,27 +134,13 @@ describe('기동 유예와 억제', () => {
     await r.s.tick();
     r.clock.set('2026-11-24T10:00:00');
     await r.s.tick();
-    assert.deepEqual(r.out.map((n) => n.id), ['doc.expiring:d1:2026-11-30:7']);
     r.clock.set('2026-11-29T10:00:00');
     await r.s.tick();
-    assert.deepEqual(r.out.map((n) => n.id), ['doc.expiring:d1:2026-11-30:7', 'doc.expiring:d1:2026-11-30:1']);
-  });
-  it('같은 주제(같은 서류)는 하루 1회: 만료일을 고쳐 id가 바뀌어도 그날은 미룬다', async () => {
-    let exp = '2026-11-30';
-    const r = rig({ at: '2026-11-23T10:00:00', snap: () => snapshot({ profiles: [profile({ documents: [doc('d1', 'national_tax_cert', exp)] })] }) });
-    r.clock.add(10 * MIN);
-    await r.s.tick();
-    exp = '2026-11-29';
-    r.s.requestReload();
-    r.clock.add(MIN);
-    const t = await r.s.tick();
-    assert.deepEqual(t.deferred, [{ id: 'doc.expiring:d1:2026-11-29:7', reason: 'subject_today' }]);
-    r.clock.set('2026-11-24T10:00:00');
-    assert.equal((await r.s.tick()).delivered[0]?.id, 'doc.expiring:d1:2026-11-29:7');
+    assert.deepEqual(r.out.map((n) => n.id), [CARD]);
   });
   it('하루 상한: 넘친 알림은 버리지 않고 다음 날 낸다', async () => {
-    const docs = Array.from({ length: 7 }, (_, i) => doc(`d${i}`, `type${i}`, '2026-11-30'));
-    const r = rig({ at: '2026-11-23T10:00:00', snap: () => snapshot({ profiles: [profile({ documents: docs })] }) });
+    const profiles = Array.from({ length: 7 }, (_, i) => profile({ profileId: `p${i}` }));
+    const r = rig({ at: '2026-11-23T10:00:00', snap: () => snapshot({ profiles }) });
     r.clock.add(10 * MIN);
     const t = await r.s.tick();
     assert.equal(t.delivered.length, DAEMON_MAX_NOTIFICATIONS_PER_DAY);
@@ -189,13 +172,13 @@ describe('실패 처리', () => {
     });
     r.clock.add(10 * MIN);
     let t = await r.s.tick();
-    assert.deepEqual(t.failed, [{ id: 'doc.expiring:d1:2026-11-30:7', attempts: 1 }]);
+    assert.deepEqual(t.failed, [{ id: CARD, attempts: 1 }]);
     r.clock.add(29 * MIN);
     t = await r.s.tick();
-    assert.deepEqual(t.deferred, [{ id: 'doc.expiring:d1:2026-11-30:7', reason: 'retry_wait' }]);
+    assert.deepEqual(t.deferred, [{ id: CARD, reason: 'retry_wait' }]);
     r.clock.add(MIN);
     t = await r.s.tick();
-    assert.deepEqual(t.failed, [{ id: 'doc.expiring:d1:2026-11-30:7', attempts: 2 }]);
+    assert.deepEqual(t.failed, [{ id: CARD, attempts: 2 }]);
     r.clock.add(60 * MIN);
     t = await r.s.tick();
     assert.equal(t.deferred[0]?.reason, 'retry_wait');
