@@ -1116,7 +1116,7 @@ export function webNavButtons(t, act) {
   ];
 }
 export function webScreen(t) {
-  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '택스오프 브라우저'), h('span', {}, '홈택스 일을 하면 여기서 열려요'))];
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('span', {}, '아직 열린 탭이 없어요'))];
   if (t.failed) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '열 수 없어요'), h('span', {}, parseUrl(t.url).host))];
   return [];
 }
