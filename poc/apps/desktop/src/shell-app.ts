@@ -46,7 +46,7 @@ import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
-import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
+import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
@@ -845,6 +845,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let reportSync: ReportSync | null = null;
   let screenOpenedEarly = false;
   let bankUnlocks = 0;
+  const unlockWaiters: Array<() => void> = [];
   const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean) =>
     void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
@@ -853,6 +854,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     push: (view) => {
       applySurfaces();
       send({ type: 'lock', lock: view });
+      if (!view.locked) for (const go of unlockWaiters.splice(0)) go();
     },
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
@@ -3194,9 +3196,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     opts.crash.report('pc.renderer.error', err);
   });
 
+  const heldWhileLocked = new Map<string, Promise<unknown>>();
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
-    return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+    if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+    const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
+    const key = JSON.stringify([req?.method, req?.params ?? null]);
+    const held = heldWhileLocked.get(key) ?? (async () => {
+      while (lockHost.locked) await new Promise<void>((go) => unlockWaiters.push(go));
+      heldWhileLocked.delete(key);
+      return dispatchShell(from, SHELL_URL, handlers, req);
+    })();
+    heldWhileLocked.set(key, held);
+    return held;
   });
 
   const startAppUpdater = async (w: UpdateWiring): Promise<UpdateHost | null> => {
@@ -3320,6 +3332,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   })();
   const rehearse = async () => {
     try {
+      if (lockHost.locked) throw new Error('locked');
       if (runs.anyActive()) throw new Error('busy');
       const find = () => cps.find((c) => c.bizNo.replace(/\D/g, '') === REHEARSAL.bizNo);
       if (!find()) {
@@ -3345,6 +3358,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const certRehearse = async (doc: CertDocDef) => {
     try {
+      if (lockHost.locked) throw new Error('locked');
       if (runs.anyActive()) throw new Error('busy');
       const d = runs.createCertDraft(doc.code, certInputsFor(doc, '', kstToday(Date.now())), { rehearsal: true });
       pushBoard();

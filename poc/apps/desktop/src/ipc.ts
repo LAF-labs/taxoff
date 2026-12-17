@@ -193,6 +193,11 @@ export const SHELL_METHODS = {
   ...PACK_SHELL_METHODS,
 } as const satisfies Record<string, MethodSpec>;
 
+export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typeof SHELL_METHODS>([
+  'shell.bootstrap', 'shell.surface', 'update.view', 'account.view', 'account.pass', 'account.wipe',
+  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinGone', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
+]);
+
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
