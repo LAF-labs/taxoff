@@ -13,7 +13,7 @@ export const RELAY = {
   envelopeCtMax: 65_536,
   queueTtlMs: 72 * H,
   failuresPerConnection: 5,
-  authFailuresPerIp: 20,
+  authFailuresPerDevice: 20,
   authFailureWindowMs: 10 * MIN,
   attemptsPerIpMinute: 120,
   roomTtlMs: 120 * S,
