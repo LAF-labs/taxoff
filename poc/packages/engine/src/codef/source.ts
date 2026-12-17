@@ -16,6 +16,7 @@ export const CODEF_SOURCE_CODES: Record<CodefFailure, string> = {
   identity_required: 'source.needs_user',
   withdraw_account_required: 'source.needs_user',
   not_remembered: 'source.not_remembered',
+  vault_locked: 'source.locked',
   banking_kind: 'source.needs_user',
   not_enrolled: 'source.needs_user',
   account_password_required: 'source.needs_user',

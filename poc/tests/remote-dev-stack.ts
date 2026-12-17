@@ -53,7 +53,6 @@ export async function startDevStack(): Promise<DevStack> {
     mail,
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
-    rp: { rpId: 'account.test.invalid', origins: [ORIGIN] },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
@@ -80,9 +79,9 @@ export async function startDevStack(): Promise<DevStack> {
   const client: AccountClient & { calls: string[] } = {
     calls,
     logout: async (s) => void (await call('POST', '/v1/auth/logout', bearer(s))),
-    startPass: async () => (await call('POST', '/v1/pass/start', {}, {})) as never,
+    startPass: async (install) => (await call('POST', '/v1/pass/start', {}, { tag: install })) as never,
     redeemPass: async (passId) => (await call('POST', '/v1/pass/redeem', {}, { passId })) as never,
-    putPassShare: async (auth, sp) => void (await call('PUT', '/v1/unlock-pass/share', await auth('PUT', ORIGIN + '/v1/unlock-pass/share'), { sp })),
+    putPassShare: async (auth, sp, install) => void (await call('PUT', '/v1/unlock-pass/share', await auth('PUT', ORIGIN + '/v1/unlock-pass/share'), { sp, tag: install })),
     deletePassShare: async (auth) => void (await call('DELETE', '/v1/unlock-pass/share', await auth('DELETE', ORIGIN + '/v1/unlock-pass/share'))),
     releasePass: async (auth, x) => (await call('POST', '/v1/unlock-pass/release', await auth('POST', ORIGIN + '/v1/unlock-pass/release'), x)) as never,
     enrollDesktop: async (s, b) => void (await call('POST', '/v1/devices/enroll', bearer(s), { ...b, role: 'desktop' })),
@@ -120,8 +119,8 @@ export function softDesktopKeys(seed = randomBytes(32)): DesktopKeys {
 }
 
 /** 모의 PASS 확인을 끝내고 받은 한 번용 세션 */
-export async function passLogin(svc: AccountService, who: string): Promise<{ session: string; accountId: string }> {
-  const st = await svc.startPass();
+export async function passLogin(svc: AccountService, who: string, install?: string): Promise<{ session: string; accountId: string }> {
+  const st = await svc.startPass(install);
   await svc.passReturn({ txn: st.url.slice(st.url.lastIndexOf('/') + 1), name: who }, 'n'.repeat(22));
   return svc.redeemPass(st.passId);
 }

@@ -485,6 +485,28 @@ async function flow(): Promise<void> {
     return true;
   };
   const cardOf = (reqId: string) => js<{ text: string; type: string | null; value: string | null } | null>(`(() => { const c = document.querySelector('[data-secret-ask="${reqId}"]'); if (!c) return null; const i = c.querySelector('input'); return { text: c.innerText, type: i ? i.type : null, value: i ? i.value : null }; })()`);
+  const fieldWin = () => S.win.getChildWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('vault-field.html') && !w.webContents.isLoading()) ?? null;
+  const fieldValue = async () => (await fieldWin()?.webContents.executeJavaScript(`document.querySelector('input').value`)) as string | undefined;
+  const typeInField = async (text: string) => {
+    await until('vault field', () => !!fieldWin(), 5000);
+    const fw = fieldWin()!;
+    await fw.webContents.executeJavaScript(`document.querySelector('input').focus()`);
+    fw.webContents.insertText(text);
+    await sleep(80);
+  };
+  const realPort = S.host.secretInputPort.bind(S.host);
+  const got: Array<{ method: string; kind: unknown; len: number }> = [];
+  let vaultRefuses = false;
+  S.host.secretInputPort = ((bind: { kind?: unknown }) => {
+    const ch = new MessageChannelMain();
+    ch.port1.on('message', (e: { data: { id: number; method: string; params: { bytes?: Uint8Array } } }) => {
+      if (vaultRefuses) return void ch.port1.postMessage({ t: 'rpc', id: e.data.id, error: 'not_requested' });
+      got.push({ method: e.data.method, kind: bind?.kind, len: e.data.params?.bytes?.length ?? 0 });
+      ch.port1.postMessage({ t: 'rpc', id: e.data.id, result: {} });
+    });
+    ch.port1.start();
+    return ch.port2;
+  }) as typeof S.host.secretInputPort;
   const childBefore = winCount();
   S.host.emit('vault-event', 'secret.needed', { runId: 'run-nope', targetId: 'T0', kind: 'portal_password', scope: 'business' });
   await sleep(100);
@@ -493,49 +515,37 @@ async function flow(): Promise<void> {
   await until('secret ask', () => !!S.secretAsk(), 5000);
   const a1 = S.secretAsk()!;
   S.host.emit('vault-event', 'secret.needed', { runId: id2, targetId: 'T2', kind: 'cert_password', scope: 'business' });
-  await sleep(200);
+  await until('vault field window', () => !!fieldWin(), 5000).catch(() => {});
   const c1 = await cardOf(a1.reqId);
-  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나(가려진 칸), 따로 뜨는 창 없음', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.text.includes('홈택스 비밀번호를 입력해 주세요') && winCount() === childBefore && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
+  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 입력해 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
   await fs.writeFile(path.join(OUT, '18b-secret-card.png'), (await capture(S.win.webContents)).toPNG());
-  const realPort = S.host.secretInputPort.bind(S.host);
-  const got: Array<{ method: string; kind: unknown; len: number }> = [];
-  S.host.secretInputPort = (() => {
-    const ch = new MessageChannelMain();
-    ch.port1.on('message', (e: { data: { id: number; method: string; params: { kind?: unknown; bytes?: Uint8Array } } }) => {
-      got.push({ method: e.data.method, kind: e.data.params?.kind, len: e.data.params?.bytes?.length ?? 0 });
-      ch.port1.postMessage({ t: 'rpc', id: e.data.id, result: {} });
-    });
-    ch.port1.start();
-    return ch.port2;
-  }) as typeof S.host.secretInputPort;
-  await js(`document.querySelector('[data-secret-ask="${a1.reqId}"] input').focus()`);
-  S.win.webContents.insertText('e2e-portal-pw');
+  await typeInField('e2e-portal-pw');
+  const leaked = await js<boolean>(`document.documentElement.outerHTML.includes('e2e-portal-pw') || [...document.querySelectorAll('input')].some((i) => i.value.includes('e2e-portal-pw'))`);
   await winClick(`[data-secret-ask="${a1.reqId}"] button[type=submit]`);
   await until('secret answered', () => got.length === 1 && S.secretAsk()?.reqId !== a1.reqId, 5000).catch(() => {});
   const c1done = await cardOf(a1.reqId);
-  check('비밀 입력 답: 금고 포트로 secret.provide 한 번(값은 포트로만), 넣은 뒤 대화에 흔적이 없다', got.length === 1 && got[0]!.method === 'secret.provide' && got[0]!.kind === 'portal_password' && got[0]!.len === 13 && c1done === null, { got, c1done });
+  check('비밀 입력 답: 금고 칸 창이 금고 포트로 secret.provide 한 번, 본체 화면에는 값이 없고 넣은 뒤 대화에 흔적이 없다', !leaked && got.length === 1 && got[0]!.method === 'secret.provide' && got[0]!.kind === 'portal_password' && got[0]!.len === 13 && c1done === null, { leaked, got, c1done });
   await until('queued secret ask', () => S.secretAsk()?.kind === 'cert_password', 5000).catch(() => {});
   const a2 = S.secretAsk();
   const c2 = a2 ? await cardOf(a2.reqId) : null;
   check('앞 카드가 끝나면 들고 있던 요청(공동인증서 비밀번호)을 이어서 묻는다', !!a2 && a2.kind === 'cert_password' && !!c2 && c2.text.includes('공동인증서 비밀번호') && c2.type === 'password', { a2, c2 });
-  S.host.secretInputPort = (() => {
-    const ch = new MessageChannelMain();
-    ch.port1.on('message', (e: { data: { id: number } }) => ch.port1.postMessage({ t: 'rpc', id: e.data.id, error: 'not_requested' }));
-    ch.port1.start();
-    return ch.port2;
-  }) as typeof S.host.secretInputPort;
+  vaultRefuses = true;
   if (a2) {
-    await js(`document.querySelector('[data-secret-ask="${a2.reqId}"] input').focus()`);
-    S.win.webContents.insertText('1234');
+    await sleep(700);
+    await typeInField('1234');
     await winClick(`[data-secret-ask="${a2.reqId}"] button[type=submit]`);
     await sleep(400);
+    await until('fresh vault field', () => !!fieldWin(), 3000).catch(() => {});
   }
   const c2err = a2 ? await cardOf(a2.reqId) : null;
-  check('금고가 받지 않으면 카드가 남고 "다시 넣어 주세요", 칸은 비어 있다', !!c2err && c2err.text.includes('금고가 받지 않았어요') && c2err.type === 'password' && c2err.value === '' && S.secretAsk()?.reqId === a2?.reqId, c2err);
-  S.host.secretInputPort = realPort;
+  const v2 = await fieldValue();
+  check('금고가 받지 않으면 카드가 남고 "다시 넣어 주세요", 새 금고 칸은 비어 있다', !!c2err && c2err.text.includes('금고가 받지 않았어요') && c2err.type === 'password' && v2 === '' && S.secretAsk()?.reqId === a2?.reqId, { c2err, v2 });
+  vaultRefuses = false;
   if (a2) await winClick(`[data-secret-ask="${a2.reqId}"] [data-act=secret-cancel]`);
   await until('secret ask cancelled', () => S.secretAsk() === null, 3000).catch(() => {});
-  check('[취소]하면 카드가 닫히고 금고에 값을 보내지 않는다', S.secretAsk() === null && got.length === 1);
+  await until('vault field closed', () => !fieldWin(), 3000).catch(() => {});
+  check('[취소]하면 카드와 금고 칸 창이 닫히고 금고에 값을 보내지 않는다', S.secretAsk() === null && !fieldWin() && got.length === 1);
+  S.host.secretInputPort = realPort;
   S.host.emit('vault-event', 'secret_window.refused', { reason: 'google_signin_detected' });
   check('비밀 창 거부(Google 로그인)는 진행 중 카드에 사실 문장으로', (S.runs.get(id2)!.notices ?? []).some((t) => t.includes('Google 계정이 로그인돼 있어')) && S.secretAsk() === null, S.runs.get(id2)!.notices);
   S.host.emit('vault-event', 'secret.needed', { runId: id2, targetId: 'T3', kind: 'portal_password', scope: 'business' });
@@ -694,19 +704,14 @@ async function flow(): Promise<void> {
   await approveOnBar();
   await until('in doubt', () => runStatus(idDoubt) === 'attention', 20_000);
   fx().fixture.knobs.dropIssue = false;
-  const doubt = await js<{ acts: string[]; inDoubt: boolean }>(
-    `(() => { const c = document.querySelector('[data-run="${idDoubt}"]'); return { acts: [...c.querySelectorAll('[data-act]')].map((b) => b.dataset.act), inDoubt: c.dataset.inDoubt === '1' }; })()`,
+  const doubt = await js<{ acts: string[]; inDoubt: boolean; text: string }>(
+    `(() => { const c = document.querySelector('[data-run="${idDoubt}"]'); return { acts: [...c.querySelectorAll('[data-act]')].map((b) => b.dataset.act), inDoubt: c.dataset.inDoubt === '1', text: c.textContent }; })()`,
   );
   const doubtLedger = (await inspect(idDoubt)).ledger;
   check(
-    '발급목록에서 확인하지 못하면 InDoubt 카드: 확인 필요, 진행 기록 외에는 [홈택스에서 직접 확인]뿐(다시 발급 없음), 원장 in_doubt',
-    doubt.inDoubt && doubt.acts.filter((a) => a !== 'steps-toggle').join() === 'check-list' && doubtLedger === 'in_doubt' && fx().fixture.posts() === postsBefore + 1,
+    '발급목록에서 확인하지 못하면 InDoubt 카드: 확인 중, 단추 없음(다시 발급도 직접 확인도 없음), 원장 in_doubt',
+    doubt.inDoubt && doubt.acts.filter((a) => a !== 'steps-toggle').length === 0 && doubt.text.includes('발급됐는지 확인하고 있어요') && doubt.text.includes('확인 중') && doubtLedger === 'in_doubt' && fx().fixture.posts() === postsBefore + 1,
     { doubt, doubtLedger },
-  );
-  await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
-  check(
-    '[홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',
-    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('황토색 확인 카드로만'); })()`), 3000),
   );
   await shot('28b-in-doubt');
 
@@ -715,6 +720,11 @@ async function flow(): Promise<void> {
   S.host.emit('attest', attestReq);
   const attestNote = () => js<string | null>(`document.querySelector('[data-run="${idDoubt}"] [data-attest]')?.dataset.attest ?? null`);
   await until('attest ready', async () => (await attestNote()) === 'ready', 3000);
+  await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
+  check(
+    '증언 요청이 오면 [홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',
+    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('황토색 확인 카드로만'); })()`), 3000),
+  );
   await sleep(300);
   check('증언 요청은 무장만 한다: 카드를 실제로 열기 전에는 바가 뜨지 않는다(패널이 열려 있어도 실제 입력 없이 연 것)', !S.bar.snapshot().visible && (await attestNote()) === 'ready');
   const openCheck = async () => {

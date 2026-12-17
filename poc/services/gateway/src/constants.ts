@@ -13,6 +13,7 @@ export const GATEWAY = {
   l2PerMinute: 10,
   agentPerMinute: 40,
   monthlyTokensDefault: 3_000_000,
+  dailySpendMicroUsd: 20_000_000,
   hardCapMultiplier: 2,
   safetyAfterCapPerMinute: 6,
   providerRetries: 2,

@@ -405,18 +405,20 @@ export class PhoneLink {
     const key = b64(pub);
     if (rec.px?.pub === key && rec.px.hw === body.hw) return done('enrolled');
     const now = this.#now();
-    if (!rec.pxOff) {
-      this.#log('main.phone_px', { result: rec.px ? 'replaced' : 'new' });
+    if (!rec.pxOff && !rec.px) {
+      this.#log('main.phone_px', { result: 'new' });
       const next = { ...rec, px: { pub: key, hw: body.hw, enrolledAt: now, via: 'auto' as const } };
       delete next.pxPending;
       await this.#replace(rec, next);
       this.#o.onChange?.();
       return done('enrolled');
     }
-    if (rec.pxPending?.pub !== key || rec.pxPending.hw !== body.hw) {
-      await this.#persist(rec, { pxPending: { pub: key, hw: body.hw, askedAt: now } });
-      this.#o.onChange?.();
-    }
+    if (rec.pxOff && rec.pxPending?.pub === key && rec.pxPending.hw === body.hw) return done('needs_pc');
+    if (rec.px) this.#log('main.phone_px', { result: 'changed' });
+    const next: PhoneRecord = { ...rec, pxOff: true, pxPending: { pub: key, hw: body.hw, askedAt: now } };
+    delete next.px;
+    await this.#replace(rec, next);
+    this.#o.onChange?.();
     return done('needs_pc');
   }
 

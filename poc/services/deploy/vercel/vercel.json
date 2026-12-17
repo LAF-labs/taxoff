@@ -15,7 +15,7 @@
       "maxDuration": 60
     },
     "api/registry.js": {
-      "maxDuration": 30,
+      "maxDuration": 60,
       "excludeFiles": "poc/node_modules/.pnpm/better-sqlite3-multiple-ciphers@*/node_modules/better-sqlite3-multiple-ciphers/{prebuilds,build}/**"
     },
     "api/registry-cron.js": {
@@ -35,10 +35,6 @@
     {
       "source": "/v1/device-tokens",
       "destination": "/api/sax?__p=/v1/device-tokens"
-    },
-    {
-      "source": "/v1/passkeys",
-      "destination": "/api/sax?__p=/v1/passkeys"
     },
     {
       "source": "/v1/devices",
@@ -65,20 +61,12 @@
       "destination": "/api/sax?__p=/v1/auth/:path*"
     },
     {
-      "source": "/v1/oauth/:path*",
-      "destination": "/api/sax?__p=/v1/oauth/:path*"
-    },
-    {
       "source": "/v1/account/:path*",
       "destination": "/api/sax?__p=/v1/account/:path*"
     },
     {
       "source": "/v1/billing/:path*",
       "destination": "/api/sax?__p=/v1/billing/:path*"
-    },
-    {
-      "source": "/v1/passkeys/:path*",
-      "destination": "/api/sax?__p=/v1/passkeys/:path*"
     },
     {
       "source": "/v1/devices/:path*",

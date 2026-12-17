@@ -22,6 +22,8 @@ describe('IPC 채널 이름(한곳에 정의, preload는 글자 그대로)', () 
     const shellPreload = read('apps/desktop/static/preload-shell.cjs');
     assert.ok(shellPreload.includes(`ipcRenderer.invoke('${IPC.call}'`) && shellPreload.includes(`ipcRenderer.on('${IPC.event}'`));
     assert.ok(read('apps/desktop/static/preload-secret.cjs').includes(`ipcRenderer.once('${IPC.secretPort}'`));
+    const field = read('apps/desktop/static/preload-vault-field.cjs');
+    assert.ok(field.includes(`ipcRenderer.once('${IPC.secretPort}'`) && field.includes(`ipcRenderer.on('${IPC.vaultField}'`) && field.includes(`ipcRenderer.send('${IPC.vaultField}'`));
     assert.ok(read('apps/desktop/static/preload-docparse.cjs').includes(`ipcRenderer.once('${IPC.docparsePort}'`));
     assert.ok(read('apps/desktop/src/docparse.ts').includes(`postMessage('${IPC.docparsePort}'`));
     assert.ok(read('apps/desktop/src/secret-window.ts').includes('postMessage(IPC.secretPort'));
@@ -36,7 +38,7 @@ describe('IPC 채널 이름(한곳에 정의, preload는 글자 그대로)', () 
       assert.ok(!/exposeInMainWorld\([^)]*ipcRenderer\s*[,)]/.test(src), `${p}: ipcRenderer 그대로 노출`);
       assert.ok(!src.includes('ipcRenderer.send(') && !src.includes('sendSync'), p);
     }
-    for (const p of ['apps/desktop/static/preload-secret.cjs', 'apps/desktop/static/preload-docparse.cjs']) assert.ok(!read(p).includes('contextBridge'), p);
+    for (const p of ['apps/desktop/static/preload-secret.cjs', 'apps/desktop/static/preload-vault-field.cjs', 'apps/desktop/static/preload-docparse.cjs']) assert.ok(!read(p).includes('contextBridge'), p);
   });
 });
 
@@ -84,7 +86,7 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
       ['docs.import', { pick: true }],
       ['docs.import', { pickId: 'p1', password: 'pw' }],
       ['docs.importCancel', { pickId: 'p1' }],
-      ['docs.update', { id: 'd1', patch: { expiresOn: null }, seen: { docType: 'other', issuedOn: null, expiresOn: null } }],
+      ['docs.update', { id: 'd1', patch: { issuedOn: null }, seen: { docType: 'other', issuedOn: null } }],
       ['docs.update', { id: 'd1', patch: {}, seen: undefined }],
       ['clipboard.copy', { text: '123-45-67890' }],
     ];
@@ -113,7 +115,24 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
     const src = read('apps/desktop/src/shell-app.ts');
     const answer = src.slice(src.indexOf('const answerSecret = async'), src.indexOf('const answerSecret = async') + 1600);
     assert.match(answer, /if \(!ask \|\| p\.reqId !== ask\.reqId\) throw new Error\('not_requested'\)/);
-    assert.match(answer, /vaultSecretSend\(ask\.bind, 'secret\.provide'/);
+    assert.match(answer, /await takeField\(`ask:\$\{ask\.reqId\}`\)/);
+  });
+
+  it('본체 렌더러에서 오는 요청에는 비밀번호 값을 싣는 칸이 없다: 공동인증서·홈택스 비밀번호는 금고 칸 창이 금고 포트로만 보낸다(ADR-061 결정 9)', () => {
+    const carried: string[] = [];
+    const walk = (method: string, fields: Record<string, { t: string; fields?: Record<string, never> }>, at = '') => {
+      for (const [k, f] of Object.entries(fields)) {
+        if (f.t === 'string' && /value|password|passwd|pin|secret/i.test(k)) carried.push(`${method}.${at}${k}`);
+        if (f.t === 'object' && f.fields) walk(method, f.fields, `${at}${k}.`);
+      }
+    };
+    for (const [m, spec] of Object.entries(SHELL_METHODS)) walk(m, spec as never);
+    assert.deepEqual(carried.sort(), ['amend.preview.value', 'amend.update.value', 'bulk.read.mapping', 'cert.update.value', 'docs.import.password']);
+    for (const [m, params] of [['secret.answer', { reqId: 'r1', value: 'pw' }], ['certMemory.save', { value: 'pw' }], ['onboarding.findBiz', { certId: 'c1', value: 'pw' }], ['bank.reportCertUse', { value: 'pw' }]] as const) {
+      assert.equal(code(() => parseRendererRequest(SHELL_METHODS, { method: m, params })), 'bad_request', m);
+    }
+    const renderer = ['shell.js', 'shell-onboarding.js', 'shell-report.js'].map((f) => read(`apps/desktop/static/shell/${f}`)).join('\n');
+    assert.deepEqual([...renderer.matchAll(/secretInput\(\{ label: '([^']+)'/g)].map((x) => x[1]), ['PDF 열기 암호']);
   });
 
   it('사용자 동작 명령은 처리기가 그 시간으로 needGesture를 부른다(ADR-027 결정 8)', () => {

@@ -2,11 +2,7 @@ const H = 3600_000;
 const D = 24 * H;
 
 export const ACCOUNT = {
-  authAttemptsPerIpHour: 60,
   sessionTtlMs: H,
-  refreshTtlMs: 30 * D,
-  oauthCodeTtlMs: 60_000,
-  webauthnChallengeTtlMs: 5 * 60_000,
   deleteGraceDays: 7,
 } as const;
 
@@ -38,6 +34,7 @@ export const PASS = {
   /** PC를 기기 목록에 넣는 세션은 방금 PASS로 받은 것만(결정 4) */
   enrollFreshMs: 10 * 60_000,
   startsPerIpHour: 20,
+  returnsPerIpHour: 40,
   redeemsPerIpHour: 8000,
   sharePutsPerDeviceHour: 30,
   unlocksPerDeviceHour: 5,
@@ -49,11 +46,18 @@ export const ISSUE_LOCK = {
   callsPerDeviceHour: 1200,
 } as const;
 
-/** 세금계산서 PDF 메일(대표 결정 2026-11-24). PDF는 보내는 동안만 메모리에 있고 저장하지 않는다. */
+/**
+ * 세금계산서 PDF 메일(대표 결정 2026-11-24). PDF는 보내는 동안만 메모리에 있고 저장하지 않는다.
+ * PDF 상한은 품목 16줄·모든 칸을 서로 다른 한글로 채운 양식(재어 보니 약 314KB)보다 넉넉하게 잡는다.
+ * 구독하지 않은 계정은 하루 상한이 낮다. 거래처는 홈택스가 보내는 발급 메일을 따로 받는다.
+ */
 export const INVOICE_MAIL = {
-  pdfMaxBytes: 1024 * 1024,
-  bodyMaxBytes: 1_500_000,
+  pdfMaxBytes: 512 * 1024,
+  bodyMaxBytes: 720_000,
   perAccountDay: 300,
+  perUnpaidAccountDay: 50,
+  perApprovalDay: 5,
+  allAccountsDay: 3000,
   perDeviceHour: 120,
 } as const;
 

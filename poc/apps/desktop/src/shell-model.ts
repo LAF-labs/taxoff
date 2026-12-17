@@ -72,16 +72,15 @@ export interface Doc {
   issuedOn: string | null;
   /** 앱이 발급한 서류의 발급 시각(HH:MM, 이 PC 시간). 문서함 발급일을 분까지 보인다(대표 11-24). */
   issuedAt?: string;
-  expiresOn: string | null;
   source: '앱이 발급' | '직접 발급' | '직접 추가';
   noFile?: boolean;
+  deleted?: boolean;
   purpose?: string;
   runId?: string;
   vault?: {
-    expirySource: 'document' | 'rule' | 'user' | null;
     needsUser: boolean;
     reasons: string[];
-    suggested: { issuedOn?: string; validUntil?: string };
+    suggested: { issuedOn?: string };
     docType: 'national_tax_cert' | 'biz_registration_cert' | 'other';
     textSource: 'text' | 'ocr' | 'scan';
     docNo: string | null;

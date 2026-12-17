@@ -1,28 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { BundleCatalog } from '@sax/model';
-import { HttpDeviceDirectory, InternalClient, Logger, TokenVerifier, createServer, ed25519Private, fromB64, key32, listen, migrate, openFromEnv, LIMITS_MIGRATIONS_DIR, sqlLimits, type DeviceDirectory } from '@sax/svc-shared';
+import { HttpDeviceDirectory, Logger, TokenVerifier, createServer, ed25519Private, fromB64, key32, listen, migrate, openFromEnv, LIMITS_MIGRATIONS_DIR, sqlLimits, type DeviceDirectory } from '@sax/svc-shared';
 import { gatewayRouter } from './app.ts';
 import { codefFromEnv, type CodefTokenSource } from './codef.ts';
 import { LIMIT_PRICES, WEEKLY, ZERO_PRICES, type Prices } from './constants.ts';
 import { MockNtsSource, OdcloudNtsSource, type BizStatusSource } from './nts.ts';
 import { AnthropicProvider, GenerationSplitProvider, MockProvider, OpenAICompatProvider, OpenRouterProvider, SplitProvider, UpstageSystemOneStub, parseAgentPrivacy, parseOpenRouterRouting, type ModelProvider } from './providers.ts';
-import { GatewayService, type DeviceSuspender } from './service.ts';
+import { GatewayService } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
-
-/**
- * 계정 서비스의 내부 자동 정지 API(다른 호스트일 때만 서명 HTTP. 같은 배포 안이면 함수로 부른다). 응답이 늦으면 `timeoutMs`에서 끊고 실패로 본다(다음 위반에서 다시 시도).
- * 200 `{suspended:false}`는 이미 활성이 아닌 기기(정지·폐기됨)라서 더 할 일이 없으므로 성공으로 본다.
- */
-export function httpSuspender(base: string, key: Buffer, fetchFn: typeof fetch = fetch, timeoutMs = 5000): DeviceSuspender {
-  const c = new InternalClient({ base, key, fetchFn, timeoutMs });
-  return {
-    async suspend(deviceId) {
-      const res = await c.request('POST', `/internal/v1/devices/${encodeURIComponent(deviceId)}/auto-suspend`);
-      if (res.status !== 200) throw new Error('suspend_failed');
-    },
-  };
-}
 
 function fail(name: string): never {
   throw new Error(`config_${name}`);
@@ -116,7 +102,6 @@ export interface GatewayBuildDeps {
   nts?: BizStatusSource;
   codef?: CodefTokenSource | null;
   directory?: DeviceDirectory;
-  suspender?: DeviceSuspender;
 }
 
 /** 조립(라우터·서비스·정리). 상시 서버와 함수 진입점(`@sax/svc-cloud`)이 같은 것을 쓴다. 함수는 DDL을 하지 않는다(migrate: false). */
@@ -143,6 +128,7 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     scopeKey: key32(env.RUN_SCOPE_KEY, 'RUN_SCOPE_KEY'),
     models: { decide: env.MODEL_DECIDE ?? fail('MODEL_DECIDE'), ...generationModels(env), ...(env.MODEL_DECISION ? { decision: env.MODEL_DECISION } : {}) },
     monthlyTokens: env.GW_MONTHLY_TOKENS === undefined ? undefined : positiveInt(env.GW_MONTHLY_TOKENS, 'GW_MONTHLY_TOKENS'),
+    dailySpendMicroUsd: env.GW_DAILY_SPEND_USD === undefined ? undefined : positiveInt(env.GW_DAILY_SPEND_USD, 'GW_DAILY_SPEND_USD') * 1_000_000,
     weekly: {
       krw: env.GW_WEEKLY_KRW === undefined ? WEEKLY.krw : positiveInt(env.GW_WEEKLY_KRW, 'GW_WEEKLY_KRW'),
       krwPerUsd: env.GW_KRW_PER_USD === undefined ? WEEKLY.krwPerUsd : positiveInt(env.GW_KRW_PER_USD, 'GW_KRW_PER_USD'),
@@ -150,7 +136,6 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     limitPrices: env.GW_LIMIT_PRICES_JSON ? { ...LIMIT_PRICES, ...(JSON.parse(env.GW_LIMIT_PRICES_JSON) as Partial<Prices>) } : LIMIT_PRICES,
     prices,
     nts,
-    suspender: deps.suspender ?? httpSuspender(remote().base, remote().key),
     limits: sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY')),
   });
   const directory = deps.directory ?? new HttpDeviceDirectory(remote());

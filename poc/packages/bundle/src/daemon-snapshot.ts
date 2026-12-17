@@ -1,4 +1,4 @@
-import { daemonProfileInputs, DocumentRepo, ProfileRepo, type ColumnCipher, type DaemonProfileInputs, type Db, type DocumentRow } from '@sax/db';
+import { daemonProfileInputs, ProfileRepo, type ColumnCipher, type DaemonProfileInputs, type Db } from '@sax/db';
 import { missingReport, type MissingReport } from './month.ts';
 
 /** 엔진이 가진 마지막 유효 정책에서 데몬이 쓰는 칸(@sax/engine core Policy의 expiresAt·daemon) */
@@ -18,12 +18,8 @@ export interface DaemonSnapshotSources<P extends SnapshotPolicyLike = SnapshotPo
   status: () => S | null;
 }
 
-/** 서류는 데몬 만료 계산이 쓰는 칸만 낸다(@sax/daemon ExpiryDocInput). 보관함 경로·해시는 내지 않는다 */
-export type SnapshotDocument = Pick<DocumentRow, 'id' | 'docType' | 'displayName' | 'issuedAt' | 'expiresAt' | 'meta'>;
-
 /** @sax/daemon ProfileSnapshot과 같은 모양 */
 export interface ProfileSnapshotRow extends DaemonProfileInputs {
-  documents: SnapshotDocument[];
   missing: MissingReport | null;
 }
 
@@ -75,7 +71,6 @@ export function daemonSnapshot<P extends SnapshotPolicyLike, S extends SnapshotS
   const today = kstToday(opts.now);
   const p = src.policy();
   const s = src.status();
-  const docs = new DocumentRepo(db).list();
   const profiles = new ProfileRepo(db).list().map((prof): ProfileSnapshotRow => {
     const inputs = daemonProfileInputs(db, prof.id);
     const period = bundleReminderPeriod(today, inputs.settings.reminderDay, inputs.settings.halfYearWithholding);
@@ -89,9 +84,6 @@ export function daemonSnapshot<P extends SnapshotPolicyLike, S extends SnapshotS
     }
     return {
       ...inputs,
-      documents: docs
-        .filter((d) => d.profileId === prof.id)
-        .map((d) => ({ id: d.id, docType: d.docType, displayName: d.displayName, issuedAt: d.issuedAt, expiresAt: d.expiresAt, meta: d.meta })),
       missing,
     };
   });

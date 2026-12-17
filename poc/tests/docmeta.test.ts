@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { formatBizNo, syntheticBizNo } from '@sax/db';
-import { addDays, daysLeft, decideExpiry, extractDocMeta, kstToday, l0ShadowPick, validateDocMeta, validityCandidate, worthOcr, type DocMetaExtract } from '@sax/engine';
+import { extractDocMeta, kstToday, l0ShadowPick, validateDocMeta, worthOcr } from '@sax/engine';
 import { assessTextLayer, cleanForOcr, itemsToLines, tidyText } from '@sax/docparse/sandbox';
 
 const BIZ = syntheticBizNo(7);
@@ -117,9 +117,6 @@ describe('메타 추출: 납세증명서(국세)', () => {
     const m = extractDocMeta(noRow.replace('증명합니다', '증멍합니다'));
     assert.equal(m.issuedOn.value, '2026-11-01');
     assert.deepEqual(m.uncertain, ['issuedOn']);
-    const d = decideExpiry(m, '2026-11-10');
-    assert.equal(d.needsUser, true);
-    assert.ok(d.reasons.includes('issued_on_uncertain'));
     const labelled = extractDocMeta(noRow.replace('증명합니다', '증멍합니다').replace('\n2026년 11월 1일', '\n발급일 2026년 11월 1일'));
     assert.deepEqual([labelled.issuedOn.value, labelled.uncertain], ['2026-11-01', []], "'발급일' 라벨이 있으면 확실");
   });
@@ -208,47 +205,12 @@ describe('doc_meta_check_v1 후보와 L0 규칙(그림자 판정)', () => {
   });
 });
 
-describe('만료 규칙(D07 §3)', () => {
-  const TODAY = '2026-11-10';
-  const meta = (o: Partial<Record<'issued' | 'valid', string | null>> & { docType?: DocMetaExtract['docType'] } = {}): DocMetaExtract => {
-    const m = extractDocMeta(taxText());
-    const f = (v: string | null | undefined, keep: DocMetaExtract['issuedOn']) => (v === undefined ? keep : v === null ? { value: null, reason: 'not_found' as const } : { value: v, reason: null });
-    return { ...m, docType: o.docType === undefined ? m.docType : o.docType, issuedOn: f(o.issued, m.issuedOn), validUntil: f(o.valid, m.validUntil) };
-  };
-
-  it('납세증명서: 문서의 유효기간이 발급일~발급일+30일이면 그대로(출처 문서)', () => {
-    for (const valid of ['2026-11-01', '2026-11-30', '2026-12-01', '2026-11-13']) {
-      assert.deepEqual(decideExpiry(meta({ valid }), TODAY), { expiresOn: valid, source: 'document', needsUser: false, reasons: [] }, valid);
-    }
-  });
-
-  it('납세증명서: 범위 밖·못 읽음이면 규칙표(발급일 포함 30일)로 추정하고 확인을 요구한다', () => {
-    for (const [valid, reason] of [['2026-12-02', 'valid_until_out_of_range'], ['2026-10-31', 'valid_until_out_of_range'], [null, 'valid_until_not_found']] as const) {
-      const d = decideExpiry(meta({ valid }), TODAY);
-      assert.deepEqual(d, { expiresOn: '2026-11-30', source: 'rule', needsUser: true, reasons: [reason] }, String(valid));
-    }
-  });
-
-  it('납세증명서: 유효기간을 정하지 못했으면 규칙보다 이른 문서 후보를 쓴다(짧은 쪽, 확인 필요). 발급일 앞·규칙보다 늦은 후보는 쓰지 않는다', () => {
-    const amb = (suggested: string) => ({ ...meta(), validUntil: { value: null, reason: 'ambiguous' as const, suggested } });
-    assert.deepEqual(decideExpiry(amb('2026-11-20'), TODAY), { expiresOn: '2026-11-20', source: 'document', needsUser: true, reasons: ['valid_until_ambiguous'] });
-    for (const late of ['2026-11-30', '2026-12-01', '2026-10-31']) assert.deepEqual(decideExpiry(amb(late), TODAY), { expiresOn: '2026-11-30', source: 'rule', needsUser: true, reasons: ['valid_until_ambiguous'] }, late);
-    const opts = { ...meta(), validUntil: { value: null, reason: 'ambiguous' as const, suggested: '2026-10-20', options: ['2026-10-20', '2026-11-25'] } };
-    assert.equal(decideExpiry(opts, TODAY).expiresOn, '2026-11-25');
-    const far = { value: null, reason: 'ambiguous' as const, suggested: '2026-10-20', options: ['2026-10-20', '2026-12-31'] };
-    assert.deepEqual([validityCandidate(far, '2026-11-01'), validityCandidate(opts.validUntil, '2026-11-01'), validityCandidate(far, null)], [undefined, '2026-11-25', '2026-10-20']);
-    assert.equal(validityCandidate({ value: null, reason: 'ambiguous', suggested: '2026-12-02' }, '2026-11-01'), undefined, '하나뿐인 후보도 상한(12-01)을 넘으면 내지 않는다');
+describe('유효기간 후보·OCR 다시 읽기·한국 날짜', () => {
+  it('유효기간 줄이 둘이면 정하지 않고 후보 전부를 준다', () => {
     const m = extractDocMeta(taxText().replace('유효기간 2026년 11월 30일', '유효기간 2026년 11월 30일\n유효기간 2026년 10월 20일'));
     assert.deepEqual([m.validUntil.reason, m.validUntil.suggested, m.validUntil.options], ['ambiguous', '2026-10-20', ['2026-10-20', '2026-11-30']]);
     assert.equal(validateDocMeta(m), m, '후보 전부는 스키마를 통과한다');
     assert.equal(validateDocMeta({ ...m, validUntil: { value: '2026-11-30', reason: null, options: ['2026-10-20', '2026-11-30'] } }), null, '값이 있으면 후보가 없다');
-  });
-
-  it('사업자등록증명: 발급일 포함 90일 추정, 사용자 조정 일수 우선. 납세증명서 추정은 조정해도 법정 30일을 넘지 않는다', () => {
-    const m = extractDocMeta(bizText());
-    assert.deepEqual(decideExpiry(m, TODAY), { expiresOn: addDays('2026-10-06', 89), source: 'rule', needsUser: false, reasons: [] });
-    assert.equal(decideExpiry(m, TODAY, 30).expiresOn, '2026-11-04');
-    assert.equal(decideExpiry(meta({ valid: null }), TODAY, 60).expiresOn, '2026-11-30');
   });
 
   it('OCR 다시 읽기 대상: 종류를 정했는데 발급일을 못 찾음, 또는 종류를 못 알아본 짧은 글·증명서 단서가 있는 글', () => {
@@ -259,16 +221,9 @@ describe('만료 규칙(D07 §3)', () => {
     assert.equal(worthOcr(extractDocMeta('지방세 납세증명서\n가나구청장'), '지방세 납세증명서'), false, '알아본 지원 밖 서류');
   });
 
-  it('발급일이 없거나 오늘보다 뒤면 확인 필요. 종류를 모르면 만료일 없음', () => {
-    assert.deepEqual(decideExpiry(meta({ issued: null }), TODAY), { expiresOn: '2026-11-30', source: 'document', needsUser: true, reasons: ['issued_on_not_found'] });
-    assert.equal(decideExpiry(meta({ issued: '2026-11-11', valid: '2026-11-20' }), TODAY).needsUser, true);
-    assert.deepEqual(decideExpiry(meta({ docType: null }), TODAY), { expiresOn: null, source: null, needsUser: true, reasons: ['doc_type_unknown'] });
-  });
-
-  it('남은 날은 한국 시간 달력 기준(당일 0, 지나면 음수)', () => {
+  it('오늘은 한국 시간 달력 기준', () => {
     assert.equal(kstToday(new Date('2026-11-01T14:59:59Z')), '2026-11-01');
     assert.equal(kstToday(new Date('2026-11-01T15:00:00Z')), '2026-11-02');
-    assert.deepEqual([daysLeft('2026-11-30', '2026-11-01'), daysLeft('2026-11-01', '2026-11-01'), daysLeft('2026-10-31', '2026-11-01')], [29, 0, -1]);
   });
 
   it('입력 길이에 비례하는 시간으로 끝난다(라벨·날짜를 반복해 채운 1MB 텍스트)', () => {

@@ -3,7 +3,7 @@
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
 import { atText, bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
-import { field, fieldError, secretInput, selectInput, textInput } from './fields.js';
+import { field, fieldError, selectInput, textInput, vaultSecret } from './fields.js';
 import { actions, listModal, modal, pickModal } from './shell-ui.js';
 import { simpleApp, simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 
@@ -236,7 +236,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
   const stopSync = () => call('bank.reportStop', {}).catch(() => toast('멈추지 못했어요. 다시 눌러 주세요.'));
 
   function openCert(kind, reqId = null) {
-    s.cert = { kind, reqId, info: null, pick: null, busy: false, node: null, key: '', input: secretInput({ label: '공동인증서 비밀번호', 'data-focus': '' }) };
+    s.cert = { kind, reqId, info: null, pick: null, busy: false, node: null, key: '', input: vaultSecret({ ask: reqId, onEnter: () => void certSubmit(), 'data-focus': '' }) };
     rerender();
     void loadCert();
   }
@@ -256,21 +256,19 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
   }
   async function certSubmit() {
     const c = s.cert;
-    const value = c.input.value;
-    if (!value) return fieldError(c.input, '공동인증서 비밀번호를 넣어 주세요.');
+    if (!c || c.busy) return;
     c.busy = true;
     certBusy(c);
     try {
-      if (c.reqId) await call('secret.answer', { reqId: c.reqId, value });
-      else await call('bank.reportCertUse', c.kind === 'expired' ? { certId: c.pick, value } : { value });
-      c.input.value = '';
+      if (c.reqId) await call('secret.answer', { reqId: c.reqId });
+      else await call('bank.reportCertUse', c.kind === 'expired' ? { certId: c.pick } : {});
       if (s.cert === c) s.cert = null;
       rerender();
       if (!c.reqId) void syncNow();
-    } catch {
+    } catch (e) {
       c.busy = false;
       certBusy(c);
-      fieldError(c.input, '저장하지 못했어요. 다시 넣어 주세요.');
+      fieldError(c.input, errText(e) === 'empty' ? '공동인증서 비밀번호를 넣어 주세요.' : '저장하지 못했어요. 다시 넣어 주세요.');
       c.input.focus();
     }
   }
@@ -278,7 +276,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     const c = s.cert;
     if (!c || c.busy) return;
     s.cert = null;
-    c.input.value = '';
     if (c.reqId) {
       s.certCancelled = true;
       void call('secret.answer', { reqId: c.reqId, cancel: true }).catch(() => {});
@@ -299,7 +296,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     if (c.node && c.key === key) return c.node;
     const cancel = btn('취소', certCancel, 'sx-btn-lg', { 'data-act': 'report-cert-cancel' });
     const pw = () => field({ label: '공동인증서 비밀번호', input: c.input, error: c.kind === 'wrong' ? CERT_WRONG : null });
-    c.input.onkeydown = (e) => e.key === 'Enter' && void certSubmit();
     let body;
     let primary;
     if (c.kind !== 'expired') {

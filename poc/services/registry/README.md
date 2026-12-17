@@ -8,10 +8,11 @@
 
 ## 저장 ↔ D09 §1.1 "레지스트리"
 
-- **DB 테이블**은 투명성 로그 둘뿐이다(`migrations/001_log.sql`).
+- **DB 테이블**은 투명성 로그 둘(`migrations/001_log.sql`)과 경로별 기준선 하나(`migrations/002_log_docs.sql`)다.
   - `log_entries(idx, entry, leaf_hash)`: 공개 경로·다이제스트·시각
   - `log_meta(tree_size, head)`
-  - 둘 다 공개 정보이고 계정·기기·IP는 없다.
+  - `log_docs(path, idx, doc)`: 경로마다 마지막으로 로그에 올린 공개 문서 원문. 재서명과 게시 관문의 롤백 기준선이고, 버킷 파일이 이와 다르면 cron이 되돌린다(ADR-043 결정 8). 패키지는 넣지 않는다.
+  - 셋 다 공개 정보이고 계정·기기·IP는 없다.
   - 운영은 PostgreSQL(`DATABASE_URL`)이다. 서버리스는 로컬 디스크가 남지 않기 때문이다.
   - append는 `log_meta` 행 잠금(`FOR UPDATE`) 트랜잭션에서 하나씩 한다. 인스턴스가 여럿이어도 순번이 겹치거나 빠지지 않는다(순번은 PRIMARY KEY).
   - Phase 1 규모라 증명은 요청마다 잎 해시 전체에서 계산한다.

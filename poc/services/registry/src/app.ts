@@ -1,4 +1,4 @@
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import { canonicalizable } from '@sax/engine/core';
 import { Router, fail, fromB64, json, safeEqual, sha256hex, type Ctx, type Reply } from '@sax/svc-shared';
 import type { LogKind, TransparencyLog } from './log.ts';
@@ -33,6 +33,7 @@ export interface RegistryAppOpts {
   onEvent?: (e: string) => void;
   log?: TransparencyLog;
   stamper?: { keyId: string; key: KeyObject };
+  fetchFn?: typeof fetch;
 }
 
 const POLL = 'public, max-age=60';
@@ -40,13 +41,24 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 const PACKAGE_FILE = /^([a-z0-9]+(?:\.[a-z0-9_-]+)+)@(\d+\.\d+\.\d+)\.sxp$/;
 const POLICY_FILE = /^(\d{4}\.\d{2}(?:\.\d+)?)\.json$/;
+const INSTALLER_URL = /^https:\/\/[a-z0-9-]{1,63}\.public\.blob\.vercel-storage\.com\//;
+const INSTALLER_RECHECK_MS = 5 * 60_000;
+const INSTALLER_FETCH_MS = 50_000;
 
 export function registryRouter(o: RegistryAppOpts): Router {
   const r = new Router();
   const { store } = o;
 
+  const baseline = async (key: string): Promise<Buffer | null> => {
+    const bucket = await store.get(key);
+    if (!o.log) return bucket;
+    const b = await o.log.baseline(key, bucket);
+    if (b !== 'mismatch') return b?.bytes ?? null;
+    o.onEvent?.('registry.baseline_mismatch');
+    return bucket;
+  };
   const readJson = async <T>(key: string): Promise<T | null> => {
-    const b = await store.get(key);
+    const b = await baseline(key);
     return b ? (JSON.parse(b.toString('utf8')) as T) : null;
   };
   const revokedSet = async (): Promise<Set<string>> => new Set((await readJson<RevokedKeys>('registry/revoked_keys.json'))?.revoked.map((x) => x.keyId) ?? []);
@@ -58,11 +70,11 @@ export function registryRouter(o: RegistryAppOpts): Router {
     if (!(CHANNELS as readonly string[]).includes(c)) fail('registry.not_found');
     return c as Channel;
   };
-  const publish = async (kind: LogKind, key: string, bytes: Buffer) => {
-    if (o.log) await o.log.append({ kind, path: key, sha256: sha256hex(bytes) });
-    await store.put(key, bytes);
+  const putText = async (kind: LogKind, key: string, text: string) => {
+    if (o.log) await o.log.appendDoc(kind, key, text);
+    await store.put(key, Buffer.from(text, 'utf8'));
   };
-  const putJson = (kind: LogKind, key: string, v: unknown) => publish(kind, key, Buffer.from(JSON.stringify(v)));
+  const putJson = (kind: LogKind, key: string, v: unknown) => putText(kind, key, JSON.stringify(v));
   const checked = <T>(fn: (v: Verdict) => T): T => {
     const v: Verdict = { events: [] };
     try {
@@ -109,12 +121,54 @@ export function registryRouter(o: RegistryAppOpts): Router {
   });
   r.add('GET', '/releases/:channel/latest.json', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.json`, POLL, 'application/json'));
   r.add('GET', '/releases/:channel/latest.yml', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.yml`, POLL, 'text/yaml; charset=utf-8'));
-  const firstInstall = async (ext: '.zip' | '.exe'): Promise<string> => {
-    const url = (await readJson<ReleaseManifest>('releases/beta/latest.json'))?.files.find((f) => /^https:\/\/[^/]+\/.+$/.test(f.url) && f.url.toLowerCase().endsWith(ext))?.url;
-    return url ?? fail('registry.not_found');
+  const sameBytes = async (f: ReleaseManifest['files'][number]): Promise<boolean> => {
+    const res = await (o.fetchFn ?? fetch)(f.url, { redirect: 'error', signal: AbortSignal.timeout(INSTALLER_FETCH_MS) });
+    if (res.status !== 200 || !res.body) return false;
+    const h = createHash('sha512');
+    let n = 0;
+    for await (const chunk of res.body) {
+      n += chunk.byteLength;
+      if (n > f.size) return false;
+      h.update(chunk);
+    }
+    return n === f.size && h.digest('base64') === f.sha512;
+  };
+  const installerChecks = new Map<string, { at: number; same: Promise<boolean> }>();
+  const installerMatches = (f: ReleaseManifest['files'][number]): Promise<boolean> => {
+    const key = `${f.url}\u0000${f.sha512}\u0000${f.size}`;
+    const hit = installerChecks.get(key);
+    if (hit && o.now() - hit.at < INSTALLER_RECHECK_MS) return hit.same;
+    const same = sameBytes(f);
+    installerChecks.set(key, { at: o.now(), same });
+    same.catch(() => installerChecks.get(key)?.same === same && installerChecks.delete(key));
+    return same;
+  };
+  const firstInstall = async (ext: '.dmg' | '.exe'): Promise<string> => {
+    const doc = await readJson<ReleaseManifest>('releases/beta/latest.json');
+    if (!doc) fail('registry.not_found');
+    const revoked = await revokedSet();
+    try {
+      checked((v) => verifyRelease(doc, 'beta', o.trust, revoked, null, o.now(), v));
+    } catch {
+      o.onEvent?.('registry.first_install_rejected');
+      fail('registry.unavailable');
+    }
+    const file = doc.files.find((f) => INSTALLER_URL.test(f.url) && f.url.toLowerCase().endsWith(ext)) ?? fail('registry.not_found');
+    let same: boolean;
+    try {
+      same = await installerMatches(file);
+    } catch {
+      o.onEvent?.('registry.first_install_unreachable');
+      fail('registry.unavailable');
+    }
+    if (!same) {
+      o.onEvent?.('registry.first_install_mismatch');
+      fail('registry.unavailable');
+    }
+    return file.url;
   };
   const redirect = (location: string): Reply => ({ status: 302, headers: { location, 'cache-control': POLL }, raw: Buffer.alloc(0) });
-  r.add('GET', '/download/mac', async () => redirect((await firstInstall('.zip')).replace(/\.zip$/i, '.dmg')));
+  r.add('GET', '/download/mac', async () => redirect(await firstInstall('.dmg')));
   r.add('GET', '/download/windows', async () => redirect(await firstInstall('.exe')));
   r.add('GET', '/healthz', () => json(200, { ok: true }));
 
@@ -174,7 +228,10 @@ export function registryRouter(o: RegistryAppOpts): Router {
         if (cur && !cur.equals(data!)) fail('registry.content_digest_mismatch');
         const revoked = await revokedSet();
         const info = checked((v) => verifySxp(data!, { id: m![1]!, version: m![2]! }, o.trust, revoked, o.now(), v));
-        if (!cur) await publish('package', `packages/${f}`, data!);
+        if (!cur) {
+          if (o.log) await o.log.append({ kind: 'package', path: `packages/${f}`, sha256: sha256hex(data!) });
+          await store.put(`packages/${f}`, data!);
+        }
         o.onEvent?.('package_staged');
         return json(201, { sxpDigest: sha256hex(data!), size: data!.length, kind: info.kind });
       });
@@ -259,7 +316,7 @@ export function registryRouter(o: RegistryAppOpts): Router {
       const doc = stamp ? restampRelease(body, RESIGN_TTL.release, o.now(), o.stamper!) : body;
       const [revoked, stored] = [await revokedSet(), await readJson<ReleaseManifest>(`releases/${channel}/latest.json`)];
       checked((v) => verifyRelease(doc, channel, o.trust, revoked, stored, o.now(), v));
-      await publish('release', `releases/${channel}/latest.yml`, Buffer.from(renderLatestYml(doc)));
+      await putText('release', `releases/${channel}/latest.yml`, renderLatestYml(doc));
       await putJson('release', `releases/${channel}/latest.json`, doc);
       o.onEvent?.('release_published');
       return json(200, { version: doc.version });

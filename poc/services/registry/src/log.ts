@@ -1,6 +1,6 @@
 import { createHash, sign as edSign, verify as edVerify, type KeyObject } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { ed25519Private, ed25519Public, ed25519RawPublic, fromB64, jcs, key32, migrate, type Sql } from '@sax/svc-shared';
+import { ed25519Private, ed25519Public, ed25519RawPublic, fromB64, jcs, key32, migrate, sha256hex, type Sql } from '@sax/svc-shared';
 import type { TrustRoot } from './verify.ts';
 
 export const LOG_MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
@@ -127,6 +127,15 @@ export interface LogEntryRecord {
   leafHash: string;
 }
 
+export interface LoggedDoc {
+  path: string;
+  index: number;
+  bytes: Buffer;
+}
+
+const likeLiteral = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+const docOf = (r: { path: string; idx: number; doc: string }): LoggedDoc => ({ path: r.path, index: Number(r.idx), bytes: Buffer.from(r.doc, 'utf8') });
+
 /** 투명성 로그(SQL 저장). 같은 DB를 여러 인스턴스가 써도 append는 메타 행 잠금으로 하나씩이다. */
 export class TransparencyLog {
   private readonly db: Sql;
@@ -153,18 +162,62 @@ export class TransparencyLog {
     return rows.map((r) => Buffer.from(r.leaf_hash, 'hex'));
   }
 
+  private async appendIn(q: Sql, e: Omit<LogEntry, 'v' | 'loggedAt'>): Promise<{ index: number; head: SignedTreeHead }> {
+    const meta = await q.one<{ tree_size: number }>(`SELECT tree_size FROM log_meta WHERE id = 1${q.forUpdate}`);
+    const index = Number(meta?.tree_size ?? 0);
+    const entry: LogEntry = { v: 1, kind: e.kind, path: e.path, sha256: e.sha256, loggedAt: this.now() };
+    const text = jcs(entry);
+    const leaf = leafHashOf(Buffer.from(text, 'utf8'));
+    await q.run('INSERT INTO log_entries (idx, entry, leaf_hash) VALUES ($1, $2, $3)', [index, text, leaf.toString('hex')]);
+    const head = this.signHead(index + 1, rootOf(await this.leavesIn(q, index + 1)));
+    await q.run('UPDATE log_meta SET tree_size = $1, head = $2 WHERE id = 1', [index + 1, jcs(head)]);
+    return { index, head };
+  }
+
   async append(e: Omit<LogEntry, 'v' | 'loggedAt'>): Promise<{ index: number; head: SignedTreeHead }> {
+    return this.db.tx((q) => this.appendIn(q, e));
+  }
+
+  /** 공개 문서 원문을 로그에 올리고 그 경로의 기준선으로 둔다. after를 주면 기준선이 아직 그 로그 줄일 때만 올리고, 아니면 null */
+  async appendDoc(kind: LogKind, path: string, text: string, after?: number): Promise<{ index: number; head: SignedTreeHead } | null> {
     return this.db.tx(async (q) => {
-      const meta = await q.one<{ tree_size: number }>(`SELECT tree_size FROM log_meta WHERE id = 1${q.forUpdate}`);
-      const index = Number(meta?.tree_size ?? 0);
-      const entry: LogEntry = { v: 1, kind: e.kind, path: e.path, sha256: e.sha256, loggedAt: this.now() };
-      const text = jcs(entry);
-      const leaf = leafHashOf(Buffer.from(text, 'utf8'));
-      await q.run('INSERT INTO log_entries (idx, entry, leaf_hash) VALUES ($1, $2, $3)', [index, text, leaf.toString('hex')]);
-      const head = this.signHead(index + 1, rootOf(await this.leavesIn(q, index + 1)));
-      await q.run('UPDATE log_meta SET tree_size = $1, head = $2 WHERE id = 1', [index + 1, jcs(head)]);
-      return { index, head };
+      await q.one(`SELECT tree_size FROM log_meta WHERE id = 1${q.forUpdate}`);
+      if (after !== undefined && (await this.docIn(q, path))?.index !== after) return null;
+      const r = await this.appendIn(q, { kind, path, sha256: sha256hex(Buffer.from(text, 'utf8')) });
+      await q.run('INSERT INTO log_docs (path, idx, doc) VALUES ($1, $2, $3) ON CONFLICT (path) DO UPDATE SET idx = excluded.idx, doc = excluded.doc', [path, r.index, text]);
+      return r;
     });
+  }
+
+  private async docIn(q: Sql, path: string): Promise<LoggedDoc | null> {
+    const r = await q.one<{ path: string; idx: number; doc: string }>('SELECT path, idx, doc FROM log_docs WHERE path = $1', [path]);
+    return r ? docOf(r) : null;
+  }
+
+  /**
+   * 경로의 기준선(마지막으로 로그에 올린 원문). 표에 없는 경로(표가 생기기 전에 올린 것)는 버킷 원문이 그 경로의 마지막 로그 줄과 같을 때만 받아 표에 둔다.
+   * 로그 줄도 버킷 파일도 없으면 null, 그 밖에 맞지 않으면 'mismatch'
+   */
+  async baseline(path: string, bucket: Buffer | null): Promise<LoggedDoc | null | 'mismatch'> {
+    const row = await this.docIn(this.db, path);
+    if (row) return row;
+    const hit = await this.db.one<{ idx: number; entry: string }>(`SELECT idx, entry FROM log_entries WHERE entry LIKE $1 ESCAPE '\\' ORDER BY idx DESC LIMIT 1`, [`%${likeLiteral(`"path":${JSON.stringify(path)},`)}%`]);
+    if (!hit && !bucket) return null;
+    if (!hit || !bucket) return 'mismatch';
+    const last = JSON.parse(hit.entry) as LogEntry;
+    const text = bucket.toString('utf8');
+    if (last.path !== path || last.sha256 !== sha256hex(bucket) || !Buffer.from(text, 'utf8').equals(bucket)) return 'mismatch';
+    return this.db.tx(async (q) => {
+      await q.one(`SELECT tree_size FROM log_meta WHERE id = 1${q.forUpdate}`);
+      const again = await this.docIn(q, path);
+      if (again) return again;
+      await q.run('INSERT INTO log_docs (path, idx, doc) VALUES ($1, $2, $3)', [path, Number(hit.idx), text]);
+      return { path, index: Number(hit.idx), bytes: bucket };
+    });
+  }
+
+  async docs(): Promise<LoggedDoc[]> {
+    return (await this.db.all<{ path: string; idx: number; doc: string }>('SELECT path, idx, doc FROM log_docs ORDER BY path')).map(docOf);
   }
 
   async refreshHead(maxAgeMs: number): Promise<boolean> {

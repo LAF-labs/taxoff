@@ -11,7 +11,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 경로(공개 origin `https://tax.laf-co.com`) | 어디서 | 비고 |
 |---|---|---|
-| `/v1/auth/*` `/v1/oauth/*` `/v1/passkeys*` `/v1/me` `/v1/consents` `/v1/billing/*` `/v1/devices*` `/v1/device-tokens` `/v1/slots*` `/v1/pass/*` `/v1/unlock-pass/*` | Vercel 함수 `api/sax`(계정 라우터) | |
+| `/v1/auth/*` `/v1/me` `/v1/consents` `/v1/billing/*` `/v1/devices*` `/v1/device-tokens` `/v1/slots*` `/v1/pass/*` `/v1/unlock-pass/*` | Vercel 함수 `api/sax`(계정 라우터) | |
 | `/v1/run-tokens` `/v1/decide` `/v1/respond` `/v1/biz/status` `/v1/codef/token` `/v1/crash-reports` | Vercel 함수 `api/sax`(게이트웨이 라우터) | 최대 60초 |
 | `/v1/mailboxes*`(HTTPS 큐만) | Vercel 함수 `api/sax`(릴레이 라우터) | 라이브 WSS 꺼짐(D08 §8 Phase 1) |
 | `/v1/push-token` `/v1/wake` | Vercel 함수 `api/sax`(푸시 라우터) | 푸시 공급사는 모의(Phase 1) |
@@ -51,7 +51,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 서비스 | 이름(`<서비스>__` 접두) |
 |---|---|
-| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
+| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
 | 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_PRICES_JSON`, `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE`, `CODEF_ENV`(`demo`·`prod`, 없으면 계좌 자동조회 꺼짐), `CODEF_CLIENT_ID` ⚿, `CODEF_CLIENT_SECRET` ⚿, `CODEF_PUBLIC_KEY` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
@@ -65,7 +65,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 - `ACCOUNT_INTERNAL_URL`(룸 호스트만) = `https://tax.laf-co.com/api/internal`
 - `ACCOUNT__STOP_HOOK_URLS` = `https://rooms.tax.laf-co.com`(룸 호스트만. 같은 배포 안 푸시는 함수 호출)
 - `ACCOUNT__RELAY_INTERNAL_URL` = `https://rooms.tax.laf-co.com`
-- `*_PUBLIC_ORIGIN`·`WEBAUTHN_ORIGINS` = `https://tax.laf-co.com`, `WEBAUTHN_RP_ID` = `tax.laf-co.com`
+- `*_PUBLIC_ORIGIN` = `https://tax.laf-co.com`
 
 ## 3. 사용자가 직접 할 단계(로그인·연결)
 
@@ -145,6 +145,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
   - `2026112401…`: 계정 마이그레이션 013(비밀번호 표 `pw_creds`·`pw_locks`·`reset_codes` 지우기, ADR-061, `20261124010100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다). 순서: 012 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 013 적용.
   - `2026112402…`: 게이트웨이 마이그레이션 004(대화 주간 한도 표 `usage_weekly`, `run_scopes.work_until`, 하루 한도 표 `usage_daily` 지움, ADR-067, `20261124020100_sax_gateway.sql`). 역할 파일 없음. **게이트웨이 코드와 같은 때 적용한다**: 새 코드는 호출마다 새 표를 읽고 쓰고, 옛 코드는 지운 `usage_daily`를 읽는다. 지우는 표는 이틀 보존 한도 카운터라 잃는 기록이 없다. PR이 main에 합쳐진 뒤에만 운영에 넣는다.
   - `2026120400…`: 계정 마이그레이션 017(ADR-080 결정 7에서 지운 길의 표와 칸: `login_codes`, `unlock_email_shares`, `unlock_codes`, `recovery_keys`, `key_escrow`, `key_escrow_off`, `pc_links`, `pc_moves`, `share_*`, `accounts.aik_*`·`device_list_*`, `devices.email_hold_until`, `20261204000100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다, 결정 9). 순서: 016 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 017 적용.
+  - `2026121702…`: 레지스트리 마이그레이션 002(경로별 기준선 원문 `log_docs`, ADR-043 결정 8, `20261217020100_sax_registry.sql`). 역할 파일 없음. 새 표 하나뿐이다. **레지스트리 코드보다 먼저 적용한다**(새 코드는 게시와 재서명마다 이 표를 읽고 쓴다). 적용한 뒤 첫 cron이 마지막 로그 줄과 같은 버킷 파일을 기준선으로 받는다.
 - **증분 내보내기**: 적용된 단계의 파일은 바꾸지 않는다(Supabase는 파일 이름으로 적용 여부를 기억한다). 시험이 적용된 단계 파일의 SHA-256을 고정한다. 새 서비스나 새 마이그레이션은 `SUPABASE_PHASES`(`services/shared/src/supabase.ts`)에 새 단계로 더한다.
 
 ```bash
@@ -190,7 +191,7 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 | `GET https://tax.laf-co.com/v1/me` | `401 {"error":"account.unauthorized"}`. 재작성과 경로 복원이 동작함 |
 | `POST /v1/auth/password {"email":"none@example.invalid","password":"x"}` | `404 {"error":"request.not_found"}`(ADR-061로 지운 경로) |
 | `PUT /v1/unlock-pass/share`(인증 없이) | `401 {"error":"account.unauthorized"}`. 재작성 `/v1/unlock-pass/*`가 동작함 |
-| `POST /v1/auth/refresh {"refreshToken":"sxa1.AAAA…(43자)"}` | `401` |
+| `POST /v1/auth/refresh {"refreshToken":"sxa1.AAAA…(43자)"}` | `404` |
 | `GET /healthz`, `GET /internal/v1/devices/x` | 404(Vercel) |
 | `GET /api/sax?__p=/internal/v1/devices/x`, `GET /api/sax?__p=/v1/%2e%2e/internal/v1/devices/x` | `404`(공개 함수는 내부 경로를 받지 않는다) |
 | `GET /api/internal/internal/v1/devices/x`(서명 없이) | `401` |
@@ -259,9 +260,11 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 - 대상과 유효 기간: 폐기 목록 24시간, status 48시간, 정책(`current.json`·`{ver}.json`) 48시간, 로그 트리 헤드(30분보다 오래되면 같은 트리에 다시 서명).
   - 남은 기간이 절반 아래로 떨어지면 다시 서명한다(매시 cron이라 여유가 있다).
 - **내용은 바꾸지 않는다.** 새로 쓰는 것은 `issuedAt`·`expiresAt`·`timestamp`뿐이다. 내용 서명(루트·정책·긴급 키)은 이 필드를 서명 바이트에서 빼므로 그대로 유효하다(엔진 SIGNING.md). 내용이 바뀌는 서명은 사람이 서명 의식 도구(#149)로 한다.
-- 게시 전에 게시 관문과 같은 검증(`verifyRevoked`·`verifyStatus`·`verifyPolicy`, 저장본 대비 같은 monotonic·같은 내용)을 거친다. 저장본이 변조됐거나 정책 `{ver}.json`이 `current.json`과 다르면 다시 서명하지 않는다(`rejected:<코드>`).
-- 순서: 로그 항목 → 저장본을 다시 읽어 그대로인지 확인 → 공개. 그사이 운영자 게시가 끼면 덮어쓰지 않고 그 회차를 건너뛴다(`changed`).
-- 결과는 대상별 상태 이름만 응답한다: `resigned`·`fresh`·`missing`·`changed`·`rejected:<코드>`.
+- 다시 서명할 원문과 롤백 기준선은 버킷 파일이 아니라 로그 DB `log_docs`의 그 경로 마지막 원문이다(ADR-043 결정 8). 게시 관문과 같은 검증(`verifyRevoked`·`verifyStatus`·`verifyPolicy`, 기준선 대비 같은 monotonic·같은 내용)을 거친다. 정책 `{ver}.json`이 `current.json`과 다르면 다시 서명하지 않는다(`rejected:<코드>`).
+- 회차 처음에 버킷 파일이 `log_docs` 원문과 다른 경로는 원문으로 되돌리고 `restored`에 적는다(이벤트 `registry.bucket_restored`, 응답 500). 변조나 중간에 실패한 쓰기를 한 시간 안에 바로잡는다.
+- `log_docs`에 아직 없는 경로(002 적용 전에 올린 것)는 버킷 파일이 그 경로의 마지막 로그 줄과 같을 때만 받아 기준선으로 둔다. 다르면 다시 서명하지 않는다(`rejected:registry.baseline_mismatch`, 이벤트 같은 이름). 운영자가 새 판을 게시하면 풀린다.
+- 순서: 로그 항목과 기준선을 한 트랜잭션에 쓰고 → 공개. 기준선을 읽은 뒤 운영자 게시가 끼면 덮어쓰지 않고 그 회차를 건너뛴다(`changed`).
+- 결과는 되돌린 경로(`restored`)와 대상별 상태 이름만 응답한다: `resigned`·`fresh`·`missing`·`changed`·`rejected:<코드>`.
 - 시험(`tests/services-registry-deploy.test.ts`): 재서명본을 엔진 `acceptRevoked`·`acceptStatus`·`acceptPolicy`가 직전 수용본 대비로 받고, 원본을 가진 다른 관문도 PUT으로 받는다. 긴급 키 status도 같다. 로그 헤드는 핀 고정 키로 검증된다.
 - **첫 게시 도장**: 같은 키로 게시 관문이 `timestamp` 없이 올라온 정책·status·폐기 목록에 도장을 찍는다(재서명과 같은 `restamp`·유효 기간, [API.md](../registry/API.md) "첫 게시 도장"). 첫 폐기 목록·status는 이렇게 올라간다([PUBLISH-H01.md](../registry/PUBLISH-H01.md)).
 

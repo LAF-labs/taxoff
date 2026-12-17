@@ -89,8 +89,6 @@ async function testEnv(dbDir: string): Promise<Record<string, string>> {
     ACCOUNT__CODE_MAC_KEY: hex(),
     ACCOUNT__LIMIT_ID_KEY: hex(),
     ACCOUNT__ACCOUNT_PUBLIC_ORIGIN: origin,
-    ACCOUNT__WEBAUTHN_RP_ID: 'tax.check.invalid',
-    ACCOUNT__WEBAUTHN_ORIGINS: origin,
     ACCOUNT__BILLING_RETURN_URL: `${origin}/done`,
     ACCOUNT__PG_PROVIDER: 'mock',
     ACCOUNT__MAIL_PROVIDER: 'mock',
@@ -180,7 +178,7 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
     const cron = { authorization: `Bearer ${env.CRON_SECRET}` };
     const checks: Record<string, [string, Record<string, string>, Probe[]]> = {
       sax: ['sax', {}, [
-        { method: 'POST', path: '/api/sax?__p=/v1/auth/passkey/options', body: {}, status: 200 },
+        { method: 'POST', path: '/api/sax?__p=/v1/auth/logout', body: {}, status: 204 },
         { method: 'GET', path: '/api/sax?__p=/v1/me', status: 401 },
         { method: 'POST', path: '/api/sax?__p=/v1/run-tokens', body: {}, status: 401 },
         { method: 'POST', path: '/api/sax?__p=/v1/mailboxes', body: {}, status: 401 },
@@ -190,8 +188,7 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
         { method: 'GET', public: '/v1/mailboxes/mb-x/envelopes?since=0', status: 401 },
         { method: 'POST', public: '/v1/auth/password', body: { email: 'check@example.com', password: 'x' }, status: 404 },
         { method: 'PUT', public: '/v1/unlock-pass/share', body: {}, status: 401 },
-        { method: 'POST', public: '/v1/auth/refresh', body: { refreshToken: 'x' }, status: 400 },
-        { method: 'POST', public: '/v1/auth/refresh', body: { refreshToken: 'sxa1.' + 'A'.repeat(43) }, status: 401 },
+        { method: 'POST', public: '/v1/auth/refresh', body: { refreshToken: 'sxa1.' + 'A'.repeat(43) }, status: 404 },
       ]],
       internal: ['internal', {}, [
         { method: 'GET', path: '/api/internal?__p=/internal/v1/devices/dev-x', status: 401 },

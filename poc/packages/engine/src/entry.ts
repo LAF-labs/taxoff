@@ -264,7 +264,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {
     if (!runs) throw new Error('runs_not_ready');
-    return runs.reverify(typeof params.exclude === 'string' ? params.exclude : null);
+    return runs.reverify();
   }
   if (method === 'run.simpleAuth') {
     if (!runs) throw new Error('runs_not_ready');

@@ -106,12 +106,9 @@ export class MockBillingGateway implements PaymentGateway {
 export type NoticeKind =
   | 'device_enrolled'
   | 'device_suspended'
-  | 'device_auto_suspended'
   | 'device_delete_pending'
   | 'account_delete_pending'
   | 'device_revoked'
-  | 'passkey_added'
-  | 'sessions_revoked'
   | 'subscription_canceled'
   | 'subscription_refunded'
   | 'payment_failed'

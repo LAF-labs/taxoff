@@ -3,6 +3,7 @@ import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, randomU
 import fs from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -111,7 +112,7 @@ interface Env {
 
 const TS_SEED = '51'.repeat(32);
 
-async function start(o: { store?: Store; db?: Sql; stamper?: boolean } = {}): Promise<Env> {
+async function start(o: { store?: Store; db?: Sql; stamper?: boolean; fetchFn?: typeof fetch } = {}): Promise<Env> {
   const clock = new Clock(SAMPLE_NOW);
   const { ring, trust } = sampleTrust();
   const store = (o.store ?? new MemoryStore()) as MemoryStore;
@@ -119,7 +120,7 @@ async function start(o: { store?: Store; db?: Sql; stamper?: boolean } = {}): Pr
   const events: string[] = [];
   const db = o.db ?? openSqlite();
   const log = await TransparencyLog.open({ db, signer: logSigningKey(TS_SEED, trust), now: clock.now });
-  const server = createServer(registryRouter({ store, trust, adminToken: 'admin-test-token', now: clock.now, onEvent: (x) => events.push(x), log, ...(o.stamper ? { stamper: logSigningKey(TS_SEED, trust) } : {}) }), { logger: new Logger('registry', (l) => logs.push(l), clock.now) });
+  const server = createServer(registryRouter({ store, trust, adminToken: 'admin-test-token', now: clock.now, onEvent: (x) => events.push(x), log, fetchFn: o.fetchFn, ...(o.stamper ? { stamper: logSigningKey(TS_SEED, trust) } : {}) }), { logger: new Logger('registry', (l) => logs.push(l), clock.now) });
   const req = client(await listen(server));
   const put = (p: string, body: unknown) => req('PUT', p, { headers: { authorization: 'Admin admin-test-token' }, body });
   return { clock, ring, trust, store, server, req, logs, events, log, db, put, stage: (file, bytes) => put(`/admin/v1/packages/${file}`, { data: (bytes ?? sample(`packages/${file}`)).toString('base64') }) };
@@ -586,6 +587,82 @@ describe('M4-7 레지스트리: 앱 업데이트 경로(latest.json 서명 → l
   });
 });
 
+describe('처음 설치 주소(/download/mac, /download/windows): 서명된 매니페스트의 서명된 파일만, 바이트까지 대조', () => {
+  const BLOB = 'https://abc123.public.blob.vercel-storage.com/releases/beta';
+  const blobs = new Map<string, Buffer>();
+  const fetched: string[] = [];
+  const fetchFn = (async (u: string | URL | Request) => {
+    const url = String(u);
+    fetched.push(url);
+    const b = blobs.get(url);
+    return b ? new Response(new Uint8Array(b)) : new Response('missing', { status: 404 });
+  }) as typeof fetch;
+  let e: Env;
+  beforeEach(async () => {
+    blobs.clear();
+    fetched.length = 0;
+    e = await start({ fetchFn });
+  });
+  afterEach(() => e.server.close());
+
+  const fileOf = (name: string, bytes = randomBytes(4096)) => {
+    blobs.set(`${BLOB}/${name}`, bytes);
+    return { url: `${BLOB}/${name}`, sha512: createHash('sha512').update(bytes).digest('base64'), size: bytes.length };
+  };
+  const manifest = (version: string, files: { url: string; sha512: string; size: number }[], key = e.ring.release[0]!) => {
+    const now = e.clock.now();
+    const doc = { channel: 'beta', version, releaseDate: iso(now), rolloutPercent: 100, files };
+    return stampRelease({ ...doc, signature: sigOf(doc, key) }, now, 7 * D, e.ring.timestamp[0]!);
+  };
+  const where = async (os: 'mac' | 'windows') => {
+    const r = await fetch(`http://127.0.0.1:${(e.server.address() as AddressInfo).port}/download/${os}`, { redirect: 'manual' });
+    await r.arrayBuffer();
+    return r.status === 302 ? r.headers.get('location') : r.status;
+  };
+
+  it('dmg·exe는 서명된 값과 같은 바이트일 때만 보내고, 0.1.53 모양(zip 옆 dmg)·서명 없는 주소·Blob 밖 주소는 보내지 않는다', async () => {
+    const zip = fileOf('TaxOff-1.0.0-universal-mac.zip');
+    const exe = fileOf('TaxOff-Setup-1.0.0.exe');
+    blobs.set(`${BLOB}/TaxOff-1.0.0-universal-mac.dmg`, randomBytes(4096));
+    assert.equal((await e.put('/admin/v1/releases/beta', manifest('1.0.0', [zip, exe]))).status, 200);
+    assert.equal(await where('mac'), 404);
+    assert.equal(await where('windows'), exe.url);
+
+    const dmg = fileOf('TaxOff-1.1.0-universal.dmg');
+    const off = { url: 'https://evil.example.com/TaxOff-Setup-1.1.0.exe', sha512: exe.sha512, size: exe.size };
+    assert.equal((await e.put('/admin/v1/releases/beta', manifest('1.1.0', [fileOf('TaxOff-1.1.0-universal-mac.zip'), dmg, off]))).status, 200);
+    assert.equal(await where('mac'), dmg.url);
+    assert.equal(await where('windows'), 404);
+
+    const signed = (await e.req('GET', '/releases/beta/latest.json')).json as Record<string, unknown>;
+    await e.store.put('releases/beta/latest.json', Buffer.from(JSON.stringify({ ...signed, files: [{ ...dmg, url: 'https://x.public.blob.vercel-storage.com/a.dmg' }] })));
+    assert.equal(await where('mac'), dmg.url, '버킷 파일이 아니라 마지막 게시본을 본다');
+    e.clock.advance(8 * D);
+    assert.equal(await where('mac'), 503, '기간이 지난 매니페스트');
+    assert.ok(e.events.includes('registry.first_install_rejected'));
+  });
+
+  it('Blob의 파일이 바뀌면 5분 안에 503, 같은 파일은 5분에 한 번만 받아 본다', async () => {
+    const dmg = fileOf('TaxOff-1.0.0-universal.dmg', randomBytes(70_000));
+    assert.equal((await e.put('/admin/v1/releases/beta', manifest('1.0.0', [fileOf('TaxOff-1.0.0-universal-mac.zip'), dmg]))).status, 200);
+    assert.equal(await where('mac'), dmg.url);
+    assert.equal(await where('mac'), dmg.url);
+    assert.equal(fetched.length, 1);
+
+    const swapped = randomBytes(70_000);
+    blobs.set(dmg.url, swapped);
+    e.clock.advance(5 * 60_000);
+    assert.equal(await where('mac'), 503);
+    assert.ok(e.events.includes('registry.first_install_mismatch'));
+    blobs.set(dmg.url, Buffer.concat([blobs.get(dmg.url)!, Buffer.from('x')]));
+    e.clock.advance(5 * 60_000);
+    assert.equal(await where('mac'), 503, '더 긴 파일');
+    blobs.delete(dmg.url);
+    e.clock.advance(5 * 60_000);
+    assert.equal(await where('mac'), 503, '없어진 파일');
+  });
+});
+
 describe('M4-7 레지스트리: 게시 원자성·재시도', () => {
   it('릴리스: yml 다음 json 순서라 중간 실패 뒤 같은 버전을 다시 올릴 수 있다', async () => {
     const inner = new MemoryStore();
@@ -827,7 +904,7 @@ describe('투명성 로그(RFC 9162, D09 §8.3, 팀장 결정 2026-11-06): 서�
   const pgUrl = process.env.SAX_PG_TEST_URL;
   it('PostgreSQL: 인스턴스 둘이 같은 DB에 동시에 append해도 treeSize가 겹치거나 빠지지 않는다(메타 행 잠금)', { skip: !pgUrl }, async () => {
     const admin = openPg(pgUrl!, 2);
-    await admin.exec("DROP TABLE IF EXISTS log_entries; DROP TABLE IF EXISTS log_meta; CREATE TABLE IF NOT EXISTS schema_migrations (service TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (service, version)); DELETE FROM schema_migrations WHERE service = 'registry';");
+    await admin.exec("DROP TABLE IF EXISTS log_docs; DROP TABLE IF EXISTS log_entries; DROP TABLE IF EXISTS log_meta; CREATE TABLE IF NOT EXISTS schema_migrations (service TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (service, version)); DELETE FROM schema_migrations WHERE service = 'registry';");
     await admin.close();
     const { trust } = sampleTrust();
     const clock = new Clock(SAMPLE_NOW);
@@ -848,6 +925,14 @@ describe('투명성 로그(RFC 9162, D09 §8.3, 팀장 결정 2026-11-06): 서�
         const c = (await a.consistency(m, N))!;
         assert.ok(verifyConsistency({ treeSize: m, rootHash: merkleRoot(leaves.slice(0, m)).toString('hex') }, head, bytesOf(c.proof)), `m=${m}`);
       }
+      const old = Buffer.from('{"old":1}');
+      await a.append({ kind: 'revoked_keys', path: 'registry/revoked_keys.json', sha256: sha256Hex(old) });
+      await a.append({ kind: 'revoked_keys', path: 'registry/revokedXkeys.json', sha256: sha256Hex(Buffer.from('x')) });
+      assert.equal(await b.baseline('registry/revoked_keys.json', Buffer.from('{"old":2}')), 'mismatch');
+      assert.deepEqual(await b.baseline('registry/revoked_keys.json', old), { path: 'registry/revoked_keys.json', index: N, bytes: old });
+      const first = (await a.appendDoc('revoked_keys', 'registry/revoked_keys.json', '{"new":1}', N))!;
+      assert.equal(await b.appendDoc('revoked_keys', 'registry/revoked_keys.json', '{"stale":1}', N), null);
+      assert.deepEqual(await b.docs(), [{ path: 'registry/revoked_keys.json', index: first.index, bytes: Buffer.from('{"new":1}') }]);
     } finally {
       for (const d of dbs) await d.close();
     }

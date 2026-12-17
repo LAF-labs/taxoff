@@ -85,6 +85,8 @@ type EngineEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   | { runId: string; type: 'waiting'; reqId: string }
   | { runId: string; type: 'issued'; approvalNo: string }
+  | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
+  | { runId: string; type: 'settled'; state: 'not_committed' }
   | { runId: string; type: 'end'; status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string }
   | { runId: string; type: 'secret'; state: 'open' | 'closed'; stepId?: string; why?: string; wrong?: number }
   | { runId: string; type: 'notice'; stepId?: string; key?: string; text?: string; ok?: boolean }
@@ -395,8 +397,8 @@ const kstHm = (at: number) => new Date(at + KST_MS).toISOString().slice(11, 16);
 /** 발급 시각은 하나다: 홈택스 완료 창에서 승인번호를 본 때('issued' 알림)가 있으면 그 시각, 없으면 지금. 실행 끝(run.end)이 늦게 와도 덮지 않는다(인수 시험 11-28 #9). */
 const doneAtOf = (r: RunView): string => r.result?.doneAt ?? hm();
 const issuedDoc = (r: RunView): Doc => r.cert
-  ? { id: `d-${r.id}`, name: r.cert.name, kind: '증명서', docName: r.cert.name, profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), expiresOn: null, source: '앱이 발급', noFile: true, purpose: r.cert.inputs.purpose }
-  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), expiresOn: null, source: '앱이 발급', noFile: true };
+  ? { id: `d-${r.id}`, name: r.cert.name, kind: '증명서', docName: r.cert.name, profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true, purpose: r.cert.inputs.purpose }
+  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
 
 const BATCH_APPROVAL_MAX_MS = 30 * 60_000;
 const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|busy$)/;
@@ -1479,6 +1481,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('update', r);
       return;
     }
+    if (e.type === 'settled') return this.settled(r, e);
     if (e.type === 'issued') {
       if (r.cert || r.rehearsal || !e.approvalNo || !['issuing', 'turn', 'preparing', 'waiting'].includes(r.status)) return;
       this.to(r, 'done');
@@ -1618,16 +1621,21 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.autoRetryAfter(r, code);
   }
 
-  reverified(runId: string, approvalNo: string): void {
-    const r = this.runs.get(runId);
-    if (!r || !r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
+  private settled(r: RunView, e: Extract<EngineEvent, { type: 'settled' }>): void {
+    if (!r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
     r.inDoubt = false;
     r.attest = null;
+    if (e.state === 'not_committed') {
+      this.to(r, 'stopped');
+      r.stoppedNote = '발급되지 않았어요.';
+      r.redo = true;
+      return void this.emit('update', r);
+    }
     this.to(r, 'done');
     r.stoppedNote = undefined;
     r.steps = r.steps.map((s) => (s.state === 'attention' ? { ...s, state: 'done', note: undefined } : s));
     const doc = issuedDoc(r);
-    r.result = { approvalNo, mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: false, noFile: true };
+    r.result = { approvalNo: e.approvalNo, mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: false, noFile: true };
     this.emit('doc', doc);
     this.emit('update', r);
   }

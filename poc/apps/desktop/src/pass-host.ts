@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
@@ -18,6 +19,7 @@ export interface PassWindow {
 
 export interface RunPassOptions {
   client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
+  install: string;
   open: (url: string) => PassWindow;
   log: (name: string, data: Record<string, string | number>) => void;
   pollMs?: number;
@@ -33,7 +35,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
  */
 export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
-  const { passId, url, expiresInSec } = await o.client.startPass();
+  const { passId, url, expiresInSec } = await o.client.startPass(o.install);
   const expiresAt = Date.now() + expiresInSec * 1000;
   const win = o.open(url);
   let closed = false;
@@ -60,6 +62,47 @@ export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
   }
 }
 
+type Seal = { seal(b: Uint8Array): string; open(v: string): Uint8Array };
+
+/** 이 PC 앱 설치의 비밀(ADR-080 결정 8 개정 2026-12-17). 계정 폴더를 바꿔도 같고, 읽지 못하면 새 설치로 친다. */
+export class PassInstall {
+  readonly file: string;
+  readonly #seal: Seal;
+  readonly #log: (result: string) => void;
+  #tag: Promise<string> | null = null;
+  constructor(file: string, seal: Seal, log: (result: string) => void) {
+    this.file = file;
+    this.#seal = seal;
+    this.#log = log;
+  }
+  tag(): Promise<string> {
+    return (this.#tag ??= this.#load().catch((e: unknown) => {
+      this.#tag = null;
+      throw e;
+    }));
+  }
+  #open(v: string): Uint8Array | null {
+    try {
+      const b = this.#seal.open(v.trim());
+      return b.length === 32 ? b : null;
+    } catch {
+      return null;
+    }
+  }
+  async #load(): Promise<string> {
+    const kept = await fs.readFile(this.file, 'utf8').then((v) => v, (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
+    const opened = kept === null ? null : this.#open(kept);
+    if (opened) return Buffer.from(opened).toString('base64');
+    const b = randomBytes(32);
+    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, this.#seal.seal(b), { mode: 0o600 });
+    await retryingOnWindows(() => fs.rename(tmp, this.file));
+    this.#log(kept === null ? 'created' : 'replaced');
+    return b.toString('base64');
+  }
+}
+
 const PENDING_TTL_MS = 30 * 60_000;
 
 /**
@@ -67,8 +110,8 @@ const PENDING_TTL_MS = 30 * 60_000;
  */
 export class PendingPassFile {
   readonly file: string;
-  readonly #seal: { seal(b: Uint8Array): string; open(v: string): Uint8Array };
-  constructor(dir: string, seal: { seal(b: Uint8Array): string; open(v: string): Uint8Array }) {
+  readonly #seal: Seal;
+  constructor(dir: string, seal: Seal) {
     this.file = path.join(dir, 'pass-pending.json');
     this.#seal = seal;
   }

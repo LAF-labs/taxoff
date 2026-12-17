@@ -12,9 +12,7 @@ import {
   kstDay,
   openAead,
   randomToken,
-  safeEqual,
   sealAead,
-  sha256,
   sha256hex,
   verifyDpop,
   type DeviceRecord,
@@ -26,10 +24,9 @@ import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type Ma
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE } from './constants.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
 import { hpkeSeal } from './hpke.ts';
-import { verifyAssertion, verifyRegistration, WebAuthnError, type AssertionInput, type RegistrationInput, type RpConfig } from './webauthn.ts';
 
-/** 세션을 준 수단. refresh = 갱신 토큰으로 새로 받은 세션(강한 인증·최근 로그인으로 치지 않는다). password는 비밀번호를 없애기(ADR-061) 전에 받은 세션·갱신 토큰에만 남는다 */
-export type AuthMethod = 'email_code' | 'passkey' | 'password' | 'refresh' | 'pass';
+/** 세션을 준 수단. 계정 세션은 PASS로만 받는다(ADR-080 결정 7) */
+export type AuthMethod = 'pass';
 
 /** 구독 경로의 호출자: 계정 세션 또는 데스크톱 기기 토큰(app.ts billingAuth). 계정 ID만 쓴다 */
 export type BillingCaller = { accountId: string };
@@ -70,7 +67,6 @@ export interface AccountDeps {
   mail: MailSender;
   payments: PaymentGateway;
   tokens: TokenIssuer;
-  rp: RpConfig;
   publicOrigin: string;
   billingReturnUrl: string;
   stopHooks?: DeviceStopHook[];
@@ -83,10 +79,17 @@ export interface AccountDeps {
 }
 
 const SESSION_PREFIX = 'sxs1.';
-const REFRESH_PREFIX = 'sxa1.';
-const REFRESH_RE = /^sxa1\.[A-Za-z0-9_-]{43}$/;
-const LOOPBACK = /^http:\/\/(127\.0\.0\.1|\[::1\]):(\d{4,5})(\/[A-Za-z0-9._~/-]{0,128})?$/;
-const DESKTOP_CLIENT = 'sax-desktop';
+
+const passTagHash = (ciKey: Buffer, tag: string): string => hmacHex(ciKey, 'SAX-pass-install-v1', '\u0000', tag);
+
+async function mockPassIdentity(q: Sql, ciKey: Buffer, ciName: string, tagHash: string | null): Promise<string | null> {
+  const bound = tagHash ? hmacHex(ciKey, 'SAX-pass-ci-install-v1', '\u0000', ciName, '\u0000', tagHash) : null;
+  if (bound && (await q.one('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [bound]))) return bound;
+  const old = await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ciName]);
+  if (!old) return bound ?? ciName;
+  const tags = await q.all<{ tag_hash: string }>('SELECT tag_hash FROM unlock_pass_shares WHERE account_id = $1 AND tag_hash IS NOT NULL', [old.id]);
+  return !tags.length || tags.some((t) => t.tag_hash === tagHash) ? ciName : bound;
+}
 
 export class AccountService {
   readonly db: Sql;
@@ -153,108 +156,12 @@ export class AccountService {
   }
 
   async revokeAllSessions(accountId: string, keep?: { token: string } | { tokenHash: string }, q: Sql = this.db): Promise<number> {
-    await q.run('DELETE FROM refresh_tokens WHERE account_id = $1', [accountId]);
     if (keep) return q.run('DELETE FROM sessions WHERE account_id = $1 AND token_hash <> $2', [accountId, 'token' in keep ? sha256hex(keep.token) : keep.tokenHash]);
     return q.run('DELETE FROM sessions WHERE account_id = $1', [accountId]);
   }
 
-  async issueRefresh(accountId: string, method: AuthMethod, q: Sql = this.db): Promise<string> {
-    const token = REFRESH_PREFIX + randomToken();
-    const now = this.now();
-    await q.run('INSERT INTO refresh_tokens (token_hash, account_id, family_id, parent_hash, auth_method, issued_at, expires_at, rotated_at) VALUES ($1, $2, $3, NULL, $4, $5, $6, NULL)', [
-      sha256hex(token),
-      accountId,
-      randomUUID(),
-      method,
-      now,
-      now + ACCOUNT.refreshTtlMs,
-    ]);
-    return token;
-  }
-
-  async refresh(tokenRaw: string): Promise<{ session: string; refreshToken: string; accountId: string }> {
-    if (!REFRESH_RE.test(tokenRaw)) fail('account.unauthorized');
-    const h = sha256hex(tokenRaw);
-    const now = this.now();
-    const next = REFRESH_PREFIX + randomToken();
-    const out = await this.db.tx(async (q) => {
-      const row = await q.one<{ account_id: string; family_id: string; auth_method: string; expires_at: number; rotated_at: number | null; status: string }>(
-        `SELECT r.account_id, r.family_id, r.auth_method, r.expires_at, r.rotated_at, a.status FROM refresh_tokens r JOIN accounts a ON a.id = r.account_id WHERE r.token_hash = $1${q.forUpdate}`,
-        [h],
-      );
-      if (!row) return 'invalid' as const;
-      if (row.rotated_at !== null && row.rotated_at !== undefined) {
-        await q.run('DELETE FROM refresh_tokens WHERE account_id = $1', [row.account_id]);
-        await q.run('DELETE FROM sessions WHERE account_id = $1', [row.account_id]);
-        return { reuse: row.account_id };
-      }
-      if (Number(row.expires_at) <= now || row.status !== 'active') {
-        await q.run('DELETE FROM refresh_tokens WHERE token_hash = $1', [h]);
-        return 'invalid' as const;
-      }
-      await q.run('UPDATE refresh_tokens SET rotated_at = $1 WHERE token_hash = $2', [now, h]);
-      await q.run('INSERT INTO refresh_tokens (token_hash, account_id, family_id, parent_hash, auth_method, issued_at, expires_at, rotated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)', [
-        sha256hex(next),
-        row.account_id,
-        row.family_id,
-        h,
-        row.auth_method,
-        now,
-        now + ACCOUNT.refreshTtlMs,
-      ]);
-      return { accountId: row.account_id };
-    });
-    if (out === 'invalid') fail('account.unauthorized');
-    const { reuse, accountId } = out as { reuse?: string; accountId?: string };
-    if (reuse) {
-      this.d.onEvent?.('account.refresh_reuse_detected');
-      await this.notify(reuse, 'sessions_revoked');
-      fail('account.unauthorized');
-    }
-    return { session: await this.createSession(accountId!, 'refresh'), refreshToken: next, accountId: accountId! };
-  }
-
-  async revokeRefresh(tokenRaw: string): Promise<void> {
-    if (!REFRESH_RE.test(tokenRaw)) return;
-    const row = await this.db.one<{ family_id: string }>('SELECT family_id FROM refresh_tokens WHERE token_hash = $1', [sha256hex(tokenRaw)]);
-    if (row) await this.db.run('DELETE FROM refresh_tokens WHERE family_id = $1', [row.family_id]);
-  }
-
   async logoutAll(s: Session): Promise<void> {
     await this.revokeAllSessions(s.accountId);
-  }
-
-  async authorize(s: Session, o: { clientId: string; redirectUri: string; codeChallenge: string; method: string; state: string }): Promise<{ redirect: string }> {
-    if (o.clientId !== DESKTOP_CLIENT || o.method !== 'S256') fail('account.pkce_invalid');
-    const lb = LOOPBACK.exec(o.redirectUri);
-    if (!lb || Number(lb[2]) < 1024 || Number(lb[2]) > 65535) fail('account.redirect_not_loopback');
-    const code = randomToken();
-    await this.db.run('INSERT INTO oauth_codes (code_hash, account_id, auth_method, client_id, redirect_uri, code_challenge, expires_at, auth_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [
-      sha256hex(code),
-      s.accountId,
-      s.authMethod,
-      o.clientId,
-      o.redirectUri,
-      o.codeChallenge,
-      this.now() + ACCOUNT.oauthCodeTtlMs,
-      s.authAt,
-    ]);
-    const u = new URL(o.redirectUri);
-    u.searchParams.set('code', code);
-    u.searchParams.set('state', o.state);
-    return { redirect: u.toString() };
-  }
-
-  async exchangeCode(o: { code: string; verifier: string; redirectUri: string; clientId: string }): Promise<{ session: string; accountId: string; authMethod: AuthMethod }> {
-    const h = sha256hex(o.code);
-    const row = await this.db.tx(async (q) => {
-      const r = await q.one<{ account_id: string; auth_method: AuthMethod; client_id: string; redirect_uri: string; code_challenge: string; expires_at: number; auth_at: number | null }>(`SELECT * FROM oauth_codes WHERE code_hash = $1${q.forUpdate}`, [h]);
-      if (r) await q.run('DELETE FROM oauth_codes WHERE code_hash = $1', [h]);
-      return r;
-    });
-    if (!row || row.expires_at <= this.now() || row.client_id !== o.clientId || row.redirect_uri !== o.redirectUri) fail('account.pkce_invalid');
-    if (!safeEqual(b64u(sha256(o.verifier)), row!.code_challenge)) fail('account.pkce_invalid');
-    return { session: await this.createSession(row!.account_id, row!.auth_method, Number(row!.auth_at ?? 0)), accountId: row!.account_id, authMethod: row!.auth_method };
   }
 
   private passOrFail() {
@@ -263,11 +170,11 @@ export class AccountService {
   }
 
   /** PASS 확인을 시작한다(ADR-080 결정 1, 5). passId는 앱만 갖고, 창 주소에는 거래 번호만 실린다. */
-  async startPass(): Promise<{ passId: string; url: string; expiresInSec: number }> {
-    this.passOrFail();
+  async startPass(tag?: string): Promise<{ passId: string; url: string; expiresInSec: number }> {
+    const { ciKey } = this.passOrFail();
     const passId = randomToken();
     const txn = randomToken();
-    await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at) VALUES ($1, $2, NULL, NULL, $3)', [sha256hex(passId), txn, this.now() + PASS.ttlMs]);
+    await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at, tag_hash) VALUES ($1, $2, NULL, NULL, $3, $4)', [sha256hex(passId), txn, this.now() + PASS.ttlMs, tag ? passTagHash(ciKey, tag) : null]);
     return { passId, url: `${this.d.publicOrigin}/v1/pass/page/${txn}`, expiresInSec: PASS.ttlMs / 1000 };
   }
 
@@ -299,25 +206,31 @@ export class AccountService {
    * 확인은 한 번만 쓴다. 아직 끝나지 않았으면 account.pass_pending.
    */
   async redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }> {
-    this.passOrFail();
+    const { provider, ciKey } = this.passOrFail();
     const h = sha256hex(passId);
     const now = this.now();
     const out = await this.db.tx(async (q) => {
-      const row = await q.one<{ ci_hmac: string | null; expires_at: number }>(`SELECT ci_hmac, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
+      const row = await q.one<{ ci_hmac: string | null; tag_hash: string | null; expires_at: number }>(`SELECT ci_hmac, tag_hash, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
       if (!row || Number(row.expires_at) <= now) {
         if (row) await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
         return 'invalid' as const;
       }
       if (!row.ci_hmac) return 'pending' as const;
       await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+      const ci = provider.mode === 'mock' ? await mockPassIdentity(q, ciKey, row.ci_hmac, row.tag_hash) : row.ci_hmac;
+      if (!ci) return 'unbound' as const;
       const id = randomUUID();
-      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, row.ci_hmac])) === 1;
-      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, row.ci_hmac]);
-      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [row.ci_hmac]))!;
+      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, ci])) === 1;
+      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, ci]);
+      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [ci]))!;
       return { ...acc, created };
     });
     if (out === 'invalid') fail('account.unauthorized');
     if (out === 'pending') fail('account.pass_pending');
+    if (out === 'unbound') {
+      this.d.onEvent?.('account.pass_install_missing');
+      fail('account.unauthorized');
+    }
     const acc = out as { id: string; status: string; created: boolean };
     if (acc.status !== 'active') fail('account.unauthorized');
     this.d.onEvent?.(acc.created ? 'account.pass_signup' : 'account.pass_login');
@@ -325,12 +238,13 @@ export class AccountService {
   }
 
   /** PIN을 잊었을 때 쓰는 조각 Sp를 맡긴다(ADR-080 결정 5). 그 PC만, 열릴 때마다 금고가 새 조각으로 바꾼다. */
-  async putPassShare(requester: { accountId: string; deviceId: string }, sp: string): Promise<void> {
+  async putPassShare(requester: { accountId: string; deviceId: string }, sp: string, tag?: string): Promise<void> {
     if (!fromB64(sp, 32)) fail('request.param_rejected');
+    const tagHash = tag && this.d.pass ? passTagHash(this.d.pass.ciKey, tag) : null;
     await this.db.tx(async (q) => {
       await this.requireActiveDesktop(q, requester);
       await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [requester.deviceId]);
-      await q.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at) VALUES ($1, $2, $3, $4)', [requester.deviceId, requester.accountId, sp, this.now()]);
+      await q.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at, tag_hash) VALUES ($1, $2, $3, $4, $5)', [requester.deviceId, requester.accountId, sp, this.now(), tagHash]);
     });
     this.d.onEvent?.('account.pass_share_stored');
   }
@@ -367,79 +281,6 @@ export class AccountService {
     }
   }
 
-  private userHandle(accountId: string): string {
-    return b64u(sha256(`SAX-webauthn-user-v1${accountId}`).subarray(0, 16));
-  }
-
-  async passkeyRegisterOptions(s: Session): Promise<Record<string, unknown>> {
-    const challenge = randomToken();
-    await this.db.run('INSERT INTO webauthn_challenges (challenge_hash, account_id, kind, expires_at) VALUES ($1, $2, $3, $4)', [sha256hex(challenge), s.accountId, 'register', this.now() + ACCOUNT.webauthnChallengeTtlMs]);
-    const existing = await this.db.all<{ credential_id: string }>('SELECT credential_id FROM passkeys WHERE account_id = $1', [s.accountId]);
-    return {
-      challenge,
-      rp: { id: this.d.rp.rpId, name: 'tex' },
-      user: { id: this.userHandle(s.accountId), name: 'tex', displayName: 'tex' },
-      pubKeyCredParams: [
-        { type: 'public-key', alg: -7 },
-        { type: 'public-key', alg: -8 },
-      ],
-      attestation: 'none',
-      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-      excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.credential_id })),
-      timeout: ACCOUNT.webauthnChallengeTtlMs,
-    };
-  }
-
-  private async takeChallenge(challenge: string, kind: 'register' | 'login', accountId: string | null): Promise<void> {
-    const h = sha256hex(challenge);
-    const row = await this.db.tx(async (q) => {
-      const r = await q.one<{ account_id: string | null; kind: string; expires_at: number }>(`SELECT account_id, kind, expires_at FROM webauthn_challenges WHERE challenge_hash = $1${q.forUpdate}`, [h]);
-      if (r) await q.run('DELETE FROM webauthn_challenges WHERE challenge_hash = $1', [h]);
-      return r;
-    });
-    if (!row || row.kind !== kind || row.expires_at <= this.now() || row.account_id !== accountId) fail('account.passkey_invalid');
-  }
-
-  async passkeyRegister(s: Session, challenge: string, inp: RegistrationInput): Promise<{ credentialId: string }> {
-    await this.takeChallenge(challenge, 'register', s.accountId);
-    await this.requireStrongSessionIfPasskeys(this.db, s);
-    let c;
-    try {
-      c = verifyRegistration(inp, challenge, this.d.rp);
-    } catch (e) {
-      if (e instanceof WebAuthnError || e instanceof Error) fail('account.passkey_invalid');
-      throw e;
-    }
-    const dup = await this.db.one('SELECT 1 AS x FROM passkeys WHERE credential_id = $1', [c!.credentialId]);
-    if (dup) fail('account.passkey_invalid');
-    await this.db.run('INSERT INTO passkeys (credential_id, account_id, public_key, alg, sign_count, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [c!.credentialId, s.accountId, c!.publicKeySpki, c!.alg, c!.signCount, this.now()]);
-    await this.notify(s.accountId, 'passkey_added');
-    return { credentialId: c!.credentialId };
-  }
-
-  async passkeyLoginOptions(): Promise<Record<string, unknown>> {
-    const challenge = randomToken();
-    await this.db.run('INSERT INTO webauthn_challenges (challenge_hash, account_id, kind, expires_at) VALUES ($1, NULL, $2, $3)', [sha256hex(challenge), 'login', this.now() + ACCOUNT.webauthnChallengeTtlMs]);
-    return { challenge, rpId: this.d.rp.rpId, userVerification: 'required', timeout: ACCOUNT.webauthnChallengeTtlMs };
-  }
-
-  async passkeyLogin(challenge: string, inp: AssertionInput): Promise<{ session: string; accountId: string }> {
-    await this.takeChallenge(challenge, 'login', null);
-    const pk = await this.db.one<{ account_id: string; public_key: string; alg: number; sign_count: number; status: string }>(
-      'SELECT p.account_id, p.public_key, p.alg, p.sign_count, a.status FROM passkeys p JOIN accounts a ON a.id = p.account_id WHERE p.credential_id = $1',
-      [inp.credentialId],
-    );
-    if (!pk || pk.status !== 'active') fail('account.passkey_invalid');
-    let count = 0;
-    try {
-      count = verifyAssertion(inp, challenge, this.d.rp, { publicKeySpki: pk!.public_key, alg: pk!.alg, signCount: Number(pk!.sign_count) });
-    } catch {
-      fail('account.passkey_invalid');
-    }
-    await this.db.run('UPDATE passkeys SET sign_count = $1 WHERE credential_id = $2', [count, inp.credentialId]);
-    return { session: await this.createSession(pk!.account_id, 'passkey'), accountId: pk!.account_id };
-  }
-
   private async accountLabel(id: string): Promise<string> {
     return (await this.account(id)).email ?? id;
   }
@@ -453,7 +294,6 @@ export class AccountService {
   async me(s: Session): Promise<Record<string, unknown>> {
     const a = await this.account(s.accountId);
     const slots = await this.db.all<{ biz_hmac: string | null }>('SELECT biz_hmac FROM profile_slots WHERE account_id = $1', [a.id]);
-    const passkeys = await this.db.one<{ n: number }>('SELECT COUNT(*) AS n FROM passkeys WHERE account_id = $1', [a.id]);
     const sub = await this.db.one<{ plan: string; status: string; renew_at: number | null }>('SELECT plan, status, renew_at FROM subscriptions WHERE account_id = $1', [a.id]);
     const consents = await this.db.all<{ version: string }>('SELECT version FROM consents WHERE account_id = $1 ORDER BY version', [a.id]);
     return {
@@ -461,7 +301,6 @@ export class AccountService {
       status: a.status,
       slotsUsed: slots.length,
       hasBizProfile: slots.some((x) => !!x.biz_hmac),
-      passkeys: Number(passkeys?.n ?? 0),
       subscription: sub ? { plan: sub.plan, status: sub.status, renewAt: sub.renew_at, amountKrw: PLAN.amountKrw } : null,
       consents: consents.map((c) => c.version),
       entitlement: await this.entitlement(a.id),
@@ -827,12 +666,6 @@ export class AccountService {
     return Number(r?.n ?? 0) + extra <= (role === 'desktop' ? DEVICE.maxDesktops : DEVICE.maxMobiles);
   }
 
-  private async requireStrongSessionIfPasskeys(q: Sql, s: Session): Promise<void> {
-    if (s.authMethod === 'passkey') return;
-    const r = await q.one<{ n: number }>('SELECT COUNT(*) AS n FROM passkeys WHERE account_id = $1', [s.accountId]);
-    if (Number(r?.n ?? 0) > 0) fail('account.passkey_required');
-  }
-
   /**
    * 방금 PASS로 확인한 세션으로 이 PC를 계정의 기기 목록에 넣는다(ADR-080 결정 4). 기기 목록은 서버가 정한다: 바로 활성이고 계정의 기기에 알린다.
    * 폰은 이 길로 들어오지 않는다. 폰은 PC와 QR로 맺고 그 PC가 넣는다(enrollByDesktop).
@@ -849,6 +682,7 @@ export class AccountService {
       const now = this.now();
       if (d && d.state !== 'revoked') {
         await q.run("UPDATE devices SET state = 'active', name = $2, sx = $3, vx = $4, registered_at = $5, delete_after = NULL, revoke_record = NULL WHERE device_id = $1", [d.device_id, o.name, o.Sx, o.Vx, now]);
+        if (sameKeys) return { created: true };
         await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [d.device_id]);
         return { created: true, rekeyed: true };
       }
@@ -1035,16 +869,6 @@ export class AccountService {
     }
     await this.stopped(deviceId);
     await this.notify(s.accountId, 'device_suspended');
-  }
-
-  async autoSuspend(deviceId: string): Promise<boolean> {
-    const d = await this.db.one<{ account_id: string }>('SELECT account_id FROM devices WHERE device_id = $1', [deviceId]);
-    if (!d) return false;
-    const n = await this.db.run("UPDATE devices SET state = 'suspended' WHERE device_id = $1 AND state = 'active'", [deviceId]);
-    if (!n) return false;
-    await this.stopped(deviceId);
-    await this.notify(d.account_id, 'device_auto_suspended');
-    return true;
   }
 
   /** 멈춘 기기를 다시 켠다. 같은 계정의 활성 PC만 부른다(서버가 기기 목록을 정한다, ADR-080 결정 4) */

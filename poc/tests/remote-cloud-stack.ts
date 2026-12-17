@@ -67,8 +67,8 @@ export async function startCloudStack(): Promise<CloudStack> {
   const mail = new MockMailSender();
   const account = await startAccount(
     {
-      SAX_SQLITE_FILE: path.join(dir, 'account.db'), TOKEN_SIGNING_SEED: tokenSeed, ACCOUNT_PUBLIC_ORIGIN: origin, WEBAUTHN_RP_ID: 'localhost',
-      WEBAUTHN_ORIGINS: origin, BILLING_RETURN_URL: `${origin}/done`, PG_PROVIDER: 'mock', MAIL_PROVIDER: 'mock', PASS_PROVIDER: 'mock', PASS_CI_KEY: hex(), INTERNAL_CALL_KEY: internal,
+      SAX_SQLITE_FILE: path.join(dir, 'account.db'), TOKEN_SIGNING_SEED: tokenSeed, ACCOUNT_PUBLIC_ORIGIN: origin,
+      BILLING_RETURN_URL: `${origin}/done`, PG_PROVIDER: 'mock', MAIL_PROVIDER: 'mock', PASS_PROVIDER: 'mock', PASS_CI_KEY: hex(), INTERNAL_CALL_KEY: internal,
       LIMIT_ID_KEY: limitIdKey, PORT: String(acctPort), HOST: '127.0.0.1',
       RELAY_INTERNAL_URL: `http://127.0.0.1:${relayPort}`, STOP_HOOK_URLS: `http://127.0.0.1:${relayPort}`,
     },

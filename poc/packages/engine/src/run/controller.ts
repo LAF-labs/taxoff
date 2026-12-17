@@ -45,8 +45,8 @@ export const NOT_COMMITTED_RETRIES = 1;
 const SIGN_ACTION: Readonly<Record<string, 'human:secret' | null>> = { cert: 'human:secret', simple_auth: null };
 
 /**
- * 클릭 결과 코드 중 "요청이 나가지 않았음"이 확실한 것(가드·R-A1·동작 가능성 사전 확인·정책 거부, D03 §5.3).
- * 이 밖의 실패는 실제 클릭 도중의 예외일 수 있으므로 dispatched로 보고 verify로 간다.
+ * 클릭 결과 코드 중 "요청이 나가지 않았음"이 확실한 것(가드·R-A1·동작 가능성 사전 확인·정책 거부, D03 §5.3). 누르기 전에 난 실패에만 쓴다.
+ * 드라이버가 dispatched로 표시한 실패(실제 클릭 도중의 예외, 누른 뒤 화면의 차단·쿨다운)와 이 밖의 코드는 dispatched로 보고 verify로 간다.
  */
 export const CLICK_NOT_SENT: ReadonlySet<string> = new Set([
   'step.identity_mismatch', 'step.irreversible_unguarded', 'step.commit_shadow', 'step.not_clickable', 'step.secret_field', 'step.selector_miss',
@@ -820,7 +820,7 @@ export class RunController {
     this.confirmAccepted = false;
     this.confirmDismissedAt = null;
     const c = await env.act.click(t.t);
-    if (!c.ok && CLICK_NOT_SENT.has(c.code)) return this.notSent(s, g, c.code);
+    if (!c.ok && !c.dispatched && CLICK_NOT_SENT.has(c.code)) return this.notSent(s, g, c.code);
     this.fire({ t: 'click_returned' }, s.id, null);
     if (v) this.i.verifyBook?.markDispatched(v.id, this.i.clock.now(), failBefore);
     this.dispatchMark = v ? { verifyId: v.id, failBefore } : null;

@@ -46,6 +46,11 @@ export class AmendRepo {
     return this.db.prepare(`SELECT run_id FROM invoice_amends WHERE state = 'running'`).pluck().all() as string[];
   }
 
+  byRun(runId: string): AmendRow | null {
+    const r = this.db.prepare(`SELECT * FROM invoice_amends WHERE run_id = ?`).get(runId) as Raw | undefined;
+    return r ? row(r) : null;
+  }
+
   /** 원본 하나에 걸린 수정 기록(실패는 뺀다). */
   forOriginal(approvalNo: string): AmendRow[] {
     return (this.db.prepare(`SELECT * FROM invoice_amends WHERE original_approval_no = ? AND state <> 'failed' ORDER BY created_at`).all(approvalNo) as Raw[]).map(row);

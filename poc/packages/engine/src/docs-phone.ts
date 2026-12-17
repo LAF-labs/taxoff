@@ -6,13 +6,12 @@ export interface DocPhoneRow {
   name: string;
   docType: string;
   issuedOn: string | null;
-  expiresOn: string | null;
   bytes: number;
   sha256: string;
 }
 
 export function docsForPhone(db: Db): DocPhoneRow[] {
   return new DocumentRepo(db).list(BOX_DOC_TYPES).map((r) => ({
-    id: r.id, name: r.displayName ?? '서류', docType: r.docType, issuedOn: r.issuedAt, expiresOn: r.expiresAt, bytes: r.bytes, sha256: r.sha256,
+    id: r.id, name: r.displayName ?? '서류', docType: r.docType, issuedOn: r.issuedAt, bytes: r.bytes, sha256: r.sha256,
   }));
 }
