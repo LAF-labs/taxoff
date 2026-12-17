@@ -35,7 +35,7 @@ export type Settle = (row: LedgerRow, s: Settlement) => boolean;
 
 interface ReverifyInput {
   page: Page;
-  ir: IrPackage;
+  irs: readonly IrPackage[];
   portal: PortalConfig;
   ledger: Ledger;
   settle: Settle;
@@ -45,7 +45,7 @@ interface ReverifyInput {
   log: EventLog;
   now: number;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
-  counterpartyBizNo(counterpartyId: string): string | null;
+  bizNoOf(runId: string, inp: RunInputsSummary): string | null;
   bizNoHmac(bizNo: string): string;
   admit(): void;
 }
@@ -55,15 +55,14 @@ interface Want {
   match: Record<string, string>;
 }
 
-function wantOf(i: ReverifyInput, row: LedgerRow): Want | null {
-  const step = verifyOfIrreversible(i.ir.pkg.files.playbook, row.stepId);
+function wantOf(i: ReverifyInput, ir: IrPackage, row: LedgerRow): Want | null {
+  const step = verifyOfIrreversible(ir.pkg.files.playbook, row.stepId);
   const inp = step ? i.inputsOf(row.runId) : null;
-  const bizNo = inp ? i.counterpartyBizNo(inp.counterpartyId) : null;
+  const bizNo = inp ? i.bizNoOf(row.runId, inp) : null;
   const started = inp ? Date.parse(inp.startedAt) : NaN;
   if (!step || !inp || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return null;
   const amounts = { supply: String(inp.supply), tax: String(inp.tax), total: String(inp.supply + inp.tax) };
-  const issueDate = kstDay(started);
-  if (issueDate !== kstDay(i.now)) return null;
+  const issueDate = inp.issueDate ?? kstDay(started);
   const scope = newScope({ inputs: { counterpart: { bizNo }, amounts, issueDate } });
   for (const [k, v] of Object.entries({ counterpartBizNo: bizNo, supplyAmount: amounts.supply, taxAmount: amounts.tax, totalAmount: amounts.total, issueDate })) scope.readback.set(k, v);
   const match = resolveMatch(scope, step.lookup.match);
@@ -92,25 +91,26 @@ async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promi
   }
 }
 
-function skipOf(i: ReverifyInput, row: LedgerRow, since: string): Skip | null {
-  if (row.packageDigest !== i.ir.pkg.manifestDigest) return 'package';
+function skipOf(i: ReverifyInput, ir: IrPackage, row: LedgerRow, since: string): Skip | null {
+  if (row.packageDigest !== ir.pkg.manifestDigest) return 'package';
   if (!row.baselineRefs) return 'no_baseline';
   if (i.ledger.unboundSibling(row, since)) return 'sibling';
   return null;
 }
 
 export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult> {
-  const files = i.ir.pkg.files;
   const today = kstDay(i.now);
   const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
   const skipped = Object.fromEntries(SKIPS.map((k) => [k, 0])) as Record<Skip, number>;
-  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string> }> = [];
-  for (const row of i.ledger.inDoubt(files.manifest.id, since, today)) {
-    const why = skipOf(i, row, since);
-    const want = why ? null : wantOf(i, row);
-    if (why || !want) skipped[why ?? 'inputs']++;
-    else if (batch.length >= REVERIFY_MAX_ROWS) skipped.later++;
-    else batch.push({ row, want, b0: new Set(row.baselineRefs) });
+  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string>; ir: IrPackage }> = [];
+  for (const ir of i.irs) {
+    for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today)) {
+      const why = skipOf(i, ir, row, since);
+      const want = why ? null : wantOf(i, ir, row);
+      if (why || !want) skipped[why ?? 'inputs']++;
+      else if (batch.length >= REVERIFY_MAX_ROWS) skipped.later++;
+      else batch.push({ row, want, b0: new Set(row.baselineRefs), ir });
+    }
   }
   const n: ReverifyCounts = { checked: 0, committed: 0, unknown: 0, skipped: Object.values(skipped).reduce((a, b) => a + b, 0) };
   const done = (code?: string, extra: Record<string, string> = {}): ReverifyResult => {
@@ -120,7 +120,8 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
     return code ? { ok: false, code, ...n } : { ok: true, ...n };
   };
   if (!batch.length) return done();
-  if (!i.ir.lookupPackages) return done('reverify.no_lookup');
+  if (batch.some((b) => !b.ir.lookupPackages)) return done('reverify.no_lookup');
+  const files = batch[0]!.ir.pkg.files;
   if ((await loggedIn(i.page, files.selectors, files.strings)) === false) return done('reverify.not_logged_in');
   try {
     i.admit();
@@ -132,17 +133,20 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
     guard: i.rate, clock: systemClock, mono: () => performance.now(), dict: i.signals, profileId: i.profileId,
     journal: (type, payload) => i.log.event('run.reverify_policy', { type, ...payload }),
   });
-  const lookup = new IrLookupPort({
-    page: i.page, packages: i.ir.lookupPackages, policy: enforcer, clock: systemClock, fixtureGrant: i.ir.fixtureGrant ?? null,
-    events: { security: (code, key) => i.log.event('run.reverify_security', { code, key }), journal: (type, payload) => i.log.event('run.reverify_lookup', { type, ...payload }) },
-  });
   const deadline = systemClock.now() + REVERIFY_BUDGET_MS;
-  const deps = { lookup, clock: systemClock, dict: files.selectors, strings: files.strings, lookups: i.portal.verify.lookups, intervalMs: i.portal.verify.intervalMs, deadline };
+  const depsOf = (ir: IrPackage) => ({
+    lookup: new IrLookupPort({
+      page: i.page, packages: ir.lookupPackages!, policy: enforcer, clock: systemClock, fixtureGrant: ir.fixtureGrant ?? null,
+      events: { security: (code, key) => i.log.event('run.reverify_security', { code, key }), journal: (type, payload) => i.log.event('run.reverify_lookup', { type, ...payload }) },
+    }),
+    clock: systemClock, dict: ir.pkg.files.selectors, strings: ir.pkg.files.strings, lookups: i.portal.verify.lookups, intervalMs: i.portal.verify.intervalMs, deadline,
+  });
+  const deps = new Map([...new Set(batch.map((b) => b.ir))].map((ir) => [ir, depsOf(ir)]));
   const taken = i.ledger.committedRefs();
-  for (const { row, want, b0 } of batch) {
+  for (const { row, want, b0, ir } of batch) {
     if (systemClock.now() >= deadline) return done('reverify.time_cap');
     n.checked++;
-    const j = await judgeReverify(deps, want.step, want.match, new Set([...b0, ...taken]));
+    const j = await judgeReverify(deps.get(ir)!, want.step, want.match, new Set([...b0, ...taken]));
     if (j.result === 'failed') return done(enforcer.halted ?? 'reverify.lookup_failed', { lookup: j.code });
     i.ledger.markReverified(row, today);
     if (j.result === 'unknown' || !i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) continue;
@@ -160,15 +164,18 @@ export interface SaleListRow {
   tax: number;
 }
 
-interface SaleListSettleInput {
+interface SaleListPorts {
   ledger: Ledger;
+  now: number;
+  inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
+  bizNoOf(runId: string, inp: RunInputsSummary): string | null;
+  bizNoHmac(bizNo: string): string;
+}
+
+interface SaleListSettleInput extends SaleListPorts {
   settle: Settle;
   log: EventLog;
   list: { from: string; to: string; rows: readonly SaleListRow[] };
-  now: number;
-  inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
-  counterpartyBizNo(counterpartyId: string): string | null;
-  bizNoHmac(bizNo: string): string;
 }
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
@@ -185,23 +192,44 @@ function saleListVerdict(rows: readonly SaleListRow[], want: { bizNo: string; wr
   return null;
 }
 
+interface SaleListCandidate {
+  row: LedgerRow;
+  bizNo: string;
+  writtenOn: string;
+  issuedOn: string;
+  supply: number;
+  tax: number;
+  b0: ReadonlySet<string>;
+}
+
+function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
+  return i.ledger.openInDoubt().flatMap((row): SaleListCandidate[] => {
+    const inp = i.inputsOf(row.runId);
+    const bizNo = inp && row.baselineRefs ? i.bizNoOf(row.runId, inp) : null;
+    const started = inp ? Date.parse(inp.startedAt) : NaN;
+    if (!inp || !row.baselineRefs || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
+    return [{
+      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(Date.parse(row.dispatchedAt ?? row.armedAt)), supply: inp.supply, tax: inp.tax,
+      b0: new Set([...row.baselineRefs, ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
+    }];
+  });
+}
+
+export function saleListNeeds(i: SaleListPorts): Array<{ writtenOn: string; issuedOn: string }> {
+  const today = kstDay(i.now);
+  return saleListCandidates(i).filter((c) => c.issuedOn < today).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));
+}
+
 export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: number; committed: number; notCommitted: number } {
   const n = { checked: 0, committed: 0, notCommitted: 0 };
   const today = kstDay(i.now);
   const taken = new Set([...i.ledger.committedRefs()].map(refOf));
-  for (const row of i.ledger.openInDoubt()) {
-    const inp = i.inputsOf(row.runId);
-    if (!inp || inp.amendOf || !row.baselineRefs) continue;
-    const bizNo = i.counterpartyBizNo(inp.counterpartyId);
-    const started = Date.parse(inp.startedAt);
-    if (!bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) continue;
-    const writtenOn = inp.issueDate ?? kstDay(started);
-    const issuedOn = kstDay(Date.parse(row.dispatchedAt ?? row.armedAt));
-    const covers = (d: string) => i.list.from <= d && d <= i.list.to;
-    const settled = issuedOn < today && covers(issuedOn) && covers(writtenOn);
-    const v = saleListVerdict(i.list.rows, { bizNo: digitsOf(bizNo), writtenOn, supply: inp.supply, tax: inp.tax }, new Set(row.baselineRefs.map(refOf)), taken, settled);
+  const covers = (d: string) => i.list.from <= d && d <= i.list.to;
+  for (const c of saleListCandidates(i)) {
+    const settled = c.issuedOn < today && covers(c.issuedOn) && covers(c.writtenOn);
+    const v = saleListVerdict(i.list.rows, c, c.b0, taken, settled);
     n.checked++;
-    if (!v || !i.settle(row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
+    if (!v || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
     if (v.state === 'committed') {
       taken.add(v.ref);
       n.committed++;
