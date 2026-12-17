@@ -41,7 +41,7 @@ DPoP: <b64u(JCS(proof))>.<b64u(Ed25519_Vx(SAX-dpop-v1 ‖ JCS(proof)))>
 proof = { htm:"POST", htu:"https://<서비스 공개 origin><경로>", iat:<초>, jti:<16~64자 b64u>, ath:b64u(sha256(token)) }
 ```
 
-- 키는 정확히 다섯 개, JCS 정규형만. `htu`는 쿼리 없는 공개 주소. 시계 오차 ±60초. `jti`는 5분 동안 1회.
+- 키는 정확히 다섯 개, JCS 정규형만. `htu`는 쿼리 없는 공개 주소. 시계 오차 ±60초. `jti`는 `iat`+61초까지 1회이고, 서비스 DB(`int_nonces`, `dpop:` 앞붙임)에 적어 인스턴스끼리도 1회다.
 - `POST /v1/device-tokens`에서는 아직 토큰이 없으므로 `ath = b64u(sha256(JCS(cert)))`(제시하는 인증서 객체)다.
 
 ## 4. 계정 세션

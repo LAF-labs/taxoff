@@ -74,9 +74,10 @@ export class RelayHub {
   constructor(o: RelayAppOpts) {
     this.o = o;
     const now = o.svc.now;
-    this.auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now });
-    this.wsAuth = o.wsOrigin && o.wsOrigin !== o.publicOrigin ? new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.wsOrigin, now }) : this.auth;
     this.limits = o.limits ?? memoryLimits(now);
+    const nonces = this.limits.nonces;
+    this.auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now, nonces });
+    this.wsAuth = o.wsOrigin && o.wsOrigin !== o.publicOrigin ? new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.wsOrigin, now, nonces }) : this.auth;
     this.frameLimits = new RateLimiter(now);
     this.ipSalt = this.limits.salt('relay-ip');
     this.limitSalt = this.limits.idSalt('relay-limit');

@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DESKTOP_SCOPES,
-  JtiCache,
   MOBILE_SCOPES_P1,
   PAID_SCOPES,
   TokenIssuer,
@@ -17,6 +16,7 @@ import {
   sha256hex,
   verifyDpop,
   type DeviceRecord,
+  type NonceStore,
   type Scope,
   type Sql,
 } from '@sax/svc-shared';
@@ -97,7 +97,6 @@ export class AccountService {
   readonly db: Sql;
   private readonly d: AccountDeps;
   readonly now: () => number;
-  private readonly jti = new JtiCache();
 
   constructor(d: AccountDeps) {
     this.d = d;
@@ -918,12 +917,12 @@ export class AccountService {
   /**
    * 기기 토큰(15분). 서버의 기기 목록에 있는 기기만, 그 기기 Vx의 DPoP(ath = sha256(deviceId))로 받는다(ADR-080 결정 4).
    */
-  async issueDeviceToken(deviceId: string, dpop: string | undefined, htu: string, onVerified?: () => void | Promise<void>, want?: readonly Scope[], model?: string): Promise<{ token: string; expiresAt: number; scopes: string[]; accountId: string }> {
+  async issueDeviceToken(deviceId: string, dpop: string | undefined, htu: string, nonces: NonceStore, onVerified?: () => void | Promise<void>, want?: readonly Scope[], model?: string): Promise<{ token: string; expiresAt: number; scopes: string[]; accountId: string }> {
     const d = await this.db.one<DeviceRow>('SELECT d.* FROM devices d JOIN accounts a ON a.id = d.account_id WHERE d.device_id = $1 AND a.status = $2', [deviceId, 'active']);
     if (!d) fail('account.cert_invalid');
     const now = this.now();
     const vx = fromB64(d!.vx, 32)!;
-    verifyDpop(dpop, { method: 'POST', htu, token: deviceId, cnf: vx, now, jti: this.jti, code: 'account.dpop_invalid' });
+    await verifyDpop(dpop, { method: 'POST', htu, token: deviceId, cnf: vx, now, nonces, code: 'account.dpop_invalid' });
     if (d!.state !== 'active') fail('account.device_suspended');
     const roleScopes = d!.role === 'desktop' ? DESKTOP_SCOPES : MOBILE_SCOPES_P1;
     if (want && (want.length === 0 || new Set(want).size !== want.length || !want.every((s) => roleScopes.includes(s)))) fail('request.param_rejected');

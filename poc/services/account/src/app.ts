@@ -99,7 +99,7 @@ export function accountRouter(o: AccountAppOpts): Router {
   const devSalt = limits.idSalt('dev');
   const idSalt = new DailySalt('aid', svc.now);
   const directory: DeviceDirectory = { get: (id) => svc.deviceRecord(id) };
-  const deviceAuth = new DeviceAuth({ verifier: o.verifier, directory, publicOrigin: o.publicOrigin, now: svc.now });
+  const deviceAuth = new DeviceAuth({ verifier: o.verifier, directory, publicOrigin: o.publicOrigin, now: svc.now, nonces: limits.nonces });
 
   const limit = async (key: string, n: number, windowMs: number) => {
     const h = await limits.limiter.hit(key, n, windowMs);
@@ -248,7 +248,7 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.deviceToken(ctx.body);
     await limit(`devtok-ip:${await ipKey(ctx)}`, DEVICE.deviceTokenAttemptsPerIpHour, MS.H);
     const dpop = ctx.headers.dpop;
-    const out = await svc.issueDeviceToken(b.deviceId, Array.isArray(dpop) ? undefined : dpop, o.publicOrigin + ctx.path, async () => limit(`devtok:${await devSalt.hash(b.deviceId)}`, DEVICE.deviceTokensPerHour, MS.H), b.scopes, b.model);
+    const out = await svc.issueDeviceToken(b.deviceId, Array.isArray(dpop) ? undefined : dpop, o.publicOrigin + ctx.path, limits.nonces, async () => limit(`devtok:${await devSalt.hash(b.deviceId)}`, DEVICE.deviceTokensPerHour, MS.H), b.scopes, b.model);
     return json(200, out);
   });
 

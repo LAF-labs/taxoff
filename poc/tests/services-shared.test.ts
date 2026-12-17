@@ -3,8 +3,10 @@ import { after, before, describe, it } from 'node:test';
 import type { Server } from 'node:http';
 import {
   DailySalt,
-  JtiCache,
+  DeviceAuth,
+  LIMITS_MIGRATIONS_DIR,
   Logger,
+  MemoryNonceStore,
   Router,
   TokenIssuer,
   TokenVerifier,
@@ -19,6 +21,7 @@ import {
   openSqlite,
   sanitize,
   sigInput,
+  sqlLimits,
   verifyDpop,
 } from '../services/shared/src/index.ts';
 import { Clock, client, dpop, edKey } from './services-kit.ts';
@@ -111,20 +114,38 @@ describe('shared: 서명 입력·기기 토큰·DPoP', () => {
     assert.throws(() => ver.verify(t, c.now(), 'gateway.unauthorized'));
   });
 
-  it('DPoP: 메서드·주소·토큰 해시·키가 모두 맞아야 하고 jti는 1회', () => {
+  it('DPoP: 메서드·주소·토큰 해시·키가 모두 맞아야 하고 jti는 1회', async () => {
     const v = edKey();
     const now = Date.UTC(2026, 10, 10);
-    const jti = new JtiCache();
-    const base = { method: 'POST', htu: 'https://g.test/v1/x', token: 'tok', cnf: v.raw, now, jti, code: 'account.dpop_invalid' as const };
+    const base = { method: 'POST', htu: 'https://g.test/v1/x', token: 'tok', cnf: v.raw, now, nonces: new MemoryNonceStore(), code: 'account.dpop_invalid' as const };
     const h = dpop('POST', 'https://g.test/v1/x', 'tok', v, now);
-    verifyDpop(h, base);
-    assert.throws(() => verifyDpop(h, base));
-    assert.throws(() => verifyDpop(dpop('GET', 'https://g.test/v1/x', 'tok', v, now), base));
-    assert.throws(() => verifyDpop(dpop('POST', 'https://g.test/v1/y', 'tok', v, now), base));
-    assert.throws(() => verifyDpop(dpop('POST', 'https://g.test/v1/x', 'other', v, now), base));
-    assert.throws(() => verifyDpop(dpop('POST', 'https://g.test/v1/x', 'tok', edKey(), now), base));
-    assert.throws(() => verifyDpop(dpop('POST', 'https://g.test/v1/x', 'tok', v, now + 61_000), base));
-    assert.throws(() => verifyDpop(undefined, base));
+    await verifyDpop(h, base);
+    await assert.rejects(verifyDpop(h, base));
+    await assert.rejects(verifyDpop(dpop('GET', 'https://g.test/v1/x', 'tok', v, now), base));
+    await assert.rejects(verifyDpop(dpop('POST', 'https://g.test/v1/y', 'tok', v, now), base));
+    await assert.rejects(verifyDpop(dpop('POST', 'https://g.test/v1/x', 'other', v, now), base));
+    await assert.rejects(verifyDpop(dpop('POST', 'https://g.test/v1/x', 'tok', edKey(), now), base));
+    await assert.rejects(verifyDpop(dpop('POST', 'https://g.test/v1/x', 'tok', v, now + 61_000), base));
+    await assert.rejects(verifyDpop(undefined, base));
+  });
+
+  it('DPoP: 같은 DB를 쓰는 두 인스턴스 중 한 곳에서 쓴 증명은 다른 곳에서도 다시 받지 않는다', async () => {
+    const db = openSqlite();
+    await migrate(db, 'limits', LIMITS_MIGRATIONS_DIR);
+    const c = new Clock();
+    const signKey = edKey();
+    const v = edKey();
+    const { token } = new TokenIssuer('k1', signKey.priv).issue({ acc: 'a1', dev: 'd1', role: 'desktop', scp: ['gateway'], cnf: v.b64 }, c.now());
+    const directory = { get: async () => ({ accountId: 'a1', deviceId: 'd1', role: 'desktop' as const, state: 'active' as const }) };
+    const instance = () => new DeviceAuth({ verifier: new TokenVerifier({ k1: signKey.raw }), directory, publicOrigin: 'https://g.test', now: c.now, nonces: sqlLimits(db, c.now, Buffer.alloc(32, 1)).nonces });
+    const [one, two] = [instance(), instance()];
+    const headers = { authorization: `DPoP ${token}`, dpop: dpop('POST', 'https://g.test/v1/x', token, v, c.now()) };
+    const ctx = { method: 'POST', path: '/v1/x', headers };
+    assert.equal((await one.check(ctx, 'gateway', 'gateway.unauthorized')).dev, 'd1');
+    await assert.rejects(two.check(ctx, 'gateway', 'gateway.unauthorized'));
+    await assert.rejects(one.check(ctx, 'gateway', 'gateway.unauthorized'));
+    const fresh = { ...ctx, headers: { ...headers, dpop: dpop('POST', 'https://g.test/v1/x', token, v, c.now()) } };
+    assert.equal((await two.check(fresh, 'gateway', 'gateway.unauthorized')).dev, 'd1');
   });
 });
 

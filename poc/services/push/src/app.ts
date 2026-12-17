@@ -29,8 +29,8 @@ export interface PushAppOpts {
 export function pushRouter(o: PushAppOpts): Router {
   const { svc } = o;
   const r = new Router();
-  const auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now: svc.now });
   const limits = o.limits ?? memoryLimits(svc.now);
+  const auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now: svc.now, nonces: limits.nonces });
   const salt = limits.idSalt('push-limit');
   const limit = async (key: string, n: number, windowMs: number) => {
     const h = await limits.limiter.hit(key, n, windowMs);
