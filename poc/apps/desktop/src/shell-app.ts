@@ -296,7 +296,7 @@ const secretSlotOf = (r: { x: number; y: number; width: number; height: number; 
   return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true };
 };
 
-const INBOX_NOTIFY: Readonly<Record<BoardKind, NotifyKey>> = { invoice: 'inbox.invoice', doc: 'inbox.doc', recv: 'inbox.recv', deposit: 'inbox.deposit' };
+const INBOX_NOTIFY: Readonly<Record<BoardKind, NotifyKey>> = { invoice: 'inbox.invoice', doc: 'inbox.doc', recv: 'inbox.recv', deposit: 'inbox.deposit', bank: 'inbox.bank' };
 
 export async function startShell(opts: ShellOptions = {}): Promise<Shell> {
   assertNoDebugSwitches(app);

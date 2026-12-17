@@ -60,6 +60,16 @@ export function flatten(steps: Step[], repeats: string[] = [], out = new Map<str
   return { info: out, dup };
 }
 
+/** 게이트가 허가하는 주 비가역 스텝(authorizes 첫째, 원장 줄의 스텝 id). 겹치지 않게 IR 순서대로 */
+export function primaryCommitSteps(steps: Step[]): string[] {
+  const out: string[] = [];
+  for (const { step } of flatten(steps).info.values()) {
+    const x = step.type === 'gate' ? step.authorizes[0] : undefined;
+    if (x && !out.includes(x)) out.push(x);
+  }
+  return out;
+}
+
 /**
  * opts.irreversible: 비가역 스텝 id 집합(셀렉터 사전이 있어야 계산되므로 검증기가 넘긴다).
  * 비가역 click·press·select는 다음이 verify여야 하지만 그런 필드가 없어 폴스루로 둔다(V-04가 거부한다).

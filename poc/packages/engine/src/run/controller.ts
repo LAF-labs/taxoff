@@ -382,6 +382,7 @@ export class RunController {
     if (this.name() === 'HandedOff') this.fire({ t: 'observed_commit' }, null, null);
   }
 
+  /** samePackageDigest: 멈춘 뒤에도 같은 패키지로 이어 가는지. 모르면 false(처음부터 다시) */
   async resume(o: { samePackageDigest?: boolean } = {}): Promise<RunOutcome> {
     const n = this.name();
     if (n === 'HandedOff') {
@@ -393,7 +394,7 @@ export class RunController {
       return this.loop(this.resumeAt, null);
     }
     if (n === 'Paused' || n === 'Interrupted') {
-      const ev: RunEvent = { t: 'resume', samePackageDigest: o.samePackageDigest ?? true };
+      const ev: RunEvent = { t: 'resume', samePackageDigest: o.samePackageDigest === true };
       const t = transition(this.st, ev, this.ctx());
       if (!t.ok) return this.result(null, t.code);
       this.apply(ev, t.state, t.effects, null, null);
