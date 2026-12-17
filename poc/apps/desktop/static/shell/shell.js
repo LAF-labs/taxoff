@@ -158,7 +158,7 @@ function surfaceTick() {
     chat: state.view === 'chat',
     slot: !slotDrag && (pane?.dataset.pane === 'web' || (state.browser.embedded && state.browser.available)) ? rectOf(pane?.querySelector('.run-screen')) : undefined,
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
-    browser: pane?.dataset.pane ?? 'none',
+    panel: pane?.dataset.pane ?? (document.querySelector('#panel > [data-board-panel]') ? 'inbox' : 'other'),
   };
   const key = JSON.stringify(surface);
   if (key !== surfaceSent) {
@@ -1711,6 +1711,7 @@ function openPanel(p) {
   if (p?.kind === 'run') state.webOn = false;
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
+  $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
   renderPanel();
   renderTitlebar();
 }
@@ -3757,7 +3758,7 @@ async function boot() {
   state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;
   const root = document.documentElement.style;
-  for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
+  for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, inbox: L.inbox, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
   applyLayout();
   renderTitlebar();
   buildChat();

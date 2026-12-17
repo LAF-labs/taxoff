@@ -4,7 +4,7 @@ import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
-import { PANE_KINDS, TOP_LAYERS } from './native-surfaces.ts';
+import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
 export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
@@ -102,7 +102,7 @@ export const SHELL_METHODS = {
     modifiers: { t: 'number' },
   },
   'browser.resize': { width: { t: 'number', required: true } },
-  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT, browser: { t: 'enum', of: PANE_KINDS, required: true } },
+  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT, panel: { t: 'enum', of: PANEL_KINDS, required: true } },
   'web.state': {},
   'web.open': {},
   'web.go': { id: ID, input: { t: 'string', max: 2000, required: true } },

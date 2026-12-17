@@ -37,7 +37,7 @@ import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
 import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStatus } from './security-programs.ts';
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
-import { nativeSurfaces, NOTHING_REPORTED, type PaneKind } from './native-surfaces.ts';
+import { nativeSurfaces, NOTHING_REPORTED, type PanelKind } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -489,9 +489,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let browserAvailable = false;
   let browserShown = false;
   let browserWant: number | null = null;
-  let paneKind: PaneKind = 'none';
+  let panelKind: PanelKind = 'other';
   const browserWidth = (): number => (win.isDestroyed() ? SHELL.panel : browserPanelWidth(win.getContentSize()[0]!, browserWant, browserShown, bar.active));
-  const panelNow = (): number => (paneKind === 'web' || (paneKind === 'run' && embedded && browserAvailable) ? browserWidth() : SHELL.panel);
+  const panelNow = (): number => {
+    if (panelKind === 'web' || (panelKind === 'run' && embedded && browserAvailable)) return browserWidth();
+    return panelKind === 'inbox' ? SHELL.inbox : SHELL.panel;
+  };
   let phoneIssue: PhoneIssue | null = null;
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
@@ -2646,9 +2649,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'web.close': (p) => web.close(String(p.id)),
     'browser.resize': (p) => resizeBrowser(Number(p.width)),
     'shell.surface': (p) => {
-      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin), browser: p.browser as PaneKind };
-      if (paneKind !== surface.browser) {
-        paneKind = surface.browser;
+      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin), panel: p.panel };
+      if (panelKind !== surface.panel) {
+        panelKind = surface.panel;
         bar.layoutChanged();
       }
       applySurfaces();

@@ -7,6 +7,7 @@ button { font: inherit; }
 
 /* 앱 틀: 제목줄 아래 레일 · 가운데 · 작업 패널. 셋 다 같은 바탕이고 패널만 머리카락 선 하나로 나눈다. */
 .frame { height: 100%; display: grid; grid-template-columns: var(--l-rail) minmax(0, 1fr) var(--l-panel); grid-template-rows: var(--l-titlebar) minmax(0, 1fr); background: var(--canvas); }
+.frame.panel-inbox { grid-template-columns: var(--l-rail) minmax(0, 1fr) var(--l-inbox); }
 .frame.panel-closed { grid-template-columns: var(--l-rail) minmax(0, 1fr) 0; }
 .frame.panel-closed #panel { display: none; }
 /* 승인 대기 중에는 패널을 접어도 그 폭을 비워 둔다. 대화 열이 가운데로 옮겨 가면 main이 정한 바 자리와 어긋나기 때문이다(ADR-021). */
