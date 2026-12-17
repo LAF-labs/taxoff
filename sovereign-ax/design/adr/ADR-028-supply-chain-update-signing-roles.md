@@ -71,4 +71,11 @@
 - 채널의 `latest.json` 하나가 같은 커밋·같은 판의 Mac zip과 Windows exe를 함께 싣는다. 릴리스 키 서명·투명성 로그·재서명은 그대로 한 번이다.
 - 앱은 자기 OS의 파일을 확장자로 고른다(`@sax/updater` `installerFile`: Mac `.zip`, Windows `.exe`). electron-updater도 같은 규칙(MacUpdater zip, NsisUpdater exe)이다. 자기 OS 파일이 없는 판은 받지 않는다(`no_installer`).
 - 0.1.53까지의 Mac 앱은 `files[0]`을 받으므로 게시(`publish-update.sh --win`)는 zip을 먼저 싣는다.
-- 처음 설치 주소: `/download/mac`(zip 옆 dmg), `/download/windows`(exe).
+- 처음 설치 주소: `/download/mac`(dmg), `/download/windows`(exe). 아래 2026-12-17 개정을 따른다.
+
+### 개정(2026-12-17): 처음 설치 주소도 서명된 파일만
+
+- 매니페스트가 Mac dmg도 싣는다. `files`는 zip, dmg, exe 순이다(zip이 먼저인 까닭은 위와 같다).
+- `/download/mac`·`/download/windows`는 beta `latest.json`을 앱과 같은 검증(릴리스 키 서명, 서버 도장, 기간)으로 본 뒤, 서명된 파일 가운데 확장자(`.dmg`, `.exe`)가 맞고 주소가 Vercel Blob 공개 호스트(`*.public.blob.vercel-storage.com`)인 것만 보낸다.
+- 보내기 전에 서버가 그 파일을 받아 크기와 sha512를 서명된 값과 대조한다. 결과는 인스턴스마다 5분 둔다. 어긋나거나 받지 못하면 503이고 이벤트(`registry.first_install_mismatch`, `registry.first_install_unreachable`, 매니페스트가 검증을 못 넘으면 `registry.first_install_rejected`)를 남긴다.
+- 서명된 dmg가 없는 매니페스트(0.1.53 이하 게시본)에서 `/download/mac`은 404다. 이 레지스트리 배포는 dmg를 실은 판의 게시와 함께 한다.
