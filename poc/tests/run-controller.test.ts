@@ -271,7 +271,7 @@ describe('게이트(D03 §2 WaitingGate, §3 R-G6·R-G8)', () => {
     assert.deepEqual([r.state, r.code, r.resumeAt], ['Paused', 'gate.expired', 's1']);
     assert.equal(h.gates.state(h.gate().reqId), 'expired');
     assert.deepEqual(h.rec.locks, [true, false]);
-    const p2 = h.c.resume();
+    const p2 = h.c.resume({ samePackageDigest: true });
     await h.atGate(2);
     h.approve();
     assert.equal((await p2).state, 'Completed');
@@ -662,17 +662,19 @@ describe('정지·중지·진입 확인(D03 §2 규칙, ADR-023 결정 5·6)', (
       assert.deepEqual(h.rec.navs, []);
     }
   });
-  it('Paused 재개도 Running 진입 확인: 허용하지 않으면 정지 분기에 머문다. 다른 package_digest면 다시 시작만', async () => {
+  it('Paused 재개도 Running 진입 확인: 허용하지 않으면 정지 분기에 머문다. 다른 package_digest거나 같은지 모르면 다시 시작만', async () => {
     const h = mk(GATE_FLOW);
     const p = h.c.start();
     await h.atGate();
     h.timers.fire(1000);
     await p;
     h.st.allowed = false;
-    assert.equal((await h.c.resume()).state, 'Paused');
+    assert.equal((await h.c.resume({ samePackageDigest: true })).state, 'Paused');
     assert.deepEqual(h.rec.published.length, 1);
     h.st.allowed = true;
     assert.deepEqual(await h.c.resume({ samePackageDigest: false }), { state: 'Paused', at: null, code: 'engine.restart_only', resumeAt: 's1' });
+    assert.deepEqual(await h.c.resume(), { state: 'Paused', at: null, code: 'engine.restart_only', resumeAt: 's1' });
+    assert.deepEqual(h.rec.published.length, 1);
   });
   it('의도 재사용이면 시작하지 않고 Failed(보안 이벤트)', async () => {
     const h = mk(GATE_FLOW);
