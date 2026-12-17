@@ -18,6 +18,7 @@ import {
 } from '@sax/svc-shared';
 import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, PASS } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
+import { passWindowCookie } from './pass.ts';
 import { plainPdf } from './pdf.ts';
 import type { AccountService, BillingCaller, Session } from './service.ts';
 
@@ -268,11 +269,11 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(200, await svc.startPass(V.passStart(ctx.body ?? {}).tag));
   });
   const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
-  r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16))));
+  r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16), passWindowCookie(ctx.headers.cookie))));
   r.add('POST', '/v1/pass/return', async (ctx) => {
     await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
     const form = (ctx.body ?? {}) as Record<string, string>;
-    return passPage(await svc.passReturn(form, randomToken(16)));
+    return passPage(await svc.passReturn(form, randomToken(16), passWindowCookie(ctx.headers.cookie)));
   }, { form: true, maxBodyBytes: 16 * 1024 });
   r.add('POST', '/v1/pass/redeem', async (ctx) => {
     await limit(`pass:r:${await ipKey(ctx)}`, PASS.redeemsPerIpHour, MS.H);

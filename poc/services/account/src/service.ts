@@ -12,6 +12,7 @@ import {
   kstDay,
   openAead,
   randomToken,
+  safeEqual,
   sealAead,
   sha256hex,
   verifyDpop,
@@ -81,6 +82,7 @@ export interface AccountDeps {
 const SESSION_PREFIX = 'sxs1.';
 
 const passTagHash = (ciKey: Buffer, tag: string): string => hmacHex(ciKey, 'SAX-pass-install-v1', '\u0000', tag);
+const passWindowKey = (ciKey: Buffer, txn: string): string => hmacHex(ciKey, 'SAX-pass-window-v1', '\u0000', txn);
 
 async function mockPassIdentity(q: Sql, ciKey: Buffer, ciName: string, tagHash: string | null): Promise<string | null> {
   const bound = tagHash ? hmacHex(ciKey, 'SAX-pass-ci-install-v1', '\u0000', ciName, '\u0000', tagHash) : null;
@@ -169,29 +171,44 @@ export class AccountService {
     return this.d.pass!;
   }
 
-  /** PASS 확인을 시작한다(ADR-080 결정 1, 5). passId는 앱만 갖고, 창 주소에는 거래 번호만 실린다. */
-  async startPass(tag?: string): Promise<{ passId: string; url: string; expiresInSec: number }> {
+  /**
+   * PASS 확인을 시작한다(ADR-080 결정 1, 5). passId는 앱만 갖고, 창 주소에는 거래 번호만 실린다.
+   * windowKey는 앱이 자기 창에만 쿠키로 싣는다. 그 쿠키가 없는 창은 확인 창을 받지 못하고 결과도 보내지 못한다.
+   */
+  async startPass(tag?: string): Promise<{ passId: string; url: string; expiresInSec: number; windowKey: string }> {
     const { ciKey } = this.passOrFail();
     const passId = randomToken();
     const txn = randomToken();
     await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at, tag_hash) VALUES ($1, $2, NULL, NULL, $3, $4)', [sha256hex(passId), txn, this.now() + PASS.ttlMs, tag ? passTagHash(ciKey, tag) : null]);
-    return { passId, url: `${this.d.publicOrigin}/v1/pass/page/${txn}`, expiresInSec: PASS.ttlMs / 1000 };
+    return { passId, url: `${this.d.publicOrigin}/v1/pass/page/${txn}`, expiresInSec: PASS.ttlMs / 1000, windowKey: passWindowKey(ciKey, txn) };
   }
 
-  async passPage(txn: string, nonce: string): Promise<{ status: number; html: string; csp: string }> {
+  private passWindowOk(txn: string, windowKey: string): boolean {
+    return isPassTxn(txn) && safeEqual(windowKey, passWindowKey(this.passOrFail().ciKey, txn));
+  }
+
+  async passPage(txn: string, nonce: string, windowKey: string): Promise<{ status: number; html: string; csp: string }> {
     const { provider } = this.passOrFail();
+    if (isPassTxn(txn) && !this.passWindowOk(txn, windowKey)) {
+      this.d.onEvent?.('account.pass_window_mismatch');
+      return { status: 403, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
+    }
     const row = isPassTxn(txn) ? await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]) : undefined;
     if (!row || row.verified_at !== null || Number(row.expires_at) <= this.now()) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
     return { status: 200, ...(await provider.page({ txn, returnUrl: `${this.d.publicOrigin}/v1/pass/return`, nonce })) };
   }
 
   /** 대행사가 보낸 결과. CI는 HMAC만 남긴다. 거래마다 한 번만 받는다. */
-  async passReturn(form: Record<string, string>, nonce: string): Promise<{ status: number; html: string; csp: string }> {
+  async passReturn(form: Record<string, string>, nonce: string, windowKey: string): Promise<{ status: number; html: string; csp: string }> {
     const { provider, ciKey } = this.passOrFail();
     const r = await provider.result(form);
     if (!r) {
       this.d.onEvent?.('account.pass_result_rejected');
       return { status: 400, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
+    }
+    if (!this.passWindowOk(r.txn, windowKey)) {
+      this.d.onEvent?.('account.pass_window_mismatch');
+      return { status: 403, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
     }
     const ci = hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci);
     const now = this.now();

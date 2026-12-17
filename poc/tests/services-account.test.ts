@@ -234,6 +234,26 @@ describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 �
     assert.equal((await passLogin(e, 'lee', other)).accountId, stranger.accountId);
   });
 
+  it('확인 창과 결과는 시작한 앱의 창 키 쿠키가 있을 때만: 주소만 받은 다른 사람이 마쳐도 시작한 쪽이 로그인하지 못한다', async () => {
+    const st = (await e.req('POST', '/v1/pass/start', { body: { tag: install() } })).json as { passId: string; url: string; windowKey: string };
+    const other = (await e.req('POST', '/v1/pass/start', { body: {} })).json as { windowKey: string };
+    const path = st.url.slice(ORIGIN.length);
+    const txn = path.slice(path.lastIndexOf('/') + 1);
+    const form = (key?: string) => e.req('POST', '/v1/pass/return', { raw: new URLSearchParams({ txn, name: 'choi' }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded', ...(key ? { cookie: `sax_pass_window=${key}` } : {}) } });
+    for (const key of [undefined, other.windowKey, 'a'.repeat(64)]) {
+      const page = await e.req('GET', path, key ? { headers: { cookie: `theme=x; sax_pass_window=${key}` } } : {});
+      assert.equal(page.status, 403, String(key));
+      assert.match(page.text, /data-pass="failed"/);
+      assert.equal((await form(key)).status, 403, String(key));
+    }
+    await assert.rejects(e.svc.redeemPass(st.passId), code('account.pass_pending'));
+    const page = await e.req('GET', path, { headers: { cookie: `theme=x; sax_pass_window=${st.windowKey}` } });
+    assert.equal(page.status, 200);
+    assert.match(page.text, /name="txn"/);
+    assert.equal((await form(st.windowKey)).status, 200);
+    assert.ok((await e.svc.redeemPass(st.passId)).accountId);
+  });
+
   it('시작과 조각 맡기기의 설치 비밀은 32바이트 base64만 받는다(옛 앱의 빈 몸도 받는다)', async () => {
     assert.equal((await e.req('POST', '/v1/pass/start', { body: {} })).status, 200);
     assert.equal((await e.req('POST', '/v1/pass/start', { body: { tag: install() } })).status, 200);

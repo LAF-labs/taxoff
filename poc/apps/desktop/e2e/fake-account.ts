@@ -7,7 +7,7 @@ export function fakeAccount() {
   let enrolled: string | null = null;
   const fail = (code: string) => Object.assign(new Error(code), { code });
   const client: AccountClient = {
-    startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600 }),
+    startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600, windowKey: 'a'.repeat(64) }),
     redeemPass: async () => (calls.push('redeem'), { session: 'sxs1.fake', accountId: '00000000-0000-4000-8000-000000000001', created: true }),
     putPassShare: async () => {},
     deletePassShare: async () => {},

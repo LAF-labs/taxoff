@@ -11,6 +11,9 @@ export interface PassCheck {
   created: boolean;
 }
 
+/** 확인을 시작한 창만 계정 서버에 내는 쿠키 이름(계정 서버 API `POST /v1/pass/start`의 windowKey). */
+export const PASS_WINDOW_COOKIE = 'sax_pass_window';
+
 /** 대행사 창. 사람이 닫으면 closed가 끝난다. */
 export interface PassWindow {
   closed: Promise<void>;
@@ -20,7 +23,7 @@ export interface PassWindow {
 export interface RunPassOptions {
   client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
   install: string;
-  open: (url: string) => PassWindow;
+  open: (url: string, windowKey: string) => PassWindow;
   log: (name: string, data: Record<string, string | number>) => void;
   pollMs?: number;
 }
@@ -35,9 +38,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
  */
 export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
-  const { passId, url, expiresInSec } = await o.client.startPass(o.install);
+  const { passId, url, expiresInSec, windowKey } = await o.client.startPass(o.install);
   const expiresAt = Date.now() + expiresInSec * 1000;
-  const win = o.open(url);
+  const win = o.open(url, windowKey);
   let closed = false;
   void win.closed.then(() => (closed = true));
   try {

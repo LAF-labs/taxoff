@@ -70,7 +70,7 @@ import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
 import { DesktopAccount, RemoteIdentityFile, type AccountView } from './remote-account.ts';
-import { PassInstall, PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
+import { PASS_WINDOW_COOKIE, PassInstall, PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
 import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
@@ -489,6 +489,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   const prepareRate = new RateWindow(opts.preparePerMin ?? 6, 60_000);
   const openRate = new RateWindow(5, 60_000);
+  const copyRate = new RateWindow(10, 60_000);
   const needGesture = (ms: number) => {
     if (gesture.within(performance.now(), ms)) return;
     log.event('main.gesture_required', { kind: 'gesture' });
@@ -1762,16 +1763,21 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const passOrigin = opts.remote?.cloud?.accountOrigin ?? CLOUD_ORIGIN;
   const onPassSite = (u: string) => URL.canParse(u) && new URL(u).origin === passOrigin;
   let passSession: Session | null = null;
-  const passWindow = (url: string): PassWindow => {
+  const passWindow = (url: string, windowKey: string): PassWindow => {
     if (!passSession) {
       passSession = session.fromPartition('pass');
       hardenSession(passSession);
       NAV_EXEMPT_SESSIONS.add(passSession);
     }
-    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: passSession } });
+    const s = passSession;
+    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: s } });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     confineNavigation(w.webContents, onPassSite);
-    void w.loadURL(url).catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
+    const secure = passOrigin.startsWith('https:');
+    void s.cookies
+      .set({ url: passOrigin, name: PASS_WINDOW_COOKIE, value: windowKey, path: '/v1/pass/', httpOnly: true, secure, sameSite: secure ? 'no_restriction' : 'lax' })
+      .then(() => w.loadURL(url))
+      .catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
     const closed = new Promise<void>((r) => w.on('closed', () => r()));
     return { closed, close: () => (w.isDestroyed() ? undefined : w.close()) };
   };
@@ -3424,6 +3430,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { result: updater?.requestInstall() ?? 'none' };
     },
     'clipboard.copy': (p) => {
+      needGesture(3_000);
+      if (!copyRate.take(performance.now())) throw new Error('throttled');
       clipboard.writeText(String(p.text ?? '').slice(0, 200));
       return {};
     },

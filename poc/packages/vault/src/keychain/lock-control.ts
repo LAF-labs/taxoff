@@ -37,6 +37,8 @@ export class LockControl {
   private readonly o: LockControlOptions;
   private readonly now: () => number;
   private pin: { reqId: string; mode: 'pin_enter' | 'pin_create'; at: number } | null = null;
+  /** 이 시각까지 새 PIN을 받는다. PASS로 열었거나, 열린 채로 지금 PIN을 맞혔을 때 정한다. */
+  private pinCreateUntil = 0;
 
   constructor(o: LockControlOptions) {
     this.o = o;
@@ -57,6 +59,11 @@ export class LockControl {
   private openScreen(): boolean {
     const v = this.o.human.lock.check();
     return v.open && v.scope === 'screen';
+  }
+
+  /** 새 PIN은 PIN이 아직 없을 때(가입), PASS로 연 뒤, 열린 채로 지금 PIN을 맞힌 뒤에만 받는다(ADR-080 결정 2). */
+  private async mayCreatePin(): Promise<boolean> {
+    return this.now() < this.pinCreateUntil || !(await this.lk.state()).pin;
   }
 
   async state(): Promise<Record<string, unknown>> {
@@ -82,6 +89,7 @@ export class LockControl {
         return { result: await this.lk.setIdentity(id(p.deviceId)) };
       }
       case 'lock.now':
+        this.pinCreateUntil = 0;
         return this.o.human.lock.lockNow();
       case 'lock.idleSet': {
         const min = IDLE_LOCK_MINUTES.find((m) => m === p.min);
@@ -94,6 +102,7 @@ export class LockControl {
       case 'lock.pinArm': {
         if (p.mode !== 'enter' && p.mode !== 'create') throw new Error('bad_params');
         if (p.mode === 'create' && !this.openScreen()) return { ok: false, reason: 'needs_open' };
+        if (p.mode === 'create' && !(await this.mayCreatePin())) return { ok: false, reason: 'needs_pin' };
         const reqId = randomBytes(16).toString('hex');
         this.pin = { reqId, mode: p.mode === 'create' ? 'pin_create' : 'pin_enter', at: this.now() };
         return { ok: true, reqId };
@@ -108,6 +117,7 @@ export class LockControl {
         return { tx: b64(this.lk.passBegin()) };
       case 'lock.passOpen': {
         const r = await this.lk.unlockPassSealed(bytes(p.enc, 32, 32), bytes(p.ct, 48, 48));
+        if (r.ok) this.pinCreateUntil = this.now() + PIN_WINDOW_TTL_MS;
         await this.settle(r);
         return r.ok ? { ok: true, scope: r.scope, nextShare: r.nextShare ? b64(r.nextShare) : null } : r;
       }
@@ -137,7 +147,9 @@ export class LockControl {
   private async onPinWindow(b: LockWindowBind, msg: Extract<InboundMessage, { t: 'rpc' }>, reply: (r: unknown) => void, fail: (e: string) => void): Promise<void> {
     const pin = typeof msg.params?.pin === 'string' ? msg.params.pin.slice(0, 16) : '';
     if (b.mode === 'pin_enter' && msg.method === 'pin.enter') {
+      const verify = this.openScreen();
       const r = await this.settle(await this.lk.unlockPin(pin));
+      if (r.ok && verify) this.pinCreateUntil = this.now() + PIN_WINDOW_TTL_MS;
       if (r.ok || r.reason === 'pin_blocked') this.pin = null;
       if (r.ok) this.o.emit('lock.pin', { reqId: b.reqId, ok: true });
       if (!r.ok && r.reason === 'pin_blocked') this.o.emit('vault.state', { open: false, pinBlocked: true });
@@ -156,7 +168,9 @@ export class LockControl {
         return reply({ ok: false, reason: 'mismatch' });
       }
       if (!this.openScreen()) return reply({ ok: false, reason: 'needs_open' });
+      if (!(await this.mayCreatePin())) return reply({ ok: false, reason: 'needs_pin' });
       await this.lk.setPin(pin);
+      this.pinCreateUntil = 0;
       this.pin = null;
       this.o.emit('lock.pin', { reqId: b.reqId, set: true });
       return reply({ ok: true });
