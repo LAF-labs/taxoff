@@ -163,6 +163,20 @@ describe('cash.phonePut', () => {
     assert.equal(repo.get(profileId, '2026-11-06')!.amount, 300_000);
     assert.deepEqual(await put({ msgId: ULID(31), keepPc: false }), { applied: true }, '승인 키가 있는 폰은 바꾼다');
     assert.deepEqual(await put({ msgId: ULID(32), amount: 2, enteredAt: T0 + 120_000 }), { applied: true }, '폰 값은 폰 값으로 바뀐다');
-    assert.deepEqual(await put({ msgId: ULID(33), day: '2026-11-07' }), { applied: true }, '빈 날은 채운다');
+    assert.deepEqual(await put({ msgId: ULID(33), day: '2026-11-03' }), { applied: true }, '빈 날은 채운다');
+  });
+
+  it('시계가 5분 넘게 앞선 폰의 입력 시각은 PC 시각으로 보고, PC 날짜보다 뒤의 날은 넣지 않는다', async () => {
+    const svc = intake();
+    const repo = new CashSalesRepo(db);
+    const day = '2026-11-04';
+    const put = (o: Record<string, unknown>) => svc.handle('cash.phonePut', { msgId: ULID(40), day, amount: 500_000, enteredAt: T0 + 365 * 86_400_000, ...o });
+    assert.deepEqual(await put({}), { applied: true });
+    assert.equal(repo.get(profileId, day)!.enteredAt, new Date(T0).toISOString(), '먼 미래 시각 대신 PC 시각');
+    assert.deepEqual(await intake({}, T0 + 60_000).handle('cash.phonePut', { msgId: ULID(41), day, amount: 510_000, enteredAt: T0 + 60_000 }), { applied: true }, '시계가 맞는 다음 입력이 이긴다');
+    assert.equal(repo.get(profileId, day)!.amount, 510_000);
+    assert.deepEqual(await put({ msgId: ULID(42), enteredAt: T0 + 4 * 60_000, amount: 520_000 }), { applied: true }, '5분 안쪽은 폰 시각 그대로');
+    assert.deepEqual(await put({ msgId: ULID(43), day: '2026-11-08', enteredAt: T0 }), { applied: false }, 'PC 날짜(2026-11-06)보다 뒤');
+    assert.equal(repo.get(profileId, '2026-11-08'), null);
   });
 });

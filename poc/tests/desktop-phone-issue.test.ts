@@ -4,12 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
-  CAP, MemoryRelay, b64, fromB64, hpkeOpen, issueCmd, MAX_INNER, encodeEnvelope, makeEnvelope, monotonicClock, openMobileSession, ulid, x25519Keygen,
+  CAP, MemoryRelay, b64, fromB64, hpkeOpen, issueCmd, MAX_INNER, vatDefaultCmd, encodeEnvelope, makeEnvelope, monotonicClock, openMobileSession, ulid, x25519Keygen,
   type CmdAckBody, type Link, type PhoneCopyBody, type RelayLink, type RunEventBody,
 } from '@sax/remote';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
 import { alertOf, bizNoOf, buildPhoneCopy, copyCounterparties, issueCounts, copyMoney, lastIssues, maskEmail, type BankSummaryLike, type CashFlowLike } from '../apps/desktop/src/phone-copy.ts';
-import { CmdLog, eventOf, parseIssueInputs, phaseOf, PhoneIssue, type PhoneIssuePorts, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
+import { CmdLog, eventOf, parseIssueInputs, phaseOf, PHONE_CMDS_PER_DAY, PhoneIssue, type PhoneIssuePorts, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
 import { PhoneLink, PhoneStore, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
 import { phoneSession, SESSION_CAPS } from '../apps/desktop/src/phone-session.ts';
@@ -256,6 +256,20 @@ describe('PhoneIssue', () => {
     assert.equal((await busy.p.handle('p', s, issueCmd(ulid(), req))).reason, 'pc_busy');
     assert.equal(x.drafts.length + busy.drafts.length, 0);
     for (const a of s.acks) assert.ok(encodeEnvelope(makeEnvelope('cmd.ack', a, { pairId: ulid(), from: 'desktop', seq: 1 })), '스키마 통과');
+  });
+
+  it('한 연결이 하루 상한만큼 받은 뒤 그날 명령은 pc_busy, 다른 연결과 다음 날은 그대로 받는다', async () => {
+    let now = NOW;
+    const saved: string[] = [];
+    const x = await issueWorld({ setVatDefault: async (v) => void saved.push(v), now: () => now });
+    const s = new Sink();
+    for (let i = 0; i < PHONE_CMDS_PER_DAY; i++) assert.equal((await x.p.handle('p', s, vatDefaultCmd(ulid(), 'included'))).state, 'saved');
+    assert.deepEqual(await x.p.handle('p', s, issueCmd(ulid(), req)).then((a) => a.reason), 'pc_busy');
+    assert.equal(x.drafts.length, 0);
+    assert.equal((await x.p.handle('q', s, vatDefaultCmd(ulid(), 'separate'))).state, 'saved');
+    now += 86_400_000;
+    assert.equal((await x.p.handle('p', s, vatDefaultCmd(ulid(), 'separate'))).state, 'saved');
+    assert.equal(saved.length, PHONE_CMDS_PER_DAY + 2);
   });
 
   it('겹쳐 온 명령: 같은 cmdId는 한 번만 시작하고, 동시에 적은 cmdId도 디스크에 모두 남는다', async () => {

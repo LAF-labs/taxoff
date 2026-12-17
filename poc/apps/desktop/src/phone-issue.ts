@@ -9,6 +9,8 @@ const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
 const APPROVAL_NO = /^[0-9-]{8,40}$/;
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const CMD_KEEP = 500;
+/** 연결 하나가 하루에 받아 주는 폰 명령(평소 쓰임보다 훨씬 높게). 넘으면 그날은 pc_busy. */
+export const PHONE_CMDS_PER_DAY = 200;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -203,6 +205,7 @@ export class PhoneIssue {
   #sinks = new Map<string, PhoneSink>();
   #runs = new Map<string, Tracked>();
   #queue: Promise<void> = Promise.resolve();
+  #today = new Map<string, { day: string; n: number }>();
   constructor(o: PhoneIssuePorts) {
     this.#o = o;
   }
@@ -211,6 +214,10 @@ export class PhoneIssue {
   }
   #log(result: string): void {
     this.#o.log?.('main.phone_issue', { result });
+  }
+  #usedToday(pairId: string): number {
+    const u = this.#today.get(pairId);
+    return u?.day === kstToday(this.#now()) ? u.n : 0;
   }
 
   attach(pairId: string, sink: PhoneSink): void {
@@ -347,6 +354,7 @@ export class PhoneIssue {
       () => undefined,
     );
     const ack = await turn;
+    if (ack.state !== 'rejected') this.#today.set(pairId, { day: kstToday(this.#now()), n: this.#usedToday(pairId) + 1 });
     try {
       sink.send('cmd.ack', ack);
     } catch {
@@ -358,6 +366,10 @@ export class PhoneIssue {
 
   async #decide(pairId: string, body: CmdRunBody): Promise<CmdAckBody> {
     const reject = (reason: CmdRejectReason, runId?: string): CmdAckBody => ({ cmdId: body.cmdId, state: 'rejected', reason, ...(runId ? { runId } : {}) });
+    if (this.#usedToday(pairId) >= PHONE_CMDS_PER_DAY) {
+      this.#log('daily_cap');
+      return reject('pc_busy');
+    }
     if (body.playbookId === COUNTERPARTY_SAVE && this.#o.putCounterparty) return this.#save(pairId, body, reject);
     if (body.playbookId === VAT_DEFAULT_PLAYBOOK && this.#o.setVatDefault) {
       const vat = parseVatDefault(body.inputs);
