@@ -175,7 +175,8 @@ export interface PhoneIssuePorts {
 }
 
 export function wakeWorthy(ev: RunEventBody): boolean {
-  if (ev.event === 'end' || ev.event === 'turn') return true;
+  if (ev.event === 'end') return ev.code !== 'in_doubt';
+  if (ev.event === 'turn') return true;
   return ev.phase === 'approve' && typeof ev.code === 'string' && ev.code.startsWith('pc_');
 }
 
@@ -266,13 +267,14 @@ export class PhoneIssue {
 
   #emit(r: RunView, t: Tracked, force: boolean): void {
     const ev = eventOf(r, t.runId, t.cmdId, this.#now(), this.#o.approveCode?.(r.id));
-    const key = `${ev.event}:${ev.phase}:${ev.attempt ?? ''}:${ev.result ? `r${ev.result.emailSent ?? ''}` : ''}:${ev.phase === 'approve' || ev.event === 'turn' ? (ev.code ?? '') : ''}`;
+    const key = `${ev.event}:${ev.phase}:${ev.attempt ?? ''}:${ev.result ? `r${ev.result.emailSent ?? ''}` : ''}:${ev.phase === 'approve' || ev.event !== 'phase' ? (ev.code ?? '') : ''}`;
+    const settled = ev.event === 'end' && ev.code !== 'in_doubt';
     if (!force && key === t.last) return;
     t.last = key;
     const sink = this.#sinks.get(t.pairId);
     if (!sink) {
       if (!force && wakeWorthy(ev) && !(t.deniedByPhone && ev.event === 'end') && !t.doneTold) this.#o.wake?.(t.pairId, 'update');
-      if (ev.event === 'end') t.doneTold = true;
+      if (settled) t.doneTold = true;
       return;
     }
     ev.rev = ++t.rev;
@@ -286,8 +288,8 @@ export class PhoneIssue {
       this.#log('event_send_failed');
       return;
     }
-    if (ev.event === 'end') t.doneTold = true;
-    if (ev.event === 'end' && !r.settling) this.#runs.delete(r.id);
+    if (settled) t.doneTold = true;
+    if (settled && !r.settling) this.#runs.delete(r.id);
   }
 
   async resume(pairId: string, sink: PhoneSink, body: CmdResumeBody): Promise<boolean> {
