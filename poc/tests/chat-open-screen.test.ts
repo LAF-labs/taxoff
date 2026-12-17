@@ -27,8 +27,10 @@ describe('open_screen 도구', () => {
 describe('답 검사: 인증서·보안카드 이름만 말하는 것은 통과, 값을 달라는 말은 막는다', () => {
   it('이름만', () => {
     assert.equal(unsafeText('공동인증서나 간편인증을 쓰면 돼요. 발급 인증 화면을 열었어요.'), false);
+    assert.equal(unsafeText('[이동]으로 연 화면에서 인증서 비밀번호를 넣으면 이 PC에만 저장돼요.', true), false);
   });
   it('값을 달라는 말', () => {
     for (const t of ['인증서 비밀번호를 알려 주세요', '보안카드 번호를 적어 주세요', '인증서 암호를 말씀해 주세요', '비밀번호 입력하세요']) assert.equal(unsafeText(t), true, t);
+    for (const t of ['인증서 비밀번호를 알려 주세요', '보안카드 번호를 여기에 적어 주세요', '비밀번호를 저한테 보내 주세요']) assert.equal(unsafeText(t, true), true, t);
   });
 });

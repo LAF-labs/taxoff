@@ -759,7 +759,7 @@ export class ChatAgent {
   private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown> }>): AgentReply | null {
     if (round.length && round.every((r) => r.o.status === 'opened')) {
       const say = round.map((r) => r.args.say).find((x): x is string => typeof x === 'string' && x.trim().length > 0);
-      return this.checkReply(s, turn, { kind: 'did', text: say ?? CHAT_AGENT_DONE_TEXT.opened!, show: [], ask: null });
+      return this.checkReply(s, turn, { kind: 'did', text: say ?? CHAT_AGENT_DONE_TEXT.opened!, show: [], ask: null }, true);
     }
     if (!round.length || !round.every((r) => CARD_CLOSE.has(r.o.status))) return null;
     const show = [...new Set(turn.made)].filter((r) => r.startsWith('d')).slice(-AGENT_SHOW_MAX);
@@ -973,7 +973,7 @@ export class ChatAgent {
     return p;
   }
 
-  private checkReply(s: Session, turn: Turn, out: unknown): AgentReply {
+  private checkReply(s: Session, turn: Turn, out: unknown, screen = false): AgentReply {
     try {
       return checkAgentReply<AgentReplyKind, AgentAsk>(out, {
         kinds: KINDS,
@@ -984,7 +984,8 @@ export class ChatAgent {
         canShow: (ref) => s.refs.has(ref) || turn.frameRefs.has(ref),
         fallbackText: CHAT_AGENT_FALLBACK_TEXT,
         numberText: CHAT_AGENT_NUMBER_TEXT,
-        blockedText: CHAT_AGENT_BLOCKED_TEXT,
+        blockedText: screen ? CHAT_AGENT_DONE_TEXT.opened! : CHAT_AGENT_BLOCKED_TEXT,
+        screen,
         ledger: turn.done.size > 0 || turn.frameRefs.size > 0 || s.refs.size > 0,
         ledgerAsked: turn.ledgerAsked,
         uncheckedText: CHAT_AGENT_UNCHECKED_TEXT,

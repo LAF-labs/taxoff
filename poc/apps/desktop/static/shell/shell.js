@@ -934,10 +934,12 @@ async function securityGuide() {
 }
 
 const GUIDE = { chrome: chromeGuide, security: securityGuide };
+const PANEL = { inbox: () => state.view === 'chat' && state.panel?.kind === 'board' ? null : toggleInbox(), browser: () => toggleBrowserPanel(false) };
 function openScreen(screen) {
   const t = Object.hasOwn(SCREEN_TARGET, screen) ? SCREEN_TARGET[screen] : null;
   if (!t) return;
   if (t.guide) return GUIDE[t.guide]();
+  if (t.panel) return void PANEL[t.panel]();
   if (t.view) return go(t.view);
   state.setTab = t.tab;
   void go('settings').then(() => setTab(t.tab));

@@ -16,4 +16,6 @@ export const SCREEN_TARGET = {
   activity: { view: 'activity' },
   chrome: { guide: 'chrome' },
   security_program: { guide: 'security' },
+  inbox: { panel: 'inbox' },
+  browser: { panel: 'browser' },
 };
