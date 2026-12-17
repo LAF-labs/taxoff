@@ -153,4 +153,16 @@ describe('cash.phonePut', () => {
     await code(put({ enteredAt: 'now' }), 'bad_entered_at');
     await code(put({ msgId: 'x' }), 'bad_msg_id');
   });
+
+  it('승인 키가 없는 폰(keepPc)은 PC에서 넣은 값을 바꾸지 않고, 폰이 넣은 값만 늦은 값으로 바꾼다', async () => {
+    const svc = intake();
+    const repo = new CashSalesRepo(db);
+    repo.put({ profileId, day: '2026-11-06', amount: 300_000, source: 'pc' }, new Date(T0).toISOString());
+    const put = (o: Record<string, unknown>) => svc.handle('cash.phonePut', { msgId: ULID(30), day: '2026-11-06', amount: 1, enteredAt: T0 + 60_000, keepPc: true, ...o });
+    assert.deepEqual(await put({}), { applied: false });
+    assert.equal(repo.get(profileId, '2026-11-06')!.amount, 300_000);
+    assert.deepEqual(await put({ msgId: ULID(31), keepPc: false }), { applied: true }, '승인 키가 있는 폰은 바꾼다');
+    assert.deepEqual(await put({ msgId: ULID(32), amount: 2, enteredAt: T0 + 120_000 }), { applied: true }, '폰 값은 폰 값으로 바뀐다');
+    assert.deepEqual(await put({ msgId: ULID(33), day: '2026-11-07' }), { applied: true }, '빈 날은 채운다');
+  });
 });

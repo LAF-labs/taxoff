@@ -170,6 +170,26 @@ describe('거래처 장부: 엔진 명령으로 DB에', () => {
     await assert.rejects(b.save({ id: null, name: 'x', bizNo: MOCK_CP_CERT.bizNo }), /duplicate_biz_no/);
     assert.equal((await list()).length, 1);
   });
+
+  it('폰 고치기: 승인 키가 없는 폰은 PC가 넣은 거래처의 빈 칸만 채우고, 승인 키가 있는 폰과 폰이 넣은 거래처는 그대로 고친다', async () => {
+    const b = book();
+    const pc = await b.save({ id: null, name: '견본상사', bizNo: '314-86-01237', email: 'pc@gyeonbon-test.example' });
+    const edit = { ref: pc.id, bizNo: '3148601237', name: '바꾼상사', rep: '이견본', email: 'other@gyeonbon-test.example', item: '사무용품' };
+    assert.deepEqual(await b.saveFromPhone(edit, { blanksOnly: true }), { id: pc.id, added: false });
+    let cur = (await list()).find((c) => c.id === pc.id)!;
+    assert.deepEqual([cur.name, cur.email, cur.repName], ['견본상사', 'pc@gyeonbon-test.example', '이견본']);
+    assert.deepEqual((await b.items(pc.id)).map((i) => i.name), ['사무용품']);
+    await b.saveFromPhone({ ...edit, item: '다른 품목' }, { blanksOnly: true });
+    assert.deepEqual((await b.items(pc.id)).map((i) => i.name), ['사무용품'], '있는 품목은 그대로');
+    await b.saveFromPhone(edit, { blanksOnly: false });
+    cur = (await list()).find((c) => c.id === pc.id)!;
+    assert.deepEqual([cur.name, cur.email], ['바꾼상사', 'other@gyeonbon-test.example']);
+    const phone = await b.saveFromPhone({ bizNo: '1208147521', name: '폰상사', email: 'a@gyeonbon-test.example' }, { blanksOnly: true });
+    assert.ok(typeof phone === 'object' && phone.added);
+    await b.saveFromPhone({ ref: phone.id, bizNo: '1208147521', name: '폰상사2', email: 'b@gyeonbon-test.example' }, { blanksOnly: true });
+    const p = (await list()).find((c) => c.id === phone.id)!;
+    assert.deepEqual([p.name, p.email], ['폰상사2', 'b@gyeonbon-test.example']);
+  });
 });
 
 describe('셸 배선(소스 검사)', () => {

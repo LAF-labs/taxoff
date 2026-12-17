@@ -1759,8 +1759,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       approveCode: (id) => phoneGate?.codeOf(id),
       counterparty: (ref) => cps.find((c) => c.id === ref) ?? null,
       // 폰이 넣거나 고친 거래처(ADR-066). 장부를 다시 읽고 PC 화면 목록도 새로 그린다.
-      putCounterparty: async (sv) => {
-        const r = await cpBook.saveFromPhone(sv);
+      putCounterparty: async (sv, o) => {
+        const r = await cpBook.saveFromPhone(sv, o);
         if (typeof r === 'string') return r;
         await refresh();
         send({ type: 'docs-reload' });
@@ -1787,6 +1787,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       simpleAuth: (id, op, d) => runs.simpleAuth(id, op, d),
       get: (id) => runs.get(id),
       onDraft: () => pushBoard(),
+      held: (d) => runs.emit('update', d),
+      keyHolder: (pairId) => !!phoneLink?.px(pairId),
       cmds: new CmdLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-cmds.json')),
       log: (n, d) => log.event(n, d ?? {}),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
@@ -1868,6 +1870,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         phoneReceiver((m, p) => host.rpc(m, p), {
           onReceipt: () => pushBoard(),
           onCash: () => pushBoard(),
+          keyHolder: (pairId) => !!phoneLink?.px(pairId),
           log: (n, d) => log.event(n, d),
         }),
       // 폰이 PC가 꺼져 있을 때 맡긴 발급: 켜지자마자 시작한다. 진행은 폰이 다시 붙을 때 이어 받는다(attach).
@@ -2498,7 +2501,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         }
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) autoPrepare(run.id);
+        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
