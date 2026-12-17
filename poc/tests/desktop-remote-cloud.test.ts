@@ -16,9 +16,9 @@ const INSTALL = randomBytes(32).toString('base64');
 
 /** 개발 스택의 mock PASS로 로그인한다(ADR-080). 이메일 앞부분을 이름으로 쓰니 같은 이메일은 같은 계정이다. */
 async function passLogin(account: CloudPorts['account'], origin: string, email: string, install = INSTALL): Promise<{ session: string; accountId: string }> {
-  const { passId, url } = await account.startPass(install);
+  const { passId, url, windowKey } = await account.startPass(install);
   const txn = url.slice(url.lastIndexOf('/') + 1);
-  const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, '') }).toString() });
+  const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `sax_pass_window=${windowKey}` }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, '') }).toString() });
   assert.equal(back.status, 200);
   return account.redeemPass(passId);
 }

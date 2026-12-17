@@ -72,7 +72,7 @@ function fakeCloud() {
   const phones: ServerDevice[] = [];
   const fail = (code: string) => Object.assign(new Error(code), { code });
   const account: AccountClient = {
-    startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600 }),
+    startPass: async () => (calls.push('pass'), { passId: 'P'.repeat(43), url: 'about:blank', expiresInSec: 600, windowKey: 'a'.repeat(64) }),
     redeemPass: async () => (calls.push('redeem'), { session: 'sxs1.fake', accountId: ACCOUNT_ID, created: true }),
     putPassShare: async () => {},
     deletePassShare: async () => {},

@@ -51,6 +51,7 @@ function login(b: unknown): AccountLogin {
 }
 
 const PASS_PAGE = /^\/v1\/pass\/page\/[A-Za-z0-9_-]{43}$/;
+const PASS_WINDOW_KEY = /^[0-9a-f]{64}$/;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ISSUE_LOCK_ID = /^[A-Za-z0-9_-]{22,64}$/;
 const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5}$/;
@@ -172,10 +173,10 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     },
     async startPass(install) {
       const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: { tag: install } });
-      if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec)) shape();
-      const r = b as { passId: string; url: string; expiresInSec: number };
-      if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length))) shape();
-      return { passId: r.passId, url: r.url, expiresInSec: r.expiresInSec };
+      if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec) || !str(b.windowKey, 64)) shape();
+      const r = b as { passId: string; url: string; expiresInSec: number; windowKey: string };
+      if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length)) || !PASS_WINDOW_KEY.test(r.windowKey)) shape();
+      return { passId: r.passId, url: r.url, expiresInSec: r.expiresInSec, windowKey: r.windowKey };
     },
     async redeemPass(passId) {
       const b = await call('POST', `${accountOrigin}/v1/pass/redeem`, [200], { body: { passId } });

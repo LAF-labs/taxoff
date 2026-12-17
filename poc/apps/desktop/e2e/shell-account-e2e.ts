@@ -110,6 +110,7 @@ async function main() {
   const passWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(`${front.origin}/v1/pass/page/`));
   check('PASS 창이 계정 서버 주소로 뜬다', await until('pass window', async () => !!passWin()));
   const pw = passWin()!;
+  check('PASS 창은 시작한 확인의 창 키 쿠키를 계정 서버에만 낸다', front.cookies.some((c) => c.startsWith('GET /v1/pass/page/') && c.endsWith(`sax_pass_window=${'a'.repeat(64)}`)), front.cookies);
   check('PASS 창은 위치·알림 같은 권한을 받지 못한다', (await pw.webContents.executeJavaScript(`Promise.all(['geolocation', 'notifications'].map((name) => navigator.permissions.query({ name }).then((r) => r.state)))`)).join() === 'denied,denied');
   await pw.webContents.executeJavaScript(`location.href = 'https://example.com/'`);
   await sleep(800);

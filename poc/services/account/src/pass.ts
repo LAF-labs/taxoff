@@ -56,3 +56,16 @@ export function passDonePage(state: 'done' | 'failed' | 'expired', nonce: string
 }
 
 export const isPassTxn = (s: string) => TXN.test(s);
+
+/** 확인을 시작한 앱의 창만 내는 쿠키. 그 거래의 창 키(passWindowKey)가 실려야 창을 주고 결과를 받는다. */
+export const PASS_WINDOW_COOKIE = 'sax_pass_window';
+
+/** 쿠키 머리글에서 창 키를 꺼낸다. 없으면 빈 문자열. */
+export function passWindowCookie(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? header.join('; ') : (header ?? '');
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === PASS_WINDOW_COOKIE) return part.slice(i + 1).trim();
+  }
+  return '';
+}

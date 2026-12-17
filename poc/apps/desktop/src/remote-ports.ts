@@ -47,7 +47,8 @@ export interface AccountClient {
   /** 이 계정의 다른 기기를 멈춘다. 정해진 날 뒤 목록에서 빠진다. */
   stopDevice(auth: DeviceAuth, deviceId: string): Promise<{ deleteAfter: number }>;
   leaveDevice(auth: DeviceAuth): Promise<void>;
-  startPass(install: string): Promise<{ passId: string; url: string; expiresInSec: number }>;
+  /** windowKey는 이 확인을 시작한 창만 쿠키로 낸다(PASS_WINDOW_COOKIE). 그 창이 아니면 서버가 확인 창도 결과도 받지 않는다. */
+  startPass(install: string): Promise<{ passId: string; url: string; expiresInSec: number; windowKey: string }>;
   /** 끝난 PASS 확인으로 로그인한다. 확인이 아직이면 account.pass_pending. 세션은 기억하지 않는 한 번용이다. */
   redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }>;
   putPassShare(auth: DeviceAuth, sp: string, install: string): Promise<void>;

@@ -17,11 +17,13 @@ const R: Record<string, Route> = {
   'POST /v1/devices/enroll': async (c, b, s) => (await c.enrollDesktop(s, b as never), [201, { state: 'active' }]),
 };
 
-export async function serveAccount(client: AccountClient): Promise<{ origin: string; hits: string[]; close(): void }> {
+export async function serveAccount(client: AccountClient): Promise<{ origin: string; hits: string[]; cookies: string[]; close(): void }> {
   const hits: string[] = [];
+  const cookies: string[] = [];
   const srv = http.createServer((req, res) => {
     const key = `${req.method} ${req.url}`;
     hits.push(key);
+    if (req.headers.cookie) cookies.push(`${key} ${req.headers.cookie}`);
     const chunks: Buffer[] = [];
     req.on('data', (d: Buffer) => chunks.push(d));
     req.on('end', () => {
@@ -45,5 +47,5 @@ export async function serveAccount(client: AccountClient): Promise<{ origin: str
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-  return { origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, hits, close: () => srv.close() };
+  return { origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, hits, cookies, close: () => srv.close() };
 }
