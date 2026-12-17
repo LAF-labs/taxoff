@@ -1,7 +1,7 @@
 import { fromB64 } from './crypto.ts';
 import { fail, type ErrorCode } from './errors.ts';
-import { InternalClient } from './internal-call.ts';
-import { JtiCache, TokenVerifier, dpopToken, verifyDpop, type DeviceClaims, type Scope } from './token.ts';
+import { InternalClient, type NonceStore } from './internal-call.ts';
+import { TokenVerifier, dpopToken, verifyDpop, type DeviceClaims, type Scope } from './token.ts';
 
 export type DeviceState = 'pending' | 'active' | 'suspended' | 'revoked';
 
@@ -51,15 +51,14 @@ export interface DeviceAuthOpts {
   directory: DeviceDirectory;
   publicOrigin: string;
   now: () => number;
-  jti?: JtiCache;
+  /** DPoP jti 1회 기록. 서비스의 한도 묶음(limits.nonces)을 준다. */
+  nonces: NonceStore;
 }
 
 export class DeviceAuth {
   private readonly o: DeviceAuthOpts;
-  private readonly jti: JtiCache;
   constructor(o: DeviceAuthOpts) {
     this.o = o;
-    this.jti = o.jti ?? new JtiCache();
   }
 
   async check(ctx: { method: string; path: string; headers: Record<string, string | string[] | undefined> }, scope: Scope | readonly Scope[], code: ErrorCode, suspendedCode: ErrorCode = code): Promise<DeviceClaims> {
@@ -69,7 +68,7 @@ export class DeviceAuth {
     const anyOf: readonly Scope[] = typeof scope === 'string' ? [scope] : scope;
     if (!anyOf.some((x) => claims.scp.includes(x))) fail('account.scope_denied');
     const dpop = ctx.headers.dpop;
-    verifyDpop(Array.isArray(dpop) ? undefined : dpop, { method: ctx.method, htu: this.o.publicOrigin + ctx.path, token, cnf: fromB64(claims.cnf, 32)!, now, jti: this.jti, code });
+    await verifyDpop(Array.isArray(dpop) ? undefined : dpop, { method: ctx.method, htu: this.o.publicOrigin + ctx.path, token, cnf: fromB64(claims.cnf, 32)!, now, nonces: this.o.nonces, code });
     const rec = await this.o.directory.get(claims.dev);
     if (!rec || rec.accountId !== claims.acc || rec.role !== claims.role) fail(code);
     if (rec!.state !== 'active') fail(suspendedCode);

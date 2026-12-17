@@ -9,7 +9,7 @@ import { VaultClient } from '@sax/engine';
 import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
 import { deviceAuthHeaders, signKv, VD_PURPOSES as REMOTE_VD, verifyKv, type VdSigner } from '@sax/remote';
 import { CRYPTO_KEY_ITEMS, CRYPTO_RATE_PER_HOUR, ed25519FromSeed, hpkeOpenBase, hpkeSealBase, MemoryKeyStore, RPC_BY_PORT, Vault, VaultCrypto, VD_PURPOSES, x25519FromSeed, type KeyStore, type VaultPublicKeys } from '@sax/vault';
-import { athOf, JtiCache, verifyDpop } from '../services/shared/src/index.ts';
+import { athOf, MemoryNonceStore, verifyDpop } from '../services/shared/src/index.ts';
 
 const hex = (s: string) => new Uint8Array(Buffer.from(s.replace(/\s+/g, ''), 'hex'));
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -287,13 +287,12 @@ describe('받는 쪽 검증(금고 control 포트 경유)', () => {
       const token = 'sxd1.TEST-TOKEN';
       const htu = 'https://account.tex.laf-co.com/v1/devices';
       const h = await deviceAuthHeaders(token, d.vd, 'POST', htu, now);
-      const jti = new JtiCache();
-      const check = { method: 'POST', htu, token, cnf: vdPub, now, jti, code: 'account.dpop_invalid' as const };
-      const proof = verifyDpop(h.DPoP, check);
+      const check = { method: 'POST', htu, token, cnf: vdPub, now, nonces: new MemoryNonceStore(), code: 'account.dpop_invalid' as const };
+      const proof = await verifyDpop(h.DPoP, check);
       assert.equal(proof.ath, athOf(token));
-      assert.throws(() => verifyDpop(h.DPoP, check), '같은 jti는 다시 받지 않는다');
+      await assert.rejects(verifyDpop(h.DPoP, check), '같은 jti는 다시 받지 않는다');
       const h2 = await deviceAuthHeaders(token, d.vd, 'POST', htu, now);
-      assert.throws(() => verifyDpop(h2.DPoP, { ...check, token: 'sxd1.OTHER', jti: new JtiCache() }), '다른 토큰의 ath');
+      await assert.rejects(verifyDpop(h2.DPoP, { ...check, token: 'sxd1.OTHER', nonces: new MemoryNonceStore() }), '다른 토큰의 ath');
     } finally {
       await d.close();
     }

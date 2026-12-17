@@ -36,7 +36,7 @@ export interface GatewayAppOpts {
 export function gatewayRouter(o: GatewayAppOpts): Router {
   const { svc } = o;
   const r = new Router();
-  const auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now: svc.now });
+  const auth = new DeviceAuth({ verifier: o.verifier, directory: o.directory, publicOrigin: o.publicOrigin, now: svc.now, nonces: svc.limits.nonces });
   const idSalt = new DailySalt('aid', svc.now);
   const limitSalt = svc.limits.idSalt('gw-limit');
   const limit = async (prefix: string, id: string, n: number, windowMs: number) => {

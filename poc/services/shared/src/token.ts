@@ -1,6 +1,7 @@
 import { randomBytes, type KeyObject } from 'node:crypto';
 import { b64u, fromB64, fromB64u, jcs, safeEqual, sha256, signCtx, verifyCtx } from './crypto.ts';
 import { fail, type ErrorCode } from './errors.ts';
+import type { NonceStore } from './internal-call.ts';
 
 /**
  * 범위. Phase 1 폰은 relay·push에 더해 chat(ADR-047: PC가 꺼져 있을 때 폰이 게이트웨이로 대화 모델을 직접 부른다)만 받는다.
@@ -84,23 +85,6 @@ export interface DpopProof {
 }
 
 export const DPOP_SKEW_SEC = 60;
-const JTI_TTL_MS = 5 * 60_000;
-
-/** jti 재사용 차단(메모리, 5분). 다중 인스턴스에서는 인스턴스 단위다(iat ±60초와 함께 재전송 창을 좁힌다). */
-export class JtiCache {
-  private readonly seen = new Map<string, number>();
-  private readonly max: number;
-  constructor(max = 100_000) {
-    this.max = max;
-  }
-  add(jti: string, now: number): boolean {
-    if (this.seen.size > this.max || this.seen.size % 1000 === 0) for (const [k, t] of this.seen) if (t <= now) this.seen.delete(k);
-    const t = this.seen.get(jti);
-    if (t !== undefined && t > now) return false;
-    this.seen.set(jti, now + JTI_TTL_MS);
-    return true;
-  }
-}
 
 /** 바깥 형식의 가운데 JSON이 JCS 정규형인가(정규형이 아니면 같은 클레임을 여러 바이트열로 쓸 수 있다). */
 export function canonical(obj: unknown, b64: string): boolean {
@@ -124,11 +108,12 @@ export interface DpopCheck {
   token: string;
   cnf: Buffer;
   now: number;
-  jti: JtiCache;
+  /** jti 1회 기록. 운영은 서비스 DB(int_nonces)라 인스턴스끼리 같은 jti를 두 번 받지 않는다. */
+  nonces: NonceStore;
   code: ErrorCode;
 }
 
-export function verifyDpop(header: string | undefined, c: DpopCheck): DpopProof {
+export async function verifyDpop(header: string | undefined, c: DpopCheck): Promise<DpopProof> {
   if (!header || header.length > 2048) fail(c.code);
   const [p, s, extra] = header!.split('.');
   if (!p || !s || extra !== undefined) fail(c.code);
@@ -145,7 +130,7 @@ export function verifyDpop(header: string | undefined, c: DpopCheck): DpopProof 
   if (!Number.isSafeInteger(proof.iat) || Math.abs(proof.iat - Math.floor(c.now / 1000)) > DPOP_SKEW_SEC) fail(c.code);
   if (typeof proof.jti !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(proof.jti)) fail(c.code);
   if (!safeEqual(proof.ath, athOf(c.token))) fail(c.code);
-  if (!c.jti.add(proof.jti, c.now)) fail(c.code);
+  if (!(await c.nonces.claim(`dpop:${proof.jti}`, (proof.iat + DPOP_SKEW_SEC + 1) * 1000, c.now))) fail(c.code);
   return proof;
 }
 

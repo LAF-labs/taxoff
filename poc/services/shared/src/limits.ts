@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { hmacHex, kstDay } from './crypto.ts';
+import { MemoryNonceStore, SqlNonceStore, type NonceStore } from './internal-call.ts';
 import type { Sql } from './sql.ts';
 
 export const LIMITS_MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
@@ -9,7 +10,7 @@ export const LIMITS_MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', imp
 export const LIMITS_VISIBILITY = {
   lim_salts: { label: '솔트 용도(고정 문자열)', day: 'KST 날짜', salt: '당일 무작위 32바이트(다음 날 삭제)' },
   lim_windows: { k: '창 길이|용도:당일 솔트 HMAC', start_ms: '창 시작', n: '횟수', expires_at: '만료' },
-  int_nonces: { nonce: '내부 호출 서명의 1회용 무작위 값(16바이트 b64url, 요청 내용·출처 없음)', expires_at: '서명 시각 + 60초(지나면 삭제)' },
+  int_nonces: { nonce: '내부 호출 서명과 기기 요청 증명(DPoP jti)의 1회용 무작위 값(요청 내용·출처 없음)', expires_at: '서명 시각 + 60초(지나면 삭제)' },
 } as const;
 
 export interface Hit {
@@ -176,11 +177,12 @@ export class SecretKeySalt implements KeySalt {
   }
 }
 
-/** 한도 묶음: 카운터 + 키 솔트. DB가 있으면 DB, 없으면 메모리. */
+/** 한도 묶음: 카운터 + 키 솔트 + 1회용 값. DB가 있으면 DB(인스턴스끼리 같은 값을 본다), 없으면 메모리. */
 export interface Limits {
   limiter: Limiter;
   salt(label: string): KeySalt;
   idSalt(label: string): KeySalt;
+  nonces: NonceStore;
 }
 
 function cached(make: (label: string) => KeySalt): (label: string) => KeySalt {
@@ -189,9 +191,9 @@ function cached(make: (label: string) => KeySalt): (label: string) => KeySalt {
 }
 
 export function sqlLimits(db: Sql, now: () => number, idKey: Buffer): Limits {
-  return { limiter: new SqlLimiter(db, now), salt: cached((l) => new SqlKeySalt(db, l, now)), idSalt: cached((l) => new SecretKeySalt(idKey, l, now)) };
+  return { limiter: new SqlLimiter(db, now), salt: cached((l) => new SqlKeySalt(db, l, now)), idSalt: cached((l) => new SecretKeySalt(idKey, l, now)), nonces: new SqlNonceStore(db) };
 }
 
 export function memoryLimits(now: () => number): Limits {
-  return { limiter: new MemoryLimiter(now), salt: cached((l) => new MemoryKeySalt(l, now)), idSalt: cached((l) => new MemoryKeySalt(`id-${l}`, now)) };
+  return { limiter: new MemoryLimiter(now), salt: cached((l) => new MemoryKeySalt(l, now)), idSalt: cached((l) => new MemoryKeySalt(`id-${l}`, now)), nonces: new MemoryNonceStore() };
 }
