@@ -2056,24 +2056,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
 
   // 수정세금계산서가 끝나면 당초분 줄의 상태(취소됨, 고침, 줄임)와 수정분 줄이 바뀐다. 발급 기록을 다시 읽어 보낸다(ADR-058 결정 7).
   const amendDone = new Set<string>();
+  const sendPast = () => pastNow().then((past) => send({ type: 'past', past }), (e: Error) => log.event('main.past_failed', { error: e.message.slice(0, 60) }));
   runs.on('update', (r: RunView) => {
     if (!r.amend || r.status !== 'done' || amendDone.has(r.id)) return;
     amendDone.add(r.id);
-    void pastNow().then((past) => send({ type: 'past', past }), (e: Error) => log.event('main.past_failed', { error: e.message.slice(0, 60) }));
+    void sendPast();
   });
+  const REVERIFY_RETRY_MS = [60_000, 5 * 60_000, 20 * 60_000];
   let reverifying: Promise<void> | null = null;
-  const reverify = (exclude: string | null) => {
+  let reverifyRetry: ReturnType<typeof setTimeout> | undefined;
+  const reverify = (tries: number) => {
     if (reverifying || runs.anyActive()) return;
     reverifying = (async () => {
-      const read = () => readPastRuns((m, p) => host.rpc(m, p), (n, d) => log.event(n, d));
-      if (!(await read()).some((p) => p.kind === 'unsure' && p.runId !== exclude)) return;
-      const r = (await host.rpc('run.reverify', exclude ? { exclude } : {})) as { ok?: boolean; code?: string; checked?: number; committed?: number; unknown?: number; skipped?: number };
-      log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0 });
-      if (!r?.committed) return;
-      const past = await pastNow();
-      for (const p of past) if (p.kind === 'issued' && p.approvalNo) runs.reverified(p.runId, p.approvalNo);
-      send({ type: 'past', past });
-      pushBoard();
+      if (!(await pastNow()).some((p) => p.kind === 'unsure')) return;
+      const r = (await host.rpc('run.reverify', {})) as { ok?: boolean; code?: string; checked?: number; committed?: number; unknown?: number; skipped?: number };
+      log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0, tries });
+      const wait = r?.ok ? undefined : REVERIFY_RETRY_MS[tries];
+      if (wait !== undefined) reverifyRetry = setTimeout(() => reverify(tries + 1), wait).unref();
     })()
       .catch((e: Error) => log.event('main.reverify_failed', { error: e.message.slice(0, 60) }))
       .finally(() => (reverifying = null));
@@ -2093,9 +2092,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     ledgerTimer.unref?.();
   };
   host.on('ledger', ledgerChanged);
-  host.on('run', (e: { type?: string; runId?: string }) => {
-    if (e.type === 'end') ledgerChanged();
-    if (e.type === 'end') setTimeout(() => reverify(typeof e.runId === 'string' ? e.runId : null), 3_000);
+  host.on('run', (e: { type?: string }) => {
+    if (e.type === 'end' || e.type === 'settled') ledgerChanged();
+    if (e.type === 'settled') void sendPast();
+    if (e.type !== 'end') return;
+    clearTimeout(reverifyRetry);
+    setTimeout(() => reverify(0), 3_000);
   });
 
   let mirrorRun: string | null = null;

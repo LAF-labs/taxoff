@@ -85,6 +85,8 @@ type EngineEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   | { runId: string; type: 'waiting'; reqId: string }
   | { runId: string; type: 'issued'; approvalNo: string }
+  | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
+  | { runId: string; type: 'settled'; state: 'not_committed' }
   | { runId: string; type: 'end'; status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string }
   | { runId: string; type: 'secret'; state: 'open' | 'closed'; stepId?: string; why?: string; wrong?: number }
   | { runId: string; type: 'notice'; stepId?: string; key?: string; text?: string; ok?: boolean }
@@ -1479,6 +1481,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('update', r);
       return;
     }
+    if (e.type === 'settled') return this.settled(r, e);
     if (e.type === 'issued') {
       if (r.cert || r.rehearsal || !e.approvalNo || !['issuing', 'turn', 'preparing', 'waiting'].includes(r.status)) return;
       this.to(r, 'done');
@@ -1618,16 +1621,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.autoRetryAfter(r, code);
   }
 
-  reverified(runId: string, approvalNo: string): void {
-    const r = this.runs.get(runId);
-    if (!r || !r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
+  private settled(r: RunView, e: Extract<EngineEvent, { type: 'settled' }>): void {
+    if (e.state !== 'committed' || !r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
     r.inDoubt = false;
     r.attest = null;
     this.to(r, 'done');
     r.stoppedNote = undefined;
     r.steps = r.steps.map((s) => (s.state === 'attention' ? { ...s, state: 'done', note: undefined } : s));
     const doc = issuedDoc(r);
-    r.result = { approvalNo, mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: false, noFile: true };
+    r.result = { approvalNo: e.approvalNo, mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: false, noFile: true };
     this.emit('doc', doc);
     this.emit('update', r);
   }
