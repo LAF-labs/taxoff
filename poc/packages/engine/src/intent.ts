@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { chatInput } from '@sax/chat-core';
-import { CounterpartyRepo, ProfileRepo, type Db } from '@sax/db';
+import type { Db } from '@sax/db';
 import { BundleCatalog, CHAT_REPLY, DefaultModelLayer, GatewayDecideAdapter, L1_MODEL, OpenAIResponsesAdapter, ThresholdProfiles, gatewayRunToken, type DecideResult, type RunToken } from '@sax/model';
 import type { Egress } from '@sax/net';
 import { CHAT_TEXT_MAX } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, Redactor } from '@sax/redaction';
 import { Judge } from './l0/judge.ts';
+import { registerLedgerRecords } from './ledger-records.ts';
 import { loadPromotions } from './l0/promotion.ts';
 import { CHAT_INPUT_MAX_BYTES, ChatError, ChatScope, SCOPE_SPENT, chatRespond, chatSecretShaped, thrownErrorOf, type ChatModel, type ChatReply } from './chat.ts';
 
@@ -67,7 +68,7 @@ export class IntentResolver {
     let input;
     try {
       const red = new Redactor({ chatSessionId: s.id });
-      this.addNames(red);
+      registerLedgerRecords(red, this.db, text);
       input = red.apply(text, { frame: 'none' }).redacted;
     } catch {
       throw new ChatError('chat.unavailable');
@@ -102,7 +103,7 @@ export class IntentResolver {
     let input;
     try {
       const red = new Redactor({ chatSessionId: s.id });
-      this.addNames(red);
+      registerLedgerRecords(red, this.db, text);
       input = red.apply(text, { frame: 'none' }).redacted;
     } catch {
       throw new IntentError('decide.unavailable');
@@ -148,14 +149,7 @@ export class IntentResolver {
     return this.session;
   }
 
-  private addNames(red: Redactor): void {
-    for (const c of new CounterpartyRepo(this.db).list()) {
-      red.addRecord({ recordId: `cp:${c.id}`, names: [c.name, ...(c.repName ? [c.repName] : [])], emails: c.email ? [c.email] : [], bizNos: [c.bizNo] });
-    }
-    for (const p of new ProfileRepo(this.db).list()) {
-      red.addRecord({ recordId: `pf:${p.id}`, names: [p.displayName, ...(p.repName ? [p.repName] : [])], bizNos: p.bizNo ? [p.bizNo] : [] });
-    }
-  }
+
 }
 
 /**

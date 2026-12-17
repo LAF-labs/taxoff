@@ -1,6 +1,7 @@
 import type { Db, GateRepo, Ledger, LedgerState } from '@sax/db';
 import type { RunToken } from '@sax/model';
 import { Redactor } from '@sax/redaction';
+import { registerLedgerRecords } from '../ledger-records.ts';
 import type { Page } from 'playwright-core';
 import type { SimpleAuthIdentity } from '@sax/platform';
 import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
@@ -142,6 +143,9 @@ export interface IrRunInput {
   secretTtlMs?: number;
   lookupSnap?: (popup: Page, at: { stepId: string; code: string }) => Promise<void>;
 }
+
+/** 되읽은 값 가운데 모델로 가기 전에 가릴 이름(장부에 없는 홈택스 표기도 가린다, D06 §4). */
+const READBACK_NAME_FIELDS = ['supplierName', 'supplierRepName', 'counterpartName', 'counterpartRepName'] as const;
 
 /** 사람 대기 한 번의 상한(부장 결정 2026-11-11). */
 /** 미리 로그인 실행이 발급 화면에 닿아 스스로 끝난 코드. */
@@ -510,6 +514,8 @@ export class IrRun {
       return tokenP;
     };
     const redactor = new Redactor({ runId: i.runId });
+    registerLedgerRecords(redactor, i.db);
+    const addReadName = (v: string | undefined) => v && redactor.addName(v);
     const day = { spent: false };
     const locateBudget = { spent: false, day };
     const pageAiBudget = { spent: false, day };
@@ -654,6 +660,7 @@ export class IrRun {
           fallback.confirmed(d.stepId);
           paths?.confirmed(d.stepId);
         }
+        if (name === 'step.finished' && d.type === 'readback') for (const k of READBACK_NAME_FIELDS) addReadName(scope.readback.get(k));
       },
       clock, gates: i.gates, tokens: new GateTokens(i.runId), ledgerStates,
       card: (g) => {
