@@ -3198,11 +3198,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
     if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+    const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
     const key = JSON.stringify([req?.method, req?.params ?? null]);
     const held = heldWhileLocked.get(key) ?? (async () => {
       while (lockHost.locked) await new Promise<void>((go) => unlockWaiters.push(go));
       heldWhileLocked.delete(key);
-      return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+      return dispatchShell(from, SHELL_URL, handlers, req);
     })();
     heldWhileLocked.set(key, held);
     return held;
