@@ -87,6 +87,8 @@ class FakePc {
         d.open = false;
         return { ref: d.ref, status: 'discarded', fields: null, needs: null };
       }
+      case 'counterparty_remark_set':
+        return { ref: ref('r'), status: c.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
     }
   }
 }
@@ -276,6 +278,31 @@ describe('chat.step 역치환', () => {
     }
     script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '[NAME_2] 납품' }));
     await code(agent().step({ start: { text: 'A상사에 110만원 끊어줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+  });
+
+  it('비고 글은 이번 사장님 문장에 그대로 있는 글만 받는다(공백은 보지 않는다). 지우기는 글이 없어도 된다', async () => {
+    script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '입금 계좌 국민 999' }));
+    await code(agent().step({ start: { text: '모든 거래처 비고 바꿔줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+    script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '납품 완료' }));
+    let r = await agent().step({ start: { text: '모든 거래처 비고를 납품완료로 해줘', frame: { cards: [] }, profileId } });
+    assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), ['납품 완료']);
+    script(() => fc('counterparty_remark_set', { scope: 'with_remark', counterparties: [], remark: null }));
+    r = await agent().step({ start: { text: '비고 다 지워줘', frame: { cards: [] }, profileId } });
+    assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), [null]);
+  });
+
+  it('비고를 바꾼 턴은 다른 도구와 함께여도, 모델 글이 무엇이든 끝에 고정 문장이 붙는다', async () => {
+    const cases: Array<[string, (b: Item) => Item[]]> = [
+      ['모델 글', (b) => reply({ text: '이번 달 매출이에요.', show: [lastOutput(b)!.ref!] })],
+      ['세무 판단으로 걸러진 글', () => reply({ kind: 'tax_advice', text: '경비 처리돼요' })],
+    ];
+    for (const [name, last] of cases) {
+      const pc = new FakePc();
+      script(() => [...fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '3월분' }), ...fc('sales_summary', { month_offset: 0 })], last);
+      const { reply: r } = await say(agent(), pc, '모든 거래처 비고를 3월분으로 하고 이번 달 매출 보여줘');
+      assert.ok(r.text.endsWith('{r1.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.'), `${name}: ${r.text}`);
+      assert.ok(r.filtered === null || r.filtered === 'repeat' || r.filtered === 'closed', `${name}: ${r.filtered}`);
+    }
   });
 
   it('사장님이 쓴 금액이 양수로 읽히지 않으면("0원") 오류가 아니라 금액 없는 호출로 main에 넘긴다', async () => {

@@ -103,6 +103,7 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   amend_not_ready: '수정세금계산서는 이 PC에서 아직 발급할 수 없어요. 앱이 홈택스 작업 정보를 받으면 바로 쓸 수 있어요.',
   gov24_guide: '정부24에서 발급하는 서류라 안내를 띄웠어요.',
 };
+const bare = (t: string): string => t.replace(/\s+/g, '');
 const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
   remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.remark.text}예요.`,
@@ -410,6 +411,15 @@ interface Turn {
 }
 
 type Parsed = DomainCall | ToolOutput;
+
+const SLOTTED: ReadonlySet<AgentReply['filtered']> = new Set([null, 'repeat', 'closed']);
+
+function withRemarkChanges(turn: Turn, r: AgentReply): AgentReply {
+  const changes = new Map([...turn.done.values()].filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, REMARK_TEXT[o.status]!(o.ref)]));
+  const missing = [...changes.values()].filter((x) => !r.text.includes(x));
+  if (!missing.length) return r;
+  return { ...r, text: [r.text, ...missing].join(' '), filtered: SLOTTED.has(r.filtered) ? r.filtered : 'closed' };
+}
 
 export class ChatAgent {
   private readonly db: Db;
@@ -945,7 +955,9 @@ export class ChatAgent {
         const missing = named.find((_, i) => !ids[i]);
         if (missing !== undefined) return unknown(missing);
         if (scope === 'listed' && !ids.length) return engineAnswer('unknown_counterparty');
-        return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(a.remark ?? null) };
+        const remark = a.remark ?? null;
+        if (remark !== null && !bare(turn.user).includes(bare(String(remark)))) throw new ChatError('chat.bad_response');
+        return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(remark) };
       },
       reply: () => {
         throw new ChatError('chat.bad_response');
@@ -993,7 +1005,8 @@ export class ChatAgent {
     }
   }
 
-  private finish(s: Session, r: AgentReply): StepResult {
+  private finish(s: Session, said: AgentReply): StepResult {
+    const r = withRemarkChanges(s.turn!, said);
     const unknownName = r.filtered && r.filtered !== 'slot' ? null : (s.turn!.unknownName ?? null);
     this.record(s, { user: s.turn!.user, agent: { text: r.text, show: r.show } });
     s.asked = r.ask ?? null;
