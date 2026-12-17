@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
@@ -19,13 +19,12 @@ import {
   type Sql,
 } from '../services/shared/src/index.ts';
 import { ACCOUNT_VISIBILITY, AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, accountRouter } from '../services/account/src/index.ts';
-import { DEVICE, ISSUE_LOCK } from '../services/account/src/constants.ts';
+import { DEVICE, INVOICE_MAIL, ISSUE_LOCK } from '../services/account/src/constants.ts';
 import { MockPassProvider } from '../services/account/src/pass.ts';
 import { passLogin } from './services-stack.ts';
-import { Clock, D, H, SoftPasskey, client, device, dpop, edKey, internalAuth, internalHeaders, type Device } from './services-kit.ts';
+import { Clock, D, H, client, device, dpop, edKey, internalAuth, internalHeaders, type Device } from './services-kit.ts';
 
 const ORIGIN = 'https://account.test.invalid';
-const RP = { rpId: 'account.test.invalid', origins: [ORIGIN] };
 
 interface Env {
   clock: Clock;
@@ -57,7 +56,6 @@ async function start(): Promise<Env> {
     tokens: new TokenIssuer('k1', signKey),
     pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
     pairing: { redeem: async () => 'ok' },
-    rp: RP,
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     stopHooks: [{ stopped: async (id) => void stopped.push(id) }],
@@ -130,88 +128,6 @@ describe('M4-5 계정: 세션', () => {
     assert.equal((await e.req('GET', '/v1/me', { headers: bearer(s) })).status, 200);
     e.clock.advance(1);
     assert.equal((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.error, 'account.unauthorized', '세션 1시간(ADR-038 (f))');
-  });
-});
-
-describe('M4-5 계정: 데스크톱 루프백 + PKCE(RFC 8252, 디바이스 플로우 없음)', () => {
-  let e: Env;
-  before(async () => (e = await start()));
-  after(() => e.server.close());
-
-  const verifier = randomBytes(32).toString('base64url');
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const state = randomBytes(16).toString('base64url');
-
-  it('루프백 IP 주소만 받는다(localhost·https·외부 호스트 거부)', async () => {
-    const s = await login(e, 'pkce@example.com');
-    for (const uri of ['http://localhost:51234/cb', 'https://127.0.0.1:51234/cb', 'http://evil.example/cb', 'http://127.0.0.1:80/cb', 'http://127.0.0.1.evil.example:5000/cb']) {
-      const r = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: uri, code_challenge: challenge, code_challenge_method: 'S256', state } });
-      assert.equal(r.json.error, 'account.redirect_not_loopback', uri);
-    }
-    const plain = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: 'http://127.0.0.1:51234/cb', code_challenge: challenge, code_challenge_method: 'plain', state } });
-    assert.equal(plain.status, 400);
-  });
-
-  it('인가 코드는 검증자·주소가 맞아야 하고 1회용이다', async () => {
-    const s = await login(e, 'pkce2@example.com');
-    const a = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: 'http://127.0.0.1:51234/cb', code_challenge: challenge, code_challenge_method: 'S256', state } });
-    assert.equal(a.status, 200);
-    const u = new URL(a.json.redirect as string);
-    assert.equal(u.origin, 'http://127.0.0.1:51234');
-    assert.equal(u.searchParams.get('state'), state);
-    const code = u.searchParams.get('code')!;
-    const wrong = await e.req('POST', '/v1/oauth/token', { body: { grant_type: 'authorization_code', code, code_verifier: randomBytes(32).toString('base64url'), redirect_uri: 'http://127.0.0.1:51234/cb', client_id: 'sax-desktop' } });
-    assert.equal(wrong.json.error, 'account.pkce_invalid');
-    const again = await e.req('POST', '/v1/oauth/token', { body: { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/cb', client_id: 'sax-desktop' } });
-    assert.equal(again.json.error, 'account.pkce_invalid');
-
-    const b = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: 'http://[::1]:51234/cb', code_challenge: challenge, code_challenge_method: 'S256', state } });
-    const code2 = new URL(b.json.redirect as string).searchParams.get('code')!;
-    const otherUri = await e.req('POST', '/v1/oauth/token', { body: { grant_type: 'authorization_code', code: code2, code_verifier: verifier, redirect_uri: 'http://[::1]:51235/cb', client_id: 'sax-desktop' } });
-    assert.equal(otherUri.json.error, 'account.pkce_invalid');
-
-    const c = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: 'http://127.0.0.1:51234/cb', code_challenge: challenge, code_challenge_method: 'S256', state } });
-    const code3 = new URL(c.json.redirect as string).searchParams.get('code')!;
-    e.clock.advance(61_000);
-    assert.equal((await e.req('POST', '/v1/oauth/token', { body: { grant_type: 'authorization_code', code: code3, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/cb', client_id: 'sax-desktop' } })).json.error, 'account.pkce_invalid');
-
-    const d = await e.req('POST', '/v1/oauth/authorize', { headers: bearer(s), body: { client_id: 'sax-desktop', redirect_uri: 'http://127.0.0.1:51234/cb', code_challenge: challenge, code_challenge_method: 'S256', state } });
-    const code4 = new URL(d.json.redirect as string).searchParams.get('code')!;
-    const ok = await e.req('POST', '/v1/oauth/token', { body: { grant_type: 'authorization_code', code: code4, code_verifier: verifier, redirect_uri: 'http://127.0.0.1:51234/cb', client_id: 'sax-desktop' } });
-    assert.equal(ok.status, 200);
-    assert.equal((await e.req('GET', '/v1/me', { headers: bearer(ok.json.session as string) })).json.email, 'pkce2@example.com');
-  });
-});
-
-describe('M4-5 계정: 패스키(WebAuthn)', () => {
-  let e: Env;
-  before(async () => (e = await start()));
-  after(() => e.server.close());
-
-  it('등록(attestation none, UV) → 로그인, 카운터 되감기·다른 origin·UV 없음·챌린지 재사용 거부', async () => {
-    const s = await login(e, 'pk@example.com');
-    const pk = new SoftPasskey(RP.rpId, ORIGIN);
-    const opt = await e.req('POST', '/v1/passkeys/options', { headers: bearer(s) });
-    assert.equal(opt.json.attestation, 'none');
-    const reg = await e.req('POST', '/v1/passkeys', { headers: bearer(s), body: pk.register(opt.json.challenge as string) });
-    assert.equal(reg.status, 201, reg.text);
-    assert.equal((await e.req('POST', '/v1/passkeys', { headers: bearer(s), body: pk.register(opt.json.challenge as string) })).json.error, 'account.passkey_invalid');
-
-    const lo = await e.req('POST', '/v1/auth/passkey/options');
-    const ok = await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo.json.challenge as string) });
-    assert.equal(ok.status, 200, ok.text);
-    assert.equal((await e.req('GET', '/v1/me', { headers: bearer(ok.json.session as string) })).json.authMethod, 'passkey');
-
-    const lo2 = await e.req('POST', '/v1/auth/passkey/options');
-    assert.equal((await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo2.json.challenge as string, { keepCount: true }) })).json.error, 'account.passkey_invalid');
-    const lo3 = await e.req('POST', '/v1/auth/passkey/options');
-    assert.equal((await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo3.json.challenge as string, { origin: 'https://evil.example' }) })).json.error, 'account.passkey_invalid');
-    const lo4 = await e.req('POST', '/v1/auth/passkey/options');
-    assert.equal((await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo4.json.challenge as string, { flags: 0x01 }) })).json.error, 'account.passkey_invalid');
-    assert.equal((await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo.json.challenge as string) })).json.error, 'account.passkey_invalid');
-    const lo5 = await e.req('POST', '/v1/auth/passkey/options');
-    e.clock.advance(5 * 60_000 + 1);
-    assert.equal((await e.req('POST', '/v1/auth/passkey/verify', { body: pk.assert(lo5.json.challenge as string) })).json.error, 'account.passkey_invalid');
   });
 });
 
@@ -379,6 +295,35 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
     assert.equal(e.mail.invoices.length, before + 1);
     const tables = (await e.db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((r) => r.name);
     assert.ok(!tables.some((n) => /invoice|mail_out/.test(n)), '메일 내용을 남기는 표가 없다');
+  });
+
+  it('세금계산서 PDF 메일: 동작·링크·첨부·양식이 든 PDF는 거절(스트림 안 바이트는 보지 않는다), 승인번호마다 하루 5번, 구독 없는 계정은 하루 50통', async () => {
+    const { pc } = await fleet(e, 'invmail2@example.com', 0);
+    const doc = (dict: string, body = '/JS /URI ()(') => Buffer.from(`%PDF-1.4\n1 0 obj\n<<${dict}>>\nstream\n${body}\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n`, 'latin1').toString('base64');
+    let n = 0;
+    const send = (pdf: string, approvalNo = `20261217-41000012-${String(++n).padStart(8, '0')}`) =>
+      pc.call('POST', '/v1/invoice-mail', { to: 'tax@buyer.example', supplierName: '가나다컴퍼니', buyerName: 'A상사', approvalNo, issueDate: '2026-12-17', total: 1100, pdf });
+    assert.equal((await send(doc('/Length 12'))).status, 202, '스트림 안의 /JS·/URI 바이트는 이름이 아니다');
+    for (const bad of [
+      doc('/Length 12 /OpenAction 2 0 R'),
+      doc('/Length 12 /J#61vaScript (x)'),
+      doc('/Length 12 /Annots [3 0 R]'),
+      doc('/Length 12 /Type /ObjStm'),
+      doc('/Length 4 0 R'),
+      doc('/Length 40', '/JS'),
+      doc('/Length 12 /AA <</O 4 0 R>>'),
+      Buffer.alloc(INVOICE_MAIL.pdfMaxBytes + 1, 0x20).fill('%PDF-1.4\n', 0, 9).toString('base64'),
+    ]) {
+      const r = await send(bad);
+      assert.equal(r.json.error, 'request.param_rejected', Buffer.from(bad, 'base64').subarray(0, 60).toString('latin1'));
+    }
+    const ok = doc('/Length 12');
+    const same = '20261217-41000012-99999999';
+    for (let i = 0; i < INVOICE_MAIL.perApprovalDay; i++) assert.equal((await send(ok, same)).status, 202);
+    assert.equal((await send(ok, same)).json.error, 'policy.rate_limited', '같은 승인번호는 하루 5번까지');
+    const sent = 1 + INVOICE_MAIL.perApprovalDay;
+    for (let i = sent; i < INVOICE_MAIL.perUnpaidAccountDay; i++) assert.equal((await send(ok)).status, 202);
+    assert.equal((await send(ok)).json.error, 'policy.rate_limited', '체험 중인 계정은 하루 50통까지');
   });
 
   it('발급 잠금(ADR-048 결정 7): 계정당 한 PC만 잡는다, 90초 뒤 풀린다, 갱신·놓기는 내가 잡은 값으로만, 폰은 못 잡는다', async () => {

@@ -53,7 +53,6 @@ export async function startDevStack(): Promise<DevStack> {
     mail,
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
-    rp: { rpId: 'account.test.invalid', origins: [ORIGIN] },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },

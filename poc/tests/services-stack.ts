@@ -36,7 +36,6 @@ export async function accountStack(clock = new Clock()): Promise<Stack> {
     mail,
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
-    rp: { rpId: 'account.test.invalid', origins: [ACCOUNT_ORIGIN] },
     publicOrigin: ACCOUNT_ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/done',
     stopHooks: hooks,

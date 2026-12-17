@@ -8,29 +8,12 @@
 
 ## 로그인
 
+계정 세션은 PASS로만 받는다(`/v1/pass/*`, ADR-080 결정 7). 세션(`sxs1.`)은 1시간이다.
+
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류·한도 |
 |---|---|---|---|---|
-| `POST /v1/auth/code` | 없음 | `{email}` | `200 {loginId, expiresInSec:600}` | 이메일당 5회/시·10회/일, IP당 30회/시 |
-| `POST /v1/auth/code/verify` | 없음 | `{loginId, code: 6자리, remember?}` | `200 {session, expiresInSec:3600, refreshToken?, refreshExpiresInSec?}` | `account.code_invalid`(틀림·만료·다른 loginId), 5회째 틀리면 `account.code_locked`(코드 폐기). IP당 60회/시. 첫 검증 때 계정 생성 |
-| `POST /v1/auth/passkey/options` | 없음 | — | `200 {challenge, rpId, userVerification:"required", timeout}` | |
-| `POST /v1/auth/passkey/verify` | 없음 | `{challenge, credentialId, clientDataJSON, authenticatorData, signature, userHandle?}`(b64u), `remember?` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?}` | `account.passkey_invalid`(origin·rpId·UV·카운터 되감기·챌린지 재사용/만료 5분) |
 | `POST /v1/auth/logout` | 세션 | — | `204` | |
-| `POST /v1/auth/logout-all` | 세션 | — | `204` | [모든 기기에서 로그아웃]: 계정 세션·갱신 토큰 전부(이 세션 포함). 기기 범위 토큰·기기 등록은 그대로 |
-
-세션(`sxs1.`)은 1시간이다. `remember: true`면 갱신 토큰(`sxa1.`)을 함께 준다(아래 자동 로그인).
-
-로그인 코드는 `loginId`(요청한 창에 결속)와 함께여야만 통한다. 서버는 코드 평문을 저장하지 않는다(HMAC).
-
-## 데스크톱 루프백 + PKCE(RFC 8252)
-
-| 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
-|---|---|---|---|---|
-| `POST /v1/oauth/authorize` | 세션(계정 웹) | `{client_id:"sax-desktop", redirect_uri, code_challenge(43자), code_challenge_method:"S256", state(16~128 b64u)}` | `200 {redirect}` = `redirect_uri?code=…&state=…` | `account.redirect_not_loopback`: `http://127.0.0.1:<1024~65535>` 또는 `http://[::1]:<포트>`만(localhost·https·외부 호스트 거부) |
-| `POST /v1/oauth/token` | 없음 | `{grant_type:"authorization_code", code, code_verifier, redirect_uri, client_id, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?}` | `account.pkce_invalid`(검증자·주소·클라이언트 불일치, 60초 만료, 1회용: 틀린 시도에도 소진) |
-
-교환으로 받은 세션은 원래 세션의 로그인 방식과 **인증 시각**을 잇는다(교환으로 "최근 로그인"을 새로 만들지 않는다).
-
-디바이스 코드 플로우는 없다(D09 §2.2).
+| `POST /v1/auth/logout-all` | 세션 | — | `204` | 계정 세션 전부(이 세션 포함). 기기 범위 토큰·기기 등록은 그대로 |
 
 ## 비밀번호 없는 계정(ADR-061)
 
@@ -63,40 +46,20 @@
 |---|---|---|---|---|
 | `POST /v1/pass/start` | 없음 | `{}` | `200 {passId, url, expiresInSec:600}` | PASS 확인을 시작한다. 앱은 `url`(대행사 창)을 열고 `passId`는 앱만 갖는다. 창 주소에는 거래 번호만 실린다. IP당 시간당 20번 |
 | `GET /v1/pass/page/:txn` | 없음 | — | `200 text/html` | 대행사 창. 끝났거나 만료됐거나 없는 거래는 `404`(시간이 지났어요 화면) |
-| `POST /v1/pass/return` | 없음(대행사 결과의 서명·암호로 확인) | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 대행사가 결과를 보낸다. CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다. 거래마다 한 번만 받는다(두 번째는 `404`). 결과가 위조·변조면 `400` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다 |
-| `POST /v1/pass/redeem` | 없음(`passId`) | `{passId, remember?}` | `200 {session, expiresInSec, refreshToken?, refreshExpiresInSec?, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`(앱은 1.5초마다 묻는다). IP당 시간당 8000번 |
+| `POST /v1/pass/return` | 없음(대행사 결과의 서명·암호로 확인) | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 대행사가 결과를 보낸다. CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다. 거래마다 한 번만 받는다(두 번째는 `404`). 결과가 위조·변조면 `400` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다. IP당 시간당 40번 |
+| `POST /v1/pass/redeem` | 없음(`passId`) | `{passId}` | `200 {session, expiresInSec, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`(앱은 1.5초마다 묻는다). IP당 시간당 8000번 |
 | `PUT /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | `{sp(b64 32B)}` | `204` | PIN을 잊었을 때 쓰는 조각 Sp(결정 5). 이 PC 것만 바꾼다. 금고가 PASS로 열 때마다 새 Sp를 올린다. 기기당 시간당 30번 |
 | `DELETE /v1/unlock-pass/share` | 기기:devlist(활성 데스크톱) | — | `204` | 이 PC의 조각을 지운다. PASS 사본이 없는 PC는 처음 맡기기 전에 부른다(답이 사라진 앞 조각을 남기지 않게) |
-| `POST /v1/unlock-pass/release` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 잠긴 PC가 PASS로 확인하고 연다. `session`은 같은 계정이 5분 안에 PASS로 받은 세션이고, 쓰면 지운다. 아니면(다른 계정, 오래됨, 갱신 세션) `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_pass_off`. 기기당 시간당 5번 |
+| `POST /v1/unlock-pass/release` | 기기:devlist(활성 데스크톱) | `{session, Tx(b64 32B)}` | `200 {enc, ct}` | 잠긴 PC가 PASS로 확인하고 연다. `session`은 같은 계정이 5분 안에 PASS로 받은 세션이고, 쓰면 지운다. 아니면(다른 계정, 오래됨) `401 account.unauthorized`. 이 PC에 조각이 없으면 `409 account.unlock_pass_off`. 기기당 시간당 5번 |
 
 - PASS 열기 봉인: RFC 9180 Base(DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), info `SAX-unlock-pass-seal-v1`, aad `SHA-256("SAX-unlock-pass-seal-v1" ‖ 0x00 ‖ utf8(deviceId) ‖ 0x00 ‖ Tx)`. deviceId는 요청한 PC.
 - PASS로 만든 계정은 이메일이 없다. 그 계정에는 알림 메일을 보내지 않고, `GET /v1/acct-claim`의 `email`은 `null`이다(폰은 이메일 없이 연결 확인 화면을 보인다).
-
-## 자동 로그인: 갱신 토큰(ADR-038 (f))
-
-| 메서드·경로 | 인증 | 요청 | 응답 | 오류·한도 |
-|---|---|---|---|---|
-| `POST /v1/auth/refresh` | 없음 | `{refreshToken: "sxa1.…"}` | `200 {session, expiresInSec, refreshToken, refreshExpiresInSec}` | 실패는 이유를 가르지 않고 `401 account.unauthorized`. IP당 60회/시(`refresh-ip`) |
-| `POST /v1/auth/refresh/revoke` | 없음 | `{refreshToken}` | `204`(없는 토큰도) | [로그인 상태 유지 끄기]: 그 토큰의 회전 계보 전체 폐기 |
-
-- 쓸 때마다 회전한다(새 토큰을 주고 이전 토큰은 "회전됨"). **회전된 토큰이 다시 오면 복제로 보고 그 계정의 세션·갱신 토큰을 모두 폐기**하고 알림 메일 `sessions_revoked`를 보낸다.
-- 30일 미사용 만료(회전마다 새로 30일). 서버는 sha256만 저장한다.
-- 갱신으로 받은 세션의 방식은 `refresh`다(최근 로그인·패스키 세션으로 치지 않는다).
-
-## 패스키 등록
-
-| 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
-|---|---|---|---|---|
-| `POST /v1/passkeys/options` | 세션 | — | `200 {challenge, rp, user, pubKeyCredParams(ES256·EdDSA), attestation:"none", authenticatorSelection, excludeCredentials, timeout}` | |
-| `POST /v1/passkeys` | 세션 | `{challenge, clientDataJSON, attestationObject}` | `201 {credentialId}` | `account.passkey_invalid`(fmt none 아님, UV 없음, 챌린지 재사용), `account.passkey_required`(패스키가 이미 있는 계정은 패스키 세션으로만 더한다, ADR-016) |
-
-패스키가 하나라도 있는 계정은 기기 추가(`/v1/aik`, `/v1/devices/enroll`)에 패스키 세션이 필요하다(`403 account.passkey_required`).
 
 ## 계정·동의
 
 | 메서드·경로 | 인증 | 요청 | 응답 |
 |---|---|---|---|
-| `GET /v1/me` | 세션 | — | `200 {email, status, aikPinned, slotsUsed, hasBizProfile, passkeys, subscription, consents[], authMethod}` |
+| `GET /v1/me` | 세션 | — | `200 {email, status, slotsUsed, hasBizProfile, subscription, consents[], entitlement, authMethod, hasPassword:false, reauthUntil:null, deleteAfter}` |
 | `POST /v1/consents` | 세션 | `{version}` | `204` |
 | `GET /v1/account/deletion` | 세션 또는 데스크톱 기기:devlist | — | `200 {deleteAfter: number\|null}` | 탈퇴 예정 시각. 폰 토큰 `403 account.scope_denied` |
 | `POST /v1/account/delete-request` | 세션 또는 데스크톱 기기:devlist | — | `202 {deleteAfter}` | 탈퇴 요청(F-06, 약관 제15조·처리방침 3항). 7일 유예(D09 §2.2 계정 세션만 있는 삭제), 구독이 있으면 바로 해지(PG cancel, 다음 결제 없음), 알림 메일 `account_delete_pending`. 이미 요청 중이면 같은 시각. `GET /v1/me`의 `deleteAfter`로 보인다. 유예가 끝나면 주기 작업이 기기 정지 훅을 부르고 계정 행을 지운다(다른 표는 CASCADE, 이벤트 `account.deleted`) |
@@ -182,7 +145,7 @@ PC 앱이 발급 데이터로 만든 세금계산서 PDF를 거래처 메일로 
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|
-| `POST /v1/invoice-mail` | 기기:devlist, 데스크톱만 | `{to, supplierEmail?, supplierName(1~70자), buyerName(~70자), approvalNo(24자리, 8-8-8 하이픈 허용), issueDate(YYYY-MM-DD), total(정수), pdf(base64, 1MiB 이하, %PDF-로 시작)}` | `202 {sent:true}` | `request.param_rejected`(모양, PDF 아님), `account.scope_denied`(폰), `429 policy.rate_limited`(기기당 120통/시, 계정당 300통/일), `422 account.mail_rejected`(SES가 거절, 다시 보내지 않는다), `503 account.mail_unavailable`(잠시 뒤 다시). 본문 상한 1,500,000바이트 |
+| `POST /v1/invoice-mail` | 기기:devlist, 데스크톱만 | `{to, supplierEmail?, supplierName(1~70자), buyerName(~70자), approvalNo(24자리, 8-8-8 하이픈 허용), issueDate(YYYY-MM-DD), total(정수), pdf(base64, 512KiB 이하, %PDF-로 시작)}` | `202 {sent:true}` | `request.param_rejected`(모양, PDF 아님, 스트림 밖에 동작·링크·첨부·양식·객체 스트림 이름이 있거나 스트림 길이가 간접 값인 PDF), `account.scope_denied`(폰), `429 policy.rate_limited`(기기당 120통/시, 같은 승인번호 5통/일, 계정당 300통/일·구독하지 않은 계정 50통/일, 모든 계정 합쳐 3,000통/일), `422 account.mail_rejected`(SES가 거절, 다시 보내지 않는다), `503 account.mail_unavailable`(잠시 뒤 다시). 본문 상한 720,000바이트 |
 
 ## 의견 보내기
 

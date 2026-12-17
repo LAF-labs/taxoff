@@ -74,8 +74,6 @@ const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
   device_delete_pending: { subject: '기기 삭제를 요청했어요', body: '기기 삭제를 요청했어요. 7일 뒤에 삭제돼요. 직접 한 일이 아니면 PC 앱에서 취소하세요.' },
   account_delete_pending: { subject: '탈퇴를 요청했어요', body: '탈퇴를 요청했어요. 구독은 해지돼 다음 결제가 없고, 7일 뒤에 계정 정보가 삭제돼요. 직접 한 일이 아니면 그 전에 PC 앱 설정에서 탈퇴를 취소하세요. 이 Mac에 있는 자료는 앱을 지우기 전까지 남아요.' },
   device_revoked: { subject: '기기가 계정에서 빠졌어요', body: '기기 하나가 계정에서 폐기됐어요. 그 기기는 더 이상 연결되지 않아요.' },
-  passkey_added: { subject: '새 패스키가 등록됐어요', body: '계정에 새 패스키가 등록됐어요. 직접 한 일이 아니면 PC 앱에서 확인하세요.' },
-  sessions_revoked: { subject: '모든 기기에서 로그아웃했어요', body: '자동 로그인 정보가 다른 곳에서 다시 쓰여 모든 기기에서 로그아웃했어요. 다시 로그인하세요.' },
   subscription_canceled: { subject: '구독 해지를 접수했어요', body: '구독을 해지했어요. 다음 결제는 없고, 이미 낸 기간이 끝날 때까지 쓸 수 있어요.' },
   subscription_refunded: { subject: '청약철회 환불을 접수했어요', body: '구독을 철회하고 환불을 접수했어요. 카드사에 따라 3~7영업일 안에 결제가 취소돼요.' },
   payment_failed: { subject: '구독 결제가 실패했어요', body: '이번 달 구독 결제가 승인되지 않았어요. 내일 다시 시도해요. 카드를 바꾸려면 PC 앱의 구독 화면에서 다시 등록하세요.' },

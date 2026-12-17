@@ -18,13 +18,10 @@ import {
 } from '@sax/svc-shared';
 import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, PASS } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
-import type { AccountService, AuthMethod, BillingCaller, Session } from './service.ts';
+import { plainPdf } from './pdf.ts';
+import type { AccountService, BillingCaller, Session } from './service.ts';
 
 const obj = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, required, properties });
-const b64u = (min: number, max: number) => ({ type: 'string', pattern: `^[A-Za-z0-9_-]{${min},${max}}$` });
-
-const REMEMBER = { type: 'boolean' } as const;
-const REFRESH_TOKEN = { type: 'string', pattern: '^sxa1\\.[A-Za-z0-9_-]{43}$' } as const;
 
 const MAIL_ADDRESS = { type: 'string', maxLength: 254, pattern: '^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\\.[A-Za-z]{2,}$' } as const;
 const NAME70 = { type: 'string', minLength: 1, maxLength: 70 } as const;
@@ -61,23 +58,6 @@ const V = {
       ['to', 'supplierName', 'buyerName', 'approvalNo', 'issueDate', 'total', 'pdf'],
     ),
   ),
-  refresh: validator<{ refreshToken: string }>(obj({ refreshToken: REFRESH_TOKEN })),
-  authorize: validator<{ client_id: string; redirect_uri: string; code_challenge: string; code_challenge_method: string; state: string }>(
-    obj({ client_id: { type: 'string', maxLength: 64 }, redirect_uri: { type: 'string', maxLength: 200 }, code_challenge: b64u(43, 43), code_challenge_method: { const: 'S256' }, state: b64u(16, 128) }),
-  ),
-  token: validator<{ grant_type: string; code: string; code_verifier: string; redirect_uri: string; client_id: string; remember?: boolean }>(
-    obj(
-      { grant_type: { const: 'authorization_code' }, code: S.token, code_verifier: { type: 'string', pattern: '^[A-Za-z0-9._~-]{43,128}$' }, redirect_uri: { type: 'string', maxLength: 200 }, client_id: { type: 'string', maxLength: 64 }, remember: REMEMBER },
-      ['grant_type', 'code', 'code_verifier', 'redirect_uri', 'client_id'],
-    ),
-  ),
-  passkeyRegister: validator<{ challenge: string; clientDataJSON: string; attestationObject: string }>(obj({ challenge: S.token, clientDataJSON: b64u(1, 6000), attestationObject: b64u(1, 11000) })),
-  passkeyLogin: validator<{ challenge: string; credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string; userHandle?: string; remember?: boolean }>(
-    obj(
-      { challenge: S.token, credentialId: b64u(16, 1400), clientDataJSON: b64u(1, 6000), authenticatorData: b64u(37, 1400), signature: b64u(64, 200), userHandle: b64u(1, 100), remember: REMEMBER },
-      ['challenge', 'credentialId', 'clientDataJSON', 'authenticatorData', 'signature'],
-    ),
-  ),
   consent: validator<{ version: string }>(obj({ version: { type: 'string', pattern: '^[a-z0-9.-]{1,32}$' } })),
   enroll: validator<{ deviceId: string; role: 'desktop'; platform: 'windows' | 'macos'; name: string; Sx: string; Vx: string }>(
     obj({ deviceId: S.uuid4, role: { const: 'desktop' }, platform: { enum: ['windows', 'macos'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32 }),
@@ -86,7 +66,7 @@ const V = {
     obj({ deviceId: S.uuid4, role: { const: 'mobile' }, platform: { enum: ['ios', 'android'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32, roomId: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } }),
   ),
   deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
-  passRedeem: validator<{ passId: string; remember?: boolean }>(obj({ passId: S.token, remember: REMEMBER }, ['passId'])),
+  passRedeem: validator<{ passId: string }>(obj({ passId: S.token })),
   passShare: validator<{ sp: string }>(obj({ sp: S.b64key32 })),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
@@ -124,15 +104,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     if (!h.ok) fail('policy.rate_limited', { retryAfterSec: h.retryAfterSec });
   };
   const ipKey = (ctx: Ctx) => ipSalt.hash(ctx.ip);
-  const loggedIn = async (ctx: Ctx, out: { session: string; accountId: string }, method: AuthMethod, remember: boolean | undefined) => {
-    ctx.logAid = idSalt.hash(out.accountId);
-    const body: Record<string, unknown> = { session: out.session, expiresInSec: ACCOUNT.sessionTtlMs / 1000 };
-    if (remember) {
-      body.refreshToken = await svc.issueRefresh(out.accountId, method);
-      body.refreshExpiresInSec = ACCOUNT.refreshTtlMs / 1000;
-    }
-    return json(200, body);
-  };
   const session = async (ctx: Ctx): Promise<Session> => {
     const s = await svc.session(ctx.headers.authorization);
     ctx.logAid = idSalt.hash(s.accountId);
@@ -167,17 +138,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     return c;
   };
 
-  r.add('POST', '/v1/auth/passkey/options', async (ctx) => {
-    await limit(`auth-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
-    return json(200, await svc.passkeyLoginOptions());
-  });
-  r.add('POST', '/v1/auth/passkey/verify', async (ctx) => {
-    const b = V.passkeyLogin(ctx.body);
-    await limit(`auth-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
-    const { remember, ...assertion } = b;
-    const out = await svc.passkeyLogin(b.challenge, assertion);
-    return loggedIn(ctx, out, 'passkey', remember);
-  });
   r.add('POST', '/v1/auth/logout', async (ctx) => {
     await svc.logout(ctx.headers.authorization);
     return json(204, undefined);
@@ -185,38 +145,6 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('POST', '/v1/auth/logout-all', async (ctx) => {
     await svc.logoutAll(await session(ctx));
     return json(204, undefined);
-  });
-
-  r.add('POST', '/v1/auth/refresh', async (ctx) => {
-    const b = V.refresh(ctx.body);
-    await limit(`refresh-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
-    const out = await svc.refresh(b.refreshToken);
-    ctx.logAid = idSalt.hash(out.accountId);
-    return json(200, { session: out.session, expiresInSec: ACCOUNT.sessionTtlMs / 1000, refreshToken: out.refreshToken, refreshExpiresInSec: ACCOUNT.refreshTtlMs / 1000 });
-  });
-  r.add('POST', '/v1/auth/refresh/revoke', async (ctx) => {
-    const b = V.refresh(ctx.body);
-    await svc.revokeRefresh(b.refreshToken);
-    return json(204, undefined);
-  });
-
-  r.add('POST', '/v1/oauth/authorize', async (ctx) => {
-    const s = await session(ctx);
-    const b = V.authorize(ctx.body);
-    return json(200, await svc.authorize(s, { clientId: b.client_id, redirectUri: b.redirect_uri, codeChallenge: b.code_challenge, method: b.code_challenge_method, state: b.state }));
-  });
-  r.add('POST', '/v1/oauth/token', async (ctx) => {
-    const b = V.token(ctx.body);
-    await limit(`auth-ip:${await ipKey(ctx)}`, ACCOUNT.authAttemptsPerIpHour, MS.H);
-    const out = await svc.exchangeCode({ code: b.code, verifier: b.code_verifier, redirectUri: b.redirect_uri, clientId: b.client_id });
-    return loggedIn(ctx, out, out.authMethod, b.remember);
-  });
-
-  r.add('POST', '/v1/passkeys/options', async (ctx) => json(200, await svc.passkeyRegisterOptions(await session(ctx))));
-  r.add('POST', '/v1/passkeys', async (ctx) => {
-    const s = await session(ctx);
-    const b = V.passkeyRegister(ctx.body);
-    return json(201, await svc.passkeyRegister(s, b.challenge, b));
   });
 
   r.add('GET', '/v1/me', async (ctx) => json(200, await svc.me(await session(ctx))));
@@ -341,6 +269,7 @@ export function accountRouter(o: AccountAppOpts): Router {
   const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
   r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16))));
   r.add('POST', '/v1/pass/return', async (ctx) => {
+    await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
     const form = (ctx.body ?? {}) as Record<string, string>;
     return passPage(await svc.passReturn(form, randomToken(16)));
   }, { form: true, maxBodyBytes: 16 * 1024 });
@@ -348,8 +277,8 @@ export function accountRouter(o: AccountAppOpts): Router {
     await limit(`pass:r:${await ipKey(ctx)}`, PASS.redeemsPerIpHour, MS.H);
     const b = V.passRedeem(ctx.body);
     const out = await svc.redeemPass(b.passId);
-    const reply = await loggedIn(ctx, out, 'pass', b.remember);
-    return { ...reply, body: { ...(reply.body as Record<string, unknown>), accountId: out.accountId, created: out.created } };
+    ctx.logAid = idSalt.hash(out.accountId);
+    return json(200, { session: out.session, expiresInSec: ACCOUNT.sessionTtlMs / 1000, accountId: out.accountId, created: out.created });
   });
   r.add('PUT', '/v1/unlock-pass/share', async (ctx) => {
     const c = await desktop(ctx);
@@ -398,9 +327,12 @@ export function accountRouter(o: AccountAppOpts): Router {
       if (c.role !== 'desktop') fail('account.scope_denied');
       const b = V.invoiceMail(ctx.body);
       const pdf = Buffer.from(b.pdf, 'base64');
-      if (pdf.length > INVOICE_MAIL.pdfMaxBytes || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') fail('request.param_rejected');
+      if (pdf.length > INVOICE_MAIL.pdfMaxBytes || !plainPdf(pdf)) fail('request.param_rejected');
+      const paid = (await svc.entitlement(c.acc)).state === 'paid';
       await limit(`invmail:d:${await devSalt.hash(c.dev)}`, INVOICE_MAIL.perDeviceHour, MS.H);
-      await limit(`invmail:a:${await devSalt.hash(c.acc)}`, INVOICE_MAIL.perAccountDay, MS.D);
+      await limit(`invmail:n:${await devSalt.hash(`${c.acc}\u0000${b.approvalNo.replace(/-/g, '')}`)}`, INVOICE_MAIL.perApprovalDay, MS.D);
+      await limit(`invmail:a:${await devSalt.hash(c.acc)}`, paid ? INVOICE_MAIL.perAccountDay : INVOICE_MAIL.perUnpaidAccountDay, MS.D);
+      await limit('invmail:all', INVOICE_MAIL.allAccountsDay, MS.D);
       await svc.sendInvoiceMail({ to: b.to, supplierEmail: b.supplierEmail ?? null, supplierName: b.supplierName, buyerName: b.buyerName, approvalNo: b.approvalNo, issueDate: b.issueDate, total: b.total, pdf });
       return json(202, { sent: true });
     },

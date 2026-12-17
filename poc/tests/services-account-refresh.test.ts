@@ -5,8 +5,8 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
-import { ACCOUNT, AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, NOTICE, accountRouter, type NoticeKind } from '../services/account/src/index.ts';
-import { Clock, D, client, edKey, internalAuth } from './services-kit.ts';
+import { AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, NOTICE, accountRouter, type NoticeKind } from '../services/account/src/index.ts';
+import { Clock, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider } from '../services/account/src/pass.ts';
 import { passChecked } from './services-stack.ts';
 
@@ -28,7 +28,6 @@ class FlakyMail extends MockMailSender {
 }
 
 const ORIGIN = 'https://account.test.invalid';
-const RP = { rpId: 'account.test.invalid', origins: [ORIGIN] };
 
 interface Env {
   clock: Clock;
@@ -55,7 +54,6 @@ async function start(o: { mail?: MockMailSender } = {}): Promise<Env> {
     payments: new MockPaymentGateway(),
     tokens: new TokenIssuer('k1', signKey),
     pass: { provider: new MockPassProvider(), ciKey: Buffer.alloc(32, 7) },
-    rp: RP,
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     onEvent: (n) => void svcEvents.push(n),
@@ -72,17 +70,18 @@ async function start(o: { mail?: MockMailSender } = {}): Promise<Env> {
 
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
 
-async function codeLogin(e: Env, email: string, remember = false): Promise<{ session: string; refreshToken?: string }> {
+async function codeLogin(e: Env, email: string): Promise<{ session: string }> {
   const passId = await passChecked(e.svc, email);
-  const v = await e.req('POST', '/v1/pass/redeem', { body: { passId, ...(remember ? { remember: true } : {}) } });
+  const v = await e.req('POST', '/v1/pass/redeem', { body: { passId } });
   assert.equal(v.status, 200, v.text);
+  assert.deepEqual(Object.keys(v.json).sort(), ['accountId', 'created', 'expiresInSec', 'session']);
   const { accountId } = await e.svc.session(`Bearer ${v.json.session as string}`);
   await e.db.run('UPDATE accounts SET email = $1 WHERE id = $2', [email, accountId]);
-  return { session: v.json.session as string, refreshToken: v.json.refreshToken as string | undefined };
+  return { session: v.json.session as string };
 }
 
-describe('비밀번호 경로 없음(ADR-061 결정 1)', () => {
-  it('옛 판 앱이 비밀번호 경로를 부르면 404 request.not_found, /v1/me 모양은 그대로', async () => {
+describe('PASS 밖 로그인 경로 없음(ADR-061 결정 1, ADR-080 결정 7)', () => {
+  it('비밀번호·패스키·갱신 토큰·루프백 경로는 PASS 세션으로 불러도 404 request.not_found, /v1/me 모양은 그대로', async () => {
     const e = await start();
     try {
       const { session } = await codeLogin(e, 'off@example.com');
@@ -94,6 +93,14 @@ describe('비밀번호 경로 없음(ADR-061 결정 1)', () => {
         ['POST', '/v1/auth/password/reset/verify', {}, { resetId: 'r', code: '123456', password: 'x' }],
         ['POST', '/v1/auth/reauth', bearer(session), {}],
         ['POST', '/v1/auth/reauth/verify', bearer(session), { reauthId: 'r', code: '123456' }],
+        ['POST', '/v1/passkeys/options', bearer(session), {}],
+        ['POST', '/v1/passkeys', bearer(session), { challenge: 'c', clientDataJSON: 'e30', attestationObject: 'oA' }],
+        ['POST', '/v1/auth/passkey/options', {}, {}],
+        ['POST', '/v1/auth/passkey/verify', {}, { challenge: 'c' }],
+        ['POST', '/v1/auth/refresh', {}, { refreshToken: 'sxa1.' + 'A'.repeat(43) }],
+        ['POST', '/v1/auth/refresh/revoke', {}, { refreshToken: 'sxa1.' + 'A'.repeat(43) }],
+        ['POST', '/v1/oauth/authorize', bearer(session), { client_id: 'sax-desktop', redirect_uri: 'http://127.0.0.1:51234/cb', code_challenge: 'A'.repeat(43), code_challenge_method: 'S256', state: 'A'.repeat(16) }],
+        ['POST', '/v1/oauth/token', {}, { grant_type: 'authorization_code', code: 'c', code_verifier: 'v'.repeat(43), redirect_uri: 'http://127.0.0.1:51234/cb', client_id: 'sax-desktop' }],
       ] as const) {
         const r = await e.req(m, p, { headers: h, ...(b ? { body: b } : {}) });
         assert.deepEqual([r.status, r.json?.error], [404, 'request.not_found'], `${m} ${p}`);
@@ -150,60 +157,18 @@ describe('알림 메일 발송 큐(notice_outbox)', () => {
 
 });
 
-describe('ADR-038 (f) 자동 로그인: 갱신 토큰', () => {
+describe('모든 기기에서 로그아웃', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));
   afterEach(() => e.server.close());
 
-  it('remember면 갱신 토큰, 쓸 때마다 회전, 이전 토큰 재사용이면 계정 세션·갱신 토큰 전부 폐기 + 알림', async () => {
-    const first = await codeLogin(e, 'rf@example.com', true);
-    assert.match(first.refreshToken!, /^sxa1\.[A-Za-z0-9_-]{43}$/);
-    const other = await codeLogin(e, 'rf@example.com', true);
-    const r1 = await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: first.refreshToken } });
-    assert.equal(r1.status, 200, r1.text);
-    assert.notEqual(r1.json.refreshToken, first.refreshToken);
-    assert.equal(r1.json.refreshExpiresInSec, 30 * 24 * 3600);
-    assert.equal((await e.req('GET', '/v1/me', { headers: bearer(r1.json.session as string) })).json.authMethod, 'refresh');
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: first.refreshToken } })).json.error, 'account.unauthorized');
-    for (const s of [first.session, other.session, r1.json.session as string]) assert.equal((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.error, 'account.unauthorized');
-    for (const t of [r1.json.refreshToken, other.refreshToken]) assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: t } })).json.error, 'account.unauthorized');
-    assert.ok(e.mail.outbox.some((m) => m.to === 'rf@example.com' && m.kind === 'sessions_revoked'));
-    assert.equal(await e.db.one('SELECT 1 AS x FROM refresh_tokens'), undefined);
-    const stored = JSON.stringify(await e.db.all('SELECT * FROM refresh_tokens'));
-    assert.ok(!stored.includes(first.refreshToken!.slice(5)));
-  });
-
-  it('30일 미사용 만료(회전마다 새로 30일), 끄기는 계보 전체 폐기, 모르는 토큰·형식 오류는 401·400', async () => {
-    let t = (await codeLogin(e, 'ex@example.com', true)).refreshToken!;
-    for (let i = 0; i < 3; i++) {
-      e.clock.advance(29 * D);
-      const r = await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: t } });
-      assert.equal(r.status, 200, `${i} ${r.text}`);
-      t = r.json.refreshToken as string;
-    }
-    e.clock.advance(ACCOUNT.refreshTtlMs);
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: t } })).json.error, 'account.unauthorized');
-    const a = (await codeLogin(e, 'ex@example.com', true)).refreshToken!;
-    const a2 = (await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: a } })).json.refreshToken as string;
-    assert.equal((await e.req('POST', '/v1/auth/refresh/revoke', { body: { refreshToken: a } })).status, 204, '이전 토큰으로도 계보를 끈다');
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: a2 } })).json.error, 'account.unauthorized');
-    assert.equal((await e.req('POST', '/v1/auth/refresh/revoke', { body: { refreshToken: 'sxa1.' + 'A'.repeat(43) } })).status, 204);
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: 'sxa1.' + 'A'.repeat(43) } })).json.error, 'account.unauthorized');
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: 'sxs1.' + 'A'.repeat(43) } })).status, 400);
-    e.clock.advance(ACCOUNT.refreshTtlMs + 1);
-    await e.svc.sweep();
-    assert.equal(await e.db.one('SELECT 1 AS x FROM refresh_tokens'), undefined);
-  });
-
-  it('모든 기기에서 로그아웃: 계정 세션·갱신 토큰 전부(이 세션 포함)', async () => {
-    const a = await codeLogin(e, 'all@example.com', true);
-    const b = await codeLogin(e, 'all@example.com', true);
-    const other = await codeLogin(e, 'someone@example.com', true);
+  it('모든 기기에서 로그아웃: 계정 세션 전부(이 세션 포함)', async () => {
+    const a = await codeLogin(e, 'all@example.com');
+    const b = await codeLogin(e, 'all@example.com');
+    const other = await codeLogin(e, 'someone@example.com');
     assert.equal((await e.req('POST', '/v1/auth/logout-all', { headers: bearer(a.session) })).status, 204);
     for (const s of [a.session, b.session]) assert.equal((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.error, 'account.unauthorized');
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: b.refreshToken } })).json.error, 'account.unauthorized');
     assert.equal((await e.req('GET', '/v1/me', { headers: bearer(other.session) })).status, 200, '다른 계정은 그대로');
-    assert.equal((await e.req('POST', '/v1/auth/refresh', { body: { refreshToken: other.refreshToken } })).status, 200);
   });
 });
 

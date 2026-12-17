@@ -38,7 +38,6 @@ async function start(): Promise<Env> {
     billingKeySealKey: randomBytes(32),
     tokens: new TokenIssuer('k1', signKey),
     pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
-    rp: { rpId: 'account.test.invalid', origins: [ORIGIN] },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     onEvent: (n) => void events.push(n),
@@ -430,7 +429,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
 
   it('기동 설정: PG_PROVIDER=toss는 TOSS 키 둘과 BILLING_KEY_SEAL_KEY(다른 비밀과 다른 값)가 있어야 한다', async () => {
     const hex = () => randomBytes(32).toString('hex');
-    const base = { SAX_SQLITE_FILE: ':memory:', TOKEN_SIGNING_SEED: hex(), CODE_MAC_KEY: hex(), LIMIT_ID_KEY: hex(), INTERNAL_CALL_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: ORIGIN, WEBAUTHN_RP_ID: 'account.test.invalid', WEBAUTHN_ORIGINS: ORIGIN, BILLING_RETURN_URL: 'https://app.test.invalid/done', MAIL_PROVIDER: 'mock', PG_PROVIDER: 'toss' };
+    const base = { SAX_SQLITE_FILE: ':memory:', TOKEN_SIGNING_SEED: hex(), CODE_MAC_KEY: hex(), LIMIT_ID_KEY: hex(), INTERNAL_CALL_KEY: hex(), ACCOUNT_PUBLIC_ORIGIN: ORIGIN, BILLING_RETURN_URL: 'https://app.test.invalid/done', MAIL_PROVIDER: 'mock', PG_PROVIDER: 'toss' };
     await assert.rejects(buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK }), /config_BILLING_KEY_SEAL_KEY/);
     await assert.rejects(buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK, BILLING_KEY_SEAL_KEY: base.LIMIT_ID_KEY }), /config_BILLING_KEY_SEAL_KEY/);
     await assert.rejects(buildAccount({ ...base, BILLING_KEY_SEAL_KEY: hex() }), /config_TOSS_CLIENT_KEY/);

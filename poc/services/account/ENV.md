@@ -17,8 +17,6 @@
 | `PASS_CI_KEY` ⚿ | `PASS_PROVIDER`가 있을 때 | hex 64자 | PASS 결과(CI)의 HMAC 키. 계정은 이 HMAC으로 찾는다. DB에 없다. **바꾸면 모든 계정을 PASS로 다시 찾을 수 없다.** 다른 비밀과 같으면 기동하지 않는다. 만들기: `openssl rand -hex 32` |
 | `LIMIT_ID_KEY` ⚿ | 예 | hex 64자 | 한도 키(계정·기기 ID) HMAC 비밀. DB에 없다(DB를 읽어도 한도 키를 다시 계산할 수 없음, [CONTRACT §10](../shared/CONTRACT.md)). 바꾸면 진행 중인 한도 창(≤ 1시간)만 처음부터 센다 |
 | `ACCOUNT_PUBLIC_ORIGIN` | 예 | `https://…` | DPoP `htu` 검증에 쓰는 공개 origin |
-| `WEBAUTHN_RP_ID` | 예 | 도메인 | 패스키 RP ID |
-| `WEBAUTHN_ORIGINS` | 예 | 쉼표 구분 origin | 패스키 허용 origin(정확히 일치) |
 | `BILLING_RETURN_URL` | 예 | URL | 결제 창이 돌아올 주소 |
 | `PG_PROVIDER` | 예 | `mock` \| `toss` | `mock`은 웹훅 모의 PG. `toss`면 토스페이먼츠 자동결제(빌링키, 아래 셋 필요). 다른 값이면 기동하지 않는다 |
 | `TOSS_CLIENT_KEY` | `toss`일 때 | `test_ck_…` \| `live_ck_…` | 토스 개발자센터 **API 개별 연동 키**의 클라이언트 키(결제위젯 키 `gck`는 거부). 카드 등록 창에 나간다(공개 값) |
