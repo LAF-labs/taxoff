@@ -72,7 +72,7 @@ export interface Resolved {
   el: ElementRef;
 }
 
-export type ActResult = { ok: true } | { ok: false; code: string };
+export type ActResult = { ok: true } | { ok: false; code: string; dispatched?: true };
 
 export interface Actuator {
   goto(url: string): Promise<ActResult>;
