@@ -1,4 +1,4 @@
-import { LedgerError, type Ledger, type LedgerRow, type RunJournal } from '@sax/db';
+import type { CommittedReason, Ledger, LedgerRow } from '@sax/db';
 import type { EventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { stringPattern } from '../core/conds.ts';
@@ -22,25 +22,28 @@ const REVERIFY_MAX_ROWS = 5;
 const REVERIFY_BUDGET_MS = 60_000;
 const LOGIN_PROBE = { target: 'hometax.header.loginLink', pattern: 'login.loggedIn' } as const;
 
-const SKIPS = ['excluded', 'package', 'no_baseline', 'sibling', 'inputs', 'later'] as const;
+const SKIPS = ['package', 'no_baseline', 'sibling', 'inputs', 'later'] as const;
 type Skip = (typeof SKIPS)[number];
 
 /** checked: 이번에 조회한 행, unknown = checked − committed, skipped: 후보였지만 조회하지 않은 행. */
 export type ReverifyCounts = { checked: number; committed: number; unknown: number; skipped: number };
 export type ReverifyResult = ({ ok: true } & ReverifyCounts) | ({ ok: false; code: string } & ReverifyCounts);
 
+/** 실행이 끝난 뒤 in_doubt 행을 정리한 결과. settle은 원장에 적고 저널·실행 알림까지 남긴 뒤 true, 이미 정리된 행이면 false다. */
+export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' };
+export type Settle = (row: LedgerRow, s: Settlement) => boolean;
+
 interface ReverifyInput {
   page: Page;
   ir: IrPackage;
   portal: PortalConfig;
   ledger: Ledger;
-  journal: RunJournal;
+  settle: Settle;
   rate: RateGuard;
   signals: SignalDict;
   profileId: string;
   log: EventLog;
   now: number;
-  exclude: string | null;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
   counterpartyBizNo(counterpartyId: string): string | null;
   bizNoHmac(bizNo: string): string;
@@ -90,7 +93,6 @@ async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promi
 }
 
 function skipOf(i: ReverifyInput, row: LedgerRow, since: string): Skip | null {
-  if (row.runId === i.exclude) return 'excluded';
   if (row.packageDigest !== i.ir.pkg.manifestDigest) return 'package';
   if (!row.baselineRefs) return 'no_baseline';
   if (i.ledger.unboundSibling(row, since)) return 'sibling';
@@ -143,15 +145,8 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
     const j = await judgeReverify(deps, want.step, want.match, new Set([...b0, ...taken]));
     if (j.result === 'failed') return done(enforcer.halted ?? 'reverify.lookup_failed', { lookup: j.code });
     i.ledger.markReverified(row, today);
-    if (j.result === 'unknown') continue;
-    try {
-      i.ledger.resolve(row.intentId, row.stepId, 'committed', 'reverify', j.ref);
-    } catch (e) {
-      if (e instanceof LedgerError) continue;
-      throw e;
-    }
+    if (j.result === 'unknown' || !i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) continue;
     taken.add(j.ref);
-    i.journal.append(row.runId, 'ledger.committed', { reason: 'reverify', stepId: row.stepId });
     n.committed++;
   }
   return done();
@@ -167,7 +162,7 @@ export interface SaleListRow {
 
 interface SaleListSettleInput {
   ledger: Ledger;
-  journal: RunJournal;
+  settle: Settle;
   log: EventLog;
   list: { from: string; to: string; rows: readonly SaleListRow[] };
   now: number;
@@ -206,15 +201,7 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
     const settled = issuedOn < today && covers(issuedOn) && covers(writtenOn);
     const v = saleListVerdict(i.list.rows, { bizNo: digitsOf(bizNo), writtenOn, supply: inp.supply, tax: inp.tax }, new Set(row.baselineRefs.map(refOf)), taken, settled);
     n.checked++;
-    if (!v) continue;
-    try {
-      if (v.state === 'committed') i.ledger.resolve(row.intentId, row.stepId, 'committed', 'sale_list', v.ref);
-      else i.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'sale_list');
-    } catch (e) {
-      if (e instanceof LedgerError) continue;
-      throw e;
-    }
-    i.journal.append(row.runId, `ledger.${v.state}`, { reason: 'sale_list', stepId: row.stepId });
+    if (!v || !i.settle(row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
     if (v.state === 'committed') {
       taken.add(v.ref);
       n.committed++;
