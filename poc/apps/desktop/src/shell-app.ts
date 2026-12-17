@@ -489,6 +489,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   const prepareRate = new RateWindow(opts.preparePerMin ?? 6, 60_000);
   const openRate = new RateWindow(5, 60_000);
+  const copyRate = new RateWindow(10, 60_000);
   const needGesture = (ms: number) => {
     if (gesture.within(performance.now(), ms)) return;
     log.event('main.gesture_required', { kind: 'gesture' });
@@ -3425,6 +3426,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { result: updater?.requestInstall() ?? 'none' };
     },
     'clipboard.copy': (p) => {
+      needGesture(3_000);
+      if (!copyRate.take(performance.now())) throw new Error('throttled');
       clipboard.writeText(String(p.text ?? '').slice(0, 200));
       return {};
     },
