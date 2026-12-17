@@ -62,6 +62,7 @@ import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE,
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
+import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
 import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
@@ -344,6 +345,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
+  let notify: NotifyPrefs = emptyNotifyPrefs();
   const refresh = async () => {
     const ps = (await host.rpc('db.query.profiles.list')) as DbProfile[];
     const b = ps.find((p) => p.kind === 'business');
@@ -358,6 +360,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDoc(c.name), sold.get(c.id)) }));
     saleScale = businessId ? ((await host.rpc('db.query.bank.saleScale', { profileId: businessId })) as { count: number; max: number }) : null;
     vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
+    notify = (await host.rpc('notify.load', {})) as NotifyPrefs;
     runs.syncAuth();
   };
   const businessProfileId = async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null;
@@ -581,6 +584,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.vat_default', { vat, from });
     send({ type: 'vat-default', vat });
     if (from === 'pc') void phoneSess?.refreshCopy?.();
+  };
+  let notifyWrite: Promise<unknown> = Promise.resolve();
+  const changeNotify = (change: (n: NotifyPrefs) => NotifyPrefs) => {
+    const value = change(notify);
+    notify = value;
+    send({ type: 'notify', notify });
+    notifyWrite = notifyWrite.catch(() => {}).then(() => host.rpc('notify.save', { value }));
+    return notifyWrite;
+  };
+  const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
+  const noteShown = (key: NotifyKey, text: string) => {
+    if (notify.last[key] === text) return;
+    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
   };
   const pushBoard = () => {
     if (boardQueued) return;
@@ -1215,14 +1231,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const runNotify = (kind: 'gate' | 'turn' | 'end', runId: string, title: string, body: string) => {
     if (win.isDestroyed() || (win.isFocused() && win.isVisible() && !win.isMinimized())) return;
+    const key: NotifyKey = kind === 'end' ? 'os.end' : 'os.gate';
+    if (!notifyOn(key)) return log.event('main.run_notify', { kind, off: true });
+    const shown = body.slice(0, 120);
     try {
-      showOsNotification({ title, body: body.slice(0, 120) }, () => {
+      showOsNotification({ title, body: shown }, () => {
         if (win.isDestroyed()) return;
         if (win.isMinimized()) win.restore();
         win.show();
         win.focus();
         send({ type: 'open', to: 'run', id: runId });
       });
+      noteShown(key, shown ? `${title}, ${shown}` : title);
       log.event('main.run_notify', { kind });
     } catch (e) {
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });
@@ -2571,6 +2591,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profileEdits: editLog.list(),
       authReopen: !!onb,
       vatDefault,
+      notify,
       chatTextMax: CHAT_TEXT_MAX,
     }),
     'chat.history': (p) => chatPage(p.before),
@@ -2582,6 +2603,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'vatDefault.set': async (p) => {
       await setVatDefault(p.vat as Vat);
       return { vatDefault };
+    },
+    'notify.set': async (p) => {
+      const key = p.key as NotifyKey;
+      await changeNotify((n) => {
+        const off = n.off.filter((k) => k !== key);
+        return { ...n, off: p.on ? off : [...off, key] };
+      });
+      return { notify };
     },
     'request.send': async (p) => {
       sendByUser = gesture.within(performance.now(), 2_000);

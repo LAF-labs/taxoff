@@ -2961,14 +2961,25 @@ const NOTIFY_ROWS = [
 ];
 const NOTIFY_HEAD = { inbox: '알림함', os: 'PC 알림' };
 const notifyBody = () => {
-  const prefs = state.boot?.notify ?? {};
-  const last = state.boot?.notifyLast ?? {};
-  const sw = (group, key, label) => {
-    const on = prefs[group]?.[key] !== false;
-    return h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': label, 'data-notify': `${group}.${key}`, onclick: () => ((state.boot.notify = { ...prefs, [group]: { ...prefs[group], [key]: !on } }), render()) });
+  const { off, last } = state.boot?.notify ?? { off: [], last: {} };
+  const set = async (key, on) => {
+    try {
+      state.boot.notify = (await call('notify.set', { key, on })).notify;
+    } catch (e) {
+      toast(human(e));
+    }
+    render();
   };
-  const row = (group, [key, label, fallback]) =>
-    h('div', { class: 'set-item' }, h('span', { class: 'set-k opt-main' }, label, h('span', { class: 'sx-meta set-last' }, last[`${group}.${key}`] ?? fallback)), sw(group, key, label));
+  const row = (group, [name, label, fallback]) => {
+    const key = `${group}.${name}`;
+    const on = !off.includes(key);
+    return h(
+      'div',
+      { class: 'set-item', 'data-notify-row': key },
+      h('span', { class: 'set-k opt-main' }, label, h('span', { class: 'sx-meta set-last' }, last[key] ?? fallback)),
+      h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': label, 'data-notify': key, onclick: () => void set(key, !on) }),
+    );
+  };
   return h('div', { class: 'set-body', 'data-set-notify': '' }, setTitle('알림'), ...NOTIFY_ROWS.map(([group, rows]) => setList({}, setHead(NOTIFY_HEAD[group]), ...rows.map((r) => row(group, r)))));
 };
 const SETTINGS_BODY = {
@@ -3661,6 +3672,9 @@ window.sax.onEvent((ev) => {
   } else if (ev.type === 'past') {
     if (state.boot) state.boot.past = ev.past;
     if (state.view !== 'chat') render();
+  } else if (ev.type === 'notify') {
+    if (state.boot) state.boot.notify = ev.notify;
+    if (state.view === 'settings' && state.setTab === 'notify') render();
   } else if (ev.type === 'vat-default') {
     if (state.boot) state.boot.vatDefault = ev.vat;
     if (state.view === 'settings') render();
