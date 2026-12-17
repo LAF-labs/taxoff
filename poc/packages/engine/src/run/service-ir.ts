@@ -28,7 +28,7 @@ import { GateTokens, wmaxMs } from '../core/token.ts';
 import type { RunStateName } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
-import { flatten } from '../core/cfg.ts';
+import { flatten, primaryCommitSteps } from '../core/cfg.ts';
 import { judgeVerify, takeBaseline, VerifyBook, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
@@ -605,10 +605,11 @@ export class IrRun {
     const kind = i.kind ?? 'invoice';
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
-    const ledgerStates = (): LedgerState[] => {
-      const r = i.ledger.get(i.intentId, 's21');
+    const commitSteps = primaryCommitSteps(ir.steps);
+    const ledgerStates = (): LedgerState[] => commitSteps.flatMap((x) => {
+      const r = i.ledger.get(i.intentId, x);
       return r ? [r.state] : [];
-    };
+    });
 
     const lifetimeEnd = clock.now() + (i.lifetimeMs ?? RUN_LIFETIME_MS);
     const lifeLeft = () => Math.max(0, lifetimeEnd - clock.now());
@@ -774,7 +775,7 @@ export class IrRun {
           break;
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
-        out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume();
+        out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
     } finally {
       c.dispose();

@@ -21,6 +21,7 @@ import type { SimpleAuthIdentity } from '@sax/platform';
 import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
+import { primaryCommitSteps } from './core/cfg.ts';
 import type { RunPermit } from './core/permit.ts';
 import type { Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
@@ -142,6 +143,8 @@ interface ActiveRun {
   ir: IrRun | null;
   issueKey: IssueKey | null;
   pkg: IrPackage | null;
+  /** 원장에 줄을 남기는 주 비가역 스텝(패키지 IR의 게이트가 허가하는 것, 코드 H01은 s21) */
+  commitSteps: readonly string[];
   playbookId: string;
   downgraded: Denied | null;
   portal: PortalConfig;
@@ -210,6 +213,7 @@ export interface RunServiceDeps {
 const COMMIT_WINDOW_MS = 600_000;
 const W_MAX_MS = 60_000;
 const GATE_STEP = 's20';
+const H01_COMMIT_STEP = 's21';
 /** 승인 뒤 이 시간 동안은 거부([중지])가 이긴다(D03 §2 전이표 "거부 우선 창 2초"). */
 export const DENY_PRIORITY_MS = 500;
 const PRESENCE_OK = PRESENCE_ACCEPTED;
@@ -615,8 +619,8 @@ export class RunService extends EventEmitter {
       this.d.log.event('run.policy_refused', { kind, code: pm.code });
       throw new RunEnd('failed', pm.code);
     }
-    const check = this.ledger.checkIntent(intentId, 's21', playbookId, inputsHash);
-    if (check.kind !== 'new') throw new RunEnd('failed', 'ledger.intent_not_new');
+    const commitSteps = irPkg ? primaryCommitSteps(irPkg.pkg.files.playbook.steps) : [H01_COMMIT_STEP];
+    if (commitSteps.some((x) => this.ledger.checkIntent(intentId, x, playbookId, inputsHash).kind !== 'new')) throw new RunEnd('failed', 'ledger.intent_not_new');
     try {
       site.rate.pinRun();
       this.d.db.transaction(() => {
@@ -639,7 +643,7 @@ export class RunService extends EventEmitter {
     const startPolicy = kind === 'hometax' ? (this.d.receivedPolicy?.() ?? null) : null;
     const portal = runPortalConfig(site.portal, startPolicy);
     this.active = {
-      runId, intentId, inputsHash, packageDigest: digest, stop: false, startupAbort: new AbortController(), halt: null, armed: false, gate: null, token: null, pendingArm: null, policy: null, ir: null, issueKey, pkg: irPkg ?? null, playbookId, downgraded: null,
+      runId, intentId, inputsHash, packageDigest: digest, stop: false, startupAbort: new AbortController(), halt: null, armed: false, gate: null, token: null, pendingArm: null, policy: null, ir: null, issueKey, pkg: irPkg ?? null, commitSteps, playbookId, downgraded: null,
       portal, rate: site.rate, signals: this.runSignals(kind, () => this.ledger.statesByRun(runId).some((st) => st === 'armed' || st === 'dispatched'), startPolicy),
       page: null,
       warm: false,
@@ -788,21 +792,25 @@ export class RunService extends EventEmitter {
       result = { ...result, status: 'failed', code: latched.code };
     }
     if (latched) this.d.log.event('run.signal', { runId: a.runId, code: latched.code });
-    const row = this.ledger.get(a.intentId, 's21');
-    if (row && (row.state === 'armed' || row.state === 'dispatched')) {
-      this.ledger.resolve(a.intentId, 's21', 'in_doubt');
-      result = { status: 'in_doubt', code: result.code ?? 'engine.error' };
-    } else if (row?.state === 'in_doubt') result = { ...result, status: 'in_doubt' };
-    else if (row?.state === 'committed' && result.status !== 'success' && result.status !== 'completed_with_issues') {
+    const rows = a.commitSteps.flatMap((x) => {
+      const r = this.ledger.get(a.intentId, x);
+      return r ? [r] : [];
+    });
+    const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched');
+    for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
+    const committed = rows.find((r) => r.state === 'committed');
+    if (unresolved.length) result = { status: 'in_doubt', code: result.code ?? 'engine.error' };
+    else if (rows.some((r) => r.state === 'in_doubt')) result = { ...result, status: 'in_doubt' };
+    else if (committed && result.status !== 'success' && result.status !== 'completed_with_issues') {
       const code = latched?.status === 'failed' ? 'portal.blocked_after_commit' : 'post_commit.error';
-      result = { ...result, status: 'completed_with_issues', code, approvalNo: row.verifyRef ?? result.approvalNo };
+      result = { ...result, status: 'completed_with_issues', code, approvalNo: committed.verifyRef ?? result.approvalNo };
     }
     if (a.warm && result.code === WARM_DONE) {
       result = { status: 'stopped', code: WARM_DONE };
       const cp = a.pkg?.pkg.files.playbook.steps.find((x) => x.type === 'checkpoint' && x.name === WARM_CHECKPOINT);
       if (cp?.type === 'checkpoint' && cp.url && a.page && !a.page.isClosed()) this.fresh = { url: cp.url, landed: a.page.url(), at: Date.now() };
-    } else if (a.rehearsal?.gateStep && !row) result = { status: 'stopped', code: REHEARSAL_DONE };
-    else if (a.rehearsal?.handedOff && !row) result = { ...result, status: 'stopped', code: REHEARSAL_HANDOFF };
+    } else if (a.rehearsal?.gateStep && !rows.length) result = { status: 'stopped', code: REHEARSAL_DONE };
+    else if (a.rehearsal?.handedOff && !rows.length) result = { ...result, status: 'stopped', code: REHEARSAL_HANDOFF };
     this.d.log.event('run.timing', a.timing.fields(a.runId, { status: result.status, ...(result.code ? { code: result.code } : {}), playbook: a.playbookId }));
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
@@ -913,24 +921,25 @@ export class RunService extends EventEmitter {
           row: (x) => ({
             intentId: a.intentId, stepId: x.stepId, runId: a.runId, businessKey: history.businessKey, playbookId, inputsHash: a.inputsHash,
             packageDigest: a.packageDigest, actionHash: x.actionHash, deviceId: this.deviceId, cpBizNoHmac: history.cpBizNoHmac, recipientEmailHmac: history.recipientEmailHmac,
-            issueKey: x.stepId === 's21' ? a.issueKey : null,
+            issueKey: a.commitSteps.includes(x.stepId) ? a.issueKey : null,
           }),
         };
       },
-      manualRow: (stepId) => !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: stepId === 's21' ? a.issueKey : null }),
+      manualRow: (stepId) => !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
       journal: (type, payload) => {
         this.journal.append(a.runId, type, payload);
         a.rehearsal?.journal(type);
         a.timing.journal(type);
         // 완료 알림: 홈택스 완료 창에 적힌 승인번호가 보이면 바로 보낸다. 발급 목록 확인 조회는 그 뒤에 이어진다(대표 결정 2026-11-23).
-        if (type === 'signflow.done_seen' && a.kind === 'invoice' && payload?.stepId === 's21' && typeof payload.approvalNo === 'string') {
+        const commitStep = typeof payload?.stepId === 'string' && a.commitSteps.includes(payload.stepId) ? payload.stepId : null;
+        if (type === 'signflow.done_seen' && a.kind === 'invoice' && commitStep && typeof payload?.approvalNo === 'string') {
           this.ev({ runId: a.runId, type: 'issued', approvalNo: payload.approvalNo });
         }
         if ((type === 'report.read_ok' || type === 'report.read_failed') && a.report) {
           this.ev({ runId: a.runId, type: 'progress', done: ++a.report.read, ok: type === 'report.read_ok' });
         }
-        if (type === 'ledger.committed' && a.kind === 'invoice' && payload?.stepId === 's21') {
-          const approvalNo = this.ledger.get(a.intentId, 's21')?.verifyRef;
+        if (type === 'ledger.committed' && a.kind === 'invoice' && commitStep) {
+          const approvalNo = this.ledger.get(a.intentId, commitStep)?.verifyRef;
           if (approvalNo) this.ev({ runId: a.runId, type: 'issued', approvalNo });
         }
         // 서명 구간이 어디서 어긋났는지 로그만으로 보이게 한다(저널은 암호화된 DB에 있어 현장에서 못 읽는다). 값은 남기지 않는다.
@@ -1067,11 +1076,11 @@ export class RunService extends EventEmitter {
       gate: (rb: Readback) => this.openGate(a, rb),
       arm: () => this.arm(a),
       dispatched: () => {
-        this.ledger.dispatched(a.intentId, 's21');
+        this.ledger.dispatched(a.intentId, H01_COMMIT_STEP);
         this.journal.append(a.runId, 'ledger.dispatched');
       },
       resolve: (state: 'committed' | 'not_committed' | 'in_doubt', reason: 'pre_dispatch_mismatch' | 'identity_mismatch' | 'signal' | 'verify' | null, ref: string | null) => {
-        this.ledger.resolve(a.intentId, 's21', state, reason, ref);
+        this.ledger.resolve(a.intentId, H01_COMMIT_STEP, state, reason, ref);
         this.journal.append(a.runId, `ledger.${state}`, { reason: reason ?? '' });
       },
     };
@@ -1090,7 +1099,7 @@ export class RunService extends EventEmitter {
     if (h.businessKeyStates.length) reserved.push({ fieldKey: '$dup.businessKey', value: [...new Set(h.businessKeyStates)].sort().join(',') });
     if (h.priorNotCommitted) reserved.push({ fieldKey: '$dup.priorNotCommitted', value: 'true' });
     const waitMs = this.d.gateWaitMs ?? (H01.steps.find((s) => s.id === GATE_STEP) as { waitMs: number }).waitMs;
-    const req = buildGateRequest({ runId: a.runId, gateStepId: GATE_STEP, readback: rb, reserved, packageDigest: a.packageDigest, authorizes: ['s21'], intentId: a.intentId, waitMs });
+    const req = buildGateRequest({ runId: a.runId, gateStepId: GATE_STEP, readback: rb, reserved, packageDigest: a.packageDigest, authorizes: [H01_COMMIT_STEP], intentId: a.intentId, waitMs });
     const rbHash = req.cardHashInputs.readbackHash;
     this.gates.open(req.reqId, a.runId);
     this.journal.append(a.runId, 'gate.requested', { reqId: req.reqId, first: h.firstBizNo, dup: h.businessKeyStates.length > 0 });
@@ -1136,7 +1145,7 @@ export class RunService extends EventEmitter {
       this.d.db.transaction(() => {
         a.policy!.commit();
         this.ledger.consumeAndArm(p.req.reqId, {
-          intentId: a.intentId, stepId: 's21', runId: a.runId, businessKey: p.history.businessKey, playbookId: H01.id, inputsHash: a.inputsHash,
+          intentId: a.intentId, stepId: H01_COMMIT_STEP, runId: a.runId, businessKey: p.history.businessKey, playbookId: H01.id, inputsHash: a.inputsHash,
           packageDigest: a.packageDigest, actionHash: p.req.actionHash, deviceId: this.deviceId, cpBizNoHmac: p.history.cpBizNoHmac, recipientEmailHmac: p.history.recipientEmailHmac,
           issueKey: a.issueKey,
         });
