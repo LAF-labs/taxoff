@@ -44,7 +44,8 @@ export interface TxnSource {
 /**
  * 원천 실패. code는 짧은 코드(예: source.not_linked, source.login_failed, source.cert_expired, source.unsupported_bank, source.rate_limited, source.needs_user). 메시지에 값을 넣지 않는다.
  * source.too_soon은 실패가 아니라 "방금 가져왔다"이다: 원천을 부르지 않았고, retryAt(ISO) 뒤에 다시 가져올 수 있다.
- * source.daily_limit도 실패가 아니라 "오늘은 다 가져왔다"이다(원천의 하루 상한). 둘 다 연결 상태를 오류로 바꾸지 않는다.
+ * source.daily_limit도 실패가 아니라 "오늘은 다 가져왔다"이다(원천의 하루 상한). source.locked는 금고가 잠겨 지금 못 받는다.
+ * 연결 상태를 오류(auto_error)로 바꾸는 것은 SOURCE_NEEDS_USER뿐이다. 나머지 실패는 다음 자동 최신화가 다시 한다.
  */
 export class SourceError extends Error {
   readonly code: string;
@@ -55,3 +56,15 @@ export class SourceError extends Error {
     this.retryAt = retryAt;
   }
 }
+
+export const SOURCE_NEEDS_USER: ReadonlySet<string> = new Set([
+  'source.login_failed',
+  'source.login_locked',
+  'source.cert_expired',
+  'source.cert_not_registered',
+  'source.cert_kind',
+  'source.cert_missing',
+  'source.needs_user',
+  'source.not_remembered',
+  'source.not_linked',
+]);

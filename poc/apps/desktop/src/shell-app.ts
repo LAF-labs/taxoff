@@ -846,6 +846,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let screenOpenedEarly = false;
   let bankUnlocks = 0;
   const unlockWaiters: Array<() => void> = [];
+  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean) =>
+    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
@@ -863,7 +865,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!loaded) return;
       if (!businessId) return void log.event('main.unlock_sync', { skipped: 'no_business' });
       // 앱을 켠 뒤 처음 풀 때는 통장도 언제나 받는다(대표 11-28: 켤 때마다 한 번). 홈택스 받기(ReportSync)와 같은 규칙.
-      void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: ++bankUnlocks === 1 }).then((r) => log.event('main.bank_auto_refresh', { started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { error: e.message.slice(0, 40) }));
+      bankAutoRefresh('unlock', ++bankUnlocks === 1);
       if (reportSync) void reportSync.screenOpened();
       else screenOpenedEarly = true;
     },
@@ -1176,6 +1178,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const REGISTRY_EVERY_MS = 15 * 60_000;
   const HOMETAX_KEEPALIVE_MS = 10 * 60_000;
   const DOC_REFRESH_EVERY_MS = 60 * 60_000;
+  const BANK_AUTO_EVERY_MS = 60 * 60_000;
   let registryAt = 0;
   /** 레지스트리 동기화가 알려 준, 이 PC에 받아 둔 제품 플레이북. 첫 동기화 전에는 모른다(null). */
   let installedPkgs: ReadonlySet<string> | null = null;
@@ -2374,6 +2377,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
+  const bankTimer = setInterval(() => lockHost.open && businessId && bankAutoRefresh('timer', false), BANK_AUTO_EVERY_MS);
+  bankTimer.unref();
   const handlers: ShellHandlers = {
     'bankAuto.status': () => bankAutoH['bankAuto.status'](),
     'bankAuto.certs': () => bankAutoH['bankAuto.certs'](),
