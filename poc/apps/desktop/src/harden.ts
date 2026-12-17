@@ -91,11 +91,11 @@ export function confineNavigation(wc: WebContents, allowed: (url: string) => boo
   wc.on('will-frame-navigate', stop);
 }
 
-export function hardenSession(ses: Session): void {
+export function hardenSession(ses: Session, o: { downloads?: boolean } = {}): void {
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
-  ses.on('will-download', (e) => e.preventDefault());
+  if (!o.downloads) ses.on('will-download', (e) => e.preventDefault());
   ses.setSpellCheckerEnabled(false);
 }
 

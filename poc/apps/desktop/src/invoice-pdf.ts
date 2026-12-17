@@ -56,12 +56,23 @@ const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const safeId = (runId: string) => runId.replace(/[^A-Za-z0-9_-]/g, '');
 
 export interface Sealer {
-  seal(plain: Uint8Array): Promise<Uint8Array>;
-  open(sealed: Uint8Array): Promise<Uint8Array>;
+  seal(plain: Uint8Array, label: string): Promise<Uint8Array>;
+  open(sealed: Uint8Array, label: string): Promise<Uint8Array>;
+  openLegacy(sealed: Uint8Array): Promise<Uint8Array>;
 }
+
+type RunFile = 'json' | 'mailed' | 'name';
+const PDF_LABEL = 'inv|pdf';
+const runLabel = (stem: string, ext: RunFile) => `inv|${stem}|${ext}`;
+const labelOf = (name: string): string | null => {
+  const m = /^([A-Za-z0-9_-]*)\.(json|mailed|name)$/.exec(name);
+  if (m) return runLabel(m[1]!, m[2] as RunFile);
+  return name.endsWith('.pdf') ? PDF_LABEL : null;
+};
 
 /**
  * 실행 하나의 PDF, 양식 값(.json), 메일 보낸 표시(.mailed), PDF 파일 이름과 내용 해시(.name, 두 줄). 모두 봉해서 본인만 읽는 파일로 둔다(0600, 폴더 0700).
+ * .json·.mailed·.name의 봉인은 그 실행에 묶여 다른 실행의 파일로 바꿔 놓으면 열리지 않는다. PDF는 .name에 적은 해시로 이 실행의 것인지 본다.
  * 이름은 다른 건이 나중에 가져갈 수 있으니, 기록한 해시와 내용이 같아야 이 실행의 PDF로 본다.
  * 해시가 없는 예전 기록은, 해시를 적은 다른 실행이 같은 파일을 가리키지 않을 때만 믿는다.
  * PDF 이름은 "전자세금계산서_거래처명_작성일자.pdf"이고 같은 이름이 있으면 _2, _3을 붙인다(대표 11-25). 예전 이름(실행 id.pdf)도 그대로 연다.
@@ -75,16 +86,20 @@ export class InvoiceFiles {
     this.sealer = sealer;
   }
 
-  /** 봉인 전 판이 남긴 평문 파일을 한 번 봉한다. 다른 일은 모두 이것이 끝난 뒤에 한다 */
+  /** 예전 판이 남긴 평문과 이름표 없는 봉인을 한 번 제 이름표에 묶어 다시 쓴다. 다른 일은 모두 이것이 끝난 뒤에 한다 */
   sealOld(): Promise<SealResult> {
-    this.old ??= sealPlainFiles(this.dir, (b) => this.sealer.seal(b));
+    this.old ??= sealPlainFiles(this.dir, async (raw, kind, name) => {
+      const label = labelOf(name);
+      if (!label) return null;
+      return this.sealer.seal(kind === 'legacy' ? await this.sealer.openLegacy(raw) : raw, label);
+    });
     return this.old;
   }
 
-  private async load(f: string): Promise<Uint8Array | null> {
+  private async load(f: string, label: string): Promise<Uint8Array | null> {
     await this.sealOld();
     const raw = await fs.readFile(f).catch(() => null);
-    return raw?.length ? this.sealer.open(raw) : raw;
+    return raw?.length ? this.sealer.open(raw, label) : raw;
   }
 
   /** 이 실행의 완성된 PDF와 그 이름. 없거나 다른 건의 파일이면 null(열 때 양식 값으로 다시 그린다) */
@@ -94,12 +109,12 @@ export class InvoiceFiles {
   }
 
   private async record(runId: string): Promise<{ file: string; sha: string | null; named: boolean }> {
-    const r = await this.readName(this.file(runId, 'name'));
+    const r = await this.readName(this.file(runId, 'name'), runLabel(safeId(runId), 'name'));
     return { file: path.join(this.dir, r?.name ?? `${safeId(runId)}.pdf`), sha: r?.sha ?? null, named: r !== null };
   }
 
-  private async readName(f: string): Promise<{ name: string; sha: string | null } | null> {
-    const [name = '', sha = ''] = new TextDecoder().decode((await this.load(f).catch(() => null)) ?? new Uint8Array()).split('\n').map((l) => l.trim());
+  private async readName(f: string, label: string): Promise<{ name: string; sha: string | null } | null> {
+    const [name = '', sha = ''] = new TextDecoder().decode((await this.load(f, label).catch(() => null)) ?? new Uint8Array()).split('\n').map((l) => l.trim());
     if (name === '' || path.basename(name) !== name) return null;
     return { name, sha: /^[0-9a-f]{64}$/.test(sha) ? sha : null };
   }
@@ -108,8 +123,9 @@ export class InvoiceFiles {
   private async claimedByOther(runId: string, name: string, sha: string): Promise<boolean> {
     const own = `${safeId(runId)}.name`;
     for (const f of await fs.readdir(this.dir)) {
-      if (!f.endsWith('.name') || f === own) continue;
-      const r = await this.readName(path.join(this.dir, f));
+      const label = labelOf(f);
+      if (!f.endsWith('.name') || f === own || !label) continue;
+      const r = await this.readName(path.join(this.dir, f), label);
       if (r?.name === name && r.sha === sha) return true;
     }
     return false;
@@ -118,7 +134,7 @@ export class InvoiceFiles {
   /** none: 파일 없음, empty: 끝나지 못한 저장의 0바이트(이 실행 몫), own: 이 실행의 완성본, other: 이름을 다른 건이 가져갔다. */
   private async state(runId: string): Promise<{ file: string; state: 'none' | 'empty' | 'own' | 'other'; bytes?: Uint8Array }> {
     const r = await this.record(runId);
-    const bytes = await this.load(r.file).catch(() => null);
+    const bytes = await this.load(r.file, PDF_LABEL).catch(() => null);
     if (!bytes) return { file: r.file, state: 'none' };
     if (!bytes.length) return { file: r.file, state: 'empty' };
     const sha = sha256(bytes);
@@ -127,14 +143,18 @@ export class InvoiceFiles {
     return { file: r.file, state: 'own', bytes };
   }
 
-  private file(runId: string, ext: 'json' | 'mailed' | 'name'): string {
+  private file(runId: string, ext: RunFile): string {
     return path.join(this.dir, `${safeId(runId)}.${ext}`);
   }
 
-  private async write(f: string, data: string | Uint8Array): Promise<void> {
+  private async write(f: string, data: string | Uint8Array, label: string): Promise<void> {
     await this.sealOld();
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    await writePrivateExport(f, await this.sealer.seal(typeof data === 'string' ? new TextEncoder().encode(data) : data));
+    await writePrivateExport(f, await this.sealer.seal(typeof data === 'string' ? new TextEncoder().encode(data) : data, label));
+  }
+
+  private writeRun(runId: string, ext: RunFile, data: string): Promise<void> {
+    return this.write(this.file(runId, ext), data, runLabel(safeId(runId), ext));
   }
 
   private saving: Promise<unknown> = Promise.resolve();
@@ -150,18 +170,18 @@ export class InvoiceFiles {
   }
 
   private async saveNow(runId: string, form: InvoiceForm, pdf: Uint8Array): Promise<string> {
-    await this.write(this.file(runId, 'json'), JSON.stringify(form));
+    await this.writeRun(runId, 'json', JSON.stringify(form));
     const cur = await this.state(runId);
     if (cur.state === 'own') return cur.file;
-    const record = (name: string) => this.write(this.file(runId, 'name'), `${name}\n${sha256(pdf)}`);
+    const record = (name: string) => this.writeRun(runId, 'name', `${name}\n${sha256(pdf)}`);
     if (cur.state === 'empty') {
       await record(path.basename(cur.file));
-      await this.write(cur.file, pdf);
+      await this.write(cur.file, pdf, PDF_LABEL);
       return cur.file;
     }
     // 이름을 먼저 기록하고 건다. 걸다 꺼지면 기록은 없는 파일이나 0바이트를 가리키고, 다음 저장이 그 자리를 다시 쓴다.
     const tmp = path.join(this.dir, `${randomUUID()}.part`);
-    await this.write(tmp, pdf);
+    await this.write(tmp, pdf, PDF_LABEL);
     try {
       for (let i = 0; i < 100; i++) {
         const name = docFileName('tax_invoice', ymd(form.issueDate) ?? form.issueDate, 'pdf', i, form.buyer.name);
@@ -178,7 +198,7 @@ export class InvoiceFiles {
   }
 
   async form(runId: string): Promise<InvoiceForm | null> {
-    const raw = await this.load(this.file(runId, 'json')).catch(() => null);
+    const raw = await this.load(this.file(runId, 'json'), runLabel(safeId(runId), 'json')).catch(() => null);
     if (raw === null) return null;
     try {
       return parseInvoiceForm(JSON.parse(new TextDecoder().decode(raw)));
@@ -188,12 +208,12 @@ export class InvoiceFiles {
   }
 
   async mailed(runId: string): Promise<boolean> {
-    await this.sealOld();
-    return fs.stat(this.file(runId, 'mailed')).then(() => true, () => false);
+    const mark = await this.load(this.file(runId, 'mailed'), runLabel(safeId(runId), 'mailed')).catch(() => null);
+    return !!mark?.length;
   }
 
   async markMailed(runId: string): Promise<void> {
-    await this.write(this.file(runId, 'mailed'), new Date().toISOString());
+    await this.writeRun(runId, 'mailed', new Date().toISOString());
   }
 }
 

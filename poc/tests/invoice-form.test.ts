@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { MAX_ITEMS, formFromRun, invoiceFormHtml, invoiceTotals, parseInvoiceForm, receiptOf, type InvoiceForm } from '../apps/desktop/src/invoice-form.ts';
-import { FileCipher } from '@sax/db';
+import { FileCipher, sealGcm } from '@sax/db';
 import { InvoiceFiles, invoiceFonts, invoicePdf, mailInvoice, mailRequest } from '../apps/desktop/src/invoice-pdf.ts';
 import type { InvoiceMailRequest } from '../apps/desktop/src/remote-ports.ts';
 
@@ -116,7 +117,7 @@ describe('앱이 만드는 세금계산서 PDF: 파일과 거래처 메일', () 
   const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'sax-inv-'));
   const PDF = new TextEncoder().encode('%PDF-1.4\n%%EOF\n');
   const cipher = new FileCipher(new Uint8Array(32));
-  const sealer = { seal: async (b: Uint8Array) => cipher.seal(b), open: async (b: Uint8Array) => cipher.open(b) };
+  const sealer = { seal: async (b: Uint8Array, label: string) => cipher.seal(b, label), open: async (b: Uint8Array, label: string) => cipher.open(b, label), openLegacy: async (b: Uint8Array) => cipher.openLegacy(b) };
 
   it('PDF와 양식 값은 봉해서 본인만 읽는 파일로 남고, PDF가 없어지면 양식 값으로 다시 그릴 수 있다', async () => {
     const dir = path.join(await tmp(), 'issued-pdf');
@@ -137,6 +138,38 @@ describe('앱이 만드는 세금계산서 PDF: 파일과 거래처 메일', () 
     assert.deepEqual(await files.read('run-1/../x'), { name: path.basename(f), bytes: PDF });
     for (const n of await fs.readdir(dir)) assert.ok(FileCipher.isSealed(await fs.readFile(path.join(dir, n))), n);
     assert.equal(await files.form('none'), null);
+  });
+
+  it('다른 실행의 양식 값·이름 기록·보낸 표시로 바꿔 놓으면 열지 않는다. 예전 봉인과 평문은 켤 때 한 번 제 실행에 묶는다', async () => {
+    const dir = path.join(await tmp(), 'issued-pdf');
+    const files = new InvoiceFiles(dir, sealer);
+    const other = form({ buyer: { bizNo: '3456789012', name: 'B상사', email: 'tax@b.example' } });
+    await files.save('r1', form(), PDF);
+    await files.save('r2', other, PDF);
+    await files.markMailed('r2');
+    for (const ext of ['json', 'name']) await fs.copyFile(path.join(dir, `r2.${ext}`), path.join(dir, `r1.${ext}`));
+    await fs.copyFile(path.join(dir, 'r2.mailed'), path.join(dir, 'r1.mailed'));
+    assert.equal(await files.form('r1'), null);
+    assert.equal(await files.read('r1'), null);
+    assert.equal(await files.mailed('r1'), false);
+    await fs.writeFile(path.join(dir, 'r1.mailed'), '');
+    assert.equal(await files.mailed('r1'), false);
+    assert.deepEqual(await files.form('r2'), other);
+    assert.equal(await files.mailed('r2'), true);
+
+    const old = path.join(await tmp(), 'issued-pdf');
+    await fs.mkdir(old);
+    const v1 = (b: Uint8Array) => sealGcm(Buffer.alloc(32), Buffer.from('SAXF1', 'latin1'), b, 'SAX-file-v1');
+    await fs.writeFile(path.join(old, 'r3.json'), v1(new TextEncoder().encode(JSON.stringify(form()))));
+    await fs.writeFile(path.join(old, 'r3.name'), v1(new TextEncoder().encode(`a.pdf\n${createHash('sha256').update(PDF).digest('hex')}`)));
+    await fs.writeFile(path.join(old, 'a.pdf'), v1(PDF));
+    await fs.writeFile(path.join(old, 'r4.json'), JSON.stringify(other));
+    const moved = new InvoiceFiles(old, sealer);
+    assert.deepEqual(await moved.sealOld(), { sealed: 4, failed: [] });
+    assert.deepEqual(await moved.form('r3'), form());
+    assert.deepEqual(await moved.read('r3'), { name: 'a.pdf', bytes: PDF });
+    assert.deepEqual(await moved.form('r4'), other);
+    for (const n of await fs.readdir(old)) assert.ok(FileCipher.isSealed(await fs.readFile(path.join(old, n))) && !FileCipher.isLegacy(await fs.readFile(path.join(old, n))), n);
   });
 
   it('메일 요청: 받는 주소는 거래처, 본문 연락처는 공급자 주소, 합계는 품목 합, 주소가 없으면 보내지 않는다', () => {

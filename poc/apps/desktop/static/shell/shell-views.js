@@ -1089,26 +1089,92 @@ export function browserUrlParts(url) {
   const u = parseUrl(url ?? '');
   return u.host ? [u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, u.host)] : [h('span', { class: 'bp-host is-empty' }, '주소 입력')];
 }
-const navIcon = (name, label) => h('button', { type: 'button', class: 'bp-icon', disabled: true, 'aria-label': label }, icon(name));
-function browserChrome(title, url, live, right) {
+const navIcon = (name, label, onclick = null) => h('button', { type: 'button', class: 'bp-icon', disabled: !onclick, 'aria-label': label, title: onclick ? label : null, onclick }, icon(name));
+const sizeIcon = (big, act) => h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand'));
+const resizeEdge = (act) => (act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null);
+export const webTabTitle = (t) => t.title || parseUrl(t.url ?? '').host || '새 탭';
+export function browserTabs(b, act) {
+  const closable = b.web.tabs.length > 1 || !!b.web.tabs[0]?.url;
+  return h(
+    'div',
+    { class: 'bp-tabs' },
+    b.run
+      ? h('button', { type: 'button', class: 'bp-tab', 'aria-current': b.on === 'run' ? 'page' : null, title: b.run.url || null, onclick: () => act.open(b.run.id) }, b.on === 'run' ? null : h('i', { class: 'bp-tab-dot', 'aria-label': '작업 중' }), h('span', { id: 'browser-tab-title' }, b.run.title))
+      : null,
+    ...b.web.tabs.map((t) =>
+      h(
+        'div',
+        { class: 'bp-tab', 'aria-current': b.on === 'web' && t.id === b.web.active ? 'page' : null, 'data-web-tab': t.id },
+        h('button', { type: 'button', class: 'bp-tab-go', title: t.url || null, onclick: () => act.webSelect(t.id) }, h('span', {}, webTabTitle(t))),
+        closable ? h('button', { type: 'button', class: 'bp-tab-x', 'aria-label': '탭 닫기', title: '탭 닫기', onclick: () => act.webClose(t.id) }, icon('close')) : null,
+      ),
+    ),
+    navIcon('plus', '새 탭', act.webOpen),
+  );
+}
+export function webNavButtons(t, act) {
   return [
-    h('div', { class: 'bp-bar' }, h('span', { class: 'bp-tab', title: url || null }, h('span', { id: live ? 'browser-tab-title' : null }, title)), navIcon('plus', '새 탭'), h('i', { class: 'bp-gap' }), ...right),
-    h('div', { class: 'bp-nav' }, navIcon('arrowLeft', '뒤로'), navIcon('arrowRight', '앞으로'), navIcon('refresh', '새로고침'), h('div', { class: 'bp-addr', id: live ? 'browser-addr' : null, role: 'status', 'aria-label': '지금 열린 주소', title: url || null }, ...browserUrlParts(url))),
+    navIcon('arrowLeft', '뒤로', t.back ? () => act.webNav(t.id, 'back') : null),
+    navIcon('arrowRight', '앞으로', t.forward ? () => act.webNav(t.id, 'forward') : null),
+    t.loading ? navIcon('close', '멈추기', () => act.webNav(t.id, 'stop')) : navIcon('refresh', '새로고침', t.url ? () => act.webNav(t.id, 'reload') : null),
   ];
 }
-export function blankBrowser() {
-  return h('section', { class: 'bp is-blank', 'aria-label': '앱 안 브라우저' }, ...browserChrome('새 탭', '', false, []), h('div', { class: 'run-screen' }, h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '택스오프 브라우저'), h('span', {}, '홈택스 일을 하면 여기서 열려요'))));
+const WEB_ERROR_TEXT = { offline: '인터넷이 끊겼어요', no_host: '없는 주소예요', no_reply: '사이트가 응답하지 않아요', unsafe: '안전하지 않은 사이트예요', blocked: '여기서 열 수 없는 주소예요', other: '페이지를 열 수 없어요' };
+export function webScreen(t) {
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('span', {}, '아직 열린 탭이 없어요'))];
+  if (t.error) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, WEB_ERROR_TEXT[t.error] ?? WEB_ERROR_TEXT.other), h('span', {}, parseUrl(t.url).host))];
+  return [];
 }
-export function browserPane(run, url, big, act) {
+export function webPane(b, act) {
+  const t = b.web.tabs.find((x) => x.id === b.web.active) ?? b.web.tabs[0];
+  const addr = h('input', { type: 'text', class: 'bp-addr-in', 'data-web-addr': t.id, value: t.url, placeholder: '주소 입력', 'aria-label': '주소', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  let fresh = false;
+  addr.addEventListener('focus', () => {
+    addr.select();
+    fresh = true;
+  });
+  addr.addEventListener('mouseup', (e) => {
+    if (fresh) {
+      e.preventDefault();
+      addr.select();
+    }
+    fresh = false;
+  });
+  addr.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && addr.value.trim()) {
+      e.preventDefault();
+      addr.blur();
+      act.webGo(t.id, addr.value);
+    } else if (e.key === 'Escape') {
+      addr.value = b.web.tabs.find((x) => x.id === t.id)?.url ?? '';
+      addr.select();
+    }
+  });
+  return h(
+    'section',
+    { class: 'bp', 'data-pane': 'web', 'data-tab': t.id, 'aria-label': '앱 안 브라우저' },
+    resizeEdge(act),
+    h('div', { class: 'bp-bar' }, browserTabs(b, act), h('i', { class: 'bp-gap' }), sizeIcon(b.big, act)),
+    h('div', { class: 'bp-nav' }, ...webNavButtons(t, act), h('div', { class: 'bp-addr' }, addr)),
+    h('div', { class: 'run-screen', 'data-web-screen': t.id }, ...webScreen(t)),
+  );
+}
+export function browserPane(run, url, b, act) {
   if (!BROWSER_STATUSES.includes(run.status) && !run.starting) return null;
   return h(
     'section',
-    { class: 'bp', 'data-browser-pane': run.id, 'aria-label': '앱 안 브라우저' },
-    act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null,
-    ...browserChrome(browserTabTitle(url, portalOf(run)), url, true, [
+    { class: 'bp', 'data-browser-pane': run.id, 'data-pane': 'run', 'aria-label': '앱 안 브라우저' },
+    resizeEdge(act),
+    h(
+      'div',
+      { class: 'bp-bar' },
+      browserTabs(b, act),
+      h('i', { class: 'bp-gap' }),
       h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면을 직접 눌러 조작할 수 있어요. 인증서 비밀번호는 앱의 비밀번호 창에서 받아요.' }, '여는 중'),
-      h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand')),
-    ]),
+      sizeIcon(b.big, act),
+    ),
+    h('div', { class: 'bp-nav' }, navIcon('arrowLeft', '뒤로'), navIcon('arrowRight', '앞으로'), navIcon('refresh', '새로고침'), h('div', { class: 'bp-addr', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 주소', title: url || null }, ...browserUrlParts(url))),
     h('div', { class: 'run-screen', 'data-run-screen': run.id }, h('p', { class: 'sx-meta bp-wait' }, h('i', { class: 'bp-wait-dot', 'aria-hidden': 'true' }), `${portalOf(run)} 여는 중`)),
   );
 }

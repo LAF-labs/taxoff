@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { configure, TextWriter, Uint8ArrayReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js';
 import officeCrypto from 'officecrypto-tool';
 import {
-  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, ColumnCipher, deriveColumnKey, DocumentRepo, EmployeeRepo, FileCipher, openDatabase, PayrollRepo, ProfileRepo,
+  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, ColumnCipher, deriveColumnKey, docFileLabel, DocumentRepo, EmployeeRepo, FileCipher, openDatabase, PayrollRepo, ProfileRepo,
   ReceiptRepo, RunRepo, escapeFormulaText, syntheticBizNo, type CardTxnInput, type Db,
 } from '@sax/db';
 import {
@@ -48,8 +48,9 @@ const ctx = (over: Partial<MonthContext> = {}): MonthContext => ({ db, cipher, p
 function addDoc(docType: string, ext: string, content: Buffer, issuedAt: string | null = null): string {
   const id = randomUUID();
   const p = path.join(dir, `${id}${ext}`);
-  fs.writeFileSync(p, files.seal(content));
-  new DocumentRepo(db).insert({ id, profileId, docType, displayName: null, issuedAt, expiresAt: null, issuer: null, path: p, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'), meta: null, runId: null });
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  fs.writeFileSync(p, files.seal(content, docFileLabel(sha256)));
+  new DocumentRepo(db).insert({ id, profileId, docType, displayName: null, issuedAt, expiresAt: null, issuer: null, path: p, bytes: content.length, sha256, meta: null, runId: null });
   return id;
 }
 

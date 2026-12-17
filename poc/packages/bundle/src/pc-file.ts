@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BundleRepo, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type BundleEntry, type BundleEntryStatus, type BundleItem, type Db, type FileCipher } from '@sax/db';
+import { BundleRepo, docFileLabel, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type BundleEntry, type BundleEntryStatus, type BundleItem, type Db, type FileCipher } from '@sax/db';
 import { BundleError, monthRange, periodFor } from './items.ts';
 import { coversMonth, SettlementInputError, settlementSummary } from './settlement.ts';
 
@@ -230,7 +230,7 @@ export class PcFileIntake {
     try {
       const fh = await fs.open(tmp, 'wx', 0o600);
       try {
-        await fh.writeFile(this.opts.files.seal(bytes));
+        await fh.writeFile(this.opts.files.seal(bytes, docFileLabel(createHash('sha256').update(bytes).digest('hex'))));
         await fh.sync();
       } finally {
         await fh.close();

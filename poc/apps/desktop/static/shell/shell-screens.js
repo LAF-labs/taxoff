@@ -6,6 +6,7 @@ export const SCREEN_TARGET = {
   devices: { tab: 'devices' },
   billing: { tab: 'account' },
   lock: { tab: 'devices' },
+  notify: { tab: 'notify' },
   general: { tab: 'general' },
   counterparties: { view: 'cps' },
   docs: { view: 'docs' },
