@@ -4,7 +4,7 @@ import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
-import { TOP_LAYERS } from './native-surfaces.ts';
+import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
 export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
@@ -69,6 +69,9 @@ export const SHELL_METHODS = {
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
+  'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
+  'board.dismiss': { id: { t: 'string', max: 200, required: true } },
+  'board.clear': {},
   'run.redraft': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, remark: { t: 'string', max: 300 }, counterpartyId: { t: 'string', max: 128 } },
   'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
@@ -98,7 +101,7 @@ export const SHELL_METHODS = {
     modifiers: { t: 'number' },
   },
   'browser.resize': { width: { t: 'number', required: true } },
-  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT },
+  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT, panel: { t: 'enum', of: PANEL_KINDS, required: true } },
   'chrome.check': {},
   'security.check': {},
   'security.install': {},

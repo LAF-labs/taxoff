@@ -161,24 +161,55 @@ async function flow(): Promise<void> {
   await shot('01-home');
   check('대기 화면: 많이 쓴 요청 칩 2개(누르면 바로 보냄)', (await js<number>(`document.querySelectorAll('#quick [data-prompt]').length`)) === 2);
 
-  const board = await js<{ title: string; cards: string[]; approve: boolean }>(`(() => { document.querySelector('[data-act=board-toggle][aria-expanded=false]')?.click(); const b = document.querySelector('[data-board-panel]'); return { title: document.querySelector('[data-board] .board-title')?.textContent ?? '', cards: [...b.querySelectorAll('[data-board-card]')].map((c) => c.dataset.boardCard), approve: [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
-  check('홈 = 이번 달 판: "N월 할 일", 카드는 4종 안에서만, 승인 버튼 없음', /^\d+월 할 일$/.test(board.title) && board.cards.every((k) => ['invoice', 'receipt', 'accountant', 'expiring'].includes(k)) && !board.approve, board);
-  check('판의 "지난달처럼" 줄: 매출 장부에 지난달 발급이 없으면 없다', !(await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)));
+  const inbox = await js<{ open: boolean; pressed: string | null; tab: string; approve: boolean }>(`(() => { const b = document.querySelector('#panel > [data-board-panel]'); return { open: !!b, pressed: document.querySelector('[data-act=inbox-toggle]')?.getAttribute('aria-pressed') ?? null, tab: b?.querySelector('.bp-tab')?.textContent ?? '', approve: !!b && [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
+  check('앱을 켜면 알림함이 열려 있다: [알림함] 눌림, 승인·발급 버튼 없음', inbox.open && inbox.pressed === 'true' && inbox.tab === '알림함' && !inbox.approve, inbox);
+  check('"지난달처럼" 알림: 매출 장부에 지난달 발급이 없으면 없다', !(await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)));
   const me = ((await S.host.rpc('db.query.profiles.list')) as Array<{ id: string; kind: string; bizNo: string }>).find((p) => p.kind === 'business')!;
   const ct = S.runs.counterparties.find((c) => c.name === 'C테크')!;
   const [ty, tm] = kstToday(Date.now()).split('-').map(Number) as [number, number];
   const lastMonthDay = `${tm === 1 ? ty - 1 : ty}-${String(tm === 1 ? 12 : tm - 1).padStart(2, '0')}-11`;
   await S.host.rpc('bank.importInvoices', { profileId: me.id, rows: [{ approvalNo: '202610114100001200000444', writtenOn: lastMonthDay, supplierBizNo: me.bizNo, buyerBizNo: ct.bizNo, buyerName: ct.name, total: 440_000 }] });
-  const cpItem = () => js<string>(`document.querySelector('[data-board-item="cp:C테크"]')?.textContent ?? ''`);
-  check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 줄이 생긴다(앱을 다시 켜도 장부에서 온다)', await until('board cp item', async () => (await cpItem()).includes(`지난달 ${tm === 1 ? 12 : tm - 1}월 11일, 44만원, 이번 달은 아직이에요`)), await cpItem());
-  await click('[data-board-item="cp:C테크"]');
-  const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
-  check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /C테크에 지난달처럼 세금계산서 발급해 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
+  const cpKey = `cp:${kstToday(Date.now()).slice(0, 7)}:C테크`;
+  const cpSel = `[data-board-item=${JSON.stringify(cpKey)}]`;
+  const cpItem = () => js<string>(`document.querySelector(${JSON.stringify(cpSel)})?.textContent ?? ''`);
+  check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 알림이 생긴다: 세금계산서, 방금, 한 문장', await until('board cp item', async () => (await cpItem()) === '세금계산서방금C테크에 지난달처럼 44만원 발급할까요?'), await cpItem());
+  const saidBefore = await js<number>(`document.querySelectorAll('.sx-me').length`);
+  gesture();
+  await sleep(30);
+  await click(cpSel);
+  const again = () => S.runs.list().find((r) => !r.cert && r.counterparty.id === ct.id && r.status === 'draft');
+  check(
+    '"지난달처럼" 알림을 누르면 지난달 그 건(44만원, 부가세 포함)으로 발급 카드가 뜬다. 대화에 말을 보내지 않고 발급도 하지 않는다',
+    (await until('again card', async () => !!again() && (await js<boolean>(`!!document.querySelector('[data-run="${again()?.id}"]')`)))) && again()!.total === 440_000 && again()!.supply === 400_000 && (await js<number>(`document.querySelectorAll('.sx-me').length`)) === saidBefore,
+    again(),
+  );
+  const againId = again()!.id;
+  await sleep(1500);
+  check('홈택스는 카드의 [발급하기]를 눌러야 시작한다(알림을 누른 것만으로는 준비하지 않는다)', S.runs.get(againId)?.status === 'draft' && !S.bar.snapshot().visible, S.runs.get(againId)?.status);
+  check('카드가 생기면 그 알림은 사라진다(카드는 대화에 있다)', await until('board again gone', async () => (await cpItem()) === ''));
+  const twice = await js<string>(`window.sax.call('board.again', { counterpartyId: ${JSON.stringify(ct.id)} }).then((r) => r.run.id, (e) => String(e.message))`);
+  check('한 번 더 불러도 새 카드를 만들지 않고 그 카드를 연다', twice === againId && S.runs.list().filter((r) => r.counterparty.id === ct.id).length === 1, twice);
+  await click(`[data-run="${againId}"] [data-act=cancel]`);
+  check('카드를 취소하면 "지난달처럼" 알림이 돌아온다', await until('board cp item back', async () => (await cpItem()).includes('44만원')));
+  const xOf = `li:has(> ${cpSel}) > [data-act=board-dismiss]`;
+  const xOpacity = () => js<string>(`getComputedStyle(document.querySelector(${JSON.stringify(xOf)})).opacity`);
+  const rowAt = await js<{ x: number; y: number }>(`(() => { const r = document.querySelector(${JSON.stringify(cpSel)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+  const xBefore = await xOpacity();
+  S.win.webContents.sendInputEvent({ type: 'mouseMove', x: rowAt.x, y: rowAt.y });
+  check('알림의 X는 평소엔 안 보이고 마우스를 올리면 보인다', xBefore === '0' && (await until('x on hover', async () => (await xOpacity()) === '1', 3000)), { xBefore, after: await xOpacity() });
+  await click(xOf);
+  const seenKey = `business:${cpKey}|C테크에 지난달처럼 44만원 발급할까요?`;
+  const seenAfter = () => S.host.rpc('boardSeen.load', {}) as Promise<Record<string, { at: string; gone?: true }>>;
+  check('X를 누르면 그 알림이 사라지고 지운 것이 저장된다', (await until('dismissed', async () => (await cpItem()) === '')) && (await seenAfter())[seenKey]?.gone === true, await seenAfter());
+  const again2 = await js<string[]>(`window.sax.call('board.dismiss', { id: ${JSON.stringify(cpKey)} }).then((b) => b.items.map((i) => i.id))`);
+  check('다시 계산한 알림함에도 지운 알림은 돌아오지 않는다', !again2.includes(cpKey), again2);
 
+  await sleep(2_100);
+  const runBefore = await lastRunId();
   await type('A상사에 330만원 세금계산서 끊고 메일 보내 줘');
   await shot('02-invoice-request');
   await click('.sx-send');
-  await until('draft card', async () => !!(await lastRunId()));
+  await until('draft card', async () => ![null, runBefore].includes(await lastRunId()));
   const id = (await lastRunId())!;
   const draftText = await js<string>(`document.querySelector('[data-run="${id}"]').textContent`);
   const vat = await js<{ label: string; pressed: string }[]>(`[...document.querySelectorAll('[data-run="${id}"] [aria-label="부가세"] button')].map((b) => ({ label: b.textContent, pressed: b.getAttribute('aria-pressed') }))`);
@@ -187,7 +218,6 @@ async function flow(): Promise<void> {
   check('초안 카드: 기본값은 부가세 별도(3,300,000 + 330,000 = 3,630,000원)', vat[0]!.pressed === 'true' && vat[1]!.pressed === 'false' && draftText.includes('3,630,000원') && draft.supply === 3_300_000 && draft.tax === 330_000 && !draftText.includes('승인하고 발급'), draftText.slice(0, 120));
   const inputBefore = await js<number>(`document.querySelector('.sx-input').getBoundingClientRect().bottom`);
   check('초안 카드에 승인 버튼이 없다(ADR-021)', !(await js<boolean>(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('승인'))`)));
-  check('초안이 생기면 판의 "발급할 세금계산서"에 그 실행 줄이 생긴다(main → board 이벤트)', await until('board run row', async () => js<boolean>(`!!document.querySelector('[data-board-item="run:${id}"]')`)));
   await shot('03-draft');
   await click(`[data-run="${id}"] [data-act=vat]`);
   await until('vat included', () => S.runs.get(id)?.total === 3_300_000);
@@ -673,13 +703,6 @@ async function flow(): Promise<void> {
     doubt.inDoubt && doubt.acts.filter((a) => a !== 'steps-toggle').join() === 'check-list' && doubtLedger === 'in_doubt' && fx().fixture.posts() === postsBefore + 1,
     { doubt, doubtLedger },
   );
-  const boardHasDoubt = () =>
-    js<boolean>(`(() => {
-      if (document.querySelector('[data-act=board-toggle][aria-expanded=false]')) document.querySelector('[data-act=board-toggle]').click();
-      for (const b of document.querySelectorAll('[data-board-more][aria-expanded=false]')) b.click();
-      return !!document.querySelector('[data-board-item$="${idDoubt}"]') && document.querySelector('[data-board-item$="${idDoubt}"]').textContent.includes('발급 여부 확인 필요');
-    })()`);
-  check('판에는 "발급 여부 확인 필요" 줄', await until('board in doubt', boardHasDoubt, 3000));
   await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
   check(
     '[홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',

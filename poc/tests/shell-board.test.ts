@@ -2,220 +2,166 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { addMonths, BOARD_KINDS, buildBoard, dayOf, daysBetween, dueLabel, invoiceSortDue, issuedFromSales, type BoardInput } from '../apps/desktop/src/board.ts';
+import { addMonths, buildBoard, daysBetween, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardInput, type BoardItem, type BoardSeen, type IssuedInvoice } from '../apps/desktop/src/board.ts';
 
-const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', reminderDay: 5, issued: [], runs: [], docs: [], bundle: null, cardFetchedOn: '2026-11-02', ...o });
-const ids = (b: ReturnType<typeof buildBoard>) => b.cards.flatMap((c) => c.items.map((i) => i.id));
+const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', issued: [], runs: [], docs: [], ...o });
+const sold = (who: string, date: string, total: number): IssuedInvoice => ({ cpId: `id-${who}`, who, date, total, supply: null, item: null });
+const texts = (b: Board) => b.items.map((i) => [i.label, i.detail]);
+const src = (rel: string) => fs.readFileSync(path.resolve(import.meta.dirname, rel), 'utf8');
 
 describe('날짜 도우미', () => {
-  it('dayOf는 달의 마지막 날을 넘지 않고, addMonths는 해를 넘긴다', () => {
-    assert.equal(dayOf('2026-02', 31), '2026-02-28');
-    assert.equal(dayOf('2028-02', 30), '2028-02-29');
-    assert.equal(dayOf('2026-11', 0), '2026-11-01');
+  it('addMonths는 해를 넘기고, daysBetween은 달력 날짜 차이', () => {
     assert.equal(addMonths('2026-12', 1), '2027-01');
     assert.equal(addMonths('2026-01', -1), '2025-12');
     assert.equal(daysBetween('2026-11-05', '2026-12-10'), 35);
-    assert.equal(dueLabel('2026-11-05', '2026-11-05'), '오늘');
-    assert.equal(dueLabel('2026-11-05', '2026-11-08'), 'D-3');
-    assert.equal(dueLabel('2026-11-05', '2026-11-01'), '4일 지남');
+    assert.equal(daysBetween('2026-03-01', '2026-02-28'), -1);
   });
 });
 
-describe('발급할 세금계산서', () => {
-  it('지난달 발급한 거래처 중 이번 달 아직 없는 곳만, 누르면 입력창에 채우기(보내지 않음), 날짜는 보이지 않는다(02 §14)', () => {
+describe('세금계산서 알림', () => {
+  it('지난달 발급했고 이번 달 아직인 거래처만, 지난달 마지막 건 금액으로 묻고, 누르면 그 거래처로 채운 카드(ADR-033 결정 3)', () => {
     const b = buildBoard(
       base({
         issued: [
-          { who: 'A상사', date: '2026-10-04', total: 3_630_000 },
-          { who: 'A상사', date: '2026-10-28', total: 1_100_000 },
-          { who: 'B상사', date: '2026-10-11', total: 605_000 },
-          { who: 'B상사', date: '2026-11-02', total: 605_000 },
-          { who: 'C테크', date: '2026-09-20', total: 440_000 },
+          sold('A상사', '2026-10-04', 3_630_000),
+          sold('A상사', '2026-10-28', 1_100_000),
+          sold('B상사', '2026-10-11', 605_000),
+          sold('B상사', '2026-11-02', 605_000),
+          sold('C테크', '2026-09-20', 440_000),
         ],
       }),
     );
-    const inv = b.cards.find((c) => c.kind === 'invoice')!;
-    assert.deepEqual(
-      inv.items.map((i) => i.label),
-      ['A상사'],
-    );
-    const a = inv.items[0]!;
-    assert.equal(a.showDue, false);
-    assert.equal(a.due, '2026-12-10', '정렬은 다음 달 10일');
-    assert.equal(a.detail, '지난달 10월 28일, 110만원, 이번 달은 아직이에요');
-    assert.equal(invoiceSortDue('2026-12'), '2027-01-10', '정렬 키 함수는 따로(팀장 결정 (가), 법률 의견 뒤 (나)로 바꿀 자리)');
-    assert.deepEqual(a.target, { to: 'compose', text: 'A상사에 지난달처럼 세금계산서 발급해 줘' });
-    assert.ok(!/가산세|기한|까지/.test(a.detail), '판 문구에 기한·가산세 없음');
+    assert.deepEqual(texts(b), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
+    const a = b.items[0]!;
+    assert.equal(a.kind, 'invoice');
+    assert.equal(a.id, 'cp:2026-11:A상사', '달이 바뀌면 새 알림');
+    assert.deepEqual(a.target, { to: 'again', counterpartyId: 'id-A상사' });
   });
 
-  it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고', () => {
+  it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고, 누르면 쓰는 건은 알림에 보인 그 건', () => {
     const issued = issuedFromSales(
       [
-        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000 }, { day: '2026-10-04', total: 3_630_000 }] },
-        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0 }] },
-        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000 }] },
+        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, supply: null, item: null }] },
+        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, supply: 0, item: null }] },
+        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, supply: 550_000, item: null }] },
       ],
       [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }],
     );
-    const inv = buildBoard(base({ issued })).cards.find((c) => c.kind === 'invoice')!;
-    assert.deepEqual(inv.items.map((i) => [i.label, i.detail]), [['A상사', '지난달 10월 28일, 110만원, 이번 달은 아직이에요']]);
+    assert.deepEqual(texts(buildBoard(base({ issued }))), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
+    assert.deepEqual(lastMonthIssued(issued, '2026-11'), [{ cpId: 'cpA', who: 'A상사', date: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }]);
   });
 
-  it('진행 중인 실행은 그 실행으로 간다. 같은 거래처의 "아직" 항목은 겹쳐 두지 않는다. 끝난 실행은 판에 없다', () => {
+  it('그 거래처 발급이 진행 중이면 묻지 않는다. 끝난 실행은 막지 않는다. 실행 자체는 알림이 아니다(대화에 보임)', () => {
     const b = buildBoard(
       base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
+        issued: [sold('A상사', '2026-10-04', 1), sold('B상사', '2026-10-04', 1), sold('C테크', '2026-10-04', 1)],
         runs: [
           { id: 'r1', status: 'waiting', who: 'A상사' },
           { id: 'r2', status: 'attention', who: 'B상사' },
-          { id: 'r3', status: 'done', who: 'C테크' },
-          { id: 'r4', status: 'stopped', who: 'D' },
+          { id: 'r3', status: 'stopped', who: 'C테크' },
+          { id: 'r4', status: 'issuing', who: 'D' },
         ],
       }),
     );
-    const inv = b.cards.find((c) => c.kind === 'invoice')!;
-    assert.deepEqual(inv.items.map((i) => i.id).sort(), ['run:r1', 'run:r2']);
-    assert.deepEqual(inv.items.find((i) => i.id === 'run:r2')!.tone, 'attention');
-    assert.deepEqual(inv.items.find((i) => i.id === 'run:r1')!.target, { to: 'run', id: 'r1' });
-    assert.deepEqual(b.counts, { attention: 1, progress: 1, expiringSoon: 0 });
+    assert.deepEqual(b.items.map((i) => i.id), ['cp:2026-11:C테크']);
   });
 });
 
-describe('받아야 할 증빙 · 세무사에게 줄 것', () => {
-  it('지난달 꾸러미는 이번 달 알림 날(bundle.reminderDay)이 기한, 빠진 영수증은 받아야 할 증빙 카드로', () => {
-    const b = buildBoard(base({ bundle: { month: '2026-10', slots: [{ name: '매출', state: 'done' }, { name: '종이 영수증', state: 'missing', receipt: true }, { name: '사업용 카드 내역', state: 'missing' }, { name: '현금매출', state: 'na' }], sentOn: null } }));
-    const rc = b.cards.find((c) => c.kind === 'receipt')!;
-    assert.deepEqual(rc.items.map((i) => [i.label, i.due, i.showDue]), [['종이 영수증', '2026-11-05', true]]);
-    const acc = b.cards.find((c) => c.kind === 'accountant')!;
-    const bundle = acc.items.find((i) => i.id === 'bundle:2026-10')!;
-    assert.equal(bundle.detail, '빠진 것 2개, 미리보고 보내기');
-    assert.deepEqual(bundle.target, { to: 'view', view: 'bundle' });
-    assert.equal(bundle.tone, null, '오늘이 기한이면 아직 지나지 않았다');
-    const late = buildBoard(base({ today: '2026-11-09', bundle: { month: '2026-10', slots: [{ name: 'x', state: 'missing' }], sentOn: null } }));
-    assert.equal(late.cards.find((c) => c.kind === 'accountant')!.items[0]!.tone, 'attention');
-  });
-
-  it('보낸 꾸러미는 판에서 빠진다. 알림 날이 달보다 길면 마지막 날로', () => {
-    const b = buildBoard(base({ reminderDay: 31, today: '2026-02-03', bundle: { month: '2026-01', slots: [], sentOn: '2026-02-02' } }));
-    assert.ok(!ids(b).some((i) => i.startsWith('bundle:')));
-    const c = buildBoard(base({ reminderDay: 31, today: '2026-02-03', bundle: { month: '2026-01', slots: [], sentOn: null } }));
-    assert.equal(c.cards.find((x) => x.kind === 'accountant')!.items.find((i) => i.id === 'bundle:2026-01')!.due, '2026-02-28');
-  });
-
-  it('사업용 카드 내역이 이번 달에 최신화되지 않았으면 D-04로 가는 줄(ADR-033 결정 5), 최신화했으면 없음', () => {
-    const stale = buildBoard(base({ cardFetchedOn: '2026-09-28' }));
-    const card = stale.cards.find((c) => c.kind === 'accountant')!.items.find((i) => i.id === 'card')!;
-    assert.equal(card.detail, '마지막 최신화 38일 전');
-    assert.deepEqual(card.target, { to: 'view', view: 'card' });
-    assert.equal(buildBoard(base({ cardFetchedOn: null })).cards[0]!.items[0]!.detail, '아직 가져온 적 없어요');
-    assert.ok(!buildBoard(base({ cardFetchedOn: null, cardEnabled: false })).cards.some((c) => c.items.some((i) => i.id === 'card')));
-    assert.ok(!ids(buildBoard(base({ cardFetchedOn: '2026-11-01' }))).includes('card'));
+describe('서류 알림', () => {
+  it('같은 서류는 가장 새로 발급한 것만 보고, 발급 30일째부터 일주일 동안만, 누르면 문서함의 그 서류', () => {
+    const docs = [
+      { id: 'd1', name: '납세증명서', issuedOn: '2026-10-06' },
+      { id: 'd2', name: '납세증명서', issuedOn: '2026-09-01' },
+      { id: 'd3', name: '사업자등록증명', issuedOn: '2026-09-30' },
+      { id: 'd4', name: '중소기업확인서', issuedOn: '2026-09-29' },
+      { id: 'd5', name: '부가세 과세표준증명', issuedOn: '2026-10-07' },
+      { id: 'd6', name: '종이 서류', issuedOn: null },
+    ];
+    const b = buildBoard(base({ docs }));
+    assert.deepEqual(texts(b), [
+      ['서류', '사업자등록증명을 발급한 지 30일이 지났어요.'],
+      ['서류', '납세증명서를 발급한 지 30일이 지났어요.'],
+    ]);
+    assert.deepEqual(b.items.map((i) => [i.kind, i.target]), [['doc', { to: 'doc', id: 'd3' }], ['doc', { to: 'doc', id: 'd1' }]]);
+    const renewed = buildBoard(base({ docs: [...docs, { id: 'd7', name: '납세증명서', issuedOn: '2026-11-01' }] }));
+    assert.ok(!renewed.items.some((i) => i.detail.startsWith('납세증명서')), '다시 발급하면 알림이 사라진다');
   });
 });
 
-describe('만료가 다가오는 서류', () => {
-  it('30일 안(지난 것 포함)만, 7일 안·확인 필요는 황토, 누르면 그 서류', () => {
-    const b = buildBoard(
-      base({
-        docs: [
-          { id: 'd1', name: '납세증명서', expiresOn: '2026-11-10', needsUser: false },
-          { id: 'd2', name: '중소기업확인서', expiresOn: '2027-04-01', needsUser: false },
-          { id: 'd3', name: '사업자등록증명', expiresOn: null, needsUser: false },
-          { id: 'd4', name: '지난 서류', expiresOn: '2026-11-01', needsUser: false },
-          { id: 'd5', name: '확인할 서류', expiresOn: '2026-11-30', needsUser: true },
-        ],
-      }),
-    );
-    const ex = b.cards.find((c) => c.kind === 'expiring')!;
-    assert.deepEqual(ex.items.map((i) => i.id), ['doc:d4', 'doc:d1', 'doc:d5']);
-    assert.deepEqual(ex.items.map((i) => i.tone), ['attention', 'attention', 'attention']);
-    assert.equal(ex.items[0]!.detail, '만료됐어요. 다시 발급');
-    assert.deepEqual(ex.items[1]!.target, { to: 'doc', id: 'd1' });
-    assert.equal(b.counts.expiringSoon, 1, '만료 임박은 아직 안 지난 d1만');
-    assert.equal(b.counts.attention, 2, '이미 만료된 d4는 확인 필요');
+describe('알림함 시각과 지우기', () => {
+  const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a' } });
+  const dep = (n: number): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' } });
+  const board = (...items: BoardItem[]): Board => ({ month: '2026-11', items, setup: [] });
+  const T1 = '2026-11-05T01:00:00.000Z';
+  const T2 = '2026-11-05T03:00:00.000Z';
+  const T3 = '2026-11-05T05:00:00.000Z';
+
+  it('처음 본 시각을 기억해 다시 계산해도 그대로, 내용이 바뀌면 새 알림(새 시각)', () => {
+    const one = stampSeen(board(inv(), dep(1)), {}, 'business', T1);
+    assert.deepEqual(one.board.items.map((i) => i.at), [T1, T1]);
+    const two = stampSeen(board(inv(), dep(2)), one.seen, 'business', T2);
+    assert.deepEqual(two.board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T2]]);
+    assert.equal(Object.keys(two.seen).length, 2, '지난 내용의 기록은 남기지 않는다');
+  });
+
+  it('지운 알림은 그대로인 동안 안 보이고, 내용이 바뀌거나 없어졌다가 다시 생기면 새로 보인다', () => {
+    const one = stampSeen(board(inv(), dep(1)), {}, 'business', T1);
+    const gone = dismissSeen(one.seen, 'business', one.board.items, ['bank-review']);
+    assert.deepEqual(stampSeen(board(inv(), dep(1)), gone, 'business', T2).board.items.map((i) => i.id), ['cp:2026-11:A상사']);
+    assert.deepEqual(stampSeen(board(inv(), dep(3)), gone, 'business', T2).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T2]]);
+    const away = stampSeen(board(inv()), gone, 'business', T2);
+    assert.deepEqual(stampSeen(board(inv(), dep(1)), away.seen, 'business', T3).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T3]]);
+  });
+
+  it('모두 지우기는 보인 것만 지우고, 그 뒤에 생긴 알림은 보인다. 개인·사업자 기록은 섞이지 않는다', () => {
+    const one = stampSeen(board(inv()), {}, 'business', T1);
+    const cleared = dismissSeen(one.seen, 'business', one.board.items, one.board.items.map((i) => i.id));
+    assert.deepEqual(stampSeen(board(inv(), dep(1)), cleared, 'business', T2).board.items.map((i) => i.id), ['bank-review']);
+    const personal: BoardSeen = { 'personal:doc:x|y': { at: T1, gone: true } };
+    const both = stampSeen(board(inv()), { ...cleared, ...personal }, 'business', T2);
+    assert.deepEqual(both.seen['personal:doc:x|y'], personal['personal:doc:x|y']);
+    assert.deepEqual(stampSeen(board(inv()), both.seen, 'personal', T2).board.items.map((i) => i.at), [T2]);
   });
 });
 
-describe('머리 건수', () => {
-  it('카드에 놓인 줄에서 센다: 지난 꾸러미는 확인 필요, 만료일 없는 확인 필요 서류는 세지 않는다, 만료 임박은 따로', () => {
+describe('알림함 경계', () => {
+  it('알림은 네 종류뿐이고, 누르면 가는 곳에 승인·실행 시작이 없다(ADR-021·033 결정 3), 문구에 세무 판단 표현이 없다(02 §12)', () => {
     const b = buildBoard(
       base({
-        today: '2026-11-09',
-        bundle: { month: '2026-10', slots: [{ name: 'x', state: 'missing' }], sentOn: null },
-        docs: [
-          { id: 'd1', name: '만료일 없음', expiresOn: null, needsUser: true },
-          { id: 'd2', name: '먼 만료', expiresOn: '2027-06-01', needsUser: true },
-          { id: 'd3', name: '곧 만료', expiresOn: '2026-11-12', needsUser: true },
-          { id: 'd4', name: '확인할 서류', expiresOn: '2026-11-30', needsUser: true },
-        ],
-      }),
-    );
-    const rows = b.cards.flatMap((c) => c.items);
-    assert.ok(!rows.some((r) => r.id === 'doc:d1' || r.id === 'doc:d2'));
-    assert.deepEqual(b.counts, { attention: 2, progress: 0, expiringSoon: 1 }, '꾸러미(지남) + d4 / d3');
-    assert.equal(b.counts.attention + b.counts.expiringSoon, rows.filter((r) => r.tone === 'attention').length, '확인 필요·만료 임박 합 = 황토 줄 수');
-  });
-});
-
-describe('정렬과 경계', () => {
-  it('카드는 가장 이른 기한 순, 같으면 BOARD_KINDS 순. 빈 카드는 없다', () => {
-    const b = buildBoard(
-      base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
-        docs: [{ id: 'd1', name: '납세증명서', expiresOn: '2026-11-20', needsUser: false }],
-        bundle: { month: '2026-10', slots: [{ name: '종이 영수증', state: 'missing', receipt: true }], sentOn: null },
-        cardFetchedOn: '2026-10-01',
-      }),
-    );
-    assert.deepEqual(b.cards.map((c) => c.kind), ['receipt', 'accountant', 'expiring', 'invoice']);
-    assert.equal(buildBoard(base()).cards.length, 0);
-    assert.deepEqual(BOARD_KINDS.map((k) => k.title), ['발급할 세금계산서', '받아야 할 증빙', '세무사에게 줄 것', '만료가 다가오는 서류']);
-    assert.deepEqual(buildBoard(base({ issued: [{ who: 'A', date: '2026-10-01', total: 1 }] })), buildBoard(base({ issued: [{ who: 'A', date: '2026-10-01', total: 1 }] })), '같은 입력 같은 판');
-  });
-
-  it('판의 갈 곳에는 승인·실행 시작이 없다(ADR-021·033 결정 3), 문구에 세무 판단 표현이 없다(02 §12)', () => {
-    const b = buildBoard(
-      base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
+        issued: [sold('A상사', '2026-10-04', 1)],
         runs: [{ id: 'r1', status: 'waiting', who: 'B' }],
-        docs: [{ id: 'd1', name: 'x', expiresOn: '2026-11-06', needsUser: true }],
-        bundle: { month: '2026-10', slots: [{ name: '사업용 카드 내역', state: 'missing' }, { name: '종이 영수증', state: 'missing', receipt: true }], sentOn: null },
-        cardFetchedOn: null,
+        docs: [{ id: 'd1', name: 'x', issuedOn: '2026-10-05' }],
+        money: [{ id: 'bank-overdue', kind: 'recv', label: '받을 돈', detail: '기한이 지난 돈이 1원 있어요.', tone: 'late', target: { to: 'view', view: 'bank', filter: 'overdue' } }],
       }),
     );
-    const all = b.cards.flatMap((c) => c.items);
-    for (const i of all) assert.ok(['run', 'doc', 'compose', 'view'].includes(i.target.to), i.id);
+    assert.deepEqual(b.items.map((i) => i.kind), ['invoice', 'doc', 'recv']);
+    for (const i of b.items) assert.ok(['doc', 'again', 'view'].includes(i.target.to), i.id);
     const text = JSON.stringify(b);
-    for (const bad of ['승인하고', '승인하기', '발급하기', '발급기한', '까지', '세액 산정', '절세', '신고 대리', '가산세', '납부할 세액']) assert.ok(!text.includes(bad), bad);
-  });
-
-  it('"n건 더 보기"는 그 자리에서 펼친다(줄마다 갈 곳이 달라 다른 화면으로 보내지 않는다)', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/static/shell/shell.js'), 'utf8');
-    const i = src.indexOf('function boardCard(c)');
-    const body = src.slice(i, src.indexOf('function boardRow', i));
-    assert.ok(body.includes('boardExpanded') && !body.includes('go('), body.slice(0, 200));
+    for (const bad of ['승인하고', '승인하기', '발급하기', '발급기한', '까지', '만료', '세액 산정', '절세', '신고 대리', '가산세', '납부할 세액']) assert.ok(!text.includes(bad), bad);
+    assert.deepEqual(buildBoard(base()).items, []);
   });
 
   it('main: 판 계산은 세대 표로 늦게 끝난 옛 계산을 버리고, KST 날짜가 바뀌면 다시 계산한다', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
-    assert.match(src, /gen === boardGen && send\(\{ type: 'board', board \}\)/);
-    assert.match(src, /kstToday\(Date\.now\(\)\) !== boardDay\) pushBoard\(\)/);
-    assert.match(src, /clearInterval\(boardDayTimer\)/);
+    const s = src('../apps/desktop/src/shell-app.ts');
+    assert.match(s, /gen === boardGen && send\(\{ type: 'board', board \}\)/);
+    assert.match(s, /kstToday\(Date\.now\(\)\) !== boardDay\) pushBoard\(\)/);
+    assert.match(s, /clearInterval\(boardDayTimer\)/);
   });
 
   it('main: 문서함을 읽지 못하면 판을 보내지 않고(지난 판 유지) 날짜 타이머가 다시 계산한다', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
-    const i = src.indexOf('const boardNow = async');
-    const body = src.slice(i, src.indexOf('return buildBoard(', i));
+    const s = src('../apps/desktop/src/shell-app.ts');
+    const i = s.indexOf('const boardNow = async');
+    const body = s.slice(i, s.indexOf('buildBoard(', i));
     assert.ok(!body.includes('store.docs'), '실패를 목업 서류로 덮지 않는다');
     assert.match(body, /catch\(\(e: unknown\) => \{\s*boardDay = '';\s*throw e;/);
-    assert.ok(body.indexOf("boardDay = today") > body.indexOf('await listDocs()'), '성공한 뒤에만 날짜를 적는다');
+    assert.ok(body.indexOf('boardDay = today') > body.indexOf('await listDocs()'), '성공한 뒤에만 날짜를 적는다');
   });
 
-  it('렌더러 판 코드에는 승인·실행 시작 호출이 없다', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/static/shell/shell.js'), 'utf8');
-    const i = src.indexOf('function renderToday()');
-    const body = src.slice(i, src.indexOf('// ---- 작업 패널 ----', i));
+  it('렌더러 알림함 코드에는 승인·실행 시작 호출이 없다', () => {
+    const s = src('../apps/desktop/static/shell/shell.js');
+    const i = s.indexOf('function boardPanel()');
+    const body = s.slice(i, s.indexOf('\n}\n', s.indexOf('async function boardGo(', i)));
+    assert.ok(body.includes("call('board.again'"), body.slice(0, 200));
     for (const bad of ["call('run.prepare'", 'sx-btn-approve', '승인하고 발급', "call('request.send'"]) assert.ok(!body.includes(bad), bad);
   });
 });
@@ -227,14 +173,6 @@ describe('M4-2 3부: InDoubt·핸드오프 화면(08 §11, D03 HandedOff)', () =
     assert.ok(i >= 0, start);
     return src.slice(i, src.indexOf(end, i + start.length));
   };
-
-  it('판: 발급됐는지 모르는 실행은 "발급 여부 확인 필요" 줄(확인 필요 건수에 들어간다)', () => {
-    const b = buildBoard(base({ runs: [{ id: 'r1', status: 'attention', who: 'B상사', inDoubt: true }, { id: 'r2', status: 'attention', who: 'C테크' }] }));
-    const rows = b.cards.flatMap((c) => c.items);
-    assert.equal(rows.find((x) => x.id.endsWith('r1'))?.detail, '발급 여부 확인 필요');
-    assert.equal(rows.find((x) => x.id.endsWith('r2'))?.detail, '확인 필요');
-    assert.equal(b.counts.attention, 2);
-  });
 
   it('InDoubt 카드·확인 중 카드에는 다시 발급하는 길이 없다(준비·지난번과 같게·다시 발급·승인 없음)', () => {
     const src = views();

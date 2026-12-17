@@ -1,28 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { bankBoardCards } from '../apps/desktop/src/bank-host.ts';
+import { bankBoardItems } from '../apps/desktop/src/bank-host.ts';
 import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 
-describe('판 카드', () => {
-  const base = { today: '2026-11-12', latestDay: '2026-11-11', stale: false, hasAccounts: true, unpaidCount: 3, overdueCount: 2, overdueTotal: 4_400_000, oldestOverdue: { cpName: 'A상사', writtenOn: '2026-10-05', daysOver: 8 }, reviewCount: 1 };
-  it('받을 돈 카드 하나에 기한 지남(가장 오래된 곳)과 맞춰 볼 입금, 누르면 그 거르기로 연다', () => {
-    const c = bankBoardCards(base);
-    assert.deepEqual(c.map((x) => x.kind), ['unpaid']);
-    assert.deepEqual(c[0]!.items.map((x) => x.label), ['기한 지난 받을 돈 2건, 440만원', '맞춰 볼 입금 1건']);
-    assert.equal(c[0]!.items[0]!.label, '기한 지난 받을 돈 2건, 440만원');
-    assert.equal(c[0]!.items[0]!.detail, '가장 오래된 곳 A상사, 8일 지남');
-    assert.equal(c[0]!.items[0]!.tone, 'late');
-    assert.deepEqual(c[0]!.items[0]!.target, { to: 'view', view: 'bank', filter: 'overdue' });
-    assert.deepEqual(c[0]!.items[1]!.target, { to: 'view', view: 'bank', filter: 'review' });
-    assert.deepEqual(bankBoardCards({ ...base, unpaidCount: 0 })[0]!.items.map((x) => x.id), ['bank-review']);
+describe('알림함 받을 돈·입금 확인', () => {
+  const base = { latestDay: '2026-11-11', stale: false, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, reviewCount: 1 };
+  it('기한 지난 돈은 받을 돈(빨강), 못 맞춘 입금은 입금 확인, 누르면 받을 돈 화면의 그 거르기', () => {
+    const items = bankBoardItems(base);
+    assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail, x.tone]), [
+      ['recv', '받을 돈', '기한이 지난 돈이 440만원 있어요.', 'late'],
+      ['deposit', '입금 확인', '누가 보냈는지 모르는 입금이 1건 있어요.', null],
+    ]);
+    assert.deepEqual(items.map((x) => x.target), [{ to: 'view', view: 'bank', filter: 'overdue' }, { to: 'view', view: 'bank', filter: 'review' }]);
   });
-  it('거래내역이 오래되면 금액 대신 "오래됐어요", 없으면 카드 없음', () => {
-    assert.equal(bankBoardCards({ ...base, stale: true }).at(0)!.items[0]!.label, '거래내역이 오래됐어요');
-    const none = bankBoardCards({ ...base, latestDay: null, stale: true }).at(0)!.items[0]!;
-    assert.equal(none.label, '받을 돈 3건, 입금 확인 전');
-    assert.equal(none.detail, '거래내역을 아직 올리지 않았어요');
-    assert.doesNotMatch(none.detail + bankBoardCards({ ...base, stale: true }).at(0)!.items[0]!.detail, /\[/);
-    assert.deepEqual(bankBoardCards({ ...base, unpaidCount: 0, reviewCount: 0 }), []);
+  it('거래내역이 7일 넘게 멈춰 맞춰 보지 못한 돈이 있을 때만 "오래됐어요", 내역을 올린 적 없거나 할 일이 없으면 알림 없음', () => {
+    assert.deepEqual(bankBoardItems({ ...base, stale: true, unconfirmedCount: 2, overdueCount: 0, reviewCount: 0 }).map((x) => [x.id, x.kind, x.detail]), [['bank-stale', 'recv', '거래내역이 오래됐어요. 새로 받아 주세요.']]);
+    assert.deepEqual(bankBoardItems({ ...base, stale: true, unconfirmedCount: 0, overdueCount: 0, reviewCount: 0 }), []);
+    assert.deepEqual(bankBoardItems({ ...base, latestDay: null, stale: true, unconfirmedCount: 3, overdueCount: 0, reviewCount: 0 }), []);
   });
 });
 
