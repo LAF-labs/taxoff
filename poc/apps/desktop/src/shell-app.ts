@@ -52,6 +52,7 @@ import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, ove
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
+import { WebBrowser, type WebNav } from './web-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
@@ -497,11 +498,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let browserShown = false;
   let browserWant: number | null = null;
   let panelKind: PanelKind = 'other';
-  const browserWidth = (): number => {
-    if (!embedded || !browserAvailable || win.isDestroyed()) return SHELL.panel;
-    return browserPanelWidth(win.getContentSize()[0]!, browserWant, browserShown, bar.active);
+  const browserWidth = (): number => (win.isDestroyed() ? SHELL.panel : browserPanelWidth(win.getContentSize()[0]!, browserWant, browserShown, bar.active));
+  const panelNow = (): number => {
+    if (panelKind === 'web' || (panelKind === 'run' && embedded && browserAvailable)) return browserWidth();
+    return panelKind === 'inbox' ? SHELL.inbox : SHELL.panel;
   };
-  const panelNow = (): number => (panelKind === 'browser' ? browserWidth() : panelKind === 'inbox' ? SHELL.inbox : SHELL.panel);
   let phoneIssue: PhoneIssue | null = null;
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
@@ -545,6 +546,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
   win.once('closed', () => eb?.closeAll('window'));
+  const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
+  win.once('closed', () => web.closeAll());
   if (eb) {
     win.on('hide', () => log.event('main.window_hide', { visible: win.isVisible(), minimized: win.isMinimized() }));
     win.on('show', () => log.event('main.window_show', { visible: win.isVisible(), minimized: win.isMinimized() }));
@@ -1052,21 +1055,21 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinWant = w;
     showPinWindow();
   };
-  const placeBrowser = (r: { x: number; y: number; width: number; height: number } | null) => {
-    if (!eb) return;
-    if (!r || !browserAvailable || win.isDestroyed()) return eb.setSlot(null);
+  const inPanel = (r: { x: number; y: number; width: number; height: number } | null) => {
+    if (!r || win.isDestroyed()) return null;
     const [cw, ch] = win.getContentSize() as [number, number];
     const left = cw - panelNow();
     const x = Math.max(left, Math.round(r.x));
     const y = Math.max(SHELL.titlebar, Math.round(r.y));
     const right = Math.min(cw, Math.round(r.x + r.width));
     const bottom = Math.min(ch, Math.round(r.y + r.height));
-    eb.setSlot(right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null);
+    return right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null;
   };
   const applySurfaces = () => {
     const s = nativeSurfaces(lockHost.locked, surface);
     bar.setAway(!s.approvalBar);
-    placeBrowser(s.hometax);
+    eb?.setSlot(browserAvailable ? inPanel(s.run) : null);
+    web.setSlot(inPanel(s.web));
     pinCells = s.pinCells;
     placePin();
     showPinWindow();
@@ -2304,10 +2307,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setPanelKind = (kind: PanelKind) => {
     if (panelKind === kind) return;
     panelKind = kind;
-    if (embedded) bar.layoutChanged();
+    bar.layoutChanged();
   };
   const resizeBrowser = (width: number) => {
-    if (!embedded || !browserAvailable) return { width: browserWidth() };
     browserWant = Math.round(width);
     browserShown = false;
     sendBrowserState();
@@ -2796,6 +2798,15 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return toggleBrowser(p.show === true);
     },
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
+    'web.state': () => web.state(),
+    'web.open': () => web.open(null),
+    'web.go': (p) => {
+      needGesture(3_000);
+      return web.go(String(p.id), String(p.input));
+    },
+    'web.nav': (p) => web.nav(String(p.id), p.to as WebNav),
+    'web.select': (p) => web.select(String(p.id)),
+    'web.close': (p) => web.close(String(p.id)),
     'browser.resize': (p) => resizeBrowser(Number(p.width)),
     'shell.surface': (p) => {
       surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin), secret: secretSlotOf(p.secret), panel: p.panel };
@@ -3013,6 +3024,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       phoneLink = null;
       syncAwake();
       const v = afterAccount(await account.signOut());
+      await web.reset();
       pushBoard();
       return v;
     },
@@ -3159,6 +3171,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       deviceMgr = null;
       syncAwake();
       const v = afterAccount(await account.signOut());
+      await web.reset();
       pushBoard();
       return v;
     },
