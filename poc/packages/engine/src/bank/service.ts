@@ -5,7 +5,7 @@ import {
   AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
-import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
+import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
@@ -587,6 +587,7 @@ export class BankService {
     let started = 0;
     for (const a of this.repo.accounts(pid)) {
       if (a.linkState === 'file_only' || !a.linkProvider || !this.sources.has(a.linkProvider)) continue;
+      if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
       this.refresh({ profileId: pid, accountId: a.id, unattended: true, firstOpen: p.firstOpen === true });
       started++;
     }
@@ -648,7 +649,7 @@ export class BankService {
     }
     await this.serial(() => {
       const a = this.repo.account(accountId);
-      if (!a || a.linkState === 'file_only' || job.code === 'source.too_soon' || job.code === 'source.daily_limit' || job.code === 'source.not_remembered') return;
+      if (!a || a.linkState === 'file_only' || (job.code !== null && !SOURCE_NEEDS_USER.has(job.code))) return;
       this.repo.setLink(accountId, job.code ? { state: 'auto_error', provider: src.provider, error: job.code } : { state: 'auto_connected', provider: src.provider }, this.at());
     }).catch(() => {});
     this.opts.log?.('bank.refresh_end', { unattended, provider: src.provider, code: job.code ?? 'ok', rows: job.result?.rows ?? 0, newCount: job.result?.newCount ?? 0 });

@@ -47,6 +47,7 @@ export type CodefFailure =
   | 'identity_required'
   | 'withdraw_account_required'
   | 'not_remembered'
+  | 'vault_locked'
   | 'banking_kind'
   | 'not_enrolled'
   | 'bank_error'
