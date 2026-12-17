@@ -67,13 +67,18 @@ export class PlaywrightActuator implements Actuator {
     this.lastClick = null;
     const h = this.i.reader.handle(t.el);
     if (!h) return { ok: false, code: 'step.selector_miss' };
+    try {
+      await h.click({ timeout: this.timeoutMs, trial: true });
+    } catch (e) {
+      return this.fail('click', e, t.el);
+    }
     const before = this.navCount();
     try {
       await h.click({ timeout: this.timeoutMs });
     } catch (e) {
-      return this.fail('click', e, t.el);
+      return dispatched(await this.fail('click', e, t.el));
     }
-    return this.settle(this.navCount() !== before);
+    return dispatched(await this.settle(this.navCount() !== before));
   }
 
   async clickByBox(t: Resolved): Promise<ActResult> {
@@ -355,6 +360,10 @@ async function pageState(page: Page): Promise<ActuatorWhy> {
   }));
   const late = new Promise<ActuatorWhy>((r) => setTimeout(() => r({ probe: 'timeout' }), 2000));
   return Promise.race([probe, late]).catch(() => ({ probe: 'error' }));
+}
+
+function dispatched(r: ActResult): ActResult {
+  return r.ok ? r : { ...r, dispatched: true };
 }
 
 function fail(e: unknown): ActResult {

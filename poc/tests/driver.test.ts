@@ -255,6 +255,21 @@ describe('Playwright 드라이버(금고 중계 + Chrome)', () => {
     assert.equal(await run.page.evaluate(() => fetch('/issue', { method: 'POST', body: 'x' }).then((r) => r.status)), 200);
   });
 
+  it('클릭 결과: 누른 뒤 뜬 차단 화면은 dispatched를 달고, 그 뒤 누르기 전 걸쇠는 달지 않는다', async () => {
+    const s = await setup();
+    try {
+      await s.raw.goto(`${fx.origin}/form`);
+      await run.page.evaluate(() => document.getElementById('go')!.setAttribute('href', '/limited'));
+      const r = await s.act.click(await s.res('f.go'));
+      assert.ok(s.enforcer.halted, 'halted');
+      assert.deepEqual(r, { ok: false, code: s.enforcer.halted, dispatched: true });
+      await s.raw.goto(`${fx.origin}/form`);
+      assert.deepEqual(await s.act.click(await s.res('f.alert')), { ok: false, code: s.enforcer.halted });
+    } finally {
+      await s.wiring.dispose();
+    }
+  });
+
   it('응답 배선: 포털 문서 429는 집행기 HTTP 규칙으로 걸쇠', async () => {
     const s = await setup();
     try {
