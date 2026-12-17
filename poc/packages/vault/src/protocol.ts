@@ -132,11 +132,12 @@ export const CODEF_REQ_ID_RE = /^[0-9a-f]{32}$/;
 export const CODEF_SEAL_TTL_MS = 180_000;
 
 /**
- * `codef.seal{certId, publicKey, scope, mode}` (engine). mode: 'ask'면 금고 창을 연다, 'stored'면 기억해 둔 비밀번호만 쓴다(없으면 missing).
- * publicKey는 게이트웨이가 준 CODEF RSA 공개키(base64 DER SPKI).
+ * `codef.seal{certId, env, publicKey, scope, mode}` (engine). mode: 'ask'면 금고 창을 연다, 'stored'면 기억해 둔 비밀번호만 쓴다(없으면 missing).
+ * env·publicKey는 게이트웨이가 준 CODEF 환경과 RSA 공개키(base64 DER SPKI). 출시 판 고정 값(CODEF_PIN)과 다르면 pin_mismatch.
  */
 export interface CodefSealParams {
   certId: string;
+  env: string;
   publicKey: string;
   scope: ProfileScope;
   mode: 'ask' | 'stored' | 'auto';
@@ -145,7 +146,7 @@ export interface CodefSealParams {
 /** 성공이면 CODEF 계정 등록 accountList 원소에 그대로 넣을 base64 세 칸. 실패 사유는 값 없이 */
 export type CodefSealResult =
   | { ok: true; derFile: string; keyFile: string; password: string; remembered: boolean }
-  | { ok: false; reason: 'cancelled' | 'timeout' | 'busy' | 'not_found' | 'no_key' | 'unreadable' | 'bad_public_key' | 'missing' | 'vault_locked' };
+  | { ok: false; reason: 'cancelled' | 'timeout' | 'busy' | 'not_found' | 'no_key' | 'unreadable' | 'bad_public_key' | 'pin_mismatch' | 'missing' | 'vault_locked' };
 
 /** secret.provide(oneshot) 인자. kind·scope는 생략하거나 결속값과 같아야 한다. */
 export interface SecretProvideParams {

@@ -4,6 +4,7 @@ import { CODEF_SEAL_TTL_MS, isProfileScope, type CodefSealParams, type CodefSeal
 import type { CodefPasswordStore } from './keychain/codef.ts';
 import { CODEF_PASSWORD_MAX_BYTES } from './keychain/codef.ts';
 import type { NpkiPairRead } from './npki-scan.ts';
+import type { CodefPin } from './codef-pin.ts';
 
 const CERT_ID_RE = /^[0-9a-f]{16}$/;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -18,6 +19,7 @@ interface Pending {
 
 export interface CodefSealerOptions {
   log: EventLog;
+  pin: CodefPin | null;
   store: CodefPasswordStore;
   readPair: (certId: string) => Promise<NpkiPairRead>;
   askWindow: (data: { mode: 'codef'; reqId: string; scope: ProfileScope; field?: 'account' }) => void;
@@ -77,8 +79,10 @@ export class CodefSealer {
   async seal(params: CodefSealParams): Promise<CodefSealResult> {
     const { certId, scope, mode } = params;
     if (typeof certId !== 'string' || !CERT_ID_RE.test(certId) || !isProfileScope(scope) || !['ask', 'stored', 'auto'].includes(mode)) throw new Error('bad_params');
-    const key = codefPublicKey(params.publicKey);
-    if (!key) return this.refuse('bad_public_key');
+    const given = codefPublicKey(params.publicKey);
+    if (!given) return this.refuse('bad_public_key');
+    const key = this.o.pin ? codefPublicKey(this.o.pin.publicKey) : null;
+    if (!key || params.env !== this.o.pin?.env || !key.equals(given)) return this.refuse('pin_mismatch');
     if (params.field === 'account') return this.sealAccount(certId, scope, mode, key);
     const pair = await this.o.readPair(certId);
     if (!pair.ok) return this.refuse(pair.reason === 'not_found' || pair.reason === 'no_key' ? pair.reason : 'unreadable');

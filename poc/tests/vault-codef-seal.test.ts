@@ -7,10 +7,11 @@ import { describe, it } from 'node:test';
 import { MessageChannel } from 'node:worker_threads';
 import { VaultClient } from '@sax/engine';
 import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
-import { MemoryKeyStore, nodeNpkiFs, RPC_BY_PORT, Vault, codefPublicKey, scanNpki, type CodefSealResult, type NpkiFs } from '@sax/vault';
+import { CODEF_PIN, MemoryKeyStore, nodeNpkiFs, RPC_BY_PORT, Vault, codefPublicKey, scanNpki, type CodefPin, type CodefSealResult, type NpkiFs } from '@sax/vault';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PUB_B64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+const OTHER_B64 = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 const PASSWORD = 'fake-cert-pw-1234!';
 
 async function tree() {
@@ -34,11 +35,11 @@ function auditFs() {
   return { fs: f, opened };
 }
 
-async function stack() {
+async function stack(pin: CodefPin | null | 'release' = { env: 'demo', publicKey: PUB_B64 }) {
   const t = await tree();
   const audit = auditFs();
   const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sax-codef-app-'));
-  const vault = new Vault({ paths: appPaths(appRoot), log: new FileEventLog(null, 'vault'), keyStore: new MemoryKeyStore(), npki: { roots: [{ kind: 'preferences', dir: t.root }], fs: audit.fs }, secretTtlMs: 2_000 });
+  const vault = new Vault({ paths: appPaths(appRoot), log: new FileEventLog(null, 'vault'), keyStore: new MemoryKeyStore(), npki: { roots: [{ kind: 'preferences', dir: t.root }], fs: audit.fs }, secretTtlMs: 2_000, ...(pin === 'release' ? {} : { codefPin: pin }) });
   const eng = new MessageChannel();
   const ctl = new MessageChannel();
   vault.attachPort('engine', wrapPort(eng.port1, 'node'));
@@ -80,7 +81,7 @@ describe('금고 codef.seal', () => {
     const s = await stack();
     try {
       const certId = s.idOf(s.t.a.dir);
-      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'ask' });
+      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask' });
       await waitNeed(s.needs, 1);
       const need = s.needs[0]!;
       assert.equal(need.mode, 'codef');
@@ -107,7 +108,7 @@ describe('금고 codef.seal', () => {
     const s = await stack();
     try {
       const certId = s.idOf(s.t.a.dir);
-      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'ask', field: 'account' });
+      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask', field: 'account' });
       await waitNeed(s.needs, 1);
       const need = s.needs[0]!;
       assert.equal(need.field, 'account');
@@ -130,35 +131,53 @@ describe('금고 codef.seal', () => {
     try {
       const certId = s.idOf(s.t.b.dir);
       await s.control.rpc('session.idle', { idleSec: 0 });
-      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'auto' });
+      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'auto' });
       await waitNeed(s.needs, 1);
       await s.windowProvide({ mode: 'codef', reqId: s.needs[0]!.reqId, scope: 'business' }, PASSWORD, true);
       assert.equal(((await p) as { remembered: boolean }).remembered, true);
-      const again = await s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'auto' });
+      const again = await s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'auto' });
       assert.equal(s.needs.length, 1, '창을 다시 열지 않는다');
       assert.ok(again.ok && privateDecrypt({ key: privateKey, padding: cc.RSA_PKCS1_PADDING }, Buffer.from(again.password, 'base64')).toString() === PASSWORD);
       assert.deepEqual(await s.engine.rpc('codef.forget', { certId, scope: 'business' }), { removed: true });
-      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'stored' }), { ok: false, reason: 'missing' });
+      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'stored' }), { ok: false, reason: 'missing' });
     } finally {
       s.close();
     }
   });
 
-  it('창이 닫히면 cancelled, 없는 인증서는 창 없이 not_found, 이상한 공개키는 bad_public_key', async () => {
+  it('창이 닫히면 cancelled, 없는 인증서는 창 없이 not_found, 이상한 공개키는 bad_public_key, 고정 값과 다른 키·환경은 창 없이 pin_mismatch', async () => {
     const s = await stack();
     try {
       const certId = s.idOf(s.t.a.dir);
-      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'ask' });
+      const p = s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask' });
       await waitNeed(s.needs, 1);
       await s.control.rpc('codef.windowClosed', { reqId: s.needs[0]!.reqId });
       assert.deepEqual(await p, { ok: false, reason: 'cancelled' });
-      assert.deepEqual(await s.engine.rpc('codef.seal', { certId: '0'.repeat(16), publicKey: PUB_B64, scope: 'business', mode: 'ask' }), { ok: false, reason: 'not_found' });
-      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, publicKey: 'AAAA', scope: 'business', mode: 'ask' }), { ok: false, reason: 'bad_public_key' });
+      assert.deepEqual(await s.engine.rpc('codef.seal', { certId: '0'.repeat(16), env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask' }), { ok: false, reason: 'not_found' });
+      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'demo', publicKey: 'AAAA', scope: 'business', mode: 'ask' }), { ok: false, reason: 'bad_public_key' });
+      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'demo', publicKey: OTHER_B64, scope: 'business', mode: 'ask' }), { ok: false, reason: 'pin_mismatch' });
+      assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'prod', publicKey: PUB_B64, scope: 'business', mode: 'ask' }), { ok: false, reason: 'pin_mismatch' });
       assert.equal(s.needs.length, 1);
-      const late = s.engine.rpc<CodefSealResult>('codef.seal', { certId, publicKey: PUB_B64, scope: 'business', mode: 'ask' });
+      const late = s.engine.rpc<CodefSealResult>('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask' });
       assert.deepEqual(await late, { ok: false, reason: 'timeout' });
     } finally {
       s.close();
     }
+  });
+
+  it('출시 판 고정 키가 아닌 공개키로는 감싸지 않는다(고정 값이 없으면 모두 거부)', async () => {
+    for (const pin of ['release', null] as const) {
+      const s = await stack(pin);
+      try {
+        const certId = s.idOf(s.t.a.dir);
+        assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask' }), { ok: false, reason: 'pin_mismatch' });
+        assert.deepEqual(await s.engine.rpc('codef.seal', { certId, env: 'demo', publicKey: PUB_B64, scope: 'business', mode: 'ask', field: 'account' }), { ok: false, reason: 'pin_mismatch' });
+        assert.equal(s.needs.length, 0);
+        assert.deepEqual(s.audit.opened, []);
+      } finally {
+        s.close();
+      }
+    }
+    assert.ok(CODEF_PIN && codefPublicKey(CODEF_PIN.publicKey));
   });
 });

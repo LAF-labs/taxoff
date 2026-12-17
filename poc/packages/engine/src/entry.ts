@@ -48,7 +48,7 @@ import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
 import { bankServicePort, CODEF_COMMANDS, CodefClient, CodefError, codefFailResult, CodefLink, codefTxnSource, settingsCodefStore, vaultCodefSeal } from './codef/index.ts';
-import { CODEF_PIN } from './codef/pin.ts';
+import { CODEF_PIN } from '@sax/vault/codef-pin';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';

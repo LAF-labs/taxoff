@@ -17,6 +17,7 @@ import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
 import { readNpkiLoginPair, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
 import { CodefSealer } from './codef-seal.ts';
+import { CODEF_PIN, type CodefPin } from './codef-pin.ts';
 import { CommitGuard } from './relay/commit-guard.ts';
 import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
@@ -114,6 +115,7 @@ export interface VaultOptions {
   commitArmTtlMs?: number;
   human?: HumanSecretVault;
   npki?: { roots?: NpkiRoot[]; fs?: NpkiFs };
+  codefPin?: CodefPin | null;
   pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number };
 }
 
@@ -194,6 +196,7 @@ export class Vault {
     this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
     this.codef = new CodefSealer({
       log: opts.log,
+      pin: opts.codefPin === undefined ? CODEF_PIN : opts.codefPin,
       store: this.human.codef,
       readPair: (certId) => readNpkiLoginPair(certId, { roots: this.opts.npki?.roots, fs: this.opts.npki?.fs }),
       askWindow: (data) => this.emit(['control'], 'secret.needed', data),
