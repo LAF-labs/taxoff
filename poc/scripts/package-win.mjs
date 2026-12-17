@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { readiness as judgeReadiness, readWinReport } from './release-readiness.mjs';
-import { CODEF_PIN } from '../packages/engine/src/codef/pin.ts';
+import { CODEF_PIN } from '../packages/vault/src/codef-pin.ts';
 
 const POC = path.resolve(import.meta.dirname, '..');
 const DESKTOP = path.join(POC, 'apps/desktop');

@@ -82,11 +82,20 @@ export function hardenApp(app: App, allowSchemes: readonly string[]): void {
   });
 }
 
-export function hardenSession(ses: Session): void {
+export function confineNavigation(wc: WebContents, allowed: (url: string) => boolean): void {
+  const stop = (ev: { url: string; preventDefault(): void }) => {
+    if (!allowed(ev.url)) ev.preventDefault();
+  };
+  wc.on('will-navigate', stop);
+  wc.on('will-redirect', stop);
+  wc.on('will-frame-navigate', stop);
+}
+
+export function hardenSession(ses: Session, o: { downloads?: boolean } = {}): void {
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
-  ses.on('will-download', (e) => e.preventDefault());
+  if (!o.downloads) ses.on('will-download', (e) => e.preventDefault());
   ses.setSpellCheckerEnabled(false);
 }
 

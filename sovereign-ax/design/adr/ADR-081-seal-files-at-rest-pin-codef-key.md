@@ -37,8 +37,9 @@ Node의 작은 Buffer는 공유 풀(64KB)의 조각이다. 엔진(utilityProcess
 
 ### 5. CODEF 공개키 고정
 
-- `packages/engine/src/codef/pin.ts`의 `CODEF_PIN`(환경, 공개키)이 출시 판이 믿는 값이다. 운영 게이트웨이의 `CODEF_ENV`, `CODEF_PUBLIC_KEY`와 같다.
+- `packages/vault/src/codef-pin.ts`의 `CODEF_PIN`(환경, 공개키)이 출시 판이 믿는 값이다. 운영 게이트웨이의 `CODEF_ENV`, `CODEF_PUBLIC_KEY`와 같다. 엔진은 `@sax/vault/codef-pin`에서 같은 값을 읽는다.
 - 토큰 응답의 환경이나 공개키(공백 무시)가 다르면 `bad_response`로 멈추고 금고에 봉인을 맡기지 않는다. 엔진 로그에 `pin_mismatch`를 남긴다.
+- 금고도 따로 확인한다(2026-12-17). `codef.seal`은 엔진이 준 환경과 공개키가 고정 값과 같을 때만 고정 키로 인증서 비밀번호를 감싼다. 다르거나 고정 값이 없으면 창을 열지 않고 인증서 파일도 읽지 않은 채 `pin_mismatch`로 거절한다. 엔진이 제 키를 건네 비밀번호를 받아 내는 길을 막는다.
 - 비어 있으면(`null`) 게이트웨이를 부르지 않고 `codef_off`다. 출시 확인이 빈 값을 막는다: Mac은 `release-mac.sh`의 report.json `codefPinned`, Windows는 `codef_key_unpinned`.
 - 공개키나 환경을 바꾸면 그 값을 넣은 PC가 나올 때까지 계좌 자동조회가 멈춘다(게이트웨이 ENV.md).
 

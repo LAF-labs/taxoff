@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { session, WebContentsView, type BaseWindow, type Rectangle, type Session, type WebContents } from 'electron';
 import type { EventLog } from '@sax/platform';
-import { assertWebPrefs, NAV_EXEMPT_SESSIONS } from './harden.ts';
+import { assertWebPrefs, confineNavigation, hardenSession, NAV_EXEMPT_SESSIONS } from './harden.ts';
 import { chromeLikeUserAgent } from './embedded-browser.ts';
 
 export const WEB_PARTITION = 'sax-web';
@@ -85,12 +85,9 @@ export class WebBrowser {
   constructor(o: { win: BaseWindow; log: EventLog; changed: (s: WebState) => void }) {
     this.o = o;
     this.ses = session.fromPartition(WEB_PARTITION);
+    hardenSession(this.ses, { downloads: true });
     NAV_EXEMPT_SESSIONS.add(this.ses);
     this.ses.setUserAgent(chromeLikeUserAgent(), 'ko-KR,ko,en-US,en');
-    this.ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
-    this.ses.setPermissionCheckHandler(() => false);
-    this.ses.setDevicePermissionHandler(() => false);
-    this.ses.setSpellCheckerEnabled(false);
     this.blank();
   }
 
@@ -219,14 +216,7 @@ export class WebBrowser {
   }
 
   private policy(t: Tab, wc: WebContents): void {
-    const guard = (e: { url: string; preventDefault(): void }) => {
-      if (PAGE_SCHEME.test(e.url)) return;
-      e.preventDefault();
-      this.o.log.event('main.web_nav_blocked', { scheme: e.url.split(':')[0]!.slice(0, 20) });
-    };
-    wc.on('will-navigate', guard);
-    wc.on('will-frame-navigate', guard);
-    wc.on('will-redirect', guard);
+    confineNavigation(wc, (url) => PAGE_SCHEME.test(url));
     wc.on('will-attach-webview', (e) => e.preventDefault());
     wc.on('before-input-event', (_e, i) => {
       if (i.type === 'keyDown') t.inputAt = Date.now();

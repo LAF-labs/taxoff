@@ -35,6 +35,9 @@
     },
     {
       "path": "../redaction"
+    },
+    {
+      "path": "../vault"
     }
   ]
 }
