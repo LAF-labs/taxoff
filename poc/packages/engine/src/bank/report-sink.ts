@@ -1,6 +1,6 @@
 import type { ReportSink, ReportSinkItem } from '../core/report-steps.ts';
 
-/** 받기를 누가 시작했나(hometax_syncs.trigger). unlock = 사람이 앱을 연 뒤 자동, run = 발급 실행이 끝난 뒤, human = [최신화]. */
+/** 받기를 누가 시작했나(hometax_syncs.trigger). unlock = 사람이 앱을 연 뒤 자동, run = 결과를 모르는 지난 발급을 정리하려고 매출 목록 구간만 읽음, human = [최신화]. */
 export type SyncTrigger = 'unlock' | 'run' | 'human';
 
 export interface ReportSinkPorts {

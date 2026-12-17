@@ -1,5 +1,5 @@
 import { btn, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
-import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, secretInput, textInput } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput, vaultSecret } from './fields.js';
 import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
 const SCREENS = ['talk', 'money', 'docs', 'terms', 'biz', 'confirm', 'cert', 'cps', 'phone', 'ready'];
@@ -341,12 +341,12 @@ const SCREEN = {
         .catch(() => {});
     const picked = o.certs.find((c) => c.id === u.pick);
     const f = act.find();
-    if (find) u.pw ??= secretInput({ label: '공동인증서 비밀번호', 'data-onb-find-pw': '' });
+    if (find) {
+      u.pw ??= vaultSecret({ 'data-onb-find-pw': '' });
+      u.pw.dataset.vaultSlot = f.reqId ?? 'store';
+    }
     const look = () => {
-      if (!picked) return;
-      const value = u.pw.value;
-      u.pw.value = '';
-      act.findStart(picked.id, value);
+      if (picked) act.findStart(picked.id);
     };
     const go = find ? look : () => (picked ? reply('cert', { certId: picked.id }) : reply('simple'));
     const keep = o.redo === 'auth' && o.redoPrev;
@@ -385,8 +385,9 @@ const SCREEN = {
     const reply = replyWith(o, u, act);
     const c = act.cps();
     const cert = o.auth !== 'simple';
-    const askPw = cert && !c.remembered;
-    u.pw ??= secretInput({ label: '공동인증서 비밀번호', 'data-onb-cps-pw': '' });
+    const askPw = cert && (!c.remembered || !!c.reqId);
+    u.pw ??= vaultSecret({ 'data-onb-cps-pw': '' });
+    u.pw.dataset.vaultSlot = c.reqId ?? 'store';
     const shown = c.names.slice(0, 4);
     const list = (rows) => mcard('is-roomy onb-cps-card', hd('cps', '거래처'), h('div', { class: 'onb-cps-rows' }, ...rows));
     const row = (name) => h('div', { class: 'onb-cps-row' }, h('span', { class: 'onb-cps-ini' }, name.slice(0, 1)), h('span', {}, name));
@@ -407,11 +408,7 @@ const SCREEN = {
         left: [title('홈택스에서', '거래처를 가져오고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('넘어가기', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' }))],
         right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
       };
-    const go = () => {
-      const value = askPw ? u.pw.value : null;
-      if (value) u.pw.value = '';
-      act.cpsStart(value);
-    };
+    const go = () => act.cpsStart(askPw);
     return {
       left: [
         title('홈택스에 등록한 거래처를', '가져올까요?'),

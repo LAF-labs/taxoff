@@ -61,7 +61,6 @@ async function start(): Promise<Env> {
     scopeKey: randomBytes(32),
     models: { decide: 'model-decide', respond: 'model-respond' },
     nts: new MockNtsSource(),
-    suspender: { suspend: async (id) => void (await s.svc.autoSuspend(id)) },
     now: s.clock.now,
     sleep: async () => undefined,
   });

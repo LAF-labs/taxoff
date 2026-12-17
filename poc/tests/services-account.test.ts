@@ -198,6 +198,54 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   });
 });
 
+describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 결정 8 개정 2026-12-17)', () => {
+  let e: Env;
+  beforeEach(async () => (e = await start()));
+  afterEach(() => e.server.close());
+  const install = () => randomBytes(32).toString('base64');
+  const code = (c: string) => (err: unknown) => (err as { code?: string }).code === c;
+
+  it('같은 이름이라도 다른 설치는 다른 계정, 같은 설치는 같은 계정, 설치 비밀이 없는 옛 앱은 이름만으로 만든 따로 계정', async () => {
+    const t1 = install();
+    const a = await passLogin(e, 'kim', t1);
+    assert.equal((await passLogin(e, 'kim', t1)).accountId, a.accountId);
+    const b = await passLogin(e, 'kim', install());
+    assert.notEqual(b.accountId, a.accountId);
+    const old = await passLogin(e, 'kim');
+    assert.ok(![a.accountId, b.accountId].includes(old.accountId));
+    assert.equal((await passLogin(e, 'kim')).accountId, old.accountId);
+  });
+
+  it('이름만으로 만든 옛 계정: 그 PC가 설치를 맡기기 전에는 이름으로, 맡긴 뒤에는 맡긴 설치로만 들어오고 끊은 PC도 그대로다', async () => {
+    const l = await passLogin(e, 'lee');
+    const pc = await desktop(e, l.session);
+    const mine = install();
+    const other = install();
+    assert.equal((await passLogin(e, 'lee', other)).accountId, l.accountId, '아직 맡긴 설치가 없으면 예전처럼 이름으로 들어온다');
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp: randomBytes(32).toString('base64'), tag: mine })).status, 204);
+    assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId);
+    const stranger = await passLogin(e, 'lee', other);
+    assert.notEqual(stranger.accountId, l.accountId, '이름만 아는 다른 설치는 제 새 계정으로 간다');
+    e.events.length = 0;
+    await assert.rejects(passLogin(e, 'lee'), code('account.unauthorized'));
+    assert.deepEqual(e.events, ['account.pass_verified', 'account.pass_install_missing']);
+    await e.db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [pc.d.id]);
+    assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId, '이 PC 연결을 끊고 다시 로그인해도 같은 계정');
+    assert.equal((await passLogin(e, 'lee', other)).accountId, stranger.accountId);
+  });
+
+  it('시작과 조각 맡기기의 설치 비밀은 32바이트 base64만 받는다(옛 앱의 빈 몸도 받는다)', async () => {
+    assert.equal((await e.req('POST', '/v1/pass/start', { body: {} })).status, 200);
+    assert.equal((await e.req('POST', '/v1/pass/start', { body: { tag: install() } })).status, 200);
+    for (const tag of ['x', 'A'.repeat(44), 1]) assert.equal((await e.req('POST', '/v1/pass/start', { body: { tag } })).json.error, 'request.param_rejected', String(tag));
+    const { session } = await passLogin(e, 'park', install());
+    const pc = await desktop(e, session);
+    const sp = randomBytes(32).toString('base64');
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp })).status, 204);
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp, tag: 'x' })).json.error, 'request.param_rejected');
+  });
+});
+
 describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));
@@ -596,20 +644,13 @@ describe('M4-5 계정: 내부 API·로그·저장 컬럼(D09 §1.1)', () => {
     const s = await login(e, 'int@example.com');
     const pc = await desktop(e, s);
     const dev = `/internal/v1/devices/${pc.d.id}`;
-    const sus = `${dev}/auto-suspend`;
     assert.equal((await e.req('GET', dev)).status, 401);
     assert.equal((await e.req('GET', dev, { headers: { authorization: 'Internal wrong' } })).status, 401);
     assert.equal((await e.req('GET', dev, { headers: { authorization: signInternalCall(randomBytes(32), 'GET', dev) } })).status, 401);
     const r = await e.req('GET', dev, { headers: internalHeaders('GET', dev) });
     assert.equal(r.json.state, 'active');
     assert.equal(r.json.role, 'desktop');
-    assert.equal((await e.req('POST', sus)).status, 401);
-    const a = await e.req('POST', sus, { headers: internalHeaders('POST', sus) });
-    assert.deepEqual(a.json, { suspended: true });
-    assert.deepEqual(e.stopped, [pc.d.id]);
-    assert.ok(e.mail.outbox.some((m) => m.kind === 'device_auto_suspended'));
-    assert.deepEqual((await e.req('POST', sus, { headers: internalHeaders('POST', sus) })).json, { suspended: false });
-    assert.equal((await e.req('GET', dev, { headers: internalHeaders('GET', dev) })).json.state, 'suspended');
+    assert.equal((await e.req('POST', `${dev}/auto-suspend`, { headers: internalHeaders('POST', `${dev}/auto-suspend`) })).status, 404, '기기 상태는 내부 호출로 바꾸지 않는다');
   });
 
   it('접근 로그는 고정 필드·라우트 패턴뿐이고 이메일·IP·토큰·기기 ID가 없다', async () => {

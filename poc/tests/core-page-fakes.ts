@@ -89,13 +89,14 @@ export class FakeAct implements Actuator {
   log: string[] = [];
   reformat: (v: string) => string = (v) => v;
   failWith: string | null = null;
+  failDispatched = false;
   private page: FakePage;
   constructor(page: FakePage) {
     this.page = page;
   }
   private r(s: string): ActResult {
     this.log.push(s);
-    return this.failWith ? { ok: false, code: this.failWith } : { ok: true };
+    return this.failWith ? { ok: false, code: this.failWith, ...(this.failDispatched ? { dispatched: true as const } : {}) } : { ok: true };
   }
   async goto(url: string) {
     return this.r(`goto ${new URL(url).hostname}`);

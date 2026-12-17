@@ -10,7 +10,7 @@ import {
 } from '@sax/remote';
 import { buildGateRequest, remotePresenceRefusal, type GateRequest } from '@sax/engine/gate';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
-import { ApprovalLog, BAD_SIG_MAX, PHONE_GATE_TTL_MS, PhoneGate, type GateSink } from '../apps/desktop/src/phone-gate.ts';
+import { ApprovalLog, BAD_SIG_MAX, PHONE_GATE_TTL_MS, PhoneGate, recentApprover, type GateSink } from '../apps/desktop/src/phone-gate.ts';
 import { CmdLog, PhoneIssue } from '../apps/desktop/src/phone-issue.ts';
 import { PhoneLink, PhoneStore, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
@@ -127,6 +127,31 @@ describe('엔진 규칙: 폰 승인을 받을 수 있는 게이트', () => {
     assert.equal(remotePresenceRefusal(gateReq({ first: true })), null);
     assert.equal(remotePresenceRefusal(gateReq({ firstEmail: true })), null);
     assert.equal(remotePresenceRefusal(gateReq({ card: 'cert.confirm' })), 'doc');
+  });
+});
+
+describe('PC에서 시작한 발급의 승인 폰', () => {
+  it('승인 폰이 여럿이면 마지막으로 승인한 폰에 보낸다. 아무도 승인한 적 없으면 마지막으로 본 폰, 승인이 꺼진 폰은 뺀다', async () => {
+    const phones = [
+      { pairId: 'owner', approver: 'on', lastSeenAt: 1_000 },
+      { pairId: 'family', approver: 'on', lastSeenAt: 9_000 },
+      { pairId: 'off', approver: 'paused', lastSeenAt: 99_000 },
+    ];
+    assert.equal(recentApprover(phones, new Map())?.pairId, 'family');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sax-approvals-'));
+    try {
+      const log = new ApprovalLog(path.join(dir, 'remote-approvals.json'));
+      const row = { day: '2026-12-17', deviceId: 'd', reqId: 'r', gateReqId: 'g', actionHash: 'a', sig: 's', challenge: 'c' };
+      await log.put({ ...row, at: 5_000, pairId: 'owner' });
+      await log.put({ ...row, at: 3_000, pairId: 'family' });
+      await log.put({ ...row, at: 4_000, pairId: 'owner' });
+      const again = await new ApprovalLog(path.join(dir, 'remote-approvals.json')).lastByPhone();
+      assert.deepEqual([...again], [['owner', 5_000], ['family', 3_000]]);
+      assert.equal(recentApprover(phones, again)?.pairId, 'owner');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+    assert.equal(recentApprover(phones.slice(2), new Map()), undefined);
   });
 });
 
@@ -493,8 +518,16 @@ describe('라이브 세션: 등록 → 발급 명령 → 폰 승인', () => {
     assert.equal((await store.load())[0]!.px?.via, 'pc');
     const k3 = pxKey();
     ch.send('px.enroll', await enroll(k3));
-    assert.equal((await next<PxAckBody>('px.ack')).state, 'enrolled');
+    assert.equal((await next<PxAckBody>('px.ack')).state, 'needs_pc', '쓰던 키가 바뀌면(생체 재등록) PC에서 허용해야 받는다');
+    assert.equal(link.px(phone.pairId), null);
+    assert.equal(link.list()[0]!.approver, 'asked');
+    assert.ok(!gate.canApprove(phone.pairId));
+    ch.send('px.enroll', await enroll(k3));
+    assert.equal((await next<PxAckBody>('px.ack')).state, 'needs_pc');
+    assert.equal(await link.allowPx(phone.pairId), true);
     assert.deepEqual(Buffer.from(link.px(phone.pairId)!.pub), Buffer.from(k3.pub));
+    ch.send('px.enroll', await enroll(k3));
+    assert.equal((await next<PxAckBody>('px.ack')).state, 'enrolled');
     ch.close();
     link.stop();
     await link.idle();

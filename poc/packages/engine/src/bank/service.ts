@@ -5,7 +5,7 @@ import {
   AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
-import { SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
+import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
@@ -587,6 +587,7 @@ export class BankService {
     let started = 0;
     for (const a of this.repo.accounts(pid)) {
       if (a.linkState === 'file_only' || !a.linkProvider || !this.sources.has(a.linkProvider)) continue;
+      if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
       this.refresh({ profileId: pid, accountId: a.id, unattended: true, firstOpen: p.firstOpen === true });
       started++;
     }
@@ -648,7 +649,7 @@ export class BankService {
     }
     await this.serial(() => {
       const a = this.repo.account(accountId);
-      if (!a || a.linkState === 'file_only' || job.code === 'source.too_soon' || job.code === 'source.daily_limit' || job.code === 'source.not_remembered') return;
+      if (!a || a.linkState === 'file_only' || (job.code !== null && !SOURCE_NEEDS_USER.has(job.code))) return;
       this.repo.setLink(accountId, job.code ? { state: 'auto_error', provider: src.provider, error: job.code } : { state: 'auto_connected', provider: src.provider }, this.at());
     }).catch(() => {});
     this.opts.log?.('bank.refresh_end', { unattended, provider: src.provider, code: job.code ?? 'ok', rows: job.result?.rows ?? 0, newCount: job.result?.newCount ?? 0 });
@@ -796,14 +797,15 @@ export class BankService {
     return out;
   }
 
-  private syncRecords(pid: string): SyncRecord[] {
-    return this.db.prepare('SELECT kind, range_from AS "from", range_to AS "to", finished_at AS finishedAt, code FROM hometax_syncs WHERE profile_id = ?').all(pid) as SyncRecord[];
+  private syncRecords(pid: string): Array<SyncRecord & { trigger: string }> {
+    return this.db.prepare('SELECT kind, range_from AS "from", range_to AS "to", finished_at AS finishedAt, code, trigger FROM hometax_syncs WHERE profile_id = ?').all(pid) as Array<SyncRecord & { trigger: string }>;
   }
 
   /** 자동 받기를 지금 할지와 받을 구간(ADR-068 결정 6). firstUnlock = 앱을 켠 뒤 첫 잠금 풀기 */
   private hometaxPlan(pid: string, firstUnlock: boolean): { due: boolean; steps: ReturnType<typeof syncPlan> } {
     const recs = this.syncRecords(pid);
-    const due = syncDue(recs, Date.parse(this.at()), firstUnlock);
+    const scheduled = recs.filter((r) => r.trigger !== 'run');
+    const due = syncDue(scheduled, Date.parse(this.at()), firstUnlock);
     return { due, steps: due ? syncPlan(recs, this.today()) : [] };
   }
 
@@ -1643,7 +1645,7 @@ export class BankService {
    * 맞춤(rematch)과 원장 옮기기를 먼저 해서 어느 화면이 먼저 열려도 같은 숫자다.
    */
   private hometaxLastAt(pid: string): string | null {
-    return (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
+    return (this.db.prepare("SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL AND trigger <> 'run'").pluck().get(pid) as string | null) ?? null;
   }
 
   private cashTxns(pid: string): Pick<ReportInput, 'txns' | 'payees' | 'rules'> {

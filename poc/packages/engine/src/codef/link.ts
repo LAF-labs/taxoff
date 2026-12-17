@@ -223,7 +223,7 @@ export class CodefLink {
     if (mode !== 'stored') this.emit({ phase: 'password' });
     const s = await this.o.seal.seal({ certId, publicKey, mode });
     if (!s.ok) {
-      if (mode === 'stored' && (s.reason === 'missing' || s.reason === 'vault_locked')) throw new CodefError('not_remembered');
+      if (mode === 'stored' && (s.reason === 'missing' || s.reason === 'vault_locked')) throw new CodefError(s.reason === 'vault_locked' ? 'vault_locked' : 'not_remembered');
       if (s.reason === 'cancelled' || s.reason === 'timeout') throw new CodefError('cancelled');
       if (s.reason === 'not_found' || s.reason === 'no_key') throw new CodefError('cert_missing');
       if (s.reason === 'busy') throw new CodefError('busy');
@@ -303,7 +303,7 @@ export class CodefLink {
       if (needs(e1, /withdrawaccountpass/i)) {
         if (mode !== 'stored') this.emit({ phase: 'password' });
         const a = await this.o.seal.seal({ certId, publicKey, mode, field: 'account' });
-        if (!a.ok && mode === 'stored' && (a.reason === 'missing' || a.reason === 'vault_locked')) throw new CodefError('not_remembered');
+        if (!a.ok && mode === 'stored' && (a.reason === 'missing' || a.reason === 'vault_locked')) throw new CodefError(a.reason === 'vault_locked' ? 'vault_locked' : 'not_remembered');
         if (!a.ok) throw new CodefError(a.reason === 'cancelled' || a.reason === 'timeout' ? 'cancelled' : 'unavailable');
         this.emit({ phase: 'connecting' });
         try {

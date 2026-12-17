@@ -977,12 +977,14 @@ describe('submit(M2-3, D03 §3 R-G7·§5.3, D02 §4·§4.5): 게이트 토큰·�
     assert.equal((await p).state, 'Aborted');
   });
 
-  it('음성: 가드 무장 거부·버튼 동일성 실패·누를 수 없는 버튼이면 누르지 않는다: not_committed(identity_mismatch), HandedOff(재개는 게이트 앞)', async () => {
+  it('음성: 가드 무장 거부·버튼 동일성 실패·누를 수 없는 버튼·누르기 전 차단이면 누르지 않는다: not_committed(identity_mismatch), HandedOff(재개는 게이트 앞)', async () => {
     const guard = mk(GATE_FLOW, { commit: { armGuard: async () => ({ ok: false, code: 'commit_guard.arm_refused' }) } });
     const noBtn = mk(GATE_FLOW, { els: els().filter((e) => e.id !== 'issue') });
     const blocked = mk(GATE_FLOW);
     blocked.act.failWith = 'step.not_clickable';
-    for (const h of [guard, noBtn, blocked]) {
+    const latched = mk(GATE_FLOW);
+    latched.act.failWith = 'portal.blocked';
+    for (const h of [guard, noBtn, blocked, latched]) {
       const p = h.c.start();
       await h.atGate();
       h.approve();
@@ -996,16 +998,20 @@ describe('submit(M2-3, D03 §3 R-G7·§5.3, D02 §4·§4.5): 게이트 토큰·�
     assert.deepEqual(noBtn.rec.commit, ['arm s21', 'guard s21', 'disarm'], '무장했던 가드는 푼다');
   });
 
-  it('누른 뒤의 실패(요청이 나갔을 수 있음)는 dispatched로 보고 곧바로 verify(§5.3)', async () => {
-    const h = mk(GATE_FLOW, { verifyStep: async () => ({ result: 'unknown' }) });
-    h.act.failWith = 'step.port_error';
-    const p = h.c.start();
-    await h.atGate();
-    h.approve();
-    const r = await p;
-    assert.equal(r.state, 'InDoubt');
-    assert.ok(h.rec.effects.includes('ledger.dispatched'));
-    assert.deepEqual(h.rec.judged, ['sv']);
+  it('누른 뒤의 실패(요청이 나갔을 수 있음)는 코드와 상관없이 dispatched로 보고 곧바로 verify(§5.3): 클릭 예외·누른 뒤 차단 화면·쿨다운', async () => {
+    for (const [code, after] of [['step.port_error', false], ['step.selector_miss', true], ['portal.blocked', true], ['policy.cooldown', true]] as const) {
+      const h = mk(GATE_FLOW, { verifyStep: async () => ({ result: 'unknown' }) });
+      h.act.failWith = code;
+      h.act.failDispatched = after;
+      const p = h.c.start();
+      await h.atGate();
+      h.approve();
+      const r = await p;
+      assert.equal(r.state, 'InDoubt', code);
+      assert.ok(h.rec.effects.includes('ledger.dispatched'), code);
+      assert.ok(!h.rec.effects.some((e) => e.startsWith('ledger.not_committed')), code);
+      assert.deepEqual(h.rec.judged, ['sv'], code);
+    }
   });
 
   it('음성: commits:true 항목은 submit 밖 click으로 누를 수 없다(게이트 앞 click 스텝)', async () => {

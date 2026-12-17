@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, RunJournal, RunRepo, type ArmRow, type Db, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, portalApprovalNo, RunJournal, RunRepo, type ArmRow, type Db, type LedgerRow, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -26,7 +26,8 @@ import type { Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
 import { RunTiming } from './run-timing.ts';
 import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watchDialogs } from './rehearsal.ts';
-import { reverifyInDoubt, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow } from './run/reverify.ts';
+import { inDoubtPlan, type SyncStep } from './bank/hometax-sync.ts';
+import { reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
 import type { RunInputsSummary } from './run-history.ts';
 import { BULK_PLAYBOOK_ID, bulkPlan, type BulkPlan, type BulkStartParams } from './bulk-run.ts';
 import { isReportPlan, type ReportPlanItem, type ReportSink, type ReportSinkItem } from './core/report-steps.ts';
@@ -96,6 +97,9 @@ export type RunEvent =
   | { runId: string; type: 'handoff'; phase: Phase; code?: string }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
+  /** 끝난 실행의 확인 못 한 발급(in_doubt)을 앱이 발급목록이나 매출 목록으로 정리했다. */
+  | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
+  | { runId: string; type: 'settled'; state: 'not_committed' }
   | { runId: string; type: 'progress'; done: number; ok: boolean }
   | { runId: string; type: 'found'; biz: FoundBiz | null };
 
@@ -1347,7 +1351,44 @@ export class RunService extends EventEmitter {
     return a && a.runId === runId && a.cert ? { ...a.cert.inputs } : null;
   }
 
-  async reverify(exclude: string | null = null): Promise<ReverifyResult> {
+  private settle(row: LedgerRow, s: Settlement): boolean {
+    try {
+      this.d.db.transaction(() => {
+        if (s.state === 'committed') this.ledger.resolve(row.intentId, row.stepId, 'committed', s.reason, s.ref);
+        else this.ledger.resolve(row.intentId, row.stepId, 'not_committed', s.reason);
+        if (row.playbookId === AMEND_PLAYBOOK_ID) new AmendRepo(this.d.db).finish(row.runId, s.state === 'committed' ? 'committed' : 'failed', s.state === 'committed' ? portalApprovalNo(s.ref) : null);
+      })();
+    } catch (e) {
+      if (e instanceof LedgerError) return false;
+      throw e;
+    }
+    this.journal.append(row.runId, `ledger.${s.state}`, { reason: s.reason, stepId: row.stepId });
+    this.ev(s.state === 'committed' ? { runId: row.runId, type: 'settled', state: 'committed', approvalNo: portalApprovalNo(s.ref) } : { runId: row.runId, type: 'settled', state: 'not_committed' });
+    return true;
+  }
+
+  private bizNoOf(runId: string, inp: RunInputsSummary): string | null {
+    if (inp.amendOf) return new AmendRepo(this.d.db).byRun(runId)?.cpBizNo ?? null;
+    return this.d.data.counterparties.get(inp.counterpartyId)?.bizNo ?? null;
+  }
+
+  private salePorts() {
+    return {
+      ledger: this.ledger, now: this.rate.clock().now, inputsOf: (runId: string) => this.d.runInputs?.(runId) ?? null,
+      bizNoOf: (runId: string, inp: RunInputsSummary) => this.bizNoOf(runId, inp), bizNoHmac: (bizNo: string) => this.hmac('bizno', bizNo),
+    };
+  }
+
+  async reverify(): Promise<ReverifyResult & { older: SyncStep[] }> {
+    const ports = this.salePorts();
+    const today = kstDay(ports.now);
+    const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
+    const older = inDoubtPlan(saleListNeeds(ports), today);
+    const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && r.reverifyDay !== today);
+    return { ...(due ? await this.reverifyToday() : { ok: true as const, checked: 0, committed: 0, unknown: 0, skipped: 0 }), older };
+  }
+
+  private async reverifyToday(): Promise<ReverifyResult> {
     const none = { checked: 0, committed: 0, unknown: 0, skipped: 0 };
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
@@ -1363,16 +1404,17 @@ export class RunService extends EventEmitter {
         this.d.log.event('run.policy_refused', { kind: this.d.portal.kind, code: pm.code });
         return { ok: false, code: pm.code, ...none };
       }
+      const amend = this.amendForReverify(ir);
       const startPolicy = this.d.portal.kind === 'hometax' ? (this.d.receivedPolicy?.() ?? null) : null;
       if (!(await waitForLookupPopupCleanup(page))) {
         await this.discardLookupPage();
         return { ok: false, code: 'reverify.no_browser', ...none };
       }
       return await reverifyInDoubt({
-        page, ir, portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, journal: this.journal, rate: this.rate,
-        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, exclude,
+        page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now,
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
-        counterpartyBizNo: (id) => this.d.data.counterparties.get(id)?.bizNo ?? null,
+        bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
         bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),
         admit: () => {
           this.rate.pinRun();
@@ -1387,6 +1429,18 @@ export class RunService extends EventEmitter {
       this.rate.unpinRun();
       this.reverifying = false;
     }
+  }
+
+  private amendForReverify(ir: IrPackage): IrPackage | null {
+    let amend: IrPackage;
+    try {
+      amend = this.amendPackageFor(false);
+    } catch {
+      return null;
+    }
+    if (ir.pkg.files.manifest.id === AMEND_PLAYBOOK_ID || amend.pkg.files.manifest.id !== AMEND_PLAYBOOK_ID) return null;
+    const pm = this.d.permit?.(AMEND_PLAYBOOK_ID);
+    return pm && !pm.ok ? null : amend;
   }
 
   private settlingSink(sink: ReportSink): ReportSink {
@@ -1405,12 +1459,7 @@ export class RunService extends EventEmitter {
         ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
         : [],
     );
-    settleInDoubtFromSaleList({
-      ledger: this.ledger, journal: this.journal, log: this.d.log, list: { from, to, rows: list }, now: this.rate.clock().now,
-      inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
-      counterpartyBizNo: (id) => this.d.data.counterparties.get(id)?.bizNo ?? null,
-      bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),
-    });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list } });
   }
 
   get activeRunId(): string | null {

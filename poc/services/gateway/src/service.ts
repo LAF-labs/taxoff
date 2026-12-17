@@ -138,10 +138,6 @@ export interface RunClaims {
   exp: number;
 }
 
-export interface DeviceSuspender {
-  suspend(deviceId: string): Promise<void>;
-}
-
 export interface GatewayDeps {
   db: Sql;
   provider: ModelProvider;
@@ -155,11 +151,11 @@ export interface GatewayDeps {
   scopeKey: Buffer;
   models: { decide: string; respond: string; agent?: string; vision?: string; decision?: string };
   monthlyTokens?: number;
+  dailySpendMicroUsd?: number;
   prices?: Prices;
   weekly?: { krw: number; krwPerUsd: number };
   limitPrices?: Required<Prices>;
   nts: BizStatusSource;
-  suspender?: DeviceSuspender;
   limits?: Limits;
   onEvent?: (event: string) => void;
   now?: () => number;
@@ -196,7 +192,6 @@ export class GatewayService {
   private readonly versions: Map<string, ToolsetVersion>;
   private readonly withoutDigest: Map<string, string>;
   private readonly runPub: Buffer;
-  private readonly suspending = new Set<string>();
   readonly limits: Limits;
 
   constructor(d: GatewayDeps) {
@@ -269,6 +264,13 @@ export class GatewayService {
     return Number(r?.w ?? 0) > this.now();
   }
 
+  private async spendPaused(): Promise<boolean> {
+    const r = await this.d.db.one<{ c: number }>('SELECT cost_micro_usd AS c FROM spend_daily WHERE day = $1', [kstDay(this.now())]);
+    if (Number(r?.c ?? 0) < (this.d.dailySpendMicroUsd ?? GATEWAY.dailySpendMicroUsd)) return false;
+    this.event('spend_paused');
+    return true;
+  }
+
   private async tokensThisMonth(acc: string): Promise<number> {
     const r = await this.d.db.one<{ t: number }>('SELECT input_tokens + output_tokens AS t FROM usage_monthly WHERE account_id = $1 AND month = $2', [acc, kstMonth(this.now())]);
     return Number(r?.t ?? 0);
@@ -287,20 +289,17 @@ export class GatewayService {
   }
 
   private async abuseHit(dev: string): Promise<void> {
-    const key = `abuse:${await this.limits.idSalt('gw-abuse').hash(dev)}`;
-    const h = await this.limits.limiter.hit(key, GATEWAY.abuseThreshold, GATEWAY.abuseWindowMs);
-    if (h.n >= GATEWAY.abuseThreshold && !this.suspending.has(dev) && this.d.suspender) {
-      this.suspending.add(dev);
-      this.event('auto_suspend');
-      try {
-        await this.d.suspender.suspend(dev);
-        await this.limits.limiter.reset(key, GATEWAY.abuseWindowMs);
-      } catch {
-        // 계정 서비스 장애: 창은 그대로 두고 다음 위반에서 다시 시도
-      } finally {
-        this.suspending.delete(dev);
-      }
-    }
+    const id = await this.limits.idSalt('gw-abuse').hash(dev);
+    const h = await this.limits.limiter.hit(`abuse:${id}`, GATEWAY.abuseThreshold, GATEWAY.abuseWindowMs);
+    if (h.n !== GATEWAY.abuseThreshold) return;
+    await this.limits.limiter.hit(`abuse-block:${id}`, 0, GATEWAY.abuseWindowMs);
+    await this.limits.limiter.reset(`abuse:${id}`, GATEWAY.abuseWindowMs);
+    this.event('abuse_block');
+  }
+
+  private async abuseBlocked(dev: string): Promise<void> {
+    const b = await this.limits.limiter.count(`abuse-block:${await this.limits.idSalt('gw-abuse').hash(dev)}`, GATEWAY.abuseWindowMs);
+    if (b.n > 0) fail('policy.rate_limited', { retryAfterSec: b.retryAfterSec });
   }
 
   private async withRetry<T>(fn: () => Promise<T>, retries: number = GATEWAY.providerRetries, bound?: ChatBound, spent?: { usage: ProviderUsage | null }): Promise<T> {
@@ -336,12 +335,12 @@ export class GatewayService {
       Math.max(0, Math.round(latencyMs)),
     ]);
     if (!usage) return;
+    const lp = this.d.limitPrices ?? LIMIT_PRICES;
+    const lk = kind === 'decide' ? 'decide' : (AGENT_TOOLSETS as readonly string[]).includes(surface) ? 'agent' : 'respond';
+    const cached = Math.min(usage.cachedTokens ?? 0, usage.inputTokens);
+    const limitCost = usage.costUsd !== undefined ? Math.ceil(usage.costUsd * 1_000_000) : Math.ceil((lp[`${lk}In`] * (usage.inputTokens - cached) + lp[`${lk}Cached`] * cached + lp[`${lk}Out`] * usage.outputTokens) / 1_000_000);
     if (scope === 'chat') {
-      const lp = this.d.limitPrices ?? LIMIT_PRICES;
-      const lk = kind === 'decide' ? 'decide' : (AGENT_TOOLSETS as readonly string[]).includes(surface) ? 'agent' : 'respond';
-      const cached = Math.min(usage.cachedTokens ?? 0, usage.inputTokens);
-      const weekCost = usage.costUsd !== undefined ? Math.ceil(usage.costUsd * 1_000_000) : Math.ceil((lp[`${lk}In`] * (usage.inputTokens - cached) + lp[`${lk}Cached`] * cached + lp[`${lk}Out`] * usage.outputTokens) / 1_000_000);
-      await this.d.db.run('INSERT INTO usage_weekly (account_id, week, cost_micro_usd) VALUES ($1, $2, $3) ON CONFLICT (account_id, week) DO UPDATE SET cost_micro_usd = usage_weekly.cost_micro_usd + $3', [who.acc, limitWeek(now).week, weekCost]);
+      await this.d.db.run('INSERT INTO usage_weekly (account_id, week, cost_micro_usd) VALUES ($1, $2, $3) ON CONFLICT (account_id, week) DO UPDATE SET cost_micro_usd = usage_weekly.cost_micro_usd + $3', [who.acc, limitWeek(now).week, limitCost]);
     }
     const cost = Math.round(((kind === 'decide' ? p.decideIn : p.respondIn) * usage.inputTokens + (kind === 'decide' ? p.decideOut : p.respondOut) * usage.outputTokens) / 1_000_000);
     await this.d.db.tx(async (q) => {
@@ -350,6 +349,7 @@ export class GatewayService {
         [who.acc, kstMonth(now), usage.inputTokens, usage.outputTokens, cost],
       );
       await q.run('INSERT INTO call_records (call_id, account_id, device_id, at, surface, input_tokens, output_tokens) VALUES ($1, $2, $3, $4, $5, $6, $7)', [randomToken(16), who.acc, who.dev, now, surface, usage.inputTokens, usage.outputTokens]);
+      await q.run('INSERT INTO spend_daily (day, cost_micro_usd) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET cost_micro_usd = spend_daily.cost_micro_usd + $2', [kstDay(now), limitCost]);
     });
   }
 
@@ -379,6 +379,7 @@ export class GatewayService {
 
   async decide(who: Who, body: unknown, origin?: CallOrigin): Promise<{ model: string; answers: unknown; usage: { input_tokens: number; output_tokens: number }; questionsDigest: string }> {
     if (!this.v.decide(body)) fail('gateway.param_rejected');
+    await this.abuseBlocked(who.dev);
     const b = body as { bundleId: string; bundleDigest: string; input: string; runToken: string };
     if (!decideAllowed(who.role ?? 'desktop', b.bundleId)) fail('account.scope_denied');
     const bundle: LoadedBundle | undefined = this.d.catalog.get(b.bundleId);
@@ -393,10 +394,11 @@ export class GatewayService {
     if (who.role === 'mobile' && rt.k !== 'chat') fail('gateway.run_token_invalid');
     const used = await this.tokensThisMonth(who.acc);
     const limit = this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault;
-    if (used >= limit * GATEWAY.hardCapMultiplier) {
-      if (bundle!.def.riskClass !== 'safety') fail('gateway.quota_exceeded');
+    const over = used >= limit * GATEWAY.hardCapMultiplier ? 'gateway.quota_exceeded' : (await this.spendPaused()) ? 'gateway.spend_paused' : null;
+    if (over) {
+      if (bundle!.def.riskClass !== 'safety') fail(over);
       const cap = await this.limits.limiter.hit(`cap:${await this.limits.idSalt('gw-limit').hash(who.acc)}`, GATEWAY.safetyAfterCapPerMinute, 60_000);
-      if (!cap.ok) fail('gateway.quota_exceeded');
+      if (!cap.ok) fail(over);
     }
     await this.consume(rt.sh, rt.k, 'l1', 1);
     const started = this.now();
@@ -444,6 +446,7 @@ export class GatewayService {
     origin?: CallOrigin,
   ): Promise<{ model: string; status: string; output: Array<{ item: unknown; tag: string }>; usage: { input_tokens: number; output_tokens: number }; toolsetDigest: string }> {
     if (!this.v.respond(body)) fail('gateway.param_rejected');
+    await this.abuseBlocked(who.dev);
     const b = body as {
       toolset: string;
       toolsetDigest?: string;
@@ -482,6 +485,7 @@ export class GatewayService {
       fail('gateway.pii_tripwire');
     }
     if ((await this.tokensThisMonth(who.acc)) >= (this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault)) fail('gateway.quota_exceeded');
+    if (await this.spendPaused()) fail('gateway.spend_paused');
     const agent = (AGENT_TOOLSETS as readonly string[]).includes(t!.id);
     if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) ? () => this.workPass(rt.sh) : undefined);
     await this.consume(rt.sh, rt.k, agent ? 'agent' : replay.length ? 'l2_turn' : 'l2_new', t!.maxTurns);
@@ -562,6 +566,7 @@ export class GatewayService {
     await this.d.db.run('DELETE FROM call_records WHERE at <= $1', [now - GATEWAY.callRecordRetentionDays * 24 * 3600_000]);
     await this.d.db.run('DELETE FROM run_scopes WHERE expires_at <= $1', [now]);
     await this.d.db.run('DELETE FROM usage_weekly WHERE week < $1', [limitWeek(now).week]);
+    await this.d.db.run('DELETE FROM spend_daily WHERE day < $1', [kstDay(now - GATEWAY.callRecordRetentionDays * 24 * 3600_000)]);
     await this.limits.limiter.sweep();
   }
 }

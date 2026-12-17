@@ -137,3 +137,22 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
   }
   return out;
 }
+
+export function inDoubtPlan(needs: ReadonlyArray<{ writtenOn: string; issuedOn: string }>, today: string): SyncStep[] {
+  const end = (from: string) => min(addDays(addMonths(from, CHUNK_MONTHS), -1), today);
+  const want = needs
+    .map(({ writtenOn: w, issuedOn: i }) => {
+      const from = min(w, i);
+      const to = w < i ? i : w;
+      return to <= end(from) ? { from, to } : { from: w, to: w };
+    })
+    .filter((r) => r.to <= today)
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  const out: SyncStep[] = [];
+  for (const r of want) {
+    const last = out.at(-1);
+    if (last && r.to <= end(last.from)) last.to = last.to < r.to ? r.to : last.to;
+    else out.push({ kind: 'sale_invoice', ...r });
+  }
+  return out;
+}

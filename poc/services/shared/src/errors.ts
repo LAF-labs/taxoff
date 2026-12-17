@@ -5,6 +5,7 @@ export const ERROR_STATUS = {
   'gateway.digest_mismatch': 409,
   'gateway.param_rejected': 400,
   'gateway.upstream_error': 503,
+  'gateway.spend_paused': 503,
   'gateway.pii_tripwire': 400,
   'account.recovery_hold': 423,
   'policy.rate_limited': 429,

@@ -12,10 +12,11 @@ import { startRelay } from '../services/relay/src/index.ts';
 import { ed25519Private, ed25519RawPublic } from '../services/shared/src/index.ts';
 
 const hex = () => randomBytes(32).toString('hex');
+const INSTALL = randomBytes(32).toString('base64');
 
 /** 개발 스택의 mock PASS로 로그인한다(ADR-080). 이메일 앞부분을 이름으로 쓰니 같은 이메일은 같은 계정이다. */
-async function passLogin(account: CloudPorts['account'], origin: string, email: string): Promise<{ session: string; accountId: string }> {
-  const { passId, url } = await account.startPass();
+async function passLogin(account: CloudPorts['account'], origin: string, email: string, install = INSTALL): Promise<{ session: string; accountId: string }> {
+  const { passId, url } = await account.startPass(install);
   const txn = url.slice(url.lastIndexOf('/') + 1);
   const back = await fetch(`${origin}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, name: email.split('@')[0]!.replace(/[^a-z0-9]/g, '') }).toString() });
   assert.equal(back.status, 200);
@@ -159,9 +160,9 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
     const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
     const auth: DeviceAuth = async () => ({});
     const args: Record<string, unknown[]> = {
-      startPass: [],
+      startPass: ['A'.repeat(43)],
       redeemPass: ['P'.repeat(43)],
-      putPassShare: [auth, 'A'.repeat(43)],
+      putPassShare: [auth, 'A'.repeat(43), 'B'.repeat(43)],
       deletePassShare: [auth],
       releasePass: [auth, { session: 'sxs1.s', Tx: 'A'.repeat(43) }],
       logout: ['sxs1.s'],
@@ -301,9 +302,21 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     assert.equal((await mgr.list()).find((d) => d.self)?.state, 'active');
   });
 
+  it('PASS 조각과 함께 이 설치의 비밀을 맡기면, 이름만 아는 다른 설치는 이 계정에 들어오지 못한다(ADR-080 결정 8 개정)', async () => {
+    const { account } = ports;
+    const mine = await passLogin(account, s.origin, 'install@example.com');
+    const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
+    const id = uuid4();
+    await account.enrollDesktop(mine.session, { deviceId: id, platform: 'macos', name: 'PC', Sx: b64(x25519Keygen().publicKey), Vx: b64(vd.publicKey) });
+    const tok = await account.deviceToken(id, vd);
+    await account.putPassShare((async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu)) as DeviceAuth, b64(randomBytes(32)), INSTALL);
+    assert.equal((await passLogin(account, s.origin, 'install@example.com')).accountId, mine.accountId);
+    assert.notEqual((await passLogin(account, s.origin, 'install@example.com', randomBytes(32).toString('base64'))).accountId, mine.accountId);
+  });
+
   it('egress가 cloudDevLocal을 켜지 않았으면 개발 스택에 닿지 않는다(net.destination_not_allowed)', async () => {
     const off = cloudPorts({ egress: new Egress(), env: 'dev', dev: { accountOrigin: s.origin, relayHost: s.host } });
-    await assert.rejects(off.account.startPass(), { code: 'net.destination_not_allowed' });
+    await assert.rejects(off.account.startPass('A'.repeat(43)), { code: 'net.destination_not_allowed' });
     assert.throws(() => off.openSocket(relayUrl(s.host, relayRoomPath(randomBytes(16)), true)), { code: 'net.destination_not_allowed' });
   });
 });
