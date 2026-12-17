@@ -194,7 +194,8 @@ export const CHIP = {
 export const chip = (status, label) => h('span', { class: `sx-chip ${CHIP[status][1]}` }, label ?? CHIP[status][0]);
 
 export const verifying = (run) => run.status === 'issuing' && run.steps[6]?.state === 'now';
-export const shownStatus = (run) => (verifying(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
+const settling = (run) => run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+export const shownStatus = (run) => (verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
 
 export function amount(total, supply, tax, note, split = true) {
   if (!num(total)) return null;
@@ -470,7 +471,7 @@ export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ?
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;
   const failed = (st === 'stopped' || st === 'attention') && !run.inDoubt;
-  const doubt = run.inDoubt && st === 'attention';
+  const doubt = run.inDoubt && st === 'attention' && !settling(run);
   const name = st === 'done' ? 'doneCircle' : failed ? 'failCircle' : doubt ? 'warn' : run.amend ? (run.amend.view.icon === 'cancel' ? 'cancel' : 'amend') : 'doc';
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
   return titleWithIcon(name, `${prefix}${runTitle(run)}${st === 'done' && !run.amend ? ' 발급 완료' : ''}${suffix}`, tone);
@@ -766,6 +767,9 @@ export function taskCard(run, act) {
     card.append(line(run.stoppedNote || '중지했어요.', true));
     if (run.browserClosed) card.append(h('div', { class: 'sx-actions' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'restart' })));
     else if (run.redo) card.append(h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'redraft' })));
+  } else if (settling(run)) {
+    card.dataset.inDoubt = '1';
+    fold(card, run, act, '발급됐는지 확인하고 있어요');
   } else if (st === 'attention' && run.inDoubt) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, stepLine(now, false));
@@ -1047,7 +1051,7 @@ export function runPanel(run, act) {
     { class: 'panel-in', 'data-panel-run': run.id },
     h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, runTitle(run)), chip(shownStatus(run)), panelX(act)),
     run.cert ? null : amount(run.total, run.supply, run.tax, run.amend ? null : vatText(run)),
-    st === 'attention' && run.inDoubt ? checkListGuide(run, act) : null,
+    st === 'attention' && run.inDoubt && !settling(run) ? checkListGuide(run, act) : null,
     kv(rows),
     h('div', { class: 'sx-source' }, source),
     h('div', { class: 'sx-panel-sec' }, '실행 단계'),

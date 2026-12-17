@@ -1622,9 +1622,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private settled(r: RunView, e: Extract<EngineEvent, { type: 'settled' }>): void {
-    if (e.state !== 'committed' || !r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
+    if (!r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
     r.inDoubt = false;
     r.attest = null;
+    if (e.state === 'not_committed') {
+      this.to(r, 'stopped');
+      r.stoppedNote = '발급되지 않았어요.';
+      r.redo = true;
+      return void this.emit('update', r);
+    }
     this.to(r, 'done');
     r.stoppedNote = undefined;
     r.steps = r.steps.map((s) => (s.state === 'attention' ? { ...s, state: 'done', note: undefined } : s));
