@@ -49,6 +49,7 @@ interface Outcome {
   posts: number;
   signs: number;
   fx: LoginFixture;
+  modelInputs: string[];
   issued: number;
   ledger: string[];
 }
@@ -61,11 +62,13 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
   const events: RunEvent[] = [];
   const gm: GatePortMessage[] = [];
   const steps: string[] = [];
+  const modelInputs: string[] = [];
   try {
     const { pkg } = loadPublishedDryRun(fx.origin, sc.patches);
     const p = fixturePortal(fx.origin);
     const judge = {
-      decide: async (bundle: string) => {
+      decide: async (bundle: string, _obs: unknown, input: string) => {
+        modelInputs.push(input);
         const outcome = bundle.startsWith('screen_state') ? (fx.state.loggedIn ? 'logged_in' : fx.state.captcha ? 'captcha' : fx.state.pending ? 'mfa_pending' : 'login_required') : 'no_visible_error';
         return { outcome, confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] } as never;
       },
@@ -119,7 +122,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
     await rb.browser.close().catch(() => {});
     const ledger = db.prepare(`SELECT step_id || ':' || state || ':' || (issue_key IS NOT NULL) FROM irreversible_log ORDER BY rowid`).pluck().all() as string[];
-    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx, issued: events.filter((e) => e.type === 'issued').length, ledger };
+    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx, modelInputs, issued: events.filter((e) => e.type === 'issued').length, ledger };
   } finally {
     db.close();
     await h.close();
@@ -141,6 +144,13 @@ describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
     assert.deepEqual([o.posts, o.signs], [1, 1], '발급 POST·서명 각 1번');
     assert.deepEqual(o.steps.slice(0, 7), ['s0', 's1', 's2', 's3', 's4', 's5', 's6']);
     assert.ok(o.journal.includes('commit.confirm_accepted'), '확인창(expectConfirm)을 무장 구간에서 수락');
+  });
+  it('실행 중 모델로 가는 화면 글에서 내 상호와 거래처 이름을 장부 기록으로 가린다(D06 §4)', async () => {
+    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true });
+    assert.equal(st(o).status, 'success', show(o));
+    const sent = o.modelInputs.join('\n');
+    assert.match(sent, /공급자 상호"\n\s+text "\[NAME_\d+\]"/);
+    for (const name of ['가나다컴퍼니', 'A상사']) assert.ok(!sent.includes(name), name);
   });
   it('발급 스텝 id가 s21이 아닌 패키지도 원장 줄(발급 키 포함)·발급 알림·마무리가 게이트가 허가한 스텝을 본다', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, issueKey: '01JFQ2M7Z8K3W5X9Y4B6C1D0EA', patches: { s20: (s) => void (s.authorizes = ['s21z']), s21: (s) => void (s.id = 's21z') } });

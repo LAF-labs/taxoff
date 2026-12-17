@@ -179,3 +179,22 @@ describe('protocol·entry 배선(추가만)', () => {
     assert.match(entry, /if \(INTENT\.has\(method\)\) \{\n\s+if \(!intent\) throw new Error\('db_not_ready'\);\n\s+return intent\.handle\(method, params\);/);
   });
 });
+
+describe('같은 이름을 쓰는 거래처가 둘이어도', () => {
+  it('대표자 이름이 같은 두 거래처: 해석은 그대로 되고 그 이름은 가린다', async () => {
+    const d2 = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-intent-dup-'));
+    const db2 = openDatabase(path.join(d2, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    try {
+      new CounterpartyRepo(db2).create({ bizNo: syntheticBizNo(62), name: '동쪽상사', repName: '박공유', email: null });
+      new CounterpartyRepo(db2).create({ bizNo: syntheticBizNo(63), name: '서쪽상사', repName: '박공유', email: null });
+      mock.opts = { answers: { playbook: 'hometax.invoice.issue', mentions_tax_advice: 0.02 } };
+      const r = new IntentResolver(db2, { model: gatewayIntentModel(gatewayEgress()) });
+      assert.equal(((await r.handle('intent.resolve', { text: '박공유 대표 동쪽상사에 계산서 끊어 줘' })) as { outcome: string }).outcome, 'route');
+      const input = String(decides()[0]!.body!.input);
+      for (const v of ['박공유', '동쪽상사']) assert.ok(!input.includes(v), v);
+    } finally {
+      db2.close();
+      fs.rmSync(d2, { recursive: true, force: true });
+    }
+  });
+});
