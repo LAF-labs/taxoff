@@ -6,7 +6,7 @@ export const COMMANDS = [
   'counterparty.create', 'counterparty.update', 'counterparty.delete', 'counterparty.verify', 'counterparty.status',
   'bizcert.parse', 'bizverify.setKey', 'bizverify.hasKey', 'bizverify.statusMany',
   'document.import', 'document.update', 'document.read',
-  'file.seal', 'file.open',
+  'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',
@@ -23,7 +23,8 @@ export const COMMANDS = [
  * - bizverify.statusMany: 대량 발급 묶음의 거래처 휴폐업 조회와 처음 설정·설정의 내 사업자 확인. main만 부른다(렌더러가 아무 번호나 조회하지 못하게).
  * - bizcert.parse·document.import: main이 docparse 결과를 붙여 부른다(렌더러가 텍스트·바이트를 지어 보낼 수 없다).
  * - document.read: 보관함 파일의 이름과 내용(봉인을 푼 것). main이 기본 뷰어로 열거나 폰·꾸러미에 넣을 때만 쓴다.
- * - file.seal·file.open: main이 쓰는 앱 발급 세금계산서 PDF·양식 값을 보관 파일 키로 봉하고 푼다(ADR-081). 키는 엔진 밖으로 나가지 않는다.
+ * - file.seal·file.open: main이 쓰는 앱 발급 세금계산서 PDF·양식 값을 보관 파일 키로 봉하고 푼다(ADR-081). 이름표는 inv|로 시작하고 봉인이 그 이름표에 묶인다. 키는 엔진 밖으로 나가지 않는다.
+ * - file.openLegacy: 이름표 없는 예전 봉인(SAXF1)을 푼다. main이 켤 때 한 번 이름표에 묶어 다시 쓰는 데만 쓴다.
  * - consent.*·onboarding.*·profile.setPortalLoginId·profile.setCertName: 온보딩 저장소(db #53). 동의 기록·이어 하기 상태·금고 등록 결과의 포털 로그인 ID는
  *   main의 온보딩 흐름만 쓴다(렌더러가 동의 시각·출처를 지어 보낼 수 없다).
  * - chat.*: 대화 기록(ADR-075). main이 오간 글을 넣고 쪽으로 읽는다(렌더러가 기록을 지어 넣지 못한다).
@@ -35,7 +36,7 @@ export const COMMANDS = [
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
   'bizcert.parse', 'document.import', 'document.read',
-  'file.seal', 'file.open',
+  'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod',

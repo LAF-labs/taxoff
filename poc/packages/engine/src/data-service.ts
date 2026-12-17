@@ -101,6 +101,11 @@ const fileBytes = (v: unknown, max: number): Uint8Array => {
   if (!(v instanceof Uint8Array) || v.length > max) throw new DataError('input_size');
   return v;
 };
+const INVOICE_LABEL = /^inv\|[\x21-\x7e]{1,190}$/;
+const invoiceLabel = (v: unknown): string => {
+  if (typeof v !== 'string' || !INVOICE_LABEL.test(v)) throw new DataError('bad_label');
+  return v;
+};
 function consentInput(p: Params): ConsentInput {
   return {
     profileId: nullableId(p.profileId),
@@ -207,9 +212,11 @@ export class DataService {
       case 'document.read':
         return this.documents.read(String(p.id));
       case 'file.seal':
-        return this.files.seal(fileBytes(p.bytes, FILE_MAX));
+        return this.files.seal(fileBytes(p.bytes, FILE_MAX), invoiceLabel(p.label));
       case 'file.open':
-        return this.files.open(fileBytes(p.bytes, FILE_MAX + FileCipher.OVERHEAD));
+        return this.files.open(fileBytes(p.bytes, FILE_MAX + FileCipher.OVERHEAD), invoiceLabel(p.label));
+      case 'file.openLegacy':
+        return this.files.openLegacy(fileBytes(p.bytes, FILE_MAX + FileCipher.OVERHEAD));
       case 'consent.record':
         return this.consents.record(consentInput(p));
       case 'consent.latest':

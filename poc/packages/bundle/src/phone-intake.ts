@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CashSalesRepo, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type Db, type FileCipher } from '@sax/db';
+import { CashSalesRepo, docFileLabel, docFileName, DocumentRepo, ProfileRepo, ReceiptRepo, ValidationError, type Db, type FileCipher } from '@sax/db';
 
 export class PhoneIntakeError extends Error {
   readonly code: string;
@@ -183,7 +183,7 @@ export class PhoneIntake {
     try {
       const fh = await fs.open(tmp, 'wx', 0o600);
       try {
-        await fh.writeFile(this.opts.files.seal(bytes));
+        await fh.writeFile(this.opts.files.seal(bytes, docFileLabel(createHash('sha256').update(bytes).digest('hex'))));
         await fh.sync();
       } finally {
         await fh.close();

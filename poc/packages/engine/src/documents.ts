@@ -2,10 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { docFileName, DocumentRepo, ProfileRepo, ValidationError, type Db, type DocumentRow, type FileCipher } from '@sax/db';
+import { docFileLabel, docFileName, DocumentRepo, FileCipherError, ProfileRepo, sealPlainFiles, ValidationError, type Db, type DocumentRow, type FileCipher, type SealResult } from '@sax/db';
 import { DOC_TYPES, extractDocMeta, kstToday, readScore, validateDocMeta, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type Field } from './docmeta/index.ts';
 import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 import { GOV24_CERTS, type Gov24CertDocType } from './cert.ts';
+
+const sha256Hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+
+/** 켤 때 한 번: 보관함 폴더의 평문과 이름표 없는 예전 봉인을 내용 해시 이름표(docFileLabel)에 묶어 다시 쓴다 */
+export function sealVaultFiles(dir: string, files: FileCipher): Promise<SealResult> {
+  return sealPlainFiles(dir, (raw, kind) => {
+    const plain = kind === 'legacy' ? files.openLegacy(raw) : raw;
+    return files.seal(plain, docFileLabel(sha256Hex(plain)));
+  });
+}
 
 /** docparse 추출 결과(D17 §3 extract + OCR 폴백 정보). main이 검증한 값이고, 엔진도 모양을 다시 본다. */
 export interface PdfText {
@@ -282,7 +292,9 @@ export class DocumentService {
       if (e.code === 'ENOENT') throw new ValidationError('file_missing');
       throw e;
     });
-    return { name: path.basename(row.path), bytes: this.files.open(raw) };
+    const bytes = this.files.open(raw, docFileLabel(row.sha256));
+    if (sha256Hex(bytes) !== row.sha256) throw new FileCipherError();
+    return { name: path.basename(row.path), bytes };
   }
 
   private view(r: DocumentRow): DocumentView {
@@ -315,13 +327,26 @@ export class DocumentService {
   }
 
   private async restoreFile(row: DocumentRow, bytes: Uint8Array): Promise<DocumentRow> {
-    if (await fs.access(row.path).then(() => true, () => false)) return row;
+    const raw = await fs.readFile(row.path).catch(() => null);
+    if (raw && this.opens(raw, row.sha256)) return row;
     const file = await this.writeFile(bytes, row.docType, row.issuedAt ?? kstToday(this.now()));
+    let next: DocumentRow;
     try {
-      return this.repo.update(row.id, { path: file });
+      next = this.repo.update(row.id, { path: file });
     } catch (e) {
       await fs.unlink(file).catch(() => {});
       throw e;
+    }
+    if (raw) await fs.unlink(row.path).catch(() => {});
+    return next;
+  }
+
+  private opens(raw: Uint8Array, sha256: string): boolean {
+    try {
+      this.files.open(raw, docFileLabel(sha256));
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -336,7 +361,7 @@ export class DocumentService {
     try {
       const fh = await fs.open(tmp, 'wx', 0o600);
       try {
-        await fh.writeFile(this.files.seal(bytes));
+        await fh.writeFile(this.files.seal(bytes, docFileLabel(sha256Hex(bytes))));
         await fh.sync();
       } finally {
         await fh.close();
