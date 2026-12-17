@@ -644,20 +644,13 @@ describe('M4-5 계정: 내부 API·로그·저장 컬럼(D09 §1.1)', () => {
     const s = await login(e, 'int@example.com');
     const pc = await desktop(e, s);
     const dev = `/internal/v1/devices/${pc.d.id}`;
-    const sus = `${dev}/auto-suspend`;
     assert.equal((await e.req('GET', dev)).status, 401);
     assert.equal((await e.req('GET', dev, { headers: { authorization: 'Internal wrong' } })).status, 401);
     assert.equal((await e.req('GET', dev, { headers: { authorization: signInternalCall(randomBytes(32), 'GET', dev) } })).status, 401);
     const r = await e.req('GET', dev, { headers: internalHeaders('GET', dev) });
     assert.equal(r.json.state, 'active');
     assert.equal(r.json.role, 'desktop');
-    assert.equal((await e.req('POST', sus)).status, 401);
-    const a = await e.req('POST', sus, { headers: internalHeaders('POST', sus) });
-    assert.deepEqual(a.json, { suspended: true });
-    assert.deepEqual(e.stopped, [pc.d.id]);
-    assert.ok(e.mail.outbox.some((m) => m.kind === 'device_auto_suspended'));
-    assert.deepEqual((await e.req('POST', sus, { headers: internalHeaders('POST', sus) })).json, { suspended: false });
-    assert.equal((await e.req('GET', dev, { headers: internalHeaders('GET', dev) })).json.state, 'suspended');
+    assert.equal((await e.req('POST', `${dev}/auto-suspend`, { headers: internalHeaders('POST', `${dev}/auto-suspend`) })).status, 404, '기기 상태는 내부 호출로 바꾸지 않는다');
   });
 
   it('접근 로그는 고정 필드·라우트 패턴뿐이고 이메일·IP·토큰·기기 ID가 없다', async () => {

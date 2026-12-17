@@ -1,6 +1,6 @@
 import type http from 'node:http';
 import { buildAccount } from '@sax/svc-account';
-import { buildGateway, type DeviceSuspender } from '@sax/svc-gateway';
+import { buildGateway } from '@sax/svc-gateway';
 import { buildPush } from '@sax/svc-push';
 import { buildRelay } from '@sax/svc-relay';
 import { cronEntry, functionEntry, requestListener, serviceEnv, type DeviceDirectory, type Router } from '@sax/svc-shared';
@@ -17,8 +17,7 @@ export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
   };
   const account = await buildAccount(serviceEnv('ACCOUNT', env), { stopHooks: [{ stopped }] }, { migrate: false });
   const directory: DeviceDirectory = { get: (id) => account.svc.deviceRecord(id) };
-  const suspender: DeviceSuspender = { suspend: async (id) => void (await account.svc.autoSuspend(id)) };
-  const gateway = await buildGateway(serviceEnv('GATEWAY', env), { directory, suspender }, { migrate: false });
+  const gateway = await buildGateway(serviceEnv('GATEWAY', env), { directory }, { migrate: false });
   const relay = await buildRelay(serviceEnv('RELAY', env), { migrate: false, stateful: false }, { directory });
   relayRef = relay;
   push = await buildPush(serviceEnv('PUSH', env), { directory }, { migrate: false });
@@ -36,7 +35,7 @@ export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
   };
   const sweep = async () => void (await Promise.all([account.sweep(), gateway.sweep(), relay.sweep(), push.sweep()]));
   const close = async () => void (await Promise.all([account.db.close(), gateway.db.close(), relay.db.close(), push.db.close()]));
-  return { account, gateway, relay, push, directory, suspender, services, listener, sweep, close };
+  return { account, gateway, relay, push, directory, services, listener, sweep, close };
 }
 
 /** 공개 함수(`api/sax.js`): 공개 경로만. `/internal/*`은 어떤 경로로 와도 404 */
@@ -44,7 +43,7 @@ export function cloudFunction(env: NodeJS.ProcessEnv = process.env): Listener {
   return functionEntry({ build: async () => (await buildCloud(env)).listener });
 }
 
-/** 내부 함수가 받는 경로: 룸 호스트의 기기 상태 조회 하나(GET). 자동 정지는 같은 배포 안에서 함수로 부르므로 HTTP로 열지 않는다 */
+/** 내부 함수가 받는 경로: 룸 호스트의 기기 상태 조회 하나(GET) */
 export const INTERNAL_FUNCTION_ROUTES: readonly { method: string; re: RegExp }[] = [{ method: 'GET', re: /^\/internal\/v1\/devices\/[A-Za-z0-9_.@-]{1,128}$/ }];
 
 /** 내부 함수(`api/internal.js`): 위 목록만, 그리고 계정 서비스의 서명 검사(INTERNAL_CALL_KEY, ±60초, 1회용 nonce)를 거친다. 그 밖은 404 */

@@ -871,16 +871,6 @@ export class AccountService {
     await this.notify(s.accountId, 'device_suspended');
   }
 
-  async autoSuspend(deviceId: string): Promise<boolean> {
-    const d = await this.db.one<{ account_id: string }>('SELECT account_id FROM devices WHERE device_id = $1', [deviceId]);
-    if (!d) return false;
-    const n = await this.db.run("UPDATE devices SET state = 'suspended' WHERE device_id = $1 AND state = 'active'", [deviceId]);
-    if (!n) return false;
-    await this.stopped(deviceId);
-    await this.notify(d.account_id, 'device_auto_suspended');
-    return true;
-  }
-
   /** 멈춘 기기를 다시 켠다. 같은 계정의 활성 PC만 부른다(서버가 기기 목록을 정한다, ADR-080 결정 4) */
   async reactivate(requester: { accountId: string; deviceId: string }, deviceId: string): Promise<void> {
     await this.requireActiveDesktop(this.db, requester);

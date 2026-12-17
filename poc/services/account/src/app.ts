@@ -363,15 +363,6 @@ export function accountRouter(o: AccountAppOpts): Router {
     const rec = await svc.deviceRecord(ctx.params.id!);
     return rec ? json(200, rec) : json(404, { error: 'account.device_not_found' });
   });
-  r.add(
-    'POST',
-    '/internal/v1/devices/:id/auto-suspend',
-    async (ctx) => {
-      await o.internal.check(ctx);
-      return json(200, { suspended: await svc.autoSuspend(ctx.params.id!) });
-    },
-    { raw: true },
-  );
   r.add('GET', '/healthz', () => json(200, { ok: true }));
   return r;
 }
