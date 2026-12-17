@@ -1210,7 +1210,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const result = await eb.keepSession().catch(() => 'error');
     if (result === 'extended') hometaxHeld = true;
     if (result !== 'none') log.event('main.hometax_keepalive', { why, result });
-    if (result !== 'none') void prewarmForm(why);
+    if (result !== 'none') void prewarmForm(why).finally(() => result === 'extended' && olderDay !== kstToday(Date.now()) && reverify(0));
     else void warmLogin(why);
   };
   const WARM_GAP_MS = 30 * 60_000;
@@ -2068,17 +2068,32 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const REVERIFY_RETRY_MS = [60_000, 5 * 60_000, 20 * 60_000];
   let reverifying: Promise<void> | null = null;
   let reverifyRetry: ReturnType<typeof setTimeout> | undefined;
+  /** 지난날 결과 모름을 매출 목록으로 정리한 날. 하루 한 번 읽고, 다른 일에 비켜 주거나 홈택스 창이 없었으면 다음 기회에 다시 읽는다. */
+  let olderDay = '';
+  const OLDER_AGAIN = new Set(['busy', 'yielded', 'not_live', 'setup']);
+  const settleOlder = async (steps: Array<{ kind: string; from: string; to: string }>) => {
+    const day = kstToday(Date.now());
+    if (!reportSync || olderDay === day) return;
+    const result = await reportSync.settle(steps);
+    if (!OLDER_AGAIN.has(result)) olderDay = day;
+  };
   const reverify = (tries: number) => {
     if (reverifying || runs.anyActive()) return;
+    clearTimeout(reverifyRetry);
+    let older: Array<{ kind: string; from: string; to: string }> | null = null;
     reverifying = (async () => {
-      if (!(await pastNow()).some((p) => p.kind === 'unsure')) return;
-      const r = (await host.rpc('run.reverify', {})) as { ok?: boolean; code?: string; checked?: number; committed?: number; unknown?: number; skipped?: number };
-      log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0, tries });
+      const r = (await host.rpc('run.reverify', {})) as { ok?: boolean; code?: string; checked?: number; committed?: number; unknown?: number; skipped?: number; older?: Array<{ kind: string; from: string; to: string }> };
+      if (r?.checked || r?.skipped || !r?.ok) log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0, older: r?.older?.length ?? 0, tries });
+      older = Array.isArray(r?.older) ? r.older : null;
       const wait = r?.ok ? undefined : REVERIFY_RETRY_MS[tries];
       if (wait !== undefined) reverifyRetry = setTimeout(() => reverify(tries + 1), wait).unref();
     })()
       .catch((e: Error) => log.event('main.reverify_failed', { error: e.message.slice(0, 60) }))
-      .finally(() => (reverifying = null));
+      .finally(() => {
+        reverifying = null;
+        if (older?.length) void settleOlder(older);
+        else if (older) olderDay = kstToday(Date.now());
+      });
   };
   // 장부 변경 알림(ADR-068 결정 5): 쓰기가 여럿 몰려도 0.5초에 한 번만 돈 화면과 거래처 목록을 다시 읽고 폰 사본을 다시 보낸다.
   // 발급이 끝난 것도 장부 변경이다(원장 줄은 다음 계산 때 받을 돈으로 옮겨진다).
@@ -2295,6 +2310,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return fixture ? 'not_ready' : 'simple_auth';
     },
     busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
+    live: async () => !fixture && !!eb && (await eb.keepSession().catch(() => 'error')) === 'extended',
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
     remember: (value) => host.rpc('simpleAuth.save', { value }),
     log: (n, d) => log.event(n, d ?? {}),

@@ -797,14 +797,15 @@ export class BankService {
     return out;
   }
 
-  private syncRecords(pid: string): SyncRecord[] {
-    return this.db.prepare('SELECT kind, range_from AS "from", range_to AS "to", finished_at AS finishedAt, code FROM hometax_syncs WHERE profile_id = ?').all(pid) as SyncRecord[];
+  private syncRecords(pid: string): Array<SyncRecord & { trigger: string }> {
+    return this.db.prepare('SELECT kind, range_from AS "from", range_to AS "to", finished_at AS finishedAt, code, trigger FROM hometax_syncs WHERE profile_id = ?').all(pid) as Array<SyncRecord & { trigger: string }>;
   }
 
   /** 자동 받기를 지금 할지와 받을 구간(ADR-068 결정 6). firstUnlock = 앱을 켠 뒤 첫 잠금 풀기 */
   private hometaxPlan(pid: string, firstUnlock: boolean): { due: boolean; steps: ReturnType<typeof syncPlan> } {
     const recs = this.syncRecords(pid);
-    const due = syncDue(recs, Date.parse(this.at()), firstUnlock);
+    // 발급 결과를 정리하려고 매출 목록만 읽은 받기(run)는 자동 받기 차례를 미루지 않는다
+    const due = syncDue(recs.filter((r) => r.trigger !== 'run'), Date.parse(this.at()), firstUnlock);
     return { due, steps: due ? syncPlan(recs, this.today()) : [] };
   }
 
@@ -1644,7 +1645,7 @@ export class BankService {
    * 맞춤(rematch)과 원장 옮기기를 먼저 해서 어느 화면이 먼저 열려도 같은 숫자다.
    */
   private hometaxLastAt(pid: string): string | null {
-    return (this.db.prepare('SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL').pluck().get(pid) as string | null) ?? null;
+    return (this.db.prepare("SELECT max(finished_at) FROM hometax_syncs WHERE profile_id = ? AND code IS NULL AND trigger <> 'run'").pluck().get(pid) as string | null) ?? null;
   }
 
   private cashTxns(pid: string): Pick<ReportInput, 'txns' | 'payees' | 'rules'> {
