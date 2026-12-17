@@ -138,10 +138,6 @@ export interface RunClaims {
   exp: number;
 }
 
-export interface DeviceSuspender {
-  suspend(deviceId: string): Promise<void>;
-}
-
 export interface GatewayDeps {
   db: Sql;
   provider: ModelProvider;
@@ -160,7 +156,6 @@ export interface GatewayDeps {
   weekly?: { krw: number; krwPerUsd: number };
   limitPrices?: Required<Prices>;
   nts: BizStatusSource;
-  suspender?: DeviceSuspender;
   limits?: Limits;
   onEvent?: (event: string) => void;
   now?: () => number;
@@ -197,7 +192,6 @@ export class GatewayService {
   private readonly versions: Map<string, ToolsetVersion>;
   private readonly withoutDigest: Map<string, string>;
   private readonly runPub: Buffer;
-  private readonly suspending = new Set<string>();
   readonly limits: Limits;
 
   constructor(d: GatewayDeps) {
@@ -295,20 +289,17 @@ export class GatewayService {
   }
 
   private async abuseHit(dev: string): Promise<void> {
-    const key = `abuse:${await this.limits.idSalt('gw-abuse').hash(dev)}`;
-    const h = await this.limits.limiter.hit(key, GATEWAY.abuseThreshold, GATEWAY.abuseWindowMs);
-    if (h.n >= GATEWAY.abuseThreshold && !this.suspending.has(dev) && this.d.suspender) {
-      this.suspending.add(dev);
-      this.event('auto_suspend');
-      try {
-        await this.d.suspender.suspend(dev);
-        await this.limits.limiter.reset(key, GATEWAY.abuseWindowMs);
-      } catch {
-        // 계정 서비스 장애: 창은 그대로 두고 다음 위반에서 다시 시도
-      } finally {
-        this.suspending.delete(dev);
-      }
-    }
+    const id = await this.limits.idSalt('gw-abuse').hash(dev);
+    const h = await this.limits.limiter.hit(`abuse:${id}`, GATEWAY.abuseThreshold, GATEWAY.abuseWindowMs);
+    if (h.n !== GATEWAY.abuseThreshold) return;
+    await this.limits.limiter.hit(`abuse-block:${id}`, 0, GATEWAY.abuseWindowMs);
+    await this.limits.limiter.reset(`abuse:${id}`, GATEWAY.abuseWindowMs);
+    this.event('abuse_block');
+  }
+
+  private async abuseBlocked(dev: string): Promise<void> {
+    const b = await this.limits.limiter.count(`abuse-block:${await this.limits.idSalt('gw-abuse').hash(dev)}`, GATEWAY.abuseWindowMs);
+    if (b.n > 0) fail('policy.rate_limited', { retryAfterSec: b.retryAfterSec });
   }
 
   private async withRetry<T>(fn: () => Promise<T>, retries: number = GATEWAY.providerRetries, bound?: ChatBound, spent?: { usage: ProviderUsage | null }): Promise<T> {
@@ -388,6 +379,7 @@ export class GatewayService {
 
   async decide(who: Who, body: unknown, origin?: CallOrigin): Promise<{ model: string; answers: unknown; usage: { input_tokens: number; output_tokens: number }; questionsDigest: string }> {
     if (!this.v.decide(body)) fail('gateway.param_rejected');
+    await this.abuseBlocked(who.dev);
     const b = body as { bundleId: string; bundleDigest: string; input: string; runToken: string };
     if (!decideAllowed(who.role ?? 'desktop', b.bundleId)) fail('account.scope_denied');
     const bundle: LoadedBundle | undefined = this.d.catalog.get(b.bundleId);
@@ -454,6 +446,7 @@ export class GatewayService {
     origin?: CallOrigin,
   ): Promise<{ model: string; status: string; output: Array<{ item: unknown; tag: string }>; usage: { input_tokens: number; output_tokens: number }; toolsetDigest: string }> {
     if (!this.v.respond(body)) fail('gateway.param_rejected');
+    await this.abuseBlocked(who.dev);
     const b = body as {
       toolset: string;
       toolsetDigest?: string;

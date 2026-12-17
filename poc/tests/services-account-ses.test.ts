@@ -239,7 +239,6 @@ describe('SES v2 메일 어댑터', () => {
     const NOTICES: Record<NoticeKind, true> = {
       device_enrolled: true,
       device_suspended: true,
-      device_auto_suspended: true,
       device_delete_pending: true,
       device_revoked: true,
     };

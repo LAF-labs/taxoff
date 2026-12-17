@@ -36,7 +36,6 @@ async function start(codef: CodefTokenSource | null): Promise<Env> {
     scopeKey: randomBytes(32),
     models: { decide: 'm-d', respond: 'm-r' },
     nts: new MockNtsSource(),
-    suspender: { suspend: async () => undefined },
     now: s.clock.now,
     sleep: async () => undefined,
   });

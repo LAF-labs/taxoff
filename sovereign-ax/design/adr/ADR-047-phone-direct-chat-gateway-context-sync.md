@@ -20,7 +20,7 @@
    - `POST /v1/run-tokens`: `{chatSessionId}`만. 실행 범위(`runId`) 토큰은 받지 못한다. 그래서 판정(`/v1/decide`)과 에이전트 예산도 열리지 않는다.
    - `POST /v1/respond`: 툴셋 `chat_phone`, `chat_digest`만.
    - `GET /v1/usage`.
-   - 그대로인 것: DPoP(폰 서명 키 `Vm`), 기기 상태 조회(분실 폰을 정지하면 받아 둔 토큰이 살아 있어도 즉시 거부), 2차 트립와이어와 기기 자동 정지, 계정 단위 분당 한도, 무저장. 하루 한도는 계정으로 PC와 폰이 같이 센다.
+   - 그대로인 것: DPoP(폰 서명 키 `Vm`), 기기 상태 조회(분실 폰을 정지하면 받아 둔 토큰이 살아 있어도 즉시 거부), 2차 트립와이어와 기기 모델 호출 막기(ADR-029 결정 3), 계정 단위 분당 한도, 무저장. 하루 한도는 계정으로 PC와 폰이 같이 센다.
    - 폰에 새로 저장하는 비밀은 없다. 이미 있는 기기 키로 15분짜리 토큰을 받아 요청마다 서명한다.
 3. **폰 대화 툴셋 둘(구현, 정의는 `packages/model/src/chat-phone.ts`).** 머리말·도구·출력 스키마는 게이트웨이가 넣는다(폰은 역할을 바꿀 수 없다).
    - `chat_phone`: 도구 5개(`invoice_history`·`receivables`·`invoice_draft`·`draft_edit`·`draft_discard`), 4턴. `chat_agent` 표에서 장부 전체가 필요한 `sales_summary`만 뺀 것이라 이름·인자·슬롯 문법이 PC와 같다. 발급·전송·맡기기 도구는 없다. 답 종류에 `defer`(PC를 켜면 이어서 할 일)가 더 있다. 폰 전용이다.
