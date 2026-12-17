@@ -1,6 +1,5 @@
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, type KeyObject } from 'node:crypto';
 import { InternalAuth, MemoryNonceStore, athOf, b64u, ed25519RawPublic, jcs, makeDpop, signCtx, signInternalCall, type SigContext } from '../services/shared/src/index.ts';
-import { encodeCbor } from '../services/account/src/cbor.ts';
 
 export class Clock {
   t: number;
@@ -97,58 +96,6 @@ export function client(base: string) {
     }
     return { status: res.status, json, headers: res.headers, text };
   };
-}
-
-export class SoftPasskey {
-  readonly key = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  readonly credId = randomBytes(32);
-  count = 0;
-  readonly rpId: string;
-  readonly origin: string;
-  constructor(rpId: string, origin: string) {
-    this.rpId = rpId;
-    this.origin = origin;
-  }
-
-  private authData(flags: number, attested?: Buffer): Buffer {
-    const c = Buffer.alloc(4);
-    c.writeUInt32BE(this.count);
-    return Buffer.concat([createHash('sha256').update(this.rpId).digest(), Buffer.from([flags]), c, attested ?? Buffer.alloc(0)]);
-  }
-
-  register(challenge: string, o: { origin?: string; flags?: number } = {}) {
-    const jwk = this.key.publicKey.export({ format: 'jwk' }) as { x: string; y: string };
-    const cose = encodeCbor(
-      new Map<number, unknown>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, Buffer.from(jwk.x, 'base64url')],
-        [-3, Buffer.from(jwk.y, 'base64url')],
-      ]),
-    );
-    const len = Buffer.alloc(2);
-    len.writeUInt16BE(this.credId.length);
-    const attested = Buffer.concat([Buffer.alloc(16), len, this.credId, cose]);
-    const authData = this.authData(o.flags ?? 0x45, attested);
-    const att = encodeCbor(
-      new Map<string, unknown>([
-        ['fmt', 'none'],
-        ['attStmt', new Map()],
-        ['authData', authData],
-      ]),
-    );
-    const cd = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin: o.origin ?? this.origin }));
-    return { challenge, clientDataJSON: b64u(cd), attestationObject: b64u(att) };
-  }
-
-  assert(challenge: string, o: { origin?: string; flags?: number; keepCount?: boolean } = {}) {
-    if (!o.keepCount) this.count++;
-    const authData = this.authData(o.flags ?? 0x05);
-    const cd = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin: o.origin ?? this.origin }));
-    const sig = sign('sha256', Buffer.concat([authData, createHash('sha256').update(cd).digest()]), this.key.privateKey);
-    return { challenge, credentialId: b64u(this.credId), clientDataJSON: b64u(cd), authenticatorData: b64u(authData), signature: b64u(sig) };
-  }
 }
 
 export { jcs };

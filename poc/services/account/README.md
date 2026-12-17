@@ -1,6 +1,6 @@
 # 계정·구독 서비스(D14 M4-5)
 
-로그인(이메일 6자리 코드·패스키·데스크톱 루프백 PKCE·자동 로그인 갱신 토큰. 비밀번호는 ADR-061로 지웠다), 구독(19,900원 한 플랜, ADR-034), 기기(AIK 고정·AIK 서명 기기 목록·긴급 정지·삭제 유예·기기 범위 토큰), 프로필 슬롯·사업자 HMAC 재바인딩(B-28)을 맡는다. API는 [API.md](API.md), 환경 변수는 [ENV.md](ENV.md), 공통 형식은 [../shared/CONTRACT.md](../shared/CONTRACT.md).
+로그인(PASS만, ADR-080 결정 7), 구독(19,900원 한 플랜, ADR-034), 기기(AIK 고정·AIK 서명 기기 목록·긴급 정지·삭제 유예·기기 범위 토큰), 프로필 슬롯·사업자 HMAC 재바인딩(B-28)을 맡는다. API는 [API.md](API.md), 환경 변수는 [ENV.md](ENV.md), 공통 형식은 [../shared/CONTRACT.md](../shared/CONTRACT.md).
 
 **침해되면 무엇이 새는가**(D09 §1): 이메일, 기기 목록(이름·플랫폼·공개키), 구독 상태, 슬롯 수와 사업자 프로필 유무(HMAC), 동의 이력, 패스키 공개키, 복구 코드로 잠근 계정 열쇠 사본(RKr, 열쇠는 사용자가 적어 둔 120비트 복구 코드뿐)과 PC마다 이메일 풀기 조각(Se, 그 PC 디스크와 기기 키가 함께 있어야 쓸모가 있다). 서버만으로는 어떤 계정 열쇠도 열리지 않는다(ADR-061 결정 2). 대화 본문·화면 텍스트·비밀·사업자번호 평문·결제 수단·IP는 이 서비스에 없다. 사업자 HMAC 키는 클라이언트의 RK에서 파생되어 서버에 없으므로 HMAC으로 사업자번호를 되찾을 수 없다(서버는 열쇠를 갖지 않는다, ADR-029).
 
@@ -22,11 +22,11 @@
 | unlock_pass_shares | device_id, account_id, sp, set_at | **D09 추가 필요**: PC마다 PASS로 열기 조각(Sp 32B, 그 PC 디스크 봉인문과 기기 결박 없이는 쓸모없다, ADR-080 결정 5) |
 | unlock_codes | unlock_id_hash, device_id, account_id, code_mac, attempts, expires_at | **D09 추가 필요**: 이메일 풀기 숫자(HMAC만, 10분, 요청한 PC에 결속) |
 | key_escrow_off | account_id, off_at | **D09 추가 필요**: 맡긴 열쇠를 지운 계정(다시 맡기지 않는다, ADR-061 결정 10) |
-| refresh_tokens | token_hash, account_id, family_id, parent_hash, auth_method, issued_at, expires_at, rotated_at | **D09 추가 필요**: 갱신 토큰(해시만, 30일 미사용 만료, 회전 계보) |
+| refresh_tokens | token_hash, account_id, family_id, parent_hash, auth_method, issued_at, expires_at, rotated_at | 쓰지 않는다(ADR-080 결정 7). 남은 행은 정리 작업이 만료대로 지운다 |
 | login_codes | login_id_hash, email, code_mac, attempts, expires_at | 이메일 발송(코드는 HMAC만, 10분) |
-| oauth_codes | code_hash, account_id, auth_method, client_id, redirect_uri, code_challenge, expires_at, auth_at | 루프백 인가 코드(해시, 60초). auth_at은 **D09 추가 필요**: 원래 세션 인증 시각 |
-| passkeys | credential_id, account_id, public_key, alg, sign_count, created_at | **D09 추가 필요**: 패스키 공개키·카운터 |
-| webauthn_challenges | challenge_hash, account_id, kind, expires_at | 패스키 챌린지(해시, 5분) |
+| oauth_codes | code_hash, account_id, auth_method, client_id, redirect_uri, code_challenge, expires_at, auth_at | 쓰지 않는다(ADR-080 결정 7). 남은 행은 정리 작업이 만료대로 지운다 |
+| passkeys | credential_id, account_id, public_key, alg, sign_count, created_at | 쓰지 않는다(ADR-080 결정 7) |
+| webauthn_challenges | challenge_hash, account_id, kind, expires_at | 쓰지 않는다(ADR-080 결정 7). 남은 행은 정리 작업이 만료대로 지운다 |
 | devices | device_id, account_id, role, platform, name, sx, vx, registered_at, attest_signal, state, email_hold_until, delete_after, revoke_record, last_seen_at | 기기 목록, 상태, 72시간 대기, 7일 삭제 유예, 마지막 접속 |
 | device_events | account_id, role, kind, day | 기기 교체 이력(KST 일 단위, 30일) |
 | issue_locks | account_id, device_id, hold_id, expires_at | 발급 잠금(ADR-048 결정 7). 잡고 있는 동안만 한 줄, 놓으면 삭제. 무엇을 몇 번 발급했는지는 없음 |

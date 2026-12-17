@@ -129,6 +129,13 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     const l4 = await login();
     const sealed = await s.client.releasePass(a.device()!.auth, { session: l4.session, Tx: b64(softDesktopKeys().noise.publicKey) });
     assert.ok(sealed.enc && sealed.ct, '되살아난 PC는 끊기 전에 맡긴 PASS 조각을 그대로 받는다');
+    await a.signOut();
+    await (s.svc as unknown as { db: { run(q: string, p: unknown[]): Promise<number> } }).db.run("UPDATE devices SET state = 'suspended' WHERE device_id = $1", [first]);
+    const l6 = await login();
+    await a.signIn(l6.session, l6.accountId, first, true);
+    const l7 = await login();
+    const again = await s.client.releasePass(a.device()!.auth, { session: l7.session, Tx: b64(softDesktopKeys().noise.publicKey) });
+    assert.ok(again.enc && again.ct, '정지됐던 PC도 같은 기기 키로 되살리면 PASS 조각을 그대로 받는다');
     const other = account(softDesktopKeys(new Uint8Array(32).fill(8)), s.client);
     await other.init();
     const l3 = await login();

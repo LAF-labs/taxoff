@@ -38,8 +38,6 @@ async function stack() {
       PASS_PROVIDER: 'mock',
       PASS_CI_KEY: hex(),
       ACCOUNT_PUBLIC_ORIGIN: origin,
-      WEBAUTHN_RP_ID: '127.0.0.1',
-      WEBAUTHN_ORIGINS: origin,
       BILLING_RETURN_URL: `${origin}/done`,
       PG_PROVIDER: 'mock',
       MAIL_PROVIDER: 'mock',

@@ -242,8 +242,6 @@ describe('SES v2 메일 어댑터', () => {
       device_auto_suspended: true,
       device_delete_pending: true,
       device_revoked: true,
-      passkey_added: true,
-      sessions_revoked: true,
     };
     const kinds: MailKind[] = Object.keys(NOTICES) as NoticeKind[];
     const CODE = '482913';
@@ -295,8 +293,6 @@ describe('SES v2 메일 어댑터', () => {
       INTERNAL_CALL_KEY: hex32(),
       LIMIT_ID_KEY: hex32(),
       ACCOUNT_PUBLIC_ORIGIN: 'https://account.test.invalid',
-      WEBAUTHN_RP_ID: 'account.test.invalid',
-      WEBAUTHN_ORIGINS: 'https://account.test.invalid',
       BILLING_RETURN_URL: 'https://app.test.invalid/b',
       PG_PROVIDER: 'mock',
     };

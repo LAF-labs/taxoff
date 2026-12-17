@@ -175,8 +175,6 @@ async function cloudEnv() {
     ACCOUNT__CODE_MAC_KEY: hex(),
     ACCOUNT__LIMIT_ID_KEY: hex(),
     ACCOUNT__ACCOUNT_PUBLIC_ORIGIN: origin,
-    ACCOUNT__WEBAUTHN_RP_ID: 'tax.test.invalid',
-    ACCOUNT__WEBAUTHN_ORIGINS: origin,
     ACCOUNT__BILLING_RETURN_URL: `${origin}/done`,
     ACCOUNT__PG_PROVIDER: 'mock',
     ACCOUNT__MAIL_PROVIDER: 'mock',
@@ -242,8 +240,8 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
     const fn = cloudFunction(c.env);
     const server = http.createServer((q, r) => void fn(q, r));
     const req = client(await listen(server));
-    const r = await req('POST', '/api/sax?__p=/v1/auth/passkey/options', { body: {} });
-    assert.equal(r.status, 200, r.text);
+    const r = await req('POST', '/api/sax?__p=/v1/auth/logout', { body: {} });
+    assert.equal(r.status, 204, r.text);
     assert.equal((await req('GET', '/api/sax?__p=/v1/me')).json.error, 'account.unauthorized');
     assert.equal((await req('POST', '/api/sax?__p=/v1/run-tokens', { body: {} })).status, 401, '게이트웨이 라우터');
     assert.equal((await req('POST', '/api/sax?__p=/v1/mailboxes', { body: {} })).status, 401, '릴레이 라우터');
