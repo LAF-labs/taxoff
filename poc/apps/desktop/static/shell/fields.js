@@ -164,6 +164,13 @@ export function secretInput({ label = '비밀번호', cls, ...attrs } = {}) {
   return input;
 }
 
+export function vaultSecret({ ask = null, onEnter = null, cls, ...attrs } = {}) {
+  const input = base('input', { type: 'password', readonly: true, cls: cls ? `is-secret ${cls}` : 'is-secret', 'data-vault-slot': ask ?? 'store', ...attrs });
+  input.vaultEnter = onEnter;
+  extras.set(input, [h('span', { class: 'sx-field-eye', 'aria-hidden': 'true' }, icon('eye'))]);
+  return input;
+}
+
 export function fieldBox(input) {
   const parts = extras.get(input);
   return parts ? h('span', { class: 'sx-field-box' }, input, ...parts) : input;

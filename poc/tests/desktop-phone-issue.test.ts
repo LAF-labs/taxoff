@@ -216,6 +216,34 @@ describe('PhoneIssue', () => {
     assert.deepEqual(sink.acks, [ack]);
   });
 
+  it('증명서 명령: 승인 키가 있는 폰은 바로 시작하고, 없는 폰은 PC 카드로 두고 pc_only로 답한다. PC에서 시작하면 그 폰에 진행이 간다', async () => {
+    const created: RunView[] = [];
+    const held: string[] = [];
+    const createCert = () => {
+      const r = run({ id: `cert-${created.length + 1}`, status: 'draft', cert: { code: 'H-03' } as never });
+      created.push(r);
+      return r;
+    };
+    const certCmd = () => ({ ...issueCmd(ulid(NOW), req), playbookId: 'hometax.cert.biz_registration', inputs: {} });
+    const owner = await issueWorld({ createCert, keyHolder: () => true, held: (r) => void held.push(r.id) });
+    const a1 = await owner.p.handle('owner', new Sink(), certCmd());
+    assert.equal(a1.state, 'accepted');
+    await until(() => owner.prepared.length === 1);
+    const other = await issueWorld({ createCert, keyHolder: (pairId) => pairId === 'owner', held: (r) => void held.push(r.id) });
+    const sink = new Sink();
+    other.p.attach('family', sink);
+    const a2 = await other.p.handle('family', sink, certCmd());
+    assert.equal(a2.state, 'pc_only');
+    assert.ok(a2.runId);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(other.prepared, []);
+    assert.deepEqual(held, ['cert-2']);
+    other.p.update({ ...created[1]!, status: 'preparing', steps: run({ at: 0 }).steps });
+    assert.deepEqual(sink.events.map((e) => [e.runId, e.phase]), [[a2.runId, 'login']]);
+    const keyless = await issueWorld({ createCert });
+    assert.equal((await keyless.p.handle('p', new Sink(), certCmd())).state, 'pc_only', '승인 키를 모르면 기다린다');
+  });
+
   it('거절 이유', async () => {
     const x = await issueWorld();
     const s = new Sink();

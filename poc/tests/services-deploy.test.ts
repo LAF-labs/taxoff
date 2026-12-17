@@ -219,14 +219,14 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
   });
   after(() => void (globalThis.fetch = realFetch));
 
-  it('ACCOUNT_INTERNAL_URL 없이 조립되고, 기기 상태·자동 정지·정지 알림(푸시 토큰 삭제)이 송신 0건으로 계정 서비스에 직접 닿는다', async () => {
+  it('ACCOUNT_INTERNAL_URL 없이 조립되고, 기기 상태·정지 알림(푸시 토큰 삭제)이 송신 0건으로 계정 서비스에 직접 닿는다', async () => {
     const cloud = await buildCloud(c.env);
     try {
       await seedDevice(cloud.account.db, 'dev-1');
       assert.deepEqual(await cloud.directory.get('dev-1'), { accountId: 'acc-dev-1', deviceId: 'dev-1', role: 'desktop', state: 'active' });
       await cloud.push.svc.register('dev-1', 'ios', 'a'.repeat(64));
       assert.equal((await cloud.push.db.all('SELECT device_id FROM push_tokens')).length, 1);
-      await cloud.suspender.suspend('dev-1');
+      await cloud.account.svc.suspend({ accountId: 'acc-dev-1' } as Parameters<typeof cloud.account.svc.suspend>[0], 'dev-1');
       assert.equal((await cloud.directory.get('dev-1'))?.state, 'suspended');
       assert.equal((await cloud.push.db.all('SELECT device_id FROM push_tokens')).length, 0, '정지 알림이 같은 프로세스의 푸시 서비스로 갔다');
       await cloud.sweep();
@@ -247,7 +247,7 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
     assert.equal((await req('POST', '/api/sax?__p=/v1/mailboxes', { body: {} })).status, 401, '릴레이 라우터');
     assert.equal((await req('PUT', '/api/sax?__p=/v1/push-token', { body: {} })).status, 401, '푸시 라우터');
     const dev = '/internal/v1/devices/dev-1';
-    for (const [m, p] of [['GET', dev], ['POST', `${dev}/auto-suspend`], ['POST', `${dev}/stopped`], ['POST', '/internal/v1/queues/purge'], ['GET', '/internal/v1/cron']]) {
+    for (const [m, p] of [['GET', dev], ['POST', `${dev}/stopped`], ['POST', '/internal/v1/queues/purge'], ['GET', '/internal/v1/cron']]) {
       const x = await req(m!, `/api/sax?__p=${p}`, { headers: { authorization: signInternalCall(c.internalKey, m!, p!) } });
       assert.equal(x.status, 404, `${m} ${p}`);
     }
@@ -276,7 +276,7 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
     const s2 = http.createServer((q, r) => void fn2(q, r));
     assert.equal((await client(await listen(s2))('GET', at, { headers: { authorization: sig } })).status, 401, '다른 인스턴스 재전송');
     s2.close();
-    for (const [m, q] of [['GET', '/v1/me'], ['POST', '/internal/v1/devices/dev-2/auto-suspend'], ['POST', '/v1/auth/code']]) {
+    for (const [m, q] of [['GET', '/v1/me'], ['POST', '/internal/v1/devices/dev-2/stopped'], ['POST', '/v1/auth/code']]) {
       assert.equal((await req(m!, `/api/internal?__p=${q}`, { headers: { authorization: signInternalCall(c.internalKey, m!, q!) } })).status, 404, `${m} ${q}`);
     }
     assert.deepEqual(INTERNAL_FUNCTION_ROUTES.map((r) => r.method), ['GET']);
@@ -387,7 +387,6 @@ describe('vercel.json 재작성 규칙(tax.laf-co.com 한 origin, 내부 경로 
     for (const p of ['/internal/v1/devices/x', '/healthz', '/internal/v1/cron', '/api/account/internal/v1/devices/x', '/api/relay/internal/v1/devices/x/stopped']) assert.equal(routeOf(p), undefined, p);
     const internal = vercel.rewrites.filter((r) => r.destination.includes('/internal'));
     assert.deepEqual(internal, [{ source: '/api/internal/internal/v1/devices/:id', destination: '/api/internal?__p=/internal/v1/devices/:id' }]);
-    assert.equal(routeOf('/api/internal/internal/v1/devices/x/auto-suspend'), undefined);
     for (const r of vercel.rewrites) if (r !== internal[0]) assert.ok(!r.destination.includes('internal'), r.source);
   });
 
@@ -473,8 +472,8 @@ describe('Supabase 마이그레이션 내보내기', () => {
     for (const [name, digest] of Object.entries(applied)) assert.equal(createHash('sha256').update(out.get(name) ?? '').digest('hex'), digest, name);
     const names = [...out.keys()];
     assert.deepEqual(names, [...names].sort());
-    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql', '20261201000100_sax_account.sql', '20261204000100_sax_account.sql']);
-    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5'], ['account:16-16'], ['account:17-17']]);
+    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql', '20261201000100_sax_account.sql', '20261204000100_sax_account.sql', '20261217000100_sax_account.sql', '20261217010100_sax_gateway.sql']);
+    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5'], ['account:16-16'], ['account:17-17'], ['account:18-18'], ['gateway:6-6']]);
   });
 
   it('비밀번호·키 같은 값은 생성 SQL에 없다', () => {

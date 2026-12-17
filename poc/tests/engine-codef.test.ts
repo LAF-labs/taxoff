@@ -407,7 +407,7 @@ describe('CODEF 원천: 오류 갈래(사람 말 코드)', () => {
     assert.equal(seal.forgets, 1);
   });
 
-  it('첫 조회가 실패해도 connectedId는 지우고, 받을 돈 계좌는 자동 오류로', async () => {
+  it('첫 조회가 은행 일시 오류로 실패해도 connectedId는 지우고, 연결은 그대로 둬 다음 자동 최신화가 다시 받는다', async () => {
     const { link, settle, account } = await setup();
     const c = await link.connect({ certId: CERT });
     mock.scenario.txnCode = 'CF-01004';
@@ -415,7 +415,7 @@ describe('CODEF 원천: 오류 갈래(사람 말 코드)', () => {
     const j = await settle(r.accountId);
     assert.deepEqual([j.state, j.code], ['failed', 'source.bank_busy']);
     assert.equal(mock.live.size, 0);
-    assert.deepEqual([account(r.accountId).linkState, account(r.accountId).linkError], ['auto_error', 'source.bank_busy']);
+    assert.deepEqual([account(r.accountId).linkState, account(r.accountId).linkError], ['auto_connected', null]);
   });
 
   it('금고 창 취소·인증서 없음·서버 꺼짐', async () => {

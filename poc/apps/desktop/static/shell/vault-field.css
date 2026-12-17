@@ -1,0 +1,5 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+.vf { box-sizing: border-box; padding: var(--edge); height: 100%; }
+.vf > .sx-field-box { height: 100%; }
+.vf .sx-field-input { height: 100%; font-size: var(--field-font, 14px); }
+.vf.is-card .sx-field-input:not(:focus) { background: var(--canvas); }

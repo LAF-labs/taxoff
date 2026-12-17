@@ -308,7 +308,7 @@ export class Ledger {
   unboundSibling(row: Pick<LedgerRow, 'intentId' | 'stepId' | 'attempt' | 'cpBizNoHmac'>, sinceIso: string): boolean {
     return (
       this.db
-        .prepare(`SELECT 1 FROM irreversible_log WHERE cp_biz_no_hmac = ? AND armed_at >= ? AND verify_ref IS NULL AND NOT (intent_id = ? AND step_id = ? AND attempt = ?) LIMIT 1`)
+        .prepare(`SELECT 1 FROM irreversible_log WHERE cp_biz_no_hmac = ? AND armed_at >= ? AND verify_ref IS NULL AND state <> 'not_committed' AND NOT (intent_id = ? AND step_id = ? AND attempt = ?) LIMIT 1`)
         .get(row.cpBizNoHmac, sinceIso, row.intentId, row.stepId, row.attempt) !== undefined
     );
   }

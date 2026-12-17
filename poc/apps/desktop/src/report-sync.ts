@@ -13,7 +13,7 @@ export const REPORT_RUN_CAP_MS = 15 * 60_000;
 export const REPORT_SIMPLE_AUTH_MS = 5 * 60_000;
 const SIMPLE_AUTH_TURN = 'login.simple_auth';
 
-export type ReportSyncWhy = 'unlock' | 'human';
+export type ReportSyncWhy = 'unlock' | 'human' | 'run';
 interface PlanStep {
   kind: string;
   from: string;
@@ -41,7 +41,7 @@ export interface ReportSimpleIdentity {
   phone: string;
   carrier?: string;
 }
-export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'setup' | 'no_password' | 'password_wrong' | 'password_locked' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded';
+export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'setup' | 'no_password' | 'password_wrong' | 'password_locked' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded' | 'not_live';
 const HANDOFF_RESULT: Readonly<Record<string, ReportSyncResult>> = { 'sign.password_wrong': 'password_wrong', 'sign.password_retry_limit': 'password_locked' };
 
 export interface ReportSyncPorts {
@@ -58,6 +58,7 @@ export interface ReportSyncPorts {
   login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'>;
   /** 발급, 미리 로그인 같은 다른 실행이 돌고 있나. */
   busy(): boolean;
+  live(): Promise<boolean>;
   /** 이 PC에 기억해 둔 간편인증 정보. 없으면 null. */
   identity(): Promise<ReportSimpleIdentity | null>;
   /** 승인까지 확인된 간편인증 정보를 이 PC에 기억한다. */
@@ -70,6 +71,7 @@ export interface ReportSyncPorts {
 export class ReportSync {
   readonly #o: ReportSyncPorts;
   #running: Promise<ReportSyncResult> | null = null;
+  #why: ReportSyncWhy | null = null;
   #runId: string | null = null;
   #yield = false;
   #unlocks = 0;
@@ -183,20 +185,31 @@ export class ReportSync {
   }
 
   /** first: 앱을 켠 뒤 처음 풀기. [최신화](human)는 언제나 받는다. */
-  start(why: ReportSyncWhy, first = false): Promise<ReportSyncResult> {
+  async start(why: 'unlock' | 'human', first = false): Promise<ReportSyncResult> {
+    if (why === 'human' && this.#why === 'run') await this.stop();
+    return this.#start(why, why === 'human' || first, null);
+  }
+
+  settle(read: PlanStep[]): Promise<ReportSyncResult> {
+    return this.#start('run', true, read);
+  }
+
+  #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null): Promise<ReportSyncResult> {
     if (this.#running) return Promise.resolve('busy');
     this.#yield = false;
-    const p = this.#run(why, why === 'human' || first).finally(() => {
+    this.#why = why;
+    const p = this.#run(why, always, read).finally(() => {
       if (this.#running === p) {
         this.#running = null;
         this.#runId = null;
+        this.#why = null;
       }
     });
     this.#running = p;
     return p;
   }
 
-  async #run(why: ReportSyncWhy, always: boolean): Promise<ReportSyncResult> {
+  async #run(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null): Promise<ReportSyncResult> {
     const o = this.#o;
     const t0 = (o.now ?? Date.now)();
     const out = (result: ReportSyncResult, extra: Record<string, string | number> = {}) => {
@@ -209,11 +222,16 @@ export class ReportSync {
       if (o.busy()) return out('busy');
       const login = await o.login();
       if (login === 'not_ready') return out('failed', { code: 'not_ready' });
-      if (login === 'setup' || login === 'no_password' || login === 'cert_expired') return out(login);
-      if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
+      if (why === 'run') {
+        if (login === 'setup') return out(login);
+        if (!(await o.live())) return out('not_live');
+      } else {
+        if (login === 'setup' || login === 'no_password' || login === 'cert_expired') return out(login);
+        if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
+      }
       const profileId = await o.profileId();
       if (!profileId) return out('failed', { code: 'no_profile' });
-      plan = (await o.rpc('db.query.bank.hometaxPlan', { profileId, firstUnlock: always })) as typeof plan;
+      plan = read ? { due: true, steps: read } : ((await o.rpc('db.query.bank.hometaxPlan', { profileId, firstUnlock: always })) as typeof plan);
     } catch (e) {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
     }

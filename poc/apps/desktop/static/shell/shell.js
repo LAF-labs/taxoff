@@ -16,7 +16,7 @@ import { createFeedback } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
-import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
 import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
@@ -147,6 +147,36 @@ const moving = (el) => document.getAnimations().some((a) => a.playState === 'run
 const surfaceLayer = () => (topLayer?.coversWindow || $('#onb') ? 'cover' : topLayer ? 'modal' : 'none');
 const LAYOUT_EVENTS = ['resize', 'scroll', 'load', 'focusin', 'focusout', 'pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'keydown', 'keyup', 'input', 'change', 'toggle', 'animationstart', 'transitionrun'];
 let surfaceFrame = 0;
+let secretSlot = null;
+const uncovered = (el, r) =>
+  r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+  [[r.left + 1, r.top + 1], [r.right - 2, r.top + 1], [r.left + 1, r.bottom - 2], [r.right - 2, r.bottom - 2], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]].every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
+function secretSurface() {
+  secretSlot = [...document.querySelectorAll('[data-vault-slot]')].find((el) => {
+    const box = el.closest('.sx-field-box') ?? el;
+    const r = box.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && !moving(box) && uncovered(box, r);
+  }) ?? null;
+  if (!secretSlot) return undefined;
+  const ask = secretSlot.dataset.vaultSlot;
+  return {
+    ...rectOf(secretSlot.closest('.sx-field-box') ?? secretSlot),
+    ask: ask === 'store' ? undefined : ask,
+    focus: document.hasFocus() && document.activeElement === secretSlot,
+    invalid: secretSlot.getAttribute('aria-invalid') === 'true',
+    disabled: secretSlot.disabled,
+    font: parseFloat(getComputedStyle(secretSlot).fontSize) || 14,
+    card: !!secretSlot.closest('.sx-card'),
+  };
+}
+function onSecretField(ev) {
+  const el = secretSlot;
+  if (!el?.isConnected) return;
+  if (ev.key === 'typed') return void el.dispatchEvent(new Event('input', { bubbles: true }));
+  if (ev.key === 'escape') return void el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  if (el.vaultEnter) el.vaultEnter();
+  else el.form?.requestSubmit();
+}
 function surfaceTick() {
   surfaceFrame = 0;
   const pin = document.querySelector('.pin-cells');
@@ -155,6 +185,7 @@ function surfaceTick() {
     chat: state.view === 'chat',
     slot: state.browser.embedded && state.browser.available && !slotDrag ? rectOf(document.querySelector('.bp .run-screen')) : undefined,
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
+    secret: secretSurface(),
   };
   const key = JSON.stringify(surface);
   if (key !== surfaceSent) {
@@ -168,6 +199,7 @@ function wakeSurface() {
 }
 new MutationObserver(wakeSurface).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 for (const type of LAYOUT_EVENTS) window.addEventListener(type, wakeSurface, { capture: true, passive: true });
+for (const type of ['focus', 'blur']) window.addEventListener(type, wakeSurface);
 document.fonts.addEventListener('loadingdone', wakeSurface);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', wakeSurface);
 wakeSurface();
@@ -672,10 +704,10 @@ const onbAct = {
     return !!state.boot?.loginRequired;
   },
   cps: () => state.onbCps ?? CPS_ASK,
-  cpsStart: (value) => cpsStart(value),
+  cpsStart: (askPw) => cpsStart(askPw),
   cpsLater: () => cpsLater(),
   find: () => state.onbFind ?? FIND_ASK,
-  findStart: (certId, value) => findStart(certId, value),
+  findStart: (certId) => findStart(certId),
   findStop: () => findStop(),
   get security() {
     return securityOps;
@@ -688,17 +720,19 @@ const setCps = (patch) => {
   if (onbActive()) renderOnboarding();
 };
 const cpsWorking = () => state.onbCps?.state === 'working';
-async function cpsStart(value) {
+async function cpsStart(askPw) {
   if (cpsWorking()) return;
   const reqId = state.onbCps?.reqId ?? null;
-  if (value !== null && !value) return setCps({ error: 'empty' });
-  setCps({ state: 'working', error: null, reqId: null });
   try {
-    if (reqId) return void (await call('secret.answer', { reqId, value }));
-    if (value !== null) await call('certMemory.save', { value });
-  } catch {
-    return setCps({ state: 'ask', error: 'failed' });
+    if (reqId) {
+      await call('secret.answer', { reqId });
+      return setCps({ state: 'working', error: null, reqId: null });
+    }
+    if (askPw) await call('certMemory.save', {});
+  } catch (e) {
+    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed' });
   }
+  setCps({ state: 'working', error: null, reqId: null });
   const r = await call('bank.reportSync', {}).catch(() => null);
   if (r?.result === 'busy' && reportUi.sync()) return;
   if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
@@ -727,20 +761,24 @@ function findFailed(e) {
   showOnbError('biz-find', ONB_ERR[errText(e)] ?? '다시 해 주세요', errText(e));
   renderOnboarding();
 }
-async function findStart(certId, value) {
+async function findStart(certId) {
   const f = state.onbFind ?? FIND_ASK;
   if (f.state === 'working') return;
-  if (!value) return setFind({ error: 'empty' });
   if (f.reqId) {
-    setFind({ state: 'working', error: null, reqId: null });
-    return void (await call('secret.answer', { reqId: f.reqId, value }).catch(findFailed));
+    try {
+      await call('secret.answer', { reqId: f.reqId });
+    } catch (e) {
+      return errText(e) === 'empty' ? setFind({ error: 'empty' }) : findFailed(e);
+    }
+    return setFind({ state: 'working', error: null, reqId: null });
   }
   setFind({ state: 'working', error: null, running: true });
   try {
-    const r = await call('onboarding.findBiz', { certId, value });
+    const r = await call('onboarding.findBiz', { certId });
     state.onbFind = r.result === 'password' ? { ...FIND_ASK, error: 'password' } : null;
     applyOnb(r);
   } catch (e) {
+    if (errText(e) === 'empty') return setFind({ state: 'ask', error: 'empty', running: false });
     findFailed(e);
   }
 }
@@ -932,7 +970,7 @@ function onSecretAsk(ev) {
   }
   if (card()) return;
   if (state.view !== 'chat') void go('chat');
-  const input = secretInput({ label: ev.label || '비밀번호', 'aria-label': ev.label || '비밀번호' });
+  const input = vaultSecret({ ask: ev.reqId, 'aria-label': ev.label || '비밀번호' });
   const msg = h('p', { class: 'sx-meta secret-ask-msg', role: 'status' });
   const send = h('button', { type: 'submit', class: 'sx-btn sx-btn-primary' }, '넘기기');
   const cancel = h('button', { type: 'button', class: 'sx-btn', 'data-act': 'secret-cancel' }, '취소');
@@ -947,22 +985,19 @@ function onSecretAsk(ev) {
   );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const value = input.value;
-    input.value = '';
-    if (!value) return input.focus();
+    if (send.disabled) return;
     send.disabled = cancel.disabled = input.disabled = true;
     msg.textContent = '금고에 넘기는 중이에요';
-    call('secret.answer', { reqId: ev.reqId, value }).then(
+    call('secret.answer', { reqId: ev.reqId }).then(
       () => box.remove(),
-      () => {
+      (err) => {
         send.disabled = cancel.disabled = input.disabled = false;
-        msg.textContent = '금고가 받지 않았어요. 다시 넣어 주세요.';
+        msg.textContent = errText(err) === 'empty' ? '' : '금고가 받지 않았어요. 다시 넣어 주세요.';
         input.focus();
       },
     );
   });
   cancel.addEventListener('click', () => {
-    input.value = '';
     void call('secret.answer', { reqId: ev.reqId, cancel: true }).catch(() => {});
     box.replaceChildren(h('p', { class: 'sx-meta' }, '입력하지 않았어요'));
   });
@@ -2507,21 +2542,19 @@ async function loadCertMemory() {
   if (state.view === 'settings') render();
 }
 function certMemorySaveRow() {
-  const input = secretInput({ label: '공동인증서 비밀번호', oninput: () => (state.certMemoryErr = null) });
+  const input = vaultSecret({ oninput: () => (state.certMemoryErr = null) });
   const save = h('button', { type: 'submit', class: 'sx-btn sx-btn-lg' }, '저장');
   const form = h('form', { class: 'cert-memory-form', autocomplete: 'off', novalidate: true, 'data-cert-memory-save': '' }, field({ label: '공동인증서 비밀번호', input, after: save, error: state.certMemoryErr }));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const value = input.value;
-    input.value = '';
-    if (!value) return fieldError(input, '공동인증서 비밀번호를 넣어 주세요.');
+    if (save.disabled) return;
     save.disabled = input.disabled = true;
     state.certMemoryErr = null;
     try {
-      state.certMemory = (await call('certMemory.save', { value })).remembered === true;
+      state.certMemory = (await call('certMemory.save', {})).remembered === true;
       toast('인증서 비밀번호를 이 PC에 저장했어요');
-    } catch {
-      state.certMemoryErr = '저장하지 못했어요. 다시 넣어 주세요.';
+    } catch (err) {
+      state.certMemoryErr = errText(err) === 'empty' ? '공동인증서 비밀번호를 넣어 주세요.' : '저장하지 못했어요. 다시 넣어 주세요.';
     }
     render();
   });
@@ -3585,6 +3618,7 @@ window.sax.onEvent((ev) => {
     return;
   }
   if (ev.type === 'secretAsk') return onSecretAsk(ev);
+  if (ev.type === 'secretField') return onSecretField(ev);
   if (ev.type === 'screen') {
     if (ev.ended) {
       if (state.screen?.runId === ev.runId) state.screen = null;

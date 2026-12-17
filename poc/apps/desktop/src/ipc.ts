@@ -16,6 +16,7 @@ export const IPC = {
   call: 'sax',
   event: 'sax:event',
   secretPort: 'vault-secret-port',
+  vaultField: 'vault-field',
   docparsePort: 'docparse-port',
 } as const;
 
@@ -47,7 +48,9 @@ type Simplify<T> = { [K in keyof T]: T[K] };
 export type ParamsOf<S> = Simplify<{ [K in RequiredKeys<S>]: ValueOf<S[K]> } & { [K in Exclude<keyof S, RequiredKeys<S>>]?: ValueOf<S[K]> }>;
 
 const ID = { t: 'string', max: 128, required: true } as const;
-const RECT = { t: 'object', fields: { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } } as const;
+const RECT_FIELDS = { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } as const;
+const RECT = { t: 'object', fields: RECT_FIELDS } as const;
+const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' } } } as const;
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },
@@ -98,7 +101,7 @@ export const SHELL_METHODS = {
     modifiers: { t: 'number' },
   },
   'browser.resize': { width: { t: 'number', required: true } },
-  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT },
+  'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT, secret: SECRET_SLOT },
   'chrome.check': {},
   'security.check': {},
   'security.install': {},
@@ -108,8 +111,8 @@ export const SHELL_METHODS = {
   'feedback.send': { note: { t: 'string', max: 4000, required: true }, shot: { t: 'boolean', required: true }, logs: { t: 'boolean', required: true } },
   'certMemory.status': {},
   'certMemory.forget': {},
-  'certMemory.save': { value: { t: 'string', max: 256, required: true } },
-  'secret.answer': { reqId: { t: 'string', max: 40, required: true }, value: { t: 'string', max: 256 }, cancel: { t: 'boolean' } },
+  'certMemory.save': {},
+  'secret.answer': { reqId: { t: 'string', max: 40, required: true }, cancel: { t: 'boolean' } },
   'certName.status': {},
   'certName.clear': {},
   'incident.open': { id: ID },
@@ -176,7 +179,7 @@ export const SHELL_METHODS = {
   'billing.refund': {},
   'onboarding.reply': ONB_ANSWER,
   'onboarding.reopen': { item: { t: 'enum', of: ['biz', 'auth', 'customers'], required: true } },
-  'onboarding.findBiz': { certId: { t: 'string', max: 64, required: true }, value: { t: 'string', max: 256, required: true } },
+  'onboarding.findBiz': { certId: { t: 'string', max: 64, required: true } },
   'onboarding.findStop': {},
   'profile.edit': { fields: { t: 'object', required: true, fields: ONB_ANSWER.fields.fields }, confirmUnverified: { t: 'boolean' } },
   'profile.readCert': {},
@@ -192,6 +195,11 @@ export const SHELL_METHODS = {
   ...BANK_SHELL_METHODS,
   ...PACK_SHELL_METHODS,
 } as const satisfies Record<string, MethodSpec>;
+
+export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typeof SHELL_METHODS>([
+  'shell.bootstrap', 'shell.surface', 'update.view', 'account.view', 'account.pass', 'account.wipe',
+  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinGone', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
+]);
 
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
@@ -250,6 +258,7 @@ export type ShellEvent =
   | { type: 'bar'; active: false; reason: string }
   | { type: 'bar-layout'; band: boolean; height: number }
   | { type: 'run'; run: unknown }
+  | { type: 'secretField'; key: 'enter' | 'escape' | 'typed' }
   | { type: 'secretAsk'; reqId: string; state: 'open' | 'done' | 'closed'; runId?: string; kind?: string; label?: string; note?: string; wrong?: boolean; report?: boolean; find?: boolean }
   | { type: 'screen'; runId: string; frame?: string; w?: number; h?: number; url?: string; title?: string; paused?: boolean; ended?: boolean; gone?: boolean }
   | { type: 'browser'; shown: boolean; available: boolean; runId: string | null; focus?: boolean; embedded?: boolean; width?: number }

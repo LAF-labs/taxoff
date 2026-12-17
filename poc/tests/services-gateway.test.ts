@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { BundleCatalog, CHAT_AGENT, CHAT_AGENT_TOOLS, CHAT_DIGEST, CHAT_PHONE, CHAT_PHONE_TOOLS, CHAT_REPLY, OpenAIDecisionsAdapter, canonicalJson, readReleasedToolsets, toolsetDigest, type Egress } from '../packages/model/src/index.ts';
 import { FORBIDDEN_COLUMN, LIMITS_MIGRATIONS_DIR, Logger, createServer, listen, looksSensitive, migrate, openSqlite, schemaColumns, sha256hex, sqlLimits, type Sql } from '../services/shared/src/index.ts';
-import { GATEWAY, GATEWAY_VISIBILITY, GatewayService, MIGRATIONS_DIR, MockNtsSource, MockProvider, gatewayRouter, httpSuspender, ntsFromEnv, OdcloudNtsSource, openAIDecisionsBody, positiveInt, OpenRouterProvider, ProviderError, parseAgentPrivacy, parseOpenRouterRouting, providerFromEnv, routeAct, SplitProvider, type ModelProvider, type Prices, type RespondSpec } from '../services/gateway/src/index.ts';
+import { GATEWAY, GATEWAY_VISIBILITY, GatewayService, MIGRATIONS_DIR, MockNtsSource, MockProvider, gatewayRouter, ntsFromEnv, OdcloudNtsSource, openAIDecisionsBody, positiveInt, OpenRouterProvider, ProviderError, parseAgentPrivacy, parseOpenRouterRouting, providerFromEnv, routeAct, SplitProvider, type ModelProvider, type Prices, type RespondSpec } from '../services/gateway/src/index.ts';
 import { D, H, client, edKey } from './services-kit.ts';
 import { ACCOUNT_ORIGIN, accountStack, deviceToken, signedDesktop, signedPhone, type Signed, type Stack } from './services-stack.ts';
 
@@ -30,7 +30,7 @@ interface Env {
   twin(): Promise<{ server: Server; req: Env['req']; call: Env['call'] }>;
 }
 
-async function start(o: { monthlyTokens?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Required<Prices> } = {}): Promise<Env> {
+async function start(o: { monthlyTokens?: number; dailySpendMicroUsd?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Required<Prices> } = {}): Promise<Env> {
   const s = await accountStack();
   const db = openSqlite();
   await migrate(db, 'gateway', MIGRATIONS_DIR);
@@ -50,10 +50,10 @@ async function start(o: { monthlyTokens?: number; sqlLimits?: boolean; weekly?: 
     scopeKey: randomBytes(32),
     models: { decide: 'model-decide', respond: 'model-respond' },
     monthlyTokens: o.monthlyTokens,
+    dailySpendMicroUsd: o.dailySpendMicroUsd,
     weekly: o.weekly,
     limitPrices: o.limitPrices,
     nts,
-    suspender: { suspend: async (id) => void (await s.svc.autoSuspend(id)) },
     onEvent: (e) => events.push(e),
     now: s.clock.now,
     sleep: async () => undefined,
@@ -276,6 +276,26 @@ describe('M4-6 게이트웨이: runToken·실행당 예산·한도', () => {
   });
 });
 
+describe('게이트웨이: 모든 계정을 합친 하루 지출 차단기', () => {
+  let e: Env;
+  afterEach(() => (e.server.close(), e.s.close()));
+
+  it('그날 전체 지출이 상한에 닿으면 다른 계정도 503 gateway.spend_paused, 안전 판정만 계속, 다음 날(KST) 다시 열린다', async () => {
+    e = await start({ dailySpendMicroUsd: 1000 });
+    for (let i = 0; i < 2; i++) assert.equal((await e.call('/v1/respond', respondBody(await e.runToken()))).status, 200, `call ${i}`);
+    const other = await signedDesktop(e.s, 'other@example.com');
+    const over = await e.call('/v1/respond', respondBody(await e.runToken(other)), other);
+    assert.deepEqual([over.status, over.json.error], [503, 'gateway.spend_paused']);
+    const rt = await e.runToken(other);
+    assert.equal((await e.call('/v1/decide', decideBody(rt, FORM, '신고서 작성 화면'), other)).json.error, 'gateway.spend_paused');
+    assert.equal((await e.call('/v1/decide', decideBody(rt, SCREEN), other)).status, 200);
+    assert.ok(e.events.includes('spend_paused'));
+    const now = e.s.clock.now();
+    e.s.clock.t = (Math.floor((now + 9 * 3600_000) / D) + 1) * D - 9 * 3600_000;
+    assert.equal((await e.call('/v1/respond', respondBody(await e.runToken(other)), other)).status, 200);
+  });
+});
+
 describe('M4-6 게이트웨이: /v1/respond 툴셋·replay 태그·이미지 거부', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));
@@ -439,39 +459,52 @@ describe('M4-6 게이트웨이: /v1/respond 툴셋·replay 태그·이미지 거
   });
 });
 
-describe('M4-6 게이트웨이: 기기 자동 정지·계량 분리·진위확인 프록시·로그', () => {
+describe('M4-6 게이트웨이: 기기 모델 호출 막기·계량 분리·진위확인 프록시·로그', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));
   afterEach(() => (e.server.close(), e.s.close()));
 
-  it('트립와이어가 1시간에 20회면 그 기기를 자동 정지(정지 훅·알림 메일), 이후 요청은 device_suspended', async () => {
+  it('트립와이어가 1시간에 20회면 그 기기의 모델 호출만 1시간 막는다: 기기는 그대로 활성(정지 훅·메일 없음), 다른 기기는 그대로', async () => {
+    const other = await signedDesktop(e.s, 'other@example.com');
     const rt = await e.runToken();
-    for (let i = 0; i < GATEWAY.abuseThreshold; i++) await e.call('/v1/decide', decideBody(rt, SCREEN, '900101-1234567'));
-    assert.deepEqual(e.s.stopped, [e.pc.d.id]);
-    assert.ok(e.s.mail.outbox.some((m) => m.kind === 'device_auto_suspended'));
-    assert.ok(e.events.includes('auto_suspend'));
-    assert.equal((await e.req('POST', '/v1/decide', { headers: e.pc.headers('POST', GW, '/v1/decide', await tokenBefore(e)), body: decideBody(rt) })).json.error, 'gateway.device_suspended');
-    await e.s.db.run("UPDATE devices SET state = 'active' WHERE device_id = $1", [e.pc.d.id]);
+    const codes: string[] = [];
+    for (let i = 0; i < GATEWAY.abuseThreshold; i++) codes.push((await e.call('/v1/decide', decideBody(rt, SCREEN, '900101-1234567'))).json.error as string);
+    assert.deepEqual(codes, Array(GATEWAY.abuseThreshold).fill('gateway.pii_tripwire'));
+    assert.ok(e.events.includes('abuse_block'));
+    assert.deepEqual(e.s.stopped, []);
+    assert.ok(!e.s.mail.outbox.some((m) => m.kind !== 'device_enrolled'));
+    assert.equal((await e.s.directory.get(e.pc.d.id))?.state, 'active');
+    const blocked = await e.call('/v1/decide', decideBody(rt));
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.json.error, 'policy.rate_limited');
+    assert.equal((await e.call('/v1/respond', respondBody(await e.runToken(e.pc, { chatSessionId: 'chat-0003-abcd' })))).json.error, 'policy.rate_limited');
+    assert.equal((await e.call('/v1/decide', decideBody(await e.runToken(other)), other)).status, 200, '다른 기기는 막지 않는다');
+    e.s.clock.advance(H - 1000);
+    assert.equal((await e.call('/v1/decide', decideBody(await e.runToken()))).json.error, 'policy.rate_limited');
+    e.s.clock.advance(1000);
     const rt2 = await e.runToken();
+    assert.equal((await e.call('/v1/decide', decideBody(rt2))).status, 200, '1시간 뒤 다시 된다');
     for (let i = 0; i < GATEWAY.abuseThreshold - 1; i++) await e.call('/v1/decide', decideBody(rt2, SCREEN, '900101-1234567'));
-    assert.deepEqual(e.s.stopped, [e.pc.d.id], '창은 정지 때 비워져 처음부터 센다');
+    assert.equal((await e.call('/v1/decide', decideBody(rt2))).status, 200, '창은 막을 때 비워져 처음부터 센다');
     await e.call('/v1/decide', decideBody(rt2, SCREEN, '900101-1234567'));
-    assert.deepEqual(e.s.stopped, [e.pc.d.id, e.pc.d.id]);
+    assert.equal((await e.call('/v1/decide', decideBody(rt2))).json.error, 'policy.rate_limited');
+    assert.equal((await e.s.directory.get(e.pc.d.id))?.state, 'active');
   });
 
-  it('DB 한도(인스턴스 둘): 트립와이어는 두 인스턴스 합산 20회에서 한 번 정지, 분당 L1 한도도 합산(팀장 결정 (가))', async () => {
+  it('DB 한도(인스턴스 둘): 트립와이어는 두 인스턴스 합산 20회에서 두 인스턴스 모두 막고, 분당 L1 한도도 합산(팀장 결정 (가))', async () => {
     const g = await start({ sqlLimits: true });
     const other = await g.twin();
     try {
       const rt = await g.runToken();
       for (let i = 0; i < GATEWAY.abuseThreshold - 1; i++) await (i % 2 ? g.call : other.call)('/v1/decide', decideBody(rt, SCREEN, '900101-1234567'));
-      assert.deepEqual(g.s.stopped, []);
+      assert.equal((await g.call('/v1/decide', decideBody(rt))).status, 200);
       await other.call('/v1/decide', decideBody(rt, SCREEN, '900101-1234567'));
-      assert.deepEqual(g.s.stopped, [g.pc.d.id]);
+      assert.equal((await g.call('/v1/decide', decideBody(rt))).json.error, 'policy.rate_limited');
+      assert.equal((await other.call('/v1/decide', decideBody(rt))).json.error, 'policy.rate_limited');
+      assert.deepEqual(g.s.stopped, []);
       const ks = (await g.db.all<{ k: string }>('SELECT k FROM lim_windows')).map((r) => r.k);
       assert.ok(ks.length > 0 && ks.every((k) => !k.includes(g.pc.d.id)));
 
-      await g.s.db.run("UPDATE devices SET state = 'active' WHERE device_id = $1", [g.pc.d.id]);
       g.s.clock.advance(H);
       const codes: string[] = [];
       const tok = await g.pc.token();
@@ -538,16 +571,6 @@ describe('M4-6 게이트웨이: 기기 자동 정지·계량 분리·진위확�
     for (const bad of [[], Array.from({ length: 11 }, () => '1234567891'), ['123-45-67891']]) {
       await assert.rejects(e.svc.bizStatus(bad), (x: Error & { code?: string }) => x.code === 'gateway.param_rejected');
     }
-  });
-
-  it('자동 정지 호출은 시간 제한이 있다: 계정 서비스가 응답하지 않으면 끊고 실패로 본다', async () => {
-    let signal: AbortSignal | undefined;
-    const hang = ((_u: string, init: RequestInit) => {
-      signal = init.signal ?? undefined;
-      return new Promise<Response>((_r, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
-    }) as unknown as typeof fetch;
-    await assert.rejects(httpSuspender('http://acct.invalid', randomBytes(32), hang, 20).suspend('d1'));
-    assert.ok(signal?.aborted);
   });
 
   it('접근 로그는 고정 필드·라우트 패턴뿐, 본문·토큰·식별자 패턴 없음', async () => {

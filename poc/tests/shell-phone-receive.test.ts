@@ -138,6 +138,16 @@ describe('폰 사진 수신: ReceiveQueue → main 싱크 → 엔진 PhoneIntake
     await assert.rejects(s2.storeReceipt({ msgId: 'x', pairId: 'p', jpeg: jpeg(10), offer: makeReceiptOffer(jpeg(10), { capturedAt: 1, ocrEngine: 'none', ownerConfirmed: false }) }), /phone\.bad_response/);
   });
 
+  it('현금 입력은 승인 키가 없는 폰이면 keepPc로 넘긴다(PC에서 넣은 값을 바꾸지 않게)', async () => {
+    const got: Array<Record<string, unknown>> = [];
+    const sink = engineReceiveSink(async (_m, p) => (got.push(p), { applied: false }), { keyHolder: (pairId) => pairId === 'owner' });
+    const entry = makeCashEntry('2026-11-05', 52_000, T0);
+    await sink.storeCash({ entry, pairId: 'owner' });
+    await sink.storeCash({ entry, pairId: 'family' });
+    await engineReceiveSink(async (_m, p) => (got.push(p), { applied: false })).storeCash({ entry, pairId: 'owner' });
+    assert.deepEqual(got.map((p) => p.keepPc), [false, true, true]);
+  });
+
   it('엔진에는 offer의 조립 정보·sha256을 넘기지 않는다', () => {
     const o = makeReceiptOffer(jpeg(100), { capturedAt: 5, width: 10, height: 20, ocrEngine: 'android_mlkit', ownerConfirmed: true, candidates: { merchant: '가게' } });
     assert.deepEqual(offerParams(o), { capturedAt: 5, width: 10, height: 20, ocrEngine: 'android_mlkit', ownerConfirmed: true, candidates: { merchant: '가게' } });

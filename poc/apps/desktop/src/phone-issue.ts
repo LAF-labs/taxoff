@@ -151,7 +151,7 @@ export interface CmdResumeBody {
 export interface PhoneIssuePorts {
   counterparty: (ref: string) => Counterparty | null;
   /** 폰이 보낸 거래처 넣기, 고치기(ADR-066). 저장한 거래처 ID, 고칠 거래처가 없으면 'unknown', 값이 맞지 않으면 'invalid'. */
-  putCounterparty?: (s: PhoneCounterpartySave) => Promise<string | 'unknown' | 'invalid'>;
+  putCounterparty?: (s: PhoneCounterpartySave, o: { blanksOnly: boolean }) => Promise<string | 'unknown' | 'invalid'>;
   createDraft: (cp: Counterparty, supply: number, item: string) => RunView;
   /** 폰에서 바꾼 금액 부가세 기본값(prefs.v1). 저장한 뒤 바뀐 사본이 폰에 간다. */
   setVatDefault?: (vat: VatDefault) => Promise<void>;
@@ -164,6 +164,8 @@ export interface PhoneIssuePorts {
   simpleAuth?: (id: string, op: 'request' | 'complete', d?: { provider: string; name: string; birth: string; phone: string; carrier?: string }) => Promise<unknown>;
   get: (id: string) => RunView | undefined;
   onDraft?: (run: RunView) => void;
+  held?: (run: RunView) => void;
+  keyHolder?: (pairId: string) => boolean;
   cmds: Pick<CmdLog, 'get' | 'put'>;
   approver?: (pairId: string) => boolean;
   approveCode?: (shellRunId: string) => string | undefined;
@@ -354,7 +356,7 @@ export class PhoneIssue {
 
   async #decide(pairId: string, body: CmdRunBody): Promise<CmdAckBody> {
     const reject = (reason: CmdRejectReason, runId?: string): CmdAckBody => ({ cmdId: body.cmdId, state: 'rejected', reason, ...(runId ? { runId } : {}) });
-    if (body.playbookId === COUNTERPARTY_SAVE && this.#o.putCounterparty) return this.#save(body, reject);
+    if (body.playbookId === COUNTERPARTY_SAVE && this.#o.putCounterparty) return this.#save(pairId, body, reject);
     if (body.playbookId === VAT_DEFAULT_PLAYBOOK && this.#o.setVatDefault) {
       const vat = parseVatDefault(body.inputs);
       if (!vat) return reject('input_invalid');
@@ -371,7 +373,7 @@ export class PhoneIssue {
     let cp: Counterparty | null;
     if (req.newCounterparty) {
       if (!this.#o.putCounterparty) return reject('counterparty_unknown');
-      const ref = await this.#o.putCounterparty({ bizNo: req.newCounterparty.bizNo, name: req.newCounterparty.name });
+      const ref = await this.#o.putCounterparty({ bizNo: req.newCounterparty.bizNo, name: req.newCounterparty.name }, { blanksOnly: this.#o.keyHolder?.(pairId) !== true });
       if (ref === 'invalid') return reject('input_invalid');
       cp = ref === 'unknown' ? null : this.#o.counterparty(ref);
     } else cp = this.#o.counterparty(req.counterpartyRef!);
@@ -412,7 +414,15 @@ export class PhoneIssue {
     const runId = ulid(this.#now());
     const draft = this.#o.createCert!(def.code, inputs);
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
+    if (this.#o.keyHolder?.(pairId) !== true) return this.#hold(pairId, body, runId, draft);
     return this.#start(pairId, body, runId, draft);
+  }
+
+  #hold(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {
+    this.#runs.set(draft.id, { pairId, cmdId: body.cmdId, runId, last: '', rev: 0 });
+    this.#o.onDraft?.(draft);
+    this.#o.held?.(draft);
+    return { cmdId: body.cmdId, state: 'pc_only', runId };
   }
 
   #start(pairId: string, body: CmdRunBody, runId: string, draft: RunView): CmdAckBody {
@@ -430,12 +440,12 @@ export class PhoneIssue {
   }
 
   /** 거래처 넣기, 고치기. 같은 명령이 실시간과 큐로 두 번 와도 같은 거래처 ID를 돌려준다(등록번호로 찾는다). */
-  async #save(body: CmdRunBody, reject: (reason: CmdRejectReason) => CmdAckBody): Promise<CmdAckBody> {
+  async #save(pairId: string, body: CmdRunBody, reject: (reason: CmdRejectReason) => CmdAckBody): Promise<CmdAckBody> {
     const s = parseCounterpartySave(body.inputs);
     if (!s) return reject('input_invalid');
     // 이미 받은 고치기는 다시 적용하지 않는다: 늦게 온 큐 사본이 그 뒤의 고침을 되돌리지 않게.
     if (s.ref && (await this.#o.cmds.get(body.cmdId))) return { cmdId: body.cmdId, state: 'saved', ref: s.ref };
-    const ref = await this.#o.putCounterparty!(s);
+    const ref = await this.#o.putCounterparty!(s, { blanksOnly: this.#o.keyHolder?.(pairId) !== true });
     if (ref === 'invalid') return reject('input_invalid');
     if (ref === 'unknown') return reject('counterparty_unknown');
     if (s.ref) await this.#o.cmds.put(body.cmdId, ulid(this.#now()), this.#now());
