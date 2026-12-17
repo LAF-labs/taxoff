@@ -68,13 +68,13 @@ import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
 import { DesktopAccount, RemoteIdentityFile, type AccountView } from './remote-account.ts';
-import { PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
+import { PassInstall, PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
 import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
 import { PairingHost, type PairView } from './remote-pairing.ts';
 import { buildPhoneCopy } from './phone-copy.ts';
-import { ApprovalLog, PhoneGate } from './phone-gate.ts';
+import { ApprovalLog, PhoneGate, recentApprover } from './phone-gate.ts';
 import { PhoneWaker } from './phone-wake.ts';
 import { CmdLog, PhoneIssue } from './phone-issue.ts';
 import { DESKTOP_CAPS, PhoneLink, PhoneStore, type PhoneSessionHook, type PhoneView, type TokenSeal } from './phone-link.ts';
@@ -830,13 +830,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.codef_window_failed', { error: (e as Error).message.slice(0, 120) });
     }
   };
+  const tokenSeal: TokenSeal = {
+    seal: (b) => (safeStorage.isEncryptionAvailable() ? `ss1:${safeStorage.encryptString(Buffer.from(b).toString('base64')).toString('base64')}` : `b64:${Buffer.from(b).toString('base64')}`),
+    open: (v) => new Uint8Array(Buffer.from(v.startsWith('ss1:') ? safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) : v.startsWith('b64:') ? v.slice(4) : '', 'base64')),
+  };
+  const passInstall = new PassInstall(`${opts.profiles?.base ?? root ?? defaultAppRoot()}.pass-install`, tokenSeal, (result) => log.event('main.pass_install', { result }));
   const unlockCloud = (): UnlockCloud | null => {
     const c = opts.remote?.cloud?.account;
     const d = account.device();
     if (!c || !d) return null;
     return {
       deviceId: d.deviceId,
-      putPassShare: (sp) => c.putPassShare(d.auth, sp),
+      putPassShare: async (sp) => c.putPassShare(d.auth, sp, await passInstall.tag()),
       deletePassShare: () => c.deletePassShare(d.auth),
       releasePass: (x) => c.releasePass(d.auth, x),
     };
@@ -1736,10 +1741,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return f(cloud.account, device.auth);
     }
   };
-  const tokenSeal: TokenSeal = {
-    seal: (b) => (safeStorage.isEncryptionAvailable() ? `ss1:${safeStorage.encryptString(Buffer.from(b).toString('base64')).toString('base64')}` : `b64:${Buffer.from(b).toString('base64')}`),
-    open: (v) => new Uint8Array(Buffer.from(v.startsWith('ss1:') ? safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) : v.startsWith('b64:') ? v.slice(4) : '', 'base64')),
-  };
   let phoneLink: PhoneLink | null = null;
   let phoneSess: PhoneSessionHook | null = null;
   const docPush = new DocPush({
@@ -1810,19 +1811,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       : null,
     log: (n, d) => log.event(n, d),
   });
+  const approvalLog = new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json'));
+  const approvedAt = new Map<string, number>();
+  void approvalLog.lastByPhone().then((m) => {
+    for (const [pairId, at] of m) approvedAt.set(pairId, Math.max(approvedAt.get(pairId) ?? 0, at));
+  });
   const phoneGateOf = (): PhoneGate => {
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
       adopt: (id) => {
-        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        const approver = runs.get(id)?.batch ? undefined : recentApprover(phoneLink?.list() ?? [], approvedAt);
         return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
       },
       release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
-      approvals: new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json')),
+      approvals: {
+        put: async (row) => {
+          await approvalLog.put(row);
+          approvedAt.set(row.pairId, row.at);
+        },
+      },
       log: (n, d) => log.event(n, d ?? {}),
     });
     return phoneGate;
@@ -2787,7 +2798,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await accountInit();
       const client = accountClient;
       if (!client) throw new Error('account_unavailable');
-      const c = await runPass({ client, open: passWindow, log: (n, d) => log.event(n, d) });
+      const c = await runPass({ client, install: await passInstall.tag(), open: passWindow, log: (n, d) => log.event(n, d) });
       if (!c) return { result: 'closed' as const, account: account.view(), lock: lockHost.view() };
       const result = await admit(c);
       return { result, account: account.view(), lock: lockHost.view() };
