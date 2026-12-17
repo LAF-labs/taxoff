@@ -81,10 +81,11 @@ export type CheckOutcome =
 export interface UpdateHost {
   check(): Promise<CheckOutcome>;
   ready(): boolean;
-  requestInstall(): 'installing' | 'waiting' | 'none';
+  requestInstall(): Promise<'installing' | 'waiting' | 'none'>;
   /** 지금 [업데이트]를 누르면 발급이 끝날 때까지 기다리는지(확인 모달 문구를 고른다) */
   installWaits(): boolean;
-  installOnQuit(): boolean;
+  /** 받아 둔 판을 다시 확인하고 설치를 맡겼으면 true. false면 설치하지 않았다(앱은 그냥 끝내면 된다). */
+  installOnQuit(): Promise<boolean>;
   stop(): void;
 }
 
@@ -156,6 +157,12 @@ export class UpdaterStateFile {
 
 const DAY_MS = 24 * 3600_000;
 
+/** 릴리스 키가 폐기됐거나, 뿌리 변경 릴리스에서 폐기되지 않은 루트 서명이 2개보다 적다. */
+export function signedByRevoked(release: Pick<VerifiedRelease, 'releaseKeyId' | 'rootKeyIds'>, revoked: ReadonlySet<string>): boolean {
+  if (revoked.has(release.releaseKeyId)) return true;
+  return release.rootKeyIds.length > 0 && release.rootKeyIds.filter((k) => !revoked.has(k)).length < 2;
+}
+
 export function pickInstaller(files: readonly string[], want: ReleaseFile): string | null {
   const name = want.url.startsWith('https://') ? path.posix.basename(new URL(want.url).pathname) : want.url;
   return files.find((f) => path.basename(f) === name) ?? files[0] ?? null;
@@ -167,7 +174,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   const store = new UpdaterStateFile(o.stateFile, now);
   let file = store.load(log);
   let inflight: Promise<CheckOutcome> | null = null;
-  let pending: { path: string } | null = null;
+  let pending: { path: string; want: ReleaseFile; release: VerifiedRelease } | null = null;
   let installed = false;
   let wanted = false;
 
@@ -193,32 +200,58 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       state: file.channels[o.channel] ?? INITIAL_STATE, deviceId: file.installId, transparency, now: now(), policy: o.policy,
     });
 
-  const tryInstall = (): boolean => {
+  /** 설치 직전: 받은 파일을 다시 해시하고, 그 릴리스에 서명한 키를 지금 폐기 목록으로 다시 본다. 파일이나 키가 틀리면 파일을 버린다. */
+  const recheck = async (p: NonNullable<typeof pending>): Promise<boolean> => {
+    let code: UpdateCode | null = null;
+    const v = await verifyDownloadedFile(p.path, p.want);
+    if (!v.ok) code = v.code;
+    else {
+      const rev = await o.sources.registry().then((r) => r.revocation, () => null);
+      if (!rev?.fresh) code = 'registry.revocation_stale';
+      else if (signedByRevoked(p.release, rev.keyIds)) code = 'registry.key_revoked';
+    }
+    if (code === null) return true;
+    log('main.update_held', { code, security: SECURITY_CODES.has(code), at: 'install' });
+    if (code !== 'registry.revocation_stale' && pending === p) {
+      pending = null;
+      await o.installer.discard(p.path);
+    }
+    return false;
+  };
+
+  const installNow = async (by: 'user' | 'away' | 'quit'): Promise<boolean> => {
+    const p = pending;
+    if (!p || installed) return false;
+    installed = true;
+    const ok = (await recheck(p)) && (by === 'quit' || installGate(o.idle()).install);
+    if (!ok) {
+      installed = false;
+      return false;
+    }
+    log('main.update_install', { by });
+    if (by === 'quit') o.installer.installOnQuit();
+    else o.installer.install();
+    return true;
+  };
+
+  const tryInstall = async (): Promise<boolean> => {
     if (!pending || installed || !(wanted || o.away?.() === true)) return false;
     const g = installGate(o.idle());
     if (!g.install) {
       log('main.update_install_deferred', { reason: g.reason });
       return false;
     }
-    installed = true;
-    log('main.update_install', { by: wanted ? 'user' : 'away' });
-    o.installer.install();
-    return true;
+    return installNow(wanted ? 'user' : 'away');
   };
 
-  const requestInstall = (): 'installing' | 'waiting' | 'none' => {
+  const requestInstall = async (): Promise<'installing' | 'waiting' | 'none'> => {
     if (!pending || installed) return 'none';
     wanted = true;
-    return tryInstall() ? 'installing' : 'waiting';
+    if (await tryInstall()) return 'installing';
+    return pending ? 'waiting' : 'none';
   };
 
-  const installOnQuit = (): boolean => {
-    if (!pending || installed) return false;
-    installed = true;
-    log('main.update_install', { by: 'quit' });
-    o.installer.installOnQuit();
-    return true;
-  };
+  const installOnQuit = (): Promise<boolean> => installNow('quit');
 
   const download = async (release: VerifiedRelease, want: ReleaseFile): Promise<CheckOutcome> => {
     let info: FeedInfo | null;
@@ -246,14 +279,14 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       log('main.update_held', { code: v.code, security: SECURITY_CODES.has(v.code) });
       return { result: 'bad_download', code: v.code };
     }
-    pending = { path: got! };
+    pending = { path: got!, want, release };
     log('main.update_check', { result: 'downloaded' });
     o.onReady?.();
-    return { result: 'downloaded', installed: tryInstall() };
+    return { result: 'downloaded', installed: await tryInstall() };
   };
 
   const checkOnce = async (): Promise<CheckOutcome> => {
-    if (pending) return { result: 'downloaded', installed: tryInstall() };
+    if (pending) return { result: 'downloaded', installed: await tryInstall() };
     let bytes: Uint8Array;
     let reg: { trust: TrustRoot; revocation: Revocation };
     try {
