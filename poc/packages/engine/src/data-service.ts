@@ -21,12 +21,9 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
 }
 const RESUME_MAX_CHARS = 64 * 1024;
 const DOC_REFRESH_KEY = 'docs.refresh';
-<<<<<<< HEAD
 const NOTIFY_KEY = 'notify.prefs';
-=======
 const BOARD_SEEN_KEY = 'board.seen';
 const BOARD_SEEN_MAX = 200;
->>>>>>> origin/main
 const DOC_REFRESH_MAX = 40;
 
 export interface DocRefresh {

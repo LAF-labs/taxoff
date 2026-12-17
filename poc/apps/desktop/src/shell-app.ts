@@ -26,7 +26,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -294,6 +294,8 @@ const secretSlotOf = (r: { x: number; y: number; width: number; height: number; 
   const font = Number(r.font);
   return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true };
 };
+
+const INBOX_NOTIFY: Readonly<Record<BoardKind, NotifyKey>> = { invoice: 'inbox.invoice', doc: 'inbox.doc', recv: 'inbox.recv', deposit: 'inbox.deposit' };
 
 export async function startShell(opts: ShellOptions = {}): Promise<Shell> {
   assertNoDebugSwitches(app);
@@ -569,6 +571,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     seenLock = next.catch(() => undefined);
     return next;
   };
+  let notifyWrite: Promise<unknown> = Promise.resolve();
+  const changeNotify = (change: (n: NotifyPrefs) => NotifyPrefs) => {
+    const value = change(notify);
+    notify = value;
+    send({ type: 'notify', notify });
+    notifyWrite = notifyWrite.catch(() => {}).then(() => host.rpc('notify.save', { value }));
+    return notifyWrite;
+  };
+  const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
+  const noteShown = (key: NotifyKey, text: string) => {
+    if (notify.last[key] === text) return;
+    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
+  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -590,8 +605,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const r = stampSeen(board, before, profile, new Date().toISOString());
       return { seen: r.seen, out: r.board };
     });
-    boardShown = stamped.items;
-    return stamped;
+    const items = stamped.items.filter((x) => notifyOn(INBOX_NOTIFY[x.kind]));
+    const newest = new Map<NotifyKey, BoardItem>();
+    for (const x of items) {
+      const key = INBOX_NOTIFY[x.kind];
+      const had = newest.get(key);
+      if (!had || (x.at ?? '') > (had.at ?? '')) newest.set(key, x);
+    }
+    for (const [key, x] of newest) noteShown(key, x.detail);
+    boardShown = items;
+    return { ...stamped, items };
   };
   let boardQueued = false;
   let boardGen = 0;
@@ -602,19 +625,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.vat_default', { vat, from });
     send({ type: 'vat-default', vat });
     if (from === 'pc') void phoneSess?.refreshCopy?.();
-  };
-  let notifyWrite: Promise<unknown> = Promise.resolve();
-  const changeNotify = (change: (n: NotifyPrefs) => NotifyPrefs) => {
-    const value = change(notify);
-    notify = value;
-    send({ type: 'notify', notify });
-    notifyWrite = notifyWrite.catch(() => {}).then(() => host.rpc('notify.save', { value }));
-    return notifyWrite;
-  };
-  const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
-  const noteShown = (key: NotifyKey, text: string) => {
-    if (notify.last[key] === text) return;
-    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
   };
   const pushBoard = () => {
     if (boardQueued) return;
@@ -2642,6 +2652,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const off = n.off.filter((k) => k !== key);
         return { ...n, off: p.on ? off : [...off, key] };
       });
+      pushBoard();
       return { notify };
     },
     'request.send': async (p) => {
