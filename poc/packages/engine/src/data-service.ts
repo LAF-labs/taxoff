@@ -20,6 +20,8 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
 }
 const RESUME_MAX_CHARS = 64 * 1024;
 const DOC_REFRESH_KEY = 'docs.refresh';
+const BOARD_SEEN_KEY = 'board.seen';
+const BOARD_SEEN_MAX = 200;
 const DOC_REFRESH_MAX = 40;
 
 export interface DocRefresh {
@@ -44,6 +46,14 @@ function docRefreshList(v: unknown): DocRefresh[] | null {
     out.push({ code: x.code, purpose: x.purpose, submitTo: x.submitTo, ...(isDay(x.issuedOn) ? { issuedOn: x.issuedOn } : {}), ...failed });
   }
   return out;
+}
+
+type BoardSeenEntry = { at: string; gone?: true };
+function boardSeen(v: unknown): Record<string, BoardSeenEntry> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown } | null>);
+  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true))) return null;
+  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}) }]));
 }
 
 export type DataMethod = (typeof READ_QUERIES)[number] | (typeof COMMANDS)[number];
@@ -254,6 +264,15 @@ export class DataService {
       case 'docRefresh.load': {
         const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(DOC_REFRESH_KEY) as string | undefined;
         return (v && docRefreshList(JSON.parse(v))) || [];
+      }
+      case 'boardSeen.save': {
+        const seen = boardSeen(p.seen);
+        if (!seen) throw new DataError('bad_board_seen');
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(BOARD_SEEN_KEY, JSON.stringify(seen));
+      }
+      case 'boardSeen.load': {
+        const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(BOARD_SEEN_KEY) as string | undefined;
+        return (v && boardSeen(JSON.parse(v))) || {};
       }
       case 'onboarding.load':
         return this.onboarding.load(profileKind(p.profileKind));

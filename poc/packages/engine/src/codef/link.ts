@@ -9,7 +9,7 @@ export type SealResult =
 type SealMode = 'ask' | 'auto' | 'stored';
 
 export interface CodefSealPort {
-  seal(p: { certId: string; publicKey: string; mode: SealMode; field?: 'account' }): Promise<SealResult>;
+  seal(p: { certId: string; env: string; publicKey: string; mode: SealMode; field?: 'account' }): Promise<SealResult>;
   cancel(): Promise<void>;
   forget(certId: string): Promise<void>;
 }
@@ -219,9 +219,9 @@ export class CodefLink {
 
   private async register(certId: string, bank: CodefBankCode, types: readonly CodefClientType[], mode: SealMode, withdraw: string | null = null): Promise<{ connectedId: string; clientType: CodefClientType }> {
     if ((this.budget().pwFails[certId] ?? 0) >= CODEF_PW_FAIL_MAX) throw new CodefError('password_retry_limit');
-    const publicKey = await this.o.client.publicKey();
+    const key = await this.o.client.sealKey();
     if (mode !== 'stored') this.emit({ phase: 'password' });
-    const s = await this.o.seal.seal({ certId, publicKey, mode });
+    const s = await this.o.seal.seal({ certId, ...key, mode });
     if (!s.ok) {
       if (mode === 'stored' && (s.reason === 'missing' || s.reason === 'vault_locked')) throw new CodefError(s.reason === 'vault_locked' ? 'vault_locked' : 'not_remembered');
       if (s.reason === 'cancelled' || s.reason === 'timeout') throw new CodefError('cancelled');
@@ -278,7 +278,7 @@ export class CodefLink {
       for (const [i, clientType] of deferred.entries()) {
         try {
           if (!withdraw) throw new CodefError('withdraw_account_required', 'CF-12401');
-          return done(await this.withWithdraw(certId, bank, clientType, login, withdraw, mode, publicKey), clientType);
+          return done(await this.withWithdraw(certId, bank, clientType, login, withdraw, mode, key), clientType);
         } catch (e) {
           fail(e, clientType, i === deferred.length - 1);
         }
@@ -295,14 +295,14 @@ export class CodefLink {
     }
   }
 
-  private async withWithdraw(certId: string, bank: CodefBankCode, clientType: CodefClientType, login: { derFile: string; keyFile: string; password: string }, withdraw: string, mode: SealMode, publicKey: string): Promise<string> {
+  private async withWithdraw(certId: string, bank: CodefBankCode, clientType: CodefClientType, login: { derFile: string; keyFile: string; password: string }, withdraw: string, mode: SealMode, key: { env: string; publicKey: string }): Promise<string> {
     const needs = (e: unknown, re: RegExp) => e instanceof CodefError && e.cf === 'CF-12401' && re.test(`${e.param ?? ''} ${e.hint ?? ''}`);
     try {
       return await this.o.client.createAccount(bank, clientType, login, withdraw);
     } catch (e1) {
       if (needs(e1, /withdrawaccountpass/i)) {
         if (mode !== 'stored') this.emit({ phase: 'password' });
-        const a = await this.o.seal.seal({ certId, publicKey, mode, field: 'account' });
+        const a = await this.o.seal.seal({ certId, ...key, mode, field: 'account' });
         if (!a.ok && mode === 'stored' && (a.reason === 'missing' || a.reason === 'vault_locked')) throw new CodefError(a.reason === 'vault_locked' ? 'vault_locked' : 'not_remembered');
         if (!a.ok) throw new CodefError(a.reason === 'cancelled' || a.reason === 'timeout' ? 'cancelled' : 'unavailable');
         this.emit({ phase: 'connecting' });

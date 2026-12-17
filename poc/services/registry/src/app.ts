@@ -49,8 +49,16 @@ export function registryRouter(o: RegistryAppOpts): Router {
   const r = new Router();
   const { store } = o;
 
+  const baseline = async (key: string): Promise<Buffer | null> => {
+    const bucket = await store.get(key);
+    if (!o.log) return bucket;
+    const b = await o.log.baseline(key, bucket);
+    if (b !== 'mismatch') return b?.bytes ?? null;
+    o.onEvent?.('registry.baseline_mismatch');
+    return bucket;
+  };
   const readJson = async <T>(key: string): Promise<T | null> => {
-    const b = await store.get(key);
+    const b = await baseline(key);
     return b ? (JSON.parse(b.toString('utf8')) as T) : null;
   };
   const revokedSet = async (): Promise<Set<string>> => new Set((await readJson<RevokedKeys>('registry/revoked_keys.json'))?.revoked.map((x) => x.keyId) ?? []);
@@ -62,11 +70,11 @@ export function registryRouter(o: RegistryAppOpts): Router {
     if (!(CHANNELS as readonly string[]).includes(c)) fail('registry.not_found');
     return c as Channel;
   };
-  const publish = async (kind: LogKind, key: string, bytes: Buffer) => {
-    if (o.log) await o.log.append({ kind, path: key, sha256: sha256hex(bytes) });
-    await store.put(key, bytes);
+  const putText = async (kind: LogKind, key: string, text: string) => {
+    if (o.log) await o.log.appendDoc(kind, key, text);
+    await store.put(key, Buffer.from(text, 'utf8'));
   };
-  const putJson = (kind: LogKind, key: string, v: unknown) => publish(kind, key, Buffer.from(JSON.stringify(v)));
+  const putJson = (kind: LogKind, key: string, v: unknown) => putText(kind, key, JSON.stringify(v));
   const checked = <T>(fn: (v: Verdict) => T): T => {
     const v: Verdict = { events: [] };
     try {
@@ -220,7 +228,10 @@ export function registryRouter(o: RegistryAppOpts): Router {
         if (cur && !cur.equals(data!)) fail('registry.content_digest_mismatch');
         const revoked = await revokedSet();
         const info = checked((v) => verifySxp(data!, { id: m![1]!, version: m![2]! }, o.trust, revoked, o.now(), v));
-        if (!cur) await publish('package', `packages/${f}`, data!);
+        if (!cur) {
+          if (o.log) await o.log.append({ kind: 'package', path: `packages/${f}`, sha256: sha256hex(data!) });
+          await store.put(`packages/${f}`, data!);
+        }
         o.onEvent?.('package_staged');
         return json(201, { sxpDigest: sha256hex(data!), size: data!.length, kind: info.kind });
       });
@@ -305,7 +316,7 @@ export function registryRouter(o: RegistryAppOpts): Router {
       const doc = stamp ? restampRelease(body, RESIGN_TTL.release, o.now(), o.stamper!) : body;
       const [revoked, stored] = [await revokedSet(), await readJson<ReleaseManifest>(`releases/${channel}/latest.json`)];
       checked((v) => verifyRelease(doc, channel, o.trust, revoked, stored, o.now(), v));
-      await publish('release', `releases/${channel}/latest.yml`, Buffer.from(renderLatestYml(doc)));
+      await putText('release', `releases/${channel}/latest.yml`, renderLatestYml(doc));
       await putJson('release', `releases/${channel}/latest.json`, doc);
       o.onEvent?.('release_published');
       return json(200, { version: doc.version });

@@ -49,6 +49,12 @@
    - "14일마다 인덱스 다시 서명" 절차는 없앤다.
    - 착수 전 기준 인덱스가 바뀌었는지는 바이트가 아니라 `monotonic`·내용 다이제스트로 본다. cron 재서명은 바이트만 바꾸기 때문이다.
 7. **옛 형식은 받지 않는다.** 운영 레지스트리에 게시된 인덱스가 아직 없고(2026-11-09 확인), 엔진도 아직 배포 전이다. 그래서 옛 형식과 나란히 받는 기간을 두지 않는다. 시험 시료(`tests/fixtures/registry`)는 새 형식으로 다시 만든다.
+8. **기준선은 버킷이 아니라 로그 DB다**(2026-12-17 추가)
+   - 재서명 cron과 게시 관문은 다시 찍을 원문과 롤백 기준선(직전 문서, 폐기 목록 포함)을 공개 버킷의 그 파일에서 읽었다. 그래서 버킷 쓰기 권한만으로 옛 유효 문서(정지 전 status, 폐기 전 목록, 옛 인덱스, 옛 릴리스)를 되돌려 놓으면 cron이 새 도장과 로그 줄을 붙여 주었다.
+   - 이제 레지스트리 DB 표 `log_docs`가 경로마다 마지막으로 로그에 올린 원문을 갖는다. 로그 줄과 원문은 한 트랜잭션에 쓴다. 인덱스·status·정책·폐기 목록·릴리스(`latest.json`·`latest.yml`)가 대상이고, 이름마다 불변인 패키지는 넣지 않는다.
+   - cron은 이 원문만 다시 찍는다. 기준선을 읽은 뒤 다른 게시가 끼면 그 회차를 건너뛴다(비교 후 쓰기).
+   - cron은 회차마다 버킷 파일이 원문과 다르면 원문으로 되돌리고 알린다(`registry.bucket_restored`, 응답 500). 중간에 실패한 쓰기도 같은 길로 바로잡는다.
+   - 표가 생기기 전에 올린 경로는 버킷 파일이 그 경로의 마지막 로그 줄과 같을 때만 받아 기준선으로 둔다. 다르면 cron은 거부하고 알린다(`registry.baseline_mismatch`). 게시 관문은 같은 이벤트를 남기고 그 한 번만 버킷 파일과 비교한다. 운영자가 새 판을 올리는 길을 막지 않기 위해서다(토큰과 내용 서명이 함께 있어야 한다).
 
 ## 영향과 잔여 위험
 
@@ -57,17 +63,20 @@
   - 처음 받는 PC와 오래 꺼져 있던 PC는 속을 수 있다.
   - 이것은 status·정책·폐기 목록에도 이미 있는 위험이다. 대책은 투명성 로그(모든 게시를 먼저 기록, D09 §8.3), 타임스탬프 키 폐기(루트 2-of-3), Phase 2 외부 증인이다.
   - 옛 방식에서도 패키지 키로 서명된 14일짜리 인덱스는 그 기간 안에는 같은 공격이 됐다.
+- **버킷 쓰기 권한만으로는**(결정 8 뒤) 새 도장을 받지 못한다. 바꾼 파일은 다음 cron 회차(최대 한 시간)에 마지막 게시본으로 돌아간다.
 - **cron이 48시간 넘게 멈추면** 인덱스가 만료된다. 그러면 새 판과 첫 설치가 멈춘다(설치본은 계속 돈다).
   - status도 같은 cron이 48시간으로 갱신한다. 그래서 cron이 멈추면 어차피 데몬이 먼저 멈춘다(`daemon_stop`). 인덱스만의 새 의존은 아니다.
 - 핫픽스 채널 인덱스도 같은 규칙이다. 핫픽스 문서 자체의 만료(≤ 14일, 문서 안, 패키지 키 서명)는 그대로라, 인덱스 재서명으로 핫픽스가 연장되지 않는다.
 - 바뀌는 곳:
   - SIGNING.md §2·§4, D09 §8.4
   - `services/registry/src/verify.ts` `verifyIndex`, `app.ts`(인덱스 PUT 도장), `resign.ts`(인덱스 채널 재서명)
+  - 결정 8: `services/registry/src/log.ts`(`appendDoc`·`baseline`·`docs`), `migrations/002_log_docs.sql`(Supabase `20261217020100_sax_registry.sql`), `app.ts`·`resign.ts`의 기준선
   - `ceremony/content.ts`(index 내용 바이트·타임스탬프 대상)
   - `publish/pipeline.ts`
   - 엔진 `packages/engine/src/registry-sync.ts` `acceptIndex`·저장 인덱스 다이제스트
   - 시료 `tests/registry-samples.ts`
 - 시험:
   - `tests/services-registry.test.ts`: 인덱스 첫 게시 도장, cron 인덱스 재서명, 같은 monotonic 다른 내용 거부
+  - `tests/services-registry-deploy.test.ts`(결정 8): 바뀐 버킷 파일 되돌리기, 옛 유효 문서를 되돌려 놓아도 관문 거부·cron 복원, 표 전 경로의 마지막 로그 줄 대조, 기준선을 읽은 뒤 낀 게시
   - `tests/engine-registry-sync.test.ts`: timestamp 없음·틀림·폐기된 timestamp 키 거부, 재서명본 수용
   - `tests/registry-publish.test.ts`: 초안에 신선도 필드 없음, cron 재서명 뒤에도 push 진행

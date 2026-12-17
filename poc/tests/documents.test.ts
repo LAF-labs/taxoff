@@ -45,7 +45,7 @@ describe('보관함(DocumentService)', () => {
   const business = (biz = BIZ) => call('profile.upsert', { kind: 'business', displayName: '주식회사 가나다테크', bizNo: biz });
   const upd = async (id: string, patch: Record<string, unknown>) => {
     const cur = (await call<DocumentView[]>('db.query.documents.list')).find((d) => d.id === id);
-    return call<DocumentView>('document.update', { id, patch, seen: cur && { docType: cur.docType, issuedOn: cur.issuedOn, expiresOn: cur.expiresOn } });
+    return call<DocumentView>('document.update', { id, patch, seen: cur && { docType: cur.docType, issuedOn: cur.issuedOn } });
   };
 
   it('사업자 프로필이 없으면 profile_required, 파일도 남지 않는다', async () => {
@@ -53,13 +53,14 @@ describe('보관함(DocumentService)', () => {
     assert.deepEqual(await fsp.readdir(vault), []);
   });
 
-  it('납세증명서: 파일명에 PII 없음, 0600, sha256, 문서에서 읽은 만료일과 남은 날(한국 시간)', async () => {
+  it('납세증명서: 파일명에 PII 없음, 0600, sha256, 문서에서 읽은 발급일', async () => {
     await business();
     const bytes = pdf('tax');
     const d = await call<DocumentView>('document.import', { bytes, extract: extract(taxText()) });
     assert.equal(d.docType, 'national_tax_cert');
     assert.equal(d.displayName, '납세증명서(국세)');
-    assert.deepEqual([d.issuedOn, d.expiresOn, d.expirySource, d.daysLeft, d.needsUser], ['2026-11-01', '2026-11-30', 'document', 20, false]);
+    assert.deepEqual([d.issuedOn, d.needsUser], ['2026-11-01', false]);
+    assert.ok(!('expiresOn' in d), '만료일은 없다(받는 곳이 정한다)');
     assert.deepEqual([d.issuer, d.docNo, d.subjectBizNo, d.subjectMismatch, d.source, d.textSource], ['가나세무서장', '0123-457-5258-910', BIZ, false, 'import', 'text']);
     const files = await fsp.readdir(vault);
     assert.equal(files.length, 1);
@@ -83,101 +84,73 @@ describe('보관함(DocumentService)', () => {
     assert.equal((await fsp.readdir(vault)).length, 1);
   });
 
-  it('사업자등록증명은 규칙표 추정(발급일 포함 90일), 목록은 최근 발급순', async () => {
+  it('목록은 최근 발급순', async () => {
     await business();
     await call('document.import', { bytes: pdf('biz'), extract: extract(bizText) });
     await call('document.import', { bytes: pdf('tax'), extract: extract(taxText()) });
     const list = await call<DocumentView[]>('db.query.documents.list');
-    assert.deepEqual(list.map((d) => [d.docType, d.issuedOn, d.expiresOn, d.expirySource]), [
-      ['national_tax_cert', '2026-11-01', '2026-11-30', 'document'],
-      ['biz_registration_cert', '2026-10-06', '2027-01-03', 'rule'],
+    assert.deepEqual(list.map((d) => [d.docType, d.issuedOn, d.needsUser]), [
+      ['national_tax_cert', '2026-11-01', false],
+      ['biz_registration_cert', '2026-10-06', false],
     ]);
   });
 
-  it('다른 사업자 서류는 표시하고, OCR로 읽은 서류·범위 밖 유효기간은 확인을 요구한다', async () => {
+  it('다른 사업자 서류는 표시하고, OCR로 읽은 서류는 확인을 요구한다. 문서의 유효기간 줄은 보지 않는다', async () => {
     await business();
     const other = await call<DocumentView>('document.import', { bytes: pdf('o'), extract: extract(taxText(OTHER)) });
     assert.equal(other.subjectMismatch, true);
     const ocr = await call<DocumentView>('document.import', { bytes: pdf('ocr'), extract: extract(taxText(), { hasTextLayer: false, ocrConfidence: 88 }) });
-    assert.deepEqual([ocr.needsUser, ocr.reasons, ocr.textSource, ocr.expiresOn], [true, ['read_by_ocr'], 'ocr', '2026-11-30']);
+    assert.deepEqual([ocr.needsUser, ocr.reasons, ocr.textSource], [true, ['read_by_ocr'], 'ocr']);
     const scan = await call<DocumentView>('document.import', { bytes: pdf('scan'), extract: extract(taxText(), { scanned: true }) });
     assert.deepEqual([scan.needsUser, scan.reasons, scan.textSource], [true, ['scanned_text_layer'], 'scan'], '스캐너가 덧입힌 글자 층도 원본으로 믿지 않는다');
     const far = await call<DocumentView>('document.import', { bytes: pdf('far'), extract: extract(taxText(BIZ, '2027년 1월 1일')) });
-    assert.deepEqual([far.needsUser, far.expiresOn, far.expirySource, far.reasons], [true, '2026-11-30', 'rule', ['valid_until_out_of_range']]);
+    assert.deepEqual([far.needsUser, far.reasons], [false, []]);
   });
 
-  it('알아보지 못한 서류도 보관한다(종류 other, 만료 없음, 확인 필요)', async () => {
+  it('알아보지 못한 서류도 보관한다(종류 other, 확인 필요)', async () => {
     await business();
     const d = await call<DocumentView>('document.import', { bytes: pdf('x'), extract: extract('지방세 납세증명서\n가나구청장') });
-    assert.deepEqual([d.docType, d.kind, d.displayName, d.expiresOn, d.needsUser], ['other', 'localtax_cert', '지방세 납세증명서', null, true]);
+    assert.deepEqual([d.docType, d.kind, d.displayName, d.needsUser], ['other', 'localtax_cert', '지방세 납세증명서', true]);
     assert.match((await fsp.readdir(vault))[0]!, /^서류_20261110\.pdf$/);
   });
 
-  it('사용자 확인: 그대로 확인하면 추정이 확인함으로, 날짜를 넣으면 그 값, 종류·발급일을 바꾸면 규칙으로 다시', async () => {
+  it('사용자 확인: 그대로 확인하면 확인함, 종류·발급일을 고치면 그 값으로 확인함', async () => {
     await business();
-    const b = await call<DocumentView>('document.import', { bytes: pdf('b'), extract: extract(bizText) });
-    const confirmed = await upd(b.id, {});
-    assert.deepEqual([confirmed.expirySource, confirmed.needsUser, confirmed.expiresOn], ['user', false, '2027-01-03']);
-    const set = await upd(b.id, { expiresOn: '2026-11-05' });
-    assert.deepEqual([set.expiresOn, set.expirySource, set.daysLeft], ['2026-11-05', 'user', -5]);
-    const re = await upd(b.id, { issuedOn: '2026-11-02' });
-    assert.deepEqual([re.issuedOn, re.expiresOn, re.expirySource, re.needsUser, re.reasons], ['2026-11-02', '2027-01-30', 'rule', true, ['expiry_recomputed']], '다시 계산한 만료일은 보여 준 뒤 한 번 더 확인받는다');
-    const reConfirmed = await upd(b.id, {});
-    assert.deepEqual([reConfirmed.expiresOn, reConfirmed.expirySource, reConfirmed.needsUser], ['2027-01-30', 'user', false]);
-    const all = await upd(b.id, { docType: 'biz_registration_cert', issuedOn: '2026-10-06', expiresOn: '2027-01-30' });
-    assert.deepEqual([all.issuedOn, all.expiresOn, all.expirySource], ['2026-10-06', '2027-01-03', 'rule']);
+    const t = await call<DocumentView>('document.import', { bytes: pdf('t'), extract: extract(taxText(), { ocrConfidence: 88 }) });
+    assert.deepEqual([t.needsUser, t.reasons], [true, ['read_by_ocr']]);
+    const confirmed = await upd(t.id, {});
+    assert.deepEqual([confirmed.needsUser, confirmed.reasons, confirmed.issuedOn], [false, [], '2026-11-01']);
+    const moved = await upd(t.id, { issuedOn: '2026-11-02' });
+    assert.deepEqual([moved.issuedOn, moved.needsUser], ['2026-11-02', false]);
     const x = await call<DocumentView>('document.import', { bytes: pdf('x'), extract: extract('영수증'), final: true });
     const typed = await upd(x.id, { docType: 'national_tax_cert', issuedOn: '2026-11-03' });
-    assert.deepEqual([typed.docType, typed.displayName, typed.expiresOn, typed.expirySource], ['national_tax_cert', '납세증명서(국세)', '2026-12-02', 'rule']);
-    assert.deepEqual([typed.needsUser, typed.reasons], [true, ['valid_until_not_found', 'expiry_recomputed']], '다시 정한 추정값은 확인 필요를 그대로 둔다(지정납부기한으로 더 짧을 수 있다)');
-    const toOther = await upd(typed.id, { docType: 'other' });
-    assert.deepEqual([toOther.docType, toOther.expiresOn, toOther.needsUser], ['other', '2026-12-02', false], "'그 밖의 서류'로 고르면 만료일은 두고 확인한 것으로");
+    assert.deepEqual([typed.docType, typed.displayName, typed.issuedOn, typed.needsUser], ['national_tax_cert', '납세증명서(국세)', '2026-11-03', false]);
   });
 
-  it('본 값(seen)이 없거나 저장값과 다르면 거부: 같은 수정을 다시 보내 재계산 값이 확인되지 않는다', async () => {
+  it('본 값(seen)이 없거나 저장값과 다르면 거부한다', async () => {
     await business();
     const b = await call<DocumentView>('document.import', { bytes: pdf('b'), extract: extract(bizText) });
     await assert.rejects(call('document.update', { id: b.id, patch: {} }), /seen_required/);
-    await assert.rejects(call('document.update', { id: b.id, patch: {}, seen: { docType: b.docType, issuedOn: b.issuedOn } }), /seen_required/, '세 칸을 다 보내야 한다');
-    const seen = { docType: b.docType, issuedOn: b.issuedOn, expiresOn: b.expiresOn };
-    const first = await call<DocumentView>('document.update', { id: b.id, patch: { issuedOn: '2026-11-02' }, seen });
-    assert.deepEqual([first.needsUser, first.reasons], [true, ['expiry_recomputed']]);
-    await assert.rejects(call('document.update', { id: b.id, patch: { issuedOn: '2026-11-02' }, seen }), /stale/);
+    await assert.rejects(call('document.update', { id: b.id, patch: {}, seen: { docType: b.docType } }), /seen_required/);
+    const seen = { docType: b.docType, issuedOn: b.issuedOn };
+    await call<DocumentView>('document.update', { id: b.id, patch: { issuedOn: '2026-11-02' }, seen });
     await assert.rejects(call('document.update', { id: b.id, patch: {}, seen }), /stale/);
-    const still = (await call<DocumentView[]>('db.query.documents.list')).find((d) => d.id === b.id)!;
-    assert.deepEqual([still.needsUser, still.expirySource], [true, 'rule'], '재계산 값은 확인 필요로 남는다');
   });
 
-  it('유효기간 후보가 여럿인 납세증명서: 규칙보다 이른 문서 후보를 잠정 만료일로, 그대로 확인해도 문서보다 늦지 않다', async () => {
+  it('예전에 저장한 만료 사유는 보이지 않는다', async () => {
     await business();
-    const two = taxText().replace('유효기간 2026년 11월 30일', '유효기간 2026년 11월 30일\n유효기간 2026년 11월 5일');
-    assert.notEqual(two, taxText());
-    const d = await call<DocumentView>('document.import', { bytes: pdf('two'), extract: extract(two) });
-    assert.deepEqual([d.expiresOn, d.expirySource, d.needsUser, d.reasons, d.suggested.validUntil], ['2026-11-05', 'document', true, ['valid_until_ambiguous'], '2026-11-05']);
-    const moved = await upd(d.id, { issuedOn: '2026-11-06' });
-    assert.deepEqual([moved.expiresOn, moved.expirySource, moved.needsUser, moved.suggested.validUntil], ['2026-11-30', 'document', true, '2026-11-30']);
-    const back = await upd(d.id, { issuedOn: '2026-11-01' });
-    assert.deepEqual([back.expiresOn, back.suggested.validUntil], ['2026-11-05', '2026-11-05']);
-    const ok = await upd(d.id, {});
-    assert.deepEqual([ok.expiresOn, ok.needsUser, ok.expirySource], ['2026-11-05', false, 'user'], '정하지 못한 후보를 확인하면 확인함');
-  });
-
-  it('OCR로 읽은 서류의 발급일만 고쳐도, OCR 유효기간을 문서 값으로 되살려 확정하지 않는다', async () => {
-    await business();
-    const ocrText = taxText(BIZ, '2026년 11월 30일').replace('2026년 11월 1일', '2026년 10월 20일');
-    const d = await call<DocumentView>('document.import', { bytes: pdf('ocr-edit'), extract: extract(ocrText, { ocrConfidence: 80 }) });
-    assert.deepEqual([d.expiresOn, d.expirySource, d.needsUser], ['2026-11-18', 'rule', true]);
-    assert.ok(d.reasons.includes('valid_until_out_of_range') && d.reasons.includes('read_by_ocr'));
-    const edited = await upd(d.id, { issuedOn: '2026-11-01' });
-    assert.deepEqual([edited.expiresOn, edited.expirySource, edited.needsUser], ['2026-11-30', 'document', true]);
-    assert.deepEqual(edited.reasons, ['read_by_ocr', 'expiry_recomputed']);
+    const d = await call<DocumentView>('document.import', { bytes: pdf('old'), extract: extract(bizText) });
+    const row = new DocumentRepo(db).get(d.id)!;
+    new DocumentRepo(db).update(d.id, { docType: row.docType, displayName: row.displayName, issuedAt: row.issuedAt, meta: { ...row.meta, expiry: { expiresOn: '2026-11-05', source: 'rule', needsUser: true, reasons: ['valid_until_out_of_range', 'expiry_recomputed', 'subject_unverified'] } } });
+    const v = (await call<DocumentView[]>('db.query.documents.list')).find((x) => x.id === d.id)!;
+    assert.deepEqual([v.needsUser, v.reasons], [true, ['subject_unverified']]);
   });
 
   it('다른 사업자 서류·사업자번호를 못 읽은 서류는 확인을 받는다(수정해도 남고, 그대로 확인하면 지운다)', async () => {
     await business();
     const other = await call<DocumentView>('document.import', { bytes: pdf('other-biz'), extract: extract(taxText(OTHER)) });
     assert.deepEqual([other.subjectMismatch, other.needsUser, other.reasons], [true, true, ['subject_mismatch']]);
-    const edited = await upd(other.id, { expiresOn: '2026-11-20' });
+    const edited = await upd(other.id, { issuedOn: '2026-11-02' });
     assert.deepEqual([edited.needsUser, edited.reasons], [true, ['subject_mismatch']]);
     const ok = await upd(other.id, {});
     assert.deepEqual([ok.needsUser, ok.reasons, ok.subjectMismatch], [false, [], true]);
@@ -185,25 +158,14 @@ describe('보관함(DocumentService)', () => {
     assert.deepEqual([unread.needsUser, unread.reasons], [true, ['subject_unverified']]);
   });
 
-  it('발급일 없는 서류를 그대로 확인해도 만료 경고가 사라지게 두지 않는다', async () => {
+  it('발급일 없는 서류는 그대로 확인해도 확인 필요로 남는다(발급한 지 며칠인지 셀 수 없다)', async () => {
     await business();
     const d = await call<DocumentView>('document.import', { bytes: pdf('no-issued'), extract: extract(bizText.replace('2026년 10월 06일', '')), final: true });
     assert.equal(d.issuedOn, null);
     const confirmed = await upd(d.id, {});
     assert.deepEqual([confirmed.needsUser, confirmed.reasons], [true, ['issued_on_missing']]);
-    const cleared = await upd(d.id, { issuedOn: '2026-10-06' });
-    const noExpiry = await upd(cleared.id, { expiresOn: null });
-    assert.deepEqual([noExpiry.expiresOn, noExpiry.needsUser], [null, false], '사업자등록증명 만료일은 사용자가 지울 수 있다(법정 유효기간 없음)');
-  });
-
-  it('납세증명서 만료일을 비우면 확인 필요로 남고, 법정 상한(발급일+30일)을 넘으면 거부한다', async () => {
-    await business();
-    const d = await call<DocumentView>('document.import', { bytes: pdf('t'), extract: extract(taxText()) });
-    const cleared = await upd(d.id, { expiresOn: null });
-    assert.deepEqual([cleared.expiresOn, cleared.needsUser, cleared.reasons], [null, true, ['expires_on_missing']]);
-    await assert.rejects(upd(d.id, { expiresOn: '2026-12-02' }), /expires_after_legal_max/);
-    const ok = await upd(d.id, { expiresOn: '2026-12-01' });
-    assert.equal(ok.expiresOn, '2026-12-01');
+    const filled = await upd(d.id, { issuedOn: '2026-10-06' });
+    assert.deepEqual([filled.needsUser, filled.reasons], [false, []]);
   });
 
   it('텍스트 층에서 핵심 칸을 못 뽑으면 저장하지 않고 OCR 다시 읽기를 청한다. final이면 나은 쪽으로 저장', async () => {
@@ -267,10 +229,9 @@ describe('보관함(DocumentService)', () => {
   it('잘못된 수정은 거부한다', async () => {
     await business();
     const d = await call<DocumentView>('document.import', { bytes: pdf('t'), extract: extract(taxText()) });
-    await assert.rejects(upd(d.id, { expiresOn: '2026-02-30' }), /invalid_expires_on/);
+    await assert.rejects(upd(d.id, { issuedOn: '2026-02-30' }), /invalid_issued_on/);
     await assert.rejects(upd(d.id, { issuedOn: '11/01/2026' }), /invalid_issued_on/);
     await assert.rejects(upd(d.id, { docType: 'tax_invoice' }), /invalid_doc_type/);
-    await assert.rejects(upd(d.id, { expiresOn: '2026-10-01' }), /expires_before_issued/);
     await assert.rejects(upd(d.id, { issuedOn: '2026-11-11' }), /issued_in_future/);
     await assert.rejects(upd('nope', {}), /not_found/);
   });
@@ -333,12 +294,6 @@ describe('보관함(DocumentService)', () => {
     assert.equal((await fsp.readdir(vault)).length, 1);
   });
 
-  it('사용자 조정 유효 일수(validity_rules)를 쓴다', async () => {
-    await business();
-    db.prepare("INSERT INTO validity_rules (doc_type, default_days, rule, user_override_days) VALUES ('biz_registration_cert', 90, 'fixed_days', 30)").run();
-    const d = await call<DocumentView>('document.import', { bytes: pdf('o'), extract: extract(bizText) });
-    assert.equal(d.expiresOn, '2026-11-04');
-  });
 });
 
 describe('main 경계: document.import·document.read·file.open은 렌더러가 부를 수 없다', () => {

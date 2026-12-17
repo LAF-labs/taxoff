@@ -1,6 +1,6 @@
 import { EgressError, GatewayError, isCodefEnv, type CodefEnv, type CodefPath, type Egress } from '@sax/net';
 import { CODEF_OK, CODEF_TOKEN_CODES, CodefError, failureOf, type CodefBankCode, type CodefClientType } from './codes.ts';
-import type { CodefPin } from './pin.ts';
+import type { CodefPin } from '@sax/vault/codef-pin';
 
 interface CodefGrant {
   accessToken: string;
@@ -154,8 +154,9 @@ export class CodefClient {
     return this.grant;
   }
 
-  async publicKey(): Promise<string> {
-    return (await this.token()).publicKey;
+  async sealKey(): Promise<{ env: CodefEnv; publicKey: string }> {
+    const g = await this.token();
+    return { env: g.env, publicKey: g.publicKey };
   }
 
   async call(path: CodefPath, body: Json): Promise<CodefReply> {

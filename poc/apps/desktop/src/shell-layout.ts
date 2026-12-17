@@ -5,6 +5,7 @@ export const SHELL = {
   titlebar: 44,
   rail: 76,
   panel: 340,
+  inbox: 376,
   chatMax: 600,
   gutter: 24,
   composerReserve: 110,

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app, protocol } from 'electron';
-import { decideExpiry, extractDocMeta, l0ShadowPick, readScore, validateDocMeta, worthOcr, type DocMetaExtract } from '@sax/engine/docmeta';
+import { extractDocMeta, l0ShadowPick, readScore, validateDocMeta, worthOcr, type DocMetaExtract } from '@sax/engine/docmeta';
 import { DOCPARSE_SCHEME, DocparseError, parsePdfInSandbox, type PdfExtractRun } from '../dist/docparse.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: DOCPARSE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
@@ -67,7 +67,6 @@ async function main(): Promise<number> {
     return 2;
   }
   const password = await readPasswordFromStdin();
-  const today = process.env.SAX_POC8_TODAY ?? new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 
   if (process.argv.includes('--draft')) {
     const files = (await fs.readdir(dir)).filter((f) => f.toLowerCase().endsWith('.pdf')).sort();
@@ -97,12 +96,11 @@ async function main(): Promise<number> {
       continue;
     }
     const { run, meta, ocrGrade } = r;
-    const expiry = decideExpiry(meta, today);
     const typeOk = (meta.docType ?? 'other') === l.docType;
     const issuedOk = l.docType === 'other' || meta.issuedOn.value === l.issuedOn;
-    const validOk = l.docType === 'national_tax_cert' ? meta.validUntil.value === l.validUntil && expiry.source === 'document' && expiry.expiresOn === l.validUntil : true;
+    const validOk = l.docType === 'national_tax_cert' ? meta.validUntil.value === l.validUntil : true;
     const coreOk = typeOk && issuedOk && validOk;
-    const needsUser = expiry.needsUser || ocrGrade;
+    const needsUser = !meta.docType || !meta.issuedOn.value || meta.uncertain.includes('issuedOn') || ocrGrade;
     const l0Issued = l0ShadowPick(meta, 'issued_on');
     const l0Valid = l0ShadowPick(meta, 'valid_until');
     Object.assign(row, {
@@ -118,7 +116,7 @@ async function main(): Promise<number> {
       coreOk,
       needsUser,
       silentWrong: !coreOk && !needsUser,
-      reasons: { issuedOn: meta.issuedOn.reason, validUntil: meta.validUntil.reason, expiry: expiry.reasons },
+      reasons: { issuedOn: meta.issuedOn.reason, validUntil: meta.validUntil.reason },
       docNoOk: l.docNo == null ? null : meta.docNo.value === l.docNo,
       bizNoOk: l.bizNo == null ? null : meta.subjectBizNo.value === l.bizNo,
       issuerFound: meta.issuer.value !== null,

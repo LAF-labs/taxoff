@@ -1,5 +1,4 @@
 import { POLICY_POLL_MIN, policyFreshness, statusFreshness, type Policy, type PolicyFreshness, type RegistryStatus, type StatusFreshness } from '@sax/engine/core';
-import type { DaemonReason } from './consent.ts';
 import type { DaemonNotification } from './notification.ts';
 import { planNotifications, type ProfileSnapshot } from './plan.ts';
 import { addDays, kstDay } from './time.ts';
@@ -22,6 +21,8 @@ export const DELIVERY_MAX_ATTEMPTS = 2;
 /** 스냅숏 실패 백오프 상한(분). retryAfterMin × 2^(n−1)을 여기서 자른다 */
 export const SNAPSHOT_BACKOFF_CAP_MIN = 240;
 /** 억제 기록 보존(일) */
+export type DaemonReason = 'daemon.phase1_notify_only' | 'daemon.policy_stale' | 'daemon.status_stale';
+
 export const DELIVERED_RETENTION_DAYS = 400;
 
 /** 서명 정책 policy.daemon이 없을 때(정책을 한 번도 받지 못함) 쓰는 값. D10 §3 본문 값(±30분, 10분 유예, 30분 재시도) */
@@ -29,7 +30,7 @@ export const DAEMON_POLICY_FALLBACK: Readonly<Pick<Policy['daemon'], 'windowJitt
 
 /**
  * 엔진 main 전용 읽기 질의 `daemon.snapshot`의 응답 계약(D10 §3: main은 DB 키가 없다. 쓰기·실행 없음). 예:
- * `{ policy: { expiresAt: '2026-11-09T00:00:00Z', daemon: policy.daemon }, status: { issuedAt, expiresAt }, profiles: [{ profileId, documents: DocumentRepo.list(), validityRules: [], schedules: [], settings: { reminderDay: 5, halfYearWithholding: false }, bundleSentPeriods: ['2026-09'], missing: missingReport({ month: bundlePeriod(today, 5, false)?.period }) ?? null, cardFetchedOn: '2026-10-20' }] }`
+ * `{ policy: { expiresAt: '2026-11-09T00:00:00Z', daemon: policy.daemon }, status: { issuedAt, expiresAt }, profiles: [{ profileId, settings: { reminderDay: 5, halfYearWithholding: false }, bundleSentPeriods: ['2026-09'], missing: missingReport({ month: bundlePeriod(today, 5, false)?.period }) ?? null, cardFetchedOn: '2026-10-20' }] }`
  */
 export interface DaemonSnapshot {
   policy: Pick<Policy, 'expiresAt' | 'daemon'> | null;
@@ -202,7 +203,7 @@ export class DaemonScheduler {
     const planned = snap.profiles.flatMap((p) => planNotifications(p, today).notifications).sort((a, b) => a.priority - b.priority || a.notification.id.localeCompare(b.notification.id));
     for (const { notification: n, window } of planned) {
       if (st.delivered[n.id]) continue;
-      const subject = `${n.kind}:${n.docId ?? n.profileId}`;
+      const subject = `${n.kind}:${n.profileId}`;
       if (st.subjectDay[subject] === today) {
         result.deferred.push({ id: n.id, reason: 'subject_today' });
         continue;

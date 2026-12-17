@@ -62,6 +62,8 @@ const ICONS = {
   amend: [16, 'M3 13l.8-3.3L11 2.5 13.5 5 6.3 12.2 3 13z', 'M9.5 4l2.5 2.5'],
   cancel: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M6 6l4 4M10 6l-4 4'],
   chevronRight: [16, 'M6 3l5 5-5 5'],
+  arrowLeft: [16, 'M13 8H3M7 4 3 8l4 4'],
+  arrowRight: [16, 'M3 8h10M9 4l4 4-4 4'],
   doneCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M5.5 8.2l1.8 1.8 3.2-3.6'],
   failCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M8 5v3.5M8 10.8v.2'],
   globe: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M2 8h12', 'M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z'],
@@ -167,13 +169,9 @@ export function dday(s, today) {
   if (!s) return null;
   return Math.round((parse(s) - parse(today)) / 86400000);
 }
-export function expiryOf(until, today) {
-  if (!until) return null;
-  const n = dday(until, today);
-  if (n < 0) return { n, text: '만료됐어요', soon: true };
-  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
-  return { n, text: `${dayText(until)}까지`, soon: false };
-}
+export const ISSUE_AGE_DAYS = 30;
+export const ISSUE_AGE_TEXT = '발급한 지 30일이 지났어요';
+export const issuedLongAgo = (doc, today) => doc?.kind === '증명서' && !!doc.issuedOn && -dday(doc.issuedOn, today) >= ISSUE_AGE_DAYS;
 export function agoText(s, today) {
   const n = dday(s, today);
   return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
@@ -194,7 +192,8 @@ export const CHIP = {
 export const chip = (status, label) => h('span', { class: `sx-chip ${CHIP[status][1]}` }, label ?? CHIP[status][0]);
 
 export const verifying = (run) => run.status === 'issuing' && run.steps[6]?.state === 'now';
-export const shownStatus = (run) => (verifying(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
+const settling = (run) => run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+export const shownStatus = (run) => (verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
 
 export function amount(total, supply, tax, note, split = true) {
   if (!num(total)) return null;
@@ -396,6 +395,16 @@ export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달
 export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
 export const kstDay = (ms) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
 export const kstToday = () => kstDay(Date.now());
+export const seenAgo = (iso, now = Date.now()) => {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const min = Math.floor((now - t) / 60_000);
+  if (min < 1) return '방금';
+  if (min < 60) return `${min}분 전`;
+  if (kstDay(t) === kstDay(now)) return `${Math.floor(min / 60)}시간 전`;
+  if (kstDay(t) === kstDay(now - 86_400_000)) return '어제';
+  return dayText(kstDay(t));
+};
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
 export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
@@ -470,7 +479,7 @@ export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ?
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;
   const failed = (st === 'stopped' || st === 'attention') && !run.inDoubt;
-  const doubt = run.inDoubt && st === 'attention';
+  const doubt = run.inDoubt && st === 'attention' && !settling(run);
   const name = st === 'done' ? 'doneCircle' : failed ? 'failCircle' : doubt ? 'warn' : run.amend ? (run.amend.view.icon === 'cancel' ? 'cancel' : 'amend') : 'doc';
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
   return titleWithIcon(name, `${prefix}${runTitle(run)}${st === 'done' && !run.amend ? ' 발급 완료' : ''}${suffix}`, tone);
@@ -766,6 +775,9 @@ export function taskCard(run, act) {
     card.append(line(run.stoppedNote || '중지했어요.', true));
     if (run.browserClosed) card.append(h('div', { class: 'sx-actions' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'restart' })));
     else if (run.redo) card.append(h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'redraft' })));
+  } else if (settling(run)) {
+    card.dataset.inDoubt = '1';
+    fold(card, run, act, '발급됐는지 확인하고 있어요');
   } else if (st === 'attention' && run.inDoubt) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, stepLine(now, false));
@@ -1047,7 +1059,7 @@ export function runPanel(run, act) {
     { class: 'panel-in', 'data-panel-run': run.id },
     h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, runTitle(run)), chip(shownStatus(run)), panelX(act)),
     run.cert ? null : amount(run.total, run.supply, run.tax, run.amend ? null : vatText(run)),
-    st === 'attention' && run.inDoubt ? checkListGuide(run, act) : null,
+    st === 'attention' && run.inDoubt && !settling(run) ? checkListGuide(run, act) : null,
     kv(rows),
     h('div', { class: 'sx-source' }, source),
     h('div', { class: 'sx-panel-sec' }, '실행 단계'),
@@ -1073,9 +1085,19 @@ export function browserTabTitle(url, portal = '홈택스') {
   if (/^(127\.0\.0\.1|localhost)(:|$)/.test(host)) return `${portal}(시험 페이지)`;
   return host || portal;
 }
-export function browserUrlParts(url, portal) {
+export function browserUrlParts(url) {
   const u = parseUrl(url ?? '');
-  return [u.host && u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, browserTabTitle(url, portal))];
+  return u.host ? [u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, u.host)] : [h('span', { class: 'bp-host is-empty' }, '주소 입력')];
+}
+const navIcon = (name, label) => h('button', { type: 'button', class: 'bp-icon', disabled: true, 'aria-label': label }, icon(name));
+function browserChrome(title, url, live, right) {
+  return [
+    h('div', { class: 'bp-bar' }, h('span', { class: 'bp-tab', title: url || null }, h('span', { id: live ? 'browser-tab-title' : null }, title)), navIcon('plus', '새 탭'), h('i', { class: 'bp-gap' }), ...right),
+    h('div', { class: 'bp-nav' }, navIcon('arrowLeft', '뒤로'), navIcon('arrowRight', '앞으로'), navIcon('refresh', '새로고침'), h('div', { class: 'bp-addr', id: live ? 'browser-addr' : null, role: 'status', 'aria-label': '지금 열린 주소', title: url || null }, ...browserUrlParts(url))),
+  ];
+}
+export function blankBrowser() {
+  return h('section', { class: 'bp is-blank', 'aria-label': '앱 안 브라우저' }, ...browserChrome('새 탭', '', false, []), h('div', { class: 'run-screen' }, h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '택스오프 브라우저'), h('span', {}, '홈택스 일을 하면 여기서 열려요'))));
 }
 export function browserPane(run, url, big, act) {
   if (!BROWSER_STATUSES.includes(run.status) && !run.starting) return null;
@@ -1083,13 +1105,10 @@ export function browserPane(run, url, big, act) {
     'section',
     { class: 'bp', 'data-browser-pane': run.id, 'aria-label': '앱 안 브라우저' },
     act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null,
-    h(
-      'div',
-      { class: 'bp-bar' },
-      h('div', { class: 'bp-url', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 사이트', title: url || '' }, ...browserUrlParts(url, portalOf(run))),
+    ...browserChrome(browserTabTitle(url, portalOf(run)), url, true, [
       h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면을 직접 눌러 조작할 수 있어요. 인증서 비밀번호는 앱의 비밀번호 창에서 받아요.' }, '여는 중'),
       h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand')),
-    ),
+    ]),
     h('div', { class: 'run-screen', 'data-run-screen': run.id }, h('p', { class: 'sx-meta bp-wait' }, h('i', { class: 'bp-wait-dot', 'aria-hidden': 'true' }), `${portalOf(run)} 여는 중`)),
   );
 }
@@ -1140,8 +1159,6 @@ function checkListGuide(run, act) {
   );
 }
 
-const EXPIRY_TAG = { document: '문서', rule: '추정', user: '확인함' };
-export const expiryTag = (doc) => (doc.vault.needsUser ? '추정' : (EXPIRY_TAG[doc.vault.expirySource] ?? ''));
 
 export function securityBox(st, ops, onOk) {
   const box = h('div', { class: 'sx-note is-attention onb-security', role: 'alert', 'data-security': st.state });

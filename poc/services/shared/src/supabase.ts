@@ -42,6 +42,7 @@ const svc = (name: string, from: number, to: number): ExportService => ({ name, 
  * - 2026120400: 계정 017 ADR-080 결정 7에서 지운 길의 표와 칸 지우기. 옛 코드의 정리가 이 표를 쓰므로 새 코드 배포 뒤에 넣는다(결정 9)
  * - 2026121700: 계정 018 모의 PASS 설치 묶음(pass_checks·unlock_pass_shares.tag_hash, 칸 추가만이라 새 코드 배포 전에 넣는다)
  * - 2026121701: 게이트웨이 006 모든 계정을 합친 하루 지출(spend_daily, 표 추가만이라 새 코드 배포 전에 넣는다)
+ * - 2026121702: 레지스트리 002 경로별 기준선 원문(log_docs, 표 추가만이라 새 코드 배포 전에 넣는다)
  */
 export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026110600', rolesFile: '20261106000000_sax_roles.sql', limits: true, services: [svc('account', 1, 1), svc('gateway', 1, 1), svc('relay', 1, 1), svc('push', 1, 1)] },
@@ -66,6 +67,7 @@ export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026120400', rolesFile: null, limits: false, services: [svc('account', 17, 17)] },
   { prefix: '2026121700', rolesFile: null, limits: false, services: [svc('account', 18, 18)] },
   { prefix: '2026121701', rolesFile: null, limits: false, services: [svc('gateway', 6, 6)] },
+  { prefix: '2026121702', rolesFile: null, limits: false, services: [svc('registry', 2, 2)] },
 ];
 
 /** 함수·룸 호스트로 올리는 서비스 전부(이름마다 하나, 처음 나온 단계 순서) */

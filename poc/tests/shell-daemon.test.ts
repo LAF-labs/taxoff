@@ -13,16 +13,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-daemon-host-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const file = () => path.join(tmp, `${randomBytes(4).toString('hex')}/daemon-state.json`);
 
-const doc = (id: string, docType: string, expiresAt: string) => ({ id, docType, displayName: '가나다컴퍼니 납세증명', issuedAt: '2026-11-01', expiresAt, meta: null });
 const profile = (o: Partial<ProfileSnapshot> = {}): ProfileSnapshot => ({
   profileId: 'p1',
-  documents: [doc('d1', 'national_tax_cert', '2026-11-30')],
-  validityRules: [],
-  schedules: [],
   settings: { reminderDay: 5, halfYearWithholding: false },
   bundleSentPeriods: ['2026-10'],
   missing: null,
-  cardFetchedOn: '2026-11-02',
+  cardFetchedOn: '2026-10-20',
   ...o,
 });
 const snapshot = (): DaemonSnapshot => ({
@@ -56,19 +52,18 @@ function rig(o: { rpc?: (m: string) => Promise<unknown>; show?: (t: { title: str
 }
 
 describe('서류 데몬 배선', () => {
-  it('엔진 daemon.snapshot → 기동 유예 뒤 OS 알림(고정 문구·숫자·서류 종류 이름만) → 판 다시 그리기, 누르면 창을 앞으로', async () => {
+  it('엔진 daemon.snapshot → 기동 유예 뒤 OS 알림(고정 문구·숫자만) → 판 다시 그리기, 누르면 창을 앞으로', async () => {
     const r = rig();
     assert.equal((await r.host.tick()).status, 'startup_grace');
     r.add(10 * MIN);
     const t = await r.host.tick();
     assert.equal(t.status, 'ok');
     assert.deepEqual(r.calls.filter((m) => m !== 'daemon.snapshot'), [], '엔진에는 읽기 전용 질의 하나만');
-    assert.deepEqual(r.shown.map((s) => [s.title, s.body]), [['서류 만료가 다가와요', '납세증명서(국세), 7일 뒤 만료돼요']]);
-    assert.ok(!JSON.stringify(r.shown).includes('가나다컴퍼니'), '문서 표시 이름(상호 등)은 알림에 넣지 않는다');
-    assert.deepEqual(r.delivered, ['doc.expiring']);
+    assert.deepEqual(r.shown.map((s) => [s.title, s.body]), [['사업용 카드 내역', '34일 전 최신화, [최신화]를 눌러 주세요']]);
+    assert.deepEqual(r.delivered, ['card.stale']);
     r.shown[0]!.click();
-    assert.deepEqual(r.opened, ['doc.expiring']);
-    assert.deepEqual(r.logs, [['main.daemon_notified', { kind: 'doc.expiring' }]], '로그에는 종류만(문서 id·profileId 없음)');
+    assert.deepEqual(r.opened, ['card.stale']);
+    assert.deepEqual(r.logs, [['main.daemon_notified', { kind: 'card.stale' }]], '로그에는 종류만(문서 id·profileId 없음)');
     assert.equal(r.ticks.length, 1, '1분 틱이 걸려 있다');
     r.host.stop();
     assert.equal(r.ticks.length, 0);
@@ -97,7 +92,7 @@ describe('서류 데몬 배선', () => {
     await a.host.tick();
     a.host.stop();
     const saved = fs.readFileSync(stateFile, 'utf8');
-    assert.ok(!saved.includes('가나다') && !saved.includes('national_tax_cert 납세'), saved);
+    assert.ok(!saved.includes('최신화'), saved);
     const b = rig({ stateFile });
     b.add(11 * MIN);
     await b.host.tick();

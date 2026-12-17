@@ -44,7 +44,7 @@ describe('문서함: 서류만 보이고, 같은 파일이 다른 칸에 있어�
     const paper = await pc.handle('receipt.pcStore', { profileId, bytes, format: 'pdf' }) as { docId: string };
 
     const doc = await call<DocumentView & { duplicate?: boolean }>('document.import', { bytes, extract });
-    assert.deepEqual([doc.docType, doc.duplicate ?? false, doc.expiresOn], ['national_tax_cert', false, '2026-11-30']);
+    assert.deepEqual([doc.docType, doc.duplicate ?? false], ['national_tax_cert', false]);
     assert.notEqual(doc.id, paper.docId);
 
     const box = await call<DocumentView[]>('db.query.documents.list');
@@ -55,7 +55,7 @@ describe('문서함: 서류만 보이고, 같은 파일이 다른 칸에 있어�
     assert.deepEqual([again.id, again.duplicate], [doc.id, true]);
 
     for (const id of [photo.docId, paper.docId])
-      await assert.rejects(call('document.update', { id, patch: { docType: 'other' }, seen: { docType: 'paper_receipt', issuedOn: null, expiresOn: null } }), /not_found/);
+      await assert.rejects(call('document.update', { id, patch: { docType: 'other' }, seen: { docType: 'paper_receipt', issuedOn: null } }), /not_found/);
   });
 });
 
