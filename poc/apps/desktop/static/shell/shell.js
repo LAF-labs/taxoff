@@ -2466,7 +2466,10 @@ const SETTINGS_NAV = [
     ['account', '계정'],
     ['devices', '기기'],
   ],
-  [['general', '일반']],
+  [
+    ['notify', '알림'],
+    ['general', '일반'],
+  ],
 ];
 const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), });
@@ -2910,7 +2913,21 @@ const updateRow = () => {
     s === 'ready' ? btn('업데이트', () => void installUpdate(), 'sx-btn-primary', { 'data-act': 'update-install-settings' }) : btn(s === 'busy' ? '확인하는 중' : '확인', () => void checkUpdate(), 'sx-btn-quiet', { 'data-act': 'update-check', disabled: s === 'busy' }),
   );
 };
+const NOTIFY_ROWS = [
+  ['inbox', [['invoice', '세금계산서'], ['doc', '서류'], ['recv', '받을 돈'], ['deposit', '입금 확인'], ['bank', '통장']]],
+  ['os', [['gate', '승인할 일'], ['end', '발급 결과']]],
+];
+const NOTIFY_HEAD = { inbox: '알림함', os: 'PC 알림' };
+const notifyBody = () => {
+  const prefs = state.boot?.notify ?? {};
+  const sw = (group, key, label) => {
+    const on = prefs[group]?.[key] !== false;
+    return h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': label, 'data-notify': `${group}.${key}`, onclick: () => ((state.boot.notify = { ...prefs, [group]: { ...prefs[group], [key]: !on } }), render()) });
+  };
+  return h('div', { class: 'set-body', 'data-set-notify': '' }, setTitle('알림'), ...NOTIFY_ROWS.map(([group, rows]) => setList({}, setHead(NOTIFY_HEAD[group]), ...rows.map(([key, label]) => setItem(label, null, {}, sw(group, key, label))))));
+};
 const SETTINGS_BODY = {
+  notify: notifyBody,
   general: generalBody,
   biz: bizBody,
   bank: () => bankAuto.view(),
