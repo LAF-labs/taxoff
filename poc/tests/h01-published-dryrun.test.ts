@@ -30,6 +30,7 @@ interface Scenario {
   captcha?: boolean;
   supplier?: { bizNo: string; name: string };
   patches?: Record<string, StepPatch>;
+  issueKey?: string;
   human?: (fx: LoginFixture) => void;
   approve?: boolean;
   maxMs?: number;
@@ -48,6 +49,8 @@ interface Outcome {
   posts: number;
   signs: number;
   fx: LoginFixture;
+  issued: number;
+  ledger: string[];
 }
 
 async function dryRun(sc: Scenario): Promise<Outcome> {
@@ -81,7 +84,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     } as never);
     runs.on('event', (e: RunEvent) => events.push(e));
     const ended = () => events.find((e) => e.type === 'end');
-    runs.start({ runId: 'r1', counterpartyId: cp, supply: 100000, tax: 10000, itemName: '경영 컨설팅' });
+    runs.start({ runId: 'r1', counterpartyId: cp, supply: 100000, tax: 10000, itemName: '경영 컨설팅', issueKey: sc.issueKey });
     const t0 = Date.now();
     let approved = false;
     let seen = 0;
@@ -115,7 +118,8 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     }
     for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
     await rb.browser.close().catch(() => {});
-    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx };
+    const ledger = db.prepare(`SELECT step_id || ':' || state || ':' || (issue_key IS NOT NULL) FROM irreversible_log ORDER BY rowid`).pluck().all() as string[];
+    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx, issued: events.filter((e) => e.type === 'issued').length, ledger };
   } finally {
     db.close();
     await h.close();
@@ -138,6 +142,14 @@ describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
     assert.deepEqual(o.steps.slice(0, 7), ['s0', 's1', 's2', 's3', 's4', 's5', 's6']);
     assert.ok(o.journal.includes('commit.confirm_accepted'), '확인창(expectConfirm)을 무장 구간에서 수락');
   });
+  it('발급 스텝 id가 s21이 아닌 패키지도 원장 줄(발급 키 포함)·발급 알림·마무리가 게이트가 허가한 스텝을 본다', async () => {
+    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, issueKey: '01JFQ2M7Z8K3W5X9Y4B6C1D0EA', patches: { s20: (s) => void (s.authorizes = ['s21z']), s21: (s) => void (s.id = 's21z') } });
+    assert.equal(st(o).status, 'success', show(o));
+    assert.deepEqual(o.ledger, ['s21z:committed:1']);
+    assert.ok(o.issued >= 1, show(o));
+    assert.equal(o.posts, 1);
+  });
+
   it('이미 로그인된 상태로 시작하면 s2에서 s10으로 간다', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true });
     assert.equal(st(o).status, 'success', show(o));
