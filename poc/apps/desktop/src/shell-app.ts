@@ -1286,6 +1286,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     if (r.rehearsal) return runNotify('end', r.id, '예행을 마쳤어요', '승인 직전까지 갔고 발급하지 않았어요');
     if (r.status === 'done') return runNotify('end', r.id, '발급했어요', `${what}${r.result?.approvalNo ? `, 승인번호 ${r.result.approvalNo}` : ''}`);
+    if (r.inDoubt && !r.cert) return;
     runNotify('end', r.id, r.status === 'attention' ? '확인이 필요해요' : '멈췄어요', `${what}, ${r.stoppedNote ?? ''}`);
   });
   let updater: UpdateHost | null = null;

@@ -668,13 +668,13 @@ async function flow(): Promise<void> {
   await approveOnBar();
   await until('in doubt', () => runStatus(idDoubt) === 'attention', 20_000);
   fx().fixture.knobs.dropIssue = false;
-  const doubt = await js<{ acts: string[]; inDoubt: boolean }>(
-    `(() => { const c = document.querySelector('[data-run="${idDoubt}"]'); return { acts: [...c.querySelectorAll('[data-act]')].map((b) => b.dataset.act), inDoubt: c.dataset.inDoubt === '1' }; })()`,
+  const doubt = await js<{ acts: string[]; inDoubt: boolean; text: string }>(
+    `(() => { const c = document.querySelector('[data-run="${idDoubt}"]'); return { acts: [...c.querySelectorAll('[data-act]')].map((b) => b.dataset.act), inDoubt: c.dataset.inDoubt === '1', text: c.textContent }; })()`,
   );
   const doubtLedger = (await inspect(idDoubt)).ledger;
   check(
-    '발급목록에서 확인하지 못하면 InDoubt 카드: 확인 필요, 진행 기록 외에는 [홈택스에서 직접 확인]뿐(다시 발급 없음), 원장 in_doubt',
-    doubt.inDoubt && doubt.acts.filter((a) => a !== 'steps-toggle').join() === 'check-list' && doubtLedger === 'in_doubt' && fx().fixture.posts() === postsBefore + 1,
+    '발급목록에서 확인하지 못하면 InDoubt 카드: 확인 중, 단추 없음(다시 발급도 직접 확인도 없음), 원장 in_doubt',
+    doubt.inDoubt && doubt.acts.filter((a) => a !== 'steps-toggle').length === 0 && doubt.text.includes('발급됐는지 확인하고 있어요') && doubt.text.includes('확인 중') && doubtLedger === 'in_doubt' && fx().fixture.posts() === postsBefore + 1,
     { doubt, doubtLedger },
   );
   const boardHasDoubt = () =>
@@ -684,11 +684,6 @@ async function flow(): Promise<void> {
       return !!document.querySelector('[data-board-item$="${idDoubt}"]') && document.querySelector('[data-board-item$="${idDoubt}"]').textContent.includes('발급 여부 확인 필요');
     })()`);
   check('판에는 "발급 여부 확인 필요" 줄', await until('board in doubt', boardHasDoubt, 3000));
-  await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
-  check(
-    '[홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',
-    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('황토색 확인 카드로만'); })()`), 3000),
-  );
   await shot('28b-in-doubt');
 
   const run = S.runs.get(idDoubt)!;
@@ -696,6 +691,11 @@ async function flow(): Promise<void> {
   S.host.emit('attest', attestReq);
   const attestNote = () => js<string | null>(`document.querySelector('[data-run="${idDoubt}"] [data-attest]')?.dataset.attest ?? null`);
   await until('attest ready', async () => (await attestNote()) === 'ready', 3000);
+  await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
+  check(
+    '증언 요청이 오면 [홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',
+    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('황토색 확인 카드로만'); })()`), 3000),
+  );
   await sleep(300);
   check('증언 요청은 무장만 한다: 카드를 실제로 열기 전에는 바가 뜨지 않는다(패널이 열려 있어도 실제 입력 없이 연 것)', !S.bar.snapshot().visible && (await attestNote()) === 'ready');
   const openCheck = async () => {
