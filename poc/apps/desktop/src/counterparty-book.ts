@@ -68,14 +68,23 @@ export class CounterpartyBook {
    * 같은 번호가 이미 있으면 덮어쓰지 않는다(폰 사본은 100곳까지라 폰이 모르는 PC 거래처일 수 있다). 폰이 넣은 거래처면 빈 칸만 채운다.
    * 폰이 비워 보낸 칸(undefined)은 그대로 두고, 빈 글('')은 지운다. 등록번호는 고칠 수 없다.
    */
-  async saveFromPhone(s: PhoneCounterpartySave): Promise<{ id: string; added: boolean } | 'unknown' | 'invalid'> {
+  async saveFromPhone(s: PhoneCounterpartySave, o: { blanksOnly: boolean }): Promise<{ id: string; added: boolean } | 'unknown' | 'invalid'> {
     const bizNo = s.bizNo.replace(/\D/g, '');
     const keep = (v: string | undefined, cur: string | null, n: number) => (v === undefined ? cur : text(v, n) || null);
+    const fillBlanks = async (c: DbCounterparty) => {
+      const fill = { ...(!c.repName && s.rep ? { repName: text(s.rep, CP_FIELD_MAX.rep) } : {}), ...(!c.email && s.email ? { email: text(s.email, CP_FIELD_MAX.email) } : {}) };
+      if (Object.keys(fill).length) await this.rpc('counterparty.update', { id: c.id, patch: fill });
+      if (s.item && !(await this.items(c.id)).length) await this.setFirstItem(c.id, s.item);
+    };
     try {
       if (s.ref) {
         const cur = (await this.rpc('db.query.counterparties.get', { id: s.ref })) as DbCounterparty | null;
         if (!cur) return 'unknown';
         if (cur.bizNo.replace(/\D/g, '') !== bizNo) return 'invalid';
+        if (o.blanksOnly && !cur.phoneAddedAt) {
+          await fillBlanks(cur);
+          return { id: cur.id, added: false };
+        }
         await this.rpc('counterparty.update', { id: cur.id, patch: { name: text(s.name, CP_FIELD_MAX.name), repName: keep(s.rep, cur.repName, CP_FIELD_MAX.rep), email: keep(s.email, cur.email, CP_FIELD_MAX.email) } });
         await this.setFirstItem(cur.id, s.item);
         return { id: cur.id, added: false };
@@ -83,11 +92,7 @@ export class CounterpartyBook {
       const have = ((await this.rpc('db.query.counterparties.list')) as DbCounterparty[]).find((c) => c.bizNo.replace(/\D/g, '') === bizNo);
       if (have) {
         // 폰이 넣은 거래처면 빈 칸만 채운다: 등록번호로 먼저 발급한 뒤 늦게 온 저장의 대표자, 메일, 품목을 잃지 않게. PC 거래처는 건드리지 않는다.
-        if (have.phoneAddedAt) {
-          const fill = { ...(!have.repName && s.rep ? { repName: text(s.rep, CP_FIELD_MAX.rep) } : {}), ...(!have.email && s.email ? { email: text(s.email, CP_FIELD_MAX.email) } : {}) };
-          if (Object.keys(fill).length) await this.rpc('counterparty.update', { id: have.id, patch: fill });
-          if (s.item && !(await this.items(have.id)).length) await this.setFirstItem(have.id, s.item);
-        }
+        if (have.phoneAddedAt) await fillBlanks(have);
         return { id: have.id, added: false };
       }
       const made = (await this.rpc('counterparty.create', { bizNo, name: text(s.name, CP_FIELD_MAX.name), repName: keep(s.rep, null, CP_FIELD_MAX.rep), email: keep(s.email, null, CP_FIELD_MAX.email), source: 'manual', phoneAdded: true })) as DbCounterparty;

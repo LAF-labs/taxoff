@@ -161,11 +161,12 @@ export class PhoneIntake {
     const day = typeof p.day === 'string' && DAY.test(p.day) ? p.day : fail('bad_day');
     const amount = Number.isSafeInteger(p.amount) && (p.amount as number) >= 0 ? (p.amount as number) : fail('bad_amount');
     const enteredAt = msTime(p.enteredAt, 'bad_entered_at');
+    const keepPc = p.keepPc === true;
     const profileId = this.profileId();
     const repo = new CashSalesRepo(this.db);
     return this.db.transaction(() => {
       const cur = repo.get(profileId, day);
-      if (cur && Date.parse(cur.enteredAt) >= Date.parse(enteredAt)) return { applied: false };
+      if (cur && (Date.parse(cur.enteredAt) >= Date.parse(enteredAt) || (keepPc && cur.source !== 'phone'))) return { applied: false };
       repo.put({ profileId, day, amount, source: 'phone' }, enteredAt);
       return { applied: true };
     })();

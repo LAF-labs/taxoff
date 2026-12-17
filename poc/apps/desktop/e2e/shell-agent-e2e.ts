@@ -192,6 +192,25 @@ async function flow() {
   const conts = sent.flatMap((p) => ('continue' in p ? [JSON.stringify(p.continue.outputs.map((o) => o.output))] : [])).map((j) => j.replace(/"(?:ref|callId)":"[^"]*"/g, ''));
   check('도구 결과에 숫자·거래처 이름이 없다', conts.length > 0 && conts.every((j) => !/\d/.test(j) && !j.includes(cp.name)), conts);
   check('대화로는 어떤 카드도 준비·발급되지 않았다', (await cards()).every((c) => c.status === 'draft' || c.status === 'discarded'), await cards());
+
+  const clickSend = async (text: string) => {
+    await js(`(() => { const t = document.querySelector('#composer'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input')); })()`);
+    const r = await js<{ x: number; y: number }>(`(() => { const b = document.querySelector('.sx-send').getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+    S!.win.webContents.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    S!.win.webContents.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+  };
+  const certTurn = async (text: string) => {
+    const n = (await cards()).length;
+    plan = [() => tools({ tool: 'cert_draft', doc: '사업자등록증명', purpose: null }), (p) => reply({ kind: 'did', text: '카드를 만들었어요.', show: [outputs(p)[0]!.ref!] })];
+    await clickSend(text);
+    await until(`${text} 카드`, async () => (await cards()).length > n);
+    await sleep(800);
+    return (await cards()).at(-1);
+  };
+  const unnamed = await certTurn('은행에 낼 서류 떼 줘');
+  check('대화가 만든 증명서: 내 문장에 서류 이름이 없으면 [발급하기]를 기다린다', unnamed?.status === 'draft', unnamed);
+  const named = await certTurn('사업자등록증명 떼 줘');
+  check('대화가 만든 증명서: 내 문장에 그 서류 이름이 있으면 바로 준비한다', !!named && named.id !== unnamed?.id && named.status !== 'draft', named);
 }
 
 app.whenReady().then(async () => {

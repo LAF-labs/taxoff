@@ -6,6 +6,7 @@ type PhoneLog = (name: string, data?: Record<string, string | number | boolean>)
 interface PhoneReceiveOptions {
   onReceipt?: () => void;
   onCash?: () => void;
+  keyHolder?: (pairId: string) => boolean;
   log?: PhoneLog;
 }
 
@@ -55,7 +56,7 @@ export function engineReceiveSink(rpc: EngineRpc, o: PhoneReceiveOptions = {}): 
       return false;
     },
     async storeCash(c: { entry: CashEntryBody; pairId: string }): Promise<void> {
-      const res = await rpc('cash.phonePut', { msgId: c.entry.msgId, day: c.entry.day, amount: c.entry.amount, enteredAt: c.entry.enteredAt });
+      const res = await rpc('cash.phonePut', { msgId: c.entry.msgId, day: c.entry.day, amount: c.entry.amount, enteredAt: c.entry.enteredAt, keepPc: o.keyHolder?.(c.pairId) !== true });
       if (!isObj(res) || typeof res.applied !== 'boolean') throw new Error('phone.bad_response');
       log('main.phone_cash', { applied: res.applied });
       if (res.applied) o.onCash?.();
