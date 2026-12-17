@@ -80,6 +80,17 @@ export interface AccountDeps {
 
 const SESSION_PREFIX = 'sxs1.';
 
+const passTagHash = (ciKey: Buffer, tag: string): string => hmacHex(ciKey, 'SAX-pass-install-v1', '\u0000', tag);
+
+async function mockPassIdentity(q: Sql, ciKey: Buffer, ciName: string, tagHash: string | null): Promise<string | null> {
+  const bound = tagHash ? hmacHex(ciKey, 'SAX-pass-ci-install-v1', '\u0000', ciName, '\u0000', tagHash) : null;
+  if (bound && (await q.one('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [bound]))) return bound;
+  const old = await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ciName]);
+  if (!old) return bound ?? ciName;
+  const tags = await q.all<{ tag_hash: string }>('SELECT tag_hash FROM unlock_pass_shares WHERE account_id = $1 AND tag_hash IS NOT NULL', [old.id]);
+  return !tags.length || tags.some((t) => t.tag_hash === tagHash) ? ciName : bound;
+}
+
 export class AccountService {
   readonly db: Sql;
   private readonly d: AccountDeps;
@@ -159,11 +170,11 @@ export class AccountService {
   }
 
   /** PASS 확인을 시작한다(ADR-080 결정 1, 5). passId는 앱만 갖고, 창 주소에는 거래 번호만 실린다. */
-  async startPass(): Promise<{ passId: string; url: string; expiresInSec: number }> {
-    this.passOrFail();
+  async startPass(tag?: string): Promise<{ passId: string; url: string; expiresInSec: number }> {
+    const { ciKey } = this.passOrFail();
     const passId = randomToken();
     const txn = randomToken();
-    await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at) VALUES ($1, $2, NULL, NULL, $3)', [sha256hex(passId), txn, this.now() + PASS.ttlMs]);
+    await this.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, verified_at, expires_at, tag_hash) VALUES ($1, $2, NULL, NULL, $3, $4)', [sha256hex(passId), txn, this.now() + PASS.ttlMs, tag ? passTagHash(ciKey, tag) : null]);
     return { passId, url: `${this.d.publicOrigin}/v1/pass/page/${txn}`, expiresInSec: PASS.ttlMs / 1000 };
   }
 
@@ -195,25 +206,31 @@ export class AccountService {
    * 확인은 한 번만 쓴다. 아직 끝나지 않았으면 account.pass_pending.
    */
   async redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }> {
-    this.passOrFail();
+    const { provider, ciKey } = this.passOrFail();
     const h = sha256hex(passId);
     const now = this.now();
     const out = await this.db.tx(async (q) => {
-      const row = await q.one<{ ci_hmac: string | null; expires_at: number }>(`SELECT ci_hmac, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
+      const row = await q.one<{ ci_hmac: string | null; tag_hash: string | null; expires_at: number }>(`SELECT ci_hmac, tag_hash, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
       if (!row || Number(row.expires_at) <= now) {
         if (row) await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
         return 'invalid' as const;
       }
       if (!row.ci_hmac) return 'pending' as const;
       await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+      const ci = provider.mode === 'mock' ? await mockPassIdentity(q, ciKey, row.ci_hmac, row.tag_hash) : row.ci_hmac;
+      if (!ci) return 'unbound' as const;
       const id = randomUUID();
-      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, row.ci_hmac])) === 1;
-      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, row.ci_hmac]);
-      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [row.ci_hmac]))!;
+      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, ci])) === 1;
+      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, ci]);
+      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [ci]))!;
       return { ...acc, created };
     });
     if (out === 'invalid') fail('account.unauthorized');
     if (out === 'pending') fail('account.pass_pending');
+    if (out === 'unbound') {
+      this.d.onEvent?.('account.pass_install_missing');
+      fail('account.unauthorized');
+    }
     const acc = out as { id: string; status: string; created: boolean };
     if (acc.status !== 'active') fail('account.unauthorized');
     this.d.onEvent?.(acc.created ? 'account.pass_signup' : 'account.pass_login');
@@ -221,12 +238,13 @@ export class AccountService {
   }
 
   /** PIN을 잊었을 때 쓰는 조각 Sp를 맡긴다(ADR-080 결정 5). 그 PC만, 열릴 때마다 금고가 새 조각으로 바꾼다. */
-  async putPassShare(requester: { accountId: string; deviceId: string }, sp: string): Promise<void> {
+  async putPassShare(requester: { accountId: string; deviceId: string }, sp: string, tag?: string): Promise<void> {
     if (!fromB64(sp, 32)) fail('request.param_rejected');
+    const tagHash = tag && this.d.pass ? passTagHash(this.d.pass.ciKey, tag) : null;
     await this.db.tx(async (q) => {
       await this.requireActiveDesktop(q, requester);
       await q.run('DELETE FROM unlock_pass_shares WHERE device_id = $1', [requester.deviceId]);
-      await q.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at) VALUES ($1, $2, $3, $4)', [requester.deviceId, requester.accountId, sp, this.now()]);
+      await q.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at, tag_hash) VALUES ($1, $2, $3, $4, $5)', [requester.deviceId, requester.accountId, sp, this.now(), tagHash]);
     });
     this.d.onEvent?.('account.pass_share_stored');
   }

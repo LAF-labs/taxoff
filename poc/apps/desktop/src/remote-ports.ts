@@ -47,10 +47,10 @@ export interface AccountClient {
   /** 이 계정의 다른 기기를 멈춘다. 정해진 날 뒤 목록에서 빠진다. */
   stopDevice(auth: DeviceAuth, deviceId: string): Promise<{ deleteAfter: number }>;
   leaveDevice(auth: DeviceAuth): Promise<void>;
-  startPass(): Promise<{ passId: string; url: string; expiresInSec: number }>;
+  startPass(install: string): Promise<{ passId: string; url: string; expiresInSec: number }>;
   /** 끝난 PASS 확인으로 로그인한다. 확인이 아직이면 account.pass_pending. 세션은 기억하지 않는 한 번용이다. */
   redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }>;
-  putPassShare(auth: DeviceAuth, sp: string): Promise<void>;
+  putPassShare(auth: DeviceAuth, sp: string, install: string): Promise<void>;
   deletePassShare(auth: DeviceAuth): Promise<void>;
   /** PIN을 잊은 잠긴 PC: 방금 받은 PASS 세션으로 이 PC의 조각 Sp를 Tx에 봉인해 받는다. */
   releasePass(auth: DeviceAuth, x: { session: string; Tx: string }): Promise<{ enc: string; ct: string }>;

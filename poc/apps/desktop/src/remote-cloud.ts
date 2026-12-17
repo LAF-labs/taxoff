@@ -170,8 +170,8 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const url = `${accountOrigin}/v1/devices`;
       return serverDevices(await call('GET', url, [200], { headers: await authed(auth, 'GET', url) }));
     },
-    async startPass() {
-      const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: {} });
+    async startPass(install) {
+      const b = await call('POST', `${accountOrigin}/v1/pass/start`, [200], { body: { tag: install } });
       if (!isObj(b) || !str(b.passId, 64) || !str(b.url, 256) || !int(b.expiresInSec)) shape();
       const r = b as { passId: string; url: string; expiresInSec: number };
       if (!r.url.startsWith(accountOrigin) || !PASS_PAGE.test(r.url.slice(accountOrigin.length))) shape();
@@ -184,9 +184,9 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (typeof x.accountId !== 'string' || !ACCOUNT_ID.test(x.accountId) || typeof x.created !== 'boolean') shape();
       return { session: r.session, accountId: x.accountId as string, created: x.created as boolean };
     },
-    async putPassShare(auth, sp) {
+    async putPassShare(auth, sp, install) {
       const url = `${accountOrigin}/v1/unlock-pass/share`;
-      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { sp } });
+      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { sp, tag: install } });
     },
     async deletePassShare(auth) {
       const url = `${accountOrigin}/v1/unlock-pass/share`;

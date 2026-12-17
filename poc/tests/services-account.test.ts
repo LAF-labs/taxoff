@@ -198,6 +198,54 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   });
 });
 
+describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 결정 8 개정 2026-12-17)', () => {
+  let e: Env;
+  beforeEach(async () => (e = await start()));
+  afterEach(() => e.server.close());
+  const install = () => randomBytes(32).toString('base64');
+  const code = (c: string) => (err: unknown) => (err as { code?: string }).code === c;
+
+  it('같은 이름이라도 다른 설치는 다른 계정, 같은 설치는 같은 계정, 설치 비밀이 없는 옛 앱은 이름만으로 만든 따로 계정', async () => {
+    const t1 = install();
+    const a = await passLogin(e, 'kim', t1);
+    assert.equal((await passLogin(e, 'kim', t1)).accountId, a.accountId);
+    const b = await passLogin(e, 'kim', install());
+    assert.notEqual(b.accountId, a.accountId);
+    const old = await passLogin(e, 'kim');
+    assert.ok(![a.accountId, b.accountId].includes(old.accountId));
+    assert.equal((await passLogin(e, 'kim')).accountId, old.accountId);
+  });
+
+  it('이름만으로 만든 옛 계정: 그 PC가 설치를 맡기기 전에는 이름으로, 맡긴 뒤에는 맡긴 설치로만 들어오고 끊은 PC도 그대로다', async () => {
+    const l = await passLogin(e, 'lee');
+    const pc = await desktop(e, l.session);
+    const mine = install();
+    const other = install();
+    assert.equal((await passLogin(e, 'lee', other)).accountId, l.accountId, '아직 맡긴 설치가 없으면 예전처럼 이름으로 들어온다');
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp: randomBytes(32).toString('base64'), tag: mine })).status, 204);
+    assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId);
+    const stranger = await passLogin(e, 'lee', other);
+    assert.notEqual(stranger.accountId, l.accountId, '이름만 아는 다른 설치는 제 새 계정으로 간다');
+    e.events.length = 0;
+    await assert.rejects(passLogin(e, 'lee'), code('account.unauthorized'));
+    assert.deepEqual(e.events, ['account.pass_verified', 'account.pass_install_missing']);
+    await e.db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [pc.d.id]);
+    assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId, '이 PC 연결을 끊고 다시 로그인해도 같은 계정');
+    assert.equal((await passLogin(e, 'lee', other)).accountId, stranger.accountId);
+  });
+
+  it('시작과 조각 맡기기의 설치 비밀은 32바이트 base64만 받는다(옛 앱의 빈 몸도 받는다)', async () => {
+    assert.equal((await e.req('POST', '/v1/pass/start', { body: {} })).status, 200);
+    assert.equal((await e.req('POST', '/v1/pass/start', { body: { tag: install() } })).status, 200);
+    for (const tag of ['x', 'A'.repeat(44), 1]) assert.equal((await e.req('POST', '/v1/pass/start', { body: { tag } })).json.error, 'request.param_rejected', String(tag));
+    const { session } = await passLogin(e, 'park', install());
+    const pc = await desktop(e, session);
+    const sp = randomBytes(32).toString('base64');
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp })).status, 204);
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp, tag: 'x' })).json.error, 'request.param_rejected');
+  });
+});
+
 describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));

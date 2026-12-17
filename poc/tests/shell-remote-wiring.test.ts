@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,7 +60,7 @@ describe('제품 배선 + 개발 스택: 로그인 → 폰 연결 → pair.ok', 
     const keys = softDesktopKeys();
     const acct = new DesktopAccount({ client: cloud.account, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'macos', deviceName: 'Mac PC' });
     await acct.init();
-    const { passId, url } = await cloud.account.startPass();
+    const { passId, url } = await cloud.account.startPass(randomBytes(32).toString('base64'));
     const back = await fetch(`http://${stack.host}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn: url.slice(url.lastIndexOf('/') + 1), name: '사장님' }).toString() });
     assert.equal(back.status, 200);
     const pass = await cloud.account.redeemPass(passId);
