@@ -48,6 +48,21 @@ body.browser-big .frame { grid-template-columns: var(--l-rail) minmax(320px, 1fr
 .bp-bar { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 12px; box-sizing: border-box; flex: none; }
 .bp-tab { flex: 0 1 auto; min-width: 0; max-width: 60%; margin: 0; height: 32px; padding: 0 12px; box-sizing: border-box; border-radius: var(--radius-md); background: var(--surface-tint); display: flex; align-items: center; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; }
 .bp-tab > span { overflow: hidden; text-overflow: ellipsis; }
+.bp-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow: hidden; }
+.bp-tabs .bp-tab { flex: 0 1 auto; min-width: 64px; max-width: 200px; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
+.bp-tabs .bp-tab:hover { background: var(--surface-tint); }
+.bp-tabs .bp-tab[aria-current] { background: var(--surface-tint); color: var(--ink); font-weight: 600; cursor: default; }
+.bp-tabs div.bp-tab { padding: 0 4px 0 0; gap: 2px; }
+.bp-tab-dot { flex: none; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+.bp-tab-go { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 0 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; display: flex; align-items: center; }
+.bp-tab-go > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-tab-x { flex: none; width: 20px; height: 20px; border: 0; border-radius: var(--radius-full); background: none; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; visibility: hidden; }
+.bp-tab-x svg { width: 12px; height: 12px; }
+.bp-tab-x:hover { background: var(--line); color: var(--ink); }
+.bp-tab:hover .bp-tab-x, .bp-tab[aria-current] .bp-tab-x, .bp-tab-x:focus-visible { visibility: visible; }
+.bp-addr-in { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; padding: 0; font: inherit; color: var(--ink); }
+.bp-addr-in::placeholder { color: var(--ink-3); }
+.bp-addr:focus-within { background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .bp-gap { flex: 1; }
 .bp-icon:disabled { color: var(--ink-4); cursor: default; }
 .bp-icon:disabled:hover { background: none; color: var(--ink-4); }
@@ -83,7 +98,7 @@ body.browser-live.browser-embedded #panel { display: flex; flex-direction: colum
 body.browser-live.browser-embedded #panel > .bp { flex: 1 1 auto; min-height: 0; }
 /* 화면 칸 왼쪽 6px는 비워 둔다: 실제 보기는 렌더러 위를 덮어 마우스를 가져가므로 경계 손잡이가 그 띠에 있어야 끌 수 있다 */
 body.browser-live.browser-embedded #panel > .bp .run-screen { flex: 1 1 auto; min-height: 0; margin: 0 12px; }
-body.browser-live.browser-embedded #panel > .bp.is-blank .run-screen { margin: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: transparent; border-top: 1px solid var(--line); }
+body.browser-live.browser-embedded #panel > .bp[data-pane='web'] .run-screen { margin-bottom: 12px; }
 body.browser-live.browser-embedded #panel > .bp ~ * { flex: 0 1 auto; max-height: 45%; overflow-y: auto; }
 /* 사람 차례·[브라우저] 크게: 홈택스 인증서 창(높이 600px 남짓)이 잘리지 않게 작업 내용을 접고 화면 칸이 패널 높이를 다 쓴다(진행은 대화 열 카드에 있다) */
 body.browser-big.browser-embedded #panel > .bp ~ * { display: none; }

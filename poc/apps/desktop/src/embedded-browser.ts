@@ -34,7 +34,7 @@ const HIDDEN_BOUNDS: Rectangle = { x: 0, y: 0, width: PAGE_WIDTH, height: 900 };
 
 const BLOCKED_SCHEMES = /^(file|chrome|chrome-extension|devtools|view-source|sax-[a-z]+):/i;
 
-function chromeLikeUserAgent(fallback = app.userAgentFallback, chromeVersion = process.versions.chrome): string {
+export function chromeLikeUserAgent(fallback = app.userAgentFallback, chromeVersion = process.versions.chrome): string {
   const major = chromeVersion.split('.')[0];
   return fallback
     .split(' ')

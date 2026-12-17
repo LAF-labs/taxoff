@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, blankBrowser, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -26,6 +26,8 @@ const state = {
   screen: null,
   move: { step: 'none' },
   browser: { shown: false, available: false, runId: null, embedded: false, width: 0 },
+  web: null,
+  webOn: false,
   dockOpen: false,
   draftMore: new Set(),
   stepsOpen: new Set(),
@@ -178,13 +180,14 @@ function onSecretField(ev) {
 function surfaceTick() {
   surfaceFrame = 0;
   const pin = document.querySelector('.pin-cells');
+  const pane = document.querySelector('#panel > .bp');
   const surface = {
     layer: surfaceLayer(),
     chat: state.view === 'chat',
-    slot: state.browser.embedded && state.browser.available && !slotDrag ? rectOf(document.querySelector('.bp .run-screen')) : undefined,
+    slot: !slotDrag && (pane?.dataset.pane === 'web' || (state.browser.embedded && state.browser.available)) ? rectOf(pane?.querySelector('.run-screen')) : undefined,
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
     secret: secretSurface(),
-    panel: document.querySelector('#panel > .bp[data-browser-pane]') ? 'browser' : document.querySelector('#panel > [data-board-panel]') ? 'inbox' : 'other',
+    panel: pane?.dataset.pane ?? (document.querySelector('#panel > [data-board-panel]') ? 'inbox' : 'other'),
   };
   const key = JSON.stringify(surface);
   if (key !== surfaceSent) {
@@ -282,6 +285,11 @@ const act = {
   openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
   supplier: () => state.boot.profiles.business.name,
   open: (id) => openPanel({ kind: 'run', id }),
+  webOpen: () => webCall('web.open', {}, true),
+  webSelect: (id) => webCall('web.select', { id }),
+  webClose: (id) => webCall('web.close', { id }),
+  webGo: (id, input) => webCall('web.go', { id, input }),
+  webNav: (id, to) => webCall('web.nav', { id, to }),
   openRunDetail: async (run) => {
     if (state.runs.has(run.id)) return act.open(run.id);
     const d = await runDoc(run);
@@ -517,7 +525,42 @@ function browserButton() {
 async function toggleBrowserPanel(open) {
   if (open) return openPanel(null);
   if (state.view !== 'chat') await go('chat');
-  openPanel(state.browser.available && state.browser.runId ? { kind: 'run', id: state.browser.runId } : { kind: 'browser' });
+  if (state.browser.available && state.browser.runId && !state.webOn) return openPanel({ kind: 'run', id: state.browser.runId });
+  state.web ??= await call('web.state');
+  openPanel({ kind: 'browser' });
+}
+
+async function webCall(method, params, focusAddr = false) {
+  state.web = await call(method, params).catch((e) => {
+    toast(human(e));
+    return state.web;
+  });
+  state.webOn = true;
+  if (state.panel?.kind === 'browser') paintWeb();
+  else openPanel({ kind: 'browser' });
+  if (focusAddr) $('#panel .bp-addr-in')?.focus();
+}
+
+const liveRunTab = () => {
+  const id = state.browser.available ? state.browser.runId : null;
+  const run = id ? state.runs.get(id) : null;
+  if (!run) return null;
+  const url = state.screen?.runId === id ? (state.screen.url ?? '') : '';
+  return { id, url, title: browserTabTitle(url, portalOf(run)) };
+};
+const browserBits = (on) => ({ run: liveRunTab(), web: state.web ?? { tabs: [], active: '' }, on, big: state.browser.shown });
+
+function paintWeb() {
+  const pane = $('#panel > .bp[data-pane=web]');
+  if (!pane || pane.dataset.tab !== state.web.active) return renderPanel();
+  const t = state.web.tabs.find((x) => x.id === state.web.active);
+  pane.querySelector('.bp-tabs').replaceWith(browserTabs(browserBits('web'), act));
+  const nav = pane.querySelector('.bp-nav');
+  const addr = nav.querySelector('.bp-addr');
+  nav.replaceChildren(...webNavButtons(t, act), addr);
+  const input = addr.querySelector('.bp-addr-in');
+  if (document.activeElement !== input) input.value = t.url;
+  pane.querySelector('.run-screen').replaceChildren(...webScreen(t));
 }
 
 function inboxButton() {
@@ -1701,6 +1744,7 @@ function openPanel(p) {
     return;
   }
   syncIncident(p);
+  if (p?.kind === 'run') state.webOn = false;
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
   $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
@@ -1831,11 +1875,11 @@ function renderPanel() {
 }
 
 function syncBrowserLayout() {
-  const pane = !!$('#panel > .bp');
-  const blank = pane && state.panel?.kind === 'browser';
-  document.body.classList.toggle('browser-embedded', state.browser.embedded || blank);
-  document.body.classList.toggle('browser-live', pane && (state.browser.available || blank));
-  document.body.classList.toggle('browser-big', pane && !blank && state.browser.available && state.browser.shown);
+  const kind = $('#panel > .bp')?.dataset.pane;
+  const web = kind === 'web';
+  document.body.classList.toggle('browser-embedded', state.browser.embedded || web);
+  document.body.classList.toggle('browser-live', web || (kind === 'run' && state.browser.available));
+  document.body.classList.toggle('browser-big', state.browser.shown && (web || (kind === 'run' && state.browser.available)));
 }
 
 function paintPanel() {
@@ -1844,7 +1888,7 @@ function paintPanel() {
   if (!p) return el.replaceChildren();
   if (p.kind === 'run') {
     const run = state.runs.get(p.id);
-    const pane = run ? browserPane(run, state.screen?.runId === run.id ? (state.screen.url ?? '') : '', state.browser.shown, act) : null;
+    const pane = run ? browserPane(run, state.screen?.runId === run.id ? (state.screen.url ?? '') : '', browserBits('run'), act) : null;
     const detail = run ? runPanel(run, act) : h('div');
     el.replaceChildren(...(pane ? [pane, runDock(run, detail, state.dockOpen, (o) => (state.dockOpen = o))] : [detail]));
     paintScreen();
@@ -1855,7 +1899,7 @@ function paintPanel() {
   } else if (p.kind === 'board') {
     el.replaceChildren(boardPanel());
   } else if (p.kind === 'browser') {
-    el.replaceChildren(blankBrowser());
+    el.replaceChildren(state.web ? webPane(browserBits('web'), act) : '');
   }
 }
 
@@ -3556,7 +3600,9 @@ window.sax.onEvent((ev) => {
     state.browser = { shown: ev.shown === true, available: ev.available === true, runId: ev.runId ?? null, embedded: ev.embedded === true, width: Number(ev.width) || 0 };
     if (state.browser.embedded && state.browser.width > 0) document.documentElement.style.setProperty('--l-browser', `${state.browser.width}px`);
     const runShown = state.panel?.kind === 'run' && state.panel.id === state.browser.runId;
-    if (state.browser.available && (state.panel?.kind === 'browser' || (ev.focus && !runShown))) openPanel({ kind: 'run', id: state.browser.runId });
+    const started = !wasLive && state.browser.available;
+    if (started) state.webOn = false;
+    if (state.browser.available && ((started && state.panel?.kind === 'browser') || (ev.focus && !runShown))) openPanel({ kind: 'run', id: state.browser.runId });
     else if (wasLive !== state.browser.available) renderPanel();
     else syncBrowserLayout();
     renderTitlebar();
@@ -3572,6 +3618,12 @@ window.sax.onEvent((ev) => {
       }
     }
     if (ev.focus) focusScreen();
+    return;
+  }
+  if (ev.type === 'web') {
+    state.web = { tabs: ev.tabs, active: ev.active };
+    if (state.panel?.kind === 'browser') paintWeb();
+    else $('#panel .bp-tabs')?.replaceWith(browserTabs(browserBits('run'), act));
     return;
   }
   if (ev.type === 'secretAsk') return onSecretAsk(ev);
