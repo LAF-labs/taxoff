@@ -35,7 +35,6 @@ export type Settle = (row: LedgerRow, s: Settlement) => boolean;
 
 interface ReverifyInput {
   page: Page;
-  /** 발급과 수정 발급 패키지. 행은 무장한 플레이북의 패키지로 조회한다. */
   irs: readonly IrPackage[];
   portal: PortalConfig;
   ledger: Ledger;
@@ -200,7 +199,6 @@ interface SaleListCandidate {
   issuedOn: string;
   supply: number;
   tax: number;
-  /** 무장 전부터 있던 줄. 수정 발급이면 당초분 승인번호도 넣는다. */
   b0: ReadonlySet<string>;
 }
 
@@ -217,7 +215,6 @@ function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
   });
 }
 
-/** 매출 목록으로 정리할 지난날 in_doubt 행의 작성일과 발급일. 오늘 발급한 줄은 다음 날 목록에 보이고, 그날은 발급목록 조회가 맡는다. */
 export function saleListNeeds(i: SaleListPorts): Array<{ writtenOn: string; issuedOn: string }> {
   const today = kstDay(i.now);
   return saleListCandidates(i).filter((c) => c.issuedOn < today).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));

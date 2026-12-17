@@ -138,10 +138,6 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
   return out;
 }
 
-/**
- * 결과를 모르는 지난 발급을 매출 목록으로 정리할 때 읽을 매출 세금계산서 구간(ADR-027 결정 4). 작성일과 발급일을 한 구간에 담는다(한 번에 3개월까지).
- * 둘이 그보다 멀면 작성일 하루만 읽는다(발급됨만 알 수 있다). 한 구간에 들어가는 것끼리 합친다.
- */
 export function inDoubtPlan(needs: ReadonlyArray<{ writtenOn: string; issuedOn: string }>, today: string): SyncStep[] {
   const end = (from: string) => min(addDays(addMonths(from, CHUNK_MONTHS), -1), today);
   const want = needs

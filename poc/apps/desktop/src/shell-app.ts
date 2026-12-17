@@ -2080,7 +2080,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const REVERIFY_RETRY_MS = [60_000, 5 * 60_000, 20 * 60_000];
   let reverifying: Promise<void> | null = null;
   let reverifyRetry: ReturnType<typeof setTimeout> | undefined;
-  /** 지난날 결과 모름을 매출 목록으로 정리한 날. 하루 한 번 읽고, 다른 일에 비켜 주거나 홈택스 창이 없었으면 다음 기회에 다시 읽는다. */
   let olderDay = '';
   const OLDER_AGAIN = new Set(['busy', 'yielded', 'not_live', 'setup']);
   const settleOlder = async (steps: Array<{ kind: string; from: string; to: string }>) => {

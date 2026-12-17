@@ -804,8 +804,8 @@ export class BankService {
   /** 자동 받기를 지금 할지와 받을 구간(ADR-068 결정 6). firstUnlock = 앱을 켠 뒤 첫 잠금 풀기 */
   private hometaxPlan(pid: string, firstUnlock: boolean): { due: boolean; steps: ReturnType<typeof syncPlan> } {
     const recs = this.syncRecords(pid);
-    // 발급 결과를 정리하려고 매출 목록만 읽은 받기(run)는 자동 받기 차례를 미루지 않는다
-    const due = syncDue(recs.filter((r) => r.trigger !== 'run'), Date.parse(this.at()), firstUnlock);
+    const scheduled = recs.filter((r) => r.trigger !== 'run');
+    const due = syncDue(scheduled, Date.parse(this.at()), firstUnlock);
     return { due, steps: due ? syncPlan(recs, this.today()) : [] };
   }
 

@@ -1379,7 +1379,6 @@ export class RunService extends EventEmitter {
     };
   }
 
-  /** 발급목록 조회로 다시 본다(오늘 무장한 행). older는 매출 목록으로만 정리할 수 있는 지난날 행을 읽을 구간이다. */
   async reverify(): Promise<ReverifyResult & { older: SyncStep[] }> {
     const ports = this.salePorts();
     const today = kstDay(ports.now);
@@ -1432,7 +1431,6 @@ export class RunService extends EventEmitter {
     }
   }
 
-  /** 수정 발급 패키지. 발급 패키지와 같거나, 받을 수 없거나, 정책이 막으면 null(수정 발급 행은 매출 목록으로만 정리된다). */
   private amendForReverify(ir: IrPackage): IrPackage | null {
     let amend: IrPackage;
     try {

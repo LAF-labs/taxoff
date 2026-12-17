@@ -4,7 +4,6 @@
  * [최신화]는 사람이 누른 것이라 금고 실행을 local로 연다. 받은 줄은 엔진이 장부에 넣고 장부 알림으로 화면이 다시 읽는다.
  * 받기는 화면에 카드가 없는 뒤쪽 일이라 사람을 기다리지 않는다. 핸드오프가 오면 바로 멈추고, 사람이 서류나 발급을 시작하면 비켜 준다(stop).
  * 사람이 누른 받기의 간편인증 차례만 예외다. 리포트 화면이 요청을 보내고 휴대폰 승인을 기다린다.
- * 결과를 모르는 지난 발급(ADR-027 결정 4)은 홈택스에 로그인된 창이 살아 있을 때 그 매출 목록 구간만 읽어 엔진이 정리한다(run). 간편인증 사업자도 이 길로 정리된다.
  */
 
 export const REPORT_PLAYBOOK = 'hometax.report.sync';
@@ -59,7 +58,6 @@ export interface ReportSyncPorts {
   login(): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'>;
   /** 발급, 미리 로그인 같은 다른 실행이 돌고 있나. */
   busy(): boolean;
-  /** 홈택스에 로그인된 창이 살아 있나(세션을 연장했다). 로그인 없이 읽을 수 있다. */
   live(): Promise<boolean>;
   /** 이 PC에 기억해 둔 간편인증 정보. 없으면 null. */
   identity(): Promise<ReportSimpleIdentity | null>;
@@ -186,13 +184,12 @@ export class ReportSync {
     return this.start('unlock', ++this.#unlocks === 1);
   }
 
-  /** first: 앱을 켠 뒤 처음 풀기. [최신화](human)는 언제나 받고, 결과 정리 읽기(run)가 돌고 있으면 멈추고 받는다. */
+  /** first: 앱을 켠 뒤 처음 풀기. [최신화](human)는 언제나 받는다. */
   async start(why: 'unlock' | 'human', first = false): Promise<ReportSyncResult> {
     if (why === 'human' && this.#why === 'run') await this.stop();
     return this.#start(why, why === 'human' || first, null);
   }
 
-  /** 결과를 모르는 지난 발급을 정리하려고 매출 목록 구간(steps)만 읽는다. 로그인된 홈택스 창이 살아 있을 때만 읽는다. */
   settle(read: PlanStep[]): Promise<ReportSyncResult> {
     return this.#start('run', true, read);
   }
