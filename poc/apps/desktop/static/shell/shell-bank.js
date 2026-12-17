@@ -1052,9 +1052,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const others = [
       cps.length
         ? btn('거래처 고르기', () => {
-            s.assign = { id: t.id, cp: cps[0].id, remember: true };
+            s.assign = { id: t.id, cp: null, remember: true };
             rerender();
-            focusLater(`[data-bank-assign="${CSS.escape(t.id)}"] [data-field="cp"]${cps.length > PICK_MAX ? '' : ' .is-picked'}`);
+            focusLater(`[data-bank-assign="${CSS.escape(t.id)}"] [data-field="cp"]${cps.length > PICK_MAX ? '' : ' button'}`);
           }, pick ? '' : 'sx-btn-primary', { 'data-act': 'bank-assign' })
         : null,
       btn('상관없음', () => act('bank.ignoreTxn', { txnId: t.id, reason: 'other' }, '상관없는 입금으로 뺐어요'), '', { 'data-act': 'bank-ignore' }),
@@ -1068,10 +1068,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             'div',
             { class: 'cp-form', 'data-bank-assign': t.id, onkeydown: keys(null, cancel) },
             cps.length > PICK_MAX
-              ? field({ label: '거래처', input: selectInput(cps.map((c) => [c.id, c.name]), { value: g.cp, compact: true, 'data-field': 'cp', onchange: (e) => (g.cp = e.target.value) }) })
+              ? field({ label: '거래처', input: selectInput([['', ''], ...cps.map((c) => [c.id, c.name])], { value: g.cp ?? '', compact: true, 'data-field': 'cp', onchange: (e) => ((g.cp = e.target.value || null), rerender()) }) })
               : h('div', { class: 'sx-field' }, h('span', { class: 'sx-field-label', id: `bank-assign-${t.id}` }, '어느 거래처 입금인가요?'), pickRows(cps.map((c) => [c.id, c.name]), g.cp, (k) => ((g.cp = k), rerender()), { 'data-field': 'cp', 'aria-labelledby': `bank-assign-${t.id}` })),
             t.payer ? h('label', { class: 'auth-row' }, h('input', { type: 'checkbox', 'data-field': 'remember', checked: g.remember, onchange: (e) => (g.remember = e.target.checked) }), h('span', { class: 'sx-body-sm' }, `다음부터 '${t.payer}' 입금은 이 거래처로`)) : null,
-            h('div', { class: 'pg-acts' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-assign-save' }), btn('취소', cancel, '')),
+            h('div', { class: 'pg-acts' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-assign-save', disabled: !g.cp }), btn('취소', cancel, '')),
           )
         : pick
           ? [
@@ -1172,7 +1172,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             h('p', { class: 'sx-body-sm' }, '넣으신 거래내역과 계좌번호는 이 PC에 암호화해 저장해요. 우리 서버와 AI 모델로 보내지 않아요.'),
             h('p', { class: 'sx-body-sm' }, '거래내역에는 입금하신 분의 이름처럼 다른 사람의 정보도 들어 있어요. 사업 거래 확인에만 써 주세요.'),
             h('p', { class: 'sx-body-sm' }, '앱은 은행에 로그인하지 않아요(파일을 넣을 때). 돈을 보내거나 이체하지 않아요.'),
-            h('p', { class: 'sx-body-sm' }, '언제든 받을 돈 > 내 계좌에서 계좌와 거래내역을 지울 수 있어요.'),
+            h('p', { class: 'sx-body-sm' }, '언제든 받을 돈 > 계좌 관리에서 계좌와 거래내역을 지울 수 있어요.'),
             formMsg('account'),
             h(
               'div',
