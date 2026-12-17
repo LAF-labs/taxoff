@@ -143,6 +143,7 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     scopeKey: key32(env.RUN_SCOPE_KEY, 'RUN_SCOPE_KEY'),
     models: { decide: env.MODEL_DECIDE ?? fail('MODEL_DECIDE'), ...generationModels(env), ...(env.MODEL_DECISION ? { decision: env.MODEL_DECISION } : {}) },
     monthlyTokens: env.GW_MONTHLY_TOKENS === undefined ? undefined : positiveInt(env.GW_MONTHLY_TOKENS, 'GW_MONTHLY_TOKENS'),
+    dailySpendMicroUsd: env.GW_DAILY_SPEND_USD === undefined ? undefined : positiveInt(env.GW_DAILY_SPEND_USD, 'GW_DAILY_SPEND_USD') * 1_000_000,
     weekly: {
       krw: env.GW_WEEKLY_KRW === undefined ? WEEKLY.krw : positiveInt(env.GW_WEEKLY_KRW, 'GW_WEEKLY_KRW'),
       krwPerUsd: env.GW_KRW_PER_USD === undefined ? WEEKLY.krwPerUsd : positiveInt(env.GW_KRW_PER_USD, 'GW_KRW_PER_USD'),
