@@ -37,7 +37,7 @@ import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
 import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStatus } from './security-programs.ts';
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
-import { nativeSurfaces, NOTHING_REPORTED } from './native-surfaces.ts';
+import { nativeSurfaces, NOTHING_REPORTED, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -48,7 +48,7 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
+import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
@@ -153,6 +153,8 @@ const FILES: Record<string, string> = {
   '/pin.js': 'text/javascript',
   '/pin.css': 'text/css',
   '/pin-window.css': 'text/css',
+  '/vault-field.js': 'text/javascript',
+  '/vault-field.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
   '/shell-bank-auto.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
@@ -172,7 +174,7 @@ function serve(): void {
       const html = codefPage();
       return html ? new Response(html, { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) }) : new Response('', { status: 404 });
     }
-    if (p === '/pin-enter.html' || p === '/pin-create.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
+    if (p === '/pin-enter.html' || p === '/pin-create.html' || p === '/vault-field.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
     if (p === '/bundle.css') return new Response(bundleCss(), { headers: appHeaders('text/css') });
     const type = FILES[p];
     if (!type) return new Response('', { status: 404 });
@@ -285,6 +287,12 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
 }
 
 const onScreenRect = (r: Electron.Rectangle | undefined): Electron.Rectangle | null => (r && [r.x, r.y, r.width, r.height].every((n) => n >= 0 && n <= 10_000) && r.width > 0 && r.height > 0 ? r : null);
+const secretSlotOf = (r: { x: number; y: number; width: number; height: number; ask?: string; focus?: boolean; invalid?: boolean; disabled?: boolean; font?: number; card?: boolean } | undefined): SecretSlot | null => {
+  const at = onScreenRect(r);
+  if (!r || !at) return null;
+  const font = Number(r.font);
+  return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true };
+};
 
 export async function startShell(opts: ShellOptions = {}): Promise<Shell> {
   assertNoDebugSwitches(app);
@@ -726,6 +734,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!secretAsk) return;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'closed' });
     secretAsk = null;
+    syncField();
     const next = secrets.closed();
     if (then && next) openSecret(next);
   };
@@ -748,59 +757,38 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     win.focus();
     log.event('main.secret_ask_shown', { kind: r.kind });
   };
-  const vaultSecretSend = (bind: Parameters<typeof host.secretInputPort>[0], method: 'secret.provide' | 'secret.store', params: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> =>
-    new Promise((resolve) => {
-      let port: ReturnType<typeof host.secretInputPort> | null = null;
-      const done = (v: { ok: boolean; error?: string }) => {
-        clearTimeout(timer);
-        try {
-          port?.close();
-        } catch {
-          // 이미 닫힘
-        }
-        resolve(v);
-      };
-      const timer = setTimeout(() => done({ ok: false, error: 'timeout' }), 10_000);
-      try {
-        port = host.secretInputPort(bind);
-        port.on('message', (e: { data: unknown }) => {
-          const d = e.data as { error?: unknown } | null;
-          done(d && typeof d.error === 'string' ? { ok: false, error: d.error.slice(0, 40) } : { ok: true });
-        });
-        port.start();
-        port.postMessage({ t: 'rpc', id: 1, method, params });
-      } catch (e) {
-        done({ ok: false, error: (e as Error).message.slice(0, 40) });
-      }
-    });
-  const saveCertMemory = async (value: unknown): Promise<{ remembered: boolean }> => {
-    if (typeof value !== 'string' || !value) throw new Error('bad_value');
-    const bytes = new TextEncoder().encode(value);
-    const r = await vaultSecretSend({ mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } }, 'secret.store', { entries: [{ field: 'pw', bytes }] });
-    bytes.fill(0);
-    log.event('main.cert_memory_saved', { ok: r.ok, ...(r.error ? { error: r.error } : {}) });
-    if (!r.ok) throw new Error('vault_refused');
+  const storeCertField = async (): Promise<{ remembered: boolean }> => {
+    try {
+      await takeField('store');
+    } catch (e) {
+      log.event('main.cert_memory_saved', { ok: false, error: (e as Error).message.slice(0, 40) });
+      throw e;
+    }
+    log.event('main.cert_memory_saved', { ok: true });
     return { remembered: true };
   };
-  const answerSecret = async (p: { reqId?: unknown; value?: unknown; cancel?: unknown }): Promise<{ ok: true }> => {
+  const answerSecret = async (p: { reqId?: unknown; cancel?: unknown }): Promise<{ ok: true }> => {
     const ask = secretAsk;
     if (!ask || p.reqId !== ask.reqId) throw new Error('not_requested');
     if (p.cancel === true) {
       secretAsk = null;
       send({ type: 'secretAsk', reqId: ask.reqId, state: 'closed' });
+      syncField();
       const next = secrets.closed();
       log.event('main.secret_ask_cancelled', { kind: ask.bind.kind });
       if (next) openSecret(next);
       return { ok: true };
     }
-    if (typeof p.value !== 'string' || !p.value) throw new Error('bad_value');
-    const bytes = new TextEncoder().encode(p.value);
-    const r = await vaultSecretSend(ask.bind, 'secret.provide', { kind: ask.bind.kind, scope: ask.bind.scope, bytes });
-    bytes.fill(0);
-    log.event('main.secret_ask_answered', { kind: ask.bind.kind, ok: r.ok, ...(r.error ? { error: r.error } : {}) });
-    if (!r.ok) throw new Error('vault_refused');
+    try {
+      await takeField(`ask:${ask.reqId}`);
+    } catch (e) {
+      log.event('main.secret_ask_answered', { kind: ask.bind.kind, ok: false, error: (e as Error).message.slice(0, 40) });
+      throw e;
+    }
+    log.event('main.secret_ask_answered', { kind: ask.bind.kind, ok: true });
     if (secretAsk === ask) secretAsk = null;
     send({ type: 'secretAsk', reqId: ask.reqId, state: 'done' });
+    syncField();
     const next = secrets.closed();
     if (next) openSecret(next);
     return { ok: true };
@@ -881,12 +869,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let pinWant: { mode: 'pin_enter' | 'pin_create'; reqId: string } | null = null;
   let surface = NOTHING_REPORTED;
   let pinCells: Electron.Rectangle | null = null;
-  const pinPlace = (): Electron.Rectangle | null => {
-    if (!pinCells || win.isDestroyed()) return null;
+  const screenRect = (r: Electron.Rectangle | null): Electron.Rectangle | null => {
+    if (!r || win.isDestroyed()) return null;
     const c = win.getContentBounds();
     const z = win.webContents.getZoomFactor();
-    return { x: Math.round(c.x + pinCells.x * z), y: Math.round(c.y + pinCells.y * z), width: Math.round(pinCells.width * z), height: Math.round(pinCells.height * z) };
+    return { x: Math.round(c.x + r.x * z), y: Math.round(c.y + r.y * z), width: Math.round(r.width * z), height: Math.round(r.height * z) };
   };
+  const pinPlace = (): Electron.Rectangle | null => screenRect(pinCells);
   const placePin = () => {
     if (!pinWin || pinWin.isDestroyed()) return;
     const cells = pinPlace();
@@ -898,6 +887,127 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   win.on('move', placePin);
   win.on('resize', placePin);
+  let fieldSlot: SecretSlot | null = null;
+  type VaultField = { win: BrowserWindow; key: string; ready: boolean; used: boolean; waiting: ((r: { ok: boolean; error: string }) => void) | null };
+  let field: VaultField | null = null;
+  const STORE_FIELD = { mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } } as const;
+  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string } | null => {
+    const s = fieldSlot;
+    if (!s) return null;
+    if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password };
+    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind] } : null;
+  };
+  const placeField = () => {
+    if (!field || field.win.isDestroyed()) return;
+    const at = screenRect(fieldSlot);
+    if (!at) return void field.win.setOpacity(0);
+    const p = overlayBounds(at);
+    const b = field.win.getBounds();
+    if (b.x !== p.x || b.y !== p.y || b.width !== p.width || b.height !== p.height) field.win.setBounds(p);
+    field.win.setOpacity(1);
+  };
+  win.on('move', placeField);
+  win.on('resize', placeField);
+  const focusField = () => {
+    if (!field?.ready || field.win.isDestroyed()) return;
+    field.win.show();
+    field.win.focus();
+    field.win.webContents.send(IPC.vaultField, { t: 'focus' });
+  };
+  const lookField = () => {
+    const s = fieldSlot;
+    if (!field?.ready || !s || field.win.isDestroyed()) return;
+    field.win.webContents.send(IPC.vaultField, { t: 'look', invalid: s.invalid, disabled: s.disabled, font: s.font, card: s.card });
+    if (s.focus) focusField();
+    else if (!field.win.isVisible()) field.win.showInactive();
+  };
+  let fieldGone: NodeJS.Timeout | null = null;
+  const closeField = () => {
+    if (fieldGone) clearTimeout(fieldGone);
+    fieldGone = null;
+    const f = field;
+    if (!f) return;
+    field = null;
+    f.waiting?.({ ok: false, error: 'closed' });
+    if (!f.win.isDestroyed()) f.win.close();
+  };
+  function syncField(): void {
+    const want = fieldWant();
+    if (field && (field.used || (field.key !== 'store' && field.key !== `ask:${secretAsk?.reqId}`) || (want && want.key !== field.key))) closeField();
+    if (field && !want) {
+      placeField();
+      fieldGone ??= setTimeout(() => {
+        fieldGone = null;
+        if (!fieldWant()) closeField();
+      }, 1_500);
+      return;
+    }
+    if (fieldGone) clearTimeout(fieldGone);
+    fieldGone = null;
+    if (!want || mainClosing || win.isDestroyed()) return;
+    if (field) {
+      placeField();
+      lookField();
+      return;
+    }
+    const at = screenRect(fieldSlot);
+    if (!at) return;
+    let port: ReturnType<typeof host.secretInputPort> | null = null;
+    try {
+      port = host.secretInputPort(want.bind);
+      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label });
+      const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
+      const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
+      field = f;
+      fw.webContents.once('did-finish-load', () => {
+        if (field !== f || fw.isDestroyed()) return;
+        f.ready = true;
+        placeField();
+        lookField();
+      });
+      fw.on('closed', () => {
+        if (field !== f) return;
+        field = null;
+        f.waiting?.({ ok: false, error: 'closed' });
+      });
+    } catch (e) {
+      port?.close();
+      log.event('main.secret_field_failed', { error: (e as Error).message.slice(0, 120) });
+    }
+  }
+  const takeField = (key: string): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const f = field;
+      if (!f || f.key !== key || !f.ready || f.used || f.win.isDestroyed()) return reject(new Error('field_missing'));
+      if (f.waiting) return reject(new Error('busy'));
+      let timer: NodeJS.Timeout | null = null;
+      const finish = (r: { ok: boolean; error: string }) => {
+        if (f.waiting !== finish) return;
+        if (timer) clearTimeout(timer);
+        f.waiting = null;
+        if (r.error !== 'empty' && r.error !== 'not_ready') {
+          f.used = true;
+          if (r.ok && field === f) closeField();
+          setTimeout(syncField, r.ok ? 600 : 0);
+        }
+        if (r.ok) resolve();
+        else reject(new Error(r.error === 'empty' ? 'empty' : 'vault_refused'));
+      };
+      f.waiting = finish;
+      timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), 10_000);
+      f.win.webContents.send(IPC.vaultField, { t: 'submit' });
+    });
+  const onVaultField = (e: Electron.IpcMainEvent, m: unknown) => {
+    const f = field;
+    if (!f || f.win.isDestroyed() || e.sender !== f.win.webContents) return;
+    const d = (m ?? {}) as { t?: unknown; key?: unknown; ok?: unknown; error?: unknown };
+    if (d.t === 'result') return f.waiting?.({ ok: d.ok === true, error: typeof d.error === 'string' ? d.error.slice(0, 40) : '' });
+    if (d.t === 'typed') return send({ type: 'secretField', key: 'typed' });
+    if (d.t !== 'key' || (d.key !== 'enter' && d.key !== 'escape')) return;
+    if (d.key === 'enter') gesture.note(performance.now());
+    send({ type: 'secretField', key: d.key });
+  };
+  ipcMain.on(IPC.vaultField, onVaultField);
   const showPinWindow = (): void => {
     const w = pinWant;
     const at = pinPlace();
@@ -942,6 +1052,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinCells = s.pinCells;
     placePin();
     showPinWindow();
+    fieldSlot = s.secretField;
+    syncField();
   };
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
   host.on('vault-event', (name: string, data: unknown) => {
@@ -2173,7 +2285,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.cert_name_cleared', { had: p?.certName ? 1 : 0 });
     return { set: false, owner: null };
   };
-  const useReportCert = async (certId: string | undefined, value: string) => {
+  const useReportCert = async (certId: string | undefined) => {
     const row = await businessRow();
     if (!row) throw new Error('profile_missing');
     let name: string | null = null;
@@ -2182,7 +2294,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       name = c?.usable ? (certNames.get(c.id) ?? null) : null;
       if (!name) throw new Error('cert_unusable');
     }
-    await saveCertMemory(value);
+    await storeCertField();
     if (name && name !== row.certName) await host.rpc('profile.setCertName', { id: row.id, name });
     log.event('main.report_cert_used', { picked: name ? 1 : 0 });
   };
@@ -2614,7 +2726,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
     'browser.resize': (p) => resizeBrowser(Number(p.width)),
     'shell.surface': (p) => {
-      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin) };
+      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin), secret: secretSlotOf(p.secret) };
       applySurfaces();
       return {};
     },
@@ -2992,7 +3104,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (onb.state.step !== 'biz-find') throw new Error('stale_step');
       const cert = onb.state.certs.find((c) => c.id === p.certId);
       if (!cert || cert.usable === false) throw new Error('bad_cert');
-      await saveCertMemory(p.value);
+      await storeCertField();
       const r = await onbExternal.findBiz(cert.id);
       await onb.found(cert.id, r);
       return { onboarding: await onbView(), result: r.result };
@@ -3013,13 +3125,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await certMemory.forget('user');
       return { remembered: await certMemory.has() };
     },
-    'certMemory.save': async (p) => {
+    'certMemory.save': async () => {
       needGesture(3_000);
-      return saveCertMemory((p as { value?: unknown }).value);
+      return storeCertField();
     },
     'secret.answer': (p) => {
       needGesture(3_000);
-      return answerSecret(p as { reqId?: unknown; value?: unknown; cancel?: unknown });
+      return answerSecret(p);
     },
     'security.check': async () => {
       const st = securityNow();
@@ -3123,7 +3235,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'bank.reportCertUse': async (p) => {
       needGesture(3_000);
-      await useReportCert(p.certId, p.value);
+      await useReportCert(p.certId);
       return {};
     },
     'bank.reportStop': async () => {
@@ -3431,6 +3543,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     powerMonitor.removeListener('on-battery', onPowerSource);
     watchChromeFront(false);
     closeSecret();
+    closeField();
+    ipcMain.removeListener(IPC.vaultField, onVaultField);
     await host.shutdown().catch(() => {});
     await fixture?.close().catch(() => {});
   };

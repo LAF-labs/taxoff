@@ -28,7 +28,11 @@ export function openVaultOverlayWindow(parent: BrowserWindow, port: MessagePortM
   return vaultWindow(parent, port, `${url}?edge=${OVERLAY_EDGE}`, title, { ...overlayBounds(cells), frame: false, hasShadow: false, transparent: true }, log);
 }
 
-function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, shape: Electron.BrowserWindowConstructorOptions, log?: WindowLog): BrowserWindow {
+export function openVaultFieldWindow(parent: BrowserWindow, port: MessagePortMain, url: string, box: Electron.Rectangle, log?: WindowLog): BrowserWindow {
+  return vaultWindow(parent, port, `${url}&edge=${OVERLAY_EDGE}`, '금고', { ...overlayBounds(box), frame: false, hasShadow: false, transparent: true, show: false, focusable: true }, log, { outside: false, preload: 'preload-vault-field.cjs' });
+}
+
+function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, shape: Electron.BrowserWindowConstructorOptions, log?: WindowLog, how: { outside: boolean; preload: string } = { outside: true, preload: 'preload-secret.cjs' }): BrowserWindow {
   const win = new BrowserWindow({
     parent,
     modal: false,
@@ -46,7 +50,7 @@ function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, 
       spellcheck: false,
       disableDialogs: true,
       webviewTag: false,
-      preload: path.join(STATIC, 'preload-secret.cjs'),
+      preload: path.join(STATIC, how.preload),
     },
   });
   try {
@@ -79,7 +83,7 @@ function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, 
     log?.('main.secret_window_dismissed', { step: 'outside' });
     win.close();
   };
-  parent.on('focus', outside);
+  if (how.outside) parent.on('focus', outside);
   win.on('closed', () => {
     if (!parent.isDestroyed()) parent.off('focus', outside);
     drop();
