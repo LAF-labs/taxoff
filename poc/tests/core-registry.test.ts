@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   acceptPolicy, acceptRevoked, acceptStatus, consistencyProof, contentBytes, countSignatures, effectiveStatus, headMismatch, merkleRoot,
-  statusFreshness, verifyConsistency, versionProblem, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type Policy, type RegistryStatus, type RevokedKeys,
+  monotonicCap, statusFreshness, verifyConsistency, versionProblem, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type Policy, type RegistryStatus, type RevokedKeys,
 } from '@sax/engine/core';
 import { POLICY_EXAMPLE, sigOf, signTimestamped, testKeys } from './core-fixtures.ts';
 
@@ -30,20 +30,28 @@ describe('countSignatures (2-of-3, 서로 다른 핀 키)', () => {
   it('잘린 서명 문자열은 무효', () => assert.equal(countSignatures(data, [{ ...sigOf(K.pkg[0]!, data), sig: 'AAAA' }], keys, new Set()).valid.length, 0));
 });
 
-describe('versionProblem (같은 keyEpoch 안 단조, +1000)', () => {
+describe('versionProblem (같은 keyEpoch 안 단조, 발행 시각 상한)', () => {
+  const issuedAt = iso(NOW);
+  const cap = monotonicCap(issuedAt);
   const s = { keyEpoch: 1, monotonic: 100 };
-  it('처음은 무엇이든 받는다', () => assert.equal(versionProblem(null, s), null));
-  it('같거나 작으면 롤백', () => {
-    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 100 }), 'registry.version_rollback');
-    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 99 }), 'registry.version_rollback');
+  it('상한 = 2026-01-01T00:00Z부터 issuedAt까지 지난 분 수', () => assert.equal(cap, Math.floor((NOW - Date.UTC(2026, 0, 1)) / 60_000)));
+  it('처음은 상한 안이면 받는다', () => {
+    assert.equal(versionProblem(null, { ...s, issuedAt }), null);
+    assert.equal(versionProblem(null, { keyEpoch: 1, monotonic: cap + 1, issuedAt }), 'registry.version_jump_rejected');
   });
-  it('+1000까지 받고 +1001은 registry.version_jump_rejected', () => {
-    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 1100 }), null);
-    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 1101 }), 'registry.version_jump_rejected');
+  it('같거나 작으면 롤백', () => {
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 100, issuedAt }), 'registry.version_rollback');
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 99, issuedAt }), 'registry.version_rollback');
+  });
+  it('저장값과 무관하게 상한까지 받는다: 최대로 뛴 게시를 놓친 앱도 다음 게시를 받는다', () => {
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 2100, issuedAt }), null);
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: cap, issuedAt }), null);
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: cap + 1, issuedAt }), 'registry.version_jump_rejected');
+    assert.equal(versionProblem(s, { keyEpoch: 1, monotonic: 101, issuedAt: 'x' }), 'registry.version_jump_rejected', '시각을 읽지 못하면 거부');
   });
   it('새 keyEpoch는 그 세대의 첫 값, 옛 keyEpoch는 거부', () => {
-    assert.equal(versionProblem(s, { keyEpoch: 2, monotonic: 1 }), null);
-    assert.equal(versionProblem(s, { keyEpoch: 0, monotonic: 5000 }), 'registry.key_epoch_rollback');
+    assert.equal(versionProblem(s, { keyEpoch: 2, monotonic: 1, issuedAt }), null);
+    assert.equal(versionProblem(s, { keyEpoch: 0, monotonic: 5000, issuedAt }), 'registry.key_epoch_rollback');
   });
 });
 
@@ -145,10 +153,10 @@ describe('acceptPolicy (C-26, E-04, E-05)', () => {
     const restamp = policy((q) => { q.issuedAt = iso(NOW); q.expiresAt = iso(NOW + 48 * H); });
     assert.ok(run(restamp, cur).ok);
   });
-  it('내용이 바뀌었는데 monotonic 그대로면 롤백, +1001이면 점프 거부', () => {
+  it('내용이 바뀌었는데 monotonic 그대로면 롤백, 발행 시각 상한을 넘으면 점프 거부', () => {
     const cur = base();
     assert.deepEqual(run(policy((p) => (p.run.l2MaxAttempts = 2)), cur), { ok: false, code: 'registry.version_rollback', events: [] });
-    assert.deepEqual(run(policy((p) => (p.monotonic += 1001)), cur), { ok: false, code: 'registry.version_jump_rejected', events: [] });
+    assert.deepEqual(run(policy((p) => (p.monotonic = monotonicCap(p.issuedAt) + 1)), cur), { ok: false, code: 'registry.version_jump_rejected', events: [] });
   });
   it('보류(헤드 불일치·폐기 목록 신선도 상실) 중에는 엄격하게 보수적인 정책만', () => {
     const cur = base();
@@ -204,7 +212,7 @@ describe('acceptStatus (B-22, E-04, E-05)', () => {
     assert.deepEqual(run(status({ issuedAt: iso(NOW + 6 * 60_000), expiresAt: iso(NOW + 24 * H) })), { ok: false, code: 'registry.issued_in_future', events: [] });
     assert.deepEqual(run(status({ issuedAt: iso(NOW), expiresAt: iso(NOW + 49 * H) })), { ok: false, code: 'registry.status_validity_too_long', events: [] });
   });
-  it('긴급 하향은 내용 첫 발행 72시간 뒤 마지막 2-of-3 값으로 되돌린다(재서명으로 늘어나지 않음)', () => {
+  it('긴급 하향은 내용 첫 발행 72시간 뒤, 그 문서의 도장이 유효할 때만 마지막 2-of-3 값으로 되돌린다(재서명으로 늘어나지 않음, ADR-023 결정 7)', () => {
     const quorum = base();
     const e = run(status({ monotonic: 11, portalModeCeiling: { hometax: 'postprocess' } }, [K.emergency]), quorum);
     assert.ok(e.ok);
@@ -213,7 +221,12 @@ describe('acceptStatus (B-22, E-04, E-05)', () => {
     assert.ok(re.ok, '타임스탬프 재서명');
     assert.equal(re.accepted.contentIssuedAt, e.accepted.contentIssuedAt);
     assert.equal(effectiveStatus(re.accepted, quorum, NOW + 71 * H)?.portalModeCeiling.hometax, 'postprocess');
-    assert.equal(effectiveStatus(re.accepted, quorum, NOW + 73 * H)?.portalModeCeiling.hometax, 'auto');
+    assert.equal(effectiveStatus(re.accepted, quorum, NOW + 73 * H)?.portalModeCeiling.hometax, 'postprocess', '도장이 지났다(꺼져 있던 PC)');
+    const last = NOW + 70 * H;
+    const re2 = run(status({ monotonic: 11, portalModeCeiling: { hometax: 'postprocess' }, issuedAt: iso(last), expiresAt: iso(last + 24 * H) }, [K.emergency]), re.accepted, last);
+    assert.ok(re2.ok);
+    assert.equal(effectiveStatus(re2.accepted, quorum, NOW + 73 * H)?.portalModeCeiling.hometax, 'auto');
+    assert.equal(effectiveStatus(re2.accepted, null, NOW + 73 * H)?.portalModeCeiling.hometax, 'postprocess', '되돌릴 2-of-3 status가 없으면 그대로');
   });
   it('status 나이: 48시간 넘으면 stale, 72시간 넘으면 데몬 정지, 없으면 데몬 정지', () => {
     const s = { issuedAt: iso(NOW), expiresAt: iso(NOW + 48 * H) };

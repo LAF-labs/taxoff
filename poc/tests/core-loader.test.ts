@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, inEngineRange, loadPackage, packageDigest, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
+import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, inEngineRange, loadPackage, monotonicCap, packageDigest, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
 import { bundleOutcomes, digestOfRaw, h01, lookups, sigOf, signPackage, testKeys, type TestKey } from './core-fixtures.ts';
 
 const K = testKeys();
@@ -216,10 +216,13 @@ describe('7단계 핫픽스', () => {
     const rawB = signH01(undefined, [K.pkg[1]!, K.pkg[2]!]);
     rejected(load(rawB, { revoked: new Set(['pkg-1']), hotfix: { hotfix: hotfix(rawB, {}, [K.pkg[0]!, K.pkg[1]!]), stored: null } }));
   });
-  it('monotonic 롤백·+1000 초과 점프', () => {
+  it('monotonic 롤백·발행 시각 상한 초과', () => {
     const other = { keyEpoch: 1, monotonic: 3, digest: 'b'.repeat(64) };
     rejected(withHf(hotfix(raw), {}, other));
-    rejected(withHf(hotfix(raw, { monotonic: 1004 }), {}, other));
+    const h = hotfix(raw);
+    rejected(withHf(hotfix(raw, { monotonic: monotonicCap(h.issuedAt) + 1 }), {}, other));
+    const big = withHf(hotfix(raw, { monotonic: 5004 }), {}, other);
+    assert.ok(big.ok && big.pkg.hotfix, '저장값보다 크게 뛰어도 상한 안이면 받는다');
     const r = withHf(hotfix(raw, { monotonic: 4 }), {}, other);
     assert.ok(r.ok && r.pkg.hotfix);
   });

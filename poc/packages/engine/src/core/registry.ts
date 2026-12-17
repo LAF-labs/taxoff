@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify as edVerify, type KeyObject } from 'node:crypto';
 import { canonicalJson, canonicalizable, canonicalWithout, sha256Hex } from './canon.ts';
-import { EMERGENCY_STATUS_TTL_H, ISSUED_AT_MAX_SKEW_MIN, MODE_ORDER, STATUS_MAX_AGE_H, STATUS_STALE_DAEMON_STOP_H, VERSION_JUMP_MAX } from './constants.ts';
+import { EMERGENCY_STATUS_TTL_H, ISSUED_AT_MAX_SKEW_MIN, MODE_ORDER, MONOTONIC_CAP_ORIGIN, MONOTONIC_CAP_STEP_MS, STATUS_MAX_AGE_H, STATUS_STALE_DAEMON_STOP_H } from './constants.ts';
 import { clampPolicy, freshnessProblem, isStrictlyConservative } from './policy.ts';
 import { schemaViolations } from './schema.ts';
 import type { Policy, Portal, PortalMode, Signature } from './types.ts';
@@ -73,13 +73,16 @@ export interface VersionMark {
 
 export type VersionProblem = 'registry.version_rollback' | 'registry.version_jump_rejected' | 'registry.key_epoch_rollback';
 
-/** 저장값과 비교(D03 §3.1-3). keyEpoch가 올라가면 그 세대의 첫 값으로 받는다. 같은 값의 재수신은 monotonicProblem이 내용으로 가른다. */
-export function versionProblem(stored: VersionMark | null, next: VersionMark): VersionProblem | null {
+/** 그 발행 시각에 쓸 수 있는 가장 큰 monotonic(D03 §3.1-3). 서명 키를 가진 쪽도 지금 + 5분의 상한을 넘겨 버전을 묶어 두지 못한다. */
+export const monotonicCap = (issuedAt: string): number => Math.floor((Date.parse(issuedAt) - MONOTONIC_CAP_ORIGIN) / MONOTONIC_CAP_STEP_MS);
+
+/** 저장값과 비교(D03 §3.1-3). 상한은 저장값과 무관하다. keyEpoch가 올라가면 그 세대의 첫 값으로 받는다. 같은 값의 재수신은 monotonicProblem이 내용으로 가른다. */
+export function versionProblem(stored: VersionMark | null, next: VersionMark & { issuedAt: string }): VersionProblem | null {
+  if (!(next.monotonic <= monotonicCap(next.issuedAt))) return 'registry.version_jump_rejected';
   if (!stored) return null;
   if (next.keyEpoch < stored.keyEpoch) return 'registry.key_epoch_rollback';
   if (next.keyEpoch > stored.keyEpoch) return null;
   if (next.monotonic <= stored.monotonic) return 'registry.version_rollback';
-  if (next.monotonic > stored.monotonic + VERSION_JUMP_MAX) return 'registry.version_jump_rejected';
   return null;
 }
 
@@ -109,7 +112,7 @@ export const contentBytes = (o: object) => canonicalWithout(o, ['signatures', 'i
 export const epochProblem = (a: { keyEpoch: number }, roots: TrustRoots) => (a.keyEpoch === roots.keyEpoch ? null : ('registry.key_epoch_mismatch' as const));
 
 /** 같은 monotonic은 내용이 같을 때만(신선도 재서명). 내용이 바뀌었는데 monotonic이 같으면 롤백으로 본다. */
-export function monotonicProblem(stored: (VersionMark & { contentDigest: string }) | null, next: VersionMark, contentDigest: string): VersionProblem | null {
+export function monotonicProblem(stored: (VersionMark & { contentDigest: string }) | null, next: VersionMark & { issuedAt: string }, contentDigest: string): VersionProblem | null {
   if (stored && next.keyEpoch === stored.keyEpoch && next.monotonic === stored.monotonic) return contentDigest === stored.contentDigest ? null : 'registry.version_rollback';
   return versionProblem(stored, next);
 }
@@ -231,9 +234,14 @@ export function statusFreshness(s: Pick<RegistryStatus, 'issuedAt' | 'expiresAt'
   return 'fresh';
 }
 
-/** 실효 status: 긴급 키 하향은 72시간 뒤 자동 만료되고 마지막 2-of-3 status로 되돌린다(E-04). */
+/**
+ * 실효 status(E-04, ADR-023 결정 7): 긴급 키 하향은 72시간이 지나고, 그 긴급 문서의 도장이 아직 유효하고(레지스트리가 그 문서를 계속 내보낸다),
+ * 마지막 2-of-3 status가 있을 때만 그것으로 되돌린다. 도장이 지났으면 2-of-3 재서명이 나왔는지 모르므로 긴급 status를 그대로 둔다.
+ * 긴급 status는 받을 때 직전 status보다 엄격해야 하므로(statusIsConservative) 둘 중 엄격한 쪽이다.
+ */
 export function effectiveStatus(latest: AcceptedStatus | null, lastQuorum: AcceptedStatus | null, now: number): RegistryStatus | null {
-  if (latest?.emergency && now - Date.parse(latest.contentIssuedAt) > EMERGENCY_STATUS_TTL_H * H) return lastQuorum?.status ?? null;
+  const ttlOver = !!latest?.emergency && now - Date.parse(latest.contentIssuedAt) > EMERGENCY_STATUS_TTL_H * H;
+  if (ttlOver && lastQuorum && now < Date.parse(latest.status.expiresAt)) return lastQuorum.status;
   return latest?.status ?? null;
 }
 
@@ -356,12 +364,28 @@ export function verifyConsistency(first: TreeHead, second: TreeHead, proof: read
 }
 
 /**
- * 레지스트리 헤드와 미러 헤드(다른 도메인·운영 계정) 비교. 같은 크기에서 루트가 다르거나, 크기가 다른데 미러가
- * 일관성 증명을 주지 못하면 registry.head_mismatch(보안 이벤트, 새 패키지·정책·핫픽스 보류). 보수적 정책·status는 보류 중에도 적용한다.
+ * 앱이 저장한 헤드와 새로 받은 헤드 비교(ADR-037 결정 4 (가)). 같은 크기에서 루트가 다르거나, 크기가 다른데 작은 쪽에서 큰 쪽으로
+ * 일관성 증명이 맞지 않으면 registry.head_mismatch(보안 이벤트, 새 패키지·정책·핫픽스 보류). 보수적 정책·status는 보류 중에도 적용한다.
  */
-export function headMismatch(registry: TreeHead, mirror: TreeHead, proof: readonly Uint8Array[] | null): boolean {
-  if (registry.treeSize === mirror.treeSize) return registry.rootHash !== mirror.rootHash;
+export function headMismatch(stored: TreeHead, next: TreeHead, proof: readonly Uint8Array[] | null): boolean {
+  if (stored.treeSize === next.treeSize) return stored.rootHash !== next.rootHash;
   if (!proof) return true;
-  const [a, b] = registry.treeSize < mirror.treeSize ? [registry, mirror] : [mirror, registry];
+  const [a, b] = stored.treeSize < next.treeSize ? [stored, next] : [next, stored];
   return !verifyConsistency(a, b, proof);
+}
+
+const TREE_HEAD_CONTEXT = 'SAX-tree-head-v1';
+const HEAD_KEYS = ['rootHash', 'signature', 'timestamp', 'treeSize'];
+
+/** 로그 헤드(services/registry log.ts): 핀 타임스탬프 키(폐기 안 됨)가 'SAX-tree-head-v1' ‖ JCS({treeSize, rootHash, timestamp})에 서명. 맞으면 헤드, 아니면 null. */
+export function verifyTreeHead(doc: unknown, roots: TrustRoots, revoked: ReadonlySet<string>): TreeHead | null {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const h = doc as Record<string, unknown>;
+  if (canonicalJson(Object.keys(h).sort()) !== canonicalJson(HEAD_KEYS)) return null;
+  const { treeSize, rootHash, timestamp } = h;
+  const sig = h.signature as Partial<Signature> | null;
+  if (!Number.isSafeInteger(treeSize) || (treeSize as number) < 0 || !Number.isSafeInteger(timestamp) || typeof rootHash !== 'string' || !/^[0-9a-f]{64}$/.test(rootHash)) return null;
+  if (!sig || typeof sig !== 'object' || sig.alg !== 'ed25519' || sig.keyId !== roots.timestampKey.keyId || typeof sig.sig !== 'string' || revoked.has(sig.keyId)) return null;
+  const body = Buffer.from(TREE_HEAD_CONTEXT + canonicalJson({ treeSize, rootHash, timestamp }), 'utf8');
+  return verifyEd25519(roots.timestampKey.key, body, sig.sig) ? { treeSize: treeSize as number, rootHash } : null;
 }

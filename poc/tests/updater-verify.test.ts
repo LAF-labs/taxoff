@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { consistencyPath, inclusionPath, leafHashOf, rootOf, treeHeadInput } from '../services/registry/src/log.ts';
 import {
   checkBytes,
+  checkReleaseLogged,
   decideUpdate,
   INITIAL_STATE,
   installGate,
@@ -20,6 +22,7 @@ import {
   rootChangeContent,
   verifyDownloadedFile,
   verifyRelease,
+  type LogHeadMark,
   type ReleaseManifest,
   type Revocation,
   type TrustRoot,
@@ -305,4 +308,45 @@ test('업데이터 소스는 송신 모듈·Electron·자식 프로세스를 쓰
     }
     assert.doesNotMatch(src, /\bimport\(|\brequire\(|\bfetch\(/, f);
   }
+});
+
+test('투명성: 새 로그 헤드는 전에 본 헤드에서 일관성 증명으로 이어져야 한다(ADR-037 결정 4 (가))', async () => {
+  const LATEST = 'releases/stable/latest.json';
+  const leafOf = (n: number, p: string, bytes: string) => {
+    const entry = { v: 1, kind: 'release', loggedAt: n, path: p, sha256: createHash('sha256').update(bytes).digest('hex') };
+    return { entry, leafHash: leafHashOf(Buffer.from(jcs(entry), 'utf8')) };
+  };
+  const serve = (log: ReturnType<typeof leafOf>[], extra: Record<string, unknown> = {}) => {
+    const leaves = log.map((l) => l.leafHash);
+    const h = { treeSize: leaves.length, rootHash: rootOf(leaves).toString('hex'), timestamp: 1 };
+    const docs = new Map<string, unknown>([['/registry/log/head.json', { ...h, signature: { keyId: 'timestamp-1', alg: 'ed25519', sig: sign(null, treeHeadInput(h), seedKey(0x51)).toString('base64url') } }]]);
+    log.forEach((l, n) => {
+      docs.set(`/registry/log/entries/${n}.json`, { index: n, entry: l.entry, leafHash: l.leafHash.toString('hex') });
+      docs.set(`/registry/log/proof/inclusion?leaf=${l.leafHash.toString('hex')}&size=${leaves.length}`, { leafIndex: n, treeSize: leaves.length, path: inclusionPath(n, leaves).map((b) => b.toString('hex')) });
+    });
+    for (let m = 1; m < leaves.length; m++) docs.set(`/registry/log/proof/consistency?from=${m}&to=${leaves.length}`, { from: m, to: leaves.length, proof: consistencyPath(m, leaves).map((b) => b.toString('hex')) });
+    for (const [k, v] of Object.entries(extra)) docs.set(k, v);
+    return { get: async (t: string) => docs.get(t) ?? null };
+  };
+  let mem: LogHeadMark | null = null;
+  const seen = { get: () => mem, set: (h: LogHeadMark) => void (mem = h) };
+  const check = (reader: { get(t: string): Promise<unknown> }, bytes: string) => checkReleaseLogged({ reader, trust: TRUST, channel: 'stable', bytes: Buffer.from(bytes), seen });
+
+  const v1 = [leafOf(0, 'a', 'doc-0'), leafOf(1, LATEST, 'v1'), leafOf(2, 'b', 'doc-2')];
+  assert.equal(await check(serve(v1), 'v1'), 'verified');
+  assert.equal(mem!.treeSize, 3);
+
+  const grown = [...v1, leafOf(3, 'c', 'doc-3'), leafOf(4, LATEST, 'v2')];
+  assert.equal(await check(serve(grown), 'v2'), 'verified');
+  assert.equal(mem!.treeSize, 5);
+
+  const fork = [...grown.slice(0, 4), leafOf(4, 'd', 'doc-4'), leafOf(5, LATEST, 'evil')];
+  assert.equal(await check(serve(fork), 'evil'), 'head_mismatch', '본 헤드와 다른 갈래');
+  const forkSame = [...grown.slice(0, 4), leafOf(4, LATEST, 'evil')];
+  assert.equal(await check(serve(forkSame), 'evil'), 'head_mismatch', '같은 크기 다른 루트');
+  const longer = [...grown, leafOf(5, LATEST, 'v3')];
+  assert.equal(await check(serve(longer, { '/registry/log/proof/consistency?from=5&to=6': null }), 'v3'), 'unverified', '증명이 없으면 쓰지 않는다');
+  assert.equal(mem!.treeSize, 5, '확인 못 한 헤드는 기억하지 않는다');
+  assert.equal(await check(serve(longer), 'v3'), 'verified');
+  assert.equal(mem!.treeSize, 6);
 });

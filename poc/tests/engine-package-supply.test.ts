@@ -13,7 +13,7 @@ import { decodeSxp, encodeSxp, manifestDigest, sha256Hex, type PackageFiles, typ
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { h01, signPackage, signTimestamped, type TestKey } from './core-fixtures.ts';
-import { SAMPLE_NOW, sampleKeys } from './registry-samples.ts';
+import { SAMPLE_NOW, sampleKeys, signedLogHead } from './registry-samples.ts';
 
 const DIR = path.resolve(import.meta.dirname, 'fixtures/registry');
 const file = (p: string) => new Uint8Array(fs.readFileSync(path.join(DIR, p)));
@@ -68,6 +68,7 @@ const sampleFiles = (): Record<string, Uint8Array | number> => ({
   [REGISTRY_PATHS.revoked]: file('registry/revoked_keys.json'),
   [REGISTRY_PATHS.status]: file('registry/status.json'),
   [REGISTRY_PATHS.index]: file('registry/stable/index.json'),
+  [REGISTRY_PATHS.logHead]: signedLogHead(1, [Buffer.from('log-entry-0')]),
   [sxpPath(LOOKUP, '1.0.0')]: file(`packages/${LOOKUP}@1.0.0.sxp`),
   [sxpPath(MAIL, '1.0.0')]: file(`packages/${MAIL}@1.0.0.sxp`),
   [sxpPath(ID, '2.1.0')]: file(`packages/${ID}@2.1.0.sxp`),
@@ -100,7 +101,7 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
     const s = setup();
     const r = await s.sync.sync();
     assert.deepEqual(r.packages, { [ID]: 'accepted' });
-    assert.deepEqual(s.reg.calls, [REGISTRY_PATHS.revoked, REGISTRY_PATHS.status, REGISTRY_PATHS.policy, REGISTRY_PATHS.index, sxpPath(ID, '2.1.0'), sxpPath(LOOKUP, '1.0.0'), sxpPath(MAIL, '1.0.0')]);
+    assert.deepEqual(s.reg.calls, [REGISTRY_PATHS.revoked, REGISTRY_PATHS.status, REGISTRY_PATHS.policy, REGISTRY_PATHS.index, REGISTRY_PATHS.logHead, sxpPath(ID, '2.1.0'), sxpPath(LOOKUP, '1.0.0'), sxpPath(MAIL, '1.0.0')]);
     assert.equal(current(s.store), '2.1.0');
     const rec = s.store.get(`pkg.${ID}@2.1.0`) as StoredPackage;
     assert.equal(rec.sxpDigest, sha256Hex(file(`packages/${ID}@2.1.0.sxp`)), '받은 .sxp 원본 바이트를 그대로 둔다');

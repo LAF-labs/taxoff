@@ -73,7 +73,7 @@
 
 ## 7. 버전
 
-- 같은 `keyEpoch` 안에서 `monotonic`은 늘기만 하고 한 번에 +1000을 넘지 않는다(`registry.version_rollback`·`registry.version_jump_rejected`).
+- 같은 `keyEpoch` 안에서 `monotonic`은 늘기만 하고 `issuedAt`이 2026-01-01T00:00Z에서 지난 분 수를 넘지 않는다(`registry.version_rollback`·`registry.version_jump_rejected`).
 - 폐기 목록은 이전 목록의 상위 집합이어야 한다(`registry.revoked_shrunk`).
 - 패키지 manifest에는 `monotonic`이 없어 semver로 내림만 막는다. 인덱스 `monotonic`은 채널마다 따로 센다.
 

@@ -54,7 +54,9 @@ export const ISSUED_AT_MAX_SKEW_MIN = 5;
 export const EMERGENCY_STATUS_TTL_H = 72;
 export const INDEX_MAX_VALIDITY_D = 14;
 export const HOTFIX_MAX_VALIDITY_D = 14;
-export const VERSION_JUMP_MAX = 1000;
+/** monotonic 상한 = 이 시각부터 issuedAt까지 지난 분 수(D03 §3.1-3). */
+export const MONOTONIC_CAP_ORIGIN = Date.UTC(2026, 0, 1);
+export const MONOTONIC_CAP_STEP_MS = 60_000;
 /** 이 엔진의 판. 패키지 매니페스트 engineRange가 이 판을 품어야 로드한다(D02 §1). 패키지가 기대는 엔진 동작을 깨는 변경이면 올린다. */
 export const ENGINE_VERSION = '1.0.0';
 export const STATUS_MAX_AGE_H = 48;

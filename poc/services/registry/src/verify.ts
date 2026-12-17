@@ -8,6 +8,7 @@ import {
   hotfixIndexName,
   isStrictlyConservative,
   loadDataPackage,
+  monotonicCap,
   schemaViolations,
   sha256Hex,
   statusIsConservative,
@@ -36,7 +37,6 @@ export interface Sig {
 
 const HOUR = 3_600_000;
 export const LIMITS = {
-  versionJumpMax: 1000,
   futureSkewMs: 5 * 60_000,
   indexMaxValidityMs: 14 * 24 * HOUR,
   hotfixMaxValidityMs: HOTFIX_MAX_VALIDITY_D * 24 * HOUR,
@@ -140,11 +140,12 @@ interface Mark {
 }
 
 /**
- * 같은 keyEpoch 안 단조(SIGNING.md §4·§7): 같은 monotonic은 내용 다이제스트가 같을 때만(신선도 재서명),
- * 그 밖에는 저장값 < 새 값 ≤ 저장값 + 1000. 반환 true = 같은 내용 재서명.
+ * 단조(SIGNING.md §4·§7, 엔진 versionProblem과 같다): 새 값 ≤ monotonicCap(issuedAt). 같은 keyEpoch 안에서 같은 monotonic은 내용 다이제스트가 같을 때만(신선도 재서명),
+ * 그 밖에는 저장값 < 새 값. 반환 true = 같은 내용 재서명.
  */
-export function checkMonotonic(next: Mark, digest: string, stored: (Mark & { digest: string }) | null): boolean {
+export function checkMonotonic(next: Mark & { issuedAt: string }, digest: string, stored: (Mark & { digest: string }) | null): boolean {
   if (!Number.isSafeInteger(next.monotonic) || next.monotonic < 0) fail('registry.schema_invalid');
+  if (!(next.monotonic <= monotonicCap(next.issuedAt))) fail('registry.version_jump_rejected');
   if (!stored) return false;
   if (next.keyEpoch < stored.keyEpoch) fail('registry.key_epoch_rollback');
   if (next.keyEpoch > stored.keyEpoch) return false;
@@ -153,7 +154,6 @@ export function checkMonotonic(next: Mark, digest: string, stored: (Mark & { dig
     return true;
   }
   if (next.monotonic < stored.monotonic) fail('registry.version_rollback');
-  if (next.monotonic > stored.monotonic + LIMITS.versionJumpMax) fail('registry.version_jump_rejected');
   return false;
 }
 
@@ -349,8 +349,8 @@ const ENTRY_KEYS = new Set(['id', 'version', 'kind', 'portal', 'sxpDigest', 'siz
 
 /**
  * 인덱스(ADR-043): 내용 = JCS(index − signatures·issuedAt·expiresAt·timestamp)에 패키지 키 2-of-3, 신선도 = 타임스탬프 키(≤ 14일, cron이 48시간으로 재서명),
- * 채널별 단조 +1000(같은 monotonic은 같은 내용만, SIGNING.md §2·§4·§7). 핫픽스 채널은 핫픽스 항목만, 다른 채널은 핫픽스 항목 없음. 위택스 거부.
- * content: true면 내용 서명·모양·단조만 본다(게시 도구가 올리기 전, 서버가 도장을 찍기 전의 초안).
+ * 채널별 단조(monotonicCap 이하, 같은 monotonic은 같은 내용만, SIGNING.md §2·§4·§7). 핫픽스 채널은 핫픽스 항목만, 다른 채널은 핫픽스 항목 없음. 위택스 거부.
+ * content: true면 내용 서명·모양·단조만 본다(게시 도구가 올리기 전, 서버가 도장을 찍기 전의 초안. 상한은 지금 시각으로 본다).
  */
 export function verifyIndex(doc: RegistryIndex, channel: Channel, trust: TrustRoot, revoked: ReadonlySet<string>, stored: RegistryIndex | null, now: number, v: Verdict = { events: [] }, opts: { content?: boolean } = {}): Verdict {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || Object.keys(doc).some((k) => !INDEX_KEYS.has(k)) || doc.channel !== channel || !Array.isArray(doc.entries) || doc.entries.length > 500 || !canonicalizable(doc)) fail('registry.schema_invalid');
@@ -378,7 +378,7 @@ export function verifyIndex(doc: RegistryIndex, channel: Channel, trust: TrustRo
     timestamp(digest, doc, trust, revoked);
     checkWindow(doc.issuedAt, doc.expiresAt, LIMITS.indexMaxValidityMs, now, REGISTRY_WINDOW('registry.index_validity_too_long'));
   }
-  checkMonotonic(doc, digest, stored ? { ...stored, digest: contentDigest(stored) } : null);
+  checkMonotonic({ ...doc, issuedAt: opts.content ? new Date(now).toISOString() : doc.issuedAt }, digest, stored ? { ...stored, digest: contentDigest(stored) } : null);
   return v;
 }
 

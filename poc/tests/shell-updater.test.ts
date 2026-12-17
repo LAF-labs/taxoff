@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { jcs, type FeedInfo, type ReleaseManifest, type Revocation, type Transparency, type TrustRoot, type VerifiedRelease } from '../packages/updater/src/index.ts';
+import { jcs, type FeedInfo, type LogHeadMark, type ReleaseManifest, type Revocation, type Transparency, type TrustRoot, type VerifiedRelease } from '../packages/updater/src/index.ts';
 import { electronInstaller, feedUrl, type AppUpdaterLike } from '../apps/desktop/src/update-electron.ts';
 import { pickInstaller, startUpdateHost, updatePolicy, UpdaterStateFile, type UpdateHostOptions, type UpdateInstaller } from '../apps/desktop/src/update-host.ts';
 
@@ -333,6 +333,22 @@ describe('update-host: 배선 순서 1~5', () => {
     const out = await startUpdateHost(r2.opts).check();
     assert.deepEqual(out, { result: 'hold', code: 'registry.version_rollback', security: true });
     assert.equal(readState(r2).channels.stable.highestSeen.version, '1.3.0');
+  });
+
+  it('본 로그 헤드는 재기동 뒤에도 남아 다음 확인이 그 헤드에서 이어 본다', async () => {
+    const d = dir();
+    const seen: (LogHeadMark | null)[] = [];
+    const head = { treeSize: 7, rootHash: 'ab'.repeat(32) };
+    for (let i = 0; i < 2; i++) {
+      const r = rig({}, d);
+      r.opts.sources.transparency = async (_b, _c, mem) => {
+        seen.push(mem.get());
+        mem.set(head);
+        return 'unverified';
+      };
+      await startUpdateHost(r.opts).check();
+    }
+    assert.deepEqual(seen, [null, head]);
   });
 
   it('확인이 겹치면 두 번째는 진행 중인 확인의 결과를 받는다', async () => {
