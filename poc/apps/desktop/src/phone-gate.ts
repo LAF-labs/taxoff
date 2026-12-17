@@ -55,6 +55,11 @@ export class ApprovalLog {
     );
     return this.#rows;
   }
+  async lastByPhone(): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const r of (await this.#load()) ?? []) out.set(r.pairId, Math.max(out.get(r.pairId) ?? 0, r.at));
+    return out;
+  }
   async put(row: ApprovalRow): Promise<void> {
     const rows = await this.#load();
     if (!rows) throw new Error('approval_log.unreadable');
@@ -70,6 +75,11 @@ export class ApprovalLog {
     this.#write = p.catch(() => undefined);
     await p;
   }
+}
+
+export function recentApprover<P extends { pairId: string; approver: string; lastSeenAt: number | null }>(phones: readonly P[], approvedAt: ReadonlyMap<string, number>): P | undefined {
+  const key = (p: P) => [approvedAt.get(p.pairId) ?? 0, p.lastSeenAt ?? 0] as const;
+  return phones.filter((p) => p.approver === 'on').sort((a, b) => key(b)[0] - key(a)[0] || key(b)[1] - key(a)[1])[0];
 }
 
 export interface GateSink {
