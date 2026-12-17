@@ -62,6 +62,7 @@ export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026113000', rolesFile: null, limits: false, services: [svc('gateway', 5, 5)] },
   { prefix: '2026120100', rolesFile: null, limits: false, services: [svc('account', 16, 16)] },
   { prefix: '2026120400', rolesFile: null, limits: false, services: [svc('account', 17, 17)] },
+  { prefix: '2026121700', rolesFile: null, limits: false, services: [svc('account', 18, 18)] },
 ];
 
 /** 함수·룸 호스트로 올리는 서비스 전부(이름마다 하나, 처음 나온 단계 순서) */

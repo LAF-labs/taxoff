@@ -67,7 +67,8 @@ const V = {
   ),
   deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
   passRedeem: validator<{ passId: string }>(obj({ passId: S.token })),
-  passShare: validator<{ sp: string }>(obj({ sp: S.b64key32 })),
+  passStart: validator<{ tag?: string }>(obj({ tag: S.b64key32 }, [])),
+  passShare: validator<{ sp: string; tag?: string }>(obj({ sp: S.b64key32, tag: S.b64key32 }, ['sp'])),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
   issueLockId: validator<{ lockId: string }>(obj({ lockId: S.token })),
   bindBiz: validator<{ bizHmac: string }>(obj({ bizHmac: S.hex32 })),
@@ -264,7 +265,7 @@ export function accountRouter(o: AccountAppOpts): Router {
 
   r.add('POST', '/v1/pass/start', async (ctx) => {
     await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
-    return json(200, await svc.startPass());
+    return json(200, await svc.startPass(V.passStart(ctx.body ?? {}).tag));
   });
   const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
   r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16))));
@@ -283,7 +284,8 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('PUT', '/v1/unlock-pass/share', async (ctx) => {
     const c = await desktop(ctx);
     await limit(`unlockpass:p:${await devSalt.hash(c.dev)}`, PASS.sharePutsPerDeviceHour, MS.H);
-    await svc.putPassShare({ accountId: c.acc, deviceId: c.dev }, V.passShare(ctx.body).sp);
+    const b = V.passShare(ctx.body);
+    await svc.putPassShare({ accountId: c.acc, deviceId: c.dev }, b.sp, b.tag);
     return json(204, undefined);
   });
   r.add('DELETE', '/v1/unlock-pass/share', async (ctx) => {

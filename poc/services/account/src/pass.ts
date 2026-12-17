@@ -24,10 +24,7 @@ button{font:inherit;font-size:17px;font-weight:600;padding:16px;border:0;border-
 
 export const passPageCsp = (nonce: string, extra = '') => `default-src 'none'; style-src 'nonce-${nonce}'${extra}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 
-/**
- * 모의 대행사. 창에서 적은 이름이 그대로 신원이 된다(CI = "mock:" + 이름). 같은 이름이면 같은 계정이다.
- * 누구나 아무 이름이나 적을 수 있어 이름을 아는 사람은 그 계정으로 로그인한다. 대행사 계약 전에는 운영도 이것으로 연다(ADR-080 결정 8).
- */
+/** 모의 대행사. 창에서 적은 이름이 CI가 된다(CI = "mock:" + 이름). 계정은 이 CI와 앱 설치의 비밀로 찾는다(ADR-080 결정 8). */
 export class MockPassProvider implements PassProvider {
   readonly mode = 'mock' as const;
 

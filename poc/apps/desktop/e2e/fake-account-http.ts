@@ -5,8 +5,8 @@ import type { AccountClient } from '../dist/remote-ports.js';
 type Route = (c: AccountClient, b: Record<string, unknown>, session: string, origin: string) => Promise<[number, unknown]>;
 
 const R: Record<string, Route> = {
-  'POST /v1/pass/start': async (c, _b, _s, origin) => {
-    const r = await c.startPass();
+  'POST /v1/pass/start': async (c, b, _s, origin) => {
+    const r = await c.startPass(String(b.tag));
     return [200, { ...r, url: `${origin}/v1/pass/page/${r.passId}` }];
   },
   'POST /v1/pass/redeem': async (c, b) => {

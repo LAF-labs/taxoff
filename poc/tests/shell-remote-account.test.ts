@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { dirGuard, isUserSid, readDacl, windowsTool } from '@sax/platform';
 import { b64 } from '@sax/remote';
+import { PassInstall } from '../apps/desktop/src/pass-host.ts';
 import { checkIdentity, DesktopAccount, RemoteIdentityFile } from '../apps/desktop/src/remote-account.ts';
 import { ORIGIN, passLogin, softDesktopKeys, startDevStack, type DevStack } from './remote-dev-stack.ts';
 
@@ -27,7 +28,8 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
   let logs: Array<[string, Record<string, string | number>]>;
   const account = (keys = softDesktopKeys(), client: DevStack['client'] | null = s.client) =>
     new DesktopAccount({ client, keys: async () => keys, identity: new RemoteIdentityFile(dir), platform: 'windows', deviceName: 'Windows PC', now: s.clock.now, log: (n, d) => logs.push([n, d]) });
-  const login = async () => passLogin(s.svc, WHO);
+  const INSTALL = 'B'.repeat(43);
+  const login = async () => passLogin(s.svc, WHO, INSTALL);
   const signIn = async (a: DesktopAccount) => {
     await a.init();
     const l = await login();
@@ -91,6 +93,21 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     assert.deepEqual(logs.at(-1), ['main.account_identity', { result: 'key_mismatch' }]);
   });
 
+  it('PASS 설치 비밀: 다시 켜도 같은 파일이면 같은 값, 읽지 못하는 파일은 새 설치로 바꾼다', async () => {
+    const seal = { seal: (b: Uint8Array) => `t:${b64(b)}`, open: (v: string) => new Uint8Array(Buffer.from(v.startsWith('t:') ? v.slice(2) : '', 'base64')) };
+    const file = path.join(dir, 'base.pass-install');
+    const seen: string[] = [];
+    const first = await new PassInstall(file, seal, (r) => seen.push(r)).tag();
+    assert.match(first, /^[A-Za-z0-9+/]{43}=$/);
+    await assertUserOnly(file);
+    assert.equal(await new PassInstall(file, seal, (r) => seen.push(r)).tag(), first);
+    await fsp.writeFile(file, 'broken');
+    const next = await new PassInstall(file, seal, (r) => seen.push(r)).tag();
+    assert.notEqual(next, first);
+    assert.deepEqual(seen, ['created', 'replaced']);
+    assert.ok(!(await fsp.readFile(file, 'utf8')).includes(first), '파일에는 봉인한 값만');
+  });
+
   it('계정 없는 빌드', async () => {
     const none = account(softDesktopKeys(), null);
     assert.equal((await none.init()).step, 'unavailable');
@@ -119,7 +136,7 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     await a.signIn(l.session, l.accountId, first);
     assert.equal(a.device()!.deviceId, first);
     assert.equal(((await s.svc.listDevices(l.accountId)) as Array<{ state: string }>).filter((d) => d.state === 'active').length, 1, '같은 PC가 두 번 올라가지 않는다');
-    await s.client.putPassShare(a.device()!.auth, 'A'.repeat(43));
+    await s.client.putPassShare(a.device()!.auth, 'A'.repeat(43), INSTALL);
     await a.signOut();
     await (s.svc as unknown as { db: { run(q: string, p: unknown[]): Promise<number> } }).db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [first]);
     const l2 = await login();
