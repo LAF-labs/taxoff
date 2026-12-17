@@ -30,7 +30,7 @@ const ENGINE_VALUES = new Set(['POLICY_POLL_MIN', 'policyFreshness', 'statusFres
 
 describe('정적 격리', () => {
   it('import는 상대 경로·@sax/engine/core(상수·판정)·@sax/db·@sax/bundle(타입만)뿐', () => {
-    assert.ok(files.length >= 7);
+    assert.ok(files.length >= 6);
     for (const i of files.flatMap(imports)) {
       if (i.spec.startsWith('./')) continue;
       if (i.spec === '@sax/engine/core') {
@@ -110,9 +110,6 @@ describe('실행 격리', () => {
             profiles: [
               {
                 profileId: 'p',
-                documents: [{ id: 'd', docType: 'national_tax_cert', displayName: null, issuedAt: '2026-11-01', expiresAt: '2026-11-30', meta: null }],
-                validityRules: [],
-                schedules: [{ id: 's', profileId: 'p', docType: 'national_tax_cert', playbookId: 'x', mode: 'auto', windowJson: null, consentJson: null, nextDueAt: null, enabled: true }],
                 settings: { reminderDay: 23, halfYearWithholding: false },
                 bundleSentPeriods: [],
                 missing: null,
@@ -128,7 +125,7 @@ describe('실행 격리', () => {
         await s.tick();
       }
       assert.equal(tripped, 0);
-      assert.deepEqual(out.map((n) => n.kind).sort(), ['bundle.ready', 'card.stale', 'doc.expiring']);
+      assert.deepEqual(out.map((n) => n.kind).sort(), ['bundle.ready', 'card.stale']);
     } finally {
       g.fetch = saved.fetch;
       g.WebSocket = saved.WebSocket;

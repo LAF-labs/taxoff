@@ -113,7 +113,7 @@ export function registerShellSchemes(): void {
 
 const DOC_CODES = new Set([
   'bad_request', 'busy', 'profile_required', 'not_pdf', 'input_size', 'read_failed', 'invalid_pdf', 'timeout', 'memory_limit', 'session_failed', 'renderer_gone',
-  'pick_expired', 'password_too_long', 'schema', 'issued_in_future', 'expires_before_issued', 'expires_after_legal_max', 'invalid_issued_on', 'invalid_expires_on',
+  'pick_expired', 'password_too_long', 'schema', 'issued_in_future', 'invalid_issued_on',
   'not_found', 'invalid_doc_type', 'file_missing', 'open_failed', 'seen_required', 'stale',
   'worker_failed', 'parse_failed', 'render_failed', 'ocr_failed', 'bad_extract',
   'gesture_required', 'throttled', 'pick_password_tries',
@@ -564,7 +564,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       reminderDay: REMINDER_DAY_DEFAULT,
       issued: issuedInvoices(),
       runs: runs.list().flatMap((r) => (r.cert ? [] : [{ id: r.id, status: r.status, who: r.counterparty.name, inDoubt: r.inDoubt === true }])),
-      docs: docsNow.map((d) => ({ id: d.id, name: d.name, expiresOn: d.expiresOn, needsUser: !!d.vault?.needsUser })),
+      docs: docsNow.map((d) => ({ id: d.id, name: d.name, expiresOn: null, needsUser: !!d.vault?.needsUser })),
       bundle: null,
       cardFetchedOn: null,
       cardEnabled: false,
@@ -2879,7 +2879,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'docs.update': docsCall(async (p) => {
       const patch = (p.patch ?? {}) as Record<string, unknown>;
       const seen = (p.seen ?? {}) as Record<string, unknown>;
-      const d = await docs.update(String(p.id), { docType: patch.docType, issuedOn: patch.issuedOn, expiresOn: patch.expiresOn }, { docType: seen.docType, issuedOn: seen.issuedOn, expiresOn: seen.expiresOn });
+      const d = await docs.update(String(p.id), { docType: patch.docType, issuedOn: patch.issuedOn }, { docType: seen.docType, issuedOn: seen.issuedOn });
       void docPush.refresh();
       return d;
     }),

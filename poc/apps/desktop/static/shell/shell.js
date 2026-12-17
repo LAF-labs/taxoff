@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, expiryOf, expiryTag, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -115,9 +115,9 @@ const DOC_ERR = {
   profile_required: '내 사업장을 먼저 등록해 주세요', not_pdf: 'PDF 파일이 아니에요', input_size: '파일이 비었거나 15MB를 넘어요', read_failed: '파일을 읽지 못했어요',
   invalid_pdf: 'PDF를 열 수 없어요(손상)', timeout: '읽는 데 너무 오래 걸려 멈췄어요', memory_limit: '파일이 너무 커서 멈췄어요', session_failed: 'PDF를 여는 데 실패했어요. 다시 해 주세요',
   pick_expired: '파일을 다시 골라 주세요', password_too_long: '암호가 너무 길어요', schema: '읽은 결과를 확인하지 못했어요',
-  issued_in_future: '발급일이 오늘보다 뒤예요', expires_before_issued: '만료일이 발급일보다 앞이에요', expires_after_legal_max: '납세증명서 유효기간은 발급일부터 30일을 넘을 수 없어요',
-  invalid_issued_on: '발급일 형식이 아니에요', invalid_expires_on: '만료일 형식이 아니에요', not_found: '보관함에 없는 서류예요',
-  invalid_doc_type: '고를 수 없는 종류예요', bad_request: '요청을 처리하지 못했어요', file_missing: '보관함 파일이 없어요(다시 가져와 주세요)', open_failed: 'PDF를 열지 못했어요',
+  issued_in_future: '발급일이 오늘보다 뒤예요',
+  invalid_issued_on: '발급일 형식이 아니에요', not_found: '보관함에 없는 서류예요',
+  invalid_doc_type: '고를 수 없는 종류예요', bad_request: '요청을 처리하지 못했어요', file_missing: '삭제된 서류예요', open_failed: 'PDF를 열지 못했어요',
   stale: '서류가 그사이 바뀌었어요. 지금 값을 다시 보고 확인해 주세요', seen_required: '요청을 처리하지 못했어요', busy: '다른 파일을 읽는 중이에요', renderer_gone: '읽던 창이 멈췄어요. 다시 해 주세요',
   closed: '보관함이 닫혔어요', failed: '처리하지 못했어요. 다시 해 주세요',
   worker_failed: '읽는 창을 준비하지 못했어요. 다시 해 주세요', parse_failed: 'PDF를 읽지 못했어요', render_failed: 'PDF 쪽을 그리지 못했어요',
@@ -126,13 +126,11 @@ const DOC_ERR = {
   throttled: '잠시 뒤 다시 눌러 주세요.',
 };
 const docErr = (e) => human(e, DOC_ERR);
-const DOC_ERR_FIELD = { issued_in_future: 'issuedOn', invalid_issued_on: 'issuedOn', expires_before_issued: 'expiresOn', expires_after_legal_max: 'expiresOn', invalid_expires_on: 'expiresOn', invalid_doc_type: 'docType' };
+const DOC_ERR_FIELD = { issued_in_future: 'issuedOn', invalid_issued_on: 'issuedOn', invalid_doc_type: 'docType' };
 const DOC_REASON = {
   doc_type_unknown: '서류 종류를 알아보지 못했어요',
   issued_on_not_found: '발급일을 찾지 못했어요', issued_on_ambiguous: '발급일 후보가 여러 개예요', issued_on_unparseable: '발급일을 읽지 못했어요',
   issued_on_out_of_range: '발급일이 오늘보다 뒤이거나 너무 일러요', issued_on_uncertain: '발급일 라벨을 못 찾아 위치로 짐작했어요', issued_on_missing: '발급일이 비어 있어요',
-  valid_until_not_found: '유효기간을 찾지 못해 30일로 추정했어요', valid_until_ambiguous: '유효기간 후보가 여러 개예요', valid_until_unparseable: '유효기간을 읽지 못했어요',
-  valid_until_out_of_range: '적힌 유효기간이 발급일부터 30일 밖이에요', expires_on_missing: '납세증명서 만료일이 비어 있어요', expiry_recomputed: '만료일을 다시 계산했어요',
   read_by_ocr: '글자 층이 없어 그림에서 읽었어요', scanned_text_layer: '스캔 파일에 덧입힌 글자로 읽었어요',
   subject_mismatch: '내 사업장과 사업자번호가 달라요', subject_unverified: '사업자번호를 읽지 못했어요',
 };
@@ -274,7 +272,11 @@ const act = {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   },
-  openDoc: (id) => call('docs.open', { id }).catch((e) => toast(docErr(e))),
+  openDoc: (id) =>
+    call('docs.open', { id }).catch((e) => {
+      toast(docErr(e));
+      if (errText(e) === 'file_missing') void loadDocs();
+    }),
   revealDoc: (id) => call('docs.reveal', { id }).catch((e) => toast(docErr(e))),
   openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
   supplier: () => state.boot.profiles.business.name,
@@ -559,19 +561,13 @@ async function setProfile(kind) {
   appendThread(h('div', { class: 'sx-app' }, `새 요청은 ${kind === 'business' ? '사업자' : '개인'} 프로필로 할게요.`));
 }
 
-const expiringSoon = (d) => {
-  const n = dday(d.expiresOn, state.today);
-  return n !== null && n >= 0 && n <= 7;
-};
-
 function renderRail() {
-  const soon = state.docs.filter(expiringSoon).length;
   const sync = reportUi.sync();
   const item = ([v, label, ic]) =>
     h(
       'button',
-      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'docs' && soon ? `${label}, 만료 임박 ${soon}개` : v === 'report' && sync ? `${label}, 홈택스 자료 받는 중` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
-      h('span', { class: 'rail-ic' }, icon(ic), v === 'docs' && soon ? h('b', { 'aria-hidden': 'true' }) : null),
+      { type: 'button', class: state.view === v || PARENT[state.view] === v ? 'is-on' : null, title: label, 'aria-label': v === 'report' && sync ? `${label}, 홈택스 자료 받는 중` : label, 'aria-current': state.view === v ? 'page' : null, 'data-view': v, onclick: () => go(v) },
+      h('span', { class: 'rail-ic' }, icon(ic)),
       h('span', { class: 'rail-label', 'aria-hidden': 'true' }, RAIL_SHORT[v] ?? label),
     );
   const update = state.update
@@ -1868,7 +1864,6 @@ const DOC_TABS = [
 const DOC_SORTS = [
   ['recent', '최근순'],
   ['name', '이름순'],
-  ['until', '끝나는 날순'],
 ];
 const DOC_GROUP = { check: ['확인할 서류', 0], cert: ['증명서', 1], mine: ['직접 올린 서류', 2], tax: ['세금계산서', 3] };
 const DOC_GETS = ['사업자등록증명', '국세 납세증명서', '지방세 납세증명서', '부가세 과세표준증명', '표준재무제표증명'];
@@ -1894,9 +1889,8 @@ function docEntries() {
   return [...issued, ...own];
 }
 
-function expiry(e) {
-  return expiryOf(e.doc?.expiresOn, state.today);
-}
+const longAgo = (e) => issuedLongAgo(e.doc, state.today);
+const canOpen = (d) => !!d && !d.noFile && !d.deleted;
 
 function pickDoc(key) {
   if (state.docDraft?.id !== key) state.docDraft = null;
@@ -1907,44 +1901,43 @@ function pickDoc(key) {
 const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' ? 'check' : e.kind);
 
 function docRow(e, on) {
-  const ex = expiry(e);
   const flag = e.doc?.vault?.needsUser || e.issued?.kind === 'unsure';
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   const late = refreshLate(rf);
-  const until = e.doc?.expiresOn ? `${mdKo(e.doc.expiresOn)}까지` : null;
-  return listRow({
+  const row = listRow({
     mark: docMark(e.kind, e.issuer),
     name: [e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
     sub: [
-      [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on)].filter(Boolean).join(', '),
-      flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : ex?.soon ? [ex.text, 'attention'] : null,
+      [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
+      flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : null,
       e.doc?.profile === 'personal' ? '개인' : null,
     ],
-    end: e.kind === 'tax' ? (e.issued?.total != null ? bigWon(e.issued.total) : null) : until ? [until, ex?.soon ? 'attention' : 'quiet'] : null,
+    end: e.kind === 'tax' && e.issued?.total != null ? bigWon(e.issued.total) : null,
     on,
     onclick: () => (pickDoc(e.key), render()),
     attrs: {
-      role: 'listitem',
+      role: e.kind === 'cert' && e.doc ? null : 'listitem',
       'data-doc-row': e.doc?.id ?? null,
       'data-issued-row': e.issued?.runId ?? null,
       'data-kind': e.issued?.kind ?? null,
-      'data-expiry-tag': e.doc?.vault && e.doc.expiresOn ? expiryTag(e.doc) : null,
     },
   });
+  if (e.kind !== 'cert' || !e.doc) return row;
+  const d = e.doc;
+  const rowAct = canOpen(d) ? btn('열기', () => act.openDoc(d.id), '', { 'data-act': 'doc-row-open' }) : btn('다시 발급', () => getDoc(d.docName ?? e.name), '', { 'data-act': 'doc-row-again' });
+  return h('div', { class: on ? 'doc-crow is-on' : 'doc-crow', role: 'listitem' }, row, rowAct);
 }
 
 function docStatus(e) {
   const x = e.issued;
-  const ex = expiry(e);
   if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요' : '발급됐는지 확인하고 있어요', warn: true };
   if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요`, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요', warn: true };
   if (rf?.on && rf.due) return { text: '새로 발급할 때예요', warn: true };
-  if (ex && ex.n < 0) return { text: `${mdKo(e.doc.expiresOn)}에 만료됐어요`, warn: true };
-  if (ex?.soon) return { text: ex.n === 0 ? '오늘까지 쓸 수 있어요' : ex.text, warn: true };
-  if (ex) return { text: `${mdKo(e.doc.expiresOn)}까지 쓸 수 있어요`, warn: false };
+  if (e.doc?.deleted) return { text: '삭제됐어요', warn: false };
+  if (longAgo(e)) return { text: ISSUE_AGE_TEXT, warn: true };
   return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요` : `${mdKo(e.on)}에 발급했어요`, warn: false };
 }
 
@@ -1971,10 +1964,9 @@ const SUBJECT_MISMATCH_TEXT = '내 사업장과 사업자번호가 다른 서류
 function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
-  const ex = expiry(e);
   const again = () => getDoc(d?.docName ?? e.name);
   const rf = e.kind === 'cert' ? refreshOf(d) : null;
-  const files = d && !d.noFile ? fileBtns(() => act.openDoc(d.id), () => act.revealDoc(d.id), 'doc-') : [];
+  const files = canOpen(d) ? fileBtns(() => act.openDoc(d.id), () => act.revealDoc(d.id), 'doc-') : [];
   const rows =
     e.kind === 'tax'
       ? [
@@ -1984,7 +1976,6 @@ function docDetail(e) {
         ]
       : [
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
-          ['쓸 수 있는 날', d.expiresOn ? `${mdKo(d.expiresOn)}까지` : e.kind === 'cert' ? '정해진 날 없음' : null],
           ['용도', d.purpose || null],
           d.profile === 'personal' ? ['명의', '개인'] : null,
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
@@ -1992,7 +1983,7 @@ function docDetail(e) {
   let acts;
   if (e.kind === 'tax' && x?.kind === 'unsure') acts = [btn(state.docChecking ? '확인하는 중' : '지금 확인', () => void checkUnsure(x), 'sx-btn-primary', { 'data-act': 'doc-check', disabled: state.docChecking ? true : null })];
   else if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
-  else if (e.kind === 'cert' && (ex?.soon || refreshLate(rf))) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
+  else if (e.kind === 'cert' && (longAgo(e) || refreshLate(rf) || !canOpen(d))) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
   if (d?.vault) acts.push(btn('수정', () => ((state.docEdit = d.id), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit' }));
@@ -2018,11 +2009,9 @@ function docsView() {
   const sort = state.docSort;
   const byOn = (a, b) => (b.on ?? '').localeCompare(a.on ?? '');
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  else if (sort === 'until') list.sort((a, b) => (a.doc?.expiresOn ?? '9999').localeCompare(b.doc?.expiresOn ?? '9999') || byOn(a, b));
   else list.sort((a, b) => (tab === 'all' ? DOC_GROUP[docGroup(a)][1] - DOC_GROUP[docGroup(b)][1] : 0) || byOn(a, b));
   const head = (e) => (sort !== 'recent' ? null : tab === 'all' ? DOC_GROUP[docGroup(e)][0] : e.on ? `${e.on.slice(0, 4) === state.today.slice(0, 4) ? '' : `${e.on.slice(0, 4)}년 `}${Number(e.on.slice(5, 7))}월` : '날짜 모름');
   const sel = list.find((e) => e.key === state.docSel || e.doc?.id === state.docSel) ?? list[0] ?? null;
-  const soonN = all.filter((e) => e.kind === 'cert' && expiry(e)?.n >= 0 && expiry(e)?.soon).length;
   const checkN = all.filter((e) => docGroup(e) === 'check').length;
   const renewN = all.filter((e) => e.kind === 'cert' && refreshLate(refreshOf(e.doc))).length;
   const inGroup = new Map();
@@ -2054,7 +2043,7 @@ function docsView() {
       pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
       all.length
         ? [
-            pageHero(`서류 ${all.length}개`, [checkN ? ['확인할 서류', `${checkN}개`, 'attention'] : null, renewN ? ['새로 발급할 서류', `${renewN}개`, 'attention'] : null, soonN ? ['곧 끝나는 서류', `${soonN}개`, 'attention'] : null].filter(Boolean), getMenu, importBtn),
+            pageHero(`서류 ${all.length}개`, [checkN ? ['확인할 서류', `${checkN}개`, 'attention'] : null, renewN ? ['새로 발급할 서류', `${renewN}개`, 'attention'] : null].filter(Boolean), getMenu, importBtn),
             h(
               'div',
               { class: 'pg-split' },
@@ -3136,7 +3125,7 @@ function docHistory(rf) {
     'div',
     { class: 'pg-lines', role: 'list', 'aria-label': '지난 것' },
     listGroup('지난 것', `${past.length}개`, true),
-    ...past.map((d) => listRow({ name: d.issuedOn ? `${mdKo(d.issuedOn)} 발급` : '날짜 모름', end: d.expiresOn ? [`${mdKo(d.expiresOn)}까지`, 'quiet'] : null, onclick: () => act.openDoc(d.id), attrs: { role: 'listitem', 'data-act': 'doc-past-open' } })),
+    ...past.map((d) => listRow({ name: d.issuedOn ? `${mdKo(d.issuedOn)} 발급` : '날짜 모름', onclick: () => act.openDoc(d.id), attrs: { role: 'listitem', 'data-act': 'doc-past-open' } })),
   );
 }
 
@@ -3365,7 +3354,7 @@ async function updateDoc(id, patch, seen) {
     if (state.docDraft?.id === id) state.docDraft = null;
     const editing = state.docEdit === id;
     if (editing) state.docEdit = null;
-    toast(d.vault?.needsUser ? `저장했어요. ${d.vault.reasons.includes('expiry_recomputed') ? '다시 계산한 만료일을' : '남은 칸을'} 확인해 주세요` : editing ? '저장했어요' : '확인했어요');
+    toast(d.vault?.needsUser ? '저장했어요. 남은 칸을 확인해 주세요' : editing ? '저장했어요' : '확인했어요');
   } catch (e) {
     const at = DOC_ERR_FIELD[errText(e)];
     if (at && state.docDraft?.id === id) state.docDraft.err = { field: at, text: docErr(e) };
@@ -3389,9 +3378,8 @@ async function updateDoc(id, patch, seen) {
 
 function docDraft(doc) {
   if (state.docDraft?.id !== doc.id) {
-    const seen = { docType: doc.vault.docType, issuedOn: doc.issuedOn, expiresOn: doc.expiresOn };
-    const noExpiry = doc.expiresOn === null && seen.docType !== 'national_tax_cert';
-    state.docDraft = { id: doc.id, seen, createdAt: Date.now(), docType: seen.docType, issuedOn: doc.issuedOn ?? '', expiresOn: doc.expiresOn ?? '', noExpiry };
+    const seen = { docType: doc.vault.docType, issuedOn: doc.issuedOn };
+    state.docDraft = { id: doc.id, seen, createdAt: Date.now(), docType: seen.docType, issuedOn: doc.issuedOn ?? '' };
   }
   return state.docDraft;
 }
@@ -3399,8 +3387,6 @@ function docDraft(doc) {
 function docReview(doc) {
   const v = doc.vault;
   const draft = docDraft(doc);
-  const canClear = draft.docType !== 'national_tax_cert';
-  const noExpiryOn = draft.noExpiry && canClear;
   const errFor = (f) => (draft.err?.field === f ? draft.err.text : null);
   const typeSel = selectInput(
     [['national_tax_cert', '납세증명서(국세)'], ['biz_registration_cert', '사업자등록증명'], ['other', '그 밖의 서류']],
@@ -3409,37 +3395,20 @@ function docReview(doc) {
   typeSel.addEventListener('change', () => {
     draft.docType = typeSel.value;
     draft.err = null;
-    if (draft.docType === 'national_tax_cert') draft.noExpiry = false;
     render();
   });
   const issued = dateInput({ value: draft.issuedOn, compact: true, 'data-field': 'issuedOn' });
   issued.addEventListener('input', () => ((draft.issuedOn = issued.value), (draft.err = null)));
-  const expires = dateInput({ value: draft.expiresOn, compact: true, 'data-field': 'expiresOn', disabled: noExpiryOn });
-  expires.addEventListener('input', () => ((draft.expiresOn = expires.value), (draft.err = null)));
-  const noExpiry = canClear ? h('input', { type: 'checkbox', checked: noExpiryOn, 'data-field': 'noExpiry' }) : null;
-  noExpiry?.addEventListener('change', () => {
-    draft.noExpiry = noExpiry.checked;
-    draft.err = null;
-    render();
-  });
-  const hints = [
-    v.suggested.issuedOn && v.suggested.issuedOn !== draft.issuedOn ? `발급일 후보 ${v.suggested.issuedOn}` : null,
-    v.suggested.validUntil && v.suggested.validUntil !== draft.expiresOn ? `문서 유효기간 후보 ${v.suggested.validUntil}` : null,
-  ].filter(Boolean);
+  const hint = v.suggested.issuedOn && v.suggested.issuedOn !== draft.issuedOn ? `발급일 후보 ${v.suggested.issuedOn}` : null;
   const held = () => Date.now() - draft.createdAt < DOC_CONFIRM_HOLD_MS;
   const save = () => {
     if (state.docUpdating || held()) return;
     if (issued.validity.badInput) return fieldError(issued, '날짜를 끝까지 넣어 주세요.');
-    if (expires.validity.badInput) return fieldError(expires, '날짜를 끝까지 넣어 주세요.');
     if (!draft.issuedOn && doc.issuedOn) return fieldError(issued, '발급일을 넣어 주세요.');
-    if (!noExpiryOn && !draft.expiresOn && doc.expiresOn) return fieldError(expires, canClear ? "만료일을 넣거나 '만료일 없음'을 골라 주세요." : '만료일을 넣어 주세요.');
     draft.err = null;
     const patch = {};
     if (draft.docType !== draft.seen.docType) patch.docType = draft.docType;
     if (draft.issuedOn && draft.issuedOn !== draft.seen.issuedOn) patch.issuedOn = draft.issuedOn;
-    if (noExpiryOn) {
-      if (draft.seen.expiresOn !== null) patch.expiresOn = null;
-    } else if (draft.expiresOn && draft.expiresOn !== draft.seen.expiresOn) patch.expiresOn = draft.expiresOn;
     confirmBtn.disabled = true;
     updateDoc(doc.id, patch, draft.seen);
   };
@@ -3464,22 +3433,16 @@ function docReview(doc) {
       { class: 'doc-form' },
       field({ label: '종류', input: typeSel, error: errFor('docType') }),
       field({ label: '발급일', input: issued, error: errFor('issuedOn') }),
-      field({ label: '만료일', input: expires, error: errFor('expiresOn') }),
-      noExpiry ? h('label', { class: 'doc-check' }, noExpiry, h('span', { class: 'sx-meta' }, '만료일 없음(제출처가 요구하지 않음)')) : null,
     ),
-    hints.length
+    hint
       ? h(
           'div',
           { class: 'sx-meta doc-hint', 'data-doc-hint': '' },
-          `${hints.join(', ')} (PDF에서 확인하세요) `,
+          `${hint} (PDF에서 확인하세요) `,
           btn(
             '후보 넣기',
             () => {
-              if (v.suggested.issuedOn) draft.issuedOn = v.suggested.issuedOn;
-              if (v.suggested.validUntil) {
-                draft.expiresOn = v.suggested.validUntil;
-                draft.noExpiry = false;
-              }
+              draft.issuedOn = v.suggested.issuedOn;
               render();
             },
             'sx-btn-quiet',
