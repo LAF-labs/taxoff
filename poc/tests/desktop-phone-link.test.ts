@@ -5,14 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
-  CAP, MemoryRelay, b64, enqueueCash, flushOutbox, fromB64, hpkeOpen, makeCashEntry, makeReceiptOffer, monotonicClock, newFileKey, openMobileSession, openOutboxFile,
+  CAP, MemoryRelay, b64, ulid, enqueueCash, flushOutbox, fromB64, hpkeOpen, makeCashEntry, makeReceiptOffer, monotonicClock, newFileKey, openMobileSession, openOutboxFile,
   queueOutbox, sealOutboxFile, sha256Hash, toHex, verifyQBundle, x25519Keygen,
   type Link, type OuterEnv, type OutboxItem, type OutboxStore, type RelayLink,
 } from '@sax/remote';
 import { LIVE_BACKOFF, PhoneLink, PhoneStore, packTok, unpackTok, type PhoneLinkOptions, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { closeAction, shouldStartPhones, shouldStayAwake, StayAwake } from '../apps/desktop/src/phone-presence.ts';
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
-import { fakeJpeg, pairOnce, pairWorld, until } from './remote-support.ts';
+import { phoneSession } from '../apps/desktop/src/phone-session.ts';
+import { RemoteKillSwitch, type RemoteFeature } from '../apps/desktop/src/remote-kill.ts';
+import { fakeJpeg, openKill, pairOnce, pairWorld, until } from './remote-support.ts';
 
 class MemOutbox implements OutboxStore {
   items = new Map<string, OutboxItem>();
@@ -121,6 +123,7 @@ async function world(o: { mailboxKeepsPeer?: boolean } = {}) {
       deleteMailbox: async (id) => void deleted.push(b64(id)),
       appVersion: 'test',
       pollMs: { live: 60_000, idle: 60_000 },
+      kill: openKill(),
       ...over,
     });
     links.push(l);
@@ -211,6 +214,77 @@ describe('PC 폰 수신(phone-link)', () => {
     assert.ok(JSON.parse(await fs.readFile(x.file, 'utf8')).phones[0].asyncSeqMax >= seq);
     assert.equal(q.bundlePuts, 1, '유효한 번들은 다시 올리지 않는다');
     second.stop();
+  });
+
+  it('서명 정책 킬스위치: queue를 끄면 큐를 비우지 않고, 풀리면 바로 비운다. 정책 하한이 이 PC보다 높으면 라이브 세션을 받지 않는다(D08 §9.8)', async () => {
+    const x = await world();
+    let policy: unknown = { minProtocolVersion: 0, disabledFeatures: ['queue'] };
+    let link: PhoneLink | null = null;
+    const kill = new RemoteKillSwitch(async () => policy, () => link?.remoteChanged());
+    const first = x.mk(false);
+    await first.start();
+    await first.add(x.pc);
+    await until(() => x.queueOf(x.pc.mbxId).bundle !== null);
+    first.stop();
+    await first.idle();
+    const q = x.queueOf(fromB64(x.phone.mbxId));
+    const bundle = verifyQBundle(q.bundle!, x.w.desk.keys.vd.publicKey, { now: Date.now() })!;
+    const outbox = new MemOutbox();
+    await enqueueCash(outbox, makeCashEntry('2026-11-14', 33_000));
+    let seq = 0;
+    await queueOutbox(outbox, { queue: q, pairId: x.phone.pairId, vm: x.w.phone.vm, bundle, mbxEpoch: x.phone.mbxEpoch, nextSeq: () => ++seq });
+
+    link = x.mk(true, { kill });
+    await link.start();
+    assert.equal(await link.drainNow(x.pc.pairId), 0);
+    assert.deepEqual([x.eng.cash.length, q.envs.length > 0], [0, true], 'queue가 꺼진 동안 큐를 읽지도 지우지도 않는다');
+
+    policy = { minProtocolVersion: 2, disabledFeatures: [] };
+    await kill.refresh();
+    assert.equal(kill.allows('query'), false, '이 PC의 프로토콜(1)이 하한보다 낮으면 모든 폰 기능이 꺼진다');
+    assert.equal(await link.drainNow(x.pc.pairId), 0);
+    const tok = { read: fromB64(x.phone.tokRead), write: fromB64(x.phone.tokWrite) };
+    const phoneSess = async () => {
+      const l = await x.relay.joinMailbox(fromB64(x.phone.mbxId), tok, 'mobile');
+      const s = await openMobileSession(l, {
+        pairId: x.phone.pairId, noise: x.w.phone.keys.noise, desktopStatic: x.phone.desktopStatic, nextTimestamp: monotonicClock(Date.now()),
+        hello: { appVersion: 'm', capabilities: [CAP.cash] }, responseTimeoutMs: 400,
+      });
+      if (!s) l.close();
+      return s;
+    };
+    assert.equal(await phoneSess(), null, 'PC가 세션을 받지 않는다');
+
+    policy = { minProtocolVersion: 1, disabledFeatures: [] };
+    await kill.refresh();
+    await until(() => x.eng.cash.length === 1 && q.envs.length === 0);
+    let sess = null;
+    for (let i = 0; i < 20 && !sess; i++) sess = await phoneSess();
+    assert.ok(sess, '풀리면 다시 세션을 받는다');
+    sess.channel.close();
+  });
+
+  it('서명 정책 킬스위치가 폰 세션의 사본(query)·문서 보내기(file_offer)·폰 승인(remote_irreversible)을 끈다', async () => {
+    const off = new Set<RemoteFeature>(['query', 'file_offer', 'remote_irreversible']);
+    const did: string[] = [];
+    const sess = phoneSession({
+      issue: { attach: () => {}, detach: () => {} } as never,
+      copy: async () => (did.push('copy'), { asOf: Date.now(), counterparties: [] }),
+      approve: { gate: { attach: () => did.push('gate.attach'), detach: () => {}, answer: async () => void did.push('gate.answer'), refresh: () => {} } as never, enroll: async () => (did.push('enroll'), { state: 'enrolled', pxId: '0'.repeat(16) }) },
+      docs: { open: async () => void did.push('docs.open'), want: async () => void did.push('docs.want'), close: () => {} } as never,
+      allows: (f) => !off.has(f),
+    });
+    const ch = { closed: false, send: (t: string) => (did.push(`send:${t}`), 'id') };
+    const pairId = ulid();
+    await sess.open(pairId, ch as never, [CAP.copy, CAP.docs, CAP.approve, CAP.issue]);
+    for (const type of ['gate.response', 'px.enroll', 'doc.want']) assert.equal(await sess.handle(pairId, ch as never, { type, body: {} } as never), true, type);
+    await sess.refreshCopy!();
+    assert.deepEqual(did, [], '꺼진 기능은 아무것도 하지 않는다');
+    off.clear();
+    const ch2 = { closed: false, send: (t: string) => (did.push(`send:${t}`), 'id') };
+    await sess.open(pairId, ch2 as never, [CAP.copy, CAP.docs, CAP.approve, CAP.issue]);
+    await sess.handle(pairId, ch2 as never, { type: 'gate.response', body: {} } as never);
+    assert.deepEqual(did.filter((d) => !d.startsWith('send:')), ['gate.attach', 'copy', 'docs.open', 'gate.answer']);
   });
 
   it('우편함 지우기가 실패하면 기록은 지우고, 지울 일을 남겨 다음에 켤 때 다시 지운다(폰 자리도 같이, 2026-11-19)', async () => {

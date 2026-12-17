@@ -392,6 +392,7 @@ describe('핀 키·main 통로', () => {
     assert.deepEqual(await s.sync.handle('db.query.registry.revocation'), s.sync.revocation());
     assert.deepEqual(await s.sync.handle('db.query.registry.pins'), TRUST);
     assert.deepEqual(await s.sync.handle('db.query.registry.status'), s.sync.status());
+    assert.deepEqual(await s.sync.handle('db.query.registry.remote'), s.sync.remote());
     await assert.rejects(s.sync.handle('db.query.registry.other'), /unknown_method/);
     for (const m of REGISTRY_READ_QUERIES) {
       const v = await s.sync.handle(m);
@@ -470,6 +471,27 @@ describe('정책 동기화(/policy/current.json, D03 §7.1, 팀장 결정 2026-1
     assert.equal((await s.sync.sync()).policy, 'accepted');
     assert.equal(s.sync.policy().emergency, true);
     assert.equal(s.sync.policy().policy?.limits.hometax?.runsPerDayPerProfile, base.limits.hometax!.runsPerDayPerProfile - 1);
+  });
+
+  it('remote(): 검증해 저장한 정책의 폰 킬스위치만 준다. 받기 전에는 끈 것이 없고, 1인 긴급 키로 끈 기능도 그대로 읽힌다(D08 §9.8)', async () => {
+    const files = baseFiles();
+    const s = setup(files);
+    assert.deepEqual(s.sync.remote(), { minProtocolVersion: 0, disabledFeatures: [] });
+    await s.sync.sync();
+    assert.deepEqual(s.sync.remote(), { minProtocolVersion: POL().remote.minProtocolVersion, disabledFeatures: [] });
+    const off = POL();
+    off.monotonic += 1;
+    off.remote.disabledFeatures = ['queue', 'pairing'];
+    off.remote.minProtocolVersion += 1;
+    files[REGISTRY_PATHS.policy] = signPolicy(off, [K.emergency]);
+    assert.equal((await s.sync.sync()).policy, 'accepted');
+    assert.deepEqual(s.sync.remote(), { minProtocolVersion: POL().remote.minProtocolVersion + 1, disabledFeatures: ['pairing', 'queue'] });
+    const forged = structuredClone(off);
+    forged.monotonic += 1;
+    forged.remote.disabledFeatures = [];
+    files[REGISTRY_PATHS.policy] = bytes(forged);
+    assert.equal((await s.sync.sync()).policy, 'registry.signature_insufficient');
+    assert.deepEqual(s.sync.remote().disabledFeatures, ['pairing', 'queue'], '서명 없는 정책으로는 켜지 않는다');
   });
 
   it('monotonic 역행은 거부한다', async () => {

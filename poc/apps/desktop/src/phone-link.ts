@@ -33,6 +33,7 @@ import {
   type Envelope,
 } from '@sax/remote';
 import type { PhoneReceiver } from './phone-receive.ts';
+import type { RemoteKillSwitch } from './remote-kill.ts';
 
 const DAY = 86_400_000;
 const FILE_VERSION = 1;
@@ -206,6 +207,8 @@ export interface PhoneLinkOptions {
   joinMailbox?: (mbxId: Uint8Array, tok: MailboxTokens) => Promise<RelayLink>;
   queue: (mbxId: Uint8Array, tok: MailboxTokens) => Pick<RelayQueue, 'list' | 'listPage' | 'ack' | 'putBundle'>;
   receiver: (pairId: string) => PhoneReceiver;
+  /** 서명 정책의 폰 킬스위치. 연결·큐 수신·폰 승인 키를 쓰기 전에 읽는다(D08 §9.8). */
+  kill: Pick<RemoteKillSwitch, 'ready' | 'minProtocol' | 'allows'>;
   /** 폰이 PC가 꺼져 있을 때 큐에 맡긴 발급. */
   queuedCmd?: (pairId: string, body: CmdRunBody) => Promise<void>;
   deleteMailbox?: (mbxId: Uint8Array, tokWrite: Uint8Array, peer?: string) => Promise<void>;
@@ -377,7 +380,7 @@ export class PhoneLink {
 
   px(pairId: string): { pub: Uint8Array; hw: PxHw; deviceId: string } | null {
     const r = this.#recs.find((x) => x.pairId === pairId);
-    if (!r?.px || !this.#pxUsable(r)) return null;
+    if (!r?.px || !this.#pxUsable(r) || !this.#o.kill.allows('remote_irreversible')) return null;
     try {
       return { pub: fromB64(r.px.pub), hw: r.px.hw, deviceId: r.deviceId };
     } catch {
@@ -522,6 +525,26 @@ export class PhoneLink {
     if (this.#o.joinMailbox) this.#track(this.#live(run));
   }
 
+  /** 정책 킬스위치가 바뀌었다: 열린 세션은 새 하한으로 다시 열고, 막혀 기다리던 연결과 큐는 다시 본다. */
+  remoteChanged(): void {
+    for (const run of this.#runs.values()) {
+      run.link?.close();
+      run.retry?.();
+      run.kick();
+    }
+    this.#log('main.phone_link', { step: 'policy', phones: this.#runs.size });
+  }
+
+  async #allowed(f: 'queue' | null): Promise<number | null> {
+    try {
+      await this.#o.kill.ready();
+    } catch {
+      return null;
+    }
+    const min = this.#o.kill.minProtocol();
+    return min !== null && (f === null || this.#o.kill.allows(f)) ? min : null;
+  }
+
   wake(why: 'resume' | 'unlock' | 'online', reconnect = why === 'resume'): void {
     if (!this.#started) return;
     for (const run of this.#runs.values()) {
@@ -548,7 +571,15 @@ export class PhoneLink {
   async #live(run: Runner): Promise<void> {
     const { rec, abort } = run;
     let backoff: number = LIVE_BACKOFF.minMs;
+    let off = false;
     while (!abort.signal.aborted) {
+      if ((await this.#allowed(null)) === null) {
+        if (!off) this.#log('main.phone_live', { step: 'policy_off' });
+        off = true;
+        await this.#retryWait(run, LIVE_BACKOFF.maxMs);
+        continue;
+      }
+      off = false;
       let link: RelayLink;
       try {
         let t: MailboxTokens;
@@ -592,9 +623,15 @@ export class PhoneLink {
         let sess: Awaited<ReturnType<typeof acceptDesktopSession>>;
         const first = nextHs;
         nextHs = undefined;
+        const minProtocol = this.#o.kill.minProtocol();
+        if (minProtocol === null) {
+          link.close();
+          break;
+        }
         try {
           sess = await acceptDesktopSession(link, {
           first,
+          minProtocol,
           noise: keys.noise,
           pair,
           hello: { appVersion: this.#o.appVersion, asyncSeqMax: rec.asyncSeqMax, capabilities: [...(this.#o.capabilities?.() ?? DESKTOP_CAPS)] },
@@ -655,6 +692,7 @@ export class PhoneLink {
   }
 
   async #ensureBundle(rec: PhoneRecord): Promise<void> {
+    if ((await this.#allowed('queue')) === null) return;
     const now = this.#now();
     if (rec.qbundleValidTo - now > DAY) return;
     const keys = await this.#o.keys();
@@ -667,6 +705,7 @@ export class PhoneLink {
   }
 
   async #drain(rec: PhoneRecord): Promise<number> {
+    if ((await this.#allowed('queue')) === null) return 0;
     const keys = await this.#o.keys();
     let left = false;
     const t = unpackTok(this.#o.seal.open(rec.tok));

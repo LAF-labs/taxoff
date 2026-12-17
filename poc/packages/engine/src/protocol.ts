@@ -70,8 +70,9 @@ export const PAYROLL_MAIN_ONLY: readonly ((typeof PAYROLL_READ_QUERIES)[number] 
  * - db.query.registry.revocation: {keyIds, fresh(24시간), monotonic, expiresAt}. 업데이터(@sax/updater Revocation)가 쓴다.
  * - db.query.registry.pins: 앱에 핀 고정한 키(TrustPin, trust.json 모양). 업데이터의 release·root 키도 여기서 받는다.
  * - db.query.registry.status: {freshness: fresh|stale|daemon_stop, emergency, monotonic, portalModeCeiling, killPlaybooks}.
+ * - db.query.registry.remote: 저장한 검증 정책의 {minProtocolVersion, disabledFeatures}. main이 폰 연결·수신 전에 읽는다(D08 §9.8).
  */
-export const REGISTRY_READ_QUERIES = ['db.query.registry.revocation', 'db.query.registry.pins', 'db.query.registry.status'] as const;
+export const REGISTRY_READ_QUERIES = ['db.query.registry.revocation', 'db.query.registry.pins', 'db.query.registry.status', 'db.query.registry.remote'] as const;
 export const REGISTRY_COMMANDS = ['registry.sync'] as const;
 export const REGISTRY_MAIN_ONLY: readonly ((typeof REGISTRY_READ_QUERIES)[number] | (typeof REGISTRY_COMMANDS)[number])[] = [...REGISTRY_READ_QUERIES, ...REGISTRY_COMMANDS];
 /**

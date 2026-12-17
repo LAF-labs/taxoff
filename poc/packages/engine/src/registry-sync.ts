@@ -243,6 +243,12 @@ export interface RevocationView {
   expiresAt: string | null;
 }
 
+/** 검증해 저장한 정책의 remote 킬스위치(D08 §9.8). 정책을 받은 적이 없으면 끈 것이 없다. */
+export interface RemoteView {
+  minProtocolVersion: number;
+  disabledFeatures: string[];
+}
+
 export interface StatusView {
   freshness: StatusFreshness;
   emergency: boolean;
@@ -424,6 +430,11 @@ export class RegistrySync {
   policy(): PolicyView {
     const a = this.storedPolicy();
     return { freshness: policyFreshness(a?.policy ?? null, this.now()), policy: a?.policy ?? null, monotonic: a?.raw.monotonic ?? null, emergency: a?.emergency ?? false, clamped: a?.clamped ?? [] };
+  }
+
+  remote(): RemoteView {
+    const r = this.storedPolicy()?.policy.remote;
+    return { minProtocolVersion: r?.minProtocolVersion ?? 0, disabledFeatures: [...(r?.disabledFeatures ?? [])].sort() };
   }
 
   sync(): Promise<SyncReport> {
@@ -718,6 +729,8 @@ export class RegistrySync {
         return this.pins();
       case 'db.query.registry.status':
         return this.status();
+      case 'db.query.registry.remote':
+        return this.remote();
     }
     throw new RegistrySyncError('unknown_method');
   }

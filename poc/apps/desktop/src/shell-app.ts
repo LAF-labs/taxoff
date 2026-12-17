@@ -75,6 +75,7 @@ import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
 import { PairingHost, type PairView } from './remote-pairing.ts';
+import { RemoteKillSwitch } from './remote-kill.ts';
 import { buildPhoneCopy } from './phone-copy.ts';
 import { ApprovalLog, PhoneGate, recentApprover } from './phone-gate.ts';
 import { PhoneWaker } from './phone-wake.ts';
@@ -1360,6 +1361,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let installedPkgs: ReadonlySet<string> | null = null;
   const amendReady = (): boolean => !!fixture || installedPkgs?.has(AMEND_PLAYBOOK) === true;
   let registryInflight: Promise<void> | null = null;
+  const remoteKill = new RemoteKillSwitch(
+    () => host.rpc('db.query.registry.remote', {}),
+    (k) => {
+      log.event('main.remote_policy', { min: k.minProtocol, off: [...k.off].sort().join(',') });
+      phoneLink?.remoteChanged();
+      if (!remoteKill.allows('pairing')) pairHost?.cancel();
+    },
+  );
   const registrySync = (why: string): Promise<void> => {
     if (fixture) return Promise.resolve();
     return (registryInflight ??= host
@@ -1370,6 +1379,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           if (x.reached === true) registryAt = Date.now();
           if (Array.isArray(x.installed)) installedPkgs = new Set(x.installed.filter((v): v is string => typeof v === 'string'));
           log.event('main.registry_sync', { why, index: String(x.index ?? ''), policy: String(x.policy ?? ''), h01: String(x.packages?.['hometax.invoice.issue'] ?? '') });
+          void remoteKill.refresh().catch((e: unknown) => log.event('main.remote_policy', { result: String((e as Error)?.message ?? 'failed').slice(0, 60) }));
         },
         (e: unknown) => log.event('main.registry_sync', { why, result: String((e as Error)?.message ?? 'failed').slice(0, 60) }),
       )
@@ -1908,6 +1918,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
     return pairHost;
   };
+  /** 서명 정책이 폰 연결(pairing)을 껐으면 새 연결을 열지 않는다(D08 §9.8). */
+  const pairAllowed = async (): Promise<void> => {
+    await remoteKill.ready().catch(() => null);
+    if (!remoteKill.allows('pairing')) {
+      log.event('main.pair', { step: 'policy_off' });
+      throw new Error('pair_unavailable');
+    }
+  };
   const pairReset = () => {
     pairHost?.cancel();
     pairHost = null;
@@ -1938,6 +1956,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const booted = new Promise<void>((r) => (markBooted = r));
   const phoneIssueOf = (): PhoneIssue => {
     phoneIssue ??= new PhoneIssue({
+      allows: (f) => remoteKill.allows(f),
       approver: (pairId) => phoneGateOf().canApprove(pairId),
       approveCode: (id) => phoneGate?.codeOf(id),
       counterparty: (ref) => cps.find((c) => c.id === ref) ?? null,
@@ -2049,6 +2068,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       joinMailbox: opts.remote?.relayClient ? undefined : (id, tok) => live.joinMailbox(id, tok, 'desktop'),
       queue: (id, tok) => cloud.mailboxQueue!(id, tok, auth),
       deleteMailbox: (id, w, peer) => cloud.relay.deleteMailbox(auth, id, w, peer),
+      kill: remoteKill,
       receiver: () =>
         phoneReceiver((m, p) => host.rpc(m, p), {
           onReceipt: () => pushBoard(),
@@ -2090,6 +2110,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           }),
         approve: { gate: phoneGateOf(), enroll: (pairId, body) => (phoneLink ? phoneLink.enrollPx(pairId, body) : Promise.resolve({ state: 'rejected' as const, pxId: '0'.repeat(16) })) },
         docs: docPush,
+        allows: (f) => remoteKill.allows(f),
         log: (n, d) => log.event(n, d ?? {}),
       })),
       log: (n, d) => log.event(n, d ?? {}),
@@ -3127,6 +3148,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.open': async () => {
       needGesture(3_000);
       await accountInit();
+      await pairAllowed();
       return pairing().start();
     },
     'pair.view': async () => pairHost?.view() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
@@ -3137,6 +3159,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'pair.retry': async () => {
       needGesture(3_000);
       await accountInit();
+      await pairAllowed();
       const h = pairing();
       h.cancel();
       return h.start();
