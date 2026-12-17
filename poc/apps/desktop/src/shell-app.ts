@@ -74,7 +74,7 @@ import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
 import { PairingHost, type PairView } from './remote-pairing.ts';
 import { buildPhoneCopy } from './phone-copy.ts';
-import { ApprovalLog, PhoneGate } from './phone-gate.ts';
+import { ApprovalLog, PhoneGate, recentApprover } from './phone-gate.ts';
 import { PhoneWaker } from './phone-wake.ts';
 import { CmdLog, PhoneIssue } from './phone-issue.ts';
 import { DESKTOP_CAPS, PhoneLink, PhoneStore, type PhoneSessionHook, type PhoneView, type TokenSeal } from './phone-link.ts';
@@ -1810,19 +1810,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       : null,
     log: (n, d) => log.event(n, d),
   });
+  const approvalLog = new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json'));
+  const approvedAt = new Map<string, number>();
+  void approvalLog.lastByPhone().then((m) => {
+    for (const [pairId, at] of m) approvedAt.set(pairId, Math.max(approvedAt.get(pairId) ?? 0, at));
+  });
   const phoneGateOf = (): PhoneGate => {
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
       adopt: (id) => {
-        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        const approver = runs.get(id)?.batch ? undefined : recentApprover(phoneLink?.list() ?? [], approvedAt);
         return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
       },
       release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
-      approvals: new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json')),
+      approvals: {
+        put: async (row) => {
+          await approvalLog.put(row);
+          approvedAt.set(row.pairId, row.at);
+        },
+      },
       log: (n, d) => log.event(n, d ?? {}),
     });
     return phoneGate;
