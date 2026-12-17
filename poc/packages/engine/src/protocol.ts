@@ -66,7 +66,7 @@ export const PAYROLL_COMMANDS = [
 export const PAYROLL_MAIN_ONLY: readonly ((typeof PAYROLL_READ_QUERIES)[number] | (typeof PAYROLL_COMMANDS)[number])[] = [...PAYROLL_READ_QUERIES, ...PAYROLL_COMMANDS];
 /**
  * 레지스트리 동기화(D03 §3.1·§7.1, D09 §8.4, ADR-028). 모두 main 전용이다(REGISTRY_MAIN_ONLY, 렌더러에 열지 않는다).
- * - registry.sync: 폐기 목록 → status → stable 인덱스 → 데이터 패키지(급여 시행일 표)를 받아 엔진 수용 함수로 검증한다. 결과는 단계별 코드만.
+ * - registry.sync: 폐기 목록 → 투명성 로그 헤드(저장한 헤드와 일관성) → status·정책 → stable 인덱스 → 데이터 패키지(급여 시행일 표)를 받아 엔진 수용 함수로 검증한다. 결과는 단계별 코드만.
  * - db.query.registry.revocation: {keyIds, fresh(24시간), monotonic, expiresAt}. 업데이터(@sax/updater Revocation)가 쓴다.
  * - db.query.registry.pins: 앱에 핀 고정한 키(TrustPin, trust.json 모양). 업데이터의 release·root 키도 여기서 받는다.
  * - db.query.registry.status: {freshness: fresh|stale|daemon_stop, emergency, monotonic, portalModeCeiling, killPlaybooks}.

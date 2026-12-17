@@ -18,6 +18,7 @@ import {
   encodeSxp,
   loadDataPackage,
   loadPackage,
+  monotonicCap,
   sha256Hex,
   type LoadedPackage,
   type LoaderContext,
@@ -331,7 +332,7 @@ describe('M4-7 레지스트리: 인덱스 2-of-3·버전·만료·채널', () =>
     assert.equal((await e.req('PUT', '/admin/v1/index/stable', { headers: { authorization: 'Admin wrong' }, body: doc })).json.error, 'registry.unauthorized');
   });
 
-  it('단조 버전: 같은 값은 같은 내용일 때만, 낮으면 version_rollback, +1000 초과는 version_jump_rejected. keyEpoch가 핀과 다르면 거부', async () => {
+  it('단조 버전: 같은 값은 같은 내용일 때만, 낮으면 version_rollback, 발행 시각 상한 초과는 version_jump_rejected. keyEpoch가 핀과 다르면 거부', async () => {
     const same = index(e, { monotonic: 5 });
     assert.equal((await e.put('/admin/v1/index/stable', same)).status, 200);
     assert.equal((await e.put('/admin/v1/index/stable', same)).status, 200);
@@ -339,9 +340,10 @@ describe('M4-7 레지스트리: 인덱스 2-of-3·버전·만료·채널', () =>
     await e.stage(LOOKUP);
     assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 5, entries: [entryOf(LOOKUP, 'lookup')] }))).json.error, 'registry.version_rollback');
     assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 4 }))).json.error, 'registry.version_rollback');
-    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 1006 }))).json.error, 'registry.version_jump_rejected');
-    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 1005 }))).status, 200);
-    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 1006, keyEpoch: 2 }))).json.error, 'registry.key_epoch_mismatch');
+    const cap = monotonicCap(new Date(e.clock.now()).toISOString());
+    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: cap + 1 }))).json.error, 'registry.version_jump_rejected');
+    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 5005 }))).status, 200);
+    assert.equal((await e.put('/admin/v1/index/stable', index(e, { monotonic: 5006, keyEpoch: 2 }))).json.error, 'registry.key_epoch_mismatch');
     assert.equal((await e.put('/admin/v1/index/beta', index(e, { channel: 'beta', monotonic: 1 }))).status, 200);
     assert.equal((await e.put('/admin/v1/index/beta', index(e, { channel: 'stable', monotonic: 2 }))).json.error, 'registry.schema_invalid');
   });

@@ -16,6 +16,7 @@ import {
   type Decision,
   type FeedInfo,
   type InstallContext,
+  type LogHeadMark,
   type ReleaseFile,
   type Revocation,
   type Transparency,
@@ -32,7 +33,7 @@ type UpdateLog = (name: string, data?: Record<string, string | number | boolean>
 export interface UpdateSources {
   latest(channel: Channel): Promise<Uint8Array>;
   registry(): Promise<{ trust: TrustRoot; revocation: Revocation }>;
-  transparency(bytes: Uint8Array, channel: Channel): Promise<Transparency>;
+  transparency(bytes: Uint8Array, channel: Channel, seen: { get(): LogHeadMark | null; set(head: LogHeadMark): void }): Promise<Transparency>;
 }
 
 export interface UpdateInstaller {
@@ -105,11 +106,14 @@ interface UpdaterFile {
   installedAt: number;
   channels: Partial<Record<Channel, UpdaterState>>;
   staleNotifiedAt: number | null;
+  logHead?: LogHeadMark | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const SEEN_RE = { version: /^\d{1,6}\.\d{1,6}\.\d{1,6}$/, digest: /^[0-9a-f]{64}$/ };
+
+const isHead = (v: unknown): boolean => v === undefined || v === null || (isObj(v) && Number.isSafeInteger(v.treeSize) && (v.treeSize as number) >= 1 && typeof v.rootHash === 'string' && SEEN_RE.digest.test(v.rootHash));
 
 function isState(v: unknown): v is UpdaterState {
   if (!isObj(v) || !(v.lastSuccessAt === null || isNum(v.lastSuccessAt))) return false;
@@ -134,7 +138,7 @@ export class UpdaterStateFile {
     }
     if (
       isObj(raw) && raw.v === 1 && typeof raw.installId === 'string' && /^[0-9a-f-]{36}$/.test(raw.installId) && isNum(raw.installedAt) &&
-      (raw.staleNotifiedAt === null || isNum(raw.staleNotifiedAt)) && isObj(raw.channels) &&
+      (raw.staleNotifiedAt === null || isNum(raw.staleNotifiedAt)) && isHead(raw.logHead) && isObj(raw.channels) &&
       Object.entries(raw.channels).every(([k, s]) => (CHANNELS as readonly string[]).includes(k) && isState(s))
     ) {
       return raw as unknown as UpdaterFile;
@@ -192,6 +196,14 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   const saveState = (st: UpdaterState) => {
     file = { ...file, channels: { ...file.channels, [o.channel]: st } };
     store.save(file);
+  };
+
+  const seenHead = {
+    get: () => file.logHead ?? null,
+    set: (logHead: LogHeadMark) => {
+      file = { ...file, logHead };
+      store.save(file);
+    },
   };
 
   const decide = async (doc: unknown, reg: { trust: TrustRoot; revocation: Revocation }, transparency: Transparency): Promise<Decision> =>
@@ -303,7 +315,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
     }
     let d = await decide(doc, reg, 'unverified');
     if (d.action === 'hold' && d.code === 'update.transparency_unverified') {
-      const t: Transparency = await o.sources.transparency(bytes, o.channel).catch(() => 'unverified' as const);
+      const t: Transparency = await o.sources.transparency(bytes, o.channel, seenHead).catch(() => 'unverified' as const);
       if (t !== 'unverified') d = await decide(doc, reg, t);
     }
     saveState(d.state);

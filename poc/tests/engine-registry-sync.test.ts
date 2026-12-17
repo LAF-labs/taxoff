@@ -9,12 +9,12 @@ import {
   acceptIndex, memoryRegistryStore, packagePath, rateTableSink, REGISTRY_PATHS, REGISTRY_TRUST_PIN, RegistrySync, rolloutBucket, settingsRegistryStore, trustRootsFromPin,
   type DataSink, type RegistryFetch, type RegistryIndex, type RegistryResponse, type TrustPin,
 } from '@sax/engine';
-import { sha256Hex, type Policy, type RevokedKeys, type RegistryStatus } from '@sax/engine/core';
+import { consistencyProof, monotonicCap, sha256Hex, type Policy, type RevokedKeys, type RegistryStatus } from '@sax/engine/core';
 import { COMMANDS, MAIN_ONLY, READ_QUERIES, REGISTRY_COMMANDS, REGISTRY_MAIN_ONLY, REGISTRY_READ_QUERIES } from '@sax/engine/protocol';
 import { FileEventLog } from '@sax/platform';
 import { rolloutBucket as serverBucket, verifyIndex } from '../services/registry/src/verify.ts';
 import { signTimestamped } from './core-fixtures.ts';
-import { SAMPLE_NOW, sampleKeys } from './registry-samples.ts';
+import { SAMPLE_NOW, sampleKeys, signedLogHead } from './registry-samples.ts';
 
 const DIR = path.resolve(import.meta.dirname, 'fixtures/registry');
 const file = (p: string) => new Uint8Array(fs.readFileSync(path.join(DIR, p)));
@@ -24,6 +24,11 @@ const TRUST = json<TrustPin>('trust.json');
 const K = sampleKeys();
 const H = 3_600_000;
 const DATA_PATH = packagePath('payroll.rate-tables', '2026.11.1');
+const LOG = Array.from({ length: 6 }, (_, i) => Buffer.from(`log-entry-${i}`));
+
+const logHead = (n: number, leaves: readonly Buffer[] = LOG, signer = K.ts) => signedLogHead(n, leaves, signer);
+const consistency = (from: number, to: number) => `/registry/log/proof/consistency?from=${from}&to=${to}`;
+const proofOf = (from: number, to: number, leaves: readonly Buffer[] = LOG) => bytes({ from, to, proof: consistencyProof(from, leaves.slice(0, to)).map((b) => b.toString('hex')) });
 
 function fakeRegistry(files: Record<string, Uint8Array | (() => Uint8Array) | number | Error>) {
   const calls: Array<{ path: string; etag?: string }> = [];
@@ -46,6 +51,7 @@ const baseFiles = () => ({
   [REGISTRY_PATHS.status]: file('registry/status.json'),
   [REGISTRY_PATHS.policy]: file('policy/current.json'),
   [REGISTRY_PATHS.index]: file('registry/stable/index.json'),
+  [REGISTRY_PATHS.logHead]: logHead(4),
   [DATA_PATH]: file('packages/payroll.rate-tables@2026.11.1.sxp'),
 });
 
@@ -76,8 +82,8 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
   it('폐기 목록 → status → 인덱스 → 급여 시행일 표를 받아 엔진이 검증하고 DB에 넣는다', async () => {
     const s = setup();
     const r = await s.sync.sync();
-    assert.deepEqual(r, { revoked: 'accepted', status: 'accepted', policy: 'accepted', index: 'accepted', data: { 'payroll.rate-tables': 'accepted' }, revokedFresh: true, reached: true });
-    assert.deepEqual(s.reg.calls.map((c) => c.path), [REGISTRY_PATHS.revoked, REGISTRY_PATHS.status, REGISTRY_PATHS.policy, REGISTRY_PATHS.index, DATA_PATH], '이 다섯 경로 말고는 부르지 않는다(핫픽스 인덱스 없음)');
+    assert.deepEqual(r, { revoked: 'accepted', log: 'accepted', status: 'accepted', policy: 'accepted', index: 'accepted', data: { 'payroll.rate-tables': 'accepted' }, revokedFresh: true, reached: true });
+    assert.deepEqual(s.reg.calls.map((c) => c.path), [REGISTRY_PATHS.revoked, REGISTRY_PATHS.status, REGISTRY_PATHS.policy, REGISTRY_PATHS.index, REGISTRY_PATHS.logHead, DATA_PATH], '이 여섯 경로 말고는 부르지 않는다(핫픽스 인덱스 없음, 첫 헤드는 증명 없이 저장)');
     assert.deepEqual(s.sync.revocation(), { keyIds: ['package-0'], fresh: true, monotonic: 1, expiresAt: '2026-11-06T00:00:00Z' });
     assert.deepEqual(s.sync.pins(), TRUST);
     assert.deepEqual(s.sync.status(), { freshness: 'fresh', emergency: false, monotonic: 10, portalModeCeiling: { hometax: 'auto' }, killPlaybooks: [] });
@@ -94,8 +100,8 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
     await s.sync.sync();
     s.reg.calls.length = 0;
     const r = await s.sync.sync();
-    assert.deepEqual(r, { revoked: 'unchanged', status: 'unchanged', policy: 'unchanged', index: 'unchanged', data: { 'payroll.rate-tables': 'unchanged' }, revokedFresh: true, reached: true });
-    assert.ok(s.reg.calls.every((c) => c.etag), 'If-None-Match를 보낸다');
+    assert.deepEqual(r, { revoked: 'unchanged', log: 'unchanged', status: 'unchanged', policy: 'unchanged', index: 'unchanged', data: { 'payroll.rate-tables': 'unchanged' }, revokedFresh: true, reached: true });
+    assert.ok(s.reg.calls.filter((c) => c.path !== REGISTRY_PATHS.logHead).every((c) => c.etag), '문서는 If-None-Match를 보낸다');
     assert.ok(!s.reg.calls.some((c) => c.path === DATA_PATH), '.sxp를 다시 받지 않는다');
   });
 
@@ -114,9 +120,9 @@ describe('레지스트리 동기화: 정상 경로(고정 시드 샘플)', () =>
     const b = new RegistrySync({ trust: TRUST, fetch: null, store: settingsRegistryStore(db), sinks: [rateTableSink(db)], now: () => SAMPLE_NOW });
     assert.deepEqual(b.revocation().keyIds, ['package-0']);
     assert.equal(b.status().monotonic, 10);
-    assert.deepEqual(await b.sync(), { revoked: 'registry.fetch_unavailable', status: 'registry.fetch_unavailable', policy: 'registry.fetch_unavailable', index: 'registry.fetch_unavailable', data: {}, revokedFresh: true, reached: false });
+    assert.deepEqual(await b.sync(), { revoked: 'registry.fetch_unavailable', log: 'registry.fetch_unavailable', status: 'registry.fetch_unavailable', policy: 'registry.fetch_unavailable', index: 'registry.fetch_unavailable', data: {}, revokedFresh: true, reached: false });
     const keys = (db.prepare("SELECT key FROM settings WHERE key LIKE 'registry.%' ORDER BY key").pluck().all() as string[]);
-    assert.deepEqual(keys, ['registry.etag.index.stable', 'registry.etag.policy', 'registry.etag.revoked', 'registry.etag.status', 'registry.index.stable', 'registry.policy', 'registry.revoked', 'registry.status', 'registry.status_quorum']);
+    assert.deepEqual(keys, ['registry.etag.index.stable', 'registry.etag.policy', 'registry.etag.revoked', 'registry.etag.status', 'registry.index.stable', 'registry.log.head', 'registry.policy', 'registry.revoked', 'registry.status', 'registry.status_quorum']);
   });
 });
 
@@ -190,7 +196,7 @@ describe('레지스트리 동기화: 실패는 그 문서만 버리고 마지막
     assert.equal(new RateTableRepo(db).installedPackage('payroll.rate-tables'), null);
   });
 
-  it('status: 서명 부족·되감기는 거부, 긴급 키 하향은 받고 72시간 뒤 마지막 2-of-3로 되돌린다, 48시간 뒤 stale', async () => {
+  it('status: 서명 부족·되감기는 거부, 긴급 키 하향은 받고 72시간 뒤 그 문서의 도장이 유효할 때만 마지막 2-of-3로 되돌린다, 48시간 뒤 stale', async () => {
     let now = SAMPLE_NOW;
     const s = setup(baseFiles(), { now: () => now, sinks: [] });
     await s.sync.sync();
@@ -208,6 +214,12 @@ describe('레지스트리 동기화: 실패는 그 문서만 버리고 마지막
     now = Date.parse('2026-11-07T00:00:01Z');
     assert.equal(s.sync.status().freshness, 'stale');
     now = Date.parse('2026-11-08T00:00:01Z');
+    assert.deepEqual([s.sync.status().emergency, s.sync.status().killPlaybooks], [true, ['hometax.invoice.cancel']], '도장이 지났다(꺼져 있던 PC): 2-of-3 재서명이 나왔는지 모르니 정지를 풀지 않는다');
+    const emergency = json<RegistryStatus>('registry/status-emergency.json');
+    s.reg.files[REGISTRY_PATHS.status] = bytes(signTimestamped({ ...emergency, issuedAt: '2026-11-07T23:00:00Z', expiresAt: '2026-11-09T23:00:00Z' }, [K.emergency], K.ts));
+    s.reg.files[REGISTRY_PATHS.revoked] = bytes(resign({ ...json<RevokedKeys>('registry/revoked_keys.json'), issuedAt: '2026-11-07T23:00:00Z', expiresAt: '2026-11-08T23:00:00Z' }));
+    s.reg.files[REGISTRY_PATHS.logHead] = logHead(4);
+    assert.equal((await s.sync.sync()).status, 'accepted');
     const st = s.sync.status();
     assert.equal(st.emergency, false);
     assert.equal(st.monotonic, 10);
@@ -279,6 +291,42 @@ describe('레지스트리 동기화: 실패는 그 문서만 버리고 마지막
   });
 });
 
+describe('투명성 로그 헤드(ADR-037 결정 4 (가)): 저장한 헤드에서 일관성 증명으로 이어질 때만 받고, 아니면 이번 동기화를 보류한다', () => {
+  const relaxed = () => {
+    const p = json<Policy>('policy/current.json');
+    return bytes(signTimestamped({ ...p, monotonic: p.monotonic + 1, portalMode: { ...p.portalMode, gov24: 'assisted' } } as Policy, K.pol.slice(0, 2), K.ts));
+  };
+  it('더 큰 헤드는 일관성 증명이 맞으면 저장한다, 낡은 작은 헤드는 증명이 맞으면 그대로 둔다', async () => {
+    const s = setup();
+    await s.sync.sync();
+    s.reg.files[REGISTRY_PATHS.logHead] = logHead(6);
+    s.reg.files[consistency(4, 6)] = proofOf(4, 6);
+    assert.equal((await s.sync.sync()).log, 'accepted');
+    assert.equal((s.store.get('log.head') as { treeSize: number }).treeSize, 6);
+    s.reg.files[REGISTRY_PATHS.logHead] = logHead(5);
+    s.reg.files[consistency(5, 6)] = proofOf(5, 6);
+    assert.equal((await s.sync.sync()).log, 'unchanged');
+    assert.equal((s.store.get('log.head') as { treeSize: number }).treeSize, 6);
+  });
+  it('같은 크기 다른 루트·맞지 않는 증명·증명 없음·다른 키나 폐기된 키의 서명: 헤드를 바꾸지 않고 새 정책 완화를 보류한다', async () => {
+    const forked = LOG.map((l, i) => (i === 1 ? Buffer.from('forged') : l));
+    for (const [why, head, extra, code] of [
+      ['같은 크기 다른 루트', logHead(4, forked), {}, 'registry.head_mismatch'],
+      ['맞지 않는 증명', logHead(6, forked), { [consistency(4, 6)]: proofOf(4, 6, forked) }, 'registry.head_mismatch'],
+      ['증명 없음', logHead(6), {}, 'registry.not_found'],
+      ['다른 키의 서명', logHead(4, LOG, K.pol[0]!), {}, 'registry.log_head_invalid'],
+    ] as const) {
+      const s = setup();
+      await s.sync.sync();
+      Object.assign(s.reg.files, { [REGISTRY_PATHS.logHead]: head, [REGISTRY_PATHS.policy]: relaxed(), ...extra });
+      const r = await s.sync.sync();
+      assert.deepEqual([r.log, r.policy], [code, 'registry.update_held'], why);
+      assert.equal((s.store.get('log.head') as { treeSize: number }).treeSize, 4, why);
+      if (code === 'registry.head_mismatch') assert.match(s.log.lines.join('\n'), /"registry\.head_mismatch"/, why);
+    }
+  });
+});
+
 describe('인덱스 수용: services/registry verifyIndex와 같은 판정', () => {
   const roots = trustRootsFromPin(TRUST);
   const trust = TRUST as never;
@@ -333,7 +381,7 @@ describe('인덱스 수용: services/registry verifyIndex와 같은 판정', () 
       assert.equal(s, ok, 'server');
     });
   }
-  it('단조: 되감기·같은 값 다른 내용·+1000 초과는 거부, 같은 내용 재전송은 받음', () => {
+  it('단조: 되감기·같은 값 다른 내용·발행 시각 상한(monotonicCap) 초과는 거부, 같은 내용 재전송과 큰 점프는 받음', () => {
     const cur = acceptIndex(sign(structuredClone(base)), { roots, revoked: new Set(), current: null, now: SAMPLE_NOW });
     assert.ok(cur.ok);
     const at = (m: (ix: RegistryIndex) => RegistryIndex) => acceptIndex(sign(m(structuredClone(base))), { roots, revoked: new Set(), current: cur.ok ? cur.accepted : null, now: SAMPLE_NOW });
@@ -341,8 +389,9 @@ describe('인덱스 수용: services/registry verifyIndex와 같은 판정', () 
     assert.equal(at((ix) => ({ ...ix, issuedAt: '2026-11-05T05:00:00Z', expiresAt: '2026-11-07T05:00:00Z' })).ok, true);
     assert.deepEqual(pick(at((ix) => ({ ...ix, monotonic: 6 }))), 'registry.version_rollback');
     assert.deepEqual(pick(at((ix) => ({ ...ix, entries: [] }))), 'registry.version_rollback');
-    assert.deepEqual(pick(at((ix) => ({ ...ix, monotonic: 1008 }))), 'registry.version_jump_rejected');
-    assert.equal(at((ix) => ({ ...ix, monotonic: 1007 })).ok, true);
+    assert.deepEqual(pick(at((ix) => ({ ...ix, monotonic: monotonicCap(ix.issuedAt) + 1 }))), 'registry.version_jump_rejected');
+    assert.equal(at((ix) => ({ ...ix, monotonic: monotonicCap(ix.issuedAt) })).ok, true);
+    assert.equal(at((ix) => ({ ...ix, monotonic: 5007 })).ok, true, '저장값보다 크게 뛰어도 상한 안이면 받는다(앞 게시를 놓친 앱이 묶이지 않는다)');
     const rev = acceptIndex(sign(structuredClone(base)), { roots, revoked: new Set(['package-1']), current: null, now: SAMPLE_NOW });
     assert.deepEqual(rev.ok ? null : [rev.code, rev.events], ['registry.signature_insufficient', ['registry.key_revoked']]);
   });

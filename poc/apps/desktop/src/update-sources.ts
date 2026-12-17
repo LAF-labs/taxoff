@@ -23,8 +23,8 @@ export function egressUpdateSources(o: { egress: Pick<Egress, 'getRegistry' | 'g
     async registry() {
       return { trust: o.trust, revocation: await o.revocation() };
     },
-    transparency(bytes: Uint8Array, channel: Channel) {
-      return checkReleaseLogged({ reader, trust: o.trust, channel, bytes, cache });
+    transparency(bytes, channel, seen) {
+      return checkReleaseLogged({ reader, trust: o.trust, channel, bytes, cache, seen });
     },
   };
 }

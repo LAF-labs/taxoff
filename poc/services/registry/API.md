@@ -10,7 +10,7 @@
 
 - 서명 입력: `utf8(JCS(내용))`(RFC 8785, 소수 허용), **맥락 문자열 없음**. 서명 항목 `{"keyId", "alg": "ed25519", "sig": "<base64url 86자>"}`.
 - 정족수: 그 역할의 **핀 고정 키** 가운데 서로 다른 keyId의 유효 서명 수. 같은 keyId 두 번·핀 밖 키·다른 역할 키·`alg` ≠ ed25519는 세지 않는다. 폐기된 키의 유효 서명은 세지 않고 이벤트 `registry.key_revoked`를 남긴다(모자라면 `registry.signature_insufficient`).
-- `keyEpoch`는 핀과 같아야 한다(`registry.key_epoch_mismatch`). 같은 keyEpoch 안에서 `monotonic`은 늘기만 하고 +1000 이하(`registry.version_rollback`·`registry.version_jump_rejected`). 같은 `monotonic`은 **내용 다이제스트가 같을 때만**(신선도 재서명).
+- `keyEpoch`는 핀과 같아야 한다(`registry.key_epoch_mismatch`). 같은 keyEpoch 안에서 `monotonic`은 늘기만 하고 `issuedAt`이 2026-01-01T00:00Z에서 지난 분 수 이하(`registry.version_rollback`·`registry.version_jump_rejected`). 같은 `monotonic`은 **내용 다이제스트가 같을 때만**(신선도 재서명).
 - 타임스탬프(정책·status·폐기 목록): 타임스탬프 키 1개가 `JCS({contentDigest, monotonic, issuedAt, expiresAt})`에 서명한 `timestamp`(`registry.timestamp_invalid`). `contentDigest` = SHA-256(내용 서명 바이트).
 - 시각: `issuedAt`이 현재 + 5분보다 미래면 `*.issued_in_future`, 유효 기간이 상한을 넘으면 `*_validity_too_long`, 도착 시 만료면 `*.expired_on_arrival`.
 

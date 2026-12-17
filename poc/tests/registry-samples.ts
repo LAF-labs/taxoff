@@ -1,6 +1,6 @@
-import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import {
-  canonicalJson, canonicalWithout, encodeSxp, hotfixIndexName, manifestDigest, sha256Hex,
+  canonicalJson, canonicalWithout, encodeSxp, hotfixIndexName, manifestDigest, merkleRoot, sha256Hex,
   type Hotfix, type PackageFiles, type Policy, type RawPackage, type RegistryStatus, type RevokedKeys, type TrustRoots,
 } from '@sax/engine/core';
 import { POLICY_EXAMPLE, h01, lookups, sigOf, signPackage, signTimestamped, type TestKey } from './core-fixtures.ts';
@@ -35,6 +35,13 @@ export function sampleKeys() {
   const map = (ks: TestKey[]) => new Map(ks.map((k) => [k.keyId, k.pub]));
   const roots: TrustRoots = { keyEpoch: 1, rootKeys: map(root), packageKeys: map(pkg), policyKeys: map(pol), emergencyKey: { keyId: emergency!.keyId, key: emergency!.pub }, timestampKey: { keyId: ts!.keyId, key: ts!.pub } };
   return { root, pkg, pol, emergency: emergency!, ts: ts!, roots };
+}
+
+/** 시험 로그 앞 n개 잎으로 만든 트리 헤드(services/registry log.ts 모양), 기본 서명은 샘플 타임스탬프 키. */
+export function signedLogHead(n: number, leaves: readonly Uint8Array[], signer: TestKey = sampleKeys().ts!): Uint8Array {
+  const h = { treeSize: n, rootHash: merkleRoot(leaves.slice(0, n)).toString('hex'), timestamp: SAMPLE_NOW };
+  const sig = sign(null, Buffer.from(`SAX-tree-head-v1${canonicalJson(h)}`), signer.priv).toString('base64url');
+  return new Uint8Array(Buffer.from(JSON.stringify({ ...h, signature: { keyId: signer.keyId, alg: 'ed25519', sig } })));
 }
 
 export const SAMPLE_RATE_TABLES = {

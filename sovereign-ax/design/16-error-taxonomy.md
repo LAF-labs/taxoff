@@ -68,7 +68,7 @@
 | `policy` | `rejected_not_conservative` | 긴급 키 단독 서명 정책이 현재보다 엄격하게 보수적이지 않음(C-26, **보안 이벤트**) | — | 거부, 현재 정책 유지 |
 | `registry` | `signature_insufficient` / `hotfix_rejected` | 2-of-3 서명 부족 / 핫픽스 범위·결속·재검증 실패(B-01, B-22) | `err.registry.*` | 로드 거부 |
 | `registry` | `status_stale` | 레지스트리 status 48시간 초과(72시간이면 데몬 중지, B-22) | `err.registry.status_stale` | `auto` 실행마다 경고 |
-| `registry` | `version_jump_rejected` | 같은 `keyEpoch` 안 버전 점프 > 1000(C-26, **보안 이벤트**) | — | 거부 |
+| `registry` | `version_jump_rejected` | 같은 `keyEpoch` 안 `monotonic`이 발행 시각 상한(`issuedAt`이 2026-01-01T00:00Z에서 지난 분 수)을 넘음(C-26, **보안 이벤트**) | — | 거부 |
 | `registry` | `key_revoked` | 폐기 목록에 있는 키의 서명(C-26, **보안 이벤트**) | — | 그 서명 무시 |
 | `portal` | `blocked` / `logged_out_by_other_session` / `captcha` / `mfa_pending` / `session_expired` | 포털 상태(`blocked`는 모델 판정 또는 결정적 차단 신호 사전, C-24) | `err.portal.*` | 중단+쿨다운 / 일시정지 / human / wait / checkpoint |
 | `portal` | `unexpected_page` / `extra_auth_repeat` / `unobservable` / `unknown_screen` | 기대 경로 밖 화면, 로그인 밖 반복 추가 인증(차단 신호 보고 제외), 화면 확인 불가로 게이트·커밋 전 정지, 기대 화면 미도착 누적(ADR-025) | `err.portal.*` | handoff / 보수 모드·쿨다운 |

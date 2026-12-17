@@ -8,8 +8,9 @@ import { ISSUED_AT_MAX_SKEW_MIN } from './core/constants.ts';
 import { loadDataPackage, type DataBodyValidator, type DataLoadResult } from './core/datapkg.ts';
 import { compareSemver, loadPackage, type LoadedPackage, type LoaderContext, type RawPackage } from './core/loader.ts';
 import {
-  acceptPolicy, acceptRevoked, acceptStatus, contentBytes, countSignatures, ed25519PublicKey, effectiveStatus, epochProblem, monotonicProblem, revokedFresh,
-  statusFreshness, verifyTimestamp, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type KeyRole, type RegistryStatus, type RevokedKeys, type StatusFreshness, type TrustRoots,
+  acceptPolicy, acceptRevoked, acceptStatus, contentBytes, countSignatures, ed25519PublicKey, effectiveStatus, epochProblem, headMismatch, monotonicProblem, revokedFresh,
+  statusFreshness, verifyTimestamp, verifyTreeHead, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type KeyRole, type RegistryStatus, type RevokedKeys, type StatusFreshness,
+  type TreeHead, type TrustRoots,
 } from './core/registry.ts';
 import { decodeSxp } from './core/sxp.ts';
 import { policyFreshness, type PolicyFreshness } from './core/policy.ts';
@@ -54,7 +55,9 @@ export function trustRootsFromPin(pin: TrustPin): TrustRoots {
   return { keyEpoch: pin.keyEpoch, rootKeys, packageKeys, policyKeys, emergencyKey: { keyId: emergency![0], key: emergency![1] }, timestampKey: { keyId: timestamp![0], key: timestamp![1] } };
 }
 
-export const REGISTRY_PATHS = { revoked: '/registry/revoked_keys.json', status: '/registry/status.json', policy: '/policy/current.json', index: '/registry/stable/index.json' } as const;
+export const REGISTRY_PATHS = { revoked: '/registry/revoked_keys.json', status: '/registry/status.json', policy: '/policy/current.json', index: '/registry/stable/index.json', logHead: '/registry/log/head.json' } as const;
+/** 저장한 헤드 크기 from에서 새 헤드 크기 to까지의 일관성 증명(services/registry API.md "투명성 로그"). */
+export const consistencyPath = (from: number, to: number) => `/registry/log/proof/consistency?from=${from}&to=${to}`;
 /** `.sxp` 경로. id·version은 인덱스 검증을 통과한 값만 넣는다. */
 export const packagePath = (id: string, version: string) => `/packages/${id}@${version}.sxp`;
 
@@ -65,7 +68,7 @@ export interface RegistryResponse {
   etag?: string;
 }
 /**
- * 레지스트리 GET 하나(제품: @sax/net Egress가 레지스트리 origin 고정·리디렉션 거부·시간 상한으로 보낸다). path는 REGISTRY_PATHS 또는 packagePath만.
+ * 레지스트리 GET 하나(제품: @sax/net Egress가 레지스트리 origin 고정·리디렉션 거부·시간 상한으로 보낸다). path는 REGISTRY_PATHS·consistencyPath·packagePath만.
  * 네트워크 실패는 던진다(코드는 부르는 쪽이 registry.fetch_failed로 바꾼다).
  */
 export type RegistryFetch = (path: string, opts: { etag?: string }) => Promise<RegistryResponse>;
@@ -129,7 +132,7 @@ export interface AcceptedIndex {
 
 /**
  * 인덱스 수용(services/registry verifyIndex와 같은 규칙, API.md "인덱스", ADR-043): 모양 → keyEpoch → 내용(contentBytes = 신선도 필드를 뺀 JCS)에 패키지 키 2-of-3(폐기 반영) →
- * 타임스탬프 키 신선도 서명(폐기 반영) → 기간 ≤ 14일·미래 금지·도착 시 만료 금지 → 같은 keyEpoch 안 단조(+1000 이하, 같은 값은 같은 내용만 = 신선도 재서명).
+ * 타임스탬프 키 신선도 서명(폐기 반영) → 기간 ≤ 14일·미래 금지·도착 시 만료 금지 → 같은 keyEpoch 안 단조(발행 시각 상한 이하, 같은 값은 같은 내용만 = 신선도 재서명).
  * 핫픽스 채널은 여기서 받지 않는다(stable만).
  */
 export function acceptIndex(doc: RegistryIndex, ctx: { roots: TrustRoots; revoked: ReadonlySet<string>; current: AcceptedIndex | null; now: number }): { ok: true; accepted: AcceptedIndex; events: string[] } | { ok: false; code: string; events: string[] } {
@@ -217,6 +220,7 @@ export type SyncOutcome = 'accepted' | 'unchanged' | string;
 
 export interface SyncReport {
   revoked: SyncOutcome;
+  log: SyncOutcome;
   status: SyncOutcome;
   policy: SyncOutcome;
   index: SyncOutcome;
@@ -350,6 +354,12 @@ export function appBundleOutcomes(): Map<string, BundleOutcomes> {
   return new Map(BundleCatalog.load().list().map((b) => [b.wireId, { outcomes: b.def.outcomes.map((o) => o.name), reserved: b.def.reservedOutcomes }]));
 }
 
+const parseProof = (doc: unknown, from: number, to: number): Buffer[] | null => {
+  const p = doc as { from?: unknown; to?: unknown; proof?: unknown } | null;
+  if (!p || typeof p !== 'object' || p.from !== from || p.to !== to || !Array.isArray(p.proof) || p.proof.length > 64) return null;
+  return p.proof.every((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)) ? p.proof.map((h: string) => Buffer.from(h, 'hex')) : null;
+};
+
 const parseDoc = (b: Uint8Array | undefined): unknown => {
   if (!b || b.length === 0 || b.length > REGISTRY_DOC_MAX_BYTES) throw new RegistrySyncError('registry.response_invalid');
   try {
@@ -468,9 +478,9 @@ export class RegistrySync {
   }
 
   private async syncOnce(): Promise<SyncReport> {
-    const report: SyncReport = { revoked: 'skipped', status: 'skipped', policy: 'skipped', index: 'skipped', data: {}, revokedFresh: false, reached: false };
+    const report: SyncReport = { revoked: 'skipped', log: 'skipped', status: 'skipped', policy: 'skipped', index: 'skipped', data: {}, revokedFresh: false, reached: false };
     if (!this.o.fetch) {
-      report.revoked = report.status = report.policy = report.index = 'registry.fetch_unavailable';
+      report.revoked = report.log = report.status = report.policy = report.index = 'registry.fetch_unavailable';
       report.revokedFresh = revokedFresh(this.currentRevoked(), this.now());
       if (this.o.packages) report.installed = this.installedIds();
       return report;
@@ -480,26 +490,29 @@ export class RegistrySync {
       status: this.deferred(this.get(REGISTRY_PATHS.status, 'status')),
       policy: this.deferred(this.get(REGISTRY_PATHS.policy, 'policy')),
       index: this.deferred(this.get(REGISTRY_PATHS.index, 'index.stable')),
+      logHead: this.deferred(this.get(REGISTRY_PATHS.logHead, null)),
     };
     report.revoked = await this.step('revoked', () => this.syncRevoked(docs.revoked));
     const revoked = this.currentRevoked();
     report.revokedFresh = revokedFresh(revoked, this.now());
     const revokedIds = revoked?.keyIds ?? new Set<string>();
-    report.status = await this.step('status', () => this.syncStatus(docs.status, revokedIds, !report.revokedFresh));
-    report.policy = await this.step('policy', () => this.syncPolicy(docs.policy, revokedIds, !report.revokedFresh));
+    report.log = await this.step('log', () => this.syncLog(docs.logHead, revokedIds));
+    const hold = !report.revokedFresh || (report.log !== 'accepted' && report.log !== 'unchanged');
+    report.status = await this.step('status', () => this.syncStatus(docs.status, revokedIds, hold));
+    report.policy = await this.step('policy', () => this.syncPolicy(docs.policy, revokedIds, hold));
     report.index = await this.step('index', () => this.syncIndex(docs.index, revokedIds));
     const stored = this.currentIndex();
     const index = stored && Date.parse(stored.index.expiresAt) > this.now() ? stored.index : null;
     const unusable = stored ? 'registry.index_expired' : 'registry.index_missing';
     if (this.o.packages) {
       report.packages = {};
-      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index, revokedIds, !report.revokedFresh)) : unusable;
+      for (const id of this.o.packages.ids) report.packages[id] = index ? await this.step('package', () => this.syncPackage(id, index, revokedIds, hold)) : unusable;
     }
-    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index, revokedIds, !report.revokedFresh)) : unusable;
+    for (const sink of this.o.sinks ?? []) report.data[sink.id] = index ? await this.step('data', () => this.syncData(sink, index, revokedIds, hold)) : unusable;
     report.reached = ![report.revoked, report.status, report.policy, report.index].includes('registry.fetch_failed');
     const accepted = (r: Record<string, SyncOutcome> | undefined) => Object.values(r ?? {}).filter((v) => v === 'accepted').length;
     if (this.o.packages) report.installed = this.installedIds();
-    this.event('registry.synced', { revoked: report.revoked, status: report.status, policy: report.policy, index: report.index, packages: accepted(report.packages), data: accepted(report.data), fresh: report.revokedFresh });
+    this.event('registry.synced', { revoked: report.revoked, log: report.log, status: report.status, policy: report.policy, index: report.index, packages: accepted(report.packages), data: accepted(report.data), fresh: report.revokedFresh });
     return report;
   }
 
@@ -521,6 +534,36 @@ export class RegistrySync {
     this.o.store.set('revoked', d.accepted.list);
     if (r.etag) this.o.store.set('etag.revoked', r.etag);
     return 'accepted';
+  }
+
+  /**
+   * 로그 헤드(ADR-037 결정 4 (가)): 핀 타임스탬프 키 서명을 보고, 저장한 헤드에서 일관성 증명으로 이어지는지 본다. 이어지면 더 큰 헤드를 저장한다.
+   * 맞지 않거나 헤드를 확인하지 못하면 던지고, 이번 동기화는 새 패키지·정책·핫픽스를 보류한다(엄격하게 보수적인 정책·status는 받는다).
+   */
+  private async syncLog(doc: Deferred<DocFetch>, revoked: ReadonlySet<string>): Promise<SyncOutcome> {
+    const r = await doc();
+    if (r.notModified) throw new RegistrySyncError('registry.fetch_failed');
+    const next = verifyTreeHead(parseDoc(r.body), this.roots, revoked);
+    if (!next) throw new RegistrySyncError('registry.log_head_invalid');
+    const stored = this.o.store.get('log.head') as TreeHead | null;
+    let proof: Buffer[] | null = null;
+    if (stored && stored.treeSize !== next.treeSize) {
+      const [from, to] = stored.treeSize < next.treeSize ? [stored.treeSize, next.treeSize] : [next.treeSize, stored.treeSize];
+      proof = from === 0 ? [] : await this.consistency(from, to);
+    }
+    if (stored && headMismatch(stored, next, proof)) {
+      this.event('registry.head_mismatch', { stored: stored.treeSize, got: next.treeSize });
+      throw new RegistrySyncError('registry.head_mismatch');
+    }
+    if (stored && next.treeSize <= stored.treeSize) return 'unchanged';
+    this.o.store.set('log.head', next);
+    return 'accepted';
+  }
+
+  private async consistency(from: number, to: number): Promise<Buffer[] | null> {
+    const r = await this.get(consistencyPath(from, to), null);
+    if (r.notModified) throw new RegistrySyncError('registry.fetch_failed');
+    return parseProof(parseDoc(r.body), from, to);
   }
 
   private async syncStatus(doc: Deferred<DocFetch>, revoked: ReadonlySet<string>, hold: boolean): Promise<SyncOutcome> {
