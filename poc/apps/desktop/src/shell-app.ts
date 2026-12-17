@@ -46,7 +46,7 @@ import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
 import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
-import { dispatchShell, IPC, type ShellEvent, type ShellHandlers } from './ipc.ts';
+import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
@@ -74,7 +74,7 @@ import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
 import { PairingHost, type PairView } from './remote-pairing.ts';
 import { buildPhoneCopy } from './phone-copy.ts';
-import { ApprovalLog, PhoneGate } from './phone-gate.ts';
+import { ApprovalLog, PhoneGate, recentApprover } from './phone-gate.ts';
 import { PhoneWaker } from './phone-wake.ts';
 import { CmdLog, PhoneIssue } from './phone-issue.ts';
 import { DESKTOP_CAPS, PhoneLink, PhoneStore, type PhoneSessionHook, type PhoneView, type TokenSeal } from './phone-link.ts';
@@ -845,6 +845,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let reportSync: ReportSync | null = null;
   let screenOpenedEarly = false;
   let bankUnlocks = 0;
+  const unlockWaiters: Array<() => void> = [];
   const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean) =>
     void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
@@ -853,6 +854,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     push: (view) => {
       applySurfaces();
       send({ type: 'lock', lock: view });
+      if (!view.locked) for (const go of unlockWaiters.splice(0)) go();
     },
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
@@ -1808,19 +1810,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       : null,
     log: (n, d) => log.event(n, d),
   });
+  const approvalLog = new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json'));
+  const approvedAt = new Map<string, number>();
+  void approvalLog.lastByPhone().then((m) => {
+    for (const [pairId, at] of m) approvedAt.set(pairId, Math.max(approvedAt.get(pairId) ?? 0, at));
+  });
   const phoneGateOf = (): PhoneGate => {
     phoneGate ??= new PhoneGate({
       px: (pairId) => phoneLink?.px(pairId) ?? null,
       tracked: (id) => phoneIssue?.trackedOf(id) ?? null,
       adopt: (id) => {
-        const approver = runs.get(id)?.batch ? undefined : phoneLink?.list().filter((p) => p.approver === 'on').sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+        const approver = runs.get(id)?.batch ? undefined : recentApprover(phoneLink?.list() ?? [], approvedAt);
         return approver ? phoneIssueOf().adopt(id, approver.pairId) : null;
       },
       release: (id) => phoneIssue?.release(id),
       poke: (id) => phoneIssue?.poke(id),
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
       attached: (pairId) => phoneWaker.forget(pairId),
-      approvals: new ApprovalLog(path.join(appPaths(root ?? defaultAppRoot()).userData, 'remote-approvals.json')),
+      approvals: {
+        put: async (row) => {
+          await approvalLog.put(row);
+          approvedAt.set(row.pairId, row.at);
+        },
+      },
       log: (n, d) => log.event(n, d ?? {}),
     });
     return phoneGate;
@@ -3210,9 +3222,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     opts.crash.report('pc.renderer.error', err);
   });
 
+  const heldWhileLocked = new Map<string, Promise<unknown>>();
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
-    return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+    if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
+    const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
+    const key = JSON.stringify([req?.method, req?.params ?? null]);
+    const held = heldWhileLocked.get(key) ?? (async () => {
+      while (lockHost.locked) await new Promise<void>((go) => unlockWaiters.push(go));
+      heldWhileLocked.delete(key);
+      return dispatchShell(from, SHELL_URL, handlers, req);
+    })();
+    heldWhileLocked.set(key, held);
+    return held;
   });
 
   const startAppUpdater = async (w: UpdateWiring): Promise<UpdateHost | null> => {
@@ -3336,6 +3358,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   })();
   const rehearse = async () => {
     try {
+      if (lockHost.locked) throw new Error('locked');
       if (runs.anyActive()) throw new Error('busy');
       const find = () => cps.find((c) => c.bizNo.replace(/\D/g, '') === REHEARSAL.bizNo);
       if (!find()) {
@@ -3361,6 +3384,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const certRehearse = async (doc: CertDocDef) => {
     try {
+      if (lockHost.locked) throw new Error('locked');
       if (runs.anyActive()) throw new Error('busy');
       const d = runs.createCertDraft(doc.code, certInputsFor(doc, '', kstToday(Date.now())), { rehearsal: true });
       pushBoard();
