@@ -1,4 +1,4 @@
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import { canonicalizable } from '@sax/engine/core';
 import { Router, fail, fromB64, json, safeEqual, sha256hex, type Ctx, type Reply } from '@sax/svc-shared';
 import type { LogKind, TransparencyLog } from './log.ts';
@@ -33,6 +33,7 @@ export interface RegistryAppOpts {
   onEvent?: (e: string) => void;
   log?: TransparencyLog;
   stamper?: { keyId: string; key: KeyObject };
+  fetchFn?: typeof fetch;
 }
 
 const POLL = 'public, max-age=60';
@@ -40,6 +41,9 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 const PACKAGE_FILE = /^([a-z0-9]+(?:\.[a-z0-9_-]+)+)@(\d+\.\d+\.\d+)\.sxp$/;
 const POLICY_FILE = /^(\d{4}\.\d{2}(?:\.\d+)?)\.json$/;
+const INSTALLER_URL = /^https:\/\/[a-z0-9-]{1,63}\.public\.blob\.vercel-storage\.com\//;
+const INSTALLER_RECHECK_MS = 5 * 60_000;
+const INSTALLER_FETCH_MS = 50_000;
 
 export function registryRouter(o: RegistryAppOpts): Router {
   const r = new Router();
@@ -109,12 +113,54 @@ export function registryRouter(o: RegistryAppOpts): Router {
   });
   r.add('GET', '/releases/:channel/latest.json', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.json`, POLL, 'application/json'));
   r.add('GET', '/releases/:channel/latest.yml', (ctx) => serve(ctx, `releases/${channelOf(ctx.params.channel!)}/latest.yml`, POLL, 'text/yaml; charset=utf-8'));
-  const firstInstall = async (ext: '.zip' | '.exe'): Promise<string> => {
-    const url = (await readJson<ReleaseManifest>('releases/beta/latest.json'))?.files.find((f) => /^https:\/\/[^/]+\/.+$/.test(f.url) && f.url.toLowerCase().endsWith(ext))?.url;
-    return url ?? fail('registry.not_found');
+  const sameBytes = async (f: ReleaseManifest['files'][number]): Promise<boolean> => {
+    const res = await (o.fetchFn ?? fetch)(f.url, { redirect: 'error', signal: AbortSignal.timeout(INSTALLER_FETCH_MS) });
+    if (res.status !== 200 || !res.body) return false;
+    const h = createHash('sha512');
+    let n = 0;
+    for await (const chunk of res.body) {
+      n += chunk.byteLength;
+      if (n > f.size) return false;
+      h.update(chunk);
+    }
+    return n === f.size && h.digest('base64') === f.sha512;
+  };
+  const installerChecks = new Map<string, { at: number; same: Promise<boolean> }>();
+  const installerMatches = (f: ReleaseManifest['files'][number]): Promise<boolean> => {
+    const key = `${f.url}\u0000${f.sha512}\u0000${f.size}`;
+    const hit = installerChecks.get(key);
+    if (hit && o.now() - hit.at < INSTALLER_RECHECK_MS) return hit.same;
+    const same = sameBytes(f);
+    installerChecks.set(key, { at: o.now(), same });
+    same.catch(() => installerChecks.get(key)?.same === same && installerChecks.delete(key));
+    return same;
+  };
+  const firstInstall = async (ext: '.dmg' | '.exe'): Promise<string> => {
+    const doc = await readJson<ReleaseManifest>('releases/beta/latest.json');
+    if (!doc) fail('registry.not_found');
+    const revoked = await revokedSet();
+    try {
+      checked((v) => verifyRelease(doc, 'beta', o.trust, revoked, null, o.now(), v));
+    } catch {
+      o.onEvent?.('registry.first_install_rejected');
+      fail('registry.unavailable');
+    }
+    const file = doc.files.find((f) => INSTALLER_URL.test(f.url) && f.url.toLowerCase().endsWith(ext)) ?? fail('registry.not_found');
+    let same: boolean;
+    try {
+      same = await installerMatches(file);
+    } catch {
+      o.onEvent?.('registry.first_install_unreachable');
+      fail('registry.unavailable');
+    }
+    if (!same) {
+      o.onEvent?.('registry.first_install_mismatch');
+      fail('registry.unavailable');
+    }
+    return file.url;
   };
   const redirect = (location: string): Reply => ({ status: 302, headers: { location, 'cache-control': POLL }, raw: Buffer.alloc(0) });
-  r.add('GET', '/download/mac', async () => redirect((await firstInstall('.zip')).replace(/\.zip$/i, '.dmg')));
+  r.add('GET', '/download/mac', async () => redirect(await firstInstall('.dmg')));
   r.add('GET', '/download/windows', async () => redirect(await firstInstall('.exe')));
   r.add('GET', '/healthz', () => json(200, { ok: true }));
 

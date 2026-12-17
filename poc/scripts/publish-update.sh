@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 운영 업데이트 피드에 새 판 올리기(B6). release-mac.sh가 만든 공증 판을 설치된 앱이 받게 한다. 판마다 한 번 실행한다.
-# 순서: ⓪ 점검 → ① zip과 dmg(처음 설치, https://tax.laf-co.com/download/mac이 가리킨다)를 Vercel Blob에 공개로 올림 → ② 매니페스트(판·zip 주소·sha512) 초안에 release-1 서명(Touch ID 1번)
+# 순서: ⓪ 점검 → ① zip과 dmg(처음 설치, https://tax.laf-co.com/download/mac이 가리킨다)를 Vercel Blob에 공개로 올림 → ② 매니페스트(판·zip·dmg 주소·sha512) 초안에 release-1 서명(Touch ID 1번)
 #       --win이면 같은 커밋 같은 판의 Windows 설치본(CI windows-installer 아티팩트)도 올려 매니페스트에 싣는다(/download/windows, Windows 앱 업데이트). 0.1.53까지의 Mac 앱은 files[0]을 받으므로 zip이 먼저다.
 #       → ③ 게시 관문 PUT(운영자 토큰 1번). 기간·타임스탬프는 서버가 붙이고, 그 뒤 재서명 cron이 7일마다 다시 붙인다(사람 손 없음)
 #       → ④ 앱과 같은 코드로 확인(check-update-feed.ts: 서명·서버 도장·투명성 로그 포함 증명·zip 바이트).
@@ -47,9 +47,8 @@ const b = r.buildInfo, m = r.mac ?? {}, u = r.update ?? {};
 const bad = [];
 if (b.dirty !== false || b.testBuild !== false || b.devOnlyIncluded.length) bad.push("제품 빌드 아님(dirty·testBuild·devOnly)");
 if (b.signing !== "developer_id" || m.notarized !== true || m.spctl !== "accepted") bad.push("공증 판 아님");
-const v = { VERSION: [b.version, /^\d{1,6}\.\d{1,6}\.\d{1,6}$/], CHANNEL: [b.channel, /^(stable|beta)$/], ZIP_NAME: [u.file, /^[A-Za-z0-9._-]{1,128}\.zip$/], ZIP_SIZE: [String(u.size), /^\d{1,10}$/], ZIP_SHA512: [u.sha512, /^[A-Za-z0-9+\/]{86}==$/], DMG_NAME: [r.installer?.file, /^[A-Za-z0-9._-]{1,128}\.dmg$/], DMG_SIZE: [String(r.installer?.size), /^\d{1,10}$/] };
+const v = { VERSION: [b.version, /^\d{1,6}\.\d{1,6}\.\d{1,6}$/], CHANNEL: [b.channel, /^(stable|beta)$/], ZIP_NAME: [u.file, /^[A-Za-z0-9._-]{1,128}\.zip$/], ZIP_SIZE: [String(u.size), /^\d{1,10}$/], ZIP_SHA512: [u.sha512, /^[A-Za-z0-9+\/]{86}==$/], DMG_NAME: [r.installer?.file, /^[A-Za-z0-9._-]{1,128}\.dmg$/], DMG_SIZE: [String(r.installer?.size), /^\d{1,10}$/], DMG_SHA512: [r.installer?.sha512, /^[A-Za-z0-9+\/]{86}==$/] };
 for (const [k, [x, re]] of Object.entries(v)) if (!re.test(String(x))) bad.push(k);
-if (String(u.file).replace(/\.zip$/, ".dmg") !== r.installer?.file) bad.push("DMG_NAME(zip 이름과 확장자만 달라야 /download/mac이 찾는다)");
 if (bad.length) { console.error("멈춤: " + bad.join(", ")); process.exit(1); }
 console.log(Object.entries(v).map(([k, [x]]) => `${k}=${x}`).join("\n"));
 ' "$OUT/report.json") || exit 1
@@ -78,6 +77,9 @@ node --conditions=development scripts/gateway-serves.ts --pc "$(dirname "$OUT")/
 ZIP=$OUT/dist/$ZIP_NAME
 [ "$(stat -f %z "$ZIP")" = "$ZIP_SIZE" ] || die "zip 크기가 report.json과 다르다"
 [ "$(openssl dgst -sha512 -binary "$ZIP" | base64)" = "$ZIP_SHA512" ] || die "zip sha512가 report.json과 다르다"
+DMG=$OUT/dist/$DMG_NAME
+[ "$(stat -f %z "$DMG")" = "$DMG_SIZE" ] || die "dmg 크기가 report.json과 다르다"
+[ "$(openssl dgst -sha512 -binary "$DMG" | base64)" = "$DMG_SHA512" ] || die "dmg sha512가 report.json과 다르다"
 CUR=$(curl -fsS "$ORIGIN/releases/$CHANNEL/latest.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version)}catch{console.log("")}})' || true)
 if [ -n "$CUR" ]; then
   node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));const d=a[0]-b[0]||a[1]-b[1]||a[2]-b[2];process.exit(d>0?0:1)' "$VERSION" "$CUR" || die "운영 피드에 이미 ${CUR}가 있다. 더 높은 판만 올린다(내리기는 앞으로 가는 새 판으로)"
@@ -106,8 +108,8 @@ URL=$(grep -oE "https://[a-z0-9-]+\.public\.blob\.vercel-storage\.com/$PATHNAME"
 [ -n "$URL" ] || URL=$(vercel blob list 2>&1 | grep -oE "https://[a-z0-9-]+\.public\.blob\.vercel-storage\.com/$PATHNAME" | head -1 || true)
 DMG_URL=
 if [ -n "$URL" ]; then
-  DPUT=$(vercel blob put "$OUT/dist/$DMG_NAME" --access public --pathname "releases/$CHANNEL/$DMG_NAME" --content-type application/x-apple-diskimage --cache-control-max-age 31536000 --multipart true 2>&1 || true)
-  DMG_URL=${URL%.zip}.dmg
+  DPUT=$(vercel blob put "$DMG" --access public --pathname "releases/$CHANNEL/$DMG_NAME" --content-type application/x-apple-diskimage --cache-control-max-age 31536000 --multipart true 2>&1 || true)
+  DMG_URL=${URL%/*}/$DMG_NAME
 fi
 EXE_URL=
 if [ -n "$URL" ] && [ -n "$EXE_NAME" ]; then
@@ -131,12 +133,12 @@ say "[①] zip → $URL"
 
 # ② 매니페스트 초안(판·파일·주소·사람 서명 시각). 기간은 넣지 않는다(서버 도장)
 node -e '
-const [out, channel, version, rollout, url, size, sha512, exeUrl, exeSize, exeSha512] = process.argv.slice(1);
-const files = [{ url, sha512, size: Number(size) }];
+const [out, channel, version, rollout, url, size, sha512, dmgUrl, dmgSize, dmgSha512, exeUrl, exeSize, exeSha512] = process.argv.slice(1);
+const files = [{ url, sha512, size: Number(size) }, { url: dmgUrl, sha512: dmgSha512, size: Number(dmgSize) }];
 if (exeUrl) files.push({ url: exeUrl, sha512: exeSha512, size: Number(exeSize) });
 const doc = { channel, version, releaseDate: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"), rolloutPercent: Number(rollout), files };
 require("fs").writeFileSync(out, JSON.stringify(doc, null, 2) + "\n", { flag: "wx" });
-' "$W/latest.draft.json" "$CHANNEL" "$VERSION" "$ROLLOUT" "$URL" "$ZIP_SIZE" "$ZIP_SHA512" "$EXE_URL" "${EXE_SIZE:-}" "${EXE_SHA512:-}"
+' "$W/latest.draft.json" "$CHANNEL" "$VERSION" "$ROLLOUT" "$URL" "$ZIP_SIZE" "$ZIP_SHA512" "$DMG_URL" "$DMG_SIZE" "$DMG_SHA512" "$EXE_URL" "${EXE_SIZE:-}" "${EXE_SHA512:-}"
 CODE=$($CLI prepare --kind release "$W/latest.draft.json" | sed -n 's/^확인 코드 \([0-9a-f-]*\).*/\1/p')
 [ -n "$CODE" ] || die "확인 코드를 만들지 못했다"
 say ""
@@ -167,8 +169,16 @@ say "[③] 게시함(기간은 서버 도장, 재서명 cron이 이어 간다)"
 for i in 1 2 3 4 5 6; do
   if node --conditions=development scripts/check-update-feed.ts --channel "$CHANNEL" --expect "$VERSION" --download | tee "$W/check.txt"; then
     say "[④] 확인 끝: 설치된 앱은 다음 확인(기동·15분마다)에 ${VERSION}을 받는다. 기록 $W/check.txt"
-    [ "$CHANNEL" = beta ] && say "    처음 설치 링크: $ORIGIN/download/mac → $(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/mac")"
-    [ "$CHANNEL" = beta ] && [ -n "$EXE_URL" ] && say "    처음 설치 링크: $ORIGIN/download/windows → $(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/windows")"
+    if [ "$CHANNEL" = beta ]; then
+      GOT=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/mac" || true)
+      [ "$GOT" = "302 $DMG_URL" ] || die "처음 설치 링크 $ORIGIN/download/mac → $GOT(기대 302 $DMG_URL)"
+      say "    처음 설치 링크: $ORIGIN/download/mac → $GOT"
+      if [ -n "$EXE_URL" ]; then
+        GOT=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$ORIGIN/download/windows" || true)
+        [ "$GOT" = "302 $EXE_URL" ] || die "처음 설치 링크 $ORIGIN/download/windows → $GOT(기대 302 $EXE_URL)"
+        say "    처음 설치 링크: $ORIGIN/download/windows → $GOT"
+      fi
+    fi
     exit 0
   fi
   say "    아직 아니다. 30초 뒤 다시 본다($i/6)"
