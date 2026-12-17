@@ -132,8 +132,8 @@ function fakeSeal(o: { remember?: boolean; result?: SealResult } = {}): CodefSea
     asks: 0,
     forgets: 0,
     remembered: false,
-    async seal(p: { certId: string; publicKey: string; mode: 'ask' | 'auto' }): Promise<SealResult> {
-      assert.equal(p.publicKey, 'FAKE-PUBLIC-KEY');
+    async seal(p: { certId: string; env: string; publicKey: string; mode: 'ask' | 'auto' }): Promise<SealResult> {
+      assert.deepEqual([p.env, p.publicKey], ['sandbox', 'FAKE-PUBLIC-KEY']);
       if (o.result) return o.result;
       const used = p.mode === 'auto' && s.remembered;
       if (!used) {
@@ -717,7 +717,7 @@ describe('CODEF: 은행이 출금계좌번호를 요구하면(우리은행 개�
   it('계좌 비밀번호도 요구하면 금고 창(계좌 비밀번호 모드)에서 받아 감싸 보낸다', async () => {
     const fields: Array<string | undefined> = [];
     const base = fakeSeal();
-    const seal = { ...base, async seal(p: { certId: string; publicKey: string; mode: 'ask' | 'auto'; field?: 'account' }) { fields.push(p.field); return base.seal(p); } };
+    const seal = { ...base, async seal(p: { certId: string; env: string; publicKey: string; mode: 'ask' | 'auto'; field?: 'account' }) { fields.push(p.field); return base.seal(p); } };
     const { link } = await setup({ seal });
     mock.scenario.needWithdraw = FAKE_ACCOUNT;
     mock.scenario.needWithdrawPass = true;
@@ -730,7 +730,7 @@ describe('CODEF: 은행이 출금계좌번호를 요구하면(우리은행 개�
   it('기업 뱅킹이 되면 개인 뱅킹의 계좌번호·계좌 비밀번호를 묻지 않는다(금고 창 한 번, 2026-11-20 실기기)', async () => {
     const fields: Array<string | undefined> = [];
     const base = fakeSeal();
-    const seal = { ...base, async seal(p: { certId: string; publicKey: string; mode: 'ask' | 'auto'; field?: 'account' }) { fields.push(p.field); return base.seal(p); } };
+    const seal = { ...base, async seal(p: { certId: string; env: string; publicKey: string; mode: 'ask' | 'auto'; field?: 'account' }) { fields.push(p.field); return base.seal(p); } };
     const { link, events } = await setup({ seal });
     mock.scenario.needWithdraw = FAKE_ACCOUNT;
     mock.scenario.needWithdrawPass = true;

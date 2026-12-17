@@ -347,6 +347,9 @@ importers:
       '@sax/redaction':
         specifier: workspace:*
         version: link:../redaction
+      '@sax/vault':
+        specifier: workspace:*
+        version: link:../vault
       ajv:
         specifier: 8.20.0
         version: 8.20.0

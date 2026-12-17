@@ -19,6 +19,7 @@ export * from './keychain/human.ts';
 export * from './keychain/session.ts';
 export * from './pdf/save.ts';
 export * from './codef-seal.ts';
+export * from './codef-pin.ts';
 export * from './keychain/codef.ts';
 export * from './keychain/lockkey.ts';
 export * from './bulk/hometax-sheet.ts';
