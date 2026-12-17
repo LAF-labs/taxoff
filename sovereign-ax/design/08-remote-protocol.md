@@ -361,6 +361,12 @@ PC에 갈 수 없을 때 계정 웹에서 '기기 긴급 정지'를 누르면 �
 - `remote.minProtocolVersion`: 이 값보다 낮은 `hello.protocol`의 세션을 닫고 업데이트를 안내한다. Noise·HPKE 라이브러리 결함 시 특정 프로토콜 버전을 끈다.
 - `remote.disabledFeatures[]`: `queue`(의도 봉투), `remote_irreversible`(원격 비가역 승인), `secret_relay`(폰 비밀 전달), `captcha_relay`, `file_offer`, `query`, `pairing` 중 끌 기능의 목록.
 - 킬스위치는 기능을 **끄기만** 할 수 있다. 정책으로 꺼진 기능을 켜는 방향의 변경은 일반 정책 서명 규칙(D09 §8)을 따르고, 1인 긴급 키로는 끄는 변경만 할 수 있다.
+- 구현(2026-12-17): 엔진은 검증해 저장한 정책의 `remote` 블록을 `db.query.registry.remote`로 main에 준다(정책을 받은 적이 없으면 하한 0·끈 기능 없음). main(`remote-kill.ts`)은 폰 연결·큐 수신·새 연결 전에 이 값을 읽고, 레지스트리 동기화마다 다시 읽는다. 한 번도 읽지 못했으면 모든 폰 기능이 꺼진 것으로 보고, 다시 읽다 실패하면 마지막 값을 쓴다. 값이 바뀌면 열린 세션을 닫고 새 값으로 다시 받는다. 지금 PC에서 각 이름이 막는 것:
+  - `minProtocolVersion`: 폰 `hello.protocol`이 하한보다 낮으면 세션을 닫는다. 이 PC의 프로토콜이 하한보다 낮으면 아래 기능 전부와 라이브 연결을 끈다.
+  - `queue`: 큐 비우기와 큐 번들 올리기. `pairing`: 새 폰 연결(`pair.open`, 진행 중인 연결은 취소).
+  - `remote_irreversible`: 폰 승인 키(`Px`)를 쓰지 않는다. 승인 요청이 폰에 가지 않고 `gate.response`·`px.enroll`을 받지 않으며, 승인은 PC에서만 한다.
+  - `secret_relay`: 폰에 간편인증 정보를 묻는 `human.request`와 그 답. `file_offer`: PC→폰 문서 보내기와 `doc.want`. `query`: `phone.copy`.
+  - `captcha_relay`: 지금 PC에는 캡차를 폰으로 넘기는 길이 없다. 생기면 이 이름으로 막는다.
 
 ## 10. 감사 로그 앵커
 

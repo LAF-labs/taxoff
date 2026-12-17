@@ -3,6 +3,8 @@ import {
   softSigner, toHex, uuid4, x25519Keygen, type DesktopKeys, type PhoneKeys,
 } from '@sax/remote';
 
+import { RemoteKillSwitch } from '../apps/desktop/src/remote-kill.ts';
+
 export const RELAY = 'relay.sax.test';
 export const TEST_ACCOUNT_ID = '0b6f8f9e-3c1d-4e2a-9b7c-5d4e3f2a1b0c';
 export const DAY = 86_400_000;
@@ -118,3 +120,6 @@ export const fakeJpeg = (n: number, seed = 7): Uint8Array => {
 };
 
 export const k32 = () => b64(new Uint8Array(32).map((_, i) => i + 1));
+
+/** 서명 정책이 아무 폰 기능도 끄지 않은 PC. */
+export const openKill = (): RemoteKillSwitch => new RemoteKillSwitch(async () => ({ minProtocolVersion: 0, disabledFeatures: [] }));

@@ -3,6 +3,7 @@ import { retryingOnWindows } from '@sax/platform';
 import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
+import type { RemoteFeature } from './remote-kill.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
 
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -162,6 +163,8 @@ export interface PhoneIssuePorts {
   anyActive: () => boolean;
   retryCert?: (id: string) => Promise<unknown>;
   simpleAuth?: (id: string, op: 'request' | 'complete', d?: { provider: string; name: string; birth: string; phone: string; carrier?: string }) => Promise<unknown>;
+  /** 서명 정책 킬스위치(D08 §9.8). secret_relay가 꺼지면 폰에 간편인증 정보를 묻지도 받지도 않는다. */
+  allows?: (f: RemoteFeature) => boolean;
   get: (id: string) => RunView | undefined;
   onDraft?: (run: RunView) => void;
   held?: (run: RunView) => void;
@@ -280,7 +283,7 @@ export class PhoneIssue {
     ev.rev = ++t.rev;
     try {
       sink.send('run.event', ev);
-      if (ev.event === 'turn' && SIMPLE_ASK_TURNS.has(ev.code ?? '') && this.#o.simpleAuth) {
+      if (ev.event === 'turn' && SIMPLE_ASK_TURNS.has(ev.code ?? '') && this.#relaysHuman()) {
         t.simpleReq ??= ulid(this.#now());
         (sink.send as unknown as (ty: string, b: object) => unknown)('human.request', { runId: t.runId, stepId: 's7e', reqId: t.simpleReq, kind: 'manual', prompt: 'simple_auth', ttl: 600 });
       }
@@ -313,15 +316,19 @@ export class PhoneIssue {
     return false;
   }
 
+  #relaysHuman(): boolean {
+    return !!this.#o.simpleAuth && this.#o.allows?.('secret_relay') !== false;
+  }
+
   async human(pairId: string, sink: PhoneSink, body: { runId?: unknown; reqId?: unknown; value?: unknown }): Promise<boolean> {
     const at = [...this.#runs].find(([, x]) => x.pairId === pairId && x.runId === body?.runId && !!x.simpleReq && x.simpleReq === body?.reqId);
-    if (!at || !this.#o.simpleAuth) return (this.#log('human_unknown'), false);
+    if (!at || !this.#relaysHuman()) return (this.#log('human_unknown'), false);
     const [id, t] = at;
     const a = parseSimpleAnswer(body.value);
     const r = this.#o.get(id);
     if (a && r && r.status === 'turn' && CERT_TURN.has(r.handoff?.code ?? '')) {
       try {
-        await this.#o.simpleAuth(id, a.op, a.op === 'request' ? a.d : undefined);
+        await this.#o.simpleAuth!(id, a.op, a.op === 'request' ? a.d : undefined);
         this.#log(a.op === 'request' ? 'simple_requested' : 'simple_completed');
         return true;
       } catch {

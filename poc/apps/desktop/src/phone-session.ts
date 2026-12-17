@@ -3,6 +3,7 @@ import type { DocPush } from './doc-push.ts';
 import type { PhoneSessionHook } from './phone-link.ts';
 import type { GateSink, PhoneGate } from './phone-gate.ts';
 import type { CmdResumeBody, PhoneIssue, PhoneSink } from './phone-issue.ts';
+import type { RemoteFeature } from './remote-kill.ts';
 
 export const SESSION_CAPS: readonly string[] = Object.freeze([CAP.issue, CAP.copy, CAP.sync, CAP.issued, CAP.book, CAP.amend, CAP.docs, CAP.prefs]);
 export const APPROVE_CAPS: readonly string[] = Object.freeze([CAP.approve]);
@@ -15,6 +16,8 @@ interface PhoneSessionOptions {
     enroll: (pairId: string, body: PxEnrollBody) => Promise<PxAckBody>;
   };
   docs?: DocPush;
+  /** 서명 정책 킬스위치(D08 §9.8): query는 폰 사본, file_offer는 문서 보내기, remote_irreversible은 폰 승인. */
+  allows: (f: RemoteFeature) => boolean;
   log?: (name: string, data?: Record<string, string | number | boolean>) => void;
 }
 
@@ -42,7 +45,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
   const sinks = new WeakMap<Channel, Sink>();
   const log = o.log ?? (() => {});
   const live = new Map<string, Channel>();
-  const approves = (ch: Channel) => !!o.approve && !!caps.get(ch)?.has(CAP.approve);
+  const approves = (ch: Channel) => !!o.approve && !!caps.get(ch)?.has(CAP.approve) && o.allows('remote_irreversible');
   const sendCopy = async (pairId: string, ch: Channel, have: ReadonlySet<string>): Promise<void> => {
     const body = await o.copy(pairId, { issued: have.has(CAP.issued), issuedFrom: have.has(CAP.issuedV2), amend: have.has(CAP.amend), report: have.has(CAP.report), reportV2: have.has(CAP.reportV2), reportV3: have.has(CAP.reportV3), reportV4: have.has(CAP.reportV4), reportV5: have.has(CAP.reportV5), moneyV2: have.has(CAP.moneyV2), tel: have.has(CAP.cpTel), prefs: have.has(CAP.prefs) });
     const fit = fitPhoneCopy(body, { pairId, from: 'desktop', seq: 0xffffffff }, have.has(CAP.issuedV2));
@@ -59,7 +62,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
     const ack = await o.issue.handle(pairId, sinks.get(ch) ?? ch, body);
     const added = ack.state === 'saved' || (ack.state !== 'rejected' && isObj(body.inputs) && isObj(body.inputs.counterpart) && 'bizNo' in body.inputs.counterpart);
     const have = caps.get(ch);
-    if (added && have?.has(CAP.copy) && !ch.closed) await sendCopy(pairId, ch, have);
+    if (added && have?.has(CAP.copy) && o.allows('query') && !ch.closed) await sendCopy(pairId, ch, have);
   };
   return {
     async open(pairId, ch, peerCaps) {
@@ -70,8 +73,8 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
       sinks.set(ch, sink);
       if (have.has(CAP.issue)) o.issue.attach(pairId, sink);
       if (approves(ch)) o.approve!.gate.attach(pairId, sink);
-      if (have.has(CAP.copy)) await sendCopy(pairId, ch, have);
-      if (o.docs && have.has(CAP.docs)) void o.docs.open(ch);
+      if (have.has(CAP.copy) && o.allows('query')) await sendCopy(pairId, ch, have);
+      if (o.docs && have.has(CAP.docs) && o.allows('file_offer')) void o.docs.open(ch);
     },
     async handle(pairId, ch, env: Envelope) {
       if (env.type === 'px.enroll' || env.type === 'gate.response' || env.type === 'gate.refresh') {
@@ -93,7 +96,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
         return true;
       }
       if (env.type === 'doc.want') {
-        if (o.docs && caps.get(ch)?.has(CAP.docs)) void o.docs.want(ch, env.body as DocWantBody);
+        if (o.docs && caps.get(ch)?.has(CAP.docs) && o.allows('file_offer')) void o.docs.want(ch, env.body as DocWantBody);
         return true;
       }
       if (env.type !== 'cmd.run') return false;
@@ -115,7 +118,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
     async refreshCopy() {
       for (const [pairId, ch] of [...live]) {
         const have = caps.get(ch);
-        if (ch.closed || !have?.has(CAP.copy)) continue;
+        if (ch.closed || !have?.has(CAP.copy) || !o.allows('query')) continue;
         await sendCopy(pairId, ch, have).catch(() => log('main.phone_copy', { result: 'refresh_failed' }));
       }
     },

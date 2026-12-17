@@ -14,7 +14,7 @@ import { PhoneLink, PhoneStore, type TokenSeal } from '../apps/desktop/src/phone
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
 import { phoneSession, SESSION_CAPS } from '../apps/desktop/src/phone-session.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
-import { pairOnce, pairWorld, until } from './remote-support.ts';
+import { openKill, pairOnce, pairWorld, until } from './remote-support.ts';
 
 let dirs: string[] = [];
 afterEach(async () => {
@@ -389,13 +389,14 @@ describe('라이브 세션(phone-link + phone-session)', () => {
     const link = new PhoneLink({
       store: new PhoneStore(path.join(dir, 'remote-phones.json')),
       seal,
+      kill: openKill(),
       keys: async () => ({ noise: w.desk.keys.noise, vd: w.desk.keys.vd, qdPublic: qd.publicKey, hpkeOpen: async (r) => hpkeOpen(qd.secretKey, r.enc, r.info, r.aad, r.ct) }),
       joinMailbox: async (id, tok) => asRelayLink(await relay.joinMailbox(id, tok, 'desktop')),
       queue: () => emptyQueue() as never,
       receiver: () => phoneReceiver(async () => ({})),
       appVersion: 'test',
       capabilities: () => [CAP.receipt, ...SESSION_CAPS],
-      session: phoneSession({ issue: x.p, copy: async () => ({ asOf: Date.now(), counterparties: copyCounterparties([CP], new Map()) }) }),
+      session: phoneSession({ issue: x.p, allows: () => true, copy: async () => ({ asOf: Date.now(), counterparties: copyCounterparties([CP], new Map()) }) }),
       pollMs: { live: 60_000, idle: 60_000 },
     });
     await link.start();

@@ -91,6 +91,44 @@ describe('PhoneIssue 간편인증', () => {
   });
 });
 
+describe('PhoneIssue 간편인증과 서명 정책 킬스위치', () => {
+  it('secret_relay가 꺼지면 폰에 간편인증 정보를 묻지 않고, 이미 물은 요청의 답도 셸로 넘기지 않는다(D08 §9.8)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sa-'));
+    const runs = new Map<string, RunView>();
+    const calls: string[] = [];
+    let relay = false;
+    const base = (o: Partial<RunView>) => ({ id: 'run-1', doc: 'H-01', cert: null, status: 'preparing', createdAt: '', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo }, email: { value: '' }, amount: 1, vat: 'separate', vatGuessed: false, supply: 100_000, tax: 10_000, total: 110_000, item: '과일', itemGuessed: false, writeDate: '', auth: '', steps: [{ label: '로그인', state: 'now' }], turn: null, confirmed: false, result: null, warnings: [], ...o }) as RunView;
+    const p = new PhoneIssue({
+      counterparty: () => CP,
+      createDraft: () => (runs.set('run-1', base({ status: 'draft' })), runs.get('run-1')!),
+      prepare: async () => {},
+      anyActive: () => false,
+      get: (id) => runs.get(id),
+      cmds: new CmdLog(path.join(dir, 'c.json')),
+      simpleAuth: async (_id, op) => void calls.push(op),
+      allows: (f) => f !== 'secret_relay' || relay,
+      now: () => NOW,
+    });
+    const sink = new Sink();
+    p.attach('p', sink);
+    const ack = (await p.handle('p', sink, issueCmd(ulid(NOW), { counterpartyRef: CP.id, supply: 100_000, tax: 10_000, item: '과일', day: kstToday(NOW) }))) as CmdAckBody;
+    const turn = (code: string) => {
+      runs.set('run-1', base({ status: 'turn', handoff: { phase: 'login', afterGate: false, kind: 'login', code } }));
+      p.update(runs.get('run-1')!);
+    };
+    turn('login.simple_auth');
+    assert.ok(!sink.sent.some((x) => x.type === 'human.request'), '꺼진 동안 묻지 않는다');
+    relay = true;
+    turn('login.cert_failed');
+    turn('login.simple_auth');
+    const hr = sink.sent.find((x) => x.type === 'human.request')?.body as { reqId: string } | undefined;
+    assert.ok(hr, '켜지면 묻는다');
+    relay = false;
+    assert.equal(await p.human('p', sink, { runId: ack.runId, reqId: hr.reqId, value: 'sa1:done' }), false);
+    assert.deepEqual(calls, []);
+  });
+});
+
 class FakeHost extends EventEmitter {
   readonly calls: Array<[string, Record<string, unknown>]> = [];
   reply: Record<string, unknown> = {};
