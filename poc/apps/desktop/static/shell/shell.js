@@ -2556,7 +2556,10 @@ const SETTINGS_NAV = [
     ['account', '계정'],
     ['devices', '기기'],
   ],
-  [['general', '일반']],
+  [
+    ['notify', '알림'],
+    ['general', '일반'],
+  ],
 ];
 const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), });
@@ -2998,7 +3001,44 @@ const updateRow = () => {
     s === 'ready' ? btn('업데이트', () => void installUpdate(), 'sx-btn-primary', { 'data-act': 'update-install-settings' }) : btn(s === 'busy' ? '확인하는 중' : '확인', () => void checkUpdate(), 'sx-btn-quiet', { 'data-act': 'update-check', disabled: s === 'busy' }),
   );
 };
+const NOTIFY_ROWS = [
+  ['inbox', [
+    ['invoice', '세금계산서', '지난달처럼 이번 달도 발급할까요?'],
+    ['doc', '서류', '서류를 발급한 지 30일이 지났어요.'],
+    ['recv', '받을 돈', '기한이 지난 돈이 있어요.'],
+    ['deposit', '입금 확인', '누가 보냈는지 모르는 입금이 있어요.'],
+    ['bank', '통장', '통장 내역을 못 받고 있어요.'],
+  ]],
+  ['os', [
+    ['gate', '승인할 일', '승인이 필요해요'],
+    ['end', '발급 결과', '발급했어요'],
+  ]],
+];
+const NOTIFY_HEAD = { inbox: '알림함', os: 'PC 알림' };
+const notifyBody = () => {
+  const { off, last } = state.boot?.notify ?? { off: [], last: {} };
+  const set = async (key, on) => {
+    try {
+      state.boot.notify = (await call('notify.set', { key, on })).notify;
+    } catch (e) {
+      toast(human(e));
+    }
+    render();
+  };
+  const row = (group, [name, label, fallback]) => {
+    const key = `${group}.${name}`;
+    const on = !off.includes(key);
+    return h(
+      'div',
+      { class: 'set-item', 'data-notify-row': key },
+      h('span', { class: 'set-k opt-main' }, label, h('span', { class: 'sx-meta set-last' }, last[key] ?? fallback)),
+      h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': label, 'data-notify': key, onclick: () => void set(key, !on) }),
+    );
+  };
+  return h('div', { class: 'set-body', 'data-set-notify': '' }, setTitle('알림'), ...NOTIFY_ROWS.map(([group, rows]) => setList({}, setHead(NOTIFY_HEAD[group]), ...rows.map((r) => row(group, r)))));
+};
 const SETTINGS_BODY = {
+  notify: notifyBody,
   general: generalBody,
   biz: bizBody,
   bank: () => bankAuto.view(),
@@ -3670,6 +3710,9 @@ window.sax.onEvent((ev) => {
   } else if (ev.type === 'past') {
     if (state.boot) state.boot.past = ev.past;
     if (state.view !== 'chat') render();
+  } else if (ev.type === 'notify') {
+    if (state.boot) state.boot.notify = ev.notify;
+    if (state.view === 'settings' && state.setTab === 'notify') render();
   } else if (ev.type === 'vat-default') {
     if (state.boot) state.boot.vatDefault = ev.vat;
     if (state.view === 'settings') render();

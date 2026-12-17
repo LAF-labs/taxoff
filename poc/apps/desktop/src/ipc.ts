@@ -1,4 +1,5 @@
 import { CHAT_TEXT_MAX } from '@sax/chat-core';
+import { NOTIFY_KEYS, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import type { WebFrameMain } from 'electron';
 import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
@@ -70,6 +71,7 @@ export const SHELL_METHODS = {
   'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
+  'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
   'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
@@ -275,6 +277,7 @@ export type ShellEvent =
   | { type: 'doc'; doc: unknown }
   | { type: 'docs-reload' }
   | { type: 'vat-default'; vat: 'separate' | 'included' }
+  | { type: 'notify'; notify: NotifyPrefs }
   | { type: 'past'; past: unknown[] }
   | { type: 'board'; board: unknown }
   | { type: 'account'; account: unknown }

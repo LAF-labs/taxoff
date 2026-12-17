@@ -4,6 +4,7 @@ import { parseBizCert } from './bizcert.ts';
 import { BizVerifier, BizVerifyError } from './bizverify.ts';
 import { DocumentService } from './documents.ts';
 import { COMMANDS, READ_QUERIES } from './protocol.ts';
+import { emptyNotifyPrefs, notifyPrefs } from './notify-prefs.ts';
 import { checkIdentity, type SimpleAuthIdentity } from '@sax/platform';
 
 export { COMMANDS, READ_QUERIES };
@@ -20,6 +21,7 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
 }
 const RESUME_MAX_CHARS = 64 * 1024;
 const DOC_REFRESH_KEY = 'docs.refresh';
+const NOTIFY_KEY = 'notify.prefs';
 const BOARD_SEEN_KEY = 'board.seen';
 const BOARD_SEEN_MAX = 200;
 const DOC_REFRESH_MAX = 40;
@@ -260,6 +262,15 @@ export class DataService {
         const list = docRefreshList(p.list);
         if (!list) throw new DataError('bad_doc_refresh');
         return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(DOC_REFRESH_KEY, JSON.stringify(list));
+      }
+      case 'notify.save': {
+        const v = notifyPrefs(p.value);
+        if (!v) throw new DataError('bad_notify');
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(NOTIFY_KEY, JSON.stringify(v));
+      }
+      case 'notify.load': {
+        const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(NOTIFY_KEY) as string | undefined;
+        return (v && notifyPrefs(JSON.parse(v))) || emptyNotifyPrefs();
       }
       case 'docRefresh.load': {
         const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(DOC_REFRESH_KEY) as string | undefined;

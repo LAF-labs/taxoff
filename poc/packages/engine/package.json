@@ -22,6 +22,11 @@
       "development": "./src/bank/report.ts",
       "default": "./dist/bank/report.js"
     },
+    "./notify-prefs": {
+      "types": "./src/notify-prefs.ts",
+      "development": "./src/notify-prefs.ts",
+      "default": "./dist/notify-prefs.js"
+    },
     "./gate": {
       "types": "./src/gate.ts",
       "development": "./src/gate.ts",

@@ -663,6 +663,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-body > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
 .set-item + .set-item { border-top: 1px solid var(--line); }
 .set-k { flex: 1; min-width: 0; }
+.set-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-v { color: var(--ink-2); text-align: right; overflow-wrap: anywhere; }
 .set-item > .sx-btn-quiet { flex: none; margin-right: -10px; }
 .set-item > form { flex: 1; min-width: 0; }
