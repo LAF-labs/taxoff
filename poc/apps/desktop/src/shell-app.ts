@@ -13,7 +13,7 @@ import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type Rela
 import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
@@ -45,7 +45,7 @@ import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSan
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
-import { appHeaders, assertNoDebugSwitches, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
+import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
@@ -1702,10 +1702,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const dataRoot = root ?? defaultAppRoot();
   const accountClient = opts.remote?.cloud?.account ?? null;
+  const passOrigin = opts.remote?.cloud?.accountOrigin ?? CLOUD_ORIGIN;
+  const onPassSite = (u: string) => URL.canParse(u) && new URL(u).origin === passOrigin;
+  let passSession: Session | null = null;
   const passWindow = (url: string): PassWindow => {
-    NAV_EXEMPT_SESSIONS.add(session.fromPartition('pass'));
-    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'pass' } });
+    if (!passSession) {
+      passSession = session.fromPartition('pass');
+      hardenSession(passSession);
+      NAV_EXEMPT_SESSIONS.add(passSession);
+    }
+    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: passSession } });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    confineNavigation(w.webContents, onPassSite);
     void w.loadURL(url).catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
     const closed = new Promise<void>((r) => w.on('closed', () => r()));
     return { closed, close: () => (w.isDestroyed() ? undefined : w.close()) };
