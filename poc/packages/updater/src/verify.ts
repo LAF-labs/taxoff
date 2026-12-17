@@ -11,6 +11,9 @@ export interface TrustRoot {
   keys: Partial<Record<Role, Record<string, string>>>;
 }
 
+/** 키 세대 n의 레지스트리 경로(엔진 epochPath와 같다, ADR-037 결정 6). 세대 1은 지금 경로 그대로, 2부터는 `/registry/e{n}` 아래. */
+export const epochPath = (keyEpoch: number, path: string): string => (keyEpoch === 1 ? path : `/registry/e${keyEpoch}${path}`);
+
 /** 엔진이 수용한 폐기 목록(acceptRevoked 결과). fresh = 24시간 신선도 안(D09 §8.4). */
 export interface Revocation {
   keyIds: ReadonlySet<string>;
@@ -106,15 +109,18 @@ export interface VerifiedRelease {
   manifest: ReleaseManifest;
   releaseKeyId: string;
   rootKeyIds: string[];
+  /** 핀 타임스탬프 키가 폐기된 세대에서 루트 2-of-3만으로 받은 뿌리 변경 릴리스. 도장·투명성 로그 없이 받는다(ADR-037 결정 6). */
+  rootOnly: boolean;
 }
 
 /**
  * 릴리스 매니페스트 한 건 검증. 순서: 모양 → 폐기 목록 신선도 → 채널 → 서명(릴리스 키 1 + 뿌리 변경이면 루트 2-of-3) → 서버 타임스탬프 → 시각 → 단조 버전.
  * 서명을 시각보다 먼저 본다(위조본에 만료·미래 시각 같은 덜 무거운 코드가 붙지 않게).
+ * 뿌리 변경 릴리스는 폐기 목록이 낡아도 루트 2-of-3이 맞으면 받는다. 핀 타임스탬프 키가 폐기됐으면 도장과 issuedAt·expiresAt 없이 받는다(ADR-037 결정 6).
  */
 export function verifyRelease(input: VerifyInput): VerifiedRelease {
   const m = parseManifest(input.doc);
-  if (!input.revocation.fresh) fail('registry.revocation_stale');
+  if (!input.revocation.fresh && !m.rootChange) fail('registry.revocation_stale');
   if (m.channel !== input.channel) fail('update.channel_mismatch');
   const [releaseKeyId] = countQuorum(releaseContent(m), [m.signature], 'release', input.trust, input.revocation.keyIds, 1);
   let rootKeyIds: string[] = [];
@@ -129,19 +135,24 @@ export function verifyRelease(input: VerifyInput): VerifiedRelease {
       fail('update.root_change_unsigned');
     }
   }
-  try {
-    countQuorum(releaseStampContent(m), [m.timestamp], 'timestamp', input.trust, input.revocation.keyIds, 1);
-  } catch {
-    fail('registry.timestamp_invalid');
+  const stampKeys = Object.keys(input.trust.keys.timestamp ?? {});
+  const rootOnly = rootKeyIds.length >= LIMITS.rootQuorum && stampKeys.length > 0 && stampKeys.every((k) => input.revocation.keyIds.has(k));
+  if (Date.parse(m.releaseDate) > input.now + LIMITS.futureSkewMs) fail('registry.issued_in_future');
+  if (!rootOnly) {
+    try {
+      countQuorum(releaseStampContent(m), [m.timestamp], 'timestamp', input.trust, input.revocation.keyIds, 1);
+    } catch {
+      fail('registry.timestamp_invalid');
+    }
+    const issued = Date.parse(m.issuedAt);
+    const expires = Date.parse(m.expiresAt);
+    if (issued > input.now + LIMITS.futureSkewMs) fail('registry.issued_in_future');
+    if (expires <= issued || expires - issued > LIMITS.maxValidityMs) fail('update.validity_too_long');
+    if (expires <= input.now) fail('registry.expired');
   }
-  const issued = Date.parse(m.issuedAt);
-  const expires = Date.parse(m.expiresAt);
-  if (Date.parse(m.releaseDate) > input.now + LIMITS.futureSkewMs || issued > input.now + LIMITS.futureSkewMs) fail('registry.issued_in_future');
-  if (expires <= issued || expires - issued > LIMITS.maxValidityMs) fail('update.validity_too_long');
-  if (expires <= input.now) fail('registry.expired');
   if (input.highestSeen !== null) {
     const c = semverCmp(m.version, input.highestSeen.version);
     if (c < 0 || (c === 0 && filesDigest(m) !== input.highestSeen.filesDigest)) fail('registry.version_rollback');
   }
-  return { manifest: m, releaseKeyId: releaseKeyId!, rootKeyIds };
+  return { manifest: m, releaseKeyId: releaseKeyId!, rootKeyIds, rootOnly };
 }

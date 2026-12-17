@@ -14,6 +14,7 @@ import {
   type RawPackage,
 } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST, BundleCatalog } from '@sax/model';
+import { adminPath, epochKey, epochPath } from '../epoch.ts';
 import { leafHashOf, verifyInclusion, verifyTreeHead, type LogEntryRecord, type SignedTreeHead } from '../log.ts';
 import {
   BLOCKED_PORTALS,
@@ -341,17 +342,18 @@ export async function prepare(o: PrepareOpts): Promise<Plan> {
   if (o.minAppVersion !== undefined && !/^\d+\.\d+\.\d+$/.test(o.minAppVersion)) err('publish.min_app_version_invalid', o.minAppVersion);
   if (!o.sources.length && !o.status && !o.revoked && !o.policy) err('ceremony.usage', '패키지 폴더 또는 --status·--revoked·--policy');
 
-  const indexBytes = await o.registry.get(`/registry/${o.channel}/index.json`);
+  const at = (p: string) => epochPath(o.trust.keyEpoch, p);
+  const indexBytes = await o.registry.get(at(`/registry/${o.channel}/index.json`));
   const index = parseJson<RegistryIndex>(indexBytes, 'index');
-  const revokedStored = parseJson<RevokedKeys>(await o.registry.get('/registry/revoked_keys.json'), 'revoked_keys');
-  const statusStored = parseJson<RegistryStatus>(await o.registry.get('/registry/status.json'), 'status');
-  const policyStored = parseJson<SignedPolicy>(await o.registry.get('/policy/current.json'), 'policy');
+  const revokedStored = parseJson<RevokedKeys>(await o.registry.get(at('/registry/revoked_keys.json')), 'revoked_keys');
+  const statusStored = parseJson<RegistryStatus>(await o.registry.get(at('/registry/status.json')), 'status');
+  const policyStored = parseJson<SignedPolicy>(await o.registry.get(at('/policy/current.json')), 'policy');
   const revokedIds = new Set(revokedStored?.revoked.map((r) => r.keyId) ?? []);
   if (index && index.keyEpoch !== o.trust.keyEpoch) err('registry.key_epoch_mismatch', 'index');
 
   const srcs = order(o.sources.map((d) => readSource(o.src, d)));
   const publishedDigest = async (id: string, version: string): Promise<string | null> => {
-    const b = await o.registry.get(`/packages/${id}@${version}.sxp`);
+    const b = await o.registry.get(at(`/packages/${id}@${version}.sxp`));
     if (!b) return null;
     const d = decodeSxp(b);
     if (!d.ok || d.sxp.kind !== 'package') return err('publish.registry_doc_invalid', `${id}@${version}`);
@@ -494,9 +496,9 @@ function loadPlan(w: Work, trust: TrustRoot, trustBytes: Buffer): Plan {
   return plan;
 }
 
-async function checkBase(plan: Plan, registry: RegistryClient): Promise<RegistryIndex | null> {
+async function checkBase(plan: Plan, registry: RegistryClient, keyEpoch: number): Promise<RegistryIndex | null> {
   if (checkOrigin(plan.registry) !== registry.origin) err('publish.registry_changed', registry.origin);
-  const cur = parseJson<RegistryIndex>(await registry.get(`/registry/${plan.channel}/index.json`), 'index');
+  const cur = parseJson<RegistryIndex>(await registry.get(epochPath(keyEpoch, `/registry/${plan.channel}/index.json`)), 'index');
   const now = cur ? { monotonic: cur.monotonic, contentDigest: contentDigest(cur) } : null;
   if (JSON.stringify(now) !== JSON.stringify(plan.baseIndex)) err('publish.index_changed', '준비한 뒤 레지스트리 인덱스가 바뀌었다(prepare부터 다시)');
   return cur;
@@ -517,8 +519,9 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
   const w = o.work;
   const plan = loadPlan(w, o.trust, o.trustBytes);
   if (w.fs.exists(wp(w, W.index))) err('publish.work_exists', W.index);
-  const current = await checkBase(plan, o.registry);
-  const revokedStored = parseJson<RevokedKeys>(await o.registry.get('/registry/revoked_keys.json'), 'revoked_keys');
+  const current = await checkBase(plan, o.registry, o.trust.keyEpoch);
+  const at = (p: string) => epochPath(o.trust.keyEpoch, p);
+  const revokedStored = parseJson<RevokedKeys>(await o.registry.get(at('/registry/revoked_keys.json')), 'revoked_keys');
   const pending = plan.docs.find((d) => d.kind === 'revoked_keys');
   const revoked = new Set([...(revokedStored?.revoked.map((r) => r.keyId) ?? []), ...(pending ? wjson<RevokedKeys>(w, pending.file).revoked.map((r) => r.keyId) : [])]);
 
@@ -528,7 +531,7 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
   for (const p of plan.packages) {
     let sxp: Buffer;
     if (p.published) {
-      sxp = (await o.registry.get(`/packages/${p.name}.sxp`)) ?? err('publish.registry_changed', `${p.name} 없음`);
+      sxp = (await o.registry.get(at(`/packages/${p.name}.sxp`))) ?? err('publish.registry_changed', `${p.name} 없음`);
     } else {
       const m = wjson<Record<string, unknown>>(w, W.manifest(p.name));
       if (manifestDigest(m as unknown as Manifest) !== p.manifestDigest) err('ceremony.wrong_document', `${p.name}: 준비한 manifest가 바뀌었다`);
@@ -550,7 +553,7 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
   const replaced = (e: IndexEntry) => newIds.has(e.id) && !(staged && e.rolloutPercent === 100 && !entries.some((n) => n.id === e.id && n.version === e.version));
   const carried = o.carry === false ? [] : (current?.entries ?? []).filter((e) => !replaced(e));
   for (const e of carried) {
-    const b = (await o.registry.get(`/packages/${e.id}@${e.version}.sxp`)) ?? err('publish.registry_changed', `${e.id}@${e.version} 없음`);
+    const b = (await o.registry.get(at(`/packages/${e.id}@${e.version}.sxp`))) ?? err('publish.registry_changed', `${e.id}@${e.version} 없음`);
     verifyPackageBytes(b, e);
     verifySxp(b, e, o.trust, revoked, o.now);
   }
@@ -667,11 +670,12 @@ async function outgoing(o: VerifyOpts, stored: { revoked: RevokedKeys | null; cu
     }
   }
   const published: Outgoing['published'] = [];
-  if (revokedOut) published.push({ kind: 'revoked_keys', path: 'registry/revoked_keys.json', digest: contentDigest(revokedOut) });
-  if (policyOut) for (const path of [`policy/${policyOut.version}.json`, 'policy/current.json']) published.push({ kind: 'policy', path, digest: contentDigest(policyOut) });
-  if (statusOut) published.push({ kind: 'status', path: 'registry/status.json', digest: contentDigest(statusOut) });
-  for (const [name, b] of sxps) published.push({ kind: 'package', path: `packages/${name}.sxp`, bytes: b });
-  if (index) published.push({ kind: 'index', path: `registry/${plan.channel}/index.json`, digest: contentDigest(index) });
+  const k = (rel: string) => epochKey(o.trust.keyEpoch, rel);
+  if (revokedOut) published.push({ kind: 'revoked_keys', path: k('registry/revoked_keys.json'), digest: contentDigest(revokedOut) });
+  if (policyOut) for (const path of [k(`policy/${policyOut.version}.json`), k('policy/current.json')]) published.push({ kind: 'policy', path, digest: contentDigest(policyOut) });
+  if (statusOut) published.push({ kind: 'status', path: k('registry/status.json'), digest: contentDigest(statusOut) });
+  for (const [name, b] of sxps) published.push({ kind: 'package', path: k(`packages/${name}.sxp`), bytes: b });
+  if (index) published.push({ kind: 'index', path: k(`registry/${plan.channel}/index.json`), digest: contentDigest(index) });
   return { plan, revoked, revokedOut, policyOut, statusOut, index, sxps, published };
 }
 
@@ -680,34 +684,36 @@ export async function push(o: PushOpts): Promise<PublishRecord> {
   const plan = loadPlan(w, o.trust, o.trustBytes);
   if (w.fs.exists(wp(w, W.record))) err('publish.work_exists', W.record);
   if (!o.token || o.token.length < 16) err('publish.token_missing');
-  const current = await checkBase(plan, o.registry);
+  const current = await checkBase(plan, o.registry, o.trust.keyEpoch);
   const fresh = await logHead(o.registry, o.trust);
-  const revokedStored = parseJson<RevokedKeys>(await o.registry.get('/registry/revoked_keys.json'), 'revoked_keys');
-  const statusStored = parseJson<RegistryStatus>(await o.registry.get('/registry/status.json'), 'status');
-  const policyStored = parseJson<SignedPolicy>(await o.registry.get('/policy/current.json'), 'policy');
+  const at = (p: string) => epochPath(o.trust.keyEpoch, p);
+  const adm = (p: string) => adminPath(o.trust.keyEpoch, p);
+  const revokedStored = parseJson<RevokedKeys>(await o.registry.get(at('/registry/revoked_keys.json')), 'revoked_keys');
+  const statusStored = parseJson<RegistryStatus>(await o.registry.get(at('/registry/status.json')), 'status');
+  const policyStored = parseJson<SignedPolicy>(await o.registry.get(at('/policy/current.json')), 'policy');
   const out = await outgoing(o, { revoked: revokedStored, current });
   const before = w.fs.exists(wp(w, W.pushStarted)) ? checkHead(wjson<SignedTreeHead>(w, W.pushStarted), o.trust) : fresh;
   if (!w.fs.exists(wp(w, W.pushStarted))) wwrite(w, W.pushStarted, pretty(before));
 
   if (out.revokedOut) {
-    await putOk(o.registry, '/admin/v1/revoked-keys', out.revokedOut, o.token, 200);
+    await putOk(o.registry, adm('/revoked-keys'), out.revokedOut, o.token, 200);
     o.out(`게시 revoked_keys monotonic ${out.revokedOut.monotonic}`);
   }
   if (out.policyOut) {
-    await putOk(o.registry, '/admin/v1/policy', out.policyOut, o.token, 200);
+    await putOk(o.registry, adm('/policy'), out.policyOut, o.token, 200);
     o.out(`게시 정책 ${out.policyOut.version} monotonic ${out.policyOut.monotonic}`);
   }
   if (out.statusOut) {
-    await putOk(o.registry, '/admin/v1/status', out.statusOut, o.token, 200);
+    await putOk(o.registry, adm('/status'), out.statusOut, o.token, 200);
     o.out(`게시 status monotonic ${out.statusOut.monotonic}`);
   }
   for (const [name, b] of out.sxps) {
-    const r = await putOk(o.registry, `/admin/v1/packages/${name}.sxp`, { data: b.toString('base64') }, o.token, 201);
+    const r = await putOk(o.registry, adm(`/packages/${name}.sxp`), { data: b.toString('base64') }, o.token, 201);
     if (r.sxpDigest !== sha(b) || r.size !== b.length) err('publish.registry_mismatch', name);
     o.out(`게시 ${name}.sxp ${b.length}B`);
   }
   if (out.index) {
-    await putOk(o.registry, `/admin/v1/index/${plan.channel}`, out.index, o.token, 200);
+    await putOk(o.registry, adm(`/index/${plan.channel}`), out.index, o.token, 200);
     o.out(`게시 인덱스 ${plan.channel} monotonic ${out.index.monotonic}`);
   }
   return confirm(o, out, { before, current, revokedStored, statusStored, policyStored });
@@ -722,7 +728,7 @@ export async function verifyPublished(o: VerifyOpts): Promise<PublishRecord> {
   const plan = loadPlan(w, o.trust, o.trustBytes);
   if (w.fs.exists(wp(w, W.record))) err('publish.work_exists', W.record);
   if (checkOrigin(plan.registry) !== o.registry.origin) err('publish.registry_changed', o.registry.origin);
-  const revokedStored = parseJson<RevokedKeys>(await o.registry.get('/registry/revoked_keys.json'), 'revoked_keys');
+  const revokedStored = parseJson<RevokedKeys>(await o.registry.get(epochPath(o.trust.keyEpoch, '/registry/revoked_keys.json')), 'revoked_keys');
   const out = await outgoing(o, { revoked: revokedStored, current: null });
   const before = w.fs.exists(wp(w, W.pushStarted)) ? checkHead(wjson<SignedTreeHead>(w, W.pushStarted), o.trust) : null;
   if (!before) o.out(`  ${W.pushStarted} 없음: 이전 헤드와의 일관성 증명은 건너뛴다(항목·포함 증명은 본다)`);
@@ -763,17 +769,17 @@ async function confirm(
   }
   let indexOut: RegistryIndex | null = null;
   if (out.index) {
-    indexOut = parseJson<RegistryIndex>(got.get(`registry/${plan.channel}/index.json`)!, 'index')!;
+    indexOut = parseJson<RegistryIndex>(got.get(epochKey(o.trust.keyEpoch, `registry/${plan.channel}/index.json`))!, 'index')!;
     if (canonicalJson(indexOut.signatures) !== canonicalJson(out.index.signatures)) err('publish.readback_failed', 'index');
     verifyIndex(indexOut, plan.channel, o.trust, revoked, base.current, o.now);
   }
-  if (out.revokedOut) verifyRevoked(parseJson<RevokedKeys>(got.get('registry/revoked_keys.json')!, 'revoked_keys')!, o.trust, base.revokedStored, o.now);
+  if (out.revokedOut) verifyRevoked(parseJson<RevokedKeys>(got.get(epochKey(o.trust.keyEpoch, 'registry/revoked_keys.json'))!, 'revoked_keys')!, o.trust, base.revokedStored, o.now);
   if (out.policyOut) {
-    const cur = got.get('policy/current.json')!;
-    if (!cur.equals(got.get(`policy/${out.policyOut.version}.json`)!)) err('publish.readback_failed', 'policy {ver} ≠ current');
+    const cur = got.get(epochKey(o.trust.keyEpoch, 'policy/current.json'))!;
+    if (!cur.equals(got.get(epochKey(o.trust.keyEpoch, `policy/${out.policyOut.version}.json`))!)) err('publish.readback_failed', 'policy {ver} ≠ current');
     verifyPolicy(parseJson<SignedPolicy>(cur, 'policy')!, o.trust, revoked, base.policyStored, o.now);
   }
-  if (out.statusOut) verifyStatus(parseJson<RegistryStatus>(got.get('registry/status.json')!, 'status')!, o.trust, revoked, base.statusStored, o.now);
+  if (out.statusOut) verifyStatus(parseJson<RegistryStatus>(got.get(epochKey(o.trust.keyEpoch, 'registry/status.json'))!, 'status')!, o.trust, revoked, base.statusStored, o.now);
 
   const entries = new Map<number, LogEntryRecord | null>();
   const entryAt = async (i: number) => {

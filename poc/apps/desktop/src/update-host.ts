@@ -212,14 +212,14 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       state: file.channels[o.channel] ?? INITIAL_STATE, deviceId: file.installId, transparency, now: now(), policy: o.policy,
     });
 
-  /** 설치 직전: 받은 파일을 다시 해시하고, 그 릴리스에 서명한 키를 지금 폐기 목록으로 다시 본다. 파일이나 키가 틀리면 파일을 버린다. */
+  /** 설치 직전: 받은 파일을 다시 해시하고, 그 릴리스에 서명한 키를 지금 폐기 목록으로 다시 본다. 파일이나 키가 틀리면 파일을 버린다. 뿌리 변경 릴리스는 목록이 낡아도 루트 2-of-3으로 본다. */
   const recheck = async (p: NonNullable<typeof pending>): Promise<boolean> => {
     let code: UpdateCode | null = null;
     const v = await verifyDownloadedFile(p.path, p.want);
     if (!v.ok) code = v.code;
     else {
       const rev = await o.sources.registry().then((r) => r.revocation, () => null);
-      if (!rev?.fresh) code = 'registry.revocation_stale';
+      if (!rev || (!rev.fresh && p.release.rootKeyIds.length === 0)) code = 'registry.revocation_stale';
       else if (signedByRevoked(p.release, rev.keyIds)) code = 'registry.key_revoked';
     }
     if (code === null) return true;

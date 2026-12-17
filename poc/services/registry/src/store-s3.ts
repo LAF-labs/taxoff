@@ -8,7 +8,7 @@ const MAX_OBJECT = 24 * 1024 * 1024;
 
 /** 공개 파일의 Content-Type·Cache-Control(API.md 공개 GET 표). 공개 버킷이 이 메타데이터로 응답한다 */
 export function objectMeta(key: string): { contentType: string; cacheControl: string } {
-  if (key.startsWith('packages/')) return { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' };
+  if (/^(registry\/e[1-9][0-9]*\/)?packages\//.test(key)) return { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' };
   if (key.endsWith('.yml')) return { contentType: 'text/yaml; charset=utf-8', cacheControl: 'public, max-age=60' };
   return { contentType: 'application/json', cacheControl: 'public, max-age=60' };
 }

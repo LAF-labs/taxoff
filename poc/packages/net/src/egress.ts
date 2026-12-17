@@ -32,15 +32,17 @@ export const REGISTRY_CHANNELS = ['stable', 'beta', 'hotfix'] as const;
 export const REGISTRY_MAX_BYTES = 1024 * 1024;
 /** `.sxp` 패키지 응답 상한(엔진 SXP_MAX_BYTES·인덱스 항목 size 상한과 같다, D09 §8) */
 export const REGISTRY_PACKAGE_MAX_BYTES = 16 * 1024 * 1024;
-const PACKAGE_PATH = /^\/packages\/[a-z0-9]+(\.[a-z0-9_-]+)+@(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.sxp$/;
+/** 키 세대 2부터의 문서·패키지·릴리스 경로 앞머리(ADR-037 결정 6). 세대 1은 앞머리가 없다. 로그 경로에는 붙지 않는다. */
+const EPOCH = '(?:/registry/e(?:[2-9]|[1-9][0-9]{1,3}))?';
+const PACKAGE_PATH = new RegExp(`^${EPOCH}/packages/[a-z0-9]+(\\.[a-z0-9_-]+)+@(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.sxp$`);
 
 const DEC = '(0|[1-9][0-9]{0,14})';
 const REGISTRY_ROUTES: ReadonlyArray<{ path: RegExp; query: Readonly<Record<string, RegExp>> }> = [
-  { path: new RegExp(`^/releases/(${REGISTRY_CHANNELS.join('|')})/latest\\.json$`), query: {} },
-  { path: /^\/registry\/status\.json$/, query: {} },
-  { path: /^\/registry\/revoked_keys\.json$/, query: {} },
-  { path: /^\/policy\/current\.json$/, query: {} },
-  { path: /^\/registry\/stable\/index\.json$/, query: {} },
+  { path: new RegExp(`^${EPOCH}/releases/(${REGISTRY_CHANNELS.join('|')})/latest\\.json$`), query: {} },
+  { path: new RegExp(`^${EPOCH}/registry/status\\.json$`), query: {} },
+  { path: new RegExp(`^${EPOCH}/registry/revoked_keys\\.json$`), query: {} },
+  { path: new RegExp(`^${EPOCH}/policy/current\\.json$`), query: {} },
+  { path: new RegExp(`^${EPOCH}/registry/stable/index\\.json$`), query: {} },
   { path: PACKAGE_PATH, query: {} },
   { path: /^\/registry\/log\/head\.json$/, query: {} },
   { path: new RegExp(`^/registry/log/entries/${DEC}\\.json$`), query: {} },

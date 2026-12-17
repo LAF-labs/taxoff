@@ -108,6 +108,9 @@ export const issuedInFuture = (issuedAt: string, now: number) => Date.parse(issu
 /** 서명 대상 본문 = 신선도 필드(issuedAt·expiresAt·timestamp)와 signatures를 뺀 JCS. 정책·status·폐기 목록이 같다. */
 export const contentBytes = (o: object) => canonicalWithout(o, ['signatures', 'issuedAt', 'expiresAt', 'timestamp']);
 
+/** 키 세대 n의 레지스트리 경로(ADR-037 결정 6). 세대 1은 지금 경로 그대로, 2부터는 `/registry/e{n}` 아래 같은 경로다. 투명성 로그는 세대와 무관하다. */
+export const epochPath = (keyEpoch: number, path: string): string => (keyEpoch === 1 ? path : `/registry/e${keyEpoch}${path}`);
+
 /** 아티팩트의 keyEpoch는 앱에 핀 고정된 세대와 같아야 한다(세대 변경은 오프라인 루트 서명 + 앱 업데이트). */
 export const epochProblem = (a: { keyEpoch: number }, roots: TrustRoots) => (a.keyEpoch === roots.keyEpoch ? null : ('registry.key_epoch_mismatch' as const));
 
@@ -127,7 +130,10 @@ export type RevokedDecision = { ok: true; accepted: AcceptedRevoked } | { ok: fa
 
 export const REVOKED_MAX_VALIDITY_H = 24;
 
-/** 폐기 목록 수용. 실패하면 그 파일만 버리고 마지막 유효 목록을 유지한다(목록이 줄어드는 롤백 방지: monotonic). */
+/**
+ * 폐기 목록 수용. 실패하면 그 파일만 버리고 마지막 유효 목록을 유지한다(목록이 줄어드는 롤백 방지: monotonic).
+ * 핀 타임스탬프 키를 폐기하는 목록은 그 키의 도장 없이 루트 2-of-3만으로 받고, 그 뒤로는 신선하지 않다(ADR-037 결정 6).
+ */
 export function acceptRevoked(next: RevokedKeys, ctx: { roots: TrustRoots; current: AcceptedRevoked | null; now: number }): RevokedDecision {
   if (schemaViolations('revoked_keys', next).length || !canonicalizable(next) || new Set(next.revoked.map((r) => r.keyId)).size !== next.revoked.length) return { ok: false, code: 'registry.schema_invalid' };
   const ep = epochProblem(next, ctx.roots);
@@ -137,21 +143,24 @@ export function acceptRevoked(next: RevokedKeys, ctx: { roots: TrustRoots; curre
   const prev = ctx.current?.keyIds ?? new Set<string>();
   const nextIds = new Set(next.revoked.map((r) => r.keyId));
   if (countSignatures(content, next.signatures, ctx.roots.rootKeys, prev).valid.length < 2) return { ok: false, code: 'registry.signature_insufficient' };
-  if (!verifyTimestamp(digest, next, ctx.roots, nextIds)) return { ok: false, code: 'registry.timestamp_invalid' };
-  if (issuedInFuture(next.issuedAt, ctx.now)) return { ok: false, code: 'registry.issued_in_future' };
-  const iss = Date.parse(next.issuedAt);
-  const exp = Date.parse(next.expiresAt);
-  if (!(exp > iss) || exp - iss > REVOKED_MAX_VALIDITY_H * H) return { ok: false, code: 'registry.revoked_validity_too_long' };
-  if (exp <= ctx.now) return { ok: false, code: 'registry.expired_on_arrival' };
+  const stampless = nextIds.has(ctx.roots.timestampKey.keyId);
+  if (!stampless) {
+    if (!verifyTimestamp(digest, next, ctx.roots, nextIds)) return { ok: false, code: 'registry.timestamp_invalid' };
+    if (issuedInFuture(next.issuedAt, ctx.now)) return { ok: false, code: 'registry.issued_in_future' };
+    const iss = Date.parse(next.issuedAt);
+    const exp = Date.parse(next.expiresAt);
+    if (!(exp > iss) || exp - iss > REVOKED_MAX_VALIDITY_H * H) return { ok: false, code: 'registry.revoked_validity_too_long' };
+    if (exp <= ctx.now) return { ok: false, code: 'registry.expired_on_arrival' };
+  }
   const cur = ctx.current;
-  const vp = monotonicProblem(cur ? { ...cur.list, contentDigest: cur.contentDigest } : null, next, digest);
+  const vp = monotonicProblem(cur ? { ...cur.list, contentDigest: cur.contentDigest } : null, stampless ? { ...next, issuedAt: new Date(ctx.now).toISOString() } : next, digest);
   if (vp) return { ok: false, code: vp };
   if (cur && [...cur.keyIds].some((k) => !nextIds.has(k))) return { ok: false, code: 'registry.revoked_shrunk' };
   return { ok: true, accepted: { list: next, contentDigest: digest, keyIds: nextIds } };
 }
 
-/** 24시간 신선도를 잃으면 새 패키지·정책·핫픽스 로드를 보류한다(설치본 유지, 엄격하게 보수적인 정책·status는 통과). */
-export const revokedFresh = (r: AcceptedRevoked | null, now: number) => !!r && now < Date.parse(r.list.expiresAt);
+/** 24시간 신선도를 잃으면 새 패키지·정책·핫픽스 로드를 보류한다(설치본 유지, 엄격하게 보수적인 정책·status는 통과). 핀 타임스탬프 키가 폐기됐으면 다시는 신선하지 않다. */
+export const revokedFresh = (r: AcceptedRevoked | null, now: number, roots: Pick<TrustRoots, 'timestampKey'>) => !!r && !r.keyIds.has(roots.timestampKey.keyId) && now < Date.parse(r.list.expiresAt);
 
 export interface RegistryStatus {
   monotonic: number;

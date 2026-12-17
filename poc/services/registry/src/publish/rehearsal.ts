@@ -5,6 +5,7 @@ import path from 'node:path';
 import { canonicalWithout, type Manifest } from '@sax/engine/core';
 import { Logger } from '@sax/svc-shared';
 import { buildRegistryDeploy } from '../deploy.ts';
+import { epochKey } from '../epoch.ts';
 import { MemoryStore } from '../store.ts';
 import type { RevokedKeys, Role, TrustRoot } from '../verify.ts';
 import { signWithBackend } from '../ceremony/collect.ts';
@@ -168,15 +169,16 @@ export async function dryRun(o: DryRunOpts): Promise<DryRunReport> {
   const plan = await prepare({ ...o, work: { dir: path.join(o.work.dir, 'plan'), fs: fsys }, rehearsalSign: real.sign, rehearsalTrust: real.trust });
 
   const seed = new Map<string, Buffer>();
-  for (const k of ['registry/revoked_keys.json', 'registry/status.json', `registry/${o.channel}/index.json`, 'policy/current.json']) {
-    const b = await o.registry.get(`/${k}`);
-    if (b) seed.set(k, b);
+  const k = (rel: string) => epochKey(o.trust.keyEpoch, rel);
+  for (const key of [k('registry/revoked_keys.json'), k('registry/status.json'), k(`registry/${o.channel}/index.json`), k('policy/current.json')]) {
+    const b = await o.registry.get(`/${key}`);
+    if (b) seed.set(key, b);
   }
-  const cur = seed.get('policy/current.json');
+  const cur = seed.get(k('policy/current.json'));
   const ver = cur ? (JSON.parse(cur.toString('utf8')) as { version?: unknown }).version : undefined;
   if (typeof ver === 'string' && /^\d{4}\.\d{2}(\.\d+)?$/.test(ver)) {
-    const b = await o.registry.get(`/policy/${ver}.json`);
-    if (b) seed.set(`policy/${ver}.json`, b);
+    const b = await o.registry.get(`/${k(`policy/${ver}.json`)}`);
+    if (b) seed.set(k(`policy/${ver}.json`), b);
   }
   const eph = ephemeralTrust(o.trust);
   const local = await localRegistry(eph.trust, eph.timestampSeedHex, seed);

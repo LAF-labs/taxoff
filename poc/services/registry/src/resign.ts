@@ -1,5 +1,6 @@
 import { sign, type KeyObject } from 'node:crypto';
 import { timestampBody } from '@sax/engine/core';
+import { epochKey } from './epoch.ts';
 import type { LogKind, LoggedDoc, TransparencyLog } from './log.ts';
 import type { Store } from './store.ts';
 import {
@@ -84,6 +85,7 @@ const BASELINE_MISMATCH = 'registry.baseline_mismatch';
 
 export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   const now = d.now();
+  const k = (rel: string) => epochKey(d.trust.keyEpoch, rel);
   const due = (doc: Freshness, ttl: number) => Date.parse(doc.expiresAt) - now < ttl / 2;
 
   const restored: string[] = [];
@@ -110,7 +112,7 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
     return 'resigned';
   };
 
-  const revokedSet = async () => new Set(parse<RevokedKeys>((await base('registry/revoked_keys.json'))?.bytes)?.revoked.map((r) => r.keyId) ?? []);
+  const revokedSet = async () => new Set(parse<RevokedKeys>((await base(k('registry/revoked_keys.json')))?.bytes)?.revoked.map((r) => r.keyId) ?? []);
 
   const one = async (name: keyof typeof RESIGN_TTL, fn: () => Promise<ResignOutcome>): Promise<ResignOutcome> => {
     try {
@@ -125,7 +127,7 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   };
 
   const revoked_keys = await one('revoked_keys', async () => {
-    const key = 'registry/revoked_keys.json';
+    const key = k('registry/revoked_keys.json');
     const b = await base(key);
     const cur = parse<RevokedKeys>(b?.bytes);
     if (!cur || !b) return 'missing';
@@ -136,7 +138,7 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   });
 
   const status = await one('status', async () => {
-    const key = 'registry/status.json';
+    const key = k('registry/status.json');
     const b = await base(key);
     const cur = parse<RegistryStatus>(b?.bytes);
     if (!cur || !b) return 'missing';
@@ -147,12 +149,12 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   });
 
   const policy = await one('policy', async () => {
-    const curKey = 'policy/current.json';
+    const curKey = k('policy/current.json');
     const b = await base(curKey);
     const cur = parse<SignedPolicy>(b?.bytes);
     if (!cur || !b) return 'missing';
     if (!due(cur, RESIGN_TTL.policy)) return 'fresh';
-    const verKey = `policy/${cur.version}.json`;
+    const verKey = k(`policy/${cur.version}.json`);
     const vb = await base(verKey);
     const ver = parse<SignedPolicy>(vb?.bytes);
     if (!ver || !vb || ver.monotonic !== cur.monotonic || contentDigest(ver) !== contentDigest(cur)) return 'rejected:registry.version_rollback';
@@ -171,7 +173,7 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   const index = {} as Record<Channel, ResignOutcome>;
   for (const channel of CHANNELS) {
     index[channel] = await one('index', async () => {
-      const key = `registry/${channel}/index.json`;
+      const key = k(`registry/${channel}/index.json`);
       const b = await base(key);
       const cur = parse<RegistryIndex>(b?.bytes);
       if (!cur || !b) return 'missing';
@@ -185,7 +187,7 @@ export async function resignAll(d: ResignDeps): Promise<ResignReport> {
   const release = {} as Record<Channel, ResignOutcome>;
   for (const channel of CHANNELS) {
     release[channel] = await one('release', async () => {
-      const key = `releases/${channel}/latest.json`;
+      const key = k(`releases/${channel}/latest.json`);
       const b = await base(key);
       const cur = parse<ReleaseManifest>(b?.bytes);
       if (!cur || !b) return 'missing';

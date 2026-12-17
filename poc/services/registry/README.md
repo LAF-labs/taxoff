@@ -25,6 +25,7 @@
 | `policy/{ver}.json`·`policy/current.json` | 서명된 정책 |
 | `packages/{id}@{ver}.sxp` | 서명된 패키지 바이트(불변) |
 | `releases/{channel}/latest.json`·`latest.yml` | 서명된 릴리스 매니페스트와 거기서 만든 yml |
+| `registry/e{n}/…` | 키 세대 n(≥ 2)의 위 파일들(같은 상대 경로, ADR-037 결정 6) |
 
 D09 §1.1의 "다운로드 IP·시각·앱 버전"은 **남기지 않는다**(더 엄격). 접근 로그는 공통 모듈의 고정 필드(라우트 패턴·상태·지연)뿐이고 IP·User-Agent·쿼리를 쓰지 않는다(시험이 확인). CDN을 앞에 두면 CDN 로그 보존도 같은 기준으로 끈다(배포 설정, Phase 1 범위 밖).
 

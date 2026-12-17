@@ -11,7 +11,7 @@ import { pickInstaller, startUpdateHost, updatePolicy, UpdaterStateFile, type Up
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
 const seedKey = (byte: number) => createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, Buffer.alloc(32, byte)]), format: 'der', type: 'pkcs8' });
 const pubB64 = (byte: number) => (createPublicKey(seedKey(byte)).export({ format: 'der', type: 'spki' }) as Buffer).subarray(12).toString('base64');
-const TRUST: TrustRoot = { keyEpoch: 1, keys: { release: { 'release-1': pubB64(0x61) }, timestamp: { 'timestamp-1': pubB64(0x51) } } };
+const TRUST: TrustRoot = { keyEpoch: 1, keys: { root: { 'root-1': pubB64(0x11), 'root-2': pubB64(0x12), 'root-3': pubB64(0x13) }, release: { 'release-1': pubB64(0x61) }, timestamp: { 'timestamp-1': pubB64(0x51) } } };
 const FRESH: Revocation = { keyIds: new Set(), fresh: true };
 const NOW = Date.parse('2026-11-06T06:00:00Z');
 const DAY = 24 * 3600_000;
@@ -298,6 +298,22 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.equal(h.ready(), false);
   });
 
+  it('뿌리 변경 릴리스는 폐기 목록이 낡아도 루트 2-of-3으로 받고 설치 직전 확인도 통과한다(ADR-037 결정 6)', async () => {
+    const rc = { keyEpoch: 2, changes: ['keyEpoch'] };
+    const plain = manifest('1.2.0');
+    const base = { channel: plain.channel, version: plain.version, releaseDate: plain.releaseDate, rolloutPercent: plain.rolloutPercent, files: plain.files };
+    const signatures = [0x11, 0x12].map((seed, i) => ({ keyId: `root-${i + 1}`, alg: 'ed25519' as const, sig: sign(null, Buffer.from(jcs({ ...base, rootChange: rc }), 'utf8'), seedKey(seed)).toString('base64url') }));
+    const bridge = manifest('1.2.0', { rootChange: { ...rc, signatures } } as Partial<ReleaseManifest>);
+    const r = rig();
+    r.set({ doc: bridge, feed: feedOf(bridge), revocation: { keyIds: new Set<string>(), fresh: false } });
+    const h = startUpdateHost(r.opts);
+    assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
+    assert.equal(await h.installOnQuit(), true);
+    const p = rig();
+    p.set({ revocation: { keyIds: new Set<string>(), fresh: false } });
+    assert.deepEqual(await startUpdateHost(p.opts).check(), { result: 'hold', code: 'registry.revocation_stale', security: false }, '보통 릴리스는 그대로 보류');
+  });
+
   it('잘린 설치본은 size_mismatch(보안 이벤트 아님)', async () => {
     const r = rig();
     r.set({ bytes: INSTALLER.subarray(0, 10) });
@@ -461,7 +477,7 @@ describe('update-electron: electron-updater 어댑터', () => {
       this.runtime = runtime;
     }
   }
-  const verified = (m: ReleaseManifest): VerifiedRelease => ({ manifest: m, releaseKeyId: 'release-1', rootKeyIds: [] });
+  const verified = (m: ReleaseManifest): VerifiedRelease => ({ manifest: m, releaseKeyId: 'release-1', rootKeyIds: [], rootOnly: false });
   type Feed = { getLatestVersion(): Promise<FeedInfo>; resolveFiles(i: FeedInfo): Array<{ url: URL; info: unknown }> };
   const feedOfCall = (calls: unknown[]) => {
     const o = (calls[0] as [string, { updateProvider: new (cfg: unknown, u: unknown, r: unknown) => Feed }])[1];

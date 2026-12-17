@@ -1,5 +1,5 @@
 import type { Egress } from '@sax/net';
-import { checkReleaseLogged, type Channel, type LoggedRelease, type LogReader, type Revocation, type TrustRoot } from '@sax/updater';
+import { checkReleaseLogged, epochPath, type Channel, type LoggedRelease, type LogReader, type Revocation, type TrustRoot } from '@sax/updater';
 import type { UpdateSources } from './update-host.ts';
 
 export function egressUpdateSources(o: { egress: Pick<Egress, 'getRegistry' | 'getRegistryBytes'>; trust: TrustRoot; revocation: () => Promise<Revocation> }): UpdateSources {
@@ -16,7 +16,7 @@ export function egressUpdateSources(o: { egress: Pick<Egress, 'getRegistry' | 'g
   const cache = new Map<string, LoggedRelease>();
   return {
     async latest(channel: Channel) {
-      const r = await o.egress.getRegistryBytes(`/releases/${channel}/latest.json`);
+      const r = await o.egress.getRegistryBytes(epochPath(o.trust.keyEpoch, `/releases/${channel}/latest.json`));
       if (r.status !== 200 || !r.body) throw new Error(`update.latest_status_${r.status}`);
       return r.body;
     },

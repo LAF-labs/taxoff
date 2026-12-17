@@ -8,7 +8,7 @@ import { ISSUED_AT_MAX_SKEW_MIN } from './core/constants.ts';
 import { loadDataPackage, type DataBodyValidator, type DataLoadResult } from './core/datapkg.ts';
 import { compareSemver, loadPackage, type LoadedPackage, type LoaderContext, type RawPackage } from './core/loader.ts';
 import {
-  acceptPolicy, acceptRevoked, acceptStatus, contentBytes, countSignatures, ed25519PublicKey, effectiveStatus, epochProblem, headMismatch, monotonicProblem, revokedFresh,
+  acceptPolicy, acceptRevoked, acceptStatus, contentBytes, countSignatures, ed25519PublicKey, effectiveStatus, epochPath, epochProblem, headMismatch, monotonicProblem, revokedFresh,
   statusFreshness, verifyTimestamp, verifyTreeHead, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type KeyRole, type RegistryStatus, type RevokedKeys, type StatusFreshness,
   type TreeHead, type TrustRoots,
 } from './core/registry.ts';
@@ -55,11 +55,20 @@ export function trustRootsFromPin(pin: TrustPin): TrustRoots {
   return { keyEpoch: pin.keyEpoch, rootKeys, packageKeys, policyKeys, emergencyKey: { keyId: emergency![0], key: emergency![1] }, timestampKey: { keyId: timestamp![0], key: timestamp![1] } };
 }
 
-export const REGISTRY_PATHS = { revoked: '/registry/revoked_keys.json', status: '/registry/status.json', policy: '/policy/current.json', index: '/registry/stable/index.json', logHead: '/registry/log/head.json' } as const;
+/** 핀 세대가 keyEpoch인 앱이 받는 경로(ADR-037 결정 6). 로그 헤드는 세대와 무관하다. */
+export const registryPaths = (keyEpoch: number) =>
+  ({
+    revoked: epochPath(keyEpoch, '/registry/revoked_keys.json'),
+    status: epochPath(keyEpoch, '/registry/status.json'),
+    policy: epochPath(keyEpoch, '/policy/current.json'),
+    index: epochPath(keyEpoch, '/registry/stable/index.json'),
+    logHead: '/registry/log/head.json',
+  }) as const;
+export const REGISTRY_PATHS = registryPaths(1);
 /** 저장한 헤드 크기 from에서 새 헤드 크기 to까지의 일관성 증명(services/registry API.md "투명성 로그"). */
 export const consistencyPath = (from: number, to: number) => `/registry/log/proof/consistency?from=${from}&to=${to}`;
-/** `.sxp` 경로. id·version은 인덱스 검증을 통과한 값만 넣는다. */
-export const packagePath = (id: string, version: string) => `/packages/${id}@${version}.sxp`;
+/** `.sxp` 경로. id·version은 인덱스 검증을 통과한 값만 넣는다. 세대마다 따로 서명하므로 경로도 세대별이다. */
+export const packagePath = (id: string, version: string, keyEpoch = 1) => epochPath(keyEpoch, `/packages/${id}@${version}.sxp`);
 
 /** 받은 응답. 304는 body 없음(If-None-Match가 같다). */
 export interface RegistryResponse {
@@ -68,7 +77,7 @@ export interface RegistryResponse {
   etag?: string;
 }
 /**
- * 레지스트리 GET 하나(제품: @sax/net Egress가 레지스트리 origin 고정·리디렉션 거부·시간 상한으로 보낸다). path는 REGISTRY_PATHS·consistencyPath·packagePath만.
+ * 레지스트리 GET 하나(제품: @sax/net Egress가 레지스트리 origin 고정·리디렉션 거부·시간 상한으로 보낸다). path는 registryPaths·consistencyPath·packagePath만.
  * 네트워크 실패는 던진다(코드는 부르는 쪽이 registry.fetch_failed로 바꾼다).
  */
 export type RegistryFetch = (path: string, opts: { etag?: string }) => Promise<RegistryResponse>;
@@ -375,12 +384,14 @@ type Deferred<T> = () => Promise<T>;
 export class RegistrySync {
   private readonly o: RegistrySyncOptions;
   private readonly roots: TrustRoots;
+  private readonly paths: ReturnType<typeof registryPaths>;
   private running: Promise<SyncReport> | null = null;
   private bundleCache: ReadonlyMap<string, BundleOutcomes> | null = null;
 
   constructor(o: RegistrySyncOptions) {
     this.o = o;
     this.roots = trustRootsFromPin(o.trust);
+    this.paths = registryPaths(this.roots.keyEpoch);
     if (o.packages) for (const id of o.packages.ids) if (!PKG_ID.test(id) || id.endsWith('.hotfix')) throw new RegistrySyncError('registry.package_id_invalid');
   }
 
@@ -419,7 +430,7 @@ export class RegistrySync {
 
   revocation(): RevocationView {
     const r = this.currentRevoked();
-    return { keyIds: r ? [...r.keyIds].sort() : [], fresh: revokedFresh(r, this.now()), monotonic: r?.list.monotonic ?? null, expiresAt: r?.list.expiresAt ?? null };
+    return { keyIds: r ? [...r.keyIds].sort() : [], fresh: revokedFresh(r, this.now(), this.roots), monotonic: r?.list.monotonic ?? null, expiresAt: r?.list.expiresAt ?? null };
   }
 
   status(): StatusView {
@@ -481,20 +492,20 @@ export class RegistrySync {
     const report: SyncReport = { revoked: 'skipped', log: 'skipped', status: 'skipped', policy: 'skipped', index: 'skipped', data: {}, revokedFresh: false, reached: false };
     if (!this.o.fetch) {
       report.revoked = report.log = report.status = report.policy = report.index = 'registry.fetch_unavailable';
-      report.revokedFresh = revokedFresh(this.currentRevoked(), this.now());
+      report.revokedFresh = revokedFresh(this.currentRevoked(), this.now(), this.roots);
       if (this.o.packages) report.installed = this.installedIds();
       return report;
     }
     const docs = {
-      revoked: this.deferred(this.get(REGISTRY_PATHS.revoked, 'revoked')),
-      status: this.deferred(this.get(REGISTRY_PATHS.status, 'status')),
-      policy: this.deferred(this.get(REGISTRY_PATHS.policy, 'policy')),
-      index: this.deferred(this.get(REGISTRY_PATHS.index, 'index.stable')),
-      logHead: this.deferred(this.get(REGISTRY_PATHS.logHead, null)),
+      revoked: this.deferred(this.get(this.paths.revoked, 'revoked')),
+      status: this.deferred(this.get(this.paths.status, 'status')),
+      policy: this.deferred(this.get(this.paths.policy, 'policy')),
+      index: this.deferred(this.get(this.paths.index, 'index.stable')),
+      logHead: this.deferred(this.get(this.paths.logHead, null)),
     };
     report.revoked = await this.step('revoked', () => this.syncRevoked(docs.revoked));
     const revoked = this.currentRevoked();
-    report.revokedFresh = revokedFresh(revoked, this.now());
+    report.revokedFresh = revokedFresh(revoked, this.now(), this.roots);
     const revokedIds = revoked?.keyIds ?? new Set<string>();
     report.log = await this.step('log', () => this.syncLog(docs.logHead, revokedIds));
     const hold = !report.revokedFresh || (report.log !== 'accepted' && report.log !== 'unchanged');
@@ -611,7 +622,7 @@ export class RegistrySync {
     const installed = sink.installed();
     if (installed && entry.version === installed.version) return 'unchanged';
     if (installed && (compareSemver(entry.version, installed.version) ?? -1) < 0) return 'unchanged';
-    const res = await this.get(packagePath(entry.id, entry.version), null);
+    const res = await this.get(packagePath(entry.id, entry.version, this.roots.keyEpoch), null);
     if (res.notModified) return 'unchanged';
     const bytes = res.body;
     if (bytes.length !== entry.size || sha256Hex(bytes) !== entry.sxpDigest) throw new RegistrySyncError('registry.content_digest_mismatch');
@@ -660,7 +671,7 @@ export class RegistrySync {
   }
 
   private async fetchPackage(entry: IndexEntry): Promise<{ raw: RawPackage; bytes: Uint8Array }> {
-    const res = await this.get(packagePath(entry.id, entry.version), null);
+    const res = await this.get(packagePath(entry.id, entry.version, this.roots.keyEpoch), null);
     if (res.notModified) throw new RegistrySyncError('registry.fetch_failed');
     const bytes = res.body;
     if (bytes.length !== entry.size || sha256Hex(bytes) !== entry.sxpDigest) throw new RegistrySyncError('registry.content_digest_mismatch');
@@ -745,7 +756,7 @@ export class RegistrySync {
     if (!current || current.kind !== 'playbook') return { ok: false, code: 'package.not_loaded', events };
     const rev = this.currentRevoked();
     const revoked = rev?.keyIds ?? new Set<string>();
-    const hold = !revokedFresh(rev, this.now());
+    const hold = !revokedFresh(rev, this.now(), this.roots);
     try {
       const top = Buffer.from(current.sxp, 'base64');
       if (sha256Hex(top) !== current.sxpDigest) throw new RegistrySyncError('package.store_corrupt');
