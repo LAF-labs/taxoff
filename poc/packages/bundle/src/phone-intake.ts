@@ -22,6 +22,8 @@ const MSG_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const OCR_ENGINES = ['ios_vision', 'android_mlkit', 'none'] as const;
 const TMP_PREFIX = '.phone-tmp-';
+/** 폰 시계가 PC보다 이만큼 넘게 앞서면 폰 시각을 믿지 않는다. */
+const PHONE_CLOCK_AHEAD_MS = 5 * 60_000;
 const kstDay = (d: Date): string => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 const isObj = (v: unknown): v is Params => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -160,8 +162,11 @@ export class PhoneIntake {
     msgIdOf(p.msgId);
     const day = typeof p.day === 'string' && DAY.test(p.day) ? p.day : fail('bad_day');
     const amount = Number.isSafeInteger(p.amount) && (p.amount as number) >= 0 ? (p.amount as number) : fail('bad_amount');
-    const enteredAt = msTime(p.enteredAt, 'bad_entered_at');
+    const sent = msTime(p.enteredAt, 'bad_entered_at');
     const keepPc = p.keepPc === true;
+    const now = this.now().getTime();
+    if (day > kstDay(new Date(now + PHONE_CLOCK_AHEAD_MS))) return { applied: false };
+    const enteredAt = Date.parse(sent) > now + PHONE_CLOCK_AHEAD_MS ? new Date(now).toISOString() : sent;
     const profileId = this.profileId();
     const repo = new CashSalesRepo(this.db);
     return this.db.transaction(() => {
