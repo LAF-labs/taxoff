@@ -137,19 +137,19 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.equal(s.channels.stable.lastSuccessAt, NOW);
     assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
     assert.equal(r.calls.filter((c) => c === 'download').length, 1);
-    assert.equal(h.requestInstall(), 'installing');
+    assert.equal(await h.requestInstall(), 'installing');
     assert.equal(h.ready(), false);
     assert.deepEqual(await h.check(), { result: 'busy' });
-    assert.equal(h.requestInstall(), 'none');
-    assert.equal(h.installOnQuit(), false);
+    assert.equal(await h.requestInstall(), 'none');
+    assert.equal(await h.installOnQuit(), false);
     assert.equal(r.calls.filter((c) => c === 'install').length, 1);
   });
 
-  it('받기 전에는 눌러도 설치하지 않는다', () => {
+  it('받기 전에는 눌러도 설치하지 않는다', async () => {
     const r = rig();
     const h = startUpdateHost(r.opts);
-    assert.equal(h.requestInstall(), 'none');
-    assert.equal(h.installOnQuit(), false);
+    assert.equal(await h.requestInstall(), 'none');
+    assert.equal(await h.installOnQuit(), false);
     assert.ok(!r.calls.includes('install') && !r.calls.includes('installOnQuit'));
   });
 
@@ -157,9 +157,9 @@ describe('update-host: 배선 순서 1~5', () => {
     const r = rig();
     const h = startUpdateHost(r.opts);
     await h.check();
-    assert.equal(h.installOnQuit(), true);
-    assert.equal(h.installOnQuit(), false);
-    assert.equal(h.requestInstall(), 'none');
+    assert.equal(await h.installOnQuit(), true);
+    assert.equal(await h.installOnQuit(), false);
+    assert.equal(await h.requestInstall(), 'none');
     assert.deepEqual(r.calls.filter((c) => c.startsWith('install')), ['installOnQuit']);
     assert.deepEqual(r.logs.find(([n]) => n === 'main.update_install')?.[1], { by: 'quit' });
   });
@@ -169,15 +169,16 @@ describe('update-host: 배선 순서 1~5', () => {
     const ticks: Array<() => void> = [];
     const r = rig({ away: () => away, timers: { setInterval: (f) => (ticks.push(f), ticks.length), clearInterval: () => {} } });
     const h = startUpdateHost(r.opts);
+    const tick = async () => (ticks[1]!(), await new Promise((res) => setTimeout(res, 30)));
     assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
-    ticks[1]!();
+    await tick();
     assert.ok(!r.calls.includes('install'));
     away = true;
     r.set({ idle: { runActive: true, commitZone: false, daemonRunning: false } });
-    ticks[1]!();
+    await tick();
     assert.ok(!r.calls.includes('install'));
     r.set({ idle: { runActive: false, commitZone: false, daemonRunning: false } });
-    ticks[1]!();
+    await tick();
     assert.equal(r.calls.filter((c) => c === 'install').length, 1);
     assert.deepEqual(r.logs.find(([n]) => n === 'main.update_install')?.[1], { by: 'away' });
   });
@@ -261,10 +262,40 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.deepEqual(r.calls.filter((c) => c.startsWith('discard:')), ['discard:SovereignAX-Setup-1.2.0.exe', 'discard:SovereignAX-Setup-1.2.0.exe.blockmap']);
     assert.ok(!fs.existsSync(path.join(path.dirname(r.opts.stateFile), 'pending', 'SovereignAX-Setup-1.2.0.exe')));
     assert.equal(h.ready(), false);
-    assert.equal(h.requestInstall(), 'none');
+    assert.equal(await h.requestInstall(), 'none');
     r.set({ bytes: INSTALLER });
     assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
     assert.equal(h.ready(), true);
+  });
+
+  it('설치 직전에 받은 파일을 다시 해시한다: 받은 뒤 파일이 바뀌면 지우고 설치하지 않는다(끝낼 때도)', async () => {
+    for (const quit of [false, true]) {
+      const r = rig();
+      const h = startUpdateHost(r.opts);
+      assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
+      fs.writeFileSync(path.join(path.dirname(r.opts.stateFile), 'pending', 'SovereignAX-Setup-1.2.0.exe'), Buffer.alloc(INSTALLER.byteLength, 0x42));
+      assert.equal(quit ? await h.installOnQuit() : await h.requestInstall(), quit ? false : 'none');
+      assert.ok(!r.calls.some((c) => c.startsWith('install')));
+      assert.ok(r.calls.includes('discard:SovereignAX-Setup-1.2.0.exe'));
+      assert.deepEqual(r.logs.find(([n]) => n === 'main.update_held')?.[1], { code: 'update.digest_mismatch', security: true, at: 'install' });
+      assert.equal(h.ready(), false);
+    }
+  });
+
+  it('설치 직전에 폐기 목록으로 다시 본다: 받은 뒤 릴리스 키가 폐기되면 지우고, 목록이 오래됐으면 지우지 않고 미룬다', async () => {
+    const r = rig();
+    const h = startUpdateHost(r.opts);
+    assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
+    const keyId = 'release-1';
+    r.set({ revocation: { keyIds: new Set<string>(), fresh: false } });
+    assert.equal(await h.installOnQuit(), false);
+    assert.equal(h.ready(), true, '오래된 목록이면 파일을 남긴다');
+    assert.deepEqual(r.logs.filter(([n]) => n === 'main.update_held').at(-1)?.[1], { code: 'registry.revocation_stale', security: false, at: 'install' });
+    r.set({ revocation: { keyIds: new Set([keyId]), fresh: true } });
+    assert.equal(await h.requestInstall(), 'none');
+    assert.ok(!r.calls.some((c) => c.startsWith('install')));
+    assert.deepEqual(r.logs.filter(([n]) => n === 'main.update_held').at(-1)?.[1], { code: 'registry.key_revoked', security: true, at: 'install' });
+    assert.equal(h.ready(), false);
   });
 
   it('잘린 설치본은 size_mismatch(보안 이벤트 아님)', async () => {
@@ -280,13 +311,13 @@ describe('update-host: 배선 순서 1~5', () => {
       r.set({ idle: { runActive: false, commitZone: false, daemonRunning: false, ...busy } });
       const h = startUpdateHost(r.opts);
       assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
-      assert.equal(h.requestInstall(), 'waiting');
+      assert.equal(await h.requestInstall(), 'waiting');
       assert.ok(r.logs.some(([n]) => n === 'main.update_install_deferred'));
       assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
       assert.equal(r.calls.filter((c) => c === 'download').length, 1);
       r.set({ idle: { runActive: false, commitZone: false, daemonRunning: false } });
       assert.deepEqual(await h.check(), { result: 'downloaded', installed: true });
-      assert.equal(h.requestInstall(), 'none');
+      assert.equal(await h.requestInstall(), 'none');
       assert.equal(r.calls.filter((c) => c === 'install').length, 1);
       assert.deepEqual(r.logs.find(([n]) => n === 'main.update_install')?.[1], { by: 'user' });
     }

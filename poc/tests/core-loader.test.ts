@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, loadPackage, packageDigest, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
+import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, inEngineRange, loadPackage, packageDigest, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
 import { bundleOutcomes, digestOfRaw, h01, lookups, sigOf, signPackage, testKeys, type TestKey } from './core-fixtures.ts';
 
 const K = testKeys();
@@ -69,6 +69,22 @@ describe('1단계 서명', () => {
     const m = JSON.parse(raw.manifest.toString());
     m.domains.push('evil.example');
     assert.equal(code(load({ ...raw, manifest: Buffer.from(JSON.stringify(m)) })), 'registry.signature_insufficient');
+  });
+});
+
+describe('엔진 판 범위(engineRange)', () => {
+  it('이 엔진 판(1.0.0)이 범위 밖이거나 읽지 못하는 범위면 서명이 맞아도 loader.engine_range', () => {
+    assert.ok(load(signH01((p) => (p.manifest.engineRange = '>=1.0.0 <2.0.0'))).ok);
+    for (const r of ['>=2.0.0', '<1.0.0', '>=1.0.0 <1.0.0', '^1.0.0', '1.x', '>=1.0'])
+      assert.equal(code(load(signH01((p) => (p.manifest.engineRange = r)))), 'loader.engine_range', r);
+    assert.ok(load(signH01((p) => (p.manifest.engineRange = '<0.9.0 || >=1.0.0 <1.1.0'))).ok, '|| 는 또는');
+  });
+  it('범위 비교', () => {
+    assert.equal(inEngineRange('>=1.2.0 <2.0.0', '1.10.0'), true);
+    assert.equal(inEngineRange('>1.0.0', '1.0.0'), false);
+    assert.equal(inEngineRange('<=1.0.0', '1.0.0'), true);
+    assert.equal(inEngineRange('1.0.0', '1.0.0'), true);
+    assert.equal(inEngineRange('', '1.0.0'), false);
   });
 });
 

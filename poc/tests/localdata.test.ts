@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { FileCipher, isEncryptedFile, isValidBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService, READ_QUERIES } from '@sax/engine';
 import { Egress, EgressError } from '@sax/net';
+import { DemoEgress } from '@sax/net/demo';
 import { appPaths, defaultAppRoot, dirGuard, findReparsePoint, grantsUserFullControl, isTrustedOwner, isUserSid, parseDacl, prepareLayout, preparePrivateDir, readDacl, readOwner, windowsPowerShellEnv, windowsTool, type AclCheck, type DirGuard } from '@sax/platform';
 import { scanDir } from '@sax/vault';
 
@@ -497,6 +498,9 @@ describe('사업자 진위확인(H-05, 자기 키, 모의 서버)', () => {
     const e = new Egress();
     await assert.rejects(e.postJson('odcloud', '/api/other', {}), (err: unknown) => err instanceof EgressError && err.code === 'path_not_allowed');
     await assert.rejects(e.postJson('evil' as never, '/', {}), (err: unknown) => err instanceof EgressError && err.code === 'destination_not_allowed');
+    for (const p of ['/v1/decisions', '/v1/responses'])
+      await assert.rejects(e.postJson('openai' as never, p, {}), (err: unknown) => err instanceof EgressError && err.code === 'destination_not_allowed', '모델 공급사는 일반 송신으로 가지 않는다(toModel만)');
+    await assert.rejects(new DemoEgress().postJson('openrouter' as never, '/api/v1/chat/completions', {}), (err: unknown) => err instanceof EgressError && err.code === 'destination_not_allowed');
   });
 });
 

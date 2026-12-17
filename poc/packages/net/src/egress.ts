@@ -9,12 +9,17 @@ export interface Destination {
   paths: string[];
 }
 
+/** 일반 송신(postJson)이 가는 곳. 모델 공급사는 여기 두지 않는다(모델 입력 검사를 건너뛰는 길이 된다). */
 export const DESTINATIONS = {
   odcloud: { origin: 'https://api.odcloud.kr', paths: ['/api/nts-businessman/v1/status', '/api/nts-businessman/v1/validate'] },
-  openai: { origin: 'https://api.openai.com', paths: ['/v1/decisions', '/v1/responses'] },
 } as const satisfies Record<string, Destination>;
 
 export type DestinationName = keyof typeof DESTINATIONS;
+
+/** 모델 공급사. toModel(ModelGuard 검사와 일회 티켓)으로만 간다. */
+export const MODEL_DESTINATIONS = {
+  openai: { origin: 'https://api.openai.com', paths: ['/v1/decisions', '/v1/responses'] },
+} as const satisfies Record<string, Destination>;
 
 /**
  * 레지스트리 origin(앱 내장 상수, 팀장 결정 2026-11-06). 실물이 다른 저장소(Supabase Storage 등)에 있어도 이 origin 아래 재작성으로 두고,
@@ -141,7 +146,7 @@ export const TICKET_HEADER = 'x-sax-egress-ticket';
 const TICKET_MAX_USES = 3;
 
 interface Ticket {
-  dest: keyof typeof DESTINATIONS;
+  dest: keyof typeof MODEL_DESTINATIONS;
   path: string;
   bodyHash: string;
   uses: number;
@@ -266,7 +271,7 @@ export class Egress {
     if (!this.guard) throw new EgressError('destination_not_allowed');
     if (req.surface === 'decide') this.guard.check('decide', req.gateway, req.providerBody);
     else this.guard.check('respond', req.gateway, req.providerBody);
-    const d = DESTINATIONS[req.dest] as Destination;
+    const d = MODEL_DESTINATIONS[req.dest] as Destination;
     if (!d.paths.includes(req.path)) throw new EgressError('path_not_allowed');
     const id = randomUUID();
     this.tickets.set(id, { dest: req.dest, path: req.path, bodyHash: sha256(JSON.stringify(req.providerBody)), uses: 0 });
@@ -285,7 +290,7 @@ export class Egress {
     const t = id ? this.tickets.get(id) : undefined;
     if (!t) throw new EgressError('destination_not_allowed');
     if (this.envTampered.length) throw new EgressError('egress_env_tampered');
-    const d = DESTINATIONS[t.dest] as Destination;
+    const d = MODEL_DESTINATIONS[t.dest] as Destination;
     if (url.origin !== d.origin) throw new EgressError('destination_not_allowed');
     if (url.pathname !== t.path || url.search) throw new EgressError('path_not_allowed');
     if (typeof init.body !== 'string' || sha256(init.body) !== t.bodyHash) throw new EgressError('path_not_allowed');
@@ -306,9 +311,6 @@ export class Egress {
     }
   };
 
-  protected destinationOf(dest: string): Destination | undefined {
-    return Object.hasOwn(DESTINATIONS, dest) ? (DESTINATIONS[dest as DestinationName] as Destination) : undefined;
-  }
 
   async getRegistry(target: string): Promise<EgressResponse> {
     if (!registryTargetAllowed(target)) throw new EgressError('path_not_allowed');
@@ -484,8 +486,12 @@ export class Egress {
   }
 
   async postJson(dest: DestinationName, path: string, body: unknown, headers: Record<string, string> = {}): Promise<EgressResponse> {
-    const d = this.destinationOf(dest);
-    if (!d) throw new EgressError('destination_not_allowed');
+    if (!Object.hasOwn(DESTINATIONS, dest)) throw new EgressError('destination_not_allowed');
+    return this.post(dest, DESTINATIONS[dest], path, body, headers);
+  }
+
+  /** 표에서 고른 목적지 하나로 JSON을 보낸다. 목적지를 고르는 것은 부르는 쪽(postJson은 일반 표, 데모 모델은 ModelGuard 검사 뒤)이다. */
+  protected async post(dest: string, d: Destination, path: string, body: unknown, headers: Record<string, string>): Promise<EgressResponse> {
     if (!d.paths.includes(path)) throw new EgressError('path_not_allowed');
     if (this.envTampered.length) throw new EgressError('egress_env_tampered');
     const origin = this.opts.testOrigins?.[dest] ?? d.origin;

@@ -54,7 +54,7 @@ main(데스크톱 트랙)이 이 순서로 부른다. 모두 `app.isPackaged`일
 ## 라이브러리 선정
 
 - **electron-updater(6.8.x, ≥ 6.3.0-alpha.6)를 설치기로 쓴다.** NSIS 사용자별 설치의 교체·재시작·제거 프로그램 처리, 다운로드 재시도, Authenticode 서명 주체 DN 검사(`verifyUpdateCodeSignature`, 2차 방어)를 직접 만들지 않는다. D11 §4가 이미 이 라이브러리를 전제로 한다(CVE-2024-39698 하한).
-- **신뢰 판단은 electron-updater에 맡기지 않는다.** electron-updater는 `latest.yml`(서명 없음)을 믿는다. 우리 매니페스트는 Ed25519 서명·만료·단조 버전·채널·뿌리 변경 2-of-3을 갖고, 이 패키지가 그것을 본 뒤에만 electron-updater가 같은 값(버전·sha512)을 받는지 대조한다. 받은 파일도 설치 직전에 다시 해시한다.
+- **신뢰 판단은 electron-updater에 맡기지 않는다.** electron-updater는 `latest.yml`(서명 없음)을 믿는다. 우리 매니페스트는 Ed25519 서명·만료·단조 버전·채널·뿌리 변경 2-of-3을 갖고, 이 패키지가 그것을 본 뒤에만 electron-updater가 같은 값(버전·sha512)을 받는지 대조한다. 받은 파일도 설치 직전에 다시 해시하고, 그 사이 서명 키가 폐기됐는지 새 폐기 목록으로 다시 본다.
 - 대안 기각: Squirrel.Windows(사용자별 설치는 되지만 electron-builder 기본이 아니고 자체 RELEASES 형식이라 서명 매니페스트를 한 번 더 감싸야 한다), 직접 구현(NSIS 교체·재시작을 다시 만드는 비용, 2주 범위 밖), electron-updater 단독(N-10: 서명 없는 `latest.yml` 하나에 신뢰가 걸린다).
 
 ## D16 제안 코드(문서 트랙에 요청)

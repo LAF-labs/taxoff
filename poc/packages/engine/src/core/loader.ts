@@ -1,5 +1,5 @@
 import { canonicalJson, canonicalizable, canonicalWithout, sha256Hex } from './canon.ts';
-import { HOTFIX_MAX_VALIDITY_D } from './constants.ts';
+import { ENGINE_VERSION, HOTFIX_MAX_VALIDITY_D } from './constants.ts';
 import { applyHotfix, hotfixEligibilityViolations } from './hotfix.ts';
 import { countSignatures, epochProblem, issuedInFuture, versionProblem, type TrustRoots, type VersionMark } from './registry.ts';
 import { schemaViolations } from './schema.ts';
@@ -120,6 +120,27 @@ export function compareSemver(a: string, b: string): number | null {
   return 0;
 }
 
+const RANGE_PART = /^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/;
+/**
+ * 매니페스트 engineRange(예: ">=1.0.0 <2.0.0")에 이 엔진 판이 드는가. 공백은 그리고, `||`는 또는.
+ * 이 형식 밖의 범위(^, ~, x 등)는 읽지 않고 거부한다.
+ */
+export function inEngineRange(range: string, engine: string = ENGINE_VERSION): boolean {
+  return range.split('||').some((alt) => {
+    const parts = alt.trim().split(/\s+/).filter(Boolean);
+    return (
+      parts.length > 0 &&
+      parts.every((t) => {
+        const m = RANGE_PART.exec(t);
+        const c = m ? compareSemver(engine, m[2]!) : null;
+        if (c === null) return false;
+        const op = m![1] ?? '=';
+        return op === '>=' ? c >= 0 : op === '<=' ? c <= 0 : op === '>' ? c > 0 : op === '<' ? c < 0 : c === 0;
+      })
+    );
+  });
+}
+
 const parse = <T>(b: Uint8Array): T | undefined => {
   try {
     return JSON.parse(Buffer.from(b).toString('utf8')) as T;
@@ -143,6 +164,7 @@ export function loadPackage(raw: RawPackage, ctx: LoaderContext): LoadResult {
   const q = countSignatures(signed, manifest.signatures, ctx.roots.packageKeys, ctx.revoked);
   if (q.revoked.length) events.push('registry.key_revoked');
   if (q.valid.length < 2) return fail('registry.signature_insufficient');
+  if (!inEngineRange(manifest.engineRange)) return fail('loader.engine_range', [{ rule: 'LOADER-3', target: manifest.engineRange, message: `엔진 ${ENGINE_VERSION}이 패키지의 engineRange 밖` }]);
   const mDigest = sha256Hex(signed);
   if (ctx.hold && mDigest !== ctx.installedDigest) return fail('registry.update_held');
 

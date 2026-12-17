@@ -2126,14 +2126,20 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     send({ type: 'phones', paired: n > 0 });
   };
   let quitting = false;
+  let quitInstallTried = false;
   let backgroundNoted = false;
   const onBeforeQuit = (e?: { preventDefault?: () => void }) => {
     if (!quitting) log.event('main.quit', { active: runs.anyActive() });
     quitting = true;
-    if (typeof e?.preventDefault !== 'function' || !updater?.ready() || !updater.installOnQuit()) return;
+    if (typeof e?.preventDefault !== 'function' || !updater?.ready() || quitInstallTried) return;
+    quitInstallTried = true;
     e.preventDefault();
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.hide();
     setTimeout(() => app.exit(0), UPDATE_QUIT_GRACE_MS).unref();
+    void updater.installOnQuit().then(
+      (ok) => ok || app.quit(),
+      () => app.quit(),
+    );
   };
   app.on('before-quit', onBeforeQuit);
   app.on('will-quit', wipePlainCopies);
@@ -3415,9 +3421,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (updater.ready()) return { state: 'ready' };
       return { state: r.result === 'none' ? 'none' : 'failed' };
     },
-    'update.install': () => {
+    'update.install': async () => {
       needGesture(3_000);
-      return { result: updater?.requestInstall() ?? 'none' };
+      return { result: (await updater?.requestInstall()) ?? 'none' };
     },
     'clipboard.copy': (p) => {
       clipboard.writeText(String(p.text ?? '').slice(0, 200));
