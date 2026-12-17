@@ -38,7 +38,7 @@ describe('DocumentService.importRunArtifact(실행 산출물)', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it('전자세금계산서로 넣고(source app, 확인 필요 없음, 만료 없음) 재시작 뒤에도 목록·파일이 남는다', async () => {
+  it('전자세금계산서로 넣고(source app, 확인 필요 없음) 재시작 뒤에도 목록·파일이 남는다', async () => {
     let { db, data } = openData(dir, key);
     business(data);
     const v = await data.documents.importRunArtifact(PDF, { runId: 'run-1', docType: 'tax_invoice' });
@@ -46,7 +46,6 @@ describe('DocumentService.importRunArtifact(실행 산출물)', () => {
     assert.equal(v.displayName, '전자세금계산서');
     assert.equal(v.source, 'app');
     assert.equal(v.needsUser, false);
-    assert.equal(v.expiresOn, null);
     assert.match(v.issuedOn ?? '', /^\d{4}-\d{2}-\d{2}$/);
     const file = (await data.documents.read(v.id)).name;
     assert.match(file, /^전자세금계산서_\d{8}(_\d+)?\.pdf$/, '파일 이름은 서류명_날짜, 거래처·승인번호가 없다(V-23, 대표 11-25)');
@@ -65,7 +64,7 @@ describe('DocumentService.importRunArtifact(실행 산출물)', () => {
   it('고칠 칸이 없다(app_document), 종류·바이트·실행 id를 검사한다', async () => {
     const { db, data } = openData(dir, key);
     const v = data.documents.list()[0]!;
-    assert.throws(() => data.documents.update(v.id, { issuedOn: '2026-01-01' }, { docType: v.docType, issuedOn: v.issuedOn, expiresOn: v.expiresOn }), (e: unknown) => e instanceof ValidationError && e.code === 'app_document');
+    assert.throws(() => data.documents.update(v.id, { issuedOn: '2026-01-01' }, { docType: v.docType, issuedOn: v.issuedOn }), (e: unknown) => e instanceof ValidationError && e.code === 'app_document');
     const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: ValidationError) => e.code);
     assert.equal(await code(data.documents.importRunArtifact(PDF, { runId: 'run-2', docType: 'other' })), 'invalid_doc_type');
     assert.equal(await code(data.documents.importRunArtifact(new TextEncoder().encode('not a pdf'), { runId: 'run-2', docType: 'tax_invoice' })), 'not_pdf');
@@ -83,7 +82,7 @@ describe('VaultPdfPort.store(artifact)', () => {
       const open = t.mock.method(fs, 'open');
       const doc = await data.documents.importRunArtifact(PDF, { runId: 'cert-run', docType: 'national_tax_cert' });
       assert.deepEqual((await data.documents.read(doc.id)).bytes, PDF);
-      assert.deepEqual([doc.daysLeft, doc.expirySource, doc.needsUser], [29, 'rule', false], '납세증명서는 발급일부터 30일(추정)');
+      assert.deepEqual([doc.docType, doc.needsUser], ['national_tax_cert', false]);
       assert.equal(open.mock.calls.some(({ arguments: [file, flags] }) => file === path.join(dir, 'vault') && flags === 'r'), process.platform !== 'win32');
     } finally {
       db.close();
@@ -272,7 +271,7 @@ describe('IR 실행 + save_pdf 포트(가짜 H-01 페이지)', () => {
 describe('셸: 발급 PDF 줄과 PDF만 실패한 결과 문구', () => {
   it('보관함의 tax_invoice는 확인 칸 없는 앱 발급 세금계산서(실행 id 포함)', async () => {
     const { toShellDoc } = await import('../apps/desktop/src/shell-docs.ts');
-    const d = toShellDoc({ id: 'doc-1', displayName: '전자세금계산서', docType: 'tax_invoice', issuedOn: '2026-11-11', expiresOn: null, runId: 'run-1', source: 'app' } as never);
+    const d = toShellDoc({ id: 'doc-1', displayName: '전자세금계산서', docType: 'tax_invoice', issuedOn: '2026-11-11', runId: 'run-1', source: 'app' } as never);
     assert.deepEqual({ kind: d.kind, source: d.source, vault: d.vault, runId: d.runId }, { kind: '세금계산서', source: '앱이 발급', vault: undefined, runId: 'run-1' });
   });
 

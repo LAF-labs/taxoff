@@ -221,7 +221,7 @@ describe('레지스트리 함수(api/registry·api/registry-cron)', () => {
     assert.equal((await on.req('POST', '/api/registry-cron', { headers: { authorization: `Bearer ${CRON}` } })).status, 401);
     const r = await on.req('GET', '/api/registry-cron', { headers: { authorization: `Bearer ${CRON}` } });
     assert.equal(r.status, 500, 'status와 정책이 없으면 PC가 받을 것이 없으니 실패로 알린다');
-    assert.deepEqual(r.json, { ok: false, revoked_keys: 'missing', status: 'missing', policy: 'missing', index: NOIX, release: NOIX, head: 'resigned' });
+    assert.deepEqual(r.json, { ok: false, restored: [], revoked_keys: 'missing', status: 'missing', policy: 'missing', index: NOIX, release: NOIX, head: 'resigned' });
     on.close();
   });
 });
@@ -231,10 +231,10 @@ describe('타임스탬프 자동 재서명(폐기 목록 24시간, status·정�
     const e = await deployed();
     await publishSamples(e.put);
     const orig = { rv: await read<EngineRevoked>(e.store, 'registry/revoked_keys.json'), st: await read<EngineStatus>(e.store, 'registry/status.json'), pol: await read<Policy>(e.store, 'policy/current.json') };
-    assert.deepEqual(await e.b.resign(), { revoked_keys: 'fresh', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
+    assert.deepEqual(await e.b.resign(), { restored: [], revoked_keys: 'fresh', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
 
     setAt(e.clock, ISSUED + 13 * H);
-    assert.deepEqual(await e.b.resign(), { revoked_keys: 'resigned', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
+    assert.deepEqual(await e.b.resign(), { restored: [], revoked_keys: 'resigned', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
     const rv = await read<EngineRevoked>(e.store, 'registry/revoked_keys.json');
     assert.deepEqual(without(rv, FRESH), without(orig.rv, FRESH));
     assert.deepEqual(rv.signatures, orig.rv.signatures);
@@ -244,7 +244,7 @@ describe('타임스탬프 자동 재서명(폐기 목록 24시간, status·정�
     assert.notEqual(rv.timestamp.sig, orig.rv.timestamp.sig);
 
     setAt(e.clock, ISSUED + 26 * H);
-    assert.deepEqual(await e.b.resign(), { revoked_keys: 'resigned', status: 'resigned', policy: 'resigned', index: NOIX, release: NOIX, head: 'fresh' });
+    assert.deepEqual(await e.b.resign(), { restored: [], revoked_keys: 'resigned', status: 'resigned', policy: 'resigned', index: NOIX, release: NOIX, head: 'fresh' });
     const st = await read<EngineStatus>(e.store, 'registry/status.json');
     const pol = await read<Policy>(e.store, 'policy/current.json');
     assert.deepEqual(without(st, FRESH), without(orig.st, FRESH));
@@ -252,7 +252,7 @@ describe('타임스탬프 자동 재서명(폐기 목록 24시간, status·정�
     assert.equal(Date.parse(st.expiresAt) - Date.parse(st.issuedAt), RESIGN_TTL.status);
     assert.equal(Date.parse(pol.expiresAt) - Date.parse(pol.issuedAt), RESIGN_TTL.policy);
     assert.deepEqual(await e.store.get(`policy/${pol.version}.json`), await e.store.get('policy/current.json'));
-    assert.deepEqual(await e.b.resign(), { revoked_keys: 'fresh', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
+    assert.deepEqual(await e.b.resign(), { restored: [], revoked_keys: 'fresh', status: 'fresh', policy: 'fresh', index: NOIX, release: NOIX, head: 'fresh' });
     e.close();
     e.b.close();
   });
@@ -328,11 +328,11 @@ describe('타임스탬프 자동 재서명(폐기 목록 24시간, status·정�
     assert.ok(a1.ok, a1.ok ? '' : a1.code);
     assert.ok(acceptIndex(ix1, { roots: K.roots, revoked: new Set(), current: null, now: e.clock.now() }).ok);
     assert.equal(acceptIndex(ix0, { roots: K.roots, revoked: new Set(), current: null, now: ISSUED + 50 * H }).ok, false);
-    const tampered = Buffer.from(JSON.stringify({ ...ix1, monotonic: 2 }));
-    await e.store.put('registry/stable/index.json', tampered);
+    await e.store.put('registry/stable/index.json', Buffer.from(JSON.stringify({ ...ix1, monotonic: 2 })));
     setAt(e.clock, ISSUED + 60 * H);
-    assert.match((await e.b.resign()).index.stable, /^rejected:/);
-    assert.deepEqual(await e.store.get('registry/stable/index.json'), tampered);
+    const rr = await e.b.resign();
+    assert.deepEqual([rr.restored, rr.index.stable], [['registry/stable/index.json'], 'resigned']);
+    assert.deepEqual(without((await read<EngineIndex>(e.store, 'registry/stable/index.json')) as never, FRESH), without(ix1 as never, FRESH));
     e.close();
     e.b.close();
   });
@@ -374,45 +374,77 @@ describe('타임스탬프 자동 재서명(폐기 목록 24시간, status·정�
     e.b.close();
   });
 
-  it('내용이 바뀌는 서명은 하지 않는다: 변조된 저장본·{ver} 불일치는 거부하고 저장본을 그대로 둔다', async () => {
+  it('버킷에서 바뀐 파일은 로그 DB의 마지막 원문으로 되돌리고 그 원문에만 다시 서명한다', async () => {
     const e = await deployed();
     await publishSamples(e.put);
     const st = await read<EngineStatus>(e.store, 'registry/status.json');
-    const tampered = Buffer.from(JSON.stringify({ ...st, portalModeCeiling: { hometax: 'auto', etax: 'auto' } }));
-    await e.store.put('registry/status.json', tampered);
+    await e.store.put('registry/status.json', Buffer.from(JSON.stringify({ ...st, portalModeCeiling: { hometax: 'auto', etax: 'auto' } })));
     const pol = await read<Policy & { monotonic: number }>(e.store, 'policy/current.json');
     const verKey = `policy/${pol.version}.json`;
-    const verBytes = Buffer.from(JSON.stringify({ ...pol, monotonic: pol.monotonic - 1 }));
-    await e.store.put(verKey, verBytes);
+    await e.store.put(verKey, Buffer.from(JSON.stringify({ ...pol, monotonic: pol.monotonic - 1 })));
     setAt(e.clock, ISSUED + 26 * H);
     const r = await e.b.resign();
-    assert.match(r.status, /^rejected:/);
-    assert.equal(r.policy, 'rejected:registry.version_rollback');
-    assert.equal(r.revoked_keys, 'resigned');
-    assert.deepEqual(await e.store.get('registry/status.json'), tampered);
-    assert.deepEqual(await e.store.get(verKey), verBytes);
-    assert.ok(e.logs.some((l) => l.includes('registry.resign_rejected')));
+    assert.deepEqual([...r.restored].sort(), [verKey, 'registry/status.json'].sort());
+    assert.deepEqual([r.revoked_keys, r.status, r.policy], ['resigned', 'resigned', 'resigned']);
+    assert.deepEqual(without(await read<EngineStatus>(e.store, 'registry/status.json'), FRESH), without(st, FRESH));
+    assert.deepEqual(await e.store.get(verKey), await e.store.get('policy/current.json'));
+    assert.ok(e.logs.some((l) => l.includes('registry.bucket_restored')));
     e.close();
     e.b.close();
   });
 
-  it('로그를 쓴 사이 운영자 게시가 끼면(저장본이 바뀌면) 덮어쓰지 않고 이번 회차를 건너뛴다', async () => {
-    const inner = new MemoryStore();
-    let swap: Buffer | null = null;
-    let reads = 0;
-    const store: Store = {
-      get: async (k) => {
-        if (k === 'registry/revoked_keys.json' && swap && ++reads === 2) await inner.put(k, swap);
-        return inner.get(k);
-      },
-      put: (k, b) => inner.put(k, b),
-    };
-    const e = await deployed(store);
+  it('버킷에 옛 유효 문서를 되돌려 놓아도 관문은 옛 문서를 받지 않고, cron은 새 도장 대신 마지막 게시본을 되돌린다', async () => {
+    const e = await deployed();
     await publishSamples(e.put);
-    swap = Buffer.from('{"operator":"published"}');
+    const old = (await e.store.get('registry/status.json'))!;
+    assert.equal((await e.put('/admin/v1/status', sampleDoc('registry/status-emergency.json'))).status, 200);
+    const cur = await read<EngineStatus>(e.store, 'registry/status.json');
+    await e.store.put('registry/status.json', old);
+    assert.equal((await e.put('/admin/v1/status', JSON.parse(old.toString('utf8')))).json.error, 'registry.version_rollback');
+    setAt(e.clock, ISSUED + 26 * H);
+    const r = await e.b.resign();
+    assert.deepEqual([r.restored, r.status], [['registry/status.json'], 'resigned']);
+    const st = await read<EngineStatus>(e.store, 'registry/status.json');
+    assert.equal(st.monotonic, cur.monotonic);
+    assert.deepEqual(without(st, FRESH), without(cur, FRESH));
+    e.close();
+    e.b.close();
+  });
+
+  it('기준선 원문이 아직 없는 경로(이 표 전에 올린 것)는 버킷 파일이 그 경로의 마지막 로그 줄과 같을 때만 받고, 다르면 거부하고 알린다', async () => {
+    const e = await deployed();
+    await publishSamples(e.put);
+    const old = (await e.store.get('registry/status.json'))!;
+    assert.equal((await e.put('/admin/v1/status', sampleDoc('registry/status-emergency.json'))).status, 200);
+    await e.b.db.run('DELETE FROM log_docs');
+    await e.store.put('registry/status.json', old);
+    setAt(e.clock, ISSUED + 26 * H);
+    const r = await e.b.resign();
+    assert.deepEqual([r.restored, r.revoked_keys, r.status, r.policy], [[], 'resigned', 'rejected:registry.baseline_mismatch', 'resigned']);
+    assert.deepEqual(await e.store.get('registry/status.json'), old);
+    assert.ok(e.logs.some((l) => l.includes('registry.baseline_mismatch')));
+    assert.equal((await e.put('/admin/v1/status', sampleDoc('registry/status-emergency.json'))).status, 200);
+    assert.deepEqual(await e.b.resign().then((x) => [x.restored, x.status]), [[], 'resigned']);
+    e.close();
+    e.b.close();
+  });
+
+  it('cron이 기준선을 읽은 사이 운영자 게시가 끼면 덮어쓰지 않고 이번 회차를 건너뛴다', async () => {
+    const e = await deployed();
+    await publishSamples(e.put);
+    const appendDoc = e.b.log.appendDoc.bind(e.b.log);
+    let raced = false;
+    e.b.log.appendDoc = async (kind, path, text, after) => {
+      if (after !== undefined && !raced) {
+        raced = true;
+        assert.equal((await e.put('/admin/v1/revoked-keys', sampleDoc('registry/revoked_keys.json'))).status, 200);
+      }
+      return appendDoc(kind, path, text, after);
+    };
+    const published = await e.store.get('registry/revoked_keys.json');
     setAt(e.clock, ISSUED + 13 * H);
     assert.equal((await e.b.resign()).revoked_keys, 'changed');
-    assert.deepEqual(await inner.get('registry/revoked_keys.json'), swap);
+    assert.deepEqual(await e.store.get('registry/revoked_keys.json'), published);
     e.close();
     e.b.close();
   });

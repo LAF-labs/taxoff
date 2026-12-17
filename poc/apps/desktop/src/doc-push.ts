@@ -20,7 +20,6 @@ export function docListItems(rows: readonly DocPhoneRow[]): DocListItem[] {
       name: clip(r.name.trim() || '서류', 80),
       docType: r.docType,
       ...(r.issuedOn && DAY.test(r.issuedOn) ? { issuedOn: r.issuedOn } : {}),
-      ...(r.expiresOn && DAY.test(r.expiresOn) ? { expiresOn: r.expiresOn } : {}),
       bytes: r.bytes,
       sha256: r.sha256,
     }));

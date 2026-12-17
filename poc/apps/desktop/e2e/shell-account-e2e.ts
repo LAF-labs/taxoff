@@ -81,7 +81,8 @@ async function main() {
   app.setPath('userData', appPaths(ROOT).userData);
   const acct = fakeAccount();
   let who = OWNER;
-  acct.client.redeemPass = async () => (acct.calls.push('redeem'), { session: 'sxs1.fake', accountId: who, created: who === OWNER });
+  let passGate: Promise<void> | null = null;
+  acct.client.redeemPass = async () => (await passGate, acct.calls.push('redeem'), { session: 'sxs1.fake', accountId: who, created: who === OWNER });
   const front = await serveAccount(acct.client);
   const egress = new Egress({ cloudDevLocal: true });
   const keys = softKeys();
@@ -103,7 +104,20 @@ async function main() {
   await sleep(3_100);
   check('PASS는 실제 입력 뒤에만', (await callErr('account.pass', {})) === 'gesture_required');
 
+  let openGate!: () => void;
+  passGate = new Promise((r) => (openGate = r));
   await press('[data-act=account-pass]');
+  const passWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(`${front.origin}/v1/pass/page/`));
+  check('PASS 창이 계정 서버 주소로 뜬다', await until('pass window', async () => !!passWin()));
+  const pw = passWin()!;
+  check('PASS 창은 위치·알림 같은 권한을 받지 못한다', (await pw.webContents.executeJavaScript(`Promise.all(['geolocation', 'notifications'].map((name) => navigator.permissions.query({ name }).then((r) => r.state)))`)).join() === 'denied,denied');
+  await pw.webContents.executeJavaScript(`location.href = 'https://example.com/'`);
+  await sleep(800);
+  check('PASS 창은 다른 사이트로 넘어가지 않는다', pw.webContents.getURL().startsWith(`${front.origin}/v1/pass/page/`), pw.webContents.getURL());
+  await pw.webContents.executeJavaScript(`location.href = '${front.origin}/v1/pass/page/next'`);
+  check('같은 계정 서버 안에서는 넘어간다', await until('same-site nav', async () => pw.webContents.getURL() === `${front.origin}/v1/pass/page/next`), pw.webContents.getURL());
+  openGate();
+  passGate = null;
   check('[동의하고 본인 확인] → PIN 만들기 화면', await until('pin', async () => (await acctScreen()) === 'pin', 20_000), await js(`document.querySelector('#modal .acct-err')?.textContent ?? document.querySelector('#toast')?.textContent`));
   check('[동의하고 본인 확인]이 약관·AI 동의를 남기고 사업자번호 단계로 간다', (await js<string | null>(`document.querySelector('section.onb')?.dataset.onboarding ?? null`)) === 'welcome');
   check('PASS 확인은 제품 클라이언트와 Egress 허용 목록을 지났다', front.hits.includes('POST /v1/pass/start') && egress.audit.some((x) => x.path === 'pass.redeem' && x.status === 200), front.hits);

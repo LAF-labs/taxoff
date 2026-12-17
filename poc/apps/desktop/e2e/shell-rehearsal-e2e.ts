@@ -272,7 +272,7 @@ async function mainPhase(): Promise<void> {
   const unknownCp = await lastApp();
   repro('F-unknown-cp-answer: 장부에 없는 거래처 이름으로 답하면 되묻기가 끊기고 일반 응대로 간다(거래처를 추가하라는 안내 없음)', !/추가|등록|장부에 없/.test(unknownCp), unknownCp);
   seen.push({ at: 'unknown-cp', text: unknownCp });
-  const todo = await js<string>(`(() => { document.querySelector('[data-act=board-toggle][aria-expanded=false]')?.click(); return document.querySelector('[data-board-panel]')?.innerText ?? ''; })()`);
+  const todo = await js<string>(`(() => { document.querySelector('[data-act=inbox-toggle][aria-pressed=false]')?.click(); return document.querySelector('[data-board-panel]')?.innerText ?? ''; })()`);
   seen.push({ at: 'board-after-onb', text: todo });
 
   await human();
