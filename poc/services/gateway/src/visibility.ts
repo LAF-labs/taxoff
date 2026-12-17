@@ -16,6 +16,7 @@ export const GATEWAY_VISIBILITY: Record<string, Record<string, string>> = {
     output_tokens: '토큰 수',
   },
   usage_weekly: { account_id: '계정', week: 'D09 §1.1 보충: 주간 한도의 주(KST 월요일 날짜, 지난주 행은 정리)', cost_micro_usd: 'D09 §1.1 보충: 그 주 대화 사용 금액(주간 한도 판정)' },
+  spend_daily: { day: '시각(KST 일)', cost_micro_usd: '모든 계정을 합친 그날 사용 금액(전체 하루 차단기 판정, 35일 뒤 정리)' },
   ops_stats: { day: '시각(KST 일)', surface: '번들·툴셋 ID', outcome: 'D09 §3 계량 분리 (2) 운영 통계 outcome', n: '호출 수', latency_ms_sum: '지연' },
   crash_reports: {
     id: '보고 ID(무작위)',

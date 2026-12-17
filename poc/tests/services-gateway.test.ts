@@ -30,7 +30,7 @@ interface Env {
   twin(): Promise<{ server: Server; req: Env['req']; call: Env['call'] }>;
 }
 
-async function start(o: { monthlyTokens?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Required<Prices> } = {}): Promise<Env> {
+async function start(o: { monthlyTokens?: number; dailySpendMicroUsd?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Required<Prices> } = {}): Promise<Env> {
   const s = await accountStack();
   const db = openSqlite();
   await migrate(db, 'gateway', MIGRATIONS_DIR);
@@ -50,6 +50,7 @@ async function start(o: { monthlyTokens?: number; sqlLimits?: boolean; weekly?: 
     scopeKey: randomBytes(32),
     models: { decide: 'model-decide', respond: 'model-respond' },
     monthlyTokens: o.monthlyTokens,
+    dailySpendMicroUsd: o.dailySpendMicroUsd,
     weekly: o.weekly,
     limitPrices: o.limitPrices,
     nts,
@@ -273,6 +274,26 @@ describe('M4-6 게이트웨이: runToken·실행당 예산·한도', () => {
     e.provider.failures = ['fatal'];
     assert.equal((await e.call('/v1/decide', decideBody(rt))).json.error, 'gateway.upstream_error');
     assert.equal(e.provider.decides.length, 7);
+  });
+});
+
+describe('게이트웨이: 모든 계정을 합친 하루 지출 차단기', () => {
+  let e: Env;
+  afterEach(() => (e.server.close(), e.s.close()));
+
+  it('그날 전체 지출이 상한에 닿으면 다른 계정도 503 gateway.spend_paused, 안전 판정만 계속, 다음 날(KST) 다시 열린다', async () => {
+    e = await start({ dailySpendMicroUsd: 1000 });
+    for (let i = 0; i < 2; i++) assert.equal((await e.call('/v1/respond', respondBody(await e.runToken()))).status, 200, `call ${i}`);
+    const other = await signedDesktop(e.s, 'other@example.com');
+    const over = await e.call('/v1/respond', respondBody(await e.runToken(other)), other);
+    assert.deepEqual([over.status, over.json.error], [503, 'gateway.spend_paused']);
+    const rt = await e.runToken(other);
+    assert.equal((await e.call('/v1/decide', decideBody(rt, FORM, '신고서 작성 화면'), other)).json.error, 'gateway.spend_paused');
+    assert.equal((await e.call('/v1/decide', decideBody(rt, SCREEN), other)).status, 200);
+    assert.ok(e.events.includes('spend_paused'));
+    const now = e.s.clock.now();
+    e.s.clock.t = (Math.floor((now + 9 * 3600_000) / D) + 1) * D - 9 * 3600_000;
+    assert.equal((await e.call('/v1/respond', respondBody(await e.runToken(other)), other)).status, 200);
   });
 });
 
