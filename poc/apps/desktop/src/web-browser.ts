@@ -9,6 +9,36 @@ export const SEARCH_URL = 'https://search.naver.com/search.naver?query=';
 const PAGE_SCHEME = /^(https?|about|blob|data):/i;
 const POPUP_GESTURE_MS = 1_000;
 
+export type WebError = 'offline' | 'no_host' | 'no_reply' | 'unsafe' | 'blocked' | 'other';
+
+const NET_ERRORS: Record<number, WebError> = {
+  [-21]: 'offline',
+  [-106]: 'offline',
+  [-105]: 'no_host',
+  [-108]: 'no_host',
+  [-137]: 'no_host',
+  [-300]: 'no_host',
+  [-7]: 'no_reply',
+  [-100]: 'no_reply',
+  [-101]: 'no_reply',
+  [-102]: 'no_reply',
+  [-104]: 'no_reply',
+  [-109]: 'no_reply',
+  [-118]: 'no_reply',
+  [-324]: 'no_reply',
+  [-107]: 'unsafe',
+  [-113]: 'unsafe',
+  [-10]: 'blocked',
+  [-20]: 'blocked',
+  [-301]: 'blocked',
+  [-302]: 'blocked',
+  [-311]: 'blocked',
+};
+
+function webError(code: number): WebError {
+  return NET_ERRORS[code] ?? (code <= -200 && code > -300 ? 'unsafe' : 'other');
+}
+
 export interface WebTab {
   id: string;
   title: string;
@@ -16,7 +46,7 @@ export interface WebTab {
   loading: boolean;
   back: boolean;
   forward: boolean;
-  failed: boolean;
+  error: WebError | null;
 }
 
 export interface WebState {
@@ -40,7 +70,7 @@ export function addressUrl(input: string): string | null {
 interface Tab {
   id: string;
   view: WebContentsView | null;
-  failed: boolean;
+  error: WebError | null;
   inputAt: number;
 }
 
@@ -146,7 +176,7 @@ export class WebBrowser {
   }
 
   private blank(): Tab {
-    const t: Tab = { id: randomUUID(), view: null, failed: false, inputAt: 0 };
+    const t: Tab = { id: randomUUID(), view: null, error: null, inputAt: 0 };
     this.tabs.push(t);
     this.active = t.id;
     return t;
@@ -154,11 +184,11 @@ export class WebBrowser {
 
   private view(t: Tab): WebTab {
     const wc = t.view?.webContents;
-    if (!wc || wc.isDestroyed()) return { id: t.id, title: '', url: '', loading: false, back: false, forward: false, failed: false };
+    if (!wc || wc.isDestroyed()) return { id: t.id, title: '', url: '', loading: false, back: false, forward: false, error: null };
     const url = wc.getURL();
     const title = wc.getTitle();
-    const named = !t.failed && title !== url && title !== url.replace(/^https?:\/\//, '');
-    return { id: t.id, title: named ? title : '', url, loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), failed: t.failed };
+    const named = !t.error && title !== url && title !== url.replace(/^https?:\/\//, '');
+    return { id: t.id, title: named ? title : '', url, loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error: t.error };
   }
 
   private emit(): WebState {
@@ -169,7 +199,7 @@ export class WebBrowser {
 
   private load(t: Tab, url: string): void {
     const wc = (t.view ??= this.makeView(t)).webContents;
-    t.failed = false;
+    t.error = null;
     void wc.loadURL(url).catch((e: { code?: unknown }) => this.o.log.event('main.web_load_failed', { code: String(e.code ?? '').slice(0, 40) }));
   }
 
@@ -214,14 +244,14 @@ export class WebBrowser {
     wc.on('did-start-navigation', (d) => {
       if (!d.isMainFrame || d.isSameDocument) return;
       t.inputAt = 0;
-      if (t.failed) {
-        t.failed = false;
+      if (t.error) {
+        t.error = null;
         this.place();
       }
     });
     wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
-      t.failed = true;
+      t.error = webError(code);
       this.place();
       this.emit();
     });
@@ -240,7 +270,7 @@ export class WebBrowser {
     if (this.o.win.isDestroyed()) return;
     for (const t of this.tabs) {
       if (!t.view) continue;
-      const shown = t.id === this.active && !t.failed && this.slot !== null;
+      const shown = t.id === this.active && !t.error && this.slot !== null;
       if (shown) t.view.setBounds(this.slot!);
       t.view.setVisible(shown);
     }
