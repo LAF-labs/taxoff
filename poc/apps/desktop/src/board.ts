@@ -1,18 +1,17 @@
 
 import { bigWon } from '@sax/remote';
 
-export type BoardKind = 'invoice' | 'receipt' | 'accountant' | 'expiring' | 'unpaid';
+export type BoardKind = 'invoice' | 'receipt' | 'accountant' | 'doc' | 'unpaid';
 export const BOARD_KINDS: ReadonlyArray<{ kind: BoardKind; title: string }> = [
   { kind: 'invoice', title: '발급할 세금계산서' },
   { kind: 'receipt', title: '받아야 할 증빙' },
   { kind: 'accountant', title: '세무사에게 줄 것' },
-  { kind: 'expiring', title: '만료가 다가오는 서류' },
+  { kind: 'doc', title: '서류' },
 ];
 
 type BoardTarget =
-  | { to: 'run'; id: string }
   | { to: 'doc'; id: string }
-  | { to: 'compose'; text: string }
+  | { to: 'again'; counterpartyId: string }
   | { to: 'view'; view: 'docs' | 'cps' | 'bundle' | 'card' | 'payroll' | 'bank'; filter?: string };
 
 export interface BoardItem {
@@ -21,9 +20,9 @@ export interface BoardItem {
   label: string;
   detail: string;
   due: string | null;
-  showDue: boolean;
-  tone: 'attention' | 'late' | 'progress' | null;
+  tone: 'attention' | 'late' | null;
   target: BoardTarget;
+  at?: string;
 }
 
 export interface BoardCard {
@@ -36,7 +35,6 @@ export interface BoardCard {
 export interface Board {
   month: string;
   cards: BoardCard[];
-  counts: { attention: number; progress: number; expiringSoon: number };
   setup: BoardSetup[];
 }
 export interface BoardSetup {
@@ -46,32 +44,41 @@ export interface BoardSetup {
 }
 
 export interface IssuedInvoice {
+  cpId: string;
   who: string;
   date: string;
-  total: number | null;
+  total: number;
+  supply: number | null;
+  item: string | null;
 }
 export interface PartnerSale {
   counterpartyId: string;
-  recent: Array<{ day: string; total: number }>;
+  recent: Array<{ day: string; total: number; supply: number | null; item: string | null }>;
 }
 export function issuedFromSales(sales: PartnerSale[], cps: Array<{ id: string; name: string }>): IssuedInvoice[] {
   const names = new Map(cps.map((c) => [c.id, c.name]));
   return sales.flatMap((s) => {
     const who = names.get(s.counterpartyId);
-    return who ? s.recent.filter((r) => r.total > 0).map((r) => ({ who, date: r.day, total: r.total })) : [];
+    return who ? s.recent.filter((r) => r.total > 0).map((r) => ({ cpId: s.counterpartyId, who, date: r.day, total: r.total, supply: r.supply, item: r.item })) : [];
   });
+}
+
+export function lastMonthIssued(issued: IssuedInvoice[], month: string): IssuedInvoice[] {
+  const lastMonth = addMonths(month, -1);
+  const thisMonth = new Set(issued.filter((x) => monthOf(x.date) === month).map((x) => x.cpId));
+  const prev = new Map<string, IssuedInvoice>();
+  for (const x of issued) if (monthOf(x.date) === lastMonth && !thisMonth.has(x.cpId) && (!prev.has(x.cpId) || prev.get(x.cpId)!.date < x.date)) prev.set(x.cpId, x);
+  return [...prev.values()].sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who));
 }
 export interface BoardRun {
   id: string;
   status: string;
   who: string;
-  inDoubt?: boolean;
 }
 export interface BoardDoc {
   id: string;
   name: string;
-  expiresOn: string | null;
-  needsUser: boolean;
+  issuedOn: string | null;
 }
 export interface BundleSlot {
   name: string;
@@ -91,9 +98,9 @@ export interface BoardInput {
   money?: BoardCard[];
 }
 
-const EXPIRING_WITHIN_DAYS = 30;
-const ACTIVE = new Set(['draft', 'preparing', 'turn', 'waiting', 'issuing', 'attention']);
-const PROGRESS = new Set(['preparing', 'turn', 'waiting', 'issuing']);
+const DOC_OLD_DAYS = 30;
+const DOC_NOTICE_DAYS = 7;
+export const ACTIVE_RUN = new Set(['draft', 'preparing', 'turn', 'waiting', 'issuing', 'attention']);
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const parse = (d: string) => {
@@ -116,31 +123,26 @@ export function daysBetween(a: string, b: string): number {
   const y = parse(b);
   return Math.round((Date.UTC(y.y, y.m - 1, y.day) - Date.UTC(x.y, x.m - 1, x.day)) / 86_400_000);
 }
-const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 
 export function invoiceSortDue(month: string): string {
   return dayOf(addMonths(month, 1), 10);
 }
+
+const objectJosa = (w: string) => {
+  const last = /[가-힣](?=[^가-힣]*$)/.exec(w)?.[0];
+  return last && (last.charCodeAt(0) - 0xac00) % 28 > 0 ? '을' : '를';
+};
 
 export function buildBoard(input: BoardInput): Board {
   const month = monthOf(input.today);
   const items: BoardItem[] = [];
 
   const invoiceDue = invoiceSortDue(month);
-  for (const r of input.runs.filter((x) => ACTIVE.has(x.status))) {
-    const tone = r.status === 'attention' ? 'attention' : PROGRESS.has(r.status) ? 'progress' : null;
-    const detail = r.inDoubt && r.status === 'attention' ? '발급 여부 확인 필요' : ({ draft: '작성 중', preparing: '준비 중', turn: '내 차례', waiting: '승인 대기', issuing: '발급 중', attention: '확인 필요' }[r.status] ?? '');
-    items.push({ id: `run:${r.id}`, kind: 'invoice', label: r.who || '세금계산서', detail, due: input.today, showDue: false, tone, target: { to: 'run', id: r.id } });
-  }
-  const busy = new Set(input.runs.filter((x) => ACTIVE.has(x.status)).map((x) => x.who));
-  const lastMonth = addMonths(month, -1);
-  const thisMonth = new Set(input.issued.filter((x) => monthOf(x.date) === month).map((x) => x.who));
-  const prev = new Map<string, IssuedInvoice>();
-  for (const x of input.issued) if (monthOf(x.date) === lastMonth && (!prev.has(x.who) || prev.get(x.who)!.date < x.date)) prev.set(x.who, x);
-  for (const x of [...prev.values()].sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who))) {
-    if (thisMonth.has(x.who) || busy.has(x.who)) continue;
-    const detail = `지난달 ${md(x.date)}${x.total !== null ? `, ${bigWon(x.total)}` : ''}, 이번 달은 아직이에요`;
-    items.push({ id: `cp:${x.who}`, kind: 'invoice', label: x.who, detail, due: invoiceDue, showDue: false, tone: null, target: { to: 'compose', text: `${x.who}에 지난달처럼 세금계산서 발급해 줘` } });
+  const busy = new Set(input.runs.filter((x) => ACTIVE_RUN.has(x.status)).map((x) => x.who));
+  for (const x of lastMonthIssued(input.issued, month)) {
+    if (busy.has(x.who)) continue;
+    const detail = `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`;
+    items.push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail, due: invoiceDue, tone: null, target: { to: 'again', counterpartyId: x.cpId } });
   }
 
   const reminder = dayOf(month, input.reminderDay);
@@ -149,7 +151,7 @@ export function buildBoard(input: BoardInput): Board {
     const due = dayOf(addMonths(b.month, 1), input.reminderDay);
     const bMonth = `${Number(b.month.slice(5, 7))}월`;
     for (const s of b.slots.filter((x) => x.receipt && x.state === 'missing')) {
-      items.push({ id: `receipt:${s.name}`, kind: 'receipt', label: s.name, detail: `${bMonth} 꾸러미에 넣을 것`, due, showDue: true, tone: null, target: { to: 'view', view: 'bundle' } });
+      items.push({ id: `receipt:${s.name}`, kind: 'receipt', label: s.name, detail: `${bMonth} 꾸러미에 넣을 것`, due, tone: null, target: { to: 'view', view: 'bundle' } });
     }
     const missing = b.slots.filter((x) => x.state === 'missing').length;
     items.push({
@@ -158,24 +160,24 @@ export function buildBoard(input: BoardInput): Board {
       label: `${bMonth} 세무사 꾸러미`,
       detail: missing ? `빠진 것 ${missing}개, 미리보고 보내기` : '다 모였어요. 미리보고 보내기',
       due,
-      showDue: true,
+     
       tone: missing && daysBetween(input.today, due) < 0 ? 'attention' : null,
       target: { to: 'view', view: 'bundle' },
     });
   }
   if (input.cardEnabled !== false && (!input.cardFetchedOn || monthOf(input.cardFetchedOn) < month)) {
     const ago = input.cardFetchedOn ? `마지막 최신화 ${daysBetween(input.cardFetchedOn, input.today)}일 전` : '아직 가져온 적 없어요';
-    items.push({ id: 'card', kind: 'accountant', label: '사업용 카드 내역', detail: ago, due: b && !b.sentOn ? dayOf(addMonths(b.month, 1), input.reminderDay) : reminder, showDue: false, tone: null, target: { to: 'view', view: 'card' } });
+    items.push({ id: 'card', kind: 'accountant', label: '사업용 카드 내역', detail: ago, due: b && !b.sentOn ? dayOf(addMonths(b.month, 1), input.reminderDay) : reminder, tone: null, target: { to: 'view', view: 'card' } });
   }
 
-  for (const d of input.docs) {
-    if (!d.expiresOn) continue;
-    const left = daysBetween(input.today, d.expiresOn);
-    if (left > EXPIRING_WITHIN_DAYS) continue;
-    items.push({ id: `doc:${d.id}`, kind: 'expiring', label: d.name, detail: left < 0 ? '만료됐어요. 다시 발급' : `${md(d.expiresOn)} 만료`, due: d.expiresOn, showDue: true, tone: d.needsUser || left <= 7 ? 'attention' : null, target: { to: 'doc', id: d.id } });
+  const newest = new Map<string, BoardDoc & { issuedOn: string }>();
+  for (const d of input.docs) if (d.issuedOn && (newest.get(d.name)?.issuedOn ?? '') < d.issuedOn) newest.set(d.name, { ...d, issuedOn: d.issuedOn });
+  for (const d of newest.values()) {
+    const age = daysBetween(d.issuedOn, input.today);
+    if (age < DOC_OLD_DAYS || age >= DOC_OLD_DAYS + DOC_NOTICE_DAYS) continue;
+    items.push({ id: `doc:${d.id}`, kind: 'doc', label: '서류', detail: `${d.name}${objectJosa(d.name)} 발급한 지 ${DOC_OLD_DAYS}일이 지났어요.`, due: d.issuedOn, tone: null, target: { to: 'doc', id: d.id } });
   }
 
-  const soon = (x: BoardItem) => x.kind === 'expiring' && !!x.due && daysBetween(input.today, x.due) >= 0 && daysBetween(input.today, x.due) <= 7;
   const order = new Map(BOARD_KINDS.map((k, i) => [k.kind, i]));
   const byDue = (a: { due: string | null }, b: { due: string | null }) => (a.due === b.due ? 0 : a.due === null ? 1 : b.due === null ? -1 : a.due.localeCompare(b.due));
   const cards: BoardCard[] = BOARD_KINDS.map(({ kind, title }) => {
@@ -189,12 +191,34 @@ export function buildBoard(input: BoardInput): Board {
     month,
     cards: [...cards, ...(input.money ?? [])],
     setup: (input.setup ?? []).map((x) => ({ ...x })),
-    counts: {
-      attention: items.filter((x) => x.tone === 'attention' && !soon(x)).length,
-      progress: items.filter((x) => x.tone === 'progress').length,
-      expiringSoon: items.filter(soon).length,
-    },
   };
+}
+
+export type BoardSeen = Record<string, { at: string; gone?: true }>;
+const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail'>) => `${scope}:${it.id}|${it.detail}`;
+
+export function stampSeen(board: Board, seen: Readonly<BoardSeen>, scope: string, now: string): { board: Board; seen: BoardSeen } {
+  const next: BoardSeen = Object.fromEntries(Object.entries(seen).filter(([k]) => !k.startsWith(`${scope}:`)));
+  const cards = board.cards
+    .map((c) => ({
+      ...c,
+      items: c.items.flatMap((it) => {
+        const key = seenKey(scope, it);
+        const s = (next[key] = seen[key] ?? { at: now });
+        return s.gone ? [] : [{ ...it, at: s.at }];
+      }),
+    }))
+    .filter((c) => c.items.length);
+  return { board: { ...board, cards }, seen: next };
+}
+
+export function dismissSeen(seen: Readonly<BoardSeen>, scope: string, shown: ReadonlyArray<Pick<BoardItem, 'id' | 'detail'>>, ids: ReadonlyArray<string>): BoardSeen {
+  const next: BoardSeen = { ...seen };
+  for (const it of shown.filter((x) => ids.includes(x.id))) {
+    const key = seenKey(scope, it);
+    if (next[key]) next[key] = { ...next[key], gone: true };
+  }
+  return next;
 }
 
 export function dueLabel(today: string, due: string): string {

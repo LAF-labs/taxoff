@@ -214,13 +214,8 @@ export class BankHost {
   }
 
   async boardCards(): Promise<BoardCard[]> {
-    let s: BankSummaryLike;
-    try {
-      s = await this.call<BankSummaryLike>('db.query.bank.summary');
-    } catch {
-      return [];
-    }
-    return bankBoardCards(s);
+    if (!(await this.ports.profileId())) return [];
+    return bankBoardCards(await this.call<BankSummaryLike>('db.query.bank.summary'));
   }
 }
 
@@ -302,34 +297,21 @@ interface CashFlowBrief {
 }
 
 export interface BankSummaryLike {
-  today: string;
   latestDay: string | null;
   stale: boolean;
-  hasAccounts: boolean;
-  unpaidCount: number;
+  unconfirmedCount: number;
   overdueCount: number;
   overdueTotal: number;
-  oldestOverdue: { cpName: string | null; writtenOn: string; daysOver: number } | null;
   reviewCount: number;
 }
 
-const md = (iso: string) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
 
 export function bankBoardCards(s: BankSummaryLike): BoardCard[] {
   const items: BoardItem[] = [];
   const target = { to: 'view' as const, view: 'bank' as const };
-  if (s.unpaidCount > 0) {
-    const basis = s.latestDay ? `거래내역 ${md(s.latestDay)}까지 반영` : '거래내역을 아직 올리지 않았어요';
-    const item = !s.latestDay
-      ? { id: 'bank-stale', label: `받을 돈 ${s.unpaidCount}건, 입금 확인 전`, detail: basis, tone: null, target }
-      : s.stale
-      ? { id: 'bank-stale', label: '거래내역이 오래됐어요', detail: basis, tone: 'attention' as const, target }
-      : s.overdueCount > 0
-        ? { id: 'bank-overdue', label: `기한 지난 받을 돈 ${s.overdueCount}건, ${bigWon(s.overdueTotal)}`, detail: s.oldestOverdue ? `가장 오래된 곳 ${s.oldestOverdue.cpName ?? '거래처'}, ${s.oldestOverdue.daysOver}일 지남` : basis, tone: 'late' as const, target: { ...target, filter: 'overdue' } }
-        : { id: 'bank-unpaid', label: `기다리는 받을 돈 ${s.unpaidCount}건`, detail: basis, tone: null, target };
-    items.push({ ...item, kind: 'unpaid', due: null, showDue: false });
-  }
-  if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'unpaid', label: `맞춰 볼 입금 ${s.reviewCount}건`, detail: '누가 보냈는지 확인해 주세요', due: null, showDue: false, tone: null, target: { ...target, filter: 'review' } });
+  if (s.latestDay && s.stale && s.unconfirmedCount > 0) items.push({ id: 'bank-stale', kind: 'unpaid', label: '받을 돈', detail: '거래내역이 오래됐어요. 새로 받아 주세요.', due: null, tone: 'attention', target });
+  if (s.overdueCount > 0) items.push({ id: 'bank-overdue', kind: 'unpaid', label: '받을 돈', detail: `기한이 지난 돈이 ${bigWon(s.overdueTotal)} 있어요.`, due: null, tone: 'late', target: { ...target, filter: 'overdue' } });
+  if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'unpaid', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${s.reviewCount}건 있어요.`, due: null, tone: null, target: { ...target, filter: 'review' } });
   return items.length ? [{ kind: 'unpaid', title: '받을 돈', due: null, items }] : [];
 }
 

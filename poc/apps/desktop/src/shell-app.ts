@@ -26,7 +26,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { buildBoard, issuedFromSales, type Board, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -37,7 +37,7 @@ import { openBillingCheckout, openExternalKey } from './external-links.ts';
 import { CLOUD_ORIGIN } from '@sax/net';
 import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStatus } from './security-programs.ts';
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
-import { nativeSurfaces, NOTHING_REPORTED } from './native-surfaces.ts';
+import { nativeSurfaces, NOTHING_REPORTED, type PaneKind } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -52,6 +52,7 @@ import { openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './s
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
+import { WebBrowser, type WebNav } from './web-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, REMINDER_DAY_DEFAULT, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
@@ -488,10 +489,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let browserAvailable = false;
   let browserShown = false;
   let browserWant: number | null = null;
-  const panelNow = (): number => {
-    if (!embedded || !browserAvailable || win.isDestroyed()) return SHELL.panel;
-    return browserPanelWidth(win.getContentSize()[0]!, browserWant, browserShown, bar.active);
-  };
+  let paneKind: PaneKind = 'none';
+  const browserWidth = (): number => (win.isDestroyed() ? SHELL.panel : browserPanelWidth(win.getContentSize()[0]!, browserWant, browserShown, bar.active));
+  const panelNow = (): number => (paneKind === 'web' || (paneKind === 'run' && embedded && browserAvailable) ? browserWidth() : SHELL.panel);
   let phoneIssue: PhoneIssue | null = null;
   let phoneGate: PhoneGate | null = null;
   const REMOTE_APPROVED_NOTE = '폰에서 승인했어요. 2초 안에 [중지]하면 발급하지 않아요';
@@ -535,6 +535,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
   win.once('closed', () => eb?.closeAll('window'));
+  const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
+  win.once('closed', () => web.closeAll());
   if (eb) {
     win.on('hide', () => log.event('main.window_hide', { visible: win.isVisible(), minimized: win.isMinimized() }));
     win.on('show', () => log.event('main.window_show', { visible: win.isVisible(), minimized: win.isMinimized() }));
@@ -544,6 +546,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
   let boardDay = '';
+  let boardShown: BoardItem[] = [];
+  let seenLock: Promise<unknown> = Promise.resolve();
+  const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
+    const next = seenLock.then(async () => {
+      const before = (await host.rpc('boardSeen.load', {})) as BoardSeen;
+      const r = fn(before);
+      if (JSON.stringify(r.seen) !== JSON.stringify(before)) await host.rpc('boardSeen.save', { seen: r.seen });
+      return r.out;
+    });
+    seenLock = next.catch(() => undefined);
+    return next;
+  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -553,18 +567,24 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     boardDay = today;
     const money = profile === 'business' ? await bank.boardCards() : [];
     const issued = profile === 'business' ? await issuedInvoices() : [];
-    return buildBoard({
+    const board = buildBoard({
       today,
       reminderDay: REMINDER_DAY_DEFAULT,
       issued,
-      runs: runs.list().flatMap((r) => (r.cert ? [] : [{ id: r.id, status: r.status, who: r.counterparty.name, inDoubt: r.inDoubt === true }])),
-      docs: docsNow.map((d) => ({ id: d.id, name: d.name, expiresOn: d.expiresOn, needsUser: !!d.vault?.needsUser })),
+      runs: runs.list().flatMap((r) => (r.cert ? [] : [{ id: r.id, status: r.status, who: r.counterparty.name }])),
+      docs: docsNow.flatMap((d) => (d.kind === '증명서' ? [{ id: d.id, name: d.name, issuedOn: d.issuedOn }] : [])),
       bundle: null,
       cardFetchedOn: null,
       cardEnabled: false,
       setup: [...onboardingTodos(onb?.state ?? null).filter((t) => t.id !== 'counterparties' || !cps.length), ...(profile === 'business' && !chromeReady() ? [{ id: 'chrome', label: SETUP_LABEL.chrome, view: 'chrome' as const }] : []), ...(securityMissing() ? [{ id: 'security', label: SETUP_LABEL.security, view: 'security' as const }] : [])],
       money,
     });
+    const stamped = await withSeen((before) => {
+      const r = stampSeen(board, before, profile, new Date().toISOString());
+      return { seen: r.seen, out: r.board };
+    });
+    boardShown = stamped.cards.flatMap((c) => c.items);
+    return stamped;
   };
   let boardQueued = false;
   let boardGen = 0;
@@ -917,21 +937,21 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinWant = w;
     showPinWindow();
   };
-  const placeBrowser = (r: { x: number; y: number; width: number; height: number } | null) => {
-    if (!eb) return;
-    if (!r || !browserAvailable || win.isDestroyed()) return eb.setSlot(null);
+  const inPanel = (r: { x: number; y: number; width: number; height: number } | null) => {
+    if (!r || win.isDestroyed()) return null;
     const [cw, ch] = win.getContentSize() as [number, number];
     const left = cw - panelNow();
     const x = Math.max(left, Math.round(r.x));
     const y = Math.max(SHELL.titlebar, Math.round(r.y));
     const right = Math.min(cw, Math.round(r.x + r.width));
     const bottom = Math.min(ch, Math.round(r.y + r.height));
-    eb.setSlot(right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null);
+    return right - x >= 80 && bottom - y >= 80 ? { x, y, width: right - x, height: bottom - y } : null;
   };
   const applySurfaces = () => {
     const s = nativeSurfaces(lockHost.locked, surface);
     bar.setAway(!s.approvalBar);
-    placeBrowser(s.hometax);
+    eb?.setSlot(browserAvailable ? inPanel(s.run) : null);
+    web.setSlot(inPanel(s.web));
     pinCells = s.pinCells;
     placePin();
     showPinWindow();
@@ -1428,12 +1448,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
   });
   const agent = new AgentChat(agentReads);
-  const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[]) => {
+  const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[], prepare = sendByUser) => {
     if (reply.kind === 'draft') {
       reply.run.interp = via;
       reply.run.sent = sent;
       pushBoard();
-      if (sendByUser) autoPrepare(reply.run.id);
+      if (prepare) autoPrepare(reply.run.id);
     }
     return { ...reply, via, note, sent };
   };
@@ -2104,7 +2124,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
 
   const CHROME_BEHIND = { width: 1280, height: 900 };
   function sendBrowserState(focus = false) {
-    send({ type: 'browser', shown: browserShown, available: browserAvailable, runId: mirrorRun, ...(embedded ? { embedded: true, width: panelNow() } : {}), ...(focus ? { focus: true } : {}) });
+    send({ type: 'browser', shown: browserShown, available: browserAvailable, runId: mirrorRun, ...(embedded ? { embedded: true, width: browserWidth() } : {}), ...(focus ? { focus: true } : {}) });
   }
   const placeBehind = async (): Promise<boolean> => {
     if (embedded) {
@@ -2130,12 +2150,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (focus) eb?.focus();
   };
   const resizeBrowser = (width: number) => {
-    if (!embedded || !browserAvailable) return { width: panelNow() };
     browserWant = Math.round(width);
     browserShown = false;
     sendBrowserState();
     bar.layoutChanged();
-    return { width: panelNow() };
+    return { width: browserWidth() };
   };
   win.on('resize', () => {
     if (embedded && browserAvailable) sendBrowserState();
@@ -2518,6 +2537,28 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const parsed: Parsed = { intent: 'cert', cert: cert.code, counterparties: [], amount: null, vat: null, item: null };
       return setupGate(parsed) ?? finishReply(interpret(name, null, profile, runs, parsed), 'offline', null, []);
     },
+    'board.again': async (p) => {
+      if (profile !== 'business') throw new Error('profile_required');
+      if (!termsOk()) throw new Error('onboarding_terms');
+      await needLogin();
+      const cp = cps.find((c) => c.id === p.counterpartyId);
+      if (!cp) throw new Error('counterparty_missing');
+      const open = runs.list().find((r) => !r.cert && r.counterparty.id === cp.id && ACTIVE_RUN.has(r.status));
+      if (open) return { kind: 'draft', run: open, via: 'offline', note: null, sent: [] };
+      const last = lastMonthIssued(await issuedInvoices(), kstToday(Date.now()).slice(0, 7)).find((x) => x.cpId === cp.id);
+      if (!last) throw new Error('nothing_last_month');
+      const amount = last.supply ?? last.total;
+      const vat: Vat = last.supply !== null ? 'separate' : 'included';
+      return setupGate({ intent: 'invoice', counterparties: [cp.name], amount, vat, item: last.item }) ?? finishReply({ kind: 'draft', run: runs.createDraft(cp, amount, vat, last.item) }, 'offline', null, [], false);
+    },
+    'board.dismiss': async (p) => {
+      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, [String(p.id)]), out: null }));
+      return bootBoard();
+    },
+    'board.clear': async () => {
+      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardShown.map((x) => x.id)), out: null }));
+      return bootBoard();
+    },
     'run.redraft': (p) => {
       const d = runs.redraft(String(p.id));
       pushBoard();
@@ -2594,9 +2635,22 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return toggleBrowser(p.show === true);
     },
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
+    'web.state': () => web.state(),
+    'web.open': () => web.open(null),
+    'web.go': (p) => {
+      needGesture(3_000);
+      return web.go(String(p.id), String(p.input));
+    },
+    'web.nav': (p) => web.nav(String(p.id), p.to as WebNav),
+    'web.select': (p) => web.select(String(p.id)),
+    'web.close': (p) => web.close(String(p.id)),
     'browser.resize': (p) => resizeBrowser(Number(p.width)),
     'shell.surface': (p) => {
-      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin) };
+      surface = { layer: p.layer, chat: p.chat, slot: onScreenRect(p.slot), pin: onScreenRect(p.pin), browser: p.browser as PaneKind };
+      if (paneKind !== surface.browser) {
+        paneKind = surface.browser;
+        bar.layoutChanged();
+      }
       applySurfaces();
       return {};
     },
@@ -2810,6 +2864,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       phoneLink = null;
       syncAwake();
       const v = afterAccount(await account.signOut());
+      await web.reset();
       pushBoard();
       return v;
     },
@@ -2956,6 +3011,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       deviceMgr = null;
       syncAwake();
       const v = afterAccount(await account.signOut());
+      await web.reset();
       pushBoard();
       return v;
     },

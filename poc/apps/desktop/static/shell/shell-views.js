@@ -62,6 +62,8 @@ const ICONS = {
   amend: [16, 'M3 13l.8-3.3L11 2.5 13.5 5 6.3 12.2 3 13z', 'M9.5 4l2.5 2.5'],
   cancel: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M6 6l4 4M10 6l-4 4'],
   chevronRight: [16, 'M6 3l5 5-5 5'],
+  arrowLeft: [16, 'M13 8H3M7 4 3 8l4 4'],
+  arrowRight: [16, 'M3 8h10M9 4l4 4-4 4'],
   doneCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M5.5 8.2l1.8 1.8 3.2-3.6'],
   failCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M8 5v3.5M8 10.8v.2'],
   globe: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M2 8h12', 'M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z'],
@@ -173,10 +175,6 @@ export function expiryOf(until, today) {
   if (n < 0) return { n, text: '만료됐어요', soon: true };
   if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
   return { n, text: `${dayText(until)}까지`, soon: false };
-}
-export function agoText(s, today) {
-  const n = dday(s, today);
-  return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
 }
 
 export const CHIP = {
@@ -396,6 +394,16 @@ export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달
 export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
 export const kstDay = (ms) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
 export const kstToday = () => kstDay(Date.now());
+export const agoText = (iso, now = Date.now()) => {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const min = Math.floor((now - t) / 60_000);
+  if (min < 1) return '방금';
+  if (min < 60) return `${min}분 전`;
+  if (kstDay(t) === kstDay(now)) return `${Math.floor(min / 60)}시간 전`;
+  if (kstDay(t) === kstDay(now - 86_400_000)) return '어제';
+  return dayText(kstDay(t));
+};
 /** "11월 3일", 올해(한국 시각)가 아닌 날은 "2027년 1월 23일". 날짜가 아니면 null */
 export const dayText = (d) => {
   if (!/^\d{4}-\d{2}-\d{2}/.test(String(d ?? ''))) return null;
@@ -1073,23 +1081,95 @@ export function browserTabTitle(url, portal = '홈택스') {
   if (/^(127\.0\.0\.1|localhost)(:|$)/.test(host)) return `${portal}(시험 페이지)`;
   return host || portal;
 }
-export function browserUrlParts(url, portal) {
+export function browserUrlParts(url) {
   const u = parseUrl(url ?? '');
-  return [u.host && u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, browserTabTitle(url, portal))];
+  return u.host ? [u.secure ? icon('lock') : null, h('span', { class: 'bp-host' }, u.host)] : [h('span', { class: 'bp-host is-empty' }, '주소 입력')];
 }
-export function browserPane(run, url, big, act) {
+const navIcon = (name, label, onclick = null) => h('button', { type: 'button', class: 'bp-icon', disabled: !onclick, 'aria-label': label, title: onclick ? label : null, onclick }, icon(name));
+const sizeIcon = (big, act) => h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand'));
+const resizeEdge = (act) => (act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null);
+export const webTabTitle = (t) => t.title || parseUrl(t.url ?? '').host || '새 탭';
+export function browserTabs(b, act) {
+  const closable = b.web.tabs.length > 1 || !!b.web.tabs[0]?.url;
+  return h(
+    'div',
+    { class: 'bp-tabs' },
+    b.run
+      ? h('button', { type: 'button', class: 'bp-tab', 'aria-current': b.on === 'run' ? 'page' : null, title: b.run.url || null, onclick: () => act.open(b.run.id) }, b.on === 'run' ? null : h('i', { class: 'bp-tab-dot', 'aria-label': '작업 중' }), h('span', { id: 'browser-tab-title' }, b.run.title))
+      : null,
+    ...b.web.tabs.map((t) =>
+      h(
+        'div',
+        { class: 'bp-tab', 'aria-current': b.on === 'web' && t.id === b.web.active ? 'page' : null, 'data-web-tab': t.id },
+        h('button', { type: 'button', class: 'bp-tab-go', title: t.url || null, onclick: () => act.webSelect(t.id) }, h('span', {}, webTabTitle(t))),
+        closable ? h('button', { type: 'button', class: 'bp-tab-x', 'aria-label': '탭 닫기', title: '탭 닫기', onclick: () => act.webClose(t.id) }, icon('close')) : null,
+      ),
+    ),
+    navIcon('plus', '새 탭', act.webOpen),
+  );
+}
+export function webNavButtons(t, act) {
+  return [
+    navIcon('arrowLeft', '뒤로', t.back ? () => act.webNav(t.id, 'back') : null),
+    navIcon('arrowRight', '앞으로', t.forward ? () => act.webNav(t.id, 'forward') : null),
+    t.loading ? navIcon('close', '멈추기', () => act.webNav(t.id, 'stop')) : navIcon('refresh', '새로고침', t.url ? () => act.webNav(t.id, 'reload') : null),
+  ];
+}
+export function webScreen(t) {
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '택스오프 브라우저'), h('span', {}, '홈택스 일을 하면 여기서 열려요'))];
+  if (t.failed) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, '열 수 없어요'), h('span', {}, parseUrl(t.url).host))];
+  return [];
+}
+export function webPane(b, act) {
+  const t = b.web.tabs.find((x) => x.id === b.web.active) ?? b.web.tabs[0];
+  const addr = h('input', { type: 'text', class: 'bp-addr-in', 'data-web-addr': t.id, value: t.url, placeholder: '주소 입력', 'aria-label': '주소', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  let fresh = false;
+  addr.addEventListener('focus', () => {
+    addr.select();
+    fresh = true;
+  });
+  addr.addEventListener('mouseup', (e) => {
+    if (fresh) {
+      e.preventDefault();
+      addr.select();
+    }
+    fresh = false;
+  });
+  addr.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && addr.value.trim()) {
+      e.preventDefault();
+      addr.blur();
+      act.webGo(t.id, addr.value);
+    } else if (e.key === 'Escape') {
+      addr.value = b.web.tabs.find((x) => x.id === t.id)?.url ?? '';
+      addr.select();
+    }
+  });
+  return h(
+    'section',
+    { class: 'bp', 'data-pane': 'web', 'data-tab': t.id, 'aria-label': '앱 안 브라우저' },
+    resizeEdge(act),
+    h('div', { class: 'bp-bar' }, browserTabs(b, act), h('i', { class: 'bp-gap' }), sizeIcon(b.big, act)),
+    h('div', { class: 'bp-nav' }, ...webNavButtons(t, act), h('div', { class: 'bp-addr' }, addr)),
+    h('div', { class: 'run-screen', 'data-web-screen': t.id }, ...webScreen(t)),
+  );
+}
+export function browserPane(run, url, b, act) {
   if (!BROWSER_STATUSES.includes(run.status) && !run.starting) return null;
   return h(
     'section',
-    { class: 'bp', 'data-browser-pane': run.id, 'aria-label': '앱 안 브라우저' },
-    act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null,
+    { class: 'bp', 'data-browser-pane': run.id, 'data-pane': 'run', 'aria-label': '앱 안 브라우저' },
+    resizeEdge(act),
     h(
       'div',
       { class: 'bp-bar' },
-      h('div', { class: 'bp-url', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 사이트', title: url || '' }, ...browserUrlParts(url, portalOf(run))),
+      browserTabs(b, act),
+      h('i', { class: 'bp-gap' }),
       h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면을 직접 눌러 조작할 수 있어요. 인증서 비밀번호는 앱의 비밀번호 창에서 받아요.' }, '여는 중'),
-      h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand')),
+      sizeIcon(b.big, act),
     ),
+    h('div', { class: 'bp-nav' }, navIcon('arrowLeft', '뒤로'), navIcon('arrowRight', '앞으로'), navIcon('refresh', '새로고침'), h('div', { class: 'bp-addr', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 주소', title: url || null }, ...browserUrlParts(url))),
     h('div', { class: 'run-screen', 'data-run-screen': run.id }, h('p', { class: 'sx-meta bp-wait' }, h('i', { class: 'bp-wait-dot', 'aria-hidden': 'true' }), `${portalOf(run)} 여는 중`)),
   );
 }

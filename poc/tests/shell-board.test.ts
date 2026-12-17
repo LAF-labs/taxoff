@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { addMonths, BOARD_KINDS, buildBoard, dayOf, daysBetween, dueLabel, invoiceSortDue, issuedFromSales, type BoardInput } from '../apps/desktop/src/board.ts';
+import { addMonths, BOARD_KINDS, buildBoard, dayOf, daysBetween, dueLabel, invoiceSortDue, issuedFromSales, lastMonthIssued, type BoardInput, type IssuedInvoice } from '../apps/desktop/src/board.ts';
 
 const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', reminderDay: 5, issued: [], runs: [], docs: [], bundle: null, cardFetchedOn: '2026-11-02', ...o });
+const sold = (who: string, date: string, total: number): IssuedInvoice => ({ cpId: `id-${who}`, who, date, total, supply: null, item: null });
 const ids = (b: ReturnType<typeof buildBoard>) => b.cards.flatMap((c) => c.items.map((i) => i.id));
 
 describe('날짜 도우미', () => {
@@ -22,15 +23,15 @@ describe('날짜 도우미', () => {
 });
 
 describe('발급할 세금계산서', () => {
-  it('지난달 발급한 거래처 중 이번 달 아직 없는 곳만, 누르면 입력창에 채우기(보내지 않음), 날짜는 보이지 않는다(02 §14)', () => {
+  it('지난달 발급한 거래처 중 이번 달 아직 없는 곳만, 누르면 그 거래처의 지난달 건으로 발급 카드(ADR-033 결정 3), 날짜는 보이지 않는다(02 §14)', () => {
     const b = buildBoard(
       base({
         issued: [
-          { who: 'A상사', date: '2026-10-04', total: 3_630_000 },
-          { who: 'A상사', date: '2026-10-28', total: 1_100_000 },
-          { who: 'B상사', date: '2026-10-11', total: 605_000 },
-          { who: 'B상사', date: '2026-11-02', total: 605_000 },
-          { who: 'C테크', date: '2026-09-20', total: 440_000 },
+          sold('A상사', '2026-10-04', 3_630_000),
+          sold('A상사', '2026-10-28', 1_100_000),
+          sold('B상사', '2026-10-11', 605_000),
+          sold('B상사', '2026-11-02', 605_000),
+          sold('C테크', '2026-09-20', 440_000),
         ],
       }),
     );
@@ -44,27 +45,28 @@ describe('발급할 세금계산서', () => {
     assert.equal(a.due, '2026-12-10', '정렬은 다음 달 10일');
     assert.equal(a.detail, '지난달 10월 28일, 110만원, 이번 달은 아직이에요');
     assert.equal(invoiceSortDue('2026-12'), '2027-01-10', '정렬 키 함수는 따로(팀장 결정 (가), 법률 의견 뒤 (나)로 바꿀 자리)');
-    assert.deepEqual(a.target, { to: 'compose', text: 'A상사에 지난달처럼 세금계산서 발급해 줘' });
+    assert.deepEqual(a.target, { to: 'again', counterpartyId: 'id-A상사' });
     assert.ok(!/가산세|기한|까지/.test(a.detail), '판 문구에 기한·가산세 없음');
   });
 
   it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고', () => {
     const issued = issuedFromSales(
       [
-        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000 }, { day: '2026-10-04', total: 3_630_000 }] },
-        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0 }] },
-        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000 }] },
+        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, supply: null, item: null }] },
+        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, supply: 0, item: null }] },
+        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, supply: 550_000, item: null }] },
       ],
       [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }],
     );
     const inv = buildBoard(base({ issued })).cards.find((c) => c.kind === 'invoice')!;
-    assert.deepEqual(inv.items.map((i) => [i.label, i.detail]), [['A상사', '지난달 10월 28일, 110만원, 이번 달은 아직이에요']]);
+    assert.deepEqual(inv.items.map((i) => [i.label, i.detail, i.target]), [['A상사', '지난달 10월 28일, 110만원, 이번 달은 아직이에요', { to: 'again', counterpartyId: 'cpA' }]]);
+    assert.deepEqual(lastMonthIssued(issued, '2026-11'), [{ cpId: 'cpA', who: 'A상사', date: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }], '누르면 쓰는 건은 줄에 보인 그 건');
   });
 
   it('진행 중인 실행은 그 실행으로 간다. 같은 거래처의 "아직" 항목은 겹쳐 두지 않는다. 끝난 실행은 판에 없다', () => {
     const b = buildBoard(
       base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
+        issued: [sold('A상사', '2026-10-04', 1)],
         runs: [
           { id: 'r1', status: 'waiting', who: 'A상사' },
           { id: 'r2', status: 'attention', who: 'B상사' },
@@ -129,7 +131,7 @@ describe('만료가 다가오는 서류', () => {
     const ex = b.cards.find((c) => c.kind === 'expiring')!;
     assert.deepEqual(ex.items.map((i) => i.id), ['doc:d4', 'doc:d1', 'doc:d5']);
     assert.deepEqual(ex.items.map((i) => i.tone), ['attention', 'attention', 'attention']);
-    assert.equal(ex.items[0]!.detail, '만료됐어요. 다시 발급');
+    assert.equal(ex.items[0]!.detail, '만료됐어요');
     assert.deepEqual(ex.items[1]!.target, { to: 'doc', id: 'd1' });
     assert.equal(b.counts.expiringSoon, 1, '만료 임박은 아직 안 지난 d1만');
     assert.equal(b.counts.attention, 2, '이미 만료된 d4는 확인 필요');
@@ -161,7 +163,7 @@ describe('정렬과 경계', () => {
   it('카드는 가장 이른 기한 순, 같으면 BOARD_KINDS 순. 빈 카드는 없다', () => {
     const b = buildBoard(
       base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
+        issued: [sold('A상사', '2026-10-04', 1)],
         docs: [{ id: 'd1', name: '납세증명서', expiresOn: '2026-11-20', needsUser: false }],
         bundle: { month: '2026-10', slots: [{ name: '종이 영수증', state: 'missing', receipt: true }], sentOn: null },
         cardFetchedOn: '2026-10-01',
@@ -170,13 +172,13 @@ describe('정렬과 경계', () => {
     assert.deepEqual(b.cards.map((c) => c.kind), ['receipt', 'accountant', 'expiring', 'invoice']);
     assert.equal(buildBoard(base()).cards.length, 0);
     assert.deepEqual(BOARD_KINDS.map((k) => k.title), ['발급할 세금계산서', '받아야 할 증빙', '세무사에게 줄 것', '만료가 다가오는 서류']);
-    assert.deepEqual(buildBoard(base({ issued: [{ who: 'A', date: '2026-10-01', total: 1 }] })), buildBoard(base({ issued: [{ who: 'A', date: '2026-10-01', total: 1 }] })), '같은 입력 같은 판');
+    assert.deepEqual(buildBoard(base({ issued: [sold('A', '2026-10-01', 1)] })), buildBoard(base({ issued: [sold('A', '2026-10-01', 1)] })), '같은 입력 같은 판');
   });
 
   it('판의 갈 곳에는 승인·실행 시작이 없다(ADR-021·033 결정 3), 문구에 세무 판단 표현이 없다(02 §12)', () => {
     const b = buildBoard(
       base({
-        issued: [{ who: 'A상사', date: '2026-10-04', total: 1 }],
+        issued: [sold('A상사', '2026-10-04', 1)],
         runs: [{ id: 'r1', status: 'waiting', who: 'B' }],
         docs: [{ id: 'd1', name: 'x', expiresOn: '2026-11-06', needsUser: true }],
         bundle: { month: '2026-10', slots: [{ name: '사업용 카드 내역', state: 'missing' }, { name: '종이 영수증', state: 'missing', receipt: true }], sentOn: null },
@@ -184,7 +186,7 @@ describe('정렬과 경계', () => {
       }),
     );
     const all = b.cards.flatMap((c) => c.items);
-    for (const i of all) assert.ok(['run', 'doc', 'compose', 'view'].includes(i.target.to), i.id);
+    for (const i of all) assert.ok(['run', 'doc', 'again', 'view'].includes(i.target.to), i.id);
     const text = JSON.stringify(b);
     for (const bad of ['승인하고', '승인하기', '발급하기', '발급기한', '까지', '세액 산정', '절세', '신고 대리', '가산세', '납부할 세액']) assert.ok(!text.includes(bad), bad);
   });

@@ -171,14 +171,31 @@ async function flow(): Promise<void> {
   await S.host.rpc('bank.importInvoices', { profileId: me.id, rows: [{ approvalNo: '202610114100001200000444', writtenOn: lastMonthDay, supplierBizNo: me.bizNo, buyerBizNo: ct.bizNo, buyerName: ct.name, total: 440_000 }] });
   const cpItem = () => js<string>(`document.querySelector('[data-board-item="cp:C테크"]')?.textContent ?? ''`);
   check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 줄이 생긴다(앱을 다시 켜도 장부에서 온다)', await until('board cp item', async () => (await cpItem()).includes(`지난달 ${tm === 1 ? 12 : tm - 1}월 11일, 44만원, 이번 달은 아직이에요`)), await cpItem());
+  const saidBefore = await js<number>(`document.querySelectorAll('.sx-me').length`);
+  gesture();
+  await sleep(30);
   await click('[data-board-item="cp:C테크"]');
-  const sentText = () => js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`);
-  check('판의 "지난달처럼" 줄은 그 요청을 바로 보낸다(발급은 하지 않는다)', (await until('board sent', async () => /C테크에 지난달처럼 세금계산서 발급해 줘$/.test(await sentText()))) && S.runs.list().every((r) => r.status === 'draft'), await sentText());
+  const again = () => S.runs.list().find((r) => !r.cert && r.counterparty.id === ct.id && r.status === 'draft');
+  check(
+    '판의 "지난달처럼" 줄을 누르면 지난달 그 건(44만원, 부가세 포함)으로 발급 카드가 뜬다. 대화에 말을 보내지 않고 발급도 하지 않는다',
+    (await until('again card', async () => !!again() && (await js<boolean>(`!!document.querySelector('[data-run="${again()?.id}"]')`)))) && again()!.total === 440_000 && again()!.supply === 400_000 && (await js<number>(`document.querySelectorAll('.sx-me').length`)) === saidBefore,
+    again(),
+  );
+  const againId = again()!.id;
+  await sleep(1500);
+  check('홈택스는 카드의 [발급하기]를 눌러야 시작한다(판에서 누른 것만으로는 준비하지 않는다)', S.runs.get(againId)?.status === 'draft' && !S.bar.snapshot().visible, S.runs.get(againId)?.status);
+  check('카드가 생기면 그 줄은 진행 중 줄로 바뀐다', await until('board again row', () => js<boolean>(`!!document.querySelector('[data-board-item="run:${againId}"]') && !document.querySelector('[data-board-item="cp:C테크"]')`)));
+  const twice = await js<string>(`window.sax.call('board.again', { counterpartyId: ${JSON.stringify(ct.id)} }).then((r) => r.run.id, (e) => String(e.message))`);
+  check('한 번 더 불러도 새 카드를 만들지 않고 그 카드를 연다', twice === againId && S.runs.list().filter((r) => r.counterparty.id === ct.id).length === 1, twice);
+  await click(`[data-run="${againId}"] [data-act=cancel]`);
+  check('카드를 취소하면 "지난달처럼" 줄이 돌아온다', await until('board cp item back', async () => (await cpItem()).includes('44만원')));
 
+  await sleep(2_100);
+  const runBefore = await lastRunId();
   await type('A상사에 330만원 세금계산서 끊고 메일 보내 줘');
   await shot('02-invoice-request');
   await click('.sx-send');
-  await until('draft card', async () => !!(await lastRunId()));
+  await until('draft card', async () => ![null, runBefore].includes(await lastRunId()));
   const id = (await lastRunId())!;
   const draftText = await js<string>(`document.querySelector('[data-run="${id}"]').textContent`);
   const vat = await js<{ label: string; pressed: string }[]>(`[...document.querySelectorAll('[data-run="${id}"] [aria-label="부가세"] button')].map((b) => ({ label: b.textContent, pressed: b.getAttribute('aria-pressed') }))`);
