@@ -1467,8 +1467,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     goAccounts();
   }
 
-  function show({ cp = null, filter = null } = {}) {
-    Object.assign(s, { tab: 'unpaid', side: 'recv', filter: filter ?? 'open', cp, cpAll: false, q: '', sel: null, detail: null, form: null }, cp || filter ? { view: 'list' } : {});
+  function show({ cp = null, filter = null, tab = 'unpaid' } = {}) {
+    Object.assign(s, { tab, side: 'recv', filter: filter ?? 'open', cp, cpAll: false, q: '', sel: null, detail: null, form: null }, cp || filter ? { view: 'list' } : {});
     rerender();
   }
 

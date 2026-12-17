@@ -1632,7 +1632,7 @@ async function boardDismiss(id) {
   renderToday();
 }
 
-const BOARD_ICON = { invoice: 'doc', doc: 'file', recv: 'money', deposit: 'money' };
+const BOARD_ICON = { invoice: 'doc', doc: 'file', recv: 'money', deposit: 'money', bank: 'money' };
 
 function boardRow(it) {
   const at = it.at ? seenAgo(it.at) : null;
@@ -1675,7 +1675,7 @@ async function boardGo(t) {
     }
     showReply(r, () => void boardGo(t));
   } else if (t.to === 'view') {
-    bankUi.show({ filter: t.filter });
+    bankUi.show({ filter: t.filter, tab: t.tab });
     await go(t.view);
   }
 }

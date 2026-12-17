@@ -4,7 +4,7 @@ import { bankBoardItems } from '../apps/desktop/src/bank-host.ts';
 import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 
 describe('알림함 받을 돈·입금 확인', () => {
-  const base = { latestDay: '2026-11-11', stale: false, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, reviewCount: 1 };
+  const base = { latestDay: '2026-11-11', stale: false, linkBlocked: null, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, reviewCount: 1 };
   it('기한 지난 돈은 받을 돈(빨강), 못 맞춘 입금은 입금 확인, 누르면 받을 돈 화면의 그 거르기', () => {
     const items = bankBoardItems(base);
     assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail, x.tone]), [
@@ -17,6 +17,11 @@ describe('알림함 받을 돈·입금 확인', () => {
     assert.deepEqual(bankBoardItems({ ...base, stale: true, unconfirmedCount: 2, overdueCount: 0, reviewCount: 0 }).map((x) => [x.id, x.kind, x.detail]), [['bank-stale', 'recv', '거래내역이 오래됐어요. 새로 받아 주세요.']]);
     assert.deepEqual(bankBoardItems({ ...base, stale: true, unconfirmedCount: 0, overdueCount: 0, reviewCount: 0 }), []);
     assert.deepEqual(bankBoardItems({ ...base, latestDay: null, stale: true, unconfirmedCount: 3, overdueCount: 0, reviewCount: 0 }), []);
+  });
+  it('자동 통장을 다시 연결해야 하면 통장 알림 하나(인증서 만료는 그 말로), 누르면 계좌 관리, "오래됐어요"는 함께 띄우지 않는다', () => {
+    const quiet = { ...base, stale: true, unconfirmedCount: 2, overdueCount: 0, reviewCount: 0 };
+    assert.deepEqual(bankBoardItems({ ...quiet, linkBlocked: 'source.cert_expired' }).map((x) => [x.id, x.kind, x.label, x.detail, x.tone, x.target]), [['bank-link', 'bank', '통장', '인증서가 만료돼 통장 내역을 못 받고 있어요.', 'attention', { to: 'view', view: 'bank', tab: 'accounts' }]]);
+    assert.deepEqual(bankBoardItems({ ...quiet, linkBlocked: 'source.not_remembered' }).map((x) => x.detail), ['통장 내역을 못 받고 있어요.']);
   });
 });
 

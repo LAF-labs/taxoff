@@ -1,12 +1,12 @@
 
 import { bigWon } from '@sax/remote';
 
-export type BoardKind = 'invoice' | 'doc' | 'recv' | 'deposit';
+export type BoardKind = 'invoice' | 'doc' | 'recv' | 'deposit' | 'bank';
 
 type BoardTarget =
   | { to: 'doc'; id: string }
   | { to: 'again'; counterpartyId: string }
-  | { to: 'view'; view: 'bank'; filter?: string };
+  | { to: 'view'; view: 'bank'; filter?: string; tab?: 'accounts' };
 
 export interface BoardItem {
   id: string;
