@@ -35,7 +35,7 @@ describe('세금계산서 알림', () => {
     const a = b.items[0]!;
     assert.equal(a.kind, 'invoice');
     assert.equal(a.id, 'cp:2026-11:A상사', '달이 바뀌면 새 알림');
-    assert.deepEqual(a.target, { to: 'again', counterpartyId: 'id-A상사' });
+    assert.deepEqual(a.target, { to: 'again', counterpartyId: 'id-A상사', draft: { amount: 1_100_000, vat: 'included', item: null } });
   });
 
   it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고, 누르면 쓰는 건은 알림에 보인 그 건', () => {
@@ -89,7 +89,7 @@ describe('서류 알림', () => {
 });
 
 describe('알림함 시각과 지우기', () => {
-  const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a' } });
+  const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a', draft: { amount: 1_100_000, vat: 'included', item: null } } });
   const dep = (n: number): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' } });
   const board = (...items: BoardItem[]): Board => ({ month: '2026-11', items, setup: [] });
   const T1 = '2026-11-05T01:00:00.000Z';

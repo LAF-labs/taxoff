@@ -368,6 +368,18 @@ export interface CopyReport {
   /** v1.17 거래처 시트(ADR-068 결정 8): 순위에 나온 거래처마다 month에서 끝나는 12달의 달마다 금액(m, 오래된 달이 앞)과 다 받은(낸) 세금계산서의 받기까지 평균 날수(d, 없으면 null). 줄의 i로 찾는다 */
   pm?: { m: number[]; d: number | null }[];
 }
+/** v1.26 inbox.v1 폰에만: PC 알림함 한 줄. at = PC가 처음 띄운 때(ms). 세금계산서는 cp, amount, vat, item으로 폰이 지난달 그대로 카드를 연다 */
+export interface CopyNotice {
+  id: string;
+  kind: 'invoice' | 'doc' | 'recv' | 'deposit' | 'bank';
+  text: string;
+  at: number;
+  tone?: 'late' | 'attention';
+  cp?: string;
+  amount?: number;
+  vat?: 'separate' | 'included';
+  item?: string;
+}
 export interface PhoneCopyBody {
   asOf: number;
   counterparties: CopyCounterparty[];
@@ -381,6 +393,7 @@ export interface PhoneCopyBody {
   report?: CopyReport;
   /** v1.22, prefs.v1 폰에만: 말로 한 금액을 부가세 별도(separate)로 볼지 포함(included)으로 볼지 */
   vatDefault?: 'separate' | 'included';
+  notices?: CopyNotice[];
 }
 type Empty = Record<string, never>;
 

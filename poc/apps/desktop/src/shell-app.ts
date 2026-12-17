@@ -26,7 +26,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -563,7 +563,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
   let boardDay = '';
+  let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
+  let boardAll: BoardItem[] = [];
   let seenLock: Promise<unknown> = Promise.resolve();
   const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
     const next = seenLock.then(async () => {
@@ -618,6 +620,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
+    const was = boardAll;
+    boardAll = stamped.items;
+    if (JSON.stringify(was.map((x) => [x.id, x.detail])) !== JSON.stringify(boardAll.map((x) => [x.id, x.detail]))) void phoneSess?.refreshCopy?.();
     return { ...stamped, items };
   };
   let boardQueued = false;
@@ -1915,7 +1920,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
   };
   let phoneLink: PhoneLink | null = null;
-  let phoneSess: PhoneSessionHook | null = null;
   const docPush = new DocPush({
     source: {
       list: async () => (await host.rpc('db.query.docs.phone', {})) as DocPhoneRow[],
@@ -2065,6 +2069,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             ...(want.issued ? { issued: () => agentReads.issued(), today: () => kstToday(Date.now()), amend: !!want.amend, issuedFrom: !!want.issuedFrom } : {}),
             tel: !!want.tel,
             ...(want.prefs ? { vatDefault: () => vatDefault } : {}),
+            ...(want.inbox ? { notices: () => boardAll } : {}),
             report: want.report,
             reportV2: want.reportV2,
             reportV3: want.reportV3,
@@ -2751,9 +2756,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (open) return { kind: 'draft', run: open, via: 'offline', note: null, sent: [] };
       const last = lastMonthIssued(await issuedInvoices(), kstToday(Date.now()).slice(0, 7)).find((x) => x.cpId === cp.id);
       if (!last) throw new Error('nothing_last_month');
-      const amount = last.supply ?? last.total;
-      const vat: Vat = last.supply !== null ? 'separate' : 'included';
-      return setupGate({ intent: 'invoice', counterparties: [cp.name], amount, vat, item: last.item }) ?? finishReply({ kind: 'draft', run: runs.createDraft(cp, amount, vat, last.item) }, 'offline', null, [], false);
+      const { amount, vat, item } = againDraft(last);
+      return setupGate({ intent: 'invoice', counterparties: [cp.name], amount, vat, item }) ?? finishReply({ kind: 'draft', run: runs.createDraft(cp, amount, vat, item) }, 'offline', null, [], false);
     },
     'board.dismiss': async (p) => {
       await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, [String(p.id)]), out: null }));

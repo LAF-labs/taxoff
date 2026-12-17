@@ -5,7 +5,7 @@ export type BoardKind = 'invoice' | 'doc' | 'recv' | 'deposit' | 'bank';
 
 type BoardTarget =
   | { to: 'doc'; id: string }
-  | { to: 'again'; counterpartyId: string }
+  | { to: 'again'; counterpartyId: string; draft: AgainDraft }
   | { to: 'view'; view: 'bank'; filter?: string; tab?: 'accounts' };
 
 export interface BoardItem {
@@ -37,6 +37,12 @@ export interface IssuedInvoice {
   supply: number | null;
   item: string | null;
 }
+export interface AgainDraft {
+  amount: number;
+  vat: 'separate' | 'included';
+  item: string | null;
+}
+export const againDraft = (x: IssuedInvoice): AgainDraft => ({ amount: x.supply ?? x.total, vat: x.supply !== null ? 'separate' : 'included', item: x.item });
 export interface PartnerSale {
   counterpartyId: string;
   recent: Array<{ day: string; total: number; supply: number | null; item: string | null }>;
@@ -108,7 +114,7 @@ export function buildBoard(input: BoardInput): Board {
   const busy = new Set(input.runs.filter((x) => ACTIVE_RUN.has(x.status)).map((x) => x.who));
   for (const x of lastMonthIssued(input.issued, month)) {
     if (busy.has(x.who)) continue;
-    items.push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail: `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`, tone: null, target: { to: 'again', counterpartyId: x.cpId } });
+    items.push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail: `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`, tone: null, target: { to: 'again', counterpartyId: x.cpId, draft: againDraft(x) } });
   }
 
   const newest = new Map<string, BoardDoc & { issuedOn: string }>();
