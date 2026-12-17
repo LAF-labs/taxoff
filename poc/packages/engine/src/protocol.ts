@@ -16,6 +16,7 @@ export const COMMANDS = [
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
+  'boardSeen.save', 'boardSeen.load',
 ] as const;
 /**
  * main만 부르는 명령(렌더러에 열지 않는다). 새 명령은 렌더러에 열리는 것이 기본이므로 main 전용이면 여기에 더한다.
@@ -29,6 +30,7 @@ export const COMMANDS = [
  * - simpleAuth.*: 리포트 홈택스 받기에 쓰는 간편인증 정보(인증 앱, 이름, 생년월일, 휴대폰). 이 PC의 암호화된 장부에만 두고 main의 받기 흐름만 읽는다.
  * - vatDefault.*: 말한 금액을 부가세 별도로 볼지 포함으로 볼지. main이 설정 화면, 대화, 폰에서 받은 바꿈을 한곳에서 적는다.
  * - docRefresh.*: 증명서 3개월마다 새로 발급(ADR-077). 켜 둔 값으로 main이 발급을 시작하므로 main만 쓰고 읽는다.
+ * - boardSeen.*: 알림함 알림마다 처음 뜬 시각과 지운 것. main이 알림을 만들 때 붙이므로 main만 쓰고 읽는다.
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
@@ -42,6 +44,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
   'docRefresh.save', 'docRefresh.load',
+  'boardSeen.save', 'boardSeen.load',
   'counterparty.setRemark',
 ];
 /**

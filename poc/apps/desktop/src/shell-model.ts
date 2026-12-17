@@ -428,5 +428,3 @@ export interface DocStore {
 export function emptyDocStore(): DocStore {
   return { docs: [] };
 }
-
-export const REMINDER_DAY_DEFAULT = 5;

@@ -240,7 +240,7 @@ async function flow(): Promise<void> {
   check('온보딩을 사업자 간편인증으로 끝낸다', (await finishOnboarding()) && (await S.host.rpc('db.query.profiles.list').then((ps) => (ps as Array<{ kind: string; signMethod: string | null }>).some((x) => x.kind === 'business' && x.signMethod === 'simple_auth'))));
   if (process.env.SAX_E2E_DEBUG) console.log(await js(`document.body.innerText.slice(0, 600)`));
 
-  const setupRow = () => js<string>(`(() => { document.querySelector('[data-act=board-toggle][aria-expanded=false]')?.click(); return [...document.querySelectorAll('[data-board-setup] [data-setup]')].map((b) => b.dataset.setup + ':' + b.innerText).join('|'); })()`);
+  const setupRow = () => js<string>(`(() => { document.querySelector('[data-act=inbox-toggle][aria-pressed=false]')?.click(); return [...document.querySelectorAll('[data-board-setup] [data-setup]')].map((b) => b.dataset.setup + ':' + b.innerText).join('|'); })()`);
   check('(U6) Chrome이 없으면 첫 판의 할 일에 [Chrome 설치하기]', await until('board chrome', async () => (await setupRow()).includes('chrome:Chrome 설치하기'), 10_000), await setupRow());
   const setupCount = () => js<number>(`document.querySelectorAll('[data-setup-needed]').length`);
   const setupsBefore = await setupCount();

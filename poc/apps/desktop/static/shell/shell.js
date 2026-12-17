@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, dday, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, blankBrowser, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -40,6 +40,7 @@ const state = {
   cps: [],
   load: { cps: null, docs: null },
   panel: null,
+  inboxOpen: true,
   menu: false,
   editing: null,
   editingFields: null,
@@ -51,7 +52,6 @@ const state = {
   waitEl: null,
   barActive: false,
   board: null,
-  boardExpanded: new Set(),
   onb: null,
   docFilter: 'all',
   docQ: '',
@@ -184,6 +184,7 @@ function surfaceTick() {
     slot: state.browser.embedded && state.browser.available && !slotDrag ? rectOf(document.querySelector('.bp .run-screen')) : undefined,
     pin: pin && !moving(pin) ? rectOf(pin) : undefined,
     secret: secretSurface(),
+    panel: document.querySelector('#panel > .bp[data-browser-pane]') ? 'browser' : document.querySelector('#panel > [data-board-panel]') ? 'inbox' : 'other',
   };
   const key = JSON.stringify(surface);
   if (key !== surfaceSent) {
@@ -474,11 +475,6 @@ const RAIL = [
 const PARENT = { bundle: 'docs', activity: 'docs' };
 const PARENT_LABEL = { docs: '문서함', settings: '설정' };
 
-async function showBrowser(show) {
-  if (state.view !== 'chat') await go('chat');
-  await call('browser.toggle', { show }).catch(() => {});
-}
-
 function renderTitlebar() {
   const p = state.boot.profiles;
   const cur = p[state.profile];
@@ -506,10 +502,34 @@ function renderTitlebar() {
           )
         : null,
     ),
-    state.browser.available ? h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(state.browser.shown), title: state.browser.shown ? '브라우저 패널 작게' : '브라우저 패널 크게', onclick: () => void showBrowser(!state.browser.shown || state.view !== 'chat') }, `${portalOf(state.runs.get(state.browser.runId) ?? {})} 화면`) : null,
+    onbActive() && !state.browser.available ? null : browserButton(),
     ...(state.boot?.build ?? []).map((t) => h('span', { class: 'mock-badge', 'data-build-badge': '' }, t)),
+    onbActive() ? null : inboxButton(),
     ].filter(Boolean),
   );
+}
+
+function browserButton() {
+  const open = state.view === 'chat' && !!$('#panel > .bp');
+  return h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(open), onclick: () => void toggleBrowserPanel(open) }, '브라우저');
+}
+
+async function toggleBrowserPanel(open) {
+  if (open) return openPanel(null);
+  if (state.view !== 'chat') await go('chat');
+  openPanel(state.browser.available && state.browser.runId ? { kind: 'run', id: state.browser.runId } : { kind: 'browser' });
+}
+
+function inboxButton() {
+  const open = state.view === 'chat' && state.panel?.kind === 'board';
+  const any = !!state.board?.items.length || !!state.board?.setup?.length;
+  return h('button', { type: 'button', class: 'tb-browser tb-inbox', 'data-act': 'inbox-toggle', 'aria-pressed': String(open), onclick: () => void toggleInbox() }, '알림함', any && !open ? h('i', { class: 'tb-inbox-dot', 'aria-label': '새 알림' }) : null);
+}
+
+async function toggleInbox() {
+  state.inboxOpen = !(state.view === 'chat' && state.panel?.kind === 'board');
+  if (state.inboxOpen && state.view !== 'chat') await go('chat');
+  openPanel(state.inboxOpen ? { kind: 'board' } : null);
 }
 
 /** [업데이트]는 바로 다시 시작하지 않고 확인 모달로 한 번 묻는다. 발급 중이면 끝난 뒤 다시 시작한다고 알린다 */
@@ -1557,32 +1577,14 @@ function renderToday() {
   if (!chat.today) return;
   chat.today.hidden = onbActive();
   if (onbActive()) return;
-  const b = state.board;
-  const items = b ? b.cards.flatMap((c) => c.items) : [];
-  const setup = b?.setup ?? [];
-  const counts = b
-    ? [
-        ['확인 필요', b.counts.attention, 'is-attention'],
-        ['진행 중', b.counts.progress, ''],
-        ['만료 임박', b.counts.expiringSoon, 'is-attention'],
-      ].filter(([, n]) => n > 0)
-    : [];
-  const open = state.panel?.kind === 'board';
   const sum = state.monthSum;
   const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(Math.abs(v) < 10_000 ? v : Math.sign(v) * Math.round(Math.abs(v) / 10_000) * 10_000))));
   const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
-  chat.today.replaceChildren(
-    h('div', { class: 'board-top' }, h(
-      'button',
-      { type: 'button', class: 'board-line', 'aria-expanded': String(open), 'data-act': 'board-toggle', onclick: () => openPanel(state.panel?.kind === 'board' ? null : { kind: 'board' }) },
-      h('span', { class: 'board-title' }, `${boardMonth()} 할 일`),
-      h('span', { class: 'board-count' }, items.length ? h('b', {}, String(items.length)) : '챙길 일이 없어요'),
-      ...counts.map(([label, n, cls]) => h('span', { class: `board-count ${cls}`.trim() }, `${label} `, h('b', {}, String(n)))),
-      setup.length ? h('span', { class: 'board-count' }, `등록 할 일 `, h('b', {}, String(setup.length))) : null,
-      h('span', { class: 'board-go', 'aria-hidden': 'true' }, icon('chevron')),
-    ), ...sums),
-  );
-  if (open) renderPanel();
+  chat.today.hidden = !sums.some(Boolean);
+  chat.today.replaceChildren(h('div', { class: 'board-top' }, ...sums));
+  if (state.view === 'chat' && state.inboxOpen && !state.panel && state.board) openPanel({ kind: 'board' });
+  else if (state.panel?.kind === 'board') renderPanel();
+  renderTitlebar();
 }
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
@@ -1599,77 +1601,81 @@ const reloadMonthSum = () => {
   monthSumTimer = setTimeout(() => void loadMonthSum(), 1_000);
 };
 
-const boardMonth = () => (state.board ? `${Number(state.board.month.slice(5, 7))}월` : '이번 달');
 
 function boardPanel() {
   const b = state.board;
   const setup = b?.setup ?? [];
-  const cards = (b?.cards ?? []).filter((c) => c.items.length);
+  const items = [...(b?.items ?? [])].sort((x, y) => (y.at ?? '').localeCompare(x.at ?? ''));
   return h(
-    'div',
-    { class: 'panel-in', 'data-board-panel': '' },
-    panelHead(`${boardMonth()} 할 일`),
-    setup.length
-      ? h('div', { class: 'board-setup', 'data-board-setup': '' }, ...setup.map((x) => h('button', { type: 'button', class: 'board-setup-item', 'data-setup': x.id, onclick: () => (x.id === 'biz' || x.id === 'auth' || x.id === 'chrome' || x.id === 'security' ? reopenSetup(x.id) : go(x.view)) }, x.label)))
-      : null,
-    cards.length ? h('div', { class: 'board-cards' }, ...cards.map(boardCard)) : h('p', { class: 'board-empty' }, '챙길 일이 없어요'),
-  );
-}
-
-function boardCard(c) {
-  const MAX = 3;
-  const open = state.boardExpanded.has(c.kind);
-  const rows = (open ? c.items : c.items.slice(0, MAX)).map(boardRow);
-  const more = c.items.length - MAX;
-  const toggleMore = () => {
-    if (open) state.boardExpanded.delete(c.kind);
-    else state.boardExpanded.add(c.kind);
-    renderToday();
-  };
-  return h(
-    'article',
-    { class: 'board-card', 'data-board-card': c.kind },
-    h('div', { class: 'board-card-hd' }, h('span', { class: 'board-card-title' }, c.title)),
-    h('ul', { class: 'board-rows' }, ...rows),
-    more > 0 ? h('button', { type: 'button', class: 'board-more', 'aria-expanded': String(open), 'data-board-more': c.kind, onclick: toggleMore }, open ? '줄이기' : `${more}건 더 보기`) : null,
-  );
-}
-
-function boardRow(it) {
-  const due = it.showDue && it.due ? dueText(it.due) : null;
-  return h(
-    'li',
-    {},
+    'section',
+    { class: 'board-pane', 'data-board-panel': '', 'aria-label': '알림' },
+    h('div', { class: 'bp-bar' }, h('h2', { class: 'bp-tab' }, '알림함'), h('i', { class: 'bp-gap' }), items.length ? h('button', { type: 'button', class: 'board-clear', 'data-act': 'board-clear', onclick: () => void boardDismiss(null) }, '모두 지우기') : null),
     h(
-      'button',
-      { type: 'button', class: `board-row${it.tone ? ` is-${it.tone}` : ''}`, 'data-board-item': it.id, onclick: () => boardGo(it.target) },
-      h('span', { class: 'board-row-main' }, h('span', { class: 'board-row-label' }, it.label), h('span', { class: 'board-row-detail' }, it.detail)),
-      due ? h('span', { class: `board-due${due.soon ? ' is-soon' : ''}` }, due.text) : null,
+      'div',
+      { class: 'board-body' },
+      setup.length
+        ? h('div', { class: 'board-setup', 'data-board-setup': '' }, ...setup.map((x) => h('button', { type: 'button', class: 'board-setup-item', 'data-setup': x.id, onclick: () => (x.id === 'biz' || x.id === 'auth' || x.id === 'chrome' || x.id === 'security' ? reopenSetup(x.id) : go(x.view)) }, x.label)))
+        : null,
+      items.length ? h('ul', { class: 'board-inbox' }, ...items.map(boardRow)) : h('p', { class: 'board-empty' }, '알림이 없어요'),
     ),
   );
 }
 
-function dueText(due) {
-  const n = dday(due, state.today);
-  if (n === null) return null;
-  return { text: n === 0 ? '오늘' : n > 0 ? `D-${n}` : `${-n}일 지남`, soon: n <= 7 };
+async function boardDismiss(id) {
+  let board;
+  try {
+    board = await call(id ? 'board.dismiss' : 'board.clear', id ? { id } : {});
+  } catch (e) {
+    return toast(COMMON_ERR[errText(e)] ?? COMMON_ERR.throttled);
+  }
+  state.board = board;
+  renderToday();
+}
+
+const BOARD_ICON = { invoice: 'doc', doc: 'file', recv: 'money', deposit: 'money' };
+
+function boardRow(it) {
+  const at = it.at ? seenAgo(it.at) : null;
+  return h(
+    'li',
+    {},
+    h('button', { type: 'button', class: 'board-x', 'data-act': 'board-dismiss', 'aria-label': `${it.label} 알림 지우기`, onclick: () => void boardDismiss(it.id) }, icon('close')),
+    h(
+      'button',
+      { type: 'button', class: `board-row${it.tone ? ` is-${it.tone}` : ''}`, 'data-board-item': it.id, onclick: () => boardGo(it.target) },
+      h('span', { class: 'board-row-icon', 'aria-hidden': 'true' }, icon(BOARD_ICON[it.kind])),
+      h('span', { class: 'board-row-main' }, h('span', { class: 'board-row-title' }, it.label, at ? h('span', { class: 'board-row-at', 'data-at': it.at }, at) : null), h('span', { class: 'board-row-text' }, it.detail)),
+    ),
+  );
+}
+
+async function openRun(id) {
+  if (state.view !== 'chat') await go('chat');
+  openPanel({ kind: 'run', id });
+  (document.querySelector(`[data-run="${CSS.escape(id)}"]`) ?? document.querySelector(`[data-batch-row="${CSS.escape(id)}"]`))?.scrollIntoView({ block: 'center' });
 }
 
 async function boardGo(t) {
-  if (t.to === 'run') {
-    if (state.view !== 'chat') await go('chat');
-    openPanel({ kind: 'run', id: t.id });
-    (document.querySelector(`[data-run="${CSS.escape(t.id)}"]`) ?? document.querySelector(`[data-batch-row="${CSS.escape(t.id)}"]`))?.scrollIntoView({ block: 'center' });
-  } else if (t.to === 'doc') {
+  if (t.to === 'doc') {
     state.docFilter = 'all';
     await go('docs');
     openPanel({ kind: 'doc', id: t.id });
-  } else if (t.to === 'compose') {
+  } else if (t.to === 'again') {
     if (state.view !== 'chat') await go('chat');
-    sendPrompt(t.text);
+    if (state.sending) return;
+    state.sending = true;
+    let r;
+    try {
+      r = await call('board.again', { counterpartyId: t.counterpartyId });
+    } catch (e) {
+      toast(human(e));
+      return;
+    } finally {
+      state.sending = false;
+    }
+    showReply(r, () => void boardGo(t));
   } else if (t.to === 'view') {
-    if (t.view === 'bank') bankUi.show({ filter: t.filter });
-    else if (t.filter) state.docFilter = t.filter;
+    bankUi.show({ filter: t.filter });
     await go(t.view);
   }
 }
@@ -1697,8 +1703,9 @@ function openPanel(p) {
   syncIncident(p);
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
-  chat.today?.querySelector('.board-line')?.setAttribute('aria-expanded', String(p?.kind === 'board'));
+  $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
   renderPanel();
+  renderTitlebar();
 }
 
 const modBits = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
@@ -1819,6 +1826,19 @@ function paintScreen() {
 }
 
 function renderPanel() {
+  paintPanel();
+  syncBrowserLayout();
+}
+
+function syncBrowserLayout() {
+  const pane = !!$('#panel > .bp');
+  const blank = pane && state.panel?.kind === 'browser';
+  document.body.classList.toggle('browser-embedded', state.browser.embedded || blank);
+  document.body.classList.toggle('browser-live', pane && (state.browser.available || blank));
+  document.body.classList.toggle('browser-big', pane && !blank && state.browser.available && state.browser.shown);
+}
+
+function paintPanel() {
   const el = $('#panel');
   const p = state.panel;
   if (!p) return el.replaceChildren();
@@ -1834,6 +1854,8 @@ function renderPanel() {
     el.replaceChildren(cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }));
   } else if (p.kind === 'board') {
     el.replaceChildren(boardPanel());
+  } else if (p.kind === 'browser') {
+    el.replaceChildren(blankBrowser());
   }
 }
 
@@ -3024,7 +3046,7 @@ async function go(v) {
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
-  const own = { chat: ['run', 'g24', 'board'], cps: ['cp-edit'] }[v] ?? [];
+  const own = { chat: ['run', 'g24', 'board', 'browser'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
     call('issued.list')
@@ -3060,6 +3082,7 @@ async function go(v) {
   if (v === 'chat') {
     const r = [...state.runs.values()].find((x) => ['turn', 'waiting', 'preparing', 'issuing'].includes(x.status));
     if (r) openPanel({ kind: 'run', id: r.id });
+    else if (state.inboxOpen && !onbActive()) openPanel({ kind: 'board' });
     else if (state.panel && state.panel.kind !== 'run' && state.panel.kind !== 'g24') openPanel(null);
   }
   render();
@@ -3474,7 +3497,7 @@ window.sax.onEvent((ev) => {
     renderToday();
     return renderRail();
   }
-  if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void boardGo({ to: 'run', id: ev.id });
+  if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void openRun(ev.id);
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
@@ -3531,13 +3554,13 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'browser') {
     const wasLive = state.browser.available;
     state.browser = { shown: ev.shown === true, available: ev.available === true, runId: ev.runId ?? null, embedded: ev.embedded === true, width: Number(ev.width) || 0 };
-    document.body.classList.toggle('browser-embedded', state.browser.embedded);
     if (state.browser.embedded && state.browser.width > 0) document.documentElement.style.setProperty('--l-browser', `${state.browser.width}px`);
-    document.body.classList.toggle('browser-live', state.browser.available);
-    document.body.classList.toggle('browser-big', state.browser.available && state.browser.shown);
+    const runShown = state.panel?.kind === 'run' && state.panel.id === state.browser.runId;
+    if (state.browser.available && (state.panel?.kind === 'browser' || (ev.focus && !runShown))) openPanel({ kind: 'run', id: state.browser.runId });
+    else if (wasLive !== state.browser.available) renderPanel();
+    else syncBrowserLayout();
     renderTitlebar();
-    if (wasLive !== state.browser.available) renderPanel();
-    else {
+    if (wasLive === state.browser.available) {
       const size = document.querySelector('[data-act=browser-size]');
       const big = state.browser.shown;
       if (size && size.getAttribute('aria-pressed') !== String(big)) {
@@ -3563,7 +3586,7 @@ window.sax.onEvent((ev) => {
     const addr = document.getElementById('browser-addr');
     if (addr && state.screen.url && addr.title !== state.screen.url) {
       addr.title = state.screen.url;
-      addr.replaceChildren(...browserUrlParts(state.screen.url, portalOf(state.runs.get(ev.runId) ?? {})).filter(Boolean));
+      addr.replaceChildren(...browserUrlParts(state.screen.url).filter(Boolean));
       const tab = document.getElementById('browser-tab-title');
       if (tab) tab.textContent = browserTabTitle(state.screen.url, portalOf(state.runs.get(ev.runId) ?? {}));
       tab?.parentElement?.setAttribute('title', state.screen.url);
@@ -3687,7 +3710,7 @@ async function boot() {
   state.phonePaired = !!state.boot.phonePaired;
   const L = state.boot.layout;
   const root = document.documentElement.style;
-  for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
+  for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, inbox: L.inbox, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
   applyLayout();
   renderTitlebar();
   buildChat();
