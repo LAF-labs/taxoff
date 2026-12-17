@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BundleService, PC_FILE_MAX, PcFileIntake, type ItemStatus, type ReceiptView } from '@sax/bundle';
-import { type BundleEntry, BundleRepo, ColumnCipher, type Db, deriveColumnKey, DocumentRepo, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo } from '@sax/db';
+import { type BundleEntry, BundleRepo, ColumnCipher, type Db, deriveColumnKey, docFileLabel, DocumentRepo, FileCipher, openDatabase, ProfileRepo, ReceiptRepo, syntheticBizNo } from '@sax/db';
 import { COMMANDS, MAIN_ONLY, PAYROLL_MAIN_ONLY, PC_FILE_COMMANDS, PHONE_COMMANDS, READ_QUERIES, SETTLEMENT_COMMANDS } from '@sax/engine/protocol';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -57,7 +57,7 @@ describe('receipt.pcStore(종이 증빙)', () => {
     const d = new DocumentRepo(db).get(r.docId)!;
     assert.deepEqual([d.profileId, d.docType, d.bytes, d.sha256], [profileId, 'paper_receipt', bytes.length, createHash('sha256').update(bytes).digest('hex')]);
     assert.match(path.basename(d.path), /^종이증빙_20261109\.jpg$/);
-    assert.deepEqual(cipher.open(fs.readFileSync(d.path)), new Uint8Array(bytes));
+    assert.deepEqual(cipher.open(fs.readFileSync(d.path), docFileLabel(d.sha256)), new Uint8Array(bytes));
     assert.deepEqual([new ReceiptRepo(db).get(r.docId)!.source, new ReceiptRepo(db).get(r.docId)!.ocr], ['pc_file', ocr]);
     const list = (await svc.handle('db.query.receipt.list', { profileId, month: '2026-11' })) as { receipts: ReceiptView[]; unconfirmed: number };
     assert.ok(list.receipts.some((x) => x.docId === r.docId));

@@ -4,8 +4,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
-import { DocumentRepo, FileCipher, formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
-import { BizVerifier, DataService, type DocumentView } from '@sax/engine';
+import { docFileLabel, DocumentRepo, FileCipher, sealGcm, formatBizNo, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { BizVerifier, DataService, sealVaultFiles, type DocumentView } from '@sax/engine';
 import { MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
 
@@ -66,7 +66,7 @@ describe('보관함(DocumentService)', () => {
     assert.match(files[0]!, /^납세증명서_20261101\.pdf$/);
     const row = new DocumentRepo(db).get(d.id)!;
     assert.equal(row.sha256, createHash('sha256').update(bytes).digest('hex'));
-    assert.deepEqual(fileCipher.open(await fsp.readFile(row.path)), bytes);
+    assert.deepEqual(fileCipher.open(await fsp.readFile(row.path), docFileLabel(row.sha256)), bytes);
     assert.deepEqual(await call('document.read', { id: d.id }), { name: '납세증명서_20261101.pdf', bytes });
     if (process.platform !== 'win32') assert.equal((await fsp.stat(row.path)).mode & 0o777, 0o600);
     assert.ok(!JSON.stringify(row.meta).includes('국세징수법'), '원문 텍스트는 저장하지 않는다');
@@ -239,7 +239,29 @@ describe('보관함(DocumentService)', () => {
     const again = await call<DocumentView>('document.import', { bytes, extract: extract(taxText()) });
     assert.equal(again.duplicate, true);
     const path2 = new DocumentRepo(db).get(d.id)!.path;
-    assert.deepEqual(fileCipher.open(await fsp.readFile(path2)), bytes);
+    assert.deepEqual(fileCipher.open(await fsp.readFile(path2), docFileLabel(row.sha256)), bytes);
+  });
+
+  it('보관함 파일을 다른 서류 것으로 바꿔 놓으면 열지 않고, 같은 파일을 다시 넣으면 되살린다. 예전 봉인은 켤 때 묶어 다시 쓴다', async () => {
+    await business();
+    const a = pdf('a');
+    const b = pdf('b');
+    const da = await call<DocumentView>('document.import', { bytes: a, extract: extract(taxText()) });
+    const db2 = await call<DocumentView>('document.import', { bytes: b, extract: extract(taxText()) });
+    const rowA = new DocumentRepo(db).get(da.id)!;
+    const rowB = new DocumentRepo(db).get(db2.id)!;
+    await fsp.copyFile(rowA.path, rowB.path);
+    await assert.rejects(call('document.read', { id: db2.id }), /file_unreadable/);
+    assert.deepEqual((await call<{ bytes: Uint8Array }>('document.read', { id: da.id })).bytes, a);
+    assert.equal((await call<DocumentView>('document.import', { bytes: b, extract: extract(taxText()) })).duplicate, true);
+    assert.deepEqual((await call<{ bytes: Uint8Array }>('document.read', { id: db2.id })).bytes, b);
+
+    const cur = new DocumentRepo(db).get(db2.id)!.path;
+    await fsp.writeFile(cur, sealGcm(Buffer.alloc(32), Buffer.from('SAXF1', 'latin1'), b, 'SAX-file-v1'));
+    await assert.rejects(call('document.read', { id: db2.id }), /file_unreadable/);
+    assert.deepEqual(await sealVaultFiles(vault, fileCipher), { sealed: 1, failed: [] });
+    assert.deepEqual((await call<{ bytes: Uint8Array }>('document.read', { id: db2.id })).bytes, b);
+    assert.deepEqual(await sealVaultFiles(vault, fileCipher), { sealed: 0, failed: [] });
   });
 
   it('잘못된 수정은 거부한다', async () => {
@@ -321,10 +343,28 @@ describe('보관함(DocumentService)', () => {
 
 describe('main 경계: document.import·document.read·file.open은 렌더러가 부를 수 없다', () => {
   it('MAIN_ONLY에 두고, 셸 렌더러 요청 표에는 엔진 명령이 없다(docparse 결과를 붙이는 명령, 보관함 파일 경로)', async () => {
-    for (const m of ['bizcert.parse', 'document.read', 'document.import', 'file.seal', 'file.open']) assert.ok(MAIN_ONLY.includes(m as never), m);
+    for (const m of ['bizcert.parse', 'document.read', 'document.import', 'file.seal', 'file.open', 'file.openLegacy']) assert.ok(MAIN_ONLY.includes(m as never), m);
     const { SHELL_METHODS } = await import('../apps/desktop/src/ipc.ts');
     for (const m of MAIN_ONLY) assert.ok(!(m in SHELL_METHODS), m);
     const src = await fsp.readFile(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
     assert.ok(!/\.rpc\(method\b/.test(src) && !src.includes('RENDERER_METHODS'), '셸 main은 렌더러가 고른 엔진 명령을 그대로 부르지 않는다');
+  });
+
+  it('main이 봉하고 푸는 파일은 세금계산서 이름표(inv|)에만 묶인다. 문서함 이름표로는 봉하지도 풀지도 못한다', async () => {
+    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sax-doc-label-'));
+    const d = openDatabase(path.join(root, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    try {
+      const svc = new DataService(d, new BizVerifier(new Egress()), fileCipher, { vaultDir: path.join(root, 'vault') });
+      const bytes = new TextEncoder().encode('x');
+      const sha = createHash('sha256').update(bytes).digest('hex');
+      await assert.rejects(svc.handle('file.seal', { bytes, label: docFileLabel(sha) }), /bad_label/);
+      await assert.rejects(svc.handle('file.open', { bytes: fileCipher.seal(bytes, docFileLabel(sha)), label: docFileLabel(sha) }), /bad_label/);
+      const sealed = (await svc.handle('file.seal', { bytes, label: 'inv|r1|json' })) as Uint8Array;
+      assert.deepEqual(await svc.handle('file.open', { bytes: sealed, label: 'inv|r1|json' }), bytes);
+      await assert.rejects(svc.handle('file.open', { bytes: sealed, label: 'inv|r2|json' }), /file_unreadable/);
+    } finally {
+      d.close();
+      await fsp.rm(root, { recursive: true, force: true });
+    }
   });
 });

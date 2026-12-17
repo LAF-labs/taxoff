@@ -320,7 +320,7 @@ async function main(): Promise<void> {
   check('열기 암호로 가져온 서류만 목록 이름 옆에 자물쇠', await js<boolean>(`document.querySelectorAll('[data-doc-lock]').length === 1 && document.querySelector('[data-doc-lock]').getAttribute('aria-label') === '열기 암호 있음'`));
 
   const vaultFiles = await fs.readdir(vaultDir);
-  const sealed = await Promise.all(vaultFiles.map(async (f) => (await fs.readFile(path.join(vaultDir, f))).subarray(0, 5).toString('latin1') === 'SAXF1'));
+  const sealed = await Promise.all(vaultFiles.map(async (f) => (await fs.readFile(path.join(vaultDir, f))).subarray(0, 5).toString('latin1') === 'SAXF2'));
   check('보관함 파일 5개, 이름에 PII 없음, 모두 봉해져 있다', vaultFiles.length === 5 && vaultFiles.every((f) => /^(납세증명서|사업자등록증명|서류)_\d{8}(_\d+)?\.pdf$/.test(f)) && sealed.every(Boolean), { vaultFiles, sealed });
   const sweepDocs = await js<string>(`window.sax.call('docs.update', { id: 'run-x', patch: {} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   check('없는 서류 수정은 거부(not_found)', sweepDocs === 'not_found', sweepDocs);

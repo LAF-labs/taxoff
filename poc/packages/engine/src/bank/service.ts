@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
+  AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
@@ -543,7 +543,7 @@ export class BankService {
     const dest = path.join(dir, name);
     const fh = await fs.open(dest, 'wx', 0o600);
     try {
-      await fh.writeFile(this.opts.files.seal(f.bytes));
+      await fh.writeFile(this.opts.files.seal(f.bytes, docFileLabel(sha256)));
       await fh.sync();
     } finally {
       await fh.close();

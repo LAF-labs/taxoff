@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Row, Sheet } from 'write-excel-file/node';
 import {
-  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, DocumentRepo, EmployeeRepo, escapeFormulaText, PayrollRepo, ProfileRepo, ReceiptRepo,
+  BundleExportRepo, BundleRepo, CardRepo, CashSalesRepo, docFileLabel, DocumentRepo, EmployeeRepo, escapeFormulaText, PayrollRepo, ProfileRepo, ReceiptRepo,
   type BundleExport, type ColumnCipher, type Db, type DocumentRow, type FileCipher, type PayrollLine,
 } from '@sax/db';
 import { withholdingSummary } from '@sax/payroll';
@@ -105,7 +105,7 @@ function collectAttachments(db: Db, files: FileCipher, docIds: Iterable<string>)
     if (!d) continue;
     let bytes: Uint8Array | null;
     try {
-      bytes = files.open(fs.readFileSync(d.path));
+      bytes = files.open(fs.readFileSync(d.path), docFileLabel(d.sha256));
     } catch {
       bytes = null;
     }

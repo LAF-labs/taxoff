@@ -414,8 +414,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let importing = false;
   /** 세금계산서 PDF는 홈택스 화면을 찍은 것 대신 앱이 표준 양식으로 만든 파일을 먼저 연다(대표 11-23). */
   const invoiceFiles = new InvoiceFiles(ownPdfDir, {
-    seal: async (bytes) => (await host.rpc('file.seal', { bytes })) as Uint8Array,
-    open: async (bytes) => (await host.rpc('file.open', { bytes })) as Uint8Array,
+    seal: async (bytes, label) => (await host.rpc('file.seal', { bytes, label })) as Uint8Array,
+    open: async (bytes, label) => (await host.rpc('file.open', { bytes, label })) as Uint8Array,
+    openLegacy: async (bytes) => (await host.rpc('file.openLegacy', { bytes })) as Uint8Array,
   });
   const docRun = new Map<string, string>();
   /** 앱이 만든 PDF가 지워졌어도 저장해 둔 양식 값이 있으면 다시 그린다(홈택스 화면 인쇄로 돌아가지 않는다). */
