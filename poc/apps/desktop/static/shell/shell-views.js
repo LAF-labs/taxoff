@@ -167,13 +167,9 @@ export function dday(s, today) {
   if (!s) return null;
   return Math.round((parse(s) - parse(today)) / 86400000);
 }
-export function expiryOf(until, today) {
-  if (!until) return null;
-  const n = dday(until, today);
-  if (n < 0) return { n, text: '만료됐어요', soon: true };
-  if (n <= 7) return { n, text: n === 0 ? '오늘까지' : `${n}일 뒤 끝나요`, soon: true };
-  return { n, text: `${dayText(until)}까지`, soon: false };
-}
+export const ISSUE_AGE_DAYS = 30;
+export const ISSUE_AGE_TEXT = '발급한 지 30일이 지났어요';
+export const issuedLongAgo = (doc, today) => doc?.kind === '증명서' && !!doc.issuedOn && -dday(doc.issuedOn, today) >= ISSUE_AGE_DAYS;
 export function agoText(s, today) {
   const n = dday(s, today);
   return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
@@ -1140,8 +1136,6 @@ function checkListGuide(run, act) {
   );
 }
 
-const EXPIRY_TAG = { document: '문서', rule: '추정', user: '확인함' };
-export const expiryTag = (doc) => (doc.vault.needsUser ? '추정' : (EXPIRY_TAG[doc.vault.expirySource] ?? ''));
 
 export function securityBox(st, ops, onOk) {
   const box = h('div', { class: 'sx-note is-attention onb-security', role: 'alert', 'data-security': st.state });

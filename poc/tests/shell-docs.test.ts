@@ -41,8 +41,8 @@ describe('셸 문서함 공급자', () => {
     const p = engineDocsProvider(rpc, fakeImporter(tax(MINE)));
     const r = await p.importPdf({});
     const d = r?.status === 'imported' ? r.doc! : null;
-    assert.deepEqual([d?.name, d?.kind, d?.source, d?.issuedOn, d?.expiresOn], ['납세증명서(국세)', '증명서', '직접 추가', '2026-11-01', '2026-11-30']);
-    assert.deepEqual([d?.vault?.expirySource, d?.vault?.needsUser, d?.vault?.docNo, d?.vault?.subjectMismatch], ['document', false, '0123-457-5258-910', false]);
+    assert.deepEqual([d?.name, d?.kind, d?.source, d?.issuedOn], ['납세증명서(국세)', '증명서', '직접 추가', '2026-11-01']);
+    assert.deepEqual([d?.vault?.needsUser, d?.vault?.docNo, d?.vault?.subjectMismatch], [false, '0123-457-5258-910', false]);
     assert.equal(JSON.stringify(d).includes(root), false, '셸 서류에 보관함 경로가 없다');
     assert.equal((await p.list()).length, 1);
     const files = await fsp.readdir(path.join(root, 'vault'));
@@ -60,13 +60,13 @@ describe('셸 문서함 공급자', () => {
     const r = await p.importPdf({});
     const d = r?.status === 'imported' ? r.doc! : null;
     assert.deepEqual([d?.vault?.needsUser, d?.vault?.reasons], [true, ['subject_mismatch']]);
-    const seen = { docType: d!.vault!.docType, issuedOn: d!.issuedOn, expiresOn: d!.expiresOn };
+    const seen = { docType: d!.vault!.docType, issuedOn: d!.issuedOn };
     await assert.rejects(p.update(d!.id, {}, undefined), /seen_required/);
     const ok = await p.update(d!.id, {}, seen);
-    assert.deepEqual([ok.vault?.needsUser, ok.vault?.subjectMismatch, ok.vault?.expirySource], [false, true, 'document']);
-    const set = await p.update(d!.id, { expiresOn: '2026-11-20' }, seen);
-    assert.deepEqual([set.expiresOn, set.vault?.expirySource], ['2026-11-20', 'user']);
-    await assert.rejects(p.update(d!.id, { expiresOn: '2026-11-20' }, seen), /stale/, '이미 반영된 수정을 옛 본 값으로 다시 보내면 거부');
+    assert.deepEqual([ok.vault?.needsUser, ok.vault?.subjectMismatch], [false, true]);
+    const set = await p.update(d!.id, { issuedOn: '2026-11-02' }, seen);
+    assert.equal(set.issuedOn, '2026-11-02');
+    await assert.rejects(p.update(d!.id, { issuedOn: '2026-11-02' }, seen), /stale/, '이미 반영된 수정을 옛 본 값으로 다시 보내면 거부');
   });
 
   it('열기 암호 응답은 그대로 넘긴다(pickId로 다시 부른다)', async () => {
@@ -78,21 +78,21 @@ describe('셸 문서함 공급자', () => {
 
   it('엔진 공급자: RPC 결과를 셸 서류로 바꾸고, 수정은 document.update로 보낸다', async () => {
     const view: DocumentView = {
-      id: 'v1', displayName: '사업자등록증명', docType: 'biz_registration_cert', kind: 'biz_registration_cert', issuedOn: '2026-10-06', expiresOn: '2027-01-03', expirySource: 'rule',
-      daysLeft: 54, needsUser: false, reasons: [], suggested: {}, issuer: '아자세무서장', docNo: null, subjectBizNo: '1234567891', subjectMismatch: false, source: 'app', textSource: 'text', bytes: 10, createdAt: '2026-11-10T00:00:00Z',
+      id: 'v1', displayName: '사업자등록증명', docType: 'biz_registration_cert', kind: 'biz_registration_cert', issuedOn: '2026-10-06',
+      needsUser: true, reasons: ['read_by_ocr'], suggested: {}, issuer: '아자세무서장', docNo: null, subjectBizNo: '1234567891', subjectMismatch: false, source: 'app', textSource: 'text', fileMissing: false, bytes: 10, createdAt: '2026-11-10T00:00:00Z',
     };
     const calls: Array<[string, Record<string, unknown>]> = [];
     const engine = async (m: string, p: Record<string, unknown>) => {
       calls.push([m, p]);
-      return m === 'db.query.documents.list' ? [view] : { ...view, expirySource: 'user' };
+      return m === 'db.query.documents.list' ? [view] : { ...view, needsUser: false, reasons: [] };
     };
     const p = engineDocsProvider(engine, async () => null);
     const [d] = await p.list();
-    assert.deepEqual([d?.source, d?.kind, d?.vault?.expirySource], ['앱이 발급', '증명서', 'rule']);
-    const seen = { docType: 'biz_registration_cert', issuedOn: '2026-10-06', expiresOn: '2027-01-03' };
-    const u = await p.update('v1', { expiresOn: '2027-01-03' }, seen);
-    assert.equal(u.vault?.expirySource, 'user');
-    assert.deepEqual(calls[1], ['document.update', { id: 'v1', patch: { expiresOn: '2027-01-03' }, seen }]);
+    assert.deepEqual([d?.source, d?.kind, d?.vault?.needsUser], ['앱이 발급', '증명서', true]);
+    const seen = { docType: 'biz_registration_cert', issuedOn: '2026-10-06' };
+    const u = await p.update('v1', { issuedOn: '2026-10-07' }, seen);
+    assert.equal(u.vault?.needsUser, false);
+    assert.deepEqual(calls[1], ['document.update', { id: 'v1', patch: { issuedOn: '2026-10-07' }, seen }]);
     assert.equal(await p.importPdf({}), null, '고르기를 취소하면 null');
     const engine2 = async (m: string, q: Record<string, unknown>) => (calls.push([m, q]), { name: 'x.pdf', bytes: new Uint8Array([1]) });
     assert.deepEqual(await engineDocsProvider(engine2, async () => null).read('v1'), { name: 'x.pdf', bytes: new Uint8Array([1]) });

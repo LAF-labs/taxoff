@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { docFileName, DocumentRepo, ProfileRepo, ValidationError, type Db, type DocumentRow, type FileCipher } from '@sax/db';
-import { DOC_TYPES, VALIDITY_RULES, addDays, decideExpiry, daysLeft, extractDocMeta, kstToday, readScore, validateDocMeta, validityCandidate, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type ExpirySource, type Field } from './docmeta/index.ts';
+import { DOC_TYPES, extractDocMeta, kstToday, readScore, validateDocMeta, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type Field } from './docmeta/index.ts';
 import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 import { GOV24_CERTS, type Gov24CertDocType } from './cert.ts';
 
@@ -22,7 +23,7 @@ export interface StoredMeta {
   extractor: DocMetaExtract['extractor'] | 'run_artifact' | 'account_copy';
   kind: DetectedKind;
   fields: Pick<DocMetaExtract, 'issuedOn' | 'validUntil' | 'issuer' | 'docNo' | 'subjectBizNo'>;
-  expiry: { source: ExpirySource | null; needsUser: boolean; reasons: string[] };
+  expiry: { needsUser: boolean; reasons: string[] };
   text: Omit<PdfText, 'text'> & { source: TextSource };
   subjectMismatch: boolean;
   confirmedAt: string | null;
@@ -48,12 +49,9 @@ export interface DocumentView {
   docType: StoredDocType;
   kind: DetectedKind;
   issuedOn: string | null;
-  expiresOn: string | null;
-  expirySource: ExpirySource | null;
-  daysLeft: number | null;
   needsUser: boolean;
   reasons: string[];
-  suggested: { issuedOn?: string; validUntil?: string };
+  suggested: { issuedOn?: string };
   issuer: string | null;
   docNo: string | null;
   subjectBizNo: string | null;
@@ -63,6 +61,7 @@ export interface DocumentView {
   bytes: number;
   createdAt: string;
   runId: string | null;
+  fileMissing: boolean;
   duplicate?: boolean;
 }
 
@@ -90,6 +89,15 @@ const MAX_TEXT = 1024 * 1024;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 const SUBJECT_REASONS = ['subject_mismatch', 'subject_unverified'];
+const RETIRED_REASON = /^(valid_until_|expires_on_|expiry_)/;
+
+function readReasons(meta: DocMetaExtract, today: string): string[] {
+  if (!meta.docType) return ['doc_type_unknown'];
+  const issued = meta.issuedOn.value;
+  if (!issued) return [`issued_on_${meta.issuedOn.reason ?? 'not_found'}`];
+  if (issued > today || issued < '2000-01-01') return ['issued_on_out_of_range'];
+  return meta.uncertain.includes('issuedOn') ? ['issued_on_uncertain'] : [];
+}
 const ocrReason = (source: TextSource | undefined) => (source === 'scan' ? 'scanned_text_layer' : source === 'ocr' ? 'read_by_ocr' : null);
 const isRealDate = (v: string) => ISO.test(v) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
 
@@ -125,8 +133,7 @@ export class DocumentService {
   }
 
   list(): DocumentView[] {
-    const today = kstToday(this.now());
-    return this.repo.list(BOX_DOC_TYPES).map((r) => this.view(r, today));
+    return this.repo.list(BOX_DOC_TYPES).map((r) => this.view(r));
   }
 
   import(bytes: unknown, extract: unknown, opts: { altText?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
@@ -150,19 +157,17 @@ export class DocumentService {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
-    if (existing) return { ...this.view(await this.restoreFile(existing, bytes), today), duplicate: true };
+    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
     const none: Field = { value: null, reason: 'not_applicable' };
     const issuer = isGov24Doc(docType) ? '정부24' : '국세청 홈택스';
-    const rule = DOC_TYPES.includes(docType as DocType) ? VALIDITY_RULES[docType as DocType] : null;
-    const expiresAt = rule ? addDays(today, rule.days - 1) : null;
     const stored: StoredMeta = {
       v: 1,
       extractor: 'run_artifact',
       kind: 'unknown',
       fields: { issuedOn: { value: today, reason: null }, validUntil: none, issuer: { value: issuer, reason: null }, docNo: none, subjectBizNo: business.bizNo && !isGov24Doc(docType) ? { value: business.bizNo, reason: null } : none },
-      expiry: { source: expiresAt ? 'rule' : null, needsUser: false, reasons: [] },
+      expiry: { needsUser: false, reasons: [] },
       text: { pages: 0, totalPages: 0, hasTextLayer: false, scanned: false, ocrConfidence: null, source: 'text' },
       subjectMismatch: false,
       confirmedAt: today,
@@ -170,10 +175,10 @@ export class DocumentService {
     const file = await this.writeFile(bytes, docType, today);
     try {
       const row = this.repo.insert({
-        id: randomUUID(), profileId: business.id, docType, displayName: DISPLAY[docType], issuedAt: today, expiresAt, issuer,
+        id: randomUUID(), profileId: business.id, docType, displayName: DISPLAY[docType], issuedAt: today, expiresAt: null, issuer,
         path: file, bytes: bytes.length, sha256, meta: stored as unknown as Record<string, unknown>, runId: o.runId,
       });
-      return this.view(row, today);
+      return this.view(row);
     } catch (e) {
       await fs.unlink(file).catch(() => {});
       throw e;
@@ -188,7 +193,7 @@ export class DocumentService {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
-    if (existing) return { ...this.view(await this.restoreFile(existing, bytes), today), duplicate: true };
+    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
 
@@ -204,16 +209,15 @@ export class DocumentService {
     }
     const ocrGrade = used !== 'text';
     const docType: StoredDocType = meta.docType ?? 'other';
-    const expiry = decideExpiry(meta, today, meta.docType ? this.repo.overrideDays(meta.docType) : null);
     const subject = meta.subjectBizNo.value;
     const subjectMismatch = !!subject && !!business.bizNo && subject !== business.bizNo;
-    const reasons = [...expiry.reasons, ...(ocrGrade ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
+    const reasons = [...readReasons(meta, today), ...(ocrGrade ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
     const stored: StoredMeta = {
       v: 1,
       extractor: meta.extractor,
       kind: meta.kind,
       fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo },
-      expiry: { source: expiry.source, needsUser: expiry.needsUser || reasons.length > 0, reasons },
+      expiry: { needsUser: reasons.length > 0, reasons },
       text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? pdf.ocrConfidence : null, source: used },
       subjectMismatch,
       confirmedAt: null,
@@ -227,7 +231,7 @@ export class DocumentService {
         docType,
         displayName,
         issuedAt: meta.issuedOn.value,
-        expiresAt: expiry.expiresOn,
+        expiresAt: null,
         issuer: meta.issuer.value,
         path: file,
         bytes: bytes.length,
@@ -235,85 +239,40 @@ export class DocumentService {
         meta: stored as unknown as Record<string, unknown>,
         runId: null,
       });
-      return this.view(row, today);
+      return this.view(row);
     } catch (e) {
       await fs.unlink(file).catch(() => {});
       throw e;
     }
   }
 
-  update(id: string, patch: { docType?: unknown; issuedOn?: unknown; expiresOn?: unknown }, seen?: unknown): DocumentView {
+  update(id: string, patch: { docType?: unknown; issuedOn?: unknown }, seen?: unknown): DocumentView {
     const row = this.repo.get(id);
     if (!row || !BOX_DOC_TYPES.includes(row.docType)) throw new ValidationError('not_found');
     const s = (seen ?? null) as Record<string, unknown> | null;
-    const dateOrNull = (v: unknown) => v === null || typeof v === 'string';
-    if (typeof s !== 'object' || s === null || typeof s.docType !== 'string' || !dateOrNull(s.issuedOn) || !dateOrNull(s.expiresOn)) throw new ValidationError('seen_required');
-    if (s.docType !== row.docType || s.issuedOn !== row.issuedAt || s.expiresOn !== row.expiresAt) throw new ValidationError('stale');
+    if (typeof s !== 'object' || s === null || typeof s.docType !== 'string' || !(s.issuedOn === null || typeof s.issuedOn === 'string')) throw new ValidationError('seen_required');
+    if (s.docType !== row.docType || s.issuedOn !== row.issuedAt) throw new ValidationError('stale');
     if (row.runId) throw new ValidationError('app_document');
     const today = kstToday(this.now());
-    const date = (v: unknown, code: string) => {
-      if (v === null) return null;
-      if (typeof v !== 'string' || !isRealDate(v)) throw new ValidationError(code);
-      return v;
-    };
     const docType = patch.docType === undefined ? (row.docType as StoredDocType) : patch.docType;
     if (docType !== 'other' && !(DOC_TYPES as readonly unknown[]).includes(docType)) throw new ValidationError('invalid_doc_type');
-    const issuedOn = patch.issuedOn === undefined ? row.issuedAt : date(patch.issuedOn, 'invalid_issued_on');
+    let issuedOn = row.issuedAt;
+    if (patch.issuedOn !== undefined && patch.issuedOn !== null) {
+      if (typeof patch.issuedOn !== 'string' || !isRealDate(patch.issuedOn)) throw new ValidationError('invalid_issued_on');
+      issuedOn = patch.issuedOn;
+    } else if (patch.issuedOn === null) issuedOn = null;
     if (issuedOn && issuedOn > today) throw new ValidationError('issued_in_future');
-    const expiresIn = patch.expiresOn === undefined ? undefined : date(patch.expiresOn, 'invalid_expires_on');
     const typeChanged = docType !== row.docType;
-    const issuedChanged = issuedOn !== row.issuedAt;
-    const expiresChanged = expiresIn !== undefined && expiresIn !== row.expiresAt;
     const meta = (row.meta ?? {}) as unknown as StoredMeta;
-    const typed = docType === 'other' ? null : (docType as DocType);
-    let expiresOn = row.expiresAt;
-    let expiry: StoredMeta['expiry'];
-    const missing = () => [...(typed && !issuedOn ? ['issued_on_missing'] : []), ...(typed === 'national_tax_cert' && !expiresOn ? ['expires_on_missing'] : [])];
-    const carried = (meta.expiry?.reasons ?? []).filter((r) => SUBJECT_REASONS.includes(r));
-    const withReasons = (source: ExpirySource | null, reasons: string[]): StoredMeta['expiry'] => ({ source, needsUser: reasons.length > 0, reasons });
-    if (expiresChanged) {
-      expiresOn = expiresIn;
-      expiry = withReasons(expiresOn ? 'user' : null, [...missing(), ...carried]);
-    } else if (!typed && typeChanged) {
-      expiry = withReasons(row.expiresAt ? (meta.expiry?.source ?? 'user') : null, carried);
-    } else if (typeChanged || issuedChanged) {
-      const unknown: Field = { value: null, reason: 'not_found' };
-      const kept = (f: Field | undefined) => (f && f.reason !== 'unsupported_doc' && f.reason !== 'not_applicable' ? f : unknown);
-      const d = decideExpiry(
-        {
-          extractor: 'docmeta-v1',
-          kind: typed ?? meta.kind ?? 'unknown',
-          docType: typed,
-          issuedOn: issuedOn ? { value: issuedOn, reason: null } : unknown,
-          validUntil: typed === 'national_tax_cert' ? kept(meta.fields?.validUntil) : { value: null, reason: 'not_applicable' },
-          issuer: kept(meta.fields?.issuer),
-          docNo: kept(meta.fields?.docNo),
-          subjectBizNo: kept(meta.fields?.subjectBizNo),
-          uncertain: [],
-          candidates: [],
-        },
-        today,
-        typed ? this.repo.overrideDays(typed) : null,
-      );
-      const fromOcr = d.source === 'document' || !issuedChanged ? ocrReason(meta.text?.source) : null;
-      const unseen = d.expiresOn !== row.expiresAt ? 'expiry_recomputed' : null;
-      expiresOn = d.expiresOn;
-      expiry = withReasons(d.source, [...d.reasons, ...(fromOcr ? [fromOcr] : []), ...(unseen ? [unseen] : []), ...carried]);
-    } else {
-      const cur = meta.expiry ?? { source: null, needsUser: false, reasons: [] };
-      const decided = cur.source === 'rule' || cur.reasons.some((r) => r.startsWith('valid_until_'));
-      expiry = withReasons(decided && cur.source ? 'user' : cur.source, missing());
-    }
-    if (issuedOn && expiresOn && expiresOn < issuedOn) throw new ValidationError('expires_before_issued');
-    if (typed === 'national_tax_cert' && issuedOn && expiresOn && expiresOn > addDays(issuedOn, VALIDITY_RULES.national_tax_cert.days)) throw new ValidationError('expires_after_legal_max');
+    const carried = typeChanged || issuedOn !== row.issuedAt ? (meta.expiry?.reasons ?? []).filter((r) => SUBJECT_REASONS.includes(r)) : [];
+    const reasons = [...(docType !== 'other' && !issuedOn ? ['issued_on_missing'] : []), ...carried];
     const next = this.repo.update(id, {
       docType: docType as string,
       displayName: typeChanged ? DISPLAY[docType as StoredDocType] : row.displayName,
       issuedAt: issuedOn,
-      expiresAt: expiresOn,
-      meta: { ...meta, expiry, confirmedAt: this.now().toISOString() } as unknown as Record<string, unknown>,
+      meta: { ...meta, expiry: { needsUser: reasons.length > 0, reasons }, confirmedAt: this.now().toISOString() } as unknown as Record<string, unknown>,
     });
-    return this.view(next, today);
+    return this.view(next);
   }
 
   async read(id: string): Promise<{ name: string; bytes: Uint8Array }> {
@@ -326,25 +285,21 @@ export class DocumentService {
     return { name: path.basename(row.path), bytes: this.files.open(raw) };
   }
 
-  private view(r: DocumentRow, today: string): DocumentView {
+  private view(r: DocumentRow): DocumentView {
     const m = (r.meta ?? {}) as Partial<StoredMeta>;
     const f = m.fields;
     const value = (x: Field | undefined) => x?.value ?? null;
     const suggested: DocumentView['suggested'] = {};
     if (f?.issuedOn?.suggested) suggested.issuedOn = f.issuedOn.suggested;
-    const valid = f?.validUntil ? validityCandidate(f.validUntil, r.issuedAt) : undefined;
-    if (valid) suggested.validUntil = valid;
+    const reasons = (m.expiry?.reasons ?? []).filter((x) => !RETIRED_REASON.test(x));
     return {
       id: r.id,
       displayName: r.displayName ?? DISPLAY.other,
       docType: r.docType as StoredDocType,
       kind: m.kind ?? 'unknown',
       issuedOn: r.issuedAt,
-      expiresOn: r.expiresAt,
-      expirySource: m.expiry?.source ?? null,
-      daysLeft: r.expiresAt ? daysLeft(r.expiresAt, today) : null,
-      needsUser: m.expiry?.needsUser ?? false,
-      reasons: m.expiry?.reasons ?? [],
+      needsUser: reasons.length > 0,
+      reasons,
       suggested,
       issuer: r.issuer,
       docNo: value(f?.docNo),
@@ -352,6 +307,7 @@ export class DocumentService {
       subjectMismatch: m.subjectMismatch ?? false,
       source: r.runId || m.origin === 'app' ? 'app' : 'import',
       runId: r.runId ?? null,
+      fileMissing: !existsSync(r.path),
       textSource: m.text?.source ?? 'text',
       bytes: r.bytes,
       createdAt: r.createdAt,

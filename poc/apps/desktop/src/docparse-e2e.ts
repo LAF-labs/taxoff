@@ -3,12 +3,12 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { app, BrowserWindow, protocol, session } from 'electron';
-import { decideExpiry, extractDocMeta, validateDocMeta, type DocMetaExtract } from '@sax/engine/docmeta';
+import { extractDocMeta, validateDocMeta, type DocMetaExtract } from '@sax/engine/docmeta';
 import { CANARY, paperInvoiceHtml, receiptHtml, seedCorpus, syntheticPaperInvoices, syntheticReceipts, deliveryXlsx, healthNoticeXlsx, marketCsv, pensionNoticeCsv, type SyntheticReceipt } from '@sax/docparse/fixtures';
 import type { ReceiptResult } from '@sax/docparse';
 import { createDocparseWindow, DOCPARSE_SCHEME, DocparseError, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parseInSandbox, parsePdfInSandbox, readSheetInSandbox, type OcrModel, type PdfExtractRun, type PdfOptions } from './docparse.ts';
 import { readPaper } from './paper-ocr.ts';
-import { addDays, breakToUnicode, encryptedTestPdf, multiPageHtml, scannedTestPdf, syntheticCerts, type SyntheticCert } from './synthetic-certs.ts';
+import { breakToUnicode, encryptedTestPdf, multiPageHtml, scannedTestPdf, syntheticCerts, type SyntheticCert } from './synthetic-certs.ts';
 
 protocol.registerSchemesAsPrivileged([{ scheme: DOCPARSE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.setPath('userData', path.join(app.getPath('temp'), `sax-poc8-e2e-${process.pid}`));
@@ -115,12 +115,8 @@ function compare(c: SyntheticCert, meta: DocMetaExtract): Pick<SampleResult, 'co
       fields[f] = meta[f].value === want;
       if (!fields[f]) mismatches[f] = { got: meta[f].value ?? meta[f].suggested ?? null, want, reason: meta[f].reason };
     }
-    const expiry = decideExpiry(meta, TODAY);
-    const wantExpiry = c.expected.validUntil ?? addDays(c.expected.issuedOn!, 89);
-    fields.expiresOn = expiry.expiresOn === wantExpiry && !expiry.needsUser;
-    if (!fields.expiresOn) mismatches.expiresOn = { got: expiry.expiresOn, want: wantExpiry, reason: expiry.reasons.join(',') || null };
   }
-  const coreOk = fields.docType! && (!c.expected.docType || (fields.issuedOn! && fields.expiresOn!));
+  const coreOk = fields.docType! && (!c.expected.docType || (fields.issuedOn! && fields.validUntil!));
   return { coreOk, fields, mismatches, kind: meta.kind };
 }
 
@@ -173,7 +169,7 @@ async function certificates(): Promise<Record<string, unknown>> {
   for (const flavor of ['text', 'broken_tounicode', 'image'] as const) {
     const xs = samples.filter((s) => s.flavor === flavor);
     const core = xs.filter((s) => s.coreOk).length;
-    check(`합성 ${flavor}: 종류·발급일·만료일 ${core}/${xs.length}`, xs.length > 0 && core === xs.length, xs.filter((s) => !s.coreOk).map((s) => ({ id: s.id, mismatches: s.mismatches })));
+    check(`합성 ${flavor}: 종류·발급일·유효기간 ${core}/${xs.length}`, xs.length > 0 && core === xs.length, xs.filter((s) => !s.coreOk).map((s) => ({ id: s.id, mismatches: s.mismatches })));
   }
   const text = samples.filter((s) => s.flavor === 'text');
   check('합성 text: 발급기관·발급번호·사업자번호까지 전부 일치', text.every((s) => Object.values(s.fields).every(Boolean)), text.filter((s) => !Object.values(s.fields).every(Boolean)).map((s) => ({ id: s.id, mismatches: s.mismatches })));

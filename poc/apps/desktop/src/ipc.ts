@@ -51,7 +51,6 @@ const RECT = { t: 'object', fields: { x: { t: 'number', required: true }, y: { t
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },
-  expiresOn: { t: 'string', max: 32, nullable: true },
 } as const;
 const ONB_BIZ_MAX = BIZ_FIELD_MAX;
 const ONB_ANSWER = {

@@ -56,10 +56,11 @@ function pickNext(file: string | null | 'throw', delay = 0): void {
   }) as typeof dialog.showOpenDialog;
 }
 
-type DocRow = { id: string; name: string; issuedOn: string | null; expiresOn: string | null; vault?: { expirySource: string | null; needsUser: boolean; reasons: string[]; subjectMismatch: boolean; suggested: { validUntil?: string } } };
+type DocRow = { id: string; name: string; issuedOn: string | null; vault?: { needsUser: boolean; reasons: string[]; subjectMismatch: boolean } };
 const listDocs = () => js<DocRow[]>(`window.sax.call('docs.list')`);
 const rowText = (id: string) => js<string>(`document.querySelector('[data-doc-row="${id}"]')?.textContent ?? ''`);
-const rowTag = (id: string) => js<string>(`document.querySelector('[data-doc-row="${id}"]')?.getAttribute('data-expiry-tag') ?? ''`);
+const kstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+const daysSince = (day: string) => Math.round((Date.parse(`${kstToday()}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
 const toastText = () => js<string>(`(() => { const t = document.querySelector('#toast'); return t && !t.hidden ? t.textContent : ''; })()`);
 const busy = () => js<boolean>(`document.querySelector('[data-act=doc-import]')?.disabled ?? false`);
 const gesture = () => S!.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });
@@ -90,7 +91,6 @@ async function main(): Promise<void> {
   const tax = taxes[0]!;
   const biz = bizs[0]!;
   const asMine = (html: string, bizNo: string) => html.replace(formatBizNo(bizNo), formatBizNo(mine));
-  const AMB_VALID = '2026-10-20';
   const files = { tax: path.join(tmp, 'tax.pdf'), biz: path.join(tmp, 'biz.pdf'), amb: path.join(tmp, 'amb.pdf'), biz2: path.join(tmp, 'biz2.pdf'), locked: path.join(tmp, 'locked.pdf') };
   await fs.writeFile(files.tax, await htmlToPdf(asMine(tax.html, tax.expected.bizNo!)));
   await fs.writeFile(files.biz, await htmlToPdf(biz.html));
@@ -157,11 +157,14 @@ async function main(): Promise<void> {
   check('대화상자가 실패하면 알리고 버튼이 다시 열린다', (await listDocs()).length === mockCount && !(await busy()) && (await toastText()) !== '', await toastText());
 
   const t = await importNew(files.tax);
-  check('납세증명서: 보관함에 들어가고 문서에서 읽은 만료일, 확인 필요 없음', !!t && t.issuedOn === tax.expected.issuedOn && t.expiresOn === tax.expected.validUntil && t.vault!.expirySource === 'document' && !t.vault!.needsUser, t);
-  check('목록 행: 발급처와 발급일, 만료일 출처(문서)', !!t && /홈택스, \d+월 \d+일/.test(await rowText(t.id)) && (await rowTag(t.id)) === '문서', t && `${await rowText(t.id)} / ${await rowTag(t.id)}`);
+  check('납세증명서: 보관함에 들어가고 발급일만 읽는다(만료일 없음), 확인 필요 없음', !!t && t.issuedOn === tax.expected.issuedOn && !('expiresOn' in t) && !t.vault!.needsUser, t);
+  const old = !!t?.issuedOn && daysSince(t.issuedOn) >= 30;
+  check('목록 행: 발급처와 발급일만, 딱지 없이 오른쪽에 열기', !!t && /홈택스, \d+월 \d+일/.test(await rowText(t.id)) && !/30일|만료|까지/.test(await rowText(t.id)) && (await js<boolean>(`!!document.querySelector('[data-doc-row="${t.id}"]')?.parentElement?.querySelector('[data-act=doc-row-open]')`)), t && (await rowText(t.id)));
   check('확인할 칸이 없는 가져온 서류는 다른 서류처럼 열기와 다시 발급이 보이고 고칠 칸은 닫혀 있다', !!t && (await js<boolean>(`!!document.querySelector('[data-panel-doc="${t.id}"] [data-act=doc-open]') && !!document.querySelector('[data-panel-doc="${t.id}"] [data-act=doc-again]') && !document.querySelector('[data-doc-review]')`)));
+  check('발급한 지 30일이 지난 증명서는 상세에 "발급한 지 30일이 지났어요"와 다시 발급이 먼저', !old || (await js<boolean>(`(() => { const p = document.querySelector('[data-panel-doc="${t!.id}"]'); return !!p && p.textContent.includes('발급한 지 30일이 지났어요') && !!p.querySelector('[data-act=doc-again].sx-btn-primary'); })()`)));
   await js(`document.querySelector('[data-panel-doc="${t!.id}"] [data-act=doc-edit]').click()`);
   check('수정을 누르면 고칠 칸이 열리고 취소하면 닫힌다', !!(await js<boolean>(`!!${review(t!.id, '[data-act=doc-confirm]')}`)) && (await js<boolean>(`(${review(t!.id, '[data-act=doc-edit-cancel]')}.click(), !document.querySelector('[data-doc-review]'))`)));
+  check('고칠 칸에 만료일 칸이 없다', !(await js<boolean>(`!!document.querySelector('[data-field=expiresOn], [data-field=noExpiry]')`)));
 
   const n0 = (await listDocs()).length;
   pickNext(files.tax);
@@ -169,8 +172,8 @@ async function main(): Promise<void> {
   check('같은 파일을 다시 가져오면 중복을 알리고 늘지 않는다', (await listDocs()).length === n0 && /이미 보관함에/.test(await toastText()), await toastText());
 
   const b = await importNew(files.biz);
-  check('사업자등록증명(다른 사업자): 90일 추정, 확인 필요(subject_mismatch)', !!b && b.vault!.expirySource === 'rule' && b.vault!.needsUser && b.vault!.reasons.includes('subject_mismatch'), b);
-  check('목록 행: 확인 필요 표시와 추정 표시', !!b && /확인 필요/.test(await rowText(b.id)) && (await rowTag(b.id)) === '추정', b && `${await rowText(b.id)} / ${await rowTag(b.id)}`);
+  check('사업자등록증명(다른 사업자): 확인 필요(subject_mismatch)', !!b && b.vault!.needsUser && b.vault!.reasons.includes('subject_mismatch'), b);
+  check('목록 행: 확인 필요 표시', !!b && /확인 필요/.test(await rowText(b.id)), b && (await rowText(b.id)));
   check('확인 필요 서류가 목록 맨 위', (await js<string>(`document.querySelector('section[data-view=docs] [data-doc-row]')?.getAttribute('data-doc-row') ?? ''`)) === b?.id);
   await js(`document.querySelector('[data-doc-row="${b!.id}"]').click()`);
   await until('review panel', async () => js<boolean>(`!!${review(b!.id, '[data-act=doc-confirm]')}`), 5000);
@@ -178,14 +181,14 @@ async function main(): Promise<void> {
   await confirmWhenReady(b!.id);
   await until('confirmed', async () => !(await listDocs()).find((d) => d.id === b!.id)?.vault?.needsUser, 5000);
   const b2 = (await listDocs()).find((d) => d.id === b!.id);
-  check('문서 패널에서 바꾸지 않고 확인하면 확인함(대상 표시는 남음)', !!b2 && !b2.vault!.needsUser && b2.vault!.expirySource === 'user' && b2.vault!.subjectMismatch, b2);
+  check('문서 패널에서 바꾸지 않고 확인하면 확인함(대상 표시는 남음)', !!b2 && !b2.vault!.needsUser && b2.vault!.subjectMismatch, b2);
   check('바꾸지 않은 확인은 빈 수정으로 보낸다', JSON.stringify(patches.at(-1)) === '{}', patches.at(-1));
   await until('row updated', async () => !/확인 필요/.test(await rowText(b!.id)), 5000);
-  check('목록 행에서 확인 필요가 사라지고 확인함 표시', (await rowTag(b!.id)) === '확인함' && !/확인 필요/.test(await rowText(b!.id)), `${await rowText(b!.id)} / ${await rowTag(b!.id)}`);
 
   const a = await importNew(files.amb);
-  check('유효기간 줄이 둘인 납세증명서: 규칙보다 이른 문서 후보를 잠정 만료일로(짧은 쪽), 확인 필요', !!a && a.expiresOn === AMB_VALID && a.vault!.expirySource === 'document' && a.vault!.needsUser && a.vault!.reasons.includes('valid_until_ambiguous') && a.vault!.suggested.validUntil === AMB_VALID, a);
-  check('목록 행: 확인 필요 서류의 만료일은 추정', !!a && (await rowTag(a.id)) === '추정', a && `${await rowText(a.id)} / ${await rowTag(a.id)}`);
+  check('유효기간 줄이 둘인 납세증명서도 유효기간은 보지 않는다(확인 필요 없음)', !!a && !a.vault!.needsUser && a.vault!.reasons.length === 0, a);
+  await js(`document.querySelector('[data-doc-row="${a!.id}"]').click()`);
+  await js(`document.querySelector('[data-panel-doc="${a!.id}"] [data-act=doc-edit]').click()`);
   const field = (f: string) => js<string>(`${review(a!.id, `[data-field=${f}]`)}?.value ?? ''`);
   const setField = (f: string, v: string) => js(`(() => { const i = ${review(a!.id, `[data-field=${f}]`)}; i.value = '${v}'; i.dispatchEvent(new Event('input')); })()`);
 
@@ -193,19 +196,15 @@ async function main(): Promise<void> {
   const p0 = patches.length;
   await confirmWhenReady(a!.id, 2);
   const firstSent = await until('saved once', async () => patches.length > p0 && (await listDocs()).find((d) => d.id === a!.id)?.issuedOn === '2026-10-02', 3000);
-  await js(`${review(a!.id, '[data-act=doc-confirm]')}.click()`);
   await sleep(300);
   const a1 = (await listDocs()).find((d) => d.id === a!.id);
-  check('확인을 두 번 눌러도 한 번만 보내고, 바로 다음 클릭은 받지 않는다(재계산 값이 확인되지 않음)', firstSent && patches.length === p0 + 1 && JSON.stringify(patches.at(-1)) === JSON.stringify({ issuedOn: '2026-10-02' }) && !!a1 && a1.issuedOn === '2026-10-02' && a1.vault!.needsUser, { firstSent, sent: patches.slice(p0), a1 });
-  check('보낼 때 화면이 보여 준 값(seen)을 붙인다', JSON.stringify(seens.at(-1)) === JSON.stringify({ docType: 'national_tax_cert', issuedOn: a!.issuedOn, expiresOn: AMB_VALID }), seens.at(-1));
-  const stale = await js<string>(`window.sax.call('docs.update', { id: '${a!.id}', patch: {}, seen: ${JSON.stringify({ docType: 'national_tax_cert', issuedOn: a!.issuedOn, expiresOn: AMB_VALID })} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
+  check('저장을 두 번 눌러도 한 번만 보낸다', firstSent && patches.length === p0 + 1 && JSON.stringify(patches.at(-1)) === JSON.stringify({ issuedOn: '2026-10-02' }) && !!a1 && a1.issuedOn === '2026-10-02', { firstSent, sent: patches.slice(p0), a1 });
+  check('보낼 때 화면이 보여 준 값(seen)을 붙인다', JSON.stringify(seens.at(-1)) === JSON.stringify({ docType: 'national_tax_cert', issuedOn: a!.issuedOn }), seens.at(-1));
+  const stale = await js<string>(`window.sax.call('docs.update', { id: '${a!.id}', patch: {}, seen: ${JSON.stringify({ docType: 'national_tax_cert', issuedOn: a!.issuedOn })} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   const noSeen = await js<string>(`window.sax.call('docs.update', { id: '${a!.id}', patch: {} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   check('옛 화면 값으로 보낸 확인은 stale, 본 값 없이 보내면 seen_required', stale === 'stale' && noSeen === 'seen_required', { stale, noSeen });
 
-  await setField('expiresOn', '2026-10-25');
-  await js(`(() => { const s = ${review(a!.id, '[data-field=docType]')}; s.dispatchEvent(new Event('change')); })()`);
-  const hint = await js<string>(`${review(a!.id, '[data-doc-hint]')}?.textContent ?? ''`);
-  check('만료일 칸이 차 있어도 문서 후보와 다르면 후보를 보여 준다', (await field('expiresOn')) === '2026-10-25' && hint.includes(AMB_VALID), { hint });
+  await js(`document.querySelector('[data-panel-doc="${a!.id}"] [data-act=doc-edit]').click()`);
   await js(`${review(a!.id, '[data-field=issuedOn]')}.dataset.old = '1'`);
   await setField('issuedOn', '2026-10-03');
   await js(`${review(a!.id, '[data-field=docType]')}.dispatchEvent(new Event('change'))`);
@@ -217,44 +216,21 @@ async function main(): Promise<void> {
   await js(`document.querySelector('#toast').hidden = true; ${review(a!.id, '[data-act=doc-confirm]')}.click()`);
   await sleep(200);
   const issuedErr = await js<string>(`${review(a!.id, '.sx-field-error:not([hidden])')}?.textContent ?? ''`);
-  check('빈 발급일 칸으로는 확인하지 않는다(기존 값이 확인되지 않음)', patches.length === p1 && /발급일을 넣어/.test(issuedErr), issuedErr);
+  check('빈 발급일 칸으로는 저장하지 않는다(기존 값이 지워지지 않음)', patches.length === p1 && /발급일을 넣어/.test(issuedErr), issuedErr);
   await setField('issuedOn', '2026-10-02');
-  await js(`${review(a!.id, '[data-act=doc-use-suggested]')}.click()`);
-  check('후보 넣기 → 만료일 칸이 문서 후보로 바뀌고 힌트가 사라진다', (await field('expiresOn')) === AMB_VALID && !(await js<boolean>(`!!${review(a!.id, '[data-doc-hint]')}`)));
-  await confirmWhenReady(a!.id);
-  await until('amb confirmed', async () => !(await listDocs()).find((d) => d.id === a!.id)?.vault?.needsUser, 5000);
-  const a2 = (await listDocs()).find((d) => d.id === a!.id);
-  check('바꾼 칸 없이 확인하면 문서 후보 날짜가 확인함이 된다(빈 수정)', !!a2 && a2.expiresOn === AMB_VALID && !a2.vault!.needsUser && a2.vault!.expirySource === 'user' && JSON.stringify(patches.at(-1)) === '{}', { a2, patch: patches.at(-1) });
-
-  await js(`document.querySelector('[data-doc-row="${b!.id}"]').click()`);
-  const editB = () => js(`document.querySelector('[data-panel-doc="${b!.id}"] [data-act=doc-edit]').click()`);
-  await editB();
-  const rb = (sel: string) => review(b!.id, sel);
-  await js(`(() => { const c = ${rb('[data-field=noExpiry]')}; c.checked = true; c.dispatchEvent(new Event('change')); })()`);
-  const disabledOn = await js<boolean>(`${rb('[data-field=expiresOn]')}.disabled`);
-  await js(`(() => { const s = ${rb('[data-field=docType]')}; s.value = 'national_tax_cert'; s.dispatchEvent(new Event('change')); })()`);
-  const asTax = await js<{ check: boolean; disabled: boolean }>(`({ check: !!${rb('[data-field=noExpiry]')}, disabled: ${rb('[data-field=expiresOn]')}.disabled })`);
-  await js(`(() => { const s = ${rb('[data-field=docType]')}; s.value = 'biz_registration_cert'; s.dispatchEvent(new Event('change')); })()`);
-  check('만료일 없음 뒤 납세증명서로 바꾸면 만료일 칸이 열리고, 되돌려도 만료일 없음은 꺼져 있다', disabledOn && !asTax.check && !asTax.disabled && !(await js<boolean>(`${rb('[data-field=noExpiry]')}.checked`)), { disabledOn, asTax });
-  await js(`(() => { const i = ${rb('[data-field=expiresOn]')}; i.value = '2026-12-01'; i.dispatchEvent(new Event('input')); })()`);
+  await js(`(() => { const s = ${review(a!.id, '[data-field=docType]')}; s.value = 'biz_registration_cert'; s.dispatchEvent(new Event('change')); })()`);
   await js(`document.querySelector('[data-doc-row="${t!.id}"]').click()`);
-  await js(`document.querySelector('[data-doc-row="${b!.id}"]').click()`);
-  await editB();
-  check('다른 서류로 옮겼다 오면 버린 입력이 되살아나지 않는다', (await js<string>(`${rb('[data-field=expiresOn]')}.value`)) === b2!.expiresOn, await js<string>(`${rb('[data-field=expiresOn]')}.value`));
-  await js(`(() => { const i = ${rb('[data-field=expiresOn]')}; i.value = '2026-12-01'; i.dispatchEvent(new Event('input')); })()`);
-  await confirmWhenReady(b!.id);
-  await until('b expiry set', async () => (await listDocs()).find((d) => d.id === b!.id)?.expiresOn === '2026-12-01', 5000);
-  check('바뀐 칸(만료일)만 보낸다', JSON.stringify(patches.at(-1)) === JSON.stringify({ expiresOn: '2026-12-01' }), patches.at(-1));
-  const bNow = (await listDocs()).find((d) => d.id === b!.id)!;
-  await base.update(b!.id, { expiresOn: '2026-12-02' }, { docType: 'biz_registration_cert', issuedOn: bNow.issuedOn, expiresOn: bNow.expiresOn });
+  await js(`document.querySelector('[data-doc-row="${a!.id}"]').click()`);
+  await js(`document.querySelector('[data-panel-doc="${a!.id}"] [data-act=doc-edit]').click()`);
+  check('다른 서류로 옮겼다 오면 버린 입력이 되살아나지 않는다', (await field('docType')) === 'national_tax_cert', await field('docType'));
+  const aNow = (await listDocs()).find((d) => d.id === a!.id)!;
+  await base.update(a!.id, { issuedOn: '2026-10-05' }, { docType: 'national_tax_cert', issuedOn: aNow.issuedOn });
   await js(`document.querySelector('#toast').hidden = true`);
-  await editB();
-  await confirmWhenReady(b!.id);
+  await setField('issuedOn', '2026-10-04');
+  await confirmWhenReady(a!.id);
   await until('stale shown', async () => /바뀌었어요/.test(await toastText()), 5000);
-  await until('stale refreshed', async () => (await js<string>(`${rb('[data-field=expiresOn]')}?.value ?? ''`)) === '2026-12-02', 5000);
-  const afterStale = await js<{ value: string; disabled: boolean }>(`({ value: ${rb('[data-field=expiresOn]')}.value, disabled: ${rb('[data-act=doc-confirm]')}.disabled })`);
-  const bAfter = (await listDocs()).find((d) => d.id === b!.id)!;
-  check('다른 곳에서 바뀐 서류의 확인은 stale: 알리고 새 값을 보여 주며 바로 확인되지 않는다', afterStale.value === '2026-12-02' && afterStale.disabled && bAfter.expiresOn === '2026-12-02', { afterStale, bAfter: bAfter.expiresOn });
+  const aAfter = (await listDocs()).find((d) => d.id === a!.id)!;
+  check('다른 곳에서 바뀐 서류의 저장은 stale: 알리고 그 값을 덮지 않는다', aAfter.issuedOn === '2026-10-05', aAfter.issuedOn);
   await js(`document.querySelector('[data-doc-row="${a!.id}"]').click()`);
 
   gesture();
@@ -322,6 +298,15 @@ async function main(): Promise<void> {
   const vaultFiles = await fs.readdir(vaultDir);
   const sealed = await Promise.all(vaultFiles.map(async (f) => (await fs.readFile(path.join(vaultDir, f))).subarray(0, 5).toString('latin1') === 'SAXF1'));
   check('보관함 파일 5개, 이름에 PII 없음, 모두 봉해져 있다', vaultFiles.length === 5 && vaultFiles.every((f) => /^(납세증명서|사업자등록증명|서류)_\d{8}(_\d+)?\.pdf$/.test(f)) && sealed.every(Boolean), { vaultFiles, sealed });
+  for (const f of vaultFiles.filter((f) => f.startsWith('납세증명서'))) await fs.rm(path.join(vaultDir, f));
+  const goneIds = (await js<Array<DocRow & { deleted?: boolean }>>(`window.sax.call('docs.list')`)).filter((d) => d.deleted).map((d) => d.id);
+  const goneId = await js<string | null>(`${JSON.stringify(goneIds)}.find((id) => document.querySelector('[data-doc-row="' + id + '"]')) ?? null`);
+  const goneDoc = goneId ? { id: goneId } : null;
+  gesture();
+  await sleep(30);
+  await js(`document.querySelector('[data-doc-row="${goneDoc!.id}"]').parentElement.querySelector('[data-act=doc-row-open]')?.click()`);
+  await until('deleted row', async () => /삭제됐어요/.test(await rowText(goneDoc!.id)), 5000);
+  check('보관함 파일이 지워진 증명서는 열려다 알게 되면 "삭제됐어요"와 오른쪽 다시 발급으로 바뀐다', !!goneDoc && (await js<boolean>(`(() => { const w = document.querySelector('[data-doc-row="${goneDoc!.id}"]').parentElement; return !!w.querySelector('[data-act=doc-row-again]') && !w.querySelector('[data-act=doc-row-open]'); })()`)), goneDoc && (await rowText(goneDoc.id)));
   const sweepDocs = await js<string>(`window.sax.call('docs.update', { id: 'run-x', patch: {} }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`);
   check('없는 서류 수정은 거부(not_found)', sweepDocs === 'not_found', sweepDocs);
 
@@ -332,7 +317,7 @@ async function main(): Promise<void> {
   const final = (await listDocs()).filter((d) => d.vault);
   await fs.writeFile(
     path.join(OUT, 'poc-8-shell-docs.json'),
-    JSON.stringify({ checks: results, docs: final.map((d) => ({ name: d.name, issuedOn: d.issuedOn, expiresOn: d.expiresOn, vault: { expirySource: d.vault!.expirySource, needsUser: d.vault!.needsUser, reasons: d.vault!.reasons } })) }, null, 2),
+    JSON.stringify({ checks: results, docs: final.map((d) => ({ name: d.name, issuedOn: d.issuedOn, vault: { needsUser: d.vault!.needsUser, reasons: d.vault!.reasons } })) }, null, 2),
   );
   await fs.rm(tmp, { recursive: true, force: true });
 }

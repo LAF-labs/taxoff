@@ -84,7 +84,7 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
       ['docs.import', { pick: true }],
       ['docs.import', { pickId: 'p1', password: 'pw' }],
       ['docs.importCancel', { pickId: 'p1' }],
-      ['docs.update', { id: 'd1', patch: { expiresOn: null }, seen: { docType: 'other', issuedOn: null, expiresOn: null } }],
+      ['docs.update', { id: 'd1', patch: { issuedOn: null }, seen: { docType: 'other', issuedOn: null } }],
       ['docs.update', { id: 'd1', patch: {}, seen: undefined }],
       ['clipboard.copy', { text: '123-45-67890' }],
     ];

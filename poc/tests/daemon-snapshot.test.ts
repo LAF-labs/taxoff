@@ -90,7 +90,7 @@ describe('daemon.snapshot: 여러 프로필', () => {
     fs.rmSync(ctx.dir, { recursive: true, force: true });
   });
 
-  it('프로필마다 db 몫·서류·빠진 것. 서류는 그 프로필 것만, 경로·해시 없음. 꾸러미 알림 달이 아니면 missing null. 읽기 전용', async () => {
+  it('프로필마다 db 몫·빠진 것. 보관함 경로 없음. 꾸러미 알림 달이 아니면 missing null. 읽기 전용', async () => {
     const svc = new BundleService(ctx.db, ctx.cipher, { files: new FileCipher(new Uint8Array(32)), exportDir: path.join(ctx.dir, 'x'), now: () => NOW });
     const before = changes(ctx.db);
     const snap = (await svc.handle('daemon.snapshot', {})) as DaemonSnapshot;
@@ -98,9 +98,6 @@ describe('daemon.snapshot: 여러 프로필', () => {
     assert.deepEqual(snap.profiles.map((p) => p.profileId).sort(), [biz, personal].sort());
     const b = snap.profiles.find((p) => p.profileId === biz)!;
     const p = snap.profiles.find((x) => x.profileId === personal)!;
-    assert.deepEqual(b.documents.map((d) => d.docType).sort(), ['biz_registration_cert', 'tax_payment_cert']);
-    assert.deepEqual(p.documents.map((d) => d.docType), ['resident_registration']);
-    for (const d of [...b.documents, ...p.documents]) assert.deepEqual(Object.keys(d).sort(), ['displayName', 'docType', 'expiresAt', 'id', 'issuedAt', 'meta']);
     assert.equal(b.settings.reminderDay, 5);
     assert.equal(b.missing?.month, '2026-10', '오늘(11-06)은 기본 5일 뒤라 10월 꾸러미');
     assert.equal(b.missing?.payroll?.state, 'none', '직원이 있으니 급여 기능 켜짐 → 10월 급여 없음');
