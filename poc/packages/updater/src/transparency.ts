@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify as edVerify } from 'node:crypto';
 import { jcs } from './jcs.ts';
 import type { Transparency } from './decide.ts';
 import type { Channel } from './manifest.ts';
-import type { TrustRoot } from './verify.ts';
+import { epochPath, type TrustRoot } from './verify.ts';
 
 /** 레지스트리 GET(대상 = 경로 + 쿼리). 200이면 JSON.parse한 값, 그 밖은 null. */
 export interface LogReader {
@@ -176,7 +176,7 @@ export async function checkReleaseLogged(o: {
     if (off) return off;
     if (!seen || head.treeSize > seen.treeSize) o.seen?.set({ treeSize: head.treeSize, rootHash: head.rootHash });
     const digest = sha(o.bytes).toString('hex');
-    const path = `releases/${o.channel}/latest.json`;
+    const path = epochPath(o.trust.keyEpoch, `/releases/${o.channel}/latest.json`).slice(1);
     const hit = o.cache?.get(digest);
     const known = hit && hit.leafIndex < head.treeSize ? hit : undefined;
     const floor = Math.max(0, head.treeSize - (o.maxScan ?? DEFAULT_MAX_SCAN));

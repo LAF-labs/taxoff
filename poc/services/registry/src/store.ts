@@ -7,7 +7,7 @@ export interface Store {
   put(key: string, bytes: Buffer): Promise<void>;
 }
 
-const KEY = /^(registry|packages|policy|releases)(\/[a-z0-9_.@-]+){1,2}$/;
+const KEY = /^(registry\/e[1-9][0-9]{0,3}\/)?(registry|packages|policy|releases)(\/[a-z0-9_.@-]+){1,2}$/;
 
 export function checkKey(key: string): string {
   if (!KEY.test(key) || key.includes('..')) throw new Error('store_key');

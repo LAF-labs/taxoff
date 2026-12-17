@@ -71,7 +71,7 @@ export function decideUpdate(input: DecideInput): Decision {
   if (semverCmp(m.version, input.installedVersion) <= 0) return { action: 'none', reason: 'up_to_date', release, state };
   const file = installerFile(m, input.platform);
   if (!file) return { action: 'none', reason: 'no_installer', release, state };
-  if (policy.requireTransparency && input.transparency !== 'verified') {
+  if (policy.requireTransparency && input.transparency !== 'verified' && !release.rootOnly) {
     const code: UpdateCode = input.transparency === 'head_mismatch' ? 'registry.head_mismatch' : 'update.transparency_unverified';
     return { action: 'hold', code, security: SECURITY_CODES.has(code), state: { ...input.state, highestSeen } };
   }

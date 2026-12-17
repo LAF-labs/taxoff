@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import {
   acceptPolicy, acceptRevoked, acceptStatus, consistencyProof, contentBytes, countSignatures, effectiveStatus, headMismatch, merkleRoot,
-  monotonicCap, statusFreshness, verifyConsistency, versionProblem, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type Policy, type RegistryStatus, type RevokedKeys,
+  monotonicCap, revokedFresh, statusFreshness, verifyConsistency, versionProblem, type AcceptedPolicy, type AcceptedRevoked, type AcceptedStatus, type Policy, type RegistryStatus, type RevokedKeys,
 } from '@sax/engine/core';
 import { POLICY_EXAMPLE, sigOf, signTimestamped, testKeys } from './core-fixtures.ts';
 
@@ -99,8 +99,17 @@ describe('acceptRevoked (D09 §8.4)', () => {
     assert.deepEqual(ok(revoked(next, [K.root[0]!, K.root[1]!]), first.accepted), { ok: false, code: 'registry.signature_insufficient' });
     assert.ok(ok(revoked(next, [K.root[1]!, K.root[2]!]), first.accepted).ok);
   });
-  it('타임스탬프 키도 폐기된다: 새 목록이 타임스탬프 키를 폐기하면 그 키의 신선도 서명은 받지 않는다', () => {
-    assert.deepEqual(ok(revoked({ revoked: [{ keyId: 'ts-1', role: 'timestamp', revokedAt: iso(NOW - H) }] })), { ok: false, code: 'registry.timestamp_invalid' });
+  it('타임스탬프 키 폐기는 루트 2-of-3만으로 받고(도장·기간 없이), 그 뒤로 목록은 신선하지 않다(ADR-037 결정 6)', () => {
+    const tsGone = [{ keyId: 'ts-1', role: 'timestamp' as const, revokedAt: iso(NOW - H) }];
+    const stale = { revoked: tsGone, issuedAt: iso(NOW - 30 * H), expiresAt: iso(NOW - 10 * H), timestamp: sigOf(K.ts, Buffer.from('x')) };
+    const r = ok(revoked(stale));
+    assert.ok(r.ok && r.accepted.keyIds.has('ts-1'), '도장이 틀리고 기간이 지났어도 루트 정족수면 받는다');
+    assert.equal(revokedFresh(r.accepted, NOW, K.roots), false);
+    assert.deepEqual(ok(revoked(stale, [K.root[0]!])), { ok: false, code: 'registry.signature_insufficient' });
+    const normal = ok(revoked());
+    assert.ok(normal.ok && revokedFresh(normal.accepted, NOW, K.roots));
+    const later = ok(revoked({ ...stale, monotonic: 6, revoked: [...tsGone, { keyId: 'pkg-9', role: 'package', revokedAt: iso(NOW - H) }] }), r.accepted);
+    assert.ok(later.ok, '그 뒤 목록도 루트 정족수로 받는다');
   });
 });
 

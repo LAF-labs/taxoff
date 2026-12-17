@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { memoryRegistryStore, RegistrySync, type RegistryFetch } from '@sax/engine';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import {
   acceptPolicy,
@@ -37,6 +38,7 @@ import {
   TransparencyLog,
   consistencyPath,
   contentDigest,
+  epochRouters,
   inRollout,
   inclusionPath,
   leafHashOf,
@@ -58,7 +60,7 @@ import {
   type TrustRoot,
 } from '../services/registry/src/index.ts';
 import { validatePackage } from '@sax/payroll';
-import { verifyRelease as updaterVerify } from '../packages/updater/src/index.ts';
+import { decideUpdate, verifyRelease as updaterVerify } from '../packages/updater/src/index.ts';
 import { bundleOutcomes, lookups, signPackage } from './core-fixtures.ts';
 import { SAMPLE_NOW, SAMPLE_RATE_TABLES, SAMPLE_SEEDS, buildSamples, sampleKeys } from './registry-samples.ts';
 import { Clock, D, H, client } from './services-kit.ts';
@@ -457,7 +459,9 @@ describe('M4-7 레지스트리: 폐기 목록·정책·status', () => {
     assert.equal((await e.put('/admin/v1/revoked-keys', revoked(e, 1, ['root-1']))).status, 200);
     assert.equal((await e.put('/admin/v1/revoked-keys', revoked(e, 2, ['root-1', 'package-3']))).json.error, 'registry.signature_insufficient');
     assert.equal((await e.put('/admin/v1/revoked-keys', revoked(e, 2, ['root-1', 'package-3'], { signers: [1, 2] }))).status, 200);
-    assert.equal((await e.put('/admin/v1/revoked-keys', revoked(e, 3, ['root-1', 'package-3', 'timestamp-1'], { signers: [1, 2] }))).json.error, 'registry.timestamp_invalid');
+    const tsGone = revoked(e, 3, ['root-1', 'package-3', 'timestamp-1'], { signers: [1, 2] });
+    assert.equal((await e.put('/admin/v1/revoked-keys', { ...tsGone, timestamp: { ...tsGone.timestamp, sig: 'A'.repeat(86) } })).status, 200, '타임스탬프 키 폐기는 루트 정족수만으로(ADR-037 결정 6)');
+    assert.equal((await e.put('/admin/v1/status', fresh(e, statusBody(9, { hometax: 'assisted' }), 'policy', [0, 1]))).json.error, 'registry.timestamp_invalid', '그 뒤로 이 세대 문서는 도장을 받지 못한다');
   });
 
   it('정책: 정책 키 2-of-3 + 타임스탬프, 72시간, {ver}.json = current.json, 같은 monotonic은 같은 내용일 때만', async () => {
@@ -585,6 +589,80 @@ describe('M4-7 레지스트리: 앱 업데이트 경로(latest.json 서명 → l
       assert.equal((await s.put('/admin/v1/releases/stable', { ...re, expiresAt: iso(later + 8 * D) })).json.error, 'registry.timestamp_invalid');
     } finally {
       s.server.close();
+    }
+  });
+});
+
+describe('키 세대 교체(ADR-037 결정 6): 세대별 경로를 나란히, 루트 서명 다리 릴리스, 타임스탬프 키 폐기', () => {
+  const revokedOf = (e: Env, keyEpoch: number, monotonic: number, ids: string[], at = e.clock.now()) =>
+    fresh(e, { monotonic, keyEpoch, revoked: ids.map((keyId) => ({ keyId, role: keyId.split('-')[0], revokedAt: iso(at - H) })) }, 'root', [0, 1], { issuedAt: at, ttl: 12 * H });
+
+  it('세대 1은 지금 경로, 세대 2는 /registry/e2 아래. 두 세대 앱이 같은 서버에서 각자 받고, 재서명도 세대마다 한다', async () => {
+    const e = await start();
+    e.server.close();
+    const trust2: TrustRoot = { ...e.trust, keyEpoch: 2 };
+    const { router } = epochRouters([e.trust, trust2], TS_SEED, { store: e.store, adminToken: 'admin-test-token', now: e.clock.now, log: e.log });
+    const server = createServer(router, { logger: new Logger('registry', () => {}, e.clock.now) });
+    try {
+      const base = await listen(server);
+      const req = client(base);
+      const put = (p: string, body: unknown) => req('PUT', p, { headers: { authorization: 'Admin admin-test-token' }, body });
+      assert.equal((await put('/admin/v1/revoked-keys', revokedOf(e, 1, 1, ['package-3']))).status, 200);
+      assert.equal((await put('/admin/v1/e2/revoked-keys', revokedOf(e, 1, 1, ['package-3']))).json.error, 'registry.key_epoch_mismatch');
+      assert.equal((await put('/admin/v1/e2/revoked-keys', revokedOf(e, 2, 1, ['package-2']))).status, 200);
+      assert.equal(((await req('GET', '/registry/revoked_keys.json')).json as { keyEpoch: number }).keyEpoch, 1);
+      assert.equal(((await req('GET', '/registry/e2/registry/revoked_keys.json')).json as { keyEpoch: number }).keyEpoch, 2);
+      assert.ok(e.store.files.has('registry/e2/registry/revoked_keys.json'));
+
+      const fetch: RegistryFetch = async (target) => {
+        const r = await globalThis.fetch(base + target);
+        return { status: r.status, body: new Uint8Array(await r.arrayBuffer()) };
+      };
+      for (const pin of [e.trust, trust2]) {
+        const report = await new RegistrySync({ trust: pin, fetch, store: memoryRegistryStore(), now: e.clock.now }).sync();
+        assert.equal(report.revoked, 'accepted', `세대 ${pin.keyEpoch}`);
+        assert.equal(report.log, 'accepted', `세대 ${pin.keyEpoch}`);
+      }
+
+      const later = () => e.clock.now() + 10 * H;
+      const rr = await resignAll({ store: e.store, trust: trust2, log: e.log, signer: logSigningKey(TS_SEED, trust2), now: later });
+      assert.equal(rr.revoked_keys, 'resigned');
+      assert.equal((JSON.parse(e.store.files.get('registry/e2/registry/revoked_keys.json')!.toString('utf8')) as { issuedAt: string }).issuedAt, iso(later()));
+    } finally {
+      server.close();
+    }
+  });
+
+  it('타임스탬프 키를 폐기한 세대: 뿌리 변경 릴리스만 루트 2-of-3으로 받고(도장·로그 없이), 보통 릴리스는 낡은 목록으로 보류', async () => {
+    const e = await start();
+    try {
+      const now = e.clock.now();
+      const tsGone = revokedOf(e, 1, 1, ['timestamp-1']);
+      assert.equal((await e.put('/admin/v1/revoked-keys', { ...tsGone, timestamp: { ...tsGone.timestamp, sig: 'A'.repeat(86) } })).status, 200);
+      const files = [{ url: 'tex-Setup-2.0.0.exe', sha512: createHash('sha512').update('x').digest('base64'), size: 123_456 }];
+      const base = { channel: 'stable', version: '2.0.0', releaseDate: iso(now), rolloutPercent: 100, files };
+      const rc = { keyEpoch: 2, changes: ['keyEpoch'] };
+      const doc = { ...base, rootChange: { ...rc, signatures: [0, 1].map((i) => sigOf({ ...base, rootChange: rc }, e.ring.root[i]!)) } };
+      const bridge = { ...doc, signature: sigOf(doc, e.ring.release[0]!), issuedAt: iso(now), expiresAt: iso(now + 7 * D), timestamp: { keyId: 'timestamp-1', alg: 'ed25519', sig: 'A'.repeat(86) } };
+      assert.equal((await e.put('/admin/v1/releases/stable', bridge)).status, 200);
+
+      const stale = { keyIds: new Set(['timestamp-1']), fresh: false };
+      const pub = (await e.req('GET', '/releases/stable/latest.json')).json;
+      const later = now + 30 * D;
+      const v = updaterVerify({ doc: pub, channel: 'stable', trust: e.trust, revocation: stale, highestSeen: null, now: later });
+      assert.equal(v.rootOnly, true);
+      const d = decideUpdate({ doc: pub, channel: 'stable', trust: e.trust, revocation: stale, installedVersion: '1.9.0', state: { highestSeen: null, lastSuccessAt: null }, deviceId: 'd', transparency: 'unverified', now: later, platform: 'win32' });
+      assert.equal(d.action, 'download', '투명성 로그 헤드도 폐기된 키로만 서명되므로 보지 않는다');
+      const oneRootDoc = { ...base, rootChange: { ...rc, signatures: [sigOf({ ...base, rootChange: rc }, e.ring.root[0]!)] } };
+      const oneRoot = { ...bridge, ...oneRootDoc, signature: sigOf(oneRootDoc, e.ring.release[0]!) };
+      assert.throws(() => updaterVerify({ doc: oneRoot, channel: 'stable', trust: e.trust, revocation: stale, highestSeen: null, now: later }), /update\.root_change_unsigned/);
+
+      const plain = { ...base, version: '2.0.1' };
+      const normal = stampRelease({ ...plain, signature: sigOf(plain, e.ring.release[0]!) }, now, 7 * D, e.ring.timestamp[0]!);
+      assert.throws(() => updaterVerify({ doc: normal, channel: 'stable', trust: e.trust, revocation: stale, highestSeen: null, now }), /registry\.revocation_stale/);
+      assert.throws(() => updaterVerify({ doc: pub, channel: 'stable', trust: e.trust, revocation: { keyIds: new Set(), fresh: false }, highestSeen: null, now }), /registry\.timestamp_invalid/, '타임스탬프 키가 살아 있으면 낡은 목록에서도 도장을 본다');
+    } finally {
+      e.server.close();
     }
   });
 });

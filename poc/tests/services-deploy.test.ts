@@ -417,7 +417,7 @@ describe('vercel.json 재작성 규칙(tax.laf-co.com 한 origin, 내부 경로 
 
   it('레지스트리: 공개 정적 GET은 공개 버킷의 같은 경로로, 로그 GET·게시 PUT만 레지스트리 함수로(__p가 원래 경로). 다른 함수와 겹치지 않는다', () => {
     const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'services', 'registry', 'src', 'app.ts'), 'utf8');
-    const all = [...src.matchAll(/r\.add\(\s*'([A-Z]+)',\s*'([^']+)'/g)].map((m) => ({ method: m[1]!, path: m[2]!.replace(/:[a-z]+/g, 'x') }))
+    const all = [...src.matchAll(/r\.add\(\s*'([A-Z]+)',\s*(at\(|adm\()?'([^']+)'/g)].map((m) => ({ method: m[1]!, path: `${m[2] === 'adm(' ? '/admin/v1' : ''}${m[3]!}`.replace(/:[a-z]+/g, 'x') }))
       .filter((x) => x.path !== '/healthz');
     assert.ok(all.length >= 12, String(all.length));
     assert.equal(routeOf('/healthz'), undefined);

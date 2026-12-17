@@ -115,6 +115,12 @@ function epoch(doc: { keyEpoch?: unknown }, trust: TrustRoot): void {
   if (doc.keyEpoch !== trust.keyEpoch) fail('registry.key_epoch_mismatch');
 }
 
+/** 이 세대의 핀 타임스탬프 키가 모두 폐기됐는가. 그러면 그 세대 문서는 도장으로 신선해질 수 없다. */
+const stampRevoked = (trust: TrustRoot, revoked: ReadonlySet<string>): boolean => {
+  const ids = Object.keys(trust.keys.timestamp ?? {});
+  return ids.length > 0 && ids.every((k) => revoked.has(k));
+};
+
 function timestamp(digest: string, doc: { timestamp?: unknown; monotonic: number; issuedAt: string; expiresAt: string }, trust: TrustRoot, revoked: ReadonlySet<string>): void {
   const ts = doc.timestamp as Sig | undefined;
   const body = Buffer.from(canonicalJson({ contentDigest: digest, monotonic: doc.monotonic, issuedAt: doc.issuedAt, expiresAt: doc.expiresAt }), 'utf8');
@@ -174,6 +180,7 @@ export interface RevokedKeys {
 /**
  * 내용은 오프라인 루트 2-of-3(지금 받아 둔 이전 목록으로 거른 루트 키), 24시간 신선도는 타임스탬프 키(새 목록으로 거른다).
  * 폐기 목록은 줄어들 수 없다(registry.revoked_shrunk). 반환 keyIds = 새 폐기 집합.
+ * 핀 타임스탬프 키를 폐기하는 목록은 그 키의 도장·신선도 창 없이 루트 2-of-3만으로 받는다(엔진 acceptRevoked와 같다, ADR-037 결정 6).
  */
 export function verifyRevoked(doc: RevokedKeys, trust: TrustRoot, stored: RevokedKeys | null, now: number, v: Verdict = { events: [] }): Verdict & { keyIds: Set<string> } {
   schema('revoked_keys', doc);
@@ -184,9 +191,12 @@ export function verifyRevoked(doc: RevokedKeys, trust: TrustRoot, stored: Revoke
   const digest = sha256Hex(content);
   const prev = new Set(stored?.revoked.map((r) => r.keyId) ?? []);
   quorum(content, doc.signatures, 'root', trust, prev, 2, v);
-  timestamp(digest, doc, trust, nextIds);
-  checkWindow(doc.issuedAt, doc.expiresAt, LIMITS.revokedMaxValidityMs, now, REGISTRY_WINDOW('registry.revoked_validity_too_long'));
-  checkMonotonic(doc, digest, stored ? { ...stored, digest: contentDigest(stored) } : null);
+  const stampless = stampRevoked(trust, nextIds);
+  if (!stampless) {
+    timestamp(digest, doc, trust, nextIds);
+    checkWindow(doc.issuedAt, doc.expiresAt, LIMITS.revokedMaxValidityMs, now, REGISTRY_WINDOW('registry.revoked_validity_too_long'));
+  }
+  checkMonotonic(stampless ? { ...doc, issuedAt: new Date(now).toISOString() } : doc, digest, stored ? { ...stored, digest: contentDigest(stored) } : null);
   for (const k of prev) if (!nextIds.has(k)) fail('registry.revoked_shrunk');
   return { ...v, keyIds: nextIds };
 }
@@ -460,6 +470,7 @@ export const semverGt = (a: string, b: string): boolean => {
  * 릴리스 매니페스트: CI 밖 하드웨어 1인 키(release)가 내용(판·파일·해시·주소)에 서명, 타임스탬프 키가 기간(≤ 14일)에 서명,
  * 다운그레이드 금지(저장값보다 큰 version만). opts.content는 서버 도장 전 초안(서명 의식 check)이라 내용 서명만 본다.
  * 클라이언트 main은 이 검증과 투명성 로그 확인 뒤에만 electron-updater에 sha512를 넘긴다(ADR-028).
+ * 핀 타임스탬프 키가 폐기된 세대의 뿌리 변경 릴리스는 루트 2-of-3만으로 받고 도장·기간을 보지 않는다(ADR-037 결정 6).
  */
 export function verifyRelease(doc: ReleaseManifest, channel: Channel, trust: TrustRoot, revoked: ReadonlySet<string>, stored: ReleaseManifest | null, now: number, v: Verdict = { events: [] }, opts: { content?: boolean } = {}): Verdict {
   if (!doc || typeof doc !== 'object' || Object.keys(doc).some((k) => !RELEASE_KEYS.has(k)) || doc.channel !== channel || !Array.isArray(doc.files) || doc.files.length < 1 || doc.files.length > 8 || !canonicalizable(doc)) fail('registry.schema_invalid');
@@ -471,11 +482,12 @@ export function verifyRelease(doc: ReleaseManifest, channel: Channel, trust: Tru
   semver(doc.version);
   quorum(canonicalWithout(doc, RELEASE_FRESHNESS), [doc.signature], 'release', trust, revoked, 1, v);
   if (doc.rootChange !== undefined) verifyRootChange(doc, trust, revoked, v);
+  const rootOnly = doc.rootChange !== undefined && stampRevoked(trust, revoked);
   if (stored && !semverGt(doc.version, stored.version) && !(doc.version === stored.version && canonicalJson(doc.files) === canonicalJson(stored.files))) fail('registry.version_rollback');
   const signedAt = typeof doc.releaseDate === 'string' ? Date.parse(doc.releaseDate) : NaN;
   if (!Number.isFinite(signedAt)) fail('registry.schema_invalid');
   if (signedAt > now + LIMITS.futureSkewMs) fail('registry.issued_in_future');
-  if (!opts.content) {
+  if (!opts.content && !rootOnly) {
     const ts = doc.timestamp;
     if (!ts || typeof ts !== 'object' || ts.alg !== 'ed25519' || revoked.has(ts.keyId) || countSignatures(releaseStampContent(doc), [ts], 'timestamp', trust, new Set()).valid.length !== 1) fail('registry.timestamp_invalid');
     checkWindow(doc.issuedAt, doc.expiresAt, LIMITS.releaseMaxValidityMs, now, REGISTRY_WINDOW('registry.release_validity_too_long'));

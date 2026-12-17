@@ -45,11 +45,13 @@
 | `/registry/log/proof/consistency?from=&to=` | `public, max-age=31536000, immutable` | 쿼리는 정확히 `from`·`to`, `1 ≤ from ≤ to ≤ 현재 크기` |
 | `/healthz` | | `{"ok":true}` |
 
+키 세대 n(≥ 2)의 인덱스·status·폐기 목록·정책·패키지·릴리스는 `/registry/e{n}` 아래 같은 경로다(예 `/registry/e2/registry/status.json`, `/registry/e2/releases/beta/latest.json`). 세대 1은 위 경로 그대로다. 투명성 로그·`/download/*`·`/healthz`는 세대와 상관없이 하나이고 가장 새 세대가 맡는다(ADR-037 결정 6).
+
 모든 파일 응답에 `ETag: "<sha256 앞 32 hex>"`. `If-None-Match`가 같으면 `304`(본문 없음). 없는 파일 `404 {"error":"registry.not_found"}`. 요청 본문·쿼리·쿠키는 쓰지 않는다.
 
 ## 게시 PUT(운영자)
 
-모두 `Authorization: Admin <REGISTRY_ADMIN_TOKEN>`(없거나 틀리면 `401 registry.unauthorized`). 게시는 인스턴스 안에서 하나씩 처리한다(읽기 → 검증 → 쓰기 사이에 다른 게시가 끼지 않게). 파일 쓰기는 쓰기마다 다른 임시 파일 → 원자적 rename. 토큰은 호스팅 쓰기 권한일 뿐이고, 서명 검증을 통과하지 못한 산출물은 토큰이 있어도 올라가지 않는다(D09 §8.2 역할 분리).
+모두 `Authorization: Admin <REGISTRY_ADMIN_TOKEN>`(없거나 틀리면 `401 registry.unauthorized`). 게시는 인스턴스 안에서 하나씩 처리한다(읽기 → 검증 → 쓰기 사이에 다른 게시가 끼지 않게). 파일 쓰기는 쓰기마다 다른 임시 파일 → 원자적 rename. 토큰은 호스팅 쓰기 권한일 뿐이고, 서명 검증을 통과하지 못한 산출물은 토큰이 있어도 올라가지 않는다(D09 §8.2 역할 분리). 세대 n(≥ 2) 문서는 `/admin/v1/e{n}/…`로 올리고 그 세대의 핀으로 검증한다. 운영 env `TRUST_ROOT_JSON`에 세대별 신뢰 루트를 배열로 넣으면 관문이 그 세대들을 모두 받는다.
 
 | 경로 | 본문 | 성공 | 검증 |
 |---|---|---|---|
@@ -118,7 +120,7 @@
   "signatures": [ 루트 2개 ], "timestamp": { … } }
 ```
 
-`revoked` ≤ 64, keyId 중복 없음. **루트 서명**은 지금 받아 둔 **이전** 폐기 목록으로 걸러 센다(루트 키도 폐기될 수 있다). **타임스탬프 서명**은 **새** 목록으로 거른다(SIGNING.md §3): 타임스탬프 키를 폐기하는 목록은 그 키로 신선해질 수 없고(`registry.timestamp_invalid`), 그 뒤 클라이언트는 새 keyEpoch(앱 업데이트)까지 stale로 보수적으로 멈춘다. 새 목록은 이전 목록의 상위 집합이어야 한다(`registry.revoked_shrunk`). 클라이언트는 24시간 안의 목록이 없으면 새 패키지·정책 로드를 보류한다.
+`revoked` ≤ 64, keyId 중복 없음. **루트 서명**은 지금 받아 둔 **이전** 폐기 목록으로 걸러 센다(루트 키도 폐기될 수 있다). **타임스탬프 서명**은 **새** 목록으로 거른다(SIGNING.md §3). 지금 세대의 타임스탬프 키를 폐기하는 목록은 루트 2-of-3만으로 받고 타임스탬프 서명·기간을 보지 않는다. 그 뒤 그 세대 문서는 신선해질 수 없고(`registry.timestamp_invalid`), 클라이언트는 새 keyEpoch 다리 릴리스까지 stale로 보수적으로 멈춘다(ADR-037 결정 6). 새 목록은 이전 목록의 상위 집합이어야 한다(`registry.revoked_shrunk`). 클라이언트는 24시간 안의 목록이 없으면 새 패키지·정책 로드를 보류한다.
 
 ### 릴리스 매니페스트 → latest.yml
 
@@ -132,7 +134,7 @@
 - 기간(부장 결정 2026-11-13, 인덱스 ADR-043과 같은 구조): 사람(release 키)은 판·파일·주소·`releaseDate`에만 서명한다. `issuedAt`·`expiresAt`·`timestamp`는 게시 관문이 처음 붙이고(7일), 재서명 cron이 남은 기간이 절반 아래면 같은 내용에 다시 붙인다(`resignAll` 결과 `release: {stable, beta, hotfix}`). 판마다 Touch ID 1번이고 그 뒤 사람 손이 없다.
 - 설치본 파일은 Vercel Blob 공개 주소에 둔다(155MB가 Storage 버킷·함수 상한을 넘는다). 주소도 서명된 내용이고 클라이언트가 sha512로 바이트를 확인하므로 공개여도 된다.
 
-선택 필드 `rootChange: {keyEpoch, changes, signatures}`(뿌리 변경 릴리스, ADR-028 결정 3, [`@sax/updater`](../../packages/updater/src/manifest.ts)와 같은 모양): `changes`는 `keyEpoch`·`allowlist`·`ceiling` 중 중복 없이 1개 이상, `changes`에 `keyEpoch`가 있으면 `keyEpoch`가 지금 핀보다 커야 하고 없으면 같아야 한다. 루트 키가 먼저 서명하고, 릴리스 키는 루트 서명까지 포함한 매니페스트에 서명한다. 게시본은 시험에서 `@sax/updater` `verifyRelease`가 그대로 받는다.
+선택 필드 `rootChange: {keyEpoch, changes, signatures}`(뿌리 변경 릴리스, ADR-028 결정 3, [`@sax/updater`](../../packages/updater/src/manifest.ts)와 같은 모양): `changes`는 `keyEpoch`·`allowlist`·`ceiling` 중 중복 없이 1개 이상, `changes`에 `keyEpoch`가 있으면 `keyEpoch`가 지금 핀보다 커야 하고 없으면 같아야 한다. 루트 키가 먼저 서명하고, 릴리스 키는 루트 서명까지 포함한 매니페스트에 서명한다. 게시본은 시험에서 `@sax/updater` `verifyRelease`가 그대로 받는다. 지금 세대의 타임스탬프 키가 폐기됐으면 `rootChange`가 있고 루트 2-of-3이 맞는 릴리스만 받으며, 그 릴리스에는 도장을 붙이지도 보지도 않는다(다리 릴리스, ADR-037 결정 6).
 
 `files` 1~8개, `url`은 파일 이름 `^[A-Za-z0-9._-]{1,128}$`(`/releases/{channel}/` 아래) 또는 https 절대 주소(소문자 호스트, 경로 조각은 비예약 문자만, 쿼리·인코딩 없음, 512자 이하). 둘 다 YAML 주입이 없다. `latest.yml`은 이 매니페스트에서 `version`·`files`·`path`·`sha512`·`releaseDate`만 옮긴다. 클라이언트 main은 `latest.json` 서명·만료·다운그레이드를 직접 검증한 뒤에만 electron-updater에 sha512를 넘긴다(ADR-028).
 

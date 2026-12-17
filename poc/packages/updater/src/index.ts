@@ -18,6 +18,7 @@ export {
 export {
   LIMITS,
   countQuorum,
+  epochPath,
   filesDigest,
   releaseContent,
   releaseStampContent,

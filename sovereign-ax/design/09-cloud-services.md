@@ -245,7 +245,7 @@ account(id, email, status, plan, created_at, aik_pub, aik_pinned_at, pass_verifi
 
 ### 8.1 배포 경로
 
-정적 호스팅: `/registry/{channel}/index.json`, `/packages/{id}@{ver}.sxp`, `/policy/{ver}.json`, `/policy/current.json`(현재 정책, `{ver}.json`과 같은 내용, ADR-023), `/registry/status.json`, `/registry/revoked_keys.json`, `/registry/log/`(투명성 로그 트리 헤드·항목·증명).
+정적 호스팅: `/registry/{channel}/index.json`, `/packages/{id}@{ver}.sxp`, `/policy/{ver}.json`, `/policy/current.json`(현재 정책, `{ver}.json`과 같은 내용, ADR-023), `/registry/status.json`, `/registry/revoked_keys.json`, `/registry/log/`(투명성 로그 트리 헤드·항목·증명). 키 세대 n(≥ 2)의 문서는 `/registry/e{n}/` 아래 같은 경로에 둔다(예 `/registry/e2/registry/status.json`). 세대를 바꾸는 동안 두 세대를 나란히 내보내고, 투명성 로그는 세대와 상관없이 하나다([ADR-037](adr/ADR-037-phase1-registry-solo-software-keys.md) 결정 6).
 
 조회 주기(ADR-023): 앱은 `status.json`·`policy/current.json`·`revoked_keys.json`을 켜져 있는 동안 15분마다, 기동·절전 복귀·네트워크 복구 직후, 실행 시작 직전(마지막 성공 조회가 5분 넘었을 때) ETag 조건부 요청으로 받는다. 레지스트리는 이 세 파일에 `Cache-Control: max-age=60`을 준다. 그래서 배포한 정책·status는 켜져 있는 앱에 20분 안에 닿는 것을 운영 목표로 한다(D03 §7.1 `POLICY_APPLY_TARGET_MIN`). 고정 경로 `current.json`은 서명·단조 버전 검사를 그대로 받으므로 롤백 통로가 되지 않는다.
 
@@ -292,7 +292,7 @@ account(id, email, status, plan, created_at, aik_pub, aik_pinned_at, pass_verifi
 - **정책 신선도 만료는 ≤ 72시간**(패키지 인덱스는 14일 유지). 내용이 바뀌지 않는 재발행은 타임스탬프 키가 48시간마다 재서명하고(사람 쿼럼 불필요), 내용 변경은 2-of-3이다. `issuedAt`이 현재 시각 + 5분보다 미래면 거부한다. 패키지·정책·핫픽스마다 최저 버전을 둔다. **정책이 만료되면** 즉시 내리지 않고 마지막 유효 정책 유지 + 완화 금지 + 데몬 중지 + 핫픽스 로드 거부로 기한 없이 동작한다(E-05, D03 §7.1, ADR-013 2026-11-28 개정). 약관 위반 상태 방지는 앱 내장 `PORTAL_MODE_CEILING`이 맡는다.
 - 키 폐기 채널: 오프라인 루트가 서명한 `revoked_keys.json`을 따로 배포한다. 루트 서명은 목록이 바뀔 때(긴급 의식 포함) 하고, **24시간 만료**는 타임스탬프 키가 그 다이제스트를 재서명해 유지한다. 클라이언트는 폐기된 키의 서명을 즉시 거부하고, 24시간 신선도를 잃으면 새 패키지·정책 로드를 보류한다(설치본은 유지). 엄격하게 보수적인 정책·status는 이 보류 중에도 적용한다(ADR-023 결정 4).
 - 데이터 패키지(급여 시행일 표, `sax.rate-tables/v1`, 인덱스 `kind: data`)는 D07 `rate_tables` 규칙으로 검증한다: 열린 표는 같은 종류의 다음 표 시작 전날까지, 겹침은 시작일이 같거나 닫힌 기간이 교차할 때만 거부, 고르기는 시작일 ≤ 그날(당일 포함)인 표 중 가장 늦게 시작한 표이고(새 표는 시작일 당일부터), 그 표가 그날 전에 닫혔으면(`effectiveTo` < 그날) 없음(`rate_table_missing`)(팀장 결정 2026-11-05, 데이터 PR #53·#67).
-- 타임스탬프 키는 하나뿐이다. 폐기 목록이 타임스탬프 키를 폐기하면 그 목록이 그 키로 찍는 마지막 문서이고, 그 뒤에는 정책·status·폐기 목록 모두 그 키로 신선해질 수 없다(`registry.key_revoked`). 새 타임스탬프 키를 담은 새 `keyEpoch`(앱 업데이트)가 올 때까지 클라이언트는 stale로 보고 보수적으로 멈춘다. 24시간 안의 폐기 목록이 없으면 새 패키지·정책 로드를 보류한다(`registry.revocation_stale`)(팀장 결정 2026-11-05, 레지스트리 PR #56 `API.md`).
+- 타임스탬프 키는 세대마다 하나다. 지금 세대의 타임스탬프 키를 폐기하는 목록은 루트 2-of-3만으로 받고, 그 목록의 타임스탬프 서명·기간은 보지 않는다(폐기할 키의 도장에 기대지 않는다). 그 뒤 그 세대의 정책·status·인덱스·폐기 목록은 신선해질 수 없다(`registry.timestamp_invalid`). 클라이언트는 stale로 보고 보수적으로 멈추며, 새 타임스탬프 키를 담은 새 `keyEpoch`의 다리 릴리스(`rootChange`, 루트 2-of-3)만 받는다. 24시간 안의 폐기 목록이 없으면 새 패키지·정책 로드를 보류한다(`registry.revocation_stale`). `rootChange` 릴리스만은 폐기 목록이 오래돼도 루트 2-of-3이면 받는다(팀장 결정 2026-11-05, 레지스트리 PR #56 `API.md`. 2026-12-17 개정, [ADR-037](adr/ADR-037-phase1-registry-solo-software-keys.md) 결정 6).
 - **폐기 목록은 축소할 수 없다.** 엔진은 저장된 목록보다 짧거나 이전에 있던 키가 빠진 폐기 목록을 `registry.revoked_shrunk`로 거부한다(롤백 방지, 팀장 결정 2026-11-05, 엔진 PR #52, ADR-028 결정 8).
 - 서명키 유출 피해 반경: 엔진의 포털 eTLD+1 내장 허용 목록과 금고의 비밀 종류별 origin 허용 목록은 패키지가 바꿀 수 없다(앱 업데이트로만).
 

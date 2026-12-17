@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
 import {
-  appVersionAllows, egressRegistryFetch, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, portalLookupDefs, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
+  appVersionAllows, egressRegistryFetch, registryPaths, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, portalLookupDefs, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
   type RegistryFetch, type StoredPackage, type TrustPin,
 } from '@sax/engine';
 import { decodeSxp, encodeSxp, manifestDigest, sha256Hex, type PackageFiles, type RevokedKeys } from '@sax/engine/core';
@@ -453,6 +453,8 @@ describe('egressRegistryFetch(제품 fetch = @sax/net Egress 레지스트리 바
   it('엔진이 부르는 모든 경로가 Egress 허용 목록 안이다', async () => {
     const { registryTargetAllowed } = await import('@sax/net');
     for (const p of [...Object.values(REGISTRY_PATHS), sxpPath(ID, '2.1.0'), sxpPath(LOOKUP, '1.0.0'), sxpPath('payroll.rate-tables', '2026.11.1')]) assert.ok(registryTargetAllowed(p), p);
+    for (const p of [...Object.values(registryPaths(2)), packagePath(ID, '2.1.0', 2)]) assert.ok(registryTargetAllowed(p), `세대 2: ${p}`);
+    assert.equal(registryTargetAllowed('/registry/e1/registry/status.json'), false, '세대 1은 앞머리 없는 경로 하나뿐');
   });
 });
 
