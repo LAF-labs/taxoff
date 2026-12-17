@@ -156,6 +156,8 @@ export interface BankSummary {
   latestDay: string | null;
   stale: boolean;
   hasAccounts: boolean;
+  /** 자동으로 받는 계좌를 사장님이 다시 연결해야 받을 수 있으면 그 까닭(SOURCE_NEEDS_USER 코드) */
+  linkBlocked: string | null;
   /** 마지막으로 홈택스 자료를 받은 시각(성공한 회차). 받은 적이 없으면 null */
   hometaxAt: string | null;
   /** 통장으로 못 받은 것이 확인된 돈(못 받음, 일부 받음). 통장 기록 전이라 모르는 건(unknown)은 unconfirmed에 따로 센다 */
@@ -1311,13 +1313,14 @@ export class BankService {
     const today = this.today();
     const latestDay = this.repo.coverage(pid, 'in').to;
     const stale = !latestDay || latestDay < addDays(today, -STALE_DAYS);
+    const accounts = this.repo.accounts(pid);
     // 통장 기록 전이라 입금을 볼 수 없던 건(unknown)은 못 받은 돈에 넣지 않는다(데이터 검증 F16)
     const open = list.filter((v) => OWED.has(v.status));
     const unsure = list.filter((v) => v.status === 'unknown');
     const over = open.filter((v) => v.overdue).sort((a, b) => (a.dueIn ?? 0) - (b.dueIn ?? 0));
     const autoCount = this.db.prepare(`SELECT count(*) FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.removed_at IS NULL AND a.decided_by = 'auto'`).pluck().get(pid) as number;
     return {
-      today, latestDay, stale, hasAccounts: this.repo.accounts(pid).length > 0, hometaxAt: this.hometaxLastAt(pid),
+      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0),
