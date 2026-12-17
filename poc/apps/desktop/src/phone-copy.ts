@@ -1,7 +1,8 @@
 import { APPROVAL_NO_RE } from '@sax/db';
 import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
-import { nextDay, type CopyBankCats, type CopyCashflow, type CopyCounterparty, type CopyIssued, type CopyLine, type CopyRank, type CopyReport, type MoneySide, type PhoneCopyBody } from '@sax/remote';
+import { nextDay, type CopyBankCats, type CopyCashflow, type CopyCounterparty, type CopyIssued, type CopyLine, type CopyNotice, type CopyRank, type CopyReport, type MoneySide, type PhoneCopyBody } from '@sax/remote';
+import type { BoardItem } from './board.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
 
 const CP_REF = /^[A-Za-z0-9_-]{1,40}$/;
@@ -350,6 +351,23 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
   };
 }
 
+/** PC 알림함 줄을 폰 사본으로(inbox.v1). 처음 띄운 때가 없는 줄은 싣지 않는다. */
+export function copyNotices(items: readonly BoardItem[]): CopyNotice[] {
+  return items.slice(0, 30).flatMap((it) => {
+    const at = it.at ? Date.parse(it.at) : NaN;
+    if (!Number.isFinite(at)) return [];
+    const n: CopyNotice = { id: clip(it.id, 160), kind: it.kind, text: clip(it.detail, 200), at };
+    if (it.tone) n.tone = it.tone;
+    if (it.target.to === 'again') {
+      n.cp = it.target.counterpartyId;
+      n.amount = it.target.draft.amount;
+      n.vat = it.target.draft.vat;
+      if (it.target.draft.item) n.item = clip(it.target.draft.item, 60);
+    }
+    return [n];
+  });
+}
+
 interface PhoneCopySource {
   counterparties: () => readonly Counterparty[];
   runs: () => readonly RunView[];
@@ -375,6 +393,8 @@ interface PhoneCopySource {
   moneyV2?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
   vatDefault?: () => 'separate' | 'included';
+  /** inbox.v1 폰에만 PC 알림함 줄을 싣는다 */
+  notices?: () => readonly BoardItem[];
   /** 폰 PDF 머리에 쓰는 사업장 이름과 번호 */
   biz?: () => { name: string; bizNo?: string | null } | null;
   /** 리포트를 싣지 못한 까닭(main.phone_copy_report). 값은 남기지 않고 기간과 오류 글 앞 60자만 */
@@ -391,6 +411,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
   const now = (src.now ?? Date.now)();
   const body: PhoneCopyBody = { asOf: now, counterparties: copyCounterparties(src.counterparties(), lastIssues(src.runs()), !!src.approver?.(), issueCounts(src.runs()), !!src.tel) };
   if (src.vatDefault) body.vatDefault = src.vatDefault();
+  if (src.notices) body.notices = copyNotices(src.notices());
   if (src.issued && src.today) {
     const rows = await Promise.resolve().then(src.issued).catch(() => null);
     if (rows) {

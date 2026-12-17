@@ -75,6 +75,10 @@ const SAMPLES: Record<string, { from: 'desktop' | 'mobile'; body: object; bad: o
         cashflow: { month: '2026-11', complete: false, missing: ['기업 1234'], inTotal: null, outTotal: 1200000, net: null, in30: 880000, out30: 300000, noDueOutCount: 1, alerts: [{ id: 'a1', kind: 'slow_collection', text: 'A상사 입금이 평소보다 늦어지고 있어요' }] },
       },
       todayApprovalsLeft: 5,
+      notices: [
+        { id: 'cp:2026-11:서울청과', kind: 'invoice', text: '서울청과에 지난달처럼 88만원 발급할까요?', at: 1, cp: 'cp_1', amount: 800000, vat: 'separate', item: '과일' },
+        { id: 'bank-overdue', kind: 'recv', text: '기한이 지난 돈이 88만원 있어요.', at: 2, tone: 'late' },
+      ],
     },
     bad: { asOf: 1, counterparties: [{ ref: 'cp 1', name: '' }], chat: 'x' },
   },
