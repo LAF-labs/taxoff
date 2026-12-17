@@ -108,6 +108,28 @@ describe('설정에서 PIN 바꾸기', () => {
     assert.equal(p.v.lock.check().open, false);
   });
 
+  it('PIN이 있으면 열려 있어도 지금 PIN을 맞히기 전에는 새 PIN 칸이 뜨지 않고, 잠금을 풀려고 맞힌 PIN으로도 안 된다', async () => {
+    const p = await withPin();
+    assert.equal(await p.host.createPin(), false);
+    assert.equal(p.window(), null);
+    await p.host.lockNow();
+    await p.host.openPin();
+    assert.deepEqual(await p.type('pin.enter', { pin: OLD }), { ok: true });
+    assert.equal(p.host.locked, false);
+    assert.equal(await p.host.createPin(), false);
+    assert.notEqual(p.window()?.mode, 'pin_create');
+    assert.equal(await p.opensWith(OLD), true);
+  });
+
+  it('PIN이 없는 PC(가입)는 바로 새 PIN을 만든다', async () => {
+    const p = await pc();
+    await p.host.refresh();
+    assert.equal(await p.host.createPin(), true);
+    assert.equal(p.window()?.mode, 'pin_create');
+    assert.deepEqual(await p.type('pin.create', { pin: NEW, again: NEW }), { ok: true });
+    assert.equal(await p.opensWith(NEW), true);
+  });
+
   it('잠겨 있거나 PIN이 없으면 시작하지 않는다', async () => {
     const none = await pc();
     await none.host.refresh();

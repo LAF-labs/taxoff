@@ -52,15 +52,16 @@ async function pc(items: MemoryItemStore, wrapper: MemoryWrapper, cloud: UnlockC
   await v.ready();
   const control = new LockControl({ human: v, log, emit: () => {}, now });
   const steps: string[] = [];
+  let win: { mode: string } | null = null;
   const host = new LockHost({
     control: (m, p) => control.handle(m, p ?? {}),
     cloud: () => cloud,
     push: () => {},
-    pinWindow: () => {},
+    pinWindow: (w) => void (win = w),
     log: (_n, d) => void steps.push(`${String(d?.step)}:${String(d?.result)}`),
     now,
   });
-  return { v, host, steps };
+  return { v, host, steps, window: () => win };
 }
 
 /** 가입을 마친 PC: 계정 기기 번호에 묶이고 PIN이 있으며 열려 있다. PASS 사본은 아직 없다. */
@@ -89,7 +90,9 @@ async function passOpens(items: MemoryItemStore, wrapper: MemoryWrapper, sp: str
   const p = await pc(copy, wrapper, s.cloud(), { t: 2_000_000 });
   await p.host.refresh();
   assert.equal(p.host.locked, true);
-  return p.host.openByPass('pass-session');
+  const opened = await p.host.openByPass('pass-session');
+  if (opened) assert.equal(p.window()?.mode, 'pin_create', 'PASS로 열면 지금 PIN 없이 새 PIN을 만든다');
+  return opened;
 }
 
 describe('PASS 사본 맡기기(ADR-080 결정 5): 서버가 조각을 가지고 있으면 PASS로 열린다', () => {
