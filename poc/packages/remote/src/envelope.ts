@@ -352,8 +352,10 @@ export interface CopyReport {
     is: CopyRank;
     ip: CopyRank;
     split?: { inN: number; inA: number; outN: number; outA: number };
-    /** v1.19 바로 앞 같은 길이 기간의 매출(s), 매입(p) 합계 */
-    prev?: { s: CopyLine; p: CopyLine };
+    /** v1.19 바로 앞 같은 길이 기간의 매출(s), 매입(p) 합계. v1.27 report.v6 폰에만: 이번 기간이 덜 끝났으면 sd가 앞 기간에서 센 같은 날수(from~to)다. sd가 없으면 앞 기간 전체다 */
+    prev?: { s: CopyLine; p: CopyLine; sd?: { from: string; to: string } };
+    /** v1.27 report.v6 폰에만: 작년 같은 달들의 매출 합계(덜 끝났으면 같은 날까지). 비교할 수 없으면 a가 null */
+    lys?: CopyLine;
     /** v1.19 이 기간 매출 세금계산서의 받은 돈, 남은 돈, 기한 지난 건수와 금액 */
     recv?: { got: number; left: number; lateN: number; lateA: number };
     /** v1.20 report.v3 폰에만: 앞 기간보다 매출이 많이 바뀐 거래처(k p)와 품목(k i), 차이 d가 큰 것부터 */

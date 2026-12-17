@@ -239,8 +239,9 @@ const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.
  * 폰 리포트 사본. months는 base(없으면 12개월 결과)의 12달, windows는 기간마다 순위.
  * report.v3 폰은 기간이 달력 기준(이번 분기, 반기, 해, 대표 11-28)이고, 그 앞 폰은 copy.month에서 끝나는 n개월이다.
  * report.v4 폰에는 수정세금계산서나 마이너스 통장으로 0 아래가 될 수 있는 합계(달 줄, 순위 금액과 합계, 매출 나눔, 부가세, 잔액)를 부호 그대로 싣는다.
+ * report.v6 폰에는 덜 끝난 기간의 앞 기간을 엔진처럼 같은 날수로 센 합계와 그 날들(sd), 작년 같은 날까지의 매출(lys)을 싣는다. 그 앞 폰은 같은 날수 합계를 앞 기간 전체로 읽으므로 모름으로 받는다.
  */
-export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false, v5 = false): CopyReport | null {
+export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { name: string; bizNo?: string | null } | null, v2 = false, v3 = false, base?: ReportResult | null, v4 = false, v5 = false, v6 = false): CopyReport | null {
   // report.v3·v4 폰은 리포트 합계를 10조까지 받는다(envelope reportWon, reportSigned). 그 앞 폰은 1,000억 넘는 값을 null(확인 못 함)로 받는다
   const max = v3 || v4 ? MAX_REPORT_WON : MAX_WON;
   const rw = (v: unknown): number | null => (Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : null);
@@ -324,7 +325,8 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
       ...(split && inA !== null && outA !== null ? { split: { inN: count(split.ledger.count), inA, outN: count(split.outside.count), outA } } : {}),
       ...(v2
         ? {
-            prev: r.prev.sameDays ? { s: line(UNKNOWN_LINE), p: line(UNKNOWN_LINE) } : { s: line(r.prev.sales), p: line(r.prev.purchase) },
+            prev: v6 ? { s: line({ ...r.prev.sales, partial: r.prev.sales.partial || !r.prev.comparable.sales }), p: line({ ...r.prev.purchase, partial: r.prev.purchase.partial || !r.prev.comparable.purchase }), ...(r.prev.sameDays ? { sd: r.prev.sameDays } : {}) } : r.prev.sameDays ? { s: line(UNKNOWN_LINE), p: line(UNKNOWN_LINE) } : { s: line(r.prev.sales), p: line(r.prev.purchase) },
+            ...(v6 ? { lys: line(r.change.lastYearSales && r.sales.total.amount !== null ? { amount: r.sales.total.amount - r.change.lastYearSales.diff, partial: false } : UNKNOWN_LINE) } : {}),
             ...(got !== null && left !== null && lateA !== null ? { recv: { got, left, lateN: count(r.receivable.late.count), lateA } } : {}),
           }
         : {}),
@@ -389,6 +391,7 @@ interface PhoneCopySource {
   reportV3?: boolean;
   reportV4?: boolean;
   reportV5?: boolean;
+  reportV6?: boolean;
   /** money.v2 폰에만 입금 확인 전 건수와 금액을 싣는다 */
   moneyV2?: boolean;
   /** prefs.v1 폰에만 금액 부가세 기본값을 싣는다 */
@@ -445,7 +448,7 @@ export async function buildPhoneCopy(src: PhoneCopySource): Promise<PhoneCopyBod
         src.log?.('main.phone_copy_report', { result: 'query_failed', months, code: String((e as Error)?.message ?? 'error').slice(0, 60) });
       }
     }
-    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base, !!src.reportV4, !!src.reportV5);
+    const report = copyReport(byWindow, src.biz?.() ?? null, !!src.reportV2, v3, base, !!src.reportV4, !!src.reportV5, !!src.reportV6);
     if (report) body.report = report;
     else if (byWindow.has(12)) src.log?.('main.phone_copy_report', { result: 'invalid', months: 12 });
   }
