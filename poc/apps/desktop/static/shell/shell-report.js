@@ -652,13 +652,17 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     const half = d.series.length / 2;
     const tipRows = (m) => {
       const L = (label, l) => (known(l) && l.amount ? [label, won(l.amount)] : null);
+      const days = m.month === d.today.slice(0, 7) ? Number(d.today.slice(8)) : new Date(Date.UTC(Number(m.month.slice(0, 4)), monthNo(m.month), 0)).getUTCDate();
+      const perDay = (l) => ['하루 평균', l.amount === null ? '확인 못 함' : won(l.amount / days)];
       return [
         ['매출', amountText(m.sales.total), true],
+        perDay(m.sales.total),
         L('세금계산서', m.sales.invoices),
         L('현금영수증', m.sales.cashReceipts),
         L('카드 매출', m.sales.cardSales),
         L('현금 매출', m.sales.cashSales),
         ['매입', amountText(m.purchase.total), true],
+        perDay(m.purchase.total),
         L('세금계산서', m.purchase.invoices),
         L('사업용 카드', m.purchase.card),
         L('현금영수증', m.purchase.cashReceipts),
