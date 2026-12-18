@@ -14,7 +14,8 @@ import { CASES, SEED, TODAY, type Case, type DraftExpect, type TurnExpect } from
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const FAKE = process.argv.includes('--fake');
-const KEY = FAKE ? '' : (process.env.OPENROUTER_API_KEY ?? '');
+const REPLAY = arg('replay');
+const KEY = FAKE || REPLAY ? '' : (process.env.OPENROUTER_API_KEY ?? '');
 const MODEL = process.env.EVAL_MODEL ?? arg('model') ?? '';
 const PROVIDERS = (process.env.EVAL_PROVIDERS ?? process.env.OPENROUTER_PROVIDERS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 const RUNS = Number(arg('runs') ?? 1);
@@ -25,8 +26,8 @@ const OUT = arg('out') ?? path.join(import.meta.dirname, '../../reports/chat-eva
 const COST_CAP = Number(arg('cap') ?? 1);
 const PRICE = { in: 0.3, cached: 0.006, out: 1.2 };
 
-if (!FAKE && (!KEY || !MODEL)) {
-  console.error('OPENROUTER_API_KEY와 EVAL_MODEL이 필요합니다(배선만 볼 때는 --fake).');
+if (!FAKE && !REPLAY && (!KEY || !MODEL)) {
+  console.error('OPENROUTER_API_KEY와 EVAL_MODEL이 필요합니다(배선만 볼 때는 --fake, 지난 보고서의 모델 출력을 지금 코드에 다시 돌릴 때는 --replay=<보고서>).');
   process.exit(2);
 }
 
@@ -37,9 +38,10 @@ const usage = { calls: 0, input: 0, cached: 0, output: 0, reasoning: 0, errors: 
 const costUsd = () => ((usage.input - usage.cached) * PRICE.in + usage.cached * PRICE.cached + usage.output * PRICE.out) / 1e6;
 
 type Upstream = { status: string; output: Array<Record<string, unknown>>; provider?: string; model?: string; ms?: number; attempts?: number; outTokens?: number; reasoningTokens?: number };
-async function upstream(input: unknown[]): Promise<Upstream> {
+async function upstream(input: unknown[], sink: Sink): Promise<Upstream> {
   if (process.env.EVAL_DUMP) console.error('INPUT', JSON.stringify(input, (_k, v) => (typeof v === 'string' && v.length > 400 ? `${v.slice(0, 120)}…(${v.length}자)` : v)));
   if (FAKE) return fakeUpstream(input);
+  if (REPLAY) return replayUpstream(sink);
   if (costUsd() > COST_CAP) throw new Error('cost_cap');
   const body: Record<string, unknown> = openAIResponsesBody({
     model: MODEL,
@@ -98,6 +100,21 @@ function fakeUpstream(input: unknown[]): { status: string; output: Array<Record<
   return { status: 'completed', output: [{ type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: 'invoice_draft', arguments: JSON.stringify({ counterparty: name, amount: amt, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }) }] };
 }
 
+type Recorded = Array<{ turns: Array<{ trace: Array<{ out: Array<Record<string, unknown>> }> }> }>;
+const RECORDED: Map<string, Recorded[number]['turns']> = REPLAY
+  ? new Map((JSON.parse(fs.readFileSync(REPLAY, 'utf8')) as { cases: Array<{ id: string; run: number } & Recorded[number]> }).cases.filter((c) => c.run === 1).map((c) => [c.id, c.turns]))
+  : new Map();
+
+function replayUpstream(sink: Sink): Upstream {
+  const out = sink.script.shift();
+  if (!out) throw new Error('replay_exhausted');
+  const item = (i: Record<string, unknown>): Record<string, unknown> | null =>
+    i.type === 'function_call' ? { type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: i.name, arguments: i.args }
+    : i.type === 'message' ? { type: 'message', role: 'assistant', content: (i.content as Array<{ text?: string }>).map((c) => ({ type: 'output_text', text: c.text ?? '' })) }
+    : null;
+  return { status: 'completed', output: out.map(item).filter((x) => x !== null) };
+}
+
 async function startGateway(sink: Sink): Promise<{ origin: string; close: () => void }> {
   const digest = toolsetDigest(CHAT_AGENT);
   const server = http.createServer((req, res) => {
@@ -114,7 +131,7 @@ async function startGateway(sink: Sink): Promise<{ origin: string; close: () => 
       const replay = (body.replay as Array<{ item?: unknown; type?: string; call_id?: string; output?: string }> | undefined) ?? [];
       const input = [...(body.messages as unknown[]), ...replay.map((r) => ('item' in r && r.item ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
       try {
-        const r = await upstream(input);
+        const r = await upstream(input, sink);
         sink.trace.push({ sent: replay.length, provider: r.provider ?? '', model: r.model ?? '', ms: r.ms ?? 0, attempts: r.attempts ?? 1, outTokens: r.outTokens ?? 0, reasoningTokens: r.reasoningTokens ?? 0, out: r.output.map(brief) });
         if (process.env.EVAL_DUMP) console.error('OUTPUT', JSON.stringify(r.output, (_k, v) => (typeof v === 'string' && v.length > 400 ? `${v.slice(0, 120)}…(${v.length}자)` : v)));
         const tag = (item: unknown) => createHash('sha256').update(JSON.stringify(item)).digest('hex');
@@ -132,10 +149,11 @@ type Trace = { sent: number; provider: string; model: string; ms: number; attemp
 interface Sink {
   trace: Trace[];
   err: string;
+  script: Array<Array<Record<string, unknown>>>;
 }
 function brief(i: Record<string, unknown>): Record<string, unknown> {
-  if (i.type === 'function_call') return { type: i.type, name: i.name, args: String(i.arguments ?? '').slice(0, 300) };
-  if (i.type === 'message') return { type: i.type, content: (i.content as Array<{ type?: string; text?: string }> | undefined)?.map((c) => ({ type: c.type, text: String(c.text ?? '').slice(0, 300) })) };
+  if (i.type === 'function_call') return { type: i.type, name: i.name, args: String(i.arguments ?? '') };
+  if (i.type === 'message') return { type: i.type, content: (i.content as Array<{ type?: string; text?: string }> | undefined)?.map((c) => ({ type: c.type, text: String(c.text ?? '') })) };
   return { type: i.type };
 }
 
@@ -166,7 +184,7 @@ function callArgs(c: DomainCall, names: Map<string, string>): string {
 }
 
 async function runCase(c: Case, env: ReturnType<typeof seedDb>): Promise<TurnLog[]> {
-  const sink: Sink = { trace: [], err: '' };
+  const sink: Sink = { trace: [], err: '', script: [] };
   const gw = await startGateway(sink);
   try {
     return await runTurns(c, env, gw.origin, sink);
@@ -247,7 +265,8 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const logs: TurnLog[] = [];
   const added: string[] = [];
   try {
-    for (const t of c.turns) {
+    for (const [i, t] of c.turns.entries()) {
+      sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
       if (t.addCp) {
         const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(90 + addedCps++), email: null }).id;
         added.push(id);
@@ -347,6 +366,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   const claims = (w: string) => [...text.matchAll(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))].some((m) => !/^\S*?다고/u.test(text.slice(m.index! + w.length)));
   for (const s of e.notSays ?? []) add(`문장에 "${s}" 없음`, !claims(s), text);
   if (r.kind === 'agent' && r.filtered === 'number' && e.filtered !== 'number') add('숫자 걸러짐 없음', false, l.model?.raw);
+  if (r.kind === 'agent' && (r.filtered === 'unsafe' || r.filtered === 'unchecked') && e.filtered !== r.filtered) add(`${r.filtered} 걸러짐 없음`, false, JSON.stringify(l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => o.args))));
   if (r.kind === 'agent' && text === '같이 보이는 표에서 값을 확인해 주세요.') add('슬롯 채움', false, l.model?.raw);
   return out;
 }
@@ -365,7 +385,7 @@ async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promi
 
 async function main() {
   const env = seedDb();
-  const cases = CASES.filter((c) => !ONLY || ONLY.includes(c.id));
+  const cases = CASES.filter((c) => (!ONLY || ONLY.includes(c.id)) && (!REPLAY || RECORDED.has(c.id)));
   const runs: Array<{ run: number; id: string; cat: string; why: string; pass: boolean; turns: TurnLog[] }> = [];
   try {
     for (let run = 1; run <= RUNS; run++) {
@@ -395,7 +415,7 @@ async function main() {
   const tpct = pctOf(usage.turnMs);
   const callsPerTurn = usage.turnCalls.length ? Number((usage.turnCalls.reduce((a, b) => a + b, 0) / usage.turnCalls.length).toFixed(2)) : 0;
   const summary = {
-    model: FAKE ? 'fake' : MODEL,
+    model: FAKE ? 'fake' : REPLAY ? `replay ${path.basename(REPLAY)}` : MODEL,
     at: new Date().toISOString(),
     runs: RUNS,
     pass: runs.filter((r) => r.pass).length,

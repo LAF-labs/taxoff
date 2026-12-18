@@ -1180,12 +1180,13 @@ export class BankService {
     })();
     const arrivedTxns = new Set([...res.arrived.values()].map((a) => a.txnId));
     const inSplit = new Set(res.splits.flatMap((x) => x.txnIds));
+    const assigned = new Set(input.txns.filter((t) => t.assignedCpKey).map((t) => t.id));
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
       if (c.length || inSplit.has(t)) review.push(t);
-      else if (cls.unclassified.has(t)) unknown.push(t);
+      else if (cls.unclassified.has(t) && !assigned.has(t)) unknown.push(t);
     }
     return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived, splits: res.splits };
   }

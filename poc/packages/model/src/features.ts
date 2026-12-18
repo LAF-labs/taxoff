@@ -15,9 +15,15 @@ export const FEATURE_SECTION_HEAD = HEAD.agent;
 export function featureSection(where: AppFeature['where'], use: FeatureUse = 'agent'): string {
   const chatOnly = use === 'agent' ? '대화창에서 하는 일이라 열 화면이 없다. open_screen을 붙이지 않는다' : '대화창에서 하는 일이라 열 화면이 없다';
   const lines = APP_FEATURES.filter((f) => f.where === where).map((f) => ('screen' in f ? `- ${f.name}(${chatOnly}): ${f.can}.` : `- ${f.id} ${f.name}: ${f.can}.`));
-  if (where === 'pc') lines.push(use === 'agent'
-    ? `- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 열 화면이 없다. 물으면 reply kind answer로 아직 준비 중이라고 말한다(cannot이 아니다).`
-    : `- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 물으면 kind help로 아직 준비 중이라고 말한다(out_of_scope가 아니다).`);
+  if (where === 'pc') {
+    const phone = APP_FEATURES.filter((f) => f.where === 'phone').map((f) => f.can).join(', ');
+    lines.push(use === 'agent'
+      ? `- 폰 앱에서 하는 일(이 PC에는 열 화면이 없다. 폰 앱에서 한다고 말하고 폰을 잇는 devices 단추를 붙인다): ${phone}.`
+      : `- 폰 앱에서 하는 일(이 PC에는 화면이 없다. 폰 앱에서 한다고 말한다): ${phone}.`);
+    lines.push(use === 'agent'
+      ? `- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 열 화면이 없다. 물으면 reply kind answer로 아직 준비 중이라고 말한다(cannot이 아니다).`
+      : `- 아직 없는 것: ${SOON_FEATURES.join(', ')}. 물으면 kind help로 아직 준비 중이라고 말한다(out_of_scope가 아니다).`);
+  }
   return [HEAD[use], ...lines].join('\n');
 }
 

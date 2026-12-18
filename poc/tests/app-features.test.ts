@@ -43,6 +43,6 @@ describe('기능 표와 머리말·셸이 어긋나지 않는다', () => {
   });
   it('PC 화면마다 셸이 열 곳을 알고, 모르는 이름은 없다', () => {
     assert.deepEqual(Object.keys(SCREEN_TARGET).sort(), [...OPEN_SCREENS].sort());
-    for (const [id, t] of Object.entries(SCREEN_TARGET)) assert.equal([t.tab, t.view, t.guide].filter(Boolean).length, 1, id);
+    for (const [id, t] of Object.entries(SCREEN_TARGET)) assert.equal([t.tab, t.view, t.guide, t.panel].filter(Boolean).length, 1, id);
   });
 });

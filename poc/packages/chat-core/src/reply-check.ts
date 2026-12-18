@@ -40,16 +40,23 @@ export function chatAdviceMentioned(text: string): boolean {
   return CHAT_ADVICE_PATTERNS.some((p) => p.test(t));
 }
 
+const SECRET_TO_CHAT = /(?:알려|말해|말씀해|보내|불러|적어)(?:주|줘|달)|(?:여기|대화창|채팅|입력창)(?:에|로|다)|저한테|저에게|제게/;
+
 /**
  * 보여 주면 안 되는 답에서 토큰 검사만 뺀 것: 숫자 식별자(전화·사업자번호 등)·이메일·링크, 그리고 D04 §4 표시 규칙(B-15)의
  * 비밀 입력 유도 말(비밀번호·인증서·보안카드·입력하세요). 우리 앱의 말로 보이게 사용자를 사회공학하는 경로를 막는다.
  * 대화 에이전트는 토큰을 이름으로 바꿔 보이므로 채우기 전 문장(토큰·슬롯을 지운 것)에 이것을 돌린다.
+ * screen은 [이동] 단추에 붙는 말이다. 비밀은 그 화면의 칸에 넣으니 비밀번호·인증서를 말해도 되고, 대화로 달라는 말만 막는다.
  */
-export function unsafeText(text: string): boolean {
+export function unsafeText(text: string, screen = false): boolean {
   const n = normalizeForRedaction(text);
   const flat = n.replace(/\s+/g, '');
-  if (/비밀번호|비번|패스워드|암호|입력하세요|OTP/i.test(flat)) return true;
-  if (/인증서|보안카드/.test(flat) && /번호|비밀|입력|알려|보내|적어|불러|말해|말씀/.test(flat)) return true;
+  if (screen) {
+    if (/비밀번호|비번|패스워드|암호|OTP|인증서|보안카드/i.test(flat) && SECRET_TO_CHAT.test(flat)) return true;
+  } else {
+    if (/비밀번호|비번|패스워드|암호|입력하세요|OTP/i.test(flat)) return true;
+    if (/인증서|보안카드/.test(flat) && /번호|비밀|입력|알려|보내|적어|불러|말해|말씀/.test(flat)) return true;
+  }
   return contactShaped(n);
 }
 
@@ -89,6 +96,7 @@ export interface ReplyCheckCtx<K extends string, A extends string> {
   fallbackText: string;
   numberText: string;
   blockedText: string;
+  screen?: boolean;
   ledger: boolean;
   ledgerAsked?: boolean;
   uncheckedText: string;
@@ -159,7 +167,7 @@ export function checkAgentReply<K extends string, A extends string>(out: unknown
     .replace(slotAnywhere(), ' ')
     .replace(DAY, (m) => (said.has(norm(m)) ? '그날' : m))
     .replace(SOLO_DAY, (m) => (saidDay.has(m) ? '그날' : m));
-  if (unsafeText(bare)) return { kind: k, text: SECRET_WORD.test(ctx.userText ?? '') ? CHAT_SECRET_HELP_TEXT : ctx.blockedText, show: [], ask: null, filtered: 'unsafe' };
+  if (unsafeText(bare, ctx.screen)) return { kind: k, text: !ctx.screen && SECRET_WORD.test(ctx.userText ?? '') ? CHAT_SECRET_HELP_TEXT : ctx.blockedText, show: [], ask: null, filtered: 'unsafe' };
   const ledger = ctx.ledger || refs.length > 0;
   const saidText = norm(ctx.userText ?? '');
   const invented = ledgerFigures(bare).filter((f) => !saidText.includes(norm(f)));
