@@ -210,7 +210,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     ].filter(Boolean);
     // 최근 것이 위(날짜 없는 것이 맨 위). 꾸러미 파일은 날짜 순이다
     const paper = [...d.evidence].sort((a, b) => (b.day ?? '9999').localeCompare(a.day ?? '9999')).map((x) => ({ key: x.docId, kind: 'evidence', x, name: evName(x), sub: evSub(x), end: x.amount === null ? '' : bigWon(x.amount) }));
-    return { excel, paper };
+    return { excel, paper, filed: excel.filter((r) => r.kind !== 'bank' || r.b.txns > 0).length };
   }
 
   function listPane(d, rows, sel) {
@@ -227,7 +227,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       h(
         'section',
         { class: 'pg-rows', 'aria-label': '꾸러미에 든 것', 'data-pack-files': String(d.files.length) },
-        listGroup('엑셀 파일', `${rows.excel.length}개`, true),
+        listGroup('엑셀 파일', `${rows.filed}개`, true),
         rows.excel.length ? rows.excel.map(row) : h('p', { class: 'pg-none' }, '없어요'),
         listGroup('종이 증빙', `${rows.paper.length}장`),
         rows.paper.length ? rows.paper.map(row) : h('p', { class: 'pg-none' }, '없어요'),
@@ -326,11 +326,11 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     const all = [...rows.excel, ...rows.paper];
     const sel = all.find((r) => r.key === s.sel) ?? rows.paper.find((r) => r.x.check) ?? rows.paper[0] ?? all[0] ?? null;
     if (s.edit && s.edit.docId !== sel?.key) s.edit = null;
-    const empty = !all.length;
+    const empty = !rows.filed && !rows.paper.length;
     return [
       pageHero(
         empty ? '세무사에게 보낼 자료가 아직 없어요' : d.gaps.length ? '세무사에게 보낼 자료가 거의 다 모였어요' : '세무사에게 보낼 자료가 다 모였어요',
-        empty ? [] : [d.gaps.length ? ['확인할 것', `${d.gaps.length}건`, 'attention'] : ['확인할 것', '없어요']],
+        d.gaps.length ? [['확인할 것', `${d.gaps.length}건`, 'attention']] : empty ? [] : [['확인할 것', '없어요']],
         empty ? null : btn('세무사에게 보내기', () => fileAct('pack.share', d.month), 'sx-btn-primary', { 'data-act': 'pack-share' }),
         empty ? null : btn('폴더 열기', () => fileAct('pack.reveal', d.month), '', { 'data-act': 'pack-reveal' }),
       ),
