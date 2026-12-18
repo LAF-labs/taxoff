@@ -40,7 +40,7 @@ export function chatAdviceMentioned(text: string): boolean {
   return CHAT_ADVICE_PATTERNS.some((p) => p.test(t));
 }
 
-const SECRET_TO_CHAT = /(?:알려|말해|말씀해|보내|불러|적어)(?:주|줘|달)|(?:여기|대화창|채팅|입력창)(?:에|로|다)|저한테|저에게|제게/;
+const SECRET_TO_CHAT = /(?:알려|말해|말씀해|보내|불러|적어|써|쳐|남겨|전달해|답해)(?:주|줘|달|드)|여기|대화|채팅|입력창|메시지|답장|문자|카톡|이창|아래(?:에|칸|창)|저한테|저에게|제게|제가/;
 
 /**
  * 보여 주면 안 되는 답에서 토큰 검사만 뺀 것: 숫자 식별자(전화·사업자번호 등)·이메일·링크, 그리고 D04 §4 표시 규칙(B-15)의

@@ -66,6 +66,10 @@ export const NAV_EXEMPT_SESSIONS = new WeakSet<Session>();
 export function hardenApp(app: App, allowSchemes: readonly string[]): void {
   assertNoDebugSwitches(app);
   if (!app.commandLine.hasSwitch('no-sandbox')) app.enableSandbox();
+  app.on('select-client-certificate', (e, _wc, _url, _list, pick) => {
+    e.preventDefault();
+    pick();
+  });
   app.on('web-contents-created', (_e, wc: WebContents) => {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     const exempt = () => NAV_EXEMPT_SESSIONS.has(wc.session);
