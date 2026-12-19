@@ -619,14 +619,15 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     );
   }
 
-  // 면세사업자는 부가세 신고가 없어 부가세 칸을 그리지 않는다
+  // 면세사업자는 부가세 신고가 없고 간이과세자는 업종별 비율로 내서 부가세 칸을 그리지 않는다
   function summary(d) {
+    const general = d.vat.regime === 'general';
     return h(
       'div',
-      { class: d.vat.exempt ? 'rp-grid2' : 'rp-grid3' },
+      { class: general ? 'rp-grid3' : 'rp-grid2' },
       totalCard(d, '매출', 'sales', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales, d.change.sales),
       totalCard(d, '매입', 'purchase', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase, d.change.purchase),
-      d.vat.exempt ? null : vatCard(d),
+      general ? vatCard(d) : null,
     );
   }
 

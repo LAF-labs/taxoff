@@ -53,11 +53,11 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
   });
 
   it('사업자 확인은 엔진의 국세청 조회(게이트웨이)로 묻고, 못 물으면 까닭을 남기고 던진다', async () => {
-    const nts: Record<string, { b_stt_cd: string; b_stt: string; tax_type: string }> = {
-      '1234567891': { b_stt_cd: '01', b_stt: '계속사업자', tax_type: '부가가치세 일반과세자' },
-      '1234567892': { b_stt_cd: '02', b_stt: '휴업자', tax_type: '부가가치세 간이과세자' },
-      '1234567893': { b_stt_cd: '03', b_stt: '폐업자', tax_type: '부가가치세 일반과세자' },
-      '1234567894': { b_stt_cd: '', b_stt: '', tax_type: '국세청에 등록되지 않은 사업자등록번호입니다.' },
+    const nts: Record<string, { b_stt_cd: string; tax_type_cd: string; end_dt: string }> = {
+      '1234567891': { b_stt_cd: '01', tax_type_cd: '01', end_dt: '' },
+      '1234567892': { b_stt_cd: '02', tax_type_cd: '02', end_dt: '' },
+      '1234567893': { b_stt_cd: '03', tax_type_cd: '01', end_dt: '20260101' },
+      '1234567894': { b_stt_cd: '', tax_type_cd: '', end_dt: '' },
     };
     let down = false;
     const asked: unknown[] = [];
@@ -71,9 +71,9 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
     const data = new DataService(db, new BizVerifier(egress), new FileCipher(new Uint8Array(32)), { vaultDir: path.join(root, 'vault') });
     const logged: unknown[] = [];
     const check = engineBizCheck((m, p) => data.handle(m, p), (n, d) => logged.push([n, d]));
-    assert.deepEqual(await check('1234567891'), { status: 'active', label: '계속사업자', taxType: '부가가치세 일반과세자', source: '국세청 조회' });
+    assert.deepEqual(await check('1234567891'), { status: 'active', label: '계속사업자', taxType: '일반과세자', source: '국세청 조회' });
     assert.deepEqual(asked, [{ surface: 'bizStatus', body: { b_no: ['1234567891'] } }]);
-    assert.deepEqual(await check('1234567892'), { status: 'suspended', label: '휴업자', taxType: '부가가치세 간이과세자', source: '국세청 조회' });
+    assert.deepEqual(await check('1234567892'), { status: 'suspended', label: '휴업자', taxType: '간이과세자', source: '국세청 조회' });
     assert.equal((await check('1234567893')).status, 'closed');
     assert.deepEqual(await check('1234567894'), { status: 'unknown', label: '국세청에 없는 번호', taxType: null, source: '국세청 조회' });
     assert.deepEqual(logged, []);

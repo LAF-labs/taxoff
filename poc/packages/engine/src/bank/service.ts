@@ -8,7 +8,7 @@ import {
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
-import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
+import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
@@ -241,6 +241,11 @@ interface TxnClasses {
 }
 
 const isCorporate = (p: Profile | null): boolean => !!p?.corpNo || bizNoKind(p?.bizNo) === 'corporate';
+/** 국세청 과세 유형이 있으면 그것, 아직 묻지 못했으면 사업자번호의 개인 면세 코드(90~99)로 본 부가세 갈래 */
+const vatRegimeOf = (p: Profile | null, corporate: boolean): VatRegime => {
+  if (p?.taxKind) return p.taxKind === 'exempt' ? 'exempt' : p.taxKind === 'general' ? 'general' : 'simple';
+  return !corporate && bizNoKind(p?.bizNo) === 'exempt' ? 'exempt' : 'general';
+};
 
 /** 적요 칸들 중 입금자: 이름인 첫 칸. 은행마다 이름이 든 칸이 달라 거래 구분 낱말(대체입금 등) 칸은 건너뛴다. 이름이 없으면 첫 칸 */
 const payerOf = (remarks: readonly string[]): string | null => remarks.find((x) => normalizePayerName(x).length >= 2) ?? remarks[0] ?? null;
@@ -1764,7 +1769,7 @@ export class BankService {
     ).flatMap((h) => settle(h.kind, [h]).map((r) => ({ kind: h.kind, ...r })));
     const hometaxLastAt = this.hometaxLastAt(pid);
     const corporate = isCorporate(profile);
-    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, exempt: !corporate && bizNoKind(profile?.bizNo) === 'exempt' };
+    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, regime: vatRegimeOf(profile, corporate) };
   }
 
   /**

@@ -347,7 +347,7 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     bankTo: year.through.bank && DAY.test(year.through.bank) ? year.through.bank : null,
     hometaxTo: year.through.hometax && DAY.test(year.through.hometax) ? year.through.hometax : null,
     months, windows, balances,
-    ...(v2 && !v.exempt ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleComplete ? sw(v.saleAll) : null, sn: count(v.saleCount), p: v.purchaseComplete ? sw(v.purchaseAll) : null, dl: v.deadline, ...(v5 ? { d: signedWon(v.due), f: v.final } : {}) } } : {}),
+    ...(v2 && v.regime === 'general' ? { vat: { h: v.half, from: v.from, to: v.to, s: v.saleComplete ? sw(v.saleAll) : null, sn: count(v.saleCount), p: v.purchaseComplete ? sw(v.purchaseAll) : null, dl: v.deadline, ...(v5 ? { d: signedWon(v.due), f: v.final } : {}) } } : {}),
     ...(pm.length ? { pm } : {}),
     ...(bizName ? { biz: { name: clip(bizName, 60), bizNo: biz?.bizNo ? (bizNoOf(biz.bizNo) ?? null) : null } } : {}),
   };

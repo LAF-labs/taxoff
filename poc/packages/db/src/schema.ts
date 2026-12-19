@@ -654,4 +654,9 @@ CREATE TABLE agent_memory (
 );
 `,
   },
+  {
+    version: 33,
+    name: 'profile_tax_kind',
+    sql: `ALTER TABLE profiles ADD COLUMN tax_kind TEXT CHECK(tax_kind IN ('general','simple','simple_invoice','exempt'));`,
+  },
 ];
