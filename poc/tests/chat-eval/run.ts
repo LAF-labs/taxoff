@@ -98,7 +98,7 @@ function fakeUpstream(input: unknown[]): { status: string; output: Array<Record<
   const name = /\[NAME_\d+\]/.exec(text)?.[0];
   const amt = /\[AMT_\d+\]/.exec(text)?.[0];
   if (!name || !amt) return msg({ kind: 'smalltalk', text: '안녕하세요.', show: [], ask: null, reason: null });
-  return { status: 'completed', output: [{ type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: 'invoice_draft', arguments: JSON.stringify({ counterparty: name, amount: amt, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }) }] };
+  return { status: 'completed', output: [{ type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: 'invoice_draft', arguments: JSON.stringify({ counterparty: name, amount: amt, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, copies: null }) }] };
 }
 
 type Recorded = Array<{ turns: Array<{ trace: Array<{ out: Array<Record<string, unknown>> }> }> }>;
@@ -106,10 +106,12 @@ const RECORDED: Map<string, Recorded[number]['turns']> = REPLAY
   ? new Map((JSON.parse(fs.readFileSync(REPLAY, 'utf8')) as { cases: Array<{ id: string; run: number } & Recorded[number]> }).cases.filter((c) => c.run === 1).map((c) => [c.id, c.turns]))
   : new Map();
 
-/** 기간과 거래처 인자가 생기기 전에 기록한 매출, 매입 조회는 그달 전체 조회로 다시 돌린다 */
+/** 인자가 생기기 전에 기록한 호출: 매출, 매입 조회는 그달 전체 조회로, 세금계산서 카드는 한 장으로 다시 돌린다 */
 function oldShape(name: string, args: string): string {
   const a = JSON.parse(args) as Record<string, unknown>;
-  return (name === 'sales_summary' || name === 'purchase_summary') && !('period' in a) ? JSON.stringify({ ...a, period: 'month', counterparty: null }) : args;
+  if ((name === 'sales_summary' || name === 'purchase_summary') && !('period' in a)) return JSON.stringify({ ...a, period: 'month', counterparty: null });
+  if (name === 'invoice_draft' && !('copies' in a)) return JSON.stringify({ ...a, copies: null });
+  return args;
 }
 
 function replayUpstream(sink: Sink): Upstream {

@@ -49,13 +49,17 @@ describe('폰 대화 툴셋 등록(목록 대조)', () => {
     assert.deepEqual([...PHONE_ONLY_TOOLSETS], ['chat_phone']);
   });
 
-  it('chat_phone 도구는 chat_agent 표에서 폰에 없는 것을 빼고 폰 화면 도구(open_screen)만 더한 것이다(겹치는 도구는 이름·인자 모양이 PC와 같고, 매출은 달 하나만 받는다)', () => {
+  it('chat_phone 도구는 chat_agent 표에서 폰에 없는 것을 빼고 폰 화면 도구(open_screen)만 더한 것이다(겹치는 도구는 이름·인자 모양이 PC와 같고, 매출은 달 하나만 받고, 세금계산서 카드에 같은 카드 여러 장(copies)이 없다)', () => {
     const pc = new Map(CHAT_AGENT_TOOLS.map((t) => [t.name as string, t.parameters]));
     assert.deepEqual(CHAT_PHONE_TOOLS.map((t) => t.name), [...CHAT_AGENT_TOOLS.map((t) => t.name as string).filter((n) => !(PHONE_OMITTED_TOOLS as readonly string[]).includes(n) && n !== 'open_screen'), 'open_screen']);
     for (const t of CHAT_PHONE.tools) {
       assertStrict(t.parameters as Strict, t.name);
       if (t.name === 'sales_summary') assert.deepEqual(Object.keys((t.parameters as { properties: object }).properties), ['month_offset']);
-      else if (t.name !== 'open_screen') assert.deepEqual(t.parameters, pc.get(t.name), t.name);
+      else if (t.name === 'invoice_draft') {
+        const { copies, ...rest } = (pc.get(t.name) as Strict).properties;
+        assert.ok(copies);
+        assert.deepEqual(t.parameters, { ...pc.get(t.name), properties: rest, required: Object.keys(rest) }, t.name);
+      } else if (t.name !== 'open_screen') assert.deepEqual(t.parameters, pc.get(t.name), t.name);
     }
     assert.equal(CHAT_PHONE.tools.length, 9);
   });

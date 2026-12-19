@@ -132,7 +132,7 @@ export function parseAmount(t: string): number | null {
 
 export type Reply =
   | { kind: 'draft'; run: RunView; text?: string }
-  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string }; vatDefault?: Vat }
+  | { kind: 'say'; text: string; chips?: Array<{ label: string; text: string }>; ask?: NonNullable<Pending['asked']>; addCp?: { name: string } }
   | { kind: 'g24'; doc: G24Doc };
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
