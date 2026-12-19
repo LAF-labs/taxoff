@@ -1,7 +1,7 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder } from '@sax/chat-core';
+import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
-import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, ReactionId, RouteStep, ScreenFrame, ShownReply, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type G24Doc } from './shell-model.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
@@ -13,6 +13,17 @@ type ToolNeed = NonNullable<ToolOutput['needs']>[number];
 export type AgentAsk = NonNullable<AgentReply['ask']>;
 /** 대화가 가리킬 수 있는 카드: 초안과, 승인 카드까지 왔지만 아직 승인하지 않은 건(취소하면 멈춘다). */
 const OPEN_CARD = new Set(['draft', 'preparing', 'turn', 'waiting']);
+const CARD_STATE: Record<string, FrameCardState> = { draft: 'draft', preparing: 'preparing', turn: 'turn', waiting: 'approval' };
+
+export interface BoardFacts {
+  payroll: boolean | null;
+  running: BoardRun[];
+  runningMore: boolean;
+  inbox: Record<InboxKind, number> | null;
+  links: BoardLinks;
+  done: BoardDone[];
+  doneMore: boolean;
+}
 
 export type AgentPhase = 'thinking' | 'reading' | 'drafting';
 
@@ -149,14 +160,15 @@ export interface AgentChatPorts {
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
   today(): string;
   onProgress(phase: AgentPhase): void;
-  route?(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<RouteStep>;
+  route?(p: ChatStartParams): Promise<RouteStep>;
+  board?(): Promise<BoardFacts>;
   onReaction?(reaction: ReactionId): void;
   onEvent?(e: TurnEvent): void;
   newId?(): string;
   now?: () => number;
 }
 
-type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact' | 'remarks';
+type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact' | 'remarks' | 'inbox';
 interface TableRow {
   date: string;
   counterparty: string;
@@ -187,7 +199,9 @@ interface Result {
   compareTo?: number | null;
   contact?: Record<ContactField, string>;
   remark?: Record<RemarkField, string>;
+  inbox?: Record<InboxKind, number>;
 }
+const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
 interface Session {
@@ -269,11 +283,12 @@ export class AgentChat {
       rec.emit(r.kind === 'unavailable' ? { type: 'turn.end', status: 'failed', code: r.code } : { type: 'turn.end', status: 'completed' });
       return r;
     };
+    const board = await this.board(s);
     if (this.ports.route) {
       let route: RouteStep | null = null;
       try {
         s.lastAt = this.now();
-        route = await this.ports.route({ text, frame: this.frame(s), profileId });
+        route = await this.ports.route({ text, frame: this.frame(s), profileId, ...(board ? { board } : {}) });
         s.lastAt = this.now();
       } catch (e) {
         const err = e as { code?: unknown; message?: unknown } | null;
@@ -293,10 +308,23 @@ export class AgentChat {
       }
     }
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    return end(await this.loop(s, text, profileId, created, rec));
+    return end(await this.loop(s, text, profileId, created, rec, board));
   }
 
-  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder): Promise<AgentTurnResult> {
+  private async board(s: Session): Promise<ChatBoard | undefined> {
+    const facts = await this.ports.board?.();
+    if (!facts) return undefined;
+    let inbox: ChatBoard['inbox'] = null;
+    const kinds = facts.inbox ? INBOX_KINDS.filter((k) => facts.inbox![k] > 0) : [];
+    if (facts.inbox && kinds.length) {
+      const ref = this.ref('r');
+      s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox });
+      inbox = { ref, kinds };
+    } else if (facts.inbox) inbox = 'empty';
+    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
+  }
+
+  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
     let phase: AgentPhase = 'thinking';
     let setup = false;
     try {
@@ -308,7 +336,7 @@ export class AgentChat {
         s.lastAt = this.now();
         return r;
       };
-      let r = await step({ start: { text, frame: this.frame(s), profileId } });
+      let r = await step({ start: { text, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
       while (r.kind === 'tools') {
         const outputs: Extract<StepParams, { continue: unknown }>['continue']['outputs'] = [];
         for (const { callId, ...call } of r.calls) {
@@ -363,7 +391,7 @@ export class AgentChat {
   }
 
   private frame(s: Session): ScreenFrame {
-    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item })) };
+    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private remember(s: Session, r: Result): ToolOutput {
@@ -678,7 +706,8 @@ export class AgentChat {
     if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
     if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
     if (path.startsWith('remark.')) return res?.remark?.[path.slice(7) as RemarkField] ?? null;
-    const rows = res && !res.cash && !res.vat ? res.rows : undefined;
+    if (path.startsWith('inbox.')) return res?.inbox?.[path.slice(6) as InboxKind] ?? null;
+    const rows = res && TABLE_KINDS.has(res.kind) ? res.rows : undefined;
     if (!rows || (res?.rowsUnknown && (path === 'count' || path.startsWith('sum.')))) return null;
     if (path === 'count') return rows.length;
     const [pos, field] = path.split('.') as [string, string];
@@ -705,7 +734,7 @@ export class AgentChat {
         return '';
       }
       const date = m[2]!.endsWith('.date') || (m[2]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[2]!.slice(4) as VatField));
-      return m[2] === 'count' ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      return m[2] === 'count' || m[2]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
     });
     return missing ? AGENT_SLOT_MISSING_TEXT : cashMissing ? AGENT_CASH_MISSING_TEXT : filled;
   }
@@ -718,7 +747,7 @@ export class AgentChat {
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
-      if (res?.kind === 'contact' || res?.kind === 'remarks') continue;
+      if (res?.kind === 'contact' || res?.kind === 'remarks' || res?.kind === 'inbox') continue;
       if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);

@@ -1,5 +1,6 @@
 
 import { OFFICIAL_ORGS } from './contacts.ts';
+import { INBOX_KINDS } from './board.ts';
 import { OPEN_SCREENS, PHONE_SCREENS } from './features.ts';
 
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -96,6 +97,7 @@ export const SLOT_PATHS: readonly string[] = [
   ...CONTACT_FIELDS.map((f) => `contact.${f}`),
   ...VAT_FIELDS.map((f) => `vat.${f}`),
   ...REMARK_FIELDS.map((f) => `remark.${f}`),
+  ...INBOX_KINDS.map((f) => `inbox.${f}`),
 ];
 /** 금액 인자로 쓸 수 있는 경로(돈인 칸만) */
 export const SLOT_MONEY_PATHS: readonly string[] = SLOT_PATHS.filter((x) => /^(first|last|sum)\.(supply|total)$/.test(x));

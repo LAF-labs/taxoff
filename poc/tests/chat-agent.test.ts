@@ -150,7 +150,7 @@ describe('chat.step 마스킹 경계(11턴)', () => {
       ['아까 그거 취소해', [(b) => fc('draft_discard', { draft: [...userText(b).matchAll(/카드 (d\d+)/g)].at(-1)![1] }), () => reply({ kind: 'did', text: '방금 카드를 취소했어요.' })]],
       ['다음 주 화요일에 거래처 미팅 잡아줘', [() => reply({ kind: 'cannot', text: '일정은 잡아 드리지 못해요.' })]],
       ['A상사 마지막으로 언제 발급했지?', [(b) => fc('invoice_history', { counterparty: name(b) }), (b) => reply({ text: `{${lastOutput(b)!.ref}.first.date}에 마지막으로 발급했어요.`, show: [lastOutput(b)!.ref!] })]],
-      ['그때 얼마였어?', [(b) => reply({ text: `그때는 공급가 {${/보임: (r\d+)\)\n\[지금\]/.exec(userText(b))![1]}.first.supply}이었어요.` })]],
+      ['그때 얼마였어?', [(b) => reply({ text: `그때는 공급가 {${/보임: (r\d+)\)\n\[상황\]/.exec(userText(b))![1]}.first.supply}이었어요.` })]],
       ['같은 금액으로 또 끊어줘', [(b) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME')[0], amount: `{${[...userText(b).matchAll(/보임: (r\d+)/g)].at(-1)![1]}.first.supply}`, vat: 'separate', item: '컨설팅' }), (b) => reply({ kind: 'did', text: '같은 금액으로 만들었어요.', show: [lastOutput(b)!.ref!] })]],
     ];
     const out: Array<Awaited<ReturnType<typeof say>>> = [];

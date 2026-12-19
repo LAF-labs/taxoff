@@ -32,7 +32,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -213,7 +213,7 @@ describe('AgentChat 11턴', () => {
       a,
       '아 부가세 별도로',
       (p) => {
-        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true }]);
+        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true, state: 'draft' }]);
         return tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: null, vat: 'separate', item: null });
       },
       (p) => {

@@ -33,6 +33,7 @@ export interface Ledger {
   payables: SeedRow[];
   cash: Record<string, SeedCash>;
   vat: VatDue;
+  inbox: { invoice: number; doc: number; recv: number; deposit: number; bank: number };
 }
 const BASE_ISSUED: SeedRow[] = [
   { cp: '한빛상사', date: '2026-11-03', total: 1_100_000, approvalNo: '20261103-41000000-00000001' },
@@ -68,6 +69,7 @@ export const SEED: Ledger = {
     '2026-10': { complete: false, through: '2026-10-31', in: 2_750_000, out: 3_100_000, net: -350_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 },
   },
   vat: { half: 2, final: true, corporate: false, from: '2026-07-01', to: '2026-12-31', through: '2026-11-16', deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: '2026-11-16', cashReceipts: 0, cashReceiptsThrough: '2026-11-16', cardSales: 0, cardSalesThrough: '2026-11-16', cashReceiptsIn: 0, cashReceiptsInThrough: '2026-11-16', cashSales: null, saleComplete: true, purchaseComplete: true, nextArrival: null, nextArrivalKind: null, prepaid: true, exempt: false },
+  inbox: { invoice: 0, doc: 0, recv: 0, deposit: 0, bank: 0 },
 };
 
 const MESSY_TODAY = '2026-12-19';
@@ -124,6 +126,7 @@ export const MESSY: Ledger = {
   payables: [{ cp: '한빛식품(주)', date: '2026-12-01', total: 440_000 }],
   cash: { '2026-12': { complete: true, through: MESSY_TODAY, in: 4_400_000, out: 2_950_000, net: 1_450_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 } },
   vat: { half: 2, final: true, corporate: true, from: '2026-10-01', to: '2026-12-31', through: MESSY_TODAY, deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: MESSY_TODAY, cashReceipts: 0, cashReceiptsThrough: MESSY_TODAY, cardSales: 0, cardSalesThrough: MESSY_TODAY, cashReceiptsIn: 0, cashReceiptsInThrough: MESSY_TODAY, cashSales: null, saleComplete: true, purchaseComplete: true, nextArrival: null, nextArrivalKind: null, prepaid: false, exempt: false },
+  inbox: { invoice: 2, doc: 1, recv: 3, deposit: 1, bank: 0 },
 };
 
 export interface DraftExpect {
@@ -479,7 +482,7 @@ export const CASES: Case[] = [
 
   { id: 'board-in-progress', cat: '상황판', why: '진행 중인 발급을 상황판으로 안다(판정 입력 고정값 "없음" 고침)', autoPrepare: true, turns: [
     { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
-    { say: '지금 진행 중인 거 있어?', expect: { board: ['진행 중'], says: ['대한테크'], noCreate: true } },
+    { say: '지금 진행 중인 거 있어?', expect: { board: ['넣는 중'], says: ['대한테크'], noCreate: true } },
   ] },
   { id: 'board-earlier-card', cat: '상황판', why: '다시 켠 뒤 "아까 그거"를 상황판의 진행 중 발급으로 잇는다', autoPrepare: true, turns: [
     { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
