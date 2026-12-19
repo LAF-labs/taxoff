@@ -123,7 +123,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'bundle_made', 'bundle_gaps', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -201,7 +201,6 @@ export type DomainCall =
   | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null }
   /** 문서함 서류. doc은 사장님이 말한 서류 이름이고 null이면 전부다 */
   | { tool: 'documents'; doc: string | null }
-  | { tool: 'bundle_make'; monthOffset: number }
   /** 설정 한 칸 바꾸기(ADR-088 결정 7). 부가세 기본은 separate·included, 알림 종류는 on·off만 온다 */
   | { tool: 'setting_set'; setting: SettingKey; value: SettingValue }
   /** 그 거래처의 받을 돈 모두에 받을 날을 적는다. date는 엔진이 오늘에서 센 날이다 */
@@ -336,7 +335,7 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
-const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', bundle_make: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', reply: 'r' };
+const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', reply: 'r' };
 const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
 const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
@@ -978,7 +977,6 @@ export class ChatAgent {
         const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
         return { tool: 'documents', doc: doc || null };
       },
-      bundle_make: () => ({ tool: 'bundle_make', monthOffset: Number(a.month_offset) }),
       setting_set: () => {
         if (!(SETTING_KEYS as readonly unknown[]).includes(a.setting) || !(SETTING_VALUES as readonly unknown[]).includes(a.value)) throw new ChatError('chat.bad_response');
         if ((a.setting === 'vat_default') !== (a.value === 'separate' || a.value === 'included')) throw new ChatError('chat.bad_response');

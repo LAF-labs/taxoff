@@ -9,7 +9,6 @@ import { createDevices } from './shell-devices.js';
 import { createBankScreen, owedByCp } from './shell-bank.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
-import { createPackScreen } from './shell-pack.js';
 import { createBulk } from './shell-bulk.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback } from './shell-feedback.js';
@@ -470,7 +469,7 @@ const act = {
   },
 };
 
-const RAIL_SHORT = { chat: '대화', docs: '문서함', cps: '거래처', bank: '받을 돈', report: '리포트', biz: '사업장', bundle: '꾸러미', payroll: '급여', activity: '기록', settings: '설정' };
+const RAIL_SHORT = { chat: '대화', docs: '문서함', cps: '거래처', bank: '받을 돈', report: '리포트', biz: '사업장', payroll: '급여', activity: '기록', settings: '설정' };
 
 const RAIL = [
   ['chat', '대화', 'chat'],
@@ -480,7 +479,7 @@ const RAIL = [
   ['report', '리포트', 'report', () => state.profile === 'business'],
   ['payroll', '급여대장', 'payroll', () => !!state.boot?.payrollEnabled],
 ];
-const PARENT = { bundle: 'docs', activity: 'docs' };
+const PARENT = { activity: 'docs' };
 const PARENT_LABEL = { docs: '문서함', settings: '설정' };
 
 function renderTitlebar() {
@@ -1462,7 +1461,6 @@ function startG24(doc, via, sent) {
 function renderAgent(r, again) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
-  for (const x of r.show) if (x.type === 'pack') box.append(packUi.chatCard(x.pack, (m) => (packUi.select(m), go('bundle'))));
   const screens = r.show.filter((x) => x.type === 'screen');
   if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
@@ -2061,8 +2059,6 @@ function docDetail(e) {
   );
 }
 
-/** 문서함 탭 줄: 서류와 세무사 꾸러미(꾸러미 보드, 대표 승인 2026-11-28) */
-const DOCS_TABS = [['docs', '서류'], ['bundle', '세무사 꾸러미']];
 
 function docsView() {
   const tab = state.docFilter;
@@ -2104,7 +2100,7 @@ function docsView() {
     h(
       'div',
       { class: 'pg-col' },
-      pageTabs(DOCS_TABS, 'docs', () => go('bundle'), waitingChip(), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
+      pageTabs([['docs', '서류']], 'docs', () => {}, waitingChip(), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
       all.length
         ? [
             pageHero(`서류 ${all.length}개`, [checkN ? ['확인할 서류', `${checkN}개`, 'attention'] : null, renewN ? ['새로 발급할 서류', `${renewN}개`, 'attention'] : null].filter(Boolean), getMenu, importBtn),
@@ -3067,9 +3063,8 @@ const laterView = (v) => () => {
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
 const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
-const packUi = createPackScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bundle' && render(), errText: (e) => errText(e), today: () => state.today, openDocs: () => go('docs'), waiting: () => waitingChip() });
 const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
-const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, bundle: () => packUi.view(), card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
+const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
   state.load.cps = 'loading';
@@ -3158,7 +3153,6 @@ async function go(v) {
     if (v === 'bank') await bankUi.load();
   }
   if (v === 'settings' && state.setTab === 'auth') void loadCertMemory();
-  if (v === 'bundle') void packUi.load();
   if (v === 'report') void reportUi.load();
   if (v === 'docs') void loadDocs();
   if (v === 'chat') {
@@ -3352,7 +3346,6 @@ const LAYERS = [
   { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' || state.setTab === 'account' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'auth' ? closeAuthAsk() : devices.close()) },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
   { id: 'report', open: () => ((state.view === 'report' || state.onb?.step === 'customers') && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
-  { id: 'pack', open: () => (state.view === 'bundle' && packUi.modalOpen() ? packUi.modal() : null), show: mountLayer('[data-act=pack-remove-confirm]'), dismiss: () => packUi.close() },
   { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
   { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
   { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.certMenuToggle(null) },

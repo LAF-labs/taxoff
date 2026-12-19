@@ -221,6 +221,7 @@ describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 �
     const t1 = install();
     const a = await passLogin(e, 'kim', t1);
     assert.equal((await passLogin(e, 'kim', t1)).accountId, a.accountId);
+    assert.equal((await passLogin(e, ' K im ', t1)).accountId, a.accountId, '띄어쓰기와 영문 대소문자가 달라도 같은 사람');
     const b = await passLogin(e, 'kim', install());
     assert.notEqual(b.accountId, a.accountId);
     await refused(passLogin(e, 'kim', null));

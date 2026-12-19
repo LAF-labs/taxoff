@@ -12,7 +12,6 @@ export const SCREEN_TARGET = {
   docs: { view: 'docs' },
   receivables: { view: 'bank' },
   report: { view: 'report' },
-  bundle: { view: 'bundle' },
   activity: { view: 'activity' },
   chrome: { guide: 'chrome' },
   security_program: { guide: 'security' },
