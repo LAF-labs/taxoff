@@ -324,6 +324,7 @@ export function createBulk(ctx) {
     try {
       r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)) });
     } catch (e) {
+      withdraw(b);
       ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
       return;
     } finally {
@@ -336,7 +337,10 @@ export function createBulk(ctx) {
       ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, '방금 국세청에 다시 물어보니 폐업했거나 없는 번호가 있어 빼 두었어요. 묶음 카드에서 다시 발급해 주세요.')));
       return;
     }
-    if (r?.kind !== 'started') return ctx.toast('발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+    if (r?.kind !== 'started') {
+      withdraw(b);
+      return ctx.toast('발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+    }
     // 10건까지(건별 길)는 main이 만든 묶음 카드(차례로 발급)가 진행을 보이고, 홈택스가 읽은 값의 승인은 앱 승인 카드가 받는다.
     b.started = r;
     withdraw(b);
