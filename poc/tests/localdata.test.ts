@@ -400,7 +400,11 @@ describe('암호화 DB와 CRUD', () => {
 
   it('거래처: 생성·검색·수정·중복 거부·삭제', async () => {
     const a = (await svc.handle('counterparty.create', { bizNo: syntheticBizNo(7), name: '가나상사', repName: '이가나', email: 'a@example.com' })) as { id: string };
-    await svc.handle('counterparty.create', { bizNo: syntheticBizNo(8), name: '다라테크', source: 'ocr' });
+    const b = (await svc.handle('counterparty.create', { bizNo: syntheticBizNo(8), name: ' 주식회사  다라\t테크 ', repName: '김  다라', source: 'ocr' })) as { id: string; name: string; repName: string };
+    assert.deepEqual([b.name, b.repName], ['주식회사 다라 테크', '김 다라'], '홈택스 가져오기처럼 상호·대표자 안 공백을 한 칸으로');
+    svc.counterparties.setVerification(b.id, 'valid:01');
+    const same = (await svc.handle('counterparty.update', { id: b.id, patch: { name: '주식회사 다라  테크' } })) as { name: string; verifiedStatus: string | null };
+    assert.deepEqual([same.name, same.verifiedStatus], ['주식회사 다라 테크', 'valid:01'], '공백만 다르면 같은 이름이라 진위확인을 지우지 않는다');
     await assert.rejects(svc.handle('counterparty.create', { bizNo: syntheticBizNo(7), name: 'dup' }), /duplicate_biz_no/);
     await assert.rejects(svc.handle('counterparty.create', { bizNo: '1234567890', name: 'bad' }), /invalid_biz_no/);
     const found = (await svc.handle('db.query.counterparties.list', { q: '가나' })) as Array<{ name: string }>;
