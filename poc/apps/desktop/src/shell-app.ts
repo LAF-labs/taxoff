@@ -350,11 +350,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
   let notify: NotifyPrefs = emptyNotifyPrefs();
+  let taxKindAsked: string | null = null;
   const refresh = async () => {
     const ps = (await host.rpc('db.query.profiles.list')) as DbProfile[];
     const b = ps.find((p) => p.kind === 'business');
     business = b ? profileView(b) : null;
     businessId = b?.id ?? null;
+    if (b?.bizNo && b.bizNo !== taxKindAsked) {
+      taxKindAsked = b.bizNo;
+      void host.rpc('profile.refreshTaxKind', {}).then(
+        (r) => log.event('main.tax_kind', { kind: (r as { taxKind: string | null }).taxKind ?? 'unknown', code: (r as { code: string | null }).code ?? 'ok' }),
+        (e: Error) => log.event('main.tax_kind', { code: e.message.slice(0, 40) }),
+      );
+    }
     const lastDoc = (name: string) => store.docs.filter((d) => d.kind === '세금계산서' && d.name.replace(/^세금계산서 (?:\u00b7 )?/, '') === name).reduce<string | null>((m, d) => (d.issuedOn && (!m || d.issuedOn > m) ? d.issuedOn : m), null);
     const rows = (await host.rpc('db.query.counterparties.list')) as DbCounterparty[];
     const firsts = await Promise.all(rows.map((c) => host.rpc('counterparty.getItems', { id: c.id }).then((r) => (Array.isArray(r) ? (r[0] as { name?: string } | undefined)?.name : undefined), () => undefined)));

@@ -185,6 +185,8 @@ export const NOTE: Record<string, string> = {
   'policy.actuations_per_run': '한 번의 실행에서 할 수 있는 동작 수를 넘겨 멈췄어요. 아무것도 발급하지 않았어요.',
   'policy.wall_clock': '실행 시간 상한을 넘겨 멈췄어요. 아무것도 발급하지 않았어요.',
   profile_missing: '사업자 정보(사업자번호)가 등록되지 않아 시작하지 않았어요. 대화에서 [사업자 등록 마치기]로 등록해 주세요. 아무것도 발급하지 않았어요.',
+  'tax_kind.exempt': '면세사업자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
+  'tax_kind.simple': '간이과세자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
   counterparty_missing: '거래처 정보를 찾지 못해 시작하지 않았어요. 거래처 화면에서 확인한 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
   bad_amount: '금액을 확인하지 못해 시작하지 않았어요. 카드에서 금액을 고친 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
   bad_issue_date: '작성일을 확인하지 못해 시작하지 않았어요. 카드에서 작성일을 오늘이나 지난 날로 고친 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.',
@@ -401,7 +403,7 @@ const issuedDoc = (r: RunView): Doc => r.cert
   : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
 
 const BATCH_APPROVAL_MAX_MS = 30 * 60_000;
-const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|busy$)/;
+const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|tax_kind\.|busy$)/;
 /** 묶음 승인 상한. 대량 발급 ADR-059 결정 1: 10건까지는 건별 화면을 이어서 낸다(홈택스 직접 입력 일괄발급 10건, 로그인 한 번 15건 안). */
 export const BATCH_MAX = 10;
 const BATCH_BUSY_RETRY_MS = 15_000;

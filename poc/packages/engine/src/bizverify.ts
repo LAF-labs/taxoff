@@ -1,3 +1,4 @@
+import { taxKindOfNtsCode, type TaxKind } from '@sax/db';
 import { BIZ_STATUS_PER_CALL, EgressError, GatewayError, type Egress } from '@sax/net';
 
 
@@ -5,7 +6,7 @@ export interface BizStatus {
   bizNo: string;
   statusCode: '01' | '02' | '03' | '';
   status: string;
-  taxType: string;
+  taxKind: TaxKind | null;
   closedAt: string | null;
 }
 
@@ -38,7 +39,7 @@ const toStatus = (r: Json): BizStatus => ({
   bizNo: String(r.b_no ?? ''),
   statusCode: String(r.b_stt_cd ?? '') as BizStatus['statusCode'],
   status: String(r.b_stt ?? ''),
-  taxType: String(r.tax_type ?? ''),
+  taxKind: taxKindOfNtsCode(String(r.tax_type_cd ?? '')),
   closedAt: r.end_dt ? String(r.end_dt) : null,
 });
 

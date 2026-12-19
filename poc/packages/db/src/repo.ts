@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isValidBizNo, normalizeBizNo } from './bizno.ts';
+import { isValidBizNo, normalizeBizNo, type TaxKind } from './bizno.ts';
 import type { Db } from './open.ts';
 
 export function deviceId(db: Db): string {
@@ -34,6 +34,8 @@ export interface Profile {
   keepSession: boolean;
   portalLoginId: string | null;
   certName: string | null;
+  /** 국세청에 물어 받은 과세 유형. 묻지 못했으면 null. 사업자번호가 바뀌면 지운다 */
+  taxKind: TaxKind | null;
   createdAt: string;
   updatedAt: string;
   fromPortal: PortalProfileKey[];
@@ -52,7 +54,7 @@ export function nameMissing(p: Pick<Profile, 'displayName' | 'bizNo'>): boolean 
 }
 
 /** portalLoginId를 빼면(undefined) 저장된 값을 그대로 둔다(금고 등록 결과로 따로 들어온다) */
-export type ProfileInput = Omit<Profile, 'id' | 'createdAt' | 'updatedAt' | 'keepSession' | 'portalLoginId' | 'certName' | 'fromPortal'> & { keepSession?: boolean; portalLoginId?: string | null };
+export type ProfileInput = Omit<Profile, 'id' | 'createdAt' | 'updatedAt' | 'keepSession' | 'portalLoginId' | 'certName' | 'taxKind' | 'fromPortal'> & { keepSession?: boolean; portalLoginId?: string | null };
 
 export interface Counterparty {
   id: string;
@@ -116,6 +118,7 @@ const toProfile = (r: Row): Omit<Profile, 'fromPortal'> => ({
   keepSession: r.keep_session === 1,
   portalLoginId: (r.portal_login_id as string) ?? null,
   certName: (r.cert_name as string) ?? null,
+  taxKind: (r.tax_kind as TaxKind | null) ?? null,
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 });
@@ -289,9 +292,16 @@ export class ProfileRepo {
         VALUES (@id, @kind, @display_name, @biz_no, @corp_no, @rep_name, @biz_type, @biz_item, @address, @email, @sign_method, @keep_session, @portal_login_id, @created_at, @updated_at)
         ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name, biz_no=excluded.biz_no, corp_no=excluded.corp_no, rep_name=excluded.rep_name,
           biz_type=excluded.biz_type, biz_item=excluded.biz_item, address=excluded.address, email=excluded.email, sign_method=excluded.sign_method,
-          keep_session=excluded.keep_session, portal_login_id=excluded.portal_login_id, updated_at=excluded.updated_at`)
+          keep_session=excluded.keep_session, portal_login_id=excluded.portal_login_id, updated_at=excluded.updated_at,
+          tax_kind=CASE WHEN profiles.biz_no IS excluded.biz_no THEN profiles.tax_kind END`)
       .run(row);
     return this.get(row.id)!;
+  }
+
+  /** 국세청 답을 그 답을 받은 사업자번호에만 적는다(묻는 사이 번호를 바꿨으면 적지 않는다) */
+  setTaxKind(id: string, bizNo: string, taxKind: TaxKind | null): Profile | null {
+    this.db.prepare('UPDATE profiles SET tax_kind = ? WHERE id = ? AND biz_no = ?').run(taxKind, id, bizNo);
+    return this.get(id);
   }
 
   setSignMethod(kind: ProfileKind, signMethod: NonNullable<SignMethod>): Profile | null {

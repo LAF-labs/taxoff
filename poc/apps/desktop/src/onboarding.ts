@@ -1,5 +1,5 @@
 
-import { isValidBizNo } from '@sax/db';
+import { isValidBizNo, type TaxKind } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-find', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
@@ -135,8 +135,10 @@ export interface BizCheck {
   source: '국세청 조회';
 }
 
-export function bizCheckOf(x: { statusCode?: unknown; taxType?: unknown }): BizCheck {
-  const taxType = typeof x.taxType === 'string' && x.taxType ? x.taxType : null;
+const TAX_KIND_LABEL: Record<TaxKind, string> = { general: '일반과세자', simple: '간이과세자', simple_invoice: '간이과세자(세금계산서 발급사업자)', exempt: '면세사업자' };
+
+export function bizCheckOf(x: { statusCode?: unknown; taxKind?: TaxKind | null }): BizCheck {
+  const taxType = x.taxKind ? TAX_KIND_LABEL[x.taxKind] : null;
   if (x.statusCode === '01') return { status: 'active', label: '계속사업자', taxType, source: '국세청 조회' };
   if (x.statusCode === '02') return { status: 'suspended', label: '휴업자', taxType, source: '국세청 조회' };
   if (x.statusCode === '03') return { status: 'closed', label: '폐업자', taxType, source: '국세청 조회' };

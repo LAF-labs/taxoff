@@ -205,7 +205,7 @@ export class DataService {
       case 'bizverify.statusMany': {
         if (!Array.isArray(p.bizNos) || p.bizNos.length > 5000 || !p.bizNos.every((b) => typeof b === 'string')) throw new DataError('bad_request');
         const r = await this.verifier.statusMany(p.bizNos as string[]);
-        return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxType: x.taxType })), code: r.code };
+        return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxKind: x.taxKind })), code: r.code };
       }
       case 'document.import':
         return this.documents.import(p.bytes, p.extract, { altText: p.altText, final: p.final === true });
@@ -300,6 +300,14 @@ export class DataService {
       case 'profile.setCertName':
         if (p.name !== null && typeof p.name !== 'string') throw new DataError('bad_cert_name');
         return this.profiles.setCertName(id(p.id), p.name);
+      case 'profile.refreshTaxKind': {
+        const b = this.profiles.byKind('business');
+        if (!b?.bizNo) return { taxKind: null, code: 'no_business' };
+        const r = await this.verifier.statusMany([b.bizNo]);
+        const got = r.statuses.find((x) => x.bizNo === b.bizNo);
+        if (!got) return { taxKind: b.taxKind, code: r.code ?? 'no_answer' };
+        return { taxKind: this.profiles.setTaxKind(b.id, b.bizNo, got.taxKind)?.taxKind ?? null, code: null };
+      }
     }
     throw new DataError('unknown_method');
   }

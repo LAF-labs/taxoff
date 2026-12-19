@@ -139,8 +139,8 @@ export interface ReportVat {
   nextArrival: string | null;
   /** nextArrival이 가리키는, 가장 늦게 들어오는 자료의 받기 종류. nextArrival이 null이면 null */
   nextArrivalKind: SyncKind | null;
-  /** 면세사업자(사업자번호 90~99)는 부가세 신고가 없다. PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
-  exempt: boolean;
+  /** 면세사업자는 부가세 신고가 없고, 간이과세자는 한 해 한 번 업종별 비율로 낸다. 일반이 아니면 PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
+  regime: VatRegime;
   /** 홈택스 매출이나 매입 세금계산서 목록을 아직 다 받지 못한 달(YYYY-MM). 이 달이 있으면 세액 합을 모른다 */
   waiting: string[];
 }
@@ -191,13 +191,15 @@ export interface ReportResult {
   since: string | null;
 }
 
+export type VatRegime = 'general' | 'simple' | 'exempt';
+
 export interface ReportInput extends Omit<CfInput, 'month'> {
   /** 마지막으로 홈택스 자료를 받은 시각(성공한 회차). 받은 적이 없으면 null */
   hometaxLastAt: string | null;
   /** 법인 사업자(법인등록번호가 있거나 사업자번호가 법인 코드). 부가세 과세기간이 석 달이다 */
   corporate?: boolean;
-  /** 사업자번호가 개인 면세 코드(90~99). 부가세 신고가 없다 */
-  exempt?: boolean;
+  /** 부가세 갈래(국세청 과세 유형, 모르면 사업자번호). 없으면 일반 */
+  regime?: VatRegime;
 }
 
 /** 자료가 묵었다고 알리는 날수. 자동 받기가 돌면 하루를 넘지 않는다(결정 6) */
@@ -334,9 +336,9 @@ function invoiceTax(input: ReportInput, from: string, to: string, known: (m: str
   return { sale: taxSum(sales), saleCount: sales.length, purchase: monthsFrom(from.slice(0, 7), to.slice(0, 7)).every(known) ? taxSum(live.filter((v) => v.kind === 'purchase')) : null };
 }
 
-/** 그달이 든 부가세 과세기간. 법인은 석 달마다 예정·확정 신고, 개인 일반과세자는 여섯 달마다 확정 신고다(부가가치세법 48조, 49조) */
-function vatPeriod(month: string, corporate: boolean) {
-  const span = corporate ? 3 : 6;
+/** 그달이 든 부가세 과세기간. 법인은 석 달마다 예정·확정 신고, 개인 일반과세자는 여섯 달마다, 간이과세자는 한 해마다 확정 신고다(부가가치세법 48조, 49조, 67조) */
+function vatPeriod(month: string, input: ReportInput) {
+  const span = input.corporate ? 3 : input.regime === 'simple' ? 12 : 6;
   const first = Math.floor((Number(month.slice(5, 7)) - 1) / span) * span + 1;
   const fromM = `${month.slice(0, 4)}-${String(first).padStart(2, '0')}`;
   const lastM = shiftMonth(fromM, span - 1);
@@ -344,12 +346,12 @@ function vatPeriod(month: string, corporate: boolean) {
 }
 
 function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month: string, to: string, known: (m: string) => { sale: boolean; purchase: boolean }): ReportVat {
-  const p = vatPeriod(month, !!input.corporate);
+  const p = vatPeriod(month, input);
   const from = `${p.fromM}-01`;
   const end = [to, lastDay(p.lastM)].sort()[0]!;
   const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
   const estimate = vatEstimate(input, cfMonth, p, end);
-  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, exempt: !!input.exempt, waiting };
+  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, regime: input.regime ?? 'general', waiting };
 }
 
 /**
@@ -388,13 +390,13 @@ export interface VatDue {
   nextArrival: string | null;
   nextArrivalKind: SyncKind | null;
   prepaid: boolean;
-  exempt: boolean;
+  regime: VatRegime;
 }
 
 export function vatDue(input: ReportInput): VatDue {
   const today = input.today;
-  const cur = vatPeriod(today.slice(0, 7), !!input.corporate);
-  const prev = vatPeriod(shiftMonth(cur.fromM, -1), !!input.corporate);
+  const cur = vatPeriod(today.slice(0, 7), input);
+  const prev = vatPeriod(shiftMonth(cur.fromM, -1), input);
   const p = today <= prev.deadline ? prev : cur;
   const to = lastDay(p.lastM);
   return vatEstimate(input, cashFlowMonths(input), p, to < today ? to : today);
@@ -466,7 +468,7 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     nextArrival: latest?.day ?? null,
     nextArrivalKind: latest?.kind ?? null,
     prepaid: !corporate && through > middle,
-    exempt: !!input.exempt,
+    regime: input.regime ?? 'general',
   };
 }
 
@@ -516,7 +518,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const cfMonth = cashFlowMonths(input);
   const results = new Map(seriesMonths.map((m) => [m, cfMonth(m)] as const));
   const lastYearOf = (m: string, cf = cfMonth) => {
-    const t = monthLines([cf(shiftMonth(m, -12))], !!input.exempt);
+    const t = monthLines([cf(shiftMonth(m, -12))], input.regime === 'exempt');
     // 그해 자료를 하나도 받지 않은 달은 0이 아니라 모름이다
     const none = (ls: Line[]) => ls.every((l) => l.amount === null);
     return {
@@ -524,11 +526,11 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
       purchase: none([t.purchase.invoices, t.purchase.card, t.purchase.cashReceipts]) ? { amount: null, partial: false } : t.purchase.total,
     };
   };
-  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!], !!input.exempt), bankLines: linesOf([results.get(m)!]), lastYear: lastYearOf(m) }));
+  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!], input.regime === 'exempt'), bankLines: linesOf([results.get(m)!]), lastYear: lastYearOf(m) }));
   // 기간 합계는 오늘이 든 달까지(이번 분기의 남은 달은 아직 오지 않은 달이라 일부라고 하지 않는다)
   const inWinMonths = seriesMonths.filter((m) => windowMonths.has(m) && m <= today.slice(0, 7));
   const inWin = inWinMonths.map((m) => results.get(m)!);
-  const totals = monthLines(inWin, !!input.exempt);
+  const totals = monthLines(inWin, input.regime === 'exempt');
 
   const from = `${[...windowMonths][0]}-01`;
   const end = lastDay(month);
@@ -587,7 +589,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const prevTo = sameDays?.to ?? prevEnd;
   const prevCfMonth = sameDays ? cashFlowMonths(input, prevTo) : cfMonth;
   const prevCf = monthsFrom(prevFrom.slice(0, 7), prevTo.slice(0, 7)).map(prevCfMonth);
-  const prevTotals = monthLines(prevCf, !!input.exempt);
+  const prevTotals = monthLines(prevCf, input.regime === 'exempt');
   const prevCover = coverage(prevCf);
   const curCover = coverage(inWin);
   const cardSalesCannotBeCut = (cf: (m: string) => CashFlowMonth, cutTo: string) => cutTo < lastDay(cutTo.slice(0, 7)) && !!cf(cutTo.slice(0, 7)).accrual.cardSales;

@@ -36,3 +36,14 @@ export function bizNoKind(bizNo: string | null | undefined): 'individual' | 'exe
   if (mid >= 90) return 'exempt';
   return [81, 82, 84, 85, 86, 87, 88].includes(mid) ? 'corporate' : 'other';
 }
+
+/** 국세청 사업자 상태 조회의 과세 유형. 일반, 간이, 간이(세금계산서 발급사업자), 면세 */
+export type TaxKind = 'general' | 'simple' | 'simple_invoice' | 'exempt';
+
+/** 국세청 tax_type_cd. 과세특례자(03), 비영리·고유번호 단체(05, 06)는 null(모름)로 둔다 */
+export function taxKindOfNtsCode(code: string): TaxKind | null {
+  return ({ '01': 'general', '02': 'simple', '04': 'exempt', '07': 'simple_invoice' } as const)[code as '01'] ?? null;
+}
+
+/** 세금계산서를 낼 수 없는 과세 유형(부가가치세법 32조, 36조의2) */
+export const noTaxInvoice = (k: TaxKind | null): k is 'simple' | 'exempt' => k === 'simple' || k === 'exempt';
