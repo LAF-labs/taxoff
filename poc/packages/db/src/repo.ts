@@ -144,8 +144,11 @@ const toCounterparty = (r: Row): Counterparty => ({
 
 export const REMARK_MAX_BYTES = 150;
 
+const oneLine = (v: string): string => v.replace(/\s+/g, ' ').trim();
+const lineOrNull = (v: string | null | undefined): string | null => (v ? oneLine(v) || null : null);
+
 export function cleanRemark(v: string | null | undefined): string | null {
-  const t = (v ?? '').replace(/\s+/g, ' ').trim();
+  const t = oneLine(v ?? '');
   if ([...t].reduce((n, ch) => n + (ch.charCodeAt(0) < 0x80 ? 1 : 2), 0) > REMARK_MAX_BYTES) throw new ValidationError('remark_too_long');
   return t || null;
 }
@@ -361,7 +364,8 @@ export class CounterpartyRepo {
   create(input: CounterpartyInput): Counterparty {
     const bizNo = normalizeBizNo(input.bizNo);
     if (!isValidBizNo(bizNo)) throw new ValidationError('invalid_biz_no');
-    if (!input.name.trim()) throw new ValidationError('name_required');
+    const name = oneLine(input.name);
+    if (!name) throw new ValidationError('name_required');
     checkEmail(input.email);
     if (this.isOwnBizNo(bizNo)) throw new ValidationError('own_biz_no');
     if (this.byBizNo(bizNo)) throw new ValidationError('duplicate_biz_no');
@@ -370,7 +374,7 @@ export class CounterpartyRepo {
     this.db.transaction(() => {
       this.db
         .prepare(`INSERT INTO counterparties (id, biz_no, name, rep_name, address, email, source) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, bizNo, input.name.trim(), input.repName ?? null, input.address ?? null, input.email ?? null, input.source ?? 'manual');
+        .run(id, bizNo, name, lineOrNull(input.repName), input.address ?? null, input.email ?? null, input.source ?? 'manual');
       if (input.phone) this.db.prepare('UPDATE counterparties SET phone = ? WHERE id = ?').run(input.phone, id);
       if (input.remark?.trim()) this.db.prepare('UPDATE counterparties SET remark = ? WHERE id = ?').run(cleanRemark(input.remark), id);
       if (input.phoneAdded === true) this.db.prepare('UPDATE counterparties SET phone_added_at = ? WHERE id = ?').run(now(), id);
@@ -383,8 +387,10 @@ export class CounterpartyRepo {
     if (!cur) throw new ValidationError('not_found');
     checkEmail(patch.email);
     const next = { ...cur, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
-    if (!String(next.name).trim()) throw new ValidationError('name_required');
-    const changed = next.name !== cur.name || next.repName !== cur.repName;
+    next.name = oneLine(String(next.name));
+    next.repName = lineOrNull(next.repName);
+    if (!next.name) throw new ValidationError('name_required');
+    const changed = next.name !== oneLine(cur.name) || next.repName !== lineOrNull(cur.repName);
     this.db
       .prepare(`UPDATE counterparties SET name=?, rep_name=?, address=?, email=?, verified_at=?, verified_status=? WHERE id=?`)
       .run(next.name, next.repName ?? null, next.address ?? null, next.email ?? null, changed ? null : cur.verifiedAt, changed ? null : cur.verifiedStatus, id);
