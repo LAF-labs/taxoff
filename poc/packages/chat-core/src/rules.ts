@@ -1,5 +1,5 @@
 import { AMOUNT_RE, detokenize, normalizeForRedaction, type Redactor } from '@sax/redaction';
-import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore } from './names.ts';
+import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameWord } from './names.ts';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
 const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
@@ -8,6 +8,7 @@ const BIG: Record<string, number> = { 만: 1e4, 억: 1e8, 조: 1e12 };
 const SINO = '영일이삼사오육칠팔구십백천만억';
 const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에서|으로|로|을|를|이|가|은|는|도|만|짜리|정도|쯤|씩|예요|이에요|였|이었))';
 const CHAT_MASKS = new WeakMap<Redactor, { names: Array<{ re: RegExp }>; emails: RegExp[] }>();
+const TYPO_OF = new WeakMap<Redactor, Map<string, string>>();
 const BARE_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z.,\-/_])/gu;
 const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} \d{4})(?![\dA-Za-z,\-/_]|\.\d)/gu;
 const CURRENCY_AMOUNT = /(?<![A-Za-z\d])(?:(?:KRW|₩|x)\s?(?:\d{1,3}(?:,\d{3})+|\d{4,})|(?:\d{1,3}(?:,\d{3})+|\d{4,})\s?KRW)(?![A-Za-z\d])/giu;
@@ -221,6 +222,7 @@ export function registerChatRecords(red: Redactor, text: string, recs: readonly 
   const known = new Set(all.flatMap((r) => r.names.map(plain)));
   const cps = all.filter((r) => r.recordId.startsWith('cp:')).flatMap((r) => withCores([r.names[0]!]).map((name) => ({ recordId: r.recordId, name })));
   for (const a of typoAliases(text, cps, known)) {
+    if (a.name) (TYPO_OF.get(red) ?? TYPO_OF.set(red, new Map()).get(red)!).set(a.alias, a.name);
     try {
       if (a.recordId) red.addRecord({ recordId: a.recordId, names: [a.alias] });
       else red.addName(a.alias, { variant: true });
@@ -248,14 +250,19 @@ export function pickCounterparty(red: Redactor, turn: { user: string; message: s
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
   if (bound.startsWith('cp:')) return { id: bound.slice(3) };
-  const said = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && turn.user.includes(t) ? t : '';
+  const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => turn.user.includes(w)) ? t : '';
+  const said = TYPO_OF.get(red)?.get(spoken) ?? spoken;
   const named = counterpartiesNamed(said, recs);
   const typed = new Set([...turn.user.matchAll(/\[BIZNO_\d+\]/g)].map(([tok]) => red.map.recordOf(tok)));
   const picked = named.length > 1 ? named.filter((id) => typed.has(id)) : named;
   if (picked.length === 1) return { id: picked[0]!.slice(3) };
-  const choices = (named.length ? named : counterpartiesLike(said, recs)).slice(0, CP_CHOICES_MAX).map((id) => id.slice(3));
+  const like = named.length ? [] : counterpartiesLike(said, recs);
+  if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return { id: like[0]!.slice(3) };
+  if (like.length > CP_CHOICES_MAX) return { choices: [], text: counterpartyChoiceText(null, like.length) };
+  const choices = (named.length ? named : like).map((id) => id.slice(3));
   if (!choices.length) return null;
-  return { choices, text: counterpartyChoiceText(named.length && nameToken ? t : null, choices.length) };
+  const nameTok = named.length && nameToken ? (said === spoken ? t : red.map.token('NAME', said)) : null;
+  return { choices, text: counterpartyChoiceText(nameTok, choices.length) };
 }
 
 const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
@@ -291,9 +298,10 @@ function trailingSyllable(after: string): boolean {
  * 장부 이름(공백·대소문자 무시)이 든 낱말은 오타로 보기 전에 따진다. 이름 바로 뒤가 조사면(A상사몰이 있을 때 "A상사에") 정확한 이름이 이기니 별칭을 만들지 않는다.
  * 든 이름이 이 거래처 이름의 앞이고 남은 글자가 둘 이상이면 긴 이름의 오타다. 그 밖("A상사물")은 어느 거래처인지 모르니 recordId null로 돌려 가리기만 한다(되묻기).
  */
-export function typoAliases(text: string, cps: Array<{ recordId: string; name: string }>, known: ReadonlySet<string>): Array<{ recordId: string | null; alias: string }> {
+export function typoAliases(text: string, cps: Array<{ recordId: string; name: string }>, known: ReadonlySet<string>): Array<{ recordId: string | null; alias: string; name?: string }> {
   const t = [...normalizeForRedaction(text)];
   const hits = new Map<string, Set<string>>();
+  const hitNames = new Map<string, Set<string>>();
   const asks = new Set<string>();
   const knownLow = [...known].map((k) => k.replace(/\s+/g, '').toLowerCase()).filter((k) => [...k].length >= 2);
   const knownSet = new Set(knownLow);
@@ -321,10 +329,13 @@ export function typoAliases(text: string, cps: Array<{ recordId: string; name: s
         continue;
       }
       (hits.get(word) ?? hits.set(word, new Set()).get(word)!).add(c.recordId);
+      (hitNames.get(word) ?? hitNames.set(word, new Set()).get(word)!).add(nameCore(c.name));
     }
   }
+  const sameName = (alias: string) => (hitNames.get(alias)!.size === 1 ? [...hitNames.get(alias)!][0]! : null);
   return [
     ...[...hits].filter(([alias, ids]) => ids.size === 1 && !asks.has(alias)).map(([alias, ids]) => ({ recordId: [...ids][0]!, alias })),
+    ...[...hits].filter(([alias, ids]) => ids.size > 1 && !asks.has(alias) && sameName(alias)).map(([alias]) => ({ recordId: null, alias, name: sameName(alias)! })),
     ...[...asks].map((alias) => ({ recordId: null, alias })),
   ];
 }

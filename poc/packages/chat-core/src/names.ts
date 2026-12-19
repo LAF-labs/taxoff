@@ -3,14 +3,14 @@ import { bizNoText } from './amend-card.ts';
 import type { ChatRecord } from './rules.ts';
 
 /** 상호에 붙는 법인 표기. NFKC를 지난 글에서 찾는다(㈜·㈲는 (주)·(유)가 된 뒤 걸린다). */
-const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자회사|합명회사|사단법인|재단법인|\((?:주|유|합|사|재)\)/gu;
+export const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자회사|합명회사|영농조합법인|농업회사법인|영어조합법인|어업회사법인|사회적협동조합|협동조합|사회복지법인|의료법인|사단법인|재단법인|\((?:주|유|합|사|재)\)/gu;
 
 /** 사장님이 흔히 부르는 상호: 법인 표기를 빼고 공백을 하나로 줄인 이름("주식회사 케이리뷰" → "케이리뷰"). */
 export const nameCore = (name: string): string => normalizeForRedaction(name).replace(LEGAL_FORMS, ' ').replace(/\s+/g, ' ').trim();
 
 const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
 
-/** 이름으로 고르게 띄우는 거래처 수의 끝. 이보다 많이 맞으면 고를 수 없어 띄우지 않는다. */
+/** 이름으로 고르게 띄우는 거래처 수의 끝. 이보다 많이 맞으면 상호를 더 묻는다. */
 export const CP_CHOICES_MAX = 8;
 
 /**
@@ -25,12 +25,17 @@ export function counterpartiesNamed(said: string, recs: readonly ChatRecord[]): 
   return (byName.length ? byName : cps.filter((r) => r.names.slice(1).some((n) => nameKey(n) === key))).map((r) => r.recordId);
 }
 
-/** 사장님이 말한 이름을 상호 안에 품은 거래처 레코드 ID("일호" → "일호유통", "한남대" → "한남대학교 산학협력단"). CP_CHOICES_MAX보다 많으면 비운다. */
+/** 사장님이 말한 이름을 상호 안에 품은 거래처 레코드 ID("일호" → "일호유통", "한남대" → "한남대학교 산학협력단"). */
 export function counterpartiesLike(said: string, recs: readonly ChatRecord[]): string[] {
   const key = nameKey(said);
   if ([...key].length < 2) return [];
-  const hit = recs.filter((r) => r.recordId.startsWith('cp:') && nameKey(r.names[0] ?? '').includes(key));
-  return hit.length <= CP_CHOICES_MAX ? hit.map((r) => r.recordId) : [];
+  return recs.filter((r) => r.recordId.startsWith('cp:') && nameKey(r.names[0] ?? '').includes(key)).map((r) => r.recordId);
+}
+
+/** 말한 이름이 상호의 띄어 쓴 낱말 하나와 같은가("이마트24" → "이마트24 역삼점", "강남점" → "스마일카페 강남점"). */
+export function nameWord(said: string, name: string): boolean {
+  const key = nameKey(said);
+  return nameCore(name).split(' ').some((w) => nameKey(w) === key);
 }
 
 const COUNT_WORDS = ['', '한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟'];
@@ -41,6 +46,7 @@ const COUNT_WORDS = ['', '한', '두', '세', '네', '다섯', '여섯', '일곱
  */
 export function counterpartyChoiceText(name: string | null, n: number): string {
   if (name) return `${name}이 ${COUNT_WORDS[n] ?? '여러'} 곳이에요. 어느 곳인가요?`;
+  if (n > CP_CHOICES_MAX) return '그 이름이 든 거래처가 많아요. 상호를 조금 더 말씀해 주세요.';
   return n === 1 ? '혹시 이 거래처인가요?' : '혹시 이 중에 있나요?';
 }
 

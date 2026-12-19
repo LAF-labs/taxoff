@@ -6,7 +6,7 @@ import { bigWon } from '@sax/remote';
 import type { BoardItem } from './board.ts';
 import type { ParamsOf } from './ipc.ts';
 import type { InvoiceBook } from './agent-chat.ts';
-import type { VatDue } from '@sax/engine';
+import type { OutsideSale, VatDue } from '@sax/engine';
 
 export type EngineRpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 export type PickKind = 'statement' | 'invoices';
@@ -179,6 +179,11 @@ export class BankHost {
       asOf: r.lastAt,
       rows: r.rows.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, total: v.total, supply: v.tax === null ? null : v.total - v.tax, tax: v.tax, item: v.item })),
     };
+  }
+
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 매출 세금계산서. 대화 발급 기록에 앱 발급 기록과 함께 싣는다 */
+  outsideSales(counterpartyId?: string): Promise<{ rows: OutsideSale[]; complete: boolean }> {
+    return this.call('db.query.bank.outsideSales', counterpartyId === undefined ? {} : { counterpartyId });
   }
 
   /** 다음에 낼 부가세 신고(리포트와 같은 장부, ADR-072) */

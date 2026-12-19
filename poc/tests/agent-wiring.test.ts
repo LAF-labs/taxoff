@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import { agentPorts, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
+import type { OutsideSale } from '@sax/engine';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
@@ -36,7 +37,7 @@ describe('draftCard', () => {
 });
 
 describe('agentPorts', () => {
-  const setup = (missing = false) => {
+  const setup = (missing = false, outside: { rows: OutsideSale[]; complete: boolean } = { rows: [], complete: true }) => {
     const calls: unknown[][] = [];
     const created: RunView[] = [];
     const runs: AgentRuns = {
@@ -59,6 +60,7 @@ describe('agentPorts', () => {
       invoices: async () => { throw new Error('unused'); },
       cashFlow: async () => null,
       vat: async () => { throw new Error('unused'); },
+      outsideSales: async () => outside,
       now: () => Date.parse('2026-11-12T03:00:00Z'),
     });
     return { ports, calls, created };
@@ -101,6 +103,69 @@ describe('agentPorts', () => {
     assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.issued', {}]);
     assert.equal(ports.today(), '2026-11-12');
     assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null }]);
+  });
+
+  it('발급 기록에는 홈택스에서 직접 낸 장부 줄도 앱 밖 표시를 달고 들어가고, 장부 줄을 덜었으면 다 읽지 못했다고 알린다', async () => {
+    const sale: OutsideSale = { counterpartyId: 'cpA', counterparty: 'A상사', writtenOn: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품' };
+    const all = await setup(false, { rows: [sale, { ...sale, counterpartyId: null, counterparty: null, total: -220_000, supply: -200_000, tax: -20_000 }], complete: false }).ports.issued('cpA');
+    assert.deepEqual([...all], [
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-03', issueDate: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품', outside: true },
+      { counterpartyId: null, counterparty: '거래처', date: '2026-11-03', issueDate: '2026-11-03', total: -220_000, supply: -200_000, tax: -20_000, item: '납품', outside: true },
+    ]);
+    assert.equal(all.complete, false);
+  });
+});
+
+describe('agentPorts 상황판', () => {
+  it('카드가 아닌 진행 중 실행은 단계로, 오늘 발급은 원장에서, 상한을 넘으면 더 있다고 알린다', async () => {
+    const cert = { code: 'H-30', playbookId: 'hometax.cert.income_amount', name: '소득금액증명', docType: 'income_amount_cert', portal: 'hometax', inputs: {}, choices: {} };
+    const list = [
+      run(),
+      run({ id: 'run-2', status: 'waiting' }),
+      run({ id: 'run-3', status: 'waiting', approvedPending: true }),
+      run({ id: 'run-4', status: 'attention' }),
+      { ...run({ id: 'run-5', status: 'preparing' }), doc: 'cert', cert } as RunView,
+      run({ id: 'run-6', status: 'issuing', inDoubt: true }),
+      run({ id: 'run-7', status: 'done' }),
+      run({ id: 'run-8', status: 'issuing', counterparty: { id: 'gone', name: '지운 곳', bizNo: '1111111111' } }),
+    ];
+    const today = { playbookId: 'hometax.invoice.issue', approvalNo: '20261112-1', counterpartyId: 'cpA', counterpartyName: 'A상사', supply: 1, tax: 0, startedAt: '2026-11-12T01:00:00Z', finishedAt: '2026-11-12T01:05:00Z' };
+    const ports = (runs: RunView[], issued: unknown[]) =>
+      agentPorts({
+        rpc: async (m) => (m === 'db.query.runs.issued' ? { rows: issued, complete: true } : null),
+        profileId: () => 'pf-1',
+        runs: { list: () => runs, counterparties: [CP], createDraft: () => run(), updateDraft: () => run(), discardDraft: () => run(), stop: async () => run() },
+        setupMissing: () => false,
+        onCreated: () => {},
+        onProgress: () => {},
+        receivables: async () => null,
+        payables: async () => null,
+        invoices: async () => { throw new Error('unused'); },
+        cashFlow: async () => null,
+        vat: async () => { throw new Error('unused'); },
+        outsideSales: async () => ({ rows: [], complete: true }),
+        boardFacts: async () => ({ payroll: true, inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 }, bank: null, phone: true, certsToday: ['H-30'] }),
+        now: () => Date.parse('2026-11-12T03:00:00Z'),
+      });
+    const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
+    assert.deepEqual(b, {
+      payroll: true,
+      running: [
+        { kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
+        { kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
+        { kind: 'cert', doc: 'H-30', state: 'preparing' },
+        { kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
+      ],
+      runningMore: false,
+      inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 },
+      links: { bank: null, issue: true, phone: true },
+      done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
+      doneMore: false,
+    });
+    const many = await ports(Array.from({ length: 8 }, (_, i) => run({ id: `run-${i}`, status: 'issuing' })), [today, today, today]).board!();
+    assert.equal(many.running.length, 6);
+    assert.equal(many.runningMore, true);
+    assert.deepEqual([many.done.length, many.doneMore], [3, true]);
   });
 });
 

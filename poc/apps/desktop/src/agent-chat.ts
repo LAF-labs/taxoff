@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -105,6 +105,8 @@ export interface IssuedRow {
   amend?: IssuedAmend | null;
   /** 수정분이면 당초분 승인번호(그 줄은 "수정분"으로 보인다). */
   amendOf?: string | null;
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 계산서라 장부에서 읽었다. 수정 이력을 몰라 앱에서 고치지 않는다 */
+  outside?: true;
 }
 /** unconfirmed: 통장 기록 전에 쓴 계산서라 입금을 볼 수 없었다(못 받은 돈으로 세지 않는다) */
 export type ReceivableRow = IssuedRow & { unconfirmed?: boolean };
@@ -200,6 +202,23 @@ interface Result {
   contact?: Record<ContactField, string>;
   remark?: Record<RemarkField, string>;
   inbox?: Record<InboxKind, number>;
+}
+const addLine = (a: BookLine, b: BookLine, optional = false): BookLine => ({
+  amount: optional ? (a.amount === null && b.amount === null ? null : (a.amount ?? 0) + (b.amount ?? 0)) : a.amount === null || b.amount === null ? null : a.amount + b.amount,
+  partial: a.partial || b.partial,
+});
+const joinBooks = (a: InvoiceBook, b: InvoiceBook): InvoiceBook => ({
+  total: addLine(a.total, b.total),
+  parts: a.parts.map((p) => ({ ...p, line: addLine(p.line, b.parts.find((q) => q.name === p.name)?.line ?? { amount: null, partial: false }, p.optional) })),
+});
+/** 여러 달을 한 묶음으로 더한다. 한 달이라도 모르는 갈래는 기간 전체도 모른다(사장님이 넣는 갈래는 빈 달이 없음이다) */
+function joinMonths(ms: InvoiceMonth[]): InvoiceMonth {
+  return ms.reduce((a, m) => ({
+    line: addLine(a.line, m.line),
+    rows: [...a.rows, ...m.rows],
+    ...(a.book && m.book ? { book: joinBooks(a.book, m.book) } : {}),
+    asOf: m.asOf ?? a.asOf ?? null,
+  }));
 }
 const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'remarks']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
@@ -407,15 +426,25 @@ export class AgentChat {
     switch (call.tool) {
       case 'sales_summary':
       case 'purchase_summary': {
-        const month = monthOf(this.ports.today(), call.monthOffset);
         const sale = call.tool === 'sales_summary';
-        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month);
+        const months = periodMonths(this.ports.today(), call.monthOffset, call.period);
+        const month = months.at(-1)!;
+        const got = joinMonths(await Promise.all(months.map((m) => this.ports.invoices(sale ? 'sale' : 'purchase', m))));
+        const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}`;
+        const cp = cpOf(call.counterpartyId);
+        if (cp === undefined) return out('unknown_counterparty');
+        if (cp) {
+          if (got.line.amount === null) return out('not_received');
+          const rows = newestFirst(got.rows.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)));
+          if (!rows.length) return out(got.line.partial ? 'partial' : 'empty');
+          const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${cp.name} ${label} ${tally(rows)}`, rows });
+          return got.line.partial ? { ...o, status: 'partial' } : o;
+        }
         const book = got.book;
         // 장부가 있으면 세금계산서 목록을 못 받았어도 카드, 현금영수증 매출로 답한다. 장부 전체를 모를 때만 not_received다
         const total = book ? book.total.amount : got.line.amount;
         if (total === null) return out('not_received');
         const rows = newestFirst(got.rows);
-        const label = `${Number(month.slice(5))}월 ${sale ? '매출' : '매입'}`;
         if (!book) {
           const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${label} ${tally(rows)}`, rows });
           return got.line.partial && o.status === 'ok' ? { ...o, status: 'partial' } : o;
@@ -643,6 +672,7 @@ export class AgentChat {
         item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
       }];
     });
+    if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
@@ -769,9 +799,9 @@ export class AgentChat {
     };
   }
 
-  private chips(ask: AgentAsk, choices: readonly string[] = []): Array<{ label: string; text: string }> {
+  private chips(ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
     const book = this.ports.counterparties();
-    if (ask === 'counterparty' && choices.length) return book.filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
+    if (ask === 'counterparty' && choices) return book.filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
     if (ask === 'counterparty') return book.slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {

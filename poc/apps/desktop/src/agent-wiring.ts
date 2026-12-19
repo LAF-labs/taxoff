@@ -1,4 +1,4 @@
-import type { DraftResultCard, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
+import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
@@ -54,6 +54,7 @@ interface AgentWiring {
   invoices: (kind: 'sale' | 'purchase', month: string) => Promise<InvoiceMonth>;
   cashFlow: (month: string) => Promise<CashFlowValues | null>;
   vat: () => Promise<VatDue>;
+  outsideSales: (counterpartyId?: string) => Promise<{ rows: OutsideSale[]; complete: boolean }>;
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
@@ -95,6 +96,10 @@ export function issuedRows(rows: unknown): IssuedRow[] {
     })
     .filter((r) => r.date);
 }
+
+const outsideRow = (v: OutsideSale): IssuedRow => ({
+  counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, issueDate: v.writtenOn, total: v.total, supply: v.supply, tax: v.tax, item: v.item, outside: true,
+});
 
 /** 홈택스 준비 중이거나 승인 카드가 떠 있고 아직 승인하지 않은 건. 멈추면 아무것도 나가지 않는다. */
 function beforeApproval(r: RunView): boolean {
@@ -195,9 +200,12 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
       } : {}),
     },
     issued: async (counterpartyId) => {
-      const got = (await w.rpc('db.query.runs.issued', counterpartyId === undefined ? {} : { counterpartyId })) as { rows?: unknown; complete?: unknown } | null;
-      const rows: IssuedList = issuedRows(got?.rows);
-      return got?.complete === false ? Object.assign(rows, { complete: false as const }) : rows;
+      const [got, outside] = await Promise.all([
+        w.rpc('db.query.runs.issued', counterpartyId === undefined ? {} : { counterpartyId }) as Promise<{ rows?: unknown; complete?: unknown } | null>,
+        w.outsideSales(counterpartyId),
+      ]);
+      const rows: IssuedList = [...issuedRows(got?.rows), ...outside.rows.map(outsideRow)];
+      return got?.complete === false || !outside.complete ? Object.assign(rows, { complete: false as const }) : rows;
     },
     receivables: w.receivables,
     payables: w.payables,

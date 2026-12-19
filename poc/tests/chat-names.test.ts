@@ -19,6 +19,11 @@ const CPS = [
   { key: '이더라', name: '(주)이더라', bizNo: syntheticBizNo(94) },
   { key: '한남대', name: '한남대학교 산학협력단', bizNo: syntheticBizNo(95) },
   { key: '다온', name: '다온상사', bizNo: syntheticBizNo(96) },
+  { key: '푸른들', name: '영농조합법인 푸른들', bizNo: syntheticBizNo(97) },
+  { key: '강남점', name: '스마일카페 강남점', bizNo: syntheticBizNo(98) },
+  { key: '홍대점', name: '스마일카페 홍대점', bizNo: syntheticBizNo(99) },
+  { key: '이마트', name: '이마트24 역삼점', bizNo: syntheticBizNo(100) },
+  ...['삼성인쇄', '삼성전자서비스', '삼성화재', '삼성카드', '삼성물산', '삼성상사', '삼성식품', '삼성유통', '삼성테크'].map((name, i) => ({ key: name, name, bizNo: syntheticBizNo(101 + i) })),
 ];
 const RAW = ['일호유통', '케이리뷰', '이더라', '한남대학교', '다온상사', ...CPS.map((c) => c.bizNo), ...CPS.map((c) => bizNoText(c.bizNo))];
 
@@ -150,6 +155,30 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     script(() => fc('invoice_draft', { counterparty: '한남대', amount: null }), (b) => ((seen = lastOutput(b)), reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty' })));
     r = await say(agent(), '학교에 계산서 끊어줘');
     assert.deepEqual([seen, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null }, undefined]);
+  });
+
+  it('법인 표기는 영농조합법인 같은 것도 떼고, 하나뿐인 지점 낱말은 바로 그곳이다. 많이 맞으면 상호를 더 묻고 더 말한 낱말로 찾는다. 같은 상호 두 곳의 오타는 그 두 곳을 고르게 한다', async () => {
+    const made = () => reply({ kind: 'did', text: '카드를 만들었어요.' });
+    const draftBy = (cp: (b: Item) => string | undefined) => (b: Item) => fc('invoice_draft', { counterparty: cp(b), amount: tok(userText(b), 'AMT') });
+    for (const [text, cp, key] of [['푸른들 30만원 끊어줘', (b: Item) => tok(nowLine(b), 'NAME'), '푸른들'], ['강남점 7만원 끊어줘', () => '강남점', '강남점'], ['이마트24 5만원 끊어줘', () => '이마트24', '이마트']] as const) {
+      script(draftBy(cp), made);
+      assert.deepEqual(drafted((await say(agent(), text)).calls), [id[key]], text);
+    }
+    script(draftBy(() => '스마일카페'));
+    let r = await say(agent(), '스마일카페 7만원 끊어줘');
+    assert.deepEqual([r.reply.text, new Set(r.reply.choices)], ['혹시 이 중에 있나요?', new Set([id.강남점, id.홍대점])]);
+
+    const a = agent();
+    const asked = responds().length;
+    script(draftBy(() => '삼성'));
+    r = await say(a, '삼성 3만원 끊어줘');
+    assert.deepEqual([r.reply.text, r.reply.choices, r.reply.unknownName, responds().length - asked], ['그 이름이 든 거래처가 많아요. 상호를 조금 더 말씀해 주세요.', [], null, 1]);
+    script(draftBy(() => '삼성 인쇄'), made);
+    assert.deepEqual(drafted((await say(a, '삼성 있잖아, 인쇄하는 데')).calls), [id.삼성인쇄]);
+
+    script(draftBy((b) => tok(nowLine(b), 'NAME')));
+    r = await say(agent(), '일호유퉁 100원 끊어줘');
+    assert.deepEqual([shownText(r.reply), new Set(r.reply.choices)], ['일호유통이 두 곳이에요. 어느 곳인가요?', new Set([id.일호1, id.일호2])]);
   });
 
   it('목록에 정말 없는 이름은 전처럼 모델이 되묻고, 새 거래처로 넣을 이름을 준다', async () => {

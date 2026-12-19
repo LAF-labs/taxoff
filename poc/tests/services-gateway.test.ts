@@ -427,7 +427,7 @@ describe('M4-6 게이트웨이: /v1/respond 툴셋·replay 태그·이미지 거
 
   it('chat_agent(대화 에이전트): 도구 6개 strict, 도구 왕복을 replay로 잇고, toolsetDigest는 로컬 정의와 같다', async () => {
     const rt = await e.runToken(e.pc, { chatSessionId: 'chat-0004-abcd' });
-    const call = { type: 'function_call', call_id: 'call_1', name: 'sales_summary', arguments: '{"month_offset":-1}' };
+    const call = { type: 'function_call', call_id: 'call_1', name: 'sales_summary', arguments: '{"month_offset":-1,"period":"month","counterparty":null}' };
     e.provider.respondOutput = [call];
     const body = { toolset: 'chat_agent', toolsetDigest: toolsetDigest(CHAT_AGENT), messages: [{ role: 'user', content: [{ type: 'input_text', text: '[지금]\n화면: 열린 카드 없음\n사용자: 지난달 매출 얼마야' }] }], runToken: rt };
     const r = await e.call('/v1/respond', body);

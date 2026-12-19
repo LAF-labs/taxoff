@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ColumnCipher, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type ReportResult } from '@sax/engine';
+import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type OutsideSale, type ReportResult } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES } from '@sax/engine/protocol';
 
 const tx = (id: string, day: string, direction: 'in' | 'out', amount: number, label: string, o: Partial<CfTxn> = {}): CfTxn => ({ id, accountId: 'a1', day, direction, amount, label, counterOwn: false, settled: 0, human: null, ...o });
@@ -393,6 +393,20 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     await sink.done!('sync-2');
     assert.equal(calls.length, 3, 'done은 한 번만 넣는다');
     await assert.rejects(Promise.resolve().then(() => sink.put('other', { kind: 'sale_invoice', from: '2026-11-01', to: '2026-11-16', rows: [] })), /report.no_context/, '누가 시작했는지 모르는 실행은 넣지 않는다');
+  });
+  it('앱 밖 매출(대화 발급 기록): 앱 실행으로 낸 줄은 빼고 홈택스에서 직접 낸 줄만, 새것부터, 거래처로 거른다', async () => {
+    const cpB = new CounterpartyRepo(db).create({ name: '비상사', bizNo: syntheticBizNo(68), email: null }).id;
+    await call('bank.importInvoices', { rows: [
+      { approvalNo: approval(31), writtenOn: '2026-11-04', supplierBizNo: me, buyerBizNo: syntheticBizNo(61), buyerName: '에이상사', total: 330_000 },
+      { approvalNo: approval(32), writtenOn: '2026-11-06', supplierBizNo: me, buyerBizNo: syntheticBizNo(68), buyerName: '비상사', total: 440_000 },
+    ] });
+    db.prepare(`UPDATE receivables SET run_id = 'run-app' WHERE approval_no = ?`).run(approval(31));
+    const all = await call<{ rows: OutsideSale[]; complete: boolean }>('db.query.bank.outsideSales');
+    assert.deepEqual(all.rows.map((r) => [r.writtenOn, r.counterparty, r.total]), [['2026-11-06', '비상사', 440_000], ['2026-11-02', '에이상사', 2_200_000]]);
+    assert.equal(all.complete, true);
+    const b = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cpB });
+    assert.deepEqual(b.rows.map((r) => [r.counterpartyId, r.total]), [[cpB, 440_000]]);
+    assert.ok((BANK_READ_QUERIES as readonly string[]).includes('db.query.bank.outsideSales'));
   });
 });
 
