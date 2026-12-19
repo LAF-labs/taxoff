@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { CardRepo, daemonProfileInputs, DaemonSettingsRepo, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
+import { BundleExportRepo, CardRepo, daemonProfileInputs, DaemonSettingsRepo, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 
 let dir: string;
 let db: Db;
@@ -20,9 +20,10 @@ after(() => {
 });
 
 describe('데몬 스냅숏의 db 몫(daemonProfileInputs)', () => {
-  it('설정(기본 알림 날 5일)·카드 최신화 한국 날짜', () => {
+  it('설정(기본 알림 날 5일)·보낸 꾸러미 달(급여 기록 제외)·카드 최신화 한국 날짜', () => {
     const empty = daemonProfileInputs(db, profileId);
     assert.deepEqual(empty.settings, { reminderDay: 5, halfYearWithholding: false });
+    assert.deepEqual(empty.bundleSentPeriods, []);
     assert.equal(empty.cardFetchedOn, null);
 
     const st = new DaemonSettingsRepo(db);
@@ -33,11 +34,19 @@ describe('데몬 스냅숏의 db 몫(daemonProfileInputs)', () => {
     assert.equal(st.get(profileId).reminderDay, 5, '깨진 값은 기본값');
     st.set(profileId, { reminderDay: 10 });
 
+    const ex = new BundleExportRepo(db);
+    const rec = (period: string) => ex.record({ profileId, period, sha256: 'c'.repeat(64), path: `/x/${period}.xlsx` }, '2026-11-01T00:00:00Z');
+    const sep = rec('2026-09');
+    rec('2026-10');
+    const pay = rec('payroll:2026-01..2026-10');
+    ex.markSent(sep.id);
+    ex.markSent(pay.id);
     const run = randomUUID();
     new RunRepo(db).create({ id: run, playbookId: 'card.fetch', playbookVersion: '1.0.0', packageDigest: 'a'.repeat(64), profileId, trigger: 'local', inputsHash: 'b'.repeat(64) });
     new CardRepo(db).replaceRange({ runId: run, profileId, rangeFrom: '2026-10-01', rangeTo: '2026-10-31', completedAt: '2026-10-31T16:30:00Z' }, []);
 
     const got = daemonProfileInputs(db, profileId);
+    assert.deepEqual(got.bundleSentPeriods, ['2026-09'], '보낸 달만, 급여 기록 내보내기는 빼고');
     assert.equal(got.cardFetchedOn, '2026-11-01', 'UTC 16:30 = 한국 다음 날');
     assert.deepEqual(got.settings, { reminderDay: 10, halfYearWithholding: true });
   });

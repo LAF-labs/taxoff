@@ -30,7 +30,7 @@ export const DAEMON_POLICY_FALLBACK: Readonly<Pick<Policy['daemon'], 'windowJitt
 
 /**
  * 엔진 main 전용 읽기 질의 `daemon.snapshot`의 응답 계약(D10 §3: main은 DB 키가 없다. 쓰기·실행 없음). 예:
- * `{ policy: { expiresAt: '2026-11-09T00:00:00Z', daemon: policy.daemon }, status: { issuedAt, expiresAt }, profiles: [{ profileId, settings: { reminderDay: 5, halfYearWithholding: false }, missing: missingReport({ month: bundlePeriod(today, 5, false)?.period }) ?? null, cardFetchedOn: '2026-10-20' }] }`
+ * `{ policy: { expiresAt: '2026-11-09T00:00:00Z', daemon: policy.daemon }, status: { issuedAt, expiresAt }, profiles: [{ profileId, settings: { reminderDay: 5, halfYearWithholding: false }, bundleSentPeriods: ['2026-09'], missing: missingReport({ month: bundlePeriod(today, 5, false)?.period }) ?? null, cardFetchedOn: '2026-10-20' }] }`
  */
 export interface DaemonSnapshot {
   policy: Pick<Policy, 'expiresAt' | 'daemon'> | null;

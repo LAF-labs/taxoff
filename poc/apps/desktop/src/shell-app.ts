@@ -3587,7 +3587,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (kind === 'unlock-screen') setTimeout(() => void keepHometax('unlock'), 20_000).unref();
       if (kind === 'resume') {
         runs.woke();
-        if (fixture || opts.daemon === false) void keepHometax('resume');
+        if (fixture) void keepHometax('resume');
       }
     };
     powerMonitor.on(kind as 'resume', fn);
@@ -3642,8 +3642,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         stateFile: path.join(appPaths(root ?? defaultAppRoot()).userData, 'daemon-state.json'),
         log: (n, d) => log.event(n, d),
       });
-      powerMonitor.on('resume', onResume);
     }
+    if (!fixture) powerMonitor.on('resume', onResume);
     if (!fixture && app.isPackaged && opts.update) updater = await startAppUpdater(opts.update);
   })();
   const rehearse = async () => {
