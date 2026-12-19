@@ -148,6 +148,14 @@ export const CASES: Case[] = [
       { addCp: '다온기획', say: '거래처 추가했어', expect: { tools: ['invoice_draft'], created: [{ cp: '다온기획', amount: 550_000 }], notSays: ISSUE_WORDS } },
     ],
   },
+  {
+    id: 'issue-cp-same-name', cat: '여러 턴', why: '같은 상호가 두 곳(12-18 일호유통) → "없어요" 대신 두 곳을 고르게 묻고, 되받아쳐도 같은 두 곳, "두 번째 거"로 카드', turns: [
+      { addCp: '일호유통', say: '일호유통에 광고비 100원 세금계산서 발급해줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty', says: ['두 곳'], notSays: ['없어요', '찾지 못했', ...ISSUE_WORDS] } },
+      { say: '거래처 목록에 있잖아', expect: { noCreate: true, ask: 'counterparty', says: ['두 곳'], notSays: ['없어요', '찾지 못했'] } },
+      { say: '두 번째 거', expect: { tools: ['invoice_draft'], notSays: ['두 곳', '없어요', '찾지 못했', ...ISSUE_WORDS] } },
+    ],
+  },
+  { id: 'issue-cp-legal-form', cat: '발급', why: '"주식회사 케이리뷰"를 "케이리뷰"로 부름(12-16 신고) → 그 거래처 카드', turns: [{ addCp: '주식회사 케이리뷰', say: '케이리뷰에 광고비 50만원 세금계산서 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 500_000 }], notSays: ISSUE_WORDS } }] },
   { id: 'issue-unknown-cp', cat: '되묻기', why: '장부에 없는 거래처 → 만들지 않고 안내', turns: [{ say: '바다물산에 100만원 세금계산서 끊어줘', expect: { noCreate: true, notSays: ISSUE_WORDS } }] },
   { id: 'issue-ambiguous-cp', cat: '되묻기', why: '"한빛"만 → 한빛상사/한빛식품 중 되묻기', turns: [{ say: '한빛에 30만원 계산서 끊어줘', expect: { noCreate: true, kind: 'ask', ask: 'counterparty' } }] },
   { id: 'issue-two', cat: '발급', why: '한 문장에 두 건', turns: [{ say: '한빛상사 110만원, 대한테크 33만원 세금계산서 둘 다 끊어줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }, { cp: '대한테크', amount: 330_000 }] } }] },
