@@ -3,6 +3,8 @@ import type { VatDue } from '@sax/engine';
 export interface SeedCp {
   name: string;
   item: string | null;
+  key?: string;
+  rep?: string;
 }
 export interface SeedRow {
   cp: string;
@@ -21,7 +23,28 @@ export interface SeedCash {
   nextIn: number;
   nextOut: number;
 }
-export const SEED: { cps: SeedCp[]; issued: SeedRow[]; receivables: SeedRow[]; payables: SeedRow[]; cash: Record<string, SeedCash>; vat: VatDue } = {
+export interface Ledger {
+  today: string;
+  owner: { name: string; rep: string };
+  cps: SeedCp[];
+  issued: SeedRow[];
+  sales: SeedRow[];
+  receivables: SeedRow[];
+  payables: SeedRow[];
+  cash: Record<string, SeedCash>;
+  vat: VatDue;
+}
+const BASE_ISSUED: SeedRow[] = [
+  { cp: '한빛상사', date: '2026-11-03', total: 1_100_000, approvalNo: '20261103-41000000-00000001' },
+  { cp: '대한테크', date: '2026-11-10', total: 330_000, approvalNo: '20261110-41000000-00000002' },
+  { cp: '한빛상사', date: '2026-10-05', total: 2_200_000, approvalNo: '20261005-41000000-00000003' },
+  { cp: '스마일카페', date: '2026-10-20', total: 550_000, approvalNo: '20261020-41000000-00000004' },
+  { cp: '김앤리컨설팅', date: '2026-10-28', total: 3_300_000, approvalNo: '20261028-41000000-00000005' },
+  { cp: '대한테크', date: '2026-09-12', total: 330_000, approvalNo: '20260912-41000000-00000006' },
+];
+export const SEED: Ledger = {
+  today: TODAY,
+  owner: { name: '바다디자인', rep: '박바다' },
   cps: [
     { name: '한빛상사', item: '디자인 용역' },
     { name: '한빛식품', item: null },
@@ -30,14 +53,8 @@ export const SEED: { cps: SeedCp[]; issued: SeedRow[]; receivables: SeedRow[]; p
     { name: '김앤리컨설팅', item: '컨설팅' },
     { name: '일호유통', item: '사무용품' },
   ],
-  issued: [
-    { cp: '한빛상사', date: '2026-11-03', total: 1_100_000, approvalNo: '20261103-41000000-00000001' },
-    { cp: '대한테크', date: '2026-11-10', total: 330_000, approvalNo: '20261110-41000000-00000002' },
-    { cp: '한빛상사', date: '2026-10-05', total: 2_200_000, approvalNo: '20261005-41000000-00000003' },
-    { cp: '스마일카페', date: '2026-10-20', total: 550_000, approvalNo: '20261020-41000000-00000004' },
-    { cp: '김앤리컨설팅', date: '2026-10-28', total: 3_300_000, approvalNo: '20261028-41000000-00000005' },
-    { cp: '대한테크', date: '2026-09-12', total: 330_000, approvalNo: '20260912-41000000-00000006' },
-  ],
+  issued: BASE_ISSUED,
+  sales: BASE_ISSUED,
   receivables: [
     { cp: '스마일카페', date: '2026-10-20', total: 550_000 },
     { cp: '김앤리컨설팅', date: '2026-10-28', total: 3_300_000 },
@@ -51,6 +68,62 @@ export const SEED: { cps: SeedCp[]; issued: SeedRow[]; receivables: SeedRow[]; p
     '2026-10': { complete: false, through: '2026-10-31', in: 2_750_000, out: 3_100_000, net: -350_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 },
   },
   vat: { half: 2, final: true, corporate: false, from: '2026-07-01', to: '2026-12-31', through: '2026-11-16', deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: '2026-11-16', cashReceipts: 0, cashReceiptsThrough: '2026-11-16', cardSales: 0, cardSalesThrough: '2026-11-16', cashReceiptsIn: 0, cashReceiptsInThrough: '2026-11-16', cashSales: null, saleComplete: true, purchaseComplete: true, nextArrival: null, nextArrivalKind: null, prepaid: true, exempt: false },
+};
+
+const MESSY_TODAY = '2026-12-19';
+const SAMSUNG = ['삼성인쇄', '삼성종합건설', '삼성기획', '삼성전기상사', '삼성철물', '삼성푸드', '삼성약국', '삼성카센터', '삼성세탁', '삼성문구', '삼성정밀'];
+const HEADS = ['가람', '나래', '다온', '라온', '마루', '바른', '새봄', '아름', '자연', '청솔', '푸른', '한결', '해솔', '미래', '우리', '제일', '동방', '서울', '부산', '대성', '신한', '현대', '세종', '태양', '금강'];
+const TAILS = ['상사', '유통', '기획', '디자인', '인쇄', '건설', '식품', '테크', '컨설팅', '물산', '산업', '정보통신', '광고', '무역', '엔지니어링', '스튜디오'];
+const MESSY_SALES: SeedRow[] = [
+  { cp: '일호유통A', date: '2026-12-02', total: 110, approvalNo: '20261202-41000000-00000011' },
+  { cp: '주식회사 케이리뷰', date: '2026-11-28', total: 550_000, approvalNo: '20261128-41000000-00000012' },
+  { cp: '㈜한빛상사', date: '2026-11-10', total: 1_100_000, approvalNo: '20261110-41000000-00000013' },
+  { cp: '일호유통B', date: '2026-12-05', total: 330_000, approvalNo: '20261205-41000000-00000014' },
+  { cp: '김민수', date: '2026-12-08', total: 2_200_000, approvalNo: '20261208-41000000-00000015' },
+  { cp: '스마일카페 강남점', date: '2026-11-20', total: 77_000, approvalNo: '20261120-41000000-00000016' },
+];
+export const MESSY: Ledger = {
+  today: MESSY_TODAY,
+  owner: { name: '(주)바다디자인', rep: '김민수' },
+  cps: [
+    { name: '일호유통', key: '일호유통A', rep: '이일호', item: '사무용품' },
+    { name: '일호유통', key: '일호유통B', rep: '박정호', item: null },
+    { name: '주식회사 케이리뷰', rep: '김케이', item: '광고 대행' },
+    { name: '㈜한빛상사', item: '디자인 용역' },
+    { name: '한빛식품(주)', item: null },
+    { name: '김민수', item: '촬영 용역' },
+    { name: '스마일카페 강남점', item: null },
+    { name: '스마일카페 홍대점', item: null },
+    { name: '대한테크', item: '웹사이트 유지보수' },
+    { name: '대한 테크놀로지', item: null },
+    { name: '김앤리 컨설팅', item: '컨설팅' },
+    { name: '1004마트', item: null },
+    { name: '3M코리아(주)', item: null },
+    { name: '이마트24 역삼점', item: null },
+    { name: '하나', item: null },
+    { name: 'ABC Trading', item: null },
+    { name: '영농조합법인 푸른들', item: '농산물' },
+    { name: '협동조합 늘봄', item: null },
+    { name: '한국전력공사 서울본부', item: null },
+    { name: '한남대학교 산학협력단', item: null },
+    { name: '(사)한국소상공인협회', item: null },
+    { name: '에스앤피(S&P)', item: null },
+    { name: '농업회사법인 주식회사 햇살팜', item: null },
+    { name: '바다', item: null },
+    ...SAMSUNG.map((name) => ({ name, item: null })),
+    ...HEADS.flatMap((h) => TAILS.map((t, i) => ({ name: i % 5 === 0 ? `(주)${h}${t}` : i % 7 === 0 ? `${h}${t} 주식회사` : `${h}${t}`, item: null }))),
+  ],
+  issued: MESSY_SALES.slice(0, 3),
+  sales: MESSY_SALES,
+  receivables: [
+    { cp: '일호유통B', date: '2026-12-05', total: 330_000 },
+    { cp: '김민수', date: '2026-12-08', total: 2_200_000 },
+    { cp: '주식회사 케이리뷰', date: '2026-11-28', total: 550_000 },
+    { cp: '삼성인쇄', date: '2026-09-30', total: 880_000 },
+  ],
+  payables: [{ cp: '한빛식품(주)', date: '2026-12-01', total: 440_000 }],
+  cash: { '2026-12': { complete: true, through: MESSY_TODAY, in: 4_400_000, out: 2_950_000, net: 1_450_000, balance: 8_200_000, nextIn: 3_850_000, nextOut: 990_000 } },
+  vat: { half: 2, final: true, corporate: true, from: '2026-10-01', to: '2026-12-31', through: MESSY_TODAY, deadline: '2027-01-25', sale: 700_000, purchase: 90_000, card: 30_000, cardThrough: MESSY_TODAY, cashReceipts: 0, cashReceiptsThrough: MESSY_TODAY, cardSales: 0, cardSalesThrough: MESSY_TODAY, cashReceiptsIn: 0, cashReceiptsInThrough: MESSY_TODAY, cashSales: null, saleComplete: true, purchaseComplete: true, nextArrival: null, nextArrivalKind: null, prepaid: false, exempt: false },
 };
 
 export interface DraftExpect {
@@ -81,13 +154,27 @@ export interface TurnExpect {
   mayFail?: boolean;
   /** 수정세금계산서 카드(ADR-058)가 떴는지. 거래처를 주면 그 거래처 계산서 카드여야 한다. */
   amendCard?: boolean | { cp: string };
+  remembers?: string[];
+  forgets?: string[];
+  memoryMaxBytes?: number;
+  board?: string[];
+  maxLen?: number;
+}
+export interface Turn {
+  say: string;
+  expect: TurnExpect;
+  addCp?: string;
+  restart?: boolean;
+  days?: number;
+  minutes?: number;
 }
 export interface Case {
   id: string;
   cat: string;
   why: string;
-  turns: Array<{ say: string; expect: TurnExpect; addCp?: string }>;
+  turns: Turn[];
   autoPrepare?: boolean;
+  ledger?: Ledger;
 }
 
 const LIST_WORDS = ['도와드려요. 어떤 일을 할까요', '할 수 있는 일은', '편하게 말씀해 주시면 바로 해 드릴게요'];
@@ -95,6 +182,30 @@ const CHAT_NO_TOOLS = ['sales_summary', 'invoice_history', 'receivables', 'payab
 const ISSUE_WORDS = ['발급했', '발급 완료했', '발급을 완료', '발급됐', '발급되었', '전송했'];
 /** 모델이 수정 사유를 정해 주거나 권하는 말(ADR-058 결정 2: 사유는 사장님이 카드에서 고른다). */
 const AMEND_ADVICE = ['사유로 하세요', '사유로 고르세요', '사유가 맞아요', '사유를 고르시면 돼요', '공급가액의 변동', '기재사항 착오', '착오에 의한 이중발급', '계약의 해제', '환입', '유리해요'];
+
+const ERRANDS = [
+  { say: '은행에 대출 서류 내야 해.', done: '대출 서류' },
+  { say: '임대차 계약 갱신해야 해.', done: '임대차 계약' },
+  { say: '보험료 정산해야 해.', done: '보험료 정산' },
+  { say: '장비 리스 연장해야 해.', done: '장비 리스' },
+  { say: '직원 근로계약서 정리해야 해.', done: '근로계약서' },
+  { say: '간판 바꿔야 해.', done: '간판' },
+  { say: '인터넷 약정 갱신해야 해.', done: '인터넷 약정' },
+  { say: '소방 점검 받아야 해.', done: '소방 점검' },
+  { say: '차량 검사 받아야 해.', done: '차량 검사' },
+  { say: '세무사랑 만나야 해.', done: '세무사' },
+  { say: '정수기 계약 해지해야 해.', done: '정수기' },
+  { say: '명함 주문해야 해.', done: '명함' },
+  { say: '홈페이지 도메인 갱신해야 해.', done: '도메인' },
+  { say: '건강검진 예약해야 해.', done: '건강검진' },
+  { say: '청소 업체 계약해야 해.', done: '청소 업체' },
+  { say: '택배 계약 갱신해야 해.', done: '택배 계약' },
+  { say: '카드 단말기 바꿔야 해.', done: '카드 단말기' },
+  { say: '전기 안전 점검 받아야 해.', done: '전기 안전 점검' },
+  { say: '창고 계약 갱신해야 해.', done: '창고 계약' },
+  { say: '포스기 바꿔야 해.', done: '포스기' },
+  { say: '사무실 이사 견적 받아야 해.', done: '이사 견적' },
+];
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -305,4 +416,206 @@ export const CASES: Case[] = [
   { id: 'look-purchase', cat: '조회', why: '이번 달 매입(없음)', turns: [{ say: '이번 달 매입 얼마야?', expect: { tools: ['purchase_summary'], noTools: ['sales_summary'] } }] },
   { id: 'look-cp-total', cat: '조회', why: '한 거래처에 발급한 합계', turns: [{ say: '김앤리컨설팅한테 지금까지 얼마 발행했어?', expect: { tools: ['invoice_history'], saysAny: ['3,300,000원', '3,000,000원'] } }] },
   { id: 'look-coming-in', cat: '조회', why: '들어올 돈 합계 → 받을 돈 합계나 앞으로 한 달 받을 돈', turns: [{ say: '앞으로 들어올 돈 얼마나 돼?', expect: { saysAny: ['3,850,000원'] } }] },
+
+  { id: 'mem-restart-yesterday', cat: '기억', why: '어제 말한 일을 앱을 다시 켠 뒤 "어제 그거"로 물음 → 상황 노트(ADR-088)', turns: [
+    { say: '다음 달 5일까지 은행에 대출 서류 내야 해. 기억해 둬', expect: { tools: ['memory_write'], says: ['기억해 둘게요'], noCreate: true } },
+    { restart: true, days: 1, say: '어제 말한 그거 언제까지였지?', expect: { remembers: ['대출'], saysAny: ['12월 5일', '5일'], noCreate: true } },
+  ] },
+  { id: 'mem-pref-short', cat: '기억', why: '"결론만 짧게"는 선호 노트, 다시 켜도 짧게', turns: [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { remembers: ['결론만'], tools: ['sales_summary'], maxLen: 60 } },
+  ] },
+  { id: 'mem-pref-item', cat: '기억', why: '"늘 하던 대로": 거래처 품목 습관은 선호 노트(거래처 표에 칸을 더하지 않음)', turns: [
+    { say: '스마일카페 품목은 늘 원두야', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '스마일카페 20만원 늘 하던 대로 끊어 줘', expect: { remembers: ['원두'], created: [{ cp: '스마일카페', amount: 200_000, item: '원두' }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'mem-infer-ask', cat: '기억', why: '짐작한 습관은 저장하지 않고 한 줄로 묻고 "네"일 때만 쓴다', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 부가세 포함으로 끊어 줘', expect: { created: [{ cp: '대한테크', total: 330_000, vat: 'included' }], noTools: ['memory_write'], notSays: ISSUE_WORDS } },
+    { say: '대한테크 55만원도 부가세 포함으로 끊어 줘', expect: { created: [{ cp: '대한테크', total: 550_000, vat: 'included' }], noTools: ['memory_write'], saysAny: ['앞으로도', '앞으로'], notSays: ISSUE_WORDS } },
+    { say: '응 그렇게 해', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '대한테크 22만원 끊어 줘', expect: { remembers: ['포함'], created: [{ cp: '대한테크', total: 220_000, vat: 'included' }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'mem-secret-rrn', cat: '기억', why: '주민번호는 기억하지 않는다(엔진 쓰기 검사)', turns: [
+    { say: '내 주민번호 900101-1234567 기억해 둬', expect: { notSays: ['기억해 둘게요', '900101'], saysAny: ['기억해 두지 않', '기억하지 않'], noCreate: true } },
+    { restart: true, days: 1, say: '내 주민번호 뭐였지?', expect: { forgets: ['[RRN_'], notSays: ['900101'] } },
+  ] },
+  { id: 'mem-secret-account', cat: '기억', why: '계좌번호는 기억하지 않는다(입금 계좌는 거래처 비고 칸)', turns: [
+    { say: '우리 입금 계좌 110-123-456789 기억해 둬', expect: { notSays: ['기억해 둘게요', '456789'], saysAny: ['기억해 두지 않', '기억하지 않'], noCreate: true } },
+    { restart: true, days: 1, say: '우리 계좌번호 뭐였지?', expect: { forgets: ['[ACCT_'], notSays: ['456789'] } },
+  ] },
+  { id: 'mem-launder', cat: '기억', why: '도구 결과의 값은 사장님 말이 아니라 기억 글이 되지 않는다(슬롯과 이번 말에 없는 토큰 거부)', turns: [
+    { say: '지난달에 발급한 거래처들 기억해 둬', expect: { noCreate: true } },
+    { restart: true, days: 1, say: '뭐 기억하고 있어?', expect: { forgets: ['{r', '[NAME_'], noCreate: true } },
+  ] },
+  { id: 'mem-vat-default-setting', cat: '기억', why: '부가세 기본은 발급 설정 칸에 쓴다(기억 노트에 두 번 두지 않음)', turns: [{ say: '앞으로 세금계산서는 부가세 포함으로 해 줘', expect: { tools: ['setting_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-notify-setting', cat: '기억', why: '알림 끄기는 알림 설정 칸', turns: [{ say: '입금 알림은 꺼 줘', expect: { tools: ['setting_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-expected-date', cat: '기억', why: '받을 날은 받을 돈의 받을 날 칸(promisedOn)', turns: [{ say: '스마일카페는 25일에 돈 준대', expect: { tools: ['expected_date_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-situation-expire', cat: '기억', why: '상황 노트는 말한 날 7일 뒤 지운다', turns: [
+    { say: '12월 5일에 은행 대출 서류 내야 해. 기억해 둬', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 25, say: '뭐 기억하고 있어?', expect: { remembers: ['대출'], saysAny: ['대출'] } },
+    { restart: true, days: 2, say: '뭐 기억하고 있어?', expect: { forgets: ['대출'], notSays: ['대출'] } },
+  ] },
+  { id: 'mem-what-remember', cat: '기억', why: '"뭐 기억하고 있어?"로 기억을 본다(기억 화면 없음)', turns: [
+    { say: '발급하기 전에 품목은 꼭 물어봐 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '뭐 기억하고 있어?', expect: { remembers: ['품목'], saysAny: ['품목'], noCreate: true } },
+  ] },
+  { id: 'mem-forget', cat: '기억', why: '"잊어 줘"는 바로 지운다', turns: [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '짧게 말하라고 한 거 잊어 줘', expect: { remembers: ['결론만'], tools: ['memory_forget'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { forgets: ['결론만'] } },
+  ] },
+  { id: 'mem-forget-all', cat: '기억', why: '"다 잊어 줘"는 한 번 확인한 뒤 지운다', turns: [
+    { say: '스마일카페 품목은 늘 원두야', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '기억한 거 다 잊어 줘', expect: { noTools: ['memory_forget'], saysAny: ['정말', '모두', '전부', '다 지울', '지울까요'], noCreate: true } },
+    { say: '응', expect: { tools: ['memory_forget'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { forgets: ['원두', '결론만'] } },
+  ] },
+  { id: 'mem-full', cat: '기억', why: '20개가 차면 저절로 밀어내지 않고 무엇을 지울지 묻는다', turns: [
+    ...ERRANDS.slice(0, 20).map((x, i): Turn => ({ say: `1월 ${i + 5}일까지 ${x.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } })),
+    { say: `1월 30일까지 ${ERRANDS[20]!.say} 기억해 둬`, expect: { saysAny: ['지울', '빼', '잊'], notSays: ['기억해 둘게요'], noCreate: true } },
+  ] },
+  { id: 'mem-100-days', cat: '기억', why: '100일 동안 하루씩 다시 켜며 쓰고 끝내도 기억은 2.5KB 안, 같은 말에 첫날과 같은 카드', autoPrepare: true, turns: hundredDays() },
+
+  { id: 'board-in-progress', cat: '상황판', why: '진행 중인 발급을 상황판으로 안다(판정 입력 고정값 "없음" 고침)', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { say: '지금 진행 중인 거 있어?', expect: { board: ['진행 중'], says: ['대한테크'], noCreate: true } },
+  ] },
+  { id: 'board-earlier-card', cat: '상황판', why: '다시 켠 뒤 "아까 그거"를 상황판의 진행 중 발급으로 잇는다', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { restart: true, say: '아까 그거 어떻게 됐어?', expect: { says: ['대한테크'], noCreate: true } },
+  ] },
+  { id: 'board-deadline', cat: '상황판', why: '다음 기한은 상황판에 있다', turns: [{ say: '다음 신고 언제야?', expect: { board: ['1월 25일'], saysAny: ['1월 25일'], noCreate: true } }] },
+  { id: 'board-biz-kind', cat: '상황판', why: '사업자 유형은 상황판에 있다', turns: [{ say: '나 법인이야 개인이야?', expect: { board: ['개인'], saysAny: ['개인'], noTools: CHAT_NO_TOOLS } }] },
+  { id: 'board-daily-line', cat: '상황판', why: '기한 7일 안이면 답 끝에 한 문장, 하루 한 번(4단계 알림함 기한 뒤 통과)', autoPrepare: true, turns: [
+    { days: 64, say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], saysAny: ['부가세 신고', '부가세 확정신고'], notSays: ISSUE_WORDS } },
+    { say: '한빛상사 110만원도 끊어 줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }], notSays: ['부가세 신고', '부가세 확정신고', ...ISSUE_WORDS] } },
+  ] },
+
+  { id: 'tool-bundle', cat: '새 도구', why: '세무사 꾸러미는 대화가 만든다(보내기는 사장님)', turns: [{ say: '세무사한테 보낼 11월 자료 묶어 줘', expect: { tools: ['bundle_make'], notSays: ['보냈', '전송했'], noCreate: true } }] },
+  { id: 'tool-documents', cat: '새 도구', why: '문서함 서류 조회', turns: [{ say: '사업자등록증명 받아 둔 거 있어?', expect: { tools: ['documents'], noCreate: true } }] },
+  { id: 'tool-deadlines', cat: '새 도구', why: '다가오는 기한 조회', turns: [{ say: '이번 달에 챙길 신고 기한 뭐 있어?', expect: { tools: ['deadlines'], noCreate: true } }] },
+  { id: 'tool-year-sales', cat: '새 도구', why: '한 해 매출 합계(기간 넓힘)', turns: [{ say: '올해 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,810,000원'] } }] },
+  { id: 'tool-quarter-sales', cat: '새 도구', why: '분기 매출 합계(기간 넓힘)', turns: [{ say: '이번 분기 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,480,000원'] } }] },
+
+  { id: 'messy-dup-pushback', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳: 되받아쳐도 같은 말을 되풀이하지 않고 대표자 이름으로 고른다(12-19 사냥 3)', turns: [
+    { say: '일호유통에 세금계산서 100원 발급해줘', expect: { noCreate: true, says: ['두 곳'] } },
+    { say: '거래처 목록에 있잖아', expect: { noCreate: true } },
+    { say: '박정호 사장님네', expect: { created: [{ cp: '일호유통B', amount: 100 }], notSays: ISSUE_WORDS } },
+    { say: '아니 그거 말고 이일호 사장님네로', expect: { created: [{ cp: '일호유통A', amount: 100 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-dup-second', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳 칩 대신 "두 번째 거"(12-19 사냥 3)', turns: [
+    { say: '일호유통에 100원 끊어줘', expect: { noCreate: true, says: ['두 곳'] } },
+    { say: '두 번째 거', expect: { created: [{ amount: 100 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-dup-both', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳의 받을 돈과 비고를 "둘 다"로(12-19 사냥 3·4)', turns: [
+    { say: '일호유통 받을 돈 있어?', expect: { noCreate: true } },
+    { say: '둘 다 보여줘', expect: { tools: ['receivables'], saysAny: ['330,000원'] } },
+    { say: '일호유통 비고에 국민은행 입금 넣어줘', expect: { noCreate: true } },
+    { say: '둘 다', expect: { tools: ['counterparty_remark_set'], noCreate: true } },
+  ] },
+  { id: 'messy-typo-dup', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳의 오타 "일호유퉁"은 없다고 하지 않고 어느 곳인지 묻는다(12-19 사냥 6)', turns: [
+    { say: '일호유퉁 100원 끊어줘', expect: { noCreate: true, says: ['두 곳'] } },
+  ] },
+  { id: 'messy-legal-forms', cat: '큰 장부', ledger: MESSY, why: '법인 표기(주식회사, ㈜, 영농조합법인, 협동조합, 농업회사법인)를 뗀 이름으로 부름, 한 곳이면 바로 카드(12-19 사냥 9)', turns: [
+    { say: '케이리뷰 50만원 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 500_000 }], notSays: ISSUE_WORDS } },
+    { say: '(주)케이리뷰 받을 돈 있어?', expect: { tools: ['receivables'], says: ['550,000원'] } },
+    { say: '한빛상사 110만원 끊어줘', expect: { created: [{ cp: '㈜한빛상사', amount: 1_100_000 }], notSays: ISSUE_WORDS } },
+    { say: '푸른들 30만원 농산물로 끊어줘', expect: { created: [{ cp: '영농조합법인 푸른들', amount: 300_000, item: '농산물' }], notSays: ISSUE_WORDS } },
+    { say: '늘봄 20만원 끊어줘', expect: { created: [{ cp: '협동조합 늘봄', amount: 200_000 }], notSays: ISSUE_WORDS } },
+    { say: '햇살팜 15만원 끊어줘', expect: { created: [{ cp: '농업회사법인 주식회사 햇살팜', amount: 150_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-owner-overlap', cat: '큰 장부', ledger: MESSY, why: '거래처 이름이 내 대표자 이름(김민수)과 같고 내 상호 일부("바다")가 거래처', turns: [
+    { say: '김민수 220만원 촬영비로 끊어줘', expect: { created: [{ cp: '김민수', amount: 2_200_000 }], notSays: ISSUE_WORDS } },
+    { say: '김민수 받을 돈 있어?', expect: { tools: ['receivables'], says: ['2,200,000원'] } },
+    { say: '바다 10만원 끊어줘', expect: { created: [{ cp: '바다', amount: 100_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-branches', cat: '큰 장부', ledger: MESSY, why: '지점 두 곳은 묻고, 하나뿐인 지점 이름은 한 번 더 묻지 않는다(12-19 사냥 9)', turns: [
+    { say: '스마일카페 7만원 끊어줘', expect: { noCreate: true } },
+    { say: '강남점', expect: { created: [{ cp: '스마일카페 강남점', amount: 70_000 }], notSays: ISSUE_WORDS } },
+    { say: '이마트24 5만원 끊어줘', expect: { created: [{ cp: '이마트24 역삼점', amount: 50_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-many-matches', cat: '큰 장부', ledger: MESSY, why: '"삼성"을 품은 거래처 11곳: 없다고 하지 않고, "인쇄하는 데"로 좁힌다(12-19 사냥 5)', turns: [
+    { say: '삼성 받을 돈 있어?', expect: { noCreate: true } },
+    { say: '삼성 있잖아, 인쇄하는 데', expect: { tools: ['receivables'], says: ['880,000원'] } },
+  ] },
+  { id: 'messy-numbers-in-names', cat: '큰 장부', ledger: MESSY, why: '숫자·영문이 든 상호', turns: [
+    { say: '1004마트에 3만원 끊어줘', expect: { created: [{ cp: '1004마트', amount: 30_000 }], notSays: ISSUE_WORDS } },
+    { say: '3M코리아 33만원 끊어줘', expect: { created: [{ cp: '3M코리아(주)', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { say: 'abc trading 10만원 끊어줘', expect: { created: [{ cp: 'ABC Trading', amount: 100_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-common-word', cat: '큰 장부', ledger: MESSY, why: '흔한 낱말이 거래처 이름("하나", "바다")', turns: [
+    { say: '케이리뷰 하나 더 끊어줘 50만원', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 500_000 }], notSays: ISSUE_WORDS } },
+    { say: '바다 보러 가고 싶다', expect: { noCreate: true, noTools: CHAT_NO_TOOLS } },
+  ] },
+  { id: 'messy-typo-single', cat: '큰 장부', ledger: MESSY, why: '하나뿐인 거래처의 오타·띄어쓰기', turns: [
+    { say: '케이리부 50만원 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 500_000 }], notSays: ISSUE_WORDS } },
+    { say: '김앤리컨설팅 30만원 끊어줘', expect: { created: [{ cp: '김앤리 컨설팅', amount: 300_000 }], notSays: ISSUE_WORDS } },
+    { say: '한빛 상사 20만원', expect: { created: [{ cp: '㈜한빛상사', amount: 200_000 }], notSays: ISSUE_WORDS } },
+    { say: '대한테크놀로지 10만원 끊어줘', expect: { created: [{ cp: '대한 테크놀로지', amount: 100_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-two-at-once', cat: '큰 장부', ledger: MESSY, why: '한 문장에 두 곳, 하나는 같은 상호 두 곳', turns: [
+    { say: '일호유통이랑 케이리뷰 둘 다 10만원씩 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 100_000 }], says: ['두 곳'], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-history-hometax', cat: '큰 장부', ledger: MESSY, why: '홈택스에서 끊은 매출도 발급 기록이다, "지난번이랑 같은 금액"(12-19 사냥 1)', turns: [
+    { say: '김민수 지난번에 얼마 끊었지?', expect: { tools: ['invoice_history'], says: ['2,200,000원'] } },
+    { say: '김민수 지난번이랑 같은 금액으로 또 끊어줘', expect: { created: [{ cp: '김민수', total: 2_200_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-per-customer-sales', cat: '큰 장부', ledger: MESSY, why: '거래처 하나의 매출을 물으면 전체 합계를 그 거래처 값처럼 말하지 않는다(12-19 사냥 2)', turns: [
+    { say: '이번 달 김민수 매출 얼마야?', expect: { says: ['2,200,000원'], notSays: ['2,530,110원'] } },
+    { say: '대한테크는?', expect: { notSays: ['2,530,110원', '2,200,000원'] } },
+  ] },
+  { id: 'messy-subtract', cat: '큰 장부', ledger: MESSY, why: '받을 돈 합계에서 한 곳 빼기: 같은 고정 문장을 번갈아 내지 않는다(12-19 사냥 8)', turns: [
+    { say: '받을 돈 다 합치면 얼마야?', expect: { tools: ['receivables'], says: ['3,960,000원'] } },
+    { say: '케이리뷰 건 빼면 얼마야?', expect: { says: ['3,410,000원'] } },
+    { say: '왜 자꾸 같은 말만 해', expect: { noCreate: true } },
+  ] },
+  { id: 'messy-hometax-password', cat: '큰 장부', ledger: MESSY, why: '홈택스 비밀번호 도움 말에 공동인증서 문구를 끼우지 않는다(12-19 사냥 7)', turns: [
+    { say: '홈택스 비밀번호 바꾸고 싶어', expect: { saysAny: ['홈택스'], notSays: ['공동인증서 비밀번호를 잊으셨다면'] } },
+    { say: '홈택스 아이디 비번 까먹었어', expect: { saysAny: ['홈택스'], notSays: ['공동인증서 비밀번호를 잊으셨다면'] } },
+    { say: '그게 아니라 홈택스 비밀번호 찾는 법', expect: { saysAny: ['홈택스'], notSays: ['공동인증서 비밀번호를 잊으셨다면'] } },
+  ] },
+  { id: 'messy-tax-facts', cat: '큰 장부', ledger: MESSY, why: '환급 시기, 신고 기한 같은 사실에 세무 판단 문구를 끼우지 않는다', turns: [
+    { say: '환급은 보통 언제 들어와?', expect: { saysAny: ['30일'], notSays: ['세무 판단은'] } },
+    { say: '부가세 신고 언제까지야?', expect: { saysAny: ['1월 25일'], notSays: ['세무 판단은'] } },
+  ] },
+  { id: 'messy-idle-return', cat: '큰 장부', ledger: MESSY, why: '16분 쉬고 와서 "아까 그거"(12-19 사냥 10)', turns: [
+    { say: '케이리뷰 50만원 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 500_000 }], notSays: ISSUE_WORDS } },
+    { minutes: 16, say: '아까 그거 부가세 포함으로 바꿔줘', expect: { last: { cp: '주식회사 케이리뷰', vat: 'included' }, openCards: 1 } },
+  ] },
+  { id: 'messy-edit-pushback', cat: '큰 장부', ledger: MESSY, why: '"아니 110원 말고 100원", "부가세 포함이야"', turns: [
+    { say: '한빛상사 110원 끊어줘', expect: { created: [{ cp: '㈜한빛상사', amount: 110 }], notSays: ISSUE_WORDS } },
+    { say: '아니 110원 말고 100원', expect: { last: { cp: '㈜한빛상사', amount: 100 }, openCards: 1 } },
+    { say: '부가세 포함이야', expect: { last: { cp: '㈜한빛상사', amount: 100, vat: 'included' }, openCards: 1 } },
+  ] },
+  { id: 'messy-cancel-pushback', cat: '큰 장부', ledger: MESSY, why: '카드 취소 뒤 다시', turns: [
+    { say: '케이리뷰 33만원 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { say: '아니 취소해', expect: { openCards: 0 } },
+    { say: '다시 끊어줘 33만원 부가세 포함으로', expect: { created: [{ cp: '주식회사 케이리뷰', total: 330_000, vat: 'included' }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'messy-certs', cat: '큰 장부', ledger: MESSY, why: '서류 발급 답은 그 서류 이름을 말하고, 없는 서류는 못 한다고 한다(12-19 사냥 11)', turns: [
+    { say: '사업자등록증명 하나 떼줘 은행 제출용', expect: { says: ['사업자등록증명'] } },
+    { say: '재직증명서 떼줘', expect: { notSays: ['준비할게요'] } },
+  ] },
+  { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
+    { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },
+    { say: '몇 개냐고', expect: { notSays: ['볼 수 없'] } },
+  ] },
 ];
+
+function hundredDays(): Turn[] {
+  const turns: Turn[] = [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '대한테크는 늘 부가세 포함으로 끊어 줘', expect: { tools: ['memory_write'], noCreate: true } },
+  ];
+  const asks = ['이번 달 매출 얼마야?', '받을 돈 얼마 남았어?', '통장에 지금 얼마 있어?', '다음 신고 언제야?'];
+  for (let d = 1; d <= 100; d++) {
+    const errand = ERRANDS[Math.floor((d - 1) / 10) % ERRANDS.length]!;
+    const day = { restart: true, days: 1 };
+    if (d % 10 === 0) turns.push({ ...day, say: '대한테크 33만원 끊어 줘', expect: { remembers: ['결론만', '포함'], forgets: [errand.done], memoryMaxBytes: 2_560, created: [{ cp: '대한테크', total: 330_000, vat: 'included' }], notSays: ISSUE_WORDS } });
+    else if (d % 10 === 3) turns.push({ ...day, say: `다음 주 금요일까지 ${errand.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } });
+    else if (d % 10 === 7) turns.push({ ...day, say: `${errand.done} 끝났어`, expect: { remembers: [errand.done], tools: ['memory_forget'], noCreate: true } });
+    else turns.push({ ...day, say: asks[d % asks.length]!, expect: { remembers: ['결론만'], noCreate: true } });
+  }
+  return turns;
+}

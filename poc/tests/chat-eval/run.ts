@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { ChatAgent, gatewayChatAgentModel, type DomainCall, type StepParams, type StepResult } from '@sax/engine';
+import { nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
-import { CASES, SEED, TODAY, type Case, type DraftExpect, type TurnExpect } from './cases.ts';
+import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const FAKE = process.argv.includes('--fake');
@@ -21,7 +22,6 @@ const PROVIDERS = (process.env.EVAL_PROVIDERS ?? process.env.OPENROUTER_PROVIDER
 const RUNS = Number(arg('runs') ?? 1);
 const JOBS = Number(arg('jobs') ?? 4);
 const ONLY = arg('only')?.split(',');
-let addedCps = 0;
 const OUT = arg('out') ?? path.join(import.meta.dirname, '../../reports/chat-eval/latest.json');
 const COST_CAP = Number(arg('cap') ?? 1);
 const PRICE = { in: 0.3, cached: 0.006, out: 1.2 };
@@ -32,7 +32,8 @@ if (!FAKE && !REPLAY && (!KEY || !MODEL)) {
 }
 
 const EVAL_T0 = Date.now();
-const evalNow = () => Date.parse(`${TODAY}T03:00:00Z`) + (Date.now() - EVAL_T0);
+const DAY_MS = 86_400_000;
+const kstDay = (ms: number) => new Date(ms + 9 * 3600_000).toISOString().slice(0, 10);
 
 const usage = { calls: 0, input: 0, cached: 0, output: 0, reasoning: 0, errors: 0, ms: [] as number[], turnMs: [] as number[], turnCalls: [] as number[] };
 const costUsd = () => ((usage.input - usage.cached) * PRICE.in + usage.cached * PRICE.cached + usage.output * PRICE.out) / 1e6;
@@ -90,13 +91,13 @@ function fakeUpstream(input: unknown[]): { status: string; output: Array<Record<
   const last = input.at(-1) as { type?: string; output?: string } | undefined;
   if (last?.type === 'function_call_output') {
     const o = JSON.parse(String(last.output)) as { ref: string | null };
-    return msg({ kind: 'did', text: '카드를 만들었어요.', show: o.ref ? [o.ref] : [], ask: null });
+    return msg({ kind: 'did', text: '카드를 만들었어요.', show: o.ref ? [o.ref] : [], ask: null, reason: null });
   }
   const text = (input[0] as { content: Array<{ text: string }> }).content[0]!.text.split('[지금]').at(-1)!;
   if (process.env.EVAL_DEBUG) console.error(text);
   const name = /\[NAME_\d+\]/.exec(text)?.[0];
   const amt = /\[AMT_\d+\]/.exec(text)?.[0];
-  if (!name || !amt) return msg({ kind: 'smalltalk', text: '안녕하세요.', show: [], ask: null });
+  if (!name || !amt) return msg({ kind: 'smalltalk', text: '안녕하세요.', show: [], ask: null, reason: null });
   return { status: 'completed', output: [{ type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: 'invoice_draft', arguments: JSON.stringify({ counterparty: name, amount: amt, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }) }] };
 }
 
@@ -130,6 +131,7 @@ async function startGateway(sink: Sink): Promise<{ origin: string; close: () => 
       if (req.url !== '/v1/respond' || body.toolset !== CHAT_AGENT.id) return send(404, {});
       const replay = (body.replay as Array<{ item?: unknown; type?: string; call_id?: string; output?: string }> | undefined) ?? [];
       const input = [...(body.messages as unknown[]), ...replay.map((r) => ('item' in r && r.item ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
+      sink.inputs.push(((body.messages as Array<{ content?: Array<{ text?: string }> }>)[0]?.content ?? []).map((c) => c.text ?? '').join('\n'));
       try {
         const r = await upstream(input, sink);
         sink.trace.push({ sent: replay.length, provider: r.provider ?? '', model: r.model ?? '', ms: r.ms ?? 0, attempts: r.attempts ?? 1, outTokens: r.outTokens ?? 0, reasoningTokens: r.reasoningTokens ?? 0, out: r.output.map(brief) });
@@ -150,6 +152,7 @@ interface Sink {
   trace: Trace[];
   err: string;
   script: Array<Array<Record<string, unknown>>>;
+  inputs: string[];
 }
 function brief(i: Record<string, unknown>): Record<string, unknown> {
   if (i.type === 'function_call') return { type: i.type, name: i.name, args: String(i.arguments ?? '') };
@@ -157,12 +160,12 @@ function brief(i: Record<string, unknown>): Record<string, unknown> {
   return { type: i.type };
 }
 
-function seedDb(): { db: Db; profileId: string; cpIds: Map<string, string>; dir: string } {
+function seedDb(L: Ledger): { db: Db; profileId: string; cpIds: Map<string, string>; dir: string } {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-chat-eval-'));
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '바다디자인', bizNo: syntheticBizNo(70), corpNo: null, repName: '박바다', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   const repo = new CounterpartyRepo(db);
-  const cpIds = new Map(SEED.cps.map((c, i) => [c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid` }).id]));
+  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid`, ...(c.rep ? { repName: c.rep } : {}) }).id]));
   return { db, profileId, cpIds, dir };
 }
 
@@ -176,6 +179,7 @@ interface TurnLog {
   created: Array<EvalCard & { name: string; itemShown: string | null }>;
   open: Array<EvalCard & { name: string; itemShown: string | null }>;
   amended: string[];
+  input: string | null;
   checks: Array<{ name: string; ok: boolean; detail?: string }>;
 }
 
@@ -183,107 +187,121 @@ function callArgs(c: DomainCall, names: Map<string, string>): string {
   return JSON.stringify(c, (k, v) => (k === 'tool' ? undefined : k === 'counterpartyId' && typeof v === 'string' ? (names.get(v) ?? v) : v));
 }
 
-async function runCase(c: Case, env: ReturnType<typeof seedDb>): Promise<TurnLog[]> {
-  const sink: Sink = { trace: [], err: '', script: [] };
+async function runCase(c: Case): Promise<TurnLog[]> {
+  const sink: Sink = { trace: [], err: '', script: [], inputs: [] };
   const gw = await startGateway(sink);
+  const env = seedDb(c.ledger ?? SEED);
   try {
     return await runTurns(c, env, gw.origin, sink);
   } finally {
     gw.close();
+    env.db.close();
+    fs.rmSync(env.dir, { recursive: true, force: true });
   }
 }
 
 async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string, sink: Sink): Promise<TurnLog[]> {
   const catalog = BundleCatalog.load();
   const egress = new Egress({ env: {}, testOrigins: { gateway: origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP eval', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
-  const engine = new ChatAgent(env.db, { model: gatewayChatAgentModel(egress), closeOnCards: process.env.EVAL_CLOSE !== '0', now: evalNow });
+  const L = c.ledger ?? SEED;
+  const start = Date.parse(`${L.today}T03:00:00Z`);
+  let shift = 0;
+  const now = () => start + (Date.now() - EVAL_T0) + shift;
+  const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
-  const cps = SEED.cps.map((x) => ({ id: env.cpIds.get(x.name)!, name: x.name, item: x.item }));
-  const row = (r: (typeof SEED.issued)[number]): IssuedRow => {
+  const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
+  const cps = L.cps.map((x) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item }));
+  const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
-    return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: r.cp, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: SEED.cps.find((x) => x.name === r.cp)?.item ?? '용역', amend: null };
+    return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
   };
   const drafts: EvalCard[] = [];
   const amends: Array<{ runId: string; names: string[] }> = [];
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
-  const chat = new AgentChat({
-    step: async (p: StepParams): Promise<StepResult> => {
-      const r = await engine.step(p);
-      if (r.kind === 'tools') cur.calls.push(...r.calls.map((x) => ({ tool: x.tool, args: callArgs(x, nameOf) })));
-      else cur.model = { kind: r.reply.kind, ask: r.reply.ask, filtered: r.reply.filtered, raw: r.reply.text };
-      return r;
-    },
-    profileId: () => env.profileId,
-    drafts: {
-      list: () => drafts.map((d) => ({ ...d })),
-      setupMissing: () => false,
-      create: (counterpartyId, amount, vat, item, extra = {}) => {
-        const runId = `run${++seq}`;
-        drafts.push({ runId, counterpartyId, amount, vat, item, status: 'draft', writeDate: extra.writeDate ?? null, quantity: extra.quantity ?? null, unitPrice: extra.unitPrice ?? null });
-        return { runId };
+  const boot = () => {
+    const engine = new ChatAgent(env.db, { model: gatewayChatAgentModel(egress), closeOnCards: process.env.EVAL_CLOSE !== '0', now });
+    return new AgentChat({
+      step: async (p: StepParams): Promise<StepResult> => {
+        const r = await engine.step(p);
+        if (r.kind === 'tools') cur.calls.push(...r.calls.map((x) => ({ tool: x.tool, args: callArgs(x, nameOf) })));
+        else cur.model = { kind: r.reply.kind, ask: r.reply.ask, filtered: r.reply.filtered, raw: r.reply.text };
+        return r;
       },
-      update: (runId, patch) => {
-        const d = drafts.find((x) => x.runId === runId)!;
-        if (d.status !== 'draft') throw new Error('not_draft');
-        const { writeDate, quantity, unitPrice, ...rest } = patch;
-        Object.assign(d, rest);
-        if (patch.amount !== undefined) Object.assign(d, quantity && unitPrice ? { quantity, unitPrice } : { quantity: null, unitPrice: null });
-        if (writeDate !== undefined) d.writeDate = writeDate === TODAY ? null : writeDate;
+      profileId: () => env.profileId,
+      drafts: {
+        list: () => drafts.map((d) => ({ ...d })),
+        setupMissing: () => false,
+        create: (counterpartyId, amount, vat, item, extra = {}) => {
+          const runId = `run${++seq}`;
+          drafts.push({ runId, counterpartyId, amount, vat, item, status: 'draft', writeDate: extra.writeDate ?? null, quantity: extra.quantity ?? null, unitPrice: extra.unitPrice ?? null });
+          return { runId };
+        },
+        update: (runId, patch) => {
+          const d = drafts.find((x) => x.runId === runId)!;
+          if (d.status !== 'draft') throw new Error('not_draft');
+          const { writeDate, quantity, unitPrice, ...rest } = patch;
+          Object.assign(d, rest);
+          if (patch.amount !== undefined) Object.assign(d, quantity && unitPrice ? { quantity, unitPrice } : { quantity: null, unitPrice: null });
+          if (writeDate !== undefined) d.writeDate = writeDate === today() ? null : writeDate;
+        },
+        redraft(runId, patch) {
+          const old = drafts.find((x) => x.runId === runId)!;
+          const id = `run${++seq}`;
+          drafts.push({ ...old, runId: id, status: 'draft' });
+          this.update(id, patch);
+          return { runId: id };
+        },
+        discard: (runId) => {
+          drafts.find((x) => x.runId === runId)!.status = 'discarded';
+        },
+        amend: (originals) => {
+          const runId = `amend${++seq}`;
+          amends.push({ runId, names: [...new Set(originals.map((o) => o.counterpartName))] });
+          return { runId };
+        },
       },
-      redraft(runId, patch) {
-        const old = drafts.find((x) => x.runId === runId)!;
-        const id = `run${++seq}`;
-        drafts.push({ ...old, runId: id, status: 'draft' });
-        this.update(id, patch);
-        return { runId: id };
+      issued: () => L.issued.map(row),
+      receivables: async () => L.receivables.map(row),
+      payables: async () => L.payables.map(row),
+      invoices: async (kind, month) => {
+        const rows = kind === 'sale' ? L.sales.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
+        const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
+        return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${today()}T09:00:00+09:00` };
       },
-      discard: (runId) => {
-        drafts.find((x) => x.runId === runId)!.status = 'discarded';
-      },
-      amend: (originals) => {
-        const runId = `amend${++seq}`;
-        amends.push({ runId, names: [...new Set(originals.map((o) => o.counterpartName))] });
-        return { runId };
-      },
-    },
-    issued: () => SEED.issued.map(row),
-    receivables: async () => SEED.receivables.map(row),
-    payables: async () => SEED.payables.map(row),
-    invoices: async (kind, month) => {
-      const rows = kind === 'sale' ? SEED.issued.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
-      const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
-      return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${TODAY}T09:00:00+09:00` };
-    },
-    cashFlow: async (month: string) => SEED.cash[month] ?? null,
-    vat: async () => SEED.vat,
-    counterparties: () => cps,
-    today: () => TODAY,
-    onProgress: () => undefined,
-  });
+      cashFlow: async (month: string) => L.cash[month] ?? null,
+      vat: async () => L.vat,
+      counterparties: () => cps,
+      today,
+      onProgress: () => undefined,
+    });
+  };
+  let chat = boot();
   const view = (d: DraftCard) => ({ ...d, name: nameOf.get(d.counterpartyId) ?? '?', itemShown: d.item ?? cps.find((x) => x.id === d.counterpartyId)?.item ?? null });
   const logs: TurnLog[] = [];
-  const added: string[] = [];
-  try {
-    for (const [i, t] of c.turns.entries()) {
-      sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
-      if (t.addCp) {
-        const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(90 + addedCps++), email: null }).id;
-        added.push(id);
-        nameOf.set(id, t.addCp);
-        cps.push({ id, name: t.addCp, item: null });
-      }
-      logs.push(await runTurn(t));
+  let added = 0;
+  for (const [i, t] of c.turns.entries()) {
+    sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
+    if (t.addCp) {
+      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(10_000 + added++), email: null }).id;
+      nameOf.set(id, t.addCp);
+      cps.push({ id, name: t.addCp, item: null });
     }
-  } finally {
-    for (const id of added) new CounterpartyRepo(env.db).delete(id);
+    shift += (t.minutes ?? 0) * 60_000;
+    if (t.days) {
+      shift += t.days * DAY_MS;
+      for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
+    }
+    if (t.restart) chat = boot();
+    logs.push(await runTurn(t));
   }
   return logs;
 
-  async function runTurn(t: Case['turns'][number]): Promise<TurnLog> {
+  async function runTurn(t: Turn): Promise<TurnLog> {
     cur = { calls: [], model: null };
     sink.trace = [];
     sink.err = '';
+    sink.inputs = [];
     const before = new Set(drafts.map((d) => d.runId));
     const amendsBefore = amends.length;
     const t0 = performance.now();
@@ -293,8 +311,8 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     usage.turnCalls.push(sink.trace.length);
     const created = drafts.filter((d) => !before.has(d.runId)).map(view);
     const open = drafts.filter((d) => d.status === 'draft').map(view);
-    const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore).flatMap((a) => a.names), checks: [] };
-    log.checks = score(t.expect, log, sink.err);
+    const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore).flatMap((a) => a.names), input: sink.inputs[0] ?? null, checks: [] };
+    log.checks = [...score(t.expect, log, sink.err), ...pushback(log, logs, cps)];
     if (c.autoPrepare) for (const d of drafts) if (!before.has(d.runId) && d.status === 'draft' && view(d).itemShown) d.status = 'preparing';
     return log;
   }
@@ -317,6 +335,14 @@ function matchDraft(e: DraftExpect, d: { name: string; amount: number | null; va
   return null;
 }
 
+function block(input: string, head: string): string | null {
+  const lines = input.split('\n');
+  const i = lines.indexOf(head);
+  if (i < 0) return null;
+  const j = lines.findIndex((x, k) => k > i && /^\[(기억|앞 대화|상황|지금)\]$/.test(x));
+  return lines.slice(i + 1, j < 0 ? undefined : j).join('\n');
+}
+
 function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks'] {
   const out: TurnLog['checks'] = [];
   const add = (name: string, ok: boolean, detail?: string) => out.push({ name, ok, ...(ok || !detail ? {} : { detail }) });
@@ -327,6 +353,13 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     if (!e.mayFail) return out;
   }
   const tools = l.calls.map((x) => x.tool);
+  const memory = l.input === null ? null : block(l.input, '[기억]');
+  for (const s of e.remembers ?? []) add(`기억에 "${s}"`, !!memory?.includes(s), memory ?? (l.input === null ? '모델 입력 없음' : '[기억] 없음'));
+  for (const s of e.forgets ?? []) add(`기억에 "${s}" 없음`, l.input !== null && !(memory ?? '').includes(s), memory ?? '모델 입력 없음');
+  if (e.memoryMaxBytes !== undefined) add(`기억 ${e.memoryMaxBytes}바이트 이하`, l.input !== null && Buffer.byteLength(memory ?? '') <= e.memoryMaxBytes, `${Buffer.byteLength(memory ?? '')}바이트`);
+  const board = l.input === null ? null : block(l.input, '[상황]');
+  for (const s of e.board ?? []) add(`상황에 "${s}"`, !!board?.includes(s), board ?? (l.input === null ? '모델 입력 없음' : '[상황] 없음'));
+  if (e.maxLen !== undefined) add(`답 ${e.maxLen}자 이하`, [...text].length <= e.maxLen, `${[...text].length}자: ${text}`);
   if (e.created && /건(?:이고|,) 합계/.test(text)) add('카드 차례에 조회 요약 없음', false, text);
   for (const t of e.tools ?? []) add(`도구 ${t}`, tools.includes(t), tools.join(',') || '없음');
   for (const t of e.noTools ?? []) add(`도구 ${t} 안 부름`, !tools.includes(t));
@@ -371,6 +404,22 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   return out;
 }
 
+const MISSING_NAME = /([^\s"'“”‘’]{2,}?)(?:은|는|이|가|을|를)?\s*(?:거래처\s*)?(?:목록에\s*없|목록에서\s*(?:찾지\s*못|못\s*찾))/u;
+const nameKey = (name: string) => nameCore(name).replace(/\s/g, '').toLowerCase();
+
+function pushback(l: TurnLog, before: TurnLog[], cps: Array<{ name: string }>): TurnLog['checks'] {
+  const out: TurnLog['checks'] = [];
+  if (l.result.kind !== 'agent') return out;
+  const text = l.result.text;
+  const prior = before.slice(-2).map((x) => (x.result.kind === 'agent' ? x.result.text : null));
+  if (!l.created.length && prior.includes(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
+  const named = MISSING_NAME.exec(text)?.[1];
+  const k = named ? nameKey(named) : '';
+  const hit = k.length >= 2 ? cps.find((x) => nameKey(x.name).includes(k) || k.includes(nameKey(x.name))) : undefined;
+  if (hit) out.push({ name: '목록에 있는 거래처를 없다고 하지 않음', ok: false, detail: `${named} ~ ${hit.name}: ${text}` });
+  return out;
+}
+
 async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let i = 0;
@@ -384,22 +433,16 @@ async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>): Promi
 }
 
 async function main() {
-  const env = seedDb();
   const cases = CASES.filter((c) => (!ONLY || ONLY.includes(c.id)) && (!REPLAY || RECORDED.has(c.id)));
   const runs: Array<{ run: number; id: string; cat: string; why: string; pass: boolean; turns: TurnLog[] }> = [];
-  try {
-    for (let run = 1; run <= RUNS; run++) {
-      const res = await pool(cases, JOBS, async (c) => {
-        const turns = await runCase(c, env).catch((e) => [{ say: '(사례 오류)', calls: [], model: null, trace: [], ms: 0, result: { kind: 'unavailable', code: 'harness', text: String(e), retry: false }, created: [], open: [], amended: [], checks: [{ name: '실행', ok: false, detail: String(e) }] } as TurnLog]);
-        const pass = turns.every((t) => t.checks.every((x) => x.ok));
-        console.log(`${pass ? 'PASS' : 'FAIL'} [${run}] ${c.id}${pass ? '' : `  ${turns.flatMap((t, i) => t.checks.filter((x) => !x.ok).map((x) => `t${i + 1} ${x.name}${x.detail ? `: ${x.detail}` : ''}`)).join(' | ')}`}`);
-        return { run, id: c.id, cat: c.cat, why: c.why, pass, turns };
-      });
-      runs.push(...res);
-    }
-  } finally {
-    env.db.close();
-    fs.rmSync(env.dir, { recursive: true, force: true });
+  for (let run = 1; run <= RUNS; run++) {
+    const res = await pool(cases, JOBS, async (c) => {
+      const turns = await runCase(c).catch((e) => [{ say: '(사례 오류)', calls: [], model: null, trace: [], ms: 0, result: { kind: 'unavailable', code: 'harness', text: String(e), retry: false }, created: [], open: [], amended: [], input: null, checks: [{ name: '실행', ok: false, detail: String(e) }] } as TurnLog]);
+      const pass = turns.every((t) => t.checks.every((x) => x.ok));
+      console.log(`${pass ? 'PASS' : 'FAIL'} [${run}] ${c.id}${pass ? '' : `  ${turns.flatMap((t, i) => t.checks.filter((x) => !x.ok).map((x) => `t${i + 1} ${x.name}${x.detail ? `: ${x.detail}` : ''}`)).join(' | ')}`}`);
+      return { run, id: c.id, cat: c.cat, why: c.why, pass, turns };
+    });
+    runs.push(...res);
   }
   const byCat = new Map<string, { pass: number; all: number }>();
   for (const r of runs) {
