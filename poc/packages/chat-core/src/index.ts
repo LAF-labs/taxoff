@@ -2,6 +2,7 @@ export * from './features.ts';
 export * from './tables.ts';
 export * from './draft-extra.ts';
 export * from './rules.ts';
+export * from './names.ts';
 export * from './reply-check.ts';
 export * from './fill.ts';
 export * from './ledger.ts';

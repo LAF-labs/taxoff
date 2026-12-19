@@ -29,10 +29,10 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, gluedName, parseKrw, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
-import { registerLedgerRecords } from './ledger-records.ts';
+import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
 import { Judge } from './l0/judge.ts';
 
 /** 한 사용자 턴의 마스킹 입력 상한(바이트). 대화록이 붙어 chat_reply(2048)보다 크다. 넘으면 오래된 턴부터 버린다. */
@@ -246,6 +246,8 @@ export interface AgentReply {
 export type ShownReply = AgentReply & {
   values: Record<string, string>;
   unknownName: string | null;
+  /** 거래처를 하나로 못 정해 되물을 때 고르게 띄울 거래처 ID들(같은 상호 여러 곳, 말한 이름을 품은 상호) */
+  choices?: string[];
 };
 export type StepResult = { kind: 'tools'; calls: Array<{ callId: string } & DomainCall> } | { kind: 'reply'; reply: ShownReply };
 
@@ -409,6 +411,7 @@ interface Turn {
   ledgerAsked: boolean;
   rechecked?: true;
   unknownName?: string;
+  choices?: { choices: string[]; text: string };
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -716,6 +719,8 @@ export class ChatAgent {
         calls.push({ callId, ...one.p });
       }
       if (calls.length) return { kind: 'tools', calls };
+      const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty');
+      if (unresolved && turn.choices) return this.finish(s, { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' });
       const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
       this.answer(s, turn);
       if (badBizNo) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_BAD_BIZNO_TEXT, show: [], ask: 'counterparty', filtered: 'closed' });
@@ -839,13 +844,11 @@ export class ChatAgent {
 
   private parseCall(s: Session, turn: Turn, c: ToolCall): Parsed {
     const a = c.arguments as Record<string, unknown>;
+    const recs = ledgerRecords(this.db);
     const cp = (v: unknown): string | null => {
-      if (typeof v !== 'string') return null;
-      if (/^\[NAME_\d+\]$/.test(v.trim()) && !turn.message.includes(v.trim())) return null;
-      if (gluedName(turn.user, v.trim(), /\s/.test(s.red.map.valueOf(v.trim()) ?? ''))) return null;
-      const r = detokenize({ counterparty: v.trim() }, s.red.map, { recordFields: ['counterparty'] });
-      const id = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
-      return id.startsWith('cp:') ? id.slice(3) : null;
+      const p = pickCounterparty(s.red, turn, v, recs);
+      if (p && 'choices' in p) turn.choices ??= p;
+      return p && 'id' in p ? p.id : null;
     };
     const unknown = (v: unknown): ToolOutput => {
       turn.unknownName ??= typedName(s, turn, v) ?? undefined;
@@ -1010,10 +1013,13 @@ export class ChatAgent {
   private finish(s: Session, said: AgentReply): StepResult {
     const r = withRemarkChanges(s.turn!, said);
     const unknownName = r.filtered && r.filtered !== 'slot' ? null : (s.turn!.unknownName ?? null);
-    this.record(s, { user: s.turn!.user, agent: { text: r.text, show: r.show } });
+    const choices = r.ask === 'counterparty' ? s.turn!.choices?.choices : undefined;
+    const book = new CounterpartyRepo(this.db);
+    const note = choices ? choicesNote(s.red, choices.flatMap((id) => book.get(id) ?? [])) : '';
+    this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show } });
     s.asked = r.ask ?? null;
     s.turn = null;
-    return { kind: 'reply', reply: { ...r, values: r.filtered && r.filtered !== 'closed' ? {} : this.values(s, r.text), unknownName } };
+    return { kind: 'reply', reply: { ...r, values: r.filtered && r.filtered !== 'closed' ? {} : this.values(s, r.text), unknownName, ...(choices ? { choices } : {}) } };
   }
 
   private values(s: Session, text: string): Record<string, string> {
@@ -1035,9 +1041,10 @@ export class ChatAgent {
   private compose(s: Session, user: RedactedText, frameLine: string): RedactedText {
     const line = (r: AgentTurnRecord) => `사용자: ${r.user}\n앱: ${r.agent ? `${r.agent.text}${r.agent.show.length ? ` (보임: ${r.agent.show.join(', ')})` : ''}` : '(답 없음)'}`;
     const book = new CounterpartyRepo(this.db);
+    const recs = ledgerRecords(this.db);
     const listed = (text: string) => [...new Set(text.match(/\[NAME_\d+\]/g) ?? [])].filter((tok) => {
       const rec = s.red.map.recordOf(tok);
-      return rec?.startsWith('cp:') && book.get(rec.slice(3)) !== null;
+      return rec?.startsWith('cp:') ? book.get(rec.slice(3)) !== null : counterpartiesNamed(s.red.map.valueOf(tok)!, recs).length > 0;
     });
     for (let from = 0; from <= s.transcript.length; from++) {
       const past = s.transcript.slice(from);
