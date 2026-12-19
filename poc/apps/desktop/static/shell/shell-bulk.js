@@ -15,7 +15,7 @@ const READ_ERR = {
   too_big: '10MB보다 큰 파일은 읽지 못해요.',
 };
 const ISSUE_ERR = {
-  'bulk.sheet_not_ready': '11건부터는 홈택스 일괄발급으로 내요. 이 길은 아직 준비 중이라 발급하지 않았어요.',
+  'bulk.sheet_not_ready': '한 번에 10건까지 낼 수 있어요. 목록에서 10건만 남겨 주세요. 발급하지 않았어요.',
   'bulk.bad_row': '목록에 고칠 값이 남아 있어요. 목록에서 확인해 주세요.',
   'bulk.no_rows': '발급할 건이 없어요.',
   'bulk.too_many': '한 번에 5,000건까지 낼 수 있어요.',
