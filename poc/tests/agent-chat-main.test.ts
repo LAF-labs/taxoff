@@ -521,6 +521,19 @@ describe('AgentChat 화면 결과', () => {
     assert.equal(r2.text, AGENT_SLOT_MISSING_TEXT);
   });
 
+  it('비고 목록의 count는 비고 있는 곳 수이고, 행이 없는 결과(연락처)의 count 슬롯은 0이 아니라 비운다', async () => {
+    BOOK[0]!.remark = '국민은행 입금';
+    try {
+      const a = chat();
+      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_remarks', counterpartyId: null }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
+      assert.equal(listed.text, '비고가 있는 곳은 1곳이에요.');
+      const contact = agent(await say(a, '국세청 번호', () => tools({ tool: 'official_contact', org: 'nts' }), (p) => reply({ text: `{${outputs(p)[0]!.ref}.count}건이에요.` })));
+      assert.equal(contact.text, AGENT_SLOT_MISSING_TEXT);
+    } finally {
+      delete BOOK[0]!.remark;
+    }
+  });
+
   it('되묻기 칩: 거래처는 장부 이름, 부가세는 별도·포함, 카드 고르기는 열린 카드마다', async () => {
     const a = chat();
     const ask = async (k: NonNullable<ShownReply['ask']>) => agent(await say(a, '음', () => reply({ kind: 'ask', ask: k }))).ask;

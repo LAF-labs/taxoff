@@ -201,7 +201,7 @@ interface Result {
   remark?: Record<RemarkField, string>;
   inbox?: Record<InboxKind, number>;
 }
-const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables']);
+const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'remarks']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
 interface Session {
