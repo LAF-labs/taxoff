@@ -10,7 +10,7 @@
   if (phone) {
     document.body.classList.add('is-phone');
     setLabels('링크 복사');
-    if (note) note.textContent = 'Mac에서 열면 바로 받을 수 있어요';
+    if (note) note.textContent = 'PC에서 열면 바로 받을 수 있어요';
     for (const a of document.querySelectorAll('.dl')) {
       a.removeAttribute('download');
       a.addEventListener('click', async (e) => {
@@ -24,7 +24,11 @@
       });
     }
   } else {
-    if (windows && note) note.textContent = 'Windows용은 곧 나와요';
+    if (windows) {
+      setLabels('Windows용 내려받기');
+      if (note) note.textContent = 'Windows 10 이상';
+      for (const a of document.querySelectorAll('[data-dl]')) a.href = '/download/windows';
+    }
     for (const a of document.querySelectorAll('[data-dl]')) {
       a.addEventListener('click', () => {
         document.body.classList.add('is-started');
