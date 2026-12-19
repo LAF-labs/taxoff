@@ -123,6 +123,8 @@ export interface Outcome {
   actions: string[];
   ladder?: LadderOutcome;
   found?: RunEvent;
+  /** 수정세금계산서 실행에 준 오늘(KST). 실행이 자정을 넘어도 이 날로 작성한다 */
+  today?: string;
 }
 
 export const defaultHuman = (fx: HometaxFake) => {
@@ -172,12 +174,14 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     ladder?.on('state', (e: LadderEvent) => seen.push(e.state.s));
     const settledStates = new Set(['issued', 'held', 'stopped', 'exhausted']);
     const ended = () => (ladder ? (settledStates.has(ladder.state(issueKey)?.s ?? '') ? true : undefined) : events.find((e) => e.type === 'end'));
+    let amendDay: string | undefined;
     if (sc.amend && original) {
       sc.amend.prior?.(db, cp);
       const num = (x: string) => Number(x.replace(/[^0-9-]/g, ''));
       const o = { approvalNo: original.etan, issueDate: original.wrtDt, issuedOn: original.wrtDt, counterpartyId: cp, supply: num(original.sumSplCftStr), tax: num(original.sumTxamtStr), item: original.lsatNm };
       const what = sc.amend.what as Parameters<typeof amendStart>[1];
-      const base = amendStart({ ...o, counterpartBizNo: original.dmnrTxprDscmNo.replace(/-/g, ''), counterpartName: original.tnmNm }, what, kstToday());
+      amendDay = kstToday();
+      const base = amendStart({ ...o, counterpartBizNo: original.dmnrTxprDscmNo.replace(/-/g, ''), counterpartName: original.tnmNm }, what, amendDay);
       runs.startAmend({ runId: 'r1', original: o, what, values: { ...base, ...sc.amend.values } });
     } else if (sc.bulk) runs.startBulk({ runId: 'r1', rows: sc.bulk.rows });
     else if (sc.find) runs.startFind({ runId: 'r1', certName: sc.find.certName });
@@ -239,7 +243,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);
     const found = events.find((e) => e.type === 'found');
-    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
+    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), ...(amendDay ? { today: amendDay } : {}), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
   } finally {
     db.close();
     await h.close();
