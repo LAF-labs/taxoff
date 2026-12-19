@@ -113,13 +113,13 @@ describe('폰 대화: 발급 의도와 PC 켜짐', () => {
     const t = rig({
       reply: (n) =>
         n === 1
-          ? { status: 'completed', output: undefined, toolCalls: [{ callId: 'c1', name: 'open_screen', arguments: { screen: 'capture' } }], replay: [{ item: { type: 'function_call', call_id: 'c1', name: 'open_screen', arguments: '{"screen":"capture"}' }, tag: tag2(n) }] }
-          : say(n, 'answer', '아래 단추로 바로 찍을 수 있어요.'),
+          ? { status: 'completed', output: undefined, toolCalls: [{ callId: 'c1', name: 'open_screen', arguments: { screen: 'cash' } }], replay: [{ item: { type: 'function_call', call_id: 'c1', name: 'open_screen', arguments: '{"screen":"cash"}' }, tag: tag2(n) }] }
+          : say(n, 'answer', '아래 단추로 바로 적을 수 있어요.'),
     });
-    const r = reply(await t.chat.send('영수증 찍을래'));
+    const r = reply(await t.chat.send('현금 매출 적을래'));
     assert.equal((t.reqs[1]!.replay[1] as { output: string }).output, '{"ref":null,"status":"screen_shown","fields":null,"needs":null}');
-    assert.deepEqual(r.show, [{ type: 'screen', screen: 'capture' }]);
-    assert.equal(r.text, '아래 단추로 바로 찍을 수 있어요.');
+    assert.deepEqual(r.show, [{ type: 'screen', screen: 'cash' }]);
+    assert.equal(r.text, '아래 단추로 바로 적을 수 있어요.');
   });
 
   it('조회 말에는 앱 판단 줄이 없고 안전망도 손대지 않는다', async () => {

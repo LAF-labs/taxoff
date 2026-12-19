@@ -20,7 +20,6 @@ import {
   type IssuedRow,
   type ReceivableRow,
 } from '../apps/desktop/src/agent-chat.ts';
-import type { PackSummary } from '../apps/desktop/src/accountant-pack.ts';
 
 const BOOK: AgentCounterparty[] = [
   { id: 'cpA', name: 'A상사', item: '컨설팅' },
@@ -120,7 +119,6 @@ let issued: IssuedRow[];
 let invoiceMonths: string[];
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
-let gaps: PackSummary['gaps'];
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -151,7 +149,6 @@ function chat(): AgentChat {
       { name: '사업자등록증명', issuedOn: '2026-11-03' },
       { name: '임대차계약서', issuedOn: null },
     ],
-    bundle: async (month) => (local.push(['bundle', month]), { month, label: '10월', entries: [], gaps, bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: '2026-11-12T00:00:00.000Z' }),
     setting: async (key, value) => void local.push(['setting', key, value]),
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
@@ -174,7 +171,6 @@ beforeEach(() => {
   cashMonths = [];
   local = [];
   promised = null;
-  gaps = [];
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -392,11 +388,6 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     const all = agent(await say(a, '문서함 보여줘', () => tools({ tool: 'documents', doc: null }), (p) => reply({ show: [outputs(p)[0]!.ref!] })));
     assert.deepEqual(all.show.map((x) => x.type === 'table' && x.rows.length), [4]);
 
-    const pack = agent(await say(a, '지난달 꾸러미 만들어줘', () => tools({ tool: 'bundle_make', monthOffset: -1 }), () => reply({ kind: 'did' })));
-    assert.deepEqual(pack.show.map((x) => x.type === 'pack' && x.pack.month), ['2026-10']);
-    gaps = [{ kind: 'bank_short', who: null, day: '2026-11-05', total: null }];
-    assert.equal(await status({ tool: 'bundle_make', monthOffset: 0 }), 'bundle_gaps');
-
     assert.equal(await status({ tool: 'setting_set', setting: 'vat_default', value: 'included' }), 'setting_saved');
     assert.equal(await status({ tool: 'expected_date_set', counterpartyId: 'cpA', date: '2026-11-20' }), 'not_set_up');
     promised = [];
@@ -406,7 +397,7 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     const set = agent(await say(a, 'A상사 20일에 준대', () => tools({ tool: 'expected_date_set', counterpartyId: 'cpA', date: '2026-11-20' }), (p) => ((date = outputs(p)[0]!.status), reply({ kind: 'did' }))));
     assert.equal(date, 'date_set');
     assert.deepEqual(set.show, []);
-    assert.deepEqual(local, [['bundle', '2026-10'], ['bundle', '2026-11'], ['setting', 'vat_default', 'included'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20']]);
+    assert.deepEqual(local, [['setting', 'vat_default', 'included'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20']]);
     assert.deepEqual(strays, []);
   });
 });
