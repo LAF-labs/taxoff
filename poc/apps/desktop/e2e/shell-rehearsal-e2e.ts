@@ -7,7 +7,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { FileEventLog, prepareLayout } from '@sax/platform';
 import { Egress } from '@sax/net';
-import { RELAY_DENIED_METHODS, RELAY_DOMAIN_METHOD_ALLOWLIST, Vault, type KeyStore } from '@sax/vault';
+import { DevKeychainWrapper, HumanSecretVault, RELAY_DENIED_METHODS, RELAY_DOMAIN_METHOD_ALLOWLIST, Vault, type ItemStore, type KeyStore } from '@sax/vault';
 import { CONSENT_CONFIG } from '../dist/onboarding.js';
 import { cloudPorts } from '../dist/remote-cloud.js';
 import { startH01Fixture } from '../dist/h01-fixture.js';
@@ -129,13 +129,40 @@ class FileKeyStore implements KeyStore {
   }
 }
 
+class FileItemStore implements ItemStore {
+  private readonly file: string;
+  constructor(file: string) {
+    this.file = file;
+  }
+  private load(): Record<string, string> {
+    return existsSync(this.file) ? (JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, string>) : {};
+  }
+  async get(name: string): Promise<Uint8Array | null> {
+    const v = this.load()[name];
+    return v ? new Uint8Array(Buffer.from(v, 'hex')) : null;
+  }
+  async set(name: string, value: Uint8Array): Promise<void> {
+    writeFileSync(this.file, JSON.stringify({ ...this.load(), [name]: Buffer.from(value).toString('hex') }), { mode: 0o600 });
+  }
+  async delete(name: string): Promise<boolean> {
+    const all = this.load();
+    const had = name in all;
+    delete all[name];
+    writeFileSync(this.file, JSON.stringify(all), { mode: 0o600 });
+    return had;
+  }
+}
+
 let fx: Awaited<ReturnType<typeof startH01Fixture>> | undefined;
 async function rehearsalFixture(): Promise<FixtureMode> {
   const { paths } = await prepareLayout(ROOT);
+  const vaultLog = new FileEventLog(paths.logs, 'vault');
+  const items = new FileItemStore(path.join(ROOT, 'e2e-items.json'));
   const vault = new Vault({
     paths,
-    log: new FileEventLog(paths.logs, 'vault'),
+    log: vaultLog,
     keyStore: new FileKeyStore(path.join(ROOT, 'e2e-keys.json')),
+    human: new HumanSecretVault({ backend: { items, wrapper: new DevKeychainWrapper(items) }, log: vaultLog }),
     policy: {
       allowedHosts: ['127.0.0.1'],
       humanOnlyPages: [],
@@ -519,8 +546,8 @@ async function restartPhase(): Promise<void> {
   const cutButtons = await js<string[]>(`[...document.querySelectorAll('[data-panel-act="past-${prev.waitingRun}"] button')].map((b) => b.textContent)`);
   seen.push({ at: 'restart-cut-panel', text: cutPanel });
   await snap('restart-02-cut-panel');
-  const cutChip = await js<string>(`document.querySelector('[data-panel-act="past-${prev.waitingRun}"] .sx-chip')?.textContent ?? ''`);
-  check('끊긴 실행 패널 칩은 표의 결과와 같은 말("승인 전에 멈춤", "중지됨" 아님)', cutChip === '승인 전에 멈춤', cutChip);
+  const cutChip = await js<string>(`document.querySelector('[data-panel-act="past-${prev.waitingRun}"] .pg-detail-hd .st')?.textContent ?? ''`);
+  check('끊긴 실행 패널 상태 글자는 표의 결과와 같은 말("승인 전에 멈춤", "중지됨" 아님)', cutChip === '승인 전에 멈춤', cutChip);
   check('끊긴 실행 패널: "승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요." 다시 준비·승인 버튼 없음', cutPanel.includes('승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.') && !cutButtons.some((b) => /준비|승인|발급/.test(b ?? '')), { cutPanel, cutButtons });
   await tap(`[data-act-row="past-${prev.issuedRun}"]`);
   await sleep(300);
