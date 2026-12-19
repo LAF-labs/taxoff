@@ -16,6 +16,8 @@ export const INTERNAL_KEY = randomBytes(32);
 export const internalAuth = (now?: () => number) => new InternalAuth({ key: INTERNAL_KEY, nonces: new MemoryNonceStore(), now });
 export const internalHeaders = (method: string, path: string, body?: unknown, now?: number) => ({ authorization: signInternalCall(INTERNAL_KEY, method, path, body === undefined ? '' : JSON.stringify(body), now) });
 
+export const APP_INSTALL = Buffer.alloc(32, 7).toString('base64');
+
 export const H = 3600_000;
 export const D = 24 * H;
 

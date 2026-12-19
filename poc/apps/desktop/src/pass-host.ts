@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { retryingOnWindows } from '@sax/platform';
 import path from 'node:path';
@@ -91,6 +91,20 @@ export class PassInstall {
     } catch {
       return null;
     }
+  }
+  /** 이 기기 번호의 PASS 조각을 이 설치 비밀과 함께 맡겼다는 표시. 파일에는 비밀과 기기 번호의 해시만 둔다(ADR-080 결정 8 개정 2026-12-19). */
+  async sharedWith(deviceId: string): Promise<boolean> {
+    const kept = await fs.readFile(`${this.file}.shared`, 'utf8').then((v) => v.trim(), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
+    return kept !== null && kept === (await this.#sharedKey(deviceId));
+  }
+  async markShared(deviceId: string): Promise<void> {
+    const file = `${this.file}.shared`;
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, await this.#sharedKey(deviceId), { mode: 0o600 });
+    await retryingOnWindows(() => fs.rename(tmp, file));
+  }
+  async #sharedKey(deviceId: string): Promise<string> {
+    return createHash('sha256').update('SAX-pass-shared-v1').update('\u0000').update(await this.tag()).update('\u0000').update(deviceId).digest('hex');
   }
   async #load(): Promise<string> {
     const kept = await fs.readFile(this.file, 'utf8').then((v) => v, (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : Promise.reject(e)));

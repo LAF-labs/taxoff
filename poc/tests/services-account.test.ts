@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
@@ -21,7 +21,7 @@ import {
 import { ACCOUNT_VISIBILITY, AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, accountRouter } from '../services/account/src/index.ts';
 import { DEVICE, INVOICE_MAIL, ISSUE_LOCK } from '../services/account/src/constants.ts';
 import { MockPassProvider } from '../services/account/src/pass.ts';
-import { passLogin } from './services-stack.ts';
+import { passChecked, passLogin } from './services-stack.ts';
 import { Clock, D, H, client, device, dpop, edKey, internalAuth, internalHeaders, type Device } from './services-kit.ts';
 
 const ORIGIN = 'https://account.test.invalid';
@@ -198,41 +198,49 @@ describe('M4-5 계정: 서버가 정하는 기기 목록과 기기 범위 토큰
   });
 });
 
-describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 결정 8 개정 2026-12-17)', () => {
+describe('모의 PASS 신원은 이름과 그 앱 설치에 묶인다(ADR-080 결정 8 개정 2026-12-19)', () => {
   let e: Env;
   beforeEach(async () => (e = await start()));
   afterEach(() => e.server.close());
   const install = () => randomBytes(32).toString('base64');
   const code = (c: string) => (err: unknown) => (err as { code?: string }).code === c;
+  const refused = async (p: Promise<unknown>) => {
+    e.events.length = 0;
+    await assert.rejects(p, code('account.unauthorized'));
+    assert.deepEqual(e.events, ['account.pass_verified', 'account.pass_install_missing']);
+  };
+  const nameOnly = async (who: string) => {
+    const passId = await passChecked(e.svc, who, install());
+    const ci = (await e.db.one<{ ci_hmac: string }>('SELECT ci_hmac FROM pass_checks WHERE id_hash = $1', [createHash('sha256').update(passId).digest('hex')]))!.ci_hmac;
+    const r = await e.svc.redeemPass(passId);
+    await e.db.run('UPDATE accounts SET pass_ci_hmac = $1 WHERE id = $2', [ci, r.accountId]);
+    return r;
+  };
 
-  it('같은 이름이라도 다른 설치는 다른 계정, 같은 설치는 같은 계정, 설치 비밀이 없는 옛 앱은 이름만으로 만든 따로 계정', async () => {
+  it('같은 이름이라도 다른 설치는 다른 계정, 같은 설치는 같은 계정, 설치 비밀이 없는 옛 앱은 들어오지 못한다', async () => {
     const t1 = install();
     const a = await passLogin(e, 'kim', t1);
     assert.equal((await passLogin(e, 'kim', t1)).accountId, a.accountId);
     assert.equal((await passLogin(e, ' K im ', t1)).accountId, a.accountId, '띄어쓰기와 영문 대소문자가 달라도 같은 사람');
     const b = await passLogin(e, 'kim', install());
     assert.notEqual(b.accountId, a.accountId);
-    const old = await passLogin(e, 'kim');
-    assert.ok(![a.accountId, b.accountId].includes(old.accountId));
-    assert.equal((await passLogin(e, 'kim')).accountId, old.accountId);
+    await refused(passLogin(e, 'kim', null));
   });
 
-  it('이름만으로 만든 옛 계정: 그 PC가 설치를 맡기기 전에는 이름으로, 맡긴 뒤에는 맡긴 설치로만 들어오고 끊은 PC도 그대로다', async () => {
-    const l = await passLogin(e, 'lee');
+  it('이름만으로 만든 옛 계정은 그 PC가 조각과 함께 맡긴 설치로만 들어오고, 끊은 PC도 그대로다', async () => {
+    const l = await nameOnly('lee');
     const pc = await desktop(e, l.session);
     const mine = install();
     const other = install();
-    assert.equal((await passLogin(e, 'lee', other)).accountId, l.accountId, '아직 맡긴 설치가 없으면 예전처럼 이름으로 들어온다');
+    assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp: randomBytes(32).toString('base64') })).status, 204);
+    const early = await passLogin(e, 'lee', other);
+    assert.notEqual(early.accountId, l.accountId, '설치 비밀 없이 맡긴 조각만 있으면 이름만으로는 들어오지 못한다');
     assert.equal((await pc.call('PUT', '/v1/unlock-pass/share', { sp: randomBytes(32).toString('base64'), tag: mine })).status, 204);
     assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId);
-    const stranger = await passLogin(e, 'lee', other);
-    assert.notEqual(stranger.accountId, l.accountId, '이름만 아는 다른 설치는 제 새 계정으로 간다');
-    e.events.length = 0;
-    await assert.rejects(passLogin(e, 'lee'), code('account.unauthorized'));
-    assert.deepEqual(e.events, ['account.pass_verified', 'account.pass_install_missing']);
+    assert.equal((await passLogin(e, 'lee', other)).accountId, early.accountId, '이름만 아는 다른 설치는 제 계정으로 간다');
+    await refused(passLogin(e, 'lee', null));
     await e.db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [pc.d.id]);
     assert.equal((await passLogin(e, 'lee', mine)).accountId, l.accountId, '이 PC 연결을 끊고 다시 로그인해도 같은 계정');
-    assert.equal((await passLogin(e, 'lee', other)).accountId, stranger.accountId);
   });
 
   it('확인 창과 결과는 시작한 앱의 창 키 쿠키가 있을 때만: 주소만 받은 다른 사람이 마쳐도 시작한 쪽이 로그인하지 못한다', async () => {

@@ -6,7 +6,7 @@ import { AccountService, accountRouter, MIGRATIONS_DIR, MockMailSender, MockPaym
 import { MockPassProvider } from '../services/account/src/pass.ts';
 import { createServer, ed25519RawPublic, Logger, listen, migrate, openSqlite, TokenIssuer, TokenVerifier } from '../services/shared/src/index.ts';
 import type { AccountClient } from '../apps/desktop/src/remote-ports.ts';
-import { Clock, edKey, internalAuth } from './services-kit.ts';
+import { APP_INSTALL, Clock, edKey, internalAuth } from './services-kit.ts';
 
 export const ORIGIN = 'https://account.test.invalid';
 
@@ -119,7 +119,7 @@ export function softDesktopKeys(seed = randomBytes(32)): DesktopKeys {
 }
 
 /** 모의 PASS 확인을 끝내고 받은 한 번용 세션 */
-export async function passLogin(svc: AccountService, who: string, install?: string): Promise<{ session: string; accountId: string }> {
+export async function passLogin(svc: AccountService, who: string, install = APP_INSTALL): Promise<{ session: string; accountId: string }> {
   const st = await svc.startPass(install);
   await svc.passReturn({ txn: st.url.slice(st.url.lastIndexOf('/') + 1), name: who }, 'n'.repeat(22), st.windowKey);
   return svc.redeemPass(st.passId);

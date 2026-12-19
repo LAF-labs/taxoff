@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type DeviceDirectory, type Sql } from '../services/shared/src/index.ts';
 import { AccountService, MIGRATIONS_DIR, MockMailSender, MockPaymentGateway, accountRouter, type DeviceStopHook, type PairingRooms } from '../services/account/src/index.ts';
 import { MockPassProvider } from '../services/account/src/pass.ts';
-import { Clock, client, device, dpop, edKey, internalAuth, type Device } from './services-kit.ts';
+import { APP_INSTALL, Clock, client, device, dpop, edKey, internalAuth, type Device } from './services-kit.ts';
 
 export const ACCOUNT_ORIGIN = 'https://account.test.invalid';
 
@@ -58,7 +58,7 @@ export interface Signed {
 }
 
 /** 모의 PASS로 로그인한다. 같은 이름(who)이면 같은 계정이다(ADR-080 결정 1). */
-export async function passLogin(s: { svc: AccountService }, who: string, install?: string): Promise<{ session: string; accountId: string }> {
+export async function passLogin(s: { svc: AccountService }, who: string, install: string | null = APP_INSTALL): Promise<{ session: string; accountId: string }> {
   const r = await s.svc.redeemPass(await passChecked(s.svc, who, install));
   // 알림 메일을 보려고 이메일 모양이면 옛 판 계정처럼 이메일을 붙인다(PASS 계정에는 이메일이 없다)
   if (who.includes('@')) await s.svc.db.run('UPDATE accounts SET email = $1 WHERE id = $2', [who.toLowerCase(), r.accountId]);
@@ -66,9 +66,9 @@ export async function passLogin(s: { svc: AccountService }, who: string, install
 }
 
 /** 모의 PASS 확인을 끝낸 passId(아직 쓰지 않음) */
-export async function passChecked(svc: AccountService, who: string, install?: string): Promise<string> {
+export async function passChecked(svc: AccountService, who: string, install: string | null = APP_INSTALL): Promise<string> {
   const name = who.replace(/[^A-Za-z0-9]/g, '').slice(0, 20);
-  const st = await svc.startPass(install);
+  const st = await svc.startPass(install ?? undefined);
   const txn = st.url.slice(st.url.lastIndexOf('/') + 1);
   const done = await svc.passReturn({ txn, name }, 'n'.repeat(22), st.windowKey);
   assert.equal(done.status, 200);
