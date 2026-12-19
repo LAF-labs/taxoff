@@ -1,3 +1,4 @@
+import { digitsOnly } from './fields.js';
 import { btn, GESTURE_TEXT, h, icon } from './shell-views.js';
 import { actions, pickModal } from './shell-ui.js';
 
@@ -50,7 +51,7 @@ export function pairButton(act, busy = false) {
   return h('div', { class: 'sx-actions', 'data-pair': 'idle' }, btn('폰 연결', act.open, 'sx-btn-primary', { 'data-act': 'pair-open', disabled: busy }));
 }
 export const SAS_LEN = 6;
-export const sasDigits = (s) => String(s ?? '').replace(/\D/g, '').slice(0, SAS_LEN);
+export const sasDigits = (s) => digitsOnly(s).slice(0, SAS_LEN);
 export const pairLeftText = (expiresAt, now) => `남은 시간 ${pairLeft(expiresAt, now)}`;
 
 export function sasBoxes(act, { disabled, wrong, shake, onFull }) {

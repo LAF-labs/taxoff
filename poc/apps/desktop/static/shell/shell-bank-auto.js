@@ -3,6 +3,7 @@
 // [연결 해제] = CODEF 계정 삭제 + 이 PC에 기억한 비밀번호 삭제. 계좌번호는 끝 4자리만 받는다.
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 카드의 주요 단추는 하나, 나머지는 조용한 단추(v2.0). 화면 글에 CODEF 코드를 쓰지 않는다.
 // 쓰는 곳(설정 > 계좌 연결, bank-mvp 내 계좌 화면)은 createBankAuto({...}).view()를 그린다.
+import { digitsOnly, halfDigits } from './fields.js';
 import { btn, GESTURE_TEXT, h, icon, josa, note, won } from './shell-views.js';
 
 export const BANKS = [
@@ -178,7 +179,7 @@ export function createBankAuto(ctx) {
   }
   async function connect() {
     if (!s.certId) return;
-    const withdraw = (s.withdraw || '').replace(/\D/g, '');
+    const withdraw = digitsOnly(s.withdraw);
     // 덜 넣은 번호는 은행에 가지 않는다: 비밀번호를 묻기 전에 이 칸에서 알린다(2026-11-19 실기기: 4자리로 세 번 실패했는데 화면은 "은행이 받지 않았어요")
     if (s.step === 'withdraw' && withdraw && !withdrawOk(withdraw)) return go({ msg: WITHDRAW_LEN_TEXT });
     go({ step: 'working', phase: 'password', error: null });
@@ -199,7 +200,7 @@ export function createBankAuto(ctx) {
   }
   /** 은행이 등록된 휴대폰으로 보낸 인증번호로 이어 간다. 번호는 이 화면 상태에만 잠깐 있고 보낸 뒤 지운다 */
   async function sendSms() {
-    const code = (s.smsCode || '').replace(/\D/g, '');
+    const code = digitsOnly(s.smsCode);
     if (code.length < 4) return;
     const session = s.session;
     go({ step: 'working', phase: 'accounts', smsCode: '' });
@@ -371,7 +372,7 @@ export function createBankAuto(ctx) {
             `${b} 계좌번호를 한 번 확인해요`,
             `${josa(b, '이')} 이 인증서로 조회하려면 계좌번호가 필요해요. 가져올 사업자 통장 번호를 넣어 주세요.`,
             msgLine(),
-            input({ maxlength: '20', placeholder: '계좌번호', 'aria-label': '계좌번호', 'data-bank-withdraw': '', value: s.withdraw, oninput: (e) => (s.withdraw = e.target.value.replace(/[^\d-]/g, '')) }, connect),
+            input({ maxlength: '20', placeholder: '계좌번호', 'aria-label': '계좌번호', 'data-bank-withdraw': '', value: s.withdraw, oninput: (e) => (s.withdraw = halfDigits(e.target.value).replace(/[^\d-]/g, '')) }, connect),
             h('div', { class: 'sx-actions' }, btn('계속', connect, 'sx-btn-primary', { 'data-bank-withdraw-go': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
             otherWayText(s.also, s.bank) ? h('p', { class: 'ba-sub', 'data-bank-other-way': '' }, otherWayText(s.also, s.bank)) : null,
           );
@@ -382,7 +383,7 @@ export function createBankAuto(ctx) {
             '휴대폰으로 온 인증번호를 넣어 주세요',
             `${josa(b, '이')} 등록된 휴대폰으로 문자를 보냈어요. 3분 안에 넣으면 돼요.`,
             s.smsMsg ? h('div', { role: 'status' }, note(s.smsMsg)) : null,
-            input({ class: 'doc-in ba-input ba-code', maxlength: '8', autocomplete: 'one-time-code', placeholder: '인증번호', 'aria-label': '인증번호', 'data-bank-sms': '', value: s.smsCode, oninput: (e) => (s.smsCode = e.target.value.replace(/\D/g, '')) }, sendSms),
+            input({ class: 'doc-in ba-input ba-code', maxlength: '8', autocomplete: 'one-time-code', placeholder: '인증번호', 'aria-label': '인증번호', 'data-bank-sms': '', value: s.smsCode, oninput: (e) => (s.smsCode = digitsOnly(e.target.value)) }, sendSms),
             h('div', { class: 'sx-actions' }, btn('확인', sendSms, 'sx-btn-primary', { 'data-bank-sms-go': '' }), btn('그만두기', cancel, 'sx-btn-quiet')),
           );
         case 'accounts':
