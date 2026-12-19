@@ -34,7 +34,7 @@ function b64(buf) {
 }
 
 /**
- * ctx: { call, toast, appendThread, today: () => 'YYYY-MM-DD', cps: () => 거래처, renderModal, composer: { chipSlot, input, refresh } }
+ * ctx: { call, errText, toast, appendThread, today: () => 'YYYY-MM-DD', cps: () => 거래처, renderModal, composer: { chipSlot, input, refresh } }
  */
 export function createBulk(ctx) {
   const st = { attach: null, batches: new Map(), modal: null, modalEl: null };
@@ -324,8 +324,7 @@ export function createBulk(ctx) {
     try {
       r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)) });
     } catch (e) {
-      const code = String(e?.message ?? '');
-      ctx.toast(ISSUE_ERR[code] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+      ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
       return;
     } finally {
       b.starting = false;

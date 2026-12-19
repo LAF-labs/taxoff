@@ -1278,6 +1278,7 @@ async function sendBulk(text) {
 
 const bulk = createBulk({
   call,
+  errText,
   toast: (t) => toast(t),
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
   today: kstToday,
