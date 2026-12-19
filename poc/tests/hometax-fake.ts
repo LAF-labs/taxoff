@@ -71,6 +71,8 @@ export interface HometaxFake {
     stage: 'idle' | 'cert' | 'signed' | 'issued' | 'cancelled';
     invoices: FakeInvoice[];
     lastScreen: { screen: string; at: number } | null;
+    /** 발급 화면이 작성일자 기본값으로 쓴 KST 날짜. */
+    issueDay: string | null;
     certAt: number;
     certActedAt: number;
     certUses: Array<{ mode: 'login' | 'sign'; how: 'typed' | 'human'; cn: string }>;
@@ -192,7 +194,7 @@ const CLIENT = String.raw`
     checked = s.loggedIn;
     $('mf_wfHeader_hdGroup000').outerHTML = header();
   });
-  const show = (name) => { C.screen = name; fetch('/_fx/screen?s=' + name); screens[name](); };
+  const show = (name) => { C.screen = name; fetch('/_fx/screen?s=' + name + '&d=' + C.today); screens[name](); };
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#mf_wfHeader_group1503')) return;
     e.preventDefault();
@@ -868,7 +870,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     ...o,
   };
   const supplier = { ...SUPPLIER, ...o.supplier };
-  const state: HometaxFake['state'] = { loggedIn: o.loggedIn ?? false, ssoPending: false, stage: 'idle', invoices: [...(o.invoices ?? [])], lastScreen: null, certAt: 0, certActedAt: 0, certUses: [], wrongPw: 0, noticeOpened: 0, noticeClosed: 0, layerShown: 0, layerClosed: 0, report: { ...emptyReport(), ...o.report } };
+  const state: HometaxFake['state'] = { loggedIn: o.loggedIn ?? false, ssoPending: false, stage: 'idle', invoices: [...(o.invoices ?? [])], lastScreen: null, issueDay: null, certAt: 0, certActedAt: 0, certUses: [], wrongPw: 0, noticeOpened: 0, noticeClosed: 0, layerShown: 0, layerClosed: 0, report: { ...emptyReport(), ...o.report } };
   const reqs: FakeRequest[] = [];
   const bulkUploads: number[] = [];
   let certAction: 'confirm' | 'cancel' | null = null;
@@ -914,7 +916,9 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
       state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today: kstToday(), loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
+      const today = kstToday();
+      if (screen === 'issue') state.issueDay = today;
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
@@ -942,6 +946,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     if (u.pathname === '/_fx/state') return json(res, { loggedIn: state.loggedIn });
     if (u.pathname === '/_fx/screen') {
       state.lastScreen = { screen: u.searchParams.get('s') ?? '', at: Date.now() };
+      if (state.lastScreen.screen === 'issue') state.issueDay = u.searchParams.get('d');
       return json(res, {});
     }
     if (u.pathname === '/_fx/session') return void setTimeout(() => json(res, { loggedIn: state.loggedIn }), 450);
