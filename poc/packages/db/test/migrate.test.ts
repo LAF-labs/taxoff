@@ -18,7 +18,7 @@ const tables = (db: ReturnType<typeof openDatabase>): string[] =>
   (db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all() as Array<{ name: string }>).map((r) => r.name);
 
 const D07_TABLES = [
-  'bank_accounts', 'bank_imports', 'bank_txns',
+  'agent_memory', 'bank_accounts', 'bank_imports', 'bank_txns',
   'bundle_entries', 'bundle_exports', 'bundle_items', 'card_fetches', 'card_sales', 'card_txn_memos', 'card_txns', 'cash_receipts', 'cash_sales', 'chat_messages', 'clock_guard', 'consents', 'cooldowns', 'counterparties', 'cp_bank_accounts', 'cp_payer_aliases',
   'documents', 'employees', 'gate_requests', 'hometax_syncs', 'invoice_amends', 'invoice_bulk_rows', 'irreversible_log', 'match_rejects', 'onboarding_state', 'payroll_lines', 'payroll_months', 'playbook_packages', 'policy', 'profiles', 'rate_counters',
   'rate_tables', 'receipts', 'receivable_adjusts', 'receivable_allocs', 'receivable_events', 'receivables', 'registry_state', 'remote_cmd_seen', 'remote_devices', 'remote_pair_state', 'run_events', 'runs', 'schedules', 'settings', 'share_in', 'share_out', 'share_party', 'share_state', 'shifts',
@@ -186,6 +186,7 @@ describe('스키마 마이그레이션(D07 §7)', () => {
       [29, 'hot_path_indexes', '6f3934d91ce75eb213b3b5a092bc26e5764ef0ea09fe5f5774f96af77943b212'],
       [30, 'documents_run_undo_indexes', 'd9229d7e84ca38611d3e0a69090eb71ef55d5b09fec4a2e41ada298b4ce71d98'],
       [31, 'counterparty_remark', '07ddfb79ac15aca0d5caf3088028d5e14d82afac244c722374f6af6e24b8b96f'],
+      [32, 'agent_memory', 'fddacdd3a5cac1028d93866000dc743411b413dc92d1820d16820df165d5409a'],
     ], '합쳐진 마이그레이션은 고치지 않는다. 새 판은 끝에 더하고 이 표에 한 줄을 더한다');
     for (let n = 1; n <= MIGRATIONS.length; n++) {
       const db = openDatabase(file, k, { migrations: MIGRATIONS.slice(0, n) });

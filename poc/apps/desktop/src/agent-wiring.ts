@@ -58,6 +58,10 @@ interface AgentWiring {
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
+  documents?: AgentChatPorts['documents'];
+  bundle?: AgentChatPorts['bundle'];
+  setting?: AgentChatPorts['setting'];
+  promise?: AgentChatPorts['promise'];
   boardFacts?: () => Promise<MainBoardFacts>;
   now?: () => number;
 }
@@ -214,6 +218,10 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     vat: w.vat,
     counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
+    ...(w.documents ? { documents: w.documents } : {}),
+    ...(w.bundle ? { bundle: w.bundle } : {}),
+    ...(w.setting ? { setting: w.setting } : {}),
+    ...(w.promise ? { promise: w.promise } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),
     ...(w.now ? { now: w.now } : {}),

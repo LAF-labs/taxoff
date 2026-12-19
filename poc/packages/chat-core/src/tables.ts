@@ -33,6 +33,18 @@ export type CannotReason = (typeof CANNOT_REASONS)[number];
  */
 export const SUMMARY_PERIODS = ['month', 'quarter', 'year'] as const;
 export type SummaryPeriod = (typeof SUMMARY_PERIODS)[number];
+/** 알림 종류(설정 > 알림의 스위치). 알림 설정 저장과 대화의 setting_set이 이 목록 하나를 쓴다 */
+export const NOTIFY_KEYS = ['inbox.invoice', 'inbox.doc', 'inbox.recv', 'inbox.deposit', 'inbox.bank', 'os.gate', 'os.end'] as const;
+export type NotifyKey = (typeof NOTIFY_KEYS)[number];
+/** 대화가 바꾸는 설정(ADR-088 결정 7): 부가세 기본은 separate나 included, 알림 종류는 on이나 off */
+export const SETTING_KEYS = ['vat_default', ...NOTIFY_KEYS] as const;
+export type SettingKey = (typeof SETTING_KEYS)[number];
+export const SETTING_VALUES = ['separate', 'included', 'on', 'off'] as const;
+export type SettingValue = (typeof SETTING_VALUES)[number];
+/** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
+export const MEMORY_LAYERS = ['situation', 'preference'] as const;
+export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
+const AHEAD_MONTH = { type: 'integer', minimum: 0, maximum: 12 };
 export const CHAT_AGENT_TOOLS = [
   { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
   { name: 'purchase_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
@@ -50,6 +62,13 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'official_contact', parameters: obj({ org: { type: 'string', enum: OFFICIAL_ORGS } }) },
   { name: 'counterparty_remarks', parameters: obj({ counterparty: NULLABLE_STRING }) },
   { name: 'counterparty_remark_set', parameters: obj({ scope: { type: 'string', enum: REMARK_SCOPES }, counterparties: { type: 'array', items: { type: 'string' } }, remark: NULLABLE_STRING }) },
+  { name: 'deadlines', parameters: obj({}) },
+  { name: 'documents', parameters: obj({ doc: NULLABLE_STRING }) },
+  { name: 'bundle_make', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
+  { name: 'setting_set', parameters: obj({ setting: { type: 'string', enum: SETTING_KEYS }, value: { type: 'string', enum: SETTING_VALUES } }) },
+  { name: 'expected_date_set', parameters: obj({ counterparty: { type: 'string' }, date_month_offset: AHEAD_MONTH, date_day: { type: 'string' } }) },
+  { name: 'memory_write', parameters: obj({ layer: { type: 'string', enum: MEMORY_LAYERS }, text: { type: 'string' }, due_month_offset: { ...AHEAD_MONTH, type: ['integer', 'null'] }, due_day: NULLABLE_STRING, replaces: NULLABLE_STRING }) },
+  { name: 'memory_forget', parameters: obj({ note: { type: 'string' } }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -122,8 +141,8 @@ export const TOOL_NEEDS = ['amount', 'item', 'counterparty', 'date'] as const;
 export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
-/** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set'] as const;
+/** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없고, 기억과 설정, 문서함, 꾸러미는 PC 장부에 있다.) 이런 요청은 defer로 답한다. */
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'bundle_make', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */

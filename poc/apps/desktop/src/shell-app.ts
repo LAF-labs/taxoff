@@ -18,7 +18,7 @@ import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
 import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
-import { AccountantPack, isPackMonth, packAsk, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
+import { AccountantPack, isPackMonth, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
@@ -55,7 +55,7 @@ import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { WebBrowser, type WebNav } from './web-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, vatDefaultSaid, VAT_DEFAULT_SET_TEXT, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
@@ -588,6 +588,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     send({ type: 'notify', notify });
     notifyWrite = notifyWrite.catch(() => {}).then(() => host.rpc('notify.save', { value }));
     return notifyWrite;
+  };
+  const setNotify = async (key: NotifyKey, on: boolean) => {
+    await changeNotify((n) => {
+      const off = n.off.filter((k) => k !== key);
+      return { ...n, off: on ? off : [...off, key] };
+    });
+    pushBoard();
   };
   const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
   const noteShown = (key: NotifyKey, text: string) => {
@@ -1619,6 +1626,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     setRemarks: async (ids, remark) => {
       await host.rpc('counterparty.setRemark', { ids, remark });
       await refresh();
+    },
+    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),
+    bundle: (month) => pack.make(packMonth(month)),
+    setting: (key, value) => (key === 'vat_default' ? setVatDefault(value as Vat) : setNotify(key, value === 'on')),
+    promise: async (counterpartyId, on) => {
+      const rows = await bank.promise(counterpartyId, on);
+      pushBoard();
+      return rows;
     },
     boardFacts: async () => {
       const today = kstToday(Date.now());
@@ -2710,12 +2725,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { vatDefault };
     },
     'notify.set': async (p) => {
-      const key = p.key as NotifyKey;
-      await changeNotify((n) => {
-        const off = n.off.filter((k) => k !== key);
-        return { ...n, off: p.on ? off : [...off, key] };
-      });
-      pushBoard();
+      await setNotify(p.key as NotifyKey, !!p.on);
       return { notify };
     },
     'request.send': async (p) => {
@@ -2726,14 +2736,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const text = String(p.text ?? '');
       if (p.retry !== true && !chatSecretShaped(text) && !numericSpans(normalizeForRedaction(text)).some((x) => x.kind === 'RRN')) keepChat('me', text);
       const t0 = performance.now();
-      const vatSaid = profile === 'business' ? vatDefaultSaid(text) : null;
-      if (vatSaid) {
-        await setVatDefault(vatSaid);
-        return { kind: 'say', text: VAT_DEFAULT_SET_TEXT(vatSaid), vatDefault: vatSaid, via: 'l0', note: null, sent: [] };
-      }
       const local = parseRegex(text, runs.counterparties);
-      const packFor = profile === 'business' ? packAsk(text, kstToday(Date.now())) : null;
-      if (packFor) return { kind: 'pack', pack: await pack.make(packFor), via: 'l0', note: null, sent: [] };
       const g24Ask = local.intent === 'resident_abstract';
       if (profile === 'business' && (!fixture || opts.agent) && !g24Ask) {
         if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
@@ -2752,7 +2755,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' | 'pack' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);

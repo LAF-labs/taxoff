@@ -13,11 +13,10 @@ export function isIsoDay(d: string): boolean {
   return mo >= 1 && mo <= 12 && day >= 1 && day <= daysIn(y, mo);
 }
 
-/** 작성일자 인자 → 날짜. 둘 다 null이면 null(오늘). 없는 날·모양이 틀리면 'bad'. */
-export function draftDate(today: string, monthOffset: unknown, day: unknown): string | null | 'bad' {
+function monthDay(today: string, monthOffset: unknown, day: unknown, min: number, max: number): string | null | 'bad' {
   if ((monthOffset === null || monthOffset === undefined) && (day === null || day === undefined)) return null;
   const off = monthOffset === null || monthOffset === undefined ? 0 : monthOffset;
-  if (typeof off !== 'number' || !Number.isInteger(off) || off > 0 || off < -12) return 'bad';
+  if (typeof off !== 'number' || !Number.isInteger(off) || off > max || off < min) return 'bad';
   const [ty, tm] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
   const idx = ty * 12 + (tm - 1) + off;
   const y = Math.floor(idx / 12);
@@ -26,6 +25,17 @@ export function draftDate(today: string, monthOffset: unknown, day: unknown): st
   const d = day === null || day === undefined ? (off === 0 ? Number(today.slice(8, 10)) : null) : String(day).trim() === 'last' ? last : /^\d{1,2}$/.test(String(day).trim()) ? Number(String(day).trim()) : null;
   if (d === null || d < 1 || d > last) return 'bad';
   return `${y}-${pad(m)}-${pad(d)}`;
+}
+
+/** 작성일자 인자 → 날짜. 둘 다 null이면 null(오늘). 없는 날·모양이 틀리면 'bad'. */
+export function draftDate(today: string, monthOffset: unknown, day: unknown): string | null | 'bad' {
+  return monthDay(today, monthOffset, day, -12, 0);
+}
+
+/** 앞날 인자(달 0~12, 날) → 날짜. 받을 날과 상황 노트의 날에 쓴다. 둘 다 null이면 null, 없는 날이나 지난 날이면 'bad'. */
+export function aheadDate(today: string, monthOffset: unknown, day: unknown): string | null | 'bad' {
+  const d = monthDay(today, monthOffset, day, 0, 12);
+  return d !== null && d !== 'bad' && d < today ? 'bad' : d;
 }
 
 const SAID_DATE = /(?<!\d)(?:(\d{4})\s?[-./년]\s?)?(\d{1,2})\s?(?:[-./]|월\s?)(\d{1,2})(?:일|(?![\d./-]))/gu;

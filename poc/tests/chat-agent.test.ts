@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { draftDate, kstDate, parseQuantity } from '@sax/chat-core';
-import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_APPROVAL_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_BOOK_TEXT, CHAT_AGENT_CASH_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_OLDEST_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
@@ -89,6 +89,12 @@ class FakePc {
       }
       case 'counterparty_remark_set':
         return { ref: ref('r'), status: c.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
+      case 'setting_set':
+        return { ref: ref('r'), status: 'setting_saved', fields: null, needs: null };
+      case 'expected_date_set':
+        return { ref: ref('r'), status: 'date_set', fields: null, needs: null };
+      default:
+        throw new Error(`FakePc: ${c.tool}`);
     }
   }
 }
@@ -133,6 +139,7 @@ beforeEach(() => {
   mock.calls.length = 0;
   plan = [];
   clock = 1_000_000;
+  new AgentMemoryRepo(db).forgetAll();
 });
 
 describe('chat.step 마스킹 경계(11턴)', () => {
@@ -700,6 +707,103 @@ describe('chat.step 턴 상한·세션 폐기', () => {
   it('비밀 값 문장은 보내지 않는다(chat.secret_rejected)', async () => {
     await code(agent().step({ start: { text: '비밀번호는 abcd1234야', frame: { cards: [] }, profileId } }), 'chat.secret_rejected');
     assert.equal(responds().length, 0);
+  });
+});
+
+describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
+  const DEC19 = Date.parse('2026-12-19T03:00:00Z');
+  const write = (o: object) => fc('memory_write', { layer: 'preference', text: '', due_month_offset: null, due_day: null, replaces: null, ...o });
+  const statusOf = async (a: ChatAgent, text: string, call: (b: Item) => Item[]) => {
+    let status = '';
+    script(call, (b) => ((status = lastOutput(b)!.status), reply({})));
+    const r = await say(a, new FakePc(), text);
+    assert.deepEqual(r.calls, [], `${text}: main은 부르지 않는다`);
+    return status;
+  };
+
+  it('노트는 그 차례의 호출이 다 읽힌 뒤 쓰고, 다시 켠 엔진의 다음 턴 맨 앞 [기억]에 가린 채 실린다. 답 끝에 기억했다는 말이 붙는다', async () => {
+    script((b) => write({ text: `${toks(nowLine(b), 'NAME')[0]}는 늘 부가세 포함` }), () => reply({ kind: 'did', text: '알겠어요.' }));
+    const first = await say(agent(), new FakePc(), 'A상사는 늘 부가세 포함으로 해줘');
+    assert.deepEqual(first.calls, []);
+    assert.equal(first.reply.text, '알겠어요. 기억해 둘게요.');
+    assert.deepEqual(new AgentMemoryRepo(db).list().map((n) => [n.layer, n.body, n.due]), [['preference', 'A상사는 늘 부가세 포함', null]]);
+
+    script(() => [...write({ text: '한 줄' }), ...write({ layer: 'nope', text: '두 줄' })]);
+    await code(say(agent(), new FakePc(), '이것도 기억해 줘 한 줄 두 줄'), 'chat.bad_response');
+    assert.equal(new AgentMemoryRepo(db).count(), 1, '나쁜 호출이 섞인 차례는 아무것도 쓰지 않는다');
+
+    script(() => reply({}));
+    await say(agent(), new FakePc(), '안녕');
+    const sent = userText(responds().at(-1)!.body!);
+    assert.match(sent, /^\[기억\]\nm\d+ 선호: \[NAME_\d+\]는 늘 부가세 포함\n\[상황\]/);
+    assert.ok(!sent.includes('A상사'));
+  });
+
+  it('비밀 번호, 이번 대화에서 사장님이 하지 않은 이름·슬롯, 40자 넘는 글, 지난 날, 없는 노트 바꾸기, 20개 넘기는 엔진이 막고 모델에 이유를 준다', async () => {
+    clock = DEC19;
+    const a = agent();
+    assert.equal(await statusOf(a, '이거 기억해', () => write({ text: '주민번호 900101-1234567' })), 'memory_secret');
+    assert.equal(await statusOf(a, '내 폰 010-2345-6789 기억해', (b) => write({ text: `내 폰 ${toks(nowLine(b), 'PHONE')[0]}` })), 'memory_secret');
+    assert.equal(await statusOf(a, '그 거래처 단골이라고 기억해', () => write({ text: '[NAME_40] 단골' })), 'memory_not_said');
+    assert.equal(await statusOf(a, '첫 줄 기억해', () => write({ text: '{r1.first.counterparty} 단골' })), 'memory_not_said');
+    assert.equal(await statusOf(a, '길게 기억해', () => write({ text: '가'.repeat(41) })), 'memory_too_long');
+    assert.equal(await statusOf(a, '1일에 할 일 기억해', () => write({ layer: 'situation', text: '할 일', due_month_offset: 0, due_day: '1' })), 'bad_date');
+    assert.equal(await statusOf(a, '그거 바꿔', () => write({ text: '새 글', replaces: 'm99' })), 'no_such_note');
+    const repo = new AgentMemoryRepo(db);
+    for (let i = 0; i < 19; i++) repo.write({ id: null, layer: 'preference', body: `노트 ${i}`, due: null, at: DEC19 });
+    script(() => [...write({ text: '스무째' }), ...write({ text: '스물한째' })], (b) => reply({ text: ((b.replay as Item[]).filter((x) => x.type === 'function_call_output').map((x) => (JSON.parse(String(x.output)) as ToolOutput).status)).join(' ') }));
+    const full = await say(a, new FakePc(), '둘 다 기억해');
+    assert.match(full.reply.text, /^memory_saved memory_full/);
+    assert.equal(repo.count(), 20);
+  });
+
+  it('상황 노트는 말한 날 7일 뒤(날이 없으면 90일 뒤) 턴 시작 때 지우고, 선호 노트는 둔다. 노트의 날은 날짜 글로 싣는다', async () => {
+    clock = DEC19;
+    const repo = new AgentMemoryRepo(db);
+    repo.write({ id: null, layer: 'situation', body: '지난 일', due: '2026-12-11', at: DEC19 });
+    repo.write({ id: null, layer: 'situation', body: '이번 주 일', due: '2026-12-12', at: DEC19 });
+    repo.write({ id: null, layer: 'situation', body: '오래된 일', due: null, at: DEC19 - 91 * 86_400_000 });
+    repo.write({ id: null, layer: 'preference', body: '짧게 답해 줘', due: null, at: DEC19 - 400 * 86_400_000 });
+    script(() => reply({}));
+    await say(agent(), new FakePc(), '안녕');
+    assert.deepEqual(repo.list().map((n) => n.body), ['짧게 답해 줘', '이번 주 일']);
+    assert.match(userText(responds().at(-1)!.body!), /^\[기억\]\nm\d+ 선호: 짧게 답해 줘\nm\d+ 상황: 이번 주 일 \(12월 12일까지\)\n/);
+  });
+
+  it('하나 잊기는 바로, 다 잊기는 바로 앞 답이 되물은 말일 때만 지운다', async () => {
+    const repo = new AgentMemoryRepo(db);
+    const one = repo.write({ id: null, layer: 'preference', body: '하나', due: null, at: clock });
+    repo.write({ id: null, layer: 'preference', body: '둘', due: null, at: clock });
+    const a = agent();
+    assert.equal(await statusOf(a, '하나 잊어 줘', () => fc('memory_forget', { note: `m${one.id}` })), 'memory_forgotten');
+    assert.equal(await statusOf(a, '그것도 잊어 줘', () => fc('memory_forget', { note: 'm99' })), 'no_such_note');
+    assert.equal(await statusOf(a, '다 잊어 줘', () => fc('memory_forget', { note: 'all' })), 'memory_confirm');
+    assert.deepEqual(repo.list().map((n) => n.body), ['둘']);
+    script(() => reply({ kind: 'ask', text: '기억한 것을 다 지울까요?', ask: null }));
+    await say(a, new FakePc(), '다 잊어 줘');
+    assert.equal(await statusOf(a, '응', () => fc('memory_forget', { note: 'all' })), 'memory_forgotten');
+    assert.equal(repo.count(), 0);
+  });
+
+  it('기한은 엔진이 사업자 갈래로 답하고, 설정은 짝이 맞는 값만, 받을 날은 오늘부터 앞날만 main에 넘긴다', async () => {
+    clock = DEC19;
+    const a = agent();
+    let deadlines: unknown;
+    script(() => fc('deadlines', {}), (b) => ((deadlines = (lastOutput(b) as ToolOutput & { deadlines?: unknown }).deadlines), reply({})));
+    assert.deepEqual((await say(a, new FakePc(), '다음 신고 언제야')).calls, []);
+    assert.ok(Array.isArray(deadlines) && deadlines.length > 0 && deadlines.every((d) => typeof d === 'string'), JSON.stringify(deadlines));
+
+    script(() => fc('setting_set', { setting: 'vat_default', value: 'on' }));
+    await code(a.step({ start: { text: '부가세 기본 켜줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+    script(() => fc('setting_set', { setting: 'inbox.doc', value: 'off' }), () => reply({ kind: 'did', text: '문서 알림을 껐어요.' }));
+    const set = await say(a, new FakePc(), '문서 알림 꺼줘');
+    assert.deepEqual(set.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value]), [['inbox.doc', 'off']]);
+
+    const promise = (o: object) => (b: Item) => fc('expected_date_set', { counterparty: toks(nowLine(b), 'NAME')[0], date_month_offset: null, date_day: null, ...o });
+    assert.equal(await statusOf(a, 'A상사 1일에 준대', promise({ date_month_offset: 0, date_day: '1' })), 'bad_date');
+    script(promise({ date_month_offset: 1, date_day: '10' }), () => reply({ kind: 'did', text: '적어 뒀어요.' }));
+    const date = await say(a, new FakePc(), 'A상사 다음 달 10일에 준대');
+    assert.deepEqual(date.calls.map((c) => c.tool === 'expected_date_set' && [c.counterpartyId, c.date]), [[cpId['A상사'], '2027-01-10']]);
   });
 });
 
