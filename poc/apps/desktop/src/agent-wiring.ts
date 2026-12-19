@@ -59,7 +59,6 @@ interface AgentWiring {
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   documents?: AgentChatPorts['documents'];
-  bundle?: AgentChatPorts['bundle'];
   setting?: AgentChatPorts['setting'];
   promise?: AgentChatPorts['promise'];
   boardFacts?: () => Promise<MainBoardFacts>;
@@ -219,7 +218,6 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
-    ...(w.bundle ? { bundle: w.bundle } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),

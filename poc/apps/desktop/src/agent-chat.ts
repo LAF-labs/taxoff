@@ -2,7 +2,6 @@ import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurre
 import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
-import type { PackSummary } from './accountant-pack.ts';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type G24Doc } from './shell-model.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
@@ -163,8 +162,6 @@ export interface AgentChatPorts {
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 이름과 발급일 */
   documents?(): Promise<Array<{ name: string; issuedOn: string | null }>>;
-  /** 그달 세무사 꾸러미를 만든다. 보내기는 사장님이 꾸러미 화면에서 한다 */
-  bundle?(month: string): Promise<PackSummary>;
   setting?(key: SettingKey, value: SettingValue): Promise<void>;
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
@@ -191,7 +188,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'pack'; pack: PackSummary } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -240,7 +237,6 @@ interface Session {
   said?: string;
   g24: G24Doc[];
   screens: OpenScreen[];
-  packs: PackSummary[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -263,7 +259,6 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   counterparty_remarks: 'reading',
   counterparty_remark_set: 'drafting',
   documents: 'reading',
-  bundle_make: 'drafting',
   setting_set: 'drafting',
   expected_date_set: 'drafting',
 };
@@ -304,7 +299,6 @@ export class AgentChat {
     s.said = text;
     s.g24 = [];
     s.screens = [];
-    s.packs = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -396,7 +390,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], packs: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [] };
     return this.session;
   }
 
@@ -599,12 +593,6 @@ export class AgentChat {
           .map((d): IssuedRow => ({ counterpartyId: null, counterparty: d.name, date: d.issuedOn ?? '', total: null }))
           .sort((a, b) => b.date.localeCompare(a.date));
         return this.remember(s, { kind: 'documents', title: `문서함 ${rows.length}건`, rows });
-      }
-      case 'bundle_make': {
-        if (!this.ports.bundle) return out('not_set_up');
-        const pack = await this.ports.bundle(monthOf(this.ports.today(), call.monthOffset));
-        s.packs.push(pack);
-        return out(pack.gaps.length ? 'bundle_gaps' : 'bundle_made');
       }
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
@@ -839,7 +827,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })), ...s.packs.splice(0).map((pack) => ({ type: 'pack' as const, pack })));
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
