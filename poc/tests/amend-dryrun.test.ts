@@ -15,7 +15,7 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(commits(o), ['ATEETBAA002C04', 'ATEETBAA002C05', 'ATEETBAA002C08']);
     const m = amends(o);
-    assert.deepEqual(m.map((i) => [i.sumSplCftStr, i.sumTxamtStr, i.wrtDt]), [['-300,000', '-30,000', kstToday()]]);
+    assert.deepEqual(m.map((i) => [i.sumSplCftStr, i.sumTxamtStr, i.wrtDt]), [['-300,000', '-30,000', o.today]]);
     assert.equal(o.end?.approvalNo, m[0]!.etan);
     assert.ok(o.steps.includes('s50e') && !o.steps.includes('s50c'), '감소를 누른다');
     assert.deepEqual((rows as Array<{ state: string; supply: number }>).map((r) => [r.state, r.supply]), [['committed', -300_000]]);
@@ -37,7 +37,7 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
   it('거래 취소: 확인 창 → 해제일 → 전액 음수. 같은 원본을 또 취소하려 하면 시작에서 막는다', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'deal_cancelled' } });
     assert.equal(o.end?.status, 'success', show(o));
-    assert.deepEqual(amends(o).map((i) => [i.totaAmtStr, i.wrtDt]), [['-3,630,000', kstToday()]]);
+    assert.deepEqual(amends(o).map((i) => [i.totaAmtStr, i.wrtDt]), [['-3,630,000', o.today]]);
     await assert.rejects(realDryRun({ loggedIn: true, amend: { what: 'duplicate', prior: (db) => {
       new AmendRepo(db).open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: kstToday(), supply: -3_300_000, tax: -330_000, item: '유지보수', cpBizNo: '2148651233' });
     } } }), /amend\.already_cancelled/);
