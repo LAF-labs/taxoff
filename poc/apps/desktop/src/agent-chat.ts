@@ -473,9 +473,10 @@ export class AgentChat {
       case 'vat_summary': {
         const v = await this.ports.vat();
         const ref = this.ref('r');
-        if (v.exempt) {
-          s.results.set(ref, { kind: 'vat', title: '면세사업자는 부가세 신고가 없어요', rows: [], vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } });
-          return { ref, status: 'exempt_business', fields: null, needs: null };
+        if (v.regime !== 'general') {
+          const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요' : '간이과세자는 한 해 한 번 신고해요';
+          s.results.set(ref, { kind: 'vat', title, rows: [], vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } });
+          return { ref, status: v.regime === 'exempt' ? 'exempt_business' : 'simple_taxpayer', fields: null, needs: null };
         }
         const due = vatNet(v);
         const md = (d: string) => koDate(d, this.ports.today());

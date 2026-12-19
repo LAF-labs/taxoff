@@ -188,7 +188,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     purchaseRows: summaryRows(r, 'purchase', r.purchase.total, r.prev.purchase, r.prev.comparable.purchase),
     salesTrend: trendText(r.months, r.sales.total, r.change.sales, r.prev.sameDays),
     purchaseTrend: trendText(r.months, r.purchase.total, r.change.purchase, r.prev.sameDays),
-    vat: r.vat.exempt ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, due: r.vat.due, waiting: r.vat.waiting, arrival: vatArrivalLine(r.vat) },
+    vat: r.vat.regime !== 'general' ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, due: r.vat.due, waiting: r.vat.waiting, arrival: vatArrivalLine(r.vat) },
     headline: headlineText(r),
     why: whyOf(r),
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, portalApprovalNo, RunJournal, RunRepo, type ArmRow, type Db, type LedgerRow, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, noTaxInvoice, portalApprovalNo, RunJournal, RunRepo, type ArmRow, type Db, type LedgerRow, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -469,6 +469,7 @@ export class RunService extends EventEmitter {
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     const profile = this.d.data.profiles.byKind('business');
     if (!profile?.bizNo || !profile.signMethod) throw new RunEnd('failed', 'profile_missing');
+    if (noTaxInvoice(profile.taxKind)) throw new RunEnd('failed', `tax_kind.${profile.taxKind}`);
     const plan = bulkPlan(profile, p.rows, kstDay(this.rate.clock().now), businessKey);
     const repo = new BulkRepo(this.d.db);
     for (const [i, k] of plan.keys.entries()) {
@@ -542,7 +543,7 @@ export class RunService extends EventEmitter {
     const now = new Date(this.rate.clock().now).toISOString();
     const profile: Profile = {
       id: FIND_PROFILE_ID, kind: 'business', displayName: '', bizNo: '', corpNo: null, repName: null, bizType: null, bizItem: null, address: null, email: null,
-      signMethod: 'cert', keepSession: false, portalLoginId: null, certName: p.certName, createdAt: now, updatedAt: now, fromPortal: [],
+      signMethod: 'cert', keepSession: false, portalLoginId: null, certName: p.certName, taxKind: null, createdAt: now, updatedAt: now, fromPortal: [],
     };
     const intentId = ulid();
     const a = this.launch({
@@ -657,6 +658,7 @@ export class RunService extends EventEmitter {
   private draft(p: Omit<StartParams, 'runId' | 'issueKey'>): { profile: Profile; inputs: RunInputs } {
     const profile = this.d.data.profiles.byKind('business');
     if (!profile?.bizNo) throw new RunEnd('failed', 'profile_missing');
+    if (noTaxInvoice(profile.taxKind)) throw new RunEnd('failed', `tax_kind.${profile.taxKind}`);
     const cp = this.d.data.counterparties.get(String(p.counterpartyId));
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const amt = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 1e15 ? (n as number) : null);
