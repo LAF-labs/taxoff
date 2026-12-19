@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import type { PackSummary } from './accountant-pack.ts';
@@ -799,16 +799,26 @@ export class AgentChat {
     const today = this.ports.today();
     let missing = false;
     let cashMissing = false;
-    const filled = fillWithJosa(reply.text, new RegExp(`${TOKEN_RE.source}|${SLOT_RE.source}`, 'g'), (m) => {
-      if (m[1] === undefined) return reply.values[m[0]] ?? null;
-      const v = this.slotValue(s, m[1], m[2]!);
+    const filled = fillWithJosa(reply.text, new RegExp(`${TOKEN_RE.source}|${calcAnywhere().source}|${SLOT_RE.source}`, 'g'), (m) => {
+      if (m[1] !== undefined) {
+        const calc = calcParts(m[1]);
+        const vs = calc?.parts.map((x) => this.slotValue(s, x.ref, x.path)) ?? [null];
+        if (!calc || vs.some((v) => typeof v !== 'number')) {
+          missing = true;
+          return '';
+        }
+        const total = vs.reduce<number>((t, v, i) => t + calc.parts[i]!.sign * (v as number), 0);
+        return calc.unit === 'count' ? String(total) : won(total);
+      }
+      if (m[2] === undefined) return reply.values[m[0]] ?? null;
+      const v = this.slotValue(s, m[2], m[3]!);
       if (v === null) {
-        if (m[2]!.startsWith('cash.') && s.results.get(m[1])?.cash) cashMissing = true;
+        if (m[3]!.startsWith('cash.') && s.results.get(m[2])?.cash) cashMissing = true;
         else missing = true;
         return '';
       }
-      const date = m[2]!.endsWith('.date') || (m[2]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[2]!.slice(4) as VatField));
-      return m[2] === 'count' || m[2]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      const date = m[3]!.endsWith('.date') || (m[3]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[3]!.slice(4) as VatField));
+      return m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
     });
     return missing ? AGENT_SLOT_MISSING_TEXT : cashMissing ? AGENT_CASH_MISSING_TEXT : filled;
   }
@@ -817,7 +827,7 @@ export class AgentChat {
     const show: AgentShow[] = [];
     const cards = new Set<string>();
     const slotted = !reply.filtered || reply.filtered === 'repeat' || reply.filtered === 'closed';
-    const slotRefs = slotted ? [...reply.text.matchAll(SLOT_RE)].map((m) => m[1]!) : [];
+    const slotRefs = slotted ? [...[...reply.text.matchAll(calcAnywhere())].flatMap((m) => calcParts(m[1]!)?.parts.map((x) => x.ref) ?? []), ...[...reply.text.matchAll(SLOT_RE)].map((m) => m[1]!)] : [];
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);

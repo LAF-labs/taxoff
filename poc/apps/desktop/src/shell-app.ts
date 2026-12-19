@@ -2736,9 +2736,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const text = String(p.text ?? '');
       if (p.retry !== true && !chatSecretShaped(text) && !numericSpans(normalizeForRedaction(text)).some((x) => x.kind === 'RRN')) keepChat('me', text);
       const t0 = performance.now();
-      const local = parseRegex(text, runs.counterparties);
-      const g24Ask = local.intent === 'resident_abstract';
-      if (profile === 'business' && (!fixture || opts.agent) && !g24Ask) {
+      if (profile === 'business' && (!fixture || opts.agent)) {
         if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
         if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
         const mark = gwSeq;
@@ -2764,6 +2762,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const missing = r.setup ? setupNeeds() : [];
         return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
       }
+      const local = parseRegex(text, runs.counterparties);
       if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
       if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
       if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };

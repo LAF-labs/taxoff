@@ -45,6 +45,9 @@ export type SettingValue = (typeof SETTING_VALUES)[number];
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
 export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
 const AHEAD_MONTH = { type: 'integer', minimum: 0, maximum: 12 };
+/** 같은 내용 세금계산서를 한 번에 만드는 장 수 상한(invoice_draft copies) */
+export const INVOICE_COPIES_MAX = 10;
+const INVOICE_DRAFT_ARGS = { counterparty: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA } as const;
 export const CHAT_AGENT_TOOLS = [
   { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
   { name: 'purchase_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
@@ -53,7 +56,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'payables', parameters: obj({ counterparty: NULLABLE_STRING }) },
   { name: 'cash_flow', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
   { name: 'vat_summary', parameters: obj({}) },
-  { name: 'invoice_draft', parameters: obj({ counterparty: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA }) },
+  { name: 'invoice_draft', parameters: obj({ ...INVOICE_DRAFT_ARGS, copies: { type: ['integer', 'null'], minimum: 2, maximum: INVOICE_COPIES_MAX } }) },
   { name: 'draft_edit', parameters: obj({ draft: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA }) },
   { name: 'draft_discard', parameters: obj({ draft: { type: 'string' } }) },
   { name: 'invoice_amend', parameters: obj({ invoice: NULLABLE_STRING, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, date_month_offset: DRAFT_EXTRA.date_month_offset, date_day: NULLABLE_STRING, counterparty: NULLABLE_STRING }) },
@@ -126,6 +129,21 @@ export const SLOT_MONEY_PATHS: readonly string[] = SLOT_PATHS.filter((x) => /^(f
 export const slotPattern = new RegExp(`^\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}$`);
 /** 문장 안의 슬롯 전부(g). 쓸 때마다 새로 만든다(lastIndex를 나눠 쓰지 않게). */
 export const slotAnywhere = (): RegExp => new RegExp(slotPattern.source.slice(1, -1), 'g');
+/** 더하고 뺄 수 있는 칸과 그 단위. 셈 슬롯의 칸은 모두 같은 단위여야 한다 */
+const CALC_UNIT: ReadonlyMap<string, 'money' | 'count'> = new Map([
+  ...[...SLOT_MONEY_PATHS, 'book.total', ...CASH_FIELDS.map((f) => `cash.${f}`), 'vat.sale', 'vat.purchase', 'vat.due'].map((p) => [p, 'money'] as const),
+  ...['count', ...INBOX_KINDS.map((f) => `inbox.${f}`)].map((p) => [p, 'count'] as const),
+]);
+const CALC_OPERAND = `r[1-9]\\d{0,5}\\.(?:${[...CALC_UNIT.keys()].map((x) => x.replace('.', '\\.')).join('|')})`;
+/** 문장 안의 셈 슬롯 전부(g): `{r1.sum.total-r2.sum.total}`처럼 결과 칸 2~4개를 더하고 뺀다(PC 대화만). 묶음 1 = 중괄호 안 식 */
+export const calcAnywhere = (): RegExp => new RegExp(`\\{(${CALC_OPERAND}(?:[+-]${CALC_OPERAND}){1,3})\\}`, 'g');
+/** 셈 슬롯 식을 칸으로 나눈다. 단위가 섞이면 null */
+export function calcParts(expr: string): { unit: 'money' | 'count'; parts: Array<{ sign: 1 | -1; ref: string; path: string }> } | null {
+  const parts = [...expr.matchAll(/([+-]?)(r[1-9]\d{0,5})\.([a-z_.]+)/g)].map((m) => ({ sign: m[1] === '-' ? (-1 as const) : (1 as const), ref: m[2]!, path: m[3]! }));
+  const units = new Set(parts.map((x) => CALC_UNIT.get(x.path)));
+  const unit = [...units][0];
+  return parts.length >= 2 && units.size === 1 && unit ? { unit, parts } : null;
+}
 
 export type AgentReplyKind = (typeof AGENT_REPLY_KINDS)[number];
 export type AgentAsk = (typeof AGENT_ASKS)[number];
@@ -147,10 +165,12 @@ export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow',
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */
 const PHONE_SALES_SUMMARY = { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) } as const;
+/** 같은 카드 여러 장(copies)은 PC 대화만 받는다 */
+const PHONE_INVOICE_DRAFT = { name: 'invoice_draft', parameters: obj(INVOICE_DRAFT_ARGS) } as const;
 const PHONE_OWN = new Set<string>([...PHONE_OMITTED_TOOLS, ...PHONE_ONLY_TOOLS.map((t) => t.name)]);
-/** 폰 대화 도구 표: chat_agent 표에서 폰에 없는 것과 폰이 따로 갖는 것(open_screen)을 빼고(이름·인자 모양은 PC와 같고, 매출은 달 하나만 받는다) 폰 화면 도구를 더한다. */
+/** 폰 대화 도구 표: chat_agent 표에서 폰에 없는 것과 폰이 따로 갖는 것(open_screen)을 빼고(이름·인자 모양은 PC와 같고, 매출은 달 하나만 받고 같은 카드 여러 장은 없다) 폰 화면 도구를 더한다. */
 export const CHAT_PHONE_TOOLS = [
-  ...CHAT_AGENT_TOOLS.filter((t) => !PHONE_OWN.has(t.name)).map((t) => (t.name === 'sales_summary' ? PHONE_SALES_SUMMARY : t)),
+  ...CHAT_AGENT_TOOLS.filter((t) => !PHONE_OWN.has(t.name)).map((t) => (t.name === 'sales_summary' ? PHONE_SALES_SUMMARY : t.name === 'invoice_draft' ? PHONE_INVOICE_DRAFT : t)),
   ...PHONE_ONLY_TOOLS,
 ] as ReadonlyArray<Exclude<(typeof CHAT_AGENT_TOOLS)[number], { name: (typeof PHONE_OMITTED_TOOLS)[number] | 'open_screen' }> | (typeof PHONE_ONLY_TOOLS)[number]>;
 export type ChatPhoneToolName = Exclude<ChatAgentToolName, (typeof PHONE_OMITTED_TOOLS)[number]> | (typeof PHONE_ONLY_TOOLS)[number]['name'];
