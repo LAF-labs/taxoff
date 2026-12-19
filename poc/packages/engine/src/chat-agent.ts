@@ -1000,7 +1000,7 @@ export class ChatAgent {
         if (missing !== undefined) return unknown(missing);
         if (scope === 'listed' && !ids.length) return engineAnswer('unknown_counterparty');
         const remark = a.remark ?? null;
-        if (remark !== null && !bare(turn.user).includes(bare(String(remark)))) throw new ChatError('chat.bad_response');
+        if (remark !== null && ![...s.transcript.map((t) => t.user), turn.user].some((u) => bare(u).includes(bare(String(remark))))) throw new ChatError('chat.bad_response');
         return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(remark) };
       },
       reply: () => {

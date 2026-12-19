@@ -280,9 +280,15 @@ describe('chat.step 역치환', () => {
     await code(agent().step({ start: { text: 'A상사에 110만원 끊어줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
   });
 
-  it('비고 글은 이번 사장님 문장에 그대로 있는 글만 받는다(공백은 보지 않는다). 지우기는 글이 없어도 된다', async () => {
+  it('비고 글은 이번 대화의 사장님 말에 그대로 있는 글만 받는다(공백은 보지 않는다). 되물은 뒤 차례에도 앞 말의 글을 쓴다. 지우기는 글이 없어도 된다', async () => {
     script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '입금 계좌 국민 999' }));
     await code(agent().step({ start: { text: '모든 거래처 비고 바꿔줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+    const a = agent();
+    script(() => reply({ kind: 'ask', text: '어느 거래처에 넣을까요?', ask: 'counterparty' }));
+    await a.step({ start: { text: '비고에 국민은행 입금 넣어줘', frame: { cards: [] }, profileId } });
+    script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '국민은행 입금' }));
+    const asked = await a.step({ start: { text: '전부', frame: { cards: [] }, profileId } });
+    assert.deepEqual(asked.kind === 'tools' && asked.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), ['국민은행 입금']);
     script(() => fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '납품 완료' }));
     let r = await agent().step({ start: { text: '모든 거래처 비고를 납품완료로 해줘', frame: { cards: [] }, profileId } });
     assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), ['납품 완료']);

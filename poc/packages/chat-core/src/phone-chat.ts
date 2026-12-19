@@ -1051,8 +1051,8 @@ export class PhoneChat {
     };
   }
 
-  private chips(st: State, copy: PhoneCopy | null, ask: AgentAsk, choices: readonly string[] = []): Array<{ label: string; text: string }> {
-    if (ask === 'counterparty' && choices.length) return (copy?.counterparties ?? []).filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
+  private chips(st: State, copy: PhoneCopy | null, ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
+    if (ask === 'counterparty' && choices) return (copy?.counterparties ?? []).filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
     if (ask === 'counterparty') return (copy?.counterparties ?? []).slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {

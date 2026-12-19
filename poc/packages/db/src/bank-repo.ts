@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { LEGAL_FORMS } from '@sax/chat-core';
 import type { ColumnCipher } from './column.ts';
 import type { Db } from './open.ts';
 import { ValidationError } from './repo.ts';
@@ -180,7 +181,6 @@ export function normalizeAccountNumber(raw: unknown): string {
   return d;
 }
 
-const LEGAL_FORMS = /주식회사|유한회사|합자회사|합명회사|사단법인|재단법인|\(주\)|\(유\)|\(합\)|\(사\)|\(재\)|㈜|㈲/g;
 const BANK_WORDS = /^(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹|오픈뱅킹)+|(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹)+$/;
 const TXN_KIND_ONLY = /^(?:건별|대체|입금|출금|이체|송금|지급|당행|타행|자동|계좌|현금|창구|일괄|뱅킹|전자금융|인터넷|모바일|스마트|폰|텔레|오픈|펌|cms|fbs|fb|ib|atm|cd)+$/;
 
