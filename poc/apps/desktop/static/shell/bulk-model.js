@@ -11,9 +11,11 @@ export const REASON = {
   amount_zero: '금액이 0원이에요',
   amount_negative: '금액이 마이너스예요',
   amount_mismatch: '합계가 맞지 않아요',
-  vat_unusual: '부가세가 10%가 아니에요',
+  vat_unusual: '부가세가 달라요',
   date_invalid: '날짜를 읽지 못했어요',
   date_future: '앞날 날짜예요',
+  date_past: '지난 날짜예요',
+  zero_rate: '영세율이에요',
   duplicate_in_file: '같은 금액이 또 있어요',
   party_filled_down: '거래처를 윗줄에서 가져왔어요',
   item_missing: '품목이 비어 있어요',
@@ -24,7 +26,7 @@ export const REASON = {
 /** 국세청 사업자 상태(main이 조회) → 확인할 이유 */
 const STATUS_ISSUE = { '02': 'biz_suspended', '03': 'biz_closed', '': 'biz_unregistered' };
 /** 사장님이 맞다고 보면 체크만 켜면 되는 이유. 나머지는 고쳐야 넣을 수 있다. */
-export const SOFT = new Set(['duplicate_in_file', 'party_filled_down', 'vat_unusual', 'amount_mismatch', 'biz_suspended']);
+export const SOFT = new Set(['duplicate_in_file', 'party_filled_down', 'amount_mismatch', 'biz_suspended']);
 /** 그 칸을 고치면 파일에서 온 이유가 풀린다 */
 const CLEARS = {
   name: ['party_missing', 'party_filled_down', 'duplicate_in_file'],
@@ -65,9 +67,11 @@ export function rowIssues(row, cps, today, status = {}) {
   if (row.supply == null) out.add('amount_missing');
   else if (row.supply === 0) out.add('amount_zero');
   else if (row.supply < 0) out.add('amount_negative');
-  else if (row.taxable && row.vat != null && Math.abs(row.vat - row.supply / 10) > 10) out.add('vat_unusual');
+  else if (row.taxable && row.vat !== vatOf(row.supply)) out.add('vat_unusual');
+  if (!row.taxable) out.add('zero_rate');
   if (!row.date) out.add('date_invalid');
   else if (row.date > today) out.add('date_future');
+  else if (row.date < today) out.add('date_past');
   return ORDER.filter((c) => out.has(c));
 }
 export const isHard = (issues) => issues.some((c) => !SOFT.has(c));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { bulkRoute, issueRowsFrom, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
-import { makeBatch, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
+import { editRow, issuePayload, makeBatch, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
 import { bulkPlan, type BulkStartRow } from '../packages/engine/src/bulk-run.ts';
 import { BULK_ROWS_PER_RUN, isBulkRows } from '../packages/engine/src/core/bulk.ts';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
@@ -92,5 +92,21 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.deepEqual(rowIssues({ ...base, supply: null, vat: null }, cps, TODAY), ['amount_missing']);
     const b = makeBatch([{ key: 'r1', line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 0, vat: 100, taxable: true, fileIssues: [] }], cps, TODAY, 'b1');
     assert.equal(b.rows[0].on, false, '체크가 꺼진 채로 시작한다');
+  });
+
+  it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {
+    const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }];
+    const file = (key: string, x: object) => ({ key, line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] as string[], ...x });
+    const rows = [file('ok', {}), file('past', { date: '2026-11-23' }), file('zero', { taxable: false, vat: 0 }), file('vat0', { vat: 0 }), file('vat101', { vat: 101 })];
+    const b = makeBatch(rows, cps, TODAY, 'b1');
+    const why = Object.fromEntries(b.rows.map((r: { key: string; issues: string[]; on: boolean }) => [r.key, [r.on, ...r.issues]]));
+    assert.deepEqual(why, { ok: [true], past: [false, 'date_past'], zero: [false, 'zero_rate'], vat0: [false, 'vat_unusual'], vat101: [false, 'vat_unusual'] });
+    const sent = issueRowsFrom(JSON.stringify(issuePayload(b)), TODAY);
+    assert.equal(sent.ok && bulkRoute(sent.rows, TODAY), 'each');
+    const past = b.rows.find((r: { key: string }) => r.key === 'past');
+    editRow(b, past, 'date', TODAY, cps);
+    assert.equal(past.on, true, '오늘로 고치면 다시 켜진다');
+    const fixed = issueRowsFrom(JSON.stringify(issuePayload(b)), TODAY);
+    assert.equal(fixed.ok && bulkRoute(fixed.rows, TODAY), 'each');
   });
 });
