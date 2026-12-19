@@ -18,7 +18,7 @@ export const RELAY = {
   attemptsPerIpMinute: 120,
   roomTtlMs: 120 * S,
   roomPairedMaxMs: 30 * MIN,
-  roomsPerAccountHour: 5,
+  roomsPerAccountHour: 20,
   idleMs: 120 * S,
   statsRetentionDays: 7,
   bundleMaxBytes: 2048,

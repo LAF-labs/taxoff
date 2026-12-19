@@ -138,7 +138,7 @@
 
 QR 페이로드(바이너리, URL 아님): `SAXP|v1 | intent | 릴레이 호스트 | room_id(16B) | Sd(32B) | ps(32B, 1회용 PSK) | exp(기본 120초)`.
 
-1. [PC] "기기 추가" → OS 사용자 존재 확인(Windows Hello/Touch ID) → `room_id`·`ps`·`exp` 생성 → 클라우드 API에서 1회용 룸 발급(정원 2, TTL 120초, 룸 레코드에 계정 ID 없음, 계정당 시간당 5회 [제안]). QR·SAS 입력 창은 `setContentProtection(true)`로 화면 캡처·원격 공유에서 가린다.
+1. [PC] "기기 추가" → OS 사용자 존재 확인(Windows Hello/Touch ID) → `room_id`·`ps`·`exp` 생성 → 클라우드 API에서 1회용 룸 발급(정원 2, TTL 120초, 룸 레코드에 계정 ID 없음, 계정당 시간당 20회 [제안]). QR·SAS 입력 창은 `setContentProtection(true)`로 화면 캡처·원격 공유에서 가린다.
 2. [PC] QR 표시, 룸에서 응답자로 대기.
 3. [폰] 앱 내부 스캐너로만 스캔. 이 단계의 검사는 **QR만** 본다: `exp` 미경과, 릴레이 호스트 허용 목록. 어긋나면 중단한다. 폰에는 계정 세션도 기기 목록 토큰도 없으므로 서버 기기 목록은 조회하지 않는다. 기기 목록 검사와 24시간 경고는 7단계 끝 "[폰] `PAIR_OK` 검사"에서 한다(Phase 1, 팀장 결정 2026-11-06, 폰 PR #102·#118).
 4. [폰→PC] `Noise_XXpsk0_25519_ChaChaPoly_BLAKE2b`, 개시자 폰, `psk=ps`, prologue=`"SAX-pair-v1"‖room_id‖릴레이‖exp`. msg2에서 폰은 `rs == Sd` 확인. msg3 페이로드: 기기 이름·플랫폼·`Vm`·`Km`·`Px_pub`(있으면). 푸시 토큰은 보내지 않는다(깨우기는 서버 경로, §8.1). msg3 직후·7단계 `Cert_M` 서명 전에 폰은 `px.attest{chain[]}`를 보낸다. 체인의 `attestationChallenge`는 `HKDF(h, 'SAX-attest-v1')`이다. 검증에 실패하거나 제출이 없으면 `Px_pub`를 `Cert_M`에 넣지 않고 `hw_attest_state='unverified'`로 저장한다(ADR-029, D-36(N-55)).
