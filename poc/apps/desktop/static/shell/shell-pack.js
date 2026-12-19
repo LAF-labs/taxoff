@@ -1,3 +1,4 @@
+import { digitsOnly } from './fields.js';
 import { bigWon, btn, dayText, detailHead, GESTURE_TEXT, h, icon, kv, listGroup, listRow, monthStep, pageHero, pageTabs } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 
@@ -29,8 +30,7 @@ const CHECK = {
   party: ['거래처를 못 읽었어요', '거래처 넣기'],
   unread: ['날짜와 금액이 없어요', '날짜와 금액 넣기'],
 };
-const digitsOf = (v) => String(v ?? '').replace(/\D/g, '');
-const amountOf = (v) => (digitsOf(v) === '' ? null : Number(digitsOf(v)));
+const amountOf = (v) => (digitsOnly(v) === '' ? null : Number(digitsOnly(v)));
 
 export function createPackScreen({ call, toast, rerender, errText, today, openDocs, waiting = () => null }) {
   const s = { month: null, data: null, busy: false, failed: false, sel: null, edit: null, ask: null, adding: false, saving: false, thumbs: new Map() };
@@ -137,7 +137,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     s.saving = true;
     rerender();
     const party = e.direction === 'sales' ? e.parties.buyer : e.parties.supplier;
-    const bizNo = digitsOf(party?.bizNo);
+    const bizNo = digitsOnly(party?.bizNo);
     try {
       await call('pack.paperSave', {
         docId: e.docId,

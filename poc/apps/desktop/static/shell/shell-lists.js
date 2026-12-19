@@ -1,3 +1,4 @@
+import { digitsOnly as digits } from './fields.js';
 import { h, icon } from './shell-views.js';
 
 const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
@@ -5,8 +6,6 @@ export const firstSound = (s) => {
   const c = s.charCodeAt(0) - 0xac00;
   return c >= 0 && c < 11172 ? CHO[Math.floor(c / 588)] : (s[0] ?? '').toUpperCase();
 };
-
-const digits = (s) => String(s ?? '').replace(/\D/g, '');
 
 export function cpMatches(c, q) {
   const t = q.trim().toLowerCase();
