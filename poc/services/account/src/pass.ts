@@ -24,7 +24,7 @@ button{font:inherit;font-size:17px;font-weight:600;padding:16px;border:0;border-
 
 export const passPageCsp = (nonce: string, extra = '') => `default-src 'none'; style-src 'nonce-${nonce}'${extra}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 
-/** 모의 대행사. 창에서 적은 이름이 CI가 된다(CI = "mock:" + 이름). 계정은 이 CI와 앱 설치의 비밀로 찾는다(ADR-080 결정 8). */
+/** 모의 대행사. 창에서 적은 이름이 CI가 된다(CI = "mock:" + 띄어쓰기를 뺀 소문자 이름). 계정은 이 CI와 앱 설치의 비밀로 찾는다(ADR-080 결정 8). */
 export class MockPassProvider implements PassProvider {
   readonly mode = 'mock' as const;
 
@@ -42,7 +42,7 @@ export class MockPassProvider implements PassProvider {
     const txn = form.txn ?? '';
     const name = (form.name ?? '').normalize('NFC').trim();
     if (!TXN.test(txn) || !MOCK_NAME.test(name)) return null;
-    return { txn, ci: `mock:${name}` };
+    return { txn, ci: `mock:${name.replace(/\s+/g, '').toLowerCase()}` };
   }
 }
 
