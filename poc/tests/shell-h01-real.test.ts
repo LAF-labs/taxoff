@@ -13,7 +13,7 @@ import { FileEventLog } from '@sax/platform';
 import { LOGIN_NOW, ShellRuns, SIGN_BY_AUTH } from '../apps/desktop/src/shell-runs.ts';
 import { SIGN_LABEL, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { startHarness } from './harness.ts';
-import { startHometaxFake, kstToday } from './hometax-fake.ts';
+import { startHometaxFake } from './hometax-fake.ts';
 import { loadReal } from './h01-real-dryrun.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -125,7 +125,7 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       const g = gates.find((m) => m.t === 'gate.request');
       assert.ok(g && g.t === 'gate.request');
       const f = new Map(g.req.fields.map((x) => [x.fieldKey, x.value]));
-      assert.deepEqual([f.get('counterpartBizNo'), f.get('counterpartName'), f.get('itemName'), f.get('supplyAmount'), f.get('taxAmount'), f.get('counterpartEmail'), f.get('issueDate')], ['2148651233', '에이상사', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', kstToday()]);
+      assert.deepEqual([f.get('counterpartBizNo'), f.get('counterpartName'), f.get('itemName'), f.get('supplyAmount'), f.get('taxAmount'), f.get('counterpartEmail'), f.get('issueDate')], ['2148651233', '에이상사', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', fx.state.issueDay]);
       shell.approved(d.id);
       const q = g.req;
       assert.deepEqual(host.runs.answer({ v: 2, runId: q.runId, gateStepId: q.gateStepId, reqId: q.reqId, approvalNonce: q.approvalNonce, actionHash: q.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' }), { ok: true });
@@ -140,7 +140,7 @@ describe('H-01 2.2.0 실화면 패키지 ← 데스크톱 입력(가짜 홈택�
       const inv = fx.state.invoices[0]!;
       assert.deepEqual(
         [inv.dmnrTxprDscmNo.replace(/\D/g, ''), inv.tnmNm, inv.rprsFnm, inv.lsatNm, inv.sumSplCftStr.replace(/\D/g, ''), inv.sumTxamtStr.replace(/\D/g, ''), inv.dmnrEmail, inv.wrtDt.replace(/\D/g, ''), inv.rmrk],
-        ['2148651233', '에이상사', '이등록', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', kstToday().replace(/\D/g, ''), '입금 국민 123-45-6789 김대표'],
+        ['2148651233', '에이상사', '이등록', '경영 컨설팅 11월', String(r().supply), String(r().tax), 'Tax.Team@asangsa.example', fx.state.issueDay?.replace(/\D/g, ''), '입금 국민 123-45-6789 김대표'],
       );
       assert.ok(await until(() => data.counterparties.get(cpId)!.remark === '입금 국민 123-45-6789 김대표', 10_000), '발급한 비고가 거래처 비고로 남지 않음');
       const acts = fx.requests().map((x) => x.actionId).filter(Boolean);
