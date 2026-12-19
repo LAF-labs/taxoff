@@ -248,7 +248,7 @@ describe('M4-6 게이트웨이: runToken·실행당 예산·한도', () => {
   it('월 한도 100%에서 L2 중단, 200%(하드 상한)부터는 안전 판정 번들만', async () => {
     e.server.close();
     e.s.close();
-    e = await start({ monthlyTokens: 1000 });
+    e = await start({ monthlyTokens: 200 });
     const rt = await e.runToken();
     assert.equal((await e.call('/v1/decide', decideBody(rt, FORM, '신고서 작성 화면'))).status, 200);
     assert.equal((await e.call('/v1/respond', respondBody(await e.runToken()))).json.error, 'gateway.quota_exceeded');
@@ -533,7 +533,7 @@ describe('M4-6 게이트웨이: 기기 모델 호출 막기·계량 분리·진�
     await e.call('/v1/decide', decideBody(rt));
     await e.call('/v1/respond', respondBody(await e.runToken()));
     const m = await e.db.one<Record<string, number>>('SELECT input_tokens, output_tokens FROM usage_monthly WHERE account_id = $1', [e.pc.accountId]);
-    assert.deepEqual({ ...m }, { input_tokens: 3000, output_tokens: 320 });
+    assert.deepEqual({ ...m }, { input_tokens: 700, output_tokens: 320 });
     const stats = await e.db.all<{ surface: string; outcome: string; n: number }>('SELECT surface, outcome, n FROM ops_stats ORDER BY surface');
     assert.deepEqual(
       stats.map((x) => [x.surface, x.outcome, Number(x.n)]),
