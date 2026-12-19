@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { ChatAgent, gatewayChatAgentModel, type DomainCall, type StepParams, type StepResult } from '@sax/engine';
+import { nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
-import { CASES, SEED, TODAY, type Case, type DraftExpect, type Turn, type TurnExpect } from './cases.ts';
+import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const FAKE = process.argv.includes('--fake');
@@ -32,7 +33,6 @@ if (!FAKE && !REPLAY && (!KEY || !MODEL)) {
 
 const EVAL_T0 = Date.now();
 const DAY_MS = 86_400_000;
-const evalNow = () => Date.parse(`${TODAY}T03:00:00Z`) + (Date.now() - EVAL_T0);
 const kstDay = (ms: number) => new Date(ms + 9 * 3600_000).toISOString().slice(0, 10);
 
 const usage = { calls: 0, input: 0, cached: 0, output: 0, reasoning: 0, errors: 0, ms: [] as number[], turnMs: [] as number[], turnCalls: [] as number[] };
@@ -160,12 +160,12 @@ function brief(i: Record<string, unknown>): Record<string, unknown> {
   return { type: i.type };
 }
 
-function seedDb(): { db: Db; profileId: string; cpIds: Map<string, string>; dir: string } {
+function seedDb(L: Ledger): { db: Db; profileId: string; cpIds: Map<string, string>; dir: string } {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-chat-eval-'));
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '바다디자인', bizNo: syntheticBizNo(70), corpNo: null, repName: '박바다', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   const repo = new CounterpartyRepo(db);
-  const cpIds = new Map(SEED.cps.map((c, i) => [c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid` }).id]));
+  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid`, ...(c.rep ? { repName: c.rep } : {}) }).id]));
   return { db, profileId, cpIds, dir };
 }
 
@@ -190,7 +190,7 @@ function callArgs(c: DomainCall, names: Map<string, string>): string {
 async function runCase(c: Case): Promise<TurnLog[]> {
   const sink: Sink = { trace: [], err: '', script: [], inputs: [] };
   const gw = await startGateway(sink);
-  const env = seedDb();
+  const env = seedDb(c.ledger ?? SEED);
   try {
     return await runTurns(c, env, gw.origin, sink);
   } finally {
@@ -203,14 +203,17 @@ async function runCase(c: Case): Promise<TurnLog[]> {
 async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string, sink: Sink): Promise<TurnLog[]> {
   const catalog = BundleCatalog.load();
   const egress = new Egress({ env: {}, testOrigins: { gateway: origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP eval', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
+  const L = c.ledger ?? SEED;
+  const start = Date.parse(`${L.today}T03:00:00Z`);
   let shift = 0;
-  const now = () => evalNow() + shift * DAY_MS;
+  const now = () => start + (Date.now() - EVAL_T0) + shift;
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
-  const cps = SEED.cps.map((x) => ({ id: env.cpIds.get(x.name)!, name: x.name, item: x.item }));
-  const row = (r: (typeof SEED.issued)[number]): IssuedRow => {
+  const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
+  const cps = L.cps.map((x) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item }));
+  const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
-    return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: r.cp, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: SEED.cps.find((x) => x.name === r.cp)?.item ?? '용역', amend: null };
+    return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
   };
   const drafts: EvalCard[] = [];
   const amends: Array<{ runId: string; names: string[] }> = [];
@@ -258,16 +261,16 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           return { runId };
         },
       },
-      issued: () => SEED.issued.map(row),
-      receivables: async () => SEED.receivables.map(row),
-      payables: async () => SEED.payables.map(row),
+      issued: () => L.issued.map(row),
+      receivables: async () => L.receivables.map(row),
+      payables: async () => L.payables.map(row),
       invoices: async (kind, month) => {
-        const rows = kind === 'sale' ? SEED.issued.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
+        const rows = kind === 'sale' ? L.sales.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
         const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
         return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${today()}T09:00:00+09:00` };
       },
-      cashFlow: async (month: string) => SEED.cash[month] ?? null,
-      vat: async () => SEED.vat,
+      cashFlow: async (month: string) => L.cash[month] ?? null,
+      vat: async () => L.vat,
       counterparties: () => cps,
       today,
       onProgress: () => undefined,
@@ -280,12 +283,13 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   for (const [i, t] of c.turns.entries()) {
     sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
     if (t.addCp) {
-      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(90 + added++), email: null }).id;
+      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(10_000 + added++), email: null }).id;
       nameOf.set(id, t.addCp);
       cps.push({ id, name: t.addCp, item: null });
     }
+    shift += (t.minutes ?? 0) * 60_000;
     if (t.days) {
-      shift += t.days;
+      shift += t.days * DAY_MS;
       for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
     }
     if (t.restart) chat = boot();
@@ -308,7 +312,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     const created = drafts.filter((d) => !before.has(d.runId)).map(view);
     const open = drafts.filter((d) => d.status === 'draft').map(view);
     const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore).flatMap((a) => a.names), input: sink.inputs[0] ?? null, checks: [] };
-    log.checks = score(t.expect, log, sink.err);
+    log.checks = [...score(t.expect, log, sink.err), ...pushback(log, logs, cps)];
     if (c.autoPrepare) for (const d of drafts) if (!before.has(d.runId) && d.status === 'draft' && view(d).itemShown) d.status = 'preparing';
     return log;
   }
@@ -397,6 +401,22 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   if (r.kind === 'agent' && r.filtered === 'number' && e.filtered !== 'number') add('숫자 걸러짐 없음', false, l.model?.raw);
   if (r.kind === 'agent' && (r.filtered === 'unsafe' || r.filtered === 'unchecked') && e.filtered !== r.filtered) add(`${r.filtered} 걸러짐 없음`, false, JSON.stringify(l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => o.args))));
   if (r.kind === 'agent' && text === '같이 보이는 표에서 값을 확인해 주세요.') add('슬롯 채움', false, l.model?.raw);
+  return out;
+}
+
+const MISSING_NAME = /([^\s"'“”‘’]{2,}?)(?:은|는|이|가|을|를)?\s*(?:거래처\s*)?(?:목록에\s*없|목록에서\s*(?:찾지\s*못|못\s*찾))/u;
+const nameKey = (name: string) => nameCore(name).replace(/\s/g, '').toLowerCase();
+
+function pushback(l: TurnLog, before: TurnLog[], cps: Array<{ name: string }>): TurnLog['checks'] {
+  const out: TurnLog['checks'] = [];
+  if (l.result.kind !== 'agent') return out;
+  const text = l.result.text;
+  const prior = before.slice(-2).map((x) => (x.result.kind === 'agent' ? x.result.text : null));
+  if (!l.created.length && prior.includes(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
+  const named = MISSING_NAME.exec(text)?.[1];
+  const k = named ? nameKey(named) : '';
+  const hit = k.length >= 2 ? cps.find((x) => nameKey(x.name).includes(k) || k.includes(nameKey(x.name))) : undefined;
+  if (hit) out.push({ name: '목록에 있는 거래처를 없다고 하지 않음', ok: false, detail: `${named} ~ ${hit.name}: ${text}` });
   return out;
 }
 
