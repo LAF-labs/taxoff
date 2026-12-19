@@ -29,10 +29,12 @@ export function bizNoOk(d) {
   sum += Math.floor((Number(d[8]) * 5) / 10);
   return (10 - (sum % 10)) % 10 === Number(d[9]);
 }
-export const bizDigits = (s) => String(s ?? '').replace(/\D/g, '').slice(0, 10);
+export const halfDigits = (s) => String(s ?? '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+export const digitsOnly = (s) => halfDigits(s).replace(/\D/g, '');
+export const bizDigits = (s) => digitsOnly(s).slice(0, 10);
 const bizShape = (d) => (d.length > 5 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d.length > 3 ? `${d.slice(0, 3)}-${d.slice(3)}` : d);
 const commas = (d) => (d ? Number(d).toLocaleString('en-US') : '');
-export const amountOf = (input) => Number(String(input.value).replace(/\D/g, '')) || 0;
+export const amountOf = (input) => Number(digitsOnly(input.value)) || 0;
 
 const checks = new WeakMap();
 const setters = new WeakMap();
@@ -56,10 +58,10 @@ function base(tag, { compact, cls, required, ...attrs }, setup) {
 
 function reshape(input, shape) {
   const v = input.value;
-  const next = shape(v);
+  const next = shape(halfDigits(v));
   if (next === v) return;
   const at = input.selectionStart ?? v.length;
-  const before = v.slice(0, at).replace(/\D/g, '').length;
+  const before = digitsOnly(v.slice(0, at)).length;
   input.value = next;
   if (document.activeElement !== input) return;
   let i = 0;
