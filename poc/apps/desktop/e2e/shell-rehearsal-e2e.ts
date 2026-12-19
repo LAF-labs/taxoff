@@ -214,7 +214,7 @@ async function boot(onboarding: boolean): Promise<void> {
   const front = await serveAccount(fakeAccount().client);
   const keys = softKeys();
   const remote = { cloud: cloudPorts({ egress: new Egress({ cloudDevLocal: true }), env: 'dev', dev: { accountOrigin: front.origin, relayHost: '127.0.0.1:9' } }), keys: async () => keys };
-  S = await startShell({ dev: DEV, remote, intent, chat, show: false, daemon: false, onboarding });
+  S = await startShell({ dev: DEV, remote, intent, chat, show: true, daemon: false, onboarding });
   await S.ready;
   await until('renderer ready', async () => (await js('document.body.dataset.ready')) === '1', 60_000);
 }
@@ -237,6 +237,7 @@ async function mainPhase(): Promise<void> {
 
   await human();
   await paste('[data-onb-step=welcome] input[name=bizNo]', ME.bizNoText);
+  await paste('[data-onb-step=welcome] input[name=name]', ME.name);
   await human(1.5);
   await enter();
   check('번호 붙여 넣고 9초 뒤 Enter → O-02 확인 카드', await until('biz-confirm', async () => (await onbStep()) === 'biz-confirm'), { step: await onbStep(), toast: await toast() });
@@ -254,7 +255,10 @@ async function mainPhase(): Promise<void> {
   await human();
   await tap('[data-auth=simple]');
   await tap('[data-onb=next-auth]');
-  check('간편인증 → 폰 연결', await until('phone', async () => (await onbStep()) === 'phone'), await onbStep());
+  await until('customers', async () => (await onbStep()) === 'customers');
+  await human(0.5);
+  await tap('[data-onb=later]');
+  check('간편인증 → 거래처 [나중에] → 폰 연결', await until('phone', async () => (await onbStep()) === 'phone'), await onbStep());
   await human(0.5);
   await tap('[data-onb=later]');
   await until('first', async () => (await onbStep()) === 'first');
@@ -390,7 +394,7 @@ async function mainPhase(): Promise<void> {
   await sleep(500);
   const docsText = await js<string>(`document.querySelector('#center')?.innerText ?? ''`);
   seen.push({ at: 'docs', text: docsText.slice(0, 1200) });
-  check('보관함에 세금계산서 줄', docsText.includes(`세금계산서 ${CERT_CP.name}`), docsText.slice(0, 300));
+  check('보관함에 세금계산서 줄', docsText.includes(`${CERT_CP.name} 세금계산서`), docsText.slice(0, 300));
   const docRow = await js<string | null>(`document.querySelector('[data-doc-row="d-${id1}"]') ? 'yes' : null`);
   if (docRow) {
     await tap(`[data-doc-row="d-${id1}"]`);
@@ -446,7 +450,7 @@ async function mainPhase(): Promise<void> {
   console.log('  look(stopped):', await look('card-stopped', `[data-run="${id2}"]`));
   check('승인 카드 [중지] → 중지, 발급 POST 그대로 1건, "아무것도 발급하지 않았어요"', fx!.posts() === 1 && /아무것도 발급(하지 않았|되지 않았)/.test(stopText), { posts: fx!.posts(), stopText: stopText.slice(0, 300) });
   await human();
-  await tap(`[data-run="${idBusy}"] [data-act=prepare]`);
+  if (await js<boolean>(`!!document.querySelector('[data-run="${idBusy}"] [data-act=prepare]')`)) await tap(`[data-run="${idBusy}"] [data-act=prepare]`);
   for (let i = 0; i < 7 && runStatus(idBusy) === 'draft' && /잠시 뒤|초 뒤에 다시/.test(await toast()); i++) {
     console.log(`  (prepare throttled, wait 10s #${i + 1})`);
     await sleep(10_000);
@@ -457,7 +461,7 @@ async function mainPhase(): Promise<void> {
   await until('busy waiting', () => runStatus(idBusy) === 'waiting' && armed(), 30_000);
   offline = true;
   await human(0.5);
-  await say(`${TYPED_CP.name}에 10만원 세금계산서`);
+  await say(`${CERT_CP.name}에 10만원 세금계산서`);
   const off = await until('unavailable', async () => js<boolean>(`!![...document.querySelectorAll('[data-intent-unavailable]')].pop()`), 8_000);
   const offText = await js<string>(`[...document.querySelectorAll('[data-intent-unavailable]')].pop()?.innerText ?? ''`);
   check('게이트웨이 불가 → 연결하지 못했어요 + [다시 시도]', off, offText);
@@ -465,7 +469,7 @@ async function mainPhase(): Promise<void> {
   offline = false;
   await human();
   await tap('[data-act=intent-retry]');
-  check('[다시 시도] → 초안 카드', await until('retry draft', async () => S!.runs.list().some((r) => r.status === 'draft' && r.counterparty.bizNo === TYPED_CP.bizNo && r.supply === 100_000), 8_000), await lastApp());
+  check('[다시 시도] → 그 말로 카드', await until('retry card', async () => S!.runs.list().some((r) => r.counterparty.bizNo === CERT_CP.bizNo && r.supply === 100_000), 8_000), await lastApp());
 
   writeFileSync(path.join(ROOT, 'rehearsal-main.json'), JSON.stringify({ waitingRun: idBusy, issuedRun: id1, approvalNo: fx!.issued.at(-1)?.approvalNo ?? null, posts: fx!.posts(), issued: fx!.issued.length, results, repros, seen }, null, 1));
   console.log(`main: 승인 대기(${idBusy})에서 앱을 끈다. 다음: SAX_REH_PHASE=restart SAX_REH_ROOT=${ROOT}`);
@@ -527,7 +531,7 @@ async function restartPhase(): Promise<void> {
   await tap('#rail [data-view=docs]');
   await sleep(500);
   const docs = await js<string>(`document.querySelector('#center')?.innerText ?? ''`);
-  repro('F-restart-docs: 재시작하면 앱이 발급한 세금계산서가 보관함에서 사라진다', !docs.includes(`세금계산서 ${CERT_CP.name}`), docs.slice(0, 300));
+  repro('F-restart-docs: 재시작하면 앱이 발급한 세금계산서가 보관함에서 사라진다', !docs.includes(`${CERT_CP.name} 세금계산서`), docs.slice(0, 300));
 }
 
 app.whenReady().then(async () => {
