@@ -29,7 +29,7 @@ import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type D
 import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { bulkRoute, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -1705,7 +1705,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const startBulkSheet = async (rows: IssueRow[]): Promise<unknown> => {
     log.event('bulk.sheet_not_ready', { rows: rows.length });
-    throw new Error('bulk.sheet_not_ready');
+    throw new Error(rows.length > EACH_MAX ? 'bulk.sheet_not_ready' : 'bulk.rows_not_each');
   };
   let sendByUser = false;
   const autoPrepare = (id: string) => {
