@@ -117,7 +117,7 @@ export function sasBoxes(act, { disabled, wrong, shake, onFull }) {
   return h('div', { class: `sas-boxes${wrong ? ' is-wrong' : ''}${shake ? ' is-shake' : ''}`, role: 'group', 'aria-label': '폰에 보이는 6자리', id: 'pair-sas' }, ...boxes.slice(0, 3), h('span', { class: 'sas-gap', 'aria-hidden': 'true' }), ...boxes.slice(3));
 }
 
-const doneLine = (v, name) => (v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급을 승인하고, 영수증을 찍어 보낼 수 있어요.`);
+const doneLine = (v, name) => (v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급하고 승인할 수 있어요.`);
 
 export function pairModal(v, act, busy = false, now = Date.now(), shake = false) {
   const name = v.phoneName || '폰';

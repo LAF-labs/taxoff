@@ -434,7 +434,7 @@ const SCREEN = {
       return {
         left: [
           title(stage === 'done' ? '폰과 연결됐어요' : '이 PC에는 이미 폰이 연결돼 있어요'),
-          stage === 'done' ? line(v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급을 승인하고, 영수증을 찍어 보낼 수 있어요.`) : null,
+          stage === 'done' ? line(v.again ? '예전 연결은 지웠어요.' : `이제 ${name}에서 발급하고 승인할 수 있어요.`) : null,
           cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'next' })),
         ].filter(Boolean),
         right: devices(),
@@ -471,7 +471,7 @@ const SCREEN = {
     return {
       left: [
         title('폰과 연결해요'),
-        line('폰에서 발급을 승인하고, 영수증을 찍어 이 PC로 보낼 수 있어요.'),
+        line('폰에서도 발급하고 승인할 수 있어요.'),
         h('ol', { class: 'pq-steps' }, ...['폰에서 택스오프를 열어요', '오른쪽 QR을 폰으로 비춰요', '폰에 뜬 6자리를 여기에 넣어요'].map((t, i) => h('li', {}, h('span', { class: 'pq-n', 'aria-hidden': 'true' }, String(i + 1)), h('span', {}, t)))),
         h('div', {}, cta(stage === 'idle' ? btn('QR 띄우기', () => void pa.start(), 'sx-btn-primary', { 'data-act': 'pair-start', disabled: busy }) : null, later), h('p', { class: 'pq-meta' }, '폰에 택스오프가 없으면 App Store에서 받아 주세요.')),
       ],

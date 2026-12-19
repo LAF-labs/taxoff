@@ -2231,7 +2231,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!backgroundNoted) {
       backgroundNoted = true;
       try {
-        showOsNotification({ title: '택스오프가 계속 켜져 있어요', body: '폰에서 보낸 영수증을 바로 받으려고 창만 내렸어요. 끝내려면 메뉴 [창 > 택스오프 끝내기]를 누르세요.' }, () => onActivate());
+        showOsNotification({ title: '택스오프가 계속 켜져 있어요', body: '폰에서 시킨 발급을 바로 하려고 창만 내렸어요. 끝내려면 메뉴 [창 > 택스오프 끝내기]를 누르세요.' }, () => onActivate());
       } catch {
         /* 알림을 못 띄우는 OS */
       }
