@@ -524,12 +524,12 @@ describe('M7-3 릴레이: 1회용 페어링 룸(정원 2·120초·계정 없음)
     assert.equal(await open(url), null, '1회용');
   });
 
-  it('120초가 지나면 참가할 수 없고, 계정당 시간당 5개', async () => {
+  it('120초가 지나면 참가할 수 없고, 계정당 시간당 20개(QR을 몇 번 놓쳐도 다시 띄울 수 있게)', async () => {
     const roomId = newRoomId();
     await e.call(e.pc, 'POST', '/v1/rooms', { body: { roomId } });
     e.s.clock.advance(120_000);
     assert.equal(await open(`${e.wsBase}/v1/rooms/${roomId}`), null);
-    for (let i = 0; i < 4; i++) assert.equal((await e.call(e.pc, 'POST', '/v1/rooms', { body: { roomId: newRoomId() } })).status, 201);
+    for (let i = 1; i < RELAY.roomsPerAccountHour; i++) assert.equal((await e.call(e.pc, 'POST', '/v1/rooms', { body: { roomId: newRoomId() } })).status, 201);
     assert.equal((await e.call(e.pc, 'POST', '/v1/rooms', { body: { roomId: newRoomId() } })).json.error, 'policy.rate_limited');
   });
 });
