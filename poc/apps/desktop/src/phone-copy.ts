@@ -53,7 +53,7 @@ type IssuedSrcList = ReadonlyArray<IssuedSrc> & { complete?: false };
 
 const issuedWindow = (rows: ReadonlyArray<IssuedSrc>, today: string, amend: boolean) => {
   const from = `${monthOf(today, 1 - ISSUED_MONTHS)}-01`;
-  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || !r.amendOf)));
+  return newestFirst(rows.filter((r) => DAY.test(r.date) && r.date >= from && r.date <= today && r.counterparty.trim() && (amend || (!r.amendOf && (r.total ?? 0) >= 0))));
 };
 
 /**

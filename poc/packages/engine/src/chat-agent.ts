@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -157,11 +157,11 @@ const dateWords = (date: string, today: string): string => {
   const month = mo === 0 ? '이번 달' : mo === -1 ? '지난달' : `${-mo}달 전`;
   return `${month} ${d === new Date(Date.UTC(y, m, 0)).getUTCDate() ? '말일' : `${d}일`}`;
 };
-const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'gov24_guide', 'amount_too_large']);
+const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'gov24_guide', 'amount_too_large']);
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -220,8 +220,8 @@ export interface DraftExtra {
 
 /** 역치환한 도구 호출. counterpartyId는 'cp:' 없는 거래처 레코드 ID다. */
 export type DomainCall =
-  | { tool: 'sales_summary'; monthOffset: number; compareTo: number | null }
-  | { tool: 'purchase_summary'; monthOffset: number; compareTo: number | null }
+  | { tool: 'sales_summary'; monthOffset: number; period: SummaryPeriod; counterpartyId: string | null; compareTo: number | null }
+  | { tool: 'purchase_summary'; monthOffset: number; period: SummaryPeriod; counterpartyId: string | null; compareTo: number | null }
   | { tool: 'official_contact'; org: OfficialOrg }
   | { tool: 'invoice_history'; counterpartyId: string | null }
   | { tool: 'receivables'; counterpartyId: string | null }
@@ -871,7 +871,7 @@ export class ChatAgent {
       if (o.ref) {
         s.refs.add(o.ref);
         if (c.tool === 'cash_flow') s.cashRefs.add(o.ref);
-        if (c.tool === 'sales_summary' || c.tool === 'purchase_summary') s.bookRefs.add(o.ref);
+        if ((c.call?.tool === 'sales_summary' || c.call?.tool === 'purchase_summary') && c.call.counterpartyId === null) s.bookRefs.add(o.ref);
         if (c.tool === 'vat_summary') s.vatRefs.add(o.ref);
         turn.made.push(o.ref);
       }
@@ -933,10 +933,16 @@ export class ChatAgent {
       const unitPrice = a.unit_price === undefined || a.unit_price === null ? null : amount(a.unit_price);
       return { ...(date ? { date } : {}), ...(quantity !== null ? { quantity } : {}), ...(unitPrice ? { unitPrice } : {}) };
     };
+    const summary = <T extends 'sales_summary' | 'purchase_summary'>(tool: T): Extract<DomainCall, { tool: T }> | ToolOutput => {
+      if (!(SUMMARY_PERIODS as readonly unknown[]).includes(a.period)) throw new ChatError('chat.bad_response');
+      const id = a.counterparty === null ? null : cp(a.counterparty);
+      if (a.counterparty !== null && !id) return unknown(a.counterparty);
+      return { tool, monthOffset: Number(a.month_offset), period: a.period as SummaryPeriod, counterpartyId: id, compareTo: id ? null : saidAmount() } as Extract<DomainCall, { tool: T }>;
+    };
     const tool = c.name as ChatAgentToolName;
     const parse: { [K in ChatAgentToolName]: () => Extract<DomainCall, { tool: K }> | ToolOutput } = {
-      sales_summary: () => ({ tool: 'sales_summary', monthOffset: Number(a.month_offset), compareTo: saidAmount() }),
-      purchase_summary: () => ({ tool: 'purchase_summary', monthOffset: Number(a.month_offset), compareTo: saidAmount() }),
+      sales_summary: () => summary('sales_summary'),
+      purchase_summary: () => summary('purchase_summary'),
       official_contact: () => {
         if (!(OFFICIAL_ORGS as readonly unknown[]).includes(a.org)) throw new ChatError('chat.bad_response');
         return { tool: 'official_contact', org: a.org as OfficialOrg };

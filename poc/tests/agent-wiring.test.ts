@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import { agentPorts, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
+import type { OutsideSale } from '@sax/engine';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
@@ -36,7 +37,7 @@ describe('draftCard', () => {
 });
 
 describe('agentPorts', () => {
-  const setup = (missing = false) => {
+  const setup = (missing = false, outside: { rows: OutsideSale[]; complete: boolean } = { rows: [], complete: true }) => {
     const calls: unknown[][] = [];
     const created: RunView[] = [];
     const runs: AgentRuns = {
@@ -59,6 +60,7 @@ describe('agentPorts', () => {
       invoices: async () => { throw new Error('unused'); },
       cashFlow: async () => null,
       vat: async () => { throw new Error('unused'); },
+      outsideSales: async () => outside,
       now: () => Date.parse('2026-11-12T03:00:00Z'),
     });
     return { ports, calls, created };
@@ -102,6 +104,16 @@ describe('agentPorts', () => {
     assert.equal(ports.today(), '2026-11-12');
     assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null }]);
   });
+
+  it('발급 기록에는 홈택스에서 직접 낸 장부 줄도 앱 밖 표시를 달고 들어가고, 장부 줄을 덜었으면 다 읽지 못했다고 알린다', async () => {
+    const sale: OutsideSale = { counterpartyId: 'cpA', counterparty: 'A상사', writtenOn: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품' };
+    const all = await setup(false, { rows: [sale, { ...sale, counterpartyId: null, counterparty: null, total: -220_000, supply: -200_000, tax: -20_000 }], complete: false }).ports.issued('cpA');
+    assert.deepEqual([...all], [
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-03', issueDate: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품', outside: true },
+      { counterpartyId: null, counterparty: '거래처', date: '2026-11-03', issueDate: '2026-11-03', total: -220_000, supply: -200_000, tax: -20_000, item: '납품', outside: true },
+    ]);
+    assert.equal(all.complete, false);
+  });
 });
 
 describe('agentPorts 상황판', () => {
@@ -131,6 +143,7 @@ describe('agentPorts 상황판', () => {
         invoices: async () => { throw new Error('unused'); },
         cashFlow: async () => null,
         vat: async () => { throw new Error('unused'); },
+        outsideSales: async () => ({ rows: [], complete: true }),
         boardFacts: async () => ({ payroll: true, inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 }, bank: null, phone: true, certsToday: ['H-30'] }),
         now: () => Date.parse('2026-11-12T03:00:00Z'),
       });

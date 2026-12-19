@@ -1,4 +1,5 @@
 import { splitVat, won } from './fill.ts';
+import type { SummaryPeriod } from './tables.ts';
 
 type Totaled = { total: number | null; supply?: number | null; amend?: { replaced: boolean } | null };
 
@@ -23,6 +24,22 @@ export const newestFirst = <T extends { date: string }>(rows: readonly T[]): T[]
 export function monthOf(today: string, offset: number): string {
   const n = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - 1 + offset;
   return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+}
+
+export function periodMonths(today: string, offset: number, period: SummaryPeriod): string[] {
+  const m = monthOf(today, offset);
+  const year = m.slice(0, 4);
+  const mo = Number(m.slice(5, 7));
+  const first = period === 'year' ? 1 : period === 'quarter' ? Math.floor((mo - 1) / 3) * 3 + 1 : mo;
+  const last = period === 'year' ? 12 : period === 'quarter' ? first + 2 : mo;
+  return Array.from({ length: last - first + 1 }, (_, i) => `${year}-${String(first + i).padStart(2, '0')}`).filter((x) => x <= today.slice(0, 7));
+}
+
+export function periodLabel(months: readonly string[], period: SummaryPeriod): string {
+  const m = months.at(-1)!;
+  if (period === 'year') return `${m.slice(0, 4)}년`;
+  if (period === 'quarter') return `${Math.floor((Number(m.slice(5, 7)) - 1) / 3) + 1}분기`;
+  return `${Number(m.slice(5, 7))}월`;
 }
 
 export function salesOf<T extends Totaled & { date: string }>(issued: readonly T[], today: string, monthOffset: number): { title: string; rows: T[] } {

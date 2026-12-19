@@ -1613,6 +1613,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     invoices: (kind, month) => bank.invoices(kind, month),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
+    outsideSales: (counterpartyId) => bank.outsideSales(counterpartyId),
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
     setRemarks: async (ids, remark) => {

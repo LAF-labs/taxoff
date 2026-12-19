@@ -31,9 +31,11 @@ export type CannotReason = (typeof CANNOT_REASONS)[number];
  * 도구 표. counterparty는 거래처 토큰, amount는 금액 토큰이나 결과 슬롯, draft는 카드 ref(d#)다.
  * invoice_amend(ADR-058 결정 4)의 invoice는 발급 기록 결과 ref(r#)다. 사유 인자는 없다(사장님이 카드에서 고른다).
  */
+export const SUMMARY_PERIODS = ['month', 'quarter', 'year'] as const;
+export type SummaryPeriod = (typeof SUMMARY_PERIODS)[number];
 export const CHAT_AGENT_TOOLS = [
-  { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
-  { name: 'purchase_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
+  { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
+  { name: 'purchase_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 }, period: { type: 'string', enum: SUMMARY_PERIODS }, counterparty: NULLABLE_STRING }) },
   { name: 'invoice_history', parameters: obj({ counterparty: NULLABLE_STRING }) },
   { name: 'receivables', parameters: obj({ counterparty: NULLABLE_STRING }) },
   { name: 'payables', parameters: obj({ counterparty: NULLABLE_STRING }) },
@@ -124,10 +126,12 @@ export type Vat = 'separate' | 'included';
 export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
+/** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */
+const PHONE_SALES_SUMMARY = { name: 'sales_summary', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) } as const;
 const PHONE_OWN = new Set<string>([...PHONE_OMITTED_TOOLS, ...PHONE_ONLY_TOOLS.map((t) => t.name)]);
-/** 폰 대화 도구 표: chat_agent 표에서 폰에 없는 것과 폰이 따로 갖는 것(open_screen)을 빼고(이름·인자 모양은 PC와 같다) 폰 화면 도구를 더한다. */
+/** 폰 대화 도구 표: chat_agent 표에서 폰에 없는 것과 폰이 따로 갖는 것(open_screen)을 빼고(이름·인자 모양은 PC와 같고, 매출은 달 하나만 받는다) 폰 화면 도구를 더한다. */
 export const CHAT_PHONE_TOOLS = [
-  ...CHAT_AGENT_TOOLS.filter((t) => !PHONE_OWN.has(t.name)),
+  ...CHAT_AGENT_TOOLS.filter((t) => !PHONE_OWN.has(t.name)).map((t) => (t.name === 'sales_summary' ? PHONE_SALES_SUMMARY : t)),
   ...PHONE_ONLY_TOOLS,
 ] as ReadonlyArray<Exclude<(typeof CHAT_AGENT_TOOLS)[number], { name: (typeof PHONE_OMITTED_TOOLS)[number] | 'open_screen' }> | (typeof PHONE_ONLY_TOOLS)[number]>;
 export type ChatPhoneToolName = Exclude<ChatAgentToolName, (typeof PHONE_OMITTED_TOOLS)[number]> | (typeof PHONE_ONLY_TOOLS)[number]['name'];

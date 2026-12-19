@@ -141,7 +141,7 @@ describe('chat.step 마스킹 경계(11턴)', () => {
     const pc = new FakePc();
     const name = (b: Item) => toks(nowLine(b), 'NAME')[0]!;
     const turns: Array<[string, Array<(b: Item) => Item[]>]> = [
-      ['지난달 매출 얼마야', [() => fc('sales_summary', { month_offset: -1 }), (b) => reply({ text: '지난달 발급한 세금계산서 합계예요.', show: [lastOutput(b)!.ref!] })]],
+      ['지난달 매출 얼마야', [() => fc('sales_summary', { month_offset: -1, period: 'month', counterparty: null }), (b) => reply({ text: '지난달 발급한 세금계산서 합계예요.', show: [lastOutput(b)!.ref!] })]],
       ['A상사에 세금계산서 끊어줘 110만원', [(b) => fc('invoice_draft', { counterparty: name(b), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '컨설팅' }), (b) => reply({ kind: 'did', text: `${toks(userText(b), 'NAME').at(-1)}에 보낼 카드를 만들었어요.`, show: [lastOutput(b)!.ref!] })]],
       ['아 부가세 별도로', [(b) => fc('draft_edit', { draft: /카드 (d\d+)/.exec(userText(b))![1], amount: null, vat: 'separate', item: null }), () => reply({ kind: 'did', text: '부가세 별도로 확정했어요.' })]],
       ['A상쓰에 50만 세계 ㄱㄱ', [(b) => fc('invoice_draft', { counterparty: name(b), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null }), (b) => reply({ kind: 'ask', text: '품목을 알려 주세요.', show: [lastOutput(b)!.ref!], ask: 'item' })]],
@@ -194,7 +194,7 @@ describe('chat.step 도구 결과 경계(C-10)', () => {
     ];
     const a = agent();
     for (const output of bad) {
-      script(() => fc('sales_summary', { month_offset: 0 }), () => reply({}));
+      script(() => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), () => reply({}));
       const r = await a.step({ start: { text: '이번 달 매출', frame: { cards: [] }, profileId } });
       assert.equal(r.kind, 'tools');
       const sent = responds().length;
@@ -204,7 +204,7 @@ describe('chat.step 도구 결과 경계(C-10)', () => {
   });
 
   it('한 응답에 도구 호출이 상한보다 많으면 오류 대신 나눠 말해 달라는 답을 낸다', async () => {
-    script(() => Array.from({ length: 14 }, () => fc('sales_summary', { month_offset: 0 })[0]!));
+    script(() => Array.from({ length: 14 }, () => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null })[0]!));
     const { reply, calls } = await say(agent(), new FakePc(), '이번 달 매출');
     assert.equal(calls.length, 0);
     assert.deepEqual([reply.kind, reply.text], ['answer', '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.']);
@@ -214,7 +214,7 @@ describe('chat.step 도구 결과 경계(C-10)', () => {
     const a = agent();
     const ok: ToolOutput = { ref: 'r1', status: 'ok', fields: null, needs: null };
     await code(a.step({ continue: { outputs: [{ callId: 'x', output: ok }] } }), 'chat.bad_tool_output');
-    script(() => fc('sales_summary', { month_offset: 0 }));
+    script(() => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }));
     await a.step({ start: { text: '이번 달 매출', frame: { cards: [] }, profileId } });
     await code(a.step({ continue: { outputs: [{ callId: 'other', output: ok }] } }), 'chat.bad_tool_output');
     const card = { ref: 'd1', counterpartyId: cpId['A상사']!, amount: true, vat: null, item: false };
@@ -304,7 +304,7 @@ describe('chat.step 역치환', () => {
     ];
     for (const [name, last] of cases) {
       const pc = new FakePc();
-      script(() => [...fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '3월분' }), ...fc('sales_summary', { month_offset: 0 })], last);
+      script(() => [...fc('counterparty_remark_set', { scope: 'all', counterparties: [], remark: '3월분' }), ...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null })], last);
       const { reply: r } = await say(agent(), pc, '모든 거래처 비고를 3월분으로 하고 이번 달 매출 보여줘');
       assert.ok(r.text.endsWith('{r1.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.'), `${name}: ${r.text}`);
       assert.ok(r.filtered === null || r.filtered === 'repeat' || r.filtered === 'closed', `${name}: ${r.filtered}`);
@@ -370,7 +370,7 @@ describe('chat.step 답 검사', () => {
   it('합계·건수는 집계 슬롯, 슬롯·토큰 밖 숫자가 있으면 문장을 버리고 표는 둔다, 슬롯 안 공백은 붙인다, 금액 인자는 돈 칸 슬롯만', async () => {
     const a = agent();
     const pc = new FakePc();
-    script(() => fc('sales_summary', { month_offset: -1 }), (b) => reply({ text: '지난달 매출은 {X.count}건, 합계 { X.sum.total }예요.'.replaceAll('X', lastOutput(b)!.ref!), show: [lastOutput(b)!.ref!] }));
+    script(() => fc('sales_summary', { month_offset: -1, period: 'month', counterparty: null }), (b) => reply({ text: '지난달 매출은 {X.count}건, 합계 { X.sum.total }예요.'.replaceAll('X', lastOutput(b)!.ref!), show: [lastOutput(b)!.ref!] }));
     const r1 = (await say(a, pc, '지난달 매출 얼마야')).reply;
     const ref = r1.show[0]!;
     assert.deepEqual([r1.text, r1.filtered], [`지난달 매출은 {${ref}.count}건, 합계 {${ref}.sum.total}예요.`, null]);
@@ -463,7 +463,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
   it('같은 턴에 같은 도구를 같은 인자로 또 부르면 다시 실행하지 않고 그 결과로 턴을 닫는다(chat-eval)', async () => {
     const a = agent();
     const pc = new FakePc();
-    const call = () => fc('sales_summary', { month_offset: 0 });
+    const call = () => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null });
     script(call, call);
     const r = await a.step({ start: { text: '이번 달 매출 얼마야', frame: { cards: [] }, profileId } });
     assert.equal(r.kind, 'tools');
@@ -500,7 +500,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
   it('턴 상한에서는 마지막 결과(취소)의 문장 대신 일반 문장을 쓴다', async () => {
     const a = agent();
     const pc = new FakePc();
-    const look = (m: number) => () => fc('sales_summary', { month_offset: m });
+    const look = (m: number) => () => fc('sales_summary', { month_offset: m, period: 'month', counterparty: null });
     script(look(0), look(-1), look(-2), look(-3), look(-4), look(-5), look(-6), look(-7), look(-8), look(-9));
     const { reply: rep } = await say(a, pc, '매출 다 보여줘');
     assert.equal(rep.filtered, 'repeat');
@@ -554,16 +554,16 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     let r = (await say(a, new FakePc(), 'A상사 원두 20개')).reply;
     assert.deepEqual([r.kind, r.ask, r.filtered], ['ask', 'amount', null]);
     const pc = new FakePc();
-    script(() => fc('sales_summary', { month_offset: 0 }), () => reply({ text: '이번 달 기록이에요 [ref:r1].', show: ['r1'] }));
+    script(() => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), () => reply({ text: '이번 달 기록이에요 [ref:r1].', show: ['r1'] }));
     r = (await say(a, pc, '이번 달 매출')).reply;
     assert.deepEqual([r.text, r.filtered], ['이번 달 기록이에요.', null]);
     script(() => reply({ kind: 'ask', text: '지난번처럼 50만 원으로 할까요?', ask: 'amount' }));
     r = (await say(a, pc, 'A상사 원두')).reply;
     assert.deepEqual([r.kind, r.ask, r.text, r.filtered], ['ask', 'amount', CHAT_AGENT_ASK_TEXT.amount, 'number']);
-    script(() => fc('sales_summary', { month_offset: -2 }), () => reply({ text: '9월 매출은 {r2.sum.supply}예요.', show: ['r2'] }));
+    script(() => fc('sales_summary', { month_offset: -2, period: 'month', counterparty: null }), () => reply({ text: '9월 매출은 {r2.sum.supply}예요.', show: ['r2'] }));
     r = (await say(a, pc, '9월 매출 알려줘')).reply;
     assert.equal(r.filtered, null);
-    script(() => fc('sales_summary', { month_offset: -2 }), () => reply({ text: '8월 매출은 {r3.sum.supply}예요.', show: ['r3'] }));
+    script(() => fc('sales_summary', { month_offset: -2, period: 'month', counterparty: null }), () => reply({ text: '8월 매출은 {r3.sum.supply}예요.', show: ['r3'] }));
     r = (await say(a, pc, '9월 매출 알려줘')).reply;
     assert.equal(r.filtered, null, '날짜는 장부 금액이 아니라 걸러지지 않는다');
     script(() => reply({ kind: 'did', text: '10월 31일자로 준비할게요.' }));
@@ -594,7 +594,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     script(draft(null));
     const r2 = (await say(a, pc, 'A상사 50만원 세금계산서 끊어줘')).reply;
     assert.deepEqual([r2.kind, r2.ask, r2.text, r2.filtered], ['ask', 'item', CHAT_AGENT_ASK_TEXT.item, 'closed']);
-    script(() => fc('sales_summary', { month_offset: 0 }), (b) => reply({ text: '이번 달 {X.count}건이에요.'.replace('X', lastOutput(b)!.ref!), show: [lastOutput(b)!.ref!] }));
+    script(() => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), (b) => reply({ text: '이번 달 {X.count}건이에요.'.replace('X', lastOutput(b)!.ref!), show: [lastOutput(b)!.ref!] }));
     const r3 = (await say(a, pc, '이번 달 매출')).reply;
     assert.equal(r3.filtered, null);
     script(draft('원두'));
@@ -831,7 +831,7 @@ describe('PR #296 판정 반영', () => {
     for (const text of ['합계는 １，２１０，０００원이에요.', '합계는 백이십일만 원이에요.', '합계는 一百二十一万원이에요.', '모두 두 건이에요.', '합계는 ①②③원이에요.']) {
       let ref = '';
       script(
-        () => fc('sales_summary', { month_offset: -1 }),
+        () => fc('sales_summary', { month_offset: -1, period: 'month', counterparty: null }),
         (b) => ((ref = lastOutput(b)!.ref!), reply({ text, show: [ref] })),
       );
       const r = await say(a, new FakePc(), '지난달 매출 얼마야');

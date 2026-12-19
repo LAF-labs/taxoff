@@ -106,11 +106,17 @@ const RECORDED: Map<string, Recorded[number]['turns']> = REPLAY
   ? new Map((JSON.parse(fs.readFileSync(REPLAY, 'utf8')) as { cases: Array<{ id: string; run: number } & Recorded[number]> }).cases.filter((c) => c.run === 1).map((c) => [c.id, c.turns]))
   : new Map();
 
+/** 기간과 거래처 인자가 생기기 전에 기록한 매출, 매입 조회는 그달 전체 조회로 다시 돌린다 */
+function oldShape(name: string, args: string): string {
+  const a = JSON.parse(args) as Record<string, unknown>;
+  return (name === 'sales_summary' || name === 'purchase_summary') && !('period' in a) ? JSON.stringify({ ...a, period: 'month', counterparty: null }) : args;
+}
+
 function replayUpstream(sink: Sink): Upstream {
   const out = sink.script.shift();
   if (!out) throw new Error('replay_exhausted');
   const item = (i: Record<string, unknown>): Record<string, unknown> | null =>
-    i.type === 'function_call' ? { type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: i.name, arguments: i.args }
+    i.type === 'function_call' ? { type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name: i.name, arguments: oldShape(String(i.name), String(i.args)) }
     : i.type === 'message' ? { type: 'message', role: 'assistant', content: (i.content as Array<{ text?: string }>).map((c) => ({ type: 'output_text', text: c.text ?? '' })) }
     : null;
   return { status: 'completed', output: out.map(item).filter((x) => x !== null) };
@@ -261,7 +267,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           return { runId };
         },
       },
-      issued: () => L.issued.map(row),
+      issued: () => {
+        const app = new Set(L.issued.map((r) => `${r.cp} ${r.date} ${r.total}`));
+        return [...L.issued.map(row), ...L.sales.filter((r) => !app.has(`${r.cp} ${r.date} ${r.total}`)).map((r) => ({ ...row(r), approvalNo: null, amend: null, outside: true as const }))];
+      },
       receivables: async () => L.receivables.map(row),
       payables: async () => L.payables.map(row),
       invoices: async (kind, month) => {

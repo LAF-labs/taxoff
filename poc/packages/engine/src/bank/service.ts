@@ -126,12 +126,23 @@ export interface ReceivableView {
 }
 
 const PARTNER_RECENT = 8;
+const OUTSIDE_SALES_MAX = 200;
 
 export interface PartnerSales {
   counterpartyId: string;
   yearCount: number;
   yearTotal: number;
   recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
+}
+
+export interface OutsideSale {
+  counterpartyId: string | null;
+  counterparty: string | null;
+  writtenOn: string;
+  total: number;
+  supply: number | null;
+  tax: number | null;
+  item: string | null;
 }
 
 export interface TxnView {
@@ -383,6 +394,8 @@ export class BankService {
         return this.lastSales(this.profile(p.profileId));
       case 'db.query.bank.partnerSales':
         return this.partnerSales(this.profile(p.profileId));
+      case 'db.query.bank.outsideSales':
+        return this.outsideSales(this.profile(p.profileId), p.counterpartyId);
       case 'db.query.bank.vat':
         return this.vat(this.profile(p.profileId));
       case 'db.query.bank.packRows':
@@ -1079,6 +1092,21 @@ export class BankService {
     }
     for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, Math.max(p.yearCount, PARTNER_RECENT));
     return [...by.values()];
+  }
+
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 매출 세금계산서 새것부터 OUTSIDE_SALES_MAX줄. 앱에서 낸 것은 발급 기록(db.query.runs.issued)에 있다. complete가 false면 더 오래된 줄이 있다 */
+  private outsideSales(pid: string, counterpartyId: unknown): { rows: OutsideSale[]; complete: boolean } {
+    const id = counterpartyId === undefined || counterpartyId === null ? null : typeof counterpartyId === 'string' ? counterpartyId : fail('bad_counterparty');
+    const recv = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const all = this.ledgerInput(pid).invoices
+      .filter((v) => v.kind === 'sale' && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
+      .sort((a, b) => b.writtenOn.localeCompare(a.writtenOn) || a.id.localeCompare(b.id));
+    const rows = all.slice(0, OUTSIDE_SALES_MAX).map((v): OutsideSale => {
+      const r = recv.get(v.id);
+      const tax = v.tax ?? null;
+      return { counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, item: v.item ?? r?.item ?? null };
+    });
+    return { rows, complete: all.length <= OUTSIDE_SALES_MAX };
   }
 
   private remainingOf(pid: string): Map<string, number> {

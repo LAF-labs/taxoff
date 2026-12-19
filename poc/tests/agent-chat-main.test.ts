@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { CHAT_ADVICE_TEXT, type DomainCall, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
-import { finalOf, fixJosa, SLOT_FIELDS } from '@sax/chat-core';
+import { finalOf, fixJosa, SLOT_FIELDS, type AmendSource } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS as REDACTION_IDLE_MS } from '@sax/redaction';
 import {
   AGENT_CASH_MISSING_TEXT,
@@ -33,7 +33,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
 const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board'];
-const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard'];
+const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
 const reply = (r: Partial<ShownReply>): StepResult => ({ kind: 'reply', reply: { kind: 'answer', text: '확인했어요.', show: [], ask: null, filtered: null, values: {}, unknownName: null, ...r } });
@@ -81,6 +81,14 @@ class FakeDrafts {
     this.discards.push(runId);
     this.cards.find((c) => c.runId === runId)!.status = 'stopped';
   }
+  amends: AmendSource[][] = [];
+  amend(originals: AmendSource[]) {
+    this.amends.push(originals);
+    return { runId: `amend-${this.amends.length}` };
+  }
+  amendReady() {
+    return true;
+  }
 }
 
 function guarded<T extends object>(o: T, allowed: string[], strays: string[]): T {
@@ -107,6 +115,8 @@ let receivable: ReceivableRow[] | null;
 let payable: ReceivableRow[] | null;
 let cash: CashFlowValues | null;
 let cashMonths: string[];
+let issued: IssuedRow[];
+let invoiceMonths: string[];
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -118,9 +128,10 @@ function chat(): AgentChat {
     },
     profileId: () => profile,
     drafts: guarded(drafts, DRAFT_KEYS, strays),
-    issued: () => ISSUED,
+    issued: () => issued,
     invoices: async (kind, month) => {
-      const rows = kind === 'sale' ? ISSUED.filter((x) => x.date.startsWith(`${month}-`)) : [];
+      invoiceMonths.push(month);
+      const rows = kind === 'sale' ? issued.filter((x) => x.date.startsWith(`${month}-`)) : [];
       return { line: { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false }, rows };
     },
     receivables: async () => receivable,
@@ -140,6 +151,8 @@ beforeEach(() => {
   drafts = new FakeDrafts();
   phases = [];
   strays = [];
+  issued = ISSUED;
+  invoiceMonths = [];
   clock = 1_000_000;
   profile = 'pf-1';
   receivable = null;
@@ -181,7 +194,7 @@ describe('AgentChat 11턴', () => {
     const cp = (id: string) => BOOK.find((c) => c.id === id)!.name;
     let hist = '';
 
-    const t1 = agent(await say(a, '지난달 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: -1 }), (p) => reply({ text: '지난달 매출은 {X.count}건, 공급가 합계 {X.sum.supply}, 합계 {X.sum.total}이에요.'.replaceAll('X', outputs(p)[0]!.ref!), show: [outputs(p)[0]!.ref!] })));
+    const t1 = agent(await say(a, '지난달 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }), (p) => reply({ text: '지난달 매출은 {X.count}건, 공급가 합계 {X.sum.supply}, 합계 {X.sum.total}이에요.'.replaceAll('X', outputs(p)[0]!.ref!), show: [outputs(p)[0]!.ref!] })));
     assert.equal(t1.text, '지난달 매출은 2건, 공급가 합계 1,500,000원, 합계 1,650,000원이에요.');
     assert.deepEqual(t1.show, [
       {
@@ -315,6 +328,41 @@ describe('AgentChat 11턴', () => {
   });
 });
 
+describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
+  it('한 거래처의 한 해 매출은 그해 달을 다 읽어 그 거래처 세금계산서만 싣고, 장부 전체 합계 칸은 채우지 않는다', async () => {
+    const a = chat();
+    let ref = '';
+    const t = agent(await say(a, 'A상사 올해 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => ((ref = outputs(p)[0]!.ref!), reply({ text: `{${ref}.count}건 {${ref}.sum.total}이에요.`, show: [ref] }))));
+    assert.deepEqual(invoiceMonths, Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`));
+    assert.equal(t.text, '2건 3,300,000원이에요.');
+    assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['A상사 2026년 매출 2건, 공급가 3,000,000원, 합계 3,300,000원']);
+    const whole = agent(await say(a, '전체 합계는?', () => reply({ text: `{${ref}.book.total}이에요.` })));
+    assert.equal(whole.text, AGENT_SLOT_MISSING_TEXT);
+  });
+
+  it('이번 분기는 그 분기에서 오늘까지의 달만 읽는다', async () => {
+    const a = chat();
+    agent(await say(a, '이번 분기 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'quarter', counterpartyId: null, compareTo: null }), () => reply({})));
+    assert.deepEqual(invoiceMonths, ['2026-10', '2026-11']);
+  });
+
+  it('홈택스에서 직접 낸 계산서는 수정 카드를 띄우지 않고 issued_outside로 알린다. 앱에서 낸 것은 카드를 띄운다', async () => {
+    issued = [
+      { counterpartyId: 'cpB', counterparty: 'B상사', date: '2026-11-03', issueDate: '2026-11-03', total: 550_000, supply: 500_000, tax: 50_000, item: '납품', outside: true },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null },
+    ];
+    const a = chat();
+    const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, vat: null, item: null, date: null });
+    let status = '';
+    await say(a, 'B상사 계산서 취소해줘', () => tools(amend('cpB')), (p) => ((status = outputs(p)[0]!.status), reply({})));
+    assert.equal(status, 'issued_outside');
+    assert.equal(drafts.amends.length, 0);
+    await say(a, 'A상사 계산서 취소해줘', () => tools(amend('cpA')), (p) => ((status = outputs(p)[0]!.status), reply({})));
+    assert.equal(status, 'amend_card_shown');
+    assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
+  });
+});
+
 describe('조사 맞추기', () => {
   it('끝소리: 한글 받침, 숫자는 한국어 읽기, 영문은 모름', () => {
     assert.deepEqual(['원', '사', '일', '1', '2', '3', '7', 'C', ''].map(finalOf), ['other', 'none', 'rieul', 'rieul', 'none', 'other', 'rieul', null, null]);
@@ -347,7 +395,7 @@ describe('조사 맞추기', () => {
       await say(
         a,
         '지난달 매출 얼마야',
-        () => tools({ tool: 'sales_summary', monthOffset: -1 }),
+        () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }),
         (p) => {
           const r = outputs(p)[0]!.ref!;
           return reply({ text: `공급가 합계는 {${r}.sum.supply}예요. [NAME_2]은 이번에 없어요.`, values: { '[NAME_2]': 'C테크' } });
@@ -502,7 +550,7 @@ describe('AgentChat 초안 도구', () => {
     await say(
       a,
       '여러 가지',
-      () => tools({ tool: 'sales_summary', monthOffset: 0 }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null }, { tool: 'receivables', counterpartyId: null }),
+      () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'month', counterpartyId: null }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null }, { tool: 'receivables', counterpartyId: null }),
       (p) => tools({ tool: 'draft_edit', draft: outputs(p)[1]!.ref!, amount: { value: 20_000 }, vat: null, item: '교육' }, { tool: 'draft_discard', draft: outputs(p)[1]!.ref! }),
       () => reply({ kind: 'did' }),
     );
@@ -513,7 +561,7 @@ describe('AgentChat 초안 도구', () => {
 describe('AgentChat 화면 결과', () => {
   it('채울 값이 없는 슬롯이 있으면 문장 전체가 고정 문장이다', async () => {
     const a = chat();
-    await say(a, '이번 달 매출', () => tools({ tool: 'sales_summary', monthOffset: 0 }), () => reply({}));
+    await say(a, '이번 달 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'month', counterpartyId: null }), () => reply({}));
     const r = agent(await say(a, '얼마야', () => reply({ text: '{r1.first.date}에 {r1.first.total}이에요.', show: ['r1'] })));
     assert.equal(r.text, AGENT_SLOT_MISSING_TEXT, '이번 달 C테크 줄은 금액을 모른다');
     assert.equal(r.show.length, 1, '표는 그대로 보인다');
@@ -580,7 +628,7 @@ describe('AgentChat 진행 표시·오류', () => {
     await say(
       a,
       '보고 만들어',
-      () => tools({ tool: 'sales_summary', monthOffset: -1 }, { tool: 'invoice_history', counterpartyId: null }),
+      () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }, { tool: 'invoice_history', counterpartyId: null }),
       () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null }),
       () => reply({ kind: 'did' }),
     );
@@ -613,7 +661,7 @@ describe('AgentChat 진행 표시·오류', () => {
 
   it('엔진이 계속 도구를 불러도 한 턴의 chat.step은 상한까지만', async () => {
     const a = chat();
-    plan = Array.from({ length: AGENT_STEP_MAX + 3 }, () => () => tools({ tool: 'sales_summary', monthOffset: 0 }));
+    plan = Array.from({ length: AGENT_STEP_MAX + 3 }, () => () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'month', counterpartyId: null }));
     const r = await a.turn('계속');
     assert.deepEqual(r, { kind: 'unavailable', code: 'chat.turn_limit', ...AGENT_ERROR_TEXT['chat.turn_limit']! });
     assert.equal(sent.length, AGENT_STEP_MAX);

@@ -90,7 +90,7 @@ async function flow() {
   let ref = '';
   await turn(
     '지난달 매출 얼마야',
-    () => tools({ tool: 'sales_summary', monthOffset: -1, compareTo: null }),
+    () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null, compareTo: null }),
     (p) => {
       ref = outputs(p)[0]!.ref!;
       return reply({ text: `지난달 매출은 {${ref}.count}건, 공급가 합계 {${ref}.sum.supply}예요.` });
