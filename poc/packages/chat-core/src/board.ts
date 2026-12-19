@@ -67,7 +67,7 @@ export type TaxDeadlineKind = 'vat' | 'vat_preliminary' | 'withholding' | 'incom
 export const TAX_DEADLINE_NAME: Record<TaxDeadlineKind, string> = {
   vat: '부가세 확정신고',
   vat_preliminary: '부가세 예정신고',
-  withholding: '원천세 신고·납부',
+  withholding: '원천세 신고',
   income: '종합소득세 신고',
   corporate: '법인세 신고',
   biz_status: '사업장현황신고',
