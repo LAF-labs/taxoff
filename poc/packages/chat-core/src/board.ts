@@ -62,7 +62,7 @@ export function validBoard(b: unknown): b is ChatBoard {
   return (done as Array<Record<string, unknown>>).every((d) => (d?.kind === 'cert' ? typeof d.doc === 'string' && !!certDocByCode(d.doc) : d?.kind === 'invoice' && isId(d.counterpartyId)));
 }
 
-export type BizKind = 'individual' | 'corporate' | 'exempt';
+export type BizKind = 'individual' | 'corporate' | 'exempt' | 'simple';
 export type TaxDeadlineKind = 'vat' | 'vat_preliminary' | 'withholding' | 'income' | 'corporate' | 'biz_status';
 export const TAX_DEADLINE_NAME: Record<TaxDeadlineKind, string> = {
   vat: '부가세 확정신고',
@@ -88,7 +88,7 @@ export function taxDeadlines(today: string, biz: BizKind, payroll: boolean, mont
   for (let i = 0; i < months; i++) {
     const y = y0 + Math.floor((m0 - 1 + i) / 12);
     const m = ((m0 - 1 + i) % 12) + 1;
-    if (biz !== 'exempt' && (m === 1 || m === 7)) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
+    if (biz !== 'exempt' && (m === 1 || (m === 7 && biz !== 'simple'))) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
     if (biz === 'corporate' && (m === 4 || m === 10)) out.push({ kind: 'vat_preliminary', date: dueDay(y, m, 25) });
     if (payroll) out.push({ kind: 'withholding', date: dueDay(y, m, 10) });
     if (biz !== 'corporate' && m === 5) out.push({ kind: 'income', date: dueDay(y, m, 31) });
