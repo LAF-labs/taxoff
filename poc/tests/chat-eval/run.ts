@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { ChatAgent, gatewayChatAgentModel, type DomainCall, type StepParams, type StepResult } from '@sax/engine';
-import { nameCore } from '@sax/chat-core';
+import { BOARD_DONE_MAX, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -163,7 +163,7 @@ function brief(i: Record<string, unknown>): Record<string, unknown> {
 function seedDb(L: Ledger): { db: Db; profileId: string; cpIds: Map<string, string>; dir: string } {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-chat-eval-'));
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+  const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: L.vat.corporate ? '1101110000001' : null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   const repo = new CounterpartyRepo(db);
   const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid`, ...(c.rep ? { repName: c.rep } : {}) }).id]));
   return { db, profileId, cpIds, dir };
@@ -272,6 +272,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       cashFlow: async (month: string) => L.cash[month] ?? null,
       vat: async () => L.vat,
       counterparties: () => cps,
+      board: async () => {
+        const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
+        return { payroll: false, running: [], runningMore: false, inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+      },
       today,
       onProgress: () => undefined,
     });

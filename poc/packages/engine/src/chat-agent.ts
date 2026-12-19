@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
-import { CounterpartyRepo, ProfileRepo, isValidBizNo, type Db } from '@sax/db';
+import { CounterpartyRepo, ProfileRepo, bizNoKind, isValidBizNo, type Db } from '@sax/db';
 import {
   AGENT_ASKS,
   AGENT_REPLY_KINDS,
@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -192,10 +192,18 @@ export interface DraftResultCard {
 
 /** 화면 프레임: 열린 카드의 ref와 열거 값만. 거래처는 레코드 ID로 받아 엔진이 토큰으로 바꾼다. */
 export interface ScreenFrame {
-  cards: Array<{ ref: string; counterpartyId: string; amount: boolean; vat: Vat | null; item: boolean }>;
+  cards: Array<{ ref: string; counterpartyId: string; amount: boolean; vat: Vat | null; item: boolean; state?: FrameCardState }>;
 }
+export const FRAME_CARD_STATES = ['draft', 'preparing', 'turn', 'approval'] as const;
+export type FrameCardState = (typeof FRAME_CARD_STATES)[number];
 
-export type StepParams = { start: { text: string; frame: ScreenFrame; profileId: string } } | { continue: { outputs: Array<{ callId: string; output: ToolOutput; card?: DraftResultCard }> } };
+export interface ChatStartParams {
+  text: string;
+  frame: ScreenFrame;
+  profileId: string;
+  board?: ChatBoard;
+}
+export type StepParams = { start: ChatStartParams } | { continue: { outputs: Array<{ callId: string; output: ToolOutput; card?: DraftResultCard }> } };
 
 /** 금액 인자: 금액 토큰을 로컬에서 읽은 값, 또는 main이 채울 결과 슬롯 */
 export type DraftAmount = { value: number } | { slot: string } | null;
@@ -352,6 +360,7 @@ const validFrame: ValidateFunction = ajv.compile({
           amount: { type: 'boolean' },
           vat: { enum: ['separate', 'included', null] },
           item: { type: 'boolean' },
+          state: { enum: [...FRAME_CARD_STATES] },
         },
       },
     },
@@ -379,6 +388,8 @@ function typedBadBizNo(s: { red: { map: { valueOf(tok: string): string | undefin
 const KINDS: ReadonlySet<AgentReplyKind> = new Set(AGENT_REPLY_KINDS);
 const ASKS: ReadonlySet<AgentAsk> = new Set(AGENT_ASKS);
 const VAT_LABEL = { separate: '별도', included: '포함' } as const;
+const BIZ_LABEL: Record<BizKind | 'other', string> = { individual: '개인 사업자(과세)', corporate: '법인', exempt: '개인 면세사업자', other: '사업자' };
+const CERT_STATE_TEXT: Record<ChatBoard['running'][number]['state'], string> = { draft: '작성 중', preparing: '발급 중', turn: '사장님 확인 기다림', approval: '승인 기다림', issuing: '발급 중', checking: '발급 결과 확인 중', attention: '멈춤, 확인 필요' };
 
 
 interface Session {
@@ -460,12 +471,12 @@ export class ChatAgent {
 
   async handle(method: string, p: Record<string, unknown>): Promise<StepResult | RouteStep | ChatUsage | null> {
     if (method === 'chat.usage') return (await this.opts.model?.usage?.()) ?? null;
-    if (method === 'chat.route') return this.route(p as unknown as { text: string; frame: ScreenFrame; profileId: string });
+    if (method === 'chat.route') return this.route(p as unknown as ChatStartParams);
     if (method !== 'chat.step') throw new ChatError('bad_text');
     return this.step(p as unknown as StepParams);
   }
 
-  async route(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<RouteStep> {
+  async route(p: ChatStartParams): Promise<RouteStep> {
     const { text, cards } = this.checkStart(p);
     if (chatSecretShaped(text)) throw new ChatError('chat.secret_rejected');
     const fail: RouteStep = { kind: 'route', mode: 'answer', reaction: null, act: null, domain: null, band: 'lt80', unsure: true, failed: true };
@@ -482,7 +493,7 @@ export class ChatAgent {
       const line = (r: AgentTurnRecord) => `사용자: ${r.user}\n앱: ${r.agent ? r.agent.text : '(답 없음)'}`;
       const prev = s.transcript.slice(-ROUTE_PREV_TURNS);
       input = s.red.apply(
-        ['기기: PC', this.frameLine(s, cards), '진행 중인 발급: 없음', `직전에 되물은 칸: ${s.asked ? ASK_LABEL[s.asked] : '없음'}`, ...reactedLine(this.streak(s)), ...(prev.length ? ['[앞 대화]', ...prev.map(line)] : []), `사용자: ${user}`].join('\n'),
+        ['기기: PC', this.frameLine(s, cards), `진행 중인 발급: ${cards.some((c) => c.state && c.state !== 'draft') || p.board?.running.some((r) => r.kind !== 'cert') ? '있음' : '없음'}`, `직전에 되물은 칸: ${s.asked ? ASK_LABEL[s.asked] : '없음'}`, ...reactedLine(this.streak(s)), ...(prev.length ? ['[앞 대화]', ...prev.map(line)] : []), `사용자: ${user}`].join('\n'),
         { frame: 'none' },
       ).redacted;
     } catch {
@@ -524,7 +535,7 @@ export class ChatAgent {
     return n;
   }
 
-  private checkStart(p: { text: string; frame: ScreenFrame; profileId: string }): { text: string; cards: Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> } {
+  private checkStart(p: ChatStartParams): { text: string; cards: Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> } {
     const text = p?.text;
     if (typeof text !== 'string' || [...text].length > CHAT_TEXT_MAX || !chatInput(text)) throw new ChatError('bad_text');
     if (typeof p?.profileId !== 'string' || !p.profileId || p.profileId.length > 128) throw new ChatError('bad_text');
@@ -532,6 +543,7 @@ export class ChatAgent {
     const cps = new CounterpartyRepo(this.db);
     const cards = p.frame.cards.map((c) => ({ ...c, cp: cps.get(c.counterpartyId) }));
     if (cards.some((c) => !c.cp) || new Set(cards.map((c) => c.ref)).size !== cards.length) throw new ChatError('chat.bad_tool_output');
+    if (p.board !== undefined && (!validBoard(p.board) || [...p.board.running, ...p.board.done].some((x) => 'counterpartyId' in x && !cps.get(x.counterpartyId)))) throw new ChatError('chat.bad_tool_output');
     return { text, cards: cards as Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> };
   }
 
@@ -546,11 +558,36 @@ export class ChatAgent {
 
   private frameLine(s: Session, cards: Array<ScreenFrame['cards'][number] & { cp: { name: string } }>): string {
     const line = cards.length
-      ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${s.red.apply(c.cp.name, { frame: 'none' }).redacted}, 금액 ${c.amount ? '있음' : '없음'}, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'})`).join('; ')}`
+      ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${s.red.apply(c.cp.name, { frame: 'none' }).redacted}, 금액 ${c.amount ? '있음' : '없음'}, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'}${c.state ? `, ${RUN_STATE_TEXT[c.state]}` : ''})`).join('; ')}`
       : '화면: 열린 카드 없음';
     const kst = new Date(this.now() + 9 * 3600_000);
+    return `오늘: ${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일\n${line}`;
+  }
+
+  private bizKind(): BizKind | 'other' | null {
     const biz = new ProfileRepo(this.db).byKind('business');
-    return `오늘: ${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일\n내 사업자: ${biz?.bizNo && isValidBizNo(biz.bizNo) ? '등록됨' : '아직 없음'}\n${line}`;
+    if (!biz?.bizNo || !isValidBizNo(biz.bizNo)) return null;
+    if (biz.corpNo) return 'corporate';
+    return bizNoKind(biz.bizNo) ?? 'other';
+  }
+
+  private boardLines(s: Session, board: ChatBoard | undefined, cards: Array<ScreenFrame['cards'][number] & { cp: { name: string } }>): string {
+    const today = kstDate(this.now());
+    const kind = this.bizKind();
+    const name = (id: string) => s.red.apply(new CounterpartyRepo(this.db).get(id)!.name, { frame: 'none' }).redacted;
+    const doc = (code: string) => certDocByCode(code)!.label;
+    const lines = [`사업자: ${kind === null ? '아직 없음' : BIZ_LABEL[kind]}`];
+    const due = kind === null || kind === 'other' ? null : taxDeadlines(today, kind, board?.payroll === true).slice(0, BOARD_DEADLINES);
+    lines.push(`기한: ${due?.length ? due.map((d) => deadlineText(d, today)).join(', ') : '확인 못 함'}`);
+    if (!board) return lines.join('\n');
+    const run = (r: ChatBoard['running'][number]) => (r.kind === 'cert' ? `${doc(r.doc)} ${CERT_STATE_TEXT[r.state]}` : `${name(r.counterpartyId)} ${r.kind === 'amend' ? '수정세금계산서' : '세금계산서'} ${RUN_STATE_TEXT[r.state]}`);
+    const busy = [...cards.filter((c) => c.state && c.state !== 'draft').map((c) => `카드 ${c.ref} ${s.red.apply(c.cp.name, { frame: 'none' }).redacted} 세금계산서 ${RUN_STATE_TEXT[c.state!]}`), ...board.running.map(run)];
+    lines.push(`진행 중: ${busy.length ? busy.join('; ') : '없음'}${board.runningMore ? '; 그 밖에 더 있음' : ''}`);
+    lines.push(board.inbox === null ? '알림함: 확인 못 함' : board.inbox === 'empty' ? '알림함: 비어 있음' : `알림함 = ${JSON.stringify({ ref: board.inbox.ref, status: 'ok', fields: board.inbox.kinds.map((k) => `inbox.${k}`), needs: null })} (${board.inbox.kinds.map((k) => INBOX_LABEL[k]).join(', ')})`);
+    const link = (v: boolean | null, on: string, off: string) => (v === null ? `${on.split(' ')[0]} 확인 못 함` : v ? on : off);
+    lines.push(`연결: ${[link(board.links.bank, '통장 연결됨', '통장 연결 안 됨'), link(board.links.issue, '발급 설정 됨', '발급 설정 안 됨'), link(board.links.phone, '폰 연결됨', '폰 연결 안 됨')].join(', ')}`);
+    lines.push(`오늘 한 일: ${board.done.length ? board.done.map((d) => (d.kind === 'cert' ? `${doc(d.doc)} 발급` : `${name(d.counterpartyId)} 세금계산서 발급`)).join('; ') : '없음'}${board.doneMore ? '; 그 밖에 더 있음' : ''}`);
+    return lines.join('\n');
   }
 
   async step(p: StepParams): Promise<StepResult> {
@@ -563,7 +600,7 @@ export class ChatAgent {
     return result;
   }
 
-  private async start(p: { text: string; frame: ScreenFrame; profileId: string }): Promise<StepResult> {
+  private async start(p: ChatStartParams): Promise<StepResult> {
     const { text, cards } = this.checkStart(p);
     if (!this.opts.model) throw new ChatError('chat.unavailable');
     if (chatSecretShaped(text)) throw new ChatError('chat.secret_rejected');
@@ -571,6 +608,7 @@ export class ChatAgent {
     s.turn = null;
     let user: RedactedText;
     let frameLine: string;
+    let boardLines: string;
     try {
       const said = chatInput(text);
       this.register(s.red, said);
@@ -578,10 +616,12 @@ export class ChatAgent {
       frameLine = `${this.frameLine(s, cards)}${this.vatLine(s, user)}`;
       if (s.ackReply) frameLine = `${frameLine}\n${ACK_REPLY_HINT}`;
       s.ackReply = false;
+      boardLines = this.boardLines(s, p.board, cards);
+      if (p.board?.inbox && p.board.inbox !== 'empty') s.refs.add(p.board.inbox.ref);
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine), frameRefs: new Set(cards.map((c) => c.ref)), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines), frameRefs: new Set(cards.map((c) => c.ref)), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked };
     s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
@@ -1038,7 +1078,7 @@ export class ChatAgent {
     if (s.transcript.length > CHAT_AGENT_TRANSCRIPT_TURNS) s.transcript.splice(0, s.transcript.length - CHAT_AGENT_TRANSCRIPT_TURNS);
   }
 
-  private compose(s: Session, user: RedactedText, frameLine: string): RedactedText {
+  private compose(s: Session, user: RedactedText, frameLine: string, boardLines: string): RedactedText {
     const line = (r: AgentTurnRecord) => `사용자: ${r.user}\n앱: ${r.agent ? `${r.agent.text}${r.agent.show.length ? ` (보임: ${r.agent.show.join(', ')})` : ''}` : '(답 없음)'}`;
     const book = new CounterpartyRepo(this.db);
     const recs = ledgerRecords(this.db);
@@ -1048,7 +1088,7 @@ export class ChatAgent {
     });
     for (let from = 0; from <= s.transcript.length; from++) {
       const past = s.transcript.slice(from);
-      const text = (bookLine: string) => `${past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n` : ''}[지금]\n${frameLine}${bookLine}\n사용자: ${user}`;
+      const text = (bookLine: string) => `${past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n` : ''}[상황]\n${boardLines}\n[지금]\n${frameLine}${bookLine}\n사용자: ${user}`;
       let out: RedactedText;
       try {
         out = s.red.apply(text(''), { frame: 'none' }).redacted;

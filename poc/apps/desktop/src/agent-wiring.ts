@@ -1,11 +1,11 @@
-import type { DraftResultCard, ReactionId, RouteStep, ScreenFrame, StepParams, StepResult, VatDue } from '@sax/engine';
+import type { DraftResultCard, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { certDocOf, certInputsFor, type CertCode } from '@sax/chat-core';
+import { BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState } from '@sax/chat-core';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { draftExtraOf, type Counterparty, type RunView } from './shell-model.ts';
+import { draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -57,7 +57,16 @@ interface AgentWiring {
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
+  boardFacts?: () => Promise<MainBoardFacts>;
   now?: () => number;
+}
+
+export interface MainBoardFacts {
+  payroll: boolean | null;
+  inbox: Record<InboxKind, number> | null;
+  bank: boolean | null;
+  phone: boolean;
+  certsToday: CertCode[];
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -92,6 +101,37 @@ function beforeApproval(r: RunView): boolean {
   return ['preparing', 'turn', 'waiting'].includes(r.status) && r.approvedPending !== true && r.handoff?.afterGate !== true;
 }
 
+function runState(r: RunView): RunState {
+  if (r.inDoubt) return 'checking';
+  if (r.status === 'attention') return 'attention';
+  if (pastGate(r)) return 'issuing';
+  return r.status === 'waiting' ? 'approval' : r.status === 'turn' ? 'turn' : 'preparing';
+}
+
+const isCardRun = (r: RunView) => !r.cert && !r.amend && (r.status === 'draft' || beforeApproval(r));
+
+export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
+  const today = kstToday(w.now?.() ?? Date.now());
+  const known = new Set(w.runs.counterparties.map((c) => c.id));
+  const running = w.runs
+    .list()
+    .filter((r) => !isCardRun(r) && !['draft', 'done', 'stopped'].includes(r.status) && (r.cert || known.has(r.counterparty.id)))
+    .map((r): BoardRun => (r.cert ? { kind: 'cert', doc: r.cert.code, state: runState(r) } : { kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id, state: runState(r) }));
+  const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, certsToday: [] };
+  const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
+  const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
+  const done: BoardDone[] = [...issuedToday.map((r): BoardDone => ({ kind: 'invoice', counterpartyId: r.counterpartyId! })), ...facts.certsToday.map((doc): BoardDone => ({ kind: 'cert', doc }))];
+  return {
+    payroll: facts.payroll,
+    running: running.slice(-BOARD_RUNNING_MAX),
+    runningMore: running.length > BOARD_RUNNING_MAX,
+    inbox: facts.inbox,
+    links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
+    done: done.slice(-BOARD_DONE_MAX),
+    doneMore: done.length > BOARD_DONE_MAX,
+  };
+}
+
 export function draftCard(r: RunView): DraftCard {
   return { runId: r.id, counterpartyId: r.counterparty.id, amount: r.amount, vat: r.vatGuessed ? null : r.vat, item: r.item.trim() ? r.item : null, status: r.status };
 }
@@ -104,11 +144,12 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
   });
   return {
     step: (p: StepParams) => w.rpc('chat.step', p as unknown as Record<string, unknown>) as Promise<StepResult>,
-    ...(w.route === false ? {} : { route: (p: { text: string; frame: ScreenFrame; profileId: string }) => w.rpc('chat.route', p as unknown as Record<string, unknown>) as Promise<RouteStep> }),
+    ...(w.route === false ? {} : { route: (p: ChatStartParams) => w.rpc('chat.route', p as unknown as Record<string, unknown>) as Promise<RouteStep> }),
     ...(w.onReaction ? { onReaction: w.onReaction } : {}),
     profileId: () => w.profileId(),
+    board: () => boardOf(w),
     drafts: {
-      list: () => w.runs.list().filter((r) => !r.cert && !r.amend && (r.status === 'draft' || beforeApproval(r))).map(draftCard),
+      list: () => w.runs.list().filter(isCardRun).map(draftCard),
       setupMissing: () => w.setupMissing(),
       create: (counterpartyId, amount, vat, item, extra) => {
         if (w.setupMissing()) return { setup: true };

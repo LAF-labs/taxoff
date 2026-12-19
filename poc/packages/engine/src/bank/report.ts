@@ -1,5 +1,6 @@
 import { balanceOf, cashFlowMonths, classifyTxns, shiftMonth, weightedDays, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
 import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
+import { dueDay } from '@sax/chat-core';
 
 /**
  * 월 리포트(ADR-068). 저장하지 않고 장부 입력(ledgerInput) 하나에서 다시 계산한다.
@@ -317,14 +318,9 @@ function rank(rows: Array<{ key: string; name: string | null; amount: number; se
   };
 }
 
-/** 과세기간 끝 달의 다음 달 25일. 주말이면 다음 월요일. 공휴일은 따지지 않는다 */
 function filingDeadline(lastMonth: string): string {
-  const [y, m] = lastMonth.split('-').map(Number) as [number, number];
-  const d = new Date(Date.UTC(y, m, 25));
-  const dow = d.getUTCDay();
-  if (dow === 6) d.setUTCDate(27);
-  if (dow === 0) d.setUTCDate(26);
-  return d.toISOString().slice(0, 10);
+  const next = shiftMonth(lastMonth, 1);
+  return dueDay(Number(next.slice(0, 4)), Number(next.slice(5, 7)), 25);
 }
 
 const monthsFrom = (first: string, last: string) => Array.from({ length: (Number(last.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(last.slice(5, 7)) - Number(first.slice(5, 7)) + 1 }, (_, i) => shiftMonth(first, i));

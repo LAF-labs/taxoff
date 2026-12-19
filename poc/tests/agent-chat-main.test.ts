@@ -32,7 +32,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -213,7 +213,7 @@ describe('AgentChat 11턴', () => {
       a,
       '아 부가세 별도로',
       (p) => {
-        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true }]);
+        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true, state: 'draft' }]);
         return tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: null, vat: 'separate', item: null });
       },
       (p) => {
@@ -519,6 +519,19 @@ describe('AgentChat 화면 결과', () => {
     assert.equal(r.show.length, 1, '표는 그대로 보인다');
     const r2 = agent(await say(a, '그거', () => reply({ text: '{r5.last.counterparty}예요.' })));
     assert.equal(r2.text, AGENT_SLOT_MISSING_TEXT);
+  });
+
+  it('비고 목록의 count는 비고 있는 곳 수이고, 행이 없는 결과(연락처)의 count 슬롯은 0이 아니라 비운다', async () => {
+    BOOK[0]!.remark = '국민은행 입금';
+    try {
+      const a = chat();
+      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_remarks', counterpartyId: null }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
+      assert.equal(listed.text, '비고가 있는 곳은 1곳이에요.');
+      const contact = agent(await say(a, '국세청 번호', () => tools({ tool: 'official_contact', org: 'nts' }), (p) => reply({ text: `{${outputs(p)[0]!.ref}.count}건이에요.` })));
+      assert.equal(contact.text, AGENT_SLOT_MISSING_TEXT);
+    } finally {
+      delete BOOK[0]!.remark;
+    }
   });
 
   it('되묻기 칩: 거래처는 장부 이름, 부가세는 별도·포함, 카드 고르기는 열린 카드마다', async () => {

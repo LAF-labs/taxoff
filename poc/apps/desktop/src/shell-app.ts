@@ -567,6 +567,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
+  let boardKnown = false;
+  let boardDocs: Array<{ kind?: string; name: string; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
   let seenLock: Promise<unknown> = Promise.resolve();
   const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
@@ -622,6 +624,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
+    boardKnown = true;
+    boardDocs = docsNow;
     const was = boardAll;
     boardAll = stamped.items;
     if (JSON.stringify(was.map((x) => [x.id, x.detail])) !== JSON.stringify(boardAll.map((x) => [x.id, x.detail]))) void phoneSess?.refreshCopy?.();
@@ -1614,6 +1618,22 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     setRemarks: async (ids, remark) => {
       await host.rpc('counterparty.setRemark', { ids, remark });
       await refresh();
+    },
+    boardFacts: async () => {
+      const today = kstToday(Date.now());
+      const count = (kind: BoardItem['kind']) => boardShown.filter((x) => x.kind === kind).length;
+      const accounts = await bank.call('db.query.bank.accounts').then((a) => (Array.isArray(a) ? a.length > 0 : null), () => null);
+      const payroll = businessId ? await host.rpc('db.query.payroll.enabled', { profileId: businessId }).then((r) => (typeof (r as { enabled?: unknown })?.enabled === 'boolean' ? (r as { enabled: boolean }).enabled : null), () => null) : null;
+      return {
+        payroll,
+        inbox: boardKnown ? { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') } : null,
+        bank: accounts,
+        phone: pairedPhones() > 0,
+        certsToday: boardDocs.flatMap((d) => {
+          const code = d.kind === '증명서' && d.issuedOn === today ? certDocOf(d.name)?.code : undefined;
+          return code ? [code] : [];
+        }),
+      };
     },
   });
   const agent = new AgentChat(agentReads);
