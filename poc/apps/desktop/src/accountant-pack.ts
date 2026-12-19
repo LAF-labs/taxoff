@@ -43,7 +43,7 @@ interface PackEntry {
 }
 
 /** 꾸러미 화면 목록: 엑셀 파일(통장, 급여대장, 현금 매출)과 종이 증빙. 화면은 이것으로 그리고 같은 값이 파일에 들어간다 */
-interface PackSummary {
+export interface PackSummary {
   month: PackMonth;
   label: string;
   entries: PackEntry[];
@@ -219,30 +219,6 @@ interface PackPorts {
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const isPackMonth = (m: unknown): m is PackMonth => typeof m === 'string' && MONTH_RE.test(m);
-
-function packMonths(today: string): { last: PackMonth; this: PackMonth } {
-  const y = Number(today.slice(0, 4));
-  const m = Number(today.slice(5, 7));
-  const last = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-  return { last, this: today.slice(0, 7) };
-}
-
-const PACK_RE = /꾸러미|세무사\s*.{0,8}(자료|보낼|넘길|묶)/;
-export function packAsk(text: string, today: string): PackMonth | null {
-  if (!PACK_RE.test(text)) return null;
-  const { last, this: cur } = packMonths(today);
-  if (/이번\s*달|이달/.test(text)) return cur;
-  const n = /(\d{1,2})\s*월/.exec(text);
-  if (n) {
-    const mm = Number(n[1]);
-    if (mm >= 1 && mm <= 12) {
-      const y = Number(today.slice(0, 4));
-      const yy = mm > Number(today.slice(5, 7)) ? y - 1 : y;
-      return `${yy}-${String(mm).padStart(2, '0')}`;
-    }
-  }
-  return last;
-}
 
 const SAFE = (s: string) => s.replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '이름 없음';
 const ymd = (d: string | null) => (d ? d.replaceAll('-', '') : '날짜모름');

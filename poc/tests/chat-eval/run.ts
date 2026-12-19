@@ -281,6 +281,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       cashFlow: async (month: string) => L.cash[month] ?? null,
       vat: async () => L.vat,
       counterparties: () => cps,
+      documents: async () => [{ name: '사업자등록증명', issuedOn: L.today }],
+      bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
+      setting: async () => undefined,
+      promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
         return { payroll: false, running: [], runningMore: false, inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };

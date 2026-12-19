@@ -1,3 +1,4 @@
+export * from './agent-memory-repo.ts';
 export * from './amend-repo.ts';
 export * from './bulk-repo.ts';
 export * from './chat-log-repo.ts';

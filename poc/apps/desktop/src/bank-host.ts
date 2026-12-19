@@ -162,6 +162,15 @@ export class BankHost {
     return o.unpaid.filter((v) => v.status !== 'arrived').map((v) => unpaidRow(v));
   }
 
+  /** 대화가 적는 받을 날(ADR-088 결정 7): 그 거래처의 아직 받지 못한 계산서 모두에 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
+  async promise(counterpartyId: string, on: string): Promise<UnpaidRow[] | null> {
+    const o = await this.call<{ accounts: unknown[]; unpaid: Array<UnpaidView & { id: string }> }>('db.query.bank.overview');
+    if (!o.accounts.length) return null;
+    const open = o.unpaid.filter((v) => v.counterpartyId === counterpartyId && v.status !== 'arrived');
+    for (const v of open) await this.call('bank.setPromised', { receivableId: v.id, on });
+    return open.map((v) => unpaidRow(v));
+  }
+
   async payables(): Promise<Array<UnpaidRow & { dueOn: string | null }> | null> {
     const o = await this.call<{ accounts: unknown[]; payables: { unpaid: Array<UnpaidView & { dueOn: string | null; promisedOn: string | null }> } }>('db.query.bank.overview');
     if (!o.accounts.length) return null;

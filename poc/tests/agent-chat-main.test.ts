@@ -20,6 +20,7 @@ import {
   type IssuedRow,
   type ReceivableRow,
 } from '../apps/desktop/src/agent-chat.ts';
+import type { PackSummary } from '../apps/desktop/src/accountant-pack.ts';
 
 const BOOK: AgentCounterparty[] = [
   { id: 'cpA', name: 'A상사', item: '컨설팅' },
@@ -32,7 +33,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -117,6 +118,9 @@ let cash: CashFlowValues | null;
 let cashMonths: string[];
 let issued: IssuedRow[];
 let invoiceMonths: string[];
+let local: unknown[][];
+let promised: ReceivableRow[] | null;
+let gaps: PackSummary['gaps'];
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -141,6 +145,15 @@ function chat(): AgentChat {
     today: () => '2026-11-12',
     onProgress: (p) => phases.push(p),
     now: () => clock,
+    documents: async () => [
+      { name: '사업자등록증명', issuedOn: '2026-10-02' },
+      { name: '납세증명서', issuedOn: '2026-11-01' },
+      { name: '사업자등록증명', issuedOn: '2026-11-03' },
+      { name: '임대차계약서', issuedOn: null },
+    ],
+    bundle: async (month) => (local.push(['bundle', month]), { month, label: '10월', entries: [], gaps, bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: '2026-11-12T00:00:00.000Z' }),
+    setting: async (key, value) => void local.push(['setting', key, value]),
+    promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
 }
@@ -159,6 +172,9 @@ beforeEach(() => {
   payable = null;
   cash = null;
   cashMonths = [];
+  local = [];
+  promised = null;
+  gaps = [];
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -360,6 +376,38 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     await say(a, 'A상사 계산서 취소해줘', () => tools(amend('cpA')), (p) => ((status = outputs(p)[0]!.status), reply({})));
     assert.equal(status, 'amend_card_shown');
     assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
+  });
+});
+
+describe('AgentChat 이 PC 안 일(ADR-088)', () => {
+  it('문서함은 증명서 이름으로 고르고 최근 것부터 싣는다, 꾸러미는 그 달 카드로, 설정은 그대로 넘긴다, 받을 날은 그 거래처 받을 돈에 적는다', async () => {
+    const a = chat();
+    const status = async (call: DomainCall) => {
+      let st = '';
+      await say(a, '해줘', () => tools(call), (p) => ((st = outputs(p)[0]!.status), reply({})));
+      return st;
+    };
+    const docs = agent(await say(a, '등록증명 있어?', () => tools({ tool: 'documents', doc: '사업자등록증명' }), (p) => reply({ show: [outputs(p)[0]!.ref!] })));
+    assert.deepEqual(docs.show.map((x) => x.type === 'table' && [x.title, x.rows.map((r) => r.date)]), [['문서함 2건', ['2026-11-03', '2026-10-02']]]);
+    const all = agent(await say(a, '문서함 보여줘', () => tools({ tool: 'documents', doc: null }), (p) => reply({ show: [outputs(p)[0]!.ref!] })));
+    assert.deepEqual(all.show.map((x) => x.type === 'table' && x.rows.length), [4]);
+
+    const pack = agent(await say(a, '지난달 꾸러미 만들어줘', () => tools({ tool: 'bundle_make', monthOffset: -1 }), () => reply({ kind: 'did' })));
+    assert.deepEqual(pack.show.map((x) => x.type === 'pack' && x.pack.month), ['2026-10']);
+    gaps = [{ kind: 'bank_short', who: null, day: '2026-11-05', total: null }];
+    assert.equal(await status({ tool: 'bundle_make', monthOffset: 0 }), 'bundle_gaps');
+
+    assert.equal(await status({ tool: 'setting_set', setting: 'vat_default', value: 'included' }), 'setting_saved');
+    assert.equal(await status({ tool: 'expected_date_set', counterpartyId: 'cpA', date: '2026-11-20' }), 'not_set_up');
+    promised = [];
+    assert.equal(await status({ tool: 'expected_date_set', counterpartyId: 'cpA', date: '2026-11-20' }), 'empty');
+    promised = [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-15', total: 1_100_000 }];
+    let date = '';
+    const set = agent(await say(a, 'A상사 20일에 준대', () => tools({ tool: 'expected_date_set', counterpartyId: 'cpA', date: '2026-11-20' }), (p) => ((date = outputs(p)[0]!.status), reply({ kind: 'did' }))));
+    assert.equal(date, 'date_set');
+    assert.deepEqual(set.show, []);
+    assert.deepEqual(local, [['bundle', '2026-10'], ['bundle', '2026-11'], ['setting', 'vat_default', 'included'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20']]);
+    assert.deepEqual(strays, []);
   });
 });
 

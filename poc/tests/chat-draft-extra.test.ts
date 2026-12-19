@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
+import { aheadDate } from '@sax/chat-core';
 import { draftDate, issueDateRule, lineSupply, parseQuantity, shortDate, type DomainCall, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { AgentChat, type AgentChatPorts, type DraftCard, type DraftExtraValues, type DraftPatch } from '../apps/desktop/src/agent-chat.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
@@ -18,6 +19,15 @@ describe('draftDate·issueDateRule (chat-core)', () => {
     assert.equal(draftDate('2026-11-17', 1, '1'), 'bad', '다음 달');
     assert.equal(draftDate('2026-11-17', 0, '2026-11-01'), 'bad', '연월일을 직접 씀');
     assert.equal(draftDate('2026-11-17', null, '3'), '2026-11-03', '달이 없으면 이번 달');
+  });
+  it('앞날(받을 날·상황 노트의 날): 이번 달부터 12달 뒤까지, 지난 날·13달 뒤·지난달은 bad, 둘 다 없으면 null', () => {
+    assert.equal(aheadDate('2026-12-19', null, null), null);
+    assert.equal(aheadDate('2026-12-19', null, '19'), '2026-12-19');
+    assert.equal(aheadDate('2026-12-19', 0, '18'), 'bad');
+    assert.equal(aheadDate('2026-12-19', 1, 'last'), '2027-01-31');
+    assert.equal(aheadDate('2026-12-19', 12, '1'), '2027-12-01');
+    assert.equal(aheadDate('2026-12-19', 13, '1'), 'bad');
+    assert.equal(aheadDate('2026-12-19', -1, '30'), 'bad');
   });
   it('규칙: 미래 거절, 공급한 달 다음 달 10일까지 ok, 그 뒤 late(막지 않음), 확정신고기한(7/25·1/25) 지나면 past_period', () => {
     assert.equal(issueDateRule('2026-11-18', '2026-11-17'), 'future');

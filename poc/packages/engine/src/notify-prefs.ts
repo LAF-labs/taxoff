@@ -1,5 +1,6 @@
-export const NOTIFY_KEYS = ['inbox.invoice', 'inbox.doc', 'inbox.recv', 'inbox.deposit', 'inbox.bank', 'os.gate', 'os.end'] as const;
-export type NotifyKey = (typeof NOTIFY_KEYS)[number];
+import { NOTIFY_KEYS, type NotifyKey } from '@sax/chat-core';
+
+export { NOTIFY_KEYS, type NotifyKey };
 
 export interface NotifyPrefs {
   off: NotifyKey[];

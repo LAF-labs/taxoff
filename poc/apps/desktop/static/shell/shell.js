@@ -1374,10 +1374,6 @@ function showReply(r, again) {
   }
   if (r.kind === 'agent') return renderAgent(r, again);
   if (r.kind === 'reaction') return void reactTo(state.lastMe, r.reaction);
-  if (r.kind === 'pack') {
-    appendThread(h('div', { class: 'sx-app', 'data-pack-reply': r.pack.month }, h('p', {}, `${r.pack.label} 세무사 꾸러미를 만들었어요.`), packUi.chatCard(r.pack, (m) => (packUi.select(m), go('bundle')))));
-    return;
-  }
   if (r.kind === 'chat') {
     const box = h('div', { class: 'sx-app', 'data-chat-reply': r.filtered ?? '' }, h('p', {}, r.text));
     if (r.suggest?.length) box.append(h('div', { class: 'sx-actions' }, ...r.suggest.map((c) => btn(c.label, () => sendPrompt(c.text), '', { 'data-chat-suggest': c.playbook }))));
@@ -1392,7 +1388,6 @@ function showReply(r, again) {
     appendThread(h('div', { class: 'sx-app' }, `${josa(r.doc, '은')} 정부24 서류라 직접 발급해 주셔야 해요. 받은 PDF를 문서함에 넣으면 보관해 드려요.`));
     startG24(r.doc, r.via, r.sent);
   } else {
-    if (r.vatDefault) state.boot.vatDefault = r.vatDefault;
     const box = h('div', { class: 'sx-app' }, h('p', {}, r.text));
     const opts = (r.chips ?? []).map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-ask-chip': r.ask ?? '' } }));
     if (r.addCp?.name) opts.push({ label: `${josa(r.addCp.name, '을')} 거래처로 추가`, onPick: () => addCpFromAsk(r.addCp.name), act: 'ask-cp-add', lock: false });
@@ -1467,6 +1462,7 @@ function startG24(doc, via, sent) {
 function renderAgent(r, again) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
+  for (const x of r.show) if (x.type === 'pack') box.append(packUi.chatCard(x.pack, (m) => (packUi.select(m), go('bundle'))));
   const screens = r.show.filter((x) => x.type === 'screen');
   if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));

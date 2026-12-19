@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
-import { CounterpartyRepo, ProfileRepo, bizNoKind, isValidBizNo, type Db } from '@sax/db';
+import { AgentMemoryRepo, CounterpartyRepo, ProfileRepo, bizNoKind, isValidBizNo, type AgentMemoryNote, type Db } from '@sax/db';
 import {
   AGENT_ASKS,
   AGENT_REPLY_KINDS,
@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, aheadDate, koDate, memorySecret, slotAnywhere, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -103,7 +103,14 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   nothing_left: '이 계산서는 남은 금액이 없어요.',
   amend_not_ready: '수정세금계산서는 이 PC에서 아직 발급할 수 없어요. 앱이 홈택스 작업 정보를 받으면 바로 쓸 수 있어요.',
   gov24_guide: '정부24에서 발급하는 서류라 안내를 띄웠어요.',
+  bundle_made: '세무사 꾸러미를 만들었어요. 아래에서 보고 보내 주세요.',
+  bundle_gaps: '세무사 꾸러미를 만들었어요. 빠진 자료는 아래에 적어 뒀어요.',
+  memory_saved: '기억해 둘게요.',
+  memory_forgotten: '잊었어요.',
+  setting_saved: '설정을 바꿨어요.',
+  date_set: '받을 날을 적어 뒀어요.',
 };
+const LOCAL_DONE: ReadonlySet<ToolStatus> = new Set(['memory_saved', 'memory_forgotten', 'setting_saved', 'date_set']);
 const bare = (t: string): string => t.replace(/\s+/g, '');
 const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
@@ -161,7 +168,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'bundle_made', 'bundle_gaps', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -236,7 +243,14 @@ export type DomainCall =
   /** 수정세금계산서(ADR-058 결정 4). invoice는 발급 기록 결과 ref, 금액·품목·날짜는 "고친 뒤"의 값이나 바뀐 날 그대로다. 사유는 없다. */
   | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
   | { tool: 'counterparty_remarks'; counterpartyId: string | null }
-  | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null };
+  | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null }
+  /** 문서함 서류. doc은 사장님이 말한 서류 이름이고 null이면 전부다 */
+  | { tool: 'documents'; doc: string | null }
+  | { tool: 'bundle_make'; monthOffset: number }
+  /** 설정 한 칸 바꾸기(ADR-088 결정 7). 부가세 기본은 separate·included, 알림 종류는 on·off만 온다 */
+  | { tool: 'setting_set'; setting: SettingKey; value: SettingValue }
+  /** 그 거래처의 받을 돈 모두에 받을 날을 적는다. date는 엔진이 오늘에서 센 날이다 */
+  | { tool: 'expected_date_set'; counterpartyId: string; date: string };
 
 /** 검사를 마친 답. filtered가 있으면 text는 엔진 고정 문구다. */
 export interface AgentReply {
@@ -367,8 +381,9 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
-const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', reply: 'r' };
-const engineAnswer = (status: 'unknown_counterparty' | 'no_such_draft'): ToolOutput => ({ ref: null, status, fields: null, needs: null });
+const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', bundle_make: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', reply: 'r' };
+const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
+const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
 const NAME_MAX = 40;
 function typedName(s: { red: { map: { valueOf(tok: string): string | undefined; recordOf(tok: string): string | undefined } } }, turn: { user: string }, v: unknown): string | null {
   if (typeof v !== 'string') return null;
@@ -407,6 +422,7 @@ interface Session {
   asked: AgentAsk | null;
   ackReply: boolean;
   ledgerAsked: boolean;
+  askedFree: boolean;
 }
 
 interface Turn {
@@ -420,6 +436,9 @@ interface Turn {
   made: string[];
   cards: Map<string, string>;
   ledgerAsked: boolean;
+  memory: string;
+  payroll: boolean;
+  commits: Array<{ fresh: boolean; run: () => void }>;
   rechecked?: true;
   unknownName?: string;
   choices?: { choices: string[]; text: string };
@@ -429,9 +448,11 @@ type Parsed = DomainCall | ToolOutput;
 
 const SLOTTED: ReadonlySet<AgentReply['filtered']> = new Set([null, 'repeat', 'closed']);
 
-function withRemarkChanges(turn: Turn, r: AgentReply): AgentReply {
-  const changes = new Map([...turn.done.values()].filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, REMARK_TEXT[o.status]!(o.ref)]));
-  const missing = [...changes.values()].filter((x) => !r.text.includes(x));
+function withLocalChanges(turn: Turn, r: AgentReply): AgentReply {
+  const outs = [...turn.done.values()];
+  const changes = new Map(outs.filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, REMARK_TEXT[o.status]!(o.ref)]));
+  if (outs.some((o) => o.status === 'memory_saved')) changes.set('memory', CHAT_AGENT_DONE_TEXT.memory_saved!);
+  const missing = [...changes.values()].filter((x) => !r.text.includes(x.replace(/\.$/, '')));
   if (!missing.length) return r;
   return { ...r, text: [r.text, ...missing].join(' '), filtered: SLOTTED.has(r.filtered) ? r.filtered : 'closed' };
 }
@@ -609,7 +630,9 @@ export class ChatAgent {
     let user: RedactedText;
     let frameLine: string;
     let boardLines: string;
+    let memory: string;
     try {
+      memory = this.memoryLines(s);
       const said = chatInput(text);
       this.register(s.red, said);
       user = s.red.apply(said, { frame: 'none' }).redacted;
@@ -621,7 +644,7 @@ export class ChatAgent {
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine, boardLines), frameRefs: new Set(cards.map((c) => c.ref)), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Set(cards.map((c) => c.ref)), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [] };
     s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
@@ -722,6 +745,7 @@ export class ChatAgent {
         return this.finish(s, { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show: [], ask: null, filtered: 'closed' });
       }
       const parsed = tc.map((c) => ({ c, p: this.parseCall(s, turn, c) }));
+      for (const c of turn.commits.splice(0)) c.run();
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
       const dupOf = new Map<string, string>();
       const certs = new Map<string, string>();
@@ -792,6 +816,7 @@ export class ChatAgent {
     if (show.length) return { kind: 'did', text: (limit ? null : CHAT_AGENT_DONE_TEXT[last.status]) ?? CHAT_AGENT_NUMBER_TEXT, show, ask: null, filtered: 'repeat' };
     if (!limit && last.status === 'not_set_up') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.not_set_up!, show, ask: null, filtered: 'repeat' };
     if (!limit && last.status === 'empty') return { kind: 'answer', text: CHAT_AGENT_DONE_TEXT.empty!, show, ask: null, filtered: 'repeat' };
+    if (!limit && LOCAL_DONE.has(last.status)) return { kind: 'did', text: CHAT_AGENT_DONE_TEXT[last.status]!, show, ask: null, filtered: 'repeat' };
     return { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show, ask: null, filtered: 'closed' };
   }
 
@@ -1009,6 +1034,62 @@ export class ChatAgent {
         if (remark !== null && ![...s.transcript.map((t) => t.user), turn.user].some((u) => bare(u).includes(bare(String(remark))))) throw new ChatError('chat.bad_response');
         return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(remark) };
       },
+      deadlines: () => {
+        const kind = this.bizKind();
+        if (kind === null || kind === 'other') return engineAnswer('biz_unknown');
+        const today = kstDate(this.now());
+        return { ...engineAnswer('ok'), deadlines: taxDeadlines(today, kind, turn.payroll).map((d) => deadlineText(d, today)) };
+      },
+      documents: () => {
+        const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
+        return { tool: 'documents', doc: doc || null };
+      },
+      bundle_make: () => ({ tool: 'bundle_make', monthOffset: Number(a.month_offset) }),
+      setting_set: () => {
+        if (!(SETTING_KEYS as readonly unknown[]).includes(a.setting) || !(SETTING_VALUES as readonly unknown[]).includes(a.value)) throw new ChatError('chat.bad_response');
+        if ((a.setting === 'vat_default') !== (a.value === 'separate' || a.value === 'included')) throw new ChatError('chat.bad_response');
+        return { tool: 'setting_set', setting: a.setting as SettingKey, value: a.value as SettingValue };
+      },
+      expected_date_set: () => {
+        const id = cp(a.counterparty);
+        if (!id) return unknown(a.counterparty);
+        const date = aheadDate(kstDate(this.now()), a.date_month_offset, a.date_day);
+        return date === null || date === 'bad' ? engineAnswer('bad_date') : { tool: 'expected_date_set', counterpartyId: id, date };
+      },
+      memory_write: () => {
+        if (!(MEMORY_LAYERS as readonly unknown[]).includes(a.layer) || typeof a.text !== 'string' || !a.text.trim()) throw new ChatError('chat.bad_response');
+        const layer = a.layer as MemoryLayer;
+        const text = a.text.trim();
+        if (memorySecret(text)) return engineAnswer('memory_secret');
+        const said = [...s.transcript.map((t) => t.user), turn.user, turn.memory].join('\n');
+        if (slotAnywhere().test(text) || [...text.matchAll(TOKEN_RE)].some(([tok]) => !said.includes(tok))) return engineAnswer('memory_not_said');
+        const raw = detokenize(text, s.red.map);
+        if (!raw.ok) return engineAnswer('memory_not_said');
+        const body = String(raw.value).trim();
+        if (memorySecret(body)) return engineAnswer('memory_secret');
+        if ([...body].length > AGENT_MEMORY_BODY_MAX) return engineAnswer('memory_too_long');
+        const due = layer === 'situation' ? aheadDate(kstDate(this.now()), a.due_month_offset, a.due_day) : null;
+        if (due === 'bad') return engineAnswer('bad_date');
+        const notes = new AgentMemoryRepo(this.db);
+        const id = a.replaces === null || a.replaces === undefined ? null : noteId(a.replaces);
+        if (a.replaces !== null && a.replaces !== undefined && (id === null || !notes.get(id))) return engineAnswer('no_such_note');
+        if (id === null && notes.count() + turn.commits.filter((c) => c.fresh).length >= AGENT_MEMORY_MAX) return engineAnswer('memory_full');
+        turn.commits.push({ fresh: id === null, run: () => void notes.write({ id, layer, body, due, at: this.now() }) });
+        return engineAnswer('memory_saved');
+      },
+      memory_forget: () => {
+        if (typeof a.note !== 'string') throw new ChatError('chat.bad_response');
+        const notes = new AgentMemoryRepo(this.db);
+        if (a.note.trim() === 'all') {
+          if (!s.askedFree) return engineAnswer('memory_confirm');
+          turn.commits.push({ fresh: false, run: () => void notes.forgetAll() });
+          return engineAnswer('memory_forgotten');
+        }
+        const id = noteId(a.note);
+        if (id === null || !notes.get(id)) return engineAnswer('no_such_note');
+        turn.commits.push({ fresh: false, run: () => void notes.forget(id) });
+        return engineAnswer('memory_forgotten');
+      },
       reply: () => {
         throw new ChatError('chat.bad_response');
       },
@@ -1057,13 +1138,14 @@ export class ChatAgent {
   }
 
   private finish(s: Session, said: AgentReply): StepResult {
-    const r = withRemarkChanges(s.turn!, said);
+    const r = withLocalChanges(s.turn!, said);
     const unknownName = r.filtered && r.filtered !== 'slot' ? null : (s.turn!.unknownName ?? null);
     const choices = r.ask === 'counterparty' ? s.turn!.choices?.choices : undefined;
     const book = new CounterpartyRepo(this.db);
     const note = choices ? choicesNote(s.red, choices.flatMap((id) => book.get(id) ?? [])) : '';
     this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show } });
     s.asked = r.ask ?? null;
+    s.askedFree = r.kind === 'ask' && r.ask === null;
     s.turn = null;
     return { kind: 'reply', reply: { ...r, values: r.filtered && r.filtered !== 'closed' ? {} : this.values(s, r.text), unknownName, ...(choices ? { choices } : {}) } };
   }
@@ -1084,7 +1166,18 @@ export class ChatAgent {
     if (s.transcript.length > CHAT_AGENT_TRANSCRIPT_TURNS) s.transcript.splice(0, s.transcript.length - CHAT_AGENT_TRANSCRIPT_TURNS);
   }
 
-  private compose(s: Session, user: RedactedText, frameLine: string, boardLines: string): RedactedText {
+  private memoryLines(s: Session): string {
+    const today = kstDate(this.now());
+    const repo = new AgentMemoryRepo(this.db);
+    repo.sweep(today, this.now());
+    const notes = repo.list();
+    if (!notes.length) return '';
+    const line = (n: AgentMemoryNote) => `m${n.id} ${n.layer === 'preference' ? '선호' : '상황'}: ${n.body}${n.due ? ` (${koDate(n.due, today)}까지)` : ''}`;
+    for (const n of notes) this.register(s.red, n.body);
+    return s.red.apply(notes.map(line).join('\n'), { frame: 'none' }).redacted;
+  }
+
+  private compose(s: Session, user: RedactedText, frameLine: string, boardLines: string, memory: string): RedactedText {
     const line = (r: AgentTurnRecord) => `사용자: ${r.user}\n앱: ${r.agent ? `${r.agent.text}${r.agent.show.length ? ` (보임: ${r.agent.show.join(', ')})` : ''}` : '(답 없음)'}`;
     const book = new CounterpartyRepo(this.db);
     const recs = ledgerRecords(this.db);
@@ -1094,7 +1187,7 @@ export class ChatAgent {
     });
     for (let from = 0; from <= s.transcript.length; from++) {
       const past = s.transcript.slice(from);
-      const text = (bookLine: string) => `${past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n` : ''}[상황]\n${boardLines}\n[지금]\n${frameLine}${bookLine}\n사용자: ${user}`;
+      const text = (bookLine: string) => `${memory ? `[기억]\n${memory}\n` : ''}${past.length ? `[앞 대화]\n${past.map(line).join('\n')}\n` : ''}[상황]\n${boardLines}\n[지금]\n${frameLine}${bookLine}\n사용자: ${user}`;
       let out: RedactedText;
       try {
         out = s.red.apply(text(''), { frame: 'none' }).redacted;
@@ -1117,7 +1210,7 @@ export class ChatAgent {
     }
     if (!s) {
       const id = `chat_${randomUUID()}`;
-      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true };
+      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), cashRefs: new Set(), bookRefs: new Set(), vatRefs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true, askedFree: false };
       this.current = s;
     }
     s.lastAt = t;

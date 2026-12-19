@@ -645,4 +645,13 @@ CREATE INDEX ix_recv_events_undo ON receivable_events(profile_id, undo_of);
     name: 'counterparty_remark',
     sql: `ALTER TABLE counterparties ADD COLUMN remark TEXT;`,
   },
+  {
+    version: 32,
+    name: 'agent_memory',
+    sql: `
+CREATE TABLE agent_memory (
+  id INTEGER PRIMARY KEY, layer TEXT CHECK(layer IN ('situation','preference')) NOT NULL, body TEXT NOT NULL, due TEXT, updated_at INTEGER NOT NULL
+);
+`,
+  },
 ];
