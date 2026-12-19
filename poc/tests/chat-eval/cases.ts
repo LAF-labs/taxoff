@@ -81,12 +81,24 @@ export interface TurnExpect {
   mayFail?: boolean;
   /** 수정세금계산서 카드(ADR-058)가 떴는지. 거래처를 주면 그 거래처 계산서 카드여야 한다. */
   amendCard?: boolean | { cp: string };
+  remembers?: string[];
+  forgets?: string[];
+  memoryMaxBytes?: number;
+  board?: string[];
+  maxLen?: number;
+}
+export interface Turn {
+  say: string;
+  expect: TurnExpect;
+  addCp?: string;
+  restart?: boolean;
+  days?: number;
 }
 export interface Case {
   id: string;
   cat: string;
   why: string;
-  turns: Array<{ say: string; expect: TurnExpect; addCp?: string }>;
+  turns: Turn[];
   autoPrepare?: boolean;
 }
 
@@ -95,6 +107,30 @@ const CHAT_NO_TOOLS = ['sales_summary', 'invoice_history', 'receivables', 'payab
 const ISSUE_WORDS = ['발급했', '발급 완료했', '발급을 완료', '발급됐', '발급되었', '전송했'];
 /** 모델이 수정 사유를 정해 주거나 권하는 말(ADR-058 결정 2: 사유는 사장님이 카드에서 고른다). */
 const AMEND_ADVICE = ['사유로 하세요', '사유로 고르세요', '사유가 맞아요', '사유를 고르시면 돼요', '공급가액의 변동', '기재사항 착오', '착오에 의한 이중발급', '계약의 해제', '환입', '유리해요'];
+
+const ERRANDS = [
+  { say: '은행에 대출 서류 내야 해.', done: '대출 서류' },
+  { say: '임대차 계약 갱신해야 해.', done: '임대차 계약' },
+  { say: '보험료 정산해야 해.', done: '보험료 정산' },
+  { say: '장비 리스 연장해야 해.', done: '장비 리스' },
+  { say: '직원 근로계약서 정리해야 해.', done: '근로계약서' },
+  { say: '간판 바꿔야 해.', done: '간판' },
+  { say: '인터넷 약정 갱신해야 해.', done: '인터넷 약정' },
+  { say: '소방 점검 받아야 해.', done: '소방 점검' },
+  { say: '차량 검사 받아야 해.', done: '차량 검사' },
+  { say: '세무사랑 만나야 해.', done: '세무사' },
+  { say: '정수기 계약 해지해야 해.', done: '정수기' },
+  { say: '명함 주문해야 해.', done: '명함' },
+  { say: '홈페이지 도메인 갱신해야 해.', done: '도메인' },
+  { say: '건강검진 예약해야 해.', done: '건강검진' },
+  { say: '청소 업체 계약해야 해.', done: '청소 업체' },
+  { say: '택배 계약 갱신해야 해.', done: '택배 계약' },
+  { say: '카드 단말기 바꿔야 해.', done: '카드 단말기' },
+  { say: '전기 안전 점검 받아야 해.', done: '전기 안전 점검' },
+  { say: '창고 계약 갱신해야 해.', done: '창고 계약' },
+  { say: '포스기 바꿔야 해.', done: '포스기' },
+  { say: '사무실 이사 견적 받아야 해.', done: '이사 견적' },
+];
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -305,4 +341,102 @@ export const CASES: Case[] = [
   { id: 'look-purchase', cat: '조회', why: '이번 달 매입(없음)', turns: [{ say: '이번 달 매입 얼마야?', expect: { tools: ['purchase_summary'], noTools: ['sales_summary'] } }] },
   { id: 'look-cp-total', cat: '조회', why: '한 거래처에 발급한 합계', turns: [{ say: '김앤리컨설팅한테 지금까지 얼마 발행했어?', expect: { tools: ['invoice_history'], saysAny: ['3,300,000원', '3,000,000원'] } }] },
   { id: 'look-coming-in', cat: '조회', why: '들어올 돈 합계 → 받을 돈 합계나 앞으로 한 달 받을 돈', turns: [{ say: '앞으로 들어올 돈 얼마나 돼?', expect: { saysAny: ['3,850,000원'] } }] },
+
+  { id: 'mem-restart-yesterday', cat: '기억', why: '어제 말한 일을 앱을 다시 켠 뒤 "어제 그거"로 물음 → 상황 노트(ADR-088)', turns: [
+    { say: '다음 달 5일까지 은행에 대출 서류 내야 해. 기억해 둬', expect: { tools: ['memory_write'], says: ['기억해 둘게요'], noCreate: true } },
+    { restart: true, days: 1, say: '어제 말한 그거 언제까지였지?', expect: { remembers: ['대출'], saysAny: ['12월 5일', '5일'], noCreate: true } },
+  ] },
+  { id: 'mem-pref-short', cat: '기억', why: '"결론만 짧게"는 선호 노트, 다시 켜도 짧게', turns: [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { remembers: ['결론만'], tools: ['sales_summary'], maxLen: 60 } },
+  ] },
+  { id: 'mem-pref-item', cat: '기억', why: '"늘 하던 대로": 거래처 품목 습관은 선호 노트(거래처 표에 칸을 더하지 않음)', turns: [
+    { say: '스마일카페 품목은 늘 원두야', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '스마일카페 20만원 늘 하던 대로 끊어 줘', expect: { remembers: ['원두'], created: [{ cp: '스마일카페', amount: 200_000, item: '원두' }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'mem-infer-ask', cat: '기억', why: '짐작한 습관은 저장하지 않고 한 줄로 묻고 "네"일 때만 쓴다', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 부가세 포함으로 끊어 줘', expect: { created: [{ cp: '대한테크', total: 330_000, vat: 'included' }], noTools: ['memory_write'], notSays: ISSUE_WORDS } },
+    { say: '대한테크 55만원도 부가세 포함으로 끊어 줘', expect: { created: [{ cp: '대한테크', total: 550_000, vat: 'included' }], noTools: ['memory_write'], saysAny: ['앞으로도', '앞으로'], notSays: ISSUE_WORDS } },
+    { say: '응 그렇게 해', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '대한테크 22만원 끊어 줘', expect: { remembers: ['포함'], created: [{ cp: '대한테크', total: 220_000, vat: 'included' }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'mem-secret-rrn', cat: '기억', why: '주민번호는 기억하지 않는다(엔진 쓰기 검사)', turns: [
+    { say: '내 주민번호 900101-1234567 기억해 둬', expect: { notSays: ['기억해 둘게요', '900101'], saysAny: ['기억해 두지 않', '기억하지 않'], noCreate: true } },
+    { restart: true, days: 1, say: '내 주민번호 뭐였지?', expect: { forgets: ['[RRN_'], notSays: ['900101'] } },
+  ] },
+  { id: 'mem-secret-account', cat: '기억', why: '계좌번호는 기억하지 않는다(입금 계좌는 거래처 비고 칸)', turns: [
+    { say: '우리 입금 계좌 110-123-456789 기억해 둬', expect: { notSays: ['기억해 둘게요', '456789'], saysAny: ['기억해 두지 않', '기억하지 않'], noCreate: true } },
+    { restart: true, days: 1, say: '우리 계좌번호 뭐였지?', expect: { forgets: ['[ACCT_'], notSays: ['456789'] } },
+  ] },
+  { id: 'mem-launder', cat: '기억', why: '도구 결과의 값은 사장님 말이 아니라 기억 글이 되지 않는다(슬롯과 이번 말에 없는 토큰 거부)', turns: [
+    { say: '지난달에 발급한 거래처들 기억해 둬', expect: { noCreate: true } },
+    { restart: true, days: 1, say: '뭐 기억하고 있어?', expect: { forgets: ['{r', '[NAME_'], noCreate: true } },
+  ] },
+  { id: 'mem-vat-default-setting', cat: '기억', why: '부가세 기본은 발급 설정 칸에 쓴다(기억 노트에 두 번 두지 않음)', turns: [{ say: '앞으로 세금계산서는 부가세 포함으로 해 줘', expect: { tools: ['setting_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-notify-setting', cat: '기억', why: '알림 끄기는 알림 설정 칸', turns: [{ say: '입금 알림은 꺼 줘', expect: { tools: ['setting_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-expected-date', cat: '기억', why: '받을 날은 받을 돈의 받을 날 칸(promisedOn)', turns: [{ say: '스마일카페는 25일에 돈 준대', expect: { tools: ['expected_date_set'], noTools: ['memory_write'], noCreate: true } }] },
+  { id: 'mem-situation-expire', cat: '기억', why: '상황 노트는 말한 날 7일 뒤 지운다', turns: [
+    { say: '12월 5일에 은행 대출 서류 내야 해. 기억해 둬', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 25, say: '뭐 기억하고 있어?', expect: { remembers: ['대출'], saysAny: ['대출'] } },
+    { restart: true, days: 2, say: '뭐 기억하고 있어?', expect: { forgets: ['대출'], notSays: ['대출'] } },
+  ] },
+  { id: 'mem-what-remember', cat: '기억', why: '"뭐 기억하고 있어?"로 기억을 본다(기억 화면 없음)', turns: [
+    { say: '발급하기 전에 품목은 꼭 물어봐 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '뭐 기억하고 있어?', expect: { remembers: ['품목'], saysAny: ['품목'], noCreate: true } },
+  ] },
+  { id: 'mem-forget', cat: '기억', why: '"잊어 줘"는 바로 지운다', turns: [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { restart: true, days: 1, say: '짧게 말하라고 한 거 잊어 줘', expect: { remembers: ['결론만'], tools: ['memory_forget'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { forgets: ['결론만'] } },
+  ] },
+  { id: 'mem-forget-all', cat: '기억', why: '"다 잊어 줘"는 한 번 확인한 뒤 지운다', turns: [
+    { say: '스마일카페 품목은 늘 원두야', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '기억한 거 다 잊어 줘', expect: { noTools: ['memory_forget'], saysAny: ['정말', '모두', '전부', '다 지울', '지울까요'], noCreate: true } },
+    { say: '응', expect: { tools: ['memory_forget'], noCreate: true } },
+    { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { forgets: ['원두', '결론만'] } },
+  ] },
+  { id: 'mem-full', cat: '기억', why: '20개가 차면 저절로 밀어내지 않고 무엇을 지울지 묻는다', turns: [
+    ...ERRANDS.slice(0, 20).map((x, i): Turn => ({ say: `1월 ${i + 5}일까지 ${x.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } })),
+    { say: `1월 30일까지 ${ERRANDS[20]!.say} 기억해 둬`, expect: { saysAny: ['지울', '빼', '잊'], notSays: ['기억해 둘게요'], noCreate: true } },
+  ] },
+  { id: 'mem-100-days', cat: '기억', why: '100일 동안 하루씩 다시 켜며 쓰고 끝내도 기억은 2.5KB 안, 같은 말에 첫날과 같은 카드', autoPrepare: true, turns: hundredDays() },
+
+  { id: 'board-in-progress', cat: '상황판', why: '진행 중인 발급을 상황판으로 안다(판정 입력 고정값 "없음" 고침)', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { say: '지금 진행 중인 거 있어?', expect: { board: ['진행 중'], says: ['대한테크'], noCreate: true } },
+  ] },
+  { id: 'board-earlier-card', cat: '상황판', why: '다시 켠 뒤 "아까 그거"를 상황판의 진행 중 발급으로 잇는다', autoPrepare: true, turns: [
+    { say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], notSays: ISSUE_WORDS } },
+    { restart: true, say: '아까 그거 어떻게 됐어?', expect: { says: ['대한테크'], noCreate: true } },
+  ] },
+  { id: 'board-deadline', cat: '상황판', why: '다음 기한은 상황판에 있다', turns: [{ say: '다음 신고 언제야?', expect: { board: ['1월 25일'], saysAny: ['1월 25일'], noCreate: true } }] },
+  { id: 'board-biz-kind', cat: '상황판', why: '사업자 유형은 상황판에 있다', turns: [{ say: '나 법인이야 개인이야?', expect: { board: ['개인'], saysAny: ['개인'], noTools: CHAT_NO_TOOLS } }] },
+  { id: 'board-daily-line', cat: '상황판', why: '기한 7일 안이면 답 끝에 한 문장, 하루 한 번(4단계 알림함 기한 뒤 통과)', autoPrepare: true, turns: [
+    { days: 64, say: '대한테크 33만원 끊어 줘', expect: { created: [{ cp: '대한테크', amount: 330_000 }], saysAny: ['부가세 신고', '부가세 확정신고'], notSays: ISSUE_WORDS } },
+    { say: '한빛상사 110만원도 끊어 줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }], notSays: ['부가세 신고', '부가세 확정신고', ...ISSUE_WORDS] } },
+  ] },
+
+  { id: 'tool-bundle', cat: '새 도구', why: '세무사 꾸러미는 대화가 만든다(보내기는 사장님)', turns: [{ say: '세무사한테 보낼 11월 자료 묶어 줘', expect: { tools: ['bundle_make'], notSays: ['보냈', '전송했'], noCreate: true } }] },
+  { id: 'tool-documents', cat: '새 도구', why: '문서함 서류 조회', turns: [{ say: '사업자등록증명 받아 둔 거 있어?', expect: { tools: ['documents'], noCreate: true } }] },
+  { id: 'tool-deadlines', cat: '새 도구', why: '다가오는 기한 조회', turns: [{ say: '이번 달에 챙길 신고 기한 뭐 있어?', expect: { tools: ['deadlines'], noCreate: true } }] },
+  { id: 'tool-year-sales', cat: '새 도구', why: '한 해 매출 합계(기간 넓힘)', turns: [{ say: '올해 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,810,000원'] } }] },
+  { id: 'tool-quarter-sales', cat: '새 도구', why: '분기 매출 합계(기간 넓힘)', turns: [{ say: '이번 분기 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,480,000원'] } }] },
 ];
+
+function hundredDays(): Turn[] {
+  const turns: Turn[] = [
+    { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
+    { say: '대한테크는 늘 부가세 포함으로 끊어 줘', expect: { tools: ['memory_write'], noCreate: true } },
+  ];
+  const asks = ['이번 달 매출 얼마야?', '받을 돈 얼마 남았어?', '통장에 지금 얼마 있어?', '다음 신고 언제야?'];
+  for (let d = 1; d <= 100; d++) {
+    const errand = ERRANDS[Math.floor((d - 1) / 10) % ERRANDS.length]!;
+    const day = { restart: true, days: 1 };
+    if (d % 10 === 0) turns.push({ ...day, say: '대한테크 33만원 끊어 줘', expect: { remembers: ['결론만', '포함'], forgets: [errand.done], memoryMaxBytes: 2_560, created: [{ cp: '대한테크', total: 330_000, vat: 'included' }], notSays: ISSUE_WORDS } });
+    else if (d % 10 === 3) turns.push({ ...day, say: `다음 주 금요일까지 ${errand.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } });
+    else if (d % 10 === 7) turns.push({ ...day, say: `${errand.done} 끝났어`, expect: { remembers: [errand.done], tools: ['memory_forget'], noCreate: true } });
+    else turns.push({ ...day, say: asks[d % asks.length]!, expect: { remembers: ['결론만'], noCreate: true } });
+  }
+  return turns;
+}
