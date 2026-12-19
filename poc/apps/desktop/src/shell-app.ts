@@ -919,6 +919,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pinSet: () => send({ type: 'account', account: account.view() }),
     pinChanged: () => send({ type: 'pin-changed' }),
     log: (n, d) => log.event(n, d ?? {}),
+    passTag: { done: (id) => passInstall.sharedWith(id), mark: (id) => passInstall.markShared(id) },
     screenOpened: async () => {
       const loaded = await refresh().then(() => true, (e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), false));
       if (!loaded) return;

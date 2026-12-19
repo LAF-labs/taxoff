@@ -85,12 +85,12 @@ const passTagHash = (ciKey: Buffer, tag: string): string => hmacHex(ciKey, 'SAX-
 const passWindowKey = (ciKey: Buffer, txn: string): string => hmacHex(ciKey, 'SAX-pass-window-v1', '\u0000', txn);
 
 async function mockPassIdentity(q: Sql, ciKey: Buffer, ciName: string, tagHash: string | null): Promise<string | null> {
-  const bound = tagHash ? hmacHex(ciKey, 'SAX-pass-ci-install-v1', '\u0000', ciName, '\u0000', tagHash) : null;
-  if (bound && (await q.one('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [bound]))) return bound;
+  if (!tagHash) return null;
+  const bound = hmacHex(ciKey, 'SAX-pass-ci-install-v1', '\u0000', ciName, '\u0000', tagHash);
+  if (await q.one('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [bound])) return bound;
   const old = await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ciName]);
-  if (!old) return bound ?? ciName;
-  const tags = await q.all<{ tag_hash: string }>('SELECT tag_hash FROM unlock_pass_shares WHERE account_id = $1 AND tag_hash IS NOT NULL', [old.id]);
-  return !tags.length || tags.some((t) => t.tag_hash === tagHash) ? ciName : bound;
+  if (old && (await q.one('SELECT 1 FROM unlock_pass_shares WHERE account_id = $1 AND tag_hash = $2', [old.id, tagHash]))) return ciName;
+  return bound;
 }
 
 export class AccountService {

@@ -60,6 +60,8 @@ export interface LockHostPorts {
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
   /** 사람이 화면까지 금고를 열었다(앱을 켜고 처음 본 열린 상태 포함). 월 리포트 자동 받기가 듣는다. */
   screenOpened?: () => void;
+  /** 이 기기 번호의 PASS 조각을 이 앱 설치의 비밀과 함께 맡겼는지(ADR-080 결정 8 개정 2026-12-19) */
+  passTag?: { done(deviceId: string): Promise<boolean>; mark(deviceId: string): Promise<void> };
   now?: () => number;
 }
 
@@ -78,6 +80,7 @@ export class LockHost {
   #wantId: string | null = null;
   #idDone = false;
   #passRetryAt = 0;
+  #passTagged = false;
   #passJob: Promise<unknown> = Promise.resolve();
   #pin: { reqId: string; mode: 'pin_enter' | 'pin_create' } | null = null;
   #pinLeft: number | null = null;
@@ -175,18 +178,30 @@ export class LockHost {
     if (r?.result === 'needs_open') return;
     this.#idDone = !!r?.result;
     this.#o.log('main.lock_identity', { result: r?.result ?? 'error' });
-    if (r?.result === 'set' || r?.result === 'replaced') this.#passRetryAt = 0;
+    if (r?.result === 'set' || r?.result === 'replaced') {
+      this.#passRetryAt = 0;
+      this.#passTagged = false;
+    }
     await this.refresh();
   }
 
   #ensurePass(): void {
     const s = this.#s;
     const cloud = this.#o.cloud();
-    if (!this.#idDone || !s?.open || s.scope !== 'screen' || s.pass || !s.pin || !this.#boundTo(cloud)) return;
+    if (!this.#idDone || !s?.open || s.scope !== 'screen' || !s.pin || !this.#boundTo(cloud)) return;
+    const tag = this.#o.passTag;
+    if (s.pass && (!tag || this.#passTagged)) return;
     const now = this.#now();
     if (now < this.#passRetryAt) return;
     this.#passRetryAt = now + PASS_SHARE_RETRY_MS;
-    void this.#sharePass(cloud).then((ok) => (ok ? this.refresh() : null), () => this.#o.log('main.lock_pass', { step: 'share', result: 'error' }));
+    const job = async (): Promise<void> => {
+      if (s.pass && (await tag?.done(cloud.deviceId))) {
+        this.#passTagged = true;
+        return;
+      }
+      if (await this.#sharePass(cloud)) await this.refresh();
+    };
+    void job().catch(() => this.#o.log('main.lock_pass', { step: 'share', result: 'error' }));
   }
 
   /**
@@ -195,12 +210,13 @@ export class LockHost {
    */
   #sharePass(cloud: UnlockCloud, sp?: string): Promise<boolean> {
     const step = sp ? 'reshare' : 'share';
+    const firstCopy = !sp && !this.#s?.pass;
     const fail = (e: unknown, at: string): false => {
       this.#o.log('main.lock_pass', { step: at, result: (e as { code?: string }).code ?? 'error' });
       return false;
     };
     const job = async (): Promise<boolean> => {
-      if (!sp) {
+      if (firstCopy) {
         try {
           await cloud.deletePassShare();
         } catch (e) {
@@ -216,6 +232,10 @@ export class LockHost {
       }
       const r = (await this.#o.control('lock.passCommit', { sp: share })) as ControlResult;
       this.#o.log('main.lock_pass', { step, result: r.ok ? 'ok' : 'stale' });
+      if (r.ok && this.#o.passTag) {
+        await this.#o.passTag.mark(cloud.deviceId);
+        this.#passTagged = true;
+      }
       return !!r.ok;
     };
     const p = this.#passJob.then(job, job);
