@@ -2,7 +2,7 @@ export const GATEWAY_VISIBILITY: Record<string, Record<string, string>> = {
   usage_monthly: {
     account_id: '계정',
     month: '시각(월)',
-    input_tokens: '토큰 수',
+    input_tokens: '토큰 수(캐시에서 읽은 입력은 빼고)',
     output_tokens: '토큰 수',
     cost_micro_usd: 'D09 §3 계량 분리 (1) 결제 레코드의 cost',
   },

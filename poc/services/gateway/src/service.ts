@@ -346,7 +346,7 @@ export class GatewayService {
     await this.d.db.tx(async (q) => {
       await q.run(
         'INSERT INTO usage_monthly (account_id, month, input_tokens, output_tokens, cost_micro_usd) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (account_id, month) DO UPDATE SET input_tokens = usage_monthly.input_tokens + $3, output_tokens = usage_monthly.output_tokens + $4, cost_micro_usd = usage_monthly.cost_micro_usd + $5',
-        [who.acc, kstMonth(now), usage.inputTokens, usage.outputTokens, cost],
+        [who.acc, kstMonth(now), usage.inputTokens - cached, usage.outputTokens, cost],
       );
       await q.run('INSERT INTO call_records (call_id, account_id, device_id, at, surface, input_tokens, output_tokens) VALUES ($1, $2, $3, $4, $5, $6, $7)', [randomToken(16), who.acc, who.dev, now, surface, usage.inputTokens, usage.outputTokens]);
       await q.run('INSERT INTO spend_daily (day, cost_micro_usd) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET cost_micro_usd = spend_daily.cost_micro_usd + $2', [kstDay(now), limitCost]);
