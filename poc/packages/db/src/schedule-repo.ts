@@ -21,7 +21,6 @@ export interface DaemonSettings {
 export interface DaemonProfileInputs {
   profileId: string;
   settings: DaemonSettings;
-  bundleSentPeriods: string[];
   cardFetchedOn: string | null;
 }
 
@@ -75,15 +74,10 @@ export class DaemonSettingsRepo {
 
 /** 데몬 ProfileSnapshot 중 db에서 바로 읽는 칸. 엔진은 missing(@sax/bundle missingReport)만 더한다 */
 export function daemonProfileInputs(db: Db, profileId: string): DaemonProfileInputs {
-  const sent = db
-    .prepare(`SELECT DISTINCT period FROM bundle_exports WHERE profile_id = ? AND sent_marked_at IS NOT NULL AND period NOT LIKE 'payroll:%' ORDER BY period`)
-    .pluck()
-    .all(profileId) as string[];
   const last = db.prepare('SELECT completed_at FROM card_fetches WHERE profile_id = ? ORDER BY completed_at DESC LIMIT 1').pluck().get(profileId) as string | undefined;
   return {
     profileId,
     settings: new DaemonSettingsRepo(db).get(profileId),
-    bundleSentPeriods: sent,
     cardFetchedOn: last ? kstDay(last) : null,
   };
 }

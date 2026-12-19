@@ -10,7 +10,6 @@ export interface ProfileSnapshot {
     reminderDay: number;
     halfYearWithholding: boolean;
   };
-  bundleSentPeriods: readonly string[];
   missing: MissingReport | null;
   cardFetchedOn: string | null;
 }
@@ -54,22 +53,6 @@ export function planNotifications(s: ProfileSnapshot, today: string): Plan {
     const firstOfMonth = `${today.slice(0, 7)}-01`;
     const key = `${s.profileId}:${bp.period}`;
     const missing = s.missing && s.missing.month === bp.period ? s.missing : null;
-    if (!s.bundleSentPeriods.includes(bp.period)) {
-      push(
-        out,
-        {
-          id: `bundle.ready:${key}`,
-          kind: 'bundle.ready',
-          profileId: s.profileId,
-          dueOn: bp.remindOn,
-          title: TITLE_KEY['bundle.ready'],
-          payload: { month: bp.period, halfYear: s.settings.halfYearWithholding },
-          target: { to: 'view', view: 'bundle' },
-        },
-        defaultWindow(),
-        100,
-      );
-    }
     const pr = missing?.payroll;
     if (pr) {
       push(

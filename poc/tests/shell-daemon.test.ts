@@ -16,7 +16,6 @@ const file = () => path.join(tmp, `${randomBytes(4).toString('hex')}/daemon-stat
 const profile = (o: Partial<ProfileSnapshot> = {}): ProfileSnapshot => ({
   profileId: 'p1',
   settings: { reminderDay: 5, halfYearWithholding: false },
-  bundleSentPeriods: ['2026-10'],
   missing: null,
   cardFetchedOn: '2026-10-20',
   ...o,

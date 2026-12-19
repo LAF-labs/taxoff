@@ -106,7 +106,7 @@ describe('daemon.snapshot: 여러 프로필', () => {
     const json = JSON.stringify(snap);
     assert.ok(!json.includes('1234567') && !json.includes(ctx.dir), '주민번호·보관함 경로 없음');
     for (const prof of snap.profiles) assert.doesNotThrow(() => planNotifications(prof, '2026-11-06'));
-    assert.ok(planNotifications(b, '2026-11-06').notifications.some((n) => n.notification.id.startsWith('bundle.')), '꾸러미 알림 후보');
+    assert.ok(planNotifications(b, '2026-11-06').notifications.some((n) => n.notification.id.startsWith('payroll.')), '급여 알림 후보');
   });
 
   it('정책·status는 데몬이 쓰는 칸만 낸다(서명·다른 정책 값은 빼고)', async () => {

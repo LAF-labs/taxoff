@@ -111,7 +111,6 @@ describe('실행 격리', () => {
               {
                 profileId: 'p',
                 settings: { reminderDay: 23, halfYearWithholding: false },
-                bundleSentPeriods: [],
                 missing: null,
                 cardFetchedOn: null,
               },
@@ -125,7 +124,7 @@ describe('실행 격리', () => {
         await s.tick();
       }
       assert.equal(tripped, 0);
-      assert.deepEqual(out.map((n) => n.kind).sort(), ['bundle.ready', 'card.stale']);
+      assert.deepEqual(out.map((n) => n.kind).sort(), ['card.stale']);
     } finally {
       g.fetch = saved.fetch;
       g.WebSocket = saved.WebSocket;

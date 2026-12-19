@@ -25,14 +25,13 @@ const missing = (o: Partial<MissingReport> = {}): MissingReport => ({
 const snap = (o: Partial<ProfileSnapshot> = {}): ProfileSnapshot => ({
   profileId: P,
   settings: { reminderDay: 5, halfYearWithholding: false },
-  bundleSentPeriods: [],
   missing: null,
   cardFetchedOn: '2026-11-02',
   ...o,
 });
 const ids = (s: ProfileSnapshot, today: string) => planNotifications(s, today).notifications.map((n) => n.notification.id);
 
-describe('월초 세무사 꾸러미 준비됨(bundle.reminderDay)', () => {
+describe('알림 달(bundle.reminderDay)', () => {
   it('알림 날 전에는 없고, 그날부터 그 달 말까지 지난달 꾸러미를 알린다', () => {
     assert.equal(bundlePeriod('2026-11-04', 5, false), null);
     assert.deepEqual(bundlePeriod('2026-11-05', 5, false), { period: '2026-10', remindOn: '2026-11-05', until: '2026-11-30' });
@@ -43,18 +42,12 @@ describe('월초 세무사 꾸러미 준비됨(bundle.reminderDay)', () => {
     assert.equal(bundlePeriod('2026-11-05', 5, true), null);
     assert.deepEqual(bundlePeriod('2027-01-05', 5, true)?.period, '2026-12');
     assert.deepEqual(bundlePeriod('2027-07-05', 5, true)?.period, '2027-06');
-    const n = planNotifications(snap({ settings: { reminderDay: 5, halfYearWithholding: true }, cardFetchedOn: '2027-01-02' }), '2027-01-05').notifications[0]!.notification;
-    assert.equal(n.kind, 'bundle.ready');
-    assert.deepEqual(notificationText(n).body, '12월까지 반기 꾸러미, 미리보고 보내기');
   });
   it('reminderDay가 그 달 날 수를 넘으면 말일', () => {
     assert.deepEqual(bundlePeriod('2027-02-28', 31, false)?.remindOn, '2027-02-28');
   });
-  it('꾸러미가 다 모였다고 말하지 않고 미리보기로 부른다, 보낸 꾸러미는 다시 알리지 않는다', () => {
-    const n = planNotifications(snap(), '2026-11-05').notifications.find((x) => x.notification.kind === 'bundle.ready')!.notification;
-    assert.deepEqual(n.payload, { month: '2026-10', halfYear: false });
-    assert.equal(notificationText(n).body, '10월 꾸러미, 미리보고 보내기');
-    assert.deepEqual(ids(snap({ bundleSentPeriods: ['2026-10'] }), '2026-11-05').filter((i) => i.startsWith('bundle.')), []);
+  it('세무사 꾸러미는 보관 중이라 알리지 않는다(ADR-089)', () => {
+    assert.deepEqual(ids(snap({ cardFetchedOn: null }), '2026-11-05').filter((i) => i.startsWith('bundle.')), []);
   });
   it('다른 달의 missingReport는 쓰지 않는다', () => {
     const m = missing({ month: '2026-09', payroll: { state: 'draft', revision: 1, employeesWithoutLine: [] } });
@@ -85,11 +78,11 @@ describe('확인 안 한 급여·카드 최신화', () => {
   it('알림 날이 아니면 꾸러미·급여·카드 알림이 없다', () => {
     assert.deepEqual(ids(snap({ cardFetchedOn: null, missing: missing({ payroll: { state: 'none', revision: null, employeesWithoutLine: [] } }) }), '2026-11-04'), []);
   });
-  it('순서: 꾸러미 → 급여 → 카드', () => {
+  it('순서: 급여 → 카드', () => {
     const s = snap({ cardFetchedOn: null, missing: missing({ payroll: { state: 'none', revision: null, employeesWithoutLine: [] } }) });
     assert.deepEqual(
       planNotifications({ ...s, settings: { reminderDay: 5, halfYearWithholding: false } }, '2026-11-05').notifications.map((n) => n.notification.kind),
-      ['bundle.ready', 'payroll.unconfirmed', 'card.stale'],
+      ['payroll.unconfirmed', 'card.stale'],
     );
   });
 });
