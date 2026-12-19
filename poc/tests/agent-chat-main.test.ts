@@ -513,6 +513,26 @@ describe('AgentChat 받을 돈·기록 표 제목', () => {
     assert.equal(u.text, AGENT_SLOT_MISSING_TEXT, '금액 모르는 행이 있으면 합계 슬롯은 채우지 않는다');
     assert.deepEqual(u.show.map((x) => x.type === 'table' && x.title), ['못 받은 돈 3건, 공급가 1,500,000원, 합계 1,650,000원(금액 모르는 1건 빼고)']);
   });
+
+  it('셈 슬롯은 결과 값을 더하고 빼서 채우고, 칸 하나라도 모르면 채우지 않는다(12-19 사냥 8)', async () => {
+    receivable = [
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-15', total: 1_100_000 },
+      { counterpartyId: 'cpB', counterparty: 'B상사', date: '2026-10-20', total: 550_000 },
+    ];
+    const a = chat();
+    const minus = (text: string) => (p: StepParams) => {
+      const [all, one] = outputs(p).map((o) => o.ref!);
+      return reply({ text: text.replaceAll('ALL', all!).replaceAll('ONE', one!), show: [all!] });
+    };
+    const both = () => tools({ tool: 'receivables', counterpartyId: null }, { tool: 'receivables', counterpartyId: 'cpA' });
+    const t = agent(await say(a, 'A상사 건 빼면 못 받은 돈 얼마야?', both, minus('빼면 {ALL.count-ONE.count}건, {ALL.sum.total-ONE.sum.total}이에요.')));
+    assert.equal(t.text, '빼면 1건, 550,000원이에요.');
+    assert.deepEqual(t.show.map((x) => x.type), ['table', 'table']);
+
+    receivable = [...receivable, { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null }];
+    const u = agent(await say(a, '다시 봐 줘', both, minus('빼면 {ALL.sum.total-ONE.sum.total}이에요.')));
+    assert.equal(u.text, AGENT_SLOT_MISSING_TEXT);
+  });
 });
 
 describe('AgentChat 초안 도구', () => {

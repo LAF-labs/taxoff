@@ -34,7 +34,7 @@ let id: Record<string, string>;
 let profileId: string;
 
 type Item = Record<string, unknown>;
-const DRAFT_NULLS = { vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null };
+const DRAFT_NULLS = { vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, copies: null };
 const fc = (name: string, args: object): Item[] => [{ type: 'function_call', call_id: `call_${randomBytes(3).toString('hex')}`, name, arguments: JSON.stringify(name === 'invoice_draft' ? { ...DRAFT_NULLS, ...args } : args) }];
 const reply = (o: object): Item[] => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ kind: 'answer', text: '확인했어요.', show: [], ask: null, reason: null, ...o }) }] }];
 const userText = (body: Item) => (body.messages as Array<{ content: Array<{ text: string }> }>)[0]!.content[0]!.text;
