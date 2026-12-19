@@ -481,7 +481,7 @@ export function createBulk(ctx) {
       total.textContent = amt(totalOf(r));
     };
     paint();
-    tr.append(chk, h('span', { class: 'bk-name' }, dot, ins.name, why), ins.date, ins.item, ins.supply, ins.vat, total);
+    tr.append(chk, h('span', { class: 'bk-name' }, dot, ins.name), ins.date, ins.item, ins.supply, ins.vat, total, why);
     return tr;
   }
 
