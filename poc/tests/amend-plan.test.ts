@@ -98,6 +98,9 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     const o = { ...ORIG, issueDate: '2026-03-02', issuedOn: '2026-03-02' };
     const p = amendPlan(o, 'returned', amendEditAmount({ ...amendStart(o, 'returned', TODAY), issueDate: '2026-04-01' }, 'supply', 1_000_000), TODAY);
     assert.deepEqual([p.ready, p.notes], [true, ['deadline']]);
+    const dec = { ...ORIG, issueDate: '2026-12-01', issuedOn: '2026-12-01' };
+    const weekend = amendPlan(dec, 'returned', amendEditAmount({ ...amendStart(dec, 'returned', '2027-01-11'), issueDate: '2026-12-15' }, 'supply', 1_000_000), '2027-01-11');
+    assert.deepEqual(weekend.notes, [], '2027-01-10은 일요일이라 발급기한이 1월 11일');
     const w = amendPlan(o, 'wrong_entry', amendEditAmount(amendStart(o, 'wrong_entry', TODAY), 'supply', 1_000_000), TODAY);
     assert.equal(w.vatFiled, true);
     assert.equal(amendPlan(ORIG, 'wrong_entry', amendEditAmount(amendStart(ORIG, 'wrong_entry', TODAY), 'supply', 1), TODAY).vatFiled, false);
