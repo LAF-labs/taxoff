@@ -38,14 +38,16 @@ describe('세금계산서 알림', () => {
     assert.deepEqual(a.target, { to: 'again', counterpartyId: 'id-A상사', draft: { amount: 1_100_000, vat: 'included', item: null } });
   });
 
-  it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하(취소)는 빼고, 누르면 쓰는 건은 알림에 보인 그 건', () => {
+  it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하·수정세금계산서로 다 취소된 건·세액 0원(영세율, 앱은 10%로만 발급)은 빼고, 누르면 쓰는 건은 알림에 보인 그 건', () => {
     const issued = issuedFromSales(
       [
-        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, supply: null, item: null }] },
-        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, supply: 0, item: null }] },
-        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, supply: 550_000, item: null }] },
+        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, supply: 1_000_000, tax: 100_000, credited: 0, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, supply: null, tax: null, credited: 0, item: null }] },
+        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, supply: 0, tax: 0, credited: 0, item: null }] },
+        { counterpartyId: 'cpC', recent: [{ day: '2026-10-25', total: -2_200_000, supply: -2_000_000, tax: -200_000, credited: 2_200_000, item: '납품' }, { day: '2026-10-10', total: 2_200_000, supply: 2_000_000, tax: 200_000, credited: 2_200_000, item: '납품' }] },
+        { counterpartyId: 'cpZ', recent: [{ day: '2026-10-12', total: 5_000_000, supply: 5_000_000, tax: 0, credited: 0, item: '수출' }] },
+        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, supply: 550_000, tax: 55_000, credited: 0, item: null }] },
       ],
-      [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }],
+      [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }, { id: 'cpC', name: 'C테크' }, { id: 'cpZ', name: '수출상사' }],
     );
     assert.deepEqual(texts(buildBoard(base({ issued }))), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
     assert.deepEqual(lastMonthIssued(issued, '2026-11'), [{ cpId: 'cpA', who: 'A상사', date: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }]);

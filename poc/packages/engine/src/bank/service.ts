@@ -132,7 +132,7 @@ export interface PartnerSales {
   counterpartyId: string;
   yearCount: number;
   yearTotal: number;
-  recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; approvalNo: string | null }>;
+  recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; credited: number; approvalNo: string | null }>;
 }
 
 export interface OutsideSale {
@@ -1092,7 +1092,7 @@ export class BankService {
       }
       const r = rows.get(v.id);
       const tax = v.tax ?? null;
-      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, item: v.item ?? r?.item ?? null, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, approvalNo: r?.approvalNo ?? null });
+      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, item: v.item ?? r?.item ?? null, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, credited: v.credited ?? 0, approvalNo: r?.approvalNo ?? null });
       by.set(v.counterpartyKey, cur);
     }
     for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, Math.max(p.yearCount, PARTNER_RECENT));
