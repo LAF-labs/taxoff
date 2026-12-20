@@ -389,7 +389,10 @@ export class EmbeddedBrowser {
     wc.on('will-frame-navigate', guard);
     wc.on('will-redirect', guard);
     wc.on('will-attach-webview', (e) => e.preventDefault());
-    wc.on('did-navigate', () => wc.setZoomFactor(this.zoom()));
+    wc.on('did-navigate', () => {
+      wc.setZoomFactor(this.zoom());
+      wc.setBackgroundThrottling(false);
+    });
     wc.on('before-input-event', (e) => {
       if (this.blocked) e.preventDefault();
     });

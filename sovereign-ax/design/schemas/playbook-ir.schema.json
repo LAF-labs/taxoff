@@ -62,6 +62,7 @@
         {"type": "object", "required": ["varSet"], "additionalProperties": false, "properties": {"varSet": {"type": "string"}}},
         {"type": "object", "required": ["inputPresent"], "additionalProperties": false, "properties": {"inputPresent": {"type": "string"}}},
         {"description": "IR rev v1.3.9: an enum input equals one of its values (branch on a kind the user chose, e.g. the amend reason).", "type": "object", "required": ["inputEquals"], "additionalProperties": false, "properties": {"inputEquals": {"type": "object", "required": ["name", "value"], "additionalProperties": false, "properties": {"name": {"type": "string", "pattern": "^[a-z][A-Za-z0-9]*$"}, "value": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"}}}}},
+        {"description": "IR rev v1.3.10: the profile's sign method is this one (a 간편인증 owner skips the certificate window).", "type": "object", "required": ["signMethodIs"], "additionalProperties": false, "properties": {"signMethodIs": {"enum": ["cert", "simple_auth", "security_card"]}}},
         {"type": "object", "required": ["inputVerified"], "additionalProperties": false, "properties": {"inputVerified": {"type": "string"}}},
         {"type": "object", "required": ["profileHas"], "additionalProperties": false, "properties": {"profileHas": {"type": "string"}}},
         {"type": "object", "required": ["artifact"], "additionalProperties": false, "properties": {"artifact": {"type": "string"}}},

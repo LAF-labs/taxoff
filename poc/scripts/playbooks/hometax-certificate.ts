@@ -6,7 +6,7 @@ import { INSTANT_CERTS } from '@sax/engine';
 const SELECT_ONLY = '*only';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
-const H01_LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
+export const H01_LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4s', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
 const H01_LOGIN_STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 interface H01Login { steps: Step[]; entries: Record<string, SelectorEntry>; strings: Record<string, string>; closeWindows: string[]; closeLayers: { targets: string[]; until: string } }
 let h01Cache: H01Login | null = null;
@@ -38,7 +38,7 @@ export function h01Login(): H01Login {
   return h01Cache;
 }
 
-export const CERT_VERSION = '1.0.2';
+export const CERT_VERSION = '1.0.3';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
 /** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). */
 export const LOOKUP_VERSION = '1.0.1';
@@ -125,12 +125,12 @@ export const CERT_DOCS: readonly CertDoc[] = [
     title: '사업자등록증명 발급', confirm: '사업자등록증명을 발급할까요?', fields: [],
     menuCode: '4315010800', formTitle: '사업자등록증명 발급 신청',
     submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.3',
+    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.4',
   },
   {
     code: 'H-08', id: 'hometax.cert.vat_tax_base', docType: 'vat_tax_base_cert', name: '부가가치세 과세표준증명',
     title: '부가가치세 과세표준증명 발급', confirm: '부가가치세 과세표준증명을 발급할까요?',
-    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.3',
+    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.4',
     fields: [
       { input: 'periodStartYear', inputDef: { type: 'string', required: true }, fieldKey: 'taxPeriodStartYear', label: '과세기간 시작년도', screenName: '과세기간', namePattern: '^과세기간( 시작년도)?$', role: 'combobox', css: '#mf_txppWframe_sbx_txnrmStrtYear' },
       { input: 'periodStartHalf', inputDef: { type: 'enum', required: true, values: HALF }, fieldKey: 'taxPeriodStartHalf', label: '과세기간 시작년도 분기', role: 'combobox', css: '#mf_txppWframe_sbx_strtHt' },
@@ -147,7 +147,7 @@ export const CERT_DOCS: readonly CertDoc[] = [
     ],
     menuCode: '4315011800', formTitle: '표준재무제표증명(개인/법인) 신청',
     submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.3',
+    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.4',
   },
   ...INSTANT_CERTS.map(instantDoc),
 ];
@@ -404,7 +404,7 @@ export function certPackage(doc: CertDoc): PackageFiles {
   } as unknown as PackageFiles;
 }
 
-const LOGIN_IDS = new Set(['s1', 's90', 's91', 's92', 's93', ...H01_LOGIN_STEPS]);
+export const LOGIN_IDS = new Set(['s1', 's90', 's91', 's92', 's93', ...H01_LOGIN_STEPS]);
 const OLD_LOGIN_KEYS = ['hometax.nav.home', 'hometax.login.root', 'hometax.login.startButton', 'hometax.login.simpleAuthButton', 'hometax.captcha.image', 'hometax.captcha.input', 'hometax.captcha.submit'];
 
 /** 손으로 쓴 H-04 패키지의 발급 뒤 구간을 원본 PDF 구간(originalPdfTail)으로 바꾼다. 이미 바뀌었으면 그대로 둔다. */

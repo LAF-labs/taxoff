@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
+import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
 
 /**
  * 월 리포트 홈택스 자동 받기 패키지 hometax.report.sync(ADR-068 결정 6). 읽기 전용이다: 승인 카드, 제출, 커밋 요청이 없고 effects도 없다(V-27).
@@ -10,11 +11,10 @@ import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-report-playbook.ts`로 다시 만든다.
  */
 export const REPORT_ID = 'hometax.report.sync';
-export const REPORT_VERSION = '1.0.3';
+export const REPORT_VERSION = '1.0.4';
 const VERIFIED = '2026-11-25';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
-const LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
 const STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 /** 조회 화면의 요청(실측). 조회만이라 commitEndpoints는 비우고 knownEndpoints로만 둔다(커밋 가드는 발급 패키지 커밋 요청을 계속 막는다). */
 const READ_HOSTS: ReadonlyArray<[string, string]> = [['tecr.hometax.go.kr', '^/wqAction\\.do$'], ['teht.hometax.go.kr', '^/wqAction\\.do$'], ['tecr.hometax.go.kr', '^/permission\\.do$'], ['teht.hometax.go.kr', '^/permission\\.do$']];
@@ -29,7 +29,7 @@ export function reportPackage(): PackageFiles {
     return structuredClone(s);
   };
   const steps: Step[] = [
-    ...LOGIN_STEPS.map(byId),
+    ...H01_LOGIN_STEPS.map(byId),
     // 받기 계획의 구간마다 금고가 조회 화면을 읽는다. 구간 하나의 실패는 다음 구간을 막지 않고, 하나도 못 받으면 실패로 끝난다.
     { id: 's10', type: 'report_sync', plan: '$inputs.plan', onFail: { retry: 0, then: 'abort' } } as Step,
     { id: 's11', type: 'end', status: 'success' } as Step,

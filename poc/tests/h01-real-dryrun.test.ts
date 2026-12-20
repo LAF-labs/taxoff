@@ -18,7 +18,7 @@ describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', () => {
     assert.equal(o.end?.mailConfirmed, true);
     assert.match(o.end?.approvalNo ?? '', /^\d{8}-\d{8}-\d{8}$/);
     assert.equal(o.end?.approvalNo, o.fx.state.invoices[0]?.etan, '승인번호는 목록 etan과 같다');
-    assert.deepEqual(o.steps.slice(0, 5), ['s0', 's2', 's3', 's4', 's4a']);
+    assert.deepEqual(o.steps.slice(0, 6), ['s0', 's2', 's3', 's4', 's4s', 's4a']);
     const relogin = o.steps.indexOf('s0', 1);
     assert.ok(relogin > 0 && o.steps.slice(0, relogin).some((x) => x.startsWith('s4g')), o.steps.join(' '));
     assert.deepEqual(o.steps.slice(relogin, relogin + 3), ['s0', 's2', 's10']);
