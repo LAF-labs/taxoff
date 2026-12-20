@@ -27,6 +27,7 @@ export type Cond =
   | { inputPresent: string }
   | { inputEquals: { name: string; value: string } }
   | { inputVerified: string }
+  | { signMethodIs: SignMethod }
   | { profileHas: string }
   | { artifact: string }
   | { sumEquals: { parts: string[]; total: string } }
@@ -101,7 +102,8 @@ export type WaitStep = StepBase & { type: 'wait'; for: 'selector' | 'navigation'
 /**
  * pick(IR rev v1.3.6): rows 항목(목록) 안에서 행 하나를 고른다(홈택스 인증서 창의 인증서 목록).
  * - use 'selected': 지금 선택된 행(사람이 고른 행). 정확히 하나여야 한다.
- * - 그 밖: 행이 하나면 그 행, 여럿이면 by 값(정규화)과 이름 칸 글이 같은 행이 정확히 하나일 때. 못 고르면 ifNone으로 간다(없으면 pick.none 실패).
+ * - 그 밖: by 값(정규화)과 이름 칸 글이 같은 행(IR rev v1.3.10: 행이 하나여도 이름이 같아야 한다). 같은 이름이 여럿이면 rows.expires 만료일이 가장 늦은 행.
+ *   by가 비었으면 행이 하나일 때만 그 행. 못 고르면 ifNone으로 간다(없으면 pick.none 실패).
  * 고른 행이 선택돼 있지 않으면 누르고, 선택 표지(rows.selected)가 그 행으로 바뀌는지 확인한다(사후 조건).
  * remember: 고른 행의 이름을 프로필 칸에 저장한다(다음 실행의 by). 성공하면 then(있으면)으로, 없으면 다음 스텝.
  * rows.button이 있으면(IR rev v1.3.9) 행을 고르는 대신 by와 같은 행의 단추를 누른다.
@@ -200,10 +202,11 @@ export interface SelectorEntry {
   readbackOf?: string;
   countOf?: string;
   /**
-   * rows.button(IR rev v1.3.9): 행마다 있는 단추(CSS, 행 안). 있으면 pick은 by와 이름 칸이 같은 행을 반드시 찾고(행이 하나여도) 그 행의 단추를 누른다.
+   * rows.button(IR rev v1.3.9): 행마다 있는 단추(CSS, 행 안). 있으면 pick은 by가 꼭 있어야 하고 그 행의 단추를 누른다.
    * 선택 표지(selected)는 보지 않는다(홈택스 민원신청 처리결과 조회의 행별 [출력], ADR-062).
+   * rows.expires(IR rev v1.3.10): 행 안의 만료일 칸(CSS). 같은 이름 행이 여럿일 때 만료일이 가장 늦은 행을 고른다. 날짜를 못 읽으면 pick.ambiguous.
    */
-  rows?: { item: string; name: string; selected?: string; button?: string };
+  rows?: { item: string; name: string; selected?: string; button?: string; expires?: string };
   allowedConstants?: string[];
   reviewNote?: { by: string; reason: string };
   lastVerified: string;

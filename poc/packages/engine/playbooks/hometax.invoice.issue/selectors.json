@@ -878,7 +878,8 @@
    "rows": {
     "item": "tr[role=\"row\"][data-key]",
     "name": "td[role=\"gridcell\"]:first-child",
-    "selected": "tr[role=\"row\"][data-key]:has(> td.MLjqui-grid-cell-selected)"
+    "selected": "tr[role=\"row\"][data-key]:has(> td.MLjqui-grid-cell-selected)",
+    "expires": "td[role=\"gridcell\"]:nth-child(4)"
    },
    "lastVerified": "2026-11-13",
    "reviewNote": {
@@ -904,7 +905,8 @@
    "rows": {
     "item": "tr[role=\"row\"][data-key]",
     "name": "td[role=\"gridcell\"]:first-child",
-    "selected": "tr[role=\"row\"][data-key]:has(> td.MLjqui-grid-cell-selected)"
+    "selected": "tr[role=\"row\"][data-key]:has(> td.MLjqui-grid-cell-selected)",
+    "expires": "td[role=\"gridcell\"]:nth-child(4)"
    },
    "lastVerified": "2026-11-13",
    "reviewNote": {

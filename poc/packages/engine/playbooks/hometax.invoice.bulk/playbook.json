@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.bulk",
- "version": "1.0.3",
+ "version": "1.0.4",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -83,6 +83,17 @@
    "for": "selector",
    "value": "hometax.login.certTab",
    "timeoutMs": 30000
+  },
+  {
+   "id": "s4s",
+   "type": "branch",
+   "on": {
+    "signMethodIs": "simple_auth"
+   },
+   "cases": {
+    "true": "s7c"
+   },
+   "default": "s4a"
   },
   {
    "id": "s4a",
