@@ -252,6 +252,10 @@ export function normalizePayTerms(v: unknown): PayTerms | null {
   throw new ValidationError('bad_pay_terms');
 }
 
+export function wroteSaleInvoice(db: Db, profileId: string, from: string, to: string): boolean {
+  return db.prepare("SELECT 1 FROM receivables WHERE profile_id = ? AND kind = 'sale' AND written_on BETWEEN ? AND ? LIMIT 1").get(profileId, from, to) !== undefined;
+}
+
 export class BankRepo {
   private readonly db: Db;
   private readonly cipher: ColumnCipher;

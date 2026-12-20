@@ -123,6 +123,7 @@ export interface ReportVat {
   final: boolean;
   from: string;
   to: string;
+  periodTo: string;
   sale: number | null;
   saleCount: number;
   purchase: number | null;
@@ -139,7 +140,7 @@ export interface ReportVat {
   nextArrival: string | null;
   /** nextArrival이 가리키는, 가장 늦게 들어오는 자료의 받기 종류. nextArrival이 null이면 null */
   nextArrivalKind: SyncKind | null;
-  /** 면세사업자는 부가세 신고가 없고, 간이과세자는 한 해 한 번 업종별 비율로 낸다. 일반이 아니면 PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
+  /** 면세사업자는 부가세 신고가 없고, 간이과세자는 업종별 비율로 낸다. 일반이 아니면 PC, 폰, PDF가 부가세 칸을 그리지 않는다 */
   regime: VatRegime;
   /** 홈택스 매출이나 매입 세금계산서 목록을 아직 다 받지 못한 달(YYYY-MM). 이 달이 있으면 세액 합을 모른다 */
   waiting: string[];
@@ -336,13 +337,18 @@ function invoiceTax(input: ReportInput, from: string, to: string, known: (m: str
   return { sale: taxSum(sales), saleCount: sales.length, purchase: monthsFrom(from.slice(0, 7), to.slice(0, 7)).every(known) ? taxSum(live.filter((v) => v.kind === 'purchase')) : null };
 }
 
-/** 그달이 든 부가세 과세기간. 법인은 석 달마다 예정·확정 신고, 개인 일반과세자는 여섯 달마다, 간이과세자는 한 해마다 확정 신고다(부가가치세법 48조, 49조, 67조) */
+/** 간이과세자가 그해 1~6월 작성일자로 세금계산서를 냈으면 1~6월분을 7월 25일까지 신고한다(부가가치세법 66조, 예정부과기간 신고) */
+const simpleInterim = (input: ReportInput, year: string) =>
+  input.regime === 'simple' && input.invoices.some((v) => v.kind === 'sale' && v.writtenOn >= `${year}-01-01` && v.writtenOn <= `${year}-06-30`);
+
+/** 그달이 든 부가세 신고 기간. 법인은 석 달마다 예정·확정 신고, 개인 일반과세자는 여섯 달마다, 간이과세자는 한 해마다 확정 신고하고 1~6월에 세금계산서를 냈으면 그 여섯 달을 예정 신고한다(부가가치세법 48조, 49조, 66조, 67조) */
 function vatPeriod(month: string, input: ReportInput) {
-  const span = input.corporate ? 3 : input.regime === 'simple' ? 12 : 6;
+  const interim = Number(month.slice(5, 7)) <= 6 && simpleInterim(input, month.slice(0, 4));
+  const span = input.corporate ? 3 : input.regime === 'simple' && !interim ? 12 : 6;
   const first = Math.floor((Number(month.slice(5, 7)) - 1) / span) * span + 1;
   const fromM = `${month.slice(0, 4)}-${String(first).padStart(2, '0')}`;
   const lastM = shiftMonth(fromM, span - 1);
-  return { fromM, lastM, deadline: filingDeadline(lastM), half: (first <= 6 ? 1 : 2) as 1 | 2, final: Number(lastM.slice(5, 7)) % 6 === 0 };
+  return { fromM, lastM, deadline: filingDeadline(lastM), half: (first <= 6 ? 1 : 2) as 1 | 2, final: input.regime === 'simple' ? !interim : Number(lastM.slice(5, 7)) % 6 === 0 };
 }
 
 function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month: string, to: string, known: (m: string) => { sale: boolean; purchase: boolean }): ReportVat {
@@ -351,7 +357,7 @@ function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month:
   const end = [to, lastDay(p.lastM)].sort()[0]!;
   const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
   const estimate = vatEstimate(input, cfMonth, p, end);
-  return { half: p.half, final: p.final, from, to: end, ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, regime: input.regime ?? 'general', waiting };
+  return { half: p.half, final: p.final, from, to: end, periodTo: lastDay(p.lastM), ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, regime: input.regime ?? 'general', waiting };
 }
 
 /**
@@ -396,7 +402,8 @@ export interface VatDue {
 function filingPeriod(input: ReportInput) {
   const cur = vatPeriod(input.today.slice(0, 7), input);
   const prev = vatPeriod(shiftMonth(cur.fromM, -1), input);
-  return input.today <= prev.deadline ? prev : cur;
+  const firstHalf = vatPeriod(`${input.today.slice(0, 4)}-06`, input);
+  return [prev, firstHalf, cur].filter((p) => input.today <= p.deadline).sort((a, b) => a.deadline.localeCompare(b.deadline))[0]!;
 }
 
 export function vatDue(input: ReportInput): VatDue {
