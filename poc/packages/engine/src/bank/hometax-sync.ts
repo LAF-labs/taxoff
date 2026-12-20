@@ -74,7 +74,7 @@ export function coveredTo(kind: HometaxKind, to: string, finishedAt: string): st
 }
 
 /**
- * 그날 받은 자료가 더 바뀌지 않는 끝 날. 세금계산서는 작성일자가 지난달이어도 다음 달 10일(토요일, 일요일이면 그다음 월요일)까지 발급되고 다음 날 조회되니
+ * 그날 받은 자료가 더 바뀌지 않는 끝 날. 세금계산서는 작성일자가 지난달이어도 다음 달 10일(토요일, 일요일, 공휴일이면 그다음 날)까지 발급되고 다음 날 조회되니
  * (월합계, 공급자의 늦은 발급), 그 발급기한 다음 날부터 지난달 끝까지, 그 전에는 지지난달 끝까지다. 나머지 자료는 다 들어온 날과 같다.
  */
 function finalThrough(kind: HometaxKind, today: string): string {

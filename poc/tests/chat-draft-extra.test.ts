@@ -29,7 +29,7 @@ describe('draftDate·issueDateRule (chat-core)', () => {
     assert.equal(aheadDate('2026-12-19', 13, '1'), 'bad');
     assert.equal(aheadDate('2026-12-19', -1, '30'), 'bad');
   });
-  it('규칙: 미래 거절, 공급한 달 다음 달 10일까지 ok, 그 뒤 late(막지 않음), 확정신고기한(7/25·1/25) 지나면 past_period. 기한이 토요일·일요일이면 그다음 월요일', () => {
+  it('규칙: 미래 거절, 공급한 달 다음 달 10일까지 ok, 그 뒤 late(막지 않음), 확정신고기한(7/25·1/25) 지나면 past_period. 기한이 토요일·일요일·공휴일이면 그다음 날', () => {
     assert.equal(issueDateRule('2026-11-18', '2026-11-17'), 'future');
     assert.equal(issueDateRule('2026-10-31', '2026-11-10'), 'ok');
     assert.equal(issueDateRule('2026-10-31', '2026-11-11'), 'late');
@@ -43,6 +43,8 @@ describe('draftDate·issueDateRule (chat-core)', () => {
     assert.equal(issueDateRule('2025-12-31', '2026-01-27'), 'past_period');
     assert.equal(issueDateRule('2026-12-31', '2027-01-11'), 'ok', '2027-01-10은 일요일');
     assert.equal(issueDateRule('2026-12-31', '2027-01-12'), 'late');
+    assert.equal(issueDateRule('2027-09-30', '2027-10-12'), 'ok', '2027-10-10은 일요일, 10월 11일은 한글날 대체공휴일');
+    assert.equal(issueDateRule('2027-09-30', '2027-10-13'), 'late');
   });
   it('수량은 양의 정수만(단위 글자 허용), 곱은 정수·상한 안', () => {
     assert.equal(parseQuantity('10'), 10);
