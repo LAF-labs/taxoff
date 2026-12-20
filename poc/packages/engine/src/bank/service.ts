@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardInvoicePairs, cardsOnInvoices, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cardInvoicePairs, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -1769,7 +1769,7 @@ export class BankService {
     ).flatMap((h) => settle(h.kind, [h]).map((r) => ({ kind: h.kind, ...r })));
     const hometaxLastAt = this.hometaxLastAt(pid);
     const corporate = isCorporate(profile);
-    return { today, accounts, txns, invoices, cashSales, cardTxns: cardsOnInvoices(cardTxns, invoices), cardRanges, receipts, payroll, payees, rules, cashReceipts, cardSales, hometax, hometaxLastAt, corporate, regime: vatRegimeOf(profile, corporate) };
+    return { today, accounts, txns, invoices, cashSales, ...onInvoices(cardTxns, cashReceipts, invoices), cardRanges, receipts, payroll, payees, rules, cardSales, hometax, hometaxLastAt, corporate, regime: vatRegimeOf(profile, corporate) };
   }
 
   /**
