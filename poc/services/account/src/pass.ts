@@ -31,9 +31,9 @@ export class MockPassProvider implements PassProvider {
   async page(o: { txn: string; returnUrl: string; nonce: string }): Promise<{ html: string; csp: string }> {
     const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>본인 확인</title><style nonce="${esc(o.nonce)}">${CSS}</style></head><body><main>
-<h1>본인 확인(시험)</h1><p>시험용 창이에요. 적은 이름이 같으면 같은 사람으로 봐요.</p>
+<h1>본인 확인</h1>
 <form method="post" action="${esc(o.returnUrl)}"><input type="hidden" name="txn" value="${esc(o.txn)}">
-<input name="name" required maxlength="20" autocomplete="off" placeholder="이름" aria-label="이름"><button type="submit" data-pass="confirm">확인</button></form>
+<input name="name" required maxlength="20" autocomplete="off" placeholder="실명" aria-label="실명"><button type="submit" data-pass="confirm">확인</button></form>
 </main></body></html>`;
     return { html, csp: passPageCsp(o.nonce) };
   }

@@ -31,6 +31,7 @@ export const CODEF_SOURCE_CODES: Record<CodefFailure, string> = {
   too_soon: 'source.too_soon',
   codef_off: 'source.unavailable',
   unavailable: 'source.unavailable',
+  subscription_required: 'source.subscription_required',
   signed_out: 'source.unavailable',
   bad_response: 'source.rejected',
   rejected: 'source.rejected',

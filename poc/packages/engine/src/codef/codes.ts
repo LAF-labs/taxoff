@@ -35,7 +35,7 @@ export type CodefClientType = 'B' | 'P';
  * - identity_required: 은행이 본인인증을 먼저 요구(CF-12831 "본인인증 후 서비스 이용이 가능합니다"). 사람이 그 은행 인터넷뱅킹에서 본인인증을 한 번 마치면 된다
  * - two_way_required: 추가 인증 필요(인증서 로그인에서는 드묾 — 지금은 지원하지 않고 파일 올리기 안내)
  * - bank_error: 은행이 거절(원문은 보이지 않는다), bank_busy: 일시 오류·시간 초과
- * - session_lost: connectedId가 CODEF에 없다(다시 연결), codef_off: 서버에 CODEF 설정 없음, unavailable: 네트워크·CODEF 장애
+ * - session_lost: connectedId가 CODEF에 없다(다시 연결), codef_off: 서버에 CODEF 설정 없음, unavailable: 네트워크·CODEF 장애, subscription_required: 무료 체험이 끝나 게이트웨이를 쓸 수 없음
  */
 export type CodefFailure =
   | 'password_wrong'
@@ -57,6 +57,7 @@ export type CodefFailure =
   | 'codef_off'
   | 'signed_out'
   | 'unavailable'
+  | 'subscription_required'
   | 'bad_response'
   | 'rejected'
   | 'cancelled'

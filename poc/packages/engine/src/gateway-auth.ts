@@ -24,17 +24,17 @@ function headersOf(raw: unknown): { authorization: string; dpop: string } | null
 
 export function portGatewayAuth(port: PortLike, o: { timeoutMs?: number } = {}): PortGatewayAuth {
   const timeoutMs = o.timeoutMs ?? GW_AUTH_TIMEOUT_MS;
-  const pending = new Map<number, { done: (h: { authorization: string; dpop: string } | null) => void; timer: ReturnType<typeof setTimeout> }>();
+  const pending = new Map<number, { done: (h: { authorization: string; dpop: string } | null, code?: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
   let next = 1;
   let closed = false;
   port.onMessage((raw) => {
-    const m = raw as { t?: unknown; id?: unknown; headers?: unknown } | null;
+    const m = raw as { t?: unknown; id?: unknown; headers?: unknown; code?: unknown } | null;
     if (!m || typeof m !== 'object' || m.t !== 'gw.auth.result' || typeof m.id !== 'number') return;
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
     clearTimeout(p.timer);
-    p.done(headersOf(m.headers));
+    p.done(headersOf(m.headers), m.code);
   });
   return {
     headers(req) {
@@ -47,7 +47,7 @@ export function portGatewayAuth(port: PortLike, o: { timeoutMs?: number } = {}):
           reject(new GatewayError('gateway.unavailable'));
         }, timeoutMs);
         timer.unref?.();
-        pending.set(id, { done: (h) => (h ? resolve(h) : reject(new GatewayError('gateway.unavailable'))), timer });
+        pending.set(id, { done: (h, code) => (h ? resolve(h) : reject(new GatewayError(code === 'account.subscription_required' ? 'gateway.scope_denied' : 'gateway.unavailable'))), timer });
         port.postMessage({ t: 'gw.auth', id, htm: req.method, htu: req.url });
       });
     },

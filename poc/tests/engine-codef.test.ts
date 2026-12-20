@@ -86,7 +86,7 @@ let codefOrigin = '';
 let gwOrigin = '';
 const mock = new MockCodef();
 let tokenCalls = 0;
-let gwMode: 'ok' | 'off' = 'ok';
+let gwMode: 'ok' | 'off' | 'trial_over' = 'ok';
 
 before(async () => {
   server = http.createServer((req, res) => {
@@ -105,6 +105,7 @@ before(async () => {
       if (req.url !== '/v1/codef/token') return void (res.writeHead(404), res.end());
       tokenCalls++;
       if (gwMode === 'off') return void (res.writeHead(503, { 'content-type': 'application/json' }), res.end('{"error":"gateway.codef_off"}'));
+      if (gwMode === 'trial_over') return void (res.writeHead(403, { 'content-type': 'application/json' }), res.end('{"error":"account.scope_denied"}'));
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ accessToken: FAKE_TOKEN, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), env: 'sandbox', publicKey: 'FAKE-PUBLIC-KEY' }));
     });
@@ -424,6 +425,8 @@ describe('CODEF 원천: 오류 갈래(사람 말 코드)', () => {
     assert.equal(mock.calls.length, 0, '봉인 실패면 CODEF를 부르지 않는다');
     gwMode = 'off';
     await assert.rejects(new CodefClient({ egress: egress(), pin: PIN }).token(), (e: unknown) => (e as CodefError).code === 'codef_off');
+    gwMode = 'trial_over';
+    await assert.rejects(new CodefClient({ egress: egress(), pin: PIN }).token(), (e: unknown) => (e as CodefError).code === 'subscription_required');
     gwMode = 'ok';
   });
 });
