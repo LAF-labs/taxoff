@@ -439,7 +439,7 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
   };
   const receipts = (side: 'in' | 'out') => (input.cashReceipts ?? []).filter((c) => c.side === side).map((c) => ({ ...c, vat: c.tax }));
   const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns.filter((c) => !c.onInvoice));
-  const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out'));
+  const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out').filter((c) => !c.onInvoice));
   const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsIn !== null), receipts('in'), true);
   const cardSalesEnd = knownUpTo((a) => a.cardSalesKnown);
   const cardSales = taxOf(cardSalesEnd, (input.cardSales ?? []).map((c) => ({ day: `${c.month}-01`, vat: Math.round(c.amount / 11) })), true);

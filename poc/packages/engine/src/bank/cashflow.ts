@@ -96,7 +96,7 @@ export interface CfInput {
   cashSales: Array<{ day: string; amount: number }>;
   /**
    * 사업용 카드 내역. 취소는 음수 금액이다. vat(취소는 음수)와 deductible(공제여부)은 부가세 어림(vatDue)만 쓴다.
-   * onInvoice면 같은 거래의 매입 세금계산서가 있어 매입 합계와 부가세 어림에 세지 않는다(cardsOnInvoices, ADR-072 결정 5)
+   * onInvoice면 같은 거래의 매입 세금계산서가 있어 매입 합계와 부가세 어림에 세지 않는다(onInvoices, ADR-072 결정 5)
    */
   cardTxns: CfCardTxn[];
   receipts: Array<{ day: string; amount: number; merchantBizNo: string | null }>;
@@ -104,8 +104,8 @@ export interface CfInput {
   payees: Array<{ nameNorm: string; month: string; net: number }>;
   rules: Array<{ direction: 'in' | 'out'; labelNorm: string; category: HumanCategory }>;
   cardRanges: Array<{ from: string; to: string }>;
-  /** 홈택스 현금영수증(in 매출, out 매입). 취소거래는 음수 금액과 음수 tax다 */
-  cashReceipts?: Array<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo?: string | null; tax?: number | null; deductible?: boolean | null }>;
+  /** 홈택스 현금영수증(in 매출, out 매입). 취소거래는 음수 금액과 음수 tax다. onInvoice는 cardTxns와 같다(매입 쪽만) */
+  cashReceipts?: Array<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo?: string | null; tax?: number | null; deductible?: boolean | null; onInvoice?: boolean }>;
   /** 홈택스 신용카드 매출자료(달마다 합계) */
   cardSales?: Array<{ month: string; amount: number; count: number }>;
   /** 홈택스 자료 덮은 구간. 다 들어온 데까지로 줄인 것(coveredTo) */
@@ -187,7 +187,7 @@ const add = (m: Money, k: string, v: number) => {
   m.by[k] = (m.by[k] ?? 0) + v;
   m.n[k] = (m.n[k] ?? 0) + 1;
 };
-const has = (label: string, words: string[]) => words.some((w) => w.length >= 2 && label.includes(w));
+const has = (label: string, words: string[]) => words.some((w) => (w.length > 2 ? label.includes(w) : w.length === 2 && label.startsWith(w)));
 
 const humanOf = (t: CfTxn, rules: Map<string, HumanCategory>): string | null => t.human ?? rules.get(`${t.direction}|${normalizePayerName(t.label)}`) ?? null;
 const namesOf = (t: CfTxn): string[] => [normalizePayerName(t.payer), normalizePayerName(t.label)];
@@ -274,34 +274,70 @@ export function classifyTxns(input: Pick<CfInput, 'txns' | 'rules' | 'payees'>, 
 
 const CARD_INVOICE_DAYS = 3;
 
-/**
- * 매입 세금계산서와 같은 거래인 사업용 카드 줄에 onInvoice를 단다(ADR-072 결정 5): 가맹점 번호가 계산서의 공급자 번호와 같고, 금액이 같고, 날짜가 3일 안이다.
- * 계산서 한 장에 카드 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다.
- */
-export function cardsOnInvoices(cards: readonly CfCardTxn[], invoices: readonly CfInvoice[]): CfCardTxn[] {
-  const paired = cardInvoicePairs(cards, invoices);
-  return cards.map((c, i) => (paired.has(i) ? { ...c, onInvoice: true } : c));
+type PaidRow = { day: string; amount: number; bizNo: string | null | undefined };
+type PairInvoice = Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>;
+const bizDigits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
+
+/** 취소 줄(같은 번호, 같은 금액의 음수)이 지운 승인 줄. 승인과 취소를 잇는 번호가 없어 취소한 날이나 그 앞의 가장 늦은 승인을 지운다 */
+function canceledApprovals(rows: readonly PaidRow[]): Set<number> {
+  const approvals = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    if (r.amount <= 0) return;
+    const k = `${bizDigits(r.bizNo)} ${r.amount}`;
+    approvals.set(k, [...(approvals.get(k) ?? []), i]);
+  });
+  const gone = new Set<number>();
+  for (const c of rows) {
+    if (c.amount >= 0) continue;
+    const hit = (approvals.get(`${bizDigits(c.bizNo)} ${-c.amount}`) ?? []).filter((i) => !gone.has(i) && rows[i]!.day <= c.day).sort((a, b) => rows[b]!.day.localeCompare(rows[a]!.day) || b - a)[0];
+    if (hit !== undefined) gone.add(hit);
+  }
+  return gone;
 }
 
-export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>[]): Map<number, string> {
-  const digits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
+/**
+ * 매입 세금계산서와 같은 거래인 줄(ADR-072 결정 5): 상대 번호가 계산서의 공급자 번호와 같고, 금액이 같고, 날짜가 3일 안이다.
+ * 계산서 한 장에 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다. 취소로 지운 승인은 붙이지 않는다(승인과 취소가 서로 지워 계산서만 남는다). taken의 계산서는 이미 다른 줄이 붙었다.
+ */
+function invoicePairs(rows: readonly PaidRow[], invoices: readonly PairInvoice[], taken: ReadonlySet<string> = new Set()): Map<number, string> {
+  const gone = canceledApprovals(rows);
   const free = new Map<string, number[]>();
-  cards.forEach((c, i) => {
-    const biz = digits(c.merchantBizNo);
-    if (!biz || !c.amount) return;
-    const k = `${biz} ${c.amount}`;
+  rows.forEach((r, i) => {
+    const biz = bizDigits(r.bizNo);
+    if (!biz || r.amount <= 0 || gone.has(i)) return;
+    const k = `${biz} ${r.amount}`;
     free.set(k, [...(free.get(k) ?? []), i]);
   });
   const matched = new Map<number, string>();
-  const purchases = invoices.filter((v) => v.kind === 'purchase' && digits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
+  const purchases = invoices.filter((v) => v.kind === 'purchase' && bizDigits(v.cpBizNo) && !taken.has(v.id)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
   for (const v of purchases) {
-    const pool = free.get(`${digits(v.cpBizNo)} ${v.total}`);
+    const pool = free.get(`${bizDigits(v.cpBizNo)} ${v.total}`);
     if (!pool) continue;
-    const gap = (i: number) => Math.abs(daysBetween(cards[i]!.day, v.writtenOn));
-    const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || cards[a]!.day.localeCompare(cards[b]!.day) || a - b)[0];
+    const gap = (i: number) => Math.abs(daysBetween(rows[i]!.day, v.writtenOn));
+    const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || rows[a]!.day.localeCompare(rows[b]!.day) || a - b)[0];
     if (near !== undefined) matched.set(near, v.id);
   }
   return matched;
+}
+
+/** 사업용 카드 줄 번호 → 같은 거래의 매입 세금계산서 id. 낼 돈은 카드로 낸 계산서를 낸 것으로 본다 */
+export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly PairInvoice[]): Map<number, string> {
+  return invoicePairs(cards.map((c) => ({ day: c.day, amount: c.amount, bizNo: c.merchantBizNo })), invoices);
+}
+
+/**
+ * 매입 세금계산서와 같은 거래인 사업용 카드 줄과 현금영수증(지출증빙) 줄에 onInvoice를 단다. 매입 합계와 부가세 어림은 세금계산서만 센다.
+ * 카드가 먼저 붙고, 현금영수증은 카드가 붙지 않은 계산서에만 붙는다.
+ */
+export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: NonNullable<CfInput['cashReceipts']>, invoices: readonly PairInvoice[]): { cardTxns: CfCardTxn[]; cashReceipts: NonNullable<CfInput['cashReceipts']> } {
+  const byCard = cardInvoicePairs(cards, invoices);
+  const out = cashReceipts.flatMap((c, i) => (c.side === 'out' ? [i] : []));
+  const byReceipt = invoicePairs(out.map((i) => ({ day: cashReceipts[i]!.day, amount: cashReceipts[i]!.amount, bizNo: cashReceipts[i]!.cpBizNo })), invoices, new Set(byCard.values()));
+  const receiptOnInvoice = new Set([...byReceipt.keys()].map((k) => out[k]!));
+  return {
+    cardTxns: cards.map((c, i) => (byCard.has(i) ? { ...c, onInvoice: true } : c)),
+    cashReceipts: cashReceipts.map((c, i) => (receiptOnInvoice.has(i) ? { ...c, onInvoice: true } : c)),
+  };
 }
 
 export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'writtenOn' | 'settledOn'>>): number | null {
@@ -451,7 +487,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
       invoicesKnown: { sale: htKnown('sale_invoice'), purchase: htKnown('purchase_invoice') },
       card: cardKnown || htKnown('business_card') ? cardTotal : null, receipts, payroll: pay.length ? pay.reduce((s, p) => s + p.gross, 0) : null,
       cashReceiptsIn: htKnown('cash_receipt_in') ? sum(crs.filter((c) => c.side === 'in')) : null,
-      cashReceiptsOut: htKnown('cash_receipt_out') ? sum(crOut) : null,
+      cashReceiptsOut: htKnown('cash_receipt_out') ? sum(crOut.filter((c) => !c.onInvoice)) : null,
       cardSales: htKnown('card_sales') || cardSalesRows.length ? sum(cardSalesRows) : null,
       cardSalesKnown: htKnown('card_sales'),
     },
