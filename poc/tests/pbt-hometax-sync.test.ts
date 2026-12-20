@@ -14,9 +14,14 @@ const monthDay = (d: string, monthsAfter: number, dayOfMonth: number) => {
 };
 const quarterEndMonthOffset = (d: string) => 2 - ((Number(d.slice(5, 7)) - 1) % 3);
 
+const weekday = (d: string) => {
+  const w = new Date(ms(d)).getUTCDay();
+  return w === 6 ? plus(d, 2) : w === 0 ? plus(d, 1) : d;
+};
+const invoiceFinal = (d: string) => plus(weekday(monthDay(d, 1, 10)), 1);
 const finalOn: Record<SyncKind, (d: string) => string> = {
-  sale_invoice: (d) => monthDay(d, 1, 11),
-  purchase_invoice: (d) => monthDay(d, 1, 11),
+  sale_invoice: invoiceFinal,
+  purchase_invoice: invoiceFinal,
   cash_receipt_in: (d) => plus(d, 1),
   cash_receipt_out: (d) => plus(d, 1),
   business_card: (d) => monthDay(d, 1, 16),
@@ -56,6 +61,12 @@ describe('속성: 홈택스 받기 계획', () => {
       }),
       { numRuns: 200 },
     );
+  });
+
+  it('1월 10일이 일요일이면 11일에 받은 12월 세금계산서는 아직 끝나지 않았다(11일까지 발급된다)', () => {
+    const plan = (t: string) => engine.syncPlan([{ kind: 'purchase_invoice', from: '2026-12-01', to: t, finishedAt: `${t}T03:00:00Z`, code: null }], t).filter((s) => s.kind === 'purchase_invoice');
+    assert.ok(plan('2027-01-11').some((s) => s.from <= '2026-12-31' && '2026-12-31' <= s.to));
+    assert.ok(!plan('2027-01-12').some((s) => s.from <= '2026-12-31' && '2026-12-31' <= s.to));
   });
 
   it('받은 날 아직 다 들어오지 않은 구간이 앞에 비어 있어도 그 뒤 날을 빼먹지 않는다', () => {
