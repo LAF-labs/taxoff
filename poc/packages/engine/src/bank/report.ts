@@ -393,11 +393,15 @@ export interface VatDue {
   regime: VatRegime;
 }
 
+function filingPeriod(input: ReportInput) {
+  const cur = vatPeriod(input.today.slice(0, 7), input);
+  const prev = vatPeriod(shiftMonth(cur.fromM, -1), input);
+  return input.today <= prev.deadline ? prev : cur;
+}
+
 export function vatDue(input: ReportInput): VatDue {
   const today = input.today;
-  const cur = vatPeriod(today.slice(0, 7), input);
-  const prev = vatPeriod(shiftMonth(cur.fromM, -1), input);
-  const p = today <= prev.deadline ? prev : cur;
+  const p = filingPeriod(input);
   const to = lastDay(p.lastM);
   return vatEstimate(input, cashFlowMonths(input), p, to < today ? to : today);
 }
@@ -648,7 +652,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     change: { sales: changeOf(totals.sales.total, prevTotals.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prevTotals.purchase.total, comparable.purchase), lastYearSales },
     receivable,
     why: comparable.sales ? why : [],
-    vat: vatOf(input, cfMonth, now, to, invoicesKnown),
+    vat: vatOf(input, cfMonth, now === today.slice(0, 7) ? filingPeriod(input).lastM : now, to, invoicesKnown),
     series,
     partners: { sale: saleRank, purchase: purchaseRank },
     items: { sale: rank(itemRows('sale'), false, top), purchase: rank(itemRows('purchase'), false, top) },

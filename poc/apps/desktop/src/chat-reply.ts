@@ -20,7 +20,7 @@ export const CHAT_ERROR_TEXT = {
   'chat.unavailable': { text: INTENT_UNAVAILABLE_TEXT, retry: true },
   'chat.bad_response': { text: INTENT_UNAVAILABLE_TEXT, retry: true },
   'chat.budget_exceeded': { text: '대화가 길어졌어요. 잠시 뒤에 다시 말해 주세요.', retry: true },
-  'chat.quota_exceeded': { text: '이번 달 대화를 다 썼어요. 세금계산서는 입력창 위 빠른 실행으로 발급할 수 있어요.', retry: false },
+  'chat.quota_exceeded': { text: '이번 달 대화를 다 썼어요. 다음 달 1일에 다시 채워져요.', retry: false },
   'chat.weekly_limit': { text: '이번 주 대화를 다 썼어요. 월요일에 다시 채워져요. 세금계산서 발급과 승인은 그대로 할 수 있어요.', retry: false },
   'chat.subscription_required': { text: '무료 체험이 끝났어요. 설정 > 계정에서 구독하면 대화를 다시 쓸 수 있어요.', retry: false },
   'chat.input_too_large': { text: '문장이 길어요. 두세 번에 나눠서 말해 주세요.', retry: false },
