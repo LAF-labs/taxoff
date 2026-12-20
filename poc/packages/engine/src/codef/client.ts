@@ -142,6 +142,7 @@ export class CodefClient {
       r = await this.egress.toGateway({ surface: 'codefToken', body: {} });
     } catch (e) {
       if (e instanceof GatewayError && e.code === 'gateway.codef_off') throw new CodefError('codef_off');
+      if (e instanceof GatewayError && e.code === 'gateway.scope_denied') throw new CodefError('subscription_required');
       throw new CodefError('unavailable');
     }
     const j = obj(r);

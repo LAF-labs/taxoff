@@ -50,6 +50,7 @@ const SOURCE_ERR = {
   'source.bank_error': '은행이 조회를 거절했어요. 잠시 뒤 다시 하거나 거래내역 파일을 올려 주세요.',
   'source.bank_busy': '은행 응답이 늦어요. 잠시 뒤 다시 해 주세요.',
   'source.unavailable': '연결이 안 돼요. 인터넷과 로그인 상태를 확인하고 다시 해 주세요.',
+  'source.subscription_required': '무료 체험이 끝났어요. 구독하거나 거래내역 파일을 올려 주세요.',
 };
 const sourceErrText = (code) => SOURCE_ERR[code] ?? '최신화하지 못했어요. 이미 넣은 거래내역은 그대로예요. 다시 해 주세요.';
 /** 원천의 하루 상한(오류 아님) */
@@ -1129,6 +1130,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') tell(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
+          else if (j.code === 'source.subscription_required') tell(sourceErrText(j.code), { bad: true });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();

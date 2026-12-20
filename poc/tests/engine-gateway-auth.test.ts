@@ -78,6 +78,13 @@ describe('엔진 auth 포트(ADR-040 결정 2·3)', () => {
     assert.equal(mock.calls.length, 0);
   });
 
+  it('무료 체험이 끝나 게이트웨이 토큰을 못 받으면(account.subscription_required) 게이트웨이를 부르지 않고 gateway.scope_denied', async () => {
+    const trialOver: GatewayDevice = { gatewayAuth: async () => Promise.reject(Object.assign(new Error('x'), { code: 'account.subscription_required' })), clearGatewayToken: () => {} };
+    const { auth } = wired({ device: () => trialOver });
+    await gwCode(egressOf(auth).toGateway({ surface: 'runTokens', body: RUN }), 'gateway.scope_denied');
+    assert.equal(mock.calls.length, 0);
+  });
+
   it('auth 포트가 시간 안에 답하지 않으면 gateway.unavailable, 늦은 답은 버린다. 기본 상한은 5초', async () => {
     assert.equal(GW_AUTH_TIMEOUT_MS, 5_000);
     const { auth, pair } = wired({ answer: false, timeoutMs: 30 });

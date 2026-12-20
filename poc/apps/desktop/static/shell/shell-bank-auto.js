@@ -70,6 +70,7 @@ export function failText(code, bank, clientType) {
       no_account: '이 인증서로 조회되는 입출금 계좌가 없어요.',
       codef_off: '자동 연결을 아직 쓸 수 없어요. 거래내역 파일을 올려 주세요.',
       unavailable: '연결이 안 돼요. 인터넷과 로그인 상태를 확인하고 다시 해 주세요.',
+      subscription_required: '무료 체험이 끝났어요. 구독하거나 거래내역 파일을 올려 주세요.',
       signed_out: '먼저 로그인해 주세요.',
       cancelled: '비밀번호 입력을 그만뒀어요.',
       cert_missing: '고른 인증서를 이 PC에서 찾지 못했어요. 인증서를 다시 골라 주세요.',
@@ -425,7 +426,9 @@ export function createBankAuto(ctx) {
           const e = s.error || {};
           // 기업·개인 뱅킹은 엔진이 이미 둘 다 해 봤다. 사람에게는 할 일과 [다시 시도]만
           const retry =
-            e.code === 'bank_consent_required'
+            e.code === 'subscription_required'
+              ? null
+              : e.code === 'bank_consent_required'
               ? bankLink()
               : ['identity_required', 'not_enrolled', 'banking_kind', 'cert_not_registered'].includes(e.code) && s.certId
                 ? btn('다시 연결', connect, 'sx-btn-primary', { 'data-bank-retry': '' })

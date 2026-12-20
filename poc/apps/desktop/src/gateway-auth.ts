@@ -1,6 +1,6 @@
 import { GATEWAY_ORIGIN, GATEWAY_PATHS } from '@sax/net';
 
-export type GwAuthCode = 'auth.denied' | 'auth.bad_request' | 'account.signed_out' | 'account.scope_unavailable' | 'auth.unavailable' | 'consent.model_declined';
+export type GwAuthCode = 'auth.denied' | 'auth.bad_request' | 'account.signed_out' | 'account.scope_unavailable' | 'account.subscription_required' | 'auth.unavailable' | 'consent.model_declined';
 
 export type GwAuthResult = { t: 'gw.auth.result'; id: number; headers: { authorization: string; dpop: string } } | { t: 'gw.auth.result'; id: number; code: GwAuthCode };
 
@@ -81,7 +81,7 @@ export class GatewayAuthHost {
       return { t: 'gw.auth.result', id, headers: { authorization, dpop } };
     } catch (e) {
       const code = (e as { code?: unknown }).code;
-      if (code === 'account.scope_unavailable') return this.#fail(id, 'account.scope_unavailable');
+      if (code === 'account.scope_unavailable' || code === 'account.subscription_required') return this.#fail(id, code);
       return this.#fail(id, typeof code === 'string' && SIGNED_OUT.has(code) ? 'account.signed_out' : 'auth.unavailable');
     }
   }
