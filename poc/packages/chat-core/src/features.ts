@@ -21,7 +21,6 @@ export const APP_FEATURES = [
   { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가하기와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록 보기, 거래처마다 세금계산서 비고 넣기(대화창에 "이 거래처들 비고에 입금 계좌 넣어 줘"라고 말해도 한 번에 바뀐다). 홈택스 거래처 관리에 있는 거래처는 홈택스 자료를 받을 때 같이 들어온다' },
   { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 모아 보기, 증명서 새로 발급하기, PDF 넣기, 세 달마다 새로 발급 켜기' },
   { id: 'receivables', where: 'pc', name: '받을 돈', can: '아직 못 받은 돈과 낼 돈 보기, 통장 입금과 맞추기, 받을 날 적기, 계좌 관리' },
-  { id: 'chrome', where: 'pc', name: 'Chrome 설치 안내', can: '발급에 쓰는 Chrome 설치하는 길 보기' },
   { id: 'security_program', where: 'pc', name: '보안 프로그램 설치 안내', can: '홈택스 발급에 필요한 보안 프로그램 설치하는 길 보기' },
   { id: 'report', where: 'pc', name: '리포트', can: '달마다 매출과 매입, 통장에 들어온 돈과 나간 돈, 거래처와 품목 순위 보기, 홈택스 자료 받기, PDF로 저장하기' },
   { id: 'activity', where: 'pc', name: '활동 기록', can: '앱이 홈택스와 정부24에서 한 일과 그 결과를 날짜로 보기' },

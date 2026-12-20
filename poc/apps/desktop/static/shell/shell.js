@@ -932,7 +932,7 @@ async function securityGuide() {
   appendThread(wrap);
 }
 
-const GUIDE = { chrome: chromeGuide, security: securityGuide };
+const GUIDE = { security: securityGuide };
 const PANEL = { inbox: () => state.view === 'chat' && state.panel?.kind === 'board' ? null : toggleInbox(), browser: () => toggleBrowserPanel(false) };
 function openScreen(screen) {
   const t = Object.hasOwn(SCREEN_TARGET, screen) ? SCREEN_TARGET[screen] : null;

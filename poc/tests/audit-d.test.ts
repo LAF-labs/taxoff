@@ -357,7 +357,8 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     }
     assert.equal(NOTE['policy.cooldown'], '홈택스 차단/경고 신호가 보여 24시간 동안 홈택스 실행을 쉬어요. 아무것도 발급하지 않았어요.');
     assert.equal(NOTE['policy.irreversible_per_day'], '오늘 홈택스 발급 건수 상한에 닿아 멈췄어요. 아무것도 발급하지 않았어요. 내일 다시 할 수 있어요.');
-    assert.equal(NOTE['step.target_not_found'], '예상한 홈택스 화면이 아니에요. 전용 Chrome 창에 뜬 안내를 확인해 주세요. 아무것도 발급하지 않았어요.');
+    assert.equal(NOTE['step.target_not_found'], '홈택스 화면을 알아보지 못했어요. [다시 준비]를 눌러 보거나 홈택스에서 직접 발급해 주세요. 아무것도 발급하지 않았어요.');
+    assert.equal(NOTE['checkpoint.expect_failed'], NOTE['step.target_not_found']);
   });
 
   it('제품 플레이북(packages/engine/playbooks)의 스텝 멈춤 코드마다 NOTE 문구가 있다(s19d·s19f 포함, 값 없음)', () => {
