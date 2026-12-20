@@ -73,6 +73,7 @@ export async function evalCond(c: Cond, env: CondEnv): Promise<CondResult> {
   if ('varSet' in c) return bool(env.scope.vars.has(c.varSet));
   if ('inputPresent' in c) return bool(!isAbsent(readRef(env.scope, `$inputs.${c.inputPresent}`)));
   if ('inputEquals' in c) return bool(readRef(env.scope, `$inputs.${c.inputEquals.name}`) === c.inputEquals.value);
+  if ('signMethodIs' in c) return bool(env.scope.profile.signMethod === c.signMethodIs);
   if ('inputVerified' in c) return env.pre?.inputVerified ? bool(env.pre.inputVerified(c.inputVerified)) : { ok: false, code: 'step.cond_unsupported' };
   if ('profileHas' in c) return env.pre?.profileHas ? bool(env.pre.profileHas(c.profileHas)) : { ok: false, code: 'step.cond_unsupported' };
   if ('artifact' in c) return env.pre?.artifact ? bool(env.pre.artifact(c.artifact)) : { ok: false, code: 'step.cond_unsupported' };

@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.income_youth_future",
- "version": "1.0.2",
+ "version": "1.0.3",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -113,6 +113,17 @@
    "for": "selector",
    "value": "hometax.login.certTab",
    "timeoutMs": 30000
+  },
+  {
+   "id": "s4s",
+   "type": "branch",
+   "on": {
+    "signMethodIs": "simple_auth"
+   },
+   "cases": {
+    "true": "s7c"
+   },
+   "default": "s4a"
   },
   {
    "id": "s4a",

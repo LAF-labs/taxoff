@@ -1,6 +1,6 @@
 {
  "id": "hometax.report.sync",
- "version": "1.0.3",
+ "version": "1.0.4",
  "kind": "playbook",
  "portal": "hometax",
  "title": "report.title",

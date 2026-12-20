@@ -48,7 +48,7 @@ export interface FakeKnobs extends FakeReportKnobs {
   certPassword: string;
   signPassword?: string;
   certPwType: 'password' | 'masked_text';
-  certs: Array<{ cn: string; policy: string }>;
+  certs: Array<{ cn: string; policy: string; expires?: string }>;
   certNoticePopup: boolean;
   mainNotice: boolean;
   realLoginNav: boolean;
@@ -803,7 +803,7 @@ ${REPORT_CLIENT}
 })();
 `;
 
-const CHILD = (main: string, certs: Array<{ cn: string; policy: string }>, browserFirst = false, pwType: 'password' | 'masked_text' = 'password', drives: string[] = ['HardDisk', 'Macintosh HD (0)']) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>인증서 선택창</title>
+const CHILD = (main: string, certs: Array<{ cn: string; policy: string; expires?: string }>, browserFirst = false, pwType: 'password' | 'masked_text' = 'password', drives: string[] = ['HardDisk', 'Macintosh HD (0)']) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>인증서 선택창</title>
 <style>td.MLjqui-grid-cell-selected{background:#cde}#outside_alert,#popup_alert{display:none}</style></head><body>
 <div id="form1"><div id="selectCertContainer"><div id="ML_window" role="dialog"><div id="ML_container">
 <div id="ML_dp_01" class="ML_sub_tit">인증서 저장위치</div>
@@ -841,7 +841,7 @@ document.querySelector('li.ML_storage_hdd a').onclick = (e) => { e.preventDefaul
 document.querySelectorAll('#sub_drv_list a').forEach((a, n) => (a.onclick = (e) => { e.preventDefault(); $('driver_div').style.display = 'none'; n === 0 ? setTimeout(draw, 300) : empty(); }));
 function draw() {
   const tb = document.querySelector('#dataTable tbody');
-  tb.innerHTML = CERTS.map((c, n) => '<tr data-key="' + n + '" role="row" id="row' + n + 'dataTable">' + [c.cn, c.policy, '가짜인증', '2027-01-01'].map((v) => '<td role="gridcell" class="MLjqui-cell">' + v + '</td>').join('') + '</tr>').join('');
+  tb.innerHTML = CERTS.map((c, n) => '<tr data-key="' + n + '" role="row" id="row' + n + 'dataTable">' + [c.cn, c.policy, '가짜인증', c.expires || '2027-01-01'].map((v) => '<td role="gridcell" class="MLjqui-cell">' + v + '</td>').join('') + '</tr>').join('');
   tb.querySelectorAll('tr[data-key]').forEach((tr) => tr.addEventListener('mousedown', () => pick(Number(tr.dataset.key))));
   pick(0);
 }
