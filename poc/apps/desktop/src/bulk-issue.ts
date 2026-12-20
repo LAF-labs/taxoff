@@ -28,7 +28,7 @@ export interface BulkRow {
 export type BizStatusCode = '01' | '02' | '03' | '';
 
 export type BulkRead =
-  | { kind: 'rows'; source: 'file' | 'text'; rows: BulkRow[]; assumedSupply: boolean; status?: Record<string, BizStatusCode> }
+  | { kind: 'rows'; source: 'file' | 'text'; rows: BulkRow[]; assumed: 'supply' | 'total' | null; status?: Record<string, BizStatusCode> }
   /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. */
   | { kind: 'pick'; sheet: string; headers: string[]; sample: string[][] }
   | { kind: 'none'; reason: 'header_not_found' | 'no_rows' | 'not_sheet' | 'too_big' };
@@ -51,7 +51,7 @@ export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', sheet?: 
     taxable: r.taxType === 'taxable',
     fileIssues: [...r.issues],
   }));
-  return { kind: 'rows', source, rows, assumedSupply: p.amountBasis === 'assumed_supply' };
+  return { kind: 'rows', source, rows, assumed: p.amountBasis === 'assumed_supply' ? 'supply' : p.amountBasis === 'assumed_total' ? 'total' : null };
 }
 
 export interface BulkPorts {
@@ -59,13 +59,13 @@ export interface BulkPorts {
   today: () => string;
 }
 
-export async function readBulkFile(data: string, ports: BulkPorts, mapping: InvoiceMapping | null = null): Promise<BulkRead> {
+export async function readBulkFile(data: string, ports: BulkPorts, mapping: InvoiceMapping | null = null, looseAmount: 'supply' | 'total' = 'supply'): Promise<BulkRead> {
   const bytes = Uint8Array.from(Buffer.from(data, 'base64'));
   if (!bytes.length || bytes.length > BULK_FILE_MAX) return { kind: 'none', reason: 'too_big' };
   const f = sniffFormat(bytes);
   if (!('format' in f) || !SHEET_FORMATS.has(f.format)) return { kind: 'none', reason: 'not_sheet' };
   const out = await ports.readSheet(bytes);
-  const p = parseInvoiceBatch(out, { today: ports.today(), mapping });
+  const p = parseInvoiceBatch(out, { today: ports.today(), mapping, looseAmount });
   if (mapping && p.warnings.includes('header_not_found')) return { kind: 'none', reason: 'header_not_found' };
   return bulkRows(p, 'file', mapping ? null : (out.sheets.find((x) => !x.hidden)?.name ?? null));
 }
@@ -189,6 +189,6 @@ export function statusMap(r: unknown): Record<string, BizStatusCode> {
   return out;
 }
 
-export function readBulkText(text: string, today: string): BulkRead {
-  return bulkRows(parseInvoiceText(text, { today }), 'text');
+export function readBulkText(text: string, today: string, looseAmount: 'supply' | 'total' = 'supply'): BulkRead {
+  return bulkRows(parseInvoiceText(text, { today, looseAmount }), 'text');
 }

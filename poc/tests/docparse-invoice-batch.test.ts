@@ -71,6 +71,17 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.ok(b.warnings.includes('amount_basis_assumed'));
   });
 
+  it('세금계산서 금액을 부가세 포함으로 정한 사장님은 금액 하나뿐인 칸을 합계로 보고, 공급가액 칸이 있으면 그대로 둔다', async () => {
+    const opts = { today: TODAY, looseAmount: 'total' as const };
+    const a = parseInvoiceBatch(await xlsx([['업체', '금액'], ['나래소프트', 550000]]), opts);
+    assert.deepEqual([a.rows[0]!.supply, a.rows[0]!.vat, a.rows[0]!.total, a.rows[0]!.issues, a.amountBasis], [500000, 50000, 550000, [], 'assumed_total']);
+    assert.ok(a.warnings.includes('amount_basis_assumed'));
+    const t = parseInvoiceText('나래소프트\t550000\n다온식품\t1,100,000', opts);
+    assert.deepEqual(t.rows.map((r) => [r.supply, r.vat, r.total]), [[500000, 50000, 550000], [1000000, 100000, 1100000]]);
+    const s = parseInvoiceBatch(await xlsx([['업체', '공급가액'], ['나래소프트', 550000]]), opts);
+    assert.deepEqual([s.rows[0]!.supply, s.rows[0]!.total, s.amountBasis], [550000, 605000, 'supply']);
+  });
+
   it('금액 칸과 합계 칸이 함께 있으면 금액이 공급가액이고 세액은 합계와의 차이(합계를 1.1로 나누지 않는다)', async () => {
     const p = parseInvoiceBatch(await xlsx([['거래처', '사업자번호', '품목', '금액', '합계'], ['가나상사', biz(41), '컨설팅', 10007, 11007]]), { today: TODAY });
     assert.deepEqual([p.rows[0]!.supply, p.rows[0]!.vat, p.rows[0]!.total, p.rows[0]!.issues, p.amountBasis], [10007, 1000, 11007, [], 'supply']);

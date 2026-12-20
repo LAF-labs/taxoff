@@ -165,7 +165,7 @@ export function createBulk(ctx) {
     const batch = makeBatch(r.rows, ctx.cps(), ctx.today(), undefined, r.status ?? {});
     batch.source = r.source;
     st.batches.set(batch.id, batch);
-    if (r.assumedSupply) ctx.appendThread(h('div', { class: 'sx-app' }, h('p', {}, '금액 칸은 부가세를 뺀 값으로 봤어요. 다르면 목록에서 고쳐 주세요.')));
+    if (r.assumed) ctx.appendThread(h('div', { class: 'sx-app' }, h('p', {}, r.assumed === 'total' ? '금액 칸은 부가세 포함으로 봤어요. 다르면 목록에서 고쳐 주세요.' : '금액 칸은 부가세를 뺀 값으로 봤어요. 다르면 목록에서 고쳐 주세요.')));
     batch.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': batch.id });
     paintCard(batch);
     ctx.appendThread(batch.cardEl);
