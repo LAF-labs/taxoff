@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type OutsideSale, type ReportResult } from '@sax/engine';
+import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type OutsideSale, type ReportResult, vatNet } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES } from '@sax/engine/protocol';
 
 const tx = (id: string, day: string, direction: 'in' | 'out', amount: number, label: string, o: Partial<CfTxn> = {}): CfTxn => ({ id, accountId: 'a1', day, direction, amount, label, counterOwn: false, settled: 0, human: null, ...o });
@@ -540,6 +540,25 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.ok(copy.months.every((m) => m.arr === undefined));
     const v4Env = makeEnvelope('phone.copy', { asOf: 1, counterparties: [], report: v4 }, { pairId: ulid(), from: 'desktop', seq: 1 });
     assert.deepEqual(decodeEnvelope(encodeEnvelope(v4Env))?.body, v4Env.body);
+  });
+
+  it('부가세 칸은 대화와 같은 신고를 보인다: 지난 기간 신고 기한이 아직이면 그 기간, 지났으면 이번 기간', async () => {
+    const { vatDue } = await import('../packages/engine/src/bank/report.ts');
+    const at = (today: string, corporate = false) => ({ ...base({ today, invoices: [inv('a', { writtenOn: '2026-12-10', tax: 100_000 })] }), hometaxLastAt: `${today}T00:00:00Z`, corporate });
+    const card = (today: string, corporate = false) => {
+      const input = at(today, corporate);
+      const r = analyzeReport(input, today.slice(0, 7), 1).vat;
+      const chat = vatDue(input);
+      assert.deepEqual([r.half, r.final, r.from, r.deadline, r.saleComplete, r.purchaseComplete, r.nextArrival, r.due], [chat.half, chat.final, chat.from, chat.deadline, chat.saleComplete, chat.purchaseComplete, chat.nextArrival, vatNet(chat)], today);
+      return r;
+    };
+    const jan = card('2027-01-20');
+    assert.deepEqual([jan.half, jan.from, jan.to, jan.deadline], [2, '2026-07-01', '2026-12-31', '2027-01-25'], '1월 25일까지는 2기');
+    const after = card('2027-01-26');
+    assert.deepEqual([after.half, after.from, after.to], [1, '2027-01-01', '2027-01-26']);
+    const corp = card('2027-04-20', true);
+    assert.deepEqual([corp.final, corp.from, corp.to], [false, '2027-01-01', '2027-03-31'], '법인 4월은 1기 예정');
+    assert.equal(analyzeReport(at('2027-01-20'), '2026-11', 1).vat.to, '2026-11-30', '지난 달을 고르면 그 달까지');
   });
 });
 
