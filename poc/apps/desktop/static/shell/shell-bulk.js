@@ -15,7 +15,7 @@ const READ_ERR = {
   too_big: '10MB보다 큰 파일은 읽지 못해요.',
 };
 const ISSUE_ERR = {
-  'bulk.sheet_not_ready': '11건부터는 홈택스 일괄발급으로 내요. 이 길은 아직 준비 중이라 발급하지 않았어요.',
+  'bulk.sheet_not_ready': '한 번에 10건까지 낼 수 있어요. 목록에서 10건만 남겨 주세요. 발급하지 않았어요.',
   'bulk.bad_row': '목록에 고칠 값이 남아 있어요. 목록에서 확인해 주세요.',
   'bulk.no_rows': '발급할 건이 없어요.',
   'bulk.too_many': '한 번에 5,000건까지 낼 수 있어요.',
@@ -324,6 +324,7 @@ export function createBulk(ctx) {
     try {
       r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)) });
     } catch (e) {
+      withdraw(b);
       ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
       return;
     } finally {
@@ -336,7 +337,10 @@ export function createBulk(ctx) {
       ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, '방금 국세청에 다시 물어보니 폐업했거나 없는 번호가 있어 빼 두었어요. 묶음 카드에서 다시 발급해 주세요.')));
       return;
     }
-    if (r?.kind !== 'started') return ctx.toast('발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+    if (r?.kind !== 'started') {
+      withdraw(b);
+      return ctx.toast('발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+    }
     // 10건까지(건별 길)는 main이 만든 묶음 카드(차례로 발급)가 진행을 보이고, 홈택스가 읽은 값의 승인은 앱 승인 카드가 받는다.
     b.started = r;
     withdraw(b);
@@ -481,7 +485,7 @@ export function createBulk(ctx) {
       total.textContent = amt(totalOf(r));
     };
     paint();
-    tr.append(chk, h('span', { class: 'bk-name' }, dot, ins.name, why), ins.date, ins.item, ins.supply, ins.vat, total);
+    tr.append(chk, h('span', { class: 'bk-name' }, dot, ins.name), ins.date, ins.item, ins.supply, ins.vat, total, why);
     return tr;
   }
 
