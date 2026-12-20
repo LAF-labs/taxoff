@@ -1,4 +1,4 @@
-import { isIsoDay, issueDateRule } from './draft-extra.ts';
+import { isIsoDay, issueDateRule, issueDeadline } from './draft-extra.ts';
 import { splitVat } from './fill.ts';
 
 /**
@@ -204,12 +204,6 @@ export function amendEditAmount(v: AmendValues, field: 'supply' | 'tax' | 'total
   return { ...v, supply: s.supply, tax: s.tax };
 }
 
-const nextMonth10 = (date: string) => {
-  const y = Number(date.slice(0, 4));
-  const m = Number(date.slice(5, 7));
-  return m === 12 ? `${y + 1}-01-10` : `${y}-${String(m + 1).padStart(2, '0')}-10`;
-};
-
 /** 고른 사유와 값으로 나갈 장, 막을 것, 알릴 것을 계산한다. */
 export function amendPlan(o: AmendOriginal, what: AmendWhat, v: AmendValues, today: string): AmendPlan {
   const orig = { supply: o.supply, tax: o.tax, total: o.supply + o.tax };
@@ -268,7 +262,7 @@ export function amendPlan(o: AmendOriginal, what: AmendWhat, v: AmendValues, tod
       sheets = [];
       break;
   }
-  if (AMEND_DATE[what] === 'event' && isIsoDay(date) && today > nextMonth10(date)) notes.push('deadline');
+  if (AMEND_DATE[what] === 'event' && isIsoDay(date) && today > issueDeadline(date.slice(0, 7))) notes.push('deadline');
   const vatFiled = AMEND_DATE[what] !== 'event' && issueDateRule(o.issueDate, today) === 'past_period';
   const main = sheets.find((s) => s.kind !== 'cancel') ?? sheets[0] ?? { kind: 'cancel' as const, issueDate: date, supply: 0, tax: 0, total: 0 };
   return { what, before, after, sheets, main, blocks, notes, vatFiled, ready: blocks.length === 0 };

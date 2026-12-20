@@ -61,7 +61,7 @@ export function saidNoSuchDate(text: string, today: string): boolean {
 /**
  * 작성일자 규칙(ADR-049 결정 2). ok: 받는다. late: 받되 기한 경과 한 줄(국세청 안내 기준, 막지 않음, 2026-11-17 결정).
  * future: 받지 않는다. past_period: 그 날이 든 과세기간의 확정신고기한(1기 7월 25일, 2기 다음 해 1월 25일)이 지났다. 실화면 확인 전까지 받지 않는다.
- * 발급기한과 확정신고기한이 토요일이나 일요일이면 그다음 월요일이 기한이다(국세기본법 5조, 리포트 신고 기한과 같은 dueDay).
+ * 발급기한과 확정신고기한이 토요일, 일요일, 공휴일이면 그다음 날이 기한이다(국세기본법 5조, 리포트 신고 기한과 같은 dueDay).
  */
 export type IssueDateRule = 'ok' | 'late' | 'future' | 'past_period';
 export function issueDateRule(date: string, today: string): IssueDateRule {
