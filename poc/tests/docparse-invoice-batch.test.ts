@@ -35,6 +35,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(parseInvoiceDate(20261120, TODAY), '2026-11-20');
     assert.equal(parseInvoiceDate('2026.11.20', TODAY), '2026-11-20');
     assert.equal(parseInvoiceDate('모름', TODAY), null);
+    assert.equal(parseInvoiceDate('12/31', '2027-01-05'), '2026-12-31', '1월에 친 12월은 지난해');
+    assert.equal(parseInvoiceDate('1월 5일', '2026-12-20'), '2027-01-05');
   });
 
   it('흔한 엑셀: 제목 줄 아래 머리글, 날짜 서식, 합계 줄은 뺀다', async () => {

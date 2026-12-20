@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { bulkRoute, issueRowsFrom, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
-import { editRow, issuePayload, makeBatch, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
+import { editRow, issuePayload, makeBatch, parseDateInput, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
 import { bulkPlan, type BulkStartRow } from '../packages/engine/src/bulk-run.ts';
 import { BULK_ROWS_PER_RUN, isBulkRows } from '../packages/engine/src/core/bulk.ts';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
@@ -81,6 +81,12 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.equal(code(() => plan([start(1), start(1)])), 'bulk.duplicate_rows');
     assert.equal(code(() => plan([start(1, { buyer: { bizNo: SUPPLIER.bizNo, name: '나', repName: '나' } })])), 'bulk.bad_bizno:1');
     assert.equal(code(() => plan([start(1, { buyer: { bizNo: BUYER, name: '가'.repeat(36), repName: '박' } })])), 'bulk.too_long:1', '상호 70바이트 넘으면 자르지 않고 막는다');
+  });
+
+  it('목록 화면: 연도 없이 친 날짜는 오늘에 가까운 해다(1월에 친 12월은 지난날)', () => {
+    assert.equal(parseDateInput('12/31', '2027-01-05'), '2026-12-31');
+    assert.equal(parseDateInput('1월 5일', '2026-12-20'), '2027-01-05');
+    assert.equal(parseDateInput('11/24', '2026-11-30'), '2026-11-24');
   });
 
   it('목록 화면: 공급가액 0원은 부가세가 있어도 고쳐야 넣는 건이다', () => {

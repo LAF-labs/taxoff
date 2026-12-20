@@ -1,3 +1,4 @@
+import { dueDay } from './board.ts';
 
 /** 공급가액 상한(엔진 draft()와 같다) */
 export const LINE_SUPPLY_MAX = 1e15;
@@ -60,17 +61,22 @@ export function saidNoSuchDate(text: string, today: string): boolean {
 /**
  * 작성일자 규칙(ADR-049 결정 2). ok: 받는다. late: 받되 기한 경과 한 줄(국세청 안내 기준, 막지 않음, 2026-11-17 결정).
  * future: 받지 않는다. past_period: 그 날이 든 과세기간의 확정신고기한(1기 7월 25일, 2기 다음 해 1월 25일)이 지났다. 실화면 확인 전까지 받지 않는다.
+ * 발급기한과 확정신고기한이 토요일이나 일요일이면 그다음 월요일이 기한이다(국세기본법 5조, 리포트 신고 기한과 같은 dueDay).
  */
 export type IssueDateRule = 'ok' | 'late' | 'future' | 'past_period';
 export function issueDateRule(date: string, today: string): IssueDateRule {
   if (date > today) return 'future';
   const y = Number(date.slice(0, 4));
   const m = Number(date.slice(5, 7));
-  const filing = m <= 6 ? `${y}-07-25` : `${y + 1}-01-25`;
+  const filing = m <= 6 ? dueDay(y, 7, 25) : dueDay(y + 1, 1, 25);
   if (today > filing) return 'past_period';
-  const ny = m === 12 ? y + 1 : y;
-  const nm = m === 12 ? 1 : m + 1;
-  return today > `${ny}-${pad(nm)}-10` ? 'late' : 'ok';
+  return today > issueDeadline(date.slice(0, 7)) ? 'late' : 'ok';
+}
+
+export function issueDeadline(month: string): string {
+  const y = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  return m === 12 ? dueDay(y + 1, 1, 10) : dueDay(y, m + 1, 10);
 }
 
 /** 수량 인자 → 양의 정수. 소수·0·모양이 틀리면 null(1단계는 정수만, ADR-049 결정 6). */
