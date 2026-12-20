@@ -170,9 +170,9 @@ async function flow() {
   await recvTurn('받을 돈 다시 봐줘');
   check('받을 돈: 계좌 전 not_set_up, 계좌 뒤에는 조회 결과(ok·partial·empty)', recv[0] === 'not_set_up' && (recv[1] === 'ok' || recv[1] === 'partial' || recv[1] === 'empty'), recv);
 
-  const n24 = sent.length;
-  await send('주민등록표 초본 떼 줘');
-  check('초본 요청 → 정부24 안내 카드, chat.step 부르지 않음', (await until('g24 card', async () => (await js<number>(`document.querySelectorAll('[data-g24]').length`)) > 0)) && sent.length === n24, sent.length - n24);
+  const g24Status: string[] = [];
+  await turn('주민등록표 초본 떼 줘', () => tools({ tool: 'cert_draft', doc: '주민등록표 초본', purpose: null }), (p) => (g24Status.push(outputs(p)[0]!.status), reply({ kind: 'did', text: '정부24 안내를 띄웠어요.' })));
+  check('초본 요청 → 대화의 cert_draft가 gov24_guide, 정부24 안내 카드', g24Status[0] === 'gov24_guide' && (await until('g24 card', async () => (await js<number>(`document.querySelectorAll('[data-g24]').length`)) > 0)), g24Status);
 
   await turn('라온상사에 세금계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처에 보낼까요?', ask: 'counterparty', unknownName: '라온상사' }));
   const unk = await js<{ text: string; name: string; bizNo: string } | null>(`(() => { const b = [...document.querySelectorAll('[data-agent-reply]')].pop(); const f = b.querySelector('[data-cp-ask]'); return f ? { text: b.querySelector('p').textContent, name: f.querySelector('[name="name"]').value, bizNo: f.querySelector('[name="bizNo"]').value } : null; })()`);
@@ -189,7 +189,7 @@ async function flow() {
     { made, left: plan.length, again: again.map((p) => ('start' in p ? p.start.text : '')) },
   );
 
-  const conts = sent.flatMap((p) => ('continue' in p ? [JSON.stringify(p.continue.outputs.map((o) => o.output))] : [])).map((j) => j.replace(/"(?:ref|callId)":"[^"]*"/g, ''));
+  const conts = sent.flatMap((p) => ('continue' in p ? [JSON.stringify(p.continue.outputs.map((o) => o.output))] : [])).map((j) => j.replace(/"(?:ref|callId|status)":(?:"[^"]*"|null)/g, ''));
   check('도구 결과에 숫자·거래처 이름이 없다', conts.length > 0 && conts.every((j) => !/\d/.test(j) && !j.includes(cp.name)), conts);
   check('대화로는 어떤 카드도 준비·발급되지 않았다', (await cards()).every((c) => c.status === 'draft' || c.status === 'discarded'), await cards());
 

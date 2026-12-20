@@ -212,7 +212,8 @@ async function finishOnboarding(): Promise<boolean> {
     (await onbReply('[data-onb=agree]', 'welcome')) &&
     (await onbReply('[data-onb=upload]', 'biz-confirm')) &&
     (await onbReply('[data-onb=confirm]', 'auth')) &&
-    (await pressOnb('[data-auth=simple]'), await onbReply('[data-onb=next-auth]', 'phone')) &&
+    (await pressOnb('[data-auth=simple]'), await onbReply('[data-onb=next-auth]', 'customers')) &&
+    (await onbReply('[data-onb=later]', 'phone')) &&
     (await onbReply('[data-onb=later]', 'first'));
   if (!ok) return false;
   await pressOnb('[data-onb=later]');
