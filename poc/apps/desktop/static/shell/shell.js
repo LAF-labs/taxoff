@@ -1449,7 +1449,7 @@ function agentTable(t) {
       h('div', { class: 'sx-agent-table-foot' }, btn('리포트에서 보기', () => openReport(t.month), 'sx-btn-quiet', { 'data-act': 'agent-report' })),
     );
   }
-  return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...agentRows(t));
+  return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...(t.table === 'vat' && !t.rows.length ? [] : agentRows(t)));
 }
 
 function startG24(doc, via, sent) {
