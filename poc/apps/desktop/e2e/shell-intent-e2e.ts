@@ -88,7 +88,7 @@ async function flow() {
 
   answer = () => ({ outcome: 'route', playbook: 'payroll.ledger', adviceMentioned: false, via: 'l0' });
   await send('이번 달 급여대장 정리해줘');
-  check('급여대장 → 곧 안내(계산·실행 없음)', await until('soon', async () => (await lastApp()).startsWith('급여대장은(는) 곧')));
+  check('급여대장 → 곧 안내(계산·실행 없음)', await until('soon', async () => (await lastApp()).startsWith('급여대장은 곧')));
 
   answer = () => ({ outcome: 'unknown', via: 'model' });
   chatAnswer = () => ({ reply: '<b>날씨</b>는 알려 드리지 못해요. 세금계산서 발급을 도와드릴 수 있어요.', kind: 'out_of_scope', suggest: ['hometax.invoice.issue'], filtered: null });

@@ -101,13 +101,12 @@ async function main() {
 
   const onbStep = () => js<string | null>(`[...document.querySelectorAll('[data-onb-step]')].pop()?.dataset.onbStep ?? null`);
   const acctScreen = () => js<string | null>(`document.querySelector('[data-acct-screen]')?.dataset.acctScreen ?? null`);
-  check('약관 동의 전에는 로그인 화면이 없다(약관이 먼저)', (await js<boolean>(`!document.querySelector('[data-acct-screen]')`)));
-  await press('[data-onb=agree]');
-  check('약관 동의 → 로그인 화면(닫기 없음, "먼저 로그인" 안내)', await until('login gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
+  check('소개 뒤 본인 확인 화면이 약관을 겸한다(이용약관·개인정보 처리방침 링크, [동의하고 본인 확인])', await until('login terms', async () => js<boolean>(`(() => { const s = document.querySelector('[data-acct-screen=pass]'); return !!s && !!s.querySelector('[data-legal=terms]') && !!s.querySelector('[data-legal=privacy]') && s.querySelector('[data-act=account-pass]')?.textContent === '동의하고 본인 확인'; })()`)));
+  check('본인 확인 화면(닫기 없음, "먼저 로그인" 안내)', await until('login gate', async () => (await acctScreen()) === 'pass' && js<boolean>(`!!document.querySelector('[data-login-gate]') && !document.querySelector('[data-act=account-close]') && document.querySelector('#app').inert`)));
   await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await sleep(100);
   check('Esc로도 닫히지 않는다', (await acctScreen()) === 'pass');
-  check('로그인 전 대화는 main이 받지 않는다(account_required)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'account_required');
+  check('로그인 전 대화는 main이 받지 않는다(동의 전이라 onboarding_terms)', (await js<string>(`window.sax.call('request.send', { text: '세금계산서 1000원 끊자', vat: null }).then(() => 'ok', (e) => String(e.message).replace(/^.*Error: /, ''))`)) === 'onboarding_terms');
   check('로그인 전 오프라인 해석 길로 가지 않았다(main.interpret 없음)', !/main\.interpret/.test(mainLog()));
 
   if (!loginMode) {
