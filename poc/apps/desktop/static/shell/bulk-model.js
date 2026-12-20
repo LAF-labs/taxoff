@@ -186,7 +186,12 @@ const valid = (y, m, d) => {
   const t = new Date(Date.UTC(y, m - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
 };
-/** 표 칸에 친 날짜: "11월 24일", "11/24", "11.24", "2026-11-24", "2026.11.24", "24일"(이번 달) */
+const nearestYear = (today, m, d) => {
+  const y = Number(today.slice(0, 4));
+  const away = (iso) => Math.abs(Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`));
+  return [y - 1, y, y + 1].flatMap((x) => valid(x, m, d) ?? []).sort((a, b) => away(a) - away(b))[0] ?? null;
+};
+/** 표 칸에 친 날짜: "11월 24일", "11/24", "11.24"(오늘에 가장 가까운 해), "2026-11-24", "2026.11.24", "24일"(이번 달) */
 export function parseDateInput(text, today) {
   const s = String(text ?? '').trim();
   if (!s) return null;
@@ -194,7 +199,7 @@ export function parseDateInput(text, today) {
   let m = /^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?$/.exec(s);
   if (m) return valid(Number(m[1]), Number(m[2]), Number(m[3]));
   m = /^(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?$/.exec(s);
-  if (m) return valid(ty, Number(m[1]), Number(m[2]));
+  if (m) return nearestYear(today, Number(m[1]), Number(m[2]));
   m = /^(\d{1,2})\s*일$/.exec(s);
   if (m) return valid(ty, Number(today.slice(5, 7)), Number(m[1]));
   return null;

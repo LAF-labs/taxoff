@@ -156,7 +156,13 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
   return neg ? -n : n;
 }
 
-/** 날짜 칸 → 'YYYY-MM-DD'. 연도가 없으면("11/24", "11월 24일") 기준일의 연도 */
+const nearestYear = (today: string, m: number, d: number): string | null => {
+  const y = Number(today.slice(0, 4));
+  const away = (iso: string) => Math.abs(Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`));
+  return [y - 1, y, y + 1].flatMap((x) => isoDate(x, m, d) ?? []).sort((a, b) => away(a) - away(b))[0] ?? null;
+};
+
+/** 날짜 칸 → 'YYYY-MM-DD'. 연도가 없으면("11/24", "11월 24일") 기준일에 가장 가까운 해다(1월에 친 "12/31"은 지난해) */
 export function parseInvoiceDate(v: Cell | undefined, today: string): string | null {
   if (v === null || v === undefined || typeof v === 'boolean') return null;
   if (typeof v === 'number') {
@@ -168,7 +174,7 @@ export function parseInvoiceDate(v: Cell | undefined, today: string): string | n
   const hit = findDates(t, { compactYmd: true })[0];
   if (hit) return hit.iso;
   const m = t.match(/^(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})\s*일?$/);
-  if (m) return isoDate(Number(today.slice(0, 4)), Number(m[1]), Number(m[2]));
+  if (m) return nearestYear(today, Number(m[1]), Number(m[2]));
   return null;
 }
 
