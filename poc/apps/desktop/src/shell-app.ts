@@ -1148,7 +1148,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     fieldSlot = s.secretField;
     syncField();
   };
-  // 은행 누리집 받기(ADR-094): 엔진이 청하면 금고 실행을 열고, 받기가 끝나면 닫는다
+  // 은행 누리집 받기(ADR-095): 엔진이 청하면 금고 실행을 열고, 받기가 끝나면 닫는다
   const bankWebRuns = new BankWebRuns({
     rpc: (m, p) => host.rpc(m, p),
     control: (m, p) => host.control(m, p),

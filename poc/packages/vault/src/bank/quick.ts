@@ -8,7 +8,7 @@ const RUN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const TARGET_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ISO = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
-/** 우리은행 기업 빠른조회(ADR-094 결정 2, 실화면 2026-12-21). 창 주소를 바로 열면 화면이 깨져 기업뱅킹 첫 화면에서 [빠른조회]를 연다. */
+/** 우리은행 기업 빠른조회(ADR-095 결정 2, 실화면 2026-12-21). 창 주소를 바로 열면 화면이 깨져 기업뱅킹 첫 화면에서 [빠른조회]를 연다. */
 export const WOORI_BIZ = {
   bank: '0020',
   main: 'https://nbi.wooribank.com/nbi/woori?withyou=bi',
@@ -147,7 +147,7 @@ export const DONE_SCRIPT = script(`const st = hook();
   const s = document.querySelector('#c055998Frm #staDt'), e = document.querySelector('#c055998Frm #edDt');
   return { ok: true, n: st.done, pending: st.pending, fresh, alerts: st.alerts.slice(), period: s && e ? [s.value, e.value] : null };`);
 
-/** 전체 줄 표(#dataTableAll, 은행 [파일저장]이 쓰는 표). 머리줄로 열을 찾는다(ADR-094 결정 8). */
+/** 전체 줄 표(#dataTableAll, 은행 [파일저장]이 쓰는 표). 머리줄로 열을 찾는다(ADR-095 결정 8). */
 export const READ_SCRIPT = script(`hook();
   const t = document.getElementById('dataTableAll');
   if (!t) return { ok: false, reason: 'table_missing' };
@@ -193,7 +193,7 @@ const days = (from: string, to: string): number => Math.round((Date.parse(`${to}
 const dotted = (iso: string) => iso.replace(/-/g, '.');
 
 /**
- * 빠른조회로 한 계좌의 거래내역을 받는다(ADR-094 결정 2·5·8). 계좌 비밀번호를 넣은 화면은 엔진이 읽지 못하므로(오염 상태) 화면 걷기와 표 읽기를 모두 금고가 한다.
+ * 빠른조회로 한 계좌의 거래내역을 받는다(ADR-095 결정 2·5·8). 계좌 비밀번호를 넣은 화면은 엔진이 읽지 못하므로(오염 상태) 화면 걷기와 표 읽기를 모두 금고가 한다.
  * 은행이 비밀번호를 받아들이면 기억하고, 틀렸다고 하면 지운다. 같은 비밀번호로 다시 넣지 않는다.
  */
 export class BankQuickReader {

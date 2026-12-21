@@ -35,7 +35,7 @@
 
 ## 결과
 
-- 은행 연결 화면과 대화 카드는 별도 스레드가 맡는다(ADR-095). 엔진 호출(main 전용): `bankWeb.methods {bank}` → `{quick, login}`, `bankWeb.connect {bank, account}`(같은 번호 계좌가 있으면 그것을 잇고 첫 받기 시작), `bankWeb.register`(빠른조회 등록, 아직 없음), `bankWeb.runReady`. 새 실패 코드: `source.pw_wrong`, `source.pw_locked`, `source.needs_register`(연결 오류), `source.site_changed`, `source.too_many_rows`, `source.needs_run`.
+- 은행 연결 화면과 대화 카드는 별도 스레드가 맡는다. 엔진 호출(main 전용): `bankWeb.methods {bank}` → `{quick, login}`, `bankWeb.connect {bank, account}`(같은 번호 계좌가 있으면 그것을 잇고 첫 받기 시작), `bankWeb.register`(빠른조회 등록, 아직 없음), `bankWeb.runReady`. 새 실패 코드: `source.pw_wrong`, `source.pw_locked`, `source.needs_register`(연결 오류), `source.site_changed`, `source.too_many_rows`, `source.needs_run`.
 - 남은 일: 잠긴 동안 받기(결정 7의 금고 칸, 지금은 앱이 열려 있을 때만 하루 한 번), 빠른조회 등록, 다른 은행, CODEF 코드 지우기.
 
 - 은행마다 패키지(빠른조회, 인증서 로그인)가 생기고, 실은행 확인은 맥에서 사장님 계좌로 한다.

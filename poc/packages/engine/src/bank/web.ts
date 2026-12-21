@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
 
-/** 은행 누리집 원천(ADR-094). 빠른조회 화면 걷기와 표 읽기는 금고 고정 스크립트(bank.quickStatement)가 한다. */
+/** 은행 누리집 원천(ADR-095). 빠른조회 화면 걷기와 표 읽기는 금고 고정 스크립트(bank.quickStatement)가 한다. */
 export const BANK_WEB_PROVIDER = 'bank_web';
 /** [새로고침]은 마지막으로 받은 지 이만큼 지나야 다시 받는다(대표 결정 2026-12-21) */
 export const BANK_WEB_MIN_GAP_MS = 5 * 60_000;
@@ -19,7 +19,7 @@ export function bankWebCode(bank: string): string | null {
   return Object.entries(BANK_WEB_BANKS).find(([, v]) => v.name === b || v.name.replace(/은행$/, '') === b)?.[0] ?? null;
 }
 
-/** 계좌 비밀번호를 금고에 두는 칸(ADR-094 결정 5). 계좌번호 해시라 같은 계좌를 지웠다 다시 넣어도 같은 칸이다. */
+/** 계좌 비밀번호를 금고에 두는 칸(ADR-095 결정 5). 계좌번호 해시라 같은 계좌를 지웠다 다시 넣어도 같은 칸이다. */
 export function bankAccountScope(code: string, number: string): string {
   return `business-b${code}-${createHash('sha256').update(`${code}|${number}`).digest('hex').slice(0, 16)}`;
 }
@@ -131,7 +131,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
   };
 }
 
-/** main 전용 호출(ADR-094 결과). bankWeb.runReady는 main이 bankWeb {phase: 'run_needed'} 알림에 금고 실행을 열어 답하는 것이다 */
+/** main 전용 호출(ADR-095 결과). bankWeb.runReady는 main이 bankWeb {phase: 'run_needed'} 알림에 금고 실행을 열어 답하는 것이다 */
 export const BANK_WEB_COMMANDS = ['bankWeb.methods', 'bankWeb.connect', 'bankWeb.register', 'bankWeb.runReady'] as const;
 
 /** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. 빠른조회 등록(아이디 로그인)은 아직 없다 */

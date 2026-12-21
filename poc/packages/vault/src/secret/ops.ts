@@ -599,7 +599,7 @@ export class SecretOps {
   }
 
   /**
-   * 은행 빠른조회의 계좌 비밀번호 칸(ADR-094 결정 5). 금고 고정 스크립트(BankQuickReader)가 부른다.
+   * 은행 빠른조회의 계좌 비밀번호 칸(ADR-095 결정 5). 금고 고정 스크립트(BankQuickReader)가 부른다.
    * 기억값이 있으면 넣고, 없으면 사람이 연 실행에서만 앱 입력 창으로 물어 넣는다. 잠금 풀기 실행은 기억값만 쓴다.
    */
   async bankSecret(req: { runId: string; targetId: string; selector: string; scope: SlotScope; waitMs: number; storedOnly?: boolean }): Promise<{ ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'denied' | 'not_found' }> {
