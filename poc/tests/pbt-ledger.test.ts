@@ -85,18 +85,20 @@ describe('속성: 장부에 넣은 홈택스 자료와 통장 거래', () => {
     );
   });
 
-  it('통장 파일과 자동 연결이 같은 거래를 주면 한쪽이 잔액을 몰라도 한 번만 넣고, 같은 날 같은 금액 두 건은 두 건으로 둔다(#62)', async () => {
+  it('통장 파일과 자동 연결(또는 공급자가 바뀐 자동 연결)이 같은 거래를 주면 한쪽이 잔액을 몰라도 한 번만 넣고, 같은 날 같은 금액 두 건은 두 건으로 둔다(#62)', async () => {
     const txn = fc.record({ day: fc.constantFrom('2026-11-02', '2026-11-03'), direction: fc.constantFrom<'in' | 'out'>('in', 'out'), amount: fc.constantFrom(10_000, 55_000) });
     await fc.assert(
-      fc.asyncProperty(fc.array(txn, { minLength: 1, maxLength: 8 }), fc.boolean(), fc.boolean(), fc.boolean(), async (xs, fileFirst, fileHasBalance, autoHasBalance) =>
+      fc.asyncProperty(fc.array(txn, { minLength: 1, maxLength: 8 }), fc.boolean(), fc.boolean(), fc.boolean(), fc.boolean(), async (xs, fileFirst, fileHasBalance, autoHasBalance, providerChanged) =>
         withDb((db, profileId) => {
           const repo = new BankRepo(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)));
           const at = now.toISOString();
           const accountId = repo.addAccount({ profileId, bank: '국민', number: '123-45-678901' }, at).id;
           const rows = (source: 'file' | 'auto') =>
             xs.map((x, i) => ({ rowKey: `${source}-${i}`, occurredAt: `${x.day} 09:${String(i).padStart(2, '0')}`, day: x.day, direction: x.direction, amount: x.amount, balance: (source === 'file' ? fileHasBalance : autoHasBalance) ? 1_000_000 + i : null, payer: null, memo: null }));
-          for (const source of fileFirst ? (['file', 'auto'] as const) : (['auto', 'file'] as const)) {
-            repo.importTxns({ profileId, accountId, source, documentId: null, format: null, rows: rows(source), period: { from: '2026-11-01', to: '2026-11-15' } }, at);
+          const first = providerChanged ? { source: 'auto' as const, provider: 'codef' } : { source: 'file' as const, provider: null };
+          const second = { source: 'auto' as const, provider: 'bank_web' };
+          for (const { source, provider } of fileFirst ? [first, second] : [second, first]) {
+            repo.importTxns({ profileId, accountId, source, provider, documentId: null, format: null, rows: rows(source === 'auto' && provider === 'codef' ? 'file' : source), period: { from: '2026-11-01', to: '2026-11-15' } }, at);
           }
           assert.equal(repo.txns(profileId).length, xs.length);
         }),

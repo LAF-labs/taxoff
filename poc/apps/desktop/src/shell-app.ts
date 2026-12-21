@@ -86,6 +86,7 @@ import { APPROVE_CAPS, phoneSession, SESSION_CAPS } from './phone-session.ts';
 import { DocPush } from './doc-push.ts';
 import { LockHost, type UnlockCloud } from './lock-host.ts';
 import { ReportSync, type ReportSimpleIdentity } from './report-sync.ts';
+import { BankWebRuns } from './bank-web.ts';
 import { BizFind } from './biz-find.ts';
 import { DeviceManager, type DeviceView } from './remote-devices.ts';
 import { phoneReceiver } from './phone-receive.ts';
@@ -795,7 +796,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     bar.close(reason, reqId);
   });
 
-  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId));
+  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId));
   let runChromePid = 0;
   const appToFront = () => {
     if (win.isDestroyed()) return;
@@ -1193,6 +1194,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     syncField();
   };
   host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
+  // 은행 누리집 받기(ADR-095): 엔진이 청하면 금고 실행을 열고, 받기가 끝나면 닫는다
+  const bankWebRuns = new BankWebRuns({
+    rpc: (m, p) => host.rpc(m, p),
+    control: (m, p) => host.control(m, p),
+    busy: () => runs.anyActive() || !!warm || !!reverifying || !!reportSync?.running,
+    ended: (runId) => {
+      if (secrets.open?.runId === runId) closeSecret();
+    },
+    log: (n, d) => log.event(n, d),
+  });
+  host.on('bankWeb', (data: unknown) => void bankWebRuns.onEvent(data));
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
     if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown; ok?: unknown });
@@ -2651,7 +2663,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (setupBlocked()) return 'setup';
       return fixture ? 'not_ready' : 'simple_auth';
     },
-    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
+    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked || bankWebRuns.running,
     live: async () => !fixture && !!eb && (await eb.keepSession().catch(() => 'error')) === 'extended',
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
     remember: (value) => host.rpc('simpleAuth.save', { value }),
