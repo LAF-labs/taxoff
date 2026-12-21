@@ -333,3 +333,12 @@ html:has(> body.home) { scroll-snap-type: y mandatory; }
 .tbl th { font-weight: 600; color: var(--ink-3); white-space: nowrap; }
 .tbl td:first-child { font-weight: 600; min-width: 7em; }
 .tbl-wide td { min-width: 9em; }
+.foot .biz { flex-basis: 100%; font-size: 12px; line-height: 1.7; color: var(--ink-4); }
+.plan { margin: 32px 0 56px; padding: 28px; border-radius: 16px; background: var(--card); max-width: 480px; }
+.plan h2 { font-size: 17px; font-weight: 700; }
+.plan .price { margin-top: 8px; font-size: 36px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.plan .price small { font-size: 16px; font-weight: 600; color: var(--ink-3); margin-left: 4px; }
+.plan ul { margin-top: 20px; display: grid; gap: 10px; font-size: 15px; color: var(--ink-2); }
+.plan li::before { content: "✓"; color: var(--ink-3); font-weight: 700; margin-right: 10px; }
+.plan .dl { margin-top: 24px; }
+.lead-note { margin-bottom: 64px; font-size: 14px; color: var(--ink-3); }
