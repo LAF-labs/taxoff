@@ -55,7 +55,7 @@ export type SecretKind = (typeof SECRET_KINDS)[number];
 export const STORABLE_KINDS = ['portal_password', 'cert_password', 'bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
 
 /**
- * 은행 누리집 비밀번호(ADR-094 결정 5). 계좌 비밀번호는 계좌마다, 인터넷뱅킹 비밀번호는 은행마다 하나다.
+ * 은행 누리집 비밀번호(ADR-095 결정 5). 계좌 비밀번호는 계좌마다, 인터넷뱅킹 비밀번호는 은행마다 하나다.
  * 처음엔 1회용 입력 창으로 받고, 은행이 받아들이면(typist.authOk) 기억한다. 틀리면(typist.authFailed) 지운다: 은행은 몇 번 틀리면 잠근다.
  */
 export const BANK_KINDS = ['bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];

@@ -429,7 +429,7 @@ export class SecretOps {
   }
 
   /**
-   * 사람 비밀 칸(인증서 창 비밀번호). secret을 주면 은행 비밀번호 칸이다(ADR-094 결정 5): 그 종류·범위의 기억값을 넣고, 없으면 앱 입력 창으로 묻는다.
+   * 사람 비밀 칸(인증서 창 비밀번호). secret을 주면 은행 비밀번호 칸이다(ADR-095 결정 5): 그 종류·범위의 기억값을 넣고, 없으면 앱 입력 창으로 묻는다.
    * 범위의 프로필은 이 실행의 프로필이어야 한다.
    */
   async openForHuman(req: { runId: string; targetId: string; frame: string; element: string; secret?: { kind: string; scope: string } }): Promise<{ ok: boolean; auto?: boolean; reason?: 'secret_window_refused' | 'origin_not_allowed' | 'not_found' | 'denied' }> {

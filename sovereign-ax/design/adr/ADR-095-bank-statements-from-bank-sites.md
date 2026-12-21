@@ -1,4 +1,4 @@
-# ADR-094. 통장 내역은 앱이 은행 누리집에서 직접 받는다(CODEF를 쓰지 않는다)
+# ADR-095. 통장 내역은 앱이 은행 누리집에서 직접 받는다(CODEF를 쓰지 않는다)
 
 > 상태: 채택(대표 결정 2026-12-21) · ADR-044를 대신한다
 > 관련: [ADR-044](ADR-044-bank-auto-link-codef-opt-in.md), [ADR-068](ADR-068-monthly-finance-report.md) 결정 6, [ADR-020](ADR-020-design-review-issuance-auth-approval.md), [ADR-086](ADR-086-in-app-browser-separate-session.md)
