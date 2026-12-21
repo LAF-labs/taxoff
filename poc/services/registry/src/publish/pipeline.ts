@@ -300,7 +300,7 @@ const sourceFiles = (s: Source): PackageFiles => ({ manifest: s.manifest, playbo
 const CERT_PREFIX = 'hometax.cert.';
 const CERT_LOOKUP = 'hometax.cert.issued_list';
 
-/** 녹화 하나를 지금 패키지로 재생한 결과(scripts/replay-recordings.ts --json 한 줄, ADR-097). */
+/** 녹화 하나를 지금 패키지로 재생한 결과(scripts/replay-recordings.ts --json 한 줄, ADR-099). */
 export interface RecordingCheck {
   file: string;
   flow: string;
@@ -320,7 +320,7 @@ export interface RecordingCheck {
 export type ReplayGate = (o: { packagesDir: string; only: readonly string[] | null }) => Promise<RecordingCheck[]>;
 
 /**
- * 바뀐 홈택스 증명 패키지(hometax.cert.*)의 녹화를 지금 패키지로 재생하고, 하나라도 어긋나면 서명 전에 멈춘다(ADR-097).
+ * 바뀐 홈택스 증명 패키지(hometax.cert.*)의 녹화를 지금 패키지로 재생하고, 하나라도 어긋나면 서명 전에 멈춘다(ADR-099).
  * 발급 목록 조회 패키지가 바뀌면 모든 증명 녹화를 재생한다. 녹화가 없는 패키지는 실홈택스 통과 기록 관문만 지난다.
  */
 async function requireReplay(srcs: Source[], replay: ReplayGate): Promise<RecordingCheck[]> {

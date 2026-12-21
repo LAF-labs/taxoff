@@ -36,7 +36,7 @@ export function readRealPasses(dir: string): RealPasses {
 
 const REPLAY_SCRIPT = path.resolve(import.meta.dirname, '../../../../scripts/replay-recordings.ts');
 
-/** 맥의 녹화 폴더(SAX_RECORDINGS, 없으면 ~/sax-publish/recordings/hometax)로 scripts/replay-recordings.ts를 돌린다(ADR-097). */
+/** 맥의 녹화 폴더(SAX_RECORDINGS, 없으면 ~/sax-publish/recordings/hometax)로 scripts/replay-recordings.ts를 돌린다(ADR-099). */
 export const scriptReplay = (env: NodeJS.ProcessEnv): ReplayGate => (o) =>
   new Promise((resolve, reject) => {
     const args = ['--conditions=development', REPLAY_SCRIPT, '--json', '--packages', o.packagesDir, ...(o.only ?? []).flatMap((id) => ['--only', id])];

@@ -53,7 +53,7 @@ export const certIdsIn = (dir: string): string[] =>
   fs.readdirSync(dir).filter((d) => d.startsWith('hometax.cert.') && fs.existsSync(path.join(dir, d, 'manifest.json')) && readPackage(dir, d).manifest.kind === 'playbook').sort();
 
 
-/** 녹화 재생용(ADR-097): 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
+/** 녹화 재생용(ADR-099): 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
 export function replayCertFiles(productId: string, origin: string, dir = PLAYBOOKS_DIR): PackageFiles {
   const host = new URL(origin).hostname;
   const f = JSON.parse(JSON.stringify(readPackage(dir, productId)).replace(/https:\/\/(?:[a-z0-9-]+\.)*hometax\.go\.kr/g, origin).replaceAll('"hometax.', '"fixture.')) as PackageFiles;

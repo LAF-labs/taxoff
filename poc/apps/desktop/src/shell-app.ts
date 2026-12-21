@@ -100,7 +100,7 @@ import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './repor
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
-const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.pages', '.numbers', '.key']);
+const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.heif', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.odp', '.pages', '.numbers', '.key', '.zip', '.eml', '.md']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
 const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
@@ -121,7 +121,7 @@ export function registerShellSchemes(): void {
 const DOC_CODES = new Set([
   'bad_request', 'busy', 'profile_required', 'not_pdf', 'input_size', 'read_failed', 'invalid_pdf', 'timeout', 'memory_limit', 'session_failed', 'renderer_gone',
   'pick_expired', 'password_too_long', 'schema', 'issued_in_future', 'invalid_issued_on',
-  'not_found', 'invalid_doc_type', 'file_missing', 'open_failed', 'seen_required', 'stale',
+  'not_found', 'invalid_doc_type', 'file_missing', 'open_failed', 'open_blocked', 'seen_required', 'stale',
   'worker_failed', 'parse_failed', 'render_failed', 'ocr_failed', 'bad_extract',
   'gesture_required', 'throttled', 'pick_password_tries',
 ]);
@@ -2846,7 +2846,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
         if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
-        log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
+        log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
         type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
@@ -3124,12 +3124,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { via: 'share' };
     },
     'docs.import': docsCall(async (p) => {
-      if (p.pick !== true && typeof p.pickId !== 'string') throw new Error('bad_request');
+      if (p.pick !== true && typeof p.pickId !== 'string' && !p.file) throw new Error('bad_request');
       if (typeof p.pickId !== 'string') needGesture(3_000);
       if (importing) throw new Error('busy');
       importing = true;
       try {
-        const r = await docs.importPdf({ pickId: p.pickId, password: p.password });
+        const r = await docs.importPdf({ pickId: p.pickId, password: p.password, file: p.file });
         if (r?.status === 'imported') void docPush.refresh();
         return r;
       } finally {
@@ -3147,11 +3147,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       void docPush.refresh();
       return d;
     }),
+    'docs.rename': docsCall(async (p) => {
+      const d = await docs.rename(String(p.id), String(p.name), String(p.seen));
+      void docPush.refresh();
+      return d;
+    }),
     'docs.open': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
       const d = await docBytes(String(p.id));
-      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_failed');
+      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_blocked');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
       return {};
     }),

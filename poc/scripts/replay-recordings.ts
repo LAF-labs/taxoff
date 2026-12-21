@@ -7,7 +7,7 @@ export const RECORDINGS_DIR = path.join(os.homedir(), 'sax-publish', 'recordings
 
 const HELP = `node --conditions=development scripts/replay-recordings.ts [--recordings <폴더>] [--packages <폴더>] [--only <패키지 id>]... [--json]
 
-실홈택스 녹화(비공개 저장소 LAF-labs/taxoff-recordings의 hometax/)를 지금 패키지로 재생한다(ADR-097).
+실홈택스 녹화(비공개 저장소 LAF-labs/taxoff-recordings의 hometax/)를 지금 패키지로 재생한다(ADR-099).
 녹화에 없는 단추·순서·이동·창·요청, 녹화에서 누른 단추를 안 누름, 녹화와 다른 끝, 남은 개인 값이 하나라도 있으면 1로 끝난다.
 게시 CLI(dry-run·prepare)가 바뀐 증명 패키지마다 이것을 돌리고, 하나라도 어긋나면 게시하지 않는다.
 
