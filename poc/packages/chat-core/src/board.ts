@@ -1,4 +1,4 @@
-import { certDocByCode, type CertCode } from './cert-docs.ts';
+import { certDocByCode, PORTAL_NAME, type CertCode } from './cert-docs.ts';
 import { koDate } from './fill.ts';
 
 export const INBOX_KINDS = ['invoice', 'doc', 'recv', 'deposit', 'bank'] as const;
@@ -60,6 +60,14 @@ export interface BoardInbox {
   more: boolean;
 }
 
+export const TAB_SITES = ['hometax', 'gov24', 'wetax'] as const;
+export type TabSite = (typeof TAB_SITES)[number];
+export const TAB_SITE_LABEL: Record<TabSite, string> = { ...PORTAL_NAME, wetax: '위택스' };
+export interface BoardTabs {
+  front: TabSite | null;
+  behind: TabSite[];
+}
+
 export interface ChatBoard {
   payroll: boolean | null;
   running: BoardRun[];
@@ -70,6 +78,7 @@ export interface ChatBoard {
   links: BoardLinks;
   done: BoardDone[];
   doneMore: boolean;
+  tabs: BoardTabs;
 }
 
 export const BOARD_RUNNING_MAX = 6;
@@ -106,6 +115,9 @@ export function validBoard(b: unknown): b is ChatBoard {
   if (inbox && inbox !== 'empty' && (!list(inbox.again, BOARD_AGAIN_MAX, isId) || !list(inbox.docs, BOARD_DOCS_MAX, (d) => typeof d === 'string' && !!certDocByCode(d)) || typeof inbox.more !== 'boolean')) return false;
   const links = x.links as Record<string, unknown> | null;
   if (!links || !isBoolOrNull(links.bank) || typeof links.issue !== 'boolean' || typeof links.phone !== 'boolean') return false;
+  const tabs = x.tabs as Record<string, unknown> | null;
+  const isSite = (t: unknown) => (TAB_SITES as readonly unknown[]).includes(t);
+  if (!tabs || !(tabs.front === null || isSite(tabs.front)) || !list(tabs.behind, TAB_SITES.length, (t) => isSite(t) && t !== tabs.front)) return false;
   const done = x.done;
   if (!Array.isArray(done) || done.length > BOARD_DONE_MAX) return false;
   return (done as Array<Record<string, unknown>>).every((d) => (d?.kind === 'cert' ? typeof d.doc === 'string' && !!certDocByCode(d.doc) : d?.kind === 'invoice' && isId(d.counterpartyId)));

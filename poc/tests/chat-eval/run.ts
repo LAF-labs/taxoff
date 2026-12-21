@@ -294,7 +294,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
-        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], redo: redo.map((x, i) => ({ id: `redo-${i}`, kind: 'invoice' as const, counterpartyId: env.cpIds.get(x.cp)! })), inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], redo: redo.map((x, i) => ({ id: `redo-${i}`, kind: 'invoice' as const, counterpartyId: env.cpIds.get(x.cp)! })), inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX, tabs: c.board?.tabs ?? { front: null, behind: [] } };
       },
       stopTasks: async () => 'task_finishing',
       reportSync: async () => 'started',

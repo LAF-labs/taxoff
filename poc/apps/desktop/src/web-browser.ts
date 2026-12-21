@@ -1,15 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { session, WebContentsView, type BaseWindow, type Rectangle, type Session, type WebContents } from 'electron';
 import type { EventLog } from '@sax/platform';
-import type { OpenSite } from '@sax/chat-core';
 import { assertWebPrefs, confineNavigation, hardenSession, NAV_EXEMPT_SESSIONS } from './harden.ts';
 import { chromeLikeUserAgent } from './embedded-browser.ts';
+import { SEARCH_URL } from './web-sites.ts';
 
 export const WEB_PARTITION = 'sax-web';
-export const SEARCH_URL = 'https://search.naver.com/search.naver?query=';
-/** 대화의 open_site가 여는 첫 화면 */
-export const SITE_URL: Record<Exclude<OpenSite, 'search'>, string> = { hometax: 'https://hometax.go.kr/', gov24: 'https://www.gov.kr/', wetax: 'https://www.wetax.go.kr/' };
-export const siteUrl = (site: OpenSite, query: string): string | null => (site === 'search' ? (query.trim() ? SEARCH_URL + encodeURIComponent(query.trim()) : null) : SITE_URL[site]);
 const PAGE_SCHEME = /^(https?|about|blob|data):/i;
 const POPUP_GESTURE_MS = 1_000;
 

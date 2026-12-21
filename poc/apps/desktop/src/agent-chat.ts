@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { chatDayOf } from '@sax/redaction';
@@ -33,6 +33,7 @@ export interface BoardFacts {
   links: BoardLinks;
   done: BoardDone[];
   doneMore: boolean;
+  tabs: BoardTabs;
 }
 /** count는 알림함 종류별 줄 수, again은 지난달처럼 발급할 거래처, docs는 발급 30일 지난 증명서, more는 again·docs에 다 싣지 못한 줄이 있다는 뜻 */
 export interface InboxFacts {
@@ -388,7 +389,7 @@ export class AgentChat {
       s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox.count });
       inbox = { ref, kinds, again: facts.inbox.again, docs: facts.inbox.docs, more: facts.inbox.more };
     } else if (facts.inbox) inbox = 'empty';
-    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
+    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore, tabs: facts.tabs };
   }
 
   private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {

@@ -2,7 +2,7 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
@@ -81,6 +81,7 @@ export interface MainBoardFacts {
   inbox: { count: Record<InboxKind, number>; again: string[]; docs: CertCode[] } | null;
   bank: boolean | null;
   phone: boolean;
+  tabs: BoardTabs;
   certsToday: CertCode[];
 }
 
@@ -194,7 +195,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? true : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
     .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
-  const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, certsToday: [] };
+  const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
   const done: BoardDone[] = [...issuedToday.map((r): BoardDone => ({ kind: 'invoice', counterpartyId: r.counterpartyId! })), ...facts.certsToday.map((doc): BoardDone => ({ kind: 'cert', doc }))];
@@ -208,6 +209,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
     done: done.slice(-BOARD_DONE_MAX),
     doneMore: done.length > BOARD_DONE_MAX,
+    tabs: facts.tabs,
   };
 }
 

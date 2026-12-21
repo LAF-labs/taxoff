@@ -53,7 +53,8 @@ import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, ove
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
-import { WebBrowser, siteUrl, type WebNav } from './web-browser.ts';
+import { WebBrowser, type WebNav } from './web-browser.ts';
+import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
@@ -1778,6 +1779,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           : null,
         bank: accounts,
         phone: pairedPhones() > 0,
+        tabs: boardTabs(web.state().tabs, web.state().active),
         certsToday: boardDocs.flatMap((d) => {
           const code = d.kind === '증명서' && d.issuedOn === today ? certDocOf(d.name)?.code : undefined;
           return code ? [code] : [];

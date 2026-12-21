@@ -1,6 +1,6 @@
 
 import { OFFICIAL_ORGS } from './contacts.ts';
-import { INBOX_KINDS } from './board.ts';
+import { INBOX_KINDS, TAB_SITES } from './board.ts';
 import { OPEN_SCREENS, PHONE_SCREENS } from './features.ts';
 
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -45,7 +45,7 @@ export const SETTING_VALUES = ['separate', 'included', 'on', 'off'] as const;
 export type SettingValue = (typeof SETTING_VALUES)[number];
 /** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 /** open_site가 [브라우저]에 여는 곳. search는 query 칸을 네이버에서 찾는다 */
-export const OPEN_SITES = ['hometax', 'gov24', 'wetax', 'search'] as const;
+export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
 export type OpenSite = (typeof OPEN_SITES)[number];
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
 export type MemoryLayer = (typeof MEMORY_LAYERS)[number];

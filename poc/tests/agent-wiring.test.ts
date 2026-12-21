@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import { agentPorts, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
+import { boardTabs } from '../apps/desktop/src/web-sites.ts';
 import type { OutsideSale } from '@sax/engine';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'status:01', checkedOn: '2026-11-01', lastIssuedOn: null };
@@ -149,7 +150,7 @@ describe('agentPorts 상황판', () => {
         cashFlow: async () => null,
         vat: async () => { throw new Error('unused'); },
         outsideSales: async () => ({ rows: [], complete: true }),
-        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, certsToday: ['H-30'] }),
+        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, tabs: { front: 'hometax', behind: ['gov24'] }, certsToday: ['H-30'] }),
         now: () => Date.parse('2026-11-12T03:00:00Z'),
       });
     const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
@@ -168,6 +169,7 @@ describe('agentPorts 상황판', () => {
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
       doneMore: false,
+      tabs: { front: 'hometax', behind: ['gov24'] },
     });
     const many = await ports(Array.from({ length: 8 }, (_, i) => run({ id: `run-${i}`, status: 'issuing' })), [today, today, today]).board!();
     assert.equal(many.running.length, 6);
@@ -208,7 +210,7 @@ describe('agentPorts 상황판', () => {
         invoices: async () => { throw new Error('unused'); },
         cashFlow: async () => null,
         vat: async () => { throw new Error('unused'); },
-        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, certsToday: ['H-30'] }),
+        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, tabs: { front: 'hometax', behind: ['gov24'] }, certsToday: ['H-30'] }),
         now: () => Date.parse('2026-11-12T03:00:00Z'),
       });
     const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
@@ -227,11 +229,22 @@ describe('agentPorts 상황판', () => {
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
       doneMore: false,
+      tabs: { front: 'hometax', behind: ['gov24'] },
     });
     const many = await ports(Array.from({ length: 8 }, (_, i) => run({ id: `run-${i}`, status: 'issuing' })), [today, today, today]).board!();
     assert.equal(many.running.length, 6);
     assert.equal(many.runningMore, true);
     assert.deepEqual([many.done.length, many.doneMore], [3, true]);
+  });
+});
+
+describe('상황판 열린 탭', () => {
+  it('[브라우저] 탭 중 아는 누리집만 앞 탭과 나머지로 한 번씩 싣고, 이름만 비슷한 주소는 뺀다', () => {
+    const tab = (id: string, url: string) => ({ id, url });
+    const tabs = [tab('a', 'https://www.naver.com/'), tab('b', 'https://teht.hometax.go.kr/websquare/'), tab('c', 'https://www.gov.kr/mw/'), tab('d', 'https://hometax.go.kr/'), tab('e', 'https://hometax.go.kr.example.com/'), tab('f', 'https://notgov.kr/'), tab('g', 'about:blank')];
+    assert.deepEqual(boardTabs(tabs, 'c'), { front: 'gov24', behind: ['hometax'] });
+    assert.deepEqual(boardTabs(tabs, 'a'), { front: null, behind: ['hometax', 'gov24'] });
+    assert.deepEqual(boardTabs([tab('a', 'https://www.wetax.go.kr/main')], 'gone'), { front: null, behind: ['wetax'] });
   });
 });
 

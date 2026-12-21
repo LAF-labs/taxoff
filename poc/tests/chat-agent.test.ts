@@ -825,7 +825,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {
     const a = agent();
-    const board = (inbox: object): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], redo: [], inbox: { ref: 'r900', kinds: ['invoice', 'doc', 'recv'], again: [cpId['A상사']!, cpId['B상사']!], docs: ['H-04'], more: true, ...inbox } as ChatBoard['inbox'], links: { bank: true, issue: true, phone: false }, done: [], doneMore: false });
+    const board = (inbox: object): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], redo: [], inbox: { ref: 'r900', kinds: ['invoice', 'doc', 'recv'], again: [cpId['A상사']!, cpId['B상사']!], docs: ['H-04'], more: true, ...inbox } as ChatBoard['inbox'], links: { bank: true, issue: true, phone: false }, done: [], doneMore: false, tabs: { front: null, behind: [] } });
     let line = '';
     script((b) => {
       line = userText(b).split('\n').find((l) => l.startsWith('알림함 = '))!;
@@ -846,7 +846,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
 
   it('다시 하기: "다시 할 수 있는 일:" 줄의 작업 번호를 실행 id로 넘기고, 없는 번호와 뒤에서 하는 일은 넘기지 않는다', async () => {
     const a = agent();
-    const board: ChatBoard = { payroll: false, running: [], runningMore: false, background: ['report'], redo: [{ id: 'run-9', kind: 'invoice', counterpartyId: cpId['A상사']! }, { id: 'run-10', kind: 'cert', doc: 'H-04' }], inbox: 'empty', links: { bank: true, issue: true, phone: false }, done: [], doneMore: false };
+    const board: ChatBoard = { payroll: false, running: [], runningMore: false, background: ['report'], redo: [{ id: 'run-9', kind: 'invoice', counterpartyId: cpId['A상사']! }, { id: 'run-10', kind: 'cert', doc: 'H-04' }], inbox: 'empty', links: { bank: true, issue: true, phone: false }, done: [], doneMore: false, tabs: { front: null, behind: [] } };
     const step = async (task: (line: string) => string) => {
       let line = '';
       script((b) => {
@@ -866,6 +866,23 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
       script((b) => fc('task_retry', { task: task(userText(b)) }), (b) => (assert.equal(outputs(b).at(-1)!.status, status), reply({ kind: 'answer', text: '다시 할 수 없어요.' })));
       const r = await a.step({ start: { text: '다시 해', frame: { cards: [] }, profileId, board } });
       assert.equal(r.kind, 'reply', status);
+    }
+  });
+
+  it('열린 탭: [브라우저]의 아는 누리집이 있을 때만 앞 탭부터 한 줄로 오고, 틀린 탭 값은 받지 않는다', async () => {
+    const a = agent();
+    const board = (tabs: ChatBoard['tabs']): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], redo: [], inbox: 'empty', links: { bank: true, issue: true, phone: false }, done: [], doneMore: false, tabs });
+    const lineOf = async (tabs: ChatBoard['tabs']) => {
+      let line: string | undefined;
+      script((b) => ((line = userText(b).split('\n').find((l) => l.startsWith('열린 탭'))), reply({ kind: 'ask', text: '무엇을 이어서 할까요?' })));
+      await a.step({ start: { text: '이어서 해 줘', frame: { cards: [] }, profileId, board: board(tabs) } });
+      return line;
+    };
+    assert.equal(await lineOf({ front: 'gov24', behind: ['hometax', 'wetax'] }), '열린 탭: 정부24(앞 탭), 홈택스, 위택스');
+    assert.equal(await lineOf({ front: null, behind: ['hometax'] }), '열린 탭: 홈택스');
+    assert.equal(await lineOf({ front: null, behind: [] }), undefined);
+    for (const tabs of [{ front: 'hometax', behind: ['hometax'] }, { front: 'naver', behind: [] }, { front: null, behind: ['gov24', 'gov24'] }]) {
+      await code(a.step({ start: { text: '이어서 해 줘', frame: { cards: [] }, profileId, board: board(tabs as ChatBoard['tabs']) } }), 'chat.bad_tool_output');
     }
   });
 
