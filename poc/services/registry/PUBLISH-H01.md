@@ -125,6 +125,7 @@ node --conditions=development services/registry/src/ceremony/cli.ts sign --kind 
 | 9–10 | `policy-1`·`policy-2` | status `docs/status.json` | 2번 |
 
 - 명령마다 Touch ID 창이 뜬다. **창의 확인 코드가 명령의 `--confirm` 값과 같은지 보고** 누른다(CEREMONY.md §1 "남는 위험").
+- 한 번에: `node --conditions=development services/registry/src/ceremony/cli.ts sign-batch --from <prepare 화면을 저장한 파일>`이 그 줄을 모두 Touch ID 한 번으로 서명한다(창의 묶음 코드가 터미널 줄과 같은지 본다). 5단계 인덱스도 assemble 화면 파일로 같다. `scripts/h01-republish.mjs`는 이 길을 쓴다.
 - 화면에 `서명 기록 package-1 → …`이 나온다.
 - 순서를 바꿔도 결과는 같다. 같은 명령을 두 번 돌리면 `EEXIST`로 멈춘다. 이미 된 것이니 다음 줄로 간다.
 

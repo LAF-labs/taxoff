@@ -140,6 +140,34 @@ do {
     let sig = try k.signature(for: msg)
     guard k.publicKey.isValidSignature(sig, for: msg) else { fail("ceremony.signature_invalid") }
     out("{\"keyId\":\"\(args[1])\",\"sig\":\"\(b64(sig))\"}")
+  case "sign-batch":
+    // stdin: [{"keyId","msg"(base64)}] JSON. 인증 한 번(LAContext 하나)으로 모두 서명한다. Touch ID 창의 묶음 코드는 여기서 다시 셈한다:
+    // 줄마다 "keyId sha256(msg) hex"를 \n으로 이은 바이트의 sha256 앞 32자(content.ts batchCode). 인자로 받은 코드와 다르면 서명하지 않는다.
+    struct Item: Decodable { let keyId: String; let msg: String }
+    guard args.count == 2, let items = try? JSONDecoder().decode([Item].self, from: Data(readStdin().utf8)), !items.isEmpty, items.count <= 128 else { fail("ceremony.usage") }
+    var msgs: [Data] = []
+    for i in items {
+      guard validKeyId(i.keyId), kcGet("key/\(i.keyId)") != nil else { fail("ceremony.key_missing") }
+      guard let m = Data(base64Encoded: i.msg), !m.isEmpty, m.count <= 512 * 1024 else { fail("ceremony.message_size") }
+      msgs.append(m)
+    }
+    let hex = { (d: Data) in d.map { String(format: "%02x", $0) }.joined() }
+    let lines = zip(items, msgs).map { "\($0.keyId) \(hex(Data(SHA256.hash(data: $1))))" }.joined(separator: "\n")
+    let h = Array(hex(Data(SHA256.hash(data: Data(lines.utf8)))).prefix(32))
+    let code = stride(from: 0, to: 32, by: 4).map { String(h[$0..<$0 + 4]) }.joined(separator: "-")
+    guard code == args[1] else { fail("ceremony.confirm_mismatch") }
+    let ctx = context("SAX 레지스트리 서명 \(items.count)개 (묶음 \(code))")
+    var seeds: [String: Data] = [:]
+    defer { for k in seeds.keys { wipe(&seeds[k]!) } }
+    var parts: [String] = []
+    for (i, m) in zip(items, msgs) {
+      if seeds[i.keyId] == nil { seeds[i.keyId] = try unwrap(kcGet("key/\(i.keyId)")!, keyId: i.keyId, ctx: ctx) }
+      let k = try Curve25519.Signing.PrivateKey(rawRepresentation: seeds[i.keyId]!)
+      let sig = try k.signature(for: m)
+      guard k.publicKey.isValidSignature(sig, for: m) else { fail("ceremony.signature_invalid") }
+      parts.append("{\"keyId\":\"\(i.keyId)\",\"sig\":\"\(b64(sig))\"}")
+    }
+    out("{\"sigs\":[\(parts.joined(separator: ","))]}")
   case "export":
     // 백업 전용: Touch ID 한 번으로 고른 키를 풀어 시드를 내보낸다(부르는 Node가 바로 암호로 잠근다).
     let ids = Array(args.dropFirst())

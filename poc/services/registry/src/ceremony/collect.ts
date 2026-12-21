@@ -4,7 +4,7 @@ export interface TrustPin {
   keys: Partial<Record<Role, Record<string, string>>>;
 }
 import { countSignatures, type Role, type Sig, type TrustRoot } from '../verify.ts';
-import { CeremonyError, confirmCode, quorumFor, sha256, signingBytes, SIGNER_ROLES, TIMESTAMPED, timestampBytes, type DocKind } from './content.ts';
+import { batchCode, CeremonyError, confirmCode, quorumFor, sha256, signingBytes, SIGNER_ROLES, TIMESTAMPED, timestampBytes, type DocKind } from './content.ts';
 import { edVerifyRaw, type SigningBackend } from './device.ts';
 
 /** 공개키 기록(keygen 결과). 비밀은 없다. */
@@ -94,16 +94,41 @@ export interface SignatureRecord extends Sig {
  * 단독 모드에서는 prepare가 보인 코드를 sign에 다시 넣는다(복사·붙여넣기가 아니라 눈으로 맞춰 본다). Touch ID 창에도 같은 코드가 뜬다.
  * expectedPublicKey(핀 또는 공개키 기록)가 있으면 백엔드의 그 keyId 공개키와 같아야 한다. 서명은 그 공개키로 다시 검증한다.
  */
-export async function signWithBackend(backend: SigningBackend, o: { kind: DocKind; part: 'content' | 'timestamp'; bytes: Buffer; role: Role; keyId: string; confirm: string; expectedPublicKey?: string }): Promise<SignatureRecord> {
+export type SignRequest = { kind: DocKind; part: 'content' | 'timestamp'; bytes: Buffer; role: Role; keyId: string; confirm: string; expectedPublicKey?: string };
+
+async function checkRequest(backend: SigningBackend, o: SignRequest): Promise<{ sha: string; pub: Buffer }> {
   const sha = sha256(o.bytes);
   if (o.confirm.trim().toLowerCase() !== confirmCode(sha)) throw new CeremonyError('ceremony.confirm_mismatch');
   if (o.part === 'timestamp' ? o.role !== 'timestamp' : !SIGNER_ROLES[o.kind].includes(o.role)) throw new CeremonyError('ceremony.role_not_allowed', `${o.kind}/${o.part}: ${o.role}`);
   if (!o.keyId.startsWith(`${o.role}-`)) throw new CeremonyError('ceremony.role_not_allowed', o.keyId);
   const pub = await backend.publicKey(o.keyId);
   if (o.expectedPublicKey && !pub.equals(Buffer.from(o.expectedPublicKey, 'base64'))) throw new CeremonyError('ceremony.wrong_key', o.keyId);
-  const sig = await backend.sign(o.keyId, o.bytes, confirmCode(sha));
+  return { sha, pub };
+}
+
+function recordOf(o: SignRequest, sha: string, pub: Buffer, sig: Buffer): SignatureRecord {
   if (!edVerifyRaw(pub, o.bytes, sig)) throw new CeremonyError('ceremony.signature_invalid');
   return { keyId: o.keyId, alg: 'ed25519', sig: sig.toString('base64url'), kind: o.kind, part: o.part, sha256: sha };
+}
+
+export async function signWithBackend(backend: SigningBackend, o: SignRequest): Promise<SignatureRecord> {
+  const { sha, pub } = await checkRequest(backend, o);
+  return recordOf(o, sha, pub, await backend.sign(o.keyId, o.bytes, confirmCode(sha)));
+}
+
+/** 같은 검사를 모두 마친 뒤 한 번에 서명한다(키체인 도우미는 Touch ID 한 번). 하나라도 검사에 걸리면 아무것도 서명하지 않는다. */
+export async function signBatchWithBackend(backend: SigningBackend, reqs: readonly SignRequest[], show: (code: string) => void = () => {}): Promise<{ code: string; records: SignatureRecord[] }> {
+  const checked: Array<{ sha: string; pub: Buffer }> = [];
+  for (const o of reqs) checked.push(await checkRequest(backend, o));
+  const code = batchCode(reqs.map((o, n) => ({ keyId: o.keyId, sha256: checked[n]!.sha })));
+  show(code);
+  let sigs: Buffer[];
+  if (backend.signBatch) sigs = await backend.signBatch(reqs.map((o) => ({ keyId: o.keyId, message: o.bytes })), code);
+  else {
+    sigs = [];
+    for (const [n, o] of reqs.entries()) sigs.push(await backend.sign(o.keyId, o.bytes, confirmCode(checked[n]!.sha)));
+  }
+  return { code, records: reqs.map((o, n) => recordOf(o, checked[n]!.sha, checked[n]!.pub, sigs[n]!)) };
 }
 
 const keyEpochOf = (kind: DocKind, doc: Record<string, unknown>) => (kind === 'release' ? undefined : kind === 'root_change' ? undefined : doc.keyEpoch);

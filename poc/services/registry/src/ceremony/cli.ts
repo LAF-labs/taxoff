@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { countSignatures, verifyIndex, verifyPolicy, verifyRelease, verifyRevoked, verifyStatus, type Role, type TrustRoot } from '../verify.ts';
-import { attachTimestamp, buildTrust, collectSignatures, ROLE_COUNTS, signWithBackend, type KeyRecord, type SignatureRecord, type TrustMode, type TrustPin } from './collect.ts';
+import { attachTimestamp, buildTrust, collectSignatures, ROLE_COUNTS, signBatchWithBackend, signWithBackend, type SignRequest, type KeyRecord, type SignatureRecord, type TrustMode, type TrustPin } from './collect.ts';
 import { CeremonyError, confirmCode, DOC_KINDS, prepare, quorumFor, signingBytes, SIGNER_ROLES, type DocKind } from './content.ts';
 import { MacKeychainBackend, type KeyStoreBackend } from './device.ts';
 import { ed25519PubFromSeed, openBackup, sealBackup, wipeEntries } from './wrap.ts';
@@ -81,6 +81,38 @@ function parse(argv: readonly string[]): { flags: Map<string, string[]>; pos: st
   }
   return { flags, pos };
 }
+
+/** prepare·assemble이 찍은 서명 명령 한 줄의 인자를 낱말로 나눈다. publish/pipeline.ts shq의 짝: POSIX는 작은따옴표('\'' 포함), Windows는 큰따옴표이고 \는 글자 그대로다. */
+export function shellWords(line: string, platform: NodeJS.Platform = process.platform): string[] {
+  const quote = platform === 'win32' ? '"' : "'";
+  const out: string[] = [];
+  let cur = '';
+  let has = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === quote) {
+      const end = line.indexOf(quote, i + 1);
+      if (end < 0) throw new CeremonyError('ceremony.usage', '닫히지 않은 따옴표');
+      cur += line.slice(i + 1, end);
+      has = true;
+      i = end;
+    } else if (c === '\\' && quote === "'" && i + 1 < line.length) {
+      cur += line[++i];
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has) out.push(cur);
+      cur = '';
+      has = false;
+    } else {
+      cur += c;
+      has = true;
+    }
+  }
+  if (has) out.push(cur);
+  return out;
+}
+
+const SIGN_LINE = /(?:^|\s)services\/registry\/src\/ceremony\/cli\.ts sign (.+)$/;
 
 const roleOf = (keyId: string): Role => {
   const r = keyId.split('-')[0] as Role;
@@ -200,6 +232,52 @@ export async function main(argv: readonly string[], deps: CliDeps = defaultDeps)
       const rec = await signWithBackend(b, { kind, part, bytes: p.bytes, role, keyId, confirm: one('confirm'), expectedPublicKey: expected });
       writeJson(one('out'), rec);
       deps.out(`서명 기록 ${keyId} → ${one('out')}`);
+      return 0;
+    }
+    case 'sign-batch': {
+      const lines = deps.read(one('from')).toString('utf8').split(/\r?\n/).map((l) => SIGN_LINE.exec(l.trim())?.[1]).filter((l): l is string => !!l);
+      if (!lines.length) throw new CeremonyError('ceremony.usage', `${one('from')}에 서명 명령이 없다`);
+      const reqs: SignRequest[] = [];
+      const outs: string[] = [];
+      for (const line of lines) {
+        const { flags: f, pos: p } = parse(shellWords(line));
+        const get = (k: string, required = true) => {
+          const v = f.get(k);
+          if (v && v.length > 1) throw new CeremonyError('ceremony.usage', `--${k} 두 번`);
+          if (!v?.length && required) throw new CeremonyError('ceremony.usage', `--${k}`);
+          return v?.[0] ?? '';
+        };
+        const out = get('out');
+        let done = true;
+        try {
+          deps.read(out);
+        } catch {
+          done = false;
+        }
+        if (done) {
+          deps.out(`이미 서명함: ${out}`);
+          continue;
+        }
+        const kind = get('kind') as DocKind;
+        if (!DOC_KINDS.includes(kind)) throw new CeremonyError('ceremony.kind_unknown', kind);
+        const part = (get('part', false) || 'content') as 'content' | 'timestamp';
+        const keyId = get('key-id');
+        const role = (get('role', false) || roleOf(keyId)) as Role;
+        const pr = prepare(kind, json(p[0] ?? ''), part);
+        const expected = json<TrustPin>(get('trust')).keys[role]?.[keyId];
+        if (!expected) throw new CeremonyError('ceremony.usage', `--trust에 ${keyId}가 없다`);
+        reqs.push({ kind, part, bytes: pr.bytes, role, keyId, confirm: get('confirm'), expectedPublicKey: expected });
+        outs.push(out);
+        deps.out(`${reqs.length}. ${pr.summary} ${keyId} ${confirmCode(pr.sha256)}`);
+      }
+      if (!reqs.length) {
+        deps.out('서명할 것이 없다(모두 이미 서명함)');
+        return 0;
+      }
+      const b = backend();
+      const { records } = await signBatchWithBackend(b, reqs, (code) => deps.out(`${b.describe()}: 위 ${reqs.length}개를 한 번에 서명한다. Touch ID 창의 묶음 코드가 ${code} 인지 보고 인증하세요`));
+      records.forEach((r, n) => writeJson(outs[n]!, r));
+      deps.out(`서명 기록 ${records.length}개`);
       return 0;
     }
     case 'collect': {

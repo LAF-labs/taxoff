@@ -62,7 +62,7 @@ export function signParts(cmd) {
 }
 
 function parseArgs(argv) {
-  const o = { version: null, lookups: null, work: null, registry: REGISTRY, dryRun: false, yes: false, with: [] };
+  const o = { version: null, lookups: null, work: null, registry: REGISTRY, dryRun: false, yes: false, with: [], 'min-app-version': null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') o.dryRun = true;
@@ -72,14 +72,14 @@ function parseArgs(argv) {
       if (!v || v.startsWith('--') || !fs.existsSync(path.join(POC, v, 'manifest.json'))) throw new Error(`h01.usage --with 패키지 폴더(poc 기준, 예 packages/engine/playbooks/hometax.cert.closure)가 없다: ${v ?? ''}`);
       o.with.push(v);
     }
-    else if (a === '--work' || a === '--registry' || a === '--lookups') {
+    else if (a === '--work' || a === '--registry' || a === '--lookups' || a === '--min-app-version') {
       const v = argv[++i];
       if (!v || v.startsWith('--')) throw new Error(`h01.usage ${a} 값 없음`);
       o[a.slice(2)] = v;
     } else if (!a.startsWith('--') && !o.version) o.version = a;
     else throw new Error(`h01.usage ${a}`);
   }
-  if (!o.version || !SEMVER.exec(o.version) || (o.lookups && !SEMVER.exec(o.lookups))) throw new Error('h01.usage: node scripts/h01-republish.mjs <새 판, 예 2.1.1> [--lookups 조회 판] [--with 패키지 폴더]... [--dry-run] [--work 폴더] [--yes]');
+  if (!o.version || !SEMVER.exec(o.version) || (o.lookups && !SEMVER.exec(o.lookups)) || (o['min-app-version'] && !SEMVER.exec(o['min-app-version']))) throw new Error('h01.usage: node scripts/h01-republish.mjs <새 판, 예 2.1.1> [--lookups 조회 판] [--with 패키지 폴더]... [--min-app-version 앱 판] [--dry-run] [--work 폴더] [--yes]');
   return o;
 }
 
@@ -92,22 +92,12 @@ function publish(args) {
   return r.stdout ?? '';
 }
 
-function signAll(cmds, label) {
-  let n = 0;
-  for (const [i, c] of cmds.entries()) {
-    const p = signParts(c);
-    if (p.out && fs.existsSync(p.out)) {
-      say(`  ${label} ${i + 1}/${cmds.length} ${p.kind} ${p.keyId}: 이미 서명함`);
-      continue;
-    }
-    say(`\n${label} ${i + 1}/${cmds.length}: ${p.kind} ${p.keyId}. Touch ID 창의 확인 코드가 ${p.confirm} 인지 보고 누른다`);
-    const r = spawnSync('/bin/sh', ['-c', c], { cwd: POC, stdio: 'inherit' });
-    if (r.status !== 0) throw new Error(`h01.step_failed sign ${p.kind} ${p.keyId}. 같은 명령을 다시 치면 여기서 이어진다`);
-    n++;
-  }
-  return n;
+/** prepare·assemble 기록의 서명 명령을 Touch ID 한 번으로 모두 서명한다(이미 서명한 것은 건너뜀). */
+function signBatch(log, cmds, label) {
+  say(`\n${label} ${cmds.length}개: Touch ID 한 번. 창의 묶음 코드가 아래 줄과 같은지 보고 누른다`);
+  const r = spawnSync(process.execPath, ['--conditions=development', 'services/registry/src/ceremony/cli.ts', 'sign-batch', '--from', log], { cwd: POC, stdio: 'inherit' });
+  if (r.status !== 0) throw new Error(`h01.step_failed sign ${label}. 같은 명령을 다시 치면 여기서 이어진다`);
 }
-
 async function confirm(q, yes) {
   if (yes) return;
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -153,7 +143,7 @@ export async function main(argv) {
   const changed = bumpSources(o.version, o.lookups);
   say(changed.length ? `판 올림: ${changed.join(', ')}` : `판: 소스가 이미 ${o.version}`);
 
-  const base = ['--trust', TRUST, '--work', work];
+  const base = ['--trust', TRUST, '--work', work, ...(o['min-app-version'] ? ['--min-app-version', o['min-app-version']] : [])];
   const sources = [...SOURCES, ...o.with];
   if (o.dryRun) {
     publish(['dry-run', '--registry', o.registry, ...base, ...sources]);
@@ -177,8 +167,8 @@ export async function main(argv) {
     throw new Error('h01.unexpected_docs prepare가 패키지 밖의 서명을 요구한다. PUBLISH-H01.md 절차로 한다');
   }
   if (!pkgSigns.length) throw new Error('h01.nothing_to_sign 바뀐 패키지가 없다(같은 내용이 이미 게시됨)');
-  await confirm(`\n위 확인 코드로 패키지 서명 ${pkgSigns.length}번(Touch ID)을 한다.`, o.yes);
-  signAll(pkgSigns, '패키지 서명');
+  await confirm(`\n패키지 서명 ${pkgSigns.length}개를 Touch ID 한 번으로 한다.`, o.yes);
+  signBatch(prepLog, pkgSigns, '패키지 서명');
 
   const asmLog = `${work}.assemble.txt`;
   let asm;
@@ -189,7 +179,7 @@ export async function main(argv) {
   }
   const idxSigns = signLines(asm);
   if (idxSigns.length !== 2 || idxSigns.some((c) => signParts(c).kind !== 'index')) throw new Error('h01.unexpected_assemble 인덱스 서명 2줄이 아니다');
-  signAll(idxSigns, '인덱스 서명');
+  signBatch(asmLog, idxSigns, '인덱스 서명');
 
   if (fs.existsSync(path.join(work, 'record.json'))) {
     say(`이미 게시함: ${path.join(work, 'record.json')}`);
