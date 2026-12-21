@@ -152,7 +152,7 @@ const svg = (tag, attrs, ...kids) => {
 };
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
 
-export function createReportScreen({ call, toast, rerender, errText, goBank, goChat, fixSetup, setupTodo }) {
+export function createReportScreen({ call, toast, rerender, errText, goBank, connectBank, goChat, fixSetup, setupTodo }) {
   const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
@@ -548,7 +548,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     const out = s.sync ? [syncNote(s.sync)] : [];
     if (text)
       out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-missing' }, icon('warn'), h('div', {}, text), btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null })));
-    if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', goBank, '', { 'data-act': 'report-bank' })));
+    if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', connectBank, '', { 'data-act': 'report-bank' })));
     else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.coverTo ? `${md(gap.coverTo)}까지만 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
     if (s.saved)
       out.push(
@@ -913,7 +913,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
 
   function bankCard(d) {
     if (!d.bank.hasAccounts)
-      return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', goBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
+      return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
     if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.coverTo))
       return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['남은 돈', '확인 못 함', { total: true, state: 'unknown' }]]));

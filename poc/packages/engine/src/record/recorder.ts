@@ -162,7 +162,10 @@ export class RunRecorder {
 
   async close(status: string, code: string | null): Promise<void> {
     if (this.closed) return;
-    await Promise.all([...this.pages.keys()].map((p) => this.poll(p)));
+    await Promise.all([...this.pages.keys()].map(async (p) => {
+      await this.polling.get(p);
+      await this.poll(p);
+    }));
     this.closed = true;
     this.write({ k: 'end', t: this.t(), status, code });
     for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
@@ -210,29 +213,32 @@ export class RunRecorder {
     });
   }
 
-  private busy = new Set<Page>();
+  private readonly polling = new Map<Page, Promise<void>>();
 
-  private async poll(page: Page): Promise<void> {
-    if (this.busy.has(page) || page.isClosed()) return;
-    this.busy.add(page);
-    try {
-      let d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
-      if (d === 'missing') {
-        await page.evaluate(PAGE_RECORDER).catch(() => {});
-        d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+  private poll(page: Page): Promise<void> {
+    const running = this.polling.get(page);
+    if (running) return running;
+    if (page.isClosed()) return Promise.resolve();
+    const p = this.drainPage(page).finally(() => this.polling.delete(page));
+    this.polling.set(page, p);
+    return p;
+  }
+
+  private async drainPage(page: Page): Promise<void> {
+    let d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+    if (d === 'missing') {
+      await page.evaluate(PAGE_RECORDER).catch(() => {});
+      d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+    }
+    if (!d || d === 'missing') return;
+    const p = this.pages.get(page)!;
+    for (const e of d.q) this.write({ k: 'act', t: e.at - this.t0, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
+    if (d.snap) {
+      const root = this.pool.intern(this.scrubNode(d.snap), (h, n) => this.write({ k: 'node', h, n }));
+      if (this.lastRoot.get(p) !== root) {
+        this.lastRoot.set(p, root);
+        this.write({ k: 'snap', t: this.t(), p, url: scrubUrl(d.url), title: this.scrub(d.title), root });
       }
-      if (!d || d === 'missing') return;
-      const p = this.pages.get(page)!;
-      for (const e of d.q) this.write({ k: 'act', t: e.at - this.t0, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
-      if (d.snap) {
-        const root = this.pool.intern(this.scrubNode(d.snap), (h, n) => this.write({ k: 'node', h, n }));
-        if (this.lastRoot.get(p) !== root) {
-          this.lastRoot.set(p, root);
-          this.write({ k: 'snap', t: this.t(), p, url: scrubUrl(d.url), title: this.scrub(d.title), root });
-        }
-      }
-    } finally {
-      this.busy.delete(page);
     }
   }
 

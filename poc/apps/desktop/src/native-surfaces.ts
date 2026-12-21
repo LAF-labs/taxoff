@@ -12,6 +12,7 @@ export interface SecretSlot extends Rectangle {
   disabled: boolean;
   font: number;
   card: boolean;
+  pad: number;
 }
 
 export interface ShellSurface {

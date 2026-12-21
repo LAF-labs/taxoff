@@ -6,9 +6,10 @@ import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
-import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
+export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
 /** 대화에 붙일 [이동] 단추. site가 있으면 [브라우저]에 그곳을 연다 */
 export type ScreenGo = { screen: OpenScreen; site?: OpenSite; query?: string };
@@ -198,6 +199,7 @@ export interface AgentChatPorts {
   retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
+  bank?(bank: WebBank | null): Promise<BankStart>;
   today(): string;
   onProgress(phase: AgentPhase): void;
   route?(p: ChatStartParams): Promise<RouteStep>;
@@ -228,7 +230,7 @@ type ChatCardShow =
   | { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean }
   | { type: 'report'; name: string; month: string; pages: number | null }
   | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null };
-type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; cause?: string }
@@ -278,6 +280,7 @@ interface Session {
   g24: G24Doc[];
   screens: ScreenGo[];
   chatCards: ChatCardShow[];
+  banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
 }
 
 const docNamed = (doc: string | null) => {
@@ -303,6 +306,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   invoice_amend: 'drafting',
   open_screen: 'reading',
   open_site: 'reading',
+  bank_fetch: 'reading',
   cert_draft: 'drafting',
   official_contact: 'reading',
   counterparty_info: 'reading',
@@ -356,6 +360,8 @@ export class AgentChat {
     s.said = text;
     s.g24 = [];
     s.screens = [];
+    s.chatCards = [];
+    s.banks = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -448,7 +454,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [] };
     return this.session;
   }
 
@@ -694,6 +700,13 @@ export class AgentChat {
       case 'open_site':
         this.go(s, call.site === 'search' && !call.query ? { screen: 'browser' } : { screen: 'browser', site: call.site, ...(call.query ? { query: call.query } : {}) });
         return out('opened');
+      case 'bank_fetch': {
+        if (!this.ports.bank) return out('not_set_up');
+        const start = await this.ports.bank(call.bank);
+        if (start.state === 'unsupported') return out('bank_unsupported');
+        s.banks.push(start);
+        return out(start.state === 'fetching' ? 'bank_fetching' : start.bank ? 'bank_connect' : 'bank_pick');
+      }
       case 'documents': {
         if (!this.ports.documents) return out('not_set_up');
         const rows = (await this.ports.documents())
@@ -987,7 +1000,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })));
+    show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })), ...s.banks.splice(0).map((b) => ({ type: 'bank' as const, ...b })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
