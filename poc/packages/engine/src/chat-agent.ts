@@ -112,6 +112,66 @@ export const CHAT_AGENT_DONE_TEXT: Partial<Record<ToolStatus, string>> = {
   already_running: '같은 건을 이미 하고 있어서 새로 만들지 않았어요.',
   already_unsure: '같은 건이 발급됐는지 아직 확인 중이라 새로 만들지 않았어요.',
 };
+const SAID_BY_APP = '앱이 답에 이 결과를 덧붙인다. 같은 말을 되풀이하지 않는다.';
+const sayAs = (status: keyof typeof CHAT_AGENT_DONE_TEXT): string => `"${CHAT_AGENT_DONE_TEXT[status]}"라는 뜻으로 말한다.`;
+const PARTIAL_HINT = '확인 못 한 부분이 있다. 건수와 합계는 확인된 것만의 값이라고 같이 말한다.';
+export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
+  partial: PARTIAL_HINT,
+  unknown_counterparty: '거래처 목록에서 못 찾았다. reply kind ask, ask counterparty로 어느 거래처인지 되묻는다.',
+  not_set_up: '계좌 연결 전이다. 계좌 연결이 아직이라고 말한다.',
+  not_received: '그달 홈택스 세금계산서 목록을 아직 못 받았다. 0이라고 하지 않는다.',
+  needs_input: 'needs의 칸 하나를 되묻는다.',
+  setup_missing: '내 사업자 정보가 아직 없어 하지 못했다고 말한다.',
+  no_such_draft: '그런 카드가 없다. 어느 카드인지 ask which_card로 묻는다.',
+  not_editable: '이미 승인했거나 발급돼 고칠 수 없다. 발급된 것이면 invoice_amend를 쓴다.',
+  opened: '[이동] 단추를 붙였다.',
+  amend_card_shown: '수정 카드를 띄웠다. 사유는 사장님이 카드에서 고른다.',
+  not_amendable: '이미 취소했거나 다시 발급했거나 승인번호가 없어 고칠 수 없다고 말한다.',
+  issued_outside: '홈택스에서 직접 발급한 것이라 앱이 고치지 않는다. 홈택스에서 고쳐 달라고 말한다.',
+  amend_not_ready: '이 PC가 수정 발급 작업 정보를 아직 못 받아 지금은 고칠 수 없다고 말한다.',
+  no_script: '그 서류를 떼는 작업이 아직 없다. 홈택스에서 부르는 서류 이름으로 한 번 되묻는다.',
+  not_looked_up: '조회 없이 장부 금액이나 건수를 말하려 했다. 조회 도구를 먼저 부른다.',
+  date_future: '앞날이라 받지 않았다. 작성일을 다시 묻는다.',
+  date_closed: '지난 날이라서가 아니라 그날이 든 기간의 신고 기한이 지나 발급할 수 없다. 작성일을 다시 묻는다.',
+  date_invalid: '달력에 없는 날이다. 작성일을 다시 묻는다.',
+  amount_too_large: '한 장에 적을 수 있는 금액을 넘었다. 금액을 다시 묻는다.',
+  biz_unknown: '사업자 유형을 몰라 기한을 셀 수 없다고 말한다.',
+  bad_date: '없거나 지난 날이다. 날을 다시 묻는다.',
+  memory_confirm: '모두 지울지 먼저 묻는다.',
+  memory_secret: '"그건 기억해 두지 않아요"라고 말한다.',
+  memory_not_said: '사장님 말이 아니라 쓰지 않았다.',
+  memory_too_long: '너무 길다. 줄여 다시 쓴다.',
+  memory_full: '기억이 가득 차 쓰지 못했다. 무엇을 지울지 묻는다.',
+  no_such_note: '그런 노트가 없다. [기억]의 m 번호를 쓴다.',
+  no_such_task: '없는 작업 번호다. 지금 [상황]의 번호를 쓴다.',
+  repeated: '같은 도구를 같은 인자로 또 불렀다. 앞 결과 그대로니 다시 부르지 말고 그 ref와 슬롯으로 답한다.',
+  remark_too_long: '비고가 너무 길다. 더 짧게 말해 달라고 한다.',
+  remark_set: SAID_BY_APP,
+  remark_cleared: SAID_BY_APP,
+  task_stopped: sayAs('task_stopped'),
+  task_finishing: sayAs('task_finishing'),
+  task_partly: sayAs('task_partly'),
+  task_ended: sayAs('task_ended'),
+  task_unsure: sayAs('task_unsure'),
+  already_running: sayAs('already_running'),
+  already_unsure: sayAs('already_unsure'),
+  bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
+};
+const NO_INVOICE = (who: string) => `"${who}는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요."라고만 답한다.`;
+const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } = {
+  sales_summary: { partial: `일부 홈택스 목록이 모자란다. ${PARTIAL_HINT}` },
+  purchase_summary: { partial: `일부 홈택스 목록이 모자란다. ${PARTIAL_HINT}` },
+  invoice_history: { partial: `기록이 너무 많아 오래된 것을 덜었다. ${PARTIAL_HINT}` },
+  cash_flow: { partial: '일부 계좌 거래내역이 모자란다. 확인된 것만의 값이라고 반드시 같이 말한다.' },
+  vat_summary: {
+    partial: '홈택스 목록이 모자라 금액은 아직 어림하지 못했다고 하고 기한만 말한다.',
+    not_received: '홈택스에서 세금계산서를 아직 못 받았다고 하고 기한만 말한다.',
+    refund: '낼 부가세가 아니라 돌려받을 부가세다.',
+    simple_taxpayer: '간이과세자라 기한까지 신고하고 세액은 업종별 비율로 계산해 어림하지 않는다고 말한다.',
+    exempt_business: '면세사업자라 부가세 신고가 없다고 말한다. "사업자:"가 개인 면세사업자면 대신 한 해 한 번 사업장현황신고를 한다고 말한다(날짜를 숫자로 쓰지 않는다).',
+  },
+  invoice_draft: { simple_taxpayer: NO_INVOICE('간이과세자'), exempt_business: NO_INVOICE('면세사업자') },
+};
 const bare = (t: string): string => t.replace(/\s+/g, '');
 const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
@@ -120,6 +180,11 @@ const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> =
   remark_set: (r) => `{${r}.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.`,
   remark_cleared: (r) => `{${r}.count}곳 비고를 지웠어요.`,
   remark_too_long: () => '비고가 너무 길어요. 한글로 75자 안으로 말씀해 주세요.',
+};
+const forModel = (tool: ChatAgentToolName, o: ToolOutput): string => {
+  const said = REMARK_TEXT[o.status];
+  const hint = TOOL_HINT[tool]?.[o.status] ?? CHAT_AGENT_HINT[o.status] ?? (said && `"${said(o.ref)}"라고 말한다.`);
+  return JSON.stringify(hint ? { ...o, hint } : o);
 };
 const cardKey = (c: { counterpartyId: string; amount: DraftAmount; quantity?: string | null; unitPrice?: DraftAmount }): string =>
   `${c.counterpartyId}:${JSON.stringify(c.amount)}${c.quantity || c.unitPrice ? `:${c.quantity ?? ''}x${JSON.stringify(c.unitPrice ?? null)}` : ''}`;
@@ -714,7 +779,7 @@ export class ChatAgent {
         const checked = this.checkReply(s, turn, { kind: a.kind, text: a.text, show: [], ask: a.kind === 'ask' ? (a.ask ?? null) : null, reason: a.kind === 'cannot' ? (a.reason ?? null) : null });
         if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, checked);
         turn.rechecked = true;
-        turn.replay.push({ kind: 'function_call_output', callId: said.callId, output: s.red.apply(JSON.stringify({ ref: null, status: 'not_looked_up', fields: null, needs: null } satisfies ToolOutput), { frame: 'none' }).redacted });
+        turn.replay.push({ kind: 'function_call_output', callId: said.callId, output: s.red.apply(forModel('reply', engineAnswer('not_looked_up')), { frame: 'none' }).redacted });
         continue;
       }
       const turns = replayRounds(turn.replay, (x) => (x.kind !== 'model_output' ? 'output' : (x.item.item as { type?: string }).type === 'reasoning' ? 'reasoning' : 'call'));
@@ -870,7 +935,7 @@ export class ChatAgent {
       }
       if (o.status !== 'repeated') turn.done.set(c.key, o);
       if (o.status === 'card_shown' && o.ref && c.call?.tool === 'invoice_draft') turn.cards.set(cardKey(c.call), o.ref);
-      if (!c.extra) turn.replay.push({ kind: 'function_call_output', callId: c.callId, output: s.red.apply(JSON.stringify(o), { frame: 'none' }).redacted });
+      if (!c.extra) turn.replay.push({ kind: 'function_call_output', callId: c.callId, output: s.red.apply(forModel(c.tool, o), { frame: 'none' }).redacted });
     }
     turn.pending = null;
   }
