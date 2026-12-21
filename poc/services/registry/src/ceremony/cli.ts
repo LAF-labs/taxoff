@@ -82,20 +82,21 @@ function parse(argv: readonly string[]): { flags: Map<string, string[]>; pos: st
   return { flags, pos };
 }
 
-/** prepare·assemble이 찍은 서명 명령 한 줄의 인자(POSIX 작은따옴표 인용 '\'' 포함)를 낱말로 나눈다. */
-export function shellWords(line: string): string[] {
+/** prepare·assemble이 찍은 서명 명령 한 줄의 인자를 낱말로 나눈다. publish/pipeline.ts shq의 짝: POSIX는 작은따옴표('\'' 포함), Windows는 큰따옴표이고 \는 글자 그대로다. */
+export function shellWords(line: string, platform: NodeJS.Platform = process.platform): string[] {
+  const quote = platform === 'win32' ? '"' : "'";
   const out: string[] = [];
   let cur = '';
   let has = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
-    if (c === "'") {
-      const end = line.indexOf("'", i + 1);
+    if (c === quote) {
+      const end = line.indexOf(quote, i + 1);
       if (end < 0) throw new CeremonyError('ceremony.usage', '닫히지 않은 따옴표');
       cur += line.slice(i + 1, end);
       has = true;
       i = end;
-    } else if (c === '\\' && i + 1 < line.length) {
+    } else if (c === '\\' && quote === "'" && i + 1 < line.length) {
       cur += line[++i];
       has = true;
     } else if (/\s/.test(c)) {
