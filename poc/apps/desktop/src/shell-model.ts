@@ -138,7 +138,7 @@ export type Reply =
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
 export const G24_DOCS = [
   { doc: '주민등록표 초본', match: /초본/ },
-  { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납)/ },
+  { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/ },
   { doc: '지방세 세목별 과세증명서', match: /세목별/ },
   { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
   { doc: '토지대장', match: /토지\s*대장/ },
@@ -281,7 +281,10 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   }
   if (parsed.intent === 'cert') {
     const doc = parsed.cert ? certDocByCode(parsed.cert) : null;
-    if (!doc) return { kind: 'say', text: CERT_OTHER_TEXT };
+    if (!doc) {
+      const g24 = g24DocOf(text);
+      return g24 ? { kind: 'g24', doc: g24 } : { kind: 'say', text: CERT_OTHER_TEXT };
+    }
     if (doc.personalLogin) return { kind: 'say', text: personalLoginText(doc) };
     if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 발급해요. 위에서 사업자로 바꿔 주세요.' };
     const inputs = certInputsFor(doc, text, kstToday(Date.now()));
