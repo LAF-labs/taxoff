@@ -518,7 +518,7 @@ function renderTitlebar() {
 
 function browserButton() {
   const open = state.view === 'chat' && !!$('#panel > .bp');
-  return h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-pressed': String(open), onclick: () => void toggleBrowserPanel(open) }, '브라우저');
+  return h('button', { type: 'button', class: 'tb-browser', 'data-act': 'browser-toggle', 'aria-label': '브라우저', title: '브라우저', 'aria-pressed': String(open), onclick: () => void toggleBrowserPanel(open) }, icon('globe'));
 }
 
 async function toggleBrowserPanel(open) {
@@ -565,7 +565,7 @@ function paintWeb() {
 function inboxButton() {
   const open = state.view === 'chat' && state.panel?.kind === 'board';
   const any = !!state.board?.items.length || !!state.board?.setup?.length;
-  return h('button', { type: 'button', class: 'tb-browser tb-inbox', 'data-act': 'inbox-toggle', 'aria-pressed': String(open), onclick: () => void toggleInbox() }, '알림함', any && !open ? h('i', { class: 'tb-inbox-dot', 'aria-label': '새 알림' }) : null);
+  return h('button', { type: 'button', class: 'tb-browser tb-inbox', 'data-act': 'inbox-toggle', 'aria-label': any && !open ? '알림함, 새 알림' : '알림함', title: '알림함', 'aria-pressed': String(open), onclick: () => void toggleInbox() }, icon('bell'), any && !open ? h('i', { class: 'tb-inbox-dot' }) : null);
 }
 
 async function toggleInbox() {
@@ -3488,7 +3488,7 @@ function docReview(doc) {
   const draft = docDraft(doc);
   const errFor = (f) => (draft.err?.field === f ? draft.err.text : null);
   const typeSel = selectInput(
-    [['national_tax_cert', '납세증명서(국세)'], ['biz_registration_cert', '사업자등록증명'], ['other', '그 밖의 서류']],
+    [['national_tax_cert', '납세증명서(국세)'], ['biz_registration_cert', '사업자등록증명'], ['biz_registration', '사업자등록증'], ['other', '그 밖의 서류']],
     { value: draft.docType, compact: true, 'data-field': 'docType' },
   );
   typeSel.addEventListener('change', () => {

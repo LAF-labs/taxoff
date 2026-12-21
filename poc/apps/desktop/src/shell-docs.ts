@@ -1,4 +1,4 @@
-import type { DocumentView } from '@sax/engine';
+import { RUN_ARTIFACT_DOC_TYPES, type DocumentView } from '@sax/engine';
 import { hm, type Doc } from './shell-model.ts';
 import type { EngineCall, ImportResult } from './vault-import.ts';
 
@@ -24,7 +24,7 @@ export function toShellDoc(v: DocumentView): Doc {
   return {
     id: v.id,
     name: v.displayName,
-    kind: v.docType === 'tax_invoice' ? '세금계산서' : v.docType === 'other' ? '직접 추가' : '증명서',
+    kind: v.docType === 'tax_invoice' ? '세금계산서' : RUN_ARTIFACT_DOC_TYPES.has(v.docType) ? '증명서' : '직접 추가',
     docName: v.displayName,
     profile: 'business',
     issuedOn: v.issuedOn,

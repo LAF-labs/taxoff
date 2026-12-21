@@ -13,15 +13,18 @@ button { font: inherit; }
 /* 승인 대기 중에는 패널을 접어도 그 폭을 비워 둔다. 대화 열이 가운데로 옮겨 가면 main이 정한 바 자리와 어긋나기 때문이다(ADR-021). */
 body.bar-active .frame.panel-closed { grid-template-columns: var(--l-rail) minmax(0, 1fr) var(--l-panel); }
 body.bar-active .frame.panel-closed #panel { display: block; visibility: hidden; }
-#titlebar { grid-column: 1 / -1; }
+#titlebar { grid-column: 1 / -1; grid-row: 1; }
+#rail { grid-column: 1; grid-row: 2; }
+#center { grid-column: 2; grid-row: 2; }
+#panel { grid-column: 3; grid-row: 2; }
 #center { min-width: 0; min-height: 0; position: relative; }
 /* 패널은 떠 있지 않은 한 장(11-18, 대표 지적 "영역 경계가 없어 어지럽다"): 바탕과 같은 면 + 머리카락 선(line), 모서리 radius-lg.
    대화 열과 패널이 한 면에 붙어 대화 스크롤바가 경계처럼 보이던 것을 없앤다. 그림자는 쓰지 않는다(떠 있는 것이 아니다). */
 #panel { background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--radius-lg); margin: 0 8px 8px 0; overflow-y: auto; overflow-x: hidden; min-height: 0; }
 #panel .sx-card, #panel .sx-reply { background: var(--surface-tint); }
 
-/* 제목줄: 상호 ▾ · 시연 표시 · [브라우저]. 선 없이 바탕 위에 떠 있는 글자 버튼. */
-.sx-titlebar { padding: 0 14px 0 10px; position: relative; z-index: 5; }
+/* 제목줄: 상호 ▾ · 시연 표시 · (지구본)(벨). 선 없이 바탕 위에 떠 있는 단추. */
+.sx-titlebar { padding: 0 16px 0 10px; position: relative; z-index: 5; }
 /* macOS: OS 제목줄을 숨기고(main hiddenInset) 앱 제목줄이 창 끌기 자리다. 왼쪽 84px는 창 단추 자리. 누르는 것은 끌기에서 뺀다. */
 body[data-platform='darwin'] #titlebar { padding-left: 84px; -webkit-app-region: drag; }
 #titlebar button, #titlebar .menu, #titlebar input { -webkit-app-region: no-drag; }
@@ -29,13 +32,23 @@ body[data-platform='darwin'] #titlebar { padding-left: 84px; -webkit-app-region:
 .tb-co { font-weight: 600; color: var(--ink); background: transparent; border: 0; height: 32px; padding: 0 10px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; line-height: 20px; transition: background-color var(--motion-fast) var(--ease-out); }
 .tb-co:hover, .tb-co[aria-expanded=true] { background: var(--surface-tint); }
 .tb-co svg { width: 10px; height: 10px; color: var(--ink-3); }
-.tb-browser { margin-left: auto; order: 99; display: flex; align-items: center; gap: 6px; -webkit-app-region: no-drag; color: var(--ink-2); background: var(--surface-tint); border: 0; height: 32px; padding: 0 12px; border-radius: var(--radius-full); cursor: pointer; font-size: 13px; line-height: 20px; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
-.tb-browser:hover:not(:disabled) { background: var(--surface-sunken); color: var(--ink); }
-.tb-browser[aria-pressed=true] { background: var(--ink); color: var(--on-ink); }
+/* 오른쪽 위 둥근 아이콘 단추(12-21): 브라우저는 지구본, 알림함은 벨. 단추 사이 4px(제목줄 gap 12에서 -8), 새 알림은 벨 오른쪽 위 빨간 점 */
+.tb-browser { margin-left: auto; order: 99; position: relative; display: grid; place-items: center; -webkit-app-region: no-drag; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-2); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
+.tb-browser svg { width: 18px; height: 18px; }
+.tb-browser:hover:not(:disabled) { background: var(--surface-tint); color: var(--ink); }
+.tb-browser[aria-pressed=true] { background: var(--surface-tint); color: var(--ink); }
 .tb-browser:disabled { background: transparent; color: var(--ink-4); cursor: default; }
 .tb-inbox { order: 100; }
-.tb-browser ~ .tb-inbox { margin-left: 8px; }
-.tb-inbox-dot { width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--accent); }
+.tb-browser ~ .tb-inbox { margin-left: -8px; }
+.tb-inbox-dot { position: absolute; top: 8px; right: 9px; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--late); box-shadow: 0 0 0 2px var(--canvas); }
+/* 패널이 열리면(12-21, 클로드·듀엣처럼) 패널이 창 맨 위까지 올라오고, 두 아이콘은 같은 자리 그대로 패널 머리 줄 오른쪽에 들어간다.
+   제목줄(끌기 자리)은 패널 칸 앞에서 끝나 패널 머리 줄을 누를 수 있다. 패널 머리 줄은 아이콘 줄과 같은 높이 가운데(26px)에 선다. */
+.frame:not(.panel-closed) #titlebar { grid-column: 1 / 3; }
+.frame:not(.panel-closed) #panel { grid-row: 1 / -1; margin-top: 4px; }
+.frame:not(.panel-closed) .tb-browser { position: fixed; top: 8px; right: 56px; z-index: 6; margin: 0; }
+.frame:not(.panel-closed) .tb-inbox { right: 16px; }
+.frame:not(.panel-closed) #panel > :first-child > :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar) { height: 44px; padding-right: 96px; }
+.frame:not(.panel-closed) #panel > :first-child:not(:has(> :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar))) { margin-top: 44px; }
 /* [브라우저] 자리: 실행 중이면 패널을 홈택스가 넓은 배치로 뜨는 폭(720px)까지 넓힌다. */
 body.browser-live .frame { grid-template-columns: var(--l-rail) minmax(0, 1fr) max(var(--l-panel), 720px); }
 /* 패널 크게(사람 차례·[브라우저]): 대화 열을 줄이고 브라우저 패널을 키운다 */
@@ -48,8 +61,15 @@ body.browser-big .frame { grid-template-columns: var(--l-rail) minmax(320px, 1fr
 .bp-bar { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 12px; box-sizing: border-box; flex: none; }
 .bp-tab { flex: 0 1 auto; min-width: 0; max-width: 60%; margin: 0; height: 32px; padding: 0 12px; box-sizing: border-box; border-radius: var(--radius-md); background: var(--surface-tint); display: flex; align-items: center; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; }
 .bp-tab > span { overflow: hidden; text-overflow: ellipsis; }
-.bp-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow: hidden; }
-.bp-tabs .bp-tab { flex: 0 1 auto; min-width: 64px; max-width: 200px; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
+/* 탭 줄(12-21): 탭은 160까지 넓고, 많아지면 88까지 줄고, 그래도 넘치면 탭 띠만 옆으로 스크롤된다(휠도). 스크롤바는 숨기고 넘친 쪽 끝을 흐리게. [+]는 띠 밖이라 늘 보인다 */
+.bp-tabs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.bp-tabs-strip { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.bp-tabs-strip::-webkit-scrollbar { display: none; }
+.bp-tabs-strip.is-over:not(.at-start):not(.at-end) { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.bp-tabs-strip.is-over.at-start:not(.at-end) { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+.bp-tabs-strip.is-over.at-end:not(.at-start) { mask-image: linear-gradient(to right, transparent, #000 24px); }
+.bp-tabs > .bp-icon { flex: none; }
+.bp-tabs .bp-tab { flex: 0 1 160px; min-width: 88px; max-width: 200px; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
 .bp-tabs .bp-tab:hover { background: var(--surface-tint); }
 .bp-tabs .bp-tab[aria-current] { background: var(--surface-tint); color: var(--ink); font-weight: 600; cursor: default; }
 .bp-tabs div.bp-tab { padding: 0 4px 0 0; gap: 2px; }
@@ -1267,8 +1287,21 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-txn > .sx-actions, .bank-txn > .bank-none { padding-left: 0; }
 .bank-txn > .cp-form { margin-left: 0; }
 /* 하위 화면(계좌 관리, 올린 파일) */
-.bank-connect { display: grid; gap: 4px; justify-items: start; }
-.bank-connect > .set-body { max-width: none; width: 100%; }
+/* 받을 돈 안 계좌 연결(12-21): 제목 줄 오른쪽 X로 닫는다. 바깥 면은 두지 않고(11-20) 아래 화면과는 머리카락 선으로 나눈다 */
+.bank-connect { flex: none; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.bank-connect > .set-body { max-width: none; width: 100%; gap: 12px; }
+.bank-connect > .set-body > .ba-card.sx-card { padding: 4px 0 0; }
+.ba-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.ba-top .panel-x { margin-right: -6px; }
+/* 단추 줄: 주요·보조는 같은 크기 알약. 카드 면을 걷어 냈으니 보조와 꺼진 주요는 surface-tint로 모양을 늘 보인다. 조용한 글자 단추는 왼쪽 끝 */
+.ba-card .sx-actions { gap: 8px; padding-top: 4px; }
+.ba-card .sx-actions .sx-btn { height: 40px; padding: 0 18px; font-size: 14px; }
+.ba-card.sx-card .sx-actions .sx-btn:not(.sx-btn-primary, .sx-btn-approve, .sx-btn-quiet), .ba-card.sx-card .sx-actions .sx-btn:disabled { background: var(--surface-tint); }
+.ba-card.sx-card .sx-actions .sx-btn:not(.sx-btn-primary, .sx-btn-approve, .sx-btn-quiet):not(:disabled):hover { background: var(--surface-sunken); }
+.ba-card .sx-actions .sx-btn-quiet { order: -1; margin-right: auto; margin-left: -10px; padding: 0 10px; }
+/* 달력 안에서도 계속 아래로 내려 볼 수 있게: 연결 면이 열린 동안은 화면 전체가 스크롤된다 */
+.pg-screen.is-connecting { overflow-y: auto; }
+.pg-screen.is-connecting .pg-col, .pg-screen.is-connecting .pg-split { flex: none; }
 /* 펼친 건 v5: 표와 같은 칸에 맞춘 하위 줄(입금, 붙일 입금, 기록) + 한 줄 할 일. 따로 상자를 그리지 않는다 */
 .bank-table .bank-open { display: grid; margin: 0; padding: 0 0 6px; border-radius: 0; background: var(--surface-tint); border-bottom: 1px solid var(--line); animation: none; }
 .bank-sub-text { font-size: 12px; line-height: 16px; color: var(--ink-2); }
@@ -1317,7 +1350,9 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-log-row .sx-btn { margin-left: auto; height: 24px; font-size: 12px; }
 /* 달력: 주마다 머리카락 선 한 줄, 칸은 날짜와 금액 하나 */
 .bank-cal { gap: 8px; }
-.bank-cal-hd { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 4px 8px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.bank-cal-hd { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 4px 0; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+/* 요일 글자를 날짜 숫자와 같은 자리에(칸 안쪽 8px). 머리 줄 바깥에 여백을 주면 칸 폭이 날짜 줄과 달라져 오른쪽으로 갈수록 어긋난다 */
+.bank-cal-hd > span { padding: 0 8px; }
 .bank-cal-grid { display: flex; flex-direction: column; }
 .bank-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); height: 66px; padding-top: 2px; border-top: 1px solid var(--line); }
 .bank-day { display: flex; flex-direction: column; align-items: stretch; padding: 8px 8px 10px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink-2); font: inherit; text-align: left; cursor: pointer; }

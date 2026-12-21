@@ -220,7 +220,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     Object.assign(s.auth, { form: false, busy: false, cancelled: false });
     rerender();
     try {
-      const r = await call('bank.reportSync', {});
+      const r = await call('bank.reportSync', { consent: true });
       if (CERT_PROBLEM[r?.result]) openCert(CERT_PROBLEM[r.result]);
       else if (r?.result === 'setup') fixSetup(r.setup[0]);
       else if (r?.result !== 'done' && r?.result !== 'not_due' && !(r?.result === 'yielded' && s.auth.cancelled) && !s.certCancelled) toast(SYNC_ERR[r?.result] ?? SYNC_ERR.failed);
@@ -1006,7 +1006,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
   const KIND_ORDER = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'];
 
   function firstPage() {
-    const p = s.sync;
+    const p = s.sync?.kinds?.some((k) => SYNC_KIND[k.kind]) ? s.sync : null;
     const left = p
       ? h(
           'div',

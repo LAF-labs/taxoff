@@ -1,11 +1,12 @@
 import { isValidBizNo } from '@sax/db';
 import { apply } from '@sax/redaction';
+import { parseBizCert } from '../bizcert.ts';
 import type { DocMetaObservation } from '../l0/observation.ts';
 
-export const DOC_TYPES = ['national_tax_cert', 'biz_registration_cert'] as const;
+export const DOC_TYPES = ['national_tax_cert', 'biz_registration_cert', 'biz_registration'] as const;
 export type DocType = (typeof DOC_TYPES)[number];
-/** 판별 결과. 지원하는 두 종류 밖은 이유로만 남긴다(지방세 납세증명은 W-01, 등록증은 bizcert OCR 경로). */
-export type DetectedKind = DocType | 'localtax_cert' | 'biz_registration' | 'closure_cert' | 'english_cert' | 'ambiguous' | 'unknown';
+/** 판별 결과. 지원하는 종류 밖은 이유로만 남긴다(지방세 납세증명은 W-01). */
+export type DetectedKind = DocType | 'localtax_cert' | 'closure_cert' | 'english_cert' | 'ambiguous' | 'unknown';
 export type FieldReason = 'not_found' | 'unparseable' | 'ambiguous' | 'checksum_failed' | 'not_applicable' | 'unsupported_doc';
 
 export interface Field {
@@ -100,11 +101,11 @@ function classify(c: Compact): DetectedKind {
   if (national && bizReg) return 'ambiguous';
   if (national) return 'national_tax_cert';
   if (bizReg) return 'biz_registration_cert';
-  if (has(c, '사업자등록증')) return 'biz_registration';
+  if (has(c, '사업자등록증') || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
   return 'unknown';
 }
 
-const NOT_ISSUE_LABELS = ['출력일시', '출력일', '인쇄일시', '인쇄일', '일시', '납부기한', '개업일', '연월일', '등록일', '접수일', '유효기간', '기간', '폐업일', '휴업', '개정', '시행'];
+const NOT_ISSUE_LABELS = ['생년월일', '출력일시', '출력일', '인쇄일시', '인쇄일', '일시', '납부기한', '개업일', '연월일', '등록일', '접수일', '유효기간', '기간', '폐업일', '휴업', '개정', '시행'];
 
 function issueLike(t: string, hits: DateHit[]): DateHit[] {
   const ranged = new Set<number>();
@@ -129,7 +130,7 @@ function pickDate(hits: DateHit[]): Field {
   return valid.length > 1 ? { ...f, options: valid.slice(0, 8) } : f;
 }
 
-function issuedOn(t: string, c: Compact, issuerAt: number | null): { field: Field; uncertain: boolean } {
+function issuedOn(t: string, c: Compact, issuerAt: number | null, dateAboveIssuer: boolean): { field: Field; uncertain: boolean } {
   const closes = findLabel(c, '증명합니다');
   if (closes.length) {
     const f = pickDate(issueLike(t, allDates(t)).filter((h) => h.start >= closes[closes.length - 1]!.end));
@@ -138,7 +139,7 @@ function issuedOn(t: string, c: Compact, issuerAt: number | null): { field: Fiel
   const labelled = pickDate(['발급일자', '발급일', '발행일'].flatMap((l) => findLabel(c, l)).map((p) => dateRightAfter(t, p.end)).filter((h): h is DateHit => h !== null));
   if (labelled.reason !== 'not_found' || issuerAt === null) return { field: labelled, uncertain: false };
   const near = pickDate(issueLike(t, allDates(t)).filter((h) => h.start >= issuerAt - 200 && h.start < issuerAt + 40));
-  return { field: near, uncertain: near.value !== null };
+  return { field: near, uncertain: near.value !== null && !dateAboveIssuer };
 }
 
 function validUntil(t: string, c: Compact): Field {
@@ -162,7 +163,7 @@ function issuer(t: string, c: Compact): { field: Field; at: number | null } {
   let at: number | null = null;
   for (const p of findLabel(c, '세무서장')) {
     at = p.start;
-    const before = t.slice(Math.max(0, p.start - 30), p.start);
+    const before = t.slice(Math.max(0, p.start - 30), p.start).split('\n').at(-1)!;
     const attached = /([가-힣]+)$/.exec(before)?.[1] ?? '';
     const tokens = before.slice(0, before.length - attached.length).trim().split(/\s+/);
     let name = attached;
@@ -195,7 +196,12 @@ function docNo(t: string, c: Compact): Field {
 
 const BIZNO = /(?<!\d)(\d(?: ?\d){2})\s*-\s*(\d ?\d)\s*-\s*(\d(?: ?\d){4})(?!\d)|(?<!\d)(\d{10})(?!\d)/;
 
-function subjectBizNo(t: string, c: Compact): Field {
+function subjectBizNo(t: string, c: Compact, docType: DocType): Field {
+  if (docType === 'biz_registration') {
+    const r = parseBizCert(t);
+    if (!r.fields.bizNo) return miss('not_found');
+    return r.bizNoChecksumOk ? ok(r.fields.bizNo) : miss('checksum_failed', r.fields.bizNo);
+  }
   const values = new Set<string>();
   for (const p of findLabel(c, '사업자등록번호')) {
     const m = BIZNO.exec(ahead(t, p.end, 80));
@@ -234,7 +240,7 @@ export function extractDocMeta(text: string): DocMetaExtract {
     return { extractor: 'docmeta-v1', kind, docType: null, issuedOn: u, validUntil: u, issuer: u, docNo: u, subjectBizNo: u, uncertain: [], candidates: cands };
   }
   const iss = issuer(t, c);
-  const issued = issuedOn(t, c, iss.at);
+  const issued = issuedOn(t, c, iss.at, docType === 'biz_registration');
   return {
     extractor: 'docmeta-v1',
     kind,
@@ -243,7 +249,7 @@ export function extractDocMeta(text: string): DocMetaExtract {
     validUntil: docType === 'national_tax_cert' ? validUntil(t, c) : miss('not_applicable'),
     issuer: iss.field,
     docNo: docNo(t, c),
-    subjectBizNo: subjectBizNo(t, c),
+    subjectBizNo: subjectBizNo(t, c, docType),
     uncertain: issued.uncertain ? ['issuedOn'] : [],
     candidates: cands,
   };

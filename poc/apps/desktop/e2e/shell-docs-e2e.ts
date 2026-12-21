@@ -11,7 +11,7 @@ import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.
 import { FIXTURE_DEV } from '../dist/fixture-dev.js';
 import { engineDocsProvider, type DocsProvider } from '../dist/shell-docs.js';
 import { encryptedTestPdf, syntheticCerts } from '../dist/synthetic-certs.js';
-import { importPdf, type EngineCall } from '../dist/vault-import.js';
+import { importPdf, sandboxPdfOcr, type EngineCall } from '../dist/vault-import.js';
 
 registerShellSchemes();
 const USER_DATA = path.join(app.getPath('temp'), `sax-e2e-docs-${process.pid}`);
@@ -102,7 +102,7 @@ async function main(): Promise<void> {
 
   let host: EngineHost | null = null;
   const engine: EngineCall = (m, p) => host!.rpc(m, p);
-  const base = engineDocsProvider(engine, importPdf);
+  const base = engineDocsProvider(engine, (params, e) => importPdf(params, e, sandboxPdfOcr));
   let vaultDir = '';
   const patches: Array<Record<string, unknown>> = [];
   const seens: unknown[] = [];

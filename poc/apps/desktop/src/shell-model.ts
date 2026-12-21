@@ -81,7 +81,7 @@ export interface Doc {
     needsUser: boolean;
     reasons: string[];
     suggested: { issuedOn?: string };
-    docType: 'national_tax_cert' | 'biz_registration_cert' | 'other';
+    docType: 'national_tax_cert' | 'biz_registration_cert' | 'biz_registration' | 'other';
     textSource: 'text' | 'ocr' | 'scan';
     docNo: string | null;
     issuer: string | null;
