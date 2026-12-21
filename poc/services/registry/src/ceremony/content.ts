@@ -102,4 +102,7 @@ export function prepare(kind: DocKind, doc: unknown, part: 'content' | 'timestam
 /** 사람이 읽고 맞춰 보는 형태: 4자씩 띄운 SHA-256 앞 32자(128비트). 서명 도구의 --confirm 값이다. */
 export const confirmCode = (sha: string) => sha.slice(0, 32).match(/.{4}/g)!.join('-');
 
+/** 묶음 서명(Touch ID 한 번)의 확인 코드: 줄마다 `keyId 입력sha256`을 \n으로 이은 바이트의 confirmCode. 도우미가 같은 식으로 다시 셈해 Touch ID 창에 보인다. */
+export const batchCode = (items: ReadonlyArray<{ keyId: string; sha256: string }>) => confirmCode(sha256(Buffer.from(items.map((i) => `${i.keyId} ${i.sha256}`).join('\n'), 'utf8')));
+
 export { canonicalJson };

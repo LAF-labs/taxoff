@@ -10,7 +10,8 @@ import { acceptRevoked, acceptStatus, canonicalJson, type RegistryStatus, type R
 import { countSignatures, verifyIndex, verifyRelease, verifyRevoked, verifyStatus } from '../services/registry/src/verify.ts';
 import { main, SOLO_KEY_IDS, type CliDeps } from '../services/registry/src/ceremony/cli.ts';
 import { attachTimestamp, buildTrust, collectSignatures, signWithBackend, type KeyRecord, type SignatureRecord, type TrustPin } from '../services/registry/src/ceremony/collect.ts';
-import { confirmCode, prepare, quorumFor, signingBytes, type DocKind } from '../services/registry/src/ceremony/content.ts';
+import { batchCode, confirmCode, prepare, quorumFor, sha256, signingBytes, type DocKind } from '../services/registry/src/ceremony/content.ts';
+import { signCommand } from '../services/registry/src/publish/pipeline.ts';
 import { MacKeychainBackend, type KeyStoreBackend } from '../services/registry/src/ceremony/device.ts';
 import { BACKUP_ALG, ed25519PubFromSeed, openBackup, sealBackup, unwrapSeed, WRAP_ALG, wrapSeed, type WrappedKey } from '../services/registry/src/ceremony/wrap.ts';
 
@@ -371,6 +372,53 @@ describe('macOS 키체인 백엔드(도우미 호출 인자)', () => {
     await assert.rejects(new MacKeychainBackend({ helper: 'x', run: async () => ({ code: 0, stdout: 'garbage' }) }).publicKey('root-1'), /helper_failed/);
     await assert.rejects(new MacKeychainBackend({ helper: 'x', run: async () => ({ code: 0, stdout: JSON.stringify({ keyId: 'root-2', pub }) }) }).publicKey('root-1'), /helper_failed/);
     await assert.rejects(new MacKeychainBackend({ helper: 'x', run: async () => Promise.reject(new Error('ENOENT')) }).publicKey('root-1'), /helper_missing/);
+  });
+});
+
+describe('묶음 서명(sign-batch): Touch ID 한 번', () => {
+  it('prepare 기록의 서명 줄을 모두 검사한 뒤 도우미를 한 번 부르고, 묶음 코드는 도우미가 받은 입력으로 다시 센 값과 같다, 한 줄이라도 틀리면 아무것도 서명하지 않는다', async () => {
+    const c = await soloCeremony();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-sign-batch-'));
+    try {
+      const p = (f: string) => path.join(dir, f);
+      fs.writeFileSync(p('trust root.json'), JSON.stringify(c.trust));
+      const doc = { revoked: [], monotonic: 1, keyEpoch: 1, issuedAt: ISO(0), expiresAt: ISO(24), signatures: [] };
+      fs.writeFileSync(p('doc.json'), JSON.stringify(doc));
+      const code = confirmCode(prepare('revoked_keys', doc).sha256);
+      const line = (keyId: string, confirm = code) => `  ${signCommand({ kind: 'revoked_keys', keyId, confirm, trust: p('trust root.json'), doc: p('doc.json'), out: p(`${keyId}.json`) })}`;
+      const calls: string[][] = [];
+      const be = new MacKeychainBackend({
+        helper: 'x',
+        run: async (_h, args, stdin) => {
+          calls.push([...args]);
+          if (args[0] === 'pubkey') return { code: 0, stdout: JSON.stringify({ keyId: args[1], pub: (await c.kc.publicKey(args[1]!)).toString('base64') }) };
+          const items = (JSON.parse(stdin!) as Array<{ keyId: string; msg: string }>).map((i) => ({ keyId: i.keyId, msg: Buffer.from(i.msg, 'base64') }));
+          if (batchCode(items.map((i) => ({ keyId: i.keyId, sha256: sha256(i.msg) }))) !== args[1]) return { code: 1, stdout: '{"error":"ceremony.confirm_mismatch"}' };
+          const sigs = [];
+          for (const i of items) sigs.push({ keyId: i.keyId, sig: (await c.kc.sign(i.keyId, i.msg, confirmCode(sha256(i.msg)))).toString('base64') });
+          return { code: 0, stdout: JSON.stringify({ sigs }) };
+        },
+      });
+      const lines: string[] = [];
+      const deps: CliDeps = { backend: () => be, passphrase: async () => PASS, out: (l) => lines.push(l), env: {}, read: (f) => fs.readFileSync(f), write: (f, d) => fs.writeFileSync(f, d, { flag: 'wx' }), now: () => new Date(NOW) };
+
+      fs.writeFileSync(p('bad.txt'), ['다음: 서명 2번', line('root-1'), line('root-2', '0000-0000-0000-0000-0000-0000-0000-0000')].join('\n'));
+      await assert.rejects(main(['sign-batch', '--from', p('bad.txt')], deps), /confirm_mismatch/);
+      assert.equal(calls.filter((a) => a[0] === 'sign-batch').length, 0);
+      assert.ok(!fs.existsSync(p('root-1.json')));
+
+      fs.writeFileSync(p('prep.txt'), ['다음: 서명 2번', line('root-1'), line('root-2')].join('\n'));
+      assert.equal(await main(['sign-batch', '--from', p('prep.txt')], deps), 0);
+      assert.equal(calls.filter((a) => a[0] === 'sign-batch').length, 1);
+      const recs = ['root-1', 'root-2'].map((k) => JSON.parse(fs.readFileSync(p(`${k}.json`), 'utf8')) as SignatureRecord);
+      assert.deepEqual(collectSignatures('revoked_keys', doc, recs, c.trust).keyIds, ['root-1', 'root-2']);
+      assert.ok(lines.some((l) => l.includes(calls.find((a) => a[0] === 'sign-batch')![1]!)), '터미널에 도우미와 같은 묶음 코드');
+
+      assert.equal(await main(['sign-batch', '--from', p('prep.txt')], deps), 0, '다시 치면 이어진다');
+      assert.equal(calls.filter((a) => a[0] === 'sign-batch').length, 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

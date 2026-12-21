@@ -10,6 +10,8 @@ export interface SigningBackend {
   describe(): string;
   publicKey(keyId: string): Promise<Buffer>;
   sign(keyId: string, message: Buffer, confirm: string): Promise<Buffer>;
+  /** 여러 서명을 인증 한 번으로. 없으면 하나씩 sign한다. code는 batchCode(items). */
+  signBatch?(items: ReadonlyArray<{ keyId: string; message: Buffer }>, code: string): Promise<Buffer[]>;
 }
 
 /** 키를 만들고 백업할 수 있는 백엔드(단독 모드 키체인). */
@@ -133,6 +135,22 @@ export class MacKeychainBackend implements KeyStoreBackend {
     const sig = typeof o.sig === 'string' ? Buffer.from(o.sig, 'base64') : Buffer.alloc(0);
     if (o.keyId !== keyId || sig.length !== 64) throw new CeremonyError('ceremony.signature_invalid');
     return sig;
+  }
+
+  async signBatch(items: ReadonlyArray<{ keyId: string; message: Buffer }>, code: string): Promise<Buffer[]> {
+    if (!items.length) return [];
+    for (const i of items) {
+      if (!KEY_ID.test(i.keyId)) throw new CeremonyError('ceremony.usage', '도우미 인자');
+      if (i.message.length === 0 || i.message.length > MAX_SIGN_BYTES) throw new CeremonyError('ceremony.message_size');
+    }
+    const o = await this.call(['sign-batch', code], JSON.stringify(items.map((i) => ({ keyId: i.keyId, msg: i.message.toString('base64') }))));
+    const sigs = Array.isArray(o.sigs) ? (o.sigs as Array<{ keyId?: unknown; sig?: unknown }>) : [];
+    if (sigs.length !== items.length) throw new CeremonyError('ceremony.signature_invalid');
+    return sigs.map((s, n) => {
+      const sig = typeof s.sig === 'string' ? Buffer.from(s.sig, 'base64') : Buffer.alloc(0);
+      if (s.keyId !== items[n]!.keyId || sig.length !== 64) throw new CeremonyError('ceremony.signature_invalid');
+      return sig;
+    });
   }
 
   async exportSeeds(keyIds: readonly string[]): Promise<Array<{ keyId: string; pub: string; seed: Buffer }>> {
