@@ -289,8 +289,9 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
-        return { payroll: false, running: [], runningMore: false, inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
       },
+      stopTasks: async () => 'task_finishing',
       today,
       onProgress: () => undefined,
     });

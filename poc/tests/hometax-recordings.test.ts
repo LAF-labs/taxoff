@@ -17,7 +17,7 @@ const files = (d: string): string[] =>
 const recordings = files(DIR).map((f) => ({ file: path.relative(DIR, f), text: fs.readFileSync(f, 'utf8') }));
 const ended = (r: Recording) => r.events.find((e) => e.k === 'end');
 
-describe('실홈택스 녹화로 지금 패키지 돌려 보기(ADR-098)', { skip: !DIR && !process.env.CI ? 'SAX_RECORDINGS 없음(CI는 꼭 받는다)' : false }, () => {
+describe('실홈택스 녹화로 지금 패키지 돌려 보기(ADR-097)', { skip: !DIR && !process.env.CI ? 'SAX_RECORDINGS 없음(CI는 꼭 받는다)' : false }, () => {
   let runner: CertRunner;
 
   before(async () => {

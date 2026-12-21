@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-/** 녹화 파일 판(줄마다 JSON 하나). 실홈택스 실행을 화면 상태·동작·요청의 시간순으로 남긴다(ADR-098). */
+/** 녹화 파일 판(줄마다 JSON 하나). 실홈택스 실행을 화면 상태·동작·요청의 시간순으로 남긴다(ADR-097). */
 export const RECORDING_VERSION = 1;
 
 /** 요소 [태그, 속성|0, 표시 플래그('n' display:none, 'h'/'v' 부모와 다른 visibility), ...자식]. 자식은 글, 노드 참조, iframe 문서. */

@@ -40,7 +40,7 @@ export function certFixtureFiles(productId: string, origin: string): PackageFile
 const PLAYBOOKS = new URL('../packages/engine/playbooks/', import.meta.url);
 export const HOMETAX_CERT_IDS: readonly string[] = fs.readdirSync(PLAYBOOKS).filter((d) => d.startsWith('hometax.cert.') && loadPkg(d).manifest.kind === 'playbook').sort();
 
-/** 녹화 재생용(ADR-098): 지금 만든 실제 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
+/** 녹화 재생용(ADR-097): 지금 만든 실제 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
 export function replayCertFiles(productId: string, origin: string): PackageFiles {
   const host = new URL(origin).hostname;
   const f = JSON.parse(JSON.stringify(loadPkg(productId)).replace(/https:\/\/(?:[a-z0-9-]+\.)*hometax\.go\.kr/g, origin).replaceAll('"hometax.', '"fixture.')) as PackageFiles;

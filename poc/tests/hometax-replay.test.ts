@@ -13,7 +13,7 @@ const OWNER = { bizNo: '2208139938', name: '나의상호', repName: '홍길동' 
 const H08 = CERT_PRODUCT_IDS['H-08'];
 const INPUTS = { purpose: '대출용', submitTo: '금융기관', periodStartYear: '2025', periodStartHalf: '1기', periodEndYear: '2025', periodEndHalf: '2기' };
 
-describe('녹화 재생 가짜 홈택스(ADR-098): 가짜 민원증명 실행을 녹화하고 그 녹화로 다시 돌린다', () => {
+describe('녹화 재생 가짜 홈택스(ADR-097): 가짜 민원증명 실행을 녹화하고 그 녹화로 다시 돌린다', () => {
   let fx: CertFixture;
   let runner: CertRunner;
   let dir: string;
