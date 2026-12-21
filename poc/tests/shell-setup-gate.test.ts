@@ -193,7 +193,7 @@ describe('멈춤 문구에 내부 코드가 보이지 않는다', () => {
 });
 
 describe('홈택스 증명서는 거절하지 않는다(대표 지시 2026-11-27: 되는 문서 받기를 안 된다고 하지 말 것)', () => {
-  it('납세증명서와 새로 넣은 즉시발급 증명은 이름으로 카드를 만들고, 대표자 개인 로그인 서류는 어디서 받는지 한 줄로, 홈택스 밖 서류만 준비 중이라고 답한다', () => {
+  it('납세증명서와 새로 넣은 즉시발급 증명은 이름으로 카드를 만들고, 대표자 개인 로그인 서류는 어디서 받는지 한 줄로, 정부24 서류는 정부24 안내로, 그 밖의 서류만 준비 중이라고 답한다', () => {
     const runs = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '' });
     for (const [text, code] of [['납세증명서 떼 줘', 'H-04'], ['납부내역증명 하나 떼줘', 'H-31'], ['폐업사실증명 발급해 줘', 'H-32']] as const) {
       const parsed = parseRegex(text, []);
@@ -203,7 +203,11 @@ describe('홈택스 증명서는 거절하지 않는다(대표 지시 2026-11-27
     for (const [text, said] of [['소득금액증명 하나 떼줘', '소득금액증명은 대표자 개인 인증서로 홈택스에서 받아야 해요.'], ['청년도약계좌 소득확인증명서', '소득확인증명서(청년도약계좌)는 대표자 개인 인증서로 홈택스에서 받아야 해요.']] as const) {
       assert.deepEqual(interpret(text, null, 'business', runs, parseRegex(text, [])), { kind: 'say', text: said }, text);
     }
-    assert.deepEqual(interpret('지방세 납세증명 떼줘', null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'say', text: CERT_OTHER_TEXT });
+    for (const text of ['지방세 납세증명 떼줘', '지방세납부증명서 떼줘', '지방세 납부 증명서 주세요']) {
+      assert.deepEqual(interpret(text, null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'g24', doc: '지방세 납세증명서' }, text);
+    }
+    assert.notEqual(parseRegex('지방세 납부내역 떼줘', []).cert, 'H-31');
+    assert.deepEqual(interpret('중소기업 확인서 떼줘', null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'say', text: CERT_OTHER_TEXT });
     assert.doesNotMatch(CERT_OTHER_TEXT, /못/);
   });
 });

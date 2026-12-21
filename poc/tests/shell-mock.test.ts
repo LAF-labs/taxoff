@@ -7,7 +7,7 @@ import { buildGateRequest, type GateField } from '@sax/engine/gate';
 import { AUTH_SIGN_METHOD } from '../apps/desktop/src/onboarding.ts';
 import { SIGN_LABEL } from '../apps/desktop/src/shell-model.ts';
 import { splitVat } from '@sax/chat-core';
-import { interpret, parseAmount, type Counterparty } from '../apps/desktop/src/shell-model.ts';
+import { interpret, parseAmount, parseRegex, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { HANDOFF_LOGIN, HANDOFF_SIGN, HANDOFF_SIGN_TTL, handoffTurn, NOTE, REGATE_NOTE, ShellRuns, SIGN_BY_AUTH, SIGN_NOW_DEFAULT, STOP_AFTER_SIGN_NOTE } from '../apps/desktop/src/shell-runs.ts';
 
 const CPS: Counterparty[] = [
@@ -85,8 +85,9 @@ describe('셸 목업', () => {
     assert.equal(other.updateDraft(fix.run.id, { amountText: '1억 2천만원' }).amount, 120_000_000, '[금액 수정]도 같은 규칙');
     assert.equal(other.updateDraft(fix.run.id, { amountText: '3300000' }).amount, 3_300_000);
     assert.throws(() => other.updateDraft(fix.run.id, { amountText: '1억 2천' }), /bad_amount/);
-    const g = interpret('주민등록초본 떼 줘', null, 'personal', runs);
-    assert.ok(g.kind === 'g24' && g.doc === '주민등록표 초본');
+    assert.equal(parseRegex('주민등록초본 떼 줘', []).cert, 'G-02');
+    const g = interpret('주민등록초본 떼 줘', null, 'business', runs);
+    assert.ok(g.kind === 'draft' && g.text === '주민등록표 초본을 정부24에서 발급해요.');
   });
 
   it('실행은 한 번에 하나: 다른 작업이 진행 중이면 준비를 거부한다. 준비는 금고 run.begin → 엔진 run.start', async () => {

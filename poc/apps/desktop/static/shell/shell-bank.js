@@ -1338,7 +1338,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         : null,
       d && home
         ? [
-            s.connect && bankAuto ? h('div', { class: 'bank-connect' }, bankAuto.view(), btn('닫기', () => ((s.connect = false), rerender()), 'sx-btn-quiet', { 'data-act': 'bank-connect-close' })) : null,
+            s.connect && bankAuto ? h('div', { class: 'bank-connect' }, bankAuto.view({ onClose: () => ((s.connect = false), rerender()) })) : null,
             nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : listView(),
           ]
         : null,
@@ -1346,7 +1346,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       d && s.tab === 'accounts' ? accountsTab() : null,
       s.tab === 'import' ? importTab() : null,
     ];
-    return h('section', { class: 'rail-screen bank-screen pg-screen', 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
+    return h('section', { class: `rail-screen bank-screen pg-screen${s.connect && d && home ? ' is-connecting' : ''}`, 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
   }
 
   // ---- 거래처 상세: 계좌·입금자 이름·결제 조건 ----

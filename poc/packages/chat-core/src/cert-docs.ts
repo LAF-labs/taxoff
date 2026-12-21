@@ -52,7 +52,7 @@ const SUBMIT_COMMON = ['금융기관', '관공서', '조합/협회', '거래처'
 
 const MATCH: Readonly<Record<(typeof INSTANT_CERTS)[number]['code'], RegExp>> = {
   'H-30': /소득\s*금액\s*증명|소득\s*증명원?/,
-  'H-31': /납부\s*내역|납세\s*사실/,
+  'H-31': /^(?!.*지방세).*(납부\s*내역|납세\s*사실)/,
   'H-32': /폐업\s*(사실)?\s*증명/,
   'H-33': /휴업\s*(사실)?\s*증명/,
   'H-34': /수입\s*금액\s*증명/,
@@ -137,6 +137,10 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
     match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
+  },
+  {
+    code: 'G-02', playbookId: 'gov24.resident.abstract', name: '주민등록표 초본', label: '주민등록표 초본', docType: 'resident_abstract',
+    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*초본/, portal: 'gov24', picks: null, noRrn: true,
   },
 ];
 

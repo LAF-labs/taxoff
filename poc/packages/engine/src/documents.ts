@@ -27,6 +27,12 @@ export interface PdfText {
   ocrConfidence: number | null;
 }
 
+/** 텍스트 층으로 모자랄 때 main이 그림에서 읽은 글자. OS 글자 읽기는 신뢰도가 없다(null). */
+export interface OcrText {
+  text: string;
+  confidence: number | null;
+}
+
 /** 보관함 저장 형식(meta_json). 원문 텍스트는 두지 않는다. */
 export interface StoredMeta {
   v: 1;
@@ -83,6 +89,7 @@ export interface NeedsOcr {
 const DISPLAY: Record<StoredDocType, string> = {
   national_tax_cert: '납세증명서(국세)',
   biz_registration_cert: '사업자등록증명',
+  biz_registration: '사업자등록증',
   vat_tax_base_cert: '부가가치세 과세표준증명',
   financial_statements_cert: '표준재무제표증명',
   ...INSTANT_CERT_DISPLAY,
@@ -93,7 +100,7 @@ const DISPLAY: Record<StoredDocType, string> = {
 /** 문서함 서류 종류(증명서·세금계산서·직접 넣은 서류). 같은 표의 꾸러미 증빙·통장 파일·정산 파일은 문서함 서류가 아니다. */
 export const BOX_DOC_TYPES: readonly string[] = Object.keys(DISPLAY);
 export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', 'national_tax_cert', 'biz_registration_cert', 'vat_tax_base_cert', 'financial_statements_cert', ...INSTANT_CERTS.map((d) => d.docType), ...GOV24_CERTS.map((d) => d.docType)]);
-const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', biz_registration: '사업자등록증', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
+const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
 const MAX_PDF = 15 * 1024 * 1024;
 const MAX_TEXT = 1024 * 1024;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -116,6 +123,13 @@ function checkPdfText(v: unknown): PdfText {
   if (!o || typeof o !== 'object' || typeof o.text !== 'string' || o.text.length > MAX_TEXT || !Number.isInteger(o.pages) || !Number.isInteger(o.totalPages) || typeof o.hasTextLayer !== 'boolean' || typeof o.scanned !== 'boolean') throw new ValidationError('bad_extract');
   if (o.ocrConfidence !== null && typeof o.ocrConfidence !== 'number') throw new ValidationError('bad_extract');
   return { text: o.text, pages: o.pages as number, totalPages: o.totalPages as number, hasTextLayer: o.hasTextLayer, scanned: o.scanned, ocrConfidence: o.ocrConfidence as number | null };
+}
+
+function checkOcrText(v: unknown): OcrText | null {
+  if (v === undefined || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o !== 'object' || typeof o.text !== 'string' || o.text.length > MAX_TEXT || !(o.confidence === null || typeof o.confidence === 'number')) throw new ValidationError('bad_extract');
+  return { text: o.text, confidence: o.confidence };
 }
 
 function extractChecked(text: string): DocMetaExtract {
@@ -146,7 +160,7 @@ export class DocumentService {
     return this.repo.list(BOX_DOC_TYPES).map((r) => this.view(r));
   }
 
-  import(bytes: unknown, extract: unknown, opts: { altText?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
+  import(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
     const run = this.chain.then(() => this.importNow(bytes, extract, opts));
     this.chain = run.catch(() => {});
     return run;
@@ -195,11 +209,11 @@ export class DocumentService {
     }
   }
 
-  private async importNow(bytes: unknown, extract: unknown, opts: { altText?: unknown; final?: boolean }): Promise<DocumentView | NeedsOcr> {
+  private async importNow(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean }): Promise<DocumentView | NeedsOcr> {
     if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_PDF) throw new ValidationError('input_size');
     if (Buffer.from(bytes.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new ValidationError('not_pdf');
     const pdf = checkPdfText(extract);
-    if (opts.altText !== undefined && opts.altText !== null && (typeof opts.altText !== 'string' || opts.altText.length > MAX_TEXT)) throw new ValidationError('bad_extract');
+    const ocr = checkOcrText(opts.ocr);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
@@ -209,12 +223,14 @@ export class DocumentService {
 
     let meta = extractChecked(pdf.text);
     let used: TextSource = pdf.ocrConfidence !== null ? 'ocr' : pdf.scanned ? 'scan' : 'text';
+    let ocrConfidence = pdf.ocrConfidence;
     if (!opts.final && used !== 'ocr' && worthOcr(meta, pdf.text)) return { needsOcr: true };
-    if (typeof opts.altText === 'string') {
-      const layer = extractChecked(opts.altText);
-      if (readScore(layer) >= readScore(meta)) {
-        meta = layer;
-        used = pdf.scanned ? 'scan' : 'text';
+    if (ocr) {
+      const read = extractChecked(ocr.text);
+      if (readScore(read) > readScore(meta)) {
+        meta = read;
+        used = 'ocr';
+        ocrConfidence = ocr.confidence;
       }
     }
     const ocrGrade = used !== 'text';
@@ -228,7 +244,7 @@ export class DocumentService {
       kind: meta.kind,
       fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo },
       expiry: { needsUser: reasons.length > 0, reasons },
-      text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? pdf.ocrConfidence : null, source: used },
+      text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? ocrConfidence : null, source: used },
       subjectMismatch,
       confirmedAt: null,
     };

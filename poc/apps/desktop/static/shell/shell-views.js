@@ -66,6 +66,7 @@ const ICONS = {
   arrowRight: [16, 'M3 8h10M9 4l4 4-4 4'],
   doneCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M5.5 8.2l1.8 1.8 3.2-3.6'],
   failCircle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z', 'M8 5v3.5M8 10.8v.2'],
+  bell: [16, 'M4 11V7.2a4 4 0 0 1 8 0V11l1.3 1.6H2.7z', 'M6.6 14.2a1.6 1.6 0 0 0 2.8 0'],
   globe: [16, 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z', 'M2 8h12', 'M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z'],
   expand: [16, 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9'],
   shrink: [16, 'M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5'],
@@ -1095,9 +1096,17 @@ const resizeEdge = (act) => (act.browserDrag ? h('div', { class: 'bp-resize', ro
 export const webTabTitle = (t) => t.title || parseUrl(t.url ?? '').host || '새 탭';
 export function browserTabs(b, act) {
   const closable = b.web.tabs.length > 1 || !!b.web.tabs[0]?.url;
-  return h(
+  // Tabs live in a horizontal strip that scrolls (wheel too) once they hit min width; [+] stays outside it, always visible.
+  const strip = h(
     'div',
-    { class: 'bp-tabs' },
+    {
+      class: 'bp-tabs-strip',
+      onwheel: (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.currentTarget.scrollLeft += e.deltaY;
+        e.preventDefault();
+      },
+    },
     b.run
       ? h('button', { type: 'button', class: 'bp-tab', 'aria-current': b.on === 'run' ? 'page' : null, title: b.run.url || null, onclick: () => act.open(b.run.id) }, b.on === 'run' ? null : h('i', { class: 'bp-tab-dot', 'aria-label': '작업 중' }), h('span', { id: 'browser-tab-title' }, b.run.title))
       : null,
@@ -1109,8 +1118,19 @@ export function browserTabs(b, act) {
         closable ? h('button', { type: 'button', class: 'bp-tab-x', 'aria-label': '탭 닫기', title: '탭 닫기', onclick: () => act.webClose(t.id) }, icon('close')) : null,
       ),
     ),
-    navIcon('plus', '새 탭', act.webOpen),
   );
+  const fit = () => {
+    const over = strip.scrollWidth > strip.clientWidth + 1;
+    strip.classList.toggle('is-over', over);
+    strip.classList.toggle('at-start', strip.scrollLeft <= 1);
+    strip.classList.toggle('at-end', strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1);
+  };
+  strip.addEventListener('scroll', fit, { passive: true });
+  requestAnimationFrame(() => {
+    strip.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    fit();
+  });
+  return h('div', { class: 'bp-tabs' }, strip, navIcon('plus', '새 탭', act.webOpen));
 }
 export function webNavButtons(t, act) {
   return [
