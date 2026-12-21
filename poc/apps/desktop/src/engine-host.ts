@@ -9,8 +9,7 @@ import { childEnv } from './child-env.ts';
 import { authPortResponder, type GwAuthResult } from './gateway-auth.ts';
 import { isIssueLockMessage, issueLockResponder, type IssueLockResult } from './issue-lock-host.ts';
 import type { SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import type { CodefNeeded } from './bank-auto.ts';
-type SecretInputBind = OneShotInputBind | CodefNeeded | { mode: 'store'; kind: 'cert_password'; scope: 'business' | 'personal'; notice: { version: string } };
+type SecretInputBind = OneShotInputBind | { mode: 'store'; kind: 'cert_password'; scope: 'business' | 'personal'; notice: { version: string } };
 
 const require = createRequire(import.meta.url);
 
@@ -109,7 +108,6 @@ export class EngineHost extends EventEmitter {
         if (m?.t === 'ready') resolve();
         else if (m?.t === 'fatal') reject(new Error(m.code));
         else if (m?.t === 'ev' && m.name === 'run') this.emit('run', m.data);
-        else if (m?.t === 'ev' && m.name === 'codef') this.emit('codef', m.data);
         else if (m?.t === 'ev' && m.name === 'bankWeb') this.emit('bankWeb', m.data);
         else if (m?.t === 'ev' && m.name === 'ledger') this.emit('ledger', m.data);
         else this.onReply(m);

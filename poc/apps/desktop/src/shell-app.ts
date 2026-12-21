@@ -49,8 +49,9 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
-import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
+import { bankStart, type BankChatDeps } from './bank-chat.ts';
+import { BANK_CONSENT_VERSION } from './bank-ipc.ts';
+import { openVaultFieldWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { WebBrowser, type WebNav } from './web-browser.ts';
@@ -154,7 +155,6 @@ const FILES: Record<string, string> = {
   '/shell-report.js': 'text/javascript',
   '/shell-pair.js': 'text/javascript',
   '/secret.css': 'text/css',
-  '/codef-secret.js': 'text/javascript',
   '/secret-keys.js': 'text/javascript',
   '/vault-window.css': 'text/css',
   '/pin.js': 'text/javascript',
@@ -163,7 +163,7 @@ const FILES: Record<string, string> = {
   '/vault-field.js': 'text/javascript',
   '/vault-field.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
-  '/shell-bank-auto.js': 'text/javascript',
+  '/shell-bank-chat.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
@@ -171,16 +171,10 @@ const FILES: Record<string, string> = {
   '/shell-screens.js': 'text/javascript',
 };
 
-let codefPage: () => string | null = () => null;
-
 function serve(): void {
   protocol.handle(SHELL_SCHEME, async (req) => {
     const p = new URL(req.url).pathname;
     if (p === '/tokens.css') return new Response(tokensCss(), { headers: appHeaders('text/css') });
-    if (p === '/codef-secret.html') {
-      const html = codefPage();
-      return html ? new Response(html, { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) }) : new Response('', { status: 404 });
-    }
     if (p === '/pin-enter.html' || p === '/pin-create.html' || p === '/vault-field.html') return new Response(await fs.readFile(path.join(STATIC, 'shell', p.slice(1))), { headers: appHeaders('text/html; charset=utf-8', SECRET_CSP) });
     if (p === '/bundle.css') return new Response(bundleCss(), { headers: appHeaders('text/css') });
     const type = FILES[p];
@@ -294,11 +288,11 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
 }
 
 const onScreenRect = (r: Electron.Rectangle | undefined): Electron.Rectangle | null => (r && [r.x, r.y, r.width, r.height].every((n) => n >= 0 && n <= 10_000) && r.width > 0 && r.height > 0 ? r : null);
-const secretSlotOf = (r: { x: number; y: number; width: number; height: number; ask?: string; focus?: boolean; invalid?: boolean; disabled?: boolean; font?: number; card?: boolean } | undefined): SecretSlot | null => {
+const secretSlotOf = (r: { x: number; y: number; width: number; height: number; ask?: string; focus?: boolean; invalid?: boolean; disabled?: boolean; font?: number; card?: boolean; pad?: number } | undefined): SecretSlot | null => {
   const at = onScreenRect(r);
   if (!r || !at) return null;
   const font = Number(r.font);
-  return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true };
+  return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true, pad: r.pad === 4 || r.pad === 6 ? r.pad : 0 };
 };
 
 const INBOX_NOTIFY: Readonly<Record<BoardKind, NotifyKey>> = { invoice: 'inbox.invoice', doc: 'inbox.doc', recv: 'inbox.recv', deposit: 'inbox.deposit', bank: 'inbox.bank' };
@@ -903,31 +897,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (next) openSecret(next);
     return { ok: true };
   };
-  let codefWin: { win: BrowserWindow; req: CodefNeeded } | null = null;
-  codefPage = () => {
-    if (!codefWin) log.event('main.secret_window_blank', { step: 'no_request' });
-    return codefWin ? codefPageHtml(codefWin.req, { profileName: profiles()[codefWin.req.scope].name, certLabel: bankAuto.chosenLabel(), bankName: bankAuto.chosenBank() }) : null;
-  };
-  const openCodef = (req: CodefNeeded): void => {
-    if (mainClosing || win.isDestroyed() || codefWin) {
-      void host.control('codef.windowClosed', { reqId: req.reqId }).catch(() => {});
-      return log.event('main.codef_window_ignored');
-    }
-    let port: ReturnType<typeof host.secretInputPort> | null = null;
-    try {
-      port = host.secretInputPort(req);
-      const w = openVaultInputWindow(win, port, `${SHELL_SCHEME}://shell/codef-secret.html`, CODEF_WINDOW_TITLE, 340, (n, d) => log.event(n, d));
-      codefWin = { win: w, req };
-      w.on('closed', () => {
-        if (codefWin?.win === w) codefWin = null;
-        void host.control('codef.windowClosed', { reqId: req.reqId }).catch(() => {});
-      });
-    } catch (e) {
-      port?.close();
-      void host.control('codef.windowClosed', { reqId: req.reqId }).catch(() => {});
-      log.event('main.codef_window_failed', { error: (e as Error).message.slice(0, 120) });
-    }
-  };
   const tokenSeal: TokenSeal = {
     seal: (b) => (safeStorage.isEncryptionAvailable() ? `ss1:${safeStorage.encryptString(Buffer.from(b).toString('base64')).toString('base64')}` : `b64:${Buffer.from(b).toString('base64')}`),
     open: (v) => new Uint8Array(Buffer.from(v.startsWith('ss1:') ? safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) : v.startsWith('b64:') ? v.slice(4) : '', 'base64')),
@@ -947,10 +916,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   // 월 리포트 홈택스 자동 받기(ADR-068 결정 6). 아래에서 만든다. 그 전에 금고가 열리면 기억했다가 만든 뒤 바로 받는다
   let reportSync: ReportSync | null = null;
   let screenOpenedEarly = false;
-  let bankUnlocks = 0;
   const unlockWaiters: Array<() => void> = [];
-  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean, locked = false) =>
-    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen, locked }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
@@ -968,8 +934,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const loaded = await refresh().then(() => true, (e: Error) => (log.event('main.unlock_sync', { error: e.message.slice(0, 40) }), false));
       if (!loaded) return;
       if (!businessId) return void log.event('main.unlock_sync', { skipped: 'no_business' });
-      // 앱을 켠 뒤 처음 풀 때는 통장도 언제나 받는다(대표 11-28: 켤 때마다 한 번). 홈택스 받기(ReportSync)와 같은 규칙.
-      bankAutoRefresh('unlock', ++bankUnlocks === 1);
       if (reportSync) void reportSync.screenOpened();
       else screenOpenedEarly = true;
     },
@@ -1002,11 +966,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   type VaultField = { win: BrowserWindow; key: string; ready: boolean; used: boolean; waiting: ((r: { ok: boolean; error: string }) => void) | null };
   let field: VaultField | null = null;
   const STORE_FIELD = { mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } } as const;
-  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string } | null => {
+  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number } | null => {
     const s = fieldSlot;
     if (!s) return null;
-    if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password };
-    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind] } : null;
+    if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password, pad: 0 };
+    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad } : null;
   };
   const placeField = () => {
     if (!field || field.win.isDestroyed()) return;
@@ -1091,7 +1055,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort(want.bind);
-      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label });
+      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}) });
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
@@ -1193,7 +1157,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     fieldSlot = s.secretField;
     syncField();
   };
-  host.on('codef', (data: unknown) => send({ type: 'bankAuto', event: data }));
   // 은행 누리집 받기(ADR-095): 엔진이 청하면 금고 실행을 열고, 받기가 끝나면 닫는다
   const bankWebRuns = new BankWebRuns({
     rpc: (m, p) => host.rpc(m, p),
@@ -1240,8 +1203,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       runs.browserClosed();
       return;
     }
-    const cr = name === 'secret.needed' ? parseCodefNeeded(data) : null;
-    if (cr) return openCodef(cr);
     if (name === 'secret.needed') return openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;
@@ -1449,7 +1410,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const REGISTRY_EVERY_MS = 15 * 60_000;
   const HOMETAX_KEEPALIVE_MS = 10 * 60_000;
   const DOC_REFRESH_EVERY_MS = 60 * 60_000;
-  const BANK_AUTO_EVERY_MS = 60 * 60_000;
+  const BANK_DAILY_CHECK_MS = 30 * 60_000;
   let registryAt = 0;
   /** 레지스트리 동기화가 알려 준, 이 PC에 받아 둔 제품 플레이북. 첫 동기화 전에는 모른다(null). */
   let installedPkgs: ReadonlySet<string> | null = null;
@@ -1628,7 +1589,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         },
       };
   const onbPorts = onboardingPorts(onbExternal, onbStore, refresh);
-  const bankAuto = bankAutoHandlers({ engine: (m, p) => host.rpc(m, p), certs: () => onbExternal.findCerts(), preferredCertId: () => onb?.state.certId ?? null, log: (n, d) => log.event(n, d) });
   const cpBook = new CounterpartyBook(
     (m, p) => host.rpc(m, p),
     fixture
@@ -1689,6 +1649,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   /** 이번 주 대화 사용량({percent, resetAt}). 렌더러 처리기는 엔진 RPC를 직접 부르지 않는다(h01). */
   const chatUsage = () => host.rpc('chat.usage', {});
   let agentCreated: RunView[] = [];
+  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account }));
+  const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
+  const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
+    tabs: () => {
+      if (!withTabs) return [];
+      const st = web.state();
+      return [...st.tabs.filter((t) => t.id === st.active), ...st.tabs.filter((t) => t.id !== st.active)].map((t) => t.url);
+    },
+    accounts: async () => (await bank.call('db.query.bank.accounts')) as Awaited<ReturnType<BankChatDeps['accounts']>>,
+    supported: async (b) => ((await host.rpc('bankWeb.methods', { bank: b })) as { quick?: unknown } | null)?.quick === true,
+    refresh: async (accountId) => void (await bank.call('bank.refresh', { accountId })),
+  });
   const agentReads = agentPorts({
     rpc: (m, p) => (m === 'chat.step' && opts.agent ? opts.agent.step(p as unknown as StepParams) : m === 'chat.route' && opts.agent?.route ? opts.agent.route(p) : m === 'db.query.runs.history' && opts.agent?.history ? opts.agent.history(p) : host.rpc(m, p)),
     route: CHAT_REACTIONS_ON && (!opts.agent || !!opts.agent.route),
@@ -1716,6 +1688,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       pushBoard();
       return rows;
     },
+    bank: (said) => bankStart(bankChatDeps(true), said),
     background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],
     stopBackground: async (job) => {
       if (job === 'report') await reportSync?.stop();
@@ -2350,7 +2323,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { kind: 'setup' as const, text: setupText(parsed.intent === 'cert' ? 'cert' : 'invoice', missing), missing: missing.map((id) => ({ id, label: SETUP_LABEL[id] })) };
   };
 
-  const bankAutoH = bankAuto.handlers;
   const pastNow = (): Promise<PastRun[]> => readPastRuns((m, p) => host.rpc(m, p), (n, d) => log.event(n, d));
   const pack = new AccountantPack({
     rows: (month) => bank.call('db.query.bank.packRows', { month }) as never,
@@ -2747,38 +2719,28 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
-  const bankTimer = setInterval(() => businessId && bankAutoRefresh('timer', false, lockHost.locked), BANK_AUTO_EVERY_MS);
-  bankTimer.unref();
+  const bankDailyFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'bank-daily.json');
+  let bankDailyDay: string | null = null;
+  const bankDaily = async () => {
+    const today = kstToday(Date.now());
+    bankDailyDay ??= await fs.readFile(bankDailyFile, 'utf8').then((t) => String((JSON.parse(t) as { day?: unknown }).day ?? ''), () => '');
+    if (!businessId || bankDailyDay === today) return;
+    const r = await bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: false, locked: lockHost.locked });
+    log.event('main.bank_daily', { started: r.started });
+    if (r.started === 0) return;
+    bankDailyDay = today;
+    await fs.writeFile(bankDailyFile, JSON.stringify({ day: today }));
+  };
+  const bankDailyTick = () => void bankDaily().catch((e: Error) => log.event('main.bank_daily', { error: e.message.slice(0, 40) }));
+  void host.ready.then(() => setTimeout(bankDailyTick, 60_000).unref());
+  setInterval(bankDailyTick, BANK_DAILY_CHECK_MS).unref();
   const handlers: ShellHandlers = {
-    'bankAuto.status': () => bankAutoH['bankAuto.status'](),
-    'bankAuto.certs': () => bankAutoH['bankAuto.certs'](),
-    'bankAuto.consent': (p) => {
+    'bankChat.start': () => {
       needGesture(3_000);
-      return bankAutoH['bankAuto.consent'](p);
+      return bankStart(bankChatDeps(false), null);
     },
-    'bankAuto.connect': async (p) => {
-      needGesture(3_000);
-      await needLogin();
-      return bankAutoH['bankAuto.connect'](p);
-    },
-    'bankAuto.choose': (p) => {
-      needGesture(3_000);
-      return bankAutoH['bankAuto.choose'](p);
-    },
-    'bankAuto.sms': (p) => {
-      needGesture(3_000);
-      return bankAutoH['bankAuto.sms'](p);
-    },
-    'bankAuto.refresh': async () => {
-      needGesture(3_000);
-      await needLogin();
-      return bankAutoH['bankAuto.refresh']();
-    },
-    'bankAuto.cancel': () => bankAutoH['bankAuto.cancel'](),
-    'bankAuto.disconnect': () => {
-      needGesture(3_000);
-      return bankAutoH['bankAuto.disconnect']();
-    },
+    'bankWeb.connect': bankWebConnect,
+    'bankWeb.register': bankWebRegister,
     'shell.bootstrap': async () => (await booted, setTimeout(() => void restoreRuns(), 1_000).unref(), {
       board: await bootBoard(),
       layout: SHELL,
@@ -2850,7 +2812,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' | 'bank' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);
