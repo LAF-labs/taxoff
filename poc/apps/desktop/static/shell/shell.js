@@ -2205,7 +2205,7 @@ function docsView() {
               sel ? docDetail(sel) : h('section', { class: 'pg-detail' }),
             ),
           ]
-        : (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, getMenu, importBtn, activityBtn))),
+        : (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, waitingChip(), getMenu, importBtn, activityBtn))),
     ),
   );
 }
