@@ -2451,7 +2451,7 @@ function cpEditPanel(c, add = null) {
         }
       },
     },
-    c ? null : h('div', { class: 'sx-actions' }, btn('등록증으로 채우기', fillFromCert, 'sx-btn-quiet', { 'data-act': 'cp-cert' })),
+    c ? null : h('div', { class: 'sx-actions cp-cert-row' }, btn('등록증으로 채우기', fillFromCert, '', { 'data-act': 'cp-cert' })),
     field({ label: '상호', input: inputs.name }),
     field({ label: '사업자번호', input: inputs.bizNo, help: c ? '추가한 뒤에는 바꿀 수 없어요' : null }),
     field({ label: '대표자', input: inputs.rep }),
