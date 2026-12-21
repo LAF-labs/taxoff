@@ -232,7 +232,7 @@ describe('wait·assert·extract·branch·end(D02 §4·§4.1)', () => {
     assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { all: [{ profileHas: 'bizNo' }, { artifact: 'pdf' }] } }, env), { t: 'next' });
     assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { inputVerified: 'bizNo' } }, env), { t: 'fail', code: 'step.assert_failed' });
   });
-  it('pick rows.button(IR rev v1.3.11): by가 없으면 행이 하나일 때만 그 행의 단추를 누르고, 여럿이면 ifNone', async () => {
+  it('pick rows.button(IR rev v1.3.11): by를 안 쓴 스텝만 행이 하나일 때 그 행의 단추를 누르고, 여럿이거나 by 값이 비면 ifNone', async () => {
     const list = entry({ role: 'list', namePattern: '^$', landmark: 'p.root', candidates: [{ kind: 'css', value: '#offices' }], rows: { item: 'tr', name: '.n', button: 'a' } });
     const row = (n: number): FEl[] => [
       { id: `r${n}`, role: 'row', name: '', parent: 'offices', css: ['tr'] },
@@ -246,6 +246,10 @@ describe('wait·assert·extract·branch·end(D02 §4·§4.1)', () => {
     two.env.dict = one.env.dict;
     assert.deepEqual(await run1({ id: 's9', type: 'pick', target: 'r.list', ifNone: 's99' }, two.env), { t: 'jump', to: 's99' });
     assert.deepEqual(two.act.log, []);
+    const emptyBy = setup({ els: [...els(), { id: 'offices', role: 'list', name: '', parent: 'root', css: ['#offices'] }, ...row(1)] });
+    emptyBy.env.dict = one.env.dict;
+    assert.deepEqual(await run1({ id: 's9', type: 'pick', target: 'r.list', by: '$vars.issueNo', ifNone: 's99' }, emptyBy.env), { t: 'jump', to: 's99' }, 'by가 있는데 값이 비면 한 줄이어도 누르지 않는다');
+    assert.deepEqual(emptyBy.act.log, []);
   });
   it('extract: selector는 텍스트, regex는 첫 그룹, a11y는 접근성 값. readback:true는 readback 전용 표시', async () => {
     const { env, scope } = setup();

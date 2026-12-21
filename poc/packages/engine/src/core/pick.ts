@@ -72,7 +72,7 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   const by = isAbsent(v) ? null : scalar(v);
   if (button) {
     if (o.use === 'selected') return { ok: false, code: 'step.cond_unsupported' };
-    if (by === null && rows.length !== 1) return none('pick.name_absent');
+    if (by === null && (o.by !== undefined || rows.length !== 1)) return none('pick.name_absent');
     const hit = by === null ? rows[0]! : byName(rows, by);
     if (!isRow(hit)) return hit;
     if (!env.act.pickButton) return { ok: false, code: 'step.cond_unsupported' };

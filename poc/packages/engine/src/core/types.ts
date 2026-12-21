@@ -203,7 +203,7 @@ export interface SelectorEntry {
   countOf?: string;
   /**
    * rows.button(IR rev v1.3.9): 행마다 있는 단추(CSS, 행 안). 있으면 pick은 by와 같은 행의 단추를 누른다.
-   * IR rev v1.3.11: by가 없으면 행이 꼭 하나일 때만 그 행의 단추를 누른다(여럿이면 pick.name_absent).
+   * IR rev v1.3.11: by를 쓰지 않은 pick은 행이 꼭 하나일 때만 그 행의 단추를 누른다(여럿이면 pick.name_absent). by 값이 비면 행이 하나여도 누르지 않는다.
    * 선택 표지(selected)는 보지 않는다(홈택스 민원신청 처리결과 조회의 행별 [출력], ADR-062).
    * rows.expires(IR rev v1.3.10): 행 안의 만료일 칸(CSS). 같은 이름 행이 여럿일 때 만료일이 가장 늦은 행을 고른다. 날짜를 못 읽으면 pick.ambiguous.
    * rows.nameBefore(IR rev v1.3.11): 이름 칸 글에서 이 글자 앞까지만 이름으로 본다(정부24 주소 검색 결과의 "(동,건물명)" 꼬리, ADR-078).

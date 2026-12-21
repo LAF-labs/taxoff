@@ -39,7 +39,6 @@ export interface CertDocDef {
   quick?: boolean;
   noRrn?: true;
   personalLogin?: true;
-  /** 대표자 개인 간편인증으로 받으면 개인 서류가 나온다. 개인사업자만 앱이 떼고, 법인은 정부24 안내로 간다(ADR-078). */
   soleOnly?: true;
 }
 
@@ -163,7 +162,6 @@ const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]
   [/해외\s*이주|이민/, ['해외이주'], ['기타']],
 ];
 
-/** 지방세 납세증명서 「그 밖의 목적」 칸 글. 말에 쓰임새가 없으면 LOCALTAX_PURPOSE(패키지 기본값과 같다). */
 export const LOCALTAX_PURPOSE = '제출용';
 const LOCALTAX_PURPOSES: ReadonlyArray<[RegExp, string]> = [
   [/입찰|계약/, '입찰, 계약용'],

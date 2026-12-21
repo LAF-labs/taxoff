@@ -347,8 +347,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let business: Profile | null = null;
   let businessId: string | null = null;
   let businessSole = false;
-  /** 개인사업자만 앱이 떼는 정부24 서류(지방세 납세증명서): 법인이면 대표자 개인 서류가 나오므로 정부24 안내로 보낸다(ADR-078). */
-  const soleCert = (p: Parsed): Parsed => (p.cert && certDocByCode(p.cert)?.soleOnly && !businessSole ? { ...p, cert: null } : p);
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
@@ -401,7 +399,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
   const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
   const setupBlocked = () => setupNeeds().length > 0;
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
@@ -1632,7 +1630,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     profileId: () => businessId,
     runs,
     setupMissing: setupBlocked,
-    soleProprietor: () => businessSole,
     onCreated: (run) => agentCreated.push(run),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
@@ -2026,6 +2023,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
       setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
+      certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -2781,7 +2779,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
       }
       const local = parseRegex(text, runs.counterparties);
-      if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, soleCert(local)), 'offline', null, []);
+      if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
       if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
       if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
       const mark = gwSeq;
@@ -2806,7 +2804,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const gate = setupGate(to.parsed);
       if (gate) return { ...gate, via, note: to.note, sent };
-      return finishReply(interpret(text, vat, profile, runs, soleCert(to.parsed)), via, to.note, sent);
+      return finishReply(interpret(text, vat, profile, runs, to.parsed), via, to.note, sent);
     },
     'doc.request': async (p) => {
       needGesture(3_000);
@@ -2814,7 +2812,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await needLogin();
       const name = String(p.doc);
       const cert = certDocOf(name);
-      const g24 = !cert || (cert.soleOnly && !businessSole) ? g24DocOf(name) : null;
+      const g24 = !cert || !runs.certOffered(cert.code) ? g24DocOf(name) : null;
       if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       if (!cert) throw new Error('bad_doc');
       sendByUser = true;

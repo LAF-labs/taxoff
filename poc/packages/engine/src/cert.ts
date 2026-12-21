@@ -79,10 +79,7 @@ const SIDO_FULL: Readonly<Record<string, string>> = {
 };
 const ROAD_NO = /^(.*?([가-힣A-Za-z0-9·.]+(?:로|길)))\s*(\d+(?:-\d+)?)(?=$|[\s,(])/u;
 
-/**
- * 사업장 주소 → 정부24 주소 검색 값(ADR-078). 정부24 검색은 "도로명 건물번호"만 찾고(시도·시군구를 붙이면 0건, 2026-12-21 실화면),
- * 결과 이름은 "시도 시군구 도로명 건물번호(동,건물명)"이라 괄호 앞(addressRoad)으로 고른다. 도로명 주소가 아니면 null.
- */
+/** 정부24 주소 검색은 "도로명 건물번호"만 찾고(시도를 붙이면 0건), 결과는 "시도 … 건물번호(동,건물명)"이다(2026-12-21 실화면, ADR-078). */
 export function gov24Address(address: string | null | undefined): { addressSearch: string; addressRoad: string; addressDetail?: string } | null {
   const a = (address ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const m = ROAD_NO.exec(a);

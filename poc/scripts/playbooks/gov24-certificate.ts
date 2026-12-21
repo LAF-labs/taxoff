@@ -19,9 +19,7 @@ export const HISTORY_URL = 'https://plus.gov.kr/mypage/mbrAplySrvcList';
 const applyUrl = (cappBizCd: string, seq: string) => `https://www.gov.kr/mw/AA040OfferMainFrm.do?capp_biz_cd=${cappBizCd}&HighCtgCD=A01010001&FAX_TYPE=N&img=02&selectedSeq=${seq}`;
 
 type Radio = { css: string; value: string };
-/** 주민등록 탭(등본·초본): 시도·시군구는 정부24가 채운 값, 발급형태·수령방법은 고정. */
 interface ResidentForm { kind: 'resident'; address: string; scope: Radio; receive: Radio }
-/** 지방세 납세증명(일반 민원 양식): 주소(영업소)는 주소 검색으로, 사용목적은 「그 밖의 목적」 + 목적 글, 수령방법 고정. */
 interface LocalTaxForm { kind: 'localtax'; address: string; purpose: Radio; purposeText: string; receive: Radio }
 
 export interface Gov24Doc {
@@ -103,7 +101,7 @@ const pageEntries = (): Record<string, Entry> => ({
 const fixed = (c: string, fieldKey: string, value: string): Entry => ({
   candidates: [css(c)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
 });
-/** 정부24 주소 검색 창은 id·name이 없다. 양식 안에서 행 CSS로 찾고 그 행의 단추를 누른다(pick, by 없으면 행이 하나일 때만). */
+/** 정부24 주소 검색 창에는 id·name·aria가 없다(2026-12-21 실화면). */
 const rowsIn = (item: string, name: string, button: string, nameBefore?: string): Entry => ({
   candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: FORM, commits: false,
   rows: { item, name, button, ...(nameBefore ? { nameBefore } : {}) },
@@ -181,10 +179,6 @@ function residentFill(f: ResidentForm): Step[] {
   ] as Step[];
 }
 
-/**
- * 주소(영업소): 사업장 주소의 "도로명 건물번호"로 찾고, 결과 가운데 괄호 앞이 사업장 도로명 주소와 같은 줄을 고른 뒤 처리기관(하나일 때만)을 누른다.
- * 사업장 주소가 도로명 주소가 아니거나 상세주소가 없거나, 결과가 없거나 첫 쪽에 같은 줄이 없거나, 처리기관이 여럿이면 사장님 차례(s14h)다.
- */
 function localTaxFill(f: LocalTaxForm): Step[] {
   return [
     { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14' }, default: 's14h' },
