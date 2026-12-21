@@ -181,24 +181,24 @@ export class ReportSync {
 
   /** 화면 잠금이 풀렸다. 앱을 켠 뒤 처음 풀기면 언제나 받고, 그다음부터는 마지막 받기에서 6시간이 지났을 때만 받는다. */
   screenOpened(): Promise<ReportSyncResult> {
-    return this.start('unlock', ++this.#unlocks === 1);
+    return this.start('unlock', { first: ++this.#unlocks === 1 });
   }
 
-  /** first: 앱을 켠 뒤 처음 풀기. [최신화](human)는 언제나 받는다. */
-  async start(why: 'unlock' | 'human', first = false): Promise<ReportSyncResult> {
+  /** first: 앱을 켠 뒤 처음 풀기. [최신화](human)는 언제나 받는다. consent: 리포트 화면에서 [홈택스 자료 받기]를 눌렀다. */
+  async start(why: 'unlock' | 'human', { first = false, consent = false } = {}): Promise<ReportSyncResult> {
     if (why === 'human' && this.#why === 'run') await this.stop();
-    return this.#start(why, why === 'human' || first, null);
+    return this.#start(why, why === 'human' || first, null, consent);
   }
 
   settle(read: PlanStep[]): Promise<ReportSyncResult> {
-    return this.#start('run', true, read);
+    return this.#start('run', true, read, false);
   }
 
-  #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null): Promise<ReportSyncResult> {
+  #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean): Promise<ReportSyncResult> {
     if (this.#running) return Promise.resolve('busy');
     this.#yield = false;
     this.#why = why;
-    const p = this.#run(why, always, read).finally(() => {
+    const p = this.#run(why, always, read, consent).finally(() => {
       if (this.#running === p) {
         this.#running = null;
         this.#runId = null;
@@ -209,7 +209,7 @@ export class ReportSync {
     return p;
   }
 
-  async #run(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null): Promise<ReportSyncResult> {
+  async #run(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean): Promise<ReportSyncResult> {
     const o = this.#o;
     const t0 = (o.now ?? Date.now)();
     const out = (result: ReportSyncResult, extra: Record<string, string | number> = {}) => {
@@ -231,7 +231,7 @@ export class ReportSync {
       }
       const profileId = await o.profileId();
       if (!profileId) return out('failed', { code: 'no_profile' });
-      plan = read ? { due: true, steps: read } : ((await o.rpc('db.query.bank.hometaxPlan', { profileId, firstUnlock: always })) as typeof plan);
+      plan = read ? { due: true, steps: read } : ((await o.rpc('db.query.bank.hometaxPlan', { profileId, firstUnlock: always, trigger: why, consent })) as typeof plan);
     } catch (e) {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
     }

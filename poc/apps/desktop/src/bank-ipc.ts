@@ -53,7 +53,7 @@ export const BANK_SHELL_METHODS = {
   'bank.reportPdf': { month: MONTH, months: WINDOW },
   'bank.reportFile': { how: { t: 'enum', of: ['open', 'reveal'], required: true } },
   /** 리포트 [최신화]: 홈택스 자료를 지금 받는다(ADR-068 결정 6). */
-  'bank.reportSync': {},
+  'bank.reportSync': { consent: { t: 'boolean' } },
   'bank.reportSyncState': {},
   'bank.reportStop': {},
   'bank.reportCert': {},
