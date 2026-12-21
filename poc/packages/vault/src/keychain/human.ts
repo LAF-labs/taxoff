@@ -27,7 +27,7 @@ export const RETIRED_CARD = { kind: 'security_card', slot: 'securitycard', rows:
 
 const SLOT_PREFIX: Record<StorableKind, string> = { cert_password: 'cert', portal_password: 'portal', bank_account_password: 'bankacct', bank_login_password: 'banklogin' };
 export const slotName = (kind: StorableKind, scope: SlotScope): string => `${SLOT_PREFIX[kind]}/${scope}`;
-/** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). */
+/** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). 빠른조회 계좌 비밀번호만 lockedKekItem 사본이 더 있다(ADR-095 결정 7). */
 export const slotKekItem = (slot: string): string => `kek/${slot}/lk`;
 /**
  * 잠긴 동안에도 꺼낼 수 있는 종류(ADR-095 결정 7): 빠른조회 계좌 비밀번호만. 같은 슬롯 KEK를 기기 결박으로만 한 번 더 감싸 둔다.
