@@ -40,6 +40,18 @@ export const PASS = {
   unlocksPerDeviceHour: 5,
 } as const;
 
+/** 문자 본인 확인(ADR-080 개정 2026-12-21). 받기 한도는 솔라피 문자 요금(통당 18원)을 막는 값이다 */
+export const SMS = {
+  codeTtlMs: 3 * 60_000,
+  triesPerCode: 5,
+  sendsPerTxn: 5,
+  sendsPerPhoneHour: 5,
+  sendsPerPhoneDay: 10,
+  sendsPerDay: 300,
+  sendTimeoutMs: 10_000,
+  lowBalanceWon: 3000,
+} as const;
+
 /** 발급 잠금(ADR-048 결정 7) */
 export const ISSUE_LOCK = {
   ttlMs: 90_000,

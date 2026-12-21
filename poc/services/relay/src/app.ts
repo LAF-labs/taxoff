@@ -12,6 +12,10 @@ const PONG = '{"t":"pong"}';
 const id32 = { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' };
 const UUID4 = { type: 'string', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' };
 
+const SOLAPI_AUTH = { type: 'string', pattern: '^HMAC-SHA256 apiKey=[A-Za-z0-9]{8,64}, date=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z, salt=[0-9a-f]{32}, signature=[0-9a-f]{64}$' };
+type SolapiCall = { op: 'send'; auth: string; body: { messages: [{ to: string; from: string; text: string }] } } | { op: 'balance'; auth: string };
+const SOLAPI_URL = { send: 'https://api.solapi.com/messages/v4/send-many/fast', balance: 'https://api.solapi.com/cash/v1/balance' } as const;
+
 const V = {
   mailbox: validator<{ mbxId: string; tokRead: string; tokWrite: string; peer?: string }>({ type: 'object', additionalProperties: false, required: ['mbxId', 'tokRead', 'tokWrite'], properties: { mbxId: id32, tokRead: id32, tokWrite: id32, peer: UUID4 } }),
   envelope: validator<OuterEnvelope>({ type: 'object', additionalProperties: false, required: ['v', 'kind', 'enc', 'ct'], properties: { v: { enum: [1] }, kind: { const: 'ENV' }, enc: { ...b64(44), minLength: 43 }, ct: { ...b64(RELAY.envelopeCtMax), minLength: 4 } } }),
@@ -19,6 +23,38 @@ const V = {
   bundle: validator<{ bundle: string }>({ type: 'object', additionalProperties: false, required: ['bundle'], properties: { bundle: b64(4096) } }),
   room: validator<{ roomId: string }>({ type: 'object', additionalProperties: false, required: ['roomId'], properties: { roomId: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } } }),
   redeem: validator<{ deviceId: string }>({ type: 'object', additionalProperties: false, required: ['deviceId'], properties: { deviceId: { type: 'string', minLength: 1, maxLength: 64 } } }),
+  solapi: validator<SolapiCall>({
+    oneOf: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['op', 'auth', 'body'],
+        properties: {
+          op: { const: 'send' },
+          auth: SOLAPI_AUTH,
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['messages'],
+            properties: {
+              messages: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 1,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['to', 'from', 'text'],
+                  properties: { to: { type: 'string', pattern: '^01[016789][0-9]{7,8}$' }, from: { type: 'string', pattern: '^0[0-9]{8,10}$' }, text: { type: 'string', pattern: '^\\[택스오프\\] 인증번호 [0-9]{6}$' } },
+                },
+              },
+            },
+          },
+        },
+      },
+      { type: 'object', additionalProperties: false, required: ['op', 'auth'], properties: { op: { const: 'balance' }, auth: SOLAPI_AUTH } },
+    ],
+  }),
 };
 
 type Side = 'd' | 'm';
@@ -49,6 +85,8 @@ export interface RelayAppOpts {
   limits?: Limits;
   rooms?: boolean;
   live?: boolean;
+  /** 솔라피로 나가는 길. 솔라피 문자 키가 고정 IP만 받아서 고정 IP가 있는 룸 호스트만 켠다(ADR-080 개정 2026-12-21) */
+  solapi?: typeof fetch;
 }
 
 /** D08 §6 바깥 헤더 검사: 라이브 경로는 HS·DATA만(ENV는 큐 경로). 길이 필드가 실제 길이와 맞아야 한다. */
@@ -223,6 +261,26 @@ export class RelayHub {
       if (room!.redeemed) fail('relay.room_used');
       room!.redeemed = true;
       return json(200, { ok: true });
+      },
+      { raw: true },
+    );
+    r.add(
+      'POST',
+      '/internal/v1/solapi',
+      async (ctx) => {
+        const egress = this.o.solapi;
+        if (!egress) fail('request.not_found');
+        await this.o.internal.check(ctx);
+        const call = V.solapi(ctx.body);
+        const res = await egress!(SOLAPI_URL[call.op], {
+          method: call.op === 'send' ? 'POST' : 'GET',
+          headers: call.op === 'send' ? { authorization: call.auth, 'content-type': 'application/json' } : { authorization: call.auth },
+          body: call.op === 'send' ? JSON.stringify(call.body) : undefined,
+          redirect: 'error',
+          signal: AbortSignal.timeout(RELAY.solapiTimeoutMs),
+        }).catch(() => null);
+        if (!res) return json(200, { status: 0, body: null });
+        return json(200, { status: res.status, body: await res.json().catch(() => null) });
       },
       { raw: true },
     );

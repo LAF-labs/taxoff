@@ -1,6 +1,7 @@
 # 룸 호스트: AWS Lightsail 서울 VM 한 대
 
 `rooms.tax.laf-co.com`은 폰↔PC 릴레이의 WSS 쪽이다. 1회용 페어링 룸(`RELAY_ROOMS=1`)과 라이브 우편함(`RELAY_LIVE`)을 받는다.
+고정 IP가 있어서 계정 서버의 본인 확인 문자도 여기를 거쳐 솔라피로 나간다(`/internal/v1/solapi`, 솔라피 키의 허용 IP가 이 고정 IP다. IP를 바꾸면 솔라피 키도 바꾼다).
 Vercel 함수는 WebSocket을 받지 못하고 룸은 메모리에 있어서, 상시 컨테이너 **한 대**가 필요하다(../README.md 1절·3절 5번).
 
 구성: Ubuntu VM + Docker. `compose.yml`이 릴레이 컨테이너(`services/relay/Dockerfile`)와 Caddy(TLS 자동 발급, WSS 프록시)를 띄운다.

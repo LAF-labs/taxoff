@@ -58,7 +58,7 @@
       <table class="tbl">
         <thead><tr><th>구분</th><th>항목</th><th>근거</th></tr></thead>
         <tbody>
-          <tr><td>계정(필수)</td><td>본인확인 결과(CI)의 해시, 확인한 날, 가입·로그인 시각, 로그인 수단, 비밀번호 해시(설정한 경우, 원래 비밀번호는 저장하지 않음), 패스키 공개키, 로그인 실패 횟수, 동의 이력(판·시각)</td><td>계약 이행(법 제15조 제1항 제4호)</td></tr>
+          <tr><td>계정(필수)</td><td>본인확인 결과(CI)의 해시(PASS 계약 전에는 문자로 확인한 휴대폰 번호의 해시. 번호와 인증번호 원문은 저장하지 않음), 확인한 날, 가입·로그인 시각, 로그인 수단, 비밀번호 해시(설정한 경우, 원래 비밀번호는 저장하지 않음), 패스키 공개키, 로그인 실패 횟수, 동의 이력(판·시각)</td><td>계약 이행(법 제15조 제1항 제4호)</td></tr>
           <tr><td>기기(필수)</td><td>기기 이름, 종류(macOS·iOS·Android), 기기 공개키, 등록·정지 시각, 프로필 개수와 사업자 프로필 보유 여부(사업자번호 자체가 아니라 되돌릴 수 없게 바꾼 값)</td><td>계약 이행</td></tr>
           <tr><td>결제(유료)</td><td>구독 상태, 결제일·갱신일, 결제대행사 참조 번호, 정기결제용 빌링키(암호화 보관). 카드 번호 등 결제수단 정보는 결제대행사만 보관하며 회사는 받지 않습니다. 결제대행사에는 무작위 고객 참조·금액·주문 이름만 보내고 이메일·계정 ID는 보내지 않습니다</td><td>계약 이행, 전자상거래법</td></tr>
           <tr><td>폰 연결(폰 앱을 쓸 때)</td><td>알림 토큰(암호화 보관), 우편함 식별값, 메시지 크기·시각. 영수증 사진·현금매출 숫자는 종단간 암호화되어 회사가 내용을 볼 수 없습니다</td><td>계약 이행</td></tr>
@@ -118,7 +118,8 @@
         <tbody>
           <tr><td>Supabase, Inc.</td><td>계정·구독·기기 데이터베이스, 폰→Mac 전달 대기열 보관</td></tr>
           <tr><td>Vercel Inc.</td><td>웹사이트와 서버 API 실행</td></tr>
-          <tr><td>Amazon Web Services, Inc.(Amazon SES)</td><td>로그인 코드·알림 메일 발송</td></tr>
+          <tr><td>Amazon Web Services, Inc.(Amazon SES, Lightsail)</td><td>로그인 코드·알림 메일 발송, 본인 확인 문자 중계(서울 서버, 저장하지 않음)</td></tr>
+          <tr><td>솔라피 주식회사</td><td>본인 확인 인증번호 문자 발송</td></tr>
           <tr><td>OpenAI, L.L.C.</td><td>대화 요청 해석(가린 텍스트)</td></tr>
           <tr><td>OpenRouter, Inc.와 OpenRouter가 연결하는 모델 공급사</td><td>대화 응답, 예상 밖 홈택스 화면 판정(가린 텍스트)</td></tr>
           <tr><td>Apple Inc.(APNs), Google LLC(FCM)</td><td>폰 앱 깨우기 알림(내용 없음)</td></tr>
@@ -137,7 +138,7 @@
         <tbody>
           <tr><td>Supabase, Inc.(privacy@supabase.com)</td><td><mark class="fill">[한국(서울) 또는 미국]</mark>, 하위 처리자 소재국</td><td>2항의 계정·기기·결제 참조·전달 대기 암호문</td><td>서비스 이용 시 네트워크(TLS)로 전송·보관</td><td>3항 기간</td></tr>
           <tr><td>Vercel Inc.(privacy@vercel.com)</td><td><mark class="fill">[한국(서울) 또는 미국]</mark>, 하위 처리자 소재국</td><td>API 요청에 담긴 2항 항목, 접속 IP</td><td>요청 시 처리, 저장하지 않음(접근 로그 30일)</td><td>요청 처리</td></tr>
-          <tr><td>Amazon Web Services, Inc.(aws.amazon.com/contact-us)</td><td>한국(서울 리전), 미국</td><td>이메일 주소, 메일 본문(코드·알림)</td><td>메일 보낼 때</td><td>발송. 반송 주소는 최대 14일</td></tr>
+          <tr><td>Amazon Web Services, Inc.(aws.amazon.com/contact-us)</td><td>한국(서울 리전), 미국</td><td>이메일 주소, 메일 본문(코드·알림), 본인 확인 문자의 휴대폰 번호·인증번호(지나기만 함)</td><td>메일·문자 보낼 때</td><td>발송. 반송 주소는 최대 14일</td></tr>
           <tr><td>OpenAI, L.L.C.(privacy@openai.com)</td><td>미국, EU, UAE</td><td>이름·번호를 가린 대화 문장, 사용량</td><td>요청 해석할 때</td><td>해석. 공급사 남용 감시용으로 최대 30일 보관(무보관 승인 후 0일), 법적 보존 의무가 생기면 연장될 수 있음</td></tr>
           <tr><td>OpenRouter, Inc.(privacy@openrouter.ai)와 연결된 모델 공급사</td><td>미국과 공급사 소재국<mark class="fill">[고정한 공급사·국가 목록]</mark></td><td>이름·번호를 가린 대화 문장과 화면 글자</td><td>응답·판정할 때</td><td>응답. 무보관(ZDR) 공급사로 고정한 호출은 보관하지 않음. <mark class="fill">[예상 밖 화면 판정은 현재 공급사를 고정하지 않아 공급사 정책에 따름 → 설정을 고정한 뒤 이 문구를 지울 것]</mark></td></tr>
           <tr><td>Apple Inc., Google LLC</td><td>미국</td><td>알림 토큰</td><td>폰을 깨울 때</td><td>알림 전달</td></tr>

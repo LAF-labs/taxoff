@@ -9,7 +9,7 @@ rooms.tax.laf-co.com {
 		X-Content-Type-Options nosniff
 		-Server
 	}
-	# 공개 경로는 릴레이가 아는 것만: 룸·라이브 우편함 WSS, 내부 서명 호출(계정 → 룸 소비·정지 알림), healthz
+	# 공개 경로는 릴레이가 아는 것만: 룸·라이브 우편함 WSS, 내부 서명 호출(계정 → 룸 소비·정지 알림·문자 발송), healthz
 	@relay path /v1/rooms /v1/rooms/* /v1/mailboxes/* /internal/v1/* /healthz
 	handle @relay {
 		reverse_proxy relay:8083 {
