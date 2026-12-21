@@ -95,7 +95,7 @@ const TITLE_LINES = 6;
 const TITLE_CHARS = 120;
 const OCR_LOOKALIKE: Record<string, string> = { 증: '[증중]', 록: '[록목복]', 등: '[등둥]' };
 const loose = (label: string) => [...label].map((ch) => OCR_LOOKALIKE[ch] ?? ch).join('');
-const LOOSE_BIZ_REG_CERT = new RegExp(loose('사업자등록증명'));
+const LOOSE_BIZ_REG_CERT = new RegExp(`${loose('사업자등록증명')}(?!의)`);
 const LOOSE_BIZ_REG = new RegExp(`${loose('사업자등록증')}(?:$|\\()`);
 
 function classify(c: Compact, head: string[]): DetectedKind {

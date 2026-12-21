@@ -184,6 +184,9 @@ describe('메타 추출: 사업자등록증명', () => {
 
   it('머리 줄의 "사업자등록 중…"도 제목 끝("증" 뒤에 줄 끝이나 괄호)일 때만 등록증으로 본다', () => {
     assert.equal(extractDocMeta('거래 명세서\n사업자등록 중복 확인 요망\n품목 수량 단가').kind, 'unknown');
+    assert.equal(extractDocMeta('임대차 계약 특약\n임차인은 사업자등록 중 명의를 바꾸지 않는다.').kind, 'unknown');
+    assert.equal(extractDocMeta('알림\n사업자등록 중명의 변경').kind, 'unknown');
+    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시').kind, 'biz_registration_cert');
     assert.equal(extractDocMeta('사업자 등록 중\n(법인사업자)\n등록번호').kind, 'biz_registration');
     assert.equal(extractDocMeta('사업자 등록 중(일반과세자)\n등록번호').kind, 'biz_registration');
   });
