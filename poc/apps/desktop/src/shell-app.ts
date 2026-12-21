@@ -453,7 +453,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     useContentSize: true,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 }, acceptFirstMouse: true } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -484,7 +484,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const gesture = new GestureClock();
   const typing = new GestureClock();
   const panelInput = new GestureClock();
-  wc.on('before-mouse-event', (_e, m) => {
+  // acceptFirstMouse lets a click leave the vault field window in one go; a click that brings the app back from another app still only wakes it.
+  let wokeAt = -Infinity;
+  let dropUp = false;
+  const onActive = () => (wokeAt = performance.now());
+  app.on('did-become-active', onActive);
+  win.once('closed', () => app.off('did-become-active', onActive));
+  wc.on('before-mouse-event', (e, m) => {
+    if (m.type === 'mouseDown' && performance.now() - wokeAt < 500) {
+      wokeAt = -Infinity;
+      dropUp = true;
+      return e.preventDefault();
+    }
+    if (m.type === 'mouseUp' && dropUp) {
+      dropUp = false;
+      return e.preventDefault();
+    }
+    if (m.type === 'mouseMove' && fieldHasKeys()) return;
     panelInput.note(performance.now());
     if (m.type === 'mouseUp') {
       gesture.note(performance.now());
@@ -983,6 +999,31 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   win.on('move', placeField);
   win.on('resize', placeField);
+  // While the vault field window holds the keyboard, macOS sends this window no pointer moves; pass them on so hover still shows.
+  let pointerTimer: NodeJS.Timeout | null = null;
+  let pointerAt: { x: number; y: number } | null = null;
+  const fieldHasKeys = () => !!field && !field.win.isDestroyed() && field.win.isFocused();
+  const followPointer = () => {
+    if (!fieldHasKeys() || win.isDestroyed()) return stopPointer();
+    const p = screen.getCursorScreenPoint();
+    const c = win.getContentBounds();
+    const f = field!.win.getBounds();
+    const inside = (r: Electron.Rectangle) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+    const at = inside(c) && !inside(f) ? { x: p.x - c.x, y: p.y - c.y } : null;
+    if (at?.x === pointerAt?.x && at?.y === pointerAt?.y) return;
+    wc.sendInputEvent(at ? { type: 'mouseMove', ...at } : { type: 'mouseLeave', x: -1, y: -1 });
+    pointerAt = at;
+  };
+  const followPointerStart = () => {
+    if (process.platform !== 'darwin' || pointerTimer) return;
+    pointerAt = null;
+    pointerTimer = setInterval(followPointer, 16);
+  };
+  function stopPointer(): void {
+    if (pointerTimer) clearInterval(pointerTimer);
+    pointerTimer = null;
+    pointerAt = null;
+  }
   const focusField = () => {
     if (!field?.ready || field.win.isDestroyed()) return;
     field.win.show();
@@ -1034,6 +1075,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
+      fw.on('focus', followPointerStart);
+      fw.on('blur', stopPointer);
       fw.webContents.once('did-finish-load', () => {
         if (field !== f || fw.isDestroyed()) return;
         f.ready = true;

@@ -200,6 +200,10 @@ function wakeSurface() {
 }
 new MutationObserver(wakeSurface).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 for (const type of LAYOUT_EVENTS) window.addEventListener(type, wakeSurface, { capture: true, passive: true });
+// The vault field is its own window: coming back to this window means the person left that field.
+window.addEventListener('focus', () => {
+  if (document.activeElement?.matches('[data-vault-slot]')) document.activeElement.blur();
+});
 for (const type of ['focus', 'blur']) window.addEventListener(type, wakeSurface);
 document.fonts.addEventListener('loadingdone', wakeSurface);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', wakeSurface);
@@ -771,7 +775,7 @@ const onbAct = {
     return securityOps;
   },
 };
-const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null };
+const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null, busy: false };
 const cpsAsk = async () => ({ ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered });
 const setCps = (patch) => {
   state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
@@ -779,18 +783,19 @@ const setCps = (patch) => {
 };
 const cpsWorking = () => state.onbCps?.state === 'working';
 async function cpsStart(askPw) {
-  if (cpsWorking()) return;
+  if (cpsWorking() || state.onbCps?.busy) return;
   const reqId = state.onbCps?.reqId ?? null;
+  setCps({ busy: true });
   try {
     if (reqId) {
       await call('secret.answer', { reqId });
-      return setCps({ state: 'working', error: null, reqId: null });
+      return setCps({ state: 'working', error: null, reqId: null, busy: false });
     }
     if (askPw) await call('certMemory.save', {});
   } catch (e) {
-    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed' });
+    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed', busy: false });
   }
-  setCps({ state: 'working', error: null, reqId: null });
+  setCps({ state: 'working', error: null, reqId: null, busy: false });
   const r = await call('bank.reportSync', {}).catch(() => null);
   if (r?.result === 'busy' && reportUi.sync()) return;
   if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
@@ -809,7 +814,7 @@ function cpsSecret(ev) {
   if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
   if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
 }
-const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false };
+const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false, busy: false };
 const setFind = (patch) => {
   state.onbFind = { ...(state.onbFind ?? FIND_ASK), ...patch };
   if (onbActive()) renderOnboarding();
@@ -821,14 +826,15 @@ function findFailed(e) {
 }
 async function findStart(certId) {
   const f = state.onbFind ?? FIND_ASK;
-  if (f.state === 'working') return;
+  if (f.state === 'working' || f.busy) return;
   if (f.reqId) {
+    setFind({ busy: true });
     try {
       await call('secret.answer', { reqId: f.reqId });
     } catch (e) {
-      return errText(e) === 'empty' ? setFind({ error: 'empty' }) : findFailed(e);
+      return errText(e) === 'empty' ? setFind({ error: 'empty', busy: false }) : findFailed(e);
     }
-    return setFind({ state: 'working', error: null, reqId: null });
+    return setFind({ state: 'working', error: null, reqId: null, busy: false });
   }
   setFind({ state: 'working', error: null, running: true });
   try {
