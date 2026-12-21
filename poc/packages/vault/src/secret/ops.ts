@@ -4,7 +4,7 @@ import { scanDir } from '../leak/scanner.ts';
 import { isTypistKind, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
 import { hostAllowed, type RelayPolicy } from '../relay/policy.ts';
 import type { Relay, TargetState } from '../relay/relay.ts';
-import { findClose, findKey, findShift, KEYPAD_KEYS_FN, type KeypadKey } from './keypad.ts';
+import { findClose, findKey, KEYPAD_KEYS_FN, layerKeys, layoutSig, type KeypadKey } from './keypad.ts';
 import { KNOWN_VALUE_MIN_LEN, knownValuePrefixVariants, knownValueVariants } from '../relay/sanitize.ts';
 
 type Json = Record<string, unknown>;
@@ -353,26 +353,23 @@ export class SecretOps {
           keys = await this.keypadKeys(t, objectId);
         }
       }
-      let shifted = false;
       for (const ch of text) {
         let k = findKey(keys, ch);
-        if (!k) {
-          const shift = findShift(keys);
-          if (!shift) return { ok: false };
-          await this.tap(t, shift);
-          shifted = !shifted;
-          for (let i = 0; i < KEYPAD_WAIT_TRIES && !k; i++) {
+        const tried = new Set<string>();
+        while (!k) {
+          const layer = layerKeys(keys).find((x) => !tried.has(x.label));
+          if (!layer) return { ok: false };
+          tried.add(layer.label);
+          const before = layoutSig(keys);
+          await this.tap(t, layer);
+          for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
             await sleep(KEYPAD_WAIT_MS);
             keys = await this.keypadKeys(t, objectId);
-            k = findKey(keys, ch);
+            if (layoutSig(keys) !== before) break;
           }
-          if (!k) return { ok: false };
+          k = findKey(keys, ch);
         }
         await this.tap(t, k);
-      }
-      if (shifted) {
-        const shift = findShift(keys);
-        if (shift) await this.tap(t, shift);
       }
       const p = await this.probe(t, objectId);
       const close = findClose(await this.keypadKeys(t, objectId));
