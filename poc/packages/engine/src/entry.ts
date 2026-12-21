@@ -51,7 +51,7 @@ import { BUNDLE_REQUEST_COMMANDS } from './protocol.ts';
 import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
-import { BANK_WEB_COMMANDS, bankWebConnect, bankWebMethods, bankWebSource } from './bank/web.ts';
+import { BANK_WEB_COMMANDS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
 import { bankServicePort, CODEF_COMMANDS, CodefClient, CodefError, codefFailResult, CodefLink, codefTxnSource, settingsCodefStore, vaultCodefSeal } from './codef/index.ts';
 import { CODEF_PIN } from '@sax/vault/codef-pin';
 import { kstDay } from './policy.ts';
@@ -154,6 +154,7 @@ function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; rele
 for (const m of CODEF) ALLOWED.add(m);
 for (const m of BANK_WEB) ALLOWED.add(m);
 let codef: CodefLink | null = null;
+let bankWebRegisterPorts: BankWebRegisterPorts | null = null;
 
 async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: MessagePortMain | undefined, authPort: MessagePortMain | undefined): Promise<void> {
   const paths = appPaths(msg.root ?? defaultAppRoot());
@@ -214,17 +215,20 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   if (codef.status().cleanupPending) void codef.sweep().catch(() => undefined);
   bank.registerSource(codefTxnSource(codef));
   const bankData = data;
-  bank.registerSource(bankWebSource({
+  const bankWebPorts = {
     open: async () => ({ targetId: (await slot.open()).targetId }),
     vault,
-    ownerNo: (profileId) => {
-      const p = bankData.profiles.byKind('business');
-      return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
-    },
     busy: () => !!runs?.activeRunId,
     hold: () => {
       bankReading++;
       return () => void bankReading--;
+    },
+  };
+  bank.registerSource(bankWebSource({
+    ...bankWebPorts,
+    ownerNo: (profileId) => {
+      const p = bankData.profiles.byKind('business');
+      return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
     },
     locate: (runId) => {
       const g = gatewayRunJudge(egress);
@@ -235,6 +239,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       return new DecisionFirstLocateModel(port, new GatewayLocateModel(port));
     },
   }));
+  bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }), log: (name, d) => log.event(name, d) };
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
   const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages }) : installedIrSource(registry!, o));
   const portal = msg.portal.kind === 'fixture' ? fixturePortal(msg.portal.origin) : HOMETAX_PORTAL;
@@ -419,7 +424,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       done?.(typeof params.runId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(params.runId) ? params.runId : null);
       return { ok: !!done };
     }
-    if (method === 'bankWeb.register') throw new Error('bankWeb.register_not_built');
+    if (method === 'bankWeb.register') {
+      if (!bankWebRegisterPorts) throw new Error('db_not_ready');
+      return bankWebRegister(bankWebRegisterPorts, params);
+    }
     const pid = data?.profiles.byKind('business')?.id;
     if (!bank || !pid) throw new Error('db_not_ready');
     return bankWebConnect(bank, pid, params);
