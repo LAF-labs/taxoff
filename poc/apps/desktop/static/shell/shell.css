@@ -902,6 +902,10 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .sx-cc-p2 { font-size: 13px; line-height: 18px; color: var(--ink-3); }
 .sx-cc-amt { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sx-cc-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.sx-cc-hd > .sx-btn { flex: none; height: 40px; padding: 0 20px; font-size: 15px; }
+.sx-cc-note { box-sizing: border-box; width: 100%; min-height: 96px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--canvas); color: var(--ink); font: inherit; font-size: 15px; line-height: 24px; resize: none; }
+.sx-cc-row.is-switch { align-items: center; padding: 0 2px; }
+.sx-cc-row.is-switch > :first-child { color: var(--ink); }
 .sx-cc-acts .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
 /* 대화 에이전트 결과 표(매출·발급 기록·받을 돈): 채움 면 위 줄 */
 .sx-agent-table { margin-top: 8px; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-tint); padding: 4px 4px 2px; }

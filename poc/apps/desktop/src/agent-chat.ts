@@ -202,6 +202,10 @@ export interface AgentChatPorts {
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
   depositMatch?(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null>;
+  /** 인증 고르기 카드에 실을 것. 처음 설정을 마치지 않았으면 null */
+  authChoices?(): Promise<AuthChoices | null>;
+  /** 이 PC에 PIN이 있어 바꿀 수 있는지 */
+  canChangePin?(): boolean;
   bank?(bank: WebBank | null): Promise<BankStart>;
   today(): string;
   onProgress(phase: AgentPhase): void;
@@ -239,6 +243,18 @@ export interface DepositMatch {
   remaining: number;
   deposits: Array<{ txnId: string; day: string; payer: string | null; account: string | null; amount: number; accept: { ids: string[]; closeFee: boolean } | null; full: boolean }>;
 }
+/** 인증 고르기 카드: 이 PC의 쓸 수 있는 인증서와 지금 고른 것(간편인증이면 simple) */
+export interface AuthCert {
+  id: string;
+  owner: string;
+  kind: 'corp' | 'personal' | null;
+  expiresOn: string;
+}
+export interface AuthChoices {
+  auth: 'cert' | 'simple' | null;
+  pick: string | null;
+  certs: AuthCert[];
+}
 export type DepositPaid = { receivedOn: string };
 /** 대화 안 카드(ADR-097 결정 11). cp_add의 state는 국세청 조회 값, 조회하지 못했으면 null */
 type ChatCardShow =
@@ -246,7 +262,11 @@ type ChatCardShow =
   | { type: 'report'; name: string; month: string; pages: number | null }
   | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null }
   | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null }
-  | ({ type: 'deposit'; name: string } & DepositMatch);
+  | ({ type: 'deposit'; name: string } & DepositMatch)
+  | ({ type: 'auth' } & AuthChoices)
+  | ({ type: 'cert_pw' } & Pick<AuthCert, 'owner' | 'kind'>)
+  | { type: 'pin' }
+  | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
@@ -785,6 +805,28 @@ export class AgentChat {
           if ('receivedOn' in m) return { ...row(cp.name, m.receivedOn), status: 'deposit_paid' };
           s.chatCards.push({ type: 'deposit', name: cp.name, ...m });
           return { ...row(cp.name), status: 'deposit_card' };
+        }
+        if (call.kind === 'auth' || call.kind === 'cert_password') {
+          const a = this.ports.authChoices ? await this.ports.authChoices() : null;
+          if (!a) return out('not_set_up');
+          if (call.kind === 'auth') {
+            s.chatCards.push({ type: 'auth', ...a });
+            return out('auth_card');
+          }
+          if (a.auth === 'simple') return out('cert_pw_simple');
+          const cert = a.certs.find((c) => c.id === a.pick);
+          if (!cert) return out('no_cert');
+          s.chatCards.push({ type: 'cert_pw', owner: cert.owner, kind: cert.kind });
+          return out('cert_pw_card');
+        }
+        if (call.kind === 'pin_change') {
+          if (!this.ports.canChangePin?.()) return out('not_set_up');
+          s.chatCards.push({ type: 'pin' });
+          return out('pin_card');
+        }
+        if (call.kind === 'feedback') {
+          s.chatCards.push({ type: 'feedback', note: call.note ?? '' });
+          return out('feedback_card');
         }
         if (call.kind === 'report_pdf') {
           if (!this.ports.reportPdf) return out('not_set_up');

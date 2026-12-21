@@ -2,7 +2,7 @@ import { btn, h } from './shell-views.js';
 import { actions, checkRow, pickModal } from './shell-ui.js';
 
 const NOTE_MAX = 2000;
-const DONE = {
+export const FEEDBACK_DONE = {
   sent: '보냈어요. 고마워요',
   signed_out: '로그인한 뒤에 보낼 수 있어요',
   limited: '조금 뒤에 다시 보내 주세요',
@@ -25,7 +25,7 @@ export function createFeedback({ call, toast, rerender }) {
     s.busy = true;
     s.sendBtn.disabled = true;
     const r = await call('feedback.send', { note, shot: s.shot, logs: s.logs }).catch(() => ({ result: 'failed' }));
-    toast(DONE[r.result] ?? DONE.failed);
+    toast(FEEDBACK_DONE[r.result] ?? FEEDBACK_DONE.failed);
     if (r.result === 'sent') return close();
     s.busy = false;
     s.sendBtn.disabled = false;

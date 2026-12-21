@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { cpAddCard, depositCard, emailCard, fileCard } from './shell-chat-cards.js';
+import { authPickCard, certPwCard, cpAddCard, createCertSheet, depositCard, emailCard, feedbackCard, fileCard, pinCard, pinChanged } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
@@ -12,7 +12,7 @@ import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
 import { SCREEN_TARGET } from './shell-screens.js';
-import { createFeedback } from './shell-feedback.js';
+import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
@@ -717,6 +717,7 @@ function buildChat() {
   renderToday();
 }
 
+const AUTH_ERR = { bad_cert: '인증서를 다시 골라 주세요.', onboarding_open: '처음 설정을 마친 뒤에 바꿀 수 있어요.', biz_missing: '처음 설정을 마친 뒤에 바꿀 수 있어요.' };
 const ONB_ERR = {
   bad_biz_no: '사업자번호가 맞지 않아요. 10자리를 다시 확인해 주세요.',
   biz_inactive: '이 사업자는 지금 등록할 수 없는 상태예요.',
@@ -1492,11 +1493,15 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit');
+  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit' || x.type === 'pin' || x.type === 'feedback' || x.type === 'auth' || x.type === 'cert_pw');
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, chatCards.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
   for (const x of chatCards) {
     if (x.type === 'cp_add') box.append(cpAddCard(x, { call, toast, errOf: (e) => human(e, CP_ERR), onAdded: (res) => void (state.cps = res.counterparties) }));
     else if (x.type === 'deposit') box.append(depositCard(x, { call, toast, errOf: (e) => human(e, BANK_ERR) }));
+    else if (x.type === 'pin') box.append(pinCard({ startChange: () => lockCall('lock.pinChange') }));
+    else if (x.type === 'feedback') box.append(feedbackCard(x, { call, toast, sentText: (r) => FEEDBACK_DONE[r] ?? FEEDBACK_DONE.failed }));
+    else if (x.type === 'auth') box.append(authPickCard(x, { call, toast, errOf: (e) => human(e, AUTH_ERR), onPicked: savedProfile }));
+    else if (x.type === 'cert_pw') box.append(certPwCard(x, { openSheet: certSheet.open }));
     else if (x.type === 'email') box.append(emailCard(x, { call, toast, errOf: (e) => human(e, x.target === 'cp' ? CP_ERR : BIZ_EDIT_ERR), onSaved: (res) => (x.target === 'cp' ? void (state.cps = res.counterparties) : savedProfile(res)) }));
     else box.append(fileCard(x, { call, toast, errOf: docErr, onDeleted: () => void loadDocs() }));
   }
@@ -2702,6 +2707,7 @@ async function bankConnect() {
     toast('앱이 바빠서 받지 못했어요. 잠시 뒤 다시 눌러 주세요.');
   }
 }
+const certSheet = createCertSheet({ call, errText, rerender: () => renderModal(), onStored: () => (state.certMemory = true) });
 const bankChat = createBankChat({ call, say: (el) => appendThread(el), errText, openBank: () => void go('bank'), rerender: () => render() });
 
 async function loadCertMemory() {
@@ -3534,6 +3540,7 @@ const LAYERS = [
   { id: 'simple', open: openSimple, whenCovered: () => (state.simple = null), show: showSimple, dismiss: () => closeSimple() },
   { id: 'feedback', open: () => feedback.modal(), show: mountOnce('[data-focus]'), dismiss: () => feedback.close() },
   { id: 'bank-sheet', open: () => bankChat.sheet(), show: mountOnce('[data-bank-login]'), dismiss: () => bankChat.closeSheet() },
+  { id: 'cert-sheet', open: () => certSheet.modal(), show: mountOnce('[data-focus]'), dismiss: () => certSheet.close() },
 ];
 
 let topLayer = null;
@@ -3791,7 +3798,7 @@ window.sax.onEvent((ev) => {
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     return renderModal();
   }
-  if (ev.type === 'pin-changed') return toast('PIN을 바꿨어요');
+  if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요'));
   if (ev.type === 'account') {
     setAccount(ev.account);
     if (state.view === 'settings' || loginGate()) render();

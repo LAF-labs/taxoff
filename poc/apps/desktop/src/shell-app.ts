@@ -64,7 +64,7 @@ import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { pendingWork, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
-import { AgentChat, type AgentPhase } from './agent-chat.ts';
+import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
 import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
@@ -1796,6 +1796,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return rows;
     },
     depositMatch: (counterpartyId, name) => bank.depositMatch(counterpartyId, name),
+    canChangePin: () => lockHost.view().pin,
+    authChoices: () => authChoices(),
     bank: (said) => bankStart(bankChatDeps(true), said),
     background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],
     stopBackground: async (job) => {
@@ -2721,6 +2723,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const name = (await businessRow())?.certName ?? null;
     return { all, mine: name ? all.filter((c) => certNames.get(c.id) === name) : all };
   };
+  const authChoices = async (): Promise<AuthChoices | null> => {
+    if (!onb?.done || profile !== 'business' || !(await businessRow())) return null;
+    const label = profiles().business.auth;
+    const auth = label === SIGN_LABEL.simple_auth ? 'simple' : label === SIGN_LABEL.cert ? 'cert' : null;
+    const { all, mine } = await myCerts();
+    const latest = (cs: typeof all) => cs.filter((c) => c.usable !== false).sort((a, b) => b.expiresOn.localeCompare(a.expiresOn))[0]?.id ?? null;
+    return { auth, pick: auth === 'simple' ? 'simple' : auth === 'cert' ? latest(mine) : null, certs: all.filter((c) => c.usable !== false).map((c) => ({ id: c.id, owner: c.owner, kind: c.kind ?? null, expiresOn: c.expiresOn })) };
+  };
   const certLogin = async (): Promise<'ready' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
     if (profile !== 'business') return 'not_ready';
     if (setupBlocked()) return 'setup';
@@ -3530,6 +3540,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       await bizFind.stop();
       return { ok: true };
+    },
+    'auth.pick': async (p) => {
+      needGesture(3_000);
+      await needLogin();
+      if (!onb) throw new Error('onboarding_unavailable');
+      await onb.changeAuth(p.choice, p.choice === 'cert' ? (p.certId ?? null) : null);
+      pushBoard();
+      return { profiles: profiles(), edits: editLog.list() };
     },
     'certMemory.status': async () => ({ remembered: await certMemory.has() }),
     'certName.status': () => certNameStatus(),

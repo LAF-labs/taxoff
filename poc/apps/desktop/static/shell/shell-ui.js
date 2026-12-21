@@ -31,6 +31,17 @@ const heading = (id, title, onClose, subtitle) =>
     onClose ? h('button', { type: 'button', class: 'panel-x', 'aria-label': '닫기', 'data-act': `${id}-close`, onclick: onClose }, icon('close')) : null,
   );
 
+/** 금고 창 머리: 가운데 자물쇠 칸, 제목, 한 줄 설명, 오른쪽 위 닫기 */
+export const sheetHead = (id, title, sub, onClose) =>
+  h(
+    'div',
+    { class: 'bk-sheet-hd' },
+    h('button', { type: 'button', class: 'panel-x', 'aria-label': '닫기', 'data-act': `${id}-close`, onclick: onClose }, icon('close')),
+    h('span', { class: 'bk-sheet-tile' }, icon('lock')),
+    h('h2', { class: 'bk-sheet-title', id: `${id}-title` }, title),
+    h('span', { class: 'bk-sheet-sub' }, sub),
+  );
+
 /**
  * 확인 모달: 딤 위 가운데 면, 머리 줄은 제목과 닫기 단추, 본문 한 단락, 단추 줄.
  * 바깥 누르기와 Esc는 shell.js dismissModal이 같은 onClose로 보낸다.

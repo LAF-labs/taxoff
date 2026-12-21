@@ -421,6 +421,7 @@ export const dayText = (d) => {
   const md = `${Number(String(d).slice(5, 7))}월 ${Number(String(d).slice(8, 10))}일`;
   return y === Number(kstToday().slice(0, 4)) ? md : `${y}년 ${md}`;
 };
+export const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
 export const hmText = (hm) => {
   const [hh, mm] = String(hm).split(':').map(Number);
   return `${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}:${String(mm).padStart(2, '0')}`;

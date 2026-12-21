@@ -295,6 +295,8 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
       setting: async () => undefined,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
+      canChangePin: () => true,
+      authChoices: async () => ({ auth: 'cert', pick: 'npki-1', certs: [{ id: 'npki-1', owner: L.owner.name, kind: 'corp', expiresOn: '2027-03-02' }] }),
       depositMatch: async (counterpartyId) => {
         const r = L.receivables.find((x) => env.cpIds.get(x.cp) === counterpartyId);
         if (!r) return 'none';
@@ -437,7 +439,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
-    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' || e.file === 'pin' || e.file === 'feedback' || e.file === 'auth' || e.file === 'cert_pw' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);

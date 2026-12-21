@@ -8,7 +8,7 @@ export const MOCK_CP_CERT: BizFields = { name: '견본상사', bizNo: '314860123
 export const MOCK_CONSENT_CONFIG: ConsentConfig = { ...CONSENT_CONFIG, processorsVersion: 'mock-2026-11-05' };
 
 export interface MockOnboardingOptions {
-  saveProfile: (p: OnbProfile) => Promise<void>;
+  saveProfile: (p: OnbProfile, authOnly: boolean) => Promise<void>;
   bizCert?: BizFields | null;
   bizStatus?: 'active' | 'suspended' | 'closed';
   found?: BizFindResult;
@@ -47,8 +47,8 @@ export class MockOnboardingPorts implements OnboardingPorts {
   async recordConsent(rec: AppConsentRecord) {
     this.consents.push(rec);
   }
-  async saveProfile(p: OnbProfile) {
-    await this.o.saveProfile(p);
+  async saveProfile(p: OnbProfile, authOnly = false) {
+    await this.o.saveProfile(p, authOnly);
   }
   async save(s: OnbState) {
     this.saved = s;
