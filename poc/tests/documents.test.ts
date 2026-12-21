@@ -186,9 +186,9 @@ describe('보관함(DocumentService)', () => {
     const first = await call<{ needsOcr?: boolean }>('document.import', { bytes, extract: extract(header) });
     assert.deepEqual(first, { needsOcr: true });
     assert.deepEqual(await fsp.readdir(vault), [], '아직 쓰지 않는다');
-    const d = await call<DocumentView>('document.import', { bytes, extract: extract(taxText(), { hasTextLayer: true, ocrConfidence: 85 }), altText: header, final: true });
+    const d = await call<DocumentView>('document.import', { bytes, extract: extract(header), ocr: { text: taxText(), confidence: 85 }, final: true });
     assert.deepEqual([d.docType, d.textSource, d.needsUser, d.reasons], ['national_tax_cert', 'ocr', true, ['read_by_ocr']]);
-    const e = await call<DocumentView>('document.import', { bytes: pdf('retry2'), extract: extract('알아볼 수 없는 OCR 결과', { ocrConfidence: 40 }), altText: bizText, final: true });
+    const e = await call<DocumentView>('document.import', { bytes: pdf('retry2'), extract: extract(bizText), ocr: { text: '알아볼 수 없는 OCR 결과', confidence: 40 }, final: true });
     assert.deepEqual([e.docType, e.textSource, e.needsUser], ['biz_registration_cert', 'text', false]);
     const local = await call<DocumentView>('document.import', { bytes: pdf('local'), extract: extract('지방세 납세증명서\n가나구청장') });
     assert.equal(local.kind, 'localtax_cert');
@@ -255,7 +255,7 @@ describe('보관함(DocumentService)', () => {
     await assert.rejects(call('document.import', { bytes: pdf('e'), extract: { text: 1 } }), /bad_extract/);
     await assert.rejects(call('document.import', { bytes: pdf('e'), extract: { ...extract(taxText()), ocrConfidence: 'x' } }), /bad_extract/);
     await assert.rejects(call('document.import', { bytes: pdf('e'), extract: { ...extract(taxText()), scanned: undefined } }), /bad_extract/);
-    await assert.rejects(call('document.import', { bytes: pdf('e'), extract: extract(taxText()), altText: 7, final: true }), /bad_extract/);
+    await assert.rejects(call('document.import', { bytes: pdf('e'), extract: extract(taxText()), ocr: { text: 7, confidence: null }, final: true }), /bad_extract/);
   });
 
   it('DB 등록이 실패하면 보관함에 쓴 파일을 지운다', async () => {

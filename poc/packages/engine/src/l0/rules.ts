@@ -136,7 +136,7 @@ export const INTENT_DICT: Array<[string, RegExp]> = [
   ['hometax.invoice.issue', /(세금)?\s*계산서\s*.{0,6}(발행|발급|끊|보내|써)/],
   ['hometax.invoice.list', /계산서\s*.{0,6}(조회|목록|내역|저장)/],
   ['hometax.cert.business', /사업자\s*등록\s*증명|사업자등록증\s*.{0,4}(발급|뽑|떼)/],
-  ['gov24.localtax.cert', /지방세\s*(납세|완납)\s*증명/],
+  ['gov24.localtax.cert', /지방세\s*(납세|완납|납부)\s*(증명|확인)/],
   ['hometax.cert.taxpayment', /(?<!(지방세|보험)\s*)(국세\s*)?(납세|완납)\s*증명/],
   ['gov24.resident.copy', /등본|초본|주민\s*등록/],
   ['gov24.nhis.eligibility', /자격\s*득실/],
