@@ -24,6 +24,7 @@ import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
 import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE } from './constants.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
+import type { SmsPassProvider } from './pass-sms.ts';
 import { hpkeSeal } from './hpke.ts';
 
 /** 세션을 준 수단. 계정 세션은 PASS로만 받는다(ADR-080 결정 7) */
@@ -245,6 +246,34 @@ export class AccountService {
     }
     const after = await open();
     return done(after === 'done' ? 200 : 404, after === 'done' ? 'done' : 'expired');
+  }
+
+  /** 사이트 가입 화면의 문자 확인. 창 키 쿠키와 열린 거래를 확인한 뒤에만 문자 대행에 넘긴다. */
+  private async smsForWeb(txn: string, windowKey: string): Promise<SmsPassProvider> {
+    const { provider } = this.passOrFail();
+    if (provider.mode !== 'sms') fail('request.not_found');
+    if (!this.passWindowOk(txn, windowKey)) {
+      this.d.onEvent?.('account.pass_window_mismatch');
+      fail('account.unauthorized');
+    }
+    const row = await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]);
+    if (!row || row.verified_at !== null || Number(row.expires_at) <= this.now()) fail('account.unauthorized');
+    return provider as SmsPassProvider;
+  }
+
+  async passWebSend(txn: string, windowKey: string, phone: string): Promise<{ phone: string; st: string; exp: string } | { warn: string }> {
+    const r = await (await this.smsForWeb(txn, windowKey)).sendCode(txn, phone);
+    return 'warn' in r ? { warn: r.warn } : r;
+  }
+
+  async passWebVerify(txn: string, windowKey: string, f: { phone: string; code: string; st: string; exp: string }): Promise<{ warn?: string; again?: boolean }> {
+    const r = await (await this.smsForWeb(txn, windowKey)).checkCode(txn, f);
+    if (!r) fail('request.param_rejected');
+    if (!('ci' in r!)) return r!;
+    const now = this.now();
+    if (!(await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(this.passOrFail().ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), now, txn]))) fail('account.unauthorized');
+    this.d.onEvent?.('account.pass_verified');
+    return {};
   }
 
   /**
