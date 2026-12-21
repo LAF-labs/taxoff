@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import { HUMAN_SETTLE_MS, RETYPE_AFTER_MS, SECRET_TTL_MS, SELF_SCAN_TIMEOUT_MS } from '../constants.ts';
 import { scanDir } from '../leak/scanner.ts';
@@ -155,7 +156,7 @@ export class SecretOps {
   private readonly human = new Map<string, HumanWatch>();
   private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (ok: boolean) => void }>();
   private readonly opening = new Set<string>();
-  private readonly imageKeypads = new WeakMap<TargetState, { sig: string; keys: KeypadKey[] }>();
+  private readonly imageKeypads = new WeakMap<TargetState, { seen: string; keys: KeypadKey[] }>();
   readonly usedSlots: Set<string>;
   selfScanDone: Promise<void> = Promise.resolve();
   openBlocker: () => Promise<string | null> = async () => 'profile_not_checked';
@@ -363,18 +364,23 @@ export class SecretOps {
     return named.length || !this.opts.readKeypadImage ? named : this.imageKeypadKeys(t, objectId, this.opts.readKeypadImage);
   }
 
-  /** 그림 키패드: 그림이 바뀔 때만 찍어 읽는다(같은 그림이면 지난 단추). 0~9를 다 못 읽으면 [] → 입력하지 않는다 */
+  /**
+   * 그림 키패드: 읽을 때마다 찍고, 찍은 그림(화소 해시)과 자리가 지난번과 같을 때만 지난 단추를 쓴다.
+   * 같은 주소로 새로 섞은 판이 와도(새로 고침, 다시 시도, 다음 실행) 화소가 달라 다시 읽는다. 0~9를 다 못 읽으면 [] → 입력하지 않는다
+   */
   private async imageKeypadKeys(t: TargetState, objectId: string, read: (png: Uint8Array) => Promise<KeypadWord[] | null>): Promise<KeypadKey[]> {
     const r = await this.relay.send<{ result: { value?: KeypadImage | null } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: KEYPAD_IMAGE_FN, returnByValue: true }, t.vaultSession);
     const img = r.result.value;
     if (!img) return [];
-    const last = this.imageKeypads.get(t);
-    if (last?.sig === img.sig) return last.keys;
     const shot = await this.relay.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: img.px, y: img.py, width: img.w, height: img.h, scale: KEYPAD_SHOT_SCALE } }, t.vaultSession);
-    const words = await read(Buffer.from(shot.data, 'base64')).catch(() => null);
+    const png = Buffer.from(shot.data, 'base64');
+    const seen = `${createHash('sha256').update(png).digest('hex')}@${img.sig}`;
+    const last = this.imageKeypads.get(t);
+    if (last?.seen === seen) return last.keys;
+    const words = await read(png).catch(() => null);
     const keys = imageKeys(words ?? [], img);
     this.log.event('vault.keypad_image_read', { words: words?.length ?? -1, keys: keys.length });
-    this.imageKeypads.set(t, { sig: img.sig, keys });
+    this.imageKeypads.set(t, { seen, keys });
     return keys;
   }
 

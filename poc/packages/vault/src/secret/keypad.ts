@@ -96,7 +96,7 @@ export function findClose(keys: readonly KeypadKey[]): KeypadKey | null {
 
 export const layoutSig = (keys: readonly KeypadKey[]): string => keys.map((k) => k.label).join('\u0001');
 
-/** 그림 키패드의 자리. x·y는 최상위 창 화면 기준, px·py는 문서 기준(화면 찍기 자리), 모두 CSS 픽셀. sig가 바뀌면 다시 읽는다 */
+/** 그림 키패드의 자리. x·y는 최상위 창 화면 기준, px·py는 문서 기준(화면 찍기 자리), 모두 CSS 픽셀. sig는 그림 주소와 자리(같은 주소로 새로 섞은 판도 같으니 다시 읽을지는 찍은 화소로 정한다) */
 export interface KeypadImage {
   x: number;
   y: number;
