@@ -666,6 +666,8 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .pg-col:has(> .empty) { position: relative; }
 .pg-col > .empty { position: absolute; inset: 0; align-content: center; padding: 0; pointer-events: none; }
 .pg-col > .empty > * { pointer-events: auto; }
+/* 메뉴를 여는 단추의 꺾쇠(12-21): 크기가 없어 안 보이면서 사이 간격만 남아 글자가 한쪽으로 쏠렸다 */
+button[aria-haspopup='menu'] > svg { flex: none; width: 10px; height: 10px; }
 /* 키보드로 온 표의 줄: 포커스 링(마우스 hover와 같은 면 + 2px 링). */
 .list tbody tr:focus { outline: none; }
 .list tbody tr:focus-visible td { background: var(--surface-tint); }
