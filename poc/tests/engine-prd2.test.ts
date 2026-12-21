@@ -20,7 +20,8 @@ describe('제품 entry 배선(PR-D2)', () => {
   it('홈택스는 engine ir + 받은 서명 설치본(installedIrSource, H-01 id), fixture는 h01', () => {
     assert.match(entry, /const ir = portal\.kind === 'hometax';/);
     assert.match(entry, /engine: ir \? 'ir' : 'h01'/);
-    assert.match(entry, /irSource: installedIrSource\(registry, \{ id: PRODUCT_PACKAGES\.h01, portal,/);
+    assert.match(entry, /irSource: irSource\(\{ id: PRODUCT_PACKAGES\.h01, portal,/);
+    assert.match(entry, /devPackages \? devIrSource\(registry!, \{ \.\.\.o, dir: devPackages \}\) : installedIrSource\(registry!, o\)/);
     assert.doesNotMatch(entry, /engine: 'h01'/, '제품 entry에 고정 h01 실행기가 남지 않는다');
   });
   it('decide 판정기는 게이트웨이로만(gatewayRunJudge), 실행마다 run 토큰(runTokenFor)', () => {

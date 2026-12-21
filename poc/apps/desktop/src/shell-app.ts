@@ -98,6 +98,8 @@ import { htmlToPdf } from './pdf-render.ts';
 import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
+/** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
+const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.pages', '.numbers', '.key']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
 const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
@@ -343,7 +345,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   wipePlainCopies();
   await prepareExistingExports(ownPdfDir, exportCleanupFailed);
   const embedded = opts.externalChrome !== true;
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), ...(!app.isPackaged && process.env.SAX_DEV_PACKAGES ? { devPackages: process.env.SAX_DEV_PACKAGES } : {}), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -408,7 +410,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
   };
   const docOcr: DocOcr = (b, o) => pdfOcr(b, o).catch((e: unknown) => (log.event('docs.ocr_failed', { error: e instanceof DocparseError ? e.code : 'failed' }), null));
-  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
+  const ocrErr = (e: unknown) => (e instanceof DocparseError ? e.code : 'failed');
+  const imageOcr = async (b: Uint8Array): Promise<{ text: string; confidence: number | null } | null> => {
+    const os = await osText(b, 'image').catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'os', error: ocrErr(e) }), null));
+    if (os !== null) return { text: os, confidence: null };
+    const r = await ocrImageInSandbox(b, { mode: 'document' }).catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'sandbox', error: ocrErr(e) }), null));
+    return r && { text: r.text, confidence: r.confidence };
+  };
+  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win, imageOcr));
   const listDocs = async () => {
     try {
       const vault = await docs.list();
@@ -3130,7 +3139,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
       const d = await docBytes(String(p.id));
-      if (path.extname(d.name).toLowerCase() !== '.pdf') throw new Error('open_failed');
+      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_failed');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
       return {};
     }),

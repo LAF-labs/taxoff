@@ -592,22 +592,6 @@ export class AccountService {
     return 'declined';
   }
 
-  async trialConversionNotices(): Promise<number> {
-    if (!this.d.payments.billing) return 0;
-    const now = this.now();
-    const due = await this.db.all<{ account_id: string; pg_customer_ref: string }>(
-      "SELECT account_id, pg_customer_ref FROM subscriptions WHERE status = 'active' AND billing_key_sealed IS NOT NULL AND last_paid_at IS NULL AND trial_notice_at IS NULL AND renew_at IS NOT NULL AND renew_at > $1 AND renew_at <= $2",
-      [now, now + BILLING.trialNoticeMs],
-    );
-    for (const r of due) {
-      await this.db.tx(async (q) => {
-        if ((await q.run('UPDATE subscriptions SET trial_notice_at = $2 WHERE pg_customer_ref = $1 AND trial_notice_at IS NULL', [r.pg_customer_ref, now])) === 1) await this.enqueueNotice(q, r.account_id, 'trial_converting', now);
-      });
-    }
-    if (due.length) this.kickNotices();
-    return due.length;
-  }
-
   private billingOrFail() {
     const b = this.d.payments.billing;
     if (!b) fail('request.not_found');
@@ -1040,7 +1024,6 @@ export class AccountService {
     await this.db.run('DELETE FROM sessions WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM refresh_tokens WHERE expires_at <= $1', [now]);
     await this.drainNotices();
-    await this.trialConversionNotices();
     await this.chargeDue();
     await this.db.run('DELETE FROM device_events WHERE day < $1', [kstDay(now - DEVICE.churnWindowDays * MS.D)]);
     await this.db.run("DELETE FROM devices WHERE state = 'pending' AND registered_at <= $1", [now - DEVICE.pendingTtlDays * MS.D]);

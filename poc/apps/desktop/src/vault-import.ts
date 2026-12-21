@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { BrowserWindow, dialog } from 'electron';
 import { DocparseError, parsePdfInSandbox, type PdfExtractRun } from './docparse.ts';
 import { PickStore } from './pick-store.ts';
@@ -17,7 +18,7 @@ export const sandboxPdfOcr = async (bytes: Uint8Array, o: { password?: string })
 };
 
 export type ImportResult =
-  | { status: 'imported'; document: unknown; parse: { ms: number; pages: number; totalPages: number; hasTextLayer: boolean; scanned: boolean; ocrConfidence: number | null } }
+  | { status: 'imported'; document: unknown; parse: { ms: number; pages: number; totalPages: number; hasTextLayer: boolean; scanned: boolean; ocrConfidence: number | null } | null }
   | { status: 'needs_password' | 'wrong_password'; pickId: string }
   | null;
 
@@ -46,23 +47,35 @@ async function readPicked(file: string): Promise<Uint8Array> {
   }
 }
 
-export async function pickFileBytes(filters: Electron.FileFilter[], parent?: BrowserWindow): Promise<Uint8Array | null> {
+async function pickFile(filters: Electron.FileFilter[], parent?: BrowserWindow): Promise<{ bytes: Uint8Array; name: string } | null> {
   const owner = parent ?? BrowserWindow.getFocusedWindow();
   const opts: Electron.OpenDialogOptions = { properties: ['openFile'], filters };
   const pick = await (owner ? dialog.showOpenDialog(owner, opts) : dialog.showOpenDialog(opts));
   if (pick.canceled || !pick.filePaths[0]) return null;
-  return readPicked(pick.filePaths[0]);
+  return { bytes: await readPicked(pick.filePaths[0]), name: path.basename(pick.filePaths[0]) };
 }
 
-export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow): Promise<ImportResult> {
+export async function pickFileBytes(filters: Electron.FileFilter[], parent?: BrowserWindow): Promise<Uint8Array | null> {
+  return (await pickFile(filters, parent))?.bytes ?? null;
+}
+
+const isPdf = (b: Uint8Array) => Buffer.from(b.subarray(0, 1024)).indexOf('%PDF-') >= 0;
+
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.tif', '.tiff', '.bmp']);
+
+export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow, imageOcr?: (bytes: Uint8Array) => Promise<{ text: string; confidence: number | null } | null>): Promise<ImportResult> {
   if (typeof params.password === 'string' && params.password.length > MAX_PASSWORD) throw new Error('password_too_long');
   let bytes: Uint8Array;
   const pickId = typeof params.pickId === 'string' ? params.pickId : null;
   if (pickId) bytes = picks.retry(pickId, Date.now());
   else {
-    const got = await pickFileBytes([{ name: 'PDF 문서', extensions: ['pdf'] }], parent);
+    const got = await pickFile([], parent);
     if (!got) return null;
-    bytes = got;
+    if (!isPdf(got.bytes)) {
+      const read = imageOcr && IMAGE_EXT.has(path.extname(got.name).toLowerCase()) ? await imageOcr(got.bytes) : null;
+      return { status: 'imported', document: await engine('document.importFile', { bytes: got.bytes, name: got.name, ...(read ? { ocr: read } : {}) }), parse: null };
+    }
+    bytes = got.bytes;
   }
   const password = typeof params.password === 'string' && params.password ? params.password : undefined;
   try {

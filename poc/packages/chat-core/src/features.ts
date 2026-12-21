@@ -24,7 +24,7 @@ export const APP_FEATURES = [
   { id: 'security_program', where: 'pc', name: '보안 프로그램 설치 안내', can: '홈택스 발급에 필요한 보안 프로그램 설치' },
   { id: 'report', where: 'pc', name: '리포트', can: '달마다 매출과 매입, 통장 돈, 거래처와 품목 순위 보기, 홈택스 자료 받기, PDF 저장' },
   { id: 'activity', where: 'pc', name: '활동 기록', can: '앱이 홈택스와 정부24에서 한 일을 날짜로 보기' },
-  { id: 'lock', where: 'pc', name: '이 PC 잠금', can: '지금 잠그기, PIN 바꾸기, PIN을 잊으면 PASS로 새 PIN 만들기, 자동 잠금 시간' },
+  { id: 'lock', where: 'pc', name: '이 PC 잠금', can: '지금 잠그기, PIN 바꾸기, PIN을 잊으면 문자로 새 PIN 만들기, 자동 잠금 시간' },
   { id: 'notify', where: 'pc', name: '알림 설정', can: '알림함 알림을 종류마다 켜고 끄기(세금계산서, 서류, 받을 돈, 입금 확인, 통장), PC 알림(승인할 일, 발급 결과) 켜고 끄기' },
   { id: 'inbox', where: 'pc', name: '알림함', can: '지난달처럼 발급할 세금계산서, 발급 30일 지난 서류, 기한 지난 받을 돈, 입금 확인, 통장 못 받음 알림 보기와 그 일 하기, 지우기' },
   { id: 'browser', where: 'pc', name: '브라우저', can: '홈택스, 정부24나 다른 사이트를 사장님이 직접 열기, 주소나 검색어 넣기, 발급 중인 홈택스 화면 보기. 앱을 끄면 로그인이 지워진다' },

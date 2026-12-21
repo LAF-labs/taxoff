@@ -17,7 +17,7 @@ export const ONB_CHOICES = {
   tasks: ['submit', 'later'],
   counterparties: ['done', 'later'],
   summary: ['ok'],
-  customers: ['done', 'later'],
+  customers: ['done', 'started', 'later'],
   phone: ['done', 'later'],
   first: ['try', 'later'],
 } as const satisfies Record<Exclude<OnbStep, 'done'>, readonly string[]>;
@@ -52,7 +52,7 @@ export const CONSENT_NOTICES: Readonly<Record<ConsentKind, ConsentNotice>> = {
   terms: {
     kind: 'terms',
     key: 'consent.terms',
-    version: 'terms-2026-11-30',
+    version: 'terms-2026-12-21',
     title: '내 정보는 이 PC에만 둬요',
     rows: TERMS_ROWS,
     lines: TERMS_ROWS.map((r) => `${r.title}. ${r.text}`),
@@ -660,8 +660,8 @@ export class OnboardingFlow {
         else s.step = this.afterSetup();
         return;
       case 'customers':
-        this.say(a.choice === 'done' ? '거래처를 가져왔어요' : '나중에 할게요');
-        if (a.choice === 'done') this.unskip('counterparties');
+        this.say(a.choice === 'done' ? '거래처를 가져왔어요' : a.choice === 'started' ? '거래처는 뒤에서 가져와요. 끝나면 알려 드릴게요' : '나중에 할게요');
+        if (a.choice !== 'later') this.unskip('counterparties');
         else this.skip('counterparties');
         if (s.redo) this.endRedo();
         else s.step = 'phone';
