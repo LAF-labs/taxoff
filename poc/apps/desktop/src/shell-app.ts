@@ -13,7 +13,7 @@ import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type Rela
 import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
@@ -39,6 +39,7 @@ import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStat
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
+import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
 import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
@@ -453,6 +454,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
 
+  const themeFile = path.join(paths.userData, 'theme.json');
+  let theme: Theme = loadTheme(themeFile);
+  nativeTheme.themeSource = theme;
   const win = new BrowserWindow({
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
     height: Math.max(opts.height ?? 820, WINDOW_MIN.height),
@@ -2725,6 +2729,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       authReopen: !!onb,
       vatDefault,
       notify,
+      theme,
       chatTextMax: CHAT_TEXT_MAX,
     }),
     'chat.history': (p) => chatPage(p.before),
@@ -2736,6 +2741,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'vatDefault.set': async (p) => {
       await setVatDefault(p.vat as Vat);
       return { vatDefault };
+    },
+    'theme.set': (p) => {
+      const next = p.theme as Theme;
+      saveTheme(themeFile, next);
+      theme = next;
+      nativeTheme.themeSource = next;
+      log.event('main.theme', { theme: next });
+      return { theme };
     },
     'notify.set': async (p) => {
       await setNotify(p.key as NotifyKey, !!p.on);
