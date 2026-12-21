@@ -2,11 +2,11 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { BACKGROUND_STOP, BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -40,6 +40,8 @@ export interface AgentRuns {
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
+  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
+  redraft?(id: string): RunView;
 }
 
 interface AgentWiring {
@@ -60,9 +62,17 @@ interface AgentWiring {
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
+  checkBiz?: (ids: string[]) => Promise<void>;
   documents?: AgentChatPorts['documents'];
+  reportPdf?: AgentChatPorts['reportPdf'];
+  bizStatus?: AgentChatPorts['bizStatus'];
+  myBusiness?: AgentChatPorts['myBusiness'];
   setting?: AgentChatPorts['setting'];
+  reportSync?: AgentChatPorts['reportSync'];
+  lockAfterTurn?: AgentChatPorts['lockAfterTurn'];
+  again?: AgentChatPorts['again'];
   promise?: AgentChatPorts['promise'];
+  depositMatch?: AgentChatPorts['depositMatch'];
   bank?: AgentChatPorts['bank'];
   boardFacts?: () => Promise<MainBoardFacts>;
   background?: () => BackgroundJob[];
@@ -72,9 +82,11 @@ interface AgentWiring {
 
 export interface MainBoardFacts {
   payroll: boolean | null;
-  inbox: Record<InboxKind, number> | null;
+  /** again은 알림함 발급 제안의 거래처, docs는 발급 30일 지난 증명서 알림의 서류 */
+  inbox: { count: Record<InboxKind, number>; again: string[]; docs: CertCode[] } | null;
   bank: boolean | null;
   phone: boolean;
+  tabs: BoardTabs;
   certsToday: CertCode[];
 }
 
@@ -183,7 +195,12 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
       const progress = { id: r.id, state: runState(r), step: at?.label.slice(0, 40) ?? null, minutes: at && r.stepAt !== undefined ? Math.max(0, Math.floor((now - r.stepAt) / 60_000)) : 0, attempt: at ? (r.verifyAttempt ?? 0) : 0, stop };
       return r.cert ? { ...progress, kind: 'cert', doc: r.cert.code } : { ...progress, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id };
     });
-  const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, certsToday: [] };
+  const redo = w.runs
+    .list()
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? true : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+    .sort((a, b) => a.endedAt! - b.endedAt!)
+    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
+  const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
   const done: BoardDone[] = [...issuedToday.map((r): BoardDone => ({ kind: 'invoice', counterpartyId: r.counterpartyId! })), ...facts.certsToday.map((doc): BoardDone => ({ kind: 'cert', doc }))];
@@ -192,11 +209,33 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     running: running.slice(-BOARD_RUNNING_MAX),
     runningMore: running.length > BOARD_RUNNING_MAX,
     background: w.background?.() ?? [],
-    inbox: facts.inbox,
+    redo: redo.slice(-BOARD_REDO_MAX),
+    inbox: facts.inbox && inboxOf(facts.inbox, known),
     links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
     done: done.slice(-BOARD_DONE_MAX),
     doneMore: done.length > BOARD_DONE_MAX,
+    tabs: facts.tabs,
   };
+}
+
+function retry(w: AgentWiring, runId: string): { runId: string } | 'not_redoable' | 'setup' {
+  if (w.setupMissing()) return 'setup';
+  let run: RunView;
+  try {
+    run = w.runs.redraft!(runId);
+  } catch (e) {
+    if ((e as Error).message === 'not_redoable' || (e as Error).message === 'no_counterparty') return 'not_redoable';
+    throw e;
+  }
+  w.onCreated(run);
+  return { runId: run.id };
+}
+
+function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet<string>): NonNullable<BoardFacts['inbox']> {
+  const all = [...new Set(inbox.again)];
+  const again = all.filter((id) => known.has(id));
+  const docs = [...new Set(inbox.docs)];
+  return { count: inbox.count, again: again.slice(0, BOARD_AGAIN_MAX), docs: docs.slice(0, BOARD_DOCS_MAX), more: again.length < all.length || again.length > BOARD_AGAIN_MAX || docs.length > BOARD_DOCS_MAX };
 }
 
 export function draftCard(r: RunView): DraftCard {
@@ -280,11 +319,20 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     invoices: w.invoices,
     cashFlow: w.cashFlow,
     vat: w.vat,
-    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null })),
+    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
+    ...(w.checkBiz ? { checkBiz: w.checkBiz } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
+    ...(w.reportPdf ? { reportPdf: w.reportPdf } : {}),
+    ...(w.bizStatus ? { bizStatus: w.bizStatus } : {}),
+    ...(w.myBusiness ? { myBusiness: w.myBusiness } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
+    ...(w.reportSync ? { reportSync: w.reportSync } : {}),
+    ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
+    ...(w.again ? { again: w.again } : {}),
+    ...(w.runs.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
+    ...(w.depositMatch ? { depositMatch: w.depositMatch } : {}),
     ...(w.bank ? { bank: w.bank } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),

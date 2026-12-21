@@ -11,7 +11,7 @@ const md = (iso) => dayText(iso) ?? '—';
 const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', '카카오뱅크', '토스뱅크', '케이뱅크', '새마을금고', '우체국', '수협', '부산', '아이엠뱅크', '경남', '광주', '전북', '제주', 'SC제일', '씨티', '신협', '기타'];
 const ROLE_LABEL = { date: '거래일(시)', time: '시간', in: '입금', out: '출금', amount: '금액(한 칸)', kind: '입출 구분', balance: '잔액', payer: '입금자/보낸분', memo: '적요', counter_account: '상대 계좌' };
 const METHOD_LABEL = { account: '계좌', cash: '현금', other_account: '다른 계좌', offset: '상계', other: '기타', fee: '수수료' };
-const ERR = {
+export const BANK_ERR = {
   consent_required: '먼저 안내를 읽고 동의해 주세요.',
   duplicate_account: '이미 등록한 계좌예요.',
   bad_account_number: '계좌번호를 숫자로 6~20자리 넣어 주세요.',
@@ -133,8 +133,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     cpAll: false, // 거래처 표를 다 펼쳤는지
   };
   /** 거래처 상세(cpSection)는 받을 돈 화면 밖이라 토스트로 알린다 */
-  const say = (e) => toast(ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.');
-  const errMsg = (e) => ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
+  const say = (e) => toast(BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.');
+  const errMsg = (e) => BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
   const tell = (text, o = {}) => (s.notice = { text, ...o });
   /** 실패는 그 폼 안(where)의 그 칸 아래, 칸을 모르면 폼 끝 한 줄, 폼이 없으면 화면 위 알림 한 줄로 */
   const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e), { bad: true }));
@@ -171,7 +171,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
     } catch (e) {
       const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
-      tell(ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
+      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
     } finally {
       s.loading = false;
     }
@@ -227,7 +227,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const lostPreview = () => {
     s.preview = null;
     s.tab = 'unpaid';
-    tell(ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
+    tell(BANK_ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
   };
   async function pickStatement() {
     try {
@@ -1390,7 +1390,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const errAt = (f) => (formErr?.field === f ? formErr.text : null);
       const fail = (e, fallback) => {
         const code = errText(e);
-        formErr = { text: ERR[code] ?? fallback, field: ERR_FIELD[code] ?? null };
+        formErr = { text: BANK_ERR[code] ?? fallback, field: ERR_FIELD[code] ?? null };
       };
       const formLine = () => (formErr && !formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, formErr.text) : null);
       const saved = () => ((adding = null), (formErr = null), (vals = {}), reload());

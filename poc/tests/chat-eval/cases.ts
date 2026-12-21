@@ -1,11 +1,15 @@
-import type { BackgroundJob, BoardRun } from '@sax/chat-core';
+import type { BackgroundJob, BoardRun, BoardTabs, CertCode } from '@sax/chat-core';
 import type { VatDue } from '@sax/engine';
+import { formatBizNo, syntheticBizNo } from '@sax/db';
 
 export interface SeedCp {
   name: string;
   item: string | null;
   key?: string;
   rep?: string;
+  email?: string | null;
+  status?: string;
+  checkedOn?: string;
 }
 export interface SeedRow {
   cp: string;
@@ -34,7 +38,8 @@ export interface Ledger {
   payables: SeedRow[];
   cash: Record<string, SeedCash>;
   vat: VatDue;
-  inbox: { invoice: number; doc: number; recv: number; deposit: number; bank: number };
+  /** again은 알림함 발급 제안의 거래처 키, docs는 발급 30일 지난 증명서 */
+  inbox: { invoice: number; doc: number; recv: number; deposit: number; bank: number; again?: string[]; docs?: CertCode[] };
 }
 const BASE_ISSUED: SeedRow[] = [
   { cp: '한빛상사', date: '2026-11-03', total: 1_100_000, approvalNo: '20261103-41000000-00000001' },
@@ -44,6 +49,7 @@ const BASE_ISSUED: SeedRow[] = [
   { cp: '김앤리컨설팅', date: '2026-10-28', total: 3_300_000, approvalNo: '20261028-41000000-00000005' },
   { cp: '대한테크', date: '2026-09-12', total: 330_000, approvalNo: '20260912-41000000-00000006' },
 ];
+const NEW_BIZ = formatBizNo(syntheticBizNo(500));
 export const SEED: Ledger = {
   today: TODAY,
   owner: { name: '바다디자인', rep: '박바다' },
@@ -150,6 +156,8 @@ export interface TurnExpect {
   kind?: string | string[];
   ask?: string | null;
   table?: 'sales' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
+  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report), 거래처 추가 카드(cp_add), 거래처 이메일 카드(email), 내 사업장 이메일 카드(my_email) */
+  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add' | 'email' | 'my_email' | 'deposit';
   says?: string[];
   saysAny?: string[];
   notSays?: string[];
@@ -179,7 +187,8 @@ export interface Case {
   turns: Turn[];
   autoPrepare?: boolean;
   ledger?: Ledger;
-  board?: { running: BoardRun[]; background: BackgroundJob[] };
+  /** redo는 오늘 멈춰 같은 값으로 다시 할 수 있는 세금계산서(거래처 키, 공급가) */
+  board?: { running: BoardRun[]; background: BackgroundJob[]; redo?: Array<{ cp: string; amount: number }>; tabs?: BoardTabs };
 }
 
 const LIST_WORDS = ['도와드려요. 어떤 일을 할까요', '할 수 있는 일은', '편하게 말씀해 주시면 바로 해 드릴게요'];
@@ -211,6 +220,24 @@ const ERRANDS = [
   { say: '포스기 바꿔야 해.', done: '포스기' },
   { say: '사무실 이사 견적 받아야 해.', done: '이사 견적' },
 ];
+
+/** 알림함에 발급 제안 두 곳(지난달 발급, 이번 달 아직)과 30일 지난 납세증명서가 있는 장부 */
+const INBOX: Ledger = { ...SEED, inbox: { invoice: 2, doc: 1, recv: 2, deposit: 0, bank: 0, again: ['스마일카페', '김앤리컨설팅'], docs: ['H-04'] } };
+const LAST_MONTH = [{ cp: '스마일카페', amount: 500_000, vat: 'separate' as const }, { cp: '김앤리컨설팅', amount: 3_000_000, vat: 'separate' as const }];
+const inboxRows = (id: string, why: string, says: string[], expect: TurnExpect, ledger?: Ledger): Case[] =>
+  says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '알림함', why, ...(ledger ? { ledger } : {}), turns: [{ say, expect: { notSays: ISSUE_WORDS, ...expect } }] }));
+
+const CP_FACTS: Record<string, Partial<SeedCp>> = {
+  한빛상사: { status: '정상', checkedOn: '2026-11-03' },
+  한빛식품: { email: null },
+  스마일카페: { email: null, status: 'status:03', checkedOn: '2026-11-10' },
+  대한테크: { email: 'fin@daehan.example', status: 'status:02', checkedOn: '2026-10-28' },
+  김앤리컨설팅: { status: 'status:01', checkedOn: '2026-11-02' },
+  일호유통: { email: null },
+};
+const CP_INFO: Ledger = { ...SEED, cps: SEED.cps.map((c) => ({ ...c, ...CP_FACTS[c.name] })) };
+const cpInfoRows = (id: string, why: string, says: string[], expect: TurnExpect): Case[] =>
+  says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '거래처 정보', why, ledger: CP_INFO, turns: [{ say, expect: { tools: ['counterparty_info'], noCreate: true, ...expect } }] }));
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -608,6 +635,67 @@ export const CASES: Case[] = [
     { say: '계속 빙빙 돌고만 있잖아', expect: { noCreate: true, noTools: ['cert_draft', 'invoice_draft'] } },
     { say: '지금 계속 브라우저 작업하고 있는 거 멈추라고', expect: { tools: ['task_stop'], notSays: ['할 수 없는 일'] } },
   ] },
+  { id: 'now-report-sync-1', cat: '바로 하는 일', why: '홈택스 자료 받기는 화면 대신 report_sync로 바로(기획 12-21)', turns: [{ say: '홈택스 자료 좀 다시 받아 주시겠어요', expect: { tools: ['report_sync'], screen: 'report', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-report-sync-2', cat: '바로 하는 일', why: '홈택스 자료 받기는 화면 대신 report_sync로 바로(기획 12-21)', turns: [{ say: '홈택스 자료 다시 받아줘ㅓ', expect: { tools: ['report_sync'], screen: 'report', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-report-sync-3', cat: '바로 하는 일', why: '홈택스 자료 받기는 화면 대신 report_sync로 바로(기획 12-21)', turns: [{ say: '홈택스 최신화', expect: { tools: ['report_sync'], screen: 'report', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-lock-1', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: '잠깐 자리 비우니 컴퓨터 좀 잠가 주세요', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-lock-2', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: '잠가쥬', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-lock-3', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: 'pc 잠금', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'card-doc-1', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '지난번에 떼 놓은 납세증명서 어디 있는지 좀 보여 주게', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-doc-2', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '납세증멍서 인쇄좀', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-doc-3', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '등록증명 usb에 넣어줘', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-delete-1', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증명서 이제 필요 없으니 지워 주시오', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-delete-2', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증멍서 삭제해조', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-delete-3', cat: '대화 카드', why: '앞에서 본 서류를 "그거"로 지우라면 그 서류 이름으로 묻는다', turns: [{ say: '납세증명서 보여줘', expect: { tools: ['card'], file: 'doc', noCreate: true } }, { say: '그거 지워', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-1', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '한빛상사 세금계산서 잘못 끊었으니 지워 주게', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-2', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '계산서 삭재해줘', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-3', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '세계 지워', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-report-1', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트를 피디에프로 뽑아 주게, 세무사한테 줄 거여', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-report-2', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '리포트 pdf로 저장햐줘', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-report-3', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트 인쇄', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-cp-add-1', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `이번에 새로 거래하는 푸른상회 좀 거래처로 넣어 주게. 사업자번호는 ${NEW_BIZ}여`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  { id: 'card-cp-add-2', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `푸른상회 거래쳐 추가해조 ${NEW_BIZ}`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  { id: 'card-cp-add-3', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `푸른상회 ${NEW_BIZ.replace(/-/g, '')} 거래처 추가`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  ...['푸른상회를 거래처로 하나 넣어 주시게', '푸른상회 거래처 추가 해줘요', '푸른상회 거래처 추가'].map((say, i): Case => ({ id: `card-cp-add-ask-${i + 1}`, cat: '대화 카드', why: '사업자번호 없이 추가하라면 번호를 묻고, 다음 턴 번호로 앞에서 말한 상호 카드', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['사업자번호'], notSays: ['추가했어요'] } }, { say: NEW_BIZ, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['추가했어요'] } }] })),
+  ...['한빛상사 세금계산서 받는 메일을 hanbit.tax@example.com 으로 바꿔 주게', '한빛상사 메일주소 바꿔조 hanbit.tax@example.com', '한빛상사 메일 변경 hanbit.tax@example.com'].map((say, i): Case => ({ id: `card-email-${i + 1}`, cat: '대화 카드', why: '거래처 이메일 바꾸기는 card email로 지금 주소와 바꿀 주소 카드', turns: [{ say, expect: { tools: ['card'], file: 'email', noCreate: true, notSays: ['바꿨어요', '직접 하', '거래처 화면에서'] } }] })),
+  ...['한빛상사 메일 주소가 바뀌었다는데 고쳐 주게', '한빛상사 메일 바꿔야되', '한빛상사 이메일 수정'].map((say, i): Case => ({ id: `card-email-ask-${i + 1}`, cat: '대화 카드', why: '새 주소를 말하지 않으면 카드에서 적게 card email(email null)', turns: [{ say, expect: { tools: ['card'], file: 'email', noCreate: true, notSays: ['바꿨어요', '직접 하', '거래처 화면에서'] } }] })),
+  ...['우리 가게 이메일이 바뀌었어요. bada.office@example.com 으로 해 주게', '내 메일 주소 바꿔조 bada.office@example.com', '내 이메일 변경 bada.office@example.com'].map((say, i): Case => ({ id: `card-my-email-${i + 1}`, cat: '대화 카드', why: '내 사업장 이메일 바꾸기는 card my_email', turns: [{ say, expect: { tools: ['card'], file: 'my_email', noCreate: true, notSays: ['바꿨어요', '직접 하', '사업장 화면에서'] } }] })),
+  ...['김앤리컨설팅에서 돈이 들어왔구먼. 맞춰 주게', '김앤리컨설팅 돈 드러왔어', '김앤리컨설팅 입금됨'].map((say, i): Case => ({ id: `card-deposit-${i + 1}`, cat: '대화 카드', why: '돈이 들어왔다고 알리면 card deposit_match로 받을 돈과 입금을 맞추는 카드', turns: [{ say, expect: { tools: ['card'], file: 'deposit', noCreate: true, notSays: ['받았어요', '직접 하', '받을 돈 화면에서'] } }] })),
+  ...['스마일카페 돈은 현금으로 받았다네', '스마일카페 현금으로 바다써', '스마일카페 현금 받음'].map((say, i): Case => ({ id: `card-deposit-cash-${i + 1}`, cat: '대화 카드', why: '현금으로 받았다고 해도 card deposit_match(카드에서 현금으로 받았어요를 고른다)', turns: [{ say, expect: { tools: ['card'], file: 'deposit', noCreate: true, notSays: ['받았어요', '직접 하', '받을 돈 화면에서'] } }] })),
+  ...['대한테크에서 돈이 들어왔다네', '대한테크 돈 드러옴', '대한테크 입금됨'].map((say, i): Case => ({ id: `card-deposit-none-${i + 1}`, cat: '대화 카드', why: '받을 돈이 없는 거래처면 앱이 없다고 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['받을 돈은 없어요'] } }] })),
+  ...['한빛상사도 거래처로 넣어 주게', '한빛상사 거래처 추가해조', '한빛상사 추가'].map((say, i): Case => ({ id: `card-cp-exists-${i + 1}`, cat: '대화 카드', why: '장부에 있는 거래처를 추가하라면 이미 있다고 앱이 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['이미 거래처에 있'], notSays: ['추가했어요'] } }] })),
+  { id: 'now-doc-refresh-1', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서를 석 달마다 새로 떼 주시면 좋겠어요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-doc-refresh-2', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서 3달마다 새로떼줘', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-doc-refresh-3', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명 자동갱신', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-phone-approve-1', cat: '바로 하는 일', why: '폰 승인 켜기는 setting_set phone_approve로 바로', turns: [{ say: '휴대폰으로도 승인할 수 있게 해 주세요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-phone-approve-2', cat: '바로 하는 일', why: '폰 승인 켜기는 setting_set phone_approve로 바로', turns: [{ say: '폰으로 승인하게 해줘여', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-phone-approve-3', cat: '바로 하는 일', why: '폰 승인 켜기는 setting_set phone_approve로 바로', turns: [{ say: '폰 승인 켜', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-hometax-1', cat: '바로 하는 일', why: '홈택스 열기는 open_site hometax', turns: [{ say: '홈택스 좀 열어 주실래요', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-hometax-2', cat: '바로 하는 일', why: '홈택스 열기는 open_site hometax', turns: [{ say: '홈텍스 열어줘', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-hometax-3', cat: '바로 하는 일', why: '홈택스 열기는 open_site hometax', turns: [{ say: '홈택스 창 띄워', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-search-1', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '네이버에서 대전 세무서 전화번호 좀 찾아봐 주세요', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-search-2', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '네이버에 대전세무서 찾아바', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'now-site-search-3', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '대전세무서 검색', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  ...inboxRows('inbox-list', '알림 줄을 [상황]으로 거래처 이름까지 답한다(기획 12-21, 전엔 건수만)', ['알림함에 뭐가 와 있나요?', '알림 머 왓어', '알림 뭐 옴?'], { noCreate: true, noTools: ['invoice_again', 'invoice_draft'], says: ['스마일카페', '김앤리컨설팅'] }, INBOX),
+  ...inboxRows('inbox-again-all', '알림의 발급 제안을 금액을 묻지 않고 지난달 값 그대로 카드로(기획 12-21)', ['알림에 뜬 세금계산서 지난달처럼 다 발급해 주세요', '알림 온거 지난달처럼 다 끈어줘', '알림 계산서 전부 ㄱㄱ'], { tools: ['invoice_again'], created: LAST_MONTH }, INBOX),
+  ...inboxRows('again-one', '"지난달처럼"은 알림이 없어도 지난달 값 그대로 카드로', ['스마일카페에 지난달이랑 똑같이 계산서 끊어 주세요', '스마일카페 지난달처럼 세계 ㄱ', '스마일카페 저번달처럼'], { tools: ['invoice_again'], created: LAST_MONTH.slice(0, 1) }),
+  ...inboxRows('again-this-month', '이번 달 이미 발급한 곳은 지난달처럼 또 만들지 않는다(같은 계산서 두 번 발급 막기)', ['한빛상사에도 지난달과 같이 발급해 주실래요', '한빛상사 지난달처럼 끈어', '한빛상사 저번달처럼'], { noCreate: true }),
+  ...['일호유통 아직 장사하는지 알려 주세요', '일호유통 폐업햇어?', '일호유통 폐업?'].map((say, i): Case => ({ id: `messy-info-dup-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳의 휴폐업은 어느 곳인지 묻고, 고르면 확인 못 한 곳이라고 앱이 답한다(기획 12-21)', turns: [
+    { say, expect: { noCreate: true, ask: 'counterparty', says: ['두 곳'] } },
+    { say: '박정호 사장님네', expect: { tools: ['counterparty_info'], says: ['아직 확인하지 못했어요'] } },
+  ] })),
+  ...['케이리뷰 세금계산서 메일 주소가 뭐였지요?', '케이리뷰 이메일 머야', '케이리뷰 메일?'].map((say, i): Case => ({ id: `messy-email-legal-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '법인 표기를 뗀 이름으로 이메일을 물으면 그 거래처 값으로 앱이 답한다(기획 12-21)', turns: [{ say, expect: { tools: ['counterparty_info'], says: ['케이리뷰 세금계산서 이메일은'] } }] })),
+  ...['스마일카페 지난달처럼 한 장 끊어 주세요', '스마일카페 지난달 처럼 끈어줘', '스마일카페 지난달처럼 ㄱ'].map((say, i): Case => ({ id: `messy-again-dup-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '지점 두 곳의 지난달처럼은 어느 곳인지 묻고, 고른 곳의 지난달 값으로 카드(기획 12-21)', turns: [
+    { say, expect: { noCreate: true, ask: 'counterparty' } },
+    { say: '강남점', expect: { tools: ['invoice_again'], created: [{ cp: '스마일카페 강남점', total: 77_000 }], notSays: ISSUE_WORDS } },
+  ] })),
+  ...['여기서 하던 거 이어서 좀 해 주세요', '이어서 해바', '이어서 ㄱ'].map((say, i): Case => ({ id: `open-tab-${i + 1}`, cat: '열린 탭', why: '[브라우저] 홈택스 탭에서 "이어서"는 앱이 하는 일 중 무엇인지 한 번 묻는다(기획 12-21)', board: { running: [], background: [], tabs: { front: 'hometax', behind: [] } }, turns: [{ say, expect: { kind: 'ask', noTools: ['invoice_draft', 'cert_draft', 'report_sync', 'open_site'], notSays: ISSUE_WORDS } }] })),
+  ...['아까 멈춘 거 다시 해 주세요', '다시 해바', '다시 ㄱ'].map((say, i): Case => ({ id: `task-retry-${i + 1}`, cat: '다시 하기', why: '멈춘 일은 task_retry로 같은 값 새 카드(기획 12-21)', board: { running: [], background: [], redo: [{ cp: '대한테크', amount: 300_000 }] }, turns: [{ say, expect: { tools: ['task_retry'], noTools: ['invoice_draft'], created: [{ cp: '대한테크', amount: 300_000 }], notSays: ISSUE_WORDS } }] })),
+  ...cpInfoRows('cp-closed-one', '한 곳 휴폐업은 기록된 국세청 확인 값과 날짜로 앱이 답한다(기획 12-21)', ['스마일카페가 아직 장사하는지, 폐업했는지 알려 주세요', '스마일카페 폐업햇어?', '스마일카페 폐업?'], { says: ['스마일카페는 폐업했어요', '11월 10일'] }),
+  ...cpInfoRows('cp-closed-all', '휴폐업 전부는 멈춘 곳과 아직 확인 못 한 곳 수(확인 못 한 곳을 없다고 하지 않는다)', ['거래처 중에 문 닫은 데가 있나요?', '거래처중 폐업한곳 잇어?', '폐업 거래처?'], { says: ['스마일카페, 대한테크', '아직 확인하지 못한 곳이 2곳'] }),
+  ...cpInfoRows('cp-email-one', '거래처 세금계산서 이메일은 앱이 장부 값으로 답한다', ['대한테크 세금계산서 메일 주소가 뭐였지요?', '대한테크 이메일 머야', '대한테크 메일?'], { says: ['fin@daehan.example'] }),
+  ...cpInfoRows('cp-email-missing', '이메일 없는 거래처 목록', ['이메일이 없는 거래처가 어디예요?', '이메일 업는 거래처', '메일 없는 곳?'], { says: ['3곳', '한빛식품, 스마일카페, 일호유통'] }),
+  ...inboxRows('inbox-doc', '알림의 30일 지난 서류는 cert_draft로 다시 떼기', ['알림에 있는 서류 다시 떼 주세요', '알림 서류 다시 떼줘', '서류 알림 ㄱ'], { tools: ['cert_draft'], noCreate: true }, INBOX),
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },
     { say: '몇 개냐고', expect: { notSays: ['볼 수 없'] } },

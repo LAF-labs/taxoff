@@ -29,8 +29,8 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, WEB_BANKS, type WebBank } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
 import { Judge } from './l0/judge.ts';
@@ -155,6 +155,19 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   task_unsure: sayAs('task_unsure'),
   already_running: sayAs('already_running'),
   already_unsure: sayAs('already_unsure'),
+  no_phone: '연결한 폰이 없다. 폰부터 연결해야 한다고 말한다. [이동] 단추를 붙였다.',
+  refresh_manual: '켰다. 앱이 홈택스에 저절로 로그인할 수 없어(인증서 비밀번호를 저장하지 않았거나 간편인증) 때가 되면 문서함에 [다시 발급]이 뜬다고 말한다.',
+  sync_started: '홈택스 자료 받기를 시작했다. 몇 분 걸리고 끝나면 리포트와 매출 답에 들어간다고 말한다. [이동] 단추를 붙였다.',
+  sync_simple: '시작했다. 간편인증이라 폰 인증 앱에서 승인하고 리포트 화면에서 [인증 완료]를 눌러야 받는다고 말한다. [이동] 단추를 붙였다.',
+  sync_running: '홈택스 자료를 이미 받고 있다. 끝나면 리포트에 들어간다고 말한다.',
+  sync_busy: '앱이 홈택스에서 다른 일을 하고 있어 지금은 받지 않았다. 그 일이 끝나면 다시 말해 달라고 한다.',
+  sync_needs_screen: '저장한 인증서 비밀번호가 없거나 인증서 기간이 끝나 지금 받지 못했다. 리포트 화면에서 [홈택스 자료 받기]를 눌러 달라고 말한다. [이동] 단추를 붙였다.',
+  locking: '답을 보인 뒤 이 PC를 잠근다. 잠근다고 한 문장으로만 말한다.',
+  card_open: '이 거래처 카드가 이미 열려 있어 새로 만들지 않았다고 말한다.',
+  no_last_month: '지난달 이 거래처에 발급한 세금계산서가 없어 카드를 만들지 않았다. reply kind ask, ask amount로 금액을 묻는다.',
+  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 또 끊으려면 금액을 말해 달라고 한다.',
+  task_retried: '같은 값으로 새 카드를 띄웠다. 앱이 다시 준비하고, 세금계산서면 다 되면 [승인]만 누르면 된다고 말한다.',
+  not_redoable: '발급됐는지 모르거나 이미 끝나 같은 값으로 다시 할 수 없다. 왜 멈췄는지는 그 카드에 있다고 말한다.',
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
 };
 const NO_INVOICE = (who: string) => `"${who}는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요."라고만 답한다.`;
@@ -171,18 +184,51 @@ const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } =
     exempt_business: '면세사업자라 부가세 신고가 없다고 말한다. "사업자:"가 개인 면세사업자면 대신 한 해 한 번 사업장현황신고를 한다고 말한다(날짜를 숫자로 쓰지 않는다).',
   },
   invoice_draft: { simple_taxpayer: NO_INVOICE('간이과세자'), exempt_business: NO_INVOICE('면세사업자') },
+  invoice_again: { simple_taxpayer: NO_INVOICE('간이과세자'), exempt_business: NO_INVOICE('면세사업자') },
+  setting_set: { no_script: '석 달마다 새로 떼기는 홈택스에서 떼는 증명서만 된다. 어느 서류인지 한 번 되묻는다.' },
+  card: { no_document: '문서함에 그 서류가 없다. 없다고 말하고, 앱이 뗄 수 있는 서류면 떼어 드릴지 묻는다.' },
 };
 const bare = (t: string): string => t.replace(/\s+/g, '');
-const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
-  remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
-  remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.remark.text}예요.`,
+const checked = (r: string | null) => `{${r}.info.checked}에 국세청에서 확인했어요.`;
+const INFO_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
+  cp_active: (r) => `{${r}.first.counterparty}은 정상 사업자예요. ${checked(r)}`,
+  cp_paused: (r) => `{${r}.first.counterparty}은 휴업 중이에요. ${checked(r)}`,
+  cp_closed: (r) => `{${r}.first.counterparty}은 폐업했어요. ${checked(r)}`,
+  cp_unregistered: (r) => `{${r}.first.counterparty} 사업자번호는 국세청에 없는 번호예요. ${checked(r)}`,
+  cp_mismatch: (r) => `{${r}.first.counterparty} 사업자 정보가 국세청과 맞지 않아요. ${checked(r)}`,
+  cp_unchecked: (r) => `{${r}.first.counterparty}은 휴업, 폐업을 아직 확인하지 못했어요.`,
+  cps_closed_listed: (r) => `휴업, 폐업했거나 국세청에 없는 번호인 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.{${r}.info.text}`,
+  cps_closed_none: (r) => `휴업, 폐업한 거래처는 없어요.{${r}.info.text}`,
+  cps_unchecked: () => '거래처 휴업, 폐업을 아직 확인하지 못했어요.',
+  email_shown: (r) => `{${r}.first.counterparty} 세금계산서 이메일은 {${r}.info.email}이에요.`,
+  email_none: (r) => `{${r}.first.counterparty}은 세금계산서 이메일이 없어요.`,
+  emails_missing_listed: (r) => `이메일이 없는 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.`,
+  emails_all_set: () => '거래처 모두 세금계산서 이메일이 있어요.',
+  remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.`,
+  remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.info.text}예요.`,
   remark_none: (r) => (r ? `{${r}.first.counterparty}은 비고가 없어요.` : '비고를 넣은 거래처가 아직 없어요.'),
   remark_set: (r) => `{${r}.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.`,
   remark_cleared: (r) => `{${r}.count}곳 비고를 지웠어요.`,
   remark_too_long: () => '비고가 너무 길어요. 한글로 75자 안으로 말씀해 주세요.',
+  doc_card: (r) => `{${r}.first.counterparty}`,
+  doc_delete_card: (r) => `{${r}.first.counterparty} 지울까요?`,
+  report_card: (r) => `{${r}.first.counterparty} PDF`,
+  invoice_not_deletable: () => '세금계산서는 지울 수 없어요. 잘못 발급했으면 수정세금계산서를 만들어 드릴게요.',
+  report_failed: () => '리포트 PDF를 만들지 못했어요. 잠시 뒤 다시 말씀해 주세요.',
+  cp_add_card: (r) => `{${r}.first.counterparty}`,
+  cp_exists: (r) => `{${r}.first.counterparty}은 이미 거래처에 있어요.`,
+  cp_biz_no_needed: () => '사업자번호를 알려 주시면 바로 추가할게요.',
+  cp_name_needed: () => '상호를 알려 주시면 바로 추가할게요.',
+  cp_add_unregistered: () => '말씀하신 사업자번호는 국세청에 없는 번호예요. 번호를 다시 확인해 주세요.',
+  biz_no_invalid: () => '말씀하신 사업자번호는 없는 번호예요. 숫자 10자리를 다시 확인해 주세요.',
+  email_card: (r) => `{${r}.first.counterparty} 이메일`,
+  email_same: (r) => `{${r}.first.counterparty} 이메일은 이미 그 주소예요.`,
+  deposit_card: (r) => `{${r}.first.counterparty} 받을 돈`,
+  deposit_none: (r) => `{${r}.first.counterparty} 받을 돈은 없어요.`,
+  deposit_paid: (r) => `{${r}.first.counterparty} 받을 돈은 없어요. 마지막으로 {${r}.first.date}에 받았어요.`,
 };
 const forModel = (tool: ChatAgentToolName, o: ToolOutput): string => {
-  const said = REMARK_TEXT[o.status];
+  const said = INFO_TEXT[o.status];
   const hint = TOOL_HINT[tool]?.[o.status] ?? CHAT_AGENT_HINT[o.status] ?? (said && `"${said(o.ref)}"라고 말한다.`);
   return JSON.stringify(hint ? { ...o, hint } : o);
 };
@@ -198,7 +244,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same', 'deposit_card', 'deposit_none', 'deposit_paid'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -266,23 +312,39 @@ export type DomainCall =
   | { tool: 'cash_flow'; monthOffset: number }
   | { tool: 'vat_summary' }
   | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
+  | { tool: 'invoice_again'; counterpartyId: string }
   | ({ tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: OpenScreen }
+  /** [브라우저]에 그곳을 여는 단추. query는 search에서 찾을 말이고 없으면 빈 [브라우저]다 */
+  | { tool: 'open_site'; site: OpenSite; query: string | null }
   | { tool: 'bank_fetch'; bank: WebBank | null }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
   /** 수정세금계산서(ADR-058 결정 4). invoice는 발급 기록 결과 ref, 금액·품목·날짜는 "고친 뒤"의 값이나 바뀐 날 그대로다. 사유는 없다. */
   | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
-  | { tool: 'counterparty_remarks'; counterpartyId: string | null }
+  | { tool: 'counterparty_info'; counterpartyId: string | null; about: CpInfoAbout }
   | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null }
   /** 문서함 서류. doc은 사장님이 말한 서류 이름이고 null이면 전부다 */
   | { tool: 'documents'; doc: string | null }
-  /** 설정 한 칸 바꾸기(ADR-088 결정 7). 부가세 기본은 separate·included, 알림 종류는 on·off만 온다 */
-  | { tool: 'setting_set'; setting: SettingKey; value: SettingValue }
+  /** 설정 한 칸 바꾸기(ADR-088 결정 7). 부가세 기본은 separate·included, 나머지는 on·off만 온다. doc은 doc_refresh의 홈택스 증명서 코드다 */
+  | { tool: 'setting_set'; setting: SettingKey; value: SettingValue; doc?: CertCode }
   /** 그 거래처의 받을 돈 모두에 받을 날을 적는다. date는 엔진이 오늘에서 센 날이다 */
   | { tool: 'expected_date_set'; counterpartyId: string; date: string }
   /** 진행 중인 일 멈추기. ids는 [상황]의 작업 ID(실행 ID, 뒤에서 하는 일은 bg:이름)이고 all이면 main이 지금 도는 일 전부를 고른다 */
-  | { tool: 'task_stop'; ids: string[] | 'all' };
+  | { tool: 'task_stop'; ids: string[] | 'all' }
+  | { tool: 'task_retry'; id: string }
+  /** 리포트 홈택스 자료 받기를 지금 시작한다(리포트 [홈택스 자료 받기]와 같다) */
+  | { tool: 'report_sync' }
+  /** 답을 보인 뒤 이 PC를 잠근다 */
+  | { tool: 'lock_now' }
+  /** 문서함 서류 카드, 지울지 묻는 카드, 그달 리포트 PDF 카드 */
+  | { tool: 'card'; kind: Exclude<CardKind, 'counterparty_add' | 'email' | 'my_email' | 'deposit_match'>; doc: string | null; monthOffset: number }
+  /** 새 거래처 추가 카드. counterpartyId는 장부에 이미 있는 곳(이름 토큰이나 사업자번호로 찾음), bizNo는 숫자 10자리 */
+  | { tool: 'card'; kind: 'counterparty_add'; counterpartyId: string | null; name: string | null; bizNo: string | null }
+  /** 이메일 바꾸기 카드. email은 사장님이 말한 새 주소, 말하지 않았으면 null(카드에서 적는다). my_email은 내 사업장 */
+  | { tool: 'card'; kind: 'email'; counterpartyId: string; email: string | null }
+  | { tool: 'card'; kind: 'my_email'; email: string | null }
+  | { tool: 'card'; kind: 'deposit_match'; counterpartyId: string };
 
 /** 검사를 마친 답. filtered가 있으면 text는 엔진 고정 문구다. */
 export interface AgentReply {
@@ -413,7 +475,7 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
-const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', bank_fetch: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', reply: 'r' };
+const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', invoice_again: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', open_site: 'r', bank_fetch: 'r', cert_draft: 'd', official_contact: 'r', counterparty_info: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', task_retry: 'd', report_sync: 'r', lock_now: 'r', card: 'r', reply: 'r' };
 const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
 const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
@@ -483,7 +545,7 @@ const SLOTTED: ReadonlySet<AgentReply['filtered']> = new Set([null, 'repeat', 'c
 
 function withLocalChanges(turn: Turn, r: AgentReply): AgentReply {
   const outs = [...turn.done.values()];
-  const changes = new Map(outs.filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, REMARK_TEXT[o.status]!(o.ref)]));
+  const changes = new Map(outs.filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, INFO_TEXT[o.status]!(o.ref)]));
   if (outs.some((o) => o.status === 'memory_saved')) changes.set('memory', CHAT_AGENT_DONE_TEXT.memory_saved!);
   const missing = [...changes.values()].filter((x) => !r.text.includes(x.replace(/\.$/, '')));
   if (!missing.length) return r;
@@ -496,7 +558,7 @@ export class ChatAgent {
   private readonly maps: ChatTokenMaps;
   private current: Session | null = null;
   private turns: Promise<unknown> = Promise.resolve();
-  private idle: NodeJS.Timeout | null = null;
+  private dayEnd: NodeJS.Timeout | null = null;
 
   constructor(db: Db, opts: ChatAgentOptions) {
     this.db = db;
@@ -504,19 +566,20 @@ export class ChatAgent {
     this.maps = new ChatTokenMaps(() => this.now());
   }
 
-  private watchIdle(): void {
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => {
-      this.idle = null;
+  private watchDay(): void {
+    if (this.dayEnd) clearTimeout(this.dayEnd);
+    const t = this.now();
+    this.dayEnd = setTimeout(() => {
+      this.dayEnd = null;
       const s = this.current;
-      if (s && this.now() - s.lastAt > CHAT_MAP_IDLE_MS) {
+      if (s && chatDayOf(s.lastAt) !== chatDayOf(this.now())) {
         this.maps.end(s.id);
         this.current = null;
       }
       this.maps.sweep();
-      if (this.current) this.watchIdle();
-    }, CHAT_MAP_IDLE_MS + 1000);
-    this.idle.unref();
+      if (this.current) this.watchDay();
+    }, nextChatDayAt(t) - t + 1000);
+    this.dayEnd.unref();
   }
 
   private now(): number {
@@ -597,7 +660,8 @@ export class ChatAgent {
     const cps = new CounterpartyRepo(this.db);
     const cards = p.frame.cards.map((c) => ({ ...c, cp: cps.get(c.counterpartyId) }));
     if (cards.some((c) => !c.cp) || new Set(cards.map((c) => c.ref)).size !== cards.length) throw new ChatError('chat.bad_tool_output');
-    if (p.board !== undefined && (!validBoard(p.board) || [...p.board.running, ...p.board.done].some((x) => 'counterpartyId' in x && !cps.get(x.counterpartyId)))) throw new ChatError('chat.bad_tool_output');
+    const again = (b: ChatBoard) => (b.inbox && b.inbox !== 'empty' ? b.inbox.again : []);
+    if (p.board !== undefined && (!validBoard(p.board) || [...p.board.running, ...p.board.redo, ...p.board.done].some((x) => 'counterpartyId' in x && !cps.get(x.counterpartyId)) || again(p.board).some((id) => !cps.get(id)))) throw new ChatError('chat.bad_tool_output');
     return { text, cards: cards as Array<ScreenFrame['cards'][number] & { cp: NonNullable<ReturnType<CounterpartyRepo['get']>> }> };
   }
 
@@ -650,9 +714,19 @@ export class ChatAgent {
     const busy = [...cards.filter((c) => c.state && c.state !== 'draft').map((c) => `카드 ${c.ref} ${s.red.apply(c.cp.name, { frame: 'none' }).redacted} 세금계산서 ${RUN_STATE_TEXT[c.state!]}(${STOP_TEXT.now})`), ...board.running.map(run)];
     lines.push(`진행 중: ${busy.length ? busy.join('; ') : '없음'}${board.runningMore ? '; 그 밖에 더 있음' : ''}`);
     lines.push(`뒤에서 하는 일: ${board.background.length ? board.background.map((j) => `작업 ${label(`bg:${j}`)} ${BACKGROUND_TEXT[j]}(${STOP_TEXT[BACKGROUND_STOP[j]]})`).join('; ') : '없음'}`);
-    lines.push(board.inbox === null ? '알림함: 확인 못 함' : board.inbox === 'empty' ? '알림함: 비어 있음' : `알림함 = ${JSON.stringify({ ref: board.inbox.ref, status: 'ok', fields: board.inbox.kinds.map((k) => `inbox.${k}`), needs: null })} (${board.inbox.kinds.map((k) => INBOX_LABEL[k]).join(', ')})`);
+    const redo = (r: ChatBoard['redo'][number]) => `작업 ${label(r.id)} ${r.kind === 'cert' ? doc(r.doc) : `${name(r.counterpartyId)} ${r.kind === 'amend' ? '수정세금계산서' : '세금계산서'}`}`;
+    lines.push(`다시 할 수 있는 일: ${board.redo.length ? board.redo.map(redo).join('; ') : '없음'}`);
+    const inbox = board.inbox;
+    if (inbox === null || inbox === 'empty') lines.push(inbox === null ? '알림함: 확인 못 함' : '알림함: 비어 있음');
+    else {
+      const named = (k: InboxKind) => (k === 'invoice' ? inbox.again.map(name) : k === 'doc' ? inbox.docs.map(doc) : []);
+      const kinds = inbox.kinds.map((k) => (named(k).length ? `${INBOX_LABEL[k]}: ${named(k).join(', ')}` : INBOX_LABEL[k]));
+      lines.push(`알림함 = ${JSON.stringify({ ref: inbox.ref, status: 'ok', fields: inbox.kinds.map((k) => `inbox.${k}`), needs: null })} (${[...kinds, ...(inbox.more ? ['그 밖에 더 있음'] : [])].join('; ')})`);
+    }
     const link = (v: boolean | null, on: string, off: string) => (v === null ? `${on.split(' ')[0]} 확인 못 함` : v ? on : off);
     lines.push(`연결: ${[link(board.links.bank, '통장 연결됨', '통장 연결 안 됨'), link(board.links.issue, '발급 설정 됨', '발급 설정 안 됨'), link(board.links.phone, '폰 연결됨', '폰 연결 안 됨')].join(', ')}`);
+    const tabs = [...(board.tabs.front ? [`${TAB_SITE_LABEL[board.tabs.front]}(앞 탭)`] : []), ...board.tabs.behind.map((t) => TAB_SITE_LABEL[t])];
+    if (tabs.length) lines.push(`열린 탭: ${tabs.join(', ')}`);
     lines.push(`오늘 한 일: ${board.done.length ? board.done.map((d) => (d.kind === 'cert' ? `${doc(d.doc)} 발급` : `${name(d.counterpartyId)} 세금계산서 발급`)).join('; ') : '없음'}${board.doneMore ? '; 그 밖에 더 있음' : ''}`);
     return lines.join('\n');
   }
@@ -700,10 +774,10 @@ export class ChatAgent {
     const s = this.current;
     const t = this.now();
     const turn = s?.turn;
-    if (!s || !turn?.pending || t - s.lastAt > CHAT_MAP_IDLE_MS) throw new ChatError('chat.bad_tool_output');
+    if (!s || !turn?.pending || chatDayOf(s.lastAt) !== chatDayOf(t)) throw new ChatError('chat.bad_tool_output');
     s.lastAt = t;
     this.maps.get(s.id, s.profileId);
-    this.watchIdle();
+    this.watchDay();
     return this.run(s, async () => {
       const outputs = p?.outputs;
       if (!validOutputs(outputs)) throw new ChatError('chat.bad_tool_output');
@@ -725,7 +799,7 @@ export class ChatAgent {
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
       const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
       this.answer(s, turn);
-      const closed = this.closeOnRemarks(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
+      const closed = this.closeOnInfo(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
       return closed ? this.finish(s, closed) : this.advance(s);
     });
   }
@@ -796,13 +870,14 @@ export class ChatAgent {
       for (const c of turn.commits.splice(0)) c.run();
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
       const dupOf = new Map<string, string>();
-      const certs = new Map<string, string>();
+      const once = new Map<string, string>();
       for (const { c, p } of parsed) {
-        if ('status' in p || p.tool !== 'cert_draft') continue;
-        const code = certDocOf(p.doc)?.code;
-        const same = code && certs.get(`${code}|${p.purpose ?? ''}`);
+        if ('status' in p || (p.tool !== 'cert_draft' && p.tool !== 'invoice_again')) continue;
+        const code = p.tool === 'cert_draft' ? certDocOf(p.doc)?.code : null;
+        const key = p.tool === 'invoice_again' ? `again|${p.counterpartyId}` : code && `${code}|${p.purpose ?? ''}`;
+        const same = key && once.get(key);
         if (same) dupOf.set(c.callId, same);
-        else if (code) certs.set(`${code}|${p.purpose ?? ''}`, c.callId);
+        else if (key) once.set(key, c.callId);
       }
       for (const { c, p } of parsed) {
         if ('status' in p || p.tool !== 'invoice_draft') continue;
@@ -830,8 +905,10 @@ export class ChatAgent {
       const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty');
       if (unresolved && turn.choices) return this.finish(s, { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' });
       const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
+      const closed = this.closeOnInfo(turn.pending.map((c) => ({ o: c.answer! })));
       this.answer(s, turn);
       if (badBizNo) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_BAD_BIZNO_TEXT, show: [], ask: 'counterparty', filtered: 'closed' });
+      if (closed) return this.finish(s, closed);
     }
   }
 
@@ -851,10 +928,10 @@ export class ChatAgent {
     return { kind: 'answer', text: limit ? CHAT_AGENT_TOO_MANY_TEXT : CHAT_AGENT_FALLBACK_TEXT, show, ask: null, filtered: limit ? 'closed' : 'repeat' };
   }
 
-  private closeOnRemarks(round: Array<{ o: ToolOutput }>): AgentReply | null {
-    if (!round.length || !round.every((r) => REMARK_TEXT[r.o.status])) return null;
-    const last = round.at(-1)!.o;
-    return { kind: 'did', text: REMARK_TEXT[last.status]!(last.ref), show: [], ask: null, filtered: 'closed' };
+  private closeOnInfo(round: Array<{ o: ToolOutput }>): AgentReply | null {
+    if (!round.length || !round.every((r) => INFO_TEXT[r.o.status])) return null;
+    const said = [...new Set(round.map((r) => INFO_TEXT[r.o.status]!(r.o.ref)))];
+    return { kind: 'did', text: said.join(' '), show: [], ask: null, filtered: 'closed' };
   }
 
   private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown>; call: DomainCall | null }>): AgentReply | null {
@@ -975,6 +1052,28 @@ export class ChatAgent {
       return String(r.value).trim() || null;
     };
     const itemAsk = (ref: string | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: ['item'] });
+    const newCounterparty = (): Extract<DomainCall, { tool: 'card' }> | ToolOutput => {
+      const said = { user: [...s.transcript.map((t) => t.user), turn.user].join('\n') };
+      const nameArg = typeof a.counterparty === 'string' ? a.counterparty.trim() : '';
+      const bizArg = typeof a.biz_no === 'string' ? a.biz_no.trim() : '';
+      if ([nameArg, bizArg].some((t) => [...t.matchAll(TOKEN_RE)].some(([tok]) => !said.user.includes(tok)))) throw new ChatError('chat.bad_response');
+      if (bizArg && !/^\[BIZNO_\d+\]$/.test(bizArg)) throw new ChatError('chat.bad_response');
+      const record = (tok: string) => s.red.map.recordOf(tok)?.match(/^cp:(.+)$/)?.[1] ?? null;
+      const known = (bizArg && record(bizArg)) || (/^\[NAME_\d+\]$/.test(nameArg) && record(nameArg)) || null;
+      if (known) return { tool: 'card', kind: 'counterparty_add', counterpartyId: known, name: null, bizNo: null };
+      const bizNo = bizArg ? (s.red.map.valueOf(bizArg) ?? '').replace(/\D/g, '') : null;
+      if (bizNo !== null && !isValidBizNo(bizNo)) return engineAnswer('biz_no_invalid');
+      return { tool: 'card', kind: 'counterparty_add', counterpartyId: null, name: typedName(s, said, nameArg), bizNo };
+    };
+    const cardCp = (): string | ToolOutput => (a.counterparty === null || a.counterparty === undefined ? engineAnswer('unknown_counterparty') : (cp(a.counterparty) ?? unknown(a.counterparty)));
+    const emailCard = (kind: 'email' | 'my_email'): Extract<DomainCall, { tool: 'card' }> | ToolOutput => {
+      const tok = typeof a.email === 'string' ? a.email.trim() : '';
+      if (tok && (!/^\[EMAIL_\d+\]$/.test(tok) || ![...s.transcript.map((t) => t.user), turn.user].some((u) => u.includes(tok)))) throw new ChatError('chat.bad_response');
+      const email = tok ? (s.red.map.valueOf(tok) ?? null) : null;
+      if (kind === 'my_email') return { tool: 'card', kind, email };
+      const id = cardCp();
+      return typeof id === 'string' ? { tool: 'card', kind, counterpartyId: id, email } : id;
+    };
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const saidAmount = (): number | null => {
       const toks = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
@@ -1026,6 +1125,12 @@ export class ChatAgent {
         if (id && badItem(a.item)) return itemAsk(null);
         return id ? { tool: 'invoice_draft', counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), ...extra() } : unknown(a.counterparty);
       },
+      invoice_again: () => {
+        const taxKind = this.biz()?.taxKind ?? null;
+        if (noTaxInvoice(taxKind)) return engineAnswer(taxKind === 'exempt' ? 'exempt_business' : 'simple_taxpayer');
+        const id = cp(a.counterparty);
+        return id ? { tool: 'invoice_again', counterpartyId: id } : unknown(a.counterparty);
+      },
       draft_edit: () => {
         const d = draft(a.draft);
         if (d && badItem(a.item)) return itemAsk(d);
@@ -1048,6 +1153,11 @@ export class ChatAgent {
         if (!(OPEN_SCREENS as readonly unknown[]).includes(a.screen)) throw new ChatError('chat.bad_response');
         return { tool: 'open_screen', screen: a.screen as OpenScreen };
       },
+      open_site: () => {
+        if (!(OPEN_SITES as readonly unknown[]).includes(a.site)) throw new ChatError('chat.bad_response');
+        const query = a.site === 'search' && typeof a.query === 'string' ? (item(a.query)?.slice(0, 80) ?? null) : null;
+        return { tool: 'open_site', site: a.site as OpenSite, query };
+      },
       bank_fetch: () => {
         if (a.bank !== null && !(WEB_BANKS as readonly unknown[]).includes(a.bank)) throw new ChatError('chat.bad_response');
         return { tool: 'bank_fetch', bank: a.bank as WebBank | null };
@@ -1057,9 +1167,10 @@ export class ChatAgent {
         if (!doc) throw new ChatError('chat.bad_response');
         return { tool: 'cert_draft', doc, purpose: typeof a.purpose === 'string' && a.purpose.trim() ? a.purpose.trim().slice(0, 80) : null };
       },
-      counterparty_remarks: () => {
+      counterparty_info: () => {
+        if (!(CP_INFO_ABOUT as readonly unknown[]).includes(a.about)) throw new ChatError('chat.bad_response');
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
-        return a.counterparty !== null && a.counterparty !== undefined && !id ? unknown(a.counterparty) : { tool: 'counterparty_remarks', counterpartyId: id };
+        return a.counterparty !== null && a.counterparty !== undefined && !id ? unknown(a.counterparty) : { tool: 'counterparty_info', counterpartyId: id, about: a.about as CpInfoAbout };
       },
       counterparty_remark_set: () => {
         if (!(REMARK_SCOPES as readonly unknown[]).includes(a.scope) || !Array.isArray(a.counterparties)) throw new ChatError('chat.bad_response');
@@ -1086,7 +1197,9 @@ export class ChatAgent {
       setting_set: () => {
         if (!(SETTING_KEYS as readonly unknown[]).includes(a.setting) || !(SETTING_VALUES as readonly unknown[]).includes(a.value)) throw new ChatError('chat.bad_response');
         if ((a.setting === 'vat_default') !== (a.value === 'separate' || a.value === 'included')) throw new ChatError('chat.bad_response');
-        return { tool: 'setting_set', setting: a.setting as SettingKey, value: a.value as SettingValue };
+        if (a.setting !== 'doc_refresh') return { tool: 'setting_set', setting: a.setting as SettingKey, value: a.value as SettingValue };
+        const def = typeof a.doc === 'string' ? certDocOf(a.doc.trim().slice(0, 80)) : null;
+        return def && def.portal === 'hometax' && !def.personalLogin ? { tool: 'setting_set', setting: 'doc_refresh', value: a.value as SettingValue, doc: def.code } : engineAnswer('no_script');
       },
       expected_date_set: () => {
         const id = cp(a.counterparty);
@@ -1133,6 +1246,24 @@ export class ChatAgent {
         if (task === 'all') return { tool: 'task_stop', ids: 'all' };
         const id = turn.tasks.get(task);
         return id ? { tool: 'task_stop', ids: [id] } : engineAnswer('no_such_task');
+      },
+      task_retry: () => {
+        const id = turn.tasks.get(typeof a.task === 'string' ? a.task.trim() : '');
+        return !id ? engineAnswer('no_such_task') : id.startsWith('bg:') ? engineAnswer('not_redoable') : { tool: 'task_retry', id };
+      },
+      report_sync: () => ({ tool: 'report_sync' }),
+      lock_now: () => ({ tool: 'lock_now' }),
+      card: () => {
+        const off = a.month_offset ?? 0;
+        if (!(CARD_KINDS as readonly unknown[]).includes(a.kind) || !Number.isInteger(off) || (off as number) < -12 || (off as number) > 0) throw new ChatError('chat.bad_response');
+        if (a.kind === 'counterparty_add') return newCounterparty();
+        if (a.kind === 'email' || a.kind === 'my_email') return emailCard(a.kind);
+        if (a.kind === 'deposit_match') {
+          const id = cardCp();
+          return typeof id === 'string' ? { tool: 'card', kind: 'deposit_match', counterpartyId: id } : id;
+        }
+        const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
+        return { tool: 'card', kind: a.kind as Exclude<CardKind, 'counterparty_add' | 'email' | 'my_email' | 'deposit_match'>, doc: doc || null, monthOffset: off as number };
       },
       reply: () => {
         throw new ChatError('chat.bad_response');
@@ -1248,10 +1379,11 @@ export class ChatAgent {
   private session(profileId: string): Session {
     const t = this.now();
     let s = this.current;
-    if (s && (s.profileId !== profileId || t - s.lastAt > CHAT_MAP_IDLE_MS)) {
+    if (s && (s.profileId !== profileId || chatDayOf(s.lastAt) !== chatDayOf(t))) {
       this.maps.end(s.id);
       s = null;
     }
+    if (s && t - s.lastAt > CHAT_SCOPE_IDLE_MS) s.scope.renew();
     if (!s) {
       const id = `chat_${randomUUID()}`;
       s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true, askedFree: false };
@@ -1259,7 +1391,7 @@ export class ChatAgent {
     }
     s.lastAt = t;
     this.maps.get(s.id, profileId);
-    this.watchIdle();
+    this.watchDay();
     return s;
   }
 

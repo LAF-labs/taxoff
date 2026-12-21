@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AmendRepo, APPROVAL_NO_RE, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, noTaxInvoice, portalApprovalNo, RunJournal, RunRepo, type ArmRow, type Db, type LedgerRow, type PortalProfileKey, type Profile } from '@sax/db';
+import { AmendRepo, APPROVAL_NO_RE, BIZNO_OK_STATUS, BulkRepo, cleanRemark, deviceId, GateRepo, Ledger, LedgerError, noTaxInvoice, portalApprovalNo, RunJournal, RunRepo, type ArmRow, type Db, type LedgerRow, type PortalProfileKey, type Profile } from '@sax/db';
 import type { DiagValue, EventLog } from '@sax/platform';
 
 import type { Page } from 'playwright-core';
@@ -1584,7 +1584,6 @@ export function irInputs(inputs: RunInputs): Record<string, unknown> {
 }
 
 const BIZNO_OK_KEY = 'counterpart.bizNoOk';
-const BIZNO_OK_STATUS = '정상';
 
 /** readback 값 → 비어 있으면 채울 프로필(공급자)·거래처 칸. 패키지가 읽지 않은 칸은 빈 값이라 채우지 않는다. */
 export function portalFill(rb: ReadonlyMap<string, string>): { profile: Partial<Record<PortalProfileKey, string>>; counterparty: { repName?: string; address?: string } } {

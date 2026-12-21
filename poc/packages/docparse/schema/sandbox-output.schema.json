@@ -11,7 +11,7 @@
       "required": ["error"],
       "properties": {
         "error": {
-          "enum": ["password_required", "password_incorrect", "invalid_pdf", "worker_failed", "parse_failed", "render_failed", "ocr_failed", "input_size", "unsupported_format", "image_too_large", "image_decode_failed", "zip_invalid", "zip_unsupported", "zip_bomb", "xml_invalid", "xml_doctype", "sheet_too_large", "sheet_invalid", "text_decode_failed", "cert_invalid"]
+          "enum": ["password_required", "password_incorrect", "invalid_pdf", "worker_failed", "parse_failed", "render_failed", "too_many_pages", "ocr_failed", "input_size", "unsupported_format", "image_too_large", "image_decode_failed", "zip_invalid", "zip_unsupported", "zip_bomb", "xml_invalid", "xml_doctype", "sheet_too_large", "sheet_invalid", "text_decode_failed", "cert_invalid"]
         }
       }
     },
@@ -83,6 +83,20 @@
         "width": { "type": "integer", "minimum": 1, "maximum": 2600 },
         "height": { "type": "integer", "minimum": 1, "maximum": 2600 },
         "rgb": { "type": "object" }
+      }
+    },
+    "printPages": {
+      "description": "인쇄할 서류를 샌드박스가 풀어 쪽마다 다시 그린 PNG(ADR-097 결정 11). 인쇄 창은 원본 파일 대신 이 그림만 보인다. png는 Uint8Array이고 PNG 머리는 main이 다시 본다",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages"],
+      "properties": {
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "type": "object", "additionalProperties": false, "required": ["png"], "properties": { "png": { "type": "object" } } }
+        }
       }
     },
     "paperWords": {

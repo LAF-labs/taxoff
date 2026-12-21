@@ -138,6 +138,51 @@ async function paperRaster(data) {
   return { width, height, rgb };
 }
 
+const PRINT_DPI = 200;
+const PRINT_MAX_PAGES = 20;
+
+async function pngOf(canvas) {
+  const png = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  canvas.width = 0;
+  canvas.height = 0;
+  if (!png) throw new JobError('render_failed');
+  return { png: new Uint8Array(await png.arrayBuffer()) };
+}
+
+async function printPages(data) {
+  if (data.format !== 'pdf') return { pages: [await pngOf((await paperCanvas(data)).canvas)] };
+  const max = IMAGE_LIMITS.paperMaxSide;
+  const { worker, failed } = pdfWorker();
+  pdfjs.GlobalWorkerOptions.workerPort = worker;
+  let task = null;
+  try {
+    task = pdfjs.getDocument(pdfParams(data.bytes));
+    const doc = await Promise.race([task.promise, failed]);
+    if (doc.numPages > PRINT_MAX_PAGES) throw new JobError('too_many_pages');
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(PRINT_DPI / 72, max / Math.max(base.width, base.height)) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, viewport, intent: 'print' }).promise;
+      page.cleanup();
+      pages.push(await pngOf(canvas));
+    }
+    return { pages };
+  } catch (e) {
+    throw pdfError(e);
+  } finally {
+    await task?.destroy().catch(() => {});
+    worker.terminate();
+  }
+}
+
 async function paperWords(data) {
   const { canvas, ctx } = await paperCanvas(data);
   const { width, height } = canvas;
@@ -291,9 +336,9 @@ window.addEventListener('message', (ev) => {
   port.onmessage = async ({ data }) => {
     try {
       const kind = data?.kind;
-      port.postMessage(kind === 'paperRaster' ? await paperRaster(data) : kind === 'pdf' ? await parsePdf(data) : kind === 'image' ? await ocrImageJob(data) : kind === 'sheet' ? await readSheetBytes(data.bytes) : kind === 'certInfo' ? readCertInfo(data.bytes) : kind === 'paperWords' ? await paperWords(data) : await ocrImage(data));
+      port.postMessage(kind === 'printPages' ? await printPages(data) : kind === 'paperRaster' ? await paperRaster(data) : kind === 'pdf' ? await parsePdf(data) : kind === 'image' ? await ocrImageJob(data) : kind === 'sheet' ? await readSheetBytes(data.bytes) : kind === 'certInfo' ? readCertInfo(data.bytes) : kind === 'paperWords' ? await paperWords(data) : await ocrImage(data));
     } catch (e) {
-      const fallback = data?.kind === 'sheet' ? 'sheet_invalid' : data?.kind === 'pdf' ? 'parse_failed' : data?.kind === 'certInfo' ? 'cert_invalid' : data?.kind === 'paperRaster' ? 'render_failed' : 'ocr_failed';
+      const fallback = data?.kind === 'sheet' ? 'sheet_invalid' : data?.kind === 'pdf' ? 'parse_failed' : data?.kind === 'certInfo' ? 'cert_invalid' : data?.kind === 'paperRaster' || data?.kind === 'printPages' ? 'render_failed' : 'ocr_failed';
       port.postMessage({ error: typeof e?.code === 'string' && KNOWN_ERRORS.has(e.code) ? e.code : fallback });
     }
   };

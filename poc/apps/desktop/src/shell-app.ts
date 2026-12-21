@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
-import type { Vat } from '@sax/chat-core';
+import type { OpenSite, Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
@@ -27,7 +27,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againDraft, againFor, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -43,7 +43,7 @@ import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemo
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
@@ -56,6 +56,7 @@ import { openVaultFieldWindow, openVaultOverlayWindow, overlayBounds } from './s
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
 import { WebBrowser, type WebNav } from './web-browser.ts';
+import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
@@ -97,8 +98,8 @@ import type { VaultDesktopKeys } from './remote-keys.ts';
 import { qrSvgDataUrl } from './remote-qr.ts';
 import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
-import { htmlToPdf } from './pdf-render.ts';
-import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import { htmlToPdf, PRINT_SCHEME, PRINTABLE, printPngs } from './pdf-render.ts';
+import { pdfPageCount, reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
@@ -117,6 +118,7 @@ export function registerShellSchemes(): void {
     { scheme: SHELL_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: APPROVAL_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: DOCPARSE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    { scheme: PRINT_SCHEME, privileges: { standard: true, secure: true } },
   ]);
 }
 
@@ -124,7 +126,7 @@ const DOC_CODES = new Set([
   'bad_request', 'busy', 'profile_required', 'not_pdf', 'input_size', 'read_failed', 'invalid_pdf', 'timeout', 'memory_limit', 'session_failed', 'renderer_gone',
   'pick_expired', 'password_too_long', 'schema', 'issued_in_future', 'invalid_issued_on',
   'not_found', 'invalid_doc_type', 'file_missing', 'open_failed', 'open_blocked', 'seen_required', 'stale',
-  'worker_failed', 'parse_failed', 'render_failed', 'ocr_failed', 'bad_extract',
+  'worker_failed', 'parse_failed', 'render_failed', 'too_many_pages', 'print_blocked', 'ocr_failed', 'bad_extract',
   'gesture_required', 'throttled', 'pick_password_tries',
 ]);
 
@@ -145,6 +147,7 @@ const FILES: Record<string, string> = {
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
   '/shell-g24.js': 'text/javascript',
+  '/shell-chat-cards.js': 'text/javascript',
   '/shell-simple.js': 'text/javascript',
   '/shell-onboarding.js': 'text/javascript',
   '/shell-account.js': 'text/javascript',
@@ -284,8 +287,8 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     item: saved || (items[c.bizNo] ?? ''),
     remark: c.remark ?? '',
     status: c.verifiedStatus ?? '확인 전',
-    checkedOn: c.verifiedAt?.slice(0, 10) ?? '',
-    lastIssuedOn: c.lastUsedAt?.slice(0, 10) ?? null,
+    checkedOn: c.verifiedAt ? kstToday(Date.parse(c.verifiedAt)) : '',
+    lastIssuedOn: c.lastUsedAt ? kstToday(Date.parse(c.lastUsedAt)) : null,
     addedSeq: c.addedSeq,
   };
 }
@@ -394,6 +397,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   /** 이번에 켠 뒤 마지막으로 저장한 리포트 PDF. 화면은 경로를 받지 않고 [열기] [폴더에서 보기]만 부른다 */
   let reportSaved: string | null = null;
+  const reportFiles = new Map<string, string>();
   const profiles = () => ({ business: business ?? NO_BUSINESS, personal: NO_PERSONAL });
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
@@ -462,6 +466,27 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { name: path.basename(await invoiceFiles.save(runId, form, pdf)), bytes: pdf };
   };
   const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
+  const cardFile = async (p: Record<string, unknown>): Promise<{ key: string; name: string; bytes: Uint8Array; file: string | null }> => {
+    if (typeof p.doc === 'string') return { key: p.doc, file: null, ...(await docBytes(p.doc)) };
+    const file = typeof p.report === 'string' ? reportFiles.get(p.report) : undefined;
+    if (!file || !(await fs.access(file).then(() => true, () => false))) throw new Error('not_found');
+    return { key: 'report', name: path.basename(file), bytes: new Uint8Array(await fs.readFile(file)), file };
+  };
+  const openFile = async (f: { key: string; name: string; bytes: Uint8Array; file: string | null }) => {
+    if (!OPENABLE_DOC_EXT.has(path.extname(f.name).toLowerCase())) throw new Error('open_blocked');
+    if (await desktop.openPath(f.file ?? (await writeOpenCopy(openDir, f.key, f.name, f.bytes)))) throw new Error('open_failed');
+  };
+  const makeReportPdf = async (month: string, months: number): Promise<string> => {
+    const r = (await bank.call('db.query.bank.report', { month, months })) as ReportResult;
+    const b = profiles().business;
+    const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
+    const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
+    const html = await reportPdfHtml(doc, STATIC);
+    reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
+    reportFiles.set(path.basename(reportSaved), reportSaved);
+    log.event('bank.report_pdf', { months: r.months });
+    return reportSaved;
+  };
 
   const themeFile = path.join(paths.userData, 'theme.json');
   let theme: Theme = loadTheme(themeFile);
@@ -609,7 +634,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
   let boardKnown = false;
-  let boardDocs: Array<{ kind?: string; code?: CertCode; issuedOn?: string | null }> = [];
+  let boardDocs: Array<{ id: string; kind?: string; code?: CertCode; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
   let seenLock: Promise<unknown> = Promise.resolve();
   const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
@@ -1171,6 +1196,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log: (n, d) => log.event(n, d),
   });
   host.on('bankWeb', (data: unknown) => void bankWebRuns.onEvent(data));
+  const reportBlocked = () => runs.anyActive() || !!reverifying || screenLocked || bankWebRuns.running;
   const answerKeypadRead = async (data: unknown) => {
     const d = (data ?? {}) as { reqId?: unknown; png?: unknown };
     if (typeof d.reqId !== 'string' || !(d.png instanceof Uint8Array) || d.png.byteLength > KEYPAD_PNG_MAX_BYTES) return log.event('main.keypad_read_bad_request');
@@ -1663,6 +1689,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   /** 이번 주 대화 사용량({percent, resetAt}). 렌더러 처리기는 엔진 RPC를 직접 부르지 않는다(h01). */
   const chatUsage = () => host.rpc('chat.usage', {});
   let agentCreated: RunView[] = [];
+  let lockAfter = false;
+  const phoneApprove = async (on: boolean): Promise<'no_phone' | undefined> => {
+    if (on && !sendByUser) throw new Error('gesture_required');
+    await accountInit();
+    const pairs = phoneLink?.list() ?? [];
+    if (!pairs.length) return 'no_phone';
+    for (const x of pairs) await (on ? phoneLink!.allowPx(x.pairId) : phoneLink!.revokePx(x.pairId));
+    log.event('main.agent_phone_approve', { on, phones: pairs.length });
+    return undefined;
+  };
   const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account }));
   const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
   const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
@@ -1695,13 +1731,71 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await host.rpc('counterparty.setRemark', { ids, remark });
       await refresh();
     },
-    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, code: d.code ?? null, issuedOn: d.issuedOn })),
-    setting: (key, value) => (key === 'vat_default' ? setVatDefault(value as Vat) : setNotify(key, value === 'on')),
+    checkBiz: async (ids) => {
+      const r = (await host.rpc('counterparty.status', { ids })) as { counterparties: unknown[]; code: string | null };
+      if (r.code) log.event('chat.biz_check_partial', { code: r.code, asked: ids.length, answered: r.counterparties.length });
+      await refresh();
+    },
+    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ id: d.id, name: d.name, code: d.code ?? null, issuedOn: d.issuedOn, printable: !d.ext || PRINTABLE.has(d.ext.toLowerCase()) })),
+    myBusiness: () => (business ? { name: business.name, email: business.email || null } : null),
+    bizStatus: async (bizNo) => {
+      try {
+        const r = (await host.rpc('bizverify.statusMany', { bizNos: [bizNo] })) as { statuses?: Array<{ bizNo?: unknown; statusCode?: unknown; closedAt?: unknown }>; code?: string | null };
+        const x = r.statuses?.find((v) => v.bizNo === bizNo);
+        if (!x) {
+          log.event('chat.biz_status_missing', { code: String(r.code ?? 'none').slice(0, 40) });
+          return null;
+        }
+        const state = ({ '01': 'active', '02': 'paused', '03': 'closed', '': 'unregistered' } as const)[String(x.statusCode) as '01' | '02' | '03' | ''];
+        if (!state) {
+          log.event('chat.biz_status_missing', { code: 'status_code' });
+          return null;
+        }
+        const closed = /^(\d{4})(\d{2})(\d{2})$/.exec(String(x.closedAt ?? ''));
+        return { state, closedOn: closed ? `${closed[1]}-${closed[2]}-${closed[3]}` : null };
+      } catch (e) {
+        log.event('chat.biz_status_failed', { code: (e as Error).message.slice(0, 60) });
+        return null;
+      }
+    },
+    reportPdf: async (month) => {
+      try {
+        const file = await makeReportPdf(month, 1);
+        return { name: path.basename(file), pages: pdfPageCount(await fs.readFile(file)) };
+      } catch (e) {
+        log.event('chat.report_pdf_failed', { code: (e as Error).message.slice(0, 60) });
+        return null;
+      }
+    },
+    setting: async (key, value, doc) => {
+      if (key === 'vat_default') return setVatDefault(value as Vat);
+      if (key === 'phone_approve') return phoneApprove(value === 'on');
+      if (key !== 'doc_refresh') return setNotify(key, value === 'on');
+      if (!doc) throw new Error('cert.unknown_doc');
+      const r = await setRefresh(doc, value === 'on');
+      return value === 'on' && !r.auto ? 'refresh_manual' : undefined;
+    },
+    reportSync: async () => {
+      if (!sendByUser) throw new Error('gesture_required');
+      if (reportSync?.running) return 'running';
+      const login = await reportLogin();
+      if (login === 'setup') return 'setup';
+      if (login !== 'ready' && login !== 'simple_auth') return 'screen';
+      if (reportBlocked()) return 'busy';
+      if (warm) await stopWarm();
+      void reportSync!.start('human', { consent: true }).then((result) => log.event('main.agent_report_sync', { result }));
+      return login === 'simple_auth' ? 'simple' : 'started';
+    },
+    lockAfterTurn: () => {
+      lockAfter = true;
+    },
+    again: async (counterpartyId) => againFor(await issuedInvoices(), kstToday(Date.now()).slice(0, 7), counterpartyId),
     promise: async (counterpartyId, on) => {
       const rows = await bank.promise(counterpartyId, on);
       pushBoard();
       return rows;
     },
+    depositMatch: (counterpartyId, name) => bank.depositMatch(counterpartyId, name),
     bank: (said) => bankStart(bankChatDeps(true), said),
     background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],
     stopBackground: async (job) => {
@@ -1715,9 +1809,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const payroll = businessId ? await host.rpc('db.query.payroll.enabled', { profileId: businessId }).then((r) => (typeof (r as { enabled?: unknown })?.enabled === 'boolean' ? (r as { enabled: boolean }).enabled : null), () => null) : null;
       return {
         payroll,
-        inbox: boardKnown ? { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') } : null,
+        inbox: boardKnown
+          ? {
+              count: { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') },
+              again: boardShown.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : [])),
+              docs: boardShown.flatMap(({ target: t }) => {
+                const code = t.to === 'doc' ? boardDocs.find((d) => d.id === t.id)?.code : undefined;
+                return code ? [code] : [];
+              }),
+            }
+          : null,
         bank: accounts,
         phone: pairedPhones() > 0,
+        tabs: boardTabs(web.state().tabs, web.state().active),
         certsToday: boardDocs.flatMap((d) => {
           const code = d.kind === '증명서' && d.issuedOn === today ? d.code : undefined;
           return code ? [code] : [];
@@ -2626,6 +2730,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (await certMemory.has()) ? 'ready' : 'no_password';
   };
   const certLoginReady = async () => (await certLogin()) === 'ready';
+  // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
+  const reportLogin = async (): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
+    if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
+    if (profile !== 'business') return 'not_ready';
+    if (setupBlocked()) return 'setup';
+    return fixture ? 'not_ready' : 'simple_auth';
+  };
   reportSync = new ReportSync({
     ready: () => host.ready,
     rpc: (m, p) => host.rpc(m, p),
@@ -2642,14 +2753,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       };
     },
     profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
-    // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
-    login: async () => {
-      if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
-      if (profile !== 'business') return 'not_ready';
-      if (setupBlocked()) return 'setup';
-      return fixture ? 'not_ready' : 'simple_auth';
-    },
-    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked || bankWebRuns.running,
+    login: reportLogin,
+    busy: () => !!warm || reportBlocked(),
     live: async () => !fixture && !!eb && (await eb.keepSession().catch(() => 'error')) === 'extended',
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
     remember: (value) => host.rpc('simpleAuth.save', { value }),
@@ -2814,7 +2919,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
         const mark = gwSeq;
         agentCreated = [];
+        lockAfter = false;
         const r = await agent.turn(text);
+        if (lockAfter) {
+          lockAfter = false;
+          setImmediate(() => void lockHost.lockNow().then(() => log.event('main.lock_now', { result: lockHost.view().locked ? 'locked' : 'not_guarded', via: 'agent' }), (e: Error) => log.event('main.lock_now', { result: 'failed', via: 'agent', code: e.message.slice(0, 40) })));
+        }
         const sent = sentFromGateway(gwIssuedSince(mark));
         for (const run of agentCreated) {
           run.interp = 'model';
@@ -2826,7 +2936,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' | 'bank' }>;
+        type Shown = { type: 'card'; run: RunView } | Exclude<(typeof r.show)[number], { type: 'card' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);
@@ -2974,7 +3084,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
     'web.state': () => web.state(),
-    'web.open': () => web.open(null),
+    'web.open': (p) => {
+      needGesture(3_000);
+      return web.open(p.site === undefined ? null : siteUrl(p.site as OpenSite, typeof p.query === 'string' ? p.query : ''));
+    },
     'web.go': (p) => {
       needGesture(3_000);
       return web.go(String(p.id), String(p.input));
@@ -3132,10 +3245,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'docs.open': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      const d = await docBytes(String(p.id));
-      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_blocked');
-      if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
+      await openFile(await cardFile({ doc: p.id }));
       return {};
+    }),
+    'chat.file': docsCall(async (p) => {
+      needGesture(3_000);
+      if (!openRate.take(performance.now())) throw new Error('throttled');
+      const f = await cardFile(p);
+      if (p.how === 'open') {
+        await openFile(f);
+        return { done: true };
+      }
+      if (p.how === 'save') {
+        const to = await dialog.showSaveDialog(win, { defaultPath: path.join(opts.downloadsDir ?? app.getPath('downloads'), f.name) });
+        if (to.canceled || !to.filePath) return { done: false };
+        await fs.writeFile(to.filePath, f.bytes);
+        log.event('chat.card_file', { how: 'save' });
+        return { done: true };
+      }
+      const ext = path.extname(f.name).slice(1).toLowerCase();
+      if (!PRINTABLE.has(ext)) throw new Error('print_blocked');
+      const done = await printPngs(await printPagesInSandbox(f.bytes, ext === 'pdf' ? 'pdf' : 'image'));
+      log.event('chat.card_file', { how: 'print', done });
+      return { done };
     }),
     'docs.delete': docsCall(async (p) => {
       needGesture(3_000);
@@ -3164,6 +3296,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         await refresh();
       }
       return { id: saved.id, counterparties: cps };
+    },
+    'counterparty.setEmail': async (p) => {
+      await cpBook.setEmail(String(p.id), String(p.email));
+      await refresh();
+      return { counterparties: cps };
     },
     'counterparty.readCert': () => {
       needGesture(3_000);
@@ -3490,14 +3627,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportPdf': async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      const r = (await bank.call('db.query.bank.report', { month: p.month, months: p.months })) as ReportResult;
-      const b = profiles().business;
-      const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
-      const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
-      const html = await reportPdfHtml(doc, STATIC);
-      reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
-      log.event('bank.report_pdf', { months: r.months });
-      return { name: path.basename(reportSaved) };
+      return { name: path.basename(await makeReportPdf(String(p.month), Number(p.months))) };
     },
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async (p) => {

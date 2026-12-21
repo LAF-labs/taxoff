@@ -4,7 +4,7 @@ import type { Db } from '@sax/db';
 import { BundleCatalog, CHAT_REPLY, DefaultModelLayer, GatewayDecideAdapter, L1_MODEL, OpenAIResponsesAdapter, ThresholdProfiles, gatewayRunToken, type DecideResult, type RunToken } from '@sax/model';
 import type { Egress } from '@sax/net';
 import { CHAT_TEXT_MAX } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS, Redactor } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, Redactor } from '@sax/redaction';
 import { Judge } from './l0/judge.ts';
 import { registerLedgerRecords } from './ledger-records.ts';
 import { loadPromotions } from './l0/promotion.ts';
@@ -144,7 +144,7 @@ export class IntentResolver {
 
   private chatSession() {
     const t = this.now();
-    if (!this.session || t - this.session.lastAt > CHAT_MAP_IDLE_MS) this.session = { id: `chat_${randomUUID()}`, lastAt: t, scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)) };
+    if (!this.session || t - this.session.lastAt > CHAT_SCOPE_IDLE_MS) this.session = { id: `chat_${randomUUID()}`, lastAt: t, scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)) };
     this.session.lastAt = t;
     return this.session;
   }

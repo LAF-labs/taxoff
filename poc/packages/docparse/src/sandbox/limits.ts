@@ -34,6 +34,7 @@ export const SANDBOX_ERRORS = [
   'worker_failed',
   'parse_failed',
   'render_failed',
+  'too_many_pages',
   'ocr_failed',
   'input_size',
   'unsupported_format',
