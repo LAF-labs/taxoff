@@ -7,6 +7,7 @@ import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen, owedByCp } from './shell-bank.js';
+import { createBankChat } from './shell-bank-chat.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
@@ -166,6 +167,7 @@ function secretSurface() {
     disabled: secretSlot.disabled,
     font: parseFloat(getComputedStyle(secretSlot).fontSize) || 14,
     card: !!secretSlot.closest('.sx-card'),
+    pad: Number(secretSlot.dataset.vaultPad) || 0,
   };
 }
 function onSecretField(ev) {
@@ -1012,6 +1014,7 @@ async function loadOlder() {
 }
 
 function onSecretAsk(ev) {
+  if (bankChat.onSecret(ev)) return;
   if (state.onb?.step === 'biz-find' && (ev.state === 'open' ? ev.find : state.onbFind?.reqId === ev.reqId)) return findSecret(ev);
   if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsSecret(ev);
   if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
@@ -1472,6 +1475,7 @@ function renderAgent(r, again) {
     if (opts.length) box.append(replyOptions(opts));
   }
   appendThread(box);
+  for (const x of r.show) if (x.type === 'bank') bankChat.start(x);
   state.asking = !!r.ask;
   const cards = r.show.filter((x) => x.type === 'card');
   for (const c of cards) putRun(c.run);
@@ -2577,6 +2581,7 @@ const devices = createDevices({
   signOut,
 });
 const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => (void bankUi.addFile(), void go('bank')), openBank: () => void go('bank') });
+const bankChat = createBankChat({ call, say: (el) => appendThread(el), errText, openBank: () => void go('bank'), rerender: () => render() });
 
 async function loadCertMemory() {
   try {
@@ -3352,6 +3357,7 @@ const LAYERS = [
   { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.certMenuToggle(null) },
   { id: 'simple', open: openSimple, whenCovered: () => (state.simple = null), show: showSimple, dismiss: () => closeSimple() },
   { id: 'feedback', open: () => feedback.modal(), show: mountOnce('[data-focus]'), dismiss: () => feedback.close() },
+  { id: 'bank-sheet', open: () => bankChat.sheet(), show: mountOnce('[data-bank-login]'), dismiss: () => bankChat.closeSheet() },
 ];
 
 let topLayer = null;

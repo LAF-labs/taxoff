@@ -1858,3 +1858,56 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .doc-crow > .pg-row { flex: 1; min-width: 0; }
 .doc-crow > .pg-row:hover, .doc-crow > .pg-row.is-on { background: transparent; }
 .doc-crow > .sx-btn { flex: none; height: 32px; padding: 0 12px; font-size: 13px; }
+
+.pg-acts .bank-refresh { align-self: center; height: 32px; padding: 0 10px; gap: 6px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pg-acts .bank-refresh svg, .pg-acts .bank-refresh .pair-spin { width: 16px; height: 16px; }
+
+.bk-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
+.bk-chips .sx-btn { height: 44px; padding: 0 18px; font-size: 15px; background: var(--surface-tint); }
+.bk-number { display: grid; gap: 18px; width: 420px; padding: 20px; border-radius: 20px; }
+.bk-field { display: grid; gap: 6px; }
+.bk-field > span { font-size: 13px; color: var(--ink-2); }
+.bk-field .sx-field-input { height: 52px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bk-number .sx-btn { height: 48px; border-radius: 14px; font-size: 16px; font-weight: 600; }
+.bk-lock, .bk-done { display: flex; flex-direction: row; align-items: center; gap: 12px; width: 400px; padding: 14px 16px; border-radius: 18px; }
+.bk-done { width: 420px; padding: 16px 20px; }
+.bk-lock-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--canvas); color: var(--ink-2); }
+.bk-lock-tx { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.bk-lock-t { font-size: 15px; font-weight: 600; }
+.bk-lock-s { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.bk-lock-right .sx-btn, .bk-done .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
+.bk-lock-right .pair-spin { width: 16px; height: 16px; }
+.bk-lock-done { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-3); }
+.bk-lock-done svg { width: 16px; height: 16px; }
+.bk-progress { width: 420px; padding: 20px; border-radius: 20px; }
+.bk-steps { display: grid; }
+.bk-step { display: flex; align-items: center; gap: 12px; height: 40px; font-size: 15px; }
+.bk-step.is-now { font-weight: 600; }
+.bk-step.is-todo { color: var(--ink-3); }
+.bk-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.bk-mark svg { width: 14px; height: 14px; }
+.bk-mark .pair-spin { width: 18px; height: 18px; }
+.is-done > .bk-mark { background: var(--ink); color: var(--on-ink); }
+.is-todo > .bk-mark { box-shadow: inset 0 0 0 2px var(--surface-sunken); }
+
+.sx-modal.bk-sheet { display: flex; flex-direction: column; gap: 22px; max-width: 440px; padding: 28px; border-radius: 26px; }
+.bk-sheet-hd { position: relative; display: grid; justify-items: center; gap: 10px; }
+.bk-sheet-hd .panel-x { position: absolute; top: -8px; right: -8px; }
+.bk-sheet-tile { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: var(--surface-tint); color: var(--ink-2); }
+.bk-sheet-tile svg { width: 26px; height: 26px; }
+.bk-sheet-title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
+.bk-sheet-sub { font-size: 15px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bk-pad { display: block; height: 290px; }
+.bk-pad .sx-field-input { height: 100%; opacity: 0; }
+.bk-sheet .is-wait { display: grid; place-items: center; }
+.bk-sheet-err { margin: -10px 0 0; text-align: center; font-size: 14px; color: var(--attention); }
+.bk-sheet-acts { display: grid; gap: 10px; }
+.bk-sheet-acts.is-two { grid-template-columns: 1fr 1fr; }
+.bk-sheet-acts .sx-btn { height: 52px; border-radius: 16px; font-size: 16px; font-weight: 600; }
+.bk-idbox { border-radius: 16px; background: var(--surface-tint); }
+.bk-idbox.is-invalid { box-shadow: inset 0 0 0 2px var(--attention); }
+.bk-idrow { display: grid; gap: 4px; padding: 12px 16px; }
+.bk-idrow + .bk-idrow { border-top: 1px solid var(--line); }
+.bk-idrow > span:first-child { font-size: 13px; color: var(--ink-2); }
+.bk-idrow .sx-field-box, .bk-idrow > .sx-field-input { height: 40px; }
+.bk-idrow .sx-field-input { font-size: 18px; font-weight: 600; }

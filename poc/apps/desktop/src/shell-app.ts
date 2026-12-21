@@ -160,6 +160,7 @@ const FILES: Record<string, string> = {
   '/vault-field.css': 'text/css',
   '/shell-lock.js': 'text/javascript',
   '/shell-bank-auto.js': 'text/javascript',
+  '/shell-bank-chat.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
@@ -290,11 +291,11 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
 }
 
 const onScreenRect = (r: Electron.Rectangle | undefined): Electron.Rectangle | null => (r && [r.x, r.y, r.width, r.height].every((n) => n >= 0 && n <= 10_000) && r.width > 0 && r.height > 0 ? r : null);
-const secretSlotOf = (r: { x: number; y: number; width: number; height: number; ask?: string; focus?: boolean; invalid?: boolean; disabled?: boolean; font?: number; card?: boolean } | undefined): SecretSlot | null => {
+const secretSlotOf = (r: { x: number; y: number; width: number; height: number; ask?: string; focus?: boolean; invalid?: boolean; disabled?: boolean; font?: number; card?: boolean; pad?: number } | undefined): SecretSlot | null => {
   const at = onScreenRect(r);
   if (!r || !at) return null;
   const font = Number(r.font);
-  return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true };
+  return { x: at.x, y: at.y, width: at.width, height: at.height, ask: r.ask || null, focus: r.focus === true, invalid: r.invalid === true, disabled: r.disabled === true, font: font >= 8 && font <= 40 ? font : 14, card: r.card === true, pad: r.pad === 4 || r.pad === 6 ? r.pad : 0 };
 };
 
 const INBOX_NOTIFY: Readonly<Record<BoardKind, NotifyKey>> = { invoice: 'inbox.invoice', doc: 'inbox.doc', recv: 'inbox.recv', deposit: 'inbox.deposit', bank: 'inbox.bank' };
@@ -966,11 +967,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   type VaultField = { win: BrowserWindow; key: string; ready: boolean; used: boolean; waiting: ((r: { ok: boolean; error: string }) => void) | null };
   let field: VaultField | null = null;
   const STORE_FIELD = { mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } } as const;
-  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string } | null => {
+  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number } | null => {
     const s = fieldSlot;
     if (!s) return null;
-    if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password };
-    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind] } : null;
+    if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password, pad: 0 };
+    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad } : null;
   };
   const placeField = () => {
     if (!field || field.win.isDestroyed()) return;
@@ -1030,7 +1031,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort(want.bind);
-      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label });
+      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}) });
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
@@ -2761,7 +2762,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
+        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' | 'bank' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);

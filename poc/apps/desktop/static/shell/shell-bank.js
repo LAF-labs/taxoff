@@ -2,7 +2,7 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
+import { atText, bigWon, btn, clockText, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
 import { findBox } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
@@ -58,7 +58,7 @@ const DAILY_TEXT = '오늘은 다 가져왔어요. 내일 다시 가져올 수 �
 /** 방금 가져와서 이번엔 은행에 묻지 않았다(오류 아님). retryAt까지 남은 분 */
 const soonText = (retryAt) => {
   const min = Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 60_000));
-  return Number.isFinite(min) ? `방금 가져왔어요. ${min}분 뒤에 다시 가져올 수 있어요.` : '방금 가져왔어요. 잠시 뒤에 다시 가져올 수 있어요.';
+  return Number.isFinite(min) ? `${min}분 뒤에 다시 할 수 있어요` : '조금 뒤에 다시 할 수 있어요';
 };
 const LOAD_FAIL = '받을 돈을 불러오지 못했어요.';
 const REFRESH_STEP = { requested: '요청함', waiting: '은행 응답 기다리는 중', running: '받는 중' };
@@ -384,11 +384,30 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const right = !d
       ? []
       : [
+          refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
           !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
+  }
+
+  function refreshBtn(accounts) {
+    const auto = accounts.filter((a) => a.linkState !== 'file_only');
+    if (!auto.length) return null;
+    const last = auto.map((a) => a.lastImportAt).filter(Boolean).sort().at(-1);
+    const busy = auto.some((a) => s.refreshing[a.id]);
+    const today = last && new Date(last).toDateString() === new Date().toDateString();
+    return h(
+      'button',
+      { type: 'button', class: 'sx-btn sx-btn-quiet bank-refresh', 'aria-label': '새로고침', 'data-act': 'bank-refresh', disabled: busy, onclick: () => refreshAll(auto) },
+      last ? (today ? clockText(last) : atText(last)) : null,
+      busy ? h('span', { class: 'pair-spin' }) : icon('refresh'),
+    );
+  }
+
+  async function refreshAll(auto) {
+    for (const a of auto) await startRefresh(a.id);
   }
 
   /** 줄 아래 작은 글: 상태와 기한을 한 마디로 */
@@ -1128,7 +1147,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         delete s.refreshing[id];
         if (j?.state === 'done') tell(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요.` : '새 거래가 없어요.', { extra: j.result?.match?.auto ? `자동으로 맞춘 입금 ${j.result.match.auto}건` : null });
         else if (j?.state === 'failed') {
-          if (j.code === 'source.too_soon') tell(soonText(j.retryAt));
+          if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
           else if (j.code === 'source.subscription_required') tell(sourceErrText(j.code), { bad: true });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
