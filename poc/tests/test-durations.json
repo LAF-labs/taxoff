@@ -16,6 +16,7 @@
  "tests/h01-real-dryrun-cert.test.ts": 70,
  "tests/driver-lookup-ir.test.ts": 66,
  "tests/shell-handoff-dryrun.test.ts": 63,
+ "tests/hometax-replay.test.ts": 120,
  "tests/h01-engine.test.ts": 58,
  "tests/bulk-dryrun.test.ts": 58,
  "tests/audit-v.test.ts": 52,
