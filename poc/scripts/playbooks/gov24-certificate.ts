@@ -1,5 +1,6 @@
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
 import { fixJosa } from '../../packages/chat-core/src/fill.ts';
+import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
 import { GOV24_CERTS } from '@sax/engine';
 
 export const GOV24_VERSION = '1.0.0';
@@ -17,6 +18,12 @@ const HOME_URL = 'https://plus.gov.kr/';
 export const HISTORY_URL = 'https://plus.gov.kr/mypage/mbrAplySrvcList';
 const applyUrl = (cappBizCd: string, seq: string) => `https://www.gov.kr/mw/AA040OfferMainFrm.do?capp_biz_cd=${cappBizCd}&HighCtgCD=A01010001&FAX_TYPE=N&img=02&selectedSeq=${seq}`;
 
+type Radio = { css: string; value: string };
+/** 주민등록 탭(등본·초본): 시도·시군구는 정부24가 채운 값, 발급형태·수령방법은 고정. */
+interface ResidentForm { kind: 'resident'; address: string; scope: Radio; receive: Radio }
+/** 지방세 납세증명(일반 민원 양식): 주소(영업소)는 주소 검색으로, 사용목적은 「그 밖의 목적」 + 목적 글, 수령방법 고정. */
+interface LocalTaxForm { kind: 'localtax'; address: string; purpose: Radio; purposeText: string; receive: Radio }
+
 export interface Gov24Doc {
   code: string;
   id: string;
@@ -25,25 +32,32 @@ export interface Gov24Doc {
   cappBizCd: string;
   serviceName: string;
   seq: string;
-  address: string;
-  scope: { css: string; value: string };
-  receive: { css: string; value: string };
+  commitPath: string;
+  form: ResidentForm | LocalTaxForm;
 }
 
-const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'address' | 'scope' | 'receive'>>> = {
+const JUMIN_COMMIT = '^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$';
+const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'commitPath' | 'form'>>> = {
   'G-01': {
     serviceName: '주민등록표 등본 발급',
     seq: '',
-    address: 'I_35BDE6BE',
-    scope: { css: '#I_404E8A61_0', value: '전체 발급' },
-    receive: { css: '#I_90424F3E_0', value: '온라인발급(본인출력)' },
+    commitPath: JUMIN_COMMIT,
+    form: { kind: 'resident', address: 'I_35BDE6BE', scope: { css: '#I_404E8A61_0', value: '전체 발급' }, receive: { css: '#I_90424F3E_0', value: '온라인발급(본인출력)' } },
   },
   'G-02': {
     serviceName: '주민등록표 초본 발급',
     seq: '02',
-    address: 'I_4E3C084E',
-    scope: { css: '#I_EE21134B_0', value: '전체 발급' },
-    receive: { css: '#I_BA67C64A_0', value: '온라인발급(본인출력)' },
+    commitPath: JUMIN_COMMIT,
+    form: { kind: 'resident', address: 'I_4E3C084E', scope: { css: '#I_EE21134B_0', value: '전체 발급' }, receive: { css: '#I_BA67C64A_0', value: '온라인발급(본인출력)' } },
+  },
+  'G-03': {
+    serviceName: '지방세 납세증명서 발급',
+    seq: '',
+    commitPath: '^/minwon/apply/general/api/iwcas/apply/aplyPrcs$',
+    form: {
+      kind: 'localtax', address: 'I_241B88E0', purpose: { css: '#I_D6AB841A_3', value: '그 밖의 목적' }, purposeText: 'I_1818DB9C',
+      receive: { css: '#I_4754238D_0', value: '온라인발급(본인출력)' },
+    },
   },
 };
 
@@ -62,10 +76,23 @@ const SIDO = 'gov24.form.sido';
 const SIGUNGU = 'gov24.form.sigungu';
 const SCOPE = 'gov24.form.scope';
 const RECEIVE = 'gov24.form.receiveMethod';
+const ADDR_BOX = 'gov24.form.addressBox';
+const ADDR_OPEN = 'gov24.form.addressSearch';
+const ADDR_QUERY = 'gov24.address.query';
+const ADDR_GO = 'gov24.address.searchButton';
+const ADDR_ROWS = 'gov24.address.results';
+const ADDR_OFFICE = 'gov24.address.office';
+const ADDR_BASE = 'gov24.form.address';
+const ADDR_DETAIL = 'gov24.form.addressDetail';
+const PURPOSE = 'gov24.form.purpose';
+const PURPOSE_TEXT = 'gov24.form.purposeText';
 const SUBMIT = 'gov24.form.submit';
 const ROWS = 'gov24.history.rows';
+const ADDR_HINT = '도로명+건물번호, 지번을 입력하세요';
+const OFFICE_TABLE = '관할처리기관 목록 게시판은 기관명 정보를 제공합니다.';
 const HISTORY_TABLE = '온라인 신청민원 내역은 접수번호[신청일시], 민원 사무명, 부수, 처리상태 정보를 제공합니다.';
 
+const SEARCH_ONLY = { by: 'gov24-docs', reason: '주소 검색 창의 검색어 칸이다. 검색에만 쓰고 신청 양식 값이 아니다(ADR-078)' };
 const PRINT_REVIEW = { by: 'gov24-docs', reason: '신청 확인(verify committed) 뒤 이미 처리된 서류를 여는 단계다. 새 신청이 아니다(ADR-078)' };
 
 const pageEntries = (): Record<string, Entry> => ({
@@ -73,21 +100,53 @@ const pageEntries = (): Record<string, Entry> => ({
   [SIGNED_IN]: { candidates: [role('button', '로그아웃')], role: 'button', namePattern: '^로그아웃$', landmark: ROOT, commits: false, navigationOnly: true },
 });
 
+const fixed = (c: string, fieldKey: string, value: string): Entry => ({
+  candidates: [css(c)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
+});
+/** 정부24 주소 검색 창은 id·name이 없다. 양식 안에서 행 CSS로 찾고 그 행의 단추를 누른다(pick, by 없으면 행이 하나일 때만). */
+const rowsIn = (item: string, name: string, button: string, nameBefore?: string): Entry => ({
+  candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: FORM, commits: false,
+  rows: { item, name, button, ...(nameBefore ? { nameBefore } : {}) },
+});
+const text = (c: string, name: string, fieldKey: string): Entry => ({ candidates: [css(c)], role: 'textbox', namePattern: lit(name), landmark: FORM, commits: false, fieldKey, inputType: 'text' });
+
 function formEntries(doc: Gov24Doc): Record<string, Entry> {
-  const fixed = (c: string, fieldKey: string, value: string): Entry => ({
-    candidates: [css(c)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
-  });
-  return {
+  const f = doc.form;
+  const common: Record<string, Entry> = {
     [FORM]: { candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: FORM, commits: false },
-    [SERVICE]: { candidates: [css(`[aria-label="${doc.serviceName}(선택됨)"]`)], role: 'link', namePattern: lit(`${doc.serviceName}(선택됨)`), landmark: FORM, commits: false, fieldKey: 'certDoc', navigationOnly: true },
-    [SIDO]: { candidates: [css(`[name="${doc.address}_sido"]`)], role: 'combobox', namePattern: '^시도 선택$', landmark: FORM, commits: false, fieldKey: 'addressSido', inputType: 'select' },
-    [SIGUNGU]: { candidates: [css(`[name="${doc.address}_sigungu"]`)], role: 'combobox', namePattern: '^시군구 선택$', landmark: FORM, commits: false, fieldKey: 'addressSigungu', inputType: 'select' },
-    [SCOPE]: fixed(doc.scope.css, 'certScope', doc.scope.value),
-    [RECEIVE]: fixed(doc.receive.css, 'receiveMethod', doc.receive.value),
+    [RECEIVE]: fixed(f.receive.css, 'receiveMethod', f.receive.value),
     [SUBMIT]: {
       candidates: [css('#requestBtn'), role('button', '신청하기')], expect: { visible: true, enabled: true },
       role: 'button', namePattern: '^신청하기$', landmark: FORM, commits: true, commitEffect: 'issue_document',
     },
+  };
+  if (f.kind === 'resident') {
+    return {
+      [FORM]: common[FORM]!,
+      [SERVICE]: { candidates: [css(`[aria-label="${doc.serviceName}(선택됨)"]`)], role: 'link', namePattern: lit(`${doc.serviceName}(선택됨)`), landmark: FORM, commits: false, fieldKey: 'certDoc', navigationOnly: true },
+      [SIDO]: { candidates: [css(`[name="${f.address}_sido"]`)], role: 'combobox', namePattern: '^시도 선택$', landmark: FORM, commits: false, fieldKey: 'addressSido', inputType: 'select' },
+      [SIGUNGU]: { candidates: [css(`[name="${f.address}_sigungu"]`)], role: 'combobox', namePattern: '^시군구 선택$', landmark: FORM, commits: false, fieldKey: 'addressSigungu', inputType: 'select' },
+      [SCOPE]: fixed(f.scope.css, 'certScope', f.scope.value),
+      [RECEIVE]: common[RECEIVE]!,
+      [SUBMIT]: common[SUBMIT]!,
+    };
+  }
+  return {
+    ...common,
+    [SERVICE]: { candidates: [role('heading', doc.serviceName)], role: 'heading', namePattern: lit(doc.serviceName), landmark: FORM, commits: false, fieldKey: 'certDoc' },
+    [ADDR_BOX]: { candidates: [css(`[data-id="${f.address}"]`)], role: 'generic', namePattern: '^$', landmark: FORM, commits: false },
+    [ADDR_OPEN]: { candidates: [role('button', '검색')], role: 'button', namePattern: '^검색$', landmark: ADDR_BOX, commits: false, navigationOnly: true },
+    [ADDR_QUERY]: { candidates: [role('textbox', ADDR_HINT)], role: 'textbox', namePattern: lit(ADDR_HINT), landmark: FORM, commits: false, fieldKey: '_ignore', reviewNote: SEARCH_ONLY, inputType: 'text' },
+    [ADDR_GO]: rowsIn('.form-address .form-row', 'button', 'button'),
+    [ADDR_ROWS]: rowsIn('ul.address-search-list > li', '.add-detail-txt', 'a.btn-address-item', '('),
+    [ADDR_OFFICE]: {
+      candidates: [role('table', OFFICE_TABLE)], role: 'table', namePattern: lit(OFFICE_TABLE), landmark: FORM, commits: false,
+      rows: { item: 'tbody > tr', name: 'a', button: 'a' },
+    },
+    [ADDR_BASE]: text(`[name="${f.address}_address1"]`, '기본주소', 'addressBase'),
+    [ADDR_DETAIL]: text(`[name="${f.address}_address2"]`, '상세주소', 'addressDetail'),
+    [PURPOSE]: fixed(f.purpose.css, 'purposeKind', f.purpose.value),
+    [PURPOSE_TEXT]: text(`[name="${f.purposeText}"]`, '목적', 'purpose'),
   };
 }
 
@@ -98,12 +157,65 @@ const historyEntries = (): Record<string, Entry> => ({
   },
 });
 
-const dict = (entries: Record<string, Entry>, commit: boolean) => ({
+const dict = (entries: Record<string, Entry>, commit: string | null) => ({
   portal: 'gov24',
-  commitEndpoints: commit ? [{ match: { method: 'POST', host: 'plus.gov.kr', pathPattern: '^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$' }, effect: 'issue_document', maxRequests: 1, encoding: 'opaque' }] : [],
+  commitEndpoints: commit ? [{ match: { method: 'POST', host: 'plus.gov.kr', pathPattern: commit }, effect: 'issue_document', maxRequests: 1, encoding: 'opaque' }] : [],
   knownEndpoints: [{ method: 'POST', host: 'plus.gov.kr', pathPattern: '^/(minwon/apply/.*|api/iwcas/.*)$' }],
   entries: Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, { ...v, frame: 'main', lastVerified: VERIFIED }])),
 });
+
+function residentFill(f: ResidentForm): Step[] {
+  return [
+    { id: 's12', type: 'select', target: SCOPE, option: f.scope.value },
+    { id: 's13', type: 'select', target: RECEIVE, option: f.receive.value },
+    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] } }, code: 'assert.fields_missing' },
+    { id: 's19b', type: 'readback', fields: ['certDoc', 'addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] },
+    {
+      id: 's19f', type: 'assert', code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },
+      cond: { all: [
+        { readbackEquals: { fieldKey: 'certDoc', ref: '$inputs.certDoc' } },
+        { readbackEquals: { fieldKey: 'certScope', ref: '$inputs.scope' } },
+        { readbackEquals: { fieldKey: 'receiveMethod', ref: '$inputs.receiveMethod' } },
+      ] },
+    },
+  ] as Step[];
+}
+
+/**
+ * 주소(영업소): 사업장 주소의 "도로명 건물번호"로 찾고, 결과 가운데 괄호 앞이 사업장 도로명 주소와 같은 줄을 고른 뒤 처리기관(하나일 때만)을 누른다.
+ * 사업장 주소가 도로명 주소가 아니거나 상세주소가 없거나, 결과가 없거나 첫 쪽에 같은 줄이 없거나, 처리기관이 여럿이면 사장님 차례(s14h)다.
+ */
+function localTaxFill(f: LocalTaxForm): Step[] {
+  return [
+    { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14' }, default: 's14h' },
+    { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's15' },
+    { id: 's14', type: 'click', target: ADDR_OPEN },
+    { id: 's14a', type: 'wait', for: 'selector', value: ADDR_QUERY, timeoutMs: 15000 },
+    { id: 's14b', type: 'fill', target: ADDR_QUERY, value: '$profile.addressSearch' },
+    { id: 's14c', type: 'pick', target: ADDR_GO, timeoutMs: 15000 },
+    { id: 's14d', type: 'wait', for: 'idle', timeoutMs: 15000 },
+    { id: 's14f', type: 'pick', target: ADDR_ROWS, by: '$profile.addressRoad', timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14g', type: 'wait', for: 'idle', timeoutMs: 15000 },
+    { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14h' },
+    { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14k', type: 'fill', target: ADDR_DETAIL, value: '$profile.addressDetail' },
+    { id: 's15', type: 'select', target: PURPOSE, option: f.purpose.value },
+    { id: 's15a', type: 'wait', for: 'selector', value: PURPOSE_TEXT, timeoutMs: 15000 },
+    { id: 's15b', type: 'fill', target: PURPOSE_TEXT, value: '$inputs.purpose' },
+    { id: 's16', type: 'select', target: RECEIVE, option: f.receive.value },
+    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressBase', 'addressDetail', 'purposeKind', 'purpose', 'receiveMethod'] } }, code: 'assert.fields_missing' },
+    { id: 's19b', type: 'readback', fields: ['certDoc', 'addressBase', 'addressDetail', 'purposeKind', 'purpose', 'receiveMethod'] },
+    {
+      id: 's19f', type: 'assert', code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },
+      cond: { all: [
+        { readbackEquals: { fieldKey: 'certDoc', ref: '$inputs.certDoc' } },
+        { readbackEquals: { fieldKey: 'purposeKind', ref: '$inputs.purposeKind' } },
+        { readbackEquals: { fieldKey: 'purpose', ref: '$inputs.purpose' } },
+        { readbackEquals: { fieldKey: 'receiveMethod', ref: '$inputs.receiveMethod' } },
+      ] },
+    },
+  ] as Step[];
+}
 
 function steps(doc: Gov24Doc): Step[] {
   const url = applyUrl(doc.cappBizCd, doc.seq);
@@ -119,18 +231,7 @@ function steps(doc: Gov24Doc): Step[] {
     { id: 's10a', type: 'checkpoint', name: 'form', expect: { exists: SUBMIT }, url, sessionRequired: true, reentry: 'reload' },
     { id: 's11', type: 'wait', for: 'selector', value: SUBMIT },
     { id: 's11t', type: 'assert', cond: { exists: SERVICE }, code: 'assert.input_mismatch', onFail: { retry: 0, then: 'handoff' } },
-    { id: 's12', type: 'select', target: SCOPE, option: doc.scope.value },
-    { id: 's13', type: 'select', target: RECEIVE, option: doc.receive.value },
-    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] } }, code: 'assert.fields_missing' },
-    { id: 's19b', type: 'readback', fields: ['certDoc', 'addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] },
-    {
-      id: 's19f', type: 'assert', code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },
-      cond: { all: [
-        { readbackEquals: { fieldKey: 'certDoc', ref: '$inputs.certDoc' } },
-        { readbackEquals: { fieldKey: 'certScope', ref: '$inputs.scope' } },
-        { readbackEquals: { fieldKey: 'receiveMethod', ref: '$inputs.receiveMethod' } },
-      ] },
-    },
+    ...(doc.form.kind === 'resident' ? residentFill(doc.form) : localTaxFill(doc.form)),
     { id: 's20', type: 'gate', card: 'gov24.confirm', authorizes: ['s21'], waitMs: 600000 },
     { id: 's21', type: 'submit', target: SUBMIT, intent: '$intent.id', verify: 's30', onFail: { retry: 0, then: 'handoff' } },
     {
@@ -161,19 +262,22 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
       ir: 2, id: doc.id, version: GOV24_VERSION, portal: 'gov24', profileKinds: ['business'], effects: ['issue_document'],
       inputs: {
         certDoc: { type: 'enum', values: [doc.serviceName], default: doc.serviceName },
-        scope: { type: 'enum', values: [doc.scope.value], default: doc.scope.value },
-        receiveMethod: { type: 'enum', values: [doc.receive.value], default: doc.receive.value },
+        ...(doc.form.kind === 'resident'
+          ? { scope: { type: 'enum', values: [doc.form.scope.value], default: doc.form.scope.value } }
+          : { purposeKind: { type: 'enum', values: [doc.form.purpose.value], default: doc.form.purpose.value }, purpose: { type: 'string', default: LOCALTAX_PURPOSE } }),
+        receiveMethod: { type: 'enum', values: [doc.form.receive.value], default: doc.form.receive.value },
       },
       preconditions: [{ profileHas: 'bizNo' }],
       steps: steps(doc),
       postconditions: [{ varSet: 'issueNo' }, { artifact: 'pdf' }],
       pacing: { profile: 'interactive' },
     },
-    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, true),
+    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, doc.commitPath),
     strings: {
       'cert.title': `${doc.name} 발급`,
       'gov24.confirm': `${doc.name}${fixJosa(doc.name, '을 발급할까요?')}`,
       'login.simpleAuth': '간편인증으로 로그인해 주세요.',
+      ...(doc.form.kind === 'localtax' ? { 'gov24.address': '주소(영업소)를 넣어 주세요.' } : {}),
     },
   } as unknown as PackageFiles;
 }
@@ -205,7 +309,7 @@ export function gov24HistoryPackage(): PackageFiles {
       ],
       postconditions: [],
     },
-    selectors: dict(entries, false),
+    selectors: dict(entries, null),
     strings: {
       'history.title': '서비스 신청 내역',
       'lookup.column.certDoc': '민원 사무명',

@@ -67,6 +67,28 @@ export { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 export const GOV24_CERTS = [
   { code: 'G-01', id: 'gov24.resident.copy', docType: 'resident_copy', cappBizCd: '13100000015', name: '주민등록표 등본', label: '주민등록표 등본' },
   { code: 'G-02', id: 'gov24.resident.abstract', docType: 'resident_abstract', cappBizCd: '13100000015', name: '주민등록표 초본', label: '주민등록표 초본' },
+  { code: 'G-03', id: 'gov24.localtax.cert', docType: 'localtax_cert', cappBizCd: '13100000056', name: '지방세 납세증명서', label: '지방세 납세증명서' },
 ] as const;
 
 export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];
+
+const SIDO_FULL: Readonly<Record<string, string>> = {
+  서울: '서울특별시', 부산: '부산광역시', 대구: '대구광역시', 인천: '인천광역시', 광주: '광주광역시', 대전: '대전광역시', 울산: '울산광역시', 세종: '세종특별자치시',
+  경기: '경기도', 강원: '강원특별자치도', 강원도: '강원특별자치도', 충북: '충청북도', 충남: '충청남도', 전북: '전북특별자치도', 전라북도: '전북특별자치도',
+  전남: '전라남도', 경북: '경상북도', 경남: '경상남도', 제주: '제주특별자치도', 제주도: '제주특별자치도',
+};
+const ROAD_NO = /^(.*?([가-힣A-Za-z0-9·.]+(?:로|길)))\s*(\d+(?:-\d+)?)(?=$|[\s,(])/u;
+
+/**
+ * 사업장 주소 → 정부24 주소 검색 값(ADR-078). 정부24 검색은 "도로명 건물번호"만 찾고(시도·시군구를 붙이면 0건, 2026-12-21 실화면),
+ * 결과 이름은 "시도 시군구 도로명 건물번호(동,건물명)"이라 괄호 앞(addressRoad)으로 고른다. 도로명 주소가 아니면 null.
+ */
+export function gov24Address(address: string | null | undefined): { addressSearch: string; addressRoad: string; addressDetail?: string } | null {
+  const a = (address ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const m = ROAD_NO.exec(a);
+  if (!m) return null;
+  const head = m[1]!.trim().split(' ');
+  head[0] = SIDO_FULL[head[0]!] ?? head[0]!;
+  const detail = a.slice(m[0].length).replace(/^[\s,]+/, '').replace(/\s*\([^()]*\)$/, '').trim();
+  return { addressSearch: `${m[2]} ${m[3]}`, addressRoad: `${head.join(' ')} ${m[3]}`, ...(detail ? { addressDetail: detail } : {}) };
+}

@@ -221,13 +221,31 @@ describe('wait·assert·extract·branch·end(D02 §4·§4.1)', () => {
     assert.deepEqual(await run1({ id: 's14', type: 'assert', cond: { textMatches: { target: 'f.name', patternRef: 'pat.ok' } } }, nm.env), { t: 'next' }, '입력 칸은 value');
     assert.deepEqual(await run1({ id: 's14', type: 'assert', cond: { textMatches: { target: 'f.name', patternRef: 'pat.ok' } } }, env), { t: 'fail', code: 'step.assert_failed' }, '빈 입력 칸은 거짓');
     assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { exists: 'f.dup' } }, env), { t: 'fail', code: 'step.selector_miss' }, '모호하면 없음이 아니라 오류');
-    assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { profileHas: 'bizNo' } }, env), { t: 'fail', code: 'step.cond_unsupported' });
+    assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { profileHas: 'bizNo' } }, env), { t: 'fail', code: 'step.assert_failed' }, '스텝의 profileHas는 실행 프로필 값');
+    env.scope.profile = { bizNo: '1234567890', addressDetail: '' };
+    assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { profileHas: 'bizNo' } }, env), { t: 'next' });
+    assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { profileHas: 'addressDetail' } }, env), { t: 'fail', code: 'step.assert_failed' }, '빈 값은 없음');
   });
   it('전제조건 판정(inputVerified·profileHas·artifact)은 넘겨 준 함수로', async () => {
     const { env } = setup();
     env.pre = { profileHas: (k) => k === 'bizNo', inputVerified: () => false, artifact: () => true };
     assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { all: [{ profileHas: 'bizNo' }, { artifact: 'pdf' }] } }, env), { t: 'next' });
     assert.deepEqual(await run1({ id: 's8', type: 'assert', cond: { inputVerified: 'bizNo' } }, env), { t: 'fail', code: 'step.assert_failed' });
+  });
+  it('pick rows.button(IR rev v1.3.11): by가 없으면 행이 하나일 때만 그 행의 단추를 누르고, 여럿이면 ifNone', async () => {
+    const list = entry({ role: 'list', namePattern: '^$', landmark: 'p.root', candidates: [{ kind: 'css', value: '#offices' }], rows: { item: 'tr', name: '.n', button: 'a' } });
+    const row = (n: number): FEl[] => [
+      { id: `r${n}`, role: 'row', name: '', parent: 'offices', css: ['tr'] },
+      { id: `r${n}n`, role: 'generic', name: '', parent: `r${n}`, css: ['.n', 'a'], text: `처리기관 ${n}` },
+    ];
+    const one = setup({ els: [...els(), { id: 'offices', role: 'list', name: '', parent: 'root', css: ['#offices'] }, ...row(1)] });
+    one.env.dict = { ...DICT, entries: { ...DICT.entries, 'r.list': list } };
+    assert.deepEqual(await run1({ id: 's9', type: 'pick', target: 'r.list', ifNone: 's99' }, one.env), { t: 'next' });
+    assert.deepEqual(one.act.log, ['pickButton r.list r1']);
+    const two = setup({ els: [...els(), { id: 'offices', role: 'list', name: '', parent: 'root', css: ['#offices'] }, ...row(1), ...row(2)] });
+    two.env.dict = one.env.dict;
+    assert.deepEqual(await run1({ id: 's9', type: 'pick', target: 'r.list', ifNone: 's99' }, two.env), { t: 'jump', to: 's99' });
+    assert.deepEqual(two.act.log, []);
   });
   it('extract: selector는 텍스트, regex는 첫 그룹, a11y는 접근성 값. readback:true는 readback 전용 표시', async () => {
     const { env, scope } = setup();

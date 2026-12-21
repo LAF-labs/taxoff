@@ -38,14 +38,18 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   if (!entry?.rows) return { ok: false, code: 'step.selector_miss' };
   const t = await waitTarget(env, key, timeoutMs);
   if (!t.ok) return { ok: false, code: t.code };
-  const { item, name, selected, button, expires } = entry.rows;
+  const { item, name, selected, button, expires, nameBefore } = entry.rows;
   const css = (value: string) => ({ kind: 'css' as const, value });
   const deadline = env.clock.now() + timeoutMs;
   const cellText = async (el: ElementRef, sel: string): Promise<string> => {
     const cell = (await env.page.query(css(sel), entry.frame, el))[0];
     return cell ? normalizeName(await env.page.text(cell)) : '';
   };
-  const readRow = async (el: ElementRef): Promise<Row> => ({ el, name: await cellText(el, name), expires: expires ? expiryDay(await cellText(el, expires)) : null });
+  const rowName = (text: string): string => {
+    const cut = nameBefore ? text.indexOf(nameBefore) : -1;
+    return cut < 0 ? text : normalizeName(text.slice(0, cut));
+  };
+  const readRow = async (el: ElementRef): Promise<Row> => ({ el, name: rowName(await cellText(el, name)), expires: expires ? expiryDay(await cellText(el, expires)) : null });
   // 실화면 인증서 창은 저장 위치·드라이브를 고른 뒤 목록을 비동기로 다시 그린다(행 요소가 바뀌고 0번 행이 다시 골라진다).
   // 그래서 행은 요소가 아니라 이름(과 만료일)으로 잇고, 고를 때와 확인할 때마다 지금 그려진 목록을 다시 읽는다.
   const readRows = async (): Promise<Row[]> => {
@@ -68,8 +72,8 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   const by = isAbsent(v) ? null : scalar(v);
   if (button) {
     if (o.use === 'selected') return { ok: false, code: 'step.cond_unsupported' };
-    if (by === null) return none('pick.name_absent');
-    const hit = byName(rows, by);
+    if (by === null && rows.length !== 1) return none('pick.name_absent');
+    const hit = by === null ? rows[0]! : byName(rows, by);
     if (!isRow(hit)) return hit;
     if (!env.act.pickButton) return { ok: false, code: 'step.cond_unsupported' };
     const c = await env.act.pickButton(t.t, hit.el);

@@ -39,6 +39,8 @@ export interface CertDocDef {
   quick?: boolean;
   noRrn?: true;
   personalLogin?: true;
+  /** 대표자 개인 간편인증으로 받으면 개인 서류가 나온다. 개인사업자만 앱이 떼고, 법인은 정부24 안내로 간다(ADR-078). */
+  soleOnly?: true;
 }
 
 export const RRN_CHOICES = ['비공개', '공개'] as const;
@@ -142,6 +144,11 @@ export const CERT_DOCS: readonly CertDocDef[] = [
     code: 'G-02', playbookId: 'gov24.resident.abstract', name: '주민등록표 초본', label: '주민등록표 초본', docType: 'resident_abstract',
     match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*초본/, portal: 'gov24', picks: null, noRrn: true,
   },
+  {
+    code: 'G-03', playbookId: 'gov24.localtax.cert', name: '지방세 납세증명서', label: '지방세 납세증명서', docType: 'localtax_cert',
+    match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/, portal: 'gov24', picks: null, noRrn: true, soleOnly: true,
+    extra: (_today, said) => ({ purpose: LOCALTAX_PURPOSES.find(([re]) => re.test(said))?.[1] ?? LOCALTAX_PURPOSE }),
+  },
 ];
 
 const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]]> = [
@@ -154,6 +161,17 @@ const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]
   [/비자|여권/, ['여권또는비자신청용'], ['외교부/재외공관/재외동포청']],
   [/건강보험|국민연금|공단/, ['건강보험·국민연금공단제출용'], ['관공서', '공공기관']],
   [/해외\s*이주|이민/, ['해외이주'], ['기타']],
+];
+
+/** 지방세 납세증명서 「그 밖의 목적」 칸 글. 말에 쓰임새가 없으면 LOCALTAX_PURPOSE(패키지 기본값과 같다). */
+export const LOCALTAX_PURPOSE = '제출용';
+const LOCALTAX_PURPOSES: ReadonlyArray<[RegExp, string]> = [
+  [/입찰|계약/, '입찰, 계약용'],
+  [/대출/, '대출용'],
+  [/은행|금융/, '금융기관 제출용'],
+  [/관공서|구청|시청|주민센터|관청/, '관공서 제출용'],
+  [/수금|대금|거래처/, '대금 수령용'],
+  [/해외\s*이주|이민|비자|여권/, '해외이주용'],
 ];
 
 export const CERT_DOCS_SHOWN: readonly CertDocDef[] = CERT_DOCS.filter((d) => d.quick);
@@ -170,7 +188,7 @@ export function certDocByCode(code: string): CertDocDef | null {
 
 export function certInputsFor(doc: CertDocDef, text: string, today: string, said = text): Record<string, string> {
   const picks = doc.picks;
-  if (!picks) return {};
+  if (!picks) return doc.extra ? doc.extra(today, said) : {};
   let purpose = picks.defaults.purpose;
   let submitTo = picks.defaults.submitTo;
   for (const [re, ps, ss] of PURPOSE_WORDS) {

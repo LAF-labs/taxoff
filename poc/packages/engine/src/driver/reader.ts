@@ -179,7 +179,8 @@ export class PlaywrightPageReader implements PageReader {
       return plain.head && v.startsWith(`${plain.head} `) ? v.slice(plain.head.length + 1) : v;
     }
     if (plain?.kind === 'text') return snap ? ariaValue(snap, 'text') : '';
-    return ariaValue(snap, ariaHead(snap).role);
+    const head = ariaHead(snap);
+    return head.role === 'heading' ? head.name : ariaValue(snap, head.role);
   }
 
   async ariaSnapshot(el: ElementRef | null): Promise<string | null> {

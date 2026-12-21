@@ -45,6 +45,7 @@ interface AgentWiring {
   profileId(): string | null;
   runs: AgentRuns;
   setupMissing(): boolean;
+  soleProprietor?(): boolean;
   onCreated(run: RunView): void;
   onProgress(phase: AgentPhase): void;
   route?: boolean;
@@ -196,6 +197,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
           if (def.personalLogin) return { personalLogin: true as const };
+          if (def.soleOnly && !w.soleProprietor?.()) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
           const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));
           w.onCreated(run);

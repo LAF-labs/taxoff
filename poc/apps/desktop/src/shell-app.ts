@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { ChatCard, ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -346,6 +346,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
+  let businessSole = false;
+  /** 개인사업자만 앱이 떼는 정부24 서류(지방세 납세증명서): 법인이면 대표자 개인 서류가 나오므로 정부24 안내로 보낸다(ADR-078). */
+  const soleCert = (p: Parsed): Parsed => (p.cert && certDocByCode(p.cert)?.soleOnly && !businessSole ? { ...p, cert: null } : p);
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
@@ -356,6 +359,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const b = ps.find((p) => p.kind === 'business');
     business = b ? profileView(b) : null;
     businessId = b?.id ?? null;
+    businessSole = !!b && !b.corpNo && ['individual', 'exempt'].includes(bizNoKind(b.bizNo) ?? '');
     if (b?.bizNo && b.bizNo !== taxKindAsked) {
       taxKindAsked = b.bizNo;
       void host.rpc('profile.refreshTaxKind', {}).then(
@@ -1623,6 +1627,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     profileId: () => businessId,
     runs,
     setupMissing: setupBlocked,
+    soleProprietor: () => businessSole,
     onCreated: (run) => agentCreated.push(run),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
@@ -2771,7 +2776,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         return { kind: 'agent', text: r.text, show, ask: r.ask, filtered: r.filtered, setup: missing.map((id) => ({ id, label: SETUP_LABEL[id] })), unknown: r.unknown ?? null, via: 'model', note: null, sent };
       }
       const local = parseRegex(text, runs.counterparties);
-      if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, local), 'offline', null, []);
+      if (fixture && !opts.intent) return setupGate(local) ?? finishReply(interpret(text, vat, profile, runs, soleCert(local)), 'offline', null, []);
       if (!text.trim()) return { kind: 'say', text: EMPTY_REQUEST_TEXT, via: 'model', note: null, sent: [] };
       if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
       const mark = gwSeq;
@@ -2796,16 +2801,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const gate = setupGate(to.parsed);
       if (gate) return { ...gate, via, note: to.note, sent };
-      return finishReply(interpret(text, vat, profile, runs, to.parsed), via, to.note, sent);
+      return finishReply(interpret(text, vat, profile, runs, soleCert(to.parsed)), via, to.note, sent);
     },
     'doc.request': async (p) => {
       needGesture(3_000);
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const name = String(p.doc);
-      const g24 = g24DocOf(name);
-      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       const cert = certDocOf(name);
+      const g24 = !cert || (cert.soleOnly && !businessSole) ? g24DocOf(name) : null;
+      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       if (!cert) throw new Error('bad_doc');
       sendByUser = true;
       const parsed: Parsed = { intent: 'cert', cert: cert.code, counterparties: [], amount: null, vat: null, item: null };
