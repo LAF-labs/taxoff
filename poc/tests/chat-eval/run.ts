@@ -291,6 +291,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       documents: async () => [{ id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: L.today, printable: true }, { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-03', printable: true }],
       reportPdf: async (month) => ({ name: `택스오프 리포트 ${month}.pdf`, pages: 2 }),
       bizStatus: async () => ({ state: 'active', closedOn: null }),
+      myBusiness: () => ({ name: L.owner.name, email: null }),
       bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
       setting: async () => undefined,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
@@ -430,7 +431,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
-    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' ? s.type === e.file : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);

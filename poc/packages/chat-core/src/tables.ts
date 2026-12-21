@@ -46,7 +46,7 @@ export type SettingValue = (typeof SETTING_VALUES)[number];
 /** open_site가 [브라우저]에 여는 곳. search는 query 칸을 네이버에서 찾는다 */
 export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
 export type OpenSite = (typeof OPEN_SITES)[number];
-export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add'] as const;
+export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add', 'email', 'my_email'] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 /** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
@@ -87,7 +87,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'task_retry', parameters: obj({ task: { type: 'string' } }) },
   { name: 'report_sync', parameters: obj({}) },
   { name: 'lock_now', parameters: obj({}) },
-  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CARD_KINDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 }, counterparty: NULLABLE_STRING, biz_no: NULLABLE_STRING }) },
+  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CARD_KINDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 }, counterparty: NULLABLE_STRING, biz_no: NULLABLE_STRING, email: NULLABLE_STRING }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];

@@ -188,6 +188,7 @@ export interface AgentChatPorts {
   reportPdf?(month: string): Promise<{ name: string; pages: number | null } | null>;
   /** 장부에 없는 사업자번호의 국세청 상태와 폐업일(YYYY-MM-DD). 조회하지 못했으면 null */
   bizStatus?(bizNo: string): Promise<{ state: Exclude<BizState, 'mismatch'>; closedOn: string | null } | null>;
+  myBusiness?(): { name: string; email: string | null } | null;
   /** doc은 doc_refresh의 증명서 코드다 */
   setting?(key: SettingKey, value: SettingValue, doc?: CertCode): Promise<SettingResult | void>;
   reportSync?(): Promise<ReportSyncStart>;
@@ -229,7 +230,8 @@ type TableSource = { name: string; amount: number | null };
 type ChatCardShow =
   | { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean }
   | { type: 'report'; name: string; month: string; pages: number | null }
-  | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null };
+  | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null }
+  | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
@@ -749,6 +751,15 @@ export class AgentChat {
           if (st?.state === 'unregistered') return out('cp_add_unregistered');
           s.chatCards.push({ type: 'cp_add', name: call.name, bizNo: call.bizNo, state: st?.state ?? null, closedOn: st?.closedOn ?? null });
           return { ...row(call.name), status: 'cp_add_card' };
+        }
+        if (call.kind === 'email' || call.kind === 'my_email') {
+          const who = call.kind === 'email' ? cpOf(call.counterpartyId) : this.ports.myBusiness?.();
+          if (!who) return out(call.kind === 'email' ? 'unknown_counterparty' : 'not_set_up');
+          const now = who.email ?? null;
+          const res = this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: who.name, date: '', total: null }] });
+          if (call.email !== null && call.email.toLowerCase() === now?.toLowerCase()) return { ...res, status: 'email_same' };
+          s.chatCards.push({ type: 'email', target: call.kind === 'email' ? 'cp' : 'me', id: call.kind === 'email' ? call.counterpartyId : null, name: who.name, now, next: call.email });
+          return { ...res, status: 'email_card' };
         }
         if (call.kind === 'report_pdf') {
           if (!this.ports.reportPdf) return out('not_set_up');

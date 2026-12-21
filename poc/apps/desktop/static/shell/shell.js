@@ -1,9 +1,9 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { cpAddCard, fileCard } from './shell-chat-cards.js';
+import { cpAddCard, emailCard, fileCard } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
-import { bizEditStart, bizProfileCard } from './shell-biz.js';
+import { BIZ_EDIT_ERR, bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen, owedByCp } from './shell-bank.js';
@@ -1492,10 +1492,11 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add');
+  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email');
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, chatCards.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
   for (const x of chatCards) {
     if (x.type === 'cp_add') box.append(cpAddCard(x, { call, toast, errOf: (e) => human(e, CP_ERR), onAdded: (res) => void (state.cps = res.counterparties) }));
+    else if (x.type === 'email') box.append(emailCard(x, { call, toast, errOf: (e) => human(e, x.target === 'cp' ? CP_ERR : BIZ_EDIT_ERR), onSaved: (res) => (x.target === 'cp' ? void (state.cps = res.counterparties) : savedProfile(res)) }));
     else box.append(fileCard(x, { call, toast, errOf: docErr, onDeleted: () => void loadDocs() }));
   }
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
@@ -2478,6 +2479,13 @@ function cpEditPanel(c, add = null) {
     h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'cp-save' }, c ? '저장' : '추가'), btn('취소', cancel, 'sx-btn-quiet')),
   );
   return h('div', { class: 'panel-in', 'data-panel-cp-edit': c?.id ?? 'new' }, panelHead(c ? `${c.name} 수정` : '거래처 추가'), form, h('div', { class: 'sx-source' }, '이 PC 거래처 장부에만 저장해요'));
+}
+
+function savedProfile(r) {
+  state.boot.profiles = r.profiles;
+  state.boot.profileEdits = r.edits;
+  renderTitlebar();
+  renderToday();
 }
 
 function bizCard() {

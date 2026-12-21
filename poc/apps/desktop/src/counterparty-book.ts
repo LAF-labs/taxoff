@@ -51,6 +51,10 @@ export class CounterpartyBook {
     }
   }
 
+  async setEmail(id: string, email: string): Promise<DbCounterparty> {
+    return (await this.rpc('counterparty.update', { id, patch: { email: text(email, CP_FIELD_MAX.email) || null } })) as DbCounterparty;
+  }
+
   async save(p: Record<string, unknown>): Promise<DbCounterparty> {
     const v = { name: text(p.name, CP_FIELD_MAX.name), repName: text(p.rep, CP_FIELD_MAX.rep) || null, email: text(p.email, CP_FIELD_MAX.email) || null, phone: text(p.phone, CP_FIELD_MAX.phone) || null, ...(p.remark !== undefined ? { remark: String(p.remark ?? '') } : {}) };
     const id = typeof p.id === 'string' && p.id ? p.id : null;

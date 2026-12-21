@@ -221,6 +221,8 @@ const INFO_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   cp_name_needed: () => '상호를 알려 주시면 바로 추가할게요.',
   cp_add_unregistered: () => '말씀하신 사업자번호는 국세청에 없는 번호예요. 번호를 다시 확인해 주세요.',
   biz_no_invalid: () => '말씀하신 사업자번호는 없는 번호예요. 숫자 10자리를 다시 확인해 주세요.',
+  email_card: (r) => `{${r}.first.counterparty} 이메일`,
+  email_same: (r) => `{${r}.first.counterparty} 이메일은 이미 그 주소예요.`,
 };
 const forModel = (tool: ChatAgentToolName, o: ToolOutput): string => {
   const said = INFO_TEXT[o.status];
@@ -239,7 +241,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -333,9 +335,12 @@ export type DomainCall =
   /** 답을 보인 뒤 이 PC를 잠근다 */
   | { tool: 'lock_now' }
   /** 문서함 서류 카드, 지울지 묻는 카드, 그달 리포트 PDF 카드 */
-  | { tool: 'card'; kind: Exclude<CardKind, 'counterparty_add'>; doc: string | null; monthOffset: number }
+  | { tool: 'card'; kind: Exclude<CardKind, 'counterparty_add' | 'email' | 'my_email'>; doc: string | null; monthOffset: number }
   /** 새 거래처 추가 카드. counterpartyId는 장부에 이미 있는 곳(이름 토큰이나 사업자번호로 찾음), bizNo는 숫자 10자리 */
-  | { tool: 'card'; kind: 'counterparty_add'; counterpartyId: string | null; name: string | null; bizNo: string | null };
+  | { tool: 'card'; kind: 'counterparty_add'; counterpartyId: string | null; name: string | null; bizNo: string | null }
+  /** 이메일 바꾸기 카드. email은 사장님이 말한 새 주소, 말하지 않았으면 null(카드에서 적는다). my_email은 내 사업장 */
+  | { tool: 'card'; kind: 'email'; counterpartyId: string; email: string | null }
+  | { tool: 'card'; kind: 'my_email'; email: string | null };
 
 /** 검사를 마친 답. filtered가 있으면 text는 엔진 고정 문구다. */
 export interface AgentReply {
@@ -1056,6 +1061,15 @@ export class ChatAgent {
       if (bizNo !== null && !isValidBizNo(bizNo)) return engineAnswer('biz_no_invalid');
       return { tool: 'card', kind: 'counterparty_add', counterpartyId: null, name: typedName(s, said, nameArg), bizNo };
     };
+    const emailCard = (kind: 'email' | 'my_email'): Extract<DomainCall, { tool: 'card' }> | ToolOutput => {
+      const tok = typeof a.email === 'string' ? a.email.trim() : '';
+      if (tok && (!/^\[EMAIL_\d+\]$/.test(tok) || ![...s.transcript.map((t) => t.user), turn.user].some((u) => u.includes(tok)))) throw new ChatError('chat.bad_response');
+      const email = tok ? (s.red.map.valueOf(tok) ?? null) : null;
+      if (kind === 'my_email') return { tool: 'card', kind, email };
+      const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
+      if (!id) return a.counterparty === null || a.counterparty === undefined ? engineAnswer('unknown_counterparty') : unknown(a.counterparty);
+      return { tool: 'card', kind, counterpartyId: id, email };
+    };
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const saidAmount = (): number | null => {
       const toks = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
@@ -1239,8 +1253,9 @@ export class ChatAgent {
         const off = a.month_offset ?? 0;
         if (!(CARD_KINDS as readonly unknown[]).includes(a.kind) || !Number.isInteger(off) || (off as number) < -12 || (off as number) > 0) throw new ChatError('chat.bad_response');
         if (a.kind === 'counterparty_add') return newCounterparty();
+        if (a.kind === 'email' || a.kind === 'my_email') return emailCard(a.kind);
         const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
-        return { tool: 'card', kind: a.kind as Exclude<CardKind, 'counterparty_add'>, doc: doc || null, monthOffset: off as number };
+        return { tool: 'card', kind: a.kind as Exclude<CardKind, 'counterparty_add' | 'email' | 'my_email'>, doc: doc || null, monthOffset: off as number };
       },
       reply: () => {
         throw new ChatError('chat.bad_response');

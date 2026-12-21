@@ -34,7 +34,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -160,6 +160,7 @@ function chat(): AgentChat {
     ],
     reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
     bizStatus: async (bizNo) => (local.push(['bizStatus', bizNo]), bizOf[bizNo] ?? null),
+    myBusiness: () => ({ name: '바다디자인', email: 'shop@example.com' }),
     setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
@@ -484,6 +485,23 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '2208162517' }), ['cp_add_card', '새상회', [{ type: 'cp_add', name: '새상회', bizNo: '2208162517', state: 'closed', closedOn: '2025-03-31' }]]);
     assert.deepEqual(await run({ counterpartyId: null, name: '바람상회', bizNo: '1018600383' }), ['cp_add_card', '바람상회', [{ type: 'cp_add', name: '바람상회', bizNo: '1018600383', state: null, closedOn: null }]]);
     assert.deepEqual(local, [['bizStatus', '1234567891'], ['bizStatus', '2208162517'], ['bizStatus', '1018600383']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('이메일 카드', () => {
+  it('card email·my_email: 거래처나 내 사업장의 지금 주소와 바꿀 주소를 카드로 싣고, 같은 주소면 카드 없이, 없는 거래처는 unknown_counterparty', async () => {
+    const a = chat();
+    const run = async (call: Pick<Extract<DomainCall, { tool: 'card'; kind: 'email' }>, 'counterpartyId' | 'email'> | Pick<Extract<DomainCall, { tool: 'card'; kind: 'my_email' }>, 'email'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '메일 바꿔 줘', () => tools({ tool: 'card', ...('counterpartyId' in call ? { kind: 'email' as const, ...call } : { kind: 'my_email' as const, ...call }) }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    assert.deepEqual(await run({ counterpartyId: 'cpA', email: 'new@a.example' }), ['email_card', 'A상사', [{ type: 'email', target: 'cp', id: 'cpA', name: 'A상사', now: null, next: 'new@a.example' }]]);
+    assert.deepEqual(await run({ counterpartyId: 'cpB', email: null }), ['email_card', 'B상사', [{ type: 'email', target: 'cp', id: 'cpB', name: 'B상사', now: null, next: null }]]);
+    assert.deepEqual(await run({ email: null }), ['email_card', '바다디자인', [{ type: 'email', target: 'me', id: null, name: '바다디자인', now: 'shop@example.com', next: null }]]);
+    assert.deepEqual(await run({ email: 'SHOP@example.com' }), ['email_same', '바다디자인', []]);
+    assert.deepEqual(await run({ counterpartyId: 'cpX', email: null }), ['unknown_counterparty', '못 했어요.', []]);
     assert.deepEqual(strays, []);
   });
 });

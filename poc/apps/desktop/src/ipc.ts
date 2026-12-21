@@ -159,6 +159,7 @@ export const SHELL_METHODS = {
     remark: { t: 'string', max: 300, nullable: true },
     certHold: { t: 'string', max: 64, nullable: true },
   },
+  'counterparty.setEmail': { id: ID, email: { t: 'string', max: 320, required: true } },
   'counterparty.readCert': {},
   'clipboard.copy': { text: { t: 'string', max: 2000, required: true } },
   'update.view': {},

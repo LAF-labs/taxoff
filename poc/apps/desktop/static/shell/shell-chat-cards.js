@@ -1,10 +1,12 @@
+import { checkFields, emailInput, field, keys } from './fields.js';
 import { btn, dayText, fmtBiz, h, icon } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', cancel: '취소했어요' };
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
 const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘게요.';
 
-function chatCard(kind, { iconName, title, sub }) {
+function chatCard(kind, { iconName, title, sub: firstSub }) {
+  let sub = firstSub;
   const card = h('div', { class: 'sx-card sx-chat-card', 'data-chat-card': kind });
   const head = (text, done, ic = iconName) =>
     h(
@@ -26,7 +28,10 @@ function chatCard(kind, { iconName, title, sub }) {
     }
   };
   const actions = (...buttons) => h('div', { class: 'sx-cc-acts' }, ...buttons);
-  const done = (state, ic) => card.replaceChildren(head(null, state, ic));
+  const done = (state, ic, doneSub) => {
+    if (doneSub !== undefined) sub = doneSub;
+    card.replaceChildren(head(null, state, ic));
+  };
   return { card, head, run, actions, done };
 }
 
@@ -85,5 +90,34 @@ export function cpAddCard(p, { call, toast, errOf, onAdded }) {
   );
   const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'cp-add-no' });
   c.card.replaceChildren(c.head(), rows, c.actions(add, no));
+  return c.card;
+}
+
+export function emailCard(p, { call, toast, errOf, onSaved }) {
+  const c = chatCard('email', { iconName: 'mail', title: p.target === 'cp' ? `${p.name} 받는 이메일` : `${p.name} 이메일`, sub: null });
+  const row = (label, value, cls) => h('div', { class: 'sx-cc-row' }, h('span', {}, label), h('span', cls ? { class: cls } : {}, value));
+  const input = p.next ? null : emailInput({ name: 'email', value: p.now ?? '', required: true, 'data-cc-email': '' });
+  const body = input ? field({ label: '이메일', input }) : h('div', { class: 'sx-cc-rows' }, row('지금', p.now ?? '없음', 'is-none'), row('바꿀 것', p.next, 'is-strong'));
+  const change = btn('바꾸기', null, 'sx-btn-primary', { 'data-act': 'email-change' });
+  change.onclick = c.run(
+    async () => {
+      if (input && !checkFields([input])) return;
+      const email = p.next ?? input.value.trim();
+      const r = p.target === 'cp' ? await call('counterparty.setEmail', { id: p.id, email }) : await call('profile.edit', { fields: { email } });
+      c.done('change', undefined, email);
+      onSaved(r);
+    },
+    toast,
+    errOf,
+  );
+  const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'email-no' });
+  if (input) input.addEventListener('keydown', keys(() => change.click(), () => no.click()));
+  c.card.replaceChildren(c.head(), body, c.actions(change, no));
+  if (input)
+    queueMicrotask(() => {
+      if (!input.isConnected) return;
+      input.focus();
+      input.select();
+    });
   return c.card;
 }

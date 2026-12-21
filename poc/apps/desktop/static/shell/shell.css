@@ -891,6 +891,7 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .sx-cc-row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .sx-cc-row .is-none { color: var(--ink-3); }
 .sx-cc-row .is-attention { color: var(--attention); }
+.sx-cc-row .is-strong { font-weight: 600; }
 .sx-cc-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .sx-cc-acts .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
 /* 대화 에이전트 결과 표(매출·발급 기록·받을 돈): 채움 면 위 줄 */

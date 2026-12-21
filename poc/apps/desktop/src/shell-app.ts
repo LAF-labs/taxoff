@@ -1723,6 +1723,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await refresh();
     },
     documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ id: d.id, name: d.name, code: d.code ?? null, issuedOn: d.issuedOn, printable: !d.ext || PRINTABLE.has(d.ext.toLowerCase()) })),
+    myBusiness: () => (business ? { name: business.name, email: business.email || null } : null),
     bizStatus: async (bizNo) => {
       try {
         const r = (await host.rpc('bizverify.statusMany', { bizNos: [bizNo] })) as { statuses?: Array<{ bizNo?: unknown; statusCode?: unknown; closedAt?: unknown }>; code?: string | null };
@@ -3280,6 +3281,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         await refresh();
       }
       return { id: saved.id, counterparties: cps };
+    },
+    'counterparty.setEmail': async (p) => {
+      await cpBook.setEmail(String(p.id), String(p.email));
+      await refresh();
+      return { counterparties: cps };
     },
     'counterparty.readCert': () => {
       needGesture(3_000);
