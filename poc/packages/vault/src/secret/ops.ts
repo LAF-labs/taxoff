@@ -4,6 +4,7 @@ import { scanDir } from '../leak/scanner.ts';
 import { isTypistKind, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
 import { hostAllowed, type RelayPolicy } from '../relay/policy.ts';
 import type { Relay, TargetState } from '../relay/relay.ts';
+import { findClose, findKey, findShift, KEYPAD_KEYS_FN, type KeypadKey } from './keypad.ts';
 import { KNOWN_VALUE_MIN_LEN, knownValuePrefixVariants, knownValueVariants } from '../relay/sanitize.ts';
 
 type Json = Record<string, unknown>;
@@ -77,6 +78,7 @@ interface Probe {
   type: string;
   active: boolean;
   connected: boolean;
+  readOnly: boolean;
   len: number;
 }
 
@@ -88,8 +90,18 @@ const PROBE_FN = `function () {
     const v = getComputedStyle(this).getPropertyValue('-webkit-text-security');
     if (v === 'disc' || v === 'circle' || v === 'square') type = 'password';
   }
-  return { type, active: a === this, connected: this.isConnected, len: typeof this.value === 'string' ? this.value.length : 0 };
+  return { type, active: a === this, connected: this.isConnected, readOnly: this.readOnly === true, len: typeof this.value === 'string' ? this.value.length : 0 };
 }`;
+
+const FIELD_CENTER_FN = `function () {
+  this.scrollIntoView({ block: 'center' });
+  const r = this.getBoundingClientRect();
+  let x = r.left + r.width / 2, y = r.top + r.height / 2, w = this.ownerDocument.defaultView;
+  while (w && w.frameElement) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top; w = w.parent; }
+  return r.width > 0 ? { x, y } : null;
+}`;
+const KEYPAD_WAIT_TRIES = 20;
+const KEYPAD_WAIT_MS = 150;
 
 interface HumanWatch {
   objectId: string;
@@ -285,6 +297,8 @@ export class SecretOps {
   }
 
   private async typeInto(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
+    const p0 = await this.probe(t, objectId);
+    if (p0?.readOnly) return this.typeByKeypad(t, objectId, text);
     const keyEvents = this.policy.typistInput === 'keyEvents';
     let ok = true;
     try {
@@ -314,6 +328,59 @@ export class SecretOps {
       if (!keyEvents) await this.relay.send('Input.setIgnoreInputEvents', { ignore: false }, t.vaultSession).catch(() => {});
     }
     return { ok };
+  }
+
+  private async keypadKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
+    const r = await this.relay.send<{ result: { value?: KeypadKey[] } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: KEYPAD_KEYS_FN, returnByValue: true }, t.vaultSession);
+    return Array.isArray(r.result.value) ? r.result.value : [];
+  }
+
+  private async tap(t: TargetState, at: { x: number; y: number }): Promise<void> {
+    await this.relay.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }, t.vaultSession);
+    for (const type of ['mousePressed', 'mouseReleased'] as const) await this.relay.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, t.vaultSession);
+    if (this.policy.keyDelayMs > 0) await sleep(this.policy.keyDelayMs);
+  }
+
+  private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
+    try {
+      let keys = await this.keypadKeys(t, objectId);
+      if (!keys.length) {
+        const box = await this.relay.send<{ result: { value?: { x: number; y: number } } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_CENTER_FN, returnByValue: true }, t.vaultSession);
+        if (!box.result.value) return { ok: false };
+        await this.tap(t, box.result.value);
+        for (let i = 0; i < KEYPAD_WAIT_TRIES && !keys.length; i++) {
+          await sleep(KEYPAD_WAIT_MS);
+          keys = await this.keypadKeys(t, objectId);
+        }
+      }
+      let shifted = false;
+      for (const ch of text) {
+        let k = findKey(keys, ch);
+        if (!k) {
+          const shift = findShift(keys);
+          if (!shift) return { ok: false };
+          await this.tap(t, shift);
+          shifted = !shifted;
+          for (let i = 0; i < KEYPAD_WAIT_TRIES && !k; i++) {
+            await sleep(KEYPAD_WAIT_MS);
+            keys = await this.keypadKeys(t, objectId);
+            k = findKey(keys, ch);
+          }
+          if (!k) return { ok: false };
+        }
+        await this.tap(t, k);
+      }
+      if (shifted) {
+        const shift = findShift(keys);
+        if (shift) await this.tap(t, shift);
+      }
+      const p = await this.probe(t, objectId);
+      const close = findClose(await this.keypadKeys(t, objectId));
+      if (close) await this.tap(t, close);
+      return { ok: !!p && p.len === [...text].length };
+    } catch {
+      return { ok: false };
+    }
   }
 
   private selfScan(text: string): void {
