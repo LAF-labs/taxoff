@@ -1,7 +1,7 @@
 import type { EventLog } from '@sax/platform';
 import { HUMAN_SETTLE_MS, RETYPE_AFTER_MS, SECRET_TTL_MS, SELF_SCAN_TIMEOUT_MS } from '../constants.ts';
 import { scanDir } from '../leak/scanner.ts';
-import { isTypistKind, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
+import { isBankKind, isSlotScope, isTypistKind, profileOf, type BankKind, type ProfileScope, type SecretKind, type SlotScope, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
 import { hostAllowed, type RelayPolicy } from '../relay/policy.ts';
 import type { Relay, TargetState } from '../relay/relay.ts';
 import { findClose, findKey, KEYPAD_KEYS_FN, layerKeys, layoutSig, type KeypadKey } from './keypad.ts';
@@ -122,11 +122,13 @@ export interface SecretOpsOptions {
   stored?: (kind: string, scope: string) => Promise<StoredRead>;
   now?: () => number;
   certMemory?: {
-    scopeOf(runId: string): string | undefined;
+    scopeOf(runId: string): ProfileScope | undefined;
     read(scope: string): Promise<StoredRead>;
     hold(runId: string, scope: string, bytes: Uint8Array): void;
   };
   askApp?: () => boolean;
+  /** 1회용 창으로 받은 은행 비밀번호를 은행이 받아들일 때(typist.authOk)까지 들고 있는다 */
+  bankHeld?: (runId: string, kind: BankKind, scope: SlotScope, bytes: Uint8Array) => void;
 }
 
 export type StoredRead = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'vault_locked' | 'secret_missing' | 'credential_suspect' | 'corrupt' | 'kek_unavailable' };
@@ -144,7 +146,7 @@ export class SecretOps {
   readonly secrets: OneShotSecrets;
   readonly runTriggers = new Map<string, RunTrigger>();
   private readonly human = new Map<string, HumanWatch>();
-  private readonly appAsk = new Map<string, { runId: string; scope: string; objectId: string }>();
+  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string }>();
   private readonly opening = new Set<string>();
   readonly usedSlots: Set<string>;
   selfScanDone: Promise<void> = Promise.resolve();
@@ -242,8 +244,9 @@ export class SecretOps {
     if (!hostAllowed(hostOf(el.frameUrl), hosts)) return { ok: false, reason: 'origin_not_allowed' };
     const p0 = await this.probe(t, el.objectId);
     if (!p0 || p0.type !== 'password') return { ok: false, reason: 'not_secret_slot' };
-    if (!p0.active) return { ok: false, reason: 'denied' };
+    if (!p0.active && !p0.readOnly) return { ok: false, reason: 'denied' };
     let secret = this.secrets.take(req.runId, req.secret.kind, req.secret.scope);
+    const oneShot = !!secret;
     if (!secret && this.opts.stored) {
       const r = await this.opts.stored(req.secret.kind, req.secret.scope);
       if (r.ok) secret = r.bytes;
@@ -262,6 +265,17 @@ export class SecretOps {
     let ok = true;
     let reason: FillReason | undefined;
     const keyEvents = this.policy.typistInput === 'keyEvents';
+    if (p0.readOnly) {
+      try {
+        ok = (await this.typeByKeypad(t, el.objectId, text)).ok;
+        if (!ok) reason = 'blocked_by_module';
+      } finally {
+        this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
+        this.relay.deactivateWindow(t);
+      }
+      this.afterFill(req, text, ok, oneShot);
+      return ok ? { ok } : { ok, reason };
+    }
     try {
       if (!keyEvents) await this.relay.send('Input.setIgnoreInputEvents', { ignore: true }, t.vaultSession);
       for (const ch of text) {
@@ -291,9 +305,14 @@ export class SecretOps {
       this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
       this.relay.deactivateWindow(t);
     }
-    this.log.event('secret.used', { kind: req.secret.kind, viaTypist: true, ok });
-    this.selfScan(text);
+    this.afterFill(req, text, ok, oneShot);
     return ok ? { ok } : { ok, reason };
+  }
+
+  private afterFill(req: FillRequest, text: string, ok: boolean, oneShot: boolean): void {
+    this.log.event('secret.used', { kind: req.secret.kind, viaTypist: true, ok });
+    if (ok && oneShot && isBankKind(req.secret.kind) && isSlotScope(req.secret.kind, req.secret.scope)) this.opts.bankHeld?.(req.runId, req.secret.kind, req.secret.scope, new TextEncoder().encode(text));
+    this.selfScan(text);
   }
 
   private async typeInto(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
@@ -409,23 +428,36 @@ export class SecretOps {
     });
   }
 
-  async openForHuman(req: { runId: string; targetId: string; frame: string; element: string }): Promise<{ ok: boolean; auto?: boolean; reason?: 'secret_window_refused' | 'origin_not_allowed' | 'not_found' | 'denied' }> {
+  /**
+   * 사람 비밀 칸(인증서 창 비밀번호). secret을 주면 은행 비밀번호 칸이다(ADR-094 결정 5): 그 종류·범위의 기억값을 넣고, 없으면 앱 입력 창으로 묻는다.
+   * 범위의 프로필은 이 실행의 프로필이어야 한다.
+   */
+  async openForHuman(req: { runId: string; targetId: string; frame: string; element: string; secret?: { kind: string; scope: string } }): Promise<{ ok: boolean; auto?: boolean; reason?: 'secret_window_refused' | 'origin_not_allowed' | 'not_found' | 'denied' }> {
     const t = this.relay.exposedTarget(req.targetId);
     if (!t || t.win?.phase === 'active' || this.opening.has(t.targetId)) return { ok: false, reason: 'not_found' };
     const entry = this.certEntry(req.runId);
     if (!entry) return { ok: false, reason: 'denied' };
+    const runScope = this.opts.certMemory?.scopeOf(req.runId);
+    let bank: { kind: BankKind; scope: SlotScope } | null = null;
+    if (req.secret !== undefined) {
+      const { kind, scope } = req.secret;
+      if (!isBankKind(kind) || !isSlotScope(kind, scope) || (runScope !== undefined && profileOf(scope) !== runScope)) return { ok: false, reason: 'denied' };
+      bank = { kind, scope };
+    }
+    const kind: SecretKind = bank?.kind ?? 'cert_password';
     this.opening.add(t.targetId);
     try {
       const blocker = await this.openBlocker();
       if (blocker) return this.refuse(blocker);
       const el = await this.resolve(t, req.frame, req.element).catch(() => null);
       if (!el) return { ok: false, reason: 'not_found' };
-      const hosts = Object.values(this.policy.secretHosts).flat();
+      const hosts = bank ? (this.policy.secretHosts[bank.kind] ?? []) : Object.values(this.policy.secretHosts).flat();
       if (!hostAllowed(hostOf(el.frameUrl), hosts)) return { ok: false, reason: 'origin_not_allowed' };
       const mem = this.opts.certMemory;
-      const scope = mem?.scopeOf(req.runId);
-      if (mem && scope) {
-        const r = await mem.read(scope).catch(() => null);
+      const scope: SlotScope | undefined = bank?.scope ?? runScope;
+      const read = bank ? this.opts.stored && ((s: string) => this.opts.stored!(bank.kind, s)) : mem && ((s: string) => mem.read(s));
+      if (read && scope) {
+        const r = await read(scope).catch(() => null);
         if (r?.ok) {
           const text = new TextDecoder().decode(r.bytes);
           r.bytes.fill(0);
@@ -438,7 +470,7 @@ export class SecretOps {
             typed = await this.typeInto(t, el.objectId, text);
           }
           this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
-          this.log.event('secret.used', { kind: 'cert_password', viaTypist: true, ok: typed.ok, remembered: true });
+          this.log.event('secret.used', { kind, viaTypist: true, ok: typed.ok, remembered: true });
           this.selfScan(text);
           // 실패했을 때는 창을 닫았다고 알리지 않는다: 엔진이 그 알림을 "입력 끝"으로 읽고, 아래에서 사람에게 묻는 동안 확인을 눌러 버린다(실화면 2026-11-24, 서명 없이 in_doubt).
           if (typed.ok || entry === 'stored_only') {
@@ -451,11 +483,12 @@ export class SecretOps {
       if (this.opts.askApp?.()) {
         const askScope = scope ?? 'business';
         this.relay.openWindow(t, 'human', el.frameId, el.backendNodeId);
-        this.appAsk.set(t.targetId, { runId: req.runId, scope: askScope, objectId: el.objectId });
-        this.emit(['control'], 'secret.needed', { runId: req.runId, targetId: t.targetId, kind: 'cert_password', scope: askScope });
-        this.log.event('vault.cert_password_asked_app');
+        this.appAsk.set(t.targetId, { runId: req.runId, kind, scope: askScope, objectId: el.objectId });
+        this.emit(['control'], 'secret.needed', { runId: req.runId, targetId: t.targetId, kind, scope: askScope });
+        this.log.event('vault.secret_asked_app', { kind });
         return { ok: true };
       }
+      if (bank) return { ok: false, reason: 'secret_window_refused' };
       this.relay.openWindow(t, 'human', el.frameId, el.backendNodeId);
       const watch: HumanWatch = {
         objectId: el.objectId,
@@ -508,7 +541,7 @@ export class SecretOps {
   private stopHuman(targetId: string): void {
     const ask = this.appAsk.get(targetId);
     this.appAsk.delete(targetId);
-    if (ask) this.emit(['control'], 'secret.ask_closed', { runId: ask.runId, kind: 'cert_password' });
+    if (ask) this.emit(['control'], 'secret.ask_closed', { runId: ask.runId, kind: ask.kind });
     const w = this.human.get(targetId);
     if (w) clearInterval(w.timer);
     this.human.delete(targetId);
@@ -538,26 +571,28 @@ export class SecretOps {
   }
 
   async appProvided(bind: { runId: string; kind: string; scope: string }): Promise<void> {
-    if (bind.kind !== 'cert_password') return;
-    const entry = [...this.appAsk].find(([, a]) => a.runId === bind.runId && a.scope === bind.scope);
+    const entry = [...this.appAsk].find(([, a]) => a.runId === bind.runId && a.kind === bind.kind && a.scope === bind.scope);
     if (!entry) return;
     const [targetId, ask] = entry;
     this.appAsk.delete(targetId);
-    const bytes = this.secrets.take(bind.runId, 'cert_password', bind.scope);
+    const bytes = this.secrets.take(bind.runId, ask.kind, bind.scope);
     const t = this.relay.targets.get(targetId);
     if (!bytes) return;
     const text = new TextDecoder().decode(bytes);
     bytes.fill(0);
     if (!t || t.win?.phase !== 'active') {
-      this.log.event('vault.cert_password_app_late');
+      this.log.event('vault.secret_app_late', { kind: ask.kind });
       return;
     }
     this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
     const typed = await this.typeInto(t, ask.objectId, text);
     this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
-    if (typed.ok && this.opts.certMemory) this.opts.certMemory.hold(bind.runId, ask.scope, new TextEncoder().encode(text));
+    if (typed.ok) {
+      if (isBankKind(ask.kind) && isSlotScope(ask.kind, ask.scope)) this.opts.bankHeld?.(bind.runId, ask.kind, ask.scope, new TextEncoder().encode(text));
+      else if (ask.kind === 'cert_password') this.opts.certMemory?.hold(bind.runId, ask.scope, new TextEncoder().encode(text));
+    }
     this.relay.deactivateWindow(t);
-    this.log.event('secret.used', { kind: 'cert_password', viaTypist: true, ok: typed.ok, fromApp: true });
+    this.log.event('secret.used', { kind: ask.kind, viaTypist: true, ok: typed.ok, fromApp: true });
     this.selfScan(text);
   }
 
