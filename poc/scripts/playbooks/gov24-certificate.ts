@@ -1,4 +1,5 @@
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
+import { fixJosa } from '../../packages/chat-core/src/fill.ts';
 import { GOV24_CERTS } from '@sax/engine';
 
 export const GOV24_VERSION = '1.0.0';
@@ -14,7 +15,7 @@ const DOMAINS = ['gov.kr', '*.gov.kr'];
 
 const HOME_URL = 'https://plus.gov.kr/';
 export const HISTORY_URL = 'https://plus.gov.kr/mypage/mbrAplySrvcList';
-const applyUrl = (cappBizCd: string) => `https://www.gov.kr/mw/AA040OfferMainFrm.do?capp_biz_cd=${cappBizCd}&HighCtgCD=A01010001&FAX_TYPE=N&img=02&selectedSeq=`;
+const applyUrl = (cappBizCd: string, seq: string) => `https://www.gov.kr/mw/AA040OfferMainFrm.do?capp_biz_cd=${cappBizCd}&HighCtgCD=A01010001&FAX_TYPE=N&img=02&selectedSeq=${seq}`;
 
 export interface Gov24Doc {
   code: string;
@@ -23,15 +24,26 @@ export interface Gov24Doc {
   name: string;
   cappBizCd: string;
   serviceName: string;
+  seq: string;
+  address: string;
   scope: { css: string; value: string };
   receive: { css: string; value: string };
 }
 
-const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'scope' | 'receive'>>> = {
+const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'address' | 'scope' | 'receive'>>> = {
   'G-01': {
     serviceName: '주민등록표 등본 발급',
+    seq: '',
+    address: 'I_35BDE6BE',
     scope: { css: '#I_404E8A61_0', value: '전체 발급' },
     receive: { css: '#I_90424F3E_0', value: '온라인발급(본인출력)' },
+  },
+  'G-02': {
+    serviceName: '주민등록표 초본 발급',
+    seq: '02',
+    address: 'I_4E3C084E',
+    scope: { css: '#I_EE21134B_0', value: '전체 발급' },
+    receive: { css: '#I_BA67C64A_0', value: '온라인발급(본인출력)' },
   },
 };
 
@@ -68,8 +80,8 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
   return {
     [FORM]: { candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: FORM, commits: false },
     [SERVICE]: { candidates: [css(`[aria-label="${doc.serviceName}(선택됨)"]`)], role: 'link', namePattern: lit(`${doc.serviceName}(선택됨)`), landmark: FORM, commits: false, fieldKey: 'certDoc', navigationOnly: true },
-    [SIDO]: { candidates: [css('[name="I_35BDE6BE_sido"]')], role: 'combobox', namePattern: '^시도 선택$', landmark: FORM, commits: false, fieldKey: 'addressSido', inputType: 'select' },
-    [SIGUNGU]: { candidates: [css('[name="I_35BDE6BE_sigungu"]')], role: 'combobox', namePattern: '^시군구 선택$', landmark: FORM, commits: false, fieldKey: 'addressSigungu', inputType: 'select' },
+    [SIDO]: { candidates: [css(`[name="${doc.address}_sido"]`)], role: 'combobox', namePattern: '^시도 선택$', landmark: FORM, commits: false, fieldKey: 'addressSido', inputType: 'select' },
+    [SIGUNGU]: { candidates: [css(`[name="${doc.address}_sigungu"]`)], role: 'combobox', namePattern: '^시군구 선택$', landmark: FORM, commits: false, fieldKey: 'addressSigungu', inputType: 'select' },
     [SCOPE]: fixed(doc.scope.css, 'certScope', doc.scope.value),
     [RECEIVE]: fixed(doc.receive.css, 'receiveMethod', doc.receive.value),
     [SUBMIT]: {
@@ -94,7 +106,7 @@ const dict = (entries: Record<string, Entry>, commit: boolean) => ({
 });
 
 function steps(doc: Gov24Doc): Step[] {
-  const url = applyUrl(doc.cappBizCd);
+  const url = applyUrl(doc.cappBizCd, doc.seq);
   return [
     { id: 's0', type: 'checkpoint', name: 'session', expect: { exists: ROOT }, url: HOME_URL, sessionRequired: true, reentry: 'reload' },
     { id: 's2', type: 'branch', on: { exists: SIGNED_IN }, cases: { true: 's10' }, default: 's3' },
@@ -160,7 +172,7 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
     selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, true),
     strings: {
       'cert.title': `${doc.name} 발급`,
-      'gov24.confirm': `${doc.name}을 발급할까요?`,
+      'gov24.confirm': `${doc.name}${fixJosa(doc.name, '을 발급할까요?')}`,
       'login.simpleAuth': '간편인증으로 로그인해 주세요.',
     },
   } as unknown as PackageFiles;
