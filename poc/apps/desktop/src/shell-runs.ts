@@ -96,7 +96,6 @@ export const RUN_STATES = ['running', 'waiting_gate', 'waiting_human', 'recoveri
 export type RunState = (typeof RUN_STATES)[number];
 
 const SCREEN_UNKNOWN_REDO = '홈택스 화면을 알아보지 못했어요. [다시 준비]를 눌러 보거나 홈택스에서 직접 발급해 주세요. 아무것도 발급하지 않았어요.';
-const UNKNOWN_SCREEN = '예상한 홈택스 화면이 아니에요. 전용 Chrome 창에 뜬 안내를 확인해 주세요. 아무것도 발급하지 않았어요.';
 
 const BAD_PACKAGE = '홈택스 작업 정보가 올바르지 않아 시작하지 않았어요. 앱 업데이트 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.';
 const ALREADY_ISSUED = 'cert.already_issued_today';
@@ -114,8 +113,8 @@ export const NOTE: Record<string, string> = {
   'assert.fields_missing': '홈택스 화면에 비어 있는 칸이 있어 멈췄어요. 아무것도 발급하지 않았어요.',
   pre_dispatch_mismatch: '승인한 뒤 홈택스 화면 값이 바뀌어 발급 버튼을 누르지 않았어요. 아무것도 발급하지 않았어요.',
   'step.identity_mismatch': '홈택스 화면이 예상과 달라 멈췄어요. 아무것도 발급하지 않았어요.',
-  'step.target_not_found': UNKNOWN_SCREEN,
-  'checkpoint.expect_failed': UNKNOWN_SCREEN,
+  'step.target_not_found': SCREEN_UNKNOWN_REDO,
+  'checkpoint.expect_failed': SCREEN_UNKNOWN_REDO,
   'portal.unexpected_page': SCREEN_UNKNOWN_REDO,
   'step.assert_failed': SCREEN_UNKNOWN_REDO,
   'step.timeout': '홈택스 로그인을 기다리다 시간이 지났어요. 홈택스 창에서 로그인을 마친 뒤 [다시 준비]를 눌러 주세요. 아무것도 발급하지 않았어요.',
