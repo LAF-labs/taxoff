@@ -762,7 +762,7 @@ const onbAct = {
     return !!state.boot?.loginRequired;
   },
   cps: () => state.onbCps ?? CPS_ASK,
-  cpsStart: (askPw) => cpsStart(askPw),
+  cpsStart: (askPw, cert) => cpsStart(askPw, cert),
   cpsLater: () => cpsLater(),
   find: () => state.onbFind ?? FIND_ASK,
   findStart: (certId) => findStart(certId),
@@ -778,7 +778,7 @@ const setCps = (patch) => {
   if (onbActive()) renderOnboarding();
 };
 const cpsWorking = () => state.onbCps?.state === 'working';
-async function cpsStart(askPw) {
+async function cpsStart(askPw, cert) {
   if (cpsWorking()) return;
   const reqId = state.onbCps?.reqId ?? null;
   try {
@@ -790,18 +790,29 @@ async function cpsStart(askPw) {
   } catch (e) {
     return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed' });
   }
-  setCps({ state: 'working', error: null, reqId: null });
-  const r = await call('bank.reportSync', {}).catch(() => null);
+  setCps({ state: 'working', error: null, reqId: null, background: !!cert });
+  const sync = call('bank.reportSync', {}).catch(() => null);
+  if (cert) await onbAct.reply('customers', 'started');
+  const r = await sync;
   if (r?.result === 'busy' && reportUi.sync()) return;
-  if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+  if (!cpsWorking()) return;
+  if (state.onbCps.background) return cpsBackgroundEnd(r?.result === 'yielded' ? null : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
+  setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+}
+function cpsBackgroundEnd(msg) {
+  state.onbCps = null;
+  if (msg) toast(msg);
+  if (state.view === 'cps') void loadCps();
 }
 async function cpsSync(p) {
   if (!cpsWorking()) return;
   const k = p?.kinds?.find((x) => x.kind === 'partner_list');
   if (!k || k.done < 1) return;
-  if (k.failed > 0) return setCps({ state: 'ask', error: 'failed' });
+  const bg = state.onbCps.background;
+  if (k.failed > 0) return bg ? cpsBackgroundEnd('거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요') : setCps({ state: 'ask', error: 'failed' });
   const list = await call('counterparties.list').catch(() => null);
   if (!cpsWorking()) return;
+  if (bg) return cpsBackgroundEnd(list ? (list.length ? `홈택스 거래처 ${list.length}곳을 가져왔어요` : '홈택스에 등록한 거래처가 없어요') : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
   if (!list) return setCps({ state: 'ask', error: 'failed' });
   setCps({ state: 'done', total: list.length, names: list.slice(0, 4).map((c) => c.name) });
 }
