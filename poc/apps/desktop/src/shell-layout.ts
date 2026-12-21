@@ -2,7 +2,7 @@ import { CARD_ROWS, cardHeight } from './approval-gate.ts';
 
 
 export const SHELL = {
-  titlebar: 44,
+  titlebar: 52,
   rail: 76,
   panel: 340,
   inbox: 376,

@@ -269,8 +269,9 @@ export function createBankAuto(ctx) {
       },
     });
 
-  function view() {
-    const title = h('h2', { class: 'set-title' }, '계좌 연결');
+  /** @param {{ onClose?: () => void }} [o] onClose가 있으면 제목 줄 오른쪽에 닫기(X) */
+  function view({ onClose } = {}) {
+    const title = h('div', { class: 'ba-top' }, h('h2', { class: 'set-title' }, '계좌 연결'), onClose ? h('button', { type: 'button', class: 'panel-x', 'aria-label': '닫기', 'data-act': 'bank-connect-close', onclick: onClose }, icon('close')) : null);
     const b = bankName(s.bank);
     const body = (() => {
       switch (s.step) {
@@ -314,7 +315,7 @@ export function createBankAuto(ctx) {
               ),
             ),
             msgLine(),
-            h('div', { class: 'sx-actions' }, btn('동의하고 계속', agree, 'sx-btn-primary', { disabled: !all, 'data-bank-consent': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('동의하고 계속', agree, 'sx-btn-primary', { disabled: !all, 'data-bank-consent': '' }), btn('그만두기', () => load())),
           );
         }
         case 'bankConsent':
@@ -324,7 +325,7 @@ export function createBankAuto(ctx) {
             '받을 돈 맞추기에 쓸 계좌 기록 동의',
             null,
             h('ul', { class: 'ba-points' }, BANK_CONSENT_LINES.map((t) => h('li', {}, icon('check'), h('span', {}, t)))),
-            h('div', { class: 'sx-actions' }, btn('동의하고 이어서 연결', agreeBank, 'sx-btn-primary', { 'data-bank-consent-go': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('동의하고 이어서 연결', agreeBank, 'sx-btn-primary', { 'data-bank-consent-go': '' }), btn('그만두기', () => load())),
           );
         case 'certs': {
           const usable = (s.certs || []).filter((c) => c.usable);
@@ -351,7 +352,7 @@ export function createBankAuto(ctx) {
                       { class: 'opt-list', role: 'group', 'aria-label': '공동인증서' },
                       s.certs.map((c) => choice(s.certId === c.id, !c.usable, () => go({ certId: c.id }), h('span', { class: 'auth-name' }, c.owner), `${ymd(c.expiresOn)}까지${c.usable ? (c.issuance ? '  홈택스 발급에도 쓰는 인증서' : '') : c.why === 'expired' ? '  만료됨' : '  쓸 수 없어요'}`)),
                     ),
-            h('div', { class: 'sx-actions' }, btn(`${b}에 연결`, connect, 'sx-btn-primary', { disabled: !s.certId, 'data-bank-next': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn(`${b}에 연결`, connect, 'sx-btn-primary', { disabled: !s.certId, 'data-bank-next': '' }), btn('그만두기', () => load())),
           );
         }
         case 'working': {
@@ -363,7 +364,7 @@ export function createBankAuto(ctx) {
             null,
             h('div', { class: 'ba-now' }, h('span', { class: 'sx-typing ba-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('p', { role: 'status' }, PHASE_TEXT[s.phase] || '처리하고 있어요.')),
             h('ol', { class: 'ba-steps' }, STEPS.map((t, i) => h('li', { class: i < at ? 'is-done' : i === at ? 'is-now' : null }, h('span', { class: 'ba-step-dot' }, i < at ? icon('check') : String(i + 1)), t))),
-            s.phase === 'password' ? h('div', { class: 'sx-actions' }, btn('그만두기', cancel, 'sx-btn-quiet')) : null,
+            s.phase === 'password' ? h('div', { class: 'sx-actions' }, btn('그만두기', cancel)) : null,
           );
         }
         case 'withdraw':
@@ -374,7 +375,7 @@ export function createBankAuto(ctx) {
             `${josa(b, '이')} 이 인증서로 조회하려면 계좌번호가 필요해요. 가져올 사업자 통장 번호를 넣어 주세요.`,
             msgLine(),
             input({ maxlength: '20', placeholder: '계좌번호', 'aria-label': '계좌번호', 'data-bank-withdraw': '', value: s.withdraw, oninput: (e) => (s.withdraw = halfDigits(e.target.value).replace(/[^\d-]/g, '')) }, connect),
-            h('div', { class: 'sx-actions' }, btn('계속', connect, 'sx-btn-primary', { 'data-bank-withdraw-go': '' }), btn('그만두기', () => load(), 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('계속', connect, 'sx-btn-primary', { 'data-bank-withdraw-go': '' }), btn('그만두기', () => load())),
             otherWayText(s.also, s.bank) ? h('p', { class: 'ba-sub', 'data-bank-other-way': '' }, otherWayText(s.also, s.bank)) : null,
           );
         case 'sms':
@@ -385,7 +386,7 @@ export function createBankAuto(ctx) {
             `${josa(b, '이')} 등록된 휴대폰으로 문자를 보냈어요. 3분 안에 넣으면 돼요.`,
             s.smsMsg ? h('div', { role: 'status' }, note(s.smsMsg)) : null,
             input({ class: 'doc-in ba-input ba-code', maxlength: '8', autocomplete: 'one-time-code', placeholder: '인증번호', 'aria-label': '인증번호', 'data-bank-sms': '', value: s.smsCode, oninput: (e) => (s.smsCode = digitsOnly(e.target.value)) }, sendSms),
-            h('div', { class: 'sx-actions' }, btn('확인', sendSms, 'sx-btn-primary', { 'data-bank-sms-go': '' }), btn('그만두기', cancel, 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('확인', sendSms, 'sx-btn-primary', { 'data-bank-sms-go': '' }), btn('그만두기', cancel)),
           );
         case 'accounts':
           return card(
@@ -400,7 +401,7 @@ export function createBankAuto(ctx) {
                   s.accounts.map((a) => choice(s.pick === a.key, !a.usable, () => go({ pick: a.key }), h('span', { class: 'ba-acct' }, h('span', { class: 'auth-name' }, `${a.name || '계좌'} 끝 ${a.last4}`), a.usable ? h('span', { class: 'ba-bal' }, won(a.balance)) : null), a.usable ? '입출금 계좌' : '입출금 계좌가 아니라 거래내역을 가져올 수 없어요')),
                 )
               : h('div', { class: 'ba-cert' }, '이 인증서로 조회되는 입출금 계좌가 없어요.'),
-            h('div', { class: 'sx-actions' }, btn('이 계좌 연결', choose, 'sx-btn-primary', { disabled: !s.pick, 'data-bank-choose': '' }), btn('그만두기', cancel, 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('이 계좌 연결', choose, 'sx-btn-primary', { disabled: !s.pick, 'data-bank-choose': '' }), btn('그만두기', cancel)),
           );
         case 'connected': {
           const st = s.status || {};
@@ -439,7 +440,7 @@ export function createBankAuto(ctx) {
             null,
             null,
             h('div', { class: 'sx-note is-attention', role: 'alert', 'data-bank-auto': 'error', 'data-code': e.code || '' }, icon('warn'), h('div', {}, failText(e.code, s.status?.bank || s.bank, e.clientType || s.clientType || 'B'))),
-            h('div', { class: 'sx-actions' }, retry, btn('닫기', () => load(), 'sx-btn-quiet'), fileLink()),
+            h('div', { class: 'sx-actions' }, retry, btn('닫기', () => load()), fileLink()),
           );
         }
         default:
