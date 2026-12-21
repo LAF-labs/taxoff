@@ -259,7 +259,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_unavailable/);
   });
 
-  it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 7일 전 전환 안내 한 번, 체험 중 해지하면 결제 없음', async () => {
+  it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {
     const s = await login(e, 'trialsub@example.com', { trial: true });
     const t0 = e.clock.now();
     const trialEnd = addMonthKst(t0);
@@ -273,14 +273,6 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal(e.pg.charges.length, 0);
     assert.deepEqual(await st(e, ref), { status: 'active', renewAt: trialEnd });
     assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-12-21']);
-    e.clock.t = trialEnd - 8 * D;
-    assert.equal(await e.svc.trialConversionNotices(), 0);
-    e.clock.t = trialEnd - 6 * D;
-    assert.equal(await e.svc.trialConversionNotices(), 1);
-    assert.equal(await e.svc.trialConversionNotices(), 0);
-    await e.flush();
-    await e.svc.drainNotices();
-    assert.ok(e.mail.outbox.some((m) => m.to === 'trialsub@example.com' && m.kind === 'trial_converting'));
     e.clock.t = trialEnd + H;
     assert.equal((await e.svc.chargeDue()).paid, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);

@@ -97,7 +97,6 @@ export const BILLING = {
   orderName: '택스오프 월 구독',
   trialMonths: 1,
   refundWindowMs: 7 * D,
-  trialNoticeMs: 7 * D,
   pastDueGraceMs: 3 * D,
 } as const;
 
