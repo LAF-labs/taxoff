@@ -503,7 +503,7 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
   let svc: BankService;
   const me = syntheticBizNo(60);
   const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
-  type Overview = { summary: { unpaidTotal: number; reviewCount: number }; unpaid: ReceivableView[]; review: TxnView[]; excluded: ReceivableView[]; splits: Array<{ receivableId: string; txnIds: string[] }> };
+  type Overview = { summary: { unpaidTotal: number; reviewCount: number }; unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[]; excluded: ReceivableView[]; splits: Array<{ receivableId: string; txnIds: string[] }> };
 
   before(() => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-arrived-'));
@@ -607,6 +607,13 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     await call('bank.markReceived', { receivableId: b!.id, method: 'cash' });
     assert.deepEqual(await bank.depositMatch(cp, '사과농원'), { receivedOn: '2026-12-08' });
     assert.equal(await bank.depositMatch('cp-none', '없는상회'), 'none');
+    const acct2 = (await call<{ id: string }>('bank.addAccount', { bank: '하나', number: '123-456789-01107' })).id;
+    const pear = (i: number, writtenOn: string, total: number) => ({ approvalNo: approval(410 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(98), buyerName: '배농원', total, tax: Math.round(total / 11), receipt: '청구' });
+    await call('bank.importInvoices', { rows: [pear(1, '2026-11-01', 1_100_000), pear(2, '2026-11-15', 550_000)] });
+    await call('bank.importTxns', { accountId: acct2, period: { from: '2026-11-01', to: '2026-12-07' }, rows: [t('2026-11-20', 550_000, '배농원'), t('2026-12-05', 1_100_000, '배농원')] });
+    const pears = (await call<Overview>('db.query.bank.overview')).received.filter((v) => v.cpName === '배농원');
+    assert.deepEqual(pears.map((v) => [v.writtenOn, v.lastReceivedOn]), [['2026-11-15', '2026-11-20'], ['2026-11-01', '2026-12-05']], '먼저 발급한 건을 나중에 받았다');
+    assert.deepEqual(await bank.depositMatch(pears[0]!.counterpartyId!, '배농원'), { receivedOn: '2026-12-05' }, '발급일이 아니라 받은 날로 가장 늦은 날');
     assert.equal(await host(async () => ({ accounts: [], unpaid: [], review: [] })).depositMatch(cp, '사과농원'), null);
   });
 });

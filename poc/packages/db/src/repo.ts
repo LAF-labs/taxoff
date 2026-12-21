@@ -84,8 +84,8 @@ export interface CounterpartyItem {
   unit: string | null;
 }
 
-/** 거래처 하나에 저장하는 품목 수 상한 */
 export const BIZNO_OK_STATUS = '정상';
+/** 거래처 하나에 저장하는 품목 수 상한 */
 export const COUNTERPARTY_ITEMS_MAX = 20;
 export const COUNTERPARTY_ITEM_NAME_MAX = 100;
 export const COUNTERPARTY_ITEM_UNIT_MAX = 20;

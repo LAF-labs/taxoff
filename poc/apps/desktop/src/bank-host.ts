@@ -181,12 +181,8 @@ export class BankHost {
     const theirs = (v: ReceivableView) => v.counterpartyId === counterpartyId || (v.counterpartyId === null && v.cpName === name);
     const open = o.unpaid.filter(theirs);
     if (!open.length) {
-      const paid = o.received.find(theirs);
-      if (!paid) return 'none';
-      type A = { method: string; receivedOn: string | null; removedAt: string | null; txn: { day: string } | null };
-      const { allocs } = await this.call<{ allocs: A[] }>('db.query.bank.receivable', { id: paid.id });
-      const days = allocs.filter((a) => !a.removedAt && a.method !== 'fee').map((a) => a.txn?.day ?? a.receivedOn ?? '').sort();
-      return days.at(-1) ? { receivedOn: days.at(-1)! } : 'none';
+      const last = o.received.filter(theirs).reduce<string | null>((d, v) => (v.lastReceivedOn && (!d || v.lastReceivedOn > d) ? v.lastReceivedOn : d), null);
+      return last ? { receivedOn: last } : 'none';
     }
     const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
     const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
