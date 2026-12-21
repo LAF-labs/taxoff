@@ -138,6 +138,10 @@ export const CERT_DOCS: readonly CertDocDef[] = [
     code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
     match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
   },
+  {
+    code: 'G-02', playbookId: 'gov24.resident.abstract', name: '주민등록표 초본', label: '주민등록표 초본', docType: 'resident_abstract',
+    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*초본/, portal: 'gov24', picks: null, noRrn: true,
+  },
 ];
 
 const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]]> = [

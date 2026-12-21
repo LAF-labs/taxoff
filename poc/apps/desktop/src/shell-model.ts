@@ -137,7 +137,6 @@ export type Reply =
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
 export const G24_DOCS = [
-  { doc: '주민등록표 초본', match: /초본/ },
   { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/ },
   { doc: '지방세 세목별 과세증명서', match: /세목별/ },
   { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
@@ -182,7 +181,7 @@ export interface Drafts {
 }
 
 export interface Parsed {
-  intent: 'invoice' | 'resident_abstract' | 'cert' | 'filing' | 'other';
+  intent: 'invoice' | 'cert' | 'filing' | 'other';
   counterparties: string[];
   amount: number | null;
   vat: Vat | null;
@@ -198,11 +197,9 @@ export function parseRegex(text: string, counterparties: Counterparty[]): Parsed
     ? 'cert'
     : /신고|세액\s*계산/.test(t)
       ? 'filing'
-      : /초본/.test(t)
-        ? 'resident_abstract'
-        : /계산서/.test(t)
-          ? 'invoice'
-          : 'other';
+      : /계산서/.test(t)
+        ? 'invoice'
+        : 'other';
   return {
     intent,
     cert: certDoc?.code ?? null,
@@ -244,7 +241,6 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   const asked = pending.asked;
   pending.asked = null;
   if (parsed.intent === 'filing') return { kind: 'say', text: '신고와 세액 계산은 하지 않아요. 세금계산서 발급과 지난 발급 확인은 도와드릴 수 있어요.' };
-  if (parsed.intent === 'resident_abstract') return { kind: 'g24', doc: '주민등록표 초본' };
   const named = runs.counterparties.filter((c) => parsed.counterparties.includes(c.name));
   const cpNamed = named.length === 1 ? named[0]! : null;
   const amountNamed = parsed.amount;
