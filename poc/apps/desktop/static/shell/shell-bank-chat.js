@@ -305,7 +305,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     const f = { bank: show.bank, connected: show.state !== 'connect' };
     if (show.state === 'connect') return show.bank ? askNumber(f, null) : pickBank(f, show.banks ?? []);
     f.items = [];
-    void fetchAll(f, show.accountId ?? null);
+    void fetchAll(f, show.accountId, true);
   }
 
   return { start, onSecret, sheet: () => sheetView(), closeSheet: () => closeSheet(true) };

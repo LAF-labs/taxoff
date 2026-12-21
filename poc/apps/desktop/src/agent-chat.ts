@@ -7,7 +7,7 @@ import { g24DocOf, type G24Doc } from './shell-model.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
-export type BankStart = { state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] };
+export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
 
 type ToolNeed = NonNullable<ToolOutput['needs']>[number];
@@ -190,7 +190,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | ({ type: 'bank'; bank: WebBank | null } & BankStart) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -239,7 +239,7 @@ interface Session {
   said?: string;
   g24: G24Doc[];
   screens: OpenScreen[];
-  banks: Array<{ bank: WebBank | null } & BankStart>;
+  banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -593,8 +593,9 @@ export class AgentChat {
       case 'bank_fetch': {
         if (!this.ports.bank) return out('not_set_up');
         const start = await this.ports.bank(call.bank);
-        s.banks.push({ bank: call.bank, ...start });
-        return out(start.state === 'fetching' ? 'bank_fetching' : call.bank ? 'bank_connect' : 'bank_pick');
+        if (start.state === 'unsupported') return out('bank_unsupported');
+        s.banks.push(start);
+        return out(start.state === 'fetching' ? 'bank_fetching' : start.bank ? 'bank_connect' : 'bank_pick');
       }
       case 'documents': {
         if (!this.ports.documents) return out('not_set_up');

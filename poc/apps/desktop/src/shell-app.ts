@@ -48,6 +48,7 @@ import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.t
 import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
 import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
+import { bankStart } from './bank-chat.ts';
 import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
@@ -1644,6 +1645,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       pushBoard();
       return rows;
     },
+    bank: (said) =>
+      bankStart(
+        {
+          tabs: () => {
+            const st = web.state();
+            return [...st.tabs.filter((t) => t.id === st.active), ...st.tabs.filter((t) => t.id !== st.active)].map((t) => t.url);
+          },
+          accounts: async () => (await bank.call('db.query.bank.accounts')) as Array<{ id: string; bank: string; linkProvider?: string | null; canRefresh?: boolean }>,
+          supported: async (b) => ((await host.rpc('bankWeb.methods', { bank: b })) as { quick?: unknown } | null)?.quick === true,
+          refresh: async (accountId) => void (await bank.call('bank.refresh', { accountId })),
+        },
+        said,
+      ),
     boardFacts: async () => {
       const today = kstToday(Date.now());
       const count = (kind: BoardItem['kind']) => boardShown.filter((x) => x.kind === kind).length;
