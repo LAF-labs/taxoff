@@ -29,6 +29,8 @@ export interface CertRun {
   inputs: Record<string, unknown>;
   /** true면 지금 만든 실제 패키지(재생용), 아니면 손으로 짠 가짜 홈택스 짝 패키지. */
   replay?: boolean;
+  /** replay일 때 패키지를 읽을 폴더(기본: 저장소 packages/engine/playbooks). */
+  packagesDir?: string;
   record?: string;
   mutate?: (f: PackageFiles) => void;
 }
@@ -65,7 +67,7 @@ export async function startCertRunner(): Promise<CertRunner> {
   return {
     profile: (p) => void data.profiles.upsert({ kind: 'business', displayName: p.name, bizNo: p.bizNo, corpNo: null, repName: p.repName, bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' }),
     run: async (o) => {
-      const loaded = loadCertFixtures(o.origin, { ...(o.mutate ? { mutate: o.mutate } : {}), ...(o.replay ? { replay: true } : {}) });
+      const loaded = loadCertFixtures(o.origin, { ...(o.mutate ? { mutate: o.mutate } : {}), ...(o.replay ? { replay: true } : {}), ...(o.packagesDir ? { packagesDir: o.packagesDir } : {}) });
       const portal = fixturePortal(o.origin);
       const pkgs = new Map([...loaded.docs].map(([id, pkg]) => [id, {
         pkg, lookupPackages: loaded.lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf: PDF,

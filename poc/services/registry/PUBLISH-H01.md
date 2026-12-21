@@ -70,8 +70,12 @@
 - 운영자 토큰(`REGISTRY__REGISTRY_ADMIN_TOKEN`의 값)을 비밀번호 관리자에서 꺼낼 수 있어야 한다.
   - 6단계에서 터미널이 보이지 않게 묻는다. 명령 인자·셸 기록·파일에 넣지 않는다.
 - 홈택스 패키지는 바뀐 부분마다 실홈택스 통과 기록이 있어야 한다(ADR-093). 없으면 dry-run·prepare가 `publish.real_pass_missing`으로 멈추고 빠진 부분을 적는다.
-  - 이 맥의 설치본(0.1.55 이상)에서 그 패키지를 예행으로 한 번 끝까지 돌린다. 로그인 스텝만 바꿨으면 로그인까지면 된다.
+  - 이 맥에서 그 판으로 실홈택스 실행을 성공(발급·확인·원본 PDF)까지 한 번 끝낸다. 로그인 스텝만 바꿨으면 예행(로그인까지)이면 된다.
   - `node scripts/real-pass.mjs list`로 실행 id를 보고 `node scripts/real-pass.mjs record --run <실행 id>`로 적는다. 기록은 `~/sax-publish/real-pass/`에 남는다. 개발판이면 `--logs ~/Library/Application\ Support/SovereignAX-dev/logs`를 준다.
+  - 시험 사업자가 못 떼는 증명(폐업·휴업사실증명, 면세사업자 수입금액증명, 종된사업장증명)은 그 판으로 신청까지 누른 녹화와, 커밋 뒤가 같은 성공 증명의 기록으로 통과한다(ADR-093 형제 통과).
+- 홈택스 증명 패키지(`hometax.cert.*`)를 게시하면 dry-run·prepare가 실홈택스 녹화를 지금 패키지로 재생한다(ADR-097). 녹화와 다르게 움직이면 `publish.replay_failed`로 멈춘다.
+  - 비공개 저장소 `LAF-labs/taxoff-recordings`를 `~/sax-publish/recordings`에 받아 최신으로 둔다(`git -C ~/sax-publish/recordings pull`). 다른 곳이면 `SAX_RECORDINGS=<받은 곳>/hometax`.
+  - 실발급을 개발판에서 `SAX_RECORD=1`로 하면 녹화가 `<앱 데이터>/recordings/`에 남는다. `scripts/recording-check.ts`가 0이면 그 저장소의 `hometax/<패키지 id>/`에 넣는다.
 - 작업 폴더는 저장소 밖에 둔다(예 `~/sax-publish/h01-1`).
   - 공개 산출물과 서명 기록만 들어간다. 비밀은 없다.
   - 단계마다 새 파일만 쓰고 덮어쓰지 않는다. 다시 할 때는 새 폴더 이름을 쓴다.
@@ -227,7 +231,8 @@ node --conditions=development services/registry/src/publish/cli.ts push --trust 
 |---|---|---|
 | `publish.engine_rejected: <패키지> <코드> <규칙>` | 엔진 로더가 받지 않는다(예 `loader.bundle_not_allowed BV-06`) | 멈추고 팀장(엔진 세션)에게. 서명하지 않는다 |
 | `publish.lookup_missing`·`publish.lookup_version` | H-01이 가리키는 조회 패키지가 계획에도 레지스트리에도 없다·버전이 다르다 | 소스 목록을 확인한다 |
-| `publish.real_pass_missing: … (login …, own …)` | 그 부분이 실홈택스에서 통과한 기록이 없다(ADR-093) | 0단계대로 예행 1번 → `real-pass.mjs record`. 서명하지 않는다 |
+| `publish.real_pass_missing: … (login …, own …)` | 그 부분이 실홈택스에서 통과한 기록이 없다(ADR-093) | 0단계대로 실홈택스 실행(업무 부분은 성공까지) → `real-pass.mjs record`. 서명하지 않는다 |
+| `publish.replay_failed: <녹화>: …` | 지금 패키지가 실홈택스 녹화와 다르게 움직인다(ADR-097). `안 누름`은 녹화에서 누른 단추를 안 눌렀다는 뜻 | 서명하지 않는다. 패키지를 고치고, 홈택스 화면이 바뀌었으면 다시 녹화한다. 녹화 폴더가 없다는 뜻이면 0단계대로 받는다 |
 | `publish.version_exists` | 같은 이름(id@version)에 다른 내용이 이미 게시됐다(불변 경로) | 버전을 올린다(엔진 세션) |
 | `registry.portal_blocked` | fixture·wetax 포털 | 게시하지 않는다(ADR-022·039) |
 | `ceremony.confirm_mismatch` | `--confirm`이 문서와 다르다 | 명령을 화면에서 다시 복사한다 |

@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { acceptPolicy, clampPolicy, decodeSxp, loadPackage, packageParts, type LoadedPackage, type Policy } from '@sax/engine/core';
+import { acceptPolicy, afterCommitPart, clampPolicy, decodeSxp, loadPackage, packageParts, type LoadedPackage, type PackageFiles, type Policy } from '@sax/engine/core';
 import { HOMETAX_POLICY, RegistrySync, memoryRegistryStore, ratePolicyFrom, stricterRate, trustRootsFromPin, type TrustPin } from '@sax/engine';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import { Logger } from '../services/shared/src/index.ts';
@@ -14,7 +14,7 @@ import { RESIGN_TTL, buildRegistryDeploy, logSigningKey, registryRouter, resignA
 import { main as ceremony, type CliDeps } from '../services/registry/src/ceremony/cli.ts';
 import { signingBytes } from '../services/registry/src/ceremony/content.ts';
 import { main as publish, nodeFs, type PublishCliDeps } from '../services/registry/src/publish/cli.ts';
-import { appBundles, httpRegistry, shq, type RegistryClient } from '../services/registry/src/publish/pipeline.ts';
+import { appBundles, httpRegistry, shq, siblingPassed, type RecordingCheck, type RegistryClient } from '../services/registry/src/publish/pipeline.ts';
 import { MemorySigner } from '../services/registry/src/publish/rehearsal.ts';
 import { SAMPLE_SEEDS } from './registry-samples.ts';
 
@@ -92,11 +92,12 @@ async function localProd() {
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sax-publish-'));
 
-const SOURCE_PARTS = SOURCES.map((d) => packageParts(Object.fromEntries(['manifest', 'playbook', 'selectors', 'strings'].map((k) => [k, JSON.parse(fs.readFileSync(path.join(d, k === 'strings' ? 'strings.ko.json' : `${k}.json`), 'utf8'))])) as never));
+const filesOf = (d: string) => Object.fromEntries(['manifest', 'playbook', 'selectors', 'strings'].map((k) => [k, JSON.parse(fs.readFileSync(path.join(d, k === 'strings' ? 'strings.ko.json' : `${k}.json`), 'utf8'))])) as unknown as PackageFiles;
+const SOURCE_PARTS = SOURCES.map((d) => packageParts(filesOf(d)));
 const SOURCE_PASSES = { login: new Set(SOURCE_PARTS.flatMap((p) => (p.login ? [p.login] : []))), own: new Set(SOURCE_PARTS.map((p) => p.own)) };
 
 function cliDeps(lines: string[], token = ADMIN): PublishCliDeps {
-  return { fs: nodeFs, out: (l) => lines.push(l), now: () => Date.now(), registry: (o) => httpRegistry(o), secret: () => Promise.resolve(token), env: {}, realPass: () => SOURCE_PASSES };
+  return { fs: nodeFs, out: (l) => lines.push(l), now: () => Date.now(), registry: (o) => httpRegistry(o), secret: () => Promise.resolve(token), env: {}, realPass: () => SOURCE_PASSES, replay: async () => [] };
 }
 
 function ceremonyDeps(lines: string[]): CliDeps {
@@ -316,6 +317,31 @@ describe('H-01 게시 도구: 거부(서명 전·서명 뒤·게시 직전)', ()
     await assert.rejects(prep('v', [copySrc('ver', (m) => (m.version = '2.1'))]), /publish\.source_invalid/);
     await assert.rejects(prep('k', SOURCES, ['--ceiling', 'hometax=full']), /ceremony\.usage/);
     assert.equal(prod.s3.counts.put, 0);
+  });
+
+  it('증명 패키지: 녹화 재생이 어긋나면 멈추고, 시험 사업자가 못 떼는 증명은 신청까지 누른 실홈택스 녹화와 커밋 뒤가 같은 성공 증명으로 통과한다(ADR-093·097)', async () => {
+    const PB = path.join(ROOT, 'packages/engine/playbooks');
+    const certSrc = ['hometax.cert.issued_list', 'hometax.cert.vat_tax_base', 'hometax.cert.closure'].map((id) => path.join(PB, id));
+    const [lookup, h08, h32] = certSrc.map((d) => packageParts(filesOf(d)));
+    const passes = { login: new Set([h08!.login!]), own: new Set([lookup!.own, h08!.own]) };
+    const refusal: RecordingCheck = { file: 'hometax.cert.closure/r.jsonl', flow: 'hometax.cert.closure', own: h32!.own, real: true, end: 'in_doubt', committed: true, ok: true, problems: [] };
+    const asked: unknown[] = [];
+    const deps = (checks: RecordingCheck[]): PublishCliDeps => ({ ...cliDeps([]), realPass: () => passes, replay: async (o) => (asked.push(o), checks) });
+    const run = (work: string, checks: RecordingCheck[]) => publish(['prepare', '--registry', prod.origin, '--trust', TRUST_PATH, '--work', path.join(dir, work), ...certSrc], deps(checks));
+
+    await assert.rejects(run('c1', [{ ...refusal, ok: false, problems: ['안 누름 p0: click …「출력」'] }]), /publish\.replay_failed: hometax\.cert\.closure\/r\.jsonl: 안 누름 p0: click …「출력」/);
+    assert.deepEqual(asked.at(-1), { packagesDir: PB, only: null }, '조회 패키지가 바뀌면 모든 녹화');
+    await assert.rejects(run('c2', []), new RegExp(`publish\\.real_pass_missing: 실홈택스 통과 기록이 없다: hometax\\.cert\\.closure@[0-9.]+\\(own ${h32!.own}\\)`));
+    await assert.rejects(run('c3', [{ ...refusal, committed: false }]), /publish\.real_pass_missing: 실홈택스 통과 기록이 없다: hometax\.cert\.closure/);
+    assert.equal(await run('c4', [refusal]), 0);
+    assert.equal(prod.s3.counts.put, 0);
+
+    const f32 = filesOf(certSrc[2]!);
+    const tails = new Set([afterCommitPart(filesOf(certSrc[1]!))!]);
+    assert.equal(siblingPassed(f32, [refusal], tails), true);
+    for (const bad of [{ real: false }, { end: 'success' }, { ok: false }, { own: h08!.own }, { flow: 'hometax.cert.suspension' }]) assert.equal(siblingPassed(f32, [{ ...refusal, ...bad }], tails), false, JSON.stringify(bad));
+    assert.equal(siblingPassed(f32, [refusal], new Set([afterCommitPart(filesOf(path.join(PB, 'hometax.cert.taxpayment')))!])), false, '커밋 뒤가 다른 증명(납세증명서)은 형제가 아니다');
+    assert.equal(siblingPassed(filesOf(certSrc[1]!), [{ ...refusal, flow: 'hometax.cert.vat_tax_base', own: h08!.own }], tails), false, '떼 볼 수 있는 증명은 거절 녹화로 통과하지 않는다');
   });
 
   it('서명 뒤: manifest를 바꾸면, 서명이 하나뿐이면, 다른 문서 서명이면 assemble이 거부한다', async () => {

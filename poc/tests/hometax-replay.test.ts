@@ -5,8 +5,9 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { parseRecording, privacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
 import { startCertFixture, type CertFixture } from './cert-fixture.ts';
-import { CERT_PRODUCT_IDS } from './cert-fixture-package.ts';
+import { CERT_PRODUCT_IDS, PLAYBOOKS_DIR } from './cert-fixture-package.ts';
 import { isFieldAct, startReplay } from './hometax-replay.ts';
+import { checkRecordings } from './recording-replay.ts';
 import { startCertRunner, type CertRunner } from './replay-run.ts';
 
 const OWNER = { bizNo: '2208139938', name: '나의상호', repName: '홍길동' };
@@ -18,6 +19,7 @@ describe('녹화 재생 가짜 홈택스(ADR-097): 가짜 민원증명 실행을
   let runner: CertRunner;
   let dir: string;
   let recording: Recording;
+  let recordingText: string;
 
   before(async () => {
     fx = await startCertFixture({ supplier: { bizNo: OWNER.bizNo, name: OWNER.name } });
@@ -37,6 +39,7 @@ describe('녹화 재생 가짜 홈택스(ADR-097): 가짜 민원증명 실행을
     assert.equal(end.status, 'success');
     const text = await fs.readFile(path.join(dir, `${end.runId}.jsonl`), 'utf8');
     recording = parseRecording(text);
+    recordingText = text;
     assert.equal(recording.head.flow, 'fixture.cert.vat_tax_base');
     const buttons = recording.events.flatMap((e) => (e.k === 'act' && !isFieldAct(e) ? [`${e.p} ${e.label}`] : []));
     assert.deepEqual(buttons, ['p1 선택됨', 'p1 조회', 'p0 신청하기', 'p2 선택됨', 'p2 조회', 'p0 출력', 'p0 예'], '신청 전·후 발급 확인 조회, 신청, 출력, 예를 한 번씩');
@@ -78,5 +81,24 @@ describe('녹화 재생 가짜 홈택스(ADR-097): 가짜 민원증명 실행을
     } finally {
       await replay.close();
     }
+  });
+  it('게시 관문의 재생(checkRecordings): 녹화 폴더의 녹화를 패키지 폴더의 패키지로 돌리고, 녹화와 다르게 움직이는 패키지는 실패로 알린다', async () => {
+    const recs = path.join(dir, 'recs', H08);
+    await fs.mkdir(recs, { recursive: true });
+    const [head, ...rest] = recordingText.split('\n');
+    await fs.writeFile(path.join(recs, 'stand-in.jsonl'), [JSON.stringify({ ...JSON.parse(head!), flow: H08 }), ...rest].join('\n'));
+    const [ok] = await checkRecordings({ recordings: path.join(dir, 'recs'), packagesDir: PLAYBOOKS_DIR });
+    assert.deepEqual({ ...ok, own: '' }, { file: `${H08}/stand-in.jsonl`, flow: H08, own: '', real: false, end: 'success', committed: true, ok: true, problems: [] });
+
+    const pkgs = path.join(dir, 'pkgs');
+    await fs.cp(PLAYBOOKS_DIR, pkgs, { recursive: true });
+    const sel = path.join(pkgs, H08, 'selectors.json');
+    const f = JSON.parse(await fs.readFile(sel, 'utf8')) as { entries: Record<string, { candidates: unknown[]; namePattern: string }> };
+    f.entries['hometax.cert.result.warn.yes'] = { ...f.entries['hometax.cert.result.warn.yes']!, candidates: [{ kind: 'css', value: '#mf_txppWframe_UTECAAP0A024_wframe_btn_no' }], namePattern: '^아니요$' };
+    await fs.writeFile(sel, JSON.stringify(f));
+    const [bad] = await checkRecordings({ recordings: path.join(dir, 'recs'), packagesDir: pkgs, only: [H08] });
+    assert.equal(bad!.ok, false);
+    assert.ok(bad!.problems.some((p) => p.includes('녹화에 없는 동작 click input[button]#mf_txppWframe_UTECAAP0A024_wframe_btn_no')), bad!.problems.join('\n'));
+    assert.deepEqual(await checkRecordings({ recordings: path.join(dir, 'recs'), packagesDir: pkgs, only: ['hometax.cert.closure'] }), []);
   });
 });

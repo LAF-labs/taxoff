@@ -1,9 +1,8 @@
-# CI(D14 M1-1, ADR-035 결정 1 (나)·W-11, RETRO B-01). 실계정·실 홈택스 접속 없음. 실홈택스는 비공개 저장소의 녹화를 재생만 한다(ADR-097).
+# CI(D14 M1-1, ADR-035 결정 1 (나)·W-11, RETRO B-01). 비밀·실계정·실 홈택스 접속 없음.
 # 공개 저장소라 GitHub 호스트 러너(Linux·macOS·Windows)가 무료다.
 # 보안: 권한은 contents: read뿐이고, pull_request_target은 쓰지 않는다(fork PR 코드가 쓰기 토큰·비밀과 함께 돌지 않게).
-# 서명 비밀(7개, apps/desktop/build/SIGNING-SETUP.md)은 windows-installer 잡만, main에서 손으로 sign을 켠 실행에만, 보호 환경 production-signing 안에서 읽는다.
-# 그 밖의 비밀은 RECORDINGS_DEPLOY_KEY 하나다. 시험 잡이 비공개 녹화 저장소를 읽기 전용으로 받는 배포 키다(ADR-097).
-# fork PR에는 GitHub이 비밀을 넘기지 않아 녹화를 못 받고 시험 잡이 실패한다. fork PR은 이 저장소 브랜치로 옮겨 돌린다. self-hosted 러너는 쓰지 않는다(.github/RUNNER-WINDOWS.md).
+# secrets.*는 windows-installer 잡만, main에서 손으로 sign을 켠 실행에만, 보호 환경 production-signing 안에서 읽는다(서명 비밀 7개, apps/desktop/build/SIGNING-SETUP.md).
+# fork PR에는 GitHub이 비밀을 넘기지 않는다. self-hosted 러너는 쓰지 않는다(.github/RUNNER-WINDOWS.md).
 name: ci
 
 on:
@@ -66,19 +65,11 @@ jobs:
         shard: [1, 2, 3]
     env:
       SAX_TEST_SHARD: ${{ matrix.shard }}/3
-      SAX_RECORDINGS: ${{ github.workspace }}/recordings/hometax
       SAX_TEST_CONCURRENCY: '3'
       ELECTRON_DISABLE_SANDBOX: '1'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          persist-credentials: false
-      - name: 실홈택스 녹화(비공개 저장소, ADR-097)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: LAF-labs/taxoff-recordings
-          ssh-key: ${{ secrets.RECORDINGS_DEPLOY_KEY }}
-          path: recordings
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
         with:
@@ -136,7 +127,6 @@ jobs:
         shard: [1, 2]
     env:
       SAX_TEST_SHARD: ${{ matrix.shard }}/2
-      SAX_RECORDINGS: ${{ github.workspace }}/recordings/hometax
       SAX_TEST_CONCURRENCY: '3'
       # 시험이 띄우는 Electron(있으면)은 화면 없는 러너에서 xvfb로 돈다(poc/README Linux 실행 방식).
       # 러너는 root가 아니고 node_modules의 chrome-sandbox는 SUID가 아니라서 Electron 샌드박스만 끈다(설치 Chrome은 그대로).
@@ -144,13 +134,6 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          persist-credentials: false
-      - name: 실홈택스 녹화(비공개 저장소, ADR-097)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: LAF-labs/taxoff-recordings
-          ssh-key: ${{ secrets.RECORDINGS_DEPLOY_KEY }}
-          path: recordings
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -222,18 +205,10 @@ jobs:
         shard: [1, 2]
     env:
       SAX_TEST_SHARD: ${{ matrix.shard }}/2
-      SAX_RECORDINGS: ${{ github.workspace }}/recordings/hometax
       SAX_TEST_CONCURRENCY: '2'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          persist-credentials: false
-      - name: 실홈택스 녹화(비공개 저장소, ADR-097)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: LAF-labs/taxoff-recordings
-          ssh-key: ${{ secrets.RECORDINGS_DEPLOY_KEY }}
-          path: recordings
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -297,7 +272,6 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     env:
       SAX_TEST_SHARD: ${{ matrix.shard }}/6
-      SAX_RECORDINGS: ${{ github.workspace }}/recordings/hometax
       SAX_TEST_CONCURRENCY: '2'
     defaults:
       run:
@@ -306,13 +280,6 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          persist-credentials: false
-      - name: 실홈택스 녹화(비공개 저장소, ADR-097)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: LAF-labs/taxoff-recordings
-          ssh-key: ${{ secrets.RECORDINGS_DEPLOY_KEY }}
-          path: recordings
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:

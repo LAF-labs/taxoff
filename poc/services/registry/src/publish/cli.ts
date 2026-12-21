@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { parseTrustRoot } from '../main.ts';
 import type { Channel, RevokedKeys, TrustRoot } from '../verify.ts';
 import { CeremonyError } from '../ceremony/content.ts';
-import { assemble, httpRegistry, prepare, push, verifyPublished, type PublishFs, type RealPasses, type RegistryClient, type Work } from './pipeline.ts';
+import { assemble, httpRegistry, prepare, push, verifyPublished, type PublishFs, type RealPasses, type RecordingCheck, type RegistryClient, type ReplayGate, type Work } from './pipeline.ts';
 import { dryRun, rehearsalPackageSigner } from './rehearsal.ts';
 
 export interface PublishCliDeps {
@@ -16,6 +17,7 @@ export interface PublishCliDeps {
   secret(prompt: string): Promise<string>;
   env: NodeJS.ProcessEnv;
   realPass(): RealPasses;
+  replay: ReplayGate;
   settle?: { sleep?: (ms: number) => Promise<void>; settleMs?: number };
 }
 
@@ -31,6 +33,19 @@ export function readRealPasses(dir: string): RealPasses {
   }
   return { login, own };
 }
+
+const REPLAY_SCRIPT = path.resolve(import.meta.dirname, '../../../../scripts/replay-recordings.ts');
+
+/** 맥의 녹화 폴더(SAX_RECORDINGS, 없으면 ~/sax-publish/recordings/hometax)로 scripts/replay-recordings.ts를 돌린다(ADR-097). */
+export const scriptReplay = (env: NodeJS.ProcessEnv): ReplayGate => (o) =>
+  new Promise((resolve, reject) => {
+    const args = ['--conditions=development', REPLAY_SCRIPT, '--json', '--packages', o.packagesDir, ...(o.only ?? []).flatMap((id) => ['--only', id])];
+    execFile(process.execPath, args, { env, maxBuffer: 64 << 20 }, (e, stdout, stderr) => {
+      const code = e ? (e as { code?: unknown }).code : 0;
+      if (code !== 0 && code !== 1) return reject(new CeremonyError('publish.replay_failed', `녹화 재생을 돌리지 못했다: ${String(stderr).trim() || e?.message}`));
+      resolve(String(stdout).split('\n').filter(Boolean).map((l) => JSON.parse(l) as RecordingCheck));
+    });
+  });
 
 export const nodeFs: PublishFs = {
   read: (p) => fs.readFileSync(p),
@@ -80,6 +95,7 @@ const defaultDeps: PublishCliDeps = {
   secret: readHidden,
   env: process.env,
   realPass: () => readRealPasses(REAL_PASS_DIR),
+  replay: scriptReplay(process.env),
 };
 
 function parse(argv: readonly string[]): { flags: Map<string, string[]>; pos: string[] } {
@@ -160,13 +176,13 @@ export async function main(argv: readonly string[], deps: PublishCliDeps = defau
   switch (cmd) {
     case 'dry-run': {
       const t = trustOf();
-      await dryRun({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), realPass: deps.realPass(), out: deps.out });
+      await dryRun({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), realPass: deps.realPass(), replay: deps.replay, out: deps.out });
       return 0;
     }
     case 'prepare': {
       const t = trustOf();
       const r = rehearsalPackageSigner(t.trust);
-      await prepare({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), rehearsalSign: r.sign, rehearsalTrust: r.trust, realPass: deps.realPass(), out: deps.out });
+      await prepare({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), rehearsalSign: r.sign, rehearsalTrust: r.trust, realPass: deps.realPass(), replay: deps.replay, out: deps.out });
       return 0;
     }
     case 'assemble':

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { FIXTURE_PORTAL, LOGIN_END_STEP, loadPackage, APPROVAL_SUMMARIES, type LoadedPackage, type LoaderContext, type PackageFiles } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import { bundleOutcomes, loadPkg, signPackage, testKeys, type TestKeys } from './core-fixtures.ts';
@@ -37,13 +38,25 @@ export function certFixtureFiles(productId: string, origin: string): PackageFile
   return f;
 }
 
-const PLAYBOOKS = new URL('../packages/engine/playbooks/', import.meta.url);
-export const HOMETAX_CERT_IDS: readonly string[] = fs.readdirSync(PLAYBOOKS).filter((d) => d.startsWith('hometax.cert.') && loadPkg(d).manifest.kind === 'playbook').sort();
+/** 저장소의 패키지 폴더(packages/engine/playbooks). */
+export const PLAYBOOKS_DIR = path.resolve(import.meta.dirname, '../packages/engine/playbooks');
+const readJson = (f: string) => JSON.parse(fs.readFileSync(f, 'utf8')) as never;
 
-/** 녹화 재생용(ADR-097): 지금 만든 실제 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
-export function replayCertFiles(productId: string, origin: string): PackageFiles {
+/** <dir>/<id>/의 패키지 파일. */
+export function readPackage(dir: string, id: string): PackageFiles {
+  const at = (f: string) => readJson(path.join(dir, id, f));
+  return { manifest: at('manifest.json'), playbook: at('playbook.json'), selectors: at('selectors.json'), strings: at('strings.ko.json') };
+}
+
+/** 폴더 안 홈택스 증명 플레이북 id(조회 패키지 빼고). */
+export const certIdsIn = (dir: string): string[] =>
+  fs.readdirSync(dir).filter((d) => d.startsWith('hometax.cert.') && fs.existsSync(path.join(dir, d, 'manifest.json')) && readPackage(dir, d).manifest.kind === 'playbook').sort();
+
+
+/** 녹화 재생용(ADR-097): 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
+export function replayCertFiles(productId: string, origin: string, dir = PLAYBOOKS_DIR): PackageFiles {
   const host = new URL(origin).hostname;
-  const f = JSON.parse(JSON.stringify(loadPkg(productId)).replace(/https:\/\/(?:[a-z0-9-]+\.)*hometax\.go\.kr/g, origin).replaceAll('"hometax.', '"fixture.')) as PackageFiles;
+  const f = JSON.parse(JSON.stringify(readPackage(dir, productId)).replace(/https:\/\/(?:[a-z0-9-]+\.)*hometax\.go\.kr/g, origin).replaceAll('"hometax.', '"fixture.')) as PackageFiles;
   f.manifest.portal = FIXTURE_PORTAL;
   f.manifest.domains = [host];
   f.playbook.portal = FIXTURE_PORTAL;
@@ -58,19 +71,20 @@ export interface LoadedCertFixture {
   keys: TestKeys;
 }
 
-export function loadCertFixtures(origin: string, o: { keys?: TestKeys; mutate?: (f: PackageFiles) => void; replay?: boolean } = {}): LoadedCertFixture {
+export function loadCertFixtures(origin: string, o: { keys?: TestKeys; mutate?: (f: PackageFiles) => void; replay?: boolean; packagesDir?: string } = {}): LoadedCertFixture {
   const keys = o.keys ?? testKeys();
   const two = keys.pkg.slice(0, 2);
   const ctx = (installedLookups: ReadonlyMap<string, LoadedPackage>): LoaderContext => ({
     roots: keys.roots, revoked: new Set(), bundleAllowlist: BUNDLE_ALLOWLIST, bundles: bundleOutcomes(), installedLookups,
     storedVersion: null, installedDigest: null, hold: false, policyFresh: true, now: Date.now(), approvalSummaries: APPROVAL_SUMMARIES,
   });
-  const files = o.replay ? replayCertFiles : certFixtureFiles;
+  const dir = o.packagesDir ?? PLAYBOOKS_DIR;
+  const files = o.replay ? (id: string, at: string) => replayCertFiles(id, at, dir) : certFixtureFiles;
   const lr = loadPackage(signPackage(files(LOOKUP_PRODUCT_ID, origin), two), ctx(new Map()));
   if (!lr.ok) throw new Error(`fixture 조회 패키지: ${lr.code} ${JSON.stringify(lr.violations)}`);
   const lookups = new Map([[fixtureCertId(LOOKUP_PRODUCT_ID), lr.pkg]]);
   const docs = new Map<string, LoadedPackage>();
-  for (const id of o.replay ? HOMETAX_CERT_IDS : Object.values(CERT_PRODUCT_IDS)) {
+  for (const id of o.replay ? certIdsIn(dir) : Object.values(CERT_PRODUCT_IDS)) {
     const f = files(id, origin);
     o.mutate?.(f);
     const r = loadPackage(signPackage(f, two, [lr.pkg.manifestDigest]), ctx(lookups));
