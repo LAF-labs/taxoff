@@ -161,6 +161,7 @@ export interface PhoneIssuePorts {
   /** 폰이 고른 수정세금계산서(ADR-058 결정 8): 승인번호로 당초분을 찾아 사유와 값을 채운 수정 카드를 만든다. 당초분이 없으면 null. */
   createAmend?: (r: PhoneAmendRequest) => Promise<RunView | null>;
   createCert?: (code: CertCode, inputs: Record<string, string>) => RunView;
+  certOffered?: (code: CertCode) => boolean;
   prepare: (id: string) => Promise<unknown>;
   anyActive: () => boolean;
   retryCert?: (id: string) => Promise<unknown>;
@@ -428,7 +429,7 @@ export class PhoneIssue {
     const seen = await this.#o.cmds.get(body.cmdId);
     if (seen) return reject('duplicate', seen);
     const def = certDocByCode(body.playbookId);
-    if (!def || def.personalLogin) return reject('playbook_unavailable');
+    if (!def || def.personalLogin || this.#o.certOffered?.(def.code) === false) return reject('playbook_unavailable');
     const inputs = certPhoneInputs(def, body.inputs, kstToday(this.#now()));
     if (!inputs) return reject('input_invalid');
     if (this.#o.anyActive()) return reject('pc_busy');
