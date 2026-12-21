@@ -82,6 +82,7 @@ export class DocumentRepo {
 const DOC_FILE_LABEL: Record<string, string> = {
   national_tax_cert: '납세증명서',
   biz_registration_cert: '사업자등록증명',
+  biz_registration: '사업자등록증',
   vat_tax_base_cert: '부가가치세과세표준증명',
   financial_statements_cert: '표준재무제표증명',
   income_amount_cert: '소득금액증명',

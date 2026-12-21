@@ -52,7 +52,7 @@ const SUBMIT_COMMON = ['금융기관', '관공서', '조합/협회', '거래처'
 
 const MATCH: Readonly<Record<(typeof INSTANT_CERTS)[number]['code'], RegExp>> = {
   'H-30': /소득\s*금액\s*증명|소득\s*증명원?/,
-  'H-31': /납부\s*내역|납세\s*사실/,
+  'H-31': /^(?!.*지방세).*(납부\s*내역|납세\s*사실)/,
   'H-32': /폐업\s*(사실)?\s*증명/,
   'H-33': /휴업\s*(사실)?\s*증명/,
   'H-34': /수입\s*금액\s*증명/,

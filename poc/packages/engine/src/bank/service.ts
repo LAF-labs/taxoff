@@ -7,7 +7,7 @@ import {
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardInvoicePairs, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
-import { coveredTo, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
+import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
@@ -406,7 +406,7 @@ export class BankService {
       case 'db.query.bank.packRows':
         return this.packRows(this.profile(p.profileId), p.month);
       case 'db.query.bank.hometaxPlan':
-        return this.hometaxPlan(this.profile(p.profileId), p.firstUnlock === true);
+        return this.hometaxPlan(this.profile(p.profileId), p.firstUnlock === true, p.trigger === 'human', p.consent === true);
       case 'db.query.bank.reportAll':
         return this.reportAll(this.profile(p.profileId), p.month, p.months);
       case 'db.query.bank.reportLines':
@@ -821,9 +821,14 @@ export class BankService {
     return this.db.prepare('SELECT kind, range_from AS "from", range_to AS "to", finished_at AS finishedAt, code, trigger FROM hometax_syncs WHERE profile_id = ?').all(pid) as Array<SyncRecord & { trigger: string }>;
   }
 
-  /** 자동 받기를 지금 할지와 받을 구간(ADR-068 결정 6). firstUnlock = 앱을 켠 뒤 첫 잠금 풀기 */
-  private hometaxPlan(pid: string, firstUnlock: boolean): { due: boolean; steps: ReturnType<typeof syncPlan> } {
+  /**
+   * 자동 받기를 지금 할지와 받을 구간(ADR-068 결정 6). firstUnlock = 앱을 켠 뒤 첫 잠금 풀기.
+   * 리포트 자료(12개월)는 사장님이 리포트 화면에서 [홈택스 자료 받기]를 누른 뒤(consent)부터 받는다. 그 전에는 사람이 누른 받기(처음 설정의 거래처 가져오기)도 거래처 목록만 받는다.
+   */
+  private hometaxPlan(pid: string, firstUnlock: boolean, human: boolean, consent: boolean): { due: boolean; steps: ReturnType<typeof syncPlan> } {
     const recs = this.syncRecords(pid);
+    const agreed = consent || recs.some((r) => r.trigger !== 'run');
+    if (!agreed) return human ? { due: true, steps: [partnerStep(this.today())] } : { due: false, steps: [] };
     const scheduled = recs.filter((r) => r.trigger !== 'run');
     const due = syncDue(scheduled, Date.parse(this.at()), firstUnlock);
     return { due, steps: due ? syncPlan(recs, this.today()) : [] };

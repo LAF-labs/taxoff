@@ -29,7 +29,7 @@ export const DOC_META_SCHEMA = {
   properties: {
     extractor: { const: 'docmeta-v1' },
     kind: { enum: ['national_tax_cert', 'biz_registration_cert', 'localtax_cert', 'biz_registration', 'closure_cert', 'english_cert', 'ambiguous', 'unknown'] },
-    docType: { enum: ['national_tax_cert', 'biz_registration_cert', null] },
+    docType: { enum: ['national_tax_cert', 'biz_registration_cert', 'biz_registration', null] },
     issuedOn: field(ISO_DATE),
     validUntil: field(ISO_DATE),
     issuer: field('^[가-힣]{2,4}세무서장$'),
@@ -48,7 +48,7 @@ export const DOC_META_SCHEMA = {
       if: { properties: { docType: { type: 'null' } } },
       then: { properties: Object.fromEntries(['issuedOn', 'validUntil', 'issuer', 'docNo', 'subjectBizNo'].map((k) => [k, { properties: { value: { type: 'null' }, reason: { const: 'unsupported_doc' } } }])) },
     },
-    { if: { properties: { docType: { const: 'biz_registration_cert' } } }, then: { properties: { validUntil: { properties: { value: { type: 'null' }, reason: { const: 'not_applicable' } } } } } },
+    { if: { properties: { docType: { enum: ['biz_registration_cert', 'biz_registration'] } } }, then: { properties: { validUntil: { properties: { value: { type: 'null' }, reason: { const: 'not_applicable' } } } } } },
   ],
 } as const;
 

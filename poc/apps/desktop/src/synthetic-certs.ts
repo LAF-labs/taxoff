@@ -8,7 +8,7 @@ export interface SyntheticCert {
   id: string;
   kind: SyntheticKind;
   html: string;
-  expected: { docType: 'national_tax_cert' | 'biz_registration_cert' | null; issuedOn: string | null; validUntil: string | null; issuer: string | null; docNo: string | null; bizNo: string | null };
+  expected: { docType: 'national_tax_cert' | 'biz_registration_cert' | 'biz_registration' | null; issuedOn: string | null; validUntil: string | null; issuer: string | null; docNo: string | null; bizNo: string | null };
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -100,7 +100,7 @@ function bizRegHtml(o: { no: string; spaced: boolean; corp: (typeof CORPS)[numbe
 </body>`;
 }
 
-function negativeHtml(kind: 'localtax_cert' | 'biz_registration' | 'closure_cert', bizNo: string, issued: string): string {
+function otherHtml(kind: 'localtax_cert' | 'biz_registration' | 'closure_cert', bizNo: string, issued: string): string {
   if (kind === 'localtax_cert')
     return `${PAGE}<h1>지방세 납세증명서</h1><table><tr><th>납세자</th><td>라마상회</td></tr><tr><th>사업자등록번호</th><td>${formatBizNo(bizNo)}</td></tr>
 <tr><th>1. 증명서 유효기간</th><td>${fmtDate(addDays(issued, 30), 'ko')}</td></tr><tr><th>2. 유효기간을 정한 사유</th><td>「지방세징수법 시행령」 제7조</td></tr></table>
@@ -146,8 +146,9 @@ export function syntheticCerts(): SyntheticCert[] {
       expected: { docType: 'biz_registration_cert', issuedOn: issued, validUntil: null, issuer: `${office}세무서장`, docNo: no, bizNo },
     });
   }
-  for (const kind of ['localtax_cert', 'biz_registration', 'closure_cert'] as const) {
-    out.push({ id: `neg-${kind}`, kind, html: negativeHtml(kind, syntheticBizNo(90), '2026-10-20'), expected: { docType: null, issuedOn: null, validUntil: null, issuer: null, docNo: null, bizNo: null } });
+  out.push({ id: 'bizreg-0', kind: 'biz_registration', html: otherHtml('biz_registration', syntheticBizNo(91), '2026-10-20'), expected: { docType: 'biz_registration', issuedOn: '2026-10-20', validUntil: null, issuer: '가나세무서장', docNo: null, bizNo: syntheticBizNo(91) } });
+  for (const kind of ['localtax_cert', 'closure_cert'] as const) {
+    out.push({ id: `neg-${kind}`, kind, html: otherHtml(kind, syntheticBizNo(90), '2026-10-20'), expected: { docType: null, issuedOn: null, validUntil: null, issuer: null, docNo: null, bizNo: null } });
   }
   return out;
 }
