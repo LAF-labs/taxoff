@@ -2622,7 +2622,7 @@ const devices = createDevices({
 async function bankConnect() {
   await go('chat');
   try {
-    bankChat.start(await call('bankChat.start'));
+    bankChat.start(await call('bankChat.start'), true);
   } catch {
     toast('앱이 바빠서 받지 못했어요. 잠시 뒤 다시 눌러 주세요.');
   }

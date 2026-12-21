@@ -316,9 +316,13 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     say(row);
   }
 
-  function start(show) {
+  function start(show, ask = false) {
     const f = { bank: show.bank, connected: show.state !== 'connect' };
-    if (show.state === 'connect') return show.bank ? askNumber(f, null) : pickBank(f, show.banks ?? []);
+    if (show.state === 'connect' && show.bank) return askNumber(f, ask ? `${show.bank} 계좌번호를 알려 주세요.` : null);
+    if (show.state === 'connect') {
+      if (ask) say(h('div', { class: 'sx-app' }, h('p', {}, '어느 은행이에요?')));
+      return pickBank(f, show.banks ?? []);
+    }
     f.items = [];
     void fetchAll(f, show.accountId, true);
   }
