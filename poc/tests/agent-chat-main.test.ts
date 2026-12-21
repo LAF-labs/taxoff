@@ -22,6 +22,7 @@ import {
   type IssuedRow,
   type ReceivableRow,
 } from '../apps/desktop/src/agent-chat.ts';
+import type { AgainDraft } from '../apps/desktop/src/board.ts';
 
 const BOOK: AgentCounterparty[] = [
   { id: 'cpA', name: 'A상사', item: '컨설팅' },
@@ -34,7 +35,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -123,6 +124,7 @@ let local: unknown[][];
 let promised: ReceivableRow[] | null;
 let settingResult: SettingResult | void;
 let syncStart: ReportSyncStart;
+let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -156,6 +158,7 @@ function chat(): AgentChat {
     setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
+    again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
@@ -177,6 +180,7 @@ beforeEach(() => {
   cashMonths = [];
   local = [];
   promised = null;
+  againOf = {};
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -430,6 +434,28 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: null }), ['opened', [['browser', null, null]]]);
     assert.deepEqual(await run({ tool: 'open_site', site: 'gov24', query: null }), ['opened', [['browser', 'gov24', null]]]);
     assert.deepEqual(local, [['setting', 'phone_approve', 'on'], ['setting', 'doc_refresh', 'on', 'H-04'], ['setting', 'doc_refresh', 'off', 'H-04'], ...syncs.map(() => ['reportSync']), ['lock']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('지난달처럼(invoice_again)', () => {
+  it('지난달 값 그대로 카드를 만들고, 열린 카드·지난달 없음·이번 달 발급·사업자 정보 없음은 만들지 않는다', async () => {
+    const a = chat();
+    const run = async (counterpartyId: string) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '지난달처럼 끊어 줘', () => tools({ tool: 'invoice_again', counterpartyId }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => x.type)];
+    };
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' }, cpB: 'none', cpC: 'this_month' };
+    assert.deepEqual(await run('cpA'), ['card_shown', 'd', ['card']]);
+    assert.deepEqual(await run('cpA'), ['card_open', 'd', []]);
+    assert.deepEqual(await run('cpB'), ['no_last_month', null, []]);
+    assert.deepEqual(await run('cpC'), ['issued_this_month', null, []]);
+    assert.deepEqual(await run('cpX'), ['unknown_counterparty', null, []]);
+    drafts.setupGap = true;
+    assert.deepEqual(await run('cpB'), ['setup_missing', null, []]);
+    assert.deepEqual(drafts.creates, [['cpA', 1_000_000, 'separate', '컨설팅']]);
+    assert.deepEqual(local, [['again', 'cpA'], ['again', 'cpB'], ['again', 'cpC']]);
     assert.deepEqual(strays, []);
   });
 });

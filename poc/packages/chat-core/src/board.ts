@@ -1,4 +1,4 @@
-import { certDocByCode } from './cert-docs.ts';
+import { certDocByCode, type CertCode } from './cert-docs.ts';
 import { koDate } from './fill.ts';
 
 export const INBOX_KINDS = ['invoice', 'doc', 'recv', 'deposit', 'bank'] as const;
@@ -49,12 +49,21 @@ export interface BoardLinks {
   phone: boolean;
 }
 
+/** again은 지난달처럼 발급할 거래처, docs는 발급 30일 지난 증명서. more는 다 싣지 못한 줄이 있다는 뜻 */
+export interface BoardInbox {
+  ref: string;
+  kinds: InboxKind[];
+  again: string[];
+  docs: CertCode[];
+  more: boolean;
+}
+
 export interface ChatBoard {
   payroll: boolean | null;
   running: BoardRun[];
   runningMore: boolean;
   background: BackgroundJob[];
-  inbox: { ref: string; kinds: InboxKind[] } | 'empty' | null;
+  inbox: BoardInbox | 'empty' | null;
   links: BoardLinks;
   done: BoardDone[];
   doneMore: boolean;
@@ -63,6 +72,8 @@ export interface ChatBoard {
 export const BOARD_RUNNING_MAX = 6;
 export const BOARD_DONE_MAX = 3;
 export const BOARD_DEADLINES = 2;
+export const BOARD_AGAIN_MAX = 10;
+export const BOARD_DOCS_MAX = 5;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isState = (v: unknown): v is RunState => (RUN_STATES as readonly unknown[]).includes(v);
@@ -83,7 +94,9 @@ export function validBoard(b: unknown): b is ChatBoard {
   const bg = x.background;
   if (!Array.isArray(bg) || new Set(bg).size !== bg.length || bg.some((j) => !(BACKGROUND_JOBS as readonly unknown[]).includes(j))) return false;
   const inbox = x.inbox as Record<string, unknown> | 'empty' | null;
-  if (inbox !== null && inbox !== 'empty' && (!inbox || typeof inbox.ref !== 'string' || !/^r[1-9]\d{0,5}$/.test(inbox.ref) || !Array.isArray(inbox.kinds) || !inbox.kinds.length || new Set(inbox.kinds).size !== inbox.kinds.length || inbox.kinds.some((k) => !(INBOX_KINDS as readonly unknown[]).includes(k)))) return false;
+  const list = (v: unknown, max: number, ok: (e: unknown) => boolean) => Array.isArray(v) && v.length <= max && new Set(v).size === v.length && v.every(ok);
+  if (inbox !== null && inbox !== 'empty' && (!inbox || typeof inbox.ref !== 'string' || !/^r[1-9]\d{0,5}$/.test(inbox.ref) || !Array.isArray(inbox.kinds) || !inbox.kinds.length || !list(inbox.kinds, INBOX_KINDS.length, (k) => (INBOX_KINDS as readonly unknown[]).includes(k)))) return false;
+  if (inbox && inbox !== 'empty' && (!list(inbox.again, BOARD_AGAIN_MAX, isId) || !list(inbox.docs, BOARD_DOCS_MAX, (d) => typeof d === 'string' && !!certDocByCode(d)) || typeof inbox.more !== 'boolean')) return false;
   const links = x.links as Record<string, unknown> | null;
   if (!links || !isBoolOrNull(links.bank) || typeof links.issue !== 'boolean' || typeof links.phone !== 'boolean') return false;
   const done = x.done;

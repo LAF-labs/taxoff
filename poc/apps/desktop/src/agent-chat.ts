@@ -4,6 +4,7 @@ import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type G24Doc } from './shell-model.ts';
+import type { AgainDraft } from './board.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
@@ -26,10 +27,17 @@ export interface BoardFacts {
   running: BoardRun[];
   runningMore: boolean;
   background: BackgroundJob[];
-  inbox: Record<InboxKind, number> | null;
+  inbox: InboxFacts | null;
   links: BoardLinks;
   done: BoardDone[];
   doneMore: boolean;
+}
+/** count는 알림함 종류별 줄 수, again은 지난달처럼 발급할 거래처, docs는 발급 30일 지난 증명서, more는 again·docs에 다 싣지 못한 줄이 있다는 뜻 */
+export interface InboxFacts {
+  count: Record<InboxKind, number>;
+  again: string[];
+  docs: CertCode[];
+  more: boolean;
 }
 
 export type AgentPhase = 'thinking' | 'reading' | 'drafting';
@@ -174,6 +182,8 @@ export interface AgentChatPorts {
   reportSync?(): Promise<ReportSyncStart>;
   /** 이 턴의 답을 보인 뒤 이 PC를 잠근다 */
   lockAfterTurn?(): void;
+  /** 그 거래처에 지난달 발급한 세금계산서 값(알림함 발급 제안과 같다). 없으면 none, 이번 달에 이미 발급했으면 this_month */
+  again?(counterpartyId: string): Promise<AgainDraft | 'none' | 'this_month'>;
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   today(): string;
@@ -263,6 +273,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   cash_flow: 'reading',
   vat_summary: 'reading',
   invoice_draft: 'drafting',
+  invoice_again: 'drafting',
   draft_edit: 'drafting',
   draft_discard: 'drafting',
   invoice_amend: 'drafting',
@@ -359,11 +370,11 @@ export class AgentChat {
     const facts = await this.ports.board?.();
     if (!facts) return undefined;
     let inbox: ChatBoard['inbox'] = null;
-    const kinds = facts.inbox ? INBOX_KINDS.filter((k) => facts.inbox![k] > 0) : [];
+    const kinds = facts.inbox ? INBOX_KINDS.filter((k) => facts.inbox!.count[k] > 0) : [];
     if (facts.inbox && kinds.length) {
       const ref = this.ref('r');
-      s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox });
-      inbox = { ref, kinds };
+      s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox.count });
+      inbox = { ref, kinds, again: facts.inbox.again, docs: facts.inbox.docs, more: facts.inbox.more };
     } else if (facts.inbox) inbox = 'empty';
     return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
   }
@@ -568,6 +579,21 @@ export class AgentChat {
           ...(ex.date && ex.date !== this.ports.today() ? { writeDate: ex.date as string } : {}),
           ...(ex.line && ex.line !== 'bad' ? { quantity: ex.line.quantity, unitPrice: ex.line.unitPrice } : {}),
         });
+        if ('setup' in r) return out('setup_missing');
+        if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
+        created.push(r.runId);
+        return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
+      }
+      case 'invoice_again': {
+        const cp = cpOf(call.counterpartyId);
+        if (!cp) return out('unknown_counterparty');
+        if (!this.ports.again) return out('not_set_up');
+        if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        const open = this.ports.drafts.list().find((d) => d.counterpartyId === cp.id && OPEN_CARD.has(d.status));
+        if (open) return out('card_open', this.cardRef(s, open.runId));
+        const last = await this.ports.again(cp.id);
+        if (last === 'none' || last === 'this_month') return out(last === 'none' ? 'no_last_month' : 'issued_this_month');
+        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item);
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);

@@ -60,6 +60,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'cash_flow', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
   { name: 'vat_summary', parameters: obj({}) },
   { name: 'invoice_draft', parameters: obj({ ...INVOICE_DRAFT_ARGS, copies: { type: ['integer', 'null'], minimum: 2, maximum: INVOICE_COPIES_MAX } }) },
+  { name: 'invoice_again', parameters: obj({ counterparty: { type: 'string' } }) },
   { name: 'draft_edit', parameters: obj({ draft: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA }) },
   { name: 'draft_discard', parameters: obj({ draft: { type: 'string' } }) },
   { name: 'invoice_amend', parameters: obj({ invoice: NULLABLE_STRING, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, date_month_offset: DRAFT_EXTRA.date_month_offset, date_day: NULLABLE_STRING, counterparty: NULLABLE_STRING }) },
@@ -166,7 +167,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없고, 기억과 설정, 문서함은 PC 장부에 있다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop', 'report_sync', 'lock_now', 'open_site'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop', 'report_sync', 'lock_now', 'open_site', 'invoice_again'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */

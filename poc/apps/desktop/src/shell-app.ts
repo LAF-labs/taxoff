@@ -26,7 +26,7 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againDraft, againFor, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -611,7 +611,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
   let boardKnown = false;
-  let boardDocs: Array<{ kind?: string; name: string; issuedOn?: string | null }> = [];
+  let boardDocs: Array<{ id: string; kind?: string; name: string; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
   let seenLock: Promise<unknown> = Promise.resolve();
   const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
@@ -1730,6 +1730,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     lockAfterTurn: () => {
       lockAfter = true;
     },
+    again: async (counterpartyId) => againFor(await issuedInvoices(), kstToday(Date.now()).slice(0, 7), counterpartyId),
     promise: async (counterpartyId, on) => {
       const rows = await bank.promise(counterpartyId, on);
       pushBoard();
@@ -1747,7 +1748,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const payroll = businessId ? await host.rpc('db.query.payroll.enabled', { profileId: businessId }).then((r) => (typeof (r as { enabled?: unknown })?.enabled === 'boolean' ? (r as { enabled: boolean }).enabled : null), () => null) : null;
       return {
         payroll,
-        inbox: boardKnown ? { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') } : null,
+        inbox: boardKnown
+          ? {
+              count: { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') },
+              again: boardShown.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : [])),
+              docs: boardShown.flatMap(({ target: t }) => {
+                const code = t.to === 'doc' ? certDocOf(boardDocs.find((d) => d.id === t.id)?.name ?? '')?.code : undefined;
+                return code ? [code] : [];
+              }),
+            }
+          : null,
         bank: accounts,
         phone: pairedPhones() > 0,
         certsToday: boardDocs.flatMap((d) => {

@@ -62,6 +62,12 @@ export function lastMonthIssued(issued: IssuedInvoice[], month: string): IssuedI
   for (const x of issued) if (monthOf(x.date) === lastMonth && !thisMonth.has(x.cpId) && (!prev.has(x.cpId) || prev.get(x.cpId)!.date < x.date)) prev.set(x.cpId, x);
   return [...prev.values()].sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who));
 }
+/** 대화의 "지난달처럼": 이번 달에 그 거래처로 이미 발급했으면 this_month, 지난달 발급이 없으면 none */
+export function againFor(issued: IssuedInvoice[], month: string, cpId: string): AgainDraft | 'none' | 'this_month' {
+  if (issued.some((x) => x.cpId === cpId && monthOf(x.date) === month)) return 'this_month';
+  const last = lastMonthIssued(issued, month).find((x) => x.cpId === cpId);
+  return last ? againDraft(last) : 'none';
+}
 export interface BoardRun {
   id: string;
   status: string;

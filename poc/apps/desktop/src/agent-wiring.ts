@@ -2,7 +2,7 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { BACKGROUND_STOP, BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
@@ -64,6 +64,7 @@ interface AgentWiring {
   setting?: AgentChatPorts['setting'];
   reportSync?: AgentChatPorts['reportSync'];
   lockAfterTurn?: AgentChatPorts['lockAfterTurn'];
+  again?: AgentChatPorts['again'];
   promise?: AgentChatPorts['promise'];
   boardFacts?: () => Promise<MainBoardFacts>;
   background?: () => BackgroundJob[];
@@ -73,7 +74,8 @@ interface AgentWiring {
 
 export interface MainBoardFacts {
   payroll: boolean | null;
-  inbox: Record<InboxKind, number> | null;
+  /** again은 알림함 발급 제안의 거래처, docs는 발급 30일 지난 증명서 알림의 서류 */
+  inbox: { count: Record<InboxKind, number>; again: string[]; docs: CertCode[] } | null;
   bank: boolean | null;
   phone: boolean;
   certsToday: CertCode[];
@@ -193,11 +195,18 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     running: running.slice(-BOARD_RUNNING_MAX),
     runningMore: running.length > BOARD_RUNNING_MAX,
     background: w.background?.() ?? [],
-    inbox: facts.inbox,
+    inbox: facts.inbox && inboxOf(facts.inbox, known),
     links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
     done: done.slice(-BOARD_DONE_MAX),
     doneMore: done.length > BOARD_DONE_MAX,
   };
+}
+
+function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet<string>): NonNullable<BoardFacts['inbox']> {
+  const all = [...new Set(inbox.again)];
+  const again = all.filter((id) => known.has(id));
+  const docs = [...new Set(inbox.docs)];
+  return { count: inbox.count, again: again.slice(0, BOARD_AGAIN_MAX), docs: docs.slice(0, BOARD_DOCS_MAX), more: again.length < all.length || again.length > BOARD_AGAIN_MAX || docs.length > BOARD_DOCS_MAX };
 }
 
 export function draftCard(r: RunView): DraftCard {
@@ -287,6 +296,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.setting ? { setting: w.setting } : {}),
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
     ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
+    ...(w.again ? { again: w.again } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),

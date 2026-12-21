@@ -144,7 +144,7 @@ describe('agentPorts 상황판', () => {
         cashFlow: async () => null,
         vat: async () => { throw new Error('unused'); },
         outsideSales: async () => ({ rows: [], complete: true }),
-        boardFacts: async () => ({ payroll: true, inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 }, bank: null, phone: true, certsToday: ['H-30'] }),
+        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, certsToday: ['H-30'] }),
         now: () => Date.parse('2026-11-12T03:00:00Z'),
       });
     const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
@@ -158,7 +158,7 @@ describe('agentPorts 상황판', () => {
       ],
       runningMore: false,
       background: [],
-      inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 },
+      inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA'], docs: ['H-04'], more: true },
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
       doneMore: false,
@@ -197,7 +197,7 @@ describe('agentPorts 상황판', () => {
         invoices: async () => { throw new Error('unused'); },
         cashFlow: async () => null,
         vat: async () => { throw new Error('unused'); },
-        boardFacts: async () => ({ payroll: true, inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 }, bank: null, phone: true, certsToday: ['H-30'] }),
+        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, certsToday: ['H-30'] }),
         now: () => Date.parse('2026-11-12T03:00:00Z'),
       });
     const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
@@ -211,7 +211,7 @@ describe('agentPorts 상황판', () => {
       ],
       runningMore: false,
       background: [],
-      inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 },
+      inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA'], docs: ['H-04'], more: true },
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
       doneMore: false,

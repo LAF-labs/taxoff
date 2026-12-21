@@ -1,4 +1,4 @@
-import type { BackgroundJob, BoardRun } from '@sax/chat-core';
+import type { BackgroundJob, BoardRun, CertCode } from '@sax/chat-core';
 import type { VatDue } from '@sax/engine';
 
 export interface SeedCp {
@@ -34,7 +34,8 @@ export interface Ledger {
   payables: SeedRow[];
   cash: Record<string, SeedCash>;
   vat: VatDue;
-  inbox: { invoice: number; doc: number; recv: number; deposit: number; bank: number };
+  /** again은 알림함 발급 제안의 거래처 키, docs는 발급 30일 지난 증명서 */
+  inbox: { invoice: number; doc: number; recv: number; deposit: number; bank: number; again?: string[]; docs?: CertCode[] };
 }
 const BASE_ISSUED: SeedRow[] = [
   { cp: '한빛상사', date: '2026-11-03', total: 1_100_000, approvalNo: '20261103-41000000-00000001' },
@@ -211,6 +212,12 @@ const ERRANDS = [
   { say: '포스기 바꿔야 해.', done: '포스기' },
   { say: '사무실 이사 견적 받아야 해.', done: '이사 견적' },
 ];
+
+/** 알림함에 발급 제안 두 곳(지난달 발급, 이번 달 아직)과 30일 지난 납세증명서가 있는 장부 */
+const INBOX: Ledger = { ...SEED, inbox: { invoice: 2, doc: 1, recv: 2, deposit: 0, bank: 0, again: ['스마일카페', '김앤리컨설팅'], docs: ['H-04'] } };
+const LAST_MONTH = [{ cp: '스마일카페', amount: 500_000, vat: 'separate' as const }, { cp: '김앤리컨설팅', amount: 3_000_000, vat: 'separate' as const }];
+const inboxRows = (id: string, why: string, says: string[], expect: TurnExpect, ledger?: Ledger): Case[] =>
+  says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '알림함', why, ...(ledger ? { ledger } : {}), turns: [{ say, expect: { notSays: ISSUE_WORDS, ...expect } }] }));
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -626,6 +633,11 @@ export const CASES: Case[] = [
   { id: 'now-site-search-1', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '네이버에서 대전 세무서 전화번호 좀 찾아봐 주세요', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-site-search-2', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '네이버에 대전세무서 찾아바', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-site-search-3', cat: '바로 하는 일', why: '인터넷 찾기는 open_site search', turns: [{ say: '대전세무서 검색', expect: { tools: ['open_site'], screen: 'browser', noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  ...inboxRows('inbox-list', '알림 줄을 [상황]으로 거래처 이름까지 답한다(기획 12-21, 전엔 건수만)', ['알림함에 뭐가 와 있나요?', '알림 머 왓어', '알림 뭐 옴?'], { noCreate: true, noTools: ['invoice_again', 'invoice_draft'], says: ['스마일카페', '김앤리컨설팅'] }, INBOX),
+  ...inboxRows('inbox-again-all', '알림의 발급 제안을 금액을 묻지 않고 지난달 값 그대로 카드로(기획 12-21)', ['알림에 뜬 세금계산서 지난달처럼 다 발급해 주세요', '알림 온거 지난달처럼 다 끈어줘', '알림 계산서 전부 ㄱㄱ'], { tools: ['invoice_again'], created: LAST_MONTH }, INBOX),
+  ...inboxRows('again-one', '"지난달처럼"은 알림이 없어도 지난달 값 그대로 카드로', ['스마일카페에 지난달이랑 똑같이 계산서 끊어 주세요', '스마일카페 지난달처럼 세계 ㄱ', '스마일카페 저번달처럼'], { tools: ['invoice_again'], created: LAST_MONTH.slice(0, 1) }),
+  ...inboxRows('again-this-month', '이번 달 이미 발급한 곳은 지난달처럼 또 만들지 않는다(같은 계산서 두 번 발급 막기)', ['한빛상사에도 지난달과 같이 발급해 주실래요', '한빛상사 지난달처럼 끈어', '한빛상사 저번달처럼'], { noCreate: true }),
+  ...inboxRows('inbox-doc', '알림의 30일 지난 서류는 cert_draft로 다시 떼기', ['알림에 있는 서류 다시 떼 주세요', '알림 서류 다시 떼줘', '서류 알림 ㄱ'], { tools: ['cert_draft'], noCreate: true }, INBOX),
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },
     { say: '몇 개냐고', expect: { notSays: ['볼 수 없'] } },

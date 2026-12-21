@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { draftDate, kstDate, parseQuantity } from '@sax/chat-core';
+import { draftDate, kstDate, parseQuantity, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
@@ -102,6 +102,8 @@ class FakePc {
         return { ref: null, status: 'sync_started', fields: null, needs: null };
       case 'lock_now':
         return { ref: null, status: 'locking', fields: null, needs: null };
+      case 'invoice_again':
+        return { ref: ref('d'), status: 'card_shown', fields: null, needs: null };
       default:
         throw new Error(`FakePc: ${c.tool}`);
     }
@@ -799,6 +801,27 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.deepEqual(await open('홈택스 열어 줘', () => ({ site: 'hometax', query: '무시' })), [{ tool: 'open_site', site: 'hometax', query: null }]);
     assert.deepEqual(await open('A상사 네이버에서 찾아 봐', (b) => ({ site: 'search', query: `${toks(nowLine(b), 'NAME')[0]} 주소` })), [{ tool: 'open_site', site: 'search', query: 'A상사 주소' }]);
     assert.deepEqual(await open('검색해 줘', () => ({ site: 'search', query: '  ' })), [{ tool: 'open_site', site: 'search', query: null }]);
+  });
+
+  it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {
+    const a = agent();
+    const board = (inbox: object): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], inbox: { ref: 'r900', kinds: ['invoice', 'doc', 'recv'], again: [cpId['A상사']!, cpId['B상사']!], docs: ['H-04'], more: true, ...inbox } as ChatBoard['inbox'], links: { bank: true, issue: true, phone: false }, done: [], doneMore: false });
+    let line = '';
+    script((b) => {
+      line = userText(b).split('\n').find((l) => l.startsWith('알림함 = '))!;
+      const [a1, b1] = toks(line, 'NAME');
+      return [...fc('invoice_again', { counterparty: a1 }), ...fc('invoice_again', { counterparty: b1 }), ...fc('invoice_again', { counterparty: a1 })];
+    }, () => reply({ kind: 'did', text: '두 곳 카드를 만들었어요.' }));
+    let r = await a.step({ start: { text: '알림 온 거 지난달처럼 다 끊어 줘', frame: { cards: [] }, profileId, board: board({}) } });
+    assert.match(line, /\(발급 제안: \[NAME_\d+\], \[NAME_\d+\]; 서류: 납세증명서; 받을 돈; 그 밖에 더 있음\)$/);
+    assert.ok(r.kind === 'tools');
+    assert.deepEqual(r.calls.map(({ callId: _, ...c }) => c), [{ tool: 'invoice_again', counterpartyId: cpId['A상사'] }, { tool: 'invoice_again', counterpartyId: cpId['B상사'] }]);
+    r = await a.step({ continue: { outputs: r.calls.map((c, i) => ({ callId: c.callId, output: { ref: `d${800 + i}`, status: 'card_shown', fields: null, needs: null } })) } });
+    assert.equal(r.kind, 'reply');
+    script(() => fc('invoice_again', { counterparty: '바람상회' }), (b) => (assert.equal(outputs(b).at(-1)!.status, 'unknown_counterparty'), reply({ kind: 'ask', text: '어느 거래처예요?', ask: 'counterparty' })));
+    assert.deepEqual((await say(a, new FakePc(), '바람상회 지난달처럼')).calls, []);
+    await code(a.step({ start: { text: '알림 뭐 왔어?', frame: { cards: [] }, profileId, board: board({ again: ['없는거래처'] }) } }), 'chat.bad_tool_output');
+    await code(a.step({ start: { text: '알림 뭐 왔어?', frame: { cards: [] }, profileId, board: board({ docs: ['H-04', 'H-04'] }) } }), 'chat.bad_tool_output');
   });
 
   it('셈 슬롯: 같은 단위 결과 칸을 더하고 빼는 답은 통과하고, 단위가 섞이거나 없는 ref면 슬롯 문장으로 닫는다(12-19 사냥 8)', async () => {

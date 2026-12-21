@@ -11,6 +11,7 @@ import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/mo
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
+import { againFor } from '../../apps/desktop/src/board.ts';
 import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -289,11 +290,12 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
-        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
       },
       stopTasks: async () => 'task_finishing',
       reportSync: async () => 'started',
       lockAfterTurn: () => undefined,
+      again: async (counterpartyId) => againFor(L.sales.map((r) => ({ cpId: env.cpIds.get(r.cp)!, who: r.cp, date: r.date, total: r.total, supply: row(r).supply, item: seedCp(r.cp).item })), today().slice(0, 7), counterpartyId),
       today,
       onProgress: () => undefined,
     });
