@@ -49,17 +49,25 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
  * 비밀 종류(ADR-026 결정 6 `secretKind`). 보안카드는 지원하지 않는다(대표 결정 2026-11-19).
  * 옛 판이 금고에 남긴 보안카드 값은 기동 때 한 번 지운다(keychain/human.ts purgeRetiredCard).
  */
-export const SECRET_KINDS = ['cert_password', 'portal_password'] as const;
+export const SECRET_KINDS = ['cert_password', 'portal_password', 'bank_account_password', 'bank_login_password'] as const;
 export type SecretKind = (typeof SECRET_KINDS)[number];
 
-export const STORABLE_KINDS = ['portal_password', 'cert_password'] as const satisfies readonly SecretKind[];
+export const STORABLE_KINDS = ['portal_password', 'cert_password', 'bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
+
+/**
+ * 은행 누리집 비밀번호(ADR-095 결정 5). 계좌 비밀번호는 계좌마다, 인터넷뱅킹 비밀번호는 은행마다 하나다.
+ * 처음엔 1회용 입력 창으로 받고, 은행이 받아들이면(typist.authOk) 기억한다. 틀리면(typist.authFailed) 지운다: 은행은 몇 번 틀리면 잠근다.
+ */
+export const BANK_KINDS = ['bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
+export type BankKind = (typeof BANK_KINDS)[number];
+export const isBankKind = (k: unknown): k is BankKind => typeof k === 'string' && (BANK_KINDS as readonly string[]).includes(k);
 
 /**
  * 타이피스트가 넣는 종류(D05 §2 표·§4, ADR-020 결정 2, ADR-025 결정 10). 공동·금융인증서 비밀번호는 사용자가 전용 Chrome의
  * 포털 칸(가상키패드)에 직접 넣는다(`human:secret`, 비밀 창 (b)). 금고는 정책·허용 호스트와 상관없이 타이피스트 입력과
  * 1회용 입력 창(secretInput oneshot)에서 이 밖의 종류를 받지 않는다.
  */
-export const TYPIST_KINDS = ['portal_password'] as const satisfies readonly SecretKind[];
+export const TYPIST_KINDS = ['portal_password', 'bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
 export type TypistKind = (typeof TYPIST_KINDS)[number];
 export const isTypistKind = (k: unknown): k is TypistKind => typeof k === 'string' && (TYPIST_KINDS as readonly string[]).includes(k);
 export type StorableKind = (typeof STORABLE_KINDS)[number];
@@ -73,6 +81,19 @@ export type StorableKind = (typeof STORABLE_KINDS)[number];
 export const PROFILE_SCOPES = ['business', 'personal'] as const;
 export type ProfileScope = (typeof PROFILE_SCOPES)[number];
 export const isProfileScope = (s: unknown): s is ProfileScope => typeof s === 'string' && (PROFILE_SCOPES as readonly string[]).includes(s);
+
+/**
+ * 비밀 칸 범위. 은행 종류는 프로필 뒤에 금융기관 코드(-b0020)를, 계좌 비밀번호는 계좌 번호 해시 16자리(엔진이 만든다)를 더 붙인다.
+ * 예: business-b0020(우리 인터넷뱅킹), business-b0020-0123456789abcdef(우리 계좌 하나).
+ */
+export type SlotScope = ProfileScope | `${ProfileScope}-b${string}`;
+const BANK_SCOPE_RE: Record<BankKind, RegExp> = {
+  bank_login_password: /^(?:business|personal)-b[0-9]{4}$/,
+  bank_account_password: /^(?:business|personal)-b[0-9]{4}-[0-9a-f]{16}$/,
+};
+export const isSlotScope = (kind: unknown, s: unknown): s is SlotScope => (isBankKind(kind) ? typeof s === 'string' && BANK_SCOPE_RE[kind].test(s) : isProfileScope(s));
+/** 범위의 프로필 부분(은행 범위면 앞 조각) */
+export const profileOf = (s: SlotScope): ProfileScope => s.split('-')[0] as ProfileScope;
 
 /**
  * 포털 자격 칸. 금고에 두는 것은 비밀번호뿐이다(D05 §2·§4, ADR-035). 타이피스트는 type=password 칸에만 넣는다.
@@ -95,7 +116,7 @@ export type OneShotBind = {
   mode?: 'oneshot';
   runId: string;
   kind: SecretKind;
-  scope: ProfileScope;
+  scope: SlotScope;
 };
 
 /**
@@ -105,7 +126,7 @@ export type OneShotBind = {
 export type StoreBind = {
   mode: 'store';
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
   notice: { version: string };
 };
 
@@ -152,7 +173,7 @@ export type CodefSealResult =
 export interface SecretProvideParams {
   bytes: Uint8Array;
   kind?: SecretKind;
-  scope?: ProfileScope;
+  scope?: SlotScope;
 }
 
 /**
@@ -176,7 +197,7 @@ export interface SecretStoreResult {
 /** 저장된 비밀의 손잡이(종류·범위만, 값 없음). */
 export interface SecretHandle {
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
 }
 
 /**
@@ -193,7 +214,7 @@ export type KeyTier = 'keychain-dev' | 'memory';
 export interface ConsentRecord {
   v: 1;
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
   items: number;
   tier: KeyTier;
   noticeVersion: string;
@@ -204,7 +225,7 @@ export interface ConsentRecord {
 /** secret.list 항목(control). 값·칸 번호 없음. */
 export interface StoredSecretInfo {
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
   items: number;
   tier: KeyTier;
   suspect: boolean;
@@ -312,7 +333,7 @@ export interface FillRequest {
 export interface AuthFailedParams {
   runId: string;
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
 }
 
 /**
