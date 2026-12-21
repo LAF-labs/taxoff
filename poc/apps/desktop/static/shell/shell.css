@@ -147,7 +147,8 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 /* 레일: 선 없는 세로 줄. 아이콘 + 짧은 이름(길 찾기), 고른 것은 채움, 알림은 점 하나(개수는 aria-label). 항목 52×52. */
 /* 레일(v2.0, Muse 기준 여백): 폭 76, 묶음은 세로 가운데(위·아래 빈칸 i), 설정은 맨 아래. 선택·hover 바탕은 칸 전체가 아니라 아이콘 뒤 알약(44×32)만.
    항목 = 알약 32 + 4 + 이름 14, 위아래 4 → 58, 간격 10 → 한 칸 68(Muse는 이름 없이 56). 아이콘 22. */
-#rail { gap: 10px; padding: 12px 0 14px; overflow-y: auto; scrollbar-width: none; }
+/* 레일과 내용 사이 머리카락 세로선(12-21, 뮤즈처럼) */
+#rail { gap: 10px; padding: 12px 0 14px; overflow-y: auto; scrollbar-width: none; border-right: 1px solid var(--line); }
 #rail > button { flex: none; }
 @media (max-height: 620px) { #rail { gap: 2px; } }
 #rail > i { flex: 1; }
@@ -653,6 +654,20 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .empty-title { font-size: 14px; line-height: 22px; font-weight: 600; color: var(--ink-2); }
 .empty-sub { max-width: 360px; font-size: 13px; line-height: 20px; color: var(--ink-3); }
 .empty-act { margin-top: var(--space-2); }
+/* 거래처 추가(12-21): [등록증으로 채우기]는 글자만 있으면 단추인 줄 몰라서 채운 보조 단추로, 첫 칸과 한 숨 띄운다 */
+.cp-cert-row { margin-bottom: 8px; }
+.sx-card .cp-cert-row.sx-actions { justify-content: flex-start; }
+/* 폼 끝 단추 줄(12-21): 카드·모달처럼 오른쪽에 붙인다(디자인 시스템 단추 줄 규칙) */
+.cp-form > .sx-actions:last-child { justify-content: flex-end; }
+/* 내 사업장 수정(12-21): 제목은 발급 화면처럼 카드 위 라벨로, 칸은 카드 너비를 꽉 채운다 */
+.biz-edit > .cp-form { margin: 0; }
+.rail-screen .biz-edit .cp-form, .rail-screen .biz-edit .cp-field { max-width: none; }
+/* 화면 전체가 빈 상태(12-21): 서류·활동 기록·거래처처럼 목록 자리에 서는 빈 안내는 머리 줄 높이와 상관없이 화면 정가운데에. 머리 줄 버튼은 그대로 눌린다 */
+.pg-col:has(> .empty) { position: relative; }
+.pg-col > .empty { position: absolute; inset: 0; align-content: center; padding: 0; pointer-events: none; }
+.pg-col > .empty > * { pointer-events: auto; }
+/* 메뉴를 여는 단추의 꺾쇠(12-21): 크기가 없어 안 보이면서 사이 간격만 남아 글자가 한쪽으로 쏠렸다 */
+button[aria-haspopup='menu'] > svg { flex: none; width: 10px; height: 10px; }
 /* 키보드로 온 표의 줄: 포커스 링(마우스 hover와 같은 면 + 2px 링). */
 .list tbody tr:focus { outline: none; }
 .list tbody tr:focus-visible td { background: var(--surface-tint); }
@@ -688,10 +703,15 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-nav-g + .set-nav-g { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .set-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
 .set-list { padding: 4px 20px; gap: 0; }
-.set-list > .set-hd { min-height: 44px; margin-bottom: -4px; }
 .set-hd .sx-card-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .set-item { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 14px; }
-.set-body > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
+/* 설정 묶음(12-21, 폰 앱 Group과 같은 꼴): 묶음 이름은 카드 밖 위에 작은 라벨로, 그 아래 카드에 내용 줄. 이름과 내용이 한 면에 섞여 구분이 안 되던 것을 나눈다 */
+.set-group { display: grid; gap: 8px; min-width: 0; }
+.set-group > .set-hd { min-height: 24px; margin: 0; padding: 0 20px; }
+.set-group > .set-hd .sx-card-title { color: var(--ink-3); }
+.set-group > .set-hd .sx-actions { margin: 0; }
+.set-group > .set-hd > .sx-btn-quiet { height: 28px; margin: -2px -6px -2px 0; }
+.set-body > .sx-card:not(.set-list):not(.dev-group), .set-group > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
 .set-item + .set-item { border-top: 1px solid var(--line); }
 .set-k { flex: 1; min-width: 0; }
 .set-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1072,8 +1092,6 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 
 /* 설정 > 기기 연결: 계정 기기 목록·새 PC 연결 요청(shell-devices.js). 줄은 발급 인증 줄(auth-row)과 같은 모양, 줄 사이는 안쪽 선 */
 .dev-group { padding: 4px 20px; gap: 0; }
-.dev-group > .set-hd { min-height: 44px; }
-.dev-group > .set-hd .sx-actions { margin: 0; }
 .dev-group > p { margin: 0; padding: 0 0 14px; }
 .dev-rows { display: grid; }
 .dev-rows > * + * { border-top: 1px solid var(--line); }
@@ -1169,65 +1187,7 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .pair-modal.is-qr .pair-m-hd { justify-items: start; }
 @media (max-width: 480px) { .sas-box { width: 40px; height: 50px; font-size: 22px; line-height: 50px; } .sas-boxes { gap: 6px; } }
 
-/* 계좌 연결(설정, shell-bank-auto.js): 한 카드에 한 단계. 머리 15/600 + 작은 글, 고르는 것은 큰 칸, 안내는 맨 아래 작은 글 */
-.ba-card { padding: 22px 24px; gap: 16px; border-radius: var(--radius-xl); }
-.ba-hd { display: grid; gap: 4px; }
-.ba-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
-.ba-sub { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-2); }
-.ba-foot { margin: 0; font-size: 12px; line-height: 18px; color: var(--ink-3); }
-.ba-sec { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-3); margin-bottom: -6px; }
-.ba-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.ba-points li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
-.ba-points svg { width: 14px; height: 14px; margin-top: 3px; color: var(--accent); }
-.ba-checks { display: grid; gap: 2px; padding: 6px; border-radius: var(--radius-lg); background: var(--canvas); }
-.ba-check { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border-radius: var(--radius-md); cursor: pointer; }
-.ba-check:hover { background: var(--surface-tint); }
-.ba-check input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--ink); }
-.ba-check > span { display: grid; gap: 2px; }
-.ba-check b { font-size: 14px; line-height: 22px; font-weight: 500; }
-.ba-check em { font-style: normal; margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
-.ba-check small { font-size: 12px; line-height: 18px; color: var(--ink-3); }
-.ba-check.is-all { padding-bottom: 12px; margin-bottom: 4px; border-radius: var(--radius-md) var(--radius-md) 0 0; box-shadow: 0 1px 0 var(--line); }
-.ba-check.is-all > span { font-size: 14px; line-height: 22px; font-weight: 600; }
-.ba-banks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ba-bank { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px; border: 0; border-radius: var(--radius-lg); background: var(--canvas); color: var(--ink); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; transition: background-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
-.ba-bank:hover { background: var(--surface-sunken); }
-.ba-bank.is-on { box-shadow: inset 0 0 0 1.5px var(--ink); background: var(--canvas); }
-.ba-bank > span:nth-child(2) { flex: 1; }
-.ba-bank svg { width: 14px; height: 14px; color: var(--ink); }
-.ba-av { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--canvas); color: var(--ink-2); font-size: 13px; font-weight: 600; }
-.ba-cert { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--canvas); font-size: 13px; line-height: 20px; color: var(--ink-2); }
-.ba-cert svg { width: 16px; height: 16px; flex: none; color: var(--ink-3); }
-.ba-cert-main { display: grid; gap: 1px; }
-.ba-cert-main b { font-size: 14px; line-height: 22px; font-weight: 600; color: var(--ink); }
-.ba-cert-main small, .ba-conn-main small { font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: pre; }
-.ba-input { height: 48px; font-size: 16px; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; max-width: 320px; }
-.ba-code { letter-spacing: 0.3em; max-width: 220px; }
-.ba-now { display: flex; align-items: center; gap: 14px; }
-.ba-now p { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
-.ba-dots { --dot-on: var(--ink-3); --dot-off: var(--line-strong); height: 36px; padding: 0 12px; background: var(--canvas); }
-.ba-steps { list-style: none; margin: 0; padding: 14px 16px; display: grid; gap: 10px; border-radius: var(--radius-lg); background: var(--canvas); }
-.ba-steps li { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 20px; color: var(--ink-3); }
-.ba-steps li.is-done { color: var(--ink-2); }
-.ba-steps li.is-now { color: var(--ink); font-weight: 600; }
-.ba-step-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-tint); font-size: 12px; font-weight: 600; color: var(--ink-3); }
-.ba-steps li.is-done .ba-step-dot { background: var(--ink-2); color: var(--on-ink); }
-.ba-steps li.is-now .ba-step-dot { background: var(--accent); color: var(--on-accent); }
-.ba-step-dot svg { width: 12px; height: 12px; }
-.ba-accts .sx-opt { padding: 12px 14px; }
-.ba-acct { display: flex; justify-content: space-between; gap: 12px; }
-.ba-bal { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
-.ba-conn { display: flex; align-items: center; gap: 12px; }
-.ba-conn .ba-av { width: 40px; height: 40px; font-size: 15px; background: var(--surface-tint); }
-.ba-conn .ba-av svg { width: 20px; height: 20px; }
-.ba-conn-main { flex: 1; display: grid; gap: 2px; min-width: 0; }
-.ba-conn-main b { font-size: 15px; line-height: 22px; font-weight: 600; }
 .bank-acct .sx-id { font-family: inherit; }
-.ba-more summary { cursor: pointer; font-size: 12px; line-height: 16px; color: var(--ink-3); list-style: none; }
-.ba-more summary::-webkit-details-marker { display: none; }
-.ba-more summary::after { content: ' 보기'; }
-.ba-more[open] summary::after { content: ' 접기'; }
-.ba-more ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
 .bank-open .bank-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .bank-open .bank-pick .sx-reply { min-height: 36px; padding: 6px 12px 6px 14px; gap: 6px; border-radius: var(--radius-full); }
 /* 받을 돈 v4(대표 11-20 "카드 안에 카드 안에 카드는 안 돼"). 나눔 규칙은 하나: 구역은 머리카락 선으로만 나눈다.
@@ -1298,21 +1258,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-txn > .sx-actions, .bank-txn > .bank-none { padding-left: 0; }
 .bank-txn > .cp-form { margin-left: 0; }
 /* 하위 화면(계좌 관리, 올린 파일) */
-/* 받을 돈 안 계좌 연결(12-21): 제목 줄 오른쪽 X로 닫는다. 바깥 면은 두지 않고(11-20) 아래 화면과는 머리카락 선으로 나눈다 */
-.bank-connect { flex: none; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
-.bank-connect > .set-body { max-width: none; width: 100%; gap: 12px; }
-.bank-connect > .set-body > .ba-card.sx-card { padding: 4px 0 0; }
-.ba-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
-.ba-top .panel-x { margin-right: -6px; }
-/* 단추 줄: 주요·보조는 같은 크기 알약. 카드 면을 걷어 냈으니 보조와 꺼진 주요는 surface-tint로 모양을 늘 보인다. 조용한 글자 단추는 왼쪽 끝 */
-.ba-card .sx-actions { gap: 8px; padding-top: 4px; }
-.ba-card .sx-actions .sx-btn { height: 40px; padding: 0 18px; font-size: 14px; }
-.ba-card.sx-card .sx-actions .sx-btn:not(.sx-btn-primary, .sx-btn-approve, .sx-btn-quiet), .ba-card.sx-card .sx-actions .sx-btn:disabled { background: var(--surface-tint); }
-.ba-card.sx-card .sx-actions .sx-btn:not(.sx-btn-primary, .sx-btn-approve, .sx-btn-quiet):not(:disabled):hover { background: var(--surface-sunken); }
-.ba-card .sx-actions .sx-btn-quiet { order: -1; margin-right: auto; margin-left: -10px; padding: 0 10px; }
-/* 달력 안에서도 계속 아래로 내려 볼 수 있게: 연결 면이 열린 동안은 화면 전체가 스크롤된다 */
-.pg-screen.is-connecting { overflow-y: auto; }
-.pg-screen.is-connecting .pg-col, .pg-screen.is-connecting .pg-split { flex: none; }
 /* 펼친 건 v5: 표와 같은 칸에 맞춘 하위 줄(입금, 붙일 입금, 기록) + 한 줄 할 일. 따로 상자를 그리지 않는다 */
 .bank-table .bank-open { display: grid; margin: 0; padding: 0 0 6px; border-radius: 0; background: var(--surface-tint); border-bottom: 1px solid var(--line); animation: none; }
 .bank-sub-text { font-size: 12px; line-height: 16px; color: var(--ink-2); }
@@ -1327,13 +1272,6 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-sub-acts { padding: 8px 8px 6px; }
 .bank-sub-form { padding: 8px 8px 10px; }
 /* 계좌 연결 흐름도 상자를 겹치지 않는다(대표 11-20): 바깥 카드 면을 걷고, 고르는 칸만 면 하나 */
-.ba-card { background: transparent; padding: 4px 0 0; border-radius: 0; }
-.ba-card .ba-checks, .ba-card .ba-bank, .ba-card .ba-cert, .ba-card .ba-steps, .ba-card .sx-opt, .ba-card .ba-dots { background: var(--surface-tint); }
-.ba-card .ba-bank:hover, .ba-card .sx-opt:hover { background: var(--surface-sunken); }
-.ba-card .ba-bank.is-on { background: var(--surface-tint); }
-.ba-card .ba-check:hover { background: var(--surface-sunken); }
-.ba-card .ba-step-dot { background: var(--canvas); }
-.ba-card .sx-btn-quiet:hover { background: var(--surface-tint); }
 
 /* 받을 돈 v6(대표 11-20, 디자인 캔버스 2안·3안): [달력] [목록] 두 보기.
    목록 = 그랜터 "아직 정산 안 된 계산서" 목록 + 볼타 "건과 입금" 카드. 달력 = 그랜터 정산 달력 + 숫자 넷.
@@ -1904,3 +1842,60 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .doc-crow > .pg-row { flex: 1; min-width: 0; }
 .doc-crow > .pg-row:hover, .doc-crow > .pg-row.is-on { background: transparent; }
 .doc-crow > .sx-btn { flex: none; height: 32px; padding: 0 12px; font-size: 13px; }
+
+.pg-acts .bank-refresh { align-self: center; height: 32px; padding: 0 10px; gap: 6px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pg-acts .bank-refresh svg, .pg-acts .bank-refresh .pair-spin { width: 16px; height: 16px; }
+
+.bk-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
+.bk-chips .sx-btn { height: 44px; padding: 0 18px; font-size: 15px; background: var(--surface-tint); }
+.bk-number { display: grid; gap: 18px; width: 420px; padding: 20px; border-radius: 20px; }
+.bk-field { display: grid; gap: 6px; }
+.bk-field > span { font-size: 13px; color: var(--ink-2); }
+.bk-field .sx-field-input { height: 52px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bk-number .sx-btn { height: 48px; border-radius: 14px; font-size: 16px; font-weight: 600; }
+.bk-lock, .bk-done { display: flex; flex-direction: row; align-items: center; gap: 12px; width: 400px; padding: 14px 16px; border-radius: 18px; }
+.bk-done { width: 420px; padding: 16px 20px; }
+.bk-lock-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--canvas); color: var(--ink-2); }
+.bk-lock-tx { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.bk-lock-t { font-size: 15px; font-weight: 600; }
+.bk-lock-s { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.bk-lock-right .sx-btn, .bk-done .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
+.bk-lock-right .pair-spin { width: 16px; height: 16px; }
+.bk-lock-done { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-3); }
+.bk-lock-done svg { width: 16px; height: 16px; }
+.bk-progress { width: 420px; padding: 20px; border-radius: 20px; }
+.bk-steps { display: grid; }
+.bk-step { display: flex; align-items: center; gap: 12px; height: 40px; font-size: 15px; }
+.bk-step.is-now { font-weight: 600; }
+.bk-step.is-todo { color: var(--ink-3); }
+.bk-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.bk-mark svg { width: 14px; height: 14px; }
+.bk-mark .pair-spin { width: 18px; height: 18px; }
+.is-done > .bk-mark { background: var(--ink); color: var(--on-ink); }
+.is-todo > .bk-mark { box-shadow: inset 0 0 0 2px var(--surface-sunken); }
+
+.sx-modal.bk-sheet { display: flex; flex-direction: column; gap: 22px; max-width: 440px; padding: 28px; border-radius: 26px; }
+.bk-sheet-hd { position: relative; display: grid; justify-items: center; gap: 10px; }
+.bk-sheet-hd .panel-x { position: absolute; top: -8px; right: -8px; }
+.bk-sheet-tile { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: var(--surface-tint); color: var(--ink-2); }
+.bk-sheet-tile svg { width: 26px; height: 26px; }
+.bk-sheet-title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
+.bk-sheet-sub { font-size: 15px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bk-pad { display: block; height: 290px; }
+.bk-pad .sx-field-input { height: 100%; opacity: 0; }
+.bk-sheet .is-wait { display: grid; place-items: center; }
+.bk-sheet-err { margin: -10px 0 0; text-align: center; font-size: 14px; color: var(--attention); }
+.bk-sheet-acts { display: grid; gap: 10px; }
+.bk-sheet-acts.is-two { grid-template-columns: 1fr 1fr; }
+.bk-sheet-acts .sx-btn { height: 52px; border-radius: 16px; font-size: 16px; font-weight: 600; }
+.bk-idbox { border-radius: 16px; background: var(--surface-tint); }
+.bk-idbox.is-invalid { box-shadow: inset 0 0 0 2px var(--attention); }
+.bk-idrow { display: grid; gap: 4px; padding: 12px 16px; }
+.bk-idrow + .bk-idrow { border-top: 1px solid var(--line); }
+.bk-idrow > span:first-child { font-size: 13px; color: var(--ink-2); }
+.bk-idrow .sx-field-box, .bk-idrow > .sx-field-input { height: 40px; }
+.bk-idrow .sx-field-input { font-size: 18px; font-weight: 600; }
+
+.pg-row-name .doc-name-in { font: inherit; color: inherit; width: 100%; min-width: 0; padding: 2px 6px; margin: -3px -7px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; outline: none; }
+.pg-row-name .doc-name-in:hover { border-color: var(--line); }
+.pg-row-name .doc-name-in:focus { border-color: var(--accent); background: var(--canvas); }

@@ -144,10 +144,10 @@ function chat(): AgentChat {
     onProgress: (p) => phases.push(p),
     now: () => clock,
     documents: async () => [
-      { name: '사업자등록증명', issuedOn: '2026-10-02' },
-      { name: '납세증명서', issuedOn: '2026-11-01' },
-      { name: '사업자등록증명', issuedOn: '2026-11-03' },
-      { name: '임대차계약서', issuedOn: null },
+      { name: '사업자등록증명', code: 'H-03', issuedOn: '2026-10-02' },
+      { name: '납세증명서', code: 'H-04', issuedOn: '2026-11-01' },
+      { name: '은행 낼 것', code: 'H-03', issuedOn: '2026-11-03' },
+      { name: '임대차계약서', code: null, issuedOn: null },
     ],
     setting: async (key, value) => void local.push(['setting', key, value]),
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
@@ -695,20 +695,20 @@ describe('AgentChat 진행 표시·오류', () => {
   });
 
   it('chat.* 오류는 문구·다시 시도로 바꾸고 모르는 오류는 chat.unavailable로 접는다', async () => {
-    const cases: Array<[unknown, string, boolean]> = [
-      [new Error('chat.unavailable'), 'chat.unavailable', true],
+    const cases: Array<[unknown, string, boolean, string?]> = [
+      [new Error('chat.unavailable'), 'chat.unavailable', true, 'chat.unavailable'],
       [new Error('chat.budget_exceeded'), 'chat.budget_exceeded', true],
       [new Error('chat.quota_exceeded'), 'chat.quota_exceeded', false],
       [new Error('chat.secret_rejected'), 'chat.secret_rejected', false],
       [new Error('chat.turn_limit'), 'chat.turn_limit', false],
       [Object.assign(new Error('engine said no'), { code: 'chat.input_too_large' }), 'chat.input_too_large', false],
-      [new Error('ECONNRESET 10.0.0.1'), 'chat.unavailable', true],
+      [new Error('ECONNRESET 10.0.0.1'), 'chat.unavailable', true, 'ECONNRESET_10.0.0.1'],
     ];
-    for (const [err, code, retry] of cases) {
+    for (const [err, code, retry, cause] of cases) {
       const r = await say(chat(), '아무 말', () => {
         throw err;
       });
-      assert.deepEqual(r, { kind: 'unavailable', code, text: AGENT_ERROR_TEXT[code]!.text, retry }, code);
+      assert.deepEqual(r, { kind: 'unavailable', code, text: AGENT_ERROR_TEXT[code]!.text, retry, ...(cause ? { cause } : {}) }, code);
     }
     assert.equal(AGENT_ERROR_TEXT['chat.turn_limit']!.text, '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.');
     for (const c of ['chat.unavailable', 'chat.bad_response', 'chat.bad_tool_output']) {

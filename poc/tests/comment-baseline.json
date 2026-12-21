@@ -21,8 +21,6 @@
     "apps/desktop/src/shell-runs.ts": 1,
     "apps/desktop/static/docparse/docparse.mjs": 1,
     "apps/desktop/static/shell/bulk-model.js": 1,
-    "apps/desktop/static/shell/codef-secret.js": 1,
-    "apps/desktop/static/shell/shell-bank-auto.js": 20,
     "apps/desktop/static/shell/shell-bank.js": 21,
     "apps/desktop/static/shell/shell-bulk.js": 10,
     "apps/desktop/static/shell/shell-lock.js": 1,

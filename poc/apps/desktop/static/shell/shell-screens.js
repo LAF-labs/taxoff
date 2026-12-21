@@ -2,7 +2,7 @@
 export const SCREEN_TARGET = {
   issue_auth: { tab: 'auth' },
   business: { tab: 'biz' },
-  bank: { tab: 'bank' },
+  bank: { view: 'bank', sub: 'accounts' },
   devices: { tab: 'devices' },
   billing: { tab: 'account' },
   lock: { tab: 'devices' },

@@ -1,0 +1,131 @@
+/**
+ * 화면 동작을 받는 리스너와 요소를 가리키는 말(가장 가까운 id 있는 조상과 거기서 내려가는 태그·순번 길).
+ * 녹화(실홈택스)와 재생(가짜)이 같은 코드로 받아야 같은 요소로 맞춰진다.
+ * Playwright의 trial 클릭은 mousedown 없이 click만 창 캡처 단계에 보이고 페이지 처리기 전에 막히므로 동작으로 치지 않는다.
+ */
+export const ACTION_SOURCE = String.raw`
+function __saxActionable(el) {
+  return el.closest('a,button,input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[onclick]') || el;
+}
+function __saxAttr(el, name) {
+  for (const a of el.attributes) if (a.name === name) return a.nodeValue;
+  return null;
+}
+function __saxAnchor(el) {
+  const steps = [];
+  let cur = el;
+  while (cur && cur.nodeType === 1 && !cur.id) {
+    const parent = cur.parentElement;
+    if (!parent) break;
+    let n = 1;
+    for (let s = cur.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === cur.tagName) n++;
+    steps.unshift(cur.tagName.toLowerCase() + ':' + n);
+    cur = parent;
+  }
+  const id = cur && cur.nodeType === 1 && cur.id ? cur.id : '';
+  const type = (el.getAttribute('type') || '').toLowerCase();
+  const role = el.getAttribute('role') || '';
+  const label = type === 'password' || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(button|submit|reset|image|radio|checkbox)$/.test(type))
+    ? ''
+    : (el.getAttribute('title') || el.getAttribute('aria-label') || (el.tagName === 'INPUT' ? __saxAttr(el, 'value') : el.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return { id, path: steps.join('/'), tag: el.tagName.toLowerCase(), type, role, label };
+}
+function __saxListen(push) {
+  let down = false;
+  const on = (kind, e) => {
+    const t = e.target;
+    if (!t || t.nodeType !== 1) return;
+    if (kind === 'click') {
+      if (e.isTrusted && e.detail > 0 && !down) return;
+      down = false;
+    }
+    const el = kind === 'click' ? __saxActionable(t) : t;
+    if ((el.getAttribute('type') || '').toLowerCase() === 'password') return;
+    push(Object.assign({ k: kind, at: Date.now(), trusted: e.isTrusted }, __saxAnchor(el)));
+  };
+  addEventListener('mousedown', (e) => { if (e.isTrusted) down = true; }, true);
+  addEventListener('click', (e) => on('click', e), true);
+  addEventListener('input', (e) => on('input', e), true);
+  addEventListener('change', (e) => on('change', e), true);
+  addEventListener('submit', (e) => on('submit', e), true);
+  addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab') on('key:' + e.key, e); }, true);
+}`;
+
+/**
+ * 녹화 중인 홈택스 페이지에 새 문서마다 거는 스크립트. 사람·엔진이 쓰는 칸은 어디를 건드렸는지만 남기고 값은 읽지 않는다.
+ * 값은 홈택스가 채워 보여 주는 칸(readonly·disabled)만, 비밀번호·비밀 이름 칸은 빼고 남긴다.
+ * 비밀번호 칸 이벤트는 남기지 않는다. DOM이 바뀌면 dirty만 세우고, 직렬화는 엔진이 drain으로 부를 때 한다.
+ * 문서가 바뀌기 직전 동작(제출 단추 등)은 drain 전에 문서가 사라지므로 탭의 sessionStorage에 넘겨 다음 문서가 이어 받는다.
+ */
+export const PAGE_RECORDER = String.raw`(() => {
+  const K = Symbol.for('sax.rec');
+  if (window[K]) return;
+  ${ACTION_SOURCE}
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'BASE', 'OBJECT', 'EMBED']);
+  const KEEP = /^(id|class|role|aria-[a-z-]+|type|name|title|alt|for|tabindex|disabled|readonly|hidden|placeholder|maxlength|colspan|rowspan|scope|lang|href|src|target|action|method|multiple|size|open|label|accesskey|contenteditable|dir)$/;
+  const BUTTONISH = /^(button|submit|reset|image|radio|checkbox)$/;
+  const SECRETISH = /pw|pass|pin|secur|card|cert|transkey|keypad|otp|rrn|jumin/i;
+  const st = { q: [], dirty: true };
+  window[K] = st;
+  __saxListen((a) => st.q.push(a));
+  const SK = 'sax.rec.q';
+  try {
+    const kept = sessionStorage.getItem(SK);
+    if (kept) {
+      sessionStorage.removeItem(SK);
+      st.q.unshift(...JSON.parse(kept));
+    }
+  } catch (e) {}
+  addEventListener('pagehide', () => { try { if (st.q.length) sessionStorage.setItem(SK, JSON.stringify(st.q.splice(0))); } catch (e) {} }, true);
+  new MutationObserver(() => { st.dirty = true; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const ser = (n, pvis) => {
+    if (n.nodeType === 3) {
+      const t = n.nodeValue;
+      return t && t.trim() ? t : t ? ' ' : null;
+    }
+    if (n.nodeType !== 1 || SKIP.has(n.tagName)) return null;
+    const el = n;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const a = {};
+    const secret = tag === 'input' && type === 'password';
+    const keepValue = (tag === 'input' && BUTTONISH.test(type)) || tag === 'option' || tag === 'button';
+    for (const at of el.attributes) {
+      const k = at.name;
+      if (secret && k !== 'id' && k !== 'type' && k !== 'name' && k !== 'class') continue;
+      if (KEEP.test(k) || (k === 'value' && keepValue)) a[k] = at.nodeValue;
+      else if (k === 'onclick') a[k] = '';
+    }
+    if (tag === 'input' && !BUTTONISH.test(type) && type !== 'hidden' && !secret && (el.readOnly || el.disabled) && !SECRETISH.test((el.id || '') + ' ' + (el.getAttribute('name') || ''))) a.value = el.value;
+    if (tag === 'input' && (type === 'radio' || type === 'checkbox')) { if (el.checked) a.checked = ''; else delete a.checked; }
+    if (tag === 'option') { if (el.selected) a.selected = ''; else delete a.selected; }
+    if ((tag === 'input' || tag === 'select' || tag === 'button' || tag === 'textarea') && el.disabled) a.disabled = '';
+    const cs = getComputedStyle(el);
+    const vis = cs.visibility === 'visible' ? 'v' : 'h';
+    const flags = (cs.display === 'none' ? 'n' : '') + (vis !== pvis ? vis : '');
+    const out = [tag, Object.keys(a).length ? a : 0, flags];
+    if (tag === 'iframe') {
+      let d = null;
+      try { d = el.contentDocument && el.contentDocument.documentElement ? ser(el.contentDocument.documentElement, 'v') : null; } catch (e) { d = null; }
+      if (d) out.push({ d });
+      return out;
+    }
+    for (const c of el.childNodes) {
+      const x = ser(c, vis);
+      if (x !== null) out.push(x);
+    }
+    return out;
+  };
+  st.drain = () => {
+    const q = st.q.splice(0);
+    let snap = null;
+    if (st.dirty && document.documentElement) {
+      st.dirty = false;
+      snap = ser(document.documentElement, 'v');
+    }
+    return { q, snap, url: location.href, title: document.title };
+  };
+})()`;
+
+/** 엔진이 주기적으로 부르는 식. 스크립트가 없는 문서(붙기 전에 열린 문서)면 'missing'이고, 엔진이 PAGE_RECORDER를 건 뒤 다시 부른다. */
+export const DRAIN_EXPR = `(() => { const s = window[Symbol.for('sax.rec')]; return s ? s.drain() : 'missing'; })()`;

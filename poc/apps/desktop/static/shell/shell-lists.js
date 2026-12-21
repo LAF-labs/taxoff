@@ -60,8 +60,8 @@ const KNOWN_CERT = /증명|확인서|등본|초본|원부/;
 const LOGO = { 홈택스: 'issuer-hometax.svg', 위택스: 'issuer-wetax.png' };
 
 export function docIssuer(d) {
+  if (d.portal) return d.portal;
   const named = ISSUERS.find(([re]) => re.test(d.docName ?? d.name))?.[1];
-  if (d.kind === '증명서') return named ?? '홈택스';
   return named ?? (KNOWN_CERT.test(d.docName ?? d.name) ? '홈택스' : null);
 }
 

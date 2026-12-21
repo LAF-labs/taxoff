@@ -102,6 +102,8 @@ const FIELD_CENTER_FN = `function () {
 }`;
 const KEYPAD_WAIT_TRIES = 20;
 const KEYPAD_WAIT_MS = 150;
+const KEYPAD_SETTLE_MS = 80;
+const placeSig = (keys: readonly KeypadKey[]): string => keys.map((k) => `${k.label}@${Math.round(k.x)},${Math.round(k.y)}`).join('\u0001');
 
 interface HumanWatch {
   objectId: string;
@@ -120,6 +122,7 @@ export interface SecretOpsOptions {
   emit?: VaultEmit;
   usedSlots?: Set<string>;
   stored?: (kind: string, scope: string) => Promise<StoredRead>;
+  storedWhileLocked?: (scope: SlotScope) => Promise<StoredRead>;
   now?: () => number;
   certMemory?: {
     scopeOf(runId: string): ProfileScope | undefined;
@@ -146,7 +149,7 @@ export class SecretOps {
   readonly secrets: OneShotSecrets;
   readonly runTriggers = new Map<string, RunTrigger>();
   private readonly human = new Map<string, HumanWatch>();
-  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string }>();
+  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (ok: boolean) => void }>();
   private readonly opening = new Set<string>();
   readonly usedSlots: Set<string>;
   selfScanDone: Promise<void> = Promise.resolve();
@@ -354,6 +357,28 @@ export class SecretOps {
     return Array.isArray(r.result.value) ? r.result.value : [];
   }
 
+  /** 단추 이름과 자리가 KEYPAD_SETTLE_MS 사이 두 번 같게 읽힐 때까지 읽는다 */
+  private async lengthAfterTap(t: TargetState, objectId: string, before: number): Promise<number> {
+    let len = -1;
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      len = (await this.probe(t, objectId))?.len ?? -1;
+      if (len !== before) break;
+      await sleep(KEYPAD_WAIT_MS);
+    }
+    return len;
+  }
+
+  private async settledKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
+    let keys = await this.keypadKeys(t, objectId);
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      await sleep(KEYPAD_SETTLE_MS);
+      const again = await this.keypadKeys(t, objectId);
+      if (placeSig(again) === placeSig(keys)) return again;
+      keys = again;
+    }
+    return keys;
+  }
+
   private async tap(t: TargetState, at: { x: number; y: number }): Promise<void> {
     await this.relay.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }, t.vaultSession);
     for (const type of ['mousePressed', 'mouseReleased'] as const) await this.relay.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, t.vaultSession);
@@ -372,7 +397,9 @@ export class SecretOps {
           keys = await this.keypadKeys(t, objectId);
         }
       }
+      let typed = (await this.probe(t, objectId))?.len ?? 0;
       for (const ch of text) {
+        keys = await this.settledKeys(t, objectId);
         let k = findKey(keys, ch);
         const tried = new Set<string>();
         while (!k) {
@@ -386,9 +413,14 @@ export class SecretOps {
             keys = await this.keypadKeys(t, objectId);
             if (layoutSig(keys) !== before) break;
           }
+          keys = await this.settledKeys(t, objectId);
           k = findKey(keys, ch);
         }
         await this.tap(t, k);
+        const len = await this.lengthAfterTap(t, objectId, typed);
+        const enteredExactlyOneChar = len === typed + 1;
+        if (!enteredExactlyOneChar) return { ok: false };
+        typed = len;
       }
       const p = await this.probe(t, objectId);
       const close = findClose(await this.keypadKeys(t, objectId));
@@ -541,6 +573,7 @@ export class SecretOps {
   private stopHuman(targetId: string): void {
     const ask = this.appAsk.get(targetId);
     this.appAsk.delete(targetId);
+    ask?.done?.(false);
     if (ask) this.emit(['control'], 'secret.ask_closed', { runId: ask.runId, kind: ask.kind });
     const w = this.human.get(targetId);
     if (w) clearInterval(w.timer);
@@ -577,12 +610,12 @@ export class SecretOps {
     this.appAsk.delete(targetId);
     const bytes = this.secrets.take(bind.runId, ask.kind, bind.scope);
     const t = this.relay.targets.get(targetId);
-    if (!bytes) return;
+    if (!bytes) return ask.done?.(false);
     const text = new TextDecoder().decode(bytes);
     bytes.fill(0);
     if (!t || t.win?.phase !== 'active') {
       this.log.event('vault.secret_app_late', { kind: ask.kind });
-      return;
+      return ask.done?.(false);
     }
     this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
     const typed = await this.typeInto(t, ask.objectId, text);
@@ -594,6 +627,71 @@ export class SecretOps {
     this.relay.deactivateWindow(t);
     this.log.event('secret.used', { kind: ask.kind, viaTypist: true, ok: typed.ok, fromApp: true });
     this.selfScan(text);
+    ask.done?.(typed.ok);
+  }
+
+  /**
+   * 은행 비밀번호 칸(ADR-095 결정 3·5). 금고 고정 스크립트(BankQuickReader, BankRegistrar)가 부른다. kind를 비우면 계좌 비밀번호다.
+   * 기억값이 있으면 넣고, 없으면 사람이 연 실행에서만 앱 입력 창으로 물어 넣는다. 잠금 풀기 실행은 기억값만 쓴다.
+   */
+  async bankSecret(req: { runId: string; targetId: string; selector: string; kind?: BankKind; scope: SlotScope; waitMs: number; storedOnly?: boolean }): Promise<{ ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'denied' | 'not_found' }> {
+    const kind: BankKind = req.kind ?? 'bank_account_password';
+    const t = this.relay.exposedTarget(req.targetId);
+    if (!t || t.win || this.opening.has(t.targetId)) return { ok: false, reason: 'not_found' };
+    const trigger = this.runTriggers.get(req.runId);
+    const lockedDailyRun = trigger === 'daemon';
+    const entry = lockedDailyRun ? 'stored_only' : this.certEntry(req.runId);
+    const runScope = this.opts.certMemory?.scopeOf(req.runId);
+    if (!entry || !isSlotScope(kind, req.scope) || (runScope !== undefined && profileOf(req.scope) !== runScope)) return { ok: false, reason: 'denied' };
+    let asked: Promise<boolean>;
+    this.opening.add(t.targetId);
+    try {
+      const blocker = await this.openBlocker();
+      if (blocker) {
+        this.refuse(blocker);
+        return { ok: false, reason: 'denied' };
+      }
+      const el = await this.resolve(t, 'main', req.selector).catch(() => null);
+      if (!el) return { ok: false, reason: 'not_found' };
+      if (!hostAllowed(hostOf(el.frameUrl), this.policy.secretHosts[kind] ?? [])) return { ok: false, reason: 'denied' };
+      let r = this.opts.stored ? await this.opts.stored(kind, req.scope).catch(() => null) : null;
+      if (lockedDailyRun && r && !r.ok && r.reason === 'vault_locked') r = (await this.opts.storedWhileLocked?.(req.scope).catch(() => null)) ?? null;
+      if (r?.ok) {
+        const text = new TextDecoder().decode(r.bytes);
+        r.bytes.fill(0);
+        this.relay.openWindow(t, 'typist', el.frameId, el.backendNodeId);
+        this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
+        let typed = { ok: false };
+        try {
+          typed = await this.typeInto(t, el.objectId, text);
+        } finally {
+          this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
+          this.relay.deactivateWindow(t);
+        }
+        this.log.event('secret.used', { kind, viaTypist: true, ok: typed.ok, remembered: true });
+        this.selfScan(text);
+        return typed.ok ? { ok: true, fresh: false } : { ok: false, reason: 'typing_failed' };
+      }
+      if (r && !r.ok && r.reason === 'vault_locked') return { ok: false, reason: 'locked' };
+      if (entry === 'stored_only' || req.storedOnly || !this.opts.askApp?.()) return { ok: false, reason: 'needs_user' };
+      this.relay.openWindow(t, 'human', el.frameId, el.backendNodeId);
+      asked = new Promise<boolean>((resolve) => this.appAsk.set(t.targetId, { runId: req.runId, kind, scope: req.scope, objectId: el.objectId, done: resolve }));
+      this.emit(['control'], 'secret.needed', { runId: req.runId, targetId: t.targetId, kind, scope: req.scope });
+      this.log.event('vault.secret_asked_app', { kind });
+    } finally {
+      this.opening.delete(t.targetId);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>((r) => {
+      timer = setTimeout(() => r('late'), req.waitMs);
+    });
+    const got = await Promise.race([asked, late]).finally(() => clearTimeout(timer));
+    if (got === 'late') {
+      this.stopHuman(t.targetId);
+      if (t.win) this.relay.deactivateWindow(t);
+      return { ok: false, reason: 'no_answer' };
+    }
+    return got ? { ok: true, fresh: true } : { ok: false, reason: 'typing_failed' };
   }
 
   async userDone(targetId: string): Promise<void> {

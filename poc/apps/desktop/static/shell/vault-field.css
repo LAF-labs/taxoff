@@ -3,3 +3,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .vf > .sx-field-box { height: 100%; }
 .vf .sx-field-input { height: 100%; font-size: var(--field-font, 14px); }
 .vf.is-card .sx-field-input:not(:focus) { background: var(--canvas); }
+.vf.is-pad { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: calc(var(--edge) + 16px) var(--edge) var(--edge); }
+.vf-dots { display: flex; gap: 16px; }
+.vf-dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--line-strong); }
+.vf-dots i.is-on { background: var(--ink); }
+.vf.is-pad[aria-invalid='true'] .vf-dots i { background: var(--attention); }
+.vf-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 8px 16px; outline: none; }
+.vf-keys button { height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 22px; font-weight: 500; cursor: pointer; }
+.vf-keys button:hover { background: var(--surface-tint); }
+.vf-keys button:active { background: var(--surface-sunken); }
+.vf-keys button:focus-visible { outline: none; background: var(--surface-tint); }

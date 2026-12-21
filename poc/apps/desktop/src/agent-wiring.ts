@@ -63,6 +63,7 @@ interface AgentWiring {
   documents?: AgentChatPorts['documents'];
   setting?: AgentChatPorts['setting'];
   promise?: AgentChatPorts['promise'];
+  bank?: AgentChatPorts['bank'];
   boardFacts?: () => Promise<MainBoardFacts>;
   background?: () => BackgroundJob[];
   stopBackground?: (job: BackgroundJob) => Promise<void>;
@@ -284,6 +285,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.documents ? { documents: w.documents } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
+    ...(w.bank ? { bank: w.bank } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),
     ...(w.now ? { now: w.now } : {}),

@@ -1,5 +1,5 @@
 import { ENV_TAMPERED } from './env-guard.ts';
-import { hkdfSync } from 'node:crypto';
+import { hkdfSync, randomUUID } from 'node:crypto';
 import type { MessagePortMain } from 'electron';
 import path from 'node:path';
 import { deviceId, openDatabase, type Db } from '@sax/db';
@@ -43,12 +43,16 @@ import { BankService } from './bank/service.ts';
 import { DOC_PHONE_QUERIES } from './protocol.ts';
 import { docsForPhone, type DocPhoneRow } from './docs-phone.ts';
 import { gatewayIntentModel, gatewayRunJudge, IntentResolver } from './intent.ts';
+import { DecisionFirstLocateModel, GatewayLocateModel } from './run/locate-port.ts';
+import { registerLedgerRecords } from './ledger-records.ts';
+import { Redactor } from '@sax/redaction';
 import { ChatAgent, gatewayChatAgentModel } from './chat-agent.ts';
 import { BUNDLE_REQUEST_COMMANDS } from './protocol.ts';
 import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
 import { retireCodef } from './codef-retire.ts';
+import { BANK_WEB_COMMANDS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';
@@ -124,6 +128,29 @@ const INTENT = new Set<string>(INTENT_COMMANDS);
 for (const m of INTENT) ALLOWED.add(m);
 const CHAT_AGENT = new Set<string>(CHAT_AGENT_COMMANDS);
 for (const m of CHAT_AGENT) ALLOWED.add(m);
+const BANK_WEB = new Set<string>(BANK_WEB_COMMANDS);
+/** 은행 누리집 받기가 실행 탭을 쓰는 중이다. 그동안 홈택스 실행과 탭 열기는 busy다 */
+let bankReading = 0;
+const RUN_STARTS = new Set(['run.start', 'run.startCert', 'run.startAmend', 'run.startReport', 'run.startFind', 'run.prewarm', 'run.warm', 'run.reverify', 'browser.open']);
+/** 금고 실행은 main만 연다(control 포트). 은행 누리집 받기는 main에 실행을 청하고 이만큼 기다린다 */
+const BANK_RUN_WAIT_MS = 60_000;
+const bankRunWaits = new Map<string, (runId: string | null) => void>();
+function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; release(): void } | null> {
+  const reqId = randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (bankRunWaits.delete(reqId)) resolve(null);
+    }, BANK_RUN_WAIT_MS);
+    timer.unref();
+    bankRunWaits.set(reqId, (runId) => {
+      clearTimeout(timer);
+      resolve(runId ? { runId, release: () => parentPort.postMessage({ t: 'ev', name: 'bankWeb', data: { phase: 'run_done', runId } }) } : null);
+    });
+    parentPort.postMessage({ t: 'ev', name: 'bankWeb', data: { phase: 'run_needed', reqId, unattended: o.unattended } });
+  });
+}
+for (const m of BANK_WEB) ALLOWED.add(m);
+let bankWebRegisterPorts: BankWebRegisterPorts | null = null;
 
 async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: MessagePortMain | undefined, authPort: MessagePortMain | undefined): Promise<void> {
   const paths = appPaths(msg.root ?? defaultAppRoot());
@@ -162,12 +189,39 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
     files,
     onChange: ledgerChanged,
     log: (t, d) => log.event(t, d),
+    runLease: leaseBankRun,
   });
   phoneDocs = () => docsForPhone(db);
   void retireCodef(db, vault, log).catch((e: Error) => log.event('engine.codef_retire_failed', { error: e.message.slice(0, 80) }));
   bankKey.fill(0);
   intent = new IntentResolver(db, { model: gatewayIntentModel(egress) });
   chatAgent = new ChatAgent(db, { model: gatewayChatAgentModel(egress), closeOnCards: true });
+  const bankData = data;
+  const bankWebPorts = {
+    open: async () => ({ targetId: (await slot.open()).targetId }),
+    vault,
+    busy: () => !!runs?.activeRunId,
+    hold: () => {
+      bankReading++;
+      return () => void bankReading--;
+    },
+  };
+  bank.registerSource(bankWebSource({
+    ...bankWebPorts,
+    ownerNo: (profileId) => {
+      const p = bankData.profiles.byKind('business');
+      return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
+    },
+    locate: (runId) => {
+      const g = gatewayRunJudge(egress);
+      if (!g) return null;
+      const redactor = new Redactor({ runId });
+      registerLedgerRecords(redactor, db);
+      const port = { responder: g.locate, redactor, runToken: () => g.runTokenFor(runId), journal: (type: string, d?: Record<string, string | number | boolean>) => log.event('engine.bank_locate', { type, ...(d ?? {}) }), budget: { spent: false, day: { spent: false } } };
+      return new DecisionFirstLocateModel(port, new GatewayLocateModel(port));
+    },
+  }));
+  bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }), log: (name, d) => log.event(name, d) };
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
   const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages }) : installedIrSource(registry!, o));
   const portal = msg.portal.kind === 'fixture' ? fixturePortal(msg.portal.origin) : HOMETAX_PORTAL;
@@ -195,6 +249,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       ...(ir && registry ? { bulkSource: irSource({ id: PRODUCT_PACKAGES.bulk, portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? { bulkRehearsalSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.bulk, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       rehearsalSnapDir: path.join(paths.root, 'rehearsal-snaps'),
+      ...(msg.record === true ? { record: { dir: path.join(paths.root, 'recordings'), app: typeof msg.appVersion === 'string' ? msg.appVersion : null } } : {}),
       ...(ir && registry ? { reportSource: irSource({ id: PRODUCT_PACKAGES.report, portal, secret, report: new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       reportSink: hometaxReportSink({ bank: bank!, profileId: () => data!.profiles.byKind('business')?.id ?? null, triggerOf: (id) => reportTriggers.get(id) ?? null }),
       ...(ir && registry ? { rehearsalIrSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
@@ -246,6 +301,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     if (!history) throw new Error('db_not_ready');
     return issuedHistory(history.db, history.cipher, typeof params.counterpartyId === 'string' ? params.counterpartyId : null);
   }
+  if (bankReading > 0 && (RUN_STARTS.has(method) || method === 'browser.close')) throw new Error('busy');
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {
     if (!runs) throw new Error('runs_not_ready');
@@ -341,6 +397,22 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (PHONE.has(method)) {
     if (!phone) throw new Error('db_not_ready');
     return phone.handle(method, params);
+  }
+  if (BANK_WEB.has(method)) {
+    if (method === 'bankWeb.methods') return bankWebMethods(params.bank);
+    if (method === 'bankWeb.runReady') {
+      const done = bankRunWaits.get(String(params.reqId));
+      bankRunWaits.delete(String(params.reqId));
+      done?.(typeof params.runId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(params.runId) ? params.runId : null);
+      return { ok: !!done };
+    }
+    if (method === 'bankWeb.register') {
+      if (!bankWebRegisterPorts) throw new Error('db_not_ready');
+      return bankWebRegister(bankWebRegisterPorts, params);
+    }
+    const pid = data?.profiles.byKind('business')?.id;
+    if (!bank || !pid) throw new Error('db_not_ready');
+    return bankWebConnect(bank, pid, params);
   }
   if (BANK.has(method)) {
     if (!bank) throw new Error('db_not_ready');

@@ -1,0 +1,334 @@
+import { accountInput, textInput } from './fields.js';
+import { pickModal } from './shell-ui.js';
+import { atText, btn, h, icon, josa } from './shell-views.js';
+
+const BANK_PHONE = { 우리은행: '1588-5000' };
+const RETRY_MS = 10 * 60 * 1000;
+
+
+const shape = (bank, d) => (bank === '우리은행' && d.length === 13 ? `${d.slice(0, 4)}-${d.slice(4, 7)}-${d.slice(7)}` : d);
+
+const FAIL = {
+  not_this_bank: (b) => `${b} 계좌번호가 아니에요.`,
+  pw_locked: (b) => `은행에서 비밀번호를 막았어요.${BANK_PHONE[b] ? ` ${b} ${BANK_PHONE[b]}` : ''}`,
+  not_member: (b) => `${b} 인터넷뱅킹에 가입돼 있지 않아요.`,
+  site_changed: (b) => `${b} 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.`,
+  bank_busy: (b) => `${josa(b, '이')} 대답하지 않아요. 10분 뒤 다시 할게요.`,
+  too_soon: (b, at) => `방금 가져왔어요. ${Math.max(1, Math.ceil((Date.parse(at) - Date.now()) / 60_000)) || 5}분 뒤에 다시 할 수 있어요.`,
+};
+const SHEET_FAIL = {
+  account_pw_wrong: '비밀번호가 맞지 않아요. 다시 눌러 주세요.',
+  login_wrong: '아이디나 비밀번호가 맞지 않아요.',
+  not_master_id: '대표 아이디로 넣어 주세요.',
+};
+
+function checklist(items) {
+  return h(
+    'div',
+    { class: 'bk-steps' },
+    ...items.map(([t, st]) => h('div', { class: `bk-step is-${st}`, 'data-bank-step': st }, h('span', { class: 'bk-mark' }, st === 'done' ? icon('check') : st === 'now' ? h('span', { class: 'pair-spin' }) : null), t)),
+  );
+}
+
+export function createBankChat({ call, say, errText, openBank, rerender }) {
+  let sheet = null;
+  let ask = null;
+  let wantPin = null;
+  let memo = null;
+
+  const lockCard = (title, sub, onPut) => {
+    const put = btn('넣기', () => onPut(card), 'sx-btn-primary', { 'data-act': 'bank-put' });
+    const right = h('span', { class: 'bk-lock-right' }, put);
+    const card = h('div', { class: 'sx-card bk-lock' }, h('span', { class: 'bk-lock-tile' }, icon('lock')), h('span', { class: 'bk-lock-tx' }, h('span', { class: 'bk-lock-t' }, title), h('span', { class: 'bk-lock-s' }, sub)), right);
+    card.busy = (on) => {
+      put.disabled = on;
+      put.replaceChildren(on ? h('span', { class: 'pair-spin' }) : '넣기');
+    };
+    card.done = () => right.replaceChildren(h('span', { class: 'bk-lock-done', 'data-bank-put': 'done' }, icon('check'), '넣었어요'));
+    return card;
+  };
+
+  const openSheet = (s) => {
+    sheet = { reqId: null, err: null, typed: false, ...s };
+    ask = null;
+    rerender();
+  };
+  const closeSheet = (cancelled) => {
+    const s = sheet;
+    sheet = null;
+    if (cancelled && ask) void call('secret.answer', { reqId: ask, cancel: true }).catch(() => {});
+    ask = null;
+    rerender();
+    if (cancelled) s?.onCancel?.();
+  };
+
+  function sheetView() {
+    if (!sheet) return null;
+    const s = sheet;
+    const key = JSON.stringify([s.kind, s.reqId, s.err, s.typed, s.title, s.sub]);
+    if (memo?.key === key && memo.s === s) return memo.node;
+    const head = h(
+      'div',
+      { class: 'bk-sheet-hd' },
+      h('button', { type: 'button', class: 'panel-x', 'aria-label': '닫기', 'data-act': 'bank-sheet-close', onclick: () => closeSheet(true) }, icon('close')),
+      h('span', { class: 'bk-sheet-tile' }, icon('lock')),
+      h('h2', { class: 'bk-sheet-title', id: 'bank-sheet-title' }, s.title),
+      h('span', { class: 'bk-sheet-sub' }, s.sub),
+    );
+    const slot = (pad) =>
+      s.reqId && !s.waiting
+        ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? '4' : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))
+        : h('span', { class: pad ? 'sx-field-box bk-pad is-wait' : 'sx-field-box is-wait', 'aria-busy': 'true' }, h('span', { class: 'pair-spin' }));
+    if (s.reqId)
+      queueMicrotask(() => {
+        const el = document.querySelector(`[data-vault-slot="${CSS.escape(s.reqId)}"]`);
+        if (!el) return;
+        el.vaultEnter = () => submit();
+        el.addEventListener('input', onTyped);
+        if (s.kind === 'pin') el.focus({ preventScroll: true });
+      });
+    const err = s.err ? h('p', { class: 'bk-sheet-err', role: 'alert' }, s.err) : null;
+    let body;
+    if (s.kind === 'pin') {
+      body = [slot(true), err, h('div', { class: 'bk-sheet-acts' }, btn('취소', () => closeSheet(true), 'sx-btn-quiet', { 'data-act': 'bank-sheet-cancel' }))];
+    } else {
+      const id = textInput({ value: s.loginId ?? '', max: 40, 'aria-label': '아이디', 'data-bank-login': '', onkeydown: (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && (e.preventDefault(), s.commitId(id.value.trim())) });
+      id.addEventListener('input', () => (s.loginId = id.value));
+      id.addEventListener('blur', () => id.value.trim() && s.commitId(id.value.trim()));
+      const go = btn('등록하기', () => submit(), 'sx-btn-primary', { 'data-act': 'bank-register', disabled: !(s.reqId && s.typed && (s.loginId ?? '').trim()) });
+      body = [
+        h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('label', { class: 'bk-idrow' }, h('span', {}, '아이디'), id), h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), slot(false))),
+        err,
+        h('div', { class: 'bk-sheet-acts is-two' }, btn('취소', () => closeSheet(true), 'sx-btn-quiet', { 'data-act': 'bank-sheet-cancel' }), go),
+      ];
+      if (!s.loginId) queueMicrotask(() => id.isConnected && document.activeElement !== id && id.focus());
+    }
+    const node = pickModal({ id: 'bank-sheet', head, attrs: { class: 'bk-sheet', 'data-bank-sheet': s.kind } }, ...body);
+    memo = { key, s, node };
+    return node;
+  }
+
+  function submit() {
+    if (!sheet?.reqId || sheet.sending) return;
+    const s = sheet;
+    s.sending = true;
+    call('secret.answer', { reqId: s.reqId }).then(
+      () => {
+        s.sending = false;
+        if (sheet !== s) return;
+        s.waiting = true;
+        s.reqId = null;
+        rerender();
+      },
+      (e) => {
+        s.sending = false;
+        if (errText(e) !== 'empty' && sheet === s) {
+          s.err = '금고가 받지 않았어요. 다시 넣어 주세요.';
+          rerender();
+        }
+      },
+    );
+  }
+
+  function onSecret(ev) {
+    if (ev.state === 'open') {
+      if (ev.kind === 'bank_account_password' && wantPin) {
+        const w = wantPin;
+        wantPin = null;
+        w.card.busy(false);
+        openSheet({ kind: 'pin', title: w.title, sub: w.sub, err: w.err, flow: w.flow });
+      } else if (ev.kind === 'bank_account_password') openSheet({ kind: 'pin', title: '계좌 비밀번호', sub: null, err: null, flow: null });
+      else if (ev.kind !== 'bank_login_password' || sheet?.kind !== 'login') return false;
+      sheet.reqId = ev.reqId;
+      sheet.typed = false;
+      sheet.waiting = false;
+      ask = ev.reqId;
+      rerender();
+      return true;
+    }
+    if (ask !== ev.reqId) return false;
+    ask = null;
+    if (ev.state === 'done' && sheet?.kind === 'pin') {
+      const f = sheet.flow;
+      closeSheet(false);
+      if (!f) return true;
+      f.items = [...(f.preItems ?? []), ['계좌 확인', 'now'], ['거래내역 가져오기', 'todo']];
+      progress(f, f.items);
+    } else if (ev.state === 'closed' && sheet && !sheet.waiting) closeSheet(false);
+    return true;
+  }
+
+  function onTyped() {
+    if (!sheet?.reqId || sheet.typed) return;
+    sheet.typed = true;
+    rerender();
+  }
+
+  function progress(f, items) {
+    const box = h('div', { class: 'sx-card bk-progress', 'data-bank-progress': f.bank }, checklist(items));
+    f.progress?.replaceWith(box);
+    if (!f.progress) say(box);
+    f.progress = box;
+  }
+
+  async function poll(accountId) {
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      const j = await call('bank.refreshStatus', { accountId }).catch(() => null);
+      if (!j || j.state === 'done' || j.state === 'failed') return j;
+    }
+  }
+
+  function finish(f, j) {
+    progress(f, f.items.map(([t]) => [t, 'done']));
+    const n = Number.isInteger(j.result?.newCount) ? j.result.newCount : null;
+    say(h('div', { class: 'sx-app' }, h('p', {}, f.connected ? (n === null ? `${josa(f.bank, '에서')} 가져왔어요.` : `${josa(f.bank, '에서')} 새 거래 ${n}건을 가져왔어요.`) : n === null ? '연결했어요. 이제 매일 알아서 가져올게요.' : `연결했어요. 거래내역 ${n}건을 가져왔어요. 이제 매일 알아서 가져올게요.`)));
+    say(doneCard(f, new Date().toISOString()));
+  }
+
+  async function fetchAll(f, accountId, started = false) {
+    f.items = [...(f.items ?? []).map(([t]) => [t, 'done']), ['거래내역 가져오기', 'now']];
+    progress(f, f.items);
+    const again = () => fetchAll(f, accountId);
+    if (!started) {
+      const r = await call('bank.refresh', { accountId }).then(() => null, (e) => errText(e));
+      if (r) return fail(f, r, again);
+    }
+    const j = await poll(accountId);
+    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt, () => fetchAll(f, accountId, true));
+    finish(f, j);
+  }
+
+  function doneCard(f, lastAt) {
+    return h(
+      'div',
+      { class: 'sx-card bk-done', 'data-bank-done': f.bank },
+      icon('money'),
+      h('span', { class: 'bk-lock-tx' }, h('span', { class: 'bk-lock-t' }, f.last4 ? `${f.bank} 끝 ${f.last4}` : f.bank), h('span', { class: 'bk-lock-s' }, `${atText(lastAt)}에 가져왔어요`)),
+      btn('받을 돈 보기', () => openBank(), '', { 'data-act': 'bank-open' }),
+    );
+  }
+
+  function fail(f, code, retry, retryAt, later = null) {
+    code = code?.replace(/^source\./, '') ?? null;
+    if (code === 'bank_busy' && !later) code = null;
+    const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
+    if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
+    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), FAIL[code] ? null : h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' }))));
+    if (code === 'bank_busy') setTimeout(() => void later(), RETRY_MS);
+  }
+
+  async function connect(f, card) {
+    card.busy(true);
+    wantPin = { card, flow: f, title: '계좌 비밀번호', sub: `${f.bank} ${shape(f.bank, f.account)}`, err: f.pwErr ?? null };
+    const r = await call('bankWeb.connect', { bank: f.bank, account: f.account }).catch((e) => ({ ok: false, code: errText(e) }));
+    const j = r?.ok ? await poll(r.accountId) : null;
+    const code = (r?.ok ? (j?.state === 'done' ? null : (j?.code ?? 'other')) : r?.code)?.replace(/^source\./, '') ?? null;
+    if (wantPin?.flow === f) wantPin = null;
+    card.busy(false);
+    if (sheet?.flow === f) closeSheet(false);
+    if (code === 'cancelled' || code === 'needs_user') return;
+    if (code === 'pw_wrong') {
+      f.pwErr = SHEET_FAIL.account_pw_wrong;
+      return void connect(f, card);
+    }
+    f.pwErr = null;
+    if (!code) {
+      card.done();
+      f.last4 = f.account.slice(-4);
+      f.items ??= [['계좌 확인', 'done'], ['거래내역 가져오기', 'done']];
+      return finish(f, j);
+    }
+    if (code === 'needs_register') {
+      card.done();
+      return register(f);
+    }
+    if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
+    fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null);
+  }
+
+  function register(f) {
+    say(h('div', { class: 'sx-app' }, h('p', {}, `${josa(f.bank, '에')} 빠른조회를 한 번 등록할게요. 기업뱅킹 대표 아이디로 로그인해요.`)));
+    say(lockCard('대표 아이디', `${f.bank} 기업뱅킹`, (c) => openLogin(f, c)));
+  }
+
+  function openLogin(f, card, err = null, loginId = '') {
+    let started = null;
+    const commitId = (id) => {
+      if (!id || started === id) return;
+      if (started && ask) void call('secret.answer', { reqId: ask, cancel: true }).catch(() => {});
+      started = id;
+      const mine = sheet;
+      mine.reqId = null;
+      mine.typed = false;
+      mine.err = null;
+      rerender();
+      void call('bankWeb.register', { bank: f.bank, account: f.account, method: 'idpw', loginId: id })
+        .catch((e) => ({ ok: false, code: errText(e) }))
+        .then((r) => {
+          if (sheet !== mine || started !== id) return;
+          if (r?.ok) {
+            closeSheet(false);
+            card.done();
+            f.preItems = [['빠른조회 등록', 'done']];
+            f.items = [...f.preItems, ['계좌 확인', 'now']];
+            progress(f, f.items);
+            return void connect(f, f.pwCard);
+          }
+          if (SHEET_FAIL[r?.code]) {
+            closeSheet(false);
+            return openLogin(f, card, SHEET_FAIL[r.code], r.code === 'not_master_id' ? '' : id);
+          }
+          closeSheet(false);
+          fail(f, r?.code, () => openLogin(f, card));
+        });
+    };
+    openSheet({ kind: 'login', title: '대표 아이디', sub: `${f.bank} 기업뱅킹`, err, loginId, commitId, onCancel: () => (started = null) });
+    if (loginId) commitId(loginId);
+  }
+
+  function askNumber(f, line) {
+    if (line) say(h('div', { class: 'sx-app' }, h('p', {}, line)));
+    const input = accountInput({ 'aria-label': '계좌번호', 'data-bank-account': '' });
+    const next = btn('다음', () => submitNo(), 'sx-btn-primary', { 'data-act': 'bank-account-next' });
+    const form = h('form', { class: 'sx-card bk-number', autocomplete: 'off' }, h('label', { class: 'bk-field' }, h('span', {}, '계좌번호'), input), next);
+    const submitNo = () => {
+      const d = input.value.replace(/\D/g, '');
+      if (!/^\d{10,16}$/.test(d)) return input.setAttribute('aria-invalid', 'true');
+      form.replaceWith(h('div', { class: 'sx-me' }, shape(f.bank, d)));
+      f.account = d;
+      say(h('div', { class: 'sx-app' }, h('p', {}, '계좌 비밀번호 4자리를 넣어 주세요.')));
+      f.pwCard = lockCard('계좌 비밀번호', `${f.bank} ${shape(f.bank, d)}`, (c) => connect(f, c));
+      say(f.pwCard);
+    };
+    form.addEventListener('submit', (e) => (e.preventDefault(), submitNo()));
+    say(form);
+    requestAnimationFrame(() => input.focus({ preventScroll: true }));
+  }
+
+  function pickBank(f, banks) {
+    const row = h('div', { class: 'bk-chips', role: 'group', 'aria-label': '은행' });
+    for (const b of banks)
+      row.append(
+        btn(b, () => {
+          row.replaceWith(h('div', { class: 'sx-me' }, b));
+          f.bank = b;
+          askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
+        }, '', { 'data-bank-pick': b }),
+      );
+    say(row);
+  }
+
+  function start(show, ask = false) {
+    const f = { bank: show.bank, connected: show.state !== 'connect' };
+    if (show.state === 'connect' && show.bank) return askNumber(f, ask ? `${show.bank} 계좌번호를 알려 주세요.` : null);
+    if (show.state === 'connect') {
+      if (ask) say(h('div', { class: 'sx-app' }, h('p', {}, '어느 은행이에요?')));
+      return pickBank(f, show.banks ?? []);
+    }
+    f.items = [];
+    void fetchAll(f, show.accountId, true);
+  }
+
+  return { start, onSecret, sheet: () => sheetView(), closeSheet: () => closeSheet(true) };
+}
