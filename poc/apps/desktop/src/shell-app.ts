@@ -2931,12 +2931,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'incident.close': (p) => incidents.close(String(p.id)),
     'bulk.read': async (p) => {
       const today = kstToday(Date.now());
+      const loose = vatDefault === 'included' ? 'total' : 'supply';
       let r: BulkRead;
       if (typeof p.data === 'string') {
         const mapping = typeof p.mapping === 'string' ? mappingFrom(p.mapping) : null;
         if (typeof p.mapping === 'string' && !mapping) throw new Error('bad_request');
-        r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping);
-      } else if (typeof p.text === 'string') r = readBulkText(p.text, today);
+        r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping, loose);
+      } else if (typeof p.text === 'string') r = readBulkText(p.text, today, loose);
       else throw new Error('bad_request');
       if (r.kind === 'rows') r.status = await bizStatus(statusTargets(r.rows, cps));
       log.event('bulk.read', { source: typeof p.data === 'string' ? 'file' : 'text', kind: r.kind, rows: r.kind === 'rows' ? r.rows.length : 0, reason: r.kind === 'none' ? r.reason : undefined, mapped: typeof p.mapping === 'string' ? 'yes' : undefined, closed: r.kind === 'rows' ? Object.keys(r.status ?? {}).length : undefined });

@@ -618,7 +618,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         { class: 'bank-chips', role: 'group', 'aria-label': '거르기' },
         chip('open', '전체', all.length + arrivals.length, 'unpaid'),
         chip('overdue', '기한 지남', late.length, null),
-        items.length ? chip('review', '맞춰 볼 입금', items.length, 'review') : null,
+        items.length || s.filter === 'review' ? chip('review', '맞춰 볼 입금', items.length, 'review') : null,
         !sd.pay && sd.done.length ? h('button', { type: 'button', 'data-bank-tab': 'received', onclick: () => openReceived(sd.done) }, '받은 계산서', h('span', {}, ` ${sd.done.length}`)) : null,
         hiddenGroups.length || s.filter === 'hidden' ? chip('hidden', '숨김', sd.hidden.length, 'hidden', () => hiddenGroups[0] && openCp(hiddenGroups[0])) : null,
       ),

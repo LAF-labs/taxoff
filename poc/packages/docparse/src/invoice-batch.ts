@@ -106,8 +106,8 @@ export interface InvoiceBatchParse {
   columns: InvoiceColumn[];
   rows: InvoiceDraftRow[];
   skipped: number;
-  /** 금액 칸을 무엇으로 봤는지. 'assumed_supply'는 "금액" 하나뿐이라 공급가액으로 본 것(사장님에게 한 번 확인한다). */
-  amountBasis: 'supply' | 'total' | 'assumed_supply' | null;
+  /** 금액 칸을 무엇으로 봤는지. assumed_*는 "금액" 하나뿐이라 looseAmount대로 본 것(사장님에게 한 번 알린다). */
+  amountBasis: 'supply' | 'total' | 'assumed_supply' | 'assumed_total' | null;
   totals: { count: number; ready: number; parties: number; supply: number; vat: number; total: number };
   period: { from: string | null; to: string | null };
   /** 열을 못 찾았을 때 사람이나 모델이 열을 고르도록 보이는 앞 8줄 */
@@ -119,6 +119,8 @@ export interface InvoiceBatchOptions {
   /** 기준일 'YYYY-MM-DD'(KST). 날짜가 빈 줄의 작성일, 연도 없는 날짜의 연도, 미래 날짜 판단에 쓴다. */
   today: string;
   mapping?: InvoiceMapping | null;
+  /** "금액" 하나뿐인 칸을 공급가액과 합계 중 무엇으로 볼지. 사장님이 정한 세금계산서 금액(부가세 별도·포함)을 따른다. 없으면 공급가액. */
+  looseAmount?: 'supply' | 'total';
 }
 
 const MAX_ROWS = 5000;
@@ -372,8 +374,8 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   const headers = head.map((c) => cellText(c).slice(0, 80));
   const lineNos = [...new Set(lineCols.map((l) => l.n))].sort((a, b) => a - b);
   const amountBasis: InvoiceBatchParse['amountBasis'] =
-    col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : 'assumed_supply';
-  if (amountBasis === 'assumed_supply') warnings.add('amount_basis_assumed');
+    col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : opts.looseAmount === 'total' ? 'assumed_total' : 'assumed_supply';
+  if (amountBasis === 'assumed_supply' || amountBasis === 'assumed_total') warnings.add('amount_basis_assumed');
 
   const rows: InvoiceDraftRow[] = [];
   let skipped = 0;
@@ -411,11 +413,11 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const taxType = taxTypeOf(at('tax_type'));
     let supply = amt('supply');
     let vat = amt('vat');
-    const fileTotal = amt('total');
     const loose = amt('amount');
+    const fileTotal = amountBasis === 'assumed_total' ? loose : amt('total');
     if (supply === null && lines.some((l) => l.supply !== null)) supply = lines.reduce((s, l) => s + (l.supply ?? 0), 0);
     if (supply === null && mainQty !== null && mainUnit !== null) supply = mainQty * mainUnit;
-    if (supply === null && col('supply') === undefined && loose !== null) supply = loose;
+    if (supply === null && col('supply') === undefined && loose !== null && amountBasis !== 'assumed_total') supply = loose;
     if (supply === null && col('supply') === undefined && mainUnit !== null && mainQty === null && col('qty') === undefined) supply = mainUnit;
     if (vat === null && lines.some((l) => l.vat !== null)) vat = lines.reduce((s, l) => s + (l.vat ?? 0), 0);
     const total0 = fileTotal;
