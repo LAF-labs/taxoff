@@ -138,10 +138,10 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
 /** main 전용 호출(ADR-095 결과). bankWeb.runReady는 main이 bankWeb {phase: 'run_needed'} 알림에 금고 실행을 열어 답하는 것이다 */
 export const BANK_WEB_COMMANDS = ['bankWeb.methods', 'bankWeb.connect', 'bankWeb.register', 'bankWeb.runReady'] as const;
 
-/** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. 빠른조회 등록(아이디 로그인)은 아직 없다 */
+/** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. login은 빠른조회 등록에 쓰는 은행 로그인 방법이다(우리 기업: 아이디) */
 export function bankWebMethods(bank: unknown): { quick: boolean; login: string[] } {
   const code = typeof bank === 'string' ? bankWebCode(bank) : null;
-  return code && BANK_WEB_BANKS[code]?.quick ? { quick: true, login: [] } : { quick: false, login: [] };
+  return code && BANK_WEB_BANKS[code]?.quick ? { quick: true, login: ['id'] } : { quick: false, login: [] };
 }
 
 interface BankHandle {
@@ -167,4 +167,63 @@ export async function bankWebConnect(bank: BankHandle, profileId: string, p: { b
   await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_connected', provider: BANK_WEB_PROVIDER });
   await bank.handle('bank.refresh', { profileId, accountId });
   return { ok: true, accountId };
+}
+
+/** 빠른조회 등록을 금고가 끝내는 상한. 로그인 비밀번호와 계좌 비밀번호를 앱 입력 창으로 한 번씩(각 5분까지) 묻는다 */
+export const BANK_WEB_REGISTER_MS = 15 * 60_000;
+
+/** 등록에서 금고가 거절한 까닭 → 코드. 나머지는 받기와 같다(VAULT_CODES) */
+const REGISTER_CODES: Readonly<Record<string, string>> = {
+  login_pw_wrong: 'source.login_pw_wrong',
+  login_pw_locked: 'source.login_pw_locked',
+  login_failed: 'source.login_failed',
+  bank_extra_step: 'source.bank_extra_step',
+};
+
+export interface BankWebRegisterPorts extends Pick<BankWebPorts, 'open' | 'vault' | 'busy' | 'hold'> {
+  /** 사람이 연 실행(local)을 빌린다. 다른 실행이 돌고 있으면 null */
+  lease(): Promise<{ runId: string; release(): void } | null>;
+}
+
+/**
+ * 빠른조회 등록(ADR-095 결정 3). 은행이 "스피드계좌에 등록되지 않은 계좌"라고 하면 사장님 은행 아이디를 받아 앱이 등록하고 바로 받는다.
+ * 로그인과 등록 화면은 금고 고정 스크립트(bank.quickRegister)가 걷는다. 아이디는 비밀이 아니라 칸에 넣을 값으로만 넘기고 남기지 않는다.
+ */
+export async function bankWebRegister(bank: BankHandle, i: BankWebRegisterPorts, profileId: string, p: { accountId?: unknown; loginId?: unknown }): Promise<{ ok: true; already: boolean } | { ok: false; code: string }> {
+  const loginId = typeof p.loginId === 'string' ? p.loginId.trim() : '';
+  if (!/^[A-Za-z0-9]{4,10}$/.test(loginId)) return { ok: false, code: 'bad_login_id' };
+  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string; bank: string }>;
+  const a = accounts.find((x) => x.id === p.accountId);
+  if (!a) return { ok: false, code: 'not_found' };
+  const code = bankWebCode(a.bank);
+  if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
+  const r = (await bank.handle('bank.revealAccount', { profileId, accountId: a.id })) as { number?: unknown };
+  const number = typeof r.number === 'string' ? r.number.replace(/\D/g, '') : '';
+  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
+  if (i.busy()) return { ok: false, code: 'source.bank_busy' };
+  const lease = await i.lease();
+  if (!lease) return { ok: false, code: 'source.bank_busy' };
+  const release = i.hold();
+  let res: { ok?: boolean; already?: boolean; reason?: string };
+  try {
+    const { targetId } = await i.open();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<{ ok: false; reason: string }>((done) => {
+      timer = setTimeout(() => done({ ok: false, reason: 'timeout' }), BANK_WEB_REGISTER_MS);
+    });
+    res = await Promise.race([
+      i.vault.rpc<{ ok?: boolean; already?: boolean; reason?: string }>('bank.quickRegister', {
+        runId: lease.runId, targetId, bank: code, account: number, loginId, scope: bankAccountScope(code, number),
+      }).catch(() => ({ ok: false, reason: 'vault_error' })),
+      late,
+    ]).finally(() => clearTimeout(timer));
+  } catch {
+    res = { ok: false, reason: 'busy' };
+  } finally {
+    release();
+    lease.release();
+  }
+  if (!res.ok) return { ok: false, code: REGISTER_CODES[String(res.reason)] ?? VAULT_CODES[String(res.reason)] ?? 'source.site_changed' };
+  await bank.handle('bank.refresh', { profileId, accountId: a.id });
+  return { ok: true, already: res.already === true };
 }

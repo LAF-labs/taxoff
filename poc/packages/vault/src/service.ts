@@ -24,6 +24,7 @@ import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
 import { ReportReader } from './report/read.ts';
 import { BankQuickReader } from './bank/quick.ts';
+import { BankRegistrar } from './bank/register.ts';
 import { OacxLogin } from './oacx/login.ts';
 import { Relay, type TargetState } from './relay/relay.ts';
 import { SecretOps, type StoredRead } from './secret/ops.ts';
@@ -124,6 +125,8 @@ export interface VaultOptions {
   pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number };
   /** 시험용: 빠른조회 가짜 은행 화면과 기다리는 시간 */
   bankQuick?: { site?: { main: string; host: string }; waitMs?: number; askWaitMs?: number };
+  /** 시험용: 빠른조회 등록 가짜 은행 화면과 기다리는 시간 */
+  bankRegister?: { site?: { login: string; page: string; host: string }; waitMs?: number; askWaitMs?: number };
 }
 
 /** 앱 패널 위 읽기 전용 주소 한 줄: 출처와 경로만(검색어·조각은 싣지 않는다). http(s)가 아니면 빈 글. */
@@ -173,6 +176,7 @@ export class Vault {
   private bulk: BulkSheet | null = null;
   private report: ReportReader | null = null;
   private bankQuick: BankQuickReader | null = null;
+  private bankRegistrar: BankRegistrar | null = null;
   private oacx: OacxLogin | null = null;
   private readonly policy: RelayPolicy;
   private chrome: RunBrowser | null = null;
@@ -465,6 +469,9 @@ export class Vault {
       case 'bank.quickStatement':
         if (!this.bankQuick) throw new Error('not_ready');
         return this.bankQuick.read(p);
+      case 'bank.quickRegister':
+        if (!this.bankRegistrar) throw new Error('not_ready');
+        return this.bankRegistrar.register(p);
       case 'report.readScreen':
         if (!this.report) throw new Error('browser not launched');
         return this.report.read(p);
@@ -964,6 +971,17 @@ export class Vault {
       authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
       authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
       ...this.opts.bankQuick,
+    });
+    this.bankRegistrar = new BankRegistrar({
+      log: this.opts.log,
+      send: (m, params, sid) => relay.send(m, params, sid),
+      exposed: (id) => relay.exposedTarget(id),
+      scrub,
+      trigger: (runId) => this.runTrigger(runId),
+      secret: (req) => this.ops?.bankSecret(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
+      authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
+      authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
+      ...this.opts.bankRegister,
     });
     this.oacx = new OacxLogin({ log: this.opts.log, pages: this.policy.humanOnlyPages, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id) });
     relay.onDownloadEvent = (m, params) => pdf.onBrowserEvent(m, params);
