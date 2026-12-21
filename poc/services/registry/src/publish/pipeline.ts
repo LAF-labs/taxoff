@@ -310,7 +310,7 @@ async function requireRealPass(srcs: Source[], passes: RealPasses, index: Regist
     ];
     if (gaps.length) missing.push(`${s.manifest.id}@${s.manifest.version}(${gaps.join(', ')})`);
   }
-  if (missing.length) err('publish.real_pass_missing', `실홈택스 통과 기록이 없다: ${missing.join('; ')}. 맥 설치본에서 예행으로 한 번 끝까지 돌린 뒤 node scripts/real-pass.mjs record --run <실행 id>`);
+  if (missing.length) err('publish.real_pass_missing', `실홈택스 통과 기록이 없다: ${missing.join('; ')}. 맥에서 이 판으로 실홈택스 실행을 성공(발급·확인·원본 PDF)까지 한 번 끝낸 뒤 node scripts/real-pass.mjs record --run <실행 id>. 예행은 로그인 부분만 통과로 친다`);
 }
 
 function order(srcs: Source[]): Source[] {
