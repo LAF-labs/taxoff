@@ -1797,6 +1797,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     depositMatch: (counterpartyId, name) => bank.depositMatch(counterpartyId, name),
     canChangePin: () => lockHost.view().pin,
+    canPair: () => opts.remote?.pairing !== false && !!opts.remote?.cloud && !!account.device(),
     authChoices: () => authChoices(),
     bank: (said) => bankStart(bankChatDeps(true), said),
     background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],

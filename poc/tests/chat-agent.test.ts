@@ -110,6 +110,7 @@ class FakePc {
         if (c.kind === 'deposit_match') return { ref: ref('r'), status: c.counterpartyId === cpId['B상사'] ? 'deposit_none' : 'deposit_card', fields: null, needs: null };
         if (c.kind === 'pin_change') return { ref: null, status: 'pin_card', fields: null, needs: null };
         if (c.kind === 'auth') return { ref: null, status: 'auth_card', fields: null, needs: null };
+        if (c.kind === 'phone_pair') return { ref: null, status: 'phone_card', fields: null, needs: null };
         if (c.kind === 'cert_password') return { ref: null, status: 'cert_pw_simple', fields: null, needs: null };
         if (c.kind === 'feedback') return { ref: null, status: 'feedback_card', fields: null, needs: null };
         if (c.doc === '주민등록등본') return { ref: null, status: 'no_document', fields: null, needs: null };
@@ -928,6 +929,12 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     script(() => card('cert_password'));
     const pw = await say(agent(), new FakePc(), '인증서 비밀번호 바뀌었어');
     assert.deepEqual([pw.calls.map(({ callId: _, ...c }) => c), pw.reply.text], [[{ tool: 'card', kind: 'cert_password' }], '지금은 간편인증으로 로그인해서 인증서 비밀번호는 필요 없어요.']);
+  });
+
+  it('card phone_pair: 카드로 넘기고 앱이 쓴 글로 닫는다', async () => {
+    script(() => fc('card', { kind: 'phone_pair', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null }));
+    const r = await say(agent(), new FakePc(), '폰 연결해 줘');
+    assert.deepEqual([r.calls.map(({ callId: _, ...c }) => c), r.reply.text], [[{ tool: 'card', kind: 'phone_pair' }], '폰 연결']);
   });
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {

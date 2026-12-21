@@ -230,6 +230,7 @@ const INFO_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   cert_pw_card: () => '인증서 비밀번호',
   cert_pw_simple: () => '지금은 간편인증으로 로그인해서 인증서 비밀번호는 필요 없어요.',
   no_cert: () => '이 PC에 쓸 수 있는 공동인증서가 없어요. 은행에서 받은 인증서를 이 PC에 넣어 주세요.',
+  phone_card: () => '폰 연결',
   pin_card: () => 'PIN 바꾸기',
   feedback_card: () => '의견 보내기',
 };
@@ -250,7 +251,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same', 'deposit_card', 'deposit_none', 'deposit_paid', 'auth_card', 'cert_pw_card', 'cert_pw_simple', 'no_cert', 'pin_card', 'feedback_card'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same', 'deposit_card', 'deposit_none', 'deposit_paid', 'auth_card', 'cert_pw_card', 'cert_pw_simple', 'no_cert', 'phone_card', 'pin_card', 'feedback_card'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -354,6 +355,7 @@ export type DomainCall =
   | { tool: 'card'; kind: 'deposit_match'; counterpartyId: string }
   | { tool: 'card'; kind: 'auth' }
   | { tool: 'card'; kind: 'cert_password' }
+  | { tool: 'card'; kind: 'phone_pair' }
   | { tool: 'card'; kind: 'pin_change' }
   | { tool: 'card'; kind: 'feedback'; note: string | null };
 
@@ -1282,7 +1284,7 @@ export class ChatAgent {
           const id = cardCp();
           return typeof id === 'string' ? { tool: 'card', kind: 'deposit_match', counterpartyId: id } : id;
         }
-        if (a.kind === 'auth' || a.kind === 'cert_password' || a.kind === 'pin_change') return { tool: 'card', kind: a.kind };
+        if (a.kind === 'auth' || a.kind === 'cert_password' || a.kind === 'phone_pair' || a.kind === 'pin_change') return { tool: 'card', kind: a.kind };
         if (a.kind === 'feedback') return { tool: 'card', kind: 'feedback', note: feedbackNote(a.note) };
         const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';
         return { tool: 'card', kind: a.kind as DocCardKind, doc: doc || null, monthOffset: off as number };

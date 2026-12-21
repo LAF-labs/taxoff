@@ -1,8 +1,9 @@
 import { checkFields, emailInput, field, fieldBox, keys, vaultSecret } from './fields.js';
+import { pairErrText, pairLeftText, pairOnQr, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 import { pickModal, sheetHead } from './shell-ui.js';
 import { btn, dateKo, dayText, fmtBiz, h, icon, won } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', stored: '넣었어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', stored: '넣었어요', paired: '연결했어요', cancel: '취소했어요' };
 const CERT_KIND = { corp: '사업자', personal: '개인' };
 const certName = (c) => [c.owner, CERT_KIND[c.kind]].filter(Boolean).join(' ');
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
@@ -11,12 +12,12 @@ const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘
 function chatCard(kind, { iconName, title, sub: firstSub }) {
   let sub = firstSub;
   const card = h('div', { class: 'sx-card sx-chat-card', 'data-chat-card': kind });
-  const head = (text, done, ic = iconName) =>
+  const head = (text, done, ic = iconName, subText = sub) =>
     h(
       'div',
       { class: 'sx-cc-hd' },
       h('span', { class: 'sx-cc-ic' }, icon(ic)),
-      h('span', { class: 'sx-cc-t' }, h('span', { class: 'sx-cc-title' }, text ?? title), sub ? h('span', { class: 'sx-cc-sub' }, sub) : null),
+      h('span', { class: 'sx-cc-t' }, h('span', { class: 'sx-cc-title' }, text ?? title), subText ? h('span', { class: 'sx-cc-sub' }, subText) : null),
       done ? h('span', { class: 'sx-cc-done', role: 'status', 'data-card-done': done }, icon('check'), DONE_TEXT[done]) : null,
     );
   const run = (work, toast, errOf) => async () => {
@@ -257,6 +258,74 @@ export function createCertSheet({ call, errText, rerender, onStored }) {
   };
 }
 
+let phoneOwner = null;
+/** 폰 연결 상태가 바뀌면 [QR 띄우기]를 누른 카드를 다시 그린다 */
+export function phonePaint(p) {
+  phoneOwner?.(p);
+}
+
+/** 폰 연결: [QR 띄우기]는 설정의 폰 연결과 같은 연결을 카드 안에서 연다. 폰에 뜬 6자리를 카드에 넣으면 끝난다 */
+export function phoneCard({ act }) {
+  const c = chatCard('phone', { iconName: 'phone', title: '폰 연결', sub: '폰 택스오프 앱으로 찍기' });
+  let started = false;
+  const start = btn('QR 띄우기', null, 'sx-btn-primary', { 'data-act': 'phone-card-start' });
+  start.onclick = () => {
+    phoneOwner = paint;
+    started = false;
+    void act.start();
+  };
+  function first(busy) {
+    start.disabled = busy;
+    const hd = c.head();
+    hd.append(start);
+    c.card.replaceChildren(hd);
+  }
+  const qrBox = (v, busy) => {
+    const qr = v.step === 'waiting_phone' ? qrImg(v.qr) : null;
+    const expired = v.step === 'failed';
+    return h(
+      'div',
+      { class: 'sx-cc-qr', 'data-pair': v.step },
+      qr ? h('div', { class: 'pair-qr' }, qr) : h('div', { class: 'pair-qr is-empty' }, expired ? btn('새 QR', act.retry, 'sx-btn-primary', { 'data-act': 'phone-card-retry', disabled: busy }) : h('span', { class: 'pair-spin', 'aria-hidden': 'true' })),
+      expired ? h('span', { class: 'sx-cc-ttl' }, 'QR 시간이 지났어요') : qr && v.expiresAt ? h('span', { class: 'sx-cc-ttl', 'data-pair-ttl': String(v.expiresAt) }, pairTtlText(v.expiresAt)) : null,
+    );
+  };
+  function sas(v, busy, shake) {
+    const checking = v.step === 'checking';
+    const submit = (code) => !busy && !checking && sasDigits(code).length === SAS_LEN && act.submit(sasDigits(code));
+    const wrong = (v.error === 'pair.sas_wrong' || v.error === 'pair.sas_shape') && !act.codeOf();
+    const boxes = sasBoxes(act, { disabled: checking || busy, wrong, shake: wrong && shake, onFull: submit });
+    const msg = v.error
+      ? h('span', { class: 'is-err', role: 'alert', 'data-pair-error': v.error }, v.error === 'pair.sas_wrong' ? `숫자가 달라요.${v.triesLeft ? ` ${v.triesLeft}번 더 넣을 수 있어요.` : ''}` : pairErrText(v.error))
+      : h('span', {}, checking ? '폰과 맞춰 보는 중이에요…' : '다 넣으면 바로 확인해요.');
+    const go = btn(checking ? '확인하는 중…' : '연결', () => submit(act.codeOf()), 'sx-btn-primary', { 'data-act': 'phone-card-submit', disabled: busy || checking });
+    const no = btn('취소', act.cancel, 'sx-btn-quiet', { 'data-act': 'phone-card-cancel', disabled: busy });
+    c.card.replaceChildren(
+      c.head('폰에 뜬 6자리를 넣어 주세요', null, undefined, `${v.phoneName || '폰'} 화면에 뜬 숫자예요`),
+      boxes,
+      h('div', { class: 'sx-cc-line' }, msg, checking || !v.expiresAt ? null : h('span', { 'data-pair-left': String(v.expiresAt) }, pairLeftText(v.expiresAt))),
+      c.actions(go, no),
+    );
+    if (!busy && !checking) boxes.querySelectorAll('.sas-box')[Math.min(act.codeOf().length, SAS_LEN - 1)]?.focus({ preventScroll: true });
+  }
+  function paint({ view: v, busy, shake }) {
+    if (!c.card.isConnected) return void (phoneOwner === paint && (phoneOwner = null));
+    const step = v?.step ?? 'idle';
+    if (!started && (step === 'opening' || step === 'waiting_phone')) started = true;
+    if (!started) return first(busy);
+    if (step === 'idle' || step === 'paired') {
+      phoneOwner = null;
+      return step === 'paired' ? c.done('paired', undefined, v.phoneName || '폰') : c.done('cancel');
+    }
+    if (step === 'awaiting_sas' || step === 'checking') return sas(v, busy, shake);
+    if (pairOnQr(v)) return c.card.replaceChildren(c.head(), qrBox(v, busy));
+    const expired = v.error === 'pair.expired';
+    c.card.replaceChildren(c.head('연결이 멈췄어요', null, 'warn', null), h('p', { class: 'sx-cc-line', 'data-pair-error': v.error ?? '' }, h('span', {}, expired ? '6자리는 QR을 띄운 뒤 2분 안에 넣어야 해요.' : pairErrText(v.error))), c.actions(btn('새 QR로 다시', act.retry, 'sx-btn-primary', { 'data-act': 'phone-card-retry', disabled: busy })));
+  }
+  first(false);
+  return c.card;
+}
+
 const pinWaits = new Set();
 /** PIN을 바꿨다는 알림이 오면 [바꾸기]를 누른 PIN 카드를 바꿨어요로 닫는다. 닫은 카드가 있으면 true */
 export function pinChanged() {
@@ -269,7 +338,7 @@ export function pinChanged() {
 /** PIN 바꾸기: [바꾸기]는 설정의 PIN 바꾸기와 같은 금고 창을 띄운다 */
 export function pinCard({ startChange }) {
   const c = chatCard('pin', { iconName: 'lock', title: 'PIN 바꾸기', sub: null });
-  const change = btn('바꾸기', null, 'sx-btn-primary', { 'data-act': 'pin-card-change' });
+  const change = btn('바꾸기', null, 'sx-btn-approve', { 'data-act': 'pin-card-change' });
   const done = () => c.card.isConnected && c.done('change');
   change.onclick = async () => {
     change.disabled = true;

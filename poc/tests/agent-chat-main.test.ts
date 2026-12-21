@@ -36,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -128,6 +128,7 @@ let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
 let pinOn: boolean;
+let pairOn: boolean;
 let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
@@ -178,6 +179,7 @@ function chat(): AgentChat {
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
     depositMatch: async (id, name) => (local.push(['depositMatch', id, name]), id in depositOf ? depositOf[id]! : 'none'),
     canChangePin: () => pinOn,
+    canPair: () => pairOn,
     authChoices: async () => authNow,
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
@@ -202,6 +204,7 @@ beforeEach(() => {
   againOf = {};
   depositOf = {};
   pinOn = true;
+  pairOn = true;
   authNow = null;
   bizNow = {};
   reportFile = null;
@@ -541,8 +544,8 @@ describe('입금 맞추기 카드', () => {
   });
 });
 
-describe('PIN·의견 카드', () => {
-  it('card pin_change는 PIN이 있을 때만 카드를 싣고, feedback은 앱이 적은 말을 그대로 싣는다', async () => {
+describe('PIN·의견·폰 연결 카드', () => {
+  it('card pin_change는 PIN이 있을 때만, phone_pair는 폰을 연결할 수 있을 때만 카드를 싣고, feedback은 앱이 적은 말을 그대로 싣는다', async () => {
     const a = chat();
     const run = async (call: Parameters<typeof tools>[0]) => {
       let o: ToolOutput | undefined;
@@ -550,6 +553,9 @@ describe('PIN·의견 카드', () => {
       return [o!.status, r.show];
     };
     assert.deepEqual(await run({ tool: 'card', kind: 'pin_change' }), ['pin_card', [{ type: 'pin' }]]);
+    assert.deepEqual(await run({ tool: 'card', kind: 'phone_pair' }), ['phone_card', [{ type: 'phone' }]]);
+    pairOn = false;
+    assert.deepEqual(await run({ tool: 'card', kind: 'phone_pair' }), ['not_set_up', []]);
     pinOn = false;
     assert.deepEqual(await run({ tool: 'card', kind: 'pin_change' }), ['not_set_up', []]);
     assert.deepEqual(await run({ tool: 'card', kind: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }), ['feedback_card', [{ type: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }]]);
@@ -559,7 +565,7 @@ describe('PIN·의견 카드', () => {
 });
 
 describe('홈택스 로그인·인증서 비밀번호 카드', () => {
-  it('card auth는 고를 인증서와 지금 고른 것을 싣고, cert_password는 인증서로 로그인할 때 그 인증서 하나만 싣는다', async () => {
+  it('card auth는 고를 인증서와 지금 고른 것을 싣고, cert_password는 인증서로 로그인할 때 그 인증서 하나만, 고른 인증서가 없으면 고르는 카드를 싣는다', async () => {
     const a = chat();
     const run = async (kind: 'auth' | 'cert_password') => {
       let o: ToolOutput | undefined;
@@ -579,6 +585,10 @@ describe('홈택스 로그인·인증서 비밀번호 카드', () => {
     assert.deepEqual(await run('cert_password'), ['cert_pw_simple', []]);
     authNow = { auth: 'cert', pick: null, certs: [] };
     assert.deepEqual(await run('cert_password'), ['no_cert', []]);
+    authNow = { auth: 'cert', pick: null, certs };
+    assert.deepEqual(await run('cert_password'), ['auth_card', [{ type: 'auth', auth: 'cert', pick: null, certs }]]);
+    authNow = { auth: null, pick: null, certs };
+    assert.deepEqual(await run('cert_password'), ['auth_card', [{ type: 'auth', auth: null, pick: null, certs }]]);
     assert.deepEqual(strays, []);
   });
 });

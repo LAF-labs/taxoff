@@ -906,6 +906,13 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .sx-cc-note { box-sizing: border-box; width: 100%; min-height: 96px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--canvas); color: var(--ink); font: inherit; font-size: 15px; line-height: 24px; resize: none; }
 .sx-cc-row.is-switch { align-items: center; padding: 0 2px; }
 .sx-cc-row.is-switch > :first-child { color: var(--ink); }
+.sx-cc-qr { display: grid; justify-items: center; gap: 10px; padding: 10px 0 4px; }
+.sx-cc-qr .pair-qr { width: 196px; height: 196px; padding: 14px; border-radius: 14px; }
+.sx-cc-qr .pair-qr.is-empty { background: var(--canvas); }
+.sx-cc-ttl { font-size: 13px; line-height: 20px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sx-cc-line { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-3); }
+.sx-cc-line > [data-pair-left] { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sx-cc-line > .is-err { color: var(--attention); }
 .sx-cc-acts .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
 /* 대화 에이전트 결과 표(매출·발급 기록·받을 돈): 채움 면 위 줄 */
 .sx-agent-table { margin-top: 8px; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-tint); padding: 4px 4px 2px; }
