@@ -69,6 +69,9 @@
   - 원본은 `packages/engine/playbooks/<패키지 id>/`다(엔진 #231·#237). H-01은 `hometax.invoice.issue`, 조회 패키지 2개는 `hometax.invoice.lookup`·`hometax.invoice.email_status`다.
 - 운영자 토큰(`REGISTRY__REGISTRY_ADMIN_TOKEN`의 값)을 비밀번호 관리자에서 꺼낼 수 있어야 한다.
   - 6단계에서 터미널이 보이지 않게 묻는다. 명령 인자·셸 기록·파일에 넣지 않는다.
+- 홈택스 패키지는 바뀐 부분마다 실홈택스 통과 기록이 있어야 한다(ADR-093). 없으면 dry-run·prepare가 `publish.real_pass_missing`으로 멈추고 빠진 부분을 적는다.
+  - 이 맥의 설치본(0.1.55 이상)에서 그 패키지를 예행으로 한 번 끝까지 돌린다. 로그인 스텝만 바꿨으면 로그인까지면 된다.
+  - `node scripts/real-pass.mjs list`로 실행 id를 보고 `node scripts/real-pass.mjs record --run <실행 id>`로 적는다. 기록은 `~/sax-publish/real-pass/`에 남는다. 개발판이면 `--logs ~/Library/Application\ Support/SovereignAX-dev/logs`를 준다.
 - 작업 폴더는 저장소 밖에 둔다(예 `~/sax-publish/h01-1`).
   - 공개 산출물과 서명 기록만 들어간다. 비밀은 없다.
   - 단계마다 새 파일만 쓰고 덮어쓰지 않는다. 다시 할 때는 새 폴더 이름을 쓴다.
@@ -224,6 +227,7 @@ node --conditions=development services/registry/src/publish/cli.ts push --trust 
 |---|---|---|
 | `publish.engine_rejected: <패키지> <코드> <규칙>` | 엔진 로더가 받지 않는다(예 `loader.bundle_not_allowed BV-06`) | 멈추고 팀장(엔진 세션)에게. 서명하지 않는다 |
 | `publish.lookup_missing`·`publish.lookup_version` | H-01이 가리키는 조회 패키지가 계획에도 레지스트리에도 없다·버전이 다르다 | 소스 목록을 확인한다 |
+| `publish.real_pass_missing: … (login …, own …)` | 그 부분이 실홈택스에서 통과한 기록이 없다(ADR-093) | 0단계대로 예행 1번 → `real-pass.mjs record`. 서명하지 않는다 |
 | `publish.version_exists` | 같은 이름(id@version)에 다른 내용이 이미 게시됐다(불변 경로) | 버전을 올린다(엔진 세션) |
 | `registry.portal_blocked` | fixture·wetax 포털 | 게시하지 않는다(ADR-022·039) |
 | `ceremony.confirm_mismatch` | `--confirm`이 문서와 다르다 | 명령을 화면에서 다시 복사한다 |

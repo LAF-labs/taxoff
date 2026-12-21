@@ -6,11 +6,13 @@ import {
   encodeSxp,
   loadPackage,
   manifestDigest,
+  packageParts,
   schemaViolations,
   verifyConsistency,
   type BundleOutcomes,
   type LoadedPackage,
   type Manifest,
+  type PackageFiles,
   type RawPackage,
 } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST, BundleCatalog } from '@sax/model';
@@ -291,6 +293,26 @@ function readSource(fsys: PublishFs, dir: string): Source {
   return { dir, manifest, raw };
 }
 
+const parseRaw = (b: Uint8Array) => JSON.parse(Buffer.from(b).toString('utf8')) as never;
+const sourceFiles = (s: Source): PackageFiles => ({ manifest: s.manifest, playbook: parseRaw(s.raw.playbook), selectors: parseRaw(s.raw.selectors), strings: parseRaw(s.raw.strings) });
+
+async function requireRealPass(srcs: Source[], passes: RealPasses, index: RegistryIndex | null, published: (e: IndexEntry) => Promise<PackageFiles | null>): Promise<void> {
+  const missing: string[] = [];
+  for (const s of srcs) {
+    if (!REAL_PASS_PORTALS.has(s.manifest.portal)) continue;
+    const parts = packageParts(sourceFiles(s));
+    const live = index?.entries.find((e) => e.id === s.manifest.id);
+    const liveFiles = live ? await published(live) : null;
+    const was = liveFiles ? packageParts(liveFiles) : null;
+    const gaps = [
+      ...(parts.login !== null && !passes.login.has(parts.login) && parts.login !== was?.login ? [`login ${parts.login}`] : []),
+      ...(!passes.own.has(parts.own) && parts.own !== was?.own ? [`own ${parts.own}`] : []),
+    ];
+    if (gaps.length) missing.push(`${s.manifest.id}@${s.manifest.version}(${gaps.join(', ')})`);
+  }
+  if (missing.length) err('publish.real_pass_missing', `실홈택스 통과 기록이 없다: ${missing.join('; ')}. 맥 설치본에서 예행으로 한 번 끝까지 돌린 뒤 node scripts/real-pass.mjs record --run <실행 id>`);
+}
+
 function order(srcs: Source[]): Source[] {
   const byId = new Map(srcs.map((s) => [s.manifest.id, s]));
   if (byId.size !== srcs.length) err('publish.source_duplicate');
@@ -329,8 +351,17 @@ export interface PrepareOpts {
   now: number;
   rehearsalSign: (manifest: Manifest) => Manifest;
   rehearsalTrust: TrustRoot;
+  realPass: RealPasses | null;
   out: (line: string) => void;
 }
+
+/** 실홈택스에서 통과한 패키지 부분(packageParts의 login·own). scripts/real-pass.mjs가 맥의 engine.log에서 기록한다(ADR-093). */
+export interface RealPasses {
+  login: ReadonlySet<string>;
+  own: ReadonlySet<string>;
+}
+
+const REAL_PASS_PORTALS: ReadonlySet<string> = new Set(['hometax']);
 
 const minAppOf = (v: string | undefined) => (v !== undefined ? { minAppVersion: v } : {});
 
@@ -394,6 +425,11 @@ export async function prepare(o: PrepareOpts): Promise<Plan> {
     return { name: b.pkg.name, raw };
   });
   engineLoadAll(rehearsal, o.rehearsalTrust, new Set(), o.now);
+  if (o.realPass) await requireRealPass(built.filter((b) => !b.pkg.published).map((b) => b.src), o.realPass, index, async (e) => {
+    const b = await o.registry.get(at(`/packages/${e.id}@${e.version}.sxp`));
+    const d = b ? decodeSxp(b) : null;
+    return d?.ok && d.sxp.kind === 'package' ? { manifest: parseRaw(d.sxp.raw.manifest), playbook: parseRaw(d.sxp.raw.playbook), selectors: parseRaw(d.sxp.raw.selectors), strings: parseRaw(d.sxp.raw.strings) } : null;
+  });
 
   const docs: PlanDoc[] = [];
   const work = o.work;
