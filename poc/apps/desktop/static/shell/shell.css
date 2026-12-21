@@ -65,9 +65,9 @@ body.browser-big .frame { grid-template-columns: var(--l-rail) minmax(320px, 1fr
 .bp-tabs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .bp-tabs-strip { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .bp-tabs-strip::-webkit-scrollbar { display: none; }
-.bp-tabs-strip.is-over:not(.at-start):not(.at-end) { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
-.bp-tabs-strip.is-over.at-start:not(.at-end) { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
-.bp-tabs-strip.is-over.at-end:not(.at-start) { mask-image: linear-gradient(to right, transparent, #000 24px); }
+.bp-tabs-strip.is-over:not(.at-start):not(.at-end) { mask-image: linear-gradient(to right, transparent, var(--ink) 24px, var(--ink) calc(100% - 24px), transparent); }
+.bp-tabs-strip.is-over.at-start:not(.at-end) { mask-image: linear-gradient(to right, var(--ink) calc(100% - 24px), transparent); }
+.bp-tabs-strip.is-over.at-end:not(.at-start) { mask-image: linear-gradient(to right, transparent, var(--ink) 24px); }
 .bp-tabs > .bp-icon { flex: none; }
 .bp-tabs .bp-tab { flex: 0 1 160px; min-width: 88px; max-width: 200px; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
 .bp-tabs .bp-tab:hover { background: var(--surface-tint); }
