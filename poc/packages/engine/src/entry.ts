@@ -43,6 +43,9 @@ import { BankService } from './bank/service.ts';
 import { DOC_PHONE_QUERIES } from './protocol.ts';
 import { docsForPhone, type DocPhoneRow } from './docs-phone.ts';
 import { gatewayIntentModel, gatewayRunJudge, IntentResolver } from './intent.ts';
+import { DecisionFirstLocateModel, GatewayLocateModel } from './run/locate-port.ts';
+import { registerLedgerRecords } from './ledger-records.ts';
+import { Redactor } from '@sax/redaction';
 import { ChatAgent, gatewayChatAgentModel } from './chat-agent.ts';
 import { BUNDLE_REQUEST_COMMANDS } from './protocol.ts';
 import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
@@ -227,6 +230,14 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       const p = bankData.profiles.byKind('business');
       return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
     },
+    locate: (runId) => {
+      const g = gatewayRunJudge(egress);
+      if (!g) return null;
+      const redactor = new Redactor({ runId });
+      registerLedgerRecords(redactor, db);
+      const port = { responder: g.locate, redactor, runToken: () => g.runTokenFor(runId), journal: (type: string, d?: Record<string, string | number | boolean>) => log.event('engine.bank_locate', { type, ...(d ?? {}) }), budget: { spent: false, day: { spent: false } } };
+      return new DecisionFirstLocateModel(port, new GatewayLocateModel(port));
+    },
   }));
   bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }), log: (name, d) => log.event(name, d) };
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
@@ -256,6 +267,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       ...(ir && registry ? { bulkSource: irSource({ id: PRODUCT_PACKAGES.bulk, portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? { bulkRehearsalSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.bulk, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       rehearsalSnapDir: path.join(paths.root, 'rehearsal-snaps'),
+      ...(msg.record === true ? { record: { dir: path.join(paths.root, 'recordings'), app: typeof msg.appVersion === 'string' ? msg.appVersion : null } } : {}),
       ...(ir && registry ? { reportSource: irSource({ id: PRODUCT_PACKAGES.report, portal, secret, report: new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       reportSink: hometaxReportSink({ bank: bank!, profileId: () => data!.profiles.byKind('business')?.id ?? null, triggerOf: (id) => reportTriggers.get(id) ?? null }),
       ...(ir && registry ? { rehearsalIrSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
