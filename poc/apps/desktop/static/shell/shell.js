@@ -129,14 +129,12 @@ const DOC_ERR = {
 const docErr = (e) => human(e, DOC_ERR);
 const DOC_ERR_FIELD = { issued_in_future: 'issuedOn', invalid_issued_on: 'issuedOn', invalid_doc_type: 'docType' };
 const DOC_REASON = {
-  doc_type_unknown: '서류 종류를 골라 주세요',
+  doc_type_unknown: '서류 종류를 알아보지 못했어요',
   issued_on_not_found: '발급일을 찾지 못했어요', issued_on_ambiguous: '발급일 후보가 여러 개예요', issued_on_unparseable: '발급일을 읽지 못했어요',
   issued_on_out_of_range: '발급일이 오늘보다 뒤이거나 너무 일러요', issued_on_uncertain: '발급일 라벨을 못 찾아 위치로 짐작했어요', issued_on_missing: '발급일이 비어 있어요',
-  read_by_ocr: '그림에서 읽은 값이에요', scanned_text_layer: '스캔에서 읽은 값이에요',
+  read_by_ocr: '글자 층이 없어 그림에서 읽었어요', scanned_text_layer: '스캔 파일에 덧입힌 글자로 읽었어요',
   subject_mismatch: '내 사업장과 사업자번호가 달라요', subject_unverified: '사업자번호를 읽지 못했어요',
 };
-const OCR_REASONS = ['read_by_ocr', 'scanned_text_layer'];
-const docReasonText = (reasons) => DOC_REASON[reasons.find((r) => !OCR_REASONS.includes(r) && DOC_REASON[r]) ?? reasons.find((r) => DOC_REASON[r])] ?? '값을 확인해 주세요';
 
 let slotDrag = false;
 let surfaceSent = '';
@@ -3527,7 +3525,7 @@ function docReview(doc) {
       ['발급기관', v.issuer],
       ['발급번호', v.docNo, { mono: true }],
     ]),
-    v.needsUser ? note(docReasonText(v.reasons), true) : null,
+    v.needsUser ? note(v.reasons.map((r) => DOC_REASON[r]).filter(Boolean).join(', ') || '값을 확인해 주세요', true, 'PDF를 열어 값을 맞춰 보고 확인을 눌러 주세요.') : null,
     !v.needsUser && v.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null,
     h(
       'div',
