@@ -189,6 +189,21 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     });
   }
 
+  it('H-08: 처리결과 목록이 이름을 띄어 써도 같은 접수 건을 찾는다', async () => {
+    fx.knobs.listSpaced = true;
+    const runId = start(runs, 'H-08');
+    try {
+      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
+      const end = await endOf(runId);
+      assert.deepEqual([end.status, end.approvalNo], ['success', fx.records.at(-1)!.receiptNo]);
+    } catch (e) {
+      await diag(runs, runId);
+      throw e;
+    } finally {
+      fx.knobs.listSpaced = false;
+    }
+  });
+
   it('H-03 값이 화면에 그대로 들어갔다(select는 코드 값, 라디오 묶음은 고른 것)', () => {
     const rec = fx.records.find((r) => r.doc === 'H-03')!;
     assert.deepEqual([rec.values.lang, rec.values.purpose, rec.values.submitTo, rec.values.rrn, rec.values.receive, rec.values.copies], ['0', '07', '01', '1', '01', '01']);
