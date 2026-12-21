@@ -102,6 +102,8 @@ const FIELD_CENTER_FN = `function () {
 }`;
 const KEYPAD_WAIT_TRIES = 20;
 const KEYPAD_WAIT_MS = 150;
+const KEYPAD_SETTLE_MS = 80;
+const placeSig = (keys: readonly KeypadKey[]): string => keys.map((k) => `${k.label}@${Math.round(k.x)},${Math.round(k.y)}`).join('\u0001');
 
 interface HumanWatch {
   objectId: string;
@@ -354,6 +356,28 @@ export class SecretOps {
     return Array.isArray(r.result.value) ? r.result.value : [];
   }
 
+  /** 단추 이름과 자리가 KEYPAD_SETTLE_MS 사이 두 번 같게 읽힐 때까지 읽는다 */
+  private async lengthAfterTap(t: TargetState, objectId: string, before: number): Promise<number> {
+    let len = -1;
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      len = (await this.probe(t, objectId))?.len ?? -1;
+      if (len !== before) break;
+      await sleep(KEYPAD_WAIT_MS);
+    }
+    return len;
+  }
+
+  private async settledKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
+    let keys = await this.keypadKeys(t, objectId);
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      await sleep(KEYPAD_SETTLE_MS);
+      const again = await this.keypadKeys(t, objectId);
+      if (placeSig(again) === placeSig(keys)) return again;
+      keys = again;
+    }
+    return keys;
+  }
+
   private async tap(t: TargetState, at: { x: number; y: number }): Promise<void> {
     await this.relay.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }, t.vaultSession);
     for (const type of ['mousePressed', 'mouseReleased'] as const) await this.relay.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, t.vaultSession);
@@ -372,7 +396,9 @@ export class SecretOps {
           keys = await this.keypadKeys(t, objectId);
         }
       }
+      let typed = (await this.probe(t, objectId))?.len ?? 0;
       for (const ch of text) {
+        keys = await this.settledKeys(t, objectId);
         let k = findKey(keys, ch);
         const tried = new Set<string>();
         while (!k) {
@@ -386,9 +412,14 @@ export class SecretOps {
             keys = await this.keypadKeys(t, objectId);
             if (layoutSig(keys) !== before) break;
           }
+          keys = await this.settledKeys(t, objectId);
           k = findKey(keys, ch);
         }
         await this.tap(t, k);
+        const len = await this.lengthAfterTap(t, objectId, typed);
+        const enteredExactlyOneChar = len === typed + 1;
+        if (!enteredExactlyOneChar) return { ok: false };
+        typed = len;
       }
       const p = await this.probe(t, objectId);
       const close = findClose(await this.keypadKeys(t, objectId));
