@@ -1,4 +1,4 @@
-import { btn, GESTURE_TEXT, h } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, setGroup } from './shell-views.js';
 import { actions, modal as confirmModal } from './shell-ui.js';
 
 export const MAX_PER_ROLE = 3;
@@ -167,12 +167,15 @@ export function createDevices(ctx) {
 
   function group(title, list, activePcs, role, headAct = null) {
     const full = list.length >= MAX_PER_ROLE;
-    return h(
-      'article',
-      { class: 'sx-card dev-group', 'data-device-group': role, ...(full ? { 'data-device-full': '' } : {}) },
+    return setGroup(
       h('div', { class: 'sx-card-hd set-hd', 'data-device-count': String(list.length) }, h('h3', { class: 'sx-card-title' }, title), headAct),
-      list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요' : '연결한 PC가 없어요'),
-      full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, FULL_NOTE) : null,
+      h(
+        'article',
+        { class: 'sx-card dev-group' },
+        list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요' : '연결한 PC가 없어요'),
+        full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, FULL_NOTE) : null,
+      ),
+      { 'data-device-group': role, ...(full ? { 'data-device-full': '' } : {}) },
     );
   }
 
