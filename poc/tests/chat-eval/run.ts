@@ -222,7 +222,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, email: emailOf(x, i), state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
@@ -318,9 +318,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   for (const [i, t] of c.turns.entries()) {
     sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
     if (t.addCp) {
-      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(10_000 + added++), email: null }).id;
+      const bizNo = syntheticBizNo(10_000 + added++);
+      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo, email: null }).id;
       nameOf.set(id, t.addCp);
-      cps.push({ id, name: t.addCp, item: null });
+      cps.push({ id, name: t.addCp, item: null, bizNo });
     }
     shift += (t.minutes ?? 0) * 60_000;
     if (t.days) {

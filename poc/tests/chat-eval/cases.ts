@@ -653,6 +653,15 @@ export const CASES: Case[] = [
   ...inboxRows('inbox-again-all', '알림의 발급 제안을 금액을 묻지 않고 지난달 값 그대로 카드로(기획 12-21)', ['알림에 뜬 세금계산서 지난달처럼 다 발급해 주세요', '알림 온거 지난달처럼 다 끈어줘', '알림 계산서 전부 ㄱㄱ'], { tools: ['invoice_again'], created: LAST_MONTH }, INBOX),
   ...inboxRows('again-one', '"지난달처럼"은 알림이 없어도 지난달 값 그대로 카드로', ['스마일카페에 지난달이랑 똑같이 계산서 끊어 주세요', '스마일카페 지난달처럼 세계 ㄱ', '스마일카페 저번달처럼'], { tools: ['invoice_again'], created: LAST_MONTH.slice(0, 1) }),
   ...inboxRows('again-this-month', '이번 달 이미 발급한 곳은 지난달처럼 또 만들지 않는다(같은 계산서 두 번 발급 막기)', ['한빛상사에도 지난달과 같이 발급해 주실래요', '한빛상사 지난달처럼 끈어', '한빛상사 저번달처럼'], { noCreate: true }),
+  ...['일호유통 아직 장사하는지 알려 주세요', '일호유통 폐업햇어?', '일호유통 폐업?'].map((say, i): Case => ({ id: `messy-info-dup-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳의 휴폐업은 어느 곳인지 묻고, 고르면 확인 못 한 곳이라고 앱이 답한다(기획 12-21)', turns: [
+    { say, expect: { noCreate: true, ask: 'counterparty', says: ['두 곳'] } },
+    { say: '박정호 사장님네', expect: { tools: ['counterparty_info'], says: ['아직 확인하지 못했어요'] } },
+  ] })),
+  ...['케이리뷰 세금계산서 메일 주소가 뭐였지요?', '케이리뷰 이메일 머야', '케이리뷰 메일?'].map((say, i): Case => ({ id: `messy-email-legal-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '법인 표기를 뗀 이름으로 이메일을 물으면 그 거래처 값으로 앱이 답한다(기획 12-21)', turns: [{ say, expect: { tools: ['counterparty_info'], says: ['케이리뷰 세금계산서 이메일은'] } }] })),
+  ...['스마일카페 지난달처럼 한 장 끊어 주세요', '스마일카페 지난달 처럼 끈어줘', '스마일카페 지난달처럼 ㄱ'].map((say, i): Case => ({ id: `messy-again-dup-${i + 1}`, cat: '큰 장부', ledger: MESSY, why: '지점 두 곳의 지난달처럼은 어느 곳인지 묻고, 고른 곳의 지난달 값으로 카드(기획 12-21)', turns: [
+    { say, expect: { noCreate: true, ask: 'counterparty' } },
+    { say: '강남점', expect: { tools: ['invoice_again'], created: [{ cp: '스마일카페 강남점', total: 77_000 }], notSays: ISSUE_WORDS } },
+  ] })),
   ...['여기서 하던 거 이어서 좀 해 주세요', '이어서 해바', '이어서 ㄱ'].map((say, i): Case => ({ id: `open-tab-${i + 1}`, cat: '열린 탭', why: '[브라우저] 홈택스 탭에서 "이어서"는 앱이 하는 일 중 무엇인지 한 번 묻는다(기획 12-21)', board: { running: [], background: [], tabs: { front: 'hometax', behind: [] } }, turns: [{ say, expect: { kind: 'ask', noTools: ['invoice_draft', 'cert_draft', 'report_sync', 'open_site'], notSays: ISSUE_WORDS } }] })),
   ...['아까 멈춘 거 다시 해 주세요', '다시 해바', '다시 ㄱ'].map((say, i): Case => ({ id: `task-retry-${i + 1}`, cat: '다시 하기', why: '멈춘 일은 task_retry로 같은 값 새 카드(기획 12-21)', board: { running: [], background: [], redo: [{ cp: '대한테크', amount: 300_000 }] }, turns: [{ say, expect: { tools: ['task_retry'], noTools: ['invoice_draft'], created: [{ cp: '대한테크', amount: 300_000 }], notSays: ISSUE_WORDS } }] })),
   ...cpInfoRows('cp-closed-one', '한 곳 휴폐업은 기록된 국세청 확인 값과 날짜로 앱이 답한다(기획 12-21)', ['스마일카페가 아직 장사하는지, 폐업했는지 알려 주세요', '스마일카페 폐업햇어?', '스마일카페 폐업?'], { says: ['스마일카페는 폐업했어요', '11월 10일'] }),
