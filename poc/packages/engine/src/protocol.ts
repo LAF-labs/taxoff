@@ -5,7 +5,7 @@ export const COMMANDS = [
   'profile.upsert', 'profile.delete',
   'counterparty.create', 'counterparty.update', 'counterparty.delete', 'counterparty.verify', 'counterparty.status',
   'bizcert.parse', 'bizverify.setKey', 'bizverify.hasKey', 'bizverify.statusMany',
-  'document.import', 'document.update', 'document.read',
+  'document.import', 'document.update', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
@@ -25,6 +25,7 @@ export const COMMANDS = [
  * - profile.refreshTaxKind: 내 사업자의 과세 유형을 국세청에 물어 적는다. main이 켤 때와 사업자번호를 바꾼 뒤 한 번 부른다.
  * - bizcert.parse·document.import: main이 docparse 결과를 붙여 부른다(렌더러가 텍스트·바이트를 지어 보낼 수 없다).
  * - document.read: 보관함 파일의 이름과 내용(봉인을 푼 것). main이 기본 뷰어로 열거나 폰·꾸러미에 넣을 때만 쓴다.
+ * - document.delete: 문서함 [삭제]. main이 사용자 동작을 확인한 뒤 부른다.
  * - file.seal·file.open: main이 쓰는 앱 발급 세금계산서 PDF·양식 값을 보관 파일 키로 봉하고 푼다(ADR-081). 이름표는 inv|로 시작하고 봉인이 그 이름표에 묶인다. 키는 엔진 밖으로 나가지 않는다.
  * - file.openLegacy: 이름표 없는 예전 봉인(SAXF1)을 푼다. main이 켤 때 한 번 이름표에 묶어 다시 쓰는 데만 쓴다.
  * - consent.*·onboarding.*·profile.setPortalLoginId·profile.setCertName: 온보딩 저장소(db #53). 동의 기록·이어 하기 상태·금고 등록 결과의 포털 로그인 ID는
@@ -38,7 +39,7 @@ export const COMMANDS = [
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
-  'bizcert.parse', 'document.import', 'document.read',
+  'bizcert.parse', 'document.import', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
