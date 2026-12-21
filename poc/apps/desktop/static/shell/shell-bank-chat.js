@@ -1,4 +1,5 @@
 import { accountInput, textInput } from './fields.js';
+import { pickModal } from './shell-ui.js';
 import { atText, btn, h, icon, josa } from './shell-views.js';
 
 const BANK_PHONE = { 우리은행: '1588-5000' };
@@ -102,7 +103,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       ];
       if (!s.loginId) queueMicrotask(() => id.isConnected && document.activeElement !== id && id.focus());
     }
-    const node = h('div', { class: 'modal-scrim' }, h('section', { class: 'modal sx-modal bk-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'bank-sheet-title', 'data-bank-sheet': s.kind }, head, ...body));
+    const node = pickModal({ id: 'bank-sheet', head, attrs: { class: 'bk-sheet', 'data-bank-sheet': s.kind } }, ...body);
     memo = { key, s, node };
     return node;
   }
