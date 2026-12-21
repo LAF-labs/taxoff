@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { ChatCard, ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -347,6 +347,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
+  let businessSole = false;
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
@@ -357,6 +358,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const b = ps.find((p) => p.kind === 'business');
     business = b ? profileView(b) : null;
     businessId = b?.id ?? null;
+    businessSole = !!b && !b.corpNo && ['individual', 'exempt'].includes(bizNoKind(b.bizNo) ?? '');
     if (b?.bizNo && b.bizNo !== taxKindAsked) {
       taxKindAsked = b.bizNo;
       void host.rpc('profile.refreshTaxKind', {}).then(
@@ -398,7 +400,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
   const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
   const setupBlocked = () => setupNeeds().length > 0;
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
@@ -2066,6 +2068,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
       setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
+      certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -2862,9 +2865,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const name = String(p.doc);
-      const g24 = g24DocOf(name);
-      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       const cert = certDocOf(name);
+      const g24 = !cert || !runs.certOffered(cert.code) ? g24DocOf(name) : null;
+      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       if (!cert) throw new Error('bad_doc');
       sendByUser = true;
       const parsed: Parsed = { intent: 'cert', cert: cert.code, counterparties: [], amount: null, vat: null, item: null };
