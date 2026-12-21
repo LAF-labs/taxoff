@@ -1,6 +1,6 @@
 import ajvMain from 'ajv';
 import type { ValidateFunction } from 'ajv';
-import type { DocMetaExtract } from './extract.ts';
+import { DOC_TYPES, type DocMetaExtract } from './extract.ts';
 
 const ISO_DATE = '^(19|20)\\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$';
 const REASONS = ['not_found', 'unparseable', 'ambiguous', 'checksum_failed', 'not_applicable', 'unsupported_doc'];
@@ -28,8 +28,8 @@ export const DOC_META_SCHEMA = {
   required: ['extractor', 'kind', 'docType', 'issuedOn', 'validUntil', 'issuer', 'docNo', 'subjectBizNo', 'uncertain', 'candidates'],
   properties: {
     extractor: { const: 'docmeta-v1' },
-    kind: { enum: ['national_tax_cert', 'biz_registration_cert', 'localtax_cert', 'biz_registration', 'closure_cert', 'english_cert', 'ambiguous', 'unknown'] },
-    docType: { enum: ['national_tax_cert', 'biz_registration_cert', 'biz_registration', null] },
+    kind: { enum: [...DOC_TYPES, 'closure_cert', 'english_cert', 'ambiguous', 'unknown'] },
+    docType: { enum: [...DOC_TYPES, null] },
     issuedOn: field(ISO_DATE),
     validUntil: field(ISO_DATE),
     issuer: field('^[가-힣]{2,4}세무서장$'),
@@ -48,7 +48,7 @@ export const DOC_META_SCHEMA = {
       if: { properties: { docType: { type: 'null' } } },
       then: { properties: Object.fromEntries(['issuedOn', 'validUntil', 'issuer', 'docNo', 'subjectBizNo'].map((k) => [k, { properties: { value: { type: 'null' }, reason: { const: 'unsupported_doc' } } }])) },
     },
-    { if: { properties: { docType: { enum: ['biz_registration_cert', 'biz_registration'] } } }, then: { properties: { validUntil: { properties: { value: { type: 'null' }, reason: { const: 'not_applicable' } } } } } },
+    { if: { properties: { docType: { enum: DOC_TYPES.filter((d) => d !== 'national_tax_cert') } } }, then: { properties: { validUntil: { properties: { value: { type: 'null' }, reason: { const: 'not_applicable' } } } } } },
   ],
 } as const;
 

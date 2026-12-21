@@ -1,12 +1,13 @@
+import { CERT_DOCS, type CertDocDef, type CertDocType, type CertPortal } from '@sax/chat-core';
 import { isValidBizNo } from '@sax/db';
 import { apply } from '@sax/redaction';
 import { parseBizCert } from '../bizcert.ts';
 import type { DocMetaObservation } from '../l0/observation.ts';
 
-export const DOC_TYPES = ['national_tax_cert', 'biz_registration_cert', 'biz_registration'] as const;
-export type DocType = (typeof DOC_TYPES)[number];
-/** 판별 결과. 지원하는 종류 밖은 이유로만 남긴다(지방세 납세증명은 W-01). */
-export type DetectedKind = DocType | 'localtax_cert' | 'closure_cert' | 'english_cert' | 'ambiguous' | 'unknown';
+export type DocType = CertDocType | 'biz_registration';
+export const DOC_TYPES: readonly DocType[] = [...CERT_DOCS.map((d) => d.docType), 'biz_registration'];
+/** 판별 결과. 지원하는 종류 밖은 이유로만 남긴다. */
+export type DetectedKind = DocType | 'closure_cert' | 'english_cert' | 'ambiguous' | 'unknown';
 export type FieldReason = 'not_found' | 'unparseable' | 'ambiguous' | 'checksum_failed' | 'not_applicable' | 'unsupported_doc';
 
 export interface Field {
@@ -93,24 +94,28 @@ function dateRightAfter(t: string, pos: number): DateHit | null {
 const has = (c: Compact, label: string) => c.s.includes(label);
 const TITLE_LINES = 6;
 const TITLE_CHARS = 120;
-const OCR_LOOKALIKE: Record<string, string> = { 증: '[증중]', 록: '[록목복]', 등: '[등둥]' };
-const looseCache = new Map<string, RegExp>();
-const like = (c: Compact, label: string) => {
-  let re = looseCache.get(label);
-  if (!re) looseCache.set(label, (re = new RegExp([...label].map((ch) => OCR_LOOKALIKE[ch] ?? ch).join(''))));
-  return re.test(c.s);
-};
+const OCR_LOOKALIKE: Readonly<Record<string, string>> = { 중: '증', 목: '록', 복: '록', 둥: '등' };
+const unlike = (line: string) => line.replace(/[중목복둥]/g, (ch) => OCR_LOOKALIKE[ch]!);
+const ISSUED_BY: Readonly<Record<CertPortal, RegExp>> = { hometax: /[세셰]무서|국세청|국세징수법/, gov24: /증명합니다|청장|시장|군수|[읍면동]장/ };
+const CLOSING = /[증중]명합니다|국세청/;
+const issuedByTaxOffice = (c: Compact) => /[세셰]무서/.test(c.s) && CLOSING.test(c.s);
 
-function classify(c: Compact, head: Compact): DetectedKind {
+function certOnPaper(c: Compact, test: (d: CertDocDef) => boolean): DetectedKind | null {
+  const hits = CERT_DOCS.filter((d) => test(d) && ISSUED_BY[d.portal].test(c.s));
+  if (!hits.length) return null;
+  return hits.length === 1 ? hits[0]!.docType : 'ambiguous';
+}
+
+function classify(c: Compact, head: string[]): DetectedKind {
   if (/certificateof(taxpayment|businessregistration)/i.test(c.s)) return 'english_cert';
-  if (has(c, '지방세납세증명') || (has(c, '지방세') && has(c, '납세증명') && !has(c, '세무서장'))) return 'localtax_cert';
-  if ((has(c, '휴업') || has(c, '폐업')) && has(c, '사실증명')) return 'closure_cert';
-  const national = (has(c, '납세증명서') || (has(c, '국세징수법') && has(c, '체납'))) && (has(c, '세무서장') || has(c, '국세징수법'));
-  const bizReg = has(c, '사업자등록증명') || like(head, '사업자등록증명') || (has(c, '사업자등록일') && has(c, '증명합니다') && has(c, '세무서장'));
-  if (national && bizReg) return 'ambiguous';
-  if (national) return 'national_tax_cert';
-  if (bizReg) return 'biz_registration_cert';
-  if (has(c, '사업자등록증') || like(head, '사업자등록증') || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
+  const loose = head.map(unlike);
+  const cert =
+    certOnPaper(c, (d) => d.paper.title.test(c.s)) ??
+    (CLOSING.test(c.s) ? certOnPaper(c, (d) => loose.some((l) => d.paper.title.test(l))) : null) ??
+    ((has(c, '휴업') || has(c, '폐업')) && has(c, '사실증명') ? 'closure_cert' : null) ??
+    certOnPaper(c, (d) => !!d.paper.body?.test(c.s));
+  if (cert) return cert;
+  if (has(c, '사업자등록증') || (loose.some((l) => /사업자등록증(?:$|\()/.test(l)) && issuedByTaxOffice(c)) || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
   return 'unknown';
 }
 
@@ -205,7 +210,7 @@ function docNo(t: string, c: Compact): Field {
 
 const BIZNO = /(?<!\d)(\d(?: ?\d){2})\s*-\s*(\d ?\d)\s*-\s*(\d(?: ?\d){4})(?!\d)|(?<!\d)(\d{10})(?!\d)/;
 
-function subjectBizNo(t: string, c: Compact, docType: DocType): Field {
+function subjectBizNo(t: string, c: Compact, docType: DocType, owned: boolean): Field {
   if (docType === 'biz_registration') {
     const r = parseBizCert(t);
     if (!r.fields.bizNo) return miss('not_found');
@@ -216,7 +221,7 @@ function subjectBizNo(t: string, c: Compact, docType: DocType): Field {
     const m = BIZNO.exec(ahead(t, p.end, 80));
     if (m) values.add((m[4] ?? `${m[1]}${m[2]}${m[3]}`).replace(/ /g, ''));
   }
-  if (!values.size) return miss('not_found');
+  if (!values.size) return miss(owned ? 'not_found' : 'not_applicable');
   const list = [...values];
   const valid = list.filter(isValidBizNo);
   if (valid.length === 1) return ok(valid[0]!);
@@ -241,15 +246,16 @@ function candidates(t: string): DocMetaObservation['candidates'] {
 export function extractDocMeta(text: string): DocMetaExtract {
   const t = text.normalize('NFKC');
   const c = compact(t);
-  const top = compact(t.split('\n').filter((l) => l.trim()).slice(0, TITLE_LINES).join('\n'));
-  const kind = classify(c, { s: top.s.slice(0, TITLE_CHARS), at: top.at });
+  const head = t.split('\n').map((l) => compact(l).s).filter(Boolean).slice(0, TITLE_LINES).map((l) => l.slice(0, TITLE_CHARS));
+  const kind = classify(c, head);
   const docType = (DOC_TYPES as readonly string[]).includes(kind) ? (kind as DocType) : null;
   const cands = candidates(t);
   if (!docType) {
     const u = miss('unsupported_doc');
     return { extractor: 'docmeta-v1', kind, docType: null, issuedOn: u, validUntil: u, issuer: u, docNo: u, subjectBizNo: u, uncertain: [], candidates: cands };
   }
-  const iss = issuer(t, c);
+  const cert = CERT_DOCS.find((d) => d.docType === docType);
+  const iss = !cert || cert.portal === 'hometax' ? issuer(t, c) : { field: miss('not_applicable'), at: null };
   const issued = issuedOn(t, c, iss.at, docType === 'biz_registration');
   return {
     extractor: 'docmeta-v1',
@@ -259,7 +265,7 @@ export function extractDocMeta(text: string): DocMetaExtract {
     validUntil: docType === 'national_tax_cert' ? validUntil(t, c) : miss('not_applicable'),
     issuer: iss.field,
     docNo: docNo(t, c),
-    subjectBizNo: subjectBizNo(t, c, docType),
+    subjectBizNo: subjectBizNo(t, c, docType, !cert || (cert.portal === 'hometax' && !cert.personalLogin)),
     uncertain: issued.uncertain ? ['issuedOn'] : [],
     candidates: cands,
   };

@@ -4,8 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { docFileLabel, docFileName, DocumentRepo, FileCipherError, ProfileRepo, sealPlainFiles, ValidationError, type Db, type DocumentRow, type FileCipher, type SealResult } from '@sax/db';
 import { DOC_TYPES, extractDocMeta, kstToday, readScore, validateDocMeta, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type Field } from './docmeta/index.ts';
-import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
-import { GOV24_CERTS, type Gov24CertDocType } from './cert.ts';
+import { CERT_DOCS } from '@sax/chat-core';
 
 const sha256Hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
@@ -47,15 +46,10 @@ export interface StoredMeta {
   origin?: 'app' | 'import';
 }
 
-/**
- * tax_invoice·vat_tax_base_cert·financial_statements_cert: 앱이 실행에서 발급하고 보관한 서류(importRunArtifact)로만 생긴다. 사용자 가져오기의 종류(DocType)에는 없다.
- * national_tax_cert·biz_registration_cert는 가져오기 종류이면서 민원증명 실행 산출물이기도 하다(앱 발급 여부는 run_id로 가른다).
- */
-export type StoredDocType = DocType | 'tax_invoice' | 'vat_tax_base_cert' | 'financial_statements_cert' | InstantCertDocType | Gov24CertDocType | 'other';
+/** 앱이 발급하는 증명서는 가져오기로도 같은 종류가 된다(앱 발급 여부는 run_id로 가른다). tax_invoice는 실행 산출물로만 생긴다. */
+export type StoredDocType = DocType | 'tax_invoice' | 'other';
 
-const INSTANT_CERT_DISPLAY = Object.fromEntries(INSTANT_CERTS.map((d) => [d.docType, d.label])) as Record<InstantCertDocType, string>;
-const GOV24_CERT_DISPLAY = Object.fromEntries(GOV24_CERTS.map((d) => [d.docType, d.label])) as Record<Gov24CertDocType, string>;
-const isGov24Doc = (docType: string): boolean => GOV24_CERTS.some((d) => d.docType === docType);
+const isGov24Doc = (docType: string): boolean => CERT_DOCS.some((d) => d.docType === docType && d.portal === 'gov24');
 export type TextSource = 'text' | 'ocr' | 'scan';
 
 /** 렌더러에 주는 보관함 항목. 파일 경로는 주지 않는다. */
@@ -89,20 +83,18 @@ export interface NeedsOcr {
 }
 
 const DISPLAY: Record<StoredDocType, string> = {
+  ...(Object.fromEntries(CERT_DOCS.map((d) => [d.docType, d.label])) as Record<DocType, string>),
   national_tax_cert: '납세증명서(국세)',
-  biz_registration_cert: '사업자등록증명',
-  biz_registration: '사업자등록증',
   vat_tax_base_cert: '부가가치세 과세표준증명',
-  financial_statements_cert: '표준재무제표증명',
-  ...INSTANT_CERT_DISPLAY,
-  ...GOV24_CERT_DISPLAY,
+  biz_registration: '사업자등록증',
   tax_invoice: '전자세금계산서',
   other: '서류',
 };
 /** 문서함 서류 종류(증명서·세금계산서·직접 넣은 서류). 같은 표의 꾸러미 증빙·통장 파일·정산 파일은 문서함 서류가 아니다. */
 export const BOX_DOC_TYPES: readonly string[] = Object.keys(DISPLAY);
-export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', 'national_tax_cert', 'biz_registration_cert', 'vat_tax_base_cert', 'financial_statements_cert', ...INSTANT_CERTS.map((d) => d.docType), ...GOV24_CERTS.map((d) => d.docType)]);
-const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
+export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', ...CERT_DOCS.map((d) => d.docType)]);
+export const DOC_TYPE_CHOICES: ReadonlyArray<readonly [string, string]> = DOC_TYPES.map((t) => [t, DISPLAY[t]] as const);
+const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
 const MAX_PDF = 15 * 1024 * 1024;
 const MAX_TEXT = 1024 * 1024;
 const FILE_EXT = /^[a-z0-9]{1,10}$/;
@@ -148,7 +140,7 @@ function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: numbe
   const docType: StoredDocType = meta.docType ?? 'other';
   const subject = meta.subjectBizNo.value;
   const subjectMismatch = !!subject && !!bizNo && subject !== bizNo;
-  const reasons = [...readReasons(meta, today), ...(used !== 'text' ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
+  const reasons = [...readReasons(meta, today), ...(used !== 'text' ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject && meta.subjectBizNo.reason !== 'not_applicable' ? ['subject_unverified'] : [])];
   const stored: StoredMeta = {
     v: 1,
     extractor: meta.extractor,
