@@ -73,7 +73,7 @@ export const rpcErrorCode = (e: unknown): string => {
   return typeof c === 'string' && /^[A-Z][A-Z0-9_]{1,59}$/.test(c) ? c : 'error';
 };
 
-/** 은행 비밀번호를 은행이 받아들여 기억할 때 동의 레코드에 남는 고지 판(ADR-094 결정 5) */
+/** 은행 비밀번호를 은행이 받아들여 기억할 때 동의 레코드에 남는 고지 판(ADR-095 결정 5) */
 const BANK_MEMORY_NOTICE = 'bank-memory-2026-12-21';
 const bankPendingKey = (runId: string, kind: BankKind, scope: SlotScope): string => `${runId}|${kind}|${scope}`;
 const needKey = (n: NeedLike): string => `${String(n.runId)}|${String(n.kind)}|${String(n.scope)}`;

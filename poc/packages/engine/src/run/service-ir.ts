@@ -38,6 +38,7 @@ import { CERT_ALERT_MSG_CSS, CERT_ALERT_OK_CSS, CERT_FRAME_CSS, CertSecretPort, 
 import type { SecretVault } from '../driver/secret.ts';
 import { PopupLookupPort } from '../driver/lookup.ts';
 import { PlaywrightPageReader } from '../driver/reader.ts';
+import { gov24Address } from '../cert.ts';
 import { PlaywrightScreenSource } from '../driver/screen.ts';
 import { wireRun, type RunWiring } from '../driver/wire.ts';
 import { RunEnforcer } from '../enforcer.ts';
@@ -100,7 +101,7 @@ export interface IrRunInput {
   ir: IrPackage;
   portal: PortalConfig;
   rate: RateGuard;
-  profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null };
+  profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: string | null };
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
   inputs: Record<string, unknown>;
@@ -504,7 +505,8 @@ export class IrRun {
     this.wiring = await wireRun({ page, reader, enforcer, actuator: act, domains, ...(closeWindows.length ? { closeWindows, journal: i.journal } : {}) });
 
     const p = i.profile;
-    const scope = newScope({ inputs: i.inputs, profile: { bizNo: p.bizNo, signMethod: p.signMethod ?? DEFAULT_SIGN_METHOD, ...(p.certName ? { certName: p.certName } : {}) }, intentId: i.intentId });
+    const address = gov24Address(p.address);
+    const scope = newScope({ inputs: i.inputs, profile: { bizNo: p.bizNo, signMethod: p.signMethod ?? DEFAULT_SIGN_METHOD, ...(p.certName ? { certName: p.certName } : {}), ...address }, intentId: i.intentId });
     let tokenP: Promise<RunToken> | null = null;
     const runToken = (): Promise<RunToken> => {
       tokenP ??= (i.ir.runTokenFor ? i.ir.runTokenFor(i.runId) : Promise.resolve(i.ir.runToken ?? (i.runId as RunToken))).catch((e: unknown) => {
@@ -516,6 +518,7 @@ export class IrRun {
     const redactor = new Redactor({ runId: i.runId });
     registerLedgerRecords(redactor, i.db);
     const addReadName = (v: string | undefined) => v && redactor.addName(v);
+    for (const v of [address?.addressRoad, address?.addressDetail]) addReadName(v);
     const day = { spent: false };
     const locateBudget = { spent: false, day };
     const pageAiBudget = { spent: false, day };

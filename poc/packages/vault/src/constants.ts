@@ -43,10 +43,10 @@ export const CHROME_ENV_ALLOWLIST = [
   'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'COMPUTERNAME', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
 ];
 
-/** 거래내역을 읽는 은행 누리집 eTLD+1(ADR-094). 은행 꾸러미가 생기는 대로 더한다. */
+/** 거래내역을 읽는 은행 누리집 eTLD+1(ADR-095). 은행 꾸러미가 생기는 대로 더한다. */
 export const BANK_ETLD1 = ['wooribank.com'];
 
-/** 엔진이 갈 수 있는 포털 eTLD+1(D05 §3.7). gov.kr은 정부24 보조 수준용이다(ADR-078). 은행은 ADR-094. */
+/** 엔진이 갈 수 있는 포털 eTLD+1(D05 §3.7). gov.kr은 정부24 보조 수준용이다(ADR-078). 은행은 ADR-095. */
 export const PORTAL_ETLD1 = ['hometax.go.kr', 'gov.kr', ...BANK_ETLD1];
 
 export interface HumanOnlyPage {

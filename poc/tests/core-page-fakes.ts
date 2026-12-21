@@ -120,4 +120,7 @@ export class FakeAct implements Actuator {
   async press(key: string, t: Resolved | null) {
     return this.r(`press ${key}${t ? ` ${t.key}` : ''}`);
   }
+  async pickButton(t: Resolved, row: ElementRef) {
+    return this.r(`pickButton ${t.key} ${row.ref}`);
+  }
 }

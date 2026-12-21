@@ -42,7 +42,7 @@ const SOON: Partial<Record<IntentPlaybook, string>> = {
   'payroll.ledger': '급여대장',
 };
 const CERT: readonly IntentPlaybook[] = ['hometax.cert.business', 'hometax.cert.taxpayment', 'gov24.localtax.cert', 'gov24.nhis.eligibility', 'gov24.land.register', 'gov24.localtax.itemized', 'sminfo.sme.cert', 'fourins.paid.cert'];
-const CERT_CODE: Partial<Record<IntentPlaybook, CertCode>> = { 'hometax.cert.business': 'H-03', 'hometax.cert.taxpayment': 'H-04' };
+const CERT_CODE: Partial<Record<IntentPlaybook, CertCode>> = { 'hometax.cert.business': 'H-03', 'hometax.cert.taxpayment': 'H-04', 'gov24.localtax.cert': 'G-03' };
 
 type Routed = { parsed: Parsed; note: string | null } | { say: string; note: null };
 
