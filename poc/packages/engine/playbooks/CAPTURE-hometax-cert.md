@@ -6,7 +6,7 @@
 
 공통 흐름에서 확인할 것:
 - 민원증명 발급 로그인 수단(공동·금융인증서, 사업자용 간편인증 가능 여부, S16). 납세증명서·소득금액증명은 개인사업자 로그인으로 막힌다(대표자 개인 로그인 필요)
-- 발급 버튼을 누른 뒤 확인 대화상자·전자서명 창이 뜨는지(뜨면 submit에 expectConfirm·signFlow를 더한다)
+- 양식 단추([작성완료]·[신청하기])는 신청 확인 레이어(UTECAAA0A016)를 연다. 레이어의 [신청하기]가 신청이다(`withConfirmLayer`). 그 뒤 전자서명 창이 뜨는지(뜨면 submit에 signFlow를 더한다)
 - 발급 요청의 `wqAction.do` actionId(HAR) → `commitEndpoints`
 - 발급 실패 안내의 요소와 문구 → verify `failSignals`(지금은 H-01과 같은 자리표시 `#errorDialog`)
 - PDF 경로: [출력]·[PDF 저장]·인쇄 대화상자 중 무엇이 되는지 → `save_pdf.strategy`(R2 §4는 과거 공식 「출력불가 프린터」)
@@ -14,11 +14,10 @@
 
 | 서류 | 셀렉터 | 캡처할 것 |
 |---|---|---|
+| 공통 | `hometax.cert.confirm.apply` | [신청하기]을 누른 뒤: 전자서명 창이 뜨는지(뜨면 signFlow readyTarget·doneTarget을 더한다), wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤 |
 | H-03 | `hometax.cert.menu.civil` | 상단 메뉴 「증명·등록·신청」 링크의 접근성 이름(R2 §4) |
 | H-03 | `hometax.cert.menu.issue` | 「민원증명(발급)」(또는 「즉시발급 증명」) 하위 메뉴 이름(02 §5.1·R2 §4 표기가 다르다) |
-| H-03 | `hometax.cert.confirm.apply` | [신청하기]을 누른 뒤: 전자서명 창이 뜨는지(뜨면 signFlow readyTarget·doneTarget을 더한다), wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤 |
 | H-03 | `hometax.cert.alert` | 알림창(.w2window.w2popup_window.msg)의 접근성 역할·이름. 본문 「해당 화면은 개인사업자는 이용할 수 없습니다.」 |
-| H-08 | `hometax.cert.form.issueButton` | [신청하기]을 유효한 값으로 누른 뒤: 확인창·전자서명 창이 뜨는지, wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤 |
 | H-30 | 양식 | 소득금액증명: 사업자 로그인으로는 「해당 화면은 개인사업자는 이용할 수 없습니다」(2026-11-27). 대표자 개인 로그인 양식 전체 |
 | H-31 | 양식 | 납부내역증명(납세사실증명): 사업자 로그인 양식 확인(2026-11-27): 제목, 공통 칸 id, 제출 단추. [작성완료] 뒤 신청 확인 레이어와 서류만의 칸(기간, 공개 여부) 기본값은 신청 사실이 있는 사업자로 확인 |
 | H-32 | 양식 | 폐업사실증명: 사업자 로그인 양식 확인(2026-11-27): 제목, 공통 칸 id, 제출 단추. [작성완료] 뒤 신청 확인 레이어와 서류만의 칸(기간, 공개 여부) 기본값은 신청 사실이 있는 사업자로 확인 |

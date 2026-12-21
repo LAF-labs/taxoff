@@ -110,6 +110,7 @@ export class EngineHost extends EventEmitter {
         else if (m?.t === 'fatal') reject(new Error(m.code));
         else if (m?.t === 'ev' && m.name === 'run') this.emit('run', m.data);
         else if (m?.t === 'ev' && m.name === 'codef') this.emit('codef', m.data);
+        else if (m?.t === 'ev' && m.name === 'bankWeb') this.emit('bankWeb', m.data);
         else if (m?.t === 'ev' && m.name === 'ledger') this.emit('ledger', m.data);
         else this.onReply(m);
       });
