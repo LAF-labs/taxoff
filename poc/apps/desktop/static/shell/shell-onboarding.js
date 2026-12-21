@@ -57,6 +57,7 @@ const ic = (name, cls) => {
 const title = (a, b) => h('h1', { class: 'onb-h' }, a, b ? [h('br'), b] : null);
 const line = (text) => h('p', { class: 'onb-line' }, text);
 const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
+const goBtn = (label, busyLabel, busy, onclick, attrs) => btn(busy ? [spinner(), busyLabel] : label, onclick, `sx-btn-primary${busy ? ' is-busy' : ''}`, { ...attrs, disabled: busy, 'aria-busy': busy ? 'true' : null });
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
 const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
@@ -349,6 +350,7 @@ const SCREEN = {
       if (picked) act.findStart(picked.id);
     };
     const go = find ? look : () => (picked ? reply('cert', { certId: picked.id }) : reply('simple'));
+    if (find) u.pw.vaultEnter = look;
     const keep = o.redo === 'auth' && o.redoPrev;
     return {
       left: [
@@ -359,7 +361,7 @@ const SCREEN = {
         h('div', { class: 'onb-opts', role: 'group', 'aria-label': '홈택스 인증', 'data-onb-certs': '' }, ...certs, find ? null : opt('simple', AUTH_NAME.simple, '발급할 때마다 휴대폰 앱에서 승인해요', false, { 'data-auth': 'simple' })),
         find ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[f.error] ?? null }) : null,
         cta(
-          btn(find ? '찾기' : '다음', go, 'sx-btn-primary', { 'data-onb': find ? 'find' : 'next-auth' }),
+          find ? goBtn('찾기', '찾는 중', !!f.busy, go, { 'data-onb': 'find' }) : btn('다음', go, 'sx-btn-primary', { 'data-onb': 'next-auth' }),
           find ? btn('그만두기', () => act.findStop(), 'sx-btn-quiet', { 'data-onb': 'stop' }) : btn(keep ? '그대로 둘게요' : '나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
         ),
       ],
@@ -409,13 +411,14 @@ const SCREEN = {
         right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
       };
     const go = () => act.cpsStart(askPw, cert);
+    u.pw.vaultEnter = go;
     return {
       left: [
         title('홈택스에 등록한 거래처를', '가져올까요?'),
         askPw ? line('비밀번호는 이 PC 금고에만 둬요') : cert ? null : line('휴대폰 앱에서 한 번 승인하면 가져와요'),
         askPw ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[c.error] ?? null }) : null,
         c.error === 'failed' ? h('p', { class: 'form-msg is-bad', role: 'status' }, '홈택스에서 가져오지 못했어요. 다시 해 주세요.') : null,
-        cta(btn(c.error === 'failed' ? '다시 하기' : '가져오기', go, 'sx-btn-primary', { 'data-onb': 'cps-start' }), btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' })),
+        cta(goBtn(c.error === 'failed' ? '다시 하기' : '가져오기', '가져오는 중', !!c.busy, go, { 'data-onb': 'cps-start' }), btn('나중에', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' })),
       ].filter(Boolean),
       right: right('홈택스 거래처 관리에 등록한 거래처를 택스오프 거래처로 가져와요', [bone(), bone(), bone()]),
     };

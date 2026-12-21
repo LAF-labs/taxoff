@@ -224,7 +224,7 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
     if (strings[k] === undefined) bad('V-01', `patternRef ${k}가 strings에 없음`);
     else re('V-01', strings[k], `strings ${k}`);
   }
-  for (const s of steps) for (const c of stepConds(s)) walkCond(c, (x) => ('inputVerified' in x || 'profileHas' in x || 'artifact' in x) && bad('V-01', '전제·사후조건 전용 조건을 스텝에서 씀', s.id));
+  for (const s of steps) for (const c of stepConds(s)) walkCond(c, (x) => ('inputVerified' in x || 'artifact' in x) && bad('V-01', '전제·사후조건 전용 조건을 스텝에서 씀', s.id));
 
   for (const s of steps) {
     for (const t of stepTargets(s)) if (!entry(t.ref)) bad('V-02', `${t.role} ${t.ref}가 셀렉터 사전에 없음`, s.id, t.ref);
@@ -276,7 +276,7 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
       const te = entry(t);
       if (te && !te.rows) bad('V-02', 'pick·certPick 타깃이 rows 항목이 아님', s.id, t);
       else if (te?.rows && !te.rows.selected && !te.rows.button) bad('V-02', 'rows에 selected·button이 둘 다 없음', s.id, t);
-      else if (te?.rows?.button && (s.type !== 'pick' || !s.by || s.use)) bad('V-02', 'rows.button 항목은 by가 있는 pick만 쓴다', s.id, t);
+      else if (te?.rows?.button && (s.type !== 'pick' || s.use)) bad('V-02', 'rows.button 항목은 pick(use 없이)만 쓴다', s.id, t);
       if (te && (te.commits || isSecretEntry(te))) bad('V-02', 'pick·certPick 타깃이 커밋·비밀 항목', s.id, t);
     }
     if (s.type === 'wait' && s.for === 'gone' && s.value && isSecretEntry(entry(s.value))) bad('V-02', 'wait gone 대상이 비밀 칸', s.id, s.value);

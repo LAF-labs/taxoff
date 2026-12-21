@@ -210,11 +210,13 @@ export class DataService {
       case 'document.import':
         return this.documents.import(p.bytes, p.extract, { ocr: p.ocr, final: p.final === true });
       case 'document.importFile':
-        return this.documents.importFile(p.bytes, p.name);
+        return this.documents.importFile(p.bytes, p.name, p.ocr);
       case 'document.update':
         return this.documents.update(String(p.id), (p.patch ?? {}) as never, p.seen);
       case 'document.read':
         return this.documents.read(String(p.id));
+      case 'document.delete':
+        return this.documents.remove(String(p.id));
       case 'file.seal':
         return this.files.seal(fileBytes(p.bytes, FILE_MAX), invoiceLabel(p.label));
       case 'file.open':

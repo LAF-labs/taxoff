@@ -94,10 +94,9 @@ export const BILLING = {
   chargeLeaseMs: 15 * 60_000,
   retryAfterMs: D,
   maxFailedCharges: 3,
-  orderName: '세무 비서 월 구독',
+  orderName: '택스오프 월 구독',
   trialMonths: 1,
   refundWindowMs: 7 * D,
-  trialNoticeMs: 7 * D,
   pastDueGraceMs: 3 * D,
 } as const;
 

@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { ChatCard, ChatLogPage, ChatSide, Counterparty as DbCounterparty, PayrollLine, PortalProfileKey, Profile as DbProfile } from '@sax/db';
+import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
 import type { Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -13,7 +13,7 @@ import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type Rela
 import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
@@ -25,7 +25,7 @@ import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
-import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
+import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
@@ -39,6 +39,7 @@ import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStat
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
+import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
 import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
@@ -348,6 +349,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
+  let businessSole = false;
   let cps: Counterparty[] = [];
   let saleScale: { count: number; max: number } | null = null;
   let vatDefault: Vat = 'separate';
@@ -358,6 +360,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const b = ps.find((p) => p.kind === 'business');
     business = b ? profileView(b) : null;
     businessId = b?.id ?? null;
+    businessSole = !!b && !b.corpNo && ['individual', 'exempt'].includes(bizNoKind(b.bizNo) ?? '');
     if (b?.bizNo && b.bizNo !== taxKindAsked) {
       taxKindAsked = b.bizNo;
       void host.rpc('profile.refreshTaxKind', {}).then(
@@ -399,7 +402,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
   const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
   const setupBlocked = () => setupNeeds().length > 0;
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
@@ -407,7 +410,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
   };
   const docOcr: DocOcr = (b, o) => pdfOcr(b, o).catch((e: unknown) => (log.event('docs.ocr_failed', { error: e instanceof DocparseError ? e.code : 'failed' }), null));
-  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
+  const ocrErr = (e: unknown) => (e instanceof DocparseError ? e.code : 'failed');
+  const imageOcr = async (b: Uint8Array): Promise<{ text: string; confidence: number | null } | null> => {
+    const os = await osText(b, 'image').catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'os', error: ocrErr(e) }), null));
+    if (os !== null) return { text: os, confidence: null };
+    const r = await ocrImageInSandbox(b, { mode: 'document' }).catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'sandbox', error: ocrErr(e) }), null));
+    return r && { text: r.text, confidence: r.confidence };
+  };
+  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win, imageOcr));
   const listDocs = async () => {
     try {
       const vault = await docs.list();
@@ -455,13 +465,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
 
+  const themeFile = path.join(paths.userData, 'theme.json');
+  let theme: Theme = loadTheme(themeFile);
+  nativeTheme.themeSource = theme;
   const win = new BrowserWindow({
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
     height: Math.max(opts.height ?? 820, WINDOW_MIN.height),
     useContentSize: true,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 }, acceptFirstMouse: true } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -492,7 +505,21 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const gesture = new GestureClock();
   const typing = new GestureClock();
   const panelInput = new GestureClock();
-  wc.on('before-mouse-event', (_e, m) => {
+  let wokeAt = -Infinity;
+  let dropUp = false;
+  const onActive = () => (wokeAt = performance.now());
+  app.on('did-become-active', onActive);
+  win.once('closed', () => app.off('did-become-active', onActive));
+  wc.on('before-mouse-event', (e, m) => {
+    if (m.type === 'mouseDown' && performance.now() - wokeAt < 500) {
+      wokeAt = -Infinity;
+      dropUp = true;
+      return e.preventDefault();
+    }
+    if (m.type === 'mouseUp' && dropUp) {
+      dropUp = false;
+      return e.preventDefault();
+    }
     panelInput.note(performance.now());
     if (m.type === 'mouseUp') {
       gesture.note(performance.now());
@@ -991,6 +1018,31 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   win.on('move', placeField);
   win.on('resize', placeField);
+  let pointerTimer: NodeJS.Timeout | null = null;
+  let pointerAt: { x: number; y: number } | null = null;
+  const fieldHasKeys = () => !!field && !field.win.isDestroyed() && field.win.isFocused();
+  const followPointer = () => {
+    if (!fieldHasKeys() || win.isDestroyed()) return stopPointer();
+    const p = screen.getCursorScreenPoint();
+    const c = win.getContentBounds();
+    const f = field!.win.getBounds();
+    const inside = (r: Electron.Rectangle) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+    const at = inside(c) && !inside(f) ? { x: p.x - c.x, y: p.y - c.y } : null;
+    if (at?.x === pointerAt?.x && at?.y === pointerAt?.y) return;
+    send({ type: 'vaultPointer', at });
+    pointerAt = at;
+  };
+  const followPointerStart = () => {
+    if (process.platform !== 'darwin' || pointerTimer) return;
+    pointerAt = null;
+    pointerTimer = setInterval(followPointer, 16);
+  };
+  function stopPointer(): void {
+    if (pointerTimer) clearInterval(pointerTimer);
+    if (pointerAt) send({ type: 'vaultPointer', at: null });
+    pointerTimer = null;
+    pointerAt = null;
+  }
   const focusField = () => {
     if (!field?.ready || field.win.isDestroyed()) return;
     field.win.show();
@@ -1042,6 +1094,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
+      fw.on('focus', followPointerStart);
+      fw.on('blur', stopPointer);
       fw.webContents.once('did-finish-load', () => {
         if (field !== f || fw.isDestroyed()) return;
         f.ready = true;
@@ -2023,6 +2077,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
       setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
+      certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
         const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
@@ -2727,6 +2782,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       authReopen: !!onb,
       vatDefault,
       notify,
+      theme,
       chatTextMax: CHAT_TEXT_MAX,
     }),
     'chat.history': (p) => chatPage(p.before),
@@ -2738,6 +2794,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'vatDefault.set': async (p) => {
       await setVatDefault(p.vat as Vat);
       return { vatDefault };
+    },
+    'theme.set': (p) => {
+      const next = p.theme as Theme;
+      saveTheme(themeFile, next);
+      theme = next;
+      nativeTheme.themeSource = next;
+      log.event('main.theme', { theme: next });
+      return { theme };
     },
     'notify.set': async (p) => {
       await setNotify(p.key as NotifyKey, !!p.on);
@@ -2810,9 +2874,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
       const name = String(p.doc);
-      const g24 = g24DocOf(name);
-      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       const cert = certDocOf(name);
+      const g24 = !cert || !runs.certOffered(cert.code) ? g24DocOf(name) : null;
+      if (g24) return { kind: 'g24', doc: g24, via: 'offline', note: null, sent: [] };
       if (!cert) throw new Error('bad_doc');
       sendByUser = true;
       const parsed: Parsed = { intent: 'cert', cert: cert.code, counterparties: [], amount: null, vat: null, item: null };
@@ -3072,6 +3136,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const d = await docBytes(String(p.id));
       if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_failed');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
+      return {};
+    }),
+    'docs.delete': docsCall(async (p) => {
+      needGesture(3_000);
+      const d = await docs.remove(String(p.id));
+      const mem = d.runId ? store.docs.findIndex((x) => x.id === `d-${d.runId}`) : -1;
+      if (mem >= 0) store.docs.splice(mem, 1);
+      docRun.delete(d.id);
+      const kept = keepIssuedOn(refreshList, d.docType, d.issuedOn);
+      if (kept) await saveRefresh(kept);
+      void docPush.refresh();
       return {};
     }),
     'docs.reveal': docsCall(async (p) => {

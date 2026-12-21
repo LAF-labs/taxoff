@@ -43,6 +43,8 @@ export function loadRequestValidators(): { decide: ValidateFunction; respond: Va
 
 /** 판정·에이전트 기본 모델: OpenRouter 라우터 typesafe/jev-router(요청마다 모델·추론 강도를 고른다, tools·structured_outputs, 2026-11-13 목록). 공급자 고정 없이 부른다(RespondSpec.unpinned). */
 export const DEFAULT_AGENT_MODEL = 'typesafe/jev-router';
+/** browser_agent 한 걸음이 jev에서 실패(상류 오류·미완료·출력 스키마 어긋남)하면 같은 걸음을 이 모델로 한 번 더 부른다(대표 2026-12-21 "jev로 해보고 안되면 dsv4.1f1214로"). */
+export const DEFAULT_AGENT_FALLBACK_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 /**
  * 결정 모델(decision_pick) 기본: OpenRouter decisions의 TypeSafe Jev 별칭(대표 2026-11-16 "jev만, latest로"). 2026-11-16 비교(칸 고르기·L1)에서
  * 0.4초로 고르고 지어내지 않았다. 문맥 262K라 Clef/Flash의 약 2,000토큰 조용한 절단이 없다. 입력 100만 토큰당 $0.042, 출력 0.
@@ -149,7 +151,7 @@ export interface GatewayDeps {
   sidKey: Buffer;
   tagKey: Buffer;
   scopeKey: Buffer;
-  models: { decide: string; respond: string; agent?: string; vision?: string; decision?: string };
+  models: { decide: string; respond: string; agent?: string; agentFallback?: string; vision?: string; decision?: string };
   monthlyTokens?: number;
   dailySpendMicroUsd?: number;
   prices?: Prices;
@@ -182,6 +184,8 @@ function chatBound(origin: CallOrigin | undefined): ChatBound {
   return { signal: origin?.signal ? AbortSignal.any([deadline, origin.signal]) : deadline, endAt: performance.now() + left, gone: origin?.signal };
 }
 
+const isRefusal = (output: Array<Record<string, unknown>>) => output.some((i) => i.type === 'message' && Array.isArray(i.content) && (i.content as Array<{ type?: string }>).some((c) => c?.type === 'refusal'));
+
 const failOutcome = (bound: ChatBound | undefined) => (bound?.gone?.aborted ? 'client_gone' : bound?.signal.aborted ? 'deadline' : 'upstream_error');
 
 export class GatewayService {
@@ -204,6 +208,22 @@ export class GatewayService {
     this.withoutDigest = new Map(current.map((v) => [v.id, released.withoutDigest[v.id] ?? versionDigest(v)]));
     this.runPub = ed25519RawPublic(d.runKey);
     this.limits = d.limits ?? memoryLimits(this.now);
+  }
+
+  private readonly outputValidators = new Map<string, ValidateFunction>();
+  private outputValid(digest: string, v: ToolsetVersion, r: { status: string; output: Array<Record<string, unknown>> }): boolean {
+    if (r.status !== 'completed') return false;
+    const texts = r.output.flatMap((i) => (i.type === 'message' && Array.isArray(i.content) ? (i.content as Array<{ type?: string; text?: unknown }>).filter((c) => c?.type === 'output_text').map((c) => String(c.text)) : []));
+    if (texts.length !== 1 || r.output.some((i) => i.type !== 'message' && i.type !== 'reasoning')) return false;
+    let o: unknown;
+    try {
+      o = JSON.parse(texts[0]!);
+    } catch {
+      return false;
+    }
+    let check = this.outputValidators.get(digest);
+    if (!check) this.outputValidators.set(digest, (check = new Ajv2020({ strict: false }).compile(v.output.schema)));
+    return check(o);
   }
 
   private event(e: string): void {
@@ -492,42 +512,66 @@ export class GatewayService {
     const input: unknown[] = [...b.messages, ...replay.map((r) => ('item' in r ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
     const started = this.now();
     const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin) : undefined;
-    const spent: { usage: ProviderUsage | null } = { usage: null };
-    let res;
-    try {
-      res = await this.withRetry(() =>
-        this.d.provider.respond({
-          ...(bound ? { signal: bound.signal } : {}),
-          ...(agent ? { timeoutMs: GATEWAY.agentUpstreamTimeoutMs } : {}),
-          model: decision ? (this.d.models.decision ?? DEFAULT_DECISION_MODEL) : t!.id === COMPUTER_USE.id ? (this.d.models.vision ?? this.d.models.agent ?? DEFAULT_AGENT_MODEL) : agent ? (this.d.models.agent ?? DEFAULT_AGENT_MODEL) : this.d.models.respond,
-          ...(decision ? { decision, timeoutMs: 15_000 } : {}),
-          prefix: v!.prefix,
-          effort: v!.effort,
-          maxOutputTokens: v!.maxOutputTokens,
-          tools: v!.tools,
-          output: v!.output,
-          input,
-          cacheKey: this.cacheKey(who.acc, 't', t!.id),
-          safetyId: this.safetyId(who.acc),
-          ...(agent && t!.id !== COMPUTER_USE.id ? { unpinned: true as const } : {}),
-        }),
+    const model = decision ? (this.d.models.decision ?? DEFAULT_DECISION_MODEL) : t!.id === COMPUTER_USE.id ? (this.d.models.vision ?? this.d.models.agent ?? DEFAULT_AGENT_MODEL) : agent ? (this.d.models.agent ?? DEFAULT_AGENT_MODEL) : this.d.models.respond;
+    const fallback = t!.id === BROWSER_AGENT.id && this.d.models.agentFallback !== model ? this.d.models.agentFallback : undefined;
+    const call = (model: string, timeoutMs: number | undefined, spent: { usage: ProviderUsage | null }) =>
+      this.withRetry(
+        () =>
+          this.d.provider.respond({
+            ...(bound ? { signal: bound.signal } : {}),
+            ...(timeoutMs ? { timeoutMs } : {}),
+            model,
+            ...(decision ? { decision } : {}),
+            prefix: v!.prefix,
+            effort: v!.effort,
+            maxOutputTokens: v!.maxOutputTokens,
+            tools: v!.tools,
+            output: v!.output,
+            input,
+            cacheKey: this.cacheKey(who.acc, 't', t!.id),
+            safetyId: this.safetyId(who.acc),
+            ...(agent && t!.id !== COMPUTER_USE.id ? { unpinned: true as const } : {}),
+          }),
         agent ? 0 : GATEWAY.providerRetries,
         bound,
         spent,
       );
+    const timeoutMs = decision ? 15_000 : agent ? GATEWAY.agentUpstreamTimeoutMs - (fallback ? GATEWAY.agentFallbackReserveMs : 0) : undefined;
+    const spent: { usage: ProviderUsage | null } = { usage: null };
+    const stepStart = performance.now();
+    let res: Awaited<ReturnType<typeof call>> | null = null;
+    try {
+      res = await call(model, timeoutMs, spent);
     } catch (e) {
-      await this.meter(who, t!.id, spent.usage, failOutcome(bound), this.now() - started, 'respond', rt.k);
-      throw e;
+      if (!fallback) {
+        await this.meter(who, t!.id, spent.usage, failOutcome(bound), this.now() - started, 'respond', rt.k);
+        throw e;
+      }
     }
-    const refused = res.output.some((i) => i.type === 'message' && Array.isArray(i.content) && (i.content as Array<{ type?: string }>).some((c) => c?.type === 'refusal'));
+    if (fallback && (!res || (!isRefusal(res.output) && !this.outputValid(digest, v!, res)))) {
+      await this.meter(who, t!.id, res?.usage ?? spent.usage, 'fallback', this.now() - started, 'respond', rt.k);
+      this.event('upstream_agent_fallback');
+      if (await this.spendPaused()) fail('gateway.spend_paused');
+      const again = this.now();
+      const left = Math.floor(GATEWAY.agentUpstreamTimeoutMs - (performance.now() - stepStart));
+      const fbSpent: { usage: ProviderUsage | null } = { usage: null };
+      try {
+        res = await call(fallback, Math.max(1, left), fbSpent);
+      } catch (e) {
+        await this.meter(who, t!.id, fbSpent.usage, failOutcome(bound), this.now() - again, 'respond', rt.k);
+        throw e;
+      }
+    }
+    const done = res!;
+    const refused = isRefusal(done.output);
     if (refused) await this.abuseHit(who.dev);
-    await this.meter(who, t!.id, res.usage, refused ? 'refusal' : res.status === 'completed' ? 'ok' : 'incomplete', this.now() - started, 'respond', rt.k);
-    if (decision) await this.modelSeen(res.model);
+    await this.meter(who, t!.id, done.usage, refused ? 'refusal' : done.status === 'completed' ? 'ok' : 'incomplete', this.now() - started, 'respond', rt.k);
+    if (decision) await this.modelSeen(done.model);
     return {
-      model: res.model,
-      status: res.status,
-      output: res.output.map((item) => ({ item, tag: this.tag(who, b.runToken, item) })),
-      usage: { input_tokens: res.usage.inputTokens, output_tokens: res.usage.outputTokens },
+      model: done.model,
+      status: done.status,
+      output: done.output.map((item) => ({ item, tag: this.tag(who, b.runToken, item) })),
+      usage: { input_tokens: done.usage.inputTokens, output_tokens: done.usage.outputTokens },
       toolsetDigest: digest,
     };
   }

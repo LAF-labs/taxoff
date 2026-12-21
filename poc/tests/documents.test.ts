@@ -85,6 +85,18 @@ describe('보관함(DocumentService)', () => {
     await assert.rejects(call('document.importFile', { bytes: new Uint8Array(0), name: 'a.png' }), /input_size/);
   });
 
+  it('사진은 글자를 읽어 알아보고, 못 알아본 채 들어간 같은 사진을 다시 넣으면 새로 읽어 바로잡는다', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const first = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png' });
+    assert.deepEqual([first.docType, first.ext], ['other', 'png']);
+    const again = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([again.id, again.docType, again.ext, again.duplicate], [first.id, 'biz_registration_cert', 'png', undefined]);
+    assert.equal((await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } })).duplicate, true, '알아본 뒤에는 다시 넣어도 그대로');
+    const photo = await call<DocumentView>('document.importFile', { bytes: new Uint8Array(randomBytes(64)), name: 'scan.jpg', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([photo.docType, photo.ext, photo.issuedOn], ['biz_registration_cert', 'jpg', '2026-10-06']);
+  });
+
   it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
     await business();
     const bytes = pdf('dup');

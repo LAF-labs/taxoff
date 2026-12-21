@@ -61,7 +61,9 @@ export async function pickFileBytes(filters: Electron.FileFilter[], parent?: Bro
 
 const isPdf = (b: Uint8Array) => Buffer.from(b.subarray(0, 1024)).indexOf('%PDF-') >= 0;
 
-export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow): Promise<ImportResult> {
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.tif', '.tiff', '.bmp']);
+
+export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow, imageOcr?: (bytes: Uint8Array) => Promise<{ text: string; confidence: number | null } | null>): Promise<ImportResult> {
   if (typeof params.password === 'string' && params.password.length > MAX_PASSWORD) throw new Error('password_too_long');
   let bytes: Uint8Array;
   const pickId = typeof params.pickId === 'string' ? params.pickId : null;
@@ -69,7 +71,10 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
   else {
     const got = await pickFile([], parent);
     if (!got) return null;
-    if (!isPdf(got.bytes)) return { status: 'imported', document: await engine('document.importFile', { bytes: got.bytes, name: got.name }), parse: null };
+    if (!isPdf(got.bytes)) {
+      const read = imageOcr && IMAGE_EXT.has(path.extname(got.name).toLowerCase()) ? await imageOcr(got.bytes) : null;
+      return { status: 'imported', document: await engine('document.importFile', { bytes: got.bytes, name: got.name, ...(read ? { ocr: read } : {}) }), parse: null };
+    }
     bytes = got.bytes;
   }
   const password = typeof params.password === 'string' && params.password ? params.password : undefined;

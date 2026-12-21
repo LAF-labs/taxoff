@@ -180,6 +180,7 @@ export interface Drafts {
   readonly counterparties: Counterparty[];
   createDraft(cp: Counterparty, amount: number, vat: Vat | null, item?: string | null): RunView;
   createCertDraft(code: CertCode, inputs: Record<string, string>): RunView;
+  certOffered(code: CertCode): boolean;
 }
 
 export interface Parsed {
@@ -279,11 +280,11 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   }
   if (parsed.intent === 'cert') {
     const doc = parsed.cert ? certDocByCode(parsed.cert) : null;
-    if (!doc) {
+    if (doc?.personalLogin) return { kind: 'say', text: personalLoginText(doc) };
+    if (!doc || !runs.certOffered(doc.code)) {
       const g24 = g24DocOf(text);
       return g24 ? { kind: 'g24', doc: g24 } : { kind: 'say', text: CERT_OTHER_TEXT };
     }
-    if (doc.personalLogin) return { kind: 'say', text: personalLoginText(doc) };
     if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 발급해요. 위에서 사업자로 바꿔 주세요.' };
     const inputs = certInputsFor(doc, text, kstToday(Date.now()));
     return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} ${PORTAL_NAME[doc.portal]}에서 발급해요.` };
