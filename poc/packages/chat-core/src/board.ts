@@ -62,7 +62,7 @@ export function validBoard(b: unknown): b is ChatBoard {
   return (done as Array<Record<string, unknown>>).every((d) => (d?.kind === 'cert' ? typeof d.doc === 'string' && !!certDocByCode(d.doc) : d?.kind === 'invoice' && isId(d.counterpartyId)));
 }
 
-export type BizKind = 'individual' | 'corporate' | 'exempt' | 'simple';
+export type BizKind = 'individual' | 'corporate' | 'exempt' | 'exempt_corporate' | 'simple';
 export type TaxDeadlineKind = 'vat' | 'vat_preliminary' | 'withholding' | 'income' | 'corporate' | 'biz_status';
 export const TAX_DEADLINE_NAME: Record<TaxDeadlineKind, string> = {
   vat: '부가세 확정신고',
@@ -73,26 +73,41 @@ export const TAX_DEADLINE_NAME: Record<TaxDeadlineKind, string> = {
   biz_status: '사업장현황신고',
 };
 
+/** 관공서 공휴일(대체공휴일, 선거일 포함)과 근로자의 날. 우주항공청 월력요항이 나온 해만 둔다. 다음 해 월력요항이 나오면 더한다. */
+const HOLIDAYS: ReadonlySet<string> = new Set([
+  '2026-01-01', '2026-02-16', '2026-02-17', '2026-02-18', '2026-03-01', '2026-03-02', '2026-05-01', '2026-05-05', '2026-05-24', '2026-05-25', '2026-06-03',
+  '2026-06-06', '2026-07-17', '2026-08-15', '2026-08-17', '2026-09-24', '2026-09-25', '2026-09-26', '2026-10-03', '2026-10-05', '2026-10-09', '2026-12-25',
+  '2027-01-01', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09', '2027-03-01', '2027-05-01', '2027-05-03', '2027-05-05', '2027-05-13', '2027-06-06',
+  '2027-07-17', '2027-07-19', '2027-08-15', '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16', '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11',
+  '2027-12-25', '2027-12-27',
+]);
+
+/** 국세 기한. 그날이 토요일, 일요일, 공휴일이면 그다음 날이 기한이다(국세기본법 5조). */
 export function dueDay(year: number, month: number, day: number): string {
   const d = new Date(Date.UTC(year, month - 1, day));
-  const dow = d.getUTCDay();
-  if (dow === 6) d.setUTCDate(day + 2);
-  if (dow === 0) d.setUTCDate(day + 1);
-  return d.toISOString().slice(0, 10);
+  const iso = () => d.toISOString().slice(0, 10);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || HOLIDAYS.has(iso())) d.setUTCDate(d.getUTCDate() + 1);
+  return iso();
 }
 
-export function taxDeadlines(today: string, biz: BizKind, payroll: boolean, months = 13): Array<{ kind: TaxDeadlineKind; date: string }> {
+/**
+ * 앞으로 13달 안의 세금 신고 기한. simpleInterim: 간이과세자가 올해 1~6월 작성일자로 세금계산서를 냈다.
+ * 그러면 1~6월분을 7월 25일까지 신고한다(부가가치세법 66조, 예정부과기간 신고).
+ */
+export function taxDeadlines(today: string, biz: BizKind, payroll: boolean, simpleInterim = false): Array<{ kind: TaxDeadlineKind; date: string }> {
   const y0 = Number(today.slice(0, 4));
   const m0 = Number(today.slice(5, 7));
   const out: Array<{ kind: TaxDeadlineKind; date: string }> = [];
-  for (let i = 0; i < months; i++) {
+  const corporate = biz === 'corporate' || biz === 'exempt_corporate';
+  const exempt = biz === 'exempt' || biz === 'exempt_corporate';
+  for (let i = 0; i < 13; i++) {
     const y = y0 + Math.floor((m0 - 1 + i) / 12);
     const m = ((m0 - 1 + i) % 12) + 1;
-    if (biz !== 'exempt' && (m === 1 || (m === 7 && biz !== 'simple'))) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
-    if (biz === 'corporate' && (m === 4 || m === 10)) out.push({ kind: 'vat_preliminary', date: dueDay(y, m, 25) });
+    if (!exempt && (m === 1 || (m === 7 && biz !== 'simple'))) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
+    if ((biz === 'corporate' && (m === 4 || m === 10)) || (biz === 'simple' && simpleInterim && y === y0 && m === 7)) out.push({ kind: 'vat_preliminary', date: dueDay(y, m, 25) });
     if (payroll) out.push({ kind: 'withholding', date: dueDay(y, m, 10) });
-    if (biz !== 'corporate' && m === 5) out.push({ kind: 'income', date: dueDay(y, m, 31) });
-    if (biz === 'corporate' && m === 3) out.push({ kind: 'corporate', date: dueDay(y, m, 31) });
+    if (!corporate && m === 5) out.push({ kind: 'income', date: dueDay(y, m, 31) });
+    if (corporate && m === 3) out.push({ kind: 'corporate', date: dueDay(y, m, 31) });
     if (biz === 'exempt' && m === 2) out.push({ kind: 'biz_status', date: dueDay(y, m, 10) });
   }
   return out.filter((d) => d.date >= today).sort((a, b) => a.date.localeCompare(b.date));

@@ -607,7 +607,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, goC
     const due = v.due;
     const fill = v.saleAll && due !== null ? sized(h('i'), 'width', `${Math.round((Math.max(0, due) / v.saleAll) * 100)}%`) : null;
     const left = dayDiff(d.today, v.deadline);
-    const info = hover(h('button', { type: 'button', class: 'rp-info', 'aria-label': `부가세 ${v.half}기가 뭔지 보기` }, icon('info')), () => tipBox(`부가세 ${v.half}기`, [[v.half === 1 ? '1월부터 6월' : '7월부터 12월', `${md(v.deadline)} 신고`]]), 'is-below');
+    const info = hover(h('button', { type: 'button', class: 'rp-info', 'aria-label': `부가세 ${v.half}기가 뭔지 보기` }, icon('info')), () => tipBox(`부가세 ${v.half}기`, [[`${monthNo(v.from)}월부터 ${monthNo(v.periodTo)}월`, `${md(v.deadline)} 신고`]]), 'is-below');
     return cardWith(
       h('span', { class: 'rp-title-i' }, `부가세 ${v.half}기${v.final === false ? ' 예정' : ''}`, info),
       h('span', { class: 'rp-due' }, md(v.deadline), left >= 0 ? h('span', { class: `rp-dday${left <= 14 ? ' is-near' : ''}` }, left ? `D-${left}` : 'D-DAY') : null),

@@ -13,7 +13,6 @@ export const SCREEN_TARGET = {
   receivables: { view: 'bank' },
   report: { view: 'report' },
   activity: { view: 'activity' },
-  chrome: { guide: 'chrome' },
   security_program: { guide: 'security' },
   inbox: { panel: 'inbox' },
   browser: { panel: 'browser' },

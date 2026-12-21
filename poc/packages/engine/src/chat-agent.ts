@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import ajv2020 from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
-import { AgentMemoryRepo, CounterpartyRepo, ProfileRepo, bizNoKind, isValidBizNo, noTaxInvoice, type AgentMemoryNote, type Db, type TaxKind } from '@sax/db';
+import { AgentMemoryRepo, CounterpartyRepo, ProfileRepo, bizNoKind, isValidBizNo, noTaxInvoice, wroteSaleInvoice, type AgentMemoryNote, type Db, type TaxKind } from '@sax/db';
 import {
   AGENT_ASKS,
   AGENT_REPLY_KINDS,
@@ -358,7 +358,7 @@ function typedBadBizNo(s: { red: { map: { valueOf(tok: string): string | undefin
 const KINDS: ReadonlySet<AgentReplyKind> = new Set(AGENT_REPLY_KINDS);
 const ASKS: ReadonlySet<AgentAsk> = new Set(AGENT_ASKS);
 const VAT_LABEL = { separate: '별도', included: '포함' } as const;
-const BIZ_LABEL: Record<BizKind | 'other', string> = { individual: '개인 사업자(과세)', corporate: '법인', exempt: '개인 면세사업자', simple: '간이과세자', other: '사업자' };
+const BIZ_LABEL: Record<BizKind | 'other', string> = { individual: '개인 사업자(과세)', corporate: '법인', exempt: '개인 면세사업자', exempt_corporate: '면세 법인', simple: '간이과세자', other: '사업자' };
 const CERT_STATE_TEXT: Record<ChatBoard['running'][number]['state'], string> = { draft: '작성 중', preparing: '발급 중', turn: '사장님 확인 기다림', approval: '승인 기다림', issuing: '발급 중', checking: '발급 결과 확인 중', attention: '멈춤, 확인 필요' };
 
 
@@ -538,12 +538,14 @@ export class ChatAgent {
     return `오늘: ${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일\n${line}`;
   }
 
-  private biz(): { kind: BizKind | 'other'; label: string; taxKind: TaxKind | null } | null {
+  private biz(): { kind: BizKind | 'other'; label: string; taxKind: TaxKind | null; simpleInterim: boolean } | null {
     const biz = new ProfileRepo(this.db).byKind('business');
     if (!biz?.bizNo || !isValidBizNo(biz.bizNo)) return null;
     const byNo = biz.corpNo ? 'corporate' : (bizNoKind(biz.bizNo) ?? 'other');
-    const kind = byNo === 'corporate' || byNo === 'other' || !biz.taxKind ? byNo : biz.taxKind === 'general' ? 'individual' : biz.taxKind === 'exempt' ? 'exempt' : 'simple';
-    return { kind, label: biz.taxKind === 'simple_invoice' && kind === 'simple' ? '간이과세자(세금계산서 발급사업자)' : BIZ_LABEL[kind], taxKind: biz.taxKind };
+    const kind = byNo === 'other' || !biz.taxKind ? byNo : byNo === 'corporate' ? (biz.taxKind === 'exempt' ? 'exempt_corporate' : 'corporate') : biz.taxKind === 'general' ? 'individual' : biz.taxKind === 'exempt' ? 'exempt' : 'simple';
+    const year = kstDate(this.now()).slice(0, 4);
+    const simpleInterim = kind === 'simple' && wroteSaleInvoice(this.db, biz.id, `${year}-01-01`, `${year}-06-30`);
+    return { kind, label: biz.taxKind === 'simple_invoice' && kind === 'simple' ? '간이과세자(세금계산서 발급사업자)' : BIZ_LABEL[kind], taxKind: biz.taxKind, simpleInterim };
   }
 
   private boardLines(s: Session, board: ChatBoard | undefined, cards: Array<ScreenFrame['cards'][number] & { cp: { name: string } }>): string {
@@ -552,7 +554,7 @@ export class ChatAgent {
     const name = (id: string) => s.red.apply(new CounterpartyRepo(this.db).get(id)!.name, { frame: 'none' }).redacted;
     const doc = (code: string) => certDocByCode(code)!.label;
     const lines = [`사업자: ${biz === null ? '아직 없음' : biz.label}`];
-    const due = biz === null || biz.kind === 'other' ? null : taxDeadlines(today, biz.kind, board?.payroll === true).slice(0, BOARD_DEADLINES);
+    const due = biz === null || biz.kind === 'other' ? null : taxDeadlines(today, biz.kind, board?.payroll === true, biz.simpleInterim).slice(0, BOARD_DEADLINES);
     lines.push(`기한: ${due?.length ? due.map((d) => deadlineText(d, today)).join(', ') : '확인 못 함'}`);
     if (!board) return lines.join('\n');
     const run = (r: ChatBoard['running'][number]) => (r.kind === 'cert' ? `${doc(r.doc)} ${CERT_STATE_TEXT[r.state]}` : `${name(r.counterpartyId)} ${r.kind === 'amend' ? '수정세금계산서' : '세금계산서'} ${RUN_STATE_TEXT[r.state]}`);
@@ -977,10 +979,10 @@ export class ChatAgent {
         return { tool: 'counterparty_remark_set', scope, counterpartyIds: [...new Set(ids as string[])], remark: item(remark) };
       },
       deadlines: () => {
-        const kind = this.biz()?.kind ?? null;
-        if (kind === null || kind === 'other') return engineAnswer('biz_unknown');
+        const biz = this.biz();
+        if (biz === null || biz.kind === 'other') return engineAnswer('biz_unknown');
         const today = kstDate(this.now());
-        return { ...engineAnswer('ok'), deadlines: taxDeadlines(today, kind, turn.payroll).map((d) => deadlineText(d, today)) };
+        return { ...engineAnswer('ok'), deadlines: taxDeadlines(today, biz.kind, turn.payroll, biz.simpleInterim).map((d) => deadlineText(d, today)) };
       },
       documents: () => {
         const doc = typeof a.doc === 'string' ? a.doc.trim().slice(0, 80) : '';

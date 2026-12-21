@@ -421,7 +421,7 @@ const act = {
     try {
       await call('run.showBrowser', { id });
     } catch (e) {
-      toast(human(e, { no_browser: '홈택스 창을 찾지 못했어요. 작업 표시줄이나 Dock의 Chrome을 눌러 주세요.', not_running: '이 작업은 지금 진행 중이 아니에요.' }));
+      toast(human(e, { not_running: '이 작업은 지금 진행 중이 아니에요.' }));
     }
   },
   stop: async (id) => {
@@ -932,7 +932,7 @@ async function securityGuide() {
   appendThread(wrap);
 }
 
-const GUIDE = { chrome: chromeGuide, security: securityGuide };
+const GUIDE = { security: securityGuide };
 const PANEL = { inbox: () => state.view === 'chat' && state.panel?.kind === 'board' ? null : toggleInbox(), browser: () => toggleBrowserPanel(false) };
 function openScreen(screen) {
   const t = Object.hasOwn(SCREEN_TARGET, screen) ? SCREEN_TARGET[screen] : null;
@@ -1449,7 +1449,7 @@ function agentTable(t) {
       h('div', { class: 'sx-agent-table-foot' }, btn('리포트에서 보기', () => openReport(t.month), 'sx-btn-quiet', { 'data-act': 'agent-report' })),
     );
   }
-  return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...agentRows(t));
+  return h('div', { class: 'sx-agent-table', 'data-agent-table': t.table }, h('div', { class: 'sx-agent-table-title' }, t.title), ...(t.table === 'vat' && !t.rows.length ? [] : agentRows(t)));
 }
 
 function startG24(doc, via, sent) {
