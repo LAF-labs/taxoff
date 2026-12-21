@@ -93,7 +93,7 @@ const HOOK = `function hook() {
 }
 const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
 const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
-const mask = (s) => norm(s).replace(/[0-9]{3,}/g, '#').slice(0, 40);
+const mask = (s) => norm(s).replace(/[0-9](?:[0-9,.\\-/ ]*[0-9])?/g, '#').slice(0, 40);
 const BTN_TYPES = ['button', 'submit', 'image'];
 const roleOf = (e) => {
   const tag = e.tagName;
@@ -230,11 +230,11 @@ export const QUERY_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
   else setTimeout(() => window.c055998.doSubmit(''), 10);
   return { ok: true, n };`);
 
-/** 거래내역 표: 은행 [파일저장]이 쓰는 전체 줄 표(#dataTableAll), 없으면 머리줄이 거래내역 열을 모두 가진 보이는 표 하나 */
-const TABLE = `const heads = (t) => [...t.querySelectorAll('thead th')].map((x) => norm(x.textContent).replace(/\\s+/g, '').replace(/\\(원\\)$/, ''));
-  const NEED = ['거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후잔액'];
-  let table = document.getElementById('dataTableAll');
-  if (!table) { const c = [...document.querySelectorAll('table')].filter((t) => vis(t) && NEED.every((k) => heads(t).includes(k))); table = c.length === 1 ? c[0] : null; }`;
+/**
+ * 거래내역 표는 은행 [파일저장]이 쓰는 전체 줄 표(#dataTableAll)만 읽는다. 보이는 표는 20줄 한 쪽이라(결정 8) 대신 읽으면 나머지 줄을 잃는다.
+ * 이 표가 없어지면 site_changed다.
+ */
+const TABLE = `const table = document.getElementById('dataTableAll');`;
 
 export const DONE_SCRIPT = script(`const st = hook();
   ${TABLE}

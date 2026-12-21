@@ -37,6 +37,7 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
+  cancelled: 'source.cancelled',
 };
 
 type QuickHint = { id: string } | { name: string };
@@ -136,8 +137,20 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         const { targetId } = await i.open();
         opts.onProgress?.({ state: 'running' });
         let timer: NodeJS.Timeout | undefined;
+        let over = false;
         const late = new Promise<Read>((r) => {
-          timer = setTimeout(() => r({ ok: false, reason: 'timeout' }), BANK_WEB_READ_MS);
+          timer = setTimeout(() => {
+            over = true;
+            r({ ok: false, reason: 'timeout' });
+          }, BANK_WEB_READ_MS);
+        });
+        let onAbort: (() => void) | undefined;
+        const aborted = new Promise<Read>((r) => {
+          onAbort = () => {
+            over = true;
+            r({ ok: false, reason: 'cancelled' });
+          };
+          opts.signal?.addEventListener('abort', onAbort, { once: true });
         });
         const hints: Record<string, QuickHint> = {};
         const rejected = new Map<string, string[]>();
@@ -150,9 +163,10 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         const readWithLocate = async (): Promise<Read> => {
           let r = await read();
           let calls = 0;
-          while (r.reason === 'site_changed' && r.misses?.length && locateModel()) {
+          while (!over && r.reason === 'site_changed' && r.misses?.length && locateModel()) {
             let found = 0;
             for (const m of r.misses) {
+              if (over) break;
               const was = rejected.get(m.slot) ?? [];
               if (was.length >= BANK_WEB_LOCATE_PER_SLOT || calls >= BANK_WEB_LOCATE_MAX) continue;
               calls++;
@@ -163,12 +177,15 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
               hints[m.slot] = hint;
               found++;
             }
-            if (!found) break;
+            if (!found || over) break;
             r = await read();
           }
           return r;
         };
-        res = await Promise.race<Read>([readWithLocate(), late]).finally(() => clearTimeout(timer));
+        res = await Promise.race<Read>([readWithLocate(), late, aborted]).finally(() => {
+          clearTimeout(timer);
+          if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+        });
       } catch {
         res = { ok: false, reason: 'busy' };
       } finally {
