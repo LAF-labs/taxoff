@@ -39,6 +39,7 @@ export interface AgentRuns {
   stop?(id: string): Promise<RunView>;
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
+  certOffered?(code: CertCode): boolean;
 }
 
 interface AgentWiring {
@@ -256,6 +257,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
           if (def.personalLogin) return { personalLogin: true as const };
+          if (w.runs.certOffered?.(def.code) === false) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
           if (w.runs.list().some((r) => r.cert?.code === def.code && isBusy(r))) return { busy: 'running' as const };
           const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));

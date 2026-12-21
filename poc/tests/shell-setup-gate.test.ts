@@ -207,6 +207,13 @@ describe('홈택스 증명서는 거절하지 않는다(대표 지시 2026-11-27
       assert.deepEqual(interpret(text, null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'g24', doc: '지방세 납세증명서' }, text);
     }
     assert.notEqual(parseRegex('지방세 납부내역 떼줘', []).cert, 'H-31');
+    const localTax = parseRegex('지방세납부증명서 떼줘', []);
+    assert.deepEqual([localTax.intent, localTax.cert], ['cert', 'G-03']);
+    assert.deepEqual(interpret('지방세납부증명서 떼줘', null, 'business', runs, localTax), { kind: 'g24', doc: '지방세 납세증명서' }, '법인(개인사업자 아님)은 대표 개인 서류가 나오므로 정부24 안내');
+    assert.throws(() => runs.createCertDraft('G-03', {}), /cert\.not_offered/, '어느 길로 와도 카드를 만들지 않는다');
+    const sole = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '', soleProprietor: () => true });
+    const r = interpret('지방세납부증명서 떼줘', null, 'business', sole, localTax);
+    assert.deepEqual([r.kind, r.kind === 'draft' ? r.run.cert?.code : null], ['draft', 'G-03']);
     assert.deepEqual(interpret('중소기업 확인서 떼줘', null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'say', text: CERT_OTHER_TEXT });
     assert.doesNotMatch(CERT_OTHER_TEXT, /못/);
   });
