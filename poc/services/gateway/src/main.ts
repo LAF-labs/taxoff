@@ -6,7 +6,7 @@ import { codefFromEnv, type CodefTokenSource } from './codef.ts';
 import { LIMIT_PRICES, WEEKLY, ZERO_PRICES, type Prices } from './constants.ts';
 import { MockNtsSource, OdcloudNtsSource, type BizStatusSource } from './nts.ts';
 import { AnthropicProvider, GenerationSplitProvider, MockProvider, OpenAICompatProvider, OpenRouterProvider, SplitProvider, UpstageSystemOneStub, parseAgentPrivacy, parseOpenRouterRouting, type ModelProvider } from './providers.ts';
-import { GatewayService } from './service.ts';
+import { DEFAULT_AGENT_FALLBACK_MODEL, GatewayService } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -68,14 +68,14 @@ export function providerFromEnv(env: NodeJS.ProcessEnv, onEvent?: (e: string) =>
 }
 
 /** 생성 모델 이름. anthropic이면 Anthropic 모델로 바꾼다(판정·결정 모델은 그대로) */
-export function generationModels(env: NodeJS.ProcessEnv): { respond: string; agent?: string; vision?: string } {
+export function generationModels(env: NodeJS.ProcessEnv): { respond: string; agent?: string; agentFallback?: string; vision?: string } {
   if (respondProviderKind(env) === 'anthropic') {
     const respond = env.ANTHROPIC_MODEL_RESPOND || ANTHROPIC_DEFAULT_MODEL;
     const agent = env.ANTHROPIC_MODEL_AGENT || respond;
     if (![respond, agent].every((m) => /^claude-[a-z0-9.-]{1,60}$/.test(m))) fail('ANTHROPIC_MODEL');
     return { respond, agent, vision: agent };
   }
-  return { respond: env.MODEL_RESPOND ?? fail('MODEL_RESPOND'), ...(env.MODEL_AGENT ? { agent: env.MODEL_AGENT } : {}), ...(env.MODEL_VISION ? { vision: env.MODEL_VISION } : {}) };
+  return { respond: env.MODEL_RESPOND ?? fail('MODEL_RESPOND'), ...(env.MODEL_AGENT ? { agent: env.MODEL_AGENT } : {}), agentFallback: DEFAULT_AGENT_FALLBACK_MODEL, ...(env.MODEL_VISION ? { vision: env.MODEL_VISION } : {}) };
 }
 
 function baseProviderFromEnv(env: NodeJS.ProcessEnv, onEvent?: (e: string) => void): ModelProvider {
