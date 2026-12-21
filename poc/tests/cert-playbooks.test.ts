@@ -46,9 +46,8 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
     const LAYER_KEYS = ['hometax.cert.confirm.apply', 'hometax.cert.confirm.root'];
     const signFlowOf = (p: PackageFiles) => (stepsOf(p).find((s) => s.id === 's21') as { signFlow?: unknown }).signFlow;
     for (const [i, p] of [h03!, ...rest].entries()) {
-      const layered = !!CERT_DOCS[i]!.confirmLayer;
-      assert.equal(LAYER_KEYS.every((k) => k in p.selectors.entries), layered, CERT_DOCS[i]!.code);
-      assert.deepEqual(signFlowOf(p), layered ? signFlowOf(h03!) : undefined, CERT_DOCS[i]!.code);
+      assert.ok(LAYER_KEYS.every((k) => k in p.selectors.entries), CERT_DOCS[i]!.code);
+      assert.deepEqual(signFlowOf(p), { method: '$profile.signMethod', openTargets: ['hometax.cert.confirm.apply'], maxWaitMs: 30000 }, CERT_DOCS[i]!.code);
     }
     const docKeys = (d: (typeof CERT_DOCS)[number]) => new Set(d.fields.map((f) => `hometax.cert.form.${f.input}`));
     const base = new Set(Object.keys(h03!.selectors.entries).filter((k) => !LAYER_KEYS.includes(k)));
@@ -68,7 +67,7 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       const p = certPackage(d);
       assert.deepEqual(p.manifest.effects, ['issue_document']);
       const commits = Object.entries(p.selectors.entries).filter(([, e]) => e.commits).map(([k, e]) => [k, e.commitEffect]);
-      assert.deepEqual(commits, [['hometax.cert.form.issueButton', 'issue_document'], ...(d.confirmLayer ? [['hometax.cert.confirm.apply', 'issue_document']] : [])]);
+      assert.deepEqual(commits, [['hometax.cert.form.issueButton', 'issue_document'], ['hometax.cert.confirm.apply', 'issue_document']], d.code);
       const pre = buildCfg(p.playbook);
       const irreversible = irreversibleSteps(p.selectors, pre.info);
       assert.deepEqual([...irreversible], ['s21']);
@@ -112,7 +111,7 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
     const btn = (p: PackageFiles) => p.selectors.entries['hometax.cert.form.issueButton']!;
     assert.deepEqual([btn(h03!).namePattern, btn(h03!).candidates[0]], ['^작성완료$', { kind: 'css', value: '#mf_txppWframe_btn_wrtCmpl' }]);
     assert.deepEqual([btn(h08!).namePattern, btn(h08!).candidates[0]], ['^신청하기$', { kind: 'css', value: '#mf_txppWframe_btn_apln' }]);
-    for (const p of [h03!, certPackage(CERT_DOCS.find((d) => d.code === 'H-09')!)]) {
+    for (const p of [h03!, h08!, certPackage(CERT_DOCS.find((d) => d.code === 'H-09')!)]) {
       const apply = p.selectors.entries['hometax.cert.confirm.apply']!;
       assert.deepEqual([apply.namePattern, apply.candidates[0], apply.landmark, apply.commits], ['^신청하기$', { kind: 'css', value: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, 'hometax.cert.confirm.root', true]);
       assert.deepEqual(p.selectors.entries['hometax.cert.confirm.root']!.candidates[0], { kind: 'css', value: '#mf_txppWframe_UTECAAA0A016' });
@@ -136,9 +135,9 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
     }
   });
 
-  it('캡처 목록(CAPTURE-hometax-cert.md)은 아직 모르는 셀렉터마다 한 줄이고, 발급 버튼·차단 알림이 들어 있다', () => {
+  it('캡처 목록(CAPTURE-hometax-cert.md)은 아직 모르는 셀렉터마다 한 줄이고, 신청 확인 레이어 [신청하기]·차단 알림이 들어 있다', () => {
     const md = certOutputs().get('CAPTURE-hometax-cert.md')!;
-    for (const k of ['hometax.cert.form.issueButton', 'hometax.cert.alert']) assert.ok(md.includes(`\`${k}\``), k);
+    for (const k of ['hometax.cert.confirm.apply', 'hometax.cert.alert']) assert.ok(md.includes(`\`${k}\``), k);
     for (const k of ['hometax.login.simpleAuthButton', 'hometax.cert.form.docName', 'hometax.cert.form.fiscalYear']) assert.ok(!md.includes(`\`${k}\``), k);
     const rows = md.split('\n').filter((l) => /^\| H-0\d \| `/.test(l));
     assert.equal(new Set(rows).size, rows.length, '한 셀렉터·메모는 한 줄');
