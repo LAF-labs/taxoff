@@ -124,7 +124,7 @@ const REPORT_KEY = (no: string) => `rk${no.replace(/[^0-9]/g, '').padStart(35, '
 
 /** 민원신청 처리결과 조회(실화면 2026-11-24): 최근 신청이 맨 위, li 행, 행마다 접수번호와 수령방법 단추(출력). 들어오면 바로 목록이 보인다. */
 function lookupPage(records: readonly CertRecord[]): string {
-  const data = JSON.stringify([...records].reverse().map((r) => ({ n: r.docName, no: r.receiptNo }))).replace(/</g, '\\u003c');
+  const data = JSON.stringify([...records].reverse().map((r) => ({ n: r.docName.replace(/\s/g, ''), no: r.receiptNo }))).replace(/</g, '\\u003c');
   return page(`<div id="mf_txppWframe"><h2>민원신청 처리결과 조회</h2>
     <label for="mf_txppWframe_ibx_cvaKndNm">민원명</label> <input type="text" id="mf_txppWframe_ibx_cvaKndNm" title="민원명">
     <input type="button" id="wq_uuid_835_btn_useWeek1" value="1주일" title="선택됨"><input type="button" id="wq_uuid_835_btn_useMonth1" value="1개월">

@@ -101,6 +101,9 @@ export async function failSignalKeys(page: PageReader, signals: readonly FailSig
   return out;
 }
 
+const SPACELESS_KEYS: ReadonlySet<string> = new Set(['certDoc']);
+const matchKey = (dict: SelectorDict, k: string, v: string) => (SPACELESS_KEYS.has(k) ? normalizeFor(dict, k, v).replace(/\s/g, '') : normalizeFor(dict, k, v));
+
 /** match 참조를 해석한다. 하나라도 없으면 null(조회하지 않는다, fail-closed). */
 export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<string, string> | null {
   const out: Record<string, string> = {};
@@ -114,10 +117,10 @@ export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<st
 
 /** match에 맞는 행을 승인번호별로(fieldKey 정규화 규칙으로 비교, 승인번호 없는 행은 뺀다). */
 export function matchingRows(dict: SelectorDict, rows: readonly LookupRow[], want: Readonly<Record<string, string>>): Map<string, LookupRow[]> {
-  const keys = Object.entries(want).map(([k, v]) => [k, normalizeFor(dict, k, v)] as const);
+  const keys = Object.entries(want).map(([k, v]) => [k, matchKey(dict, k, v)] as const);
   const out = new Map<string, LookupRow[]>();
   for (const r of rows) {
-    if (!keys.every(([k, v]) => normalizeFor(dict, k, r[k] ?? '') === v)) continue;
+    if (!keys.every(([k, v]) => matchKey(dict, k, r[k] ?? '') === v)) continue;
     const id = normalizeName(r[VERIFY_ID_COLUMN] ?? '');
     if (id) out.set(id, [...(out.get(id) ?? []), r]);
   }
@@ -158,8 +161,9 @@ type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]> } | { ok
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 
 async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal): Promise<Ids> {
-  const want = resolveMatch(d.scope, s.lookup.match);
-  if (!want) return { ok: false, code: 'step.ref_unresolved' };
+  const raw = resolveMatch(d.scope, s.lookup.match);
+  if (!raw) return { ok: false, code: 'step.ref_unresolved' };
+  const want = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, SPACELESS_KEYS.has(k) ? matchKey(d.dict, k, v) : v]));
   const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: want, window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
