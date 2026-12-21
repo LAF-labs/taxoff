@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { ACTION_SOURCE, expand, type Anchor, type DomChild, type DomNode, type RecEvent, type Recording } from '@sax/engine/record';
+import { ACTION_SOURCE, expand, scrubUrl, type Anchor, type DomChild, type DomNode, type RecEvent, type Recording } from '@sax/engine/record';
 
 type Act = Extract<RecEvent, { k: 'act' }>;
 type Item =
@@ -33,7 +33,7 @@ export interface Replay {
 
 const pathKey = (u: string): string => {
   try {
-    const url = new URL(u, 'https://rel.invalid');
+    const url = new URL(scrubUrl(u), 'https://rel.invalid');
     const q = [...url.searchParams].map(([k, v]) => `${k}=${v}`).sort().join('&');
     return `${url.pathname}${q ? `?${q}` : ''}`;
   } catch {
@@ -212,7 +212,7 @@ const CLIENT = (nonce: string) => String.raw`(() => {
 })()`;
 
 /**
- * 녹화(실홈택스 실행)를 가짜 홈택스로 돌려 준다(ADR-096). 엔진이 녹화에 없는 단추를 누르거나, 녹화와 다른 순서로 누르거나,
+ * 녹화(실홈택스 실행)를 가짜 홈택스로 돌려 준다(ADR-098). 엔진이 녹화에 없는 단추를 누르거나, 녹화와 다른 순서로 누르거나,
  * 녹화에 없는 주소로 가면 violations에 남고 화면은 그대로 멈춘다. 녹화 속 화면은 엔진이 맞는 동작을 할 때만 다음으로 넘어간다.
  * from: 이 시각(녹화 기준 ms) 앞의 일(로그인)은 재생하지 않는다.
  */

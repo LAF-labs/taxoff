@@ -1,4 +1,5 @@
-import { FIXTURE_PORTAL, loadPackage, APPROVAL_SUMMARIES, type LoadedPackage, type LoaderContext, type PackageFiles } from '@sax/engine/core';
+import fs from 'node:fs';
+import { FIXTURE_PORTAL, LOGIN_END_STEP, loadPackage, APPROVAL_SUMMARIES, type LoadedPackage, type LoaderContext, type PackageFiles } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import { bundleOutcomes, loadPkg, signPackage, testKeys, type TestKeys } from './core-fixtures.ts';
 import { LOGIN_IDS } from '../scripts/playbooks/hometax-certificate.ts';
@@ -36,29 +37,45 @@ export function certFixtureFiles(productId: string, origin: string): PackageFile
   return f;
 }
 
+const PLAYBOOKS = new URL('../packages/engine/playbooks/', import.meta.url);
+export const HOMETAX_CERT_IDS: readonly string[] = fs.readdirSync(PLAYBOOKS).filter((d) => d.startsWith('hometax.cert.') && loadPkg(d).manifest.kind === 'playbook').sort();
+
+/** 녹화 재생용(ADR-098): 지금 만든 실제 패키지를 그대로, 홈택스 주소만 재생 서버로 돌리고 로그인 스텝(s10 앞)을 뺀다. */
+export function replayCertFiles(productId: string, origin: string): PackageFiles {
+  const host = new URL(origin).hostname;
+  const f = JSON.parse(JSON.stringify(loadPkg(productId)).replace(/https:\/\/(?:[a-z0-9-]+\.)*hometax\.go\.kr/g, origin).replaceAll('"hometax.', '"fixture.')) as PackageFiles;
+  f.manifest.portal = FIXTURE_PORTAL;
+  f.manifest.domains = [host];
+  f.playbook.portal = FIXTURE_PORTAL;
+  f.selectors.portal = FIXTURE_PORTAL;
+  if (f.manifest.kind !== 'lookup') f.playbook.steps = f.playbook.steps.slice(Math.max(0, f.playbook.steps.findIndex((s) => s.id === LOGIN_END_STEP)));
+  return f;
+}
+
 export interface LoadedCertFixture {
   docs: Map<string, LoadedPackage>;
   lookups: Map<string, LoadedPackage>;
   keys: TestKeys;
 }
 
-export function loadCertFixtures(origin: string, o: { keys?: TestKeys; mutate?: (f: PackageFiles) => void } = {}): LoadedCertFixture {
+export function loadCertFixtures(origin: string, o: { keys?: TestKeys; mutate?: (f: PackageFiles) => void; replay?: boolean } = {}): LoadedCertFixture {
   const keys = o.keys ?? testKeys();
   const two = keys.pkg.slice(0, 2);
   const ctx = (installedLookups: ReadonlyMap<string, LoadedPackage>): LoaderContext => ({
     roots: keys.roots, revoked: new Set(), bundleAllowlist: BUNDLE_ALLOWLIST, bundles: bundleOutcomes(), installedLookups,
     storedVersion: null, installedDigest: null, hold: false, policyFresh: true, now: Date.now(), approvalSummaries: APPROVAL_SUMMARIES,
   });
-  const lr = loadPackage(signPackage(certFixtureFiles(LOOKUP_PRODUCT_ID, origin), two), ctx(new Map()));
+  const files = o.replay ? replayCertFiles : certFixtureFiles;
+  const lr = loadPackage(signPackage(files(LOOKUP_PRODUCT_ID, origin), two), ctx(new Map()));
   if (!lr.ok) throw new Error(`fixture 조회 패키지: ${lr.code} ${JSON.stringify(lr.violations)}`);
   const lookups = new Map([[fixtureCertId(LOOKUP_PRODUCT_ID), lr.pkg]]);
   const docs = new Map<string, LoadedPackage>();
-  for (const id of Object.values(CERT_PRODUCT_IDS)) {
-    const files = certFixtureFiles(id, origin);
-    o.mutate?.(files);
-    const r = loadPackage(signPackage(files, two, [lr.pkg.manifestDigest]), ctx(lookups));
+  for (const id of o.replay ? HOMETAX_CERT_IDS : Object.values(CERT_PRODUCT_IDS)) {
+    const f = files(id, origin);
+    o.mutate?.(f);
+    const r = loadPackage(signPackage(f, two, [lr.pkg.manifestDigest]), ctx(lookups));
     if (!r.ok) throw new Error(`fixture ${id}: ${r.code} ${JSON.stringify(r.violations)}`);
-    docs.set(files.manifest.id, r.pkg);
+    docs.set(f.manifest.id, r.pkg);
   }
   return { docs, lookups, keys };
 }

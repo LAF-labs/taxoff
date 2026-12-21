@@ -1,0 +1,101 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService, type GatePortMessage, type GateRequest, type IrPackage, type RunEvent } from '@sax/engine';
+import { fixtureOriginGrant, type PackageFiles, type PdfPort } from '@sax/engine/core';
+import { FileCipher, openDatabase, type Db } from '@sax/db';
+import { Egress } from '@sax/net';
+import { FileEventLog } from '@sax/platform';
+import type { Page } from 'playwright-core';
+import { fixtureCertId, loadCertFixtures } from './cert-fixture-package.ts';
+import { startHarness, type Harness } from './harness.ts';
+
+const PDF: PdfPort = {
+  print: async () => ({ ok: true, fileId: 'b'.repeat(32) }),
+  original: async () => ({ ok: true, fileId: 'c'.repeat(32) }),
+  armDownload: async () => ({ armed: true }),
+  awaitDownload: async () => ({ ok: true, fileId: 'b'.repeat(32) }),
+  disarmDownload: async () => {},
+  store: async () => ({ ok: true, documentId: 'doc-cert' }),
+};
+
+export type RunEnded = Extract<RunEvent, { type: 'end' }>;
+
+export interface CertRun {
+  origin: string;
+  /** 홈택스 제품 id(hometax.cert.*). */
+  productId: string;
+  inputs: Record<string, unknown>;
+  /** true면 지금 만든 실제 패키지(재생용), 아니면 손으로 짠 가짜 홈택스 짝 패키지. */
+  replay?: boolean;
+  record?: string;
+  mutate?: (f: PackageFiles) => void;
+}
+
+export interface CertRunner {
+  profile(p: { bizNo: string; name: string; repName: string }): void;
+  /** 증명 실행 하나를 끝까지 돌린다. 승인 카드가 오면 바로 승인한다. */
+  run(o: CertRun): Promise<RunEnded>;
+  close(): Promise<void>;
+}
+
+const next = <T>(pred: () => T | undefined, ms: number): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const until = Date.now() + ms;
+    const tick = () => {
+      const v = pred();
+      if (v !== undefined) return resolve(v);
+      if (Date.now() > until) return reject(new Error('timeout'));
+      setTimeout(tick, 50);
+    };
+    tick();
+  });
+
+/** 실행 브라우저(가짜 금고 + Chromium)와 장부 하나로 증명 실행을 여러 번 돌린다. */
+export async function startCertRunner(): Promise<CertRunner> {
+  const h: Harness = await startHarness();
+  const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-cert-runner-'));
+  const db: Db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+  const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+  let page: Page | null = null;
+  let n = 0;
+  const events: RunEvent[] = [];
+  const gateMsgs: GatePortMessage[] = [];
+  return {
+    profile: (p) => void data.profiles.upsert({ kind: 'business', displayName: p.name, bizNo: p.bizNo, corpNo: null, repName: p.repName, bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' }),
+    run: async (o) => {
+      const loaded = loadCertFixtures(o.origin, { ...(o.mutate ? { mutate: o.mutate } : {}), ...(o.replay ? { replay: true } : {}) });
+      const portal = fixturePortal(o.origin);
+      const pkgs = new Map([...loaded.docs].map(([id, pkg]) => [id, {
+        pkg, lookupPackages: loaded.lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf: PDF,
+        verifyTiming: { minElapsedMs: portal.verify.minElapsedMs, lookups: portal.verify.lookups, maxMs: 20_000 },
+        judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
+      } satisfies IrPackage]));
+      const runs = new RunService({
+        db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir',
+        page: async () => (page && !page.isClosed() ? page : (page = (await connectRunBrowser(h.client)).page)),
+        postGate: (m) => gateMsgs.push(m),
+        certSource: (id) => {
+          const ir = pkgs.get(id);
+          return ir ? { ok: true, ir } : { ok: false, code: 'cert.unknown_doc' };
+        },
+        ...(o.record ? { record: { dir: o.record, app: null } } : {}),
+      });
+      runs.on('event', (e: RunEvent) => events.push(e));
+      const runId = `cert-runner-${++n}`;
+      runs.startCert({ runId, playbookId: fixtureCertId(o.productId), inputs: o.inputs });
+      const ended = () => events.find((e): e is RunEnded => e.runId === runId && e.type === 'end');
+      const gate = () => (gateMsgs.find((m) => m.t === 'gate.request' && m.req.runId === runId) as { req: GateRequest } | undefined)?.req;
+      const req = await next(() => gate() ?? (ended() ? null : undefined), 90_000);
+      if (req) runs.answer({ v: 2, runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'x' });
+      return next(ended, 180_000);
+    },
+    close: async () => {
+      await page?.context().browser()?.close().catch(() => {});
+      await h.close();
+      db.close();
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
