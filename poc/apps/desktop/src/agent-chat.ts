@@ -179,6 +179,7 @@ export interface AgentChatPorts {
   vat(): Promise<VatDue>;
   counterparties(): AgentCounterparty[];
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
+  checkBiz?(ids: string[]): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 이름과 발급일 */
   documents?(): Promise<Array<{ name: string; issuedOn: string | null }>>;
   /** doc은 doc_refresh의 증명서 코드다 */
@@ -460,6 +461,14 @@ export class AgentChat {
     return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
+  private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
+    const today = this.ports.today();
+    const stale = cps.filter((c) => c.checkedOn !== today).map((c) => c.id);
+    if (!stale.length || !this.ports.checkBiz) return this.ports.counterparties();
+    await this.ports.checkBiz(stale);
+    return this.ports.counterparties();
+  }
+
   private cpInfo(c: AgentCounterparty, about: CpInfoAbout): CpInfo {
     const rows = [c];
     if (about === 'email') return c.email ? { status: 'email_shown', rows, info: { email: c.email } } : { status: 'email_none', rows };
@@ -639,7 +648,8 @@ export class AgentChat {
         const one = cpOf(call.counterpartyId);
         if (one === undefined) return out('unknown_counterparty');
         if (!one && !book.length) return out('empty');
-        const told = one ? this.cpInfo(one, call.about) : this.cpsInfo(book, call.about);
+        const now = call.about === 'status' ? await this.checkedToday(one ? [one] : book) : book;
+        const told = one ? this.cpInfo(now.find((c) => c.id === one.id) ?? one, call.about) : this.cpsInfo(now, call.about);
         if (!told.rows) return out(told.status);
         const ref = this.ref('r');
         s.results.set(ref, { kind: 'info', title: '', rows: told.rows.map((c) => ({ counterpartyId: c.id, counterparty: c.name, date: '', total: null })), info: told.info });

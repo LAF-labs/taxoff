@@ -35,7 +35,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -126,6 +126,7 @@ let settingResult: SettingResult | void;
 let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
+let bizNow: Record<string, Partial<AgentCounterparty>>;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -161,6 +162,10 @@ function chat(): AgentChat {
     lockAfterTurn: () => void local.push(['lock']),
     again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
     retry: (id) => (local.push(['retry', id]), retried),
+    checkBiz: async (ids) => {
+      local.push(['checkBiz', ...ids]);
+      for (const id of ids) Object.assign(BOOK.find((c) => c.id === id)!, bizNow[id]);
+    },
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
@@ -183,6 +188,7 @@ beforeEach(() => {
   local = [];
   promised = null;
   againOf = {};
+  bizNow = {};
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -720,9 +726,10 @@ describe('AgentChat 화면 결과', () => {
     }
   });
 
-  it('거래처 휴폐업·이메일: 한 곳은 상태와 확인한 날, 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳', async () => {
-    Object.assign(BOOK[0]!, { state: 'closed', checkedOn: '2026-10-02', email: 'a@hanbit.kr' });
+  it('거래처 휴폐업은 오늘 확인하지 않은 곳만 국세청에 다시 묻고 답한다. 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳', async () => {
+    Object.assign(BOOK[0]!, { state: 'active', checkedOn: '2026-10-02', email: 'a@hanbit.kr' });
     Object.assign(BOOK[1]!, { state: 'active', checkedOn: '2026-11-01' });
+    bizNow = { cpA: { state: 'closed', checkedOn: '2026-11-12' } };
     try {
       const a = chat();
       const ask = async (call: DomainCall, text: (ref: string) => string): Promise<[string, string]> => {
@@ -735,9 +742,12 @@ describe('AgentChat 화면 결과', () => {
         return [status, r.text];
       };
       const info = (counterpartyId: string | null, about: 'status' | 'email') => ({ tool: 'counterparty_info' as const, counterpartyId, about });
-      assert.deepEqual(await ask(info('cpA', 'status'), (r) => `{${r}.first.counterparty}은 폐업했어요. {${r}.info.checked}에 확인했어요.`), ['cp_closed', 'A상사는 폐업했어요. 10월 2일에 확인했어요.']);
+      const closed = (r: string) => `{${r}.first.counterparty}은 폐업했어요. {${r}.info.checked}에 확인했어요.`;
+      assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
+      assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
       assert.deepEqual(await ask(info('cpC', 'status'), (r) => `{${r}.first.counterparty}은 아직 확인하지 못했어요.`), ['cp_unchecked', 'C테크는 아직 확인하지 못했어요.']);
       assert.deepEqual(await ask(info(null, 'status'), (r) => `{${r}.count}곳이에요. {${r}.info.names}이에요.{${r}.info.text}`), ['cps_closed_listed', '1곳이에요. A상사예요. 아직 확인하지 못한 곳이 1곳 있어요.']);
+      assert.deepEqual(local, [['checkBiz', 'cpA'], ['checkBiz', 'cpC'], ['checkBiz', 'cpB', 'cpC']], '오늘 확인한 곳은 다시 묻지 않는다');
       assert.deepEqual(await ask(info('cpA', 'email'), (r) => `{${r}.info.email}이에요.`), ['email_shown', 'a@hanbit.kr이에요.']);
       assert.deepEqual(await ask(info(null, 'email'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['emails_missing_listed', '2곳, B상사, C테크예요.']);
     } finally {

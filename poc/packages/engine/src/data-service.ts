@@ -182,10 +182,13 @@ export class DataService {
       case 'counterparty.setItems':
         return this.counterparties.setItems(cpId(p.id), p.items);
       case 'counterparty.status': {
-        const cp = this.counterparties.get(String(p.id));
-        if (!cp) throw new DataError('not_found');
-        const [s] = await this.verifier.status([cp.bizNo]);
-        return this.counterparties.setVerification(cp.id, `status:${s?.statusCode || 'unregistered'}`);
+        if (!Array.isArray(p.ids) || p.ids.length > 5000) throw new DataError('bad_request');
+        const cps = p.ids.map((x) => this.counterparties.get(String(x)) ?? null);
+        if (cps.some((c) => !c)) throw new DataError('not_found');
+        const r = await this.verifier.statusMany(cps.map((c) => c!.bizNo));
+        const got = new Map(r.statuses.map((x) => [x.bizNo, x.statusCode]));
+        const checked = cps.filter((c) => got.has(c!.bizNo)).map((c) => this.counterparties.setVerification(c!.id, `status:${got.get(c!.bizNo) || 'unregistered'}`));
+        return { counterparties: checked, code: r.code };
       }
       case 'counterparty.verify': {
         const cp = this.counterparties.get(String(p.id));

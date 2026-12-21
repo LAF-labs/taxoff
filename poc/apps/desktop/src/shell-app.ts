@@ -286,8 +286,8 @@ function counterpartyView(c: DbCounterparty, items: Record<string, string>, save
     item: saved || (items[c.bizNo] ?? ''),
     remark: c.remark ?? '',
     status: c.verifiedStatus ?? '확인 전',
-    checkedOn: c.verifiedAt?.slice(0, 10) ?? '',
-    lastIssuedOn: c.lastUsedAt?.slice(0, 10) ?? null,
+    checkedOn: c.verifiedAt ? kstToday(Date.parse(c.verifiedAt)) : '',
+    lastIssuedOn: c.lastUsedAt ? kstToday(Date.parse(c.lastUsedAt)) : null,
     addedSeq: c.addedSeq,
   };
 }
@@ -1705,6 +1705,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     amendReady,
     setRemarks: async (ids, remark) => {
       await host.rpc('counterparty.setRemark', { ids, remark });
+      await refresh();
+    },
+    checkBiz: async (ids) => {
+      const r = (await host.rpc('counterparty.status', { ids })) as { counterparties: unknown[]; code: string | null };
+      if (r.code) log.event('chat.biz_check_partial', { code: r.code, asked: ids.length, answered: r.counterparties.length });
       await refresh();
     },
     documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),

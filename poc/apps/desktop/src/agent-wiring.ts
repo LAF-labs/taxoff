@@ -62,6 +62,7 @@ interface AgentWiring {
   /** 수정 발급 패키지를 받아 두었는지(레지스트리 동기화 결과). 없으면 대화 도구가 카드 대신 준비 중이라고 답한다. */
   amendReady?: () => boolean;
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
+  checkBiz?: (ids: string[]) => Promise<void>;
   documents?: AgentChatPorts['documents'];
   setting?: AgentChatPorts['setting'];
   reportSync?: AgentChatPorts['reportSync'];
@@ -313,6 +314,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     vat: w.vat,
     counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
+    ...(w.checkBiz ? { checkBiz: w.checkBiz } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
