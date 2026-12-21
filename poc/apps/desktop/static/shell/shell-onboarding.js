@@ -410,7 +410,7 @@ const SCREEN = {
         left: [title('홈택스에서', '거래처를 가져오고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('넘어가기', () => act.cpsLater(), 'sx-btn-quiet', { 'data-onb': 'later' }))],
         right: right('홈택스 거래처를 가져오는 중이에요', [bone(), bone(), bone()]),
       };
-    const go = () => act.cpsStart(askPw);
+    const go = () => act.cpsStart(askPw, cert);
     u.pw.vaultEnter = go;
     return {
       left: [
