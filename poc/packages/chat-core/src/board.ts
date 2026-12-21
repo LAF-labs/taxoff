@@ -62,7 +62,7 @@ export function validBoard(b: unknown): b is ChatBoard {
   return (done as Array<Record<string, unknown>>).every((d) => (d?.kind === 'cert' ? typeof d.doc === 'string' && !!certDocByCode(d.doc) : d?.kind === 'invoice' && isId(d.counterpartyId)));
 }
 
-export type BizKind = 'individual' | 'corporate' | 'exempt' | 'simple';
+export type BizKind = 'individual' | 'corporate' | 'exempt' | 'exempt_corporate' | 'simple';
 export type TaxDeadlineKind = 'vat' | 'vat_preliminary' | 'withholding' | 'income' | 'corporate' | 'biz_status';
 export const TAX_DEADLINE_NAME: Record<TaxDeadlineKind, string> = {
   vat: '부가세 확정신고',
@@ -90,18 +90,24 @@ export function dueDay(year: number, month: number, day: number): string {
   return iso();
 }
 
-export function taxDeadlines(today: string, biz: BizKind, payroll: boolean, months = 13): Array<{ kind: TaxDeadlineKind; date: string }> {
+/**
+ * 앞으로 13달 안의 세금 신고 기한. simpleInterim: 간이과세자가 올해 1~6월 작성일자로 세금계산서를 냈다.
+ * 그러면 1~6월분을 7월 25일까지 신고한다(부가가치세법 66조, 예정부과기간 신고).
+ */
+export function taxDeadlines(today: string, biz: BizKind, payroll: boolean, simpleInterim = false): Array<{ kind: TaxDeadlineKind; date: string }> {
   const y0 = Number(today.slice(0, 4));
   const m0 = Number(today.slice(5, 7));
   const out: Array<{ kind: TaxDeadlineKind; date: string }> = [];
-  for (let i = 0; i < months; i++) {
+  const corporate = biz === 'corporate' || biz === 'exempt_corporate';
+  const exempt = biz === 'exempt' || biz === 'exempt_corporate';
+  for (let i = 0; i < 13; i++) {
     const y = y0 + Math.floor((m0 - 1 + i) / 12);
     const m = ((m0 - 1 + i) % 12) + 1;
-    if (biz !== 'exempt' && (m === 1 || (m === 7 && biz !== 'simple'))) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
-    if (biz === 'corporate' && (m === 4 || m === 10)) out.push({ kind: 'vat_preliminary', date: dueDay(y, m, 25) });
+    if (!exempt && (m === 1 || (m === 7 && biz !== 'simple'))) out.push({ kind: 'vat', date: dueDay(y, m, 25) });
+    if ((biz === 'corporate' && (m === 4 || m === 10)) || (biz === 'simple' && simpleInterim && y === y0 && m === 7)) out.push({ kind: 'vat_preliminary', date: dueDay(y, m, 25) });
     if (payroll) out.push({ kind: 'withholding', date: dueDay(y, m, 10) });
-    if (biz !== 'corporate' && m === 5) out.push({ kind: 'income', date: dueDay(y, m, 31) });
-    if (biz === 'corporate' && m === 3) out.push({ kind: 'corporate', date: dueDay(y, m, 31) });
+    if (!corporate && m === 5) out.push({ kind: 'income', date: dueDay(y, m, 31) });
+    if (corporate && m === 3) out.push({ kind: 'corporate', date: dueDay(y, m, 31) });
     if (biz === 'exempt' && m === 2) out.push({ kind: 'biz_status', date: dueDay(y, m, 10) });
   }
   return out.filter((d) => d.date >= today).sort((a, b) => a.date.localeCompare(b.date));
