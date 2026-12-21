@@ -26,6 +26,8 @@ export interface DocMetaExtract {
   issuer: Field;
   docNo: Field;
   subjectBizNo: Field;
+  /** 서류 주인의 상호(사업자등록증·증명). 다른 서류는 없음. */
+  subjectName?: Field;
   uncertain: Array<'issuedOn'>;
   candidates: DocMetaObservation['candidates'];
 }
@@ -210,6 +212,12 @@ function docNo(t: string, c: Compact): Field {
 
 const BIZNO = /(?<!\d)(\d(?: ?\d){2})\s*-\s*(\d ?\d)\s*-\s*(\d(?: ?\d){4})(?!\d)|(?<!\d)(\d{10})(?!\d)/;
 
+function subjectName(t: string, docType: DocType): Field {
+  if (docType !== 'biz_registration' && docType !== 'biz_registration_cert') return miss('not_applicable');
+  const name = parseBizCert(t).fields.name?.trim();
+  return name ? ok(name.slice(0, 100)) : miss('not_found');
+}
+
 function subjectBizNo(t: string, c: Compact, docType: DocType, owned: boolean): Field {
   if (docType === 'biz_registration') {
     const r = parseBizCert(t);
@@ -221,7 +229,12 @@ function subjectBizNo(t: string, c: Compact, docType: DocType, owned: boolean): 
     const m = BIZNO.exec(ahead(t, p.end, 80));
     if (m) values.add((m[4] ?? `${m[1]}${m[2]}${m[3]}`).replace(/ /g, ''));
   }
-  if (!values.size) return miss(owned ? 'not_found' : 'not_applicable');
+  if (!values.size) {
+    if (docType !== 'biz_registration_cert') return miss(owned ? 'not_found' : 'not_applicable');
+    const r = parseBizCert(t);
+    if (!r.fields.bizNo) return miss('not_found');
+    return r.bizNoChecksumOk ? ok(r.fields.bizNo) : miss('checksum_failed', r.fields.bizNo);
+  }
   const list = [...values];
   const valid = list.filter(isValidBizNo);
   if (valid.length === 1) return ok(valid[0]!);
@@ -266,6 +279,7 @@ export function extractDocMeta(text: string): DocMetaExtract {
     issuer: iss.field,
     docNo: docNo(t, c),
     subjectBizNo: subjectBizNo(t, c, docType, !cert || (cert.portal === 'hometax' && !cert.personalLogin)),
+    subjectName: subjectName(t, docType),
     uncertain: issued.uncertain ? ['issuedOn'] : [],
     candidates: cands,
   };

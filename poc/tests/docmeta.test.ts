@@ -229,8 +229,9 @@ describe('메타 추출: 앱이 발급하는 증명서는 올려도 같은 종�
     });
   }
 
-  it('사업자번호가 없는 대표자 개인·정부24 서류는 번호를 찾지 않는다', () => {
+  it('사업자번호가 없는 대표자 개인·정부24 서류는 번호를 찾지 않는다. 상호는 사업자등록증·증명에서만 읽는다', () => {
     assert.equal(extractDocMeta('주민등록표 (등본)\n위와 같이 증명합니다.\n2026년 10월 20일\n가나동장').subjectBizNo.reason, 'not_applicable');
+    assert.equal(extractDocMeta('주민등록표 (등본)\n성명 홍길동\n위와 같이 증명합니다.\n2026년 10월 20일\n가나동장').subjectName?.reason, 'not_applicable');
     assert.equal(extractDocMeta('소득금액증명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장').subjectBizNo.reason, 'not_applicable');
     assert.equal(extractDocMeta('부가가치세 과세표준증명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장').subjectBizNo.reason, 'not_found');
   });
