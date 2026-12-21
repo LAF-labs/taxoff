@@ -7,6 +7,7 @@ export const GATEWAY = {
   l2PerChat: 20,
   agentPerRun: 32,
   agentUpstreamTimeoutMs: 50_000,
+  agentFallbackReserveMs: 15_000,
   runTokenTtlMs: 2 * MS.H,
   runTokensPerDeviceHour: 120,
   l1PerMinute: 60,

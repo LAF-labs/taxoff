@@ -4,6 +4,7 @@ import { parseRespond } from '../packages/chat-core/src/phone-gateway.ts';
 import { CHAT_AGENT, CHAT_PHONE, CHAT_REPLY } from '../packages/model/src/index.ts';
 import {
   ANTHROPIC_DEFAULT_MODEL,
+  DEFAULT_AGENT_FALLBACK_MODEL,
   AnthropicProvider,
   GenerationSplitProvider,
   ProviderError,
@@ -54,7 +55,7 @@ describe('게이트웨이: 생성만 Anthropic(GW_RESPOND_PROVIDER)', () => {
     assert.deepEqual(generationModels({ GW_RESPOND_PROVIDER: 'anthropic', MODEL_RESPOND: 'deepseek/x' }), { respond: ANTHROPIC_DEFAULT_MODEL, agent: ANTHROPIC_DEFAULT_MODEL, vision: ANTHROPIC_DEFAULT_MODEL });
     assert.deepEqual(generationModels({ GW_RESPOND_PROVIDER: 'anthropic', ANTHROPIC_MODEL_RESPOND: 'claude-haiku-5-5', ANTHROPIC_MODEL_AGENT: 'claude-sonnet-5-5' }), { respond: 'claude-haiku-5-5', agent: 'claude-sonnet-5-5', vision: 'claude-sonnet-5-5' });
     assert.throws(() => generationModels({ GW_RESPOND_PROVIDER: 'anthropic', ANTHROPIC_MODEL_RESPOND: 'deepseek/x' }), /config_ANTHROPIC_MODEL/);
-    assert.deepEqual(generationModels({ MODEL_RESPOND: 'deepseek/x', MODEL_AGENT: 'a' }), { respond: 'deepseek/x', agent: 'a' });
+    assert.deepEqual(generationModels({ MODEL_RESPOND: 'deepseek/x', MODEL_AGENT: 'a' }), { respond: 'deepseek/x', agent: 'a', agentFallback: DEFAULT_AGENT_FALLBACK_MODEL });
     assert.throws(() => generationModels({}), /config_MODEL_RESPOND/);
   });
 
