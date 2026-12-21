@@ -6,6 +6,7 @@ import { BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
 import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
+import { THEMES } from './theme-pref.ts';
 
 export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
 export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
@@ -71,6 +72,7 @@ export const SHELL_METHODS = {
   'chat.history': { before: { t: 'number', required: true } },
   'profile.set': { kind: { t: 'enum', of: ['business', 'personal'] satisfies ProfileScope[], required: true } },
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
+  'theme.set': { theme: { t: 'enum', of: THEMES, required: true } },
   'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
   'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
