@@ -102,6 +102,7 @@ const DOC_FILE_LABEL: Record<string, string> = {
   income_youth_hope_cert: '소득확인증명서',
   income_youth_future_cert: '소득확인증명서',
   resident_copy: '주민등록표등본',
+  resident_abstract: '주민등록표초본',
   tax_invoice: '전자세금계산서',
   paper_receipt: '종이증빙',
   settlement_file: '정산자료',
