@@ -3188,12 +3188,32 @@ function render() {
     const keep = same ? prev.scrollTop : 0;
     const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
     const el = VIEWS[state.view]();
-    center.replaceChildren(el);
-    if (keep) el.scrollTop = keep;
-    if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
+    const typing = same && prev.contains(document.activeElement) && document.activeElement.matches('input[data-field], textarea[data-field]') ? document.activeElement : null;
+    if (typing && graftable(prev, el, typing)) graft(prev, el, typing);
+    else {
+      center.replaceChildren(el);
+      if (keep) el.scrollTop = keep;
+      if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
+    }
   }
   renderPanel();
   renderModal();
+}
+
+// 글을 치는 칸은 다시 그릴 때 새로 만들지 않는다. 칸을 갈아 끼우면 한글 조합이 끊기고 포커스가 나간다.
+// 칸까지 가는 길의 요소만 남기고 나머지는 새로 그린 것으로 바꾼다. 길의 모양이 다르면 통째로 바꾼다.
+function graftable(cur, next, keep) {
+  if (cur === keep) return next.tagName === keep.tagName && next.dataset.field === keep.dataset.field;
+  if (cur.tagName !== next.tagName || cur.children.length !== next.children.length) return false;
+  const i = [...cur.children].findIndex((c) => c.contains(keep));
+  return i >= 0 && graftable(cur.children[i], next.children[i], keep);
+}
+function graft(cur, next, keep) {
+  if (cur === keep) return;
+  for (const a of [...cur.attributes]) if (!next.hasAttribute(a.name)) cur.removeAttribute(a.name);
+  for (const a of [...next.attributes]) if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
+  const nexts = [...next.children];
+  [...cur.children].forEach((c, i) => (c.contains(keep) ? graft(c, nexts[i], keep) : c.replaceWith(nexts[i])));
 }
 
 function togglePop(name) {
@@ -3202,9 +3222,11 @@ function togglePop(name) {
 }
 
 function renderFind(field) {
-  const at = $(`[data-field="${field}"]`)?.selectionStart ?? null;
+  const old = $(`[data-field="${field}"]`);
+  const at = old?.selectionStart ?? null;
   render();
   const input = $(`[data-field="${field}"]`);
+  if (input === old) return;
   input?.focus();
   if (input && at !== null) input.setSelectionRange(at, at);
 }
