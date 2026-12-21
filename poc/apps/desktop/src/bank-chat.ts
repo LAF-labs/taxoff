@@ -27,7 +27,7 @@ export function bankOfTabs(urls: string[]): WebBank | null {
   return null;
 }
 
-interface Account {
+export interface BankChatAccount {
   id: string;
   bank: string;
   linkProvider?: string | null;
@@ -38,7 +38,7 @@ const short = (b: string) => b.replace(/은행$/, '');
 
 export interface BankChatDeps {
   tabs(): string[];
-  accounts(): Promise<Account[]>;
+  accounts(): Promise<BankChatAccount[]>;
   supported(bank: WebBank): Promise<boolean>;
   refresh(accountId: string): Promise<void>;
 }

@@ -146,7 +146,12 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     }
     if (ask !== ev.reqId) return false;
     ask = null;
-    if (ev.state === 'closed' && sheet && !sheet.waiting) closeSheet(false);
+    if (ev.state === 'done' && sheet?.kind === 'pin') {
+      const f = sheet.flow;
+      closeSheet(false);
+      f.items = [...(f.preItems ?? []), ['계좌 확인', 'now'], ['거래내역 가져오기', 'todo']];
+      progress(f, f.items);
+    } else if (ev.state === 'closed' && sheet && !sheet.waiting) closeSheet(false);
     return true;
   }
 
@@ -163,6 +168,21 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     f.progress = box;
   }
 
+  async function poll(accountId) {
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      const j = await call('bank.refreshStatus', { accountId }).catch(() => null);
+      if (!j || j.state === 'done' || j.state === 'failed') return j;
+    }
+  }
+
+  function finish(f, j) {
+    progress(f, f.items.map(([t]) => [t, 'done']));
+    const n = Number.isInteger(j.result?.newCount) ? j.result.newCount : null;
+    say(h('div', { class: 'sx-app' }, h('p', {}, f.connected ? (n === null ? `${josa(f.bank, '에서')} 가져왔어요.` : `${josa(f.bank, '에서')} 새 거래 ${n}건을 가져왔어요.`) : n === null ? '연결했어요. 이제 매일 알아서 가져올게요.' : `연결했어요. 거래내역 ${n}건을 가져왔어요. 이제 매일 알아서 가져올게요.`)));
+    say(doneCard(f, new Date().toISOString()));
+  }
+
   async function fetchAll(f, accountId, started = false) {
     f.items = [...(f.items ?? []).map(([t]) => [t, 'done']), ['거래내역 가져오기', 'now']];
     progress(f, f.items);
@@ -171,17 +191,9 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       const r = await call('bank.refresh', { accountId }).then(() => null, (e) => errText(e));
       if (r) return fail(f, r, again);
     }
-    let j;
-    for (;;) {
-      await new Promise((ok) => setTimeout(ok, 1500));
-      j = await call('bank.refreshStatus', { accountId }).catch(() => null);
-      if (!j || j.state === 'done' || j.state === 'failed') break;
-    }
-    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt);
-    progress(f, f.items.map(([t]) => [t, 'done']));
-    const n = Number.isInteger(j.result?.newCount) ? j.result.newCount : null;
-    say(h('div', { class: 'sx-app' }, h('p', {}, f.connected ? (n === null ? `${josa(f.bank, '에서')} 가져왔어요.` : `${josa(f.bank, '에서')} 새 거래 ${n}건을 가져왔어요.`) : n === null ? '연결했어요. 이제 매일 알아서 가져올게요.' : `연결했어요. 거래내역 ${n}건을 가져왔어요. 이제 매일 알아서 가져올게요.`)));
-    say(doneCard(f, new Date().toISOString()));
+    const j = await poll(accountId);
+    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt, () => fetchAll(f, accountId, true));
+    finish(f, j);
   }
 
   function doneCard(f, lastAt) {
@@ -194,40 +206,42 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     );
   }
 
-  function fail(f, code, retry, retryAt) {
+  function fail(f, code, retry, retryAt, later = null) {
     code = code?.replace(/^source\./, '') ?? null;
+    if (code === 'bank_busy' && !later) code = null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
     if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
-    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), code === 'bank_busy' || FAIL[code] ? null : h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' }))));
-    if (code === 'bank_busy') setTimeout(() => void retry(), RETRY_MS);
+    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), FAIL[code] ? null : h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' }))));
+    if (code === 'bank_busy') setTimeout(() => void later(), RETRY_MS);
   }
 
   async function connect(f, card) {
     card.busy(true);
     wantPin = { card, flow: f, title: '계좌 비밀번호', sub: `${f.bank} ${shape(f.bank, f.account)}`, err: f.pwErr ?? null };
     const r = await call('bankWeb.connect', { bank: f.bank, account: f.account }).catch((e) => ({ ok: false, code: errText(e) }));
+    const j = r?.ok ? await poll(r.accountId) : null;
+    const code = (r?.ok ? (j?.state === 'done' ? null : (j?.code ?? 'other')) : r?.code)?.replace(/^source\./, '') ?? null;
     if (wantPin?.flow === f) wantPin = null;
     card.busy(false);
-    const mine = sheet?.flow === f;
-    if (mine) closeSheet(false);
-    if (r?.ok === false && r.code === 'cancelled') return;
-    if (r?.ok === false && r.code === 'account_pw_wrong') {
+    if (sheet?.flow === f) closeSheet(false);
+    if (code === 'cancelled' || code === 'needs_user') return;
+    if (code === 'pw_wrong') {
       f.pwErr = SHEET_FAIL.account_pw_wrong;
       return void connect(f, card);
     }
     f.pwErr = null;
-    if (r?.ok) {
+    if (!code) {
       card.done();
       f.last4 = f.account.slice(-4);
-      f.items = f.items ?? [['계좌 확인', 'done']];
-      return void fetchAll(f, r.accountId, true);
+      f.items ??= [['계좌 확인', 'done'], ['거래내역 가져오기', 'done']];
+      return finish(f, j);
     }
-    if (r?.code === 'needs_register') {
+    if (code === 'needs_register') {
       card.done();
       return register(f);
     }
-    if (r?.code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
-    fail(f, r?.code, () => connect(f, card));
+    if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
+    fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null);
   }
 
   function register(f) {
@@ -253,7 +267,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
           if (r?.ok) {
             closeSheet(false);
             card.done();
-            f.items = [['빠른조회 등록', 'done'], ['계좌 확인', 'now']];
+            f.preItems = [['빠른조회 등록', 'done']];
+            f.items = [...f.preItems, ['계좌 확인', 'now']];
             progress(f, f.items);
             return void connect(f, f.pwCard);
           }

@@ -3,7 +3,6 @@ import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { bizEditStart, bizProfileCard } from './shell-biz.js';
-import { createBankAuto } from './shell-bank-auto.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
 import { createBankScreen, owedByCp } from './shell-bank.js';
@@ -941,6 +940,7 @@ function openScreen(screen) {
   if (!t) return;
   if (t.guide) return GUIDE[t.guide]();
   if (t.panel) return void PANEL[t.panel]();
+  if (t.sub) bankUi.show({ tab: t.sub });
   if (t.view) return go(t.view);
   state.setTab = t.tab;
   void go('settings').then(() => setTab(t.tab));
@@ -2549,7 +2549,6 @@ const SETTINGS_NAV = [
   [
     ['biz', '내 사업장'],
     ['auth', '발급'],
-    ['bank', '계좌 연결'],
   ],
   [
     ['account', '계정'],
@@ -2580,7 +2579,14 @@ const devices = createDevices({
   pairRow: () => (state.account?.pairable === false ? null : pairRow()),
   signOut,
 });
-const bankAuto = createBankAuto({ call, rerender: () => render(), toast: (t) => toast(t), uploadFile: () => (void bankUi.addFile(), void go('bank')), openBank: () => void go('bank') });
+async function bankConnect() {
+  await go('chat');
+  try {
+    bankChat.start(await call('bankChat.start'));
+  } catch {
+    toast('앱이 바빠서 받지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+  }
+}
 const bankChat = createBankChat({ call, say: (el) => appendThread(el), errText, openBank: () => void go('bank'), rerender: () => render() });
 
 async function loadCertMemory() {
@@ -2640,7 +2646,6 @@ function setTab(tab) {
   render();
   if (tab === 'auth') void loadCertMemory();
   if (tab === 'devices') void refreshAccount();
-  if (tab === 'bank') void bankAuto.load();
   if (tab === 'account') void Promise.all([refreshAccount(), billing.load()]);
 }
 
@@ -3041,7 +3046,6 @@ const SETTINGS_BODY = {
   notify: notifyBody,
   general: generalBody,
   biz: bizBody,
-  bank: () => bankAuto.view(),
   account: () => h('div', { class: 'set-body', 'data-set-account': '' }, setTitle('계정'), loginCard(), ...(state.account?.step === 'signed_in' ? billing.view() : []), deletionCard(), accountLinks()),
   devices: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('기기'), loginCard(), lockCard(), ...devices.view()),
   auth: () => h('div', { class: 'set-body' }, waitingChip(), setTitle('발급'), authCard(), vatDefaultRow()),
@@ -3068,8 +3072,8 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, bankAuto, goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
+const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, connectInChat: () => void bankConnect(), goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
+const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), connectBank: () => void bankConnect(), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -3581,7 +3585,6 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void openRun(ev.id);
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
-  if (ev.type === 'bankAuto') return bankAuto.onEvent(ev.event);
   if (ev.type === 'report-sync') {
     void cpsSync(ev.sync);
     reportUi.onSync(ev.sync);

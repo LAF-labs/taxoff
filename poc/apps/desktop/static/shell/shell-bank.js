@@ -39,18 +39,15 @@ const ERR = {
 const ACTION_LABEL = { attach: '입금을 연결했어요', detach: '연결을 끊었어요', reject: '이 건이 아니라고 했어요', mark_received: '받았다고 적었어요', close_fee: '차액을 수수료로 닫았어요', promise: '기다리는 날을 정했어요', exclude: '숨겼어요', undo: '되돌렸어요' };
 const LINK_LABEL = { file_only: '파일로 올려요', auto_connected: '자동으로 가져와요', auto_error: '다시 연결이 필요해요' };
 const SOURCE_ERR = {
-  'source.login_failed': '은행 로그인이 안 됐어요. 인증서를 확인해 주세요.',
-  'source.cert_expired': '인증서 기간이 끝났어요. 새 인증서로 다시 연결해 주세요.',
+  'source.pw_wrong': '계좌 비밀번호가 맞지 않아요. 다시 연결해 주세요.',
+  'source.pw_locked': '은행에서 비밀번호를 막았어요. 은행에 전화해 풀어 주세요.',
+  'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
+  'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
-  'source.login_locked': '인증서 비밀번호를 여러 번 틀려 은행에서 막혔어요. 은행 인터넷뱅킹에서 먼저 풀어 주세요.',
-  'source.cert_missing': '고른 인증서를 이 PC에서 찾지 못했어요. 인증서를 다시 골라 주세요.',
-  'source.not_remembered': '인증서 비밀번호가 저장돼 있지 않아요. 다시 연결해 주세요.',
-  'source.cert_not_registered': '이 인증서가 은행 인터넷뱅킹에 등록돼 있지 않아요. 은행 인터넷뱅킹에서 [인증센터 > 타기관 인증서 등록]을 먼저 해 주세요.',
-  'source.cert_kind': '이 인증서는 이 업무에 쓸 수 없어요. 다시 연결해 주세요.',
-  'source.bank_error': '은행이 조회를 거절했어요. 잠시 뒤 다시 하거나 거래내역 파일을 올려 주세요.',
-  'source.bank_busy': '은행 응답이 늦어요. 잠시 뒤 다시 해 주세요.',
-  'source.unavailable': '연결이 안 돼요. 인터넷과 로그인 상태를 확인하고 다시 해 주세요.',
-  'source.subscription_required': '무료 체험이 끝났어요. 구독하거나 거래내역 파일을 올려 주세요.',
+  'source.site_changed': '은행 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.',
+  'source.bank_busy': '은행이 대답하지 않아요. 10분 뒤 다시 할게요.',
+  'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
+  'source.unavailable': '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
 };
 const sourceErrText = (code) => SOURCE_ERR[code] ?? '최신화하지 못했어요. 이미 넣은 거래내역은 그대로예요. 다시 해 주세요.';
 /** 원천의 하루 상한(오류 아님) */
@@ -100,7 +97,7 @@ const pickRows = (opts, value, onPick, attrs = {}) =>
     ),
   );
 
-export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, bankAuto, goReport, pop, setupTodo }) {
+export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, connectInChat, goReport, pop, setupTodo }) {
   const s = {
     tab: 'unpaid',
     data: null,
@@ -124,7 +121,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     busy: false,
     invoiceResult: null,
     refreshing: {}, // 계좌 id → 최신화 진행(엔진 RefreshJob)
-    connect: false, // 이 화면 안에서 은행 자동 연결을 하는 중
     q: '', // 거래처 찾기
     filter: 'open', // 목록 거르기: open | overdue | review | done
     view: 'list', // 보기: cal(달력) | list(목록)
@@ -378,15 +374,14 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-menu', role: 'menu', hidden: open ? null : '' },
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일'), h('small', {}, '엑셀이나 CSV')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일'), h('small', {}, '앱 밖에서 발급한 세금계산서')),
-      h('div', { class: 'menu-sep', role: 'separator' }),
-      h('button', { type: 'button', role: 'menuitem', 'data-bank-tab': 'accounts', onclick: run(() => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender())) }, h('b', {}, '계좌 관리')),
     );
+    const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
     const right = !d
       ? []
       : [
           refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
+          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' }),
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
@@ -1120,11 +1115,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   function openConnect() {
-    if (!bankAuto) return goAccounts();
-    s.connect = true;
-    s.tab = 'unpaid';
-    rerender();
-    void bankAuto.start();
+    connectInChat();
   }
 
   /** [최신화]: 원천 → 넣기 → 맞추기. 진행을 1.5초마다 본다. 결과는 화면 위 알림 한 줄 */
@@ -1149,7 +1140,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
-          else if (j.code === 'source.subscription_required') tell(sourceErrText(j.code), { bad: true });
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', openConnect] });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
@@ -1192,7 +1184,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             h('h2', { class: 'board-card-title' }, '계좌 거래내역을 이 PC에서만 맞춰요'),
             h('p', { class: 'sx-body-sm' }, '넣으신 거래내역과 계좌번호는 이 PC에 암호화해 저장해요. 우리 서버와 AI 모델로 보내지 않아요.'),
             h('p', { class: 'sx-body-sm' }, '거래내역에는 입금하신 분의 이름처럼 다른 사람의 정보도 들어 있어요. 사업 거래 확인에만 써 주세요.'),
-            h('p', { class: 'sx-body-sm' }, '앱은 은행에 로그인하지 않아요(파일을 넣을 때). 돈을 보내거나 이체하지 않아요.'),
+            h('p', { class: 'sx-body-sm' }, '앱은 돈을 보내거나 이체하지 않아요.'),
             h('p', { class: 'sx-body-sm' }, '언제든 받을 돈 > 계좌 관리에서 계좌와 거래내역을 지울 수 있어요.'),
             formMsg('account'),
             h(
@@ -1269,8 +1261,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return h(
       'div',
       { class: 'bank-tab' },
-      list.length ? h('div', { class: 'bank-rows' }, ...list.map(row)) : a ? null : h('div', { class: 'empty' }, h('div', {}, '등록한 계좌가 없어요.'), h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, 'sx-btn-primary', { 'data-act': 'bank-auto-open' }) : null, addBtn(bankAuto ? 'sx-btn-quiet' : 'sx-btn-primary'))),
-      form ?? (list.length ? h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, '', { 'data-act': 'bank-auto-open' }) : null, addBtn('sx-btn-quiet')) : null),
+      list.length ? h('div', { class: 'bank-rows' }, ...list.map(row)) : a ? null : h('div', { class: 'empty' }, h('div', {}, '등록한 계좌가 없어요.'), h('div', { class: 'sx-actions' }, btn('은행 연결하기', openConnect, 'sx-btn-primary', { 'data-act': 'bank-connect' }), addBtn('sx-btn-quiet'))),
+      form ?? (list.length ? h('div', { class: 'sx-actions' }, btn('은행 연결하기', openConnect, '', { 'data-act': 'bank-connect' }), addBtn('sx-btn-quiet')) : null),
     );
   }
 
@@ -1326,7 +1318,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     );
   }
 
-  /** 계좌가 없을 때 [계좌 연결하기]: 자동 연결 화면이 없으면 내 계좌 탭의 계좌 추가(파일)로 */
   function goAccounts() {
     s.tab = 'accounts';
     s.sel = null;
@@ -1336,16 +1327,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
 
   function view() {
     const d = s.data;
-    // 이 화면에서 연결을 마치면 연결 카드를 닫고 새 값으로 다시 그린다
-    if (s.connect && bankAuto?.state.step === 'connected') {
-      s.connect = false;
-      void refresh();
-    }
     const home = s.tab === 'unpaid';
     const back = () => ((s.tab = 'unpaid'), (s.filter = 'open'), (s.sel = null), (s.detail = null), (s.confirmDel = null), rerender());
     const subTitle = { received: '받은 계산서', accounts: '계좌 관리', import: '올린 파일' }[s.tab];
     const body = [
-      home ? head() : pageBack('받을 돈', back, subTitle, s.tab === 'accounts' && d?.accounts?.length ? btn('거래내역 올리기', pickStatement, 'sx-btn-quiet', { 'data-act': 'bank-statement' }) : null, s.tab === 'accounts' ? btn('발급목록 올리기', pickInvoices, 'sx-btn-quiet', { 'data-act': 'bank-invoices' }) : null),
+      home ? head() : pageBack('받을 돈', back, subTitle, s.tab === 'accounts' && d?.accounts?.length ? btn('거래내역 올리기', pickStatement, 'sx-btn-quiet', { 'data-act': 'bank-statement' }) : null),
       // 처음 불러오기에 실패하면 화면 가운데 [다시 시도] 하나(알림 줄과 같은 말을 두 번 쓰지 않는다)
       d ? noticeBar() : null,
       undoBar(),
@@ -1357,7 +1343,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         : null,
       d && home
         ? [
-            s.connect && bankAuto ? h('div', { class: 'bank-connect' }, bankAuto.view(), btn('닫기', () => ((s.connect = false), rerender()), 'sx-btn-quiet', { 'data-act': 'bank-connect-close' })) : null,
             nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : listView(),
           ]
         : null,
@@ -1482,7 +1467,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   async function addFile() {
-    s.connect = false;
     if (!s.data) await load();
     if (s.data?.accounts?.length) return pickStatement();
     goAccounts();
