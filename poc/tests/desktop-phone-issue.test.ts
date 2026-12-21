@@ -249,6 +249,8 @@ describe('PhoneIssue', () => {
     const s = new Sink();
     const ack = async (b: ReturnType<typeof issueCmd>) => (await x.p.handle('p', s, b)).reason;
     assert.equal(await ack({ ...issueCmd(ulid(), req), playbookId: 'hometax.cert.issue' }), 'playbook_unavailable');
+    const corp = await issueWorld({ createCert: () => assert.fail('법인에게 지방세 납세증명서 카드를 만들면 안 된다'), certOffered: (code) => code !== 'G-03' });
+    assert.equal((await corp.p.handle('p', s, { ...issueCmd(ulid(), req), playbookId: 'gov24.localtax.cert', inputs: {} })).reason, 'playbook_unavailable', 'PC가 떼지 않는 서류(법인의 지방세 납세증명서)');
     assert.equal(await ack(issueCmd(ulid(), { ...req, counterpartyRef: 'cp_99' })), 'counterparty_unknown');
     assert.equal(await ack(issueCmd(ulid(), { ...req, tax: 79_999 })), 'input_invalid', '세액은 공급가액의 10%');
     assert.equal(await ack(issueCmd(ulid(), { ...req, day: '2026-11-18' })), 'input_invalid', '작성일자는 오늘만');

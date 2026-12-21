@@ -76,6 +76,10 @@ export class DocumentRepo {
       .run(next.docType, next.displayName, next.issuedAt, next.expiresAt, next.issuer, next.path, next.meta ? JSON.stringify(next.meta) : null, id);
     return this.get(id)!;
   }
+
+  delete(id: string): boolean {
+    return this.db.prepare('DELETE FROM documents WHERE id = ?').run(id).changes > 0;
+  }
 }
 
 /** 보관 파일 이름에 쓰는 서류명. 종류마다 고정이라 파일 이름에 거래처, 번호 같은 개인 정보가 들어가지 않는다(V-23). */
@@ -103,6 +107,7 @@ const DOC_FILE_LABEL: Record<string, string> = {
   income_youth_future_cert: '소득확인증명서',
   resident_copy: '주민등록표등본',
   resident_abstract: '주민등록표초본',
+  localtax_cert: '지방세납세증명서',
   tax_invoice: '전자세금계산서',
   paper_receipt: '종이증빙',
   settlement_file: '정산자료',

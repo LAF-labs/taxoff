@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import {
-  isProfileScope, PROFILE_SCOPES, STORABLE_KINDS,
-  type ConsentRecord, type KeyTier, type PortalField, type ProfileScope, type StorableKind, type StoredSecretInfo, type VaultLockReason,
+  isSlotScope, PROFILE_SCOPES, STORABLE_KINDS,
+  type ConsentRecord, type SlotScope, type KeyTier, type PortalField, type ProfileScope, type StorableKind, type StoredSecretInfo, type VaultLockReason,
 } from '../protocol.ts';
 import { ITEM_MAX_BYTES, open, seal, type KeychainBackend } from './backend.ts';
 import { AccountRefreshStore } from './account.ts';
@@ -27,7 +27,8 @@ export const RETIRED_CARD = { kind: 'security_card', slot: 'securitycard', rows:
 /** 뺀 CODEF 계좌 자동조회(2026-12-21)가 인증서마다 남긴 비밀번호 사본과 그 KEK(옛 기기 결박 사본 포함) 항목 이름 */
 const retiredCodefItems = (scope: ProfileScope, certId: string): string[] => [`codef/${scope}/${certId}`, `kek/codef/${scope}/${certId}/lk`, `kek/codef/${scope}/${certId}/device`];
 
-export const slotName = (kind: StorableKind, scope: ProfileScope): string => `${kind === 'cert_password' ? 'cert' : 'portal'}/${scope}`;
+const SLOT_PREFIX: Record<StorableKind, string> = { cert_password: 'cert', portal_password: 'portal', bank_account_password: 'bankacct', bank_login_password: 'banklogin' };
+export const slotName = (kind: StorableKind, scope: SlotScope): string => `${SLOT_PREFIX[kind]}/${scope}`;
 /** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). */
 export const slotKekItem = (slot: string): string => `kek/${slot}/lk`;
 /** 옛 판의 슬롯 KEK 사본(기기 결박만, Hello). 처음 열릴 때 옮기고 지운다. */
@@ -40,7 +41,7 @@ export interface SlotKeks {
   unwrap(blob: Uint8Array, label: string): Promise<Uint8Array>;
 }
 
-export function itemName(kind: StorableKind, scope: ProfileScope, cell: { field?: PortalField }): string {
+export function itemName(kind: StorableKind, scope: SlotScope, cell: { field?: PortalField }): string {
   if (cell.field !== 'pw') throw new Error('bad_cell');
   return `${slotName(kind, scope)}/${cell.field}`;
 }
@@ -48,7 +49,7 @@ export function itemName(kind: StorableKind, scope: ProfileScope, cell: { field?
 interface SlotIndex {
   v: 1;
   kind: StorableKind;
-  scope: ProfileScope;
+  scope: SlotScope;
   cells: string[];
   tier: KeyTier;
   suspect: boolean;
@@ -200,8 +201,8 @@ export class HumanSecretVault implements SlotKeks {
       try {
         const arr = JSON.parse(Buffer.from(raw).toString('utf8')) as Array<Omit<SlotIndex, 'kind'> & { kind: string }>;
         for (const s of arr) {
-          if (s?.v !== 1 || !isProfileScope(s.scope)) continue;
-          if (s.kind === RETIRED_CARD.kind) retired.push({ scope: s.scope, cells: Array.isArray(s.cells) ? s.cells.length : 0 });
+          if (s?.v !== 1 || !isSlotScope(s.kind, s.scope)) continue;
+          if (s.kind === RETIRED_CARD.kind) retired.push({ scope: s.scope as ProfileScope, cells: Array.isArray(s.cells) ? s.cells.length : 0 });
           else if ((STORABLE_KINDS as readonly string[]).includes(s.kind)) m.set(slotName(s.kind as StorableKind, s.scope), s as SlotIndex);
         }
       } catch {
@@ -235,10 +236,10 @@ export class HumanSecretVault implements SlotKeks {
     }
   }
 
-  async store(kind: StorableKind, scope: ProfileScope, entries: Array<{ field?: PortalField; bytes: Uint8Array }>, notice: { version: string }): Promise<ConsentRecord> {
+  async store(kind: StorableKind, scope: SlotScope, entries: Array<{ field?: PortalField; bytes: Uint8Array }>, notice: { version: string }): Promise<ConsentRecord> {
     const wipe = () => entries.forEach((e) => e.bytes?.fill?.(0));
     try {
-      if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isProfileScope(scope)) throw new Error('bad_slot');
+      if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, scope)) throw new Error('bad_slot');
       if (!entries.length) throw new Error('bad_entries');
       const names = entries.map((e) => itemName(kind, scope, e));
       if (new Set(names).size !== names.length) throw new Error('duplicate_cell');
@@ -277,7 +278,7 @@ export class HumanSecretVault implements SlotKeks {
     }
   }
 
-  private async snapshotSlot(kind: StorableKind, scope: ProfileScope): Promise<{ info: SlotIndex; items: Array<[string, Uint8Array]> } | null> {
+  private async snapshotSlot(kind: StorableKind, scope: SlotScope): Promise<{ info: SlotIndex; items: Array<[string, Uint8Array]> } | null> {
     const slot = slotName(kind, scope);
     const info = (await this.index()).get(slot);
     if (!info) return null;
@@ -289,7 +290,7 @@ export class HumanSecretVault implements SlotKeks {
     return { info: { ...info, cells: [...info.cells] }, items };
   }
 
-  private async restoreSlot(kind: StorableKind, scope: ProfileScope, backup: Awaited<ReturnType<HumanSecretVault['snapshotSlot']>>): Promise<void> {
+  private async restoreSlot(kind: StorableKind, scope: SlotScope, backup: Awaited<ReturnType<HumanSecretVault['snapshotSlot']>>): Promise<void> {
     if (!backup) return;
     for (const [n, raw] of backup.items) await this.b.items.set(n, raw);
     const idx = await this.index();
@@ -297,7 +298,7 @@ export class HumanSecretVault implements SlotKeks {
     await this.saveIndex(idx);
   }
 
-  async readOne(kind: StorableKind, scope: ProfileScope, cell: { field?: PortalField }): Promise<ReadResult> {
+  async readOne(kind: StorableKind, scope: SlotScope, cell: { field?: PortalField }): Promise<ReadResult> {
     let name: string;
     try {
       name = itemName(kind, scope, cell);
@@ -354,7 +355,7 @@ export class HumanSecretVault implements SlotKeks {
     return removed;
   }
 
-  async has(kind: StorableKind, scope: ProfileScope): Promise<boolean> {
+  async has(kind: StorableKind, scope: SlotScope): Promise<boolean> {
     return (await this.index()).has(slotName(kind, scope));
   }
 
@@ -373,13 +374,13 @@ export class HumanSecretVault implements SlotKeks {
     return out;
   }
 
-  async consent(kind: StorableKind, scope: ProfileScope): Promise<ConsentRecord | null> {
+  async consent(kind: StorableKind, scope: SlotScope): Promise<ConsentRecord | null> {
     const raw = await this.b.items.get(`consent/${slotName(kind, scope)}`);
     if (!raw) return null;
     return JSON.parse(Buffer.from(raw).toString('utf8')) as ConsentRecord;
   }
 
-  async forget(kind: StorableKind, scope: ProfileScope, why: 'user' | 'replace' = 'user'): Promise<boolean> {
+  async forget(kind: StorableKind, scope: SlotScope, why: 'user' | 'replace' = 'user'): Promise<boolean> {
     const slot = slotName(kind, scope);
     const idx = await this.index();
     const info = idx.get(slot);
@@ -396,7 +397,7 @@ export class HumanSecretVault implements SlotKeks {
     return !!info;
   }
 
-  async markSuspect(kind: StorableKind, scope: ProfileScope): Promise<boolean> {
+  async markSuspect(kind: StorableKind, scope: SlotScope): Promise<boolean> {
     const idx = await this.index();
     const info = idx.get(slotName(kind, scope));
     if (!info || info.suspect) return false;

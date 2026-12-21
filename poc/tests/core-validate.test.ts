@@ -66,7 +66,7 @@ describe('V-01 스키마·RE2', () => {
       p.playbook.postconditions.push({ textMatches: { target: 'hometax.page.root', patternRef: 'post.done' } });
       p.strings['post.done'] = '^(a)\\1$';
     }));
-  it('전제조건 전용 조건을 스텝에서 쓰면 거부', () => expectRule('V-01', (_p, s) => (s('s14').cond = { profileHas: 'signMethod' })));
+  it('전제조건 전용 조건을 스텝에서 쓰면 거부(profileHas는 IR rev v1.3.11부터 스텝에서도 쓴다)', () => expectRule('V-01', (_p, s) => (s('s14').cond = { inputVerified: 'counterpart' })));
   it('re2Problem: 역참조·전후방·원자 그룹·중첩 반복·빈 패턴', () => {
     assert.equal(re2Problem('^a(b)\\1$'), 'backreference');
     assert.equal(re2Problem('^(?<=a)b$'), 'lookaround');

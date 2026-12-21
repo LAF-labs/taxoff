@@ -10,7 +10,8 @@ import { hasGoogleSignin, listInstalledExtensions, removeCrashDumps, removeProfi
 import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
-  PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isProfileScope, isTypistKind, STORABLE_KINDS,
+  PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
+  type BankKind, type SlotScope,
   SESSION_EVENTS, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
@@ -69,6 +70,9 @@ export const rpcErrorCode = (e: unknown): string => {
   return typeof c === 'string' && /^[A-Z][A-Z0-9_]{1,59}$/.test(c) ? c : 'error';
 };
 
+/** 은행 비밀번호를 은행이 받아들여 기억할 때 동의 레코드에 남는 고지 판(ADR-095 결정 5) */
+const BANK_MEMORY_NOTICE = 'bank-memory-2026-12-21';
+const bankPendingKey = (runId: string, kind: BankKind, scope: SlotScope): string => `${runId}|${kind}|${scope}`;
 const needKey = (n: NeedLike): string => `${String(n.runId)}|${String(n.kind)}|${String(n.scope)}`;
 
 const isLockWindowBind = (b: SecretInputBind): b is LockWindowBind => (LOCK_WINDOW_MODES as readonly string[]).includes(b.mode ?? '');
@@ -81,9 +85,8 @@ export function parseSecretInputBind(b: unknown): SecretInputBind | null {
     if (typeof x.reqId !== 'string' || !LOCK_WINDOW_REQ_ID_RE.test(x.reqId) || x.scope !== undefined || x.runId !== undefined) return null;
     return { mode: x.mode as LockWindowBind['mode'], reqId: x.reqId };
   }
-  if (!isProfileScope(x.scope)) return null;
   if (x.mode === 'store') {
-    if (typeof x.kind !== 'string' || !(STORABLE_KINDS as readonly string[]).includes(x.kind)) return null;
+    if (typeof x.kind !== 'string' || !(STORABLE_KINDS as readonly string[]).includes(x.kind) || !isSlotScope(x.kind, x.scope)) return null;
     const notice = x.notice as Record<string, unknown> | undefined;
     if (!notice || typeof notice.version !== 'string' || !NOTICE_VERSION_RE.test(notice.version)) return null;
     if (x.runId !== undefined) return null;
@@ -91,7 +94,7 @@ export function parseSecretInputBind(b: unknown): SecretInputBind | null {
   }
   if (x.mode !== undefined && x.mode !== 'oneshot') return null;
   if (typeof x.runId !== 'string' || !RUN_ID_RE.test(x.runId)) return null;
-  if (!(isTypistKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind)) return null;
+  if (!(isTypistKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind) || !isSlotScope(x.kind, x.scope)) return null;
   return { runId: x.runId, kind: x.kind as SecretKind, scope: x.scope };
 }
 
@@ -176,6 +179,7 @@ export class Vault {
   private readonly needs = new Map<string, number>();
   private readonly runProfiles = new Map<string, ProfileScope>();
   private readonly pendingCert = new Map<string, { scope: string; bytes: Uint8Array }>();
+  private readonly pendingBank = new Map<string, { runId: string; kind: BankKind; scope: SlotScope; bytes: Uint8Array }>();
   private readonly usedSlots = new Set<string>();
   readonly human: HumanSecretVault;
   readonly crypto: VaultCrypto;
@@ -199,7 +203,7 @@ export class Vault {
   }
 
   private readStored(kind: string, scope: string): Promise<StoredRead> {
-    if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isProfileScope(scope)) return Promise.resolve({ ok: false, reason: 'secret_missing' });
+    if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, scope)) return Promise.resolve({ ok: false, reason: 'secret_missing' });
     return this.human.readOne(kind as StorableKind, scope, { field: 'pw' });
   }
 
@@ -317,7 +321,7 @@ export class Vault {
       const ops = this.requireOps();
       ops.secrets.provide(bind, bytes);
       this.needs.delete(needKey(bind));
-      if (bind.kind === 'cert_password') void ops.appProvided(bind);
+      if (bind.kind === 'cert_password' || isBankKind(bind.kind)) void ops.appProvided(bind);
       this.post(port, { t: 'rpc', id: msg.id, result: {} });
     } catch (e) {
       bytes?.fill(0);
@@ -353,8 +357,8 @@ export class Vault {
         return this.shutdown();
       case 'typist.fill': {
         const pinned = this.runProfiles.get(String(p.runId));
-        const scope = (p.secret as { scope?: unknown } | undefined)?.scope;
-        if (pinned !== undefined && scope !== pinned) {
+        const sec = p.secret as { kind?: unknown; scope?: unknown } | undefined;
+        if (pinned !== undefined && !(isSlotScope(sec?.kind, sec?.scope) && profileOf(sec.scope) === pinned)) {
           this.opts.log.event('vault.profile_mismatch', { runId: String(p.runId).slice(0, 64) });
           return { ok: false, reason: 'denied' };
         }
@@ -435,6 +439,7 @@ export class Vault {
         this.pendingTriggers.delete(runId);
         this.runProfiles.delete(runId);
         if (this.dropPendingCert(runId)) this.opts.log.event('vault.cert_password_unconfirmed');
+        if (this.dropPendingBank((v) => v.runId === runId)) this.opts.log.event('vault.bank_password_unconfirmed');
         for (const k of [...this.needs.keys()]) if (k.startsWith(runId + '|')) this.needs.delete(k);
         this.ops?.secrets.clearRun(runId);
         this.relay?.commitGuard?.clearRun(runId);
@@ -447,6 +452,19 @@ export class Vault {
       case 'popups.configure':
         return { ok: this.configurePopups(p) };
       case 'typist.authOk': {
+        if (isBankKind(p.kind)) {
+          if (!isSlotScope(p.kind, p.scope)) throw new Error('bad_params');
+          const k = bankPendingKey(String(p.runId), p.kind, p.scope);
+          const held = this.pendingBank.get(k);
+          if (!held) return { saved: false };
+          this.pendingBank.delete(k);
+          const saved = await this.human
+            .store(held.kind, held.scope, [{ field: 'pw', bytes: held.bytes }], { version: BANK_MEMORY_NOTICE })
+            .then(() => true, () => false)
+            .finally(() => held.bytes.fill(0));
+          this.opts.log.event('secret.remembered', { kind: held.kind, ok: saved });
+          return { saved };
+        }
         if (p.kind !== 'cert_password' || !isProfileScope(p.scope)) throw new Error('bad_params');
         const held = this.pendingCert.get(String(p.runId));
         if (!held || held.scope !== p.scope) return { saved: false };
@@ -460,7 +478,16 @@ export class Vault {
       }
       case 'typist.authFailed': {
         const kind = String(p.kind);
-        if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isProfileScope(p.scope)) throw new Error('bad_params');
+        if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, p.scope)) throw new Error('bad_params');
+        if (isBankKind(kind)) {
+          const scope = p.scope;
+          this.dropPendingBank((v) => v.kind === kind && v.scope === scope);
+          const had = await this.human.forget(kind, scope, 'replace');
+          this.opts.log.event('vault.bank_password_forgotten', { kind, had: had ? 1 : 0 });
+          this.emit(['control'], 'secret.suspect', { kind, scope });
+          return {};
+        }
+        if (!isProfileScope(p.scope)) throw new Error('bad_params');
         if (kind === 'cert_password') {
           if (typeof p.runId === 'string') this.dropPendingCert(p.runId);
           for (const [r, v] of [...this.pendingCert]) if (v.scope === p.scope) this.dropPendingCert(r);
@@ -485,7 +512,7 @@ export class Vault {
       case 'secret.has':
       case 'secret.forget': {
         const kind = String(p.kind);
-        if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isProfileScope(p.scope)) throw new Error('bad_params');
+        if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, p.scope)) throw new Error('bad_params');
         return method === 'secret.has' ? this.human.has(kind as StorableKind, p.scope) : this.human.forget(kind as StorableKind, p.scope);
       }
       case 'secretWindow.userDone':
@@ -842,6 +869,11 @@ export class Vault {
           this.opts.log.event('vault.cert_password_held');
         },
       },
+      bankHeld: (runId, kind, scope, bytes) => {
+        const k = bankPendingKey(runId, kind, scope);
+        this.dropPendingBank((v) => bankPendingKey(v.runId, v.kind, v.scope) === k);
+        this.pendingBank.set(k, { runId, kind, scope, bytes });
+      },
     });
     for (const [k, v] of this.pendingTriggers) this.ops.runTriggers.set(k, v);
     this.pendingTriggers.clear();
@@ -1022,6 +1054,17 @@ export class Vault {
     );
   }
 
+  private dropPendingBank(match: (v: { runId: string; kind: BankKind; scope: SlotScope }) => boolean): boolean {
+    let n = 0;
+    for (const [k, v] of [...this.pendingBank]) {
+      if (!match(v)) continue;
+      v.bytes.fill(0);
+      this.pendingBank.delete(k);
+      n++;
+    }
+    return n > 0;
+  }
+
   private dropPendingCert(runId: string): boolean {
     const v = this.pendingCert.get(runId);
     if (!v) return false;
@@ -1057,6 +1100,7 @@ export class Vault {
 
   private async shutdownInner(): Promise<void> {
     for (const r of [...this.pendingCert.keys()]) this.dropPendingCert(r);
+    this.dropPendingBank(() => true);
     this.generation++;
     this.profileProblems = null;
     const { ops, relay, chrome, pdf } = this;

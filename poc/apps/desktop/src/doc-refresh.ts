@@ -49,6 +49,13 @@ export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[],
   });
 }
 
+export function keepIssuedOn(list: readonly DocRefresh[], docType: string, issuedOn: string | null): DocRefresh[] | null {
+  const code = CERT_DOCS.find((def) => def.docType === docType)?.code;
+  const r = list.find((x) => x.code === code);
+  if (!r || !issuedOn || (r.issuedOn && r.issuedOn >= issuedOn)) return null;
+  return list.map((x) => (x === r ? { ...x, issuedOn } : x));
+}
+
 export function nextToRun(rows: readonly CertRow[]): CertRow | null {
   return rows.filter((s) => s.on && s.due && !s.failedToday).sort((a, b) => a.dueOn!.localeCompare(b.dueOn!))[0] ?? null;
 }
