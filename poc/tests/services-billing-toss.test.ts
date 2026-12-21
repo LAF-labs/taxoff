@@ -472,6 +472,7 @@ describe('요금 페이지 구독(웹)', () => {
     assert.equal(e.pg.charges.length, 0);
     assert.equal((await st(e, ref)).status, 'active');
     assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2026-12-21', 'terms-2026-12-21']);
-    assert.equal((await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) })).status, 400);
+    const again = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
+    assert.deepEqual([again.status, again.json], [400, { error: 'request.param_rejected' }]);
   });
 });

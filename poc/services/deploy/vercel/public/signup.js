@@ -95,7 +95,7 @@
         location.href = c.body.checkoutUrl;
         return;
       }
-      if (c.status === 400) {
+      if (c.status === 400 && c.body.error === 'request.param_rejected') {
         go.textContent = '이미 구독 중이에요';
         return;
       }
