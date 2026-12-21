@@ -186,9 +186,11 @@ describe('메타 추출: 사업자등록증명', () => {
     assert.equal(extractDocMeta('거래 명세서\n사업자등록 중복 확인 요망\n품목 수량 단가').kind, 'unknown');
     assert.equal(extractDocMeta('임대차 계약 특약\n임차인은 사업자등록 중 명의를 바꾸지 않는다.').kind, 'unknown');
     assert.equal(extractDocMeta('알림\n사업자등록 중명의 변경').kind, 'unknown');
-    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시').kind, 'biz_registration_cert');
-    assert.equal(extractDocMeta('사업자 등록 중\n(법인사업자)\n등록번호').kind, 'biz_registration');
-    assert.equal(extractDocMeta('사업자 등록 중(일반과세자)\n등록번호').kind, 'biz_registration');
+    for (const line of ['사업자등록 중 명칭이 바뀐 경우', '사업자등록 중 명단에 없는 거래처', '사업자등록 중 명시된 업종만']) assert.equal(extractDocMeta(`안내\n${line}\n세무서에 문의하세요`).kind, 'unknown', line);
+    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시\n위와 같이 증명합니다.\n김포세무서').kind, 'biz_registration_cert');
+    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시').kind, 'unknown', '세무서가 발급한 표시가 없으면 비슷한 글자 제목만으로는 아니다');
+    assert.equal(extractDocMeta('사업자 등록 중\n(법인사업자)\n등록번호\n국세청\n김포세무서장').kind, 'biz_registration');
+    assert.equal(extractDocMeta('사업자 등록 중(일반과세자)\n등록번호\n국세청\n김포셰무서장').kind, 'biz_registration');
   });
 });
 

@@ -95,19 +95,20 @@ const TITLE_LINES = 6;
 const TITLE_CHARS = 120;
 const OCR_LOOKALIKE: Record<string, string> = { 증: '[증중]', 록: '[록목복]', 등: '[등둥]' };
 const loose = (label: string) => [...label].map((ch) => OCR_LOOKALIKE[ch] ?? ch).join('');
-const LOOSE_BIZ_REG_CERT = new RegExp(`${loose('사업자등록증명')}(?!의)`);
+const LOOSE_BIZ_REG_CERT = new RegExp(loose('사업자등록증명'));
 const LOOSE_BIZ_REG = new RegExp(`${loose('사업자등록증')}(?:$|\\()`);
+const issuedByTaxOffice = (c: Compact) => /[세셰]무서/.test(c.s) && (/[증중]명합니다/.test(c.s) || c.s.includes('국세청'));
 
 function classify(c: Compact, head: string[]): DetectedKind {
   if (/certificateof(taxpayment|businessregistration)/i.test(c.s)) return 'english_cert';
   if (has(c, '지방세납세증명') || (has(c, '지방세') && has(c, '납세증명') && !has(c, '세무서장'))) return 'localtax_cert';
   if ((has(c, '휴업') || has(c, '폐업')) && has(c, '사실증명')) return 'closure_cert';
   const national = (has(c, '납세증명서') || (has(c, '국세징수법') && has(c, '체납'))) && (has(c, '세무서장') || has(c, '국세징수법'));
-  const bizReg = has(c, '사업자등록증명') || head.some((l) => LOOSE_BIZ_REG_CERT.test(l)) || (has(c, '사업자등록일') && has(c, '증명합니다') && has(c, '세무서장'));
+  const bizReg = has(c, '사업자등록증명') || (head.some((l) => LOOSE_BIZ_REG_CERT.test(l)) && issuedByTaxOffice(c)) || (has(c, '사업자등록일') && has(c, '증명합니다') && has(c, '세무서장'));
   if (national && bizReg) return 'ambiguous';
   if (national) return 'national_tax_cert';
   if (bizReg) return 'biz_registration_cert';
-  if (has(c, '사업자등록증') || head.some((l) => LOOSE_BIZ_REG.test(l)) || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
+  if (has(c, '사업자등록증') || (head.some((l) => LOOSE_BIZ_REG.test(l)) && issuedByTaxOffice(c)) || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
   return 'unknown';
 }
 
