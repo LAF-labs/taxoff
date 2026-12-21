@@ -9,6 +9,7 @@ export interface DocsProvider {
   importPdf(params: Record<string, unknown>): Promise<DocsImportResult>;
   update(id: string, patch: Record<string, unknown>, seen: unknown): Promise<Doc>;
   read(id: string): Promise<{ name: string; bytes: Uint8Array }>;
+  remove(id: string): Promise<DocumentView>;
 }
 
 export type Importer = (params: Record<string, unknown>, engine: EngineCall) => Promise<ImportResult>;
@@ -55,6 +56,7 @@ export function engineDocsProvider(engine: EngineCall, importer: Importer): Docs
     importPdf: async (params) => withDoc(await importer(params, engine)),
     update: async (id, patch, seen) => toShellDoc((await engine('document.update', { id, patch, seen })) as DocumentView),
     read: async (id) => (await engine('document.read', { id })) as { name: string; bytes: Uint8Array },
+    remove: async (id) => (await engine('document.delete', { id })) as DocumentView,
   };
 }
 
