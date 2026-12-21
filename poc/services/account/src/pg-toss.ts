@@ -138,12 +138,12 @@ function cardPageHtml(clientKey: string, o: { customerKey: string; successUrl: s
 ${trial ? `<p>지금은 무료 체험 중이라 <strong>오늘은 결제되지 않아요</strong>. 카드를 등록하면 체험이 끝나는 ${trial}에 첫 결제가 되고, 그다음부터 매월 같은 날 자동으로 결제돼요. 그 전에 해지하면 아무 결제도 없어요.</p>` : '<p>카드를 등록하면 오늘 첫 달 요금이 결제되고, 다음 달부터 매월 같은 날 자동으로 결제돼요.</p>'}
 <dl>
 <dt>결제 금액</dt><dd>매월 ${won} (부가세 포함)</dd>
-<dt>결제일</dt><dd>${trial ? `${trial}(체험이 끝나는 날)` : '오늘'}, 그다음부터 매월 같은 날 자동 갱신(그달에 같은 날이 없으면 말일)${trial ? '. 첫 결제 7일 전에 메일로 다시 알려드려요' : ''}</dd>
+<dt>결제일</dt><dd>${trial ? `${trial}(체험이 끝나는 날)` : '오늘'}, 그다음부터 매월 같은 날 자동 갱신(그달에 같은 날이 없으면 말일)${trial ? '' : ''}</dd>
 <dt>해지</dt><dd>앱의 구독 화면에서 언제든 바로 해지할 수 있어요. 해지하면 다음 결제가 없고, 이미 낸 기간이 끝날 때까지 쓸 수 있어요.</dd>
 <dt>청약철회/환불</dt><dd>${trial ? '체험 중 해지하면 결제가 없어요. ' : ''}결제 후 7일 안에 철회할 수 있어요. 쓰지 않았으면 전액, 썼으면 쓴 날만큼 빼고 돌려드려요.</dd>
 <dt>결제 실패</dt><dd>다음 날 다시 결제를 시도하고, 세 번 실패하면 구독이 끝나 유료 기능이 멈춰요.</dd>
 </dl>
-<label class="agree"><input id="agree" type="checkbox"> 위 내용과 <a href="${TERMS_URL}" target="_blank" rel="noopener">이용약관</a>, <a href="${PRIVACY_URL}" target="_blank" rel="noopener">개인정보처리방침</a>을 확인했고 매월 자동 결제에 동의해요</label>
+<label class="agree"><input id="agree" type="checkbox"><span>위 내용과 <a href="${TERMS_URL}" target="_blank" rel="noopener">이용약관</a>, <a href="${PRIVACY_URL}" target="_blank" rel="noopener">개인정보처리방침</a>을 확인했고 매월 자동 결제에 동의해요</span></label>
 <button id="go" type="button" disabled>${trial ? `카드 등록하기(오늘 결제 없음)` : `${won} 결제하고 구독 시작`}</button>
 <p class="muted" id="msg"></p>
 <footer>${SELLER_INFO}, 결제 대행: 토스페이먼츠</footer></main>
@@ -168,12 +168,11 @@ btn.addEventListener('click', async () => {
 </script></body></html>`;
 }
 
-/** 약관·처리방침 전문(약관 판 terms-2026-11-30). 결제 성공 때 이 판을 동의 이력에 남긴다 */
 export const TERMS_URL = 'https://tax.laf-co.com/terms';
 export const PRIVACY_URL = 'https://tax.laf-co.com/privacy';
-export const TERMS_VERSION = 'terms-2026-11-30';
-/** 판매자 표시(전자상거래법 §10). TODO(사용자): 대표자·사업자등록번호·통신판매업 신고번호·주소·전화번호를 받아 채운다 */
-export const SELLER_INFO = 'LAF, contact@laf-co.com';
+export const TERMS_VERSION = 'terms-2026-12-21';
+/** 판매자 표시(전자상거래법 §10) */
+export const SELLER_INFO = '라프(LAF), 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 010-6285-4282, contact@laf-co.com';
 
 export const PAGE_CSS =
   'body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard",sans-serif;background:#f7f7f8;color:#191f28}' +

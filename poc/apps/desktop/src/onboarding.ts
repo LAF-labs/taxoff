@@ -52,7 +52,7 @@ export const CONSENT_NOTICES: Readonly<Record<ConsentKind, ConsentNotice>> = {
   terms: {
     kind: 'terms',
     key: 'consent.terms',
-    version: 'terms-2026-11-30',
+    version: 'terms-2026-12-21',
     title: '내 정보는 이 PC에만 둬요',
     rows: TERMS_ROWS,
     lines: TERMS_ROWS.map((r) => `${r.title}. ${r.text}`),

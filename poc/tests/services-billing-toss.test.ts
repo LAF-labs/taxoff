@@ -95,7 +95,7 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.deepEqual((await sub(e, s)), { plan: 'standard', status: 'active', renewAt: addMonthKst(t0), amountKrw: 19900, period: 'month', refund: { amountKrw: 19900, refundableUntil: t0 + 7 * D } });
     assert.equal(e.pg.charges.length, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-11-30']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-12-21']);
     assert.equal(e.pg.charges[0]!.customerKey, ref);
     assert.match(e.pg.charges[0]!.orderId, /^[A-Za-z0-9_-]{6,64}$/);
     const row = await e.db.one<{ billing_key_sealed: Buffer }>('SELECT billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
@@ -272,7 +272,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.ok(done.text.includes('카드를 등록했어요'));
     assert.equal(e.pg.charges.length, 0);
     assert.deepEqual(await st(e, ref), { status: 'active', renewAt: trialEnd });
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-11-30']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-12-21']);
     e.clock.t = trialEnd - 8 * D;
     assert.equal(await e.svc.trialConversionNotices(), 0);
     e.clock.t = trialEnd - 6 * D;
