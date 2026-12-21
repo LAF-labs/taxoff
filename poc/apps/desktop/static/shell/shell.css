@@ -147,7 +147,8 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 /* 레일: 선 없는 세로 줄. 아이콘 + 짧은 이름(길 찾기), 고른 것은 채움, 알림은 점 하나(개수는 aria-label). 항목 52×52. */
 /* 레일(v2.0, Muse 기준 여백): 폭 76, 묶음은 세로 가운데(위·아래 빈칸 i), 설정은 맨 아래. 선택·hover 바탕은 칸 전체가 아니라 아이콘 뒤 알약(44×32)만.
    항목 = 알약 32 + 4 + 이름 14, 위아래 4 → 58, 간격 10 → 한 칸 68(Muse는 이름 없이 56). 아이콘 22. */
-#rail { gap: 10px; padding: 12px 0 14px; overflow-y: auto; scrollbar-width: none; }
+/* 레일과 내용 사이 머리카락 세로선(12-21, 뮤즈처럼) */
+#rail { gap: 10px; padding: 12px 0 14px; overflow-y: auto; scrollbar-width: none; border-right: 1px solid var(--line); }
 #rail > button { flex: none; }
 @media (max-height: 620px) { #rail { gap: 2px; } }
 #rail > i { flex: 1; }
@@ -653,6 +654,18 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .empty-title { font-size: 14px; line-height: 22px; font-weight: 600; color: var(--ink-2); }
 .empty-sub { max-width: 360px; font-size: 13px; line-height: 20px; color: var(--ink-3); }
 .empty-act { margin-top: var(--space-2); }
+/* 거래처 추가(12-21): [등록증으로 채우기]는 글자만 있으면 단추인 줄 몰라서 채운 보조 단추로, 첫 칸과 한 숨 띄운다 */
+.cp-cert-row { margin-bottom: 8px; }
+.sx-card .cp-cert-row.sx-actions { justify-content: flex-start; }
+/* 폼 끝 단추 줄(12-21): 카드·모달처럼 오른쪽에 붙인다(디자인 시스템 단추 줄 규칙) */
+.cp-form > .sx-actions:last-child { justify-content: flex-end; }
+/* 내 사업장 수정(12-21): 제목은 발급 화면처럼 카드 위 라벨로, 칸은 카드 너비를 꽉 채운다 */
+.biz-edit > .cp-form { margin: 0; }
+.rail-screen .biz-edit .cp-form, .rail-screen .biz-edit .cp-field { max-width: none; }
+/* 화면 전체가 빈 상태(12-21): 서류·활동 기록·거래처처럼 목록 자리에 서는 빈 안내는 머리 줄 높이와 상관없이 화면 정가운데에. 머리 줄 버튼은 그대로 눌린다 */
+.pg-col:has(> .empty) { position: relative; }
+.pg-col > .empty { position: absolute; inset: 0; align-content: center; padding: 0; pointer-events: none; }
+.pg-col > .empty > * { pointer-events: auto; }
 /* 키보드로 온 표의 줄: 포커스 링(마우스 hover와 같은 면 + 2px 링). */
 .list tbody tr:focus { outline: none; }
 .list tbody tr:focus-visible td { background: var(--surface-tint); }
@@ -688,10 +701,15 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .set-nav-g + .set-nav-g { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .set-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
 .set-list { padding: 4px 20px; gap: 0; }
-.set-list > .set-hd { min-height: 44px; margin-bottom: -4px; }
 .set-hd .sx-card-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .set-item { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 14px; }
-.set-body > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
+/* 설정 묶음(12-21, 폰 앱 Group과 같은 꼴): 묶음 이름은 카드 밖 위에 작은 라벨로, 그 아래 카드에 내용 줄. 이름과 내용이 한 면에 섞여 구분이 안 되던 것을 나눈다 */
+.set-group { display: grid; gap: 8px; min-width: 0; }
+.set-group > .set-hd { min-height: 24px; margin: 0; padding: 0 20px; }
+.set-group > .set-hd .sx-card-title { color: var(--ink-3); }
+.set-group > .set-hd .sx-actions { margin: 0; }
+.set-group > .set-hd > .sx-btn-quiet { height: 28px; margin: -2px -6px -2px 0; }
+.set-body > .sx-card:not(.set-list):not(.dev-group), .set-group > .sx-card:not(.set-list):not(.dev-group) { padding: 16px 20px; }
 .set-item + .set-item { border-top: 1px solid var(--line); }
 .set-k { flex: 1; min-width: 0; }
 .set-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1072,8 +1090,6 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 
 /* 설정 > 기기 연결: 계정 기기 목록·새 PC 연결 요청(shell-devices.js). 줄은 발급 인증 줄(auth-row)과 같은 모양, 줄 사이는 안쪽 선 */
 .dev-group { padding: 4px 20px; gap: 0; }
-.dev-group > .set-hd { min-height: 44px; }
-.dev-group > .set-hd .sx-actions { margin: 0; }
 .dev-group > p { margin: 0; padding: 0 0 14px; }
 .dev-rows { display: grid; }
 .dev-rows > * + * { border-top: 1px solid var(--line); }
@@ -1877,3 +1893,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .bk-idrow > span:first-child { font-size: 13px; color: var(--ink-2); }
 .bk-idrow .sx-field-box, .bk-idrow > .sx-field-input { height: 40px; }
 .bk-idrow .sx-field-input { font-size: 18px; font-weight: 600; }
+
+.pg-row-name .doc-name-in { font: inherit; color: inherit; width: 100%; min-width: 0; padding: 2px 6px; margin: -3px -7px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; outline: none; }
+.pg-row-name .doc-name-in:hover { border-color: var(--line); }
+.pg-row-name .doc-name-in:focus { border-color: var(--accent); background: var(--canvas); }

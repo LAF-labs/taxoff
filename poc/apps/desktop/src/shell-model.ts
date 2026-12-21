@@ -87,6 +87,8 @@ export interface Doc {
     textSource: 'text' | 'ocr' | 'scan';
     docNo: string | null;
     issuer: string | null;
+    subjectName: string | null;
+    subjectBizNo: string | null;
     subjectMismatch: boolean;
   };
 }

@@ -196,7 +196,7 @@ type TableSource = { name: string; amount: number | null };
 type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
-  | { kind: 'unavailable'; code: string; text: string; retry: boolean }
+  | { kind: 'unavailable'; code: string; text: string; retry: boolean; cause?: string }
   | { kind: 'reaction'; reaction: ReactionId };
 
 interface Result {
@@ -390,7 +390,8 @@ export class AgentChat {
       const err = e as { code?: unknown; message?: unknown } | null;
       const code = [err?.code, err?.message].find((c): c is string => typeof c === 'string' && Object.hasOwn(AGENT_ERROR_TEXT, c)) ?? 'chat.unavailable';
       for (const runId of created) await this.ports.drafts.discard(runId);
-      return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]! };
+      const raw = [err?.code, err?.message].find((c): c is string => typeof c === 'string') ?? 'unknown';
+      return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]!, ...(code === 'chat.unavailable' ? { cause: raw.replace(/[^\w.:-]/g, '_').slice(0, 80) } : {}) };
     }
   }
 

@@ -1,4 +1,4 @@
-import { btn, fmtBiz, GESTURE_TEXT, h, kv, note } from './shell-views.js';
+import { btn, fmtBiz, GESTURE_TEXT, h, kv, note, setGroup, setHead } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput } from './fields.js';
 export const BIZ_NO_CHANGE_NOTE = '사업자번호를 바꾸면 홈택스에 로그인한 사업자와 달라질 수 있어요. 다르면 발급 때 멈추고 알려 드려요.';
 export const BIZ_NAME_MISSING_NOTE = '상호가 비어 있어요. 다음 발급 때 홈택스 화면에서 채워요. 지금 넣으려면 [수정]을 눌러 주세요.';
@@ -152,7 +152,7 @@ function editCard(ctx) {
         if (checkFields(form)) void save(false);
       },
     },
-    h('div', { class: 'sx-actions' }, btn('파일에서 읽기', readCert, 'sx-btn-quiet', { 'data-act': 'biz-cert' })),
+    h('div', { class: 'sx-actions cp-cert-row' }, btn('파일에서 읽기', readCert, '', { 'data-act': 'biz-cert' })),
     FIELDS.map(([label, name]) => input(label, name)),
     noteEl,
     msgEl,
@@ -165,5 +165,5 @@ function editCard(ctx) {
         )
       : h('div', { class: 'sx-actions' }, h('button', { type: 'submit', class: 'sx-btn sx-btn-primary', 'data-act': 'biz-save' }, '저장'), btn('취소', ctx.onCancel, 'sx-btn-quiet', { 'data-act': 'biz-cancel' })),
   );
-  return h('article', { class: 'sx-card', 'data-biz-card': 'edit' }, h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, ctx.edit.origNo ? '사업자 정보 수정' : '사업자 정보 등록')), form, e.confirm ? h('div', { class: 'sx-actions' }, btn('취소', ctx.onCancel, 'sx-btn-quiet', { 'data-act': 'biz-cancel' })) : null);
+  return setGroup(setHead(ctx.edit.origNo ? '사업자 정보 수정' : '사업자 정보 등록'), h('article', { class: 'sx-card biz-edit', 'data-biz-card': 'edit' }, form, e.confirm ? h('div', { class: 'sx-actions' }, btn('취소', ctx.onCancel, 'sx-btn-quiet', { 'data-act': 'biz-cancel' })) : null));
 }

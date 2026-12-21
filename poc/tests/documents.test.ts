@@ -97,6 +97,21 @@ describe('보관함(DocumentService)', () => {
     assert.deepEqual([photo.docType, photo.ext, photo.issuedOn], ['biz_registration_cert', 'jpg', '2026-10-06']);
   });
 
+  it('서류 이름은 사장님이 바꿀 수 있고, 종류를 고치거나 다시 읽어도 그 이름을 둔다', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const a = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png' });
+    await assert.rejects(call('document.rename', { id: a.id, name: '새 이름', seen: '다른 이름' }), /stale/);
+    await assert.rejects(call('document.rename', { id: a.id, name: '  ', seen: a.displayName }), /invalid_name/);
+    await assert.rejects(call('document.rename', { id: a.id, name: '가'.repeat(61), seen: a.displayName }), /invalid_name/);
+    const r = await call<DocumentView>('document.rename', { id: a.id, name: '  에스제이\n사업자등록증명 ', seen: a.displayName });
+    assert.equal(r.displayName, '에스제이 사업자등록증명');
+    const read = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([read.docType, read.displayName], ['biz_registration_cert', '에스제이 사업자등록증명']);
+    const typed = await upd(read.id, { docType: 'national_tax_cert' });
+    assert.equal(typed.displayName, '에스제이 사업자등록증명');
+  });
+
   it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
     await business();
     const bytes = pdf('dup');

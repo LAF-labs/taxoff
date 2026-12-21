@@ -87,6 +87,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
     kind: 'auto',
     provider: BANK_WEB_PROVIDER,
     needsRun: true,
+    runsWhileLocked: true,
     async fetch(account, range, opts): Promise<SourceFetchResult> {
       const now = (i.now ?? Date.now)();
       const runId = opts.run?.runId;

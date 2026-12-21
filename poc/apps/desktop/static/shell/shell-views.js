@@ -296,7 +296,12 @@ export function noteGroup(items, attention = true, ic = attention ? 'warn' : 'in
 const tagged = (el, key, value) => ((el.dataset[key] = value), el);
 
 export const btn = (label, onclick, kind = '', attrs = {}) => h('button', { type: 'button', class: `sx-btn ${kind}`.trim(), onclick, ...attrs }, label);
-export const setList = (attrs, ...rows) => h('div', { class: 'sx-card set-list', ...attrs }, ...rows.flat().filter(Boolean));
+export const setGroup = (head, card, attrs = {}) => (head ? h('section', { class: 'set-group', ...attrs }, head, card) : card);
+export const setList = (attrs, ...rows) => {
+  const list = rows.flat().filter(Boolean);
+  const head = list[0]?.classList?.contains('set-hd') ? list.shift() : null;
+  return setGroup(head, h('div', { class: 'sx-card set-list', ...attrs }, ...list));
+};
 export const setHead = (title, ...right) => h('div', { class: 'sx-card-hd set-hd' }, h('h3', { class: 'sx-card-title' }, title), ...right.filter(Boolean));
 export const setItem = (label, value, attrs = {}, ...acts) => h('div', { class: 'set-item', ...attrs }, h('span', { class: 'set-k' }, label), value == null ? null : h('span', { class: 'set-v' }, value), ...acts.filter(Boolean));
 export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-item set-link', onclick, ...attrs }, h('span', { class: 'set-k' }, label), icon('chevron'));
@@ -351,12 +356,12 @@ export function pageHero(title, pairs, ...acts) {
 export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
 
 /** 목록 줄: 앞 표(있으면), 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값([값, 'attention'|'quiet']도 된다). 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
-export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {} }) {
+export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {}, still = false }) {
   const parts = sub.filter(Boolean).flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)]);
   const [endText, endTone] = Array.isArray(end) ? end : [end, null];
   return h(
-    'button',
-    { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
+    still ? 'div' : 'button',
+    still ? { class: on ? 'pg-row is-on' : 'pg-row', ...attrs } : { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
     mark,
     h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), parts.length ? h('span', { class: 'pg-row-sub' }, ...parts) : null),
     endText == null ? null : h('span', { class: endTone ? `pg-row-end is-${endTone}` : 'pg-row-end' }, endText),

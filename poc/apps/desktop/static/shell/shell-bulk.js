@@ -6,6 +6,7 @@ import { actions, listModal } from './shell-ui.js';
 
 const SHEET_EXT = /\.(xlsx|xls|csv|htm|html)$/i;
 const FILE_MAX = 10 * 1024 * 1024;
+const DOC_MAX = 15 * 1024 * 1024;
 /** 카드에 건마다 한 줄을 보이는 상한(결정 3). 넘으면 요약 카드 */
 const CARD_ROWS = 10;
 const READ_ERR = {
@@ -64,8 +65,12 @@ export function createBulk(ctx) {
   }
   async function attachFile(file) {
     if (!SHEET_EXT.test(file.name)) {
-      ctx.toast('엑셀이나 CSV 파일을 올려 주세요');
-      return false;
+      if (file.size > DOC_MAX) {
+        ctx.toast('15MB보다 큰 파일은 넣지 못해요');
+        return false;
+      }
+      ctx.importDoc({ file: { name: file.name, data: b64(await file.arrayBuffer()) } });
+      return true;
     }
     if (file.size > FILE_MAX) {
       ctx.toast('10MB보다 큰 파일은 읽지 못해요');

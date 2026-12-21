@@ -51,6 +51,7 @@ type Simplify<T> = { [K in keyof T]: T[K] };
 export type ParamsOf<S> = Simplify<{ [K in RequiredKeys<S>]: ValueOf<S[K]> } & { [K in Exclude<keyof S, RequiredKeys<S>>]?: ValueOf<S[K]> }>;
 
 const ID = { t: 'string', max: 128, required: true } as const;
+const DROP_DATA_MAX = Math.ceil((15 * 1024 * 1024 * 4) / 3) + 4;
 const RECT_FIELDS = { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } as const;
 const RECT = { t: 'object', fields: RECT_FIELDS } as const;
 const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' }, pad: { t: 'number' } } } as const;
@@ -137,9 +138,10 @@ export const SHELL_METHODS = {
   'docs.refresh': {},
   'docs.refreshSet': { code: { t: 'string', max: 8, required: true }, on: { t: 'boolean', required: true } },
   'issued.list': {},
-  'docs.import': { pick: { t: 'boolean' }, pickId: { t: 'string', max: 128 }, password: { t: 'string', max: 4096 } },
+  'docs.import': { pick: { t: 'boolean' }, pickId: { t: 'string', max: 128 }, password: { t: 'string', max: 4096 }, file: { t: 'object', fields: { name: { t: 'string', max: 255, required: true }, data: { t: 'string', max: DROP_DATA_MAX, required: true } } } },
   'docs.importCancel': { pickId: { t: 'string', max: 128, required: true } },
   'docs.update': { id: ID, patch: { t: 'object', fields: DOC_FIELDS }, seen: { t: 'object', fields: DOC_FIELDS } },
+  'docs.rename': { id: ID, name: { t: 'string', max: 400, required: true }, seen: { t: 'string', max: 400, required: true } },
   'docs.open': { id: ID },
   'docs.reveal': { id: ID },
   'docs.delete': { id: ID },
