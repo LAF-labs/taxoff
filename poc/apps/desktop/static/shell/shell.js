@@ -1,4 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
+import { fileCard } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
@@ -126,6 +127,7 @@ const DOC_ERR = {
   ocr_failed: '그림 글자를 읽지 못했어요', bad_extract: '읽은 결과를 확인하지 못했어요',
   pick_password_tries: '암호가 5번 틀려 이 파일은 닫았어요. 파일을 다시 골라 주세요.',
   throttled: '잠시 뒤 다시 눌러 주세요.',
+  too_many_pages: '20쪽이 넘어 인쇄하지 못했어요', print_blocked: '인쇄할 수 없는 파일이에요',
 };
 const docErr = (e) => human(e, DOC_ERR);
 const DOC_ERR_FIELD = { issued_in_future: 'issuedOn', invalid_issued_on: 'issuedOn', invalid_doc_type: 'docType' };
@@ -1487,7 +1489,9 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
+  const files = r.show.filter((x) => x.type === 'doc' || x.type === 'report');
+  const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, files.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
+  for (const x of files) box.append(fileCard(x, { call, toast, errOf: docErr, onDeleted: () => void loadDocs() }));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
   const screens = r.show.filter((x) => x.type === 'screen');
   if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => (x.site ? openSite(x.site, x.query) : openScreen(x.screen)), act: `agent-go-${x.screen}`, lock: false }))));

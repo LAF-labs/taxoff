@@ -43,10 +43,12 @@ export const SETTING_KEYS = ['vat_default', ...NOTIFY_KEYS, 'doc_refresh', 'phon
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_VALUES = ['separate', 'included', 'on', 'off'] as const;
 export type SettingValue = (typeof SETTING_VALUES)[number];
-/** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 /** open_site가 [브라우저]에 여는 곳. search는 query 칸을 네이버에서 찾는다 */
 export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
 export type OpenSite = (typeof OPEN_SITES)[number];
+export const CARD_KINDS = ['document', 'document_delete', 'report_pdf'] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
+/** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
 export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
 const AHEAD_MONTH = { type: 'integer', minimum: 0, maximum: 12 };
@@ -82,6 +84,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'task_retry', parameters: obj({ task: { type: 'string' } }) },
   { name: 'report_sync', parameters: obj({}) },
   { name: 'lock_now', parameters: obj({}) },
+  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CARD_KINDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 } }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -170,7 +173,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없고, 기억과 설정, 문서함은 PC 장부에 있다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_info', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop', 'report_sync', 'lock_now', 'open_site', 'invoice_again', 'task_retry'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_info', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop', 'report_sync', 'lock_now', 'open_site', 'invoice_again', 'task_retry', 'card'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */

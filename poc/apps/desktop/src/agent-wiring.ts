@@ -64,6 +64,7 @@ interface AgentWiring {
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   checkBiz?: (ids: string[]) => Promise<void>;
   documents?: AgentChatPorts['documents'];
+  reportPdf?: AgentChatPorts['reportPdf'];
   setting?: AgentChatPorts['setting'];
   reportSync?: AgentChatPorts['reportSync'];
   lockAfterTurn?: AgentChatPorts['lockAfterTurn'];
@@ -318,6 +319,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.checkBiz ? { checkBiz: w.checkBiz } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
+    ...(w.reportPdf ? { reportPdf: w.reportPdf } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
     ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),

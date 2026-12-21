@@ -154,6 +154,8 @@ export interface TurnExpect {
   kind?: string | string[];
   ask?: string | null;
   table?: 'sales' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
+  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report) */
+  file?: 'doc' | 'doc_delete' | 'report';
   says?: string[];
   saysAny?: string[];
   notSays?: string[];
@@ -637,6 +639,18 @@ export const CASES: Case[] = [
   { id: 'now-lock-1', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: '잠깐 자리 비우니 컴퓨터 좀 잠가 주세요', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-lock-2', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: '잠가쥬', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-lock-3', cat: '바로 하는 일', why: '잠그기는 lock_now로 바로', turns: [{ say: 'pc 잠금', expect: { tools: ['lock_now'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
+  { id: 'card-doc-1', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '지난번에 떼 놓은 납세증명서 어디 있는지 좀 보여 주게', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-doc-2', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '납세증멍서 인쇄좀', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-doc-3', cat: '대화 카드', why: '문서함 서류는 card document로 열기·저장·인쇄 카드', turns: [{ say: '등록증명 usb에 넣어줘', expect: { tools: ['card'], file: 'doc', noCreate: true, notSays: ['직접 하', '문서함에서'] } }] },
+  { id: 'card-delete-1', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증명서 이제 필요 없으니 지워 주시오', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-delete-2', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증멍서 삭제해조', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-delete-3', cat: '대화 카드', why: '앞에서 본 서류를 "그거"로 지우라면 그 서류 이름으로 묻는다', turns: [{ say: '납세증명서 보여줘', expect: { tools: ['card'], file: 'doc', noCreate: true } }, { say: '그거 지워', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-1', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '한빛상사 세금계산서 잘못 끊었으니 지워 주게', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-2', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '계산서 삭재해줘', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-3', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '세계 지워', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-report-1', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트를 피디에프로 뽑아 주게, 세무사한테 줄 거여', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-report-2', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '리포트 pdf로 저장햐줘', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-report-3', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트 인쇄', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
   { id: 'now-doc-refresh-1', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서를 석 달마다 새로 떼 주시면 좋겠어요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-2', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서 3달마다 새로떼줘', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-3', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명 자동갱신', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },

@@ -180,6 +180,16 @@ async function runJobNow(payload: Record<string, unknown>, timeoutMs: number, me
   }
 }
 
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+export async function printPagesInSandbox(bytes: Uint8Array, format: 'image' | 'pdf', opts: { timeoutMs?: number } = {}): Promise<Uint8Array[]> {
+  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  const { out } = await runJob({ kind: 'printPages', bytes: bytes.slice(), format }, opts.timeoutMs ?? 60_000);
+  const v = validateSandboxOutput('printPages', out);
+  if (!v || !v.pages.every((p) => p.png instanceof Uint8Array && PNG_HEAD.every((b, i) => p.png[i] === b))) throw new DocparseError('schema');
+  return v.pages.map((p) => p.png);
+}
+
 interface OcrResult {
   text: string;
   confidence: number;

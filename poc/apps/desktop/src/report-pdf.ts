@@ -47,6 +47,8 @@ export function prevNames(months: number, sameDays: ReportResult['prev']['sameDa
 
 const sameAs = (name: string) => `${name}${fixJosa(name, '과')} 같아요`;
 
+export const pdfPageCount = (pdf: Uint8Array): number | null => Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? null;
+
 export function reportFileName(month: string, months: number): string {
   return `택스오프 리포트 ${periodText(month, months)}.pdf`;
 }

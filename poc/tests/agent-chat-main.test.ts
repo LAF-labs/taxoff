@@ -34,7 +34,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -126,6 +126,7 @@ let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
+let reportFile: { name: string; pages: number | null } | null;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -151,11 +152,12 @@ function chat(): AgentChat {
     onProgress: (p) => phases.push(p),
     now: () => clock,
     documents: async () => [
-      { name: '사업자등록증명', issuedOn: '2026-10-02' },
-      { name: '납세증명서', issuedOn: '2026-11-01' },
-      { name: '사업자등록증명', issuedOn: '2026-11-03' },
-      { name: '임대차계약서', issuedOn: null },
+      { id: 'doc-1', name: '사업자등록증명', issuedOn: '2026-10-02', printable: true },
+      { id: 'doc-2', name: '납세증명서', issuedOn: '2026-11-01', printable: true },
+      { id: 'doc-3', name: '사업자등록증명', issuedOn: '2026-11-03', printable: true },
+      { id: 'doc-4', name: '임대차계약서', issuedOn: null, printable: false },
     ],
+    reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
     setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
@@ -188,6 +190,7 @@ beforeEach(() => {
   promised = null;
   againOf = {};
   bizNow = {};
+  reportFile = null;
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -441,6 +444,24 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: null }), ['opened', [['browser', null, null]]]);
     assert.deepEqual(await run({ tool: 'open_site', site: 'gov24', query: null }), ['opened', [['browser', 'gov24', null]]]);
     assert.deepEqual(local, [['setting', 'phone_approve', 'on'], ['setting', 'doc_refresh', 'on', 'H-04'], ['setting', 'doc_refresh', 'off', 'H-04'], ...syncs.map(() => ['reportSync']), ['lock']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('card: 서류는 이름이 맞는 가장 최근 것 하나를 카드로, 지우기는 확인 카드로, 세금계산서 지우기와 없는 서류는 카드 없이, 리포트 PDF는 그달 파일로 싣는다', async () => {
+    const a = chat();
+    const run = async (call: Omit<Extract<DomainCall, { tool: 'card' }>, 'tool'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '해줘', () => tools({ tool: 'card', ...call }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    assert.deepEqual(await run({ kind: 'document', doc: '사업자등록증명', monthOffset: 0 }), ['doc_card', '사업자등록증명', [{ type: 'doc', id: 'doc-3', name: '사업자등록증명', issuedOn: '2026-11-03', print: true, confirm: false }]]);
+    assert.deepEqual(await run({ kind: 'document_delete', doc: '임대차', monthOffset: 0 }), ['doc_delete_card', '임대차계약서', [{ type: 'doc', id: 'doc-4', name: '임대차계약서', issuedOn: null, print: false, confirm: true }]]);
+    assert.deepEqual(await run({ kind: 'document_delete', doc: '지난달 세금계산서', monthOffset: 0 }), ['invoice_not_deletable', '못 했어요.', []]);
+    assert.deepEqual(await run({ kind: 'document', doc: '주민등록등본', monthOffset: 0 }), ['no_document', '못 했어요.', []]);
+    assert.deepEqual(await run({ kind: 'report_pdf', doc: null, monthOffset: -1 }), ['report_failed', '못 했어요.', []]);
+    reportFile = { name: '택스오프 리포트 2026년 10월.pdf', pages: 3 };
+    assert.deepEqual(await run({ kind: 'report_pdf', doc: null, monthOffset: -1 }), ['report_card', '10월 리포트', [{ type: 'report', month: '2026-10', name: '택스오프 리포트 2026년 10월.pdf', pages: 3 }]]);
+    assert.deepEqual(local, [['reportPdf', '2026-10'], ['reportPdf', '2026-10']]);
     assert.deepEqual(strays, []);
   });
 });

@@ -10,7 +10,7 @@ import { BOARD_DONE_MAX, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
-import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
+import { AGENT_SLOT_MISSING_TEXT, AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
 import { againFor } from '../../apps/desktop/src/board.ts';
 import { bizState } from '../../apps/desktop/src/shell-model.ts';
 import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
@@ -288,7 +288,8 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       cashFlow: async (month: string) => L.cash[month] ?? null,
       vat: async () => L.vat,
       counterparties: () => cps,
-      documents: async () => [{ name: '사업자등록증명', issuedOn: L.today }],
+      documents: async () => [{ id: 'doc-1', name: '사업자등록증명', issuedOn: L.today, printable: true }, { id: 'doc-2', name: '납세증명서', issuedOn: '2026-11-03', printable: true }],
+      reportPdf: async (month) => ({ name: `택스오프 리포트 ${month}.pdf`, pages: 2 }),
       bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
       setting: async () => undefined,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
@@ -428,6 +429,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' ? s.type === 'report' : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);
@@ -436,7 +438,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   for (const s of e.notSays ?? []) add(`문장에 "${s}" 없음`, !claims(s), text);
   if (r.kind === 'agent' && r.filtered === 'number' && e.filtered !== 'number') add('숫자 걸러짐 없음', false, l.model?.raw);
   if (r.kind === 'agent' && (r.filtered === 'unsafe' || r.filtered === 'unchecked') && e.filtered !== r.filtered) add(`${r.filtered} 걸러짐 없음`, false, JSON.stringify(l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => o.args))));
-  if (r.kind === 'agent' && text === '같이 보이는 표에서 값을 확인해 주세요.') add('슬롯 채움', false, l.model?.raw);
+  if (r.kind === 'agent' && text === AGENT_SLOT_MISSING_TEXT) add('슬롯 채움', false, l.model?.raw);
   return out;
 }
 

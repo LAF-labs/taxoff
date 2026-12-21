@@ -42,7 +42,7 @@ import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemo
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
@@ -96,8 +96,8 @@ import type { VaultDesktopKeys } from './remote-keys.ts';
 import { qrSvgDataUrl } from './remote-qr.ts';
 import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
-import { htmlToPdf } from './pdf-render.ts';
-import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import { htmlToPdf, PRINT_SCHEME, PRINTABLE, printPngs } from './pdf-render.ts';
+import { pdfPageCount, reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
@@ -116,6 +116,7 @@ export function registerShellSchemes(): void {
     { scheme: SHELL_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: APPROVAL_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: DOCPARSE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    { scheme: PRINT_SCHEME, privileges: { standard: true, secure: true } },
   ]);
 }
 
@@ -123,7 +124,7 @@ const DOC_CODES = new Set([
   'bad_request', 'busy', 'profile_required', 'not_pdf', 'input_size', 'read_failed', 'invalid_pdf', 'timeout', 'memory_limit', 'session_failed', 'renderer_gone',
   'pick_expired', 'password_too_long', 'schema', 'issued_in_future', 'invalid_issued_on',
   'not_found', 'invalid_doc_type', 'file_missing', 'open_failed', 'open_blocked', 'seen_required', 'stale',
-  'worker_failed', 'parse_failed', 'render_failed', 'ocr_failed', 'bad_extract',
+  'worker_failed', 'parse_failed', 'render_failed', 'too_many_pages', 'print_blocked', 'ocr_failed', 'bad_extract',
   'gesture_required', 'throttled', 'pick_password_tries',
 ]);
 
@@ -144,6 +145,7 @@ const FILES: Record<string, string> = {
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
   '/shell-g24.js': 'text/javascript',
+  '/shell-chat-cards.js': 'text/javascript',
   '/shell-simple.js': 'text/javascript',
   '/shell-onboarding.js': 'text/javascript',
   '/shell-account.js': 'text/javascript',
@@ -398,6 +400,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   /** 이번에 켠 뒤 마지막으로 저장한 리포트 PDF. 화면은 경로를 받지 않고 [열기] [폴더에서 보기]만 부른다 */
   let reportSaved: string | null = null;
+  const reportFiles = new Map<string, string>();
   const profiles = () => ({ business: business ?? NO_BUSINESS, personal: NO_PERSONAL });
   const chromeReady = opts.chromeReady ?? (() => embedded || findInstalledChrome() !== null);
   const securityNow = opts.security ? () => opts.security!.status() : () => securityStatus();
@@ -466,6 +469,27 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return { name: path.basename(await invoiceFiles.save(runId, form, pdf)), bytes: pdf };
   };
   const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
+  const cardFile = async (p: Record<string, unknown>): Promise<{ key: string; name: string; bytes: Uint8Array; file: string | null }> => {
+    if (typeof p.doc === 'string') return { key: p.doc, file: null, ...(await docBytes(p.doc)) };
+    const file = typeof p.report === 'string' ? reportFiles.get(p.report) : undefined;
+    if (!file || !(await fs.access(file).then(() => true, () => false))) throw new Error('not_found');
+    return { key: 'report', name: path.basename(file), bytes: new Uint8Array(await fs.readFile(file)), file };
+  };
+  const openFile = async (f: { key: string; name: string; bytes: Uint8Array; file: string | null }) => {
+    if (!OPENABLE_DOC_EXT.has(path.extname(f.name).toLowerCase())) throw new Error('open_blocked');
+    if (await desktop.openPath(f.file ?? (await writeOpenCopy(openDir, f.key, f.name, f.bytes)))) throw new Error('open_failed');
+  };
+  const makeReportPdf = async (month: string, months: number): Promise<string> => {
+    const r = (await bank.call('db.query.bank.report', { month, months })) as ReportResult;
+    const b = profiles().business;
+    const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
+    const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
+    const html = await reportPdfHtml(doc, STATIC);
+    reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
+    reportFiles.set(path.basename(reportSaved), reportSaved);
+    log.event('bank.report_pdf', { months: r.months });
+    return reportSaved;
+  };
 
   const themeFile = path.join(paths.userData, 'theme.json');
   let theme: Theme = loadTheme(themeFile);
@@ -1726,7 +1750,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (r.code) log.event('chat.biz_check_partial', { code: r.code, asked: ids.length, answered: r.counterparties.length });
       await refresh();
     },
-    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),
+    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ id: d.id, name: d.name, issuedOn: d.issuedOn, printable: !d.ext || PRINTABLE.has(d.ext.toLowerCase()) })),
+    reportPdf: async (month) => {
+      try {
+        const file = await makeReportPdf(month, 1);
+        return { name: path.basename(file), pages: pdfPageCount(await fs.readFile(file)) };
+      } catch (e) {
+        log.event('chat.report_pdf_failed', { code: (e as Error).message.slice(0, 60) });
+        return null;
+      }
+    },
     setting: async (key, value, doc) => {
       if (key === 'vat_default') return setVatDefault(value as Vat);
       if (key === 'phone_approve') return phoneApprove(value === 'on');
@@ -2904,7 +2937,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
-        type Shown = { type: 'card'; run: RunView } | Extract<(typeof r.show)[number], { type: 'table' | 'g24' | 'screen' }>;
+        type Shown = { type: 'card'; run: RunView } | Exclude<(typeof r.show)[number], { type: 'card' }>;
         const show = r.show.flatMap((x): Shown[] => {
           if (x.type !== 'card') return [x];
           const run = runs.get(x.runId);
@@ -3213,10 +3246,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'docs.open': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      const d = await docBytes(String(p.id));
-      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_blocked');
-      if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
+      await openFile(await cardFile({ doc: p.id }));
       return {};
+    }),
+    'chat.file': docsCall(async (p) => {
+      needGesture(3_000);
+      if (!openRate.take(performance.now())) throw new Error('throttled');
+      const f = await cardFile(p);
+      if (p.how === 'open') {
+        await openFile(f);
+        return { done: true };
+      }
+      if (p.how === 'save') {
+        const to = await dialog.showSaveDialog(win, { defaultPath: path.join(opts.downloadsDir ?? app.getPath('downloads'), f.name) });
+        if (to.canceled || !to.filePath) return { done: false };
+        await fs.writeFile(to.filePath, f.bytes);
+        log.event('chat.card_file', { how: 'save' });
+        return { done: true };
+      }
+      const ext = path.extname(f.name).slice(1).toLowerCase();
+      if (!PRINTABLE.has(ext)) throw new Error('print_blocked');
+      const done = await printPngs(await printPagesInSandbox(f.bytes, ext === 'pdf' ? 'pdf' : 'image'));
+      log.event('chat.card_file', { how: 'print', done });
+      return { done };
     }),
     'docs.delete': docsCall(async (p) => {
       needGesture(3_000);
@@ -3571,14 +3623,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportPdf': async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      const r = (await bank.call('db.query.bank.report', { month: p.month, months: p.months })) as ReportResult;
-      const b = profiles().business;
-      const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
-      const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
-      const html = await reportPdfHtml(doc, STATIC);
-      reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
-      log.event('bank.report_pdf', { months: r.months });
-      return { name: path.basename(reportSaved) };
+      return { name: path.basename(await makeReportPdf(String(p.month), Number(p.months))) };
     },
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async (p) => {
