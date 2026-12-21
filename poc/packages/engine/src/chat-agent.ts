@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BOARD_DEADLINES, INBOX_LABEL, RUN_STATE_TEXT, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -119,11 +119,11 @@ const dateWords = (date: string, today: string): string => {
   const month = mo === 0 ? '이번 달' : mo === -1 ? '지난달' : `${-mo}달 전`;
   return `${month} ${d === new Date(Date.UTC(y, m, 0)).getUTCDate() ? '말일' : `${d}일`}`;
 };
-const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'gov24_guide', 'amount_too_large']);
+const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated', 'discarded', 'needs_input', 'date_future', 'date_closed', 'date_invalid', 'amend_card_shown', 'not_amendable', 'nothing_left', 'amend_not_ready', 'gov24_guide', 'personal_login', 'amount_too_large']);
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -632,7 +632,7 @@ export class ChatAgent {
         }
       }
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
-      const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args }));
+      const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
       this.answer(s, turn);
       const closed = this.closeOnRemarks(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
       return closed ? this.finish(s, closed) : this.advance(s);
@@ -766,7 +766,7 @@ export class ChatAgent {
     return { kind: 'did', text: REMARK_TEXT[last.status]!(last.ref), show: [], ask: null, filtered: 'closed' };
   }
 
-  private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown> }>): AgentReply | null {
+  private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown>; call: DomainCall | null }>): AgentReply | null {
     if (round.length && round.every((r) => r.o.status === 'opened')) {
       const say = round.map((r) => r.args.say).find((x): x is string => typeof x === 'string' && x.trim().length > 0);
       return this.checkReply(s, turn, { kind: 'did', text: say ?? CHAT_AGENT_DONE_TEXT.opened!, show: [], ask: null }, true);
@@ -822,11 +822,17 @@ export class ChatAgent {
       : !vals.length ? item ? '품목을 바꿨어요.' : CHAT_AGENT_DONE_TEXT.card_updated!
       : vals.length === 1 && when && !item ? `작성일을 ${when}로 고쳤어요.`
       : `${vals.join(', ')}${fixJosa(vals.at(-1)!, '으로')} 고쳤어요.${item ? ' 품목도 바꿨어요.' : ''}`;
-    const text =
-      round.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
-      : results.length && round.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? [fixed, made, certs.length > 0 && CHAT_AGENT_CERT_TEXT(certs)].filter((x) => x).join(' ')
-      : (CHAT_AGENT_DONE_TEXT[round.at(-1)!.o.status] ?? CHAT_AGENT_NUMBER_TEXT);
-    return { kind: 'did', text, show, ask: null, filtered: 'closed' };
+    const personal = [...new Set(round.flatMap(({ o, call }) => {
+      const def = o.status === 'personal_login' && call?.tool === 'cert_draft' ? certDocOf(call.doc) : null;
+      return def ? [personalLoginText(def)] : [];
+    }))];
+    const rest = round.filter(({ o }) => o.status !== 'personal_login');
+    const did =
+      !rest.length ? null
+      : rest.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
+      : results.length && rest.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? [fixed, made, certs.length > 0 && CHAT_AGENT_CERT_TEXT(certs)].filter((x) => x).join(' ')
+      : (CHAT_AGENT_DONE_TEXT[rest.at(-1)!.o.status] ?? CHAT_AGENT_NUMBER_TEXT);
+    return { kind: 'did', text: [did, ...personal].filter((x) => x).join(' '), show, ask: null, filtered: 'closed' };
   }
 
   private answer(s: Session, turn: Turn): void {

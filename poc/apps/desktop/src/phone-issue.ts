@@ -428,7 +428,7 @@ export class PhoneIssue {
     const seen = await this.#o.cmds.get(body.cmdId);
     if (seen) return reject('duplicate', seen);
     const def = certDocByCode(body.playbookId);
-    if (!def) return reject('playbook_unavailable');
+    if (!def || def.personalLogin) return reject('playbook_unavailable');
     const inputs = certPhoneInputs(def, body.inputs, kstToday(this.#now()));
     if (!inputs) return reject('input_invalid');
     if (this.#o.anyActive()) return reject('pc_busy');
