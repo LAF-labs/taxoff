@@ -21,7 +21,7 @@ const clock = (iso: string): string | undefined => {
 
 export function toShellDoc(v: DocumentView): Doc {
   if (v.runId)
-    return { id: v.id, name: v.displayName, kind: v.docType === 'tax_invoice' ? '세금계산서' : '증명서', docName: v.displayName, profile: 'business', issuedOn: v.issuedOn, issuedAt: clock(v.createdAt), source: '앱이 발급', runId: v.runId, deleted: v.fileMissing };
+    return { id: v.id, name: v.displayName, kind: v.docType === 'tax_invoice' ? '세금계산서' : '증명서', docName: v.displayName, profile: 'business', issuedOn: v.issuedOn, issuedAt: clock(v.createdAt), source: '앱이 발급', runId: v.runId, deleted: v.fileMissing, ext: v.ext };
   return {
     id: v.id,
     name: v.displayName,
@@ -31,6 +31,7 @@ export function toShellDoc(v: DocumentView): Doc {
     issuedOn: v.issuedOn,
     source: v.source === 'app' ? '앱이 발급' : '직접 추가',
     deleted: v.fileMissing,
+    ext: v.ext,
     vault: {
       needsUser: v.needsUser,
       reasons: v.reasons,

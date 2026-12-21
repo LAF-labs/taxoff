@@ -112,8 +112,7 @@ export type NoticeKind =
   | 'subscription_canceled'
   | 'subscription_refunded'
   | 'payment_failed'
-  | 'subscription_ended'
-  | 'trial_converting';
+  | 'subscription_ended';
 
 export interface MailSender {
   sendNotice(to: string, kind: NoticeKind): Promise<void>;

@@ -5,7 +5,7 @@ export const COMMANDS = [
   'profile.upsert', 'profile.delete',
   'counterparty.create', 'counterparty.update', 'counterparty.delete', 'counterparty.verify', 'counterparty.status',
   'bizcert.parse', 'bizverify.setKey', 'bizverify.hasKey', 'bizverify.statusMany',
-  'document.import', 'document.update', 'document.read', 'document.delete',
+  'document.import', 'document.importFile', 'document.update', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
@@ -39,7 +39,7 @@ export const COMMANDS = [
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizverify.statusMany',
-  'bizcert.parse', 'document.import', 'document.read', 'document.delete',
+  'bizcert.parse', 'document.import', 'document.importFile', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
   'onboarding.load', 'onboarding.save', 'onboarding.clear',
@@ -188,6 +188,9 @@ export interface EngineInit {
   root?: string;
   portal: EnginePortal;
   appVersion?: string;
+  /** 개발판(서명 안 한 앱)만: 서명 설치본 대신 먼저 읽을 패키지 폴더. */
+  devPackages?: string;
+  /** 개발판(서명 안 한 앱)만: 실행마다 실홈택스 녹화를 앱 폴더 recordings/에 남긴다(ADR-098). */
   record?: boolean;
 }
 

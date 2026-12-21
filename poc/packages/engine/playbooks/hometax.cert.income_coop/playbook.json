@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.income_coop",
- "version": "1.0.3",
+ "version": "1.0.4",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -100,7 +100,25 @@
    "cases": {
     "true": "s10"
    },
-   "default": "s3"
+   "default": "s2a"
+  },
+  {
+   "id": "s2a",
+   "type": "branch",
+   "on": {
+    "any": [
+     {
+      "textMatches": {
+       "target": "hometax.header.loginLink",
+       "patternRef": "login.loggedOut"
+      }
+     }
+    ]
+   },
+   "cases": {
+    "true": "s3"
+   },
+   "default": "handoff"
   },
   {
    "id": "s3",
@@ -251,6 +269,18 @@
    }
   },
   {
+   "id": "s5a",
+   "type": "wait",
+   "for": "selector",
+   "value": "hometax.header.userInfo",
+   "timeoutMs": 60000,
+   "pace": "slow",
+   "onFail": {
+    "retry": 0,
+    "then": "checkpoint:simple_login"
+   }
+  },
+  {
    "id": "s6",
    "type": "branch",
    "on": {
@@ -258,6 +288,17 @@
      "target": "hometax.header.loginLink",
      "patternRef": "login.loggedIn"
     }
+   },
+   "cases": {
+    "true": "s10"
+   },
+   "default": "s6a"
+  },
+  {
+   "id": "s6a",
+   "type": "branch",
+   "on": {
+    "exists": "hometax.header.userInfo"
    },
    "cases": {
     "true": "s10"
@@ -278,6 +319,31 @@
    "id": "s7a",
    "type": "goto",
    "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml"
+  },
+  {
+   "id": "s7h",
+   "type": "branch",
+   "on": {
+    "textMatches": {
+     "target": "hometax.header.loginLink",
+     "patternRef": "login.loggedOut"
+    }
+   },
+   "cases": {
+    "true": "s7b"
+   },
+   "default": "s7i"
+  },
+  {
+   "id": "s7i",
+   "type": "branch",
+   "on": {
+    "exists": "hometax.header.userInfo"
+   },
+   "cases": {
+    "true": "s10"
+   },
+   "default": "handoff"
   },
   {
    "id": "s7b",
@@ -316,13 +382,22 @@
    }
   },
   {
+   "id": "s7j",
+   "type": "wait",
+   "for": "selector",
+   "value": "hometax.header.userInfo",
+   "timeoutMs": 60000,
+   "pace": "slow",
+   "onFail": {
+    "retry": 0,
+    "then": "handoff"
+   }
+  },
+  {
    "id": "s7g",
    "type": "branch",
    "on": {
-    "textMatches": {
-     "target": "hometax.header.loginLink",
-     "patternRef": "login.loggedIn"
-    }
+    "exists": "hometax.header.userInfo"
    },
    "cases": {
     "true": "s10"

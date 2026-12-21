@@ -26,15 +26,15 @@ export function lockScreen(v, act) {
     body = [
       mark('warn', 'is-warn'),
       ...head('PIN을 5번 틀렸어요'),
-      col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)),
+      col(wide('문자로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)),
       wrongLine(v),
     ];
   else if (v.step === 'pass')
-    body = [passArt(['택스오프']), ...head('PASS로 본인 확인을 해요'), col(wide('PASS로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(cancel ?? back)];
+    body = [passArt(['택스오프']), ...head('문자로 본인 확인을 해요'), col(wide('문자로 확인', () => act.pass(), 'sx-btn-primary', 'lock-pass', v.busy)), wrongLine(v), links(cancel ?? back)];
   else if (v.step === 'pin') {
     body = [
       mark('keypad', 'is-soft'),
-      ...head(v.pinWrong ? 'PIN이 맞지 않아요' : v.change ? '지금 PIN 6자리' : 'PIN 6자리', v.pinUsed ? `${v.pinLeft}번 더 틀리면 PASS로 확인해야 해요` : null),
+      ...head(v.pinWrong ? 'PIN이 맞지 않아요' : v.change ? '지금 PIN 6자리' : 'PIN 6자리', v.pinUsed ? `${v.pinLeft}번 더 틀리면 문자로 확인해야 해요` : null),
       h('div', { class: 'lk-code' }, pinCells(() => act.pin(), 'lock-pin-cells', v.pinWrong)),
       wrongLine(v),
       links(textBtn('PIN을 잊었어요', () => act.step('pass'), 'lock-forgot'), cancel ?? back),
@@ -54,7 +54,7 @@ export function lockScreen(v, act) {
       ...head('잠겨 있어요'),
       col(
         v.pin ? wide('PIN으로 열기', () => act.pin(), 'sx-btn-primary', 'lock-pin', v.busy, 'keypad') : null,
-        !v.pin ? wide('PASS로 확인', () => act.step('pass'), 'sx-btn-primary', 'lock-pass-step', v.busy) : null,
+        !v.pin ? wide('문자로 확인', () => act.step('pass'), 'sx-btn-primary', 'lock-pass-step', v.busy) : null,
       ),
       wrongLine(v),
       links(textBtn('다른 계정으로 로그인', () => act.step('pass'), 'lock-switch')),
@@ -73,6 +73,6 @@ export function lockScreen(v, act) {
 const WRONG = {
   offline: '지금은 연결할 수 없어요. 잠시 뒤 다시 해 주세요',
   failed: '처리하지 못했어요. 잠시 뒤 다시 해 주세요',
-  no_pass: '이 PC에는 PASS로 여는 방법이 없어요',
+  no_pass: '이 PC에는 문자로 여는 방법이 없어요',
 };
 const wrongLine = (v) => (v.wrong ? h('p', { class: 'acct-err lk-err', role: 'alert', 'data-lock-wrong': v.wrong }, icon('warn'), WRONG[v.wrong]) : null);
