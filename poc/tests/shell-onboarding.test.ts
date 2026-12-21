@@ -367,7 +367,7 @@ describe('동의 화면 4종', () => {
     assert.deepEqual(
       ports.consents.map((c) => [c.kind, c.noticeKey, c.noticeVersion, c.choice, c.processorsVersion ?? null, c.at]),
       [
-        ['terms', 'consent.terms', 'terms-2026-11-30', 'agreed', null, '2026-11-05T01:00:00.000Z'],
+        ['terms', 'consent.terms', 'terms-2026-12-21', 'agreed', null, '2026-11-05T01:00:00.000Z'],
         ['model', 'consent.model', 'f06-pre.2', 'agreed', 'mock-2026-11-05', '2026-11-05T01:00:00.000Z'],
       ],
     );

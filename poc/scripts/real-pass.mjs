@@ -7,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 export const REAL_PASS_DIR = path.join(os.homedir(), 'sax-publish', 'real-pass');
 const REAL_DOMAIN = /(^|\.)hometax\.go\.kr$/;
 const LOGIN_ENDS = new Set(['rehearsal.gate_reached', 'warm.ready']);
-const OWN_ENDS = new Set(['rehearsal.gate_reached']);
 
 const HELP = `node scripts/real-pass.mjs <명령> [옵션]
 
@@ -24,9 +23,9 @@ const HELP = `node scripts/real-pass.mjs <명령> [옵션]
   --dry-run       기록을 쓰지 않고 출력만
 
 통과로 치는 끝:
-  success                       로그인 + 패키지 + 조회 패키지
-  rehearsal.gate_reached(예행)  로그인 + 패키지(승인 카드 앞까지)
-  warm.ready, completed_with_issues  로그인만
+  success                       로그인 + 패키지 + 조회 패키지(발급·확인·원본 PDF까지 끝난 실행)
+  rehearsal.gate_reached(예행), warm.ready, completed_with_issues  로그인만
+예행은 승인 카드 앞에서 멈춰 신청·확인 창·발급 목록·[출력]·PDF를 지나지 않는다. 그래서 패키지 부분은 성공 실행만 통과로 친다.
 도메인이 hometax.go.kr이 아닌 실행(가짜 홈택스)은 기록하지 않는다.`;
 
 function defaultLogs() {
@@ -79,16 +78,9 @@ export function passedOf(run) {
   if (!run.end) return { ok: false, why: '끝난 줄(run.timing)이 없다: 실행이 아직 안 끝났거나 로그가 잘렸다' };
   const { status, end } = run.end;
   const login = status === 'success' || status === 'completed_with_issues' || LOGIN_ENDS.has(end);
-  const own = status === 'success' || OWN_ENDS.has(end);
   if (!login) return { ok: false, why: `통과로 치지 않는 끝(${status} ${end})` };
-  const lookups = status === 'success' ? run.packages.filter((p) => p.role === 'lookup') : [];
-  return {
-    ok: true,
-    passed: {
-      login: main.login ? [main.login] : [],
-      own: [...(own ? [main.own] : []), ...lookups.map((p) => p.own)],
-    },
-  };
+  const own = status === 'success' ? [main, ...run.packages.filter((p) => p.role === 'lookup')].map((p) => p.own) : [];
+  return { ok: true, passed: { login: main.login ? [main.login] : [], own } };
 }
 
 export function main(argv) {

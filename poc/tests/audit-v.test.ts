@@ -817,7 +817,9 @@ describe('audit-v V13 비밀 종류↔칸 결박', () => {
   it('audit-v: built-in origins never let the typist enter a certificate password (ADR-020 decision 2)', () => {
     assert.deepEqual(SECRET_ORIGINS.cert_password, ['hometax.go.kr']);
     assert.deepEqual(SECRET_ORIGINS.portal_password, ['hometax.go.kr']);
-    assert.deepEqual(Object.keys(SECRET_ORIGINS).sort(), ['cert_password', 'portal_password']);
+    assert.deepEqual(SECRET_ORIGINS.bank_account_password, ['wooribank.com']);
+    assert.deepEqual(SECRET_ORIGINS.bank_login_password, ['wooribank.com']);
+    assert.deepEqual(Object.keys(SECRET_ORIGINS).sort(), ['bank_account_password', 'bank_login_password', 'cert_password', 'portal_password']);
   });
 
   it('audit-v: fill with a mismatched slot kind returns not_secret_slot', async () => {
