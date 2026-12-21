@@ -119,7 +119,7 @@ const DOC_ERR = {
   pick_expired: '파일을 다시 골라 주세요', password_too_long: '암호가 너무 길어요', schema: '읽은 결과를 확인하지 못했어요',
   issued_in_future: '발급일이 오늘보다 뒤예요',
   invalid_issued_on: '발급일 형식이 아니에요', not_found: '보관함에 없는 서류예요',
-  invalid_doc_type: '고를 수 없는 종류예요', bad_request: '요청을 처리하지 못했어요', file_missing: '삭제된 서류예요', open_failed: 'PDF를 열지 못했어요',
+  invalid_doc_type: '고를 수 없는 종류예요', invalid_name: '이름은 1~60자로 써 주세요', bad_request: '요청을 처리하지 못했어요', file_missing: '삭제된 서류예요', open_failed: '파일을 열지 못했어요', open_blocked: '실행되는 파일이라 바로 열지 않아요. [폴더에서 보기]로 확인해 주세요',
   stale: '서류가 그사이 바뀌었어요. 지금 값을 다시 보고 확인해 주세요', seen_required: '요청을 처리하지 못했어요', busy: '다른 파일을 읽는 중이에요', renderer_gone: '읽던 창이 멈췄어요. 다시 해 주세요',
   closed: '보관함이 닫혔어요', failed: '처리하지 못했어요. 다시 해 주세요',
   worker_failed: '읽는 창을 준비하지 못했어요. 다시 해 주세요', parse_failed: 'PDF를 읽지 못했어요', render_failed: 'PDF 쪽을 그리지 못했어요',
@@ -1300,6 +1300,7 @@ async function sendBulk(text) {
 
 const bulk = createBulk({
   call,
+  importDoc: (o) => importDoc(o),
   errText,
   toast: (t) => toast(t),
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
@@ -1982,20 +1983,64 @@ function pickDoc(key) {
 
 const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' ? 'check' : e.kind);
 
+function docNameInput(d) {
+  const save = (inp) => {
+    const v = inp.value.replace(/\s+/g, ' ').trim();
+    if (!v || v === d.name) {
+      inp.value = d.name;
+      return;
+    }
+    void renameDoc(d.id, v, d.name);
+  };
+  return h('input', {
+    type: 'text',
+    class: 'doc-name-in',
+    value: d.name,
+    maxlength: '60',
+    'aria-label': '서류 이름',
+    'data-field': 'doc-name',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    onkeydown: (ev) => {
+      if (ev.isComposing) return;
+      if (ev.key === 'Enter') ev.target.blur();
+      else if (ev.key === 'Escape') {
+        ev.target.value = d.name;
+        ev.target.blur();
+      }
+    },
+    onchange: (ev) => save(ev.target),
+  });
+}
+
+async function renameDoc(id, name, seen) {
+  try {
+    const d = await call('docs.rename', { id, name, seen });
+    state.docsRev++;
+    state.docs = state.docs.map((x) => (x.id === d.id ? d : x));
+    toast('이름을 바꿨어요');
+  } catch (e) {
+    toast(docErr(e));
+  }
+  render();
+}
+
 function docRow(e, on) {
+  const named = on && e.doc && e.kind !== 'tax' && !e.doc.deleted;
   const flag = e.doc?.vault?.needsUser || e.issued?.kind === 'unsure';
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   const late = refreshLate(rf);
   const row = listRow({
     mark: docMark(e.kind, e.issuer),
-    name: [e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
+    name: [named ? docNameInput(e.doc) : e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
     sub: [
-      [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
+      [e.doc?.vault?.subjectName, e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
       flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : null,
       e.doc?.profile === 'personal' ? '개인' : null,
     ],
     end: e.kind === 'tax' && e.issued?.total != null ? bigWon(e.issued.total) : null,
     on,
+    still: named,
     onclick: () => (pickDoc(e.key), render()),
     attrs: {
       role: e.kind === 'cert' && e.doc ? null : 'listitem',
@@ -2086,6 +2131,8 @@ function docDetail(e) {
         ]
       : [
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
+          ['상호', d.vault?.subjectName ?? null],
+          ['사업자번호', d.vault?.subjectBizNo ? fmtBiz(d.vault.subjectBizNo) : null, { mono: true }],
           ['용도', d.purpose || null],
           d.profile === 'personal' ? ['명의', '개인'] : null,
           e.kind === 'cert' && refreshOf(d) ? ['새로 발급', refreshValue(refreshOf(d))] : null,
@@ -3630,7 +3677,7 @@ function docReview(doc) {
       ['발급기관', v.issuer],
       ['발급번호', v.docNo, { mono: true }],
     ]),
-    v.needsUser ? note(v.reasons.map((r) => DOC_REASON[r]).filter(Boolean).join(', ') || '값을 확인해 주세요', true, 'PDF를 열어 값을 맞춰 보고 확인을 눌러 주세요.') : null,
+    v.needsUser ? note(v.reasons.map((r) => DOC_REASON[r]).filter(Boolean).join(', ') || '값을 확인해 주세요', true, `${doc.ext === 'pdf' ? 'PDF' : '파일'}를 열어 값을 맞춰 보고 확인을 눌러 주세요.`) : null,
     !v.needsUser && v.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null,
     h(
       'div',

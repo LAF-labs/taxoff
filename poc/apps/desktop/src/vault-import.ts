@@ -59,6 +59,15 @@ export async function pickFileBytes(filters: Electron.FileFilter[], parent?: Bro
   return (await pickFile(filters, parent))?.bytes ?? null;
 }
 
+function droppedFile(f: unknown): { bytes: Uint8Array; name: string } | null {
+  if (!f || typeof f !== 'object') return null;
+  const { name, data } = f as { name?: unknown; data?: unknown };
+  if (typeof name !== 'string' || typeof data !== 'string') throw new Error('bad_request');
+  const bytes = new Uint8Array(Buffer.from(data, 'base64'));
+  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new Error('input_size');
+  return { bytes, name: path.basename(name) };
+}
+
 const isPdf = (b: Uint8Array) => Buffer.from(b.subarray(0, 1024)).indexOf('%PDF-') >= 0;
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.tif', '.tiff', '.bmp']);
@@ -69,7 +78,7 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
   const pickId = typeof params.pickId === 'string' ? params.pickId : null;
   if (pickId) bytes = picks.retry(pickId, Date.now());
   else {
-    const got = await pickFile([], parent);
+    const got = droppedFile(params.file) ?? (await pickFile([], parent));
     if (!got) return null;
     if (!isPdf(got.bytes)) {
       const read = imageOcr && IMAGE_EXT.has(path.extname(got.name).toLowerCase()) ? await imageOcr(got.bytes) : null;
