@@ -99,7 +99,7 @@ import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './repor
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
-const RUNNABLE_DOC_EXT = new Set(['.app', '.command', '.tool', '.terminal', '.sh', '.zsh', '.bash', '.csh', '.ksh', '.pkg', '.mpkg', '.scpt', '.scptd', '.applescript', '.workflow', '.action', '.jar', '.exe', '.bat', '.cmd', '.com', '.msi', '.ps1', '.vbs', '.js', '.jse', '.wsf', '.py', '.rb', '.pl', '.php', '.webloc', '.inetloc', '.fileloc', '.url', '.lnk', '.desktop', '.prefpane', '.kext', '.plugin', '.bundle', '.osax', '.saver', '.mobileconfig', '.configprofile', '.dylib', '.so']);
+const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.heif', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.odp', '.pages', '.numbers', '.key', '.zip', '.eml', '.md']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
 const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
@@ -3139,7 +3139,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
       const d = await docBytes(String(p.id));
-      if (RUNNABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_blocked');
+      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_blocked');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
       return {};
     }),

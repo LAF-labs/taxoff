@@ -119,7 +119,7 @@ const DOC_ERR = {
   pick_expired: '파일을 다시 골라 주세요', password_too_long: '암호가 너무 길어요', schema: '읽은 결과를 확인하지 못했어요',
   issued_in_future: '발급일이 오늘보다 뒤예요',
   invalid_issued_on: '발급일 형식이 아니에요', not_found: '보관함에 없는 서류예요',
-  invalid_doc_type: '고를 수 없는 종류예요', invalid_name: '이름은 1~60자로 써 주세요', bad_request: '요청을 처리하지 못했어요', file_missing: '삭제된 서류예요', open_failed: '파일을 열지 못했어요', open_blocked: '실행되는 파일이라 바로 열지 않아요. [폴더에서 보기]로 확인해 주세요',
+  invalid_doc_type: '고를 수 없는 종류예요', invalid_name: '이름은 1~60자로 써 주세요', bad_request: '요청을 처리하지 못했어요', file_missing: '삭제된 서류예요', open_failed: '파일을 열지 못했어요', open_blocked: '앱에서 바로 열지 않는 파일이에요. [폴더에서 보기]로 확인해 주세요',
   stale: '서류가 그사이 바뀌었어요. 지금 값을 다시 보고 확인해 주세요', seen_required: '요청을 처리하지 못했어요', busy: '다른 파일을 읽는 중이에요', renderer_gone: '읽던 창이 멈췄어요. 다시 해 주세요',
   closed: '보관함이 닫혔어요', failed: '처리하지 못했어요. 다시 해 주세요',
   worker_failed: '읽는 창을 준비하지 못했어요. 다시 해 주세요', parse_failed: 'PDF를 읽지 못했어요', render_failed: 'PDF 쪽을 그리지 못했어요',
