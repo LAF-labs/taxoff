@@ -2451,7 +2451,7 @@ function cpEditPanel(c, add = null) {
         }
       },
     },
-    c ? null : h('div', { class: 'sx-actions' }, btn('등록증으로 채우기', fillFromCert, 'sx-btn-quiet', { 'data-act': 'cp-cert' })),
+    c ? null : h('div', { class: 'sx-actions cp-cert-row' }, btn('등록증으로 채우기', fillFromCert, '', { 'data-act': 'cp-cert' })),
     field({ label: '상호', input: inputs.name }),
     field({ label: '사업자번호', input: inputs.bizNo, help: c ? '추가한 뒤에는 바꿀 수 없어요' : null }),
     field({ label: '대표자', input: inputs.rep }),
@@ -2550,7 +2550,7 @@ function activityRows() {
   const rows = [];
   for (const r of [...state.runs.values()].reverse()) {
     if (r.status === 'draft') continue;
-    rows.push({ id: r.id, run: r, day: today, hm: r.result?.doneAt ?? r.createdAt, what: runTitle(r), portal: '홈택스', status: r.status, result: r.status === 'done' ? '발급 완료' : CHIP[r.status][0] });
+    rows.push({ id: r.id, run: r, day: today, hm: r.result?.doneAt ?? r.createdAt, what: runTitle(r), portal: portalOf(r), status: r.status, result: r.status === 'done' ? '발급 완료' : CHIP[r.status][0] });
   }
   for (const g of [...state.g24.values()].reverse()) {
     const result = { guide: '내 차례', pick: '내 차례', saved: '문서함에 넣음', stopped: '그만둠' }[g.stage];
@@ -3640,7 +3640,7 @@ function docReview(doc) {
   const draft = docDraft(doc);
   const errFor = (f) => (draft.err?.field === f ? draft.err.text : null);
   const typeSel = selectInput(
-    [['national_tax_cert', '납세증명서(국세)'], ['biz_registration_cert', '사업자등록증명'], ['biz_registration', '사업자등록증'], ['other', '그 밖의 서류']],
+    [...state.boot.docTypes, ['other', '그 밖의 서류']],
     { value: draft.docType, compact: true, 'data-field': 'docType' },
   );
   typeSel.addEventListener('change', () => {

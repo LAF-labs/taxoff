@@ -24,7 +24,8 @@ export const REGISTER_WAIT_MS = 30_000;
 export const REGISTER_ASK_WAIT_MS = 5 * 60_000;
 const POLL_MS = 200;
 
-export type RegisterResult = { ok: true; already: boolean } | { ok: false; reason: string };
+/** signedOut: 은행 로그인 쿠키를 지웠는가(로그아웃 단추와 별개로 금고가 실행 브라우저에서 지운다) */
+export type RegisterResult = ({ ok: true; already: boolean } | { ok: false; reason: string }) & { signedOut?: boolean };
 
 export interface BankRegisterOptions {
   log: EventLog;
@@ -36,6 +37,8 @@ export interface BankRegisterOptions {
   secret(req: { runId: string; targetId: string; selector: string; kind: BankKind; scope: SlotScope; waitMs: number }): Promise<BankSecretResult>;
   authOk(runId: string, scope: SlotScope): Promise<void>;
   authFailed(scope: SlotScope): Promise<void>;
+  /** 로그인이 끝났다: 1회용으로 받아 든 인터넷뱅킹 비밀번호를 바로 버린다(기억하지 않는다) */
+  dropLoginPassword(runId: string): void;
   /** 시험용 가짜 은행 화면 주소. 비우면 실제 우리은행 */
   site?: { login: string; page: string; host: string };
   waitMs?: number;
@@ -67,6 +70,7 @@ const put = (id, v) => {
   el.blur();
   return el.value === v;
 };
+const MASTER_ONLY = /(마스터|관리자)[^.]{0,30}(만|권한)|권한이\\s*없/;
 const declineInstall = () => { for (const b of document.querySelectorAll('button, a')) if (vis(b) && (b.textContent || '').trim() === '아니요') b.click(); };`;
 
 const script = (body: string) => `((a) => { ${HOOK}\n try { ${body} } catch (e) { return { ok: false, reason: 'script_error' }; } })`;
@@ -93,7 +97,9 @@ export const REG_READY_SCRIPT = script(`if (location.hostname !== a.host) return
   if (document.readyState !== 'complete') return { ok: true, ready: false, here: false };
   hook(); declineInstall();
   const here = /withyou=BIBKM0066/.test(location.search);
-  return { ok: true, here, ready: here && ['actNo', 'actPwNo', 'btnReg'].every((id) => vis(document.getElementById(id))) && !!window.c047595 && typeof window.c047595.doReg === 'function' };`);
+  const ready = here && ['actNo', 'actPwNo', 'btnReg'].every((id) => vis(document.getElementById(id))) && !!window.c047595 && typeof window.c047595.doReg === 'function';
+  const said = (document.body ? document.body.innerText : '') + ' ' + hook().alerts.join(' ');
+  return { ok: true, here, ready, notMaster: !ready && MASTER_ONLY.test(said) };`);
 
 export const REG_ACCOUNT_SCRIPT = script(`hook(); return { ok: put('actNo', a.account) };`);
 
@@ -110,6 +116,7 @@ export const LOGOUT_SCRIPT = script(`const f = window.c051474 && window.c051474.
   hook(); setTimeout(() => f.call(window.c051474), 10); return { ok: true };`);
 
 const REGISTERED = /등록\s*되었/;
+const NOT_MASTER = /(마스터|관리자)[^.]{0,30}(만|권한)|권한이\s*없/;
 const ALREADY = /이미\s*(스피드\S*\s*)?등록/;
 
 /**
@@ -145,7 +152,10 @@ export class BankRegistrar {
     this.busy = true;
     try {
       const r = await this.run(t, runId, targetId, account, loginId, scope);
-      if (!r.ok) return this.refuse(r.reason);
+      if (!r.ok) {
+        this.o.log.event('vault.bank_register_refused', { reason: r.reason });
+        return r;
+      }
       this.o.log.event('vault.bank_registered', { already: r.already });
       return r;
     } finally {
@@ -197,6 +207,7 @@ export class BankRegistrar {
       alerts = [...alerts, ...(v.alerts ?? [])];
       return v.left || alerts.length > 0;
     });
+    this.o.dropLoginPassword(runId);
     if (!login?.left) {
       const kinds = alerts.map(alertKind);
       this.o.log.event('vault.bank_register_alert', { at: 'login', kind: kinds[0] ?? 'none' });
@@ -204,18 +215,40 @@ export class BankRegistrar {
       if (kinds.includes('pw_wrong')) return { ok: false, reason: 'login_pw_wrong' };
       return { ok: false, reason: alerts.length ? 'login_failed' : 'site_timeout' };
     }
+    let r: RegisterResult = { ok: false, reason: 'site_changed' };
     try {
-      return await this.registerLoggedIn(t, sid, site, runId, targetId, account, scope, askWaitMs);
+      r = await this.registerLoggedIn(t, sid, site, runId, targetId, account, scope, askWaitMs);
     } finally {
-      const out = await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, LOGOUT_SCRIPT, {});
-      this.o.log.event('vault.bank_register_logout', { ok: !!out?.ok });
+      r = { ...r, signedOut: await this.signOut(sid, site) };
     }
+    return r;
+  }
+
+  /**
+   * 로그아웃 단추를 누르고, 그와 별개로 은행 쿠키를 실행 브라우저에서 지운다. 실행 브라우저 저장소는 계속 쓰이고 엔진 쪽 화면도 은행에 닿을 수 있어
+   * 로그인을 남기지 않는다. 쿠키를 다 지우지 못하면 false다.
+   */
+  private async signOut(sid: string, site: { login: string; page: string }): Promise<boolean> {
+    const out = await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, LOGOUT_SCRIPT, {});
+    let cleared: boolean;
+    try {
+      const urls = [...new Set([site.login, site.page].map((u) => new URL(u).origin + '/'))];
+      const got = await this.o.send<{ cookies?: Array<{ name: string; domain: string; path: string }> }>('Network.getCookies', { urls }, sid);
+      for (const c of got.cookies ?? []) await this.o.send('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path }, sid);
+      const left = await this.o.send<{ cookies?: unknown[] }>('Network.getCookies', { urls }, sid);
+      cleared = (left.cookies ?? []).length === 0;
+    } catch {
+      cleared = false;
+    }
+    this.o.log.event('vault.bank_register_signed_out', { logout: !!out?.ok, cookies: cleared });
+    return cleared;
   }
 
   private async registerLoggedIn(t: TargetState, sid: string, site: { page: string; host: string }, runId: string, targetId: string, account: string, scope: SlotScope, askWaitMs: number): Promise<RegisterResult> {
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
     if (!(await this.navigate(sid, site.page))) return { ok: false, reason: 'site_unreachable' };
-    const page = await this.until<{ ok: boolean; ready?: boolean; here?: boolean; reason?: string }>(sid, REG_READY_SCRIPT, { host: site.host }, (v) => !v.ok || v.ready === true);
+    const page = await this.until<{ ok: boolean; ready?: boolean; here?: boolean; notMaster?: boolean; reason?: string }>(sid, REG_READY_SCRIPT, { host: site.host }, (v) => !v.ok || v.ready === true || v.notMaster === true);
+    if (page?.ok && page.notMaster) return { ok: false, reason: 'not_master_id' };
     if (!page?.ok || !page.ready) {
       const bankShowsAnotherStepFirst = page?.ok === true && page.here === false;
       return { ok: false, reason: bankShowsAnotherStepFirst ? 'bank_extra_step' : page?.reason === 'wrong_host' ? 'wrong_host' : 'site_changed' };
@@ -236,6 +269,7 @@ export class BankRegistrar {
       await this.o.authFailed(scope);
       return { ok: false, reason: kinds.includes('pw_locked') ? 'pw_locked' : 'pw_wrong' };
     }
+    if (d.alerts.some((x) => NOT_MASTER.test(x))) return { ok: false, reason: 'not_master_id' };
     const bankMayNotHaveCheckedPassword = d.alerts.some((x) => ALREADY.test(x));
     if (bankMayNotHaveCheckedPassword) return { ok: true, already: true };
     return { ok: false, reason: 'site_alert' };

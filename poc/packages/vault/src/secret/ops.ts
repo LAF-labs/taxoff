@@ -122,6 +122,7 @@ export interface SecretOpsOptions {
   emit?: VaultEmit;
   usedSlots?: Set<string>;
   stored?: (kind: string, scope: string) => Promise<StoredRead>;
+  storedWhileLocked?: (scope: SlotScope) => Promise<StoredRead>;
   now?: () => number;
   certMemory?: {
     scopeOf(runId: string): ProfileScope | undefined;
@@ -637,7 +638,9 @@ export class SecretOps {
     const kind: BankKind = req.kind ?? 'bank_account_password';
     const t = this.relay.exposedTarget(req.targetId);
     if (!t || t.win || this.opening.has(t.targetId)) return { ok: false, reason: 'not_found' };
-    const entry = this.certEntry(req.runId);
+    const trigger = this.runTriggers.get(req.runId);
+    const lockedDailyRun = trigger === 'daemon';
+    const entry = lockedDailyRun ? 'stored_only' : this.certEntry(req.runId);
     const runScope = this.opts.certMemory?.scopeOf(req.runId);
     if (!entry || !isSlotScope(kind, req.scope) || (runScope !== undefined && profileOf(req.scope) !== runScope)) return { ok: false, reason: 'denied' };
     let asked: Promise<boolean>;
@@ -651,7 +654,8 @@ export class SecretOps {
       const el = await this.resolve(t, 'main', req.selector).catch(() => null);
       if (!el) return { ok: false, reason: 'not_found' };
       if (!hostAllowed(hostOf(el.frameUrl), this.policy.secretHosts[kind] ?? [])) return { ok: false, reason: 'denied' };
-      const r = this.opts.stored ? await this.opts.stored(kind, req.scope).catch(() => null) : null;
+      let r = this.opts.stored ? await this.opts.stored(kind, req.scope).catch(() => null) : null;
+      if (lockedDailyRun && r && !r.ok && r.reason === 'vault_locked') r = (await this.opts.storedWhileLocked?.(req.scope).catch(() => null)) ?? null;
       if (r?.ok) {
         const text = new TextDecoder().decode(r.bytes);
         r.bytes.fill(0);

@@ -296,7 +296,12 @@ export function noteGroup(items, attention = true, ic = attention ? 'warn' : 'in
 const tagged = (el, key, value) => ((el.dataset[key] = value), el);
 
 export const btn = (label, onclick, kind = '', attrs = {}) => h('button', { type: 'button', class: `sx-btn ${kind}`.trim(), onclick, ...attrs }, label);
-export const setList = (attrs, ...rows) => h('div', { class: 'sx-card set-list', ...attrs }, ...rows.flat().filter(Boolean));
+export const setGroup = (head, card, attrs = {}) => (head ? h('section', { class: 'set-group', ...attrs }, head, card) : card);
+export const setList = (attrs, ...rows) => {
+  const list = rows.flat().filter(Boolean);
+  const head = list[0]?.classList?.contains('set-hd') ? list.shift() : null;
+  return setGroup(head, h('div', { class: 'sx-card set-list', ...attrs }, ...list));
+};
 export const setHead = (title, ...right) => h('div', { class: 'sx-card-hd set-hd' }, h('h3', { class: 'sx-card-title' }, title), ...right.filter(Boolean));
 export const setItem = (label, value, attrs = {}, ...acts) => h('div', { class: 'set-item', ...attrs }, h('span', { class: 'set-k' }, label), value == null ? null : h('span', { class: 'set-v' }, value), ...acts.filter(Boolean));
 export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-item set-link', onclick, ...attrs }, h('span', { class: 'set-k' }, label), icon('chevron'));

@@ -228,7 +228,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
     },
   }));
-  bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }) };
+  bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }), log: (name, d) => log.event(name, d) };
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
   const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages }) : installedIrSource(registry!, o));
   const portal = msg.portal.kind === 'fixture' ? fixturePortal(msg.portal.origin) : HOMETAX_PORTAL;
@@ -412,12 +412,12 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       done?.(typeof params.runId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(params.runId) ? params.runId : null);
       return { ok: !!done };
     }
-    const pid = data?.profiles.byKind('business')?.id;
-    if (!bank || !pid) throw new Error('db_not_ready');
     if (method === 'bankWeb.register') {
       if (!bankWebRegisterPorts) throw new Error('db_not_ready');
-      return bankWebRegister(bank, bankWebRegisterPorts, pid, params);
+      return bankWebRegister(bankWebRegisterPorts, params);
     }
+    const pid = data?.profiles.byKind('business')?.id;
+    if (!bank || !pid) throw new Error('db_not_ready');
     return bankWebConnect(bank, pid, params);
   }
   if (CODEF.has(method)) {

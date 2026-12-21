@@ -113,7 +113,7 @@ body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var
 .sx-note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--accent); }
 .sx-note.is-attention { background: var(--attention-soft); }
 .sx-note.is-attention svg { color: var(--attention); }
-.sx-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sx-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* 카드 안: 보조 버튼은 바탕색(canvas) 알약으로 카드 면 위에 보이게, 조용한 버튼의 hover도 canvas. */
 .sx-card .sx-actions { gap: 8px; justify-content: flex-end; }
 .sx-card .sx-actions .sx-btn { padding: 0 14px; }

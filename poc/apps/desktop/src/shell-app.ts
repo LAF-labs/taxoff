@@ -23,7 +23,7 @@ import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
@@ -63,7 +63,7 @@ import { pendingWork, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
-import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
+import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
 import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
 import { cancelPick, importPdf, pickFileBytes, sandboxPdfOcr, type DocOcr } from './vault-import.ts';
@@ -612,7 +612,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
   let boardKnown = false;
-  let boardDocs: Array<{ kind?: string; name: string; issuedOn?: string | null }> = [];
+  let boardDocs: Array<{ kind?: string; code?: CertCode; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
   let seenLock: Promise<unknown> = Promise.resolve();
   const withSeen = <T>(fn: (seen: BoardSeen) => { seen: BoardSeen; out: T }): Promise<T> => {
@@ -949,8 +949,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let screenOpenedEarly = false;
   let bankUnlocks = 0;
   const unlockWaiters: Array<() => void> = [];
-  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean) =>
-    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
+  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean, locked = false) =>
+    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen, locked }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
@@ -1709,7 +1709,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await host.rpc('counterparty.setRemark', { ids, remark });
       await refresh();
     },
-    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),
+    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, code: d.code ?? null, issuedOn: d.issuedOn })),
     setting: (key, value) => (key === 'vat_default' ? setVatDefault(value as Vat) : setNotify(key, value === 'on')),
     promise: async (counterpartyId, on) => {
       const rows = await bank.promise(counterpartyId, on);
@@ -1732,7 +1732,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         bank: accounts,
         phone: pairedPhones() > 0,
         certsToday: boardDocs.flatMap((d) => {
-          const code = d.kind === '증명서' && d.issuedOn === today ? certDocOf(d.name)?.code : undefined;
+          const code = d.kind === '증명서' && d.issuedOn === today ? d.code : undefined;
           return code ? [code] : [];
         }),
       };
@@ -2747,7 +2747,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
-  const bankTimer = setInterval(() => lockHost.open && businessId && bankAutoRefresh('timer', false), BANK_AUTO_EVERY_MS);
+  const bankTimer = setInterval(() => businessId && bankAutoRefresh('timer', false, lockHost.locked), BANK_AUTO_EVERY_MS);
   bankTimer.unref();
   const handlers: ShellHandlers = {
     'bankAuto.status': () => bankAutoH['bankAuto.status'](),
@@ -2786,6 +2786,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       profile,
       counterparties: cps,
       docs: await listDocs(),
+      docTypes: DOC_TYPE_CHOICES,
       chat: await chatPage(null),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       loginRequired,

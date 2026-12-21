@@ -1,4 +1,4 @@
-import { btn, GESTURE_TEXT, h, kv, setHead, won } from './shell-views.js';
+import { btn, GESTURE_TEXT, h, kv, setGroup, setHead, won } from './shell-views.js';
 
 const ERR = {
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
@@ -109,8 +109,8 @@ export function createBilling(ctx) {
   function view() {
     const v = s.view;
     const body = !v
-      ? h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, setHead('구독'), h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), '')))
-      : h('article', { class: 'sx-card', 'data-billing': 'card' }, setHead('구독'), status(v), actions(v));
+      ? setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), ''))))
+      : setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': 'card' }, status(v), actions(v)));
     return [
       body,
       s.usage ? usageCard(s.usage) : null,
