@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { bizNoText, PhoneChat, type PhoneCopy, type PhoneRespondRequest, type PhoneRespondResult, type PhoneTurnResult } from '@sax/chat-core';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { ChatAgent, gatewayChatAgentModel, type DomainCall, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_AGENT_HINT, ChatAgent, gatewayChatAgentModel, type DomainCall, type StepResult, type ToolOutput } from '@sax/engine';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
 import { startGatewayMock, type GatewayMock } from './fixtures/gateway-mock.ts';
@@ -154,7 +154,7 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     let seen: ToolOutput | null = null;
     script(() => fc('invoice_draft', { counterparty: '한남대', amount: null }), (b) => ((seen = lastOutput(b)), reply({ kind: 'ask', text: '어느 거래처인지 알려 주세요.', ask: 'counterparty' })));
     r = await say(agent(), '학교에 계산서 끊어줘');
-    assert.deepEqual([seen, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null }, undefined]);
+    assert.deepEqual([seen, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null, hint: CHAT_AGENT_HINT.unknown_counterparty }, undefined]);
   });
 
   it('법인 표기는 영농조합법인 같은 것도 떼고, 하나뿐인 지점 낱말은 바로 그곳이다. 많이 맞으면 상호를 더 묻고 더 말한 낱말로 찾는다. 같은 상호 두 곳의 오타는 그 두 곳을 고르게 한다', async () => {
@@ -185,7 +185,7 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     let seen: ToolOutput | null = null;
     script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME') ?? '바람상회', amount: null }), (b) => ((seen = lastOutput(b)), reply({ kind: 'ask', text: '처음 보는 거래처예요.', ask: 'counterparty' })));
     const r = await say(agent(), '바람상회에 끊어줘');
-    assert.deepEqual([seen, r.reply.unknownName, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null }, '바람상회', undefined]);
+    assert.deepEqual([seen, r.reply.unknownName, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null, hint: CHAT_AGENT_HINT.unknown_counterparty }, '바람상회', undefined]);
   });
 });
 
