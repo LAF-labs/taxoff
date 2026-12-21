@@ -292,6 +292,8 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
         return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
       },
       stopTasks: async () => 'task_finishing',
+      reportSync: async () => 'started',
+      lockAfterTurn: () => undefined,
       today,
       onProgress: () => undefined,
     });

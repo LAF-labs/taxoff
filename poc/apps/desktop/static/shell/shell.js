@@ -956,6 +956,10 @@ async function securityGuide() {
 
 const GUIDE = { security: securityGuide };
 const PANEL = { inbox: () => state.view === 'chat' && state.panel?.kind === 'board' ? null : toggleInbox(), browser: () => toggleBrowserPanel(false) };
+async function openSite(site, query) {
+  if (state.view !== 'chat') await go('chat');
+  await webCall('web.open', { site, ...(query ? { query } : {}) });
+}
 function openScreen(screen) {
   const t = Object.hasOwn(SCREEN_TARGET, screen) ? SCREEN_TARGET[screen] : null;
   if (!t) return;
@@ -1485,7 +1489,7 @@ function renderAgent(r, again) {
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, h('p', {}, r.text));
   for (const x of r.show) if (x.type === 'table') box.append(agentTable(x));
   const screens = r.show.filter((x) => x.type === 'screen');
-  if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => openScreen(x.screen), act: `agent-go-${x.screen}`, lock: false }))));
+  if (screens.length) box.append(replyOptions(screens.map((x) => ({ label: '이동', onPick: () => (x.site ? openSite(x.site, x.query) : openScreen(x.screen)), act: `agent-go-${x.screen}`, lock: false }))));
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
   if (r.unknown) box.append(cpAskForm(r.unknown.name, again));
   if (r.ask) {

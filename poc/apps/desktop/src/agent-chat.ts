@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
@@ -8,6 +8,12 @@ import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from
 export type { AmendSaid } from '@sax/chat-core';
 
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
+/** 대화에 붙일 [이동] 단추. site가 있으면 [브라우저]에 그곳을 연다 */
+export type ScreenGo = { screen: OpenScreen; site?: OpenSite; query?: string };
+/** 설정을 바꾼 결과: no_phone은 연결한 폰이 없다, refresh_manual은 새로 떼기를 켰으나 앱이 저절로 로그인할 수 없다 */
+export type SettingResult = 'no_phone' | 'refresh_manual';
+/** 홈택스 자료 받기: started는 시작했다, simple은 시작했고 간편인증 승인이 필요하다, running은 이미 받고 있다, setup은 처음 설정이 덜 됐다, screen은 인증서 비밀번호나 인증서가 없어 리포트 화면에서 받아야 한다 */
+export type ReportSyncStart = 'started' | 'simple' | 'running' | 'busy' | 'setup' | 'screen';
 
 type ToolNeed = NonNullable<ToolOutput['needs']>[number];
 export type AgentAsk = NonNullable<AgentReply['ask']>;
@@ -163,7 +169,11 @@ export interface AgentChatPorts {
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 이름과 발급일 */
   documents?(): Promise<Array<{ name: string; issuedOn: string | null }>>;
-  setting?(key: SettingKey, value: SettingValue): Promise<void>;
+  /** doc은 doc_refresh의 증명서 코드다 */
+  setting?(key: SettingKey, value: SettingValue, doc?: CertCode): Promise<SettingResult | void>;
+  reportSync?(): Promise<ReportSyncStart>;
+  /** 이 턴의 답을 보인 뒤 이 PC를 잠근다 */
+  lockAfterTurn?(): void;
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   today(): string;
@@ -191,7 +201,7 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean }
@@ -239,7 +249,7 @@ interface Session {
   runOfRef: Map<string, string>;
   said?: string;
   g24: G24Doc[];
-  screens: OpenScreen[];
+  screens: ScreenGo[];
 }
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
@@ -257,6 +267,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   draft_discard: 'drafting',
   invoice_amend: 'drafting',
   open_screen: 'reading',
+  open_site: 'reading',
   cert_draft: 'drafting',
   official_contact: 'reading',
   counterparty_remarks: 'reading',
@@ -265,6 +276,8 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   setting_set: 'drafting',
   expected_date_set: 'drafting',
   task_stop: 'drafting',
+  report_sync: 'drafting',
+  lock_now: 'drafting',
 };
 
 const REMARK_NAMES_SHOWN = 3;
@@ -587,10 +600,12 @@ export class AgentChat {
         s.results.set(ref, { kind: 'remarks', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
         return { ref, status: call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
       }
-      case 'open_screen': {
-        if (!s.screens.includes(call.screen)) s.screens.push(call.screen);
+      case 'open_screen':
+        this.go(s, { screen: call.screen });
         return out('opened');
-      }
+      case 'open_site':
+        this.go(s, call.site === 'search' && !call.query ? { screen: 'browser' } : { screen: 'browser', site: call.site, ...(call.query ? { query: call.query } : {}) });
+        return out('opened');
       case 'documents': {
         if (!this.ports.documents) return out('not_set_up');
         const want = call.doc === null ? null : certDocOf(call.doc);
@@ -604,9 +619,23 @@ export class AgentChat {
         return out(this.ports.stopTasks ? await this.ports.stopTasks(call.ids) : 'task_ended');
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
-        await this.ports.setting(call.setting, call.value);
-        return out('setting_saved');
+        const r = await (call.doc ? this.ports.setting(call.setting, call.value, call.doc) : this.ports.setting(call.setting, call.value));
+        if (r === 'no_phone') this.go(s, { screen: 'devices' });
+        return out(r ?? 'setting_saved');
       }
+      case 'report_sync': {
+        if (!this.ports.reportSync) return out('not_set_up');
+        if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        const r = await this.ports.reportSync();
+        if (r === 'setup') return out('setup_missing');
+        if (r === 'running' || r === 'busy') return out(r === 'running' ? 'sync_running' : 'sync_busy');
+        this.go(s, { screen: 'report' });
+        return out(r === 'started' ? 'sync_started' : r === 'simple' ? 'sync_simple' : 'sync_needs_screen');
+      }
+      case 'lock_now':
+        if (!this.ports.lockAfterTurn) return out('not_set_up');
+        this.ports.lockAfterTurn();
+        return out('locking');
       case 'expected_date_set': {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
@@ -687,6 +716,10 @@ export class AgentChat {
         }
       }
     }
+  }
+
+  private go(s: Session, g: ScreenGo): void {
+    if (!s.screens.some((x) => x.screen === g.screen && x.site === g.site && x.query === g.query)) s.screens.push(g);
   }
 
   private async amend(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, created: string[]): Promise<ToolOutput> {
@@ -837,7 +870,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
+    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;

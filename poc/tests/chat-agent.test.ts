@@ -42,6 +42,7 @@ const lastOutput = (body: Item): ToolOutput | null => {
   const last = r.at(-1);
   return last && last.type === 'function_call_output' ? (JSON.parse(String(last.output)) as ToolOutput) : null;
 };
+const outputs = (body: Item): Array<ToolOutput & { hint?: string }> => ((body.replay as Item[] | undefined) ?? []).filter((x) => x.type === 'function_call_output').map((x) => JSON.parse(String(x.output)));
 const toks = (t: string, k: string) => [...t.matchAll(new RegExp(`\\[${k}_\\d+\\]`, 'g'))].map((m) => m[0]);
 const responds = () => mock.calls.filter((c) => c.path === '/v1/respond');
 const shownText = (r: { text: string; values: Record<string, string> }) => r.text.replace(/\[[A-Z]+_\d+\]/g, (t) => r.values[t]!);
@@ -95,6 +96,12 @@ class FakePc {
         return { ref: ref('r'), status: 'date_set', fields: null, needs: null };
       case 'cert_draft':
         return { ref: ref('d'), status: 'card_shown', fields: null, needs: null };
+      case 'open_site':
+        return { ref: null, status: 'opened', fields: null, needs: null };
+      case 'report_sync':
+        return { ref: null, status: 'sync_started', fields: null, needs: null };
+      case 'lock_now':
+        return { ref: null, status: 'locking', fields: null, needs: null };
       default:
         throw new Error(`FakePc: ${c.tool}`);
     }
@@ -762,17 +769,36 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.deepEqual((await say(a, new FakePc(), '다음 신고 언제야')).calls, []);
     assert.ok(Array.isArray(deadlines) && deadlines.length > 0 && deadlines.every((d) => typeof d === 'string'), JSON.stringify(deadlines));
 
-    script(() => fc('setting_set', { setting: 'vat_default', value: 'on' }));
+    script(() => fc('setting_set', { setting: 'vat_default', value: 'on', doc: null }));
     await code(a.step({ start: { text: '부가세 기본 켜줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
-    script(() => fc('setting_set', { setting: 'inbox.doc', value: 'off' }), () => reply({ kind: 'did', text: '문서 알림을 껐어요.' }));
+    script(() => fc('setting_set', { setting: 'inbox.doc', value: 'off', doc: null }), () => reply({ kind: 'did', text: '문서 알림을 껐어요.' }));
     const set = await say(a, new FakePc(), '문서 알림 꺼줘');
     assert.deepEqual(set.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value]), [['inbox.doc', 'off']]);
+    script(() => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '납세 증명서' }), () => reply({ kind: 'did', text: '켰어요.' }));
+    const refresh = await say(a, new FakePc(), '납세증명서 석 달마다 새로 떼 줘');
+    assert.deepEqual(refresh.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['doc_refresh', 'on', 'H-04']]);
+    assert.equal(await statusOf(a, '등본 석 달마다 떼 줘', () => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '주민등록등본' })), 'no_script');
+    script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'did', text: '켰어요.' }));
+    assert.deepEqual((await say(a, new FakePc(), '폰으로 승인하게 해 줘')).calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['phone_approve', 'on', undefined]]);
 
     const promise = (o: object) => (b: Item) => fc('expected_date_set', { counterparty: toks(nowLine(b), 'NAME')[0], date_month_offset: null, date_day: null, ...o });
     assert.equal(await statusOf(a, 'A상사 1일에 준대', promise({ date_month_offset: 0, date_day: '1' })), 'bad_date');
     script(promise({ date_month_offset: 1, date_day: '10' }), () => reply({ kind: 'did', text: '적어 뒀어요.' }));
     const date = await say(a, new FakePc(), 'A상사 다음 달 10일에 준대');
     assert.deepEqual(date.calls.map((c) => c.tool === 'expected_date_set' && [c.counterpartyId, c.date]), [[cpId['A상사'], '2027-01-10']]);
+  });
+
+  it('바로 하는 일: 홈택스 자료 받기와 잠그기는 그대로 넘기고, open_site 검색어는 search에서만 사장님 말로 되돌린다', async () => {
+    const a = agent();
+    script(() => [...fc('report_sync', {}), ...fc('lock_now', {})], (b) => (assert.deepEqual(outputs(b).slice(-2).map((o) => [o.status, o.hint]), [['sync_started', CHAT_AGENT_HINT.sync_started], ['locking', CHAT_AGENT_HINT.locking]]), reply({ kind: 'did', text: '받기 시작했어요. 잠글게요.' })));
+    assert.deepEqual((await say(a, new FakePc(), '홈택스 자료 받고 잠가 줘')).calls.map((c) => c.tool), ['report_sync', 'lock_now']);
+    const open = async (text: string, args: (b: Item) => object) => {
+      script((b) => fc('open_site', { say: '눌러 주세요.', query: null, ...args(b) }), () => reply({ kind: 'did', text: '눌러 주세요.' }));
+      return (await say(a, new FakePc(), text)).calls.map((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'callId')));
+    };
+    assert.deepEqual(await open('홈택스 열어 줘', () => ({ site: 'hometax', query: '무시' })), [{ tool: 'open_site', site: 'hometax', query: null }]);
+    assert.deepEqual(await open('A상사 네이버에서 찾아 봐', (b) => ({ site: 'search', query: `${toks(nowLine(b), 'NAME')[0]} 주소` })), [{ tool: 'open_site', site: 'search', query: 'A상사 주소' }]);
+    assert.deepEqual(await open('검색해 줘', () => ({ site: 'search', query: '  ' })), [{ tool: 'open_site', site: 'search', query: null }]);
   });
 
   it('셈 슬롯: 같은 단위 결과 칸을 더하고 빼는 답은 통과하고, 단위가 섞이거나 없는 ref면 슬롯 문장으로 닫는다(12-19 사냥 8)', async () => {

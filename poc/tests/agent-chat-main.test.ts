@@ -13,6 +13,8 @@ import {
   AgentChat,
   CHAT_MAP_IDLE_MS,
   type AgentChatPorts,
+  type ReportSyncStart,
+  type SettingResult,
   type AgentCounterparty,
   type AgentPhase,
   type CashFlowValues,
@@ -32,7 +34,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -119,6 +121,8 @@ let issued: IssuedRow[];
 let invoiceMonths: string[];
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
+let settingResult: SettingResult | void;
+let syncStart: ReportSyncStart;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -149,7 +153,9 @@ function chat(): AgentChat {
       { name: '사업자등록증명', issuedOn: '2026-11-03' },
       { name: '임대차계약서', issuedOn: null },
     ],
-    setting: async (key, value) => void local.push(['setting', key, value]),
+    setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
+    reportSync: async () => (local.push(['reportSync']), syncStart),
+    lockAfterTurn: () => void local.push(['lock']),
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
@@ -398,6 +404,32 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.equal(date, 'date_set');
     assert.deepEqual(set.show, []);
     assert.deepEqual(local, [['setting', 'vat_default', 'included'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('바로 하는 일: 설정 결과, 홈택스 자료 받기, 잠그기, 브라우저 site가 [이동] 단추와 status로 온다', async () => {
+    const a = chat();
+    const run = async (call: DomainCall) => {
+      let st = '';
+      const r = agent(await say(a, '해줘', () => tools(call), (p) => ((st = outputs(p)[0]!.status), reply({ kind: 'did' }))));
+      return [st, r.show.map((x) => (x.type === 'screen' ? [x.screen, x.site ?? null, x.query ?? null] : x.type))];
+    };
+    settingResult = 'no_phone';
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'phone_approve', value: 'on' }), ['no_phone', [['devices', null, null]]]);
+    settingResult = 'refresh_manual';
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'doc_refresh', value: 'on', doc: 'H-04' }), ['refresh_manual', []]);
+    settingResult = undefined;
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'doc_refresh', value: 'off', doc: 'H-04' }), ['setting_saved', []]);
+    const syncs: Array<[ReportSyncStart, string, string[][]]> = [['started', 'sync_started', [['report', null, null]]], ['simple', 'sync_simple', [['report', null, null]]], ['screen', 'sync_needs_screen', [['report', null, null]]], ['running', 'sync_running', []], ['busy', 'sync_busy', []], ['setup', 'setup_missing', []]];
+    for (const [got, status, show] of syncs) {
+      syncStart = got;
+      assert.deepEqual(await run({ tool: 'report_sync' }), [status, show], got);
+    }
+    assert.deepEqual(await run({ tool: 'lock_now' }), ['locking', []]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: 'A상사 주소' }), ['opened', [['browser', 'search', 'A상사 주소']]]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: null }), ['opened', [['browser', null, null]]]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'gov24', query: null }), ['opened', [['browser', 'gov24', null]]]);
+    assert.deepEqual(local, [['setting', 'phone_approve', 'on'], ['setting', 'doc_refresh', 'on', 'H-04'], ['setting', 'doc_refresh', 'off', 'H-04'], ...syncs.map(() => ['reportSync']), ['lock']]);
     assert.deepEqual(strays, []);
   });
 });

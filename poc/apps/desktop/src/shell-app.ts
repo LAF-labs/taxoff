@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
-import type { Vat } from '@sax/chat-core';
+import type { OpenSite, Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
 import type { Channel, Revocation, TrustRoot } from '@sax/updater';
@@ -53,7 +53,7 @@ import { openVaultFieldWindow, openVaultInputWindow, openVaultOverlayWindow, ove
 import { bankAutoHandlers, CODEF_WINDOW_TITLE, codefPageHtml, parseCodefNeeded, type CodefNeeded } from './bank-auto.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
-import { WebBrowser, type WebNav } from './web-browser.ts';
+import { WebBrowser, siteUrl, type WebNav } from './web-browser.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
@@ -1677,6 +1677,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   /** 이번 주 대화 사용량({percent, resetAt}). 렌더러 처리기는 엔진 RPC를 직접 부르지 않는다(h01). */
   const chatUsage = () => host.rpc('chat.usage', {});
   let agentCreated: RunView[] = [];
+  let lockAfter = false;
+  const phoneApprove = async (on: boolean): Promise<'no_phone' | undefined> => {
+    if (on && !sendByUser) throw new Error('gesture_required');
+    await accountInit();
+    const pairs = phoneLink?.list() ?? [];
+    if (!pairs.length) return 'no_phone';
+    for (const x of pairs) await (on ? phoneLink!.allowPx(x.pairId) : phoneLink!.revokePx(x.pairId));
+    log.event('main.agent_phone_approve', { on, phones: pairs.length });
+    return undefined;
+  };
   const agentReads = agentPorts({
     rpc: (m, p) => (m === 'chat.step' && opts.agent ? opts.agent.step(p as unknown as StepParams) : m === 'chat.route' && opts.agent?.route ? opts.agent.route(p) : m === 'db.query.runs.history' && opts.agent?.history ? opts.agent.history(p) : host.rpc(m, p)),
     route: CHAT_REACTIONS_ON && (!opts.agent || !!opts.agent.route),
@@ -1698,7 +1708,28 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await refresh();
     },
     documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),
-    setting: (key, value) => (key === 'vat_default' ? setVatDefault(value as Vat) : setNotify(key, value === 'on')),
+    setting: async (key, value, doc) => {
+      if (key === 'vat_default') return setVatDefault(value as Vat);
+      if (key === 'phone_approve') return phoneApprove(value === 'on');
+      if (key !== 'doc_refresh') return setNotify(key, value === 'on');
+      if (!doc) throw new Error('cert.unknown_doc');
+      const r = await setRefresh(doc, value === 'on');
+      return value === 'on' && !r.auto ? 'refresh_manual' : undefined;
+    },
+    reportSync: async () => {
+      if (!sendByUser) throw new Error('gesture_required');
+      if (reportSync?.running) return 'running';
+      const login = await reportLogin();
+      if (login === 'setup') return 'setup';
+      if (login !== 'ready' && login !== 'simple_auth') return 'screen';
+      if (runs.anyActive() || reverifying) return 'busy';
+      if (warm) await stopWarm();
+      void reportSync!.start('human', { consent: true }).then((result) => log.event('main.agent_report_sync', { result }));
+      return login === 'simple_auth' ? 'simple' : 'started';
+    },
+    lockAfterTurn: () => {
+      lockAfter = true;
+    },
     promise: async (counterpartyId, on) => {
       const rows = await bank.promise(counterpartyId, on);
       pushBoard();
@@ -2628,6 +2659,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (await certMemory.has()) ? 'ready' : 'no_password';
   };
   const certLoginReady = async () => (await certLogin()) === 'ready';
+  // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
+  const reportLogin = async (): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
+    if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
+    if (profile !== 'business') return 'not_ready';
+    if (setupBlocked()) return 'setup';
+    return fixture ? 'not_ready' : 'simple_auth';
+  };
   reportSync = new ReportSync({
     ready: () => host.ready,
     rpc: (m, p) => host.rpc(m, p),
@@ -2644,13 +2682,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       };
     },
     profileId: async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null,
-    // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
-    login: async () => {
-      if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
-      if (profile !== 'business') return 'not_ready';
-      if (setupBlocked()) return 'setup';
-      return fixture ? 'not_ready' : 'simple_auth';
-    },
+    login: reportLogin,
     busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
     live: async () => !fixture && !!eb && (await eb.keepSession().catch(() => 'error')) === 'extended',
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
@@ -2825,7 +2857,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         if (!modelOk()) return { kind: 'say', text: MODEL_CONSENT_FIRST_TEXT, via: 'model', note: null, sent: [] };
         const mark = gwSeq;
         agentCreated = [];
+        lockAfter = false;
         const r = await agent.turn(text);
+        if (lockAfter) {
+          lockAfter = false;
+          setImmediate(() => void lockHost.lockNow().then(() => log.event('main.lock_now', { result: lockHost.view().locked ? 'locked' : 'not_guarded', via: 'agent' }), (e: Error) => log.event('main.lock_now', { result: 'failed', via: 'agent', code: e.message.slice(0, 40) })));
+        }
         const sent = sentFromGateway(gwIssuedSince(mark));
         for (const run of agentCreated) {
           run.interp = 'model';
@@ -2985,7 +3022,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'browser.input': (p) => panelBrowserInput(p as Record<string, unknown>),
     'web.state': () => web.state(),
-    'web.open': () => web.open(null),
+    'web.open': (p) => {
+      needGesture(3_000);
+      return web.open(p.site === undefined ? null : siteUrl(p.site as OpenSite, typeof p.query === 'string' ? p.query : ''));
+    },
     'web.go': (p) => {
       needGesture(3_000);
       return web.go(String(p.id), String(p.input));

@@ -62,6 +62,8 @@ interface AgentWiring {
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   documents?: AgentChatPorts['documents'];
   setting?: AgentChatPorts['setting'];
+  reportSync?: AgentChatPorts['reportSync'];
+  lockAfterTurn?: AgentChatPorts['lockAfterTurn'];
   promise?: AgentChatPorts['promise'];
   boardFacts?: () => Promise<MainBoardFacts>;
   background?: () => BackgroundJob[];
@@ -283,6 +285,8 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
     ...(w.setting ? { setting: w.setting } : {}),
+    ...(w.reportSync ? { reportSync: w.reportSync } : {}),
+    ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),
