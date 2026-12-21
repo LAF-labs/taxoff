@@ -42,7 +42,7 @@ export interface LoadedCertFixture {
   keys: TestKeys;
 }
 
-export function loadCertFixtures(origin: string, o: { keys?: TestKeys } = {}): LoadedCertFixture {
+export function loadCertFixtures(origin: string, o: { keys?: TestKeys; mutate?: (f: PackageFiles) => void } = {}): LoadedCertFixture {
   const keys = o.keys ?? testKeys();
   const two = keys.pkg.slice(0, 2);
   const ctx = (installedLookups: ReadonlyMap<string, LoadedPackage>): LoaderContext => ({
@@ -55,6 +55,7 @@ export function loadCertFixtures(origin: string, o: { keys?: TestKeys } = {}): L
   const docs = new Map<string, LoadedPackage>();
   for (const id of Object.values(CERT_PRODUCT_IDS)) {
     const files = certFixtureFiles(id, origin);
+    o.mutate?.(files);
     const r = loadPackage(signPackage(files, two, [lr.pkg.manifestDigest]), ctx(lookups));
     if (!r.ok) throw new Error(`fixture ${id}: ${r.code} ${JSON.stringify(r.violations)}`);
     docs.set(files.manifest.id, r.pkg);

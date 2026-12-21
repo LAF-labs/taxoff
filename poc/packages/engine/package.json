@@ -37,6 +37,11 @@
       "development": "./src/core/index.ts",
       "default": "./dist/core/index.js"
     },
+    "./record": {
+      "types": "./src/record/index.ts",
+      "development": "./src/record/index.ts",
+      "default": "./dist/record/index.js"
+    },
     "./bizcert": {
       "types": "./src/bizcert.ts",
       "development": "./src/bizcert.ts",
