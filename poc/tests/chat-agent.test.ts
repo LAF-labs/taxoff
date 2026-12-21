@@ -805,7 +805,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {
     const a = agent();
-    const board = (inbox: object): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], inbox: { ref: 'r900', kinds: ['invoice', 'doc', 'recv'], again: [cpId['A상사']!, cpId['B상사']!], docs: ['H-04'], more: true, ...inbox } as ChatBoard['inbox'], links: { bank: true, issue: true, phone: false }, done: [], doneMore: false });
+    const board = (inbox: object): ChatBoard => ({ payroll: false, running: [], runningMore: false, background: [], redo: [], inbox: { ref: 'r900', kinds: ['invoice', 'doc', 'recv'], again: [cpId['A상사']!, cpId['B상사']!], docs: ['H-04'], more: true, ...inbox } as ChatBoard['inbox'], links: { bank: true, issue: true, phone: false }, done: [], doneMore: false });
     let line = '';
     script((b) => {
       line = userText(b).split('\n').find((l) => l.startsWith('알림함 = '))!;
@@ -822,6 +822,31 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.deepEqual((await say(a, new FakePc(), '바람상회 지난달처럼')).calls, []);
     await code(a.step({ start: { text: '알림 뭐 왔어?', frame: { cards: [] }, profileId, board: board({ again: ['없는거래처'] }) } }), 'chat.bad_tool_output');
     await code(a.step({ start: { text: '알림 뭐 왔어?', frame: { cards: [] }, profileId, board: board({ docs: ['H-04', 'H-04'] }) } }), 'chat.bad_tool_output');
+  });
+
+  it('다시 하기: "다시 할 수 있는 일:" 줄의 작업 번호를 실행 id로 넘기고, 없는 번호와 뒤에서 하는 일은 넘기지 않는다', async () => {
+    const a = agent();
+    const board: ChatBoard = { payroll: false, running: [], runningMore: false, background: ['report'], redo: [{ id: 'run-9', kind: 'invoice', counterpartyId: cpId['A상사']! }, { id: 'run-10', kind: 'cert', doc: 'H-04' }], inbox: 'empty', links: { bank: true, issue: true, phone: false }, done: [], doneMore: false };
+    const step = async (task: (line: string) => string) => {
+      let line = '';
+      script((b) => {
+        const lines = userText(b).split('\n');
+        line = lines.find((l) => l.startsWith('다시 할 수 있는 일: '))!;
+        return fc('task_retry', { task: task(lines.join('\n')) });
+      }, (b) => (assert.deepEqual([outputs(b).at(-1)!.status, outputs(b).at(-1)!.hint], ['task_retried', CHAT_AGENT_HINT.task_retried]), reply({ kind: 'did', text: '다시 준비할게요.' })));
+      const r = await a.step({ start: { text: '다시 해', frame: { cards: [] }, profileId, board } });
+      return { line, r };
+    };
+    const first = await step((all) => /작업 (j\d+) \[NAME_\d+\] 세금계산서/.exec(all)![1]!);
+    assert.match(first.line, /^다시 할 수 있는 일: 작업 j\d+ \[NAME_\d+\] 세금계산서; 작업 j\d+ 납세증명서$/);
+    assert.ok(first.r.kind === 'tools');
+    assert.deepEqual(first.r.calls.map(({ callId: _, ...c }) => c), [{ tool: 'task_retry', id: 'run-9' }]);
+    assert.equal((await a.step({ continue: { outputs: [{ callId: first.r.calls[0]!.callId, output: { ref: 'd700', status: 'task_retried', fields: null, needs: null } }] } })).kind, 'reply');
+    for (const [task, status] of [[() => 'j99', 'no_such_task'], [(all: string) => /작업 (j\d+) 홈택스 자료 받기/.exec(all)![1]!, 'not_redoable']] as const) {
+      script((b) => fc('task_retry', { task: task(userText(b)) }), (b) => (assert.equal(outputs(b).at(-1)!.status, status), reply({ kind: 'answer', text: '다시 할 수 없어요.' })));
+      const r = await a.step({ start: { text: '다시 해', frame: { cards: [] }, profileId, board } });
+      assert.equal(r.kind, 'reply', status);
+    }
   });
 
   it('셈 슬롯: 같은 단위 결과 칸을 더하고 빼는 답은 통과하고, 단위가 섞이거나 없는 ref면 슬롯 문장으로 닫는다(12-19 사냥 8)', async () => {

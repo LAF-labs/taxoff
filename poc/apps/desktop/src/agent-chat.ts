@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
@@ -27,6 +27,7 @@ export interface BoardFacts {
   running: BoardRun[];
   runningMore: boolean;
   background: BackgroundJob[];
+  redo: BoardRedo[];
   inbox: InboxFacts | null;
   links: BoardLinks;
   done: BoardDone[];
@@ -184,6 +185,8 @@ export interface AgentChatPorts {
   lockAfterTurn?(): void;
   /** 그 거래처에 지난달 발급한 세금계산서 값(알림함 발급 제안과 같다). 없으면 none, 이번 달에 이미 발급했으면 this_month */
   again?(counterpartyId: string): Promise<AgainDraft | 'none' | 'this_month'>;
+  /** 카드의 [다시 준비]와 같다: 멈춘 일을 같은 값으로 새 카드로 띄운다 */
+  retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   today(): string;
@@ -274,6 +277,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   vat_summary: 'reading',
   invoice_draft: 'drafting',
   invoice_again: 'drafting',
+  task_retry: 'drafting',
   draft_edit: 'drafting',
   draft_discard: 'drafting',
   invoice_amend: 'drafting',
@@ -376,7 +380,7 @@ export class AgentChat {
       s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox.count });
       inbox = { ref, kinds, again: facts.inbox.again, docs: facts.inbox.docs, more: facts.inbox.more };
     } else if (facts.inbox) inbox = 'empty';
-    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
+    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
   }
 
   private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
@@ -598,6 +602,12 @@ export class AgentChat {
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
+      }
+      case 'task_retry': {
+        const r = this.ports.retry?.(call.id) ?? 'not_redoable';
+        if (r === 'setup' || r === 'not_redoable') return out(r === 'setup' ? 'setup_missing' : 'not_redoable');
+        created.push(r.runId);
+        return out('task_retried', this.cardRef(s, r.runId));
       }
       case 'invoice_amend':
         return this.amend(s, call, created);

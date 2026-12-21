@@ -225,6 +225,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
   };
   const drafts: EvalCard[] = [];
+  const redo = c.board?.redo ?? [];
   const amends: Array<{ runId: string; names: string[] }> = [];
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
@@ -290,11 +291,18 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
-        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], redo: redo.map((x, i) => ({ id: `redo-${i}`, kind: 'invoice' as const, counterpartyId: env.cpIds.get(x.cp)! })), inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
       },
       stopTasks: async () => 'task_finishing',
       reportSync: async () => 'started',
       lockAfterTurn: () => undefined,
+      retry: (id) => {
+        const x = id.startsWith('redo-') ? redo[Number(id.slice(5))] : undefined;
+        if (!x) return 'not_redoable';
+        const runId = `run${++seq}`;
+        drafts.push({ runId, counterpartyId: env.cpIds.get(x.cp)!, amount: x.amount, vat: null, item: null, status: 'draft', writeDate: null, quantity: null, unitPrice: null });
+        return { runId };
+      },
       again: async (counterpartyId) => againFor(L.sales.map((r) => ({ cpId: env.cpIds.get(r.cp)!, who: r.cp, date: r.date, total: r.total, supply: row(r).supply, item: seedCp(r.cp).item })), today().slice(0, 7), counterpartyId),
       today,
       onProgress: () => undefined,

@@ -43,6 +43,8 @@ export const STUCK_ATTEMPTS = 3;
 export const stuck = (r: Pick<BoardProgress, 'state' | 'minutes' | 'attempt'>): boolean =>
   !['turn', 'approval', 'unsure', 'attention'].includes(r.state) && (r.minutes >= STUCK_MINUTES || r.attempt >= STUCK_ATTEMPTS);
 export type BoardDone = { kind: 'invoice'; counterpartyId: string } | { kind: 'cert'; doc: string };
+/** 오늘 멈췄거나 실패했지만 같은 값으로 다시 할 수 있는 일(카드의 [다시 준비]와 같다) */
+export type BoardRedo = { id: string } & ({ kind: 'invoice' | 'amend'; counterpartyId: string } | { kind: 'cert'; doc: string });
 export interface BoardLinks {
   bank: boolean | null;
   issue: boolean;
@@ -63,6 +65,7 @@ export interface ChatBoard {
   running: BoardRun[];
   runningMore: boolean;
   background: BackgroundJob[];
+  redo: BoardRedo[];
   inbox: BoardInbox | 'empty' | null;
   links: BoardLinks;
   done: BoardDone[];
@@ -73,6 +76,7 @@ export const BOARD_RUNNING_MAX = 6;
 export const BOARD_DONE_MAX = 3;
 export const BOARD_DEADLINES = 2;
 export const BOARD_AGAIN_MAX = 10;
+export const BOARD_REDO_MAX = 3;
 export const BOARD_DOCS_MAX = 5;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
@@ -85,12 +89,15 @@ export function validBoard(b: unknown): b is ChatBoard {
   const x = b as Record<string, unknown>;
   if (!isBoolOrNull(x.payroll) || typeof x.runningMore !== 'boolean' || typeof x.doneMore !== 'boolean') return false;
   const runs = x.running;
+  const what = (r: Record<string, unknown>) => (r.kind === 'cert' ? typeof r.doc === 'string' && !!certDocByCode(r.doc) : (r.kind === 'invoice' || r.kind === 'amend') && isId(r.counterpartyId));
   if (!Array.isArray(runs) || runs.length > BOARD_RUNNING_MAX) return false;
   for (const r of runs as Array<Record<string, unknown>>) {
     if (!r || !isState(r.state) || !isId(r.id) || !(r.step === null || (typeof r.step === 'string' && r.step.length <= 40))) return false;
     if (!isCount(r.minutes) || !isCount(r.attempt) || !(STOP_WAYS as readonly unknown[]).includes(r.stop)) return false;
-    if (r.kind === 'cert' ? !(typeof r.doc === 'string' && certDocByCode(r.doc)) : !((r.kind === 'invoice' || r.kind === 'amend') && isId(r.counterpartyId))) return false;
+    if (!what(r)) return false;
   }
+  const redo = x.redo;
+  if (!Array.isArray(redo) || redo.length > BOARD_REDO_MAX || (redo as Array<Record<string, unknown>>).some((r) => !r || !isId(r.id) || !what(r))) return false;
   const bg = x.background;
   if (!Array.isArray(bg) || new Set(bg).size !== bg.length || bg.some((j) => !(BACKGROUND_JOBS as readonly unknown[]).includes(j))) return false;
   const inbox = x.inbox as Record<string, unknown> | 'empty' | null;

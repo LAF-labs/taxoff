@@ -2,7 +2,7 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
@@ -40,6 +40,8 @@ export interface AgentRuns {
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
+  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
+  redraft?(id: string): RunView;
 }
 
 interface AgentWiring {
@@ -186,6 +188,11 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
       const progress = { id: r.id, state: runState(r), step: at?.label.slice(0, 40) ?? null, minutes: at && r.stepAt !== undefined ? Math.max(0, Math.floor((now - r.stepAt) / 60_000)) : 0, attempt: at ? (r.verifyAttempt ?? 0) : 0, stop };
       return r.cert ? { ...progress, kind: 'cert', doc: r.cert.code } : { ...progress, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id };
     });
+  const redo = w.runs
+    .list()
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? true : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+    .sort((a, b) => a.endedAt! - b.endedAt!)
+    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
@@ -195,11 +202,25 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     running: running.slice(-BOARD_RUNNING_MAX),
     runningMore: running.length > BOARD_RUNNING_MAX,
     background: w.background?.() ?? [],
+    redo: redo.slice(-BOARD_REDO_MAX),
     inbox: facts.inbox && inboxOf(facts.inbox, known),
     links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
     done: done.slice(-BOARD_DONE_MAX),
     doneMore: done.length > BOARD_DONE_MAX,
   };
+}
+
+function retry(w: AgentWiring, runId: string): { runId: string } | 'not_redoable' | 'setup' {
+  if (w.setupMissing()) return 'setup';
+  let run: RunView;
+  try {
+    run = w.runs.redraft!(runId);
+  } catch (e) {
+    if ((e as Error).message === 'not_redoable' || (e as Error).message === 'no_counterparty') return 'not_redoable';
+    throw e;
+  }
+  w.onCreated(run);
+  return { runId: run.id };
 }
 
 function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet<string>): NonNullable<BoardFacts['inbox']> {
@@ -297,6 +318,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
     ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
     ...(w.again ? { again: w.again } : {}),
+    ...(w.runs.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
     onProgress: (phase) => w.onProgress(phase),

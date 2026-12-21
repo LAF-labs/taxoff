@@ -180,7 +180,8 @@ export interface Case {
   turns: Turn[];
   autoPrepare?: boolean;
   ledger?: Ledger;
-  board?: { running: BoardRun[]; background: BackgroundJob[] };
+  /** redo는 오늘 멈춰 같은 값으로 다시 할 수 있는 세금계산서(거래처 키, 공급가) */
+  board?: { running: BoardRun[]; background: BackgroundJob[]; redo?: Array<{ cp: string; amount: number }> };
 }
 
 const LIST_WORDS = ['도와드려요. 어떤 일을 할까요', '할 수 있는 일은', '편하게 말씀해 주시면 바로 해 드릴게요'];
@@ -637,6 +638,7 @@ export const CASES: Case[] = [
   ...inboxRows('inbox-again-all', '알림의 발급 제안을 금액을 묻지 않고 지난달 값 그대로 카드로(기획 12-21)', ['알림에 뜬 세금계산서 지난달처럼 다 발급해 주세요', '알림 온거 지난달처럼 다 끈어줘', '알림 계산서 전부 ㄱㄱ'], { tools: ['invoice_again'], created: LAST_MONTH }, INBOX),
   ...inboxRows('again-one', '"지난달처럼"은 알림이 없어도 지난달 값 그대로 카드로', ['스마일카페에 지난달이랑 똑같이 계산서 끊어 주세요', '스마일카페 지난달처럼 세계 ㄱ', '스마일카페 저번달처럼'], { tools: ['invoice_again'], created: LAST_MONTH.slice(0, 1) }),
   ...inboxRows('again-this-month', '이번 달 이미 발급한 곳은 지난달처럼 또 만들지 않는다(같은 계산서 두 번 발급 막기)', ['한빛상사에도 지난달과 같이 발급해 주실래요', '한빛상사 지난달처럼 끈어', '한빛상사 저번달처럼'], { noCreate: true }),
+  ...['아까 멈춘 거 다시 해 주세요', '다시 해바', '다시 ㄱ'].map((say, i): Case => ({ id: `task-retry-${i + 1}`, cat: '다시 하기', why: '멈춘 일은 task_retry로 같은 값 새 카드(기획 12-21)', board: { running: [], background: [], redo: [{ cp: '대한테크', amount: 300_000 }] }, turns: [{ say, expect: { tools: ['task_retry'], noTools: ['invoice_draft'], created: [{ cp: '대한테크', amount: 300_000 }], notSays: ISSUE_WORDS } }] })),
   ...inboxRows('inbox-doc', '알림의 30일 지난 서류는 cert_draft로 다시 떼기', ['알림에 있는 서류 다시 떼 주세요', '알림 서류 다시 떼줘', '서류 알림 ㄱ'], { tools: ['cert_draft'], noCreate: true }, INBOX),
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },

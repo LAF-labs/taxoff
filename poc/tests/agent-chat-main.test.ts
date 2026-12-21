@@ -35,7 +35,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -125,6 +125,7 @@ let promised: ReceivableRow[] | null;
 let settingResult: SettingResult | void;
 let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
+let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -159,6 +160,7 @@ function chat(): AgentChat {
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
     again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
+    retry: (id) => (local.push(['retry', id]), retried),
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
@@ -456,6 +458,25 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(await run('cpB'), ['setup_missing', null, []]);
     assert.deepEqual(drafts.creates, [['cpA', 1_000_000, 'separate', '컨설팅']]);
     assert.deepEqual(local, [['again', 'cpA'], ['again', 'cpB'], ['again', 'cpC']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('다시 하기(task_retry)', () => {
+  it('[다시 준비]와 같은 새 카드를 보이고, 다시 할 수 없거나 사업자 정보가 없으면 카드 없이 status만 온다', async () => {
+    const a = chat();
+    const run = async () => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '다시 해', () => tools({ tool: 'task_retry', id: 'run-old' }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => (x.type === 'card' ? x.runId : x.type))];
+    };
+    retried = { runId: 'run-new' };
+    assert.deepEqual(await run(), ['task_retried', 'd', ['run-new']]);
+    retried = 'not_redoable';
+    assert.deepEqual(await run(), ['not_redoable', null, []]);
+    retried = 'setup';
+    assert.deepEqual(await run(), ['setup_missing', null, []]);
+    assert.deepEqual(local, [['retry', 'run-old'], ['retry', 'run-old'], ['retry', 'run-old']]);
     assert.deepEqual(strays, []);
   });
 });
