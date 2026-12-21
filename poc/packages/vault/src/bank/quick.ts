@@ -28,9 +28,10 @@ const POLL_MS = 200;
 const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
 export function alertKind(text: string): 'pw_wrong' | 'pw_locked' | 'needs_register' | 'no_data' | 'other' {
   const s = text.replace(/\s+/g, ' ');
-  if (/비밀번호/.test(s) && /(횟수|초과|사고|정지|잠)/.test(s)) return 'pw_locked';
+  if (/(스피드계좌|빠른조회)/.test(s) && /(등록되지|미등록|등록 후|등록하|등록해)/.test(s)) return 'needs_register';
+  const lockedNow = /초과(?!\s*(시|하면|할|될|되면))/.test(s) || /(정지(되었|된|상태)|사고|잠겼|잠금)/.test(s);
+  if (/비밀번호/.test(s) && lockedNow) return 'pw_locked';
   if (/비밀번호/.test(s) && /(오류|틀|불일치|일치하지|다릅니다|확인)/.test(s)) return 'pw_wrong';
-  if (/스피드계좌/.test(s) && /등록/.test(s)) return 'needs_register';
   if (NO_DATA.test(s)) return 'no_data';
   return 'other';
 }
