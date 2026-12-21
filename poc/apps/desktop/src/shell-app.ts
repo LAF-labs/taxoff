@@ -459,7 +459,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     useContentSize: true,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 } } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -3435,10 +3435,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { name: path.basename(reportSaved) };
     },
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
-    'bank.reportSync': async () => {
+    'bank.reportSync': async (p) => {
       needGesture(3_000);
       if (warm) await stopWarm();
-      const result = await reportSync!.start('human');
+      const result = await reportSync!.start('human', { consent: p.consent === true });
       return result === 'setup' ? { result, setup: setupNeeds() } : { result };
     },
     'bank.reportSyncState': async () => ({ sync: reportSync!.progress, simpleAuth: profiles().business.auth === SIGN_LABEL.simple_auth, needPassword: profiles().business.auth === SIGN_LABEL.cert && !(await certMemory.has()) }),

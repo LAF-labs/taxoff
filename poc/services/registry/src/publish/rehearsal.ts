@@ -147,6 +147,7 @@ export interface DryRunOpts {
   trustPath: string;
   trustBytes: Buffer;
   channel: PrepareOpts['channel'];
+  realPass: PrepareOpts['realPass'];
   rolloutPercent: number;
   status?: PrepareOpts['status'];
   revoked?: RevokedKeys;
@@ -193,7 +194,7 @@ export async function dryRun(o: DryRunOpts): Promise<DryRunReport> {
     const revoked = o.revoked ? ({ ...structuredClone(o.revoked), signatures: [] } as RevokedKeys) : undefined;
     const quiet = () => undefined;
     const rs = rehearsalPackageSigner(eph.trust);
-    await prepare({ ...o, work: w, registry: client, trust: eph.trust, trustPath, trustBytes, revoked, rehearsalSign: rs.sign, rehearsalTrust: rs.trust, out: quiet });
+    await prepare({ ...o, work: w, registry: client, trust: eph.trust, trustPath, trustBytes, revoked, rehearsalSign: rs.sign, rehearsalTrust: rs.trust, realPass: null, out: quiet });
     const a = await signPending(w, eph.signer, eph.trust, 'prepare');
     await assemble({ work: w, registry: client, trust: eph.trust, trustPath, trustBytes, now: o.now, carry: false, out: quiet });
     const b = await signPending(w, eph.signer, eph.trust, 'assemble');

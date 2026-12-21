@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { acceptPolicy, clampPolicy, decodeSxp, loadPackage, type LoadedPackage, type Policy } from '@sax/engine/core';
+import { acceptPolicy, clampPolicy, decodeSxp, loadPackage, packageParts, type LoadedPackage, type Policy } from '@sax/engine/core';
 import { HOMETAX_POLICY, RegistrySync, memoryRegistryStore, ratePolicyFrom, stricterRate, trustRootsFromPin, type TrustPin } from '@sax/engine';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import { Logger } from '../services/shared/src/index.ts';
@@ -92,8 +92,11 @@ async function localProd() {
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sax-publish-'));
 
+const SOURCE_PARTS = SOURCES.map((d) => packageParts(Object.fromEntries(['manifest', 'playbook', 'selectors', 'strings'].map((k) => [k, JSON.parse(fs.readFileSync(path.join(d, k === 'strings' ? 'strings.ko.json' : `${k}.json`), 'utf8'))])) as never));
+const SOURCE_PASSES = { login: new Set(SOURCE_PARTS.flatMap((p) => (p.login ? [p.login] : []))), own: new Set(SOURCE_PARTS.map((p) => p.own)) };
+
 function cliDeps(lines: string[], token = ADMIN): PublishCliDeps {
-  return { fs: nodeFs, out: (l) => lines.push(l), now: () => Date.now(), registry: (o) => httpRegistry(o), secret: () => Promise.resolve(token), env: {} };
+  return { fs: nodeFs, out: (l) => lines.push(l), now: () => Date.now(), registry: (o) => httpRegistry(o), secret: () => Promise.resolve(token), env: {}, realPass: () => SOURCE_PASSES };
 }
 
 function ceremonyDeps(lines: string[]): CliDeps {

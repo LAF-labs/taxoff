@@ -23,7 +23,7 @@ import { AgentPathMemory, type AgentPathFile } from './agent-path.ts';
 import { DecisionFirstLocateModel, GatewayLocateModel, type LocateResponder } from './locate-port.ts';
 import { GatewayAgentModel, GatewayJudgeModel, GatewayVisionModel } from './agent-port.ts';
 import { BrowserAgent } from './browser-agent.ts';
-import { portalLoggedIn } from './reverify.ts';
+import { portalLogin } from './reverify.ts';
 import { PageJudge } from './judge.ts';
 import { GateTokens, wmaxMs } from '../core/token.ts';
 import type { RunStateName } from '../core/machine.ts';
@@ -710,7 +710,7 @@ export class IrRun {
         closed: () => {},
       }),
       ...(i.secretTtlMs !== undefined ? { secretTtlMs: i.secretTtlMs } : {}),
-      reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => (await portalLoggedIn(reader, dict, files.strings)) !== false },
+      reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => (await portalLogin(reader, dict, files.strings)) !== 'out' },
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, o);
         this.verified = true;
