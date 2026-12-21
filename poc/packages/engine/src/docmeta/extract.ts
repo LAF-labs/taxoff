@@ -91,17 +91,24 @@ function dateRightAfter(t: string, pos: number): DateHit | null {
 }
 
 const has = (c: Compact, label: string) => c.s.includes(label);
+const OCR_LOOKALIKE: Record<string, string> = { 증: '[증중]', 록: '[록목복]', 등: '[등둥]' };
+const looseCache = new Map<string, RegExp>();
+const like = (c: Compact, label: string) => {
+  let re = looseCache.get(label);
+  if (!re) looseCache.set(label, (re = new RegExp([...label].map((ch) => OCR_LOOKALIKE[ch] ?? ch).join(''))));
+  return re.test(c.s);
+};
 
 function classify(c: Compact): DetectedKind {
   if (/certificateof(taxpayment|businessregistration)/i.test(c.s)) return 'english_cert';
   if (has(c, '지방세납세증명') || (has(c, '지방세') && has(c, '납세증명') && !has(c, '세무서장'))) return 'localtax_cert';
   if ((has(c, '휴업') || has(c, '폐업')) && has(c, '사실증명')) return 'closure_cert';
   const national = (has(c, '납세증명서') || (has(c, '국세징수법') && has(c, '체납'))) && (has(c, '세무서장') || has(c, '국세징수법'));
-  const bizReg = has(c, '사업자등록증명') || (has(c, '사업자등록일') && has(c, '증명합니다') && has(c, '세무서장'));
+  const bizReg = like(c, '사업자등록증명') || (like(c, '사업자등록일') && like(c, '증명합니다') && has(c, '세무서장'));
   if (national && bizReg) return 'ambiguous';
   if (national) return 'national_tax_cert';
   if (bizReg) return 'biz_registration_cert';
-  if (has(c, '사업자등록증') || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
+  if (like(c, '사업자등록증') || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
   return 'unknown';
 }
 

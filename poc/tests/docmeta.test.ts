@@ -169,6 +169,13 @@ describe('메타 추출: 사업자등록증명', () => {
   it('제목을 놓친 OCR 텍스트도 사업자등록일·증명 문구·세무서장으로 알아본다', () => {
     assert.equal(extractDocMeta(bizText({ title: false })).docType, 'biz_registration_cert');
   });
+
+  it('OCR이 비슷한 글자로 잘못 읽은 제목(증→중, 록→목, 등→둥)도 알아본다', () => {
+    for (const [from, to] of [['증명', '중명'], ['등록', '둥록'], ['등록', '등목']] as const) {
+      const m = extractDocMeta(bizText({ spaced: true }).replaceAll(from.split('').join(' '), to.split('').join(' ')));
+      assert.deepEqual([m.docType, m.issuedOn.value], ['biz_registration_cert', '2026-10-06'], `${from}→${to}`);
+    }
+  });
 });
 
 describe('메타 추출: 사업자등록증', () => {
