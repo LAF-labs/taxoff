@@ -23,6 +23,7 @@ import { CommitGuard } from './relay/commit-guard.ts';
 import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
 import { ReportReader } from './report/read.ts';
+import { BankQuickReader } from './bank/quick.ts';
 import { OacxLogin } from './oacx/login.ts';
 import { Relay, type TargetState } from './relay/relay.ts';
 import { SecretOps, type StoredRead } from './secret/ops.ts';
@@ -121,6 +122,8 @@ export interface VaultOptions {
   npki?: { roots?: NpkiRoot[]; fs?: NpkiFs };
   codefPin?: CodefPin | null;
   pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number };
+  /** 시험용: 빠른조회 가짜 은행 화면과 기다리는 시간 */
+  bankQuick?: { site?: { main: string; host: string }; waitMs?: number; askWaitMs?: number };
 }
 
 /** 앱 패널 위 읽기 전용 주소 한 줄: 출처와 경로만(검색어·조각은 싣지 않는다). http(s)가 아니면 빈 글. */
@@ -169,6 +172,7 @@ export class Vault {
   private pdf: PdfSaver | null = null;
   private bulk: BulkSheet | null = null;
   private report: ReportReader | null = null;
+  private bankQuick: BankQuickReader | null = null;
   private oacx: OacxLogin | null = null;
   private readonly policy: RelayPolicy;
   private chrome: RunBrowser | null = null;
@@ -217,6 +221,28 @@ export class Vault {
       log: opts.log,
       emit: (name, data) => this.emit(['control'], name, data),
     });
+  }
+
+  /** 은행이 비밀번호를 받아들였다. 1회용 창으로 받아 들고 있던 값이면 기억한다. */
+  private async bankAuthOk(runId: string, kind: BankKind, scope: SlotScope): Promise<boolean> {
+    const k = bankPendingKey(runId, kind, scope);
+    const held = this.pendingBank.get(k);
+    if (!held) return false;
+    this.pendingBank.delete(k);
+    const saved = await this.human
+      .store(held.kind, held.scope, [{ field: 'pw', bytes: held.bytes }], { version: BANK_MEMORY_NOTICE })
+      .then(() => true, () => false)
+      .finally(() => held.bytes.fill(0));
+    this.opts.log.event('secret.remembered', { kind: held.kind, ok: saved });
+    return saved;
+  }
+
+  /** 은행이 비밀번호가 틀렸다고(잠겼다고) 했다. 같은 값을 다시 넣지 않게 바로 지운다. */
+  private async bankAuthFailed(kind: BankKind, scope: SlotScope): Promise<void> {
+    this.dropPendingBank((v) => v.kind === kind && v.scope === scope);
+    const had = await this.human.forget(kind, scope, 'replace');
+    this.opts.log.event('vault.bank_password_forgotten', { kind, had: had ? 1 : 0 });
+    this.emit(['control'], 'secret.suspect', { kind, scope });
   }
 
   private readStored(kind: string, scope: string): Promise<StoredRead> {
@@ -436,6 +462,9 @@ export class Vault {
       case 'bulk.readGrid':
         if (!this.bulk) throw new Error('browser not launched');
         return this.bulk.readGrid(p);
+      case 'bank.quickStatement':
+        if (!this.bankQuick) throw new Error('not_ready');
+        return this.bankQuick.read(p);
       case 'report.readScreen':
         if (!this.report) throw new Error('browser not launched');
         return this.report.read(p);
@@ -487,16 +516,7 @@ export class Vault {
       case 'typist.authOk': {
         if (isBankKind(p.kind)) {
           if (!isSlotScope(p.kind, p.scope)) throw new Error('bad_params');
-          const k = bankPendingKey(String(p.runId), p.kind, p.scope);
-          const held = this.pendingBank.get(k);
-          if (!held) return { saved: false };
-          this.pendingBank.delete(k);
-          const saved = await this.human
-            .store(held.kind, held.scope, [{ field: 'pw', bytes: held.bytes }], { version: BANK_MEMORY_NOTICE })
-            .then(() => true, () => false)
-            .finally(() => held.bytes.fill(0));
-          this.opts.log.event('secret.remembered', { kind: held.kind, ok: saved });
-          return { saved };
+          return { saved: await this.bankAuthOk(String(p.runId), p.kind, p.scope) };
         }
         if (p.kind !== 'cert_password' || !isProfileScope(p.scope)) throw new Error('bad_params');
         const held = this.pendingCert.get(String(p.runId));
@@ -513,11 +533,7 @@ export class Vault {
         const kind = String(p.kind);
         if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, p.scope)) throw new Error('bad_params');
         if (isBankKind(kind)) {
-          const scope = p.scope;
-          this.dropPendingBank((v) => v.kind === kind && v.scope === scope);
-          const had = await this.human.forget(kind, scope, 'replace');
-          this.opts.log.event('vault.bank_password_forgotten', { kind, had: had ? 1 : 0 });
-          this.emit(['control'], 'secret.suspect', { kind, scope });
+          await this.bankAuthFailed(kind, p.scope);
           return {};
         }
         if (!isProfileScope(p.scope)) throw new Error('bad_params');
@@ -939,6 +955,16 @@ export class Vault {
     const bulk = new BulkSheet({ dir: path.join(this.opts.paths.root, 'upload'), log: this.opts.log, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id), scrub });
     this.bulk = bulk;
     this.report = new ReportReader({ log: this.opts.log, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id), scrub });
+    this.bankQuick = new BankQuickReader({
+      log: this.opts.log,
+      send: (m, params, sid) => relay.send(m, params, sid),
+      exposed: (id) => relay.exposedTarget(id),
+      scrub,
+      secret: (req) => this.ops?.bankSecret(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
+      authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
+      authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
+      ...this.opts.bankQuick,
+    });
     this.oacx = new OacxLogin({ log: this.opts.log, pages: this.policy.humanOnlyPages, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id) });
     relay.onDownloadEvent = (m, params) => pdf.onBrowserEvent(m, params);
     await relay.init();
