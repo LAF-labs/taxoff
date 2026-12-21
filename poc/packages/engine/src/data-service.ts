@@ -208,7 +208,7 @@ export class DataService {
         return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxKind: x.taxKind })), code: r.code };
       }
       case 'document.import':
-        return this.documents.import(p.bytes, p.extract, { altText: p.altText, final: p.final === true });
+        return this.documents.import(p.bytes, p.extract, { ocr: p.ocr, final: p.final === true });
       case 'document.update':
         return this.documents.update(String(p.id), (p.patch ?? {}) as never, p.seen);
       case 'document.read':

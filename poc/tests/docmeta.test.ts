@@ -171,10 +171,22 @@ describe('메타 추출: 사업자등록증명', () => {
   });
 });
 
+describe('메타 추출: 사업자등록증', () => {
+  it('OCR로 띄어 읽힌 등록증도 종류·발급일·세무서·번호를 채운다(생년월일·개업연월일은 발급일이 아니다)', () => {
+    const t = `발 급 번호: 0000-000-0000-000\n사 업 자 등 록 증\n( 일 반 과세자 )\n등 록 번호 : ${BIZ_F}\n상호 : 가 나 상사\n성명 : 이가나 생년월일 : 1985 년 03 월 12 일\n개 업 연월일 : 2020 년 01 월 15 일\n발 급 사유 : 신규\n2024 년 03 월 04 일\n가 상 세 무 서 장`;
+    const m = extractDocMeta(t);
+    assert.deepEqual([m.docType, m.issuedOn.value, m.uncertain, m.validUntil.reason, m.issuer.value, m.subjectBizNo.value], ['biz_registration', '2024-03-04', [], 'not_applicable', '가상세무서장', BIZ]);
+    assert.ok(validateDocMeta(m));
+  });
+
+  it('제목을 놓쳐도 상호·개업연월일·세무서장으로 알아본다', () => {
+    assert.equal(extractDocMeta(`상호 : 가나상사\n개업연월일 : 2020 년 01 월 15 일\n등록번호 : ${BIZ_F}\n2024 년 03 월 04 일\n가나세무서장`).docType, 'biz_registration');
+  });
+});
+
 describe('메타 추출: 지원하지 않는 서류', () => {
   const cases: Array<[string, string]> = [
     ['지방세 납세증명서\n「지방세징수법」 제5조에 따라 위와 같이 증명합니다.\n2026년 10월 20일\n가나구청장 (인)', 'localtax_cert'],
-    ['사업자등록증\n( 일반과세자 )\n등록번호 : 123-45-67890\n2026년 10월 20일\n가나세무서장', 'biz_registration'],
     ['( 휴업 폐업 ) 사 실 증 명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장 (인)', 'closure_cert'],
     ['CERTIFICATE OF TAX PAYMENT\nIssue No. 0123-457-5258-910', 'english_cert'],
     ['영수증\n2026년 10월 20일', 'unknown'],

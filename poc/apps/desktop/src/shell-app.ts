@@ -65,7 +65,7 @@ import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
 import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
-import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
+import { cancelPick, importPdf, pickFileBytes, sandboxPdfOcr, type DocOcr } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
@@ -399,7 +399,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setupBlocked = () => setupNeeds().length > 0;
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
-  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
+  const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
+  const docOcr: DocOcr = async (b, o) => {
+    const os = o.password ? null : await osText(b, 'pdf');
+    return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
+  };
+  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
   const listDocs = async () => {
     try {
       const vault = await docs.list();
@@ -1512,11 +1517,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let onbShow = true;
   const onbStore = new EngineOnboardingStore((m, p) => host.rpc(m, p));
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
-  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
-    pdfText: async (b, o) => (o.forceOcr ? ((await certOsText(b, 'pdf')) ?? (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: true })).text) : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
-    imageText: async (b) => (await certOsText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
+    pdfText: async (b, o) => (o.forceOcr ? (await docOcr(b, {})).text : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
+    imageText: async (b) => (await osText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
     parse: (text) => host.rpc('bizcert.parse', { text }),
     log: (n, d) => log.event(n, d),
   };
