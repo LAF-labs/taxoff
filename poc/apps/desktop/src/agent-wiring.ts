@@ -2,7 +2,8 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import type { AmendSaid, AmendSource } from '@sax/chat-core';
-import { BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_DONE_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRun, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
 import { draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
@@ -63,6 +64,8 @@ interface AgentWiring {
   setting?: AgentChatPorts['setting'];
   promise?: AgentChatPorts['promise'];
   boardFacts?: () => Promise<MainBoardFacts>;
+  background?: () => BackgroundJob[];
+  stopBackground?: (job: BackgroundJob) => Promise<void>;
   now?: () => number;
 }
 
@@ -111,21 +114,74 @@ function beforeApproval(r: RunView): boolean {
 }
 
 function runState(r: RunView): RunState {
-  if (r.inDoubt) return 'checking';
+  if (r.status === 'done') return 'saving';
+  if (r.inDoubt) return r.status === 'attention' ? 'unsure' : 'checking';
   if (r.status === 'attention') return 'attention';
-  if (pastGate(r)) return 'issuing';
+  if (pastGate(r)) return r.verifyAttempt ? 'checking' : 'issuing';
   return r.status === 'waiting' ? 'approval' : r.status === 'turn' ? 'turn' : 'preparing';
 }
 
+function stopWay(r: RunView): StopWay {
+  if (r.status === 'done') return r.settling ? 'after_check' : 'ended';
+  if (r.status === 'attention' || r.status === 'stopped') return 'ended';
+  return pastGate(r) ? 'after_check' : 'now';
+}
+
 const isCardRun = (r: RunView) => !r.cert && !r.amend && (r.status === 'draft' || beforeApproval(r));
+const isBusy = (r: RunView) => r.status !== 'draft' && stopWay(r) !== 'ended';
+
+function sameBusy(w: AgentWiring, same: (r: RunView) => boolean, running: (r: RunView) => boolean): { busy: 'running' | 'unsure' } | null {
+  const runs = w.runs.list().filter(same);
+  if (runs.some(running)) return { busy: 'running' };
+  return runs.some((r) => r.status === 'attention' && r.inDoubt) ? { busy: 'unsure' } : null;
+}
+
+async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOutput['status']> {
+  const list = w.runs.list();
+  const targets = ids === 'all' ? [...list.filter(isBusy).map((r) => r.id), ...(w.background?.() ?? []).map((j) => `bg:${j}`)] : ids;
+  const got = new Set<'stopped' | 'finishing' | 'ended' | 'unsure'>();
+  for (const id of targets) {
+    if (id.startsWith('bg:')) {
+      const job = id.slice(3) as BackgroundJob;
+      if (!(w.background?.() ?? []).includes(job)) got.add('ended');
+      else if (BACKGROUND_STOP[job] === 'now' && w.stopBackground) {
+        await w.stopBackground(job);
+        got.add('stopped');
+      } else got.add('finishing');
+      continue;
+    }
+    const r = list.find((x) => x.id === id);
+    const way = r ? stopWay(r) : 'ended';
+    if (!r || way === 'ended') got.add(r?.inDoubt && !r.cert ? 'unsure' : 'ended');
+    else if (way === 'after_check' || !w.runs.stop) got.add('finishing');
+    else {
+      try {
+        await w.runs.stop(r.id);
+        got.add('stopped');
+      } catch (e) {
+        if ((e as Error).message !== 'already_issuing') throw e;
+        got.add('finishing');
+      }
+    }
+  }
+  if (got.has('stopped')) return got.has('finishing') ? 'task_partly' : 'task_stopped';
+  if (got.has('finishing')) return 'task_finishing';
+  return got.has('unsure') || (ids === 'all' && list.some((r) => r.status === 'attention' && r.inDoubt && !r.cert)) ? 'task_unsure' : 'task_ended';
+}
 
 export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   const today = kstToday(w.now?.() ?? Date.now());
   const known = new Set(w.runs.counterparties.map((c) => c.id));
+  const now = w.now?.() ?? Date.now();
   const running = w.runs
     .list()
-    .filter((r) => !isCardRun(r) && !['draft', 'done', 'stopped'].includes(r.status) && (r.cert || known.has(r.counterparty.id)))
-    .map((r): BoardRun => (r.cert ? { kind: 'cert', doc: r.cert.code, state: runState(r) } : { kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id, state: runState(r) }));
+    .filter((r) => !isCardRun(r) && !['draft', 'stopped'].includes(r.status) && (r.status !== 'done' || r.settling === true) && (r.cert || known.has(r.counterparty.id)))
+    .map((r): BoardRun => {
+      const stop = stopWay(r);
+      const at = stop === 'ended' ? undefined : r.steps.find((x) => x.state === 'now');
+      const progress = { id: r.id, state: runState(r), step: at?.label.slice(0, 40) ?? null, minutes: at && r.stepAt !== undefined ? Math.max(0, Math.floor((now - r.stepAt) / 60_000)) : 0, attempt: at ? (r.verifyAttempt ?? 0) : 0, stop };
+      return r.cert ? { ...progress, kind: 'cert', doc: r.cert.code } : { ...progress, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id };
+    });
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
@@ -134,6 +190,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     payroll: facts.payroll,
     running: running.slice(-BOARD_RUNNING_MAX),
     runningMore: running.length > BOARD_RUNNING_MAX,
+    background: w.background?.() ?? [],
     inbox: facts.inbox,
     links: { bank: facts.bank, issue: !w.setupMissing(), phone: facts.phone },
     done: done.slice(-BOARD_DONE_MAX),
@@ -157,6 +214,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.onReaction ? { onReaction: w.onReaction } : {}),
     profileId: () => w.profileId(),
     board: () => boardOf(w),
+    stopTasks: (ids) => stopTasks(w, ids),
     drafts: {
       list: () => w.runs.list().filter(isCardRun).map(draftCard),
       setupMissing: () => w.setupMissing(),
@@ -164,6 +222,8 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (w.setupMissing()) return { setup: true };
         const cp = w.runs.counterparties.find((c) => c.id === counterpartyId);
         if (!cp) throw new Error('no_counterparty');
+        const busy = sameBusy(w, (r) => !r.cert && !r.amend && r.counterparty.id === cp.id && r.amount === amount && (vat === null || r.vat === vat), (r) => stopWay(r) === 'after_check');
+        if (busy) return busy;
         const run = extra ? w.runs.createDraft(cp, amount, vat, item, extra) : w.runs.createDraft(cp, amount, vat, item);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };
@@ -199,6 +259,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           if (def.personalLogin) return { personalLogin: true as const };
           if (w.runs.certOffered?.(def.code) === false) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
+          if (w.runs.list().some((r) => r.cert?.code === def.code && isBusy(r))) return { busy: 'running' as const };
           const run = w.runs.createCertDraft!(def.code, certInputsFor(def, purpose ?? '', kstToday(w.now?.() ?? Date.now()), `${doc} ${said}`));
           w.onCreated(run);
           return { runId: run.id };

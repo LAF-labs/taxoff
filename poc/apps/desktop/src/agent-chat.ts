@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
@@ -19,6 +19,7 @@ export interface BoardFacts {
   payroll: boolean | null;
   running: BoardRun[];
   runningMore: boolean;
+  background: BackgroundJob[];
   inbox: Record<InboxKind, number> | null;
   links: BoardLinks;
   done: BoardDone[];
@@ -68,7 +69,7 @@ export type DraftPatch = { amount?: number; vat?: Vat; item?: string } & DraftEx
 export interface AgentDrafts {
   list(): DraftCard[];
   setupMissing(): boolean;
-  create(counterpartyId: string, amount: number, vat: Vat | null, item: string | null, extra?: DraftExtraValues): { runId: string; card?: DraftResultCard } | { setup: true };
+  create(counterpartyId: string, amount: number, vat: Vat | null, item: string | null, extra?: DraftExtraValues): { runId: string; card?: DraftResultCard } | { setup: true } | { busy: 'running' | 'unsure' };
   update(runId: string, patch: DraftPatch): DraftResultCard | void;
   redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
@@ -77,7 +78,7 @@ export interface AgentDrafts {
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string } | { setup: true };
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
-  cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true };
+  cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true } | { busy: 'running' | 'unsure' };
 }
 
 /** 발급 기록 한 줄에 붙는 수정 상태(ADR-058 결정 7). */
@@ -169,6 +170,8 @@ export interface AgentChatPorts {
   onProgress(phase: AgentPhase): void;
   route?(p: ChatStartParams): Promise<RouteStep>;
   board?(): Promise<BoardFacts>;
+  /** 진행 중인 일을 멈추고 그 결과를 status 하나로 돌려준다. ids가 all이면 지금 도는 일 전부다 */
+  stopTasks?(ids: string[] | 'all'): Promise<ToolOutput['status']>;
   onReaction?(reaction: ReactionId): void;
   onEvent?(e: TurnEvent): void;
   newId?(): string;
@@ -261,6 +264,7 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   documents: 'reading',
   setting_set: 'drafting',
   expected_date_set: 'drafting',
+  task_stop: 'drafting',
 };
 
 const REMARK_NAMES_SHOWN = 3;
@@ -348,7 +352,7 @@ export class AgentChat {
       s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox });
       inbox = { ref, kinds };
     } else if (facts.inbox) inbox = 'empty';
-    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
+    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
   }
 
   private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
@@ -552,6 +556,7 @@ export class AgentChat {
           ...(ex.line && ex.line !== 'bad' ? { quantity: ex.line.quantity, unitPrice: ex.line.unitPrice } : {}),
         });
         if ('setup' in r) return out('setup_missing');
+        if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
       }
@@ -595,6 +600,8 @@ export class AgentChat {
           .sort((a, b) => b.date.localeCompare(a.date));
         return this.remember(s, { kind: 'documents', title: `문서함 ${rows.length}건`, rows });
       }
+      case 'task_stop':
+        return out(this.ports.stopTasks ? await this.ports.stopTasks(call.ids) : 'task_ended');
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
         await this.ports.setting(call.setting, call.value);
@@ -613,6 +620,7 @@ export class AgentChat {
       case 'cert_draft': {
         const r = this.ports.drafts.cert?.(call.doc, call.purpose, s.said ?? '') ?? { none: true as const };
         if ('setup' in r) return out('setup_missing');
+        if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         if ('personalLogin' in r) return out('personal_login');
         if ('none' in r) {
           const g24 = g24DocOf(call.doc);
