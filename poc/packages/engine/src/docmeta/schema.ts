@@ -35,6 +35,7 @@ export const DOC_META_SCHEMA = {
     issuer: field('^[가-힣]{2,4}세무서장$'),
     docNo: field('^[0-9A-Z]{4}-\\d{3}-\\d{4}-\\d{3}$'),
     subjectBizNo: field('^\\d{10}$'),
+    subjectName: field('^[^\\u0000-\\u001f]{1,100}$'),
     uncertain: { type: 'array', maxItems: 1, uniqueItems: true, items: { enum: ['issuedOn'] } },
     candidates: {
       type: 'array',
