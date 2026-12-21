@@ -55,6 +55,7 @@ export async function buildRelay(env: NodeJS.ProcessEnv = process.env, o: { migr
     limits: sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY')),
     rooms: o.stateful && env.RELAY_ROOMS === '1',
     live: o.stateful && env.RELAY_LIVE === '1',
+    solapi: o.stateful ? fetch : undefined,
   });
   return { db, svc, hub, logger, sweep: async () => void (await Promise.all([hub.sweep(), svc.sweep()])) };
 }

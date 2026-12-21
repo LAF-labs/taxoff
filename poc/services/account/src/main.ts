@@ -3,6 +3,9 @@ import { InternalAuth, InternalClient, Logger, SqlNonceStore, TokenIssuer, Token
 import { MockMailSender, MockPaymentGateway, type DeviceStopHook, type MailSender, type PairingRooms, type PaymentGateway } from './adapters.ts';
 import { SesMailSender } from './mail-ses.ts';
 import { MockPassProvider, type PassProvider } from './pass.ts';
+import { SmsPassProvider } from './pass-sms.ts';
+import { SolapiSms } from './sms-solapi.ts';
+import { MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
 import { AccountService } from './service.ts';
@@ -54,13 +57,16 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const publicOrigin = env.ACCOUNT_PUBLIC_ORIGIN ?? fail('ACCOUNT_PUBLIC_ORIGIN');
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
-  if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock') fail('PASS_PROVIDER');
-  const passProvider = deps.pass ?? (env.PASS_PROVIDER === 'mock' ? new MockPassProvider() : undefined);
+  if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock' && env.PASS_PROVIDER !== 'sms') fail('PASS_PROVIDER');
+  const limits = sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
+  const sms = env.PASS_PROVIDER === 'sms' && !deps.pass ? SolapiSms.fromEnv(env, internalKey, { onEvent: (n) => logger.event(n) }) : undefined;
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
-  if (passProvider) {
-    pass = { provider: passProvider, ciKey: key32(env.PASS_CI_KEY, 'PASS_CI_KEY') };
+  if (deps.pass || env.PASS_PROVIDER) {
+    const ciKey = key32(env.PASS_CI_KEY, 'PASS_CI_KEY');
     if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
-    logger.event(`account.pass_mode.${passProvider.mode}`);
+    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, onEvent: (n) => logger.event(n) }) : new MockPassProvider());
+    pass = { provider, ciKey };
+    logger.event(`account.pass_mode.${provider.mode}`);
   }
   const payments: PaymentGateway = deps.payments ?? (env.PG_PROVIDER === 'toss' ? TossPaymentGateway.fromEnv(env, publicOrigin, { onEvent: (n) => logger.event(n) }) : new MockPaymentGateway(env.MOCK_PG_SECRET));
   let billingKeySealKey: Buffer | undefined;
@@ -83,9 +89,14 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     pass,
     onEvent: (n) => logger.event(n),
   });
-  const limits = sqlLimits(db, svc.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
   const router = accountRouter({ svc, verifier: new TokenVerifier({ [kid]: ed25519RawPublic(signKey) }), publicOrigin, internal: new InternalAuth({ key: internalKey, nonces: new SqlNonceStore(db), now: svc.now }), limits });
-  const sweep = async () => void (await Promise.all([svc.sweep(), limits.limiter.sweep()]));
+  const keepSolapiKey = async () => {
+    if (!sms || (await limits.limiter.count('solapi:balance', MS.D)).n) return;
+    const won = await sms.balance();
+    await limits.limiter.hit('solapi:balance', 1, MS.D);
+    logger.event(won < SMS.lowBalanceWon ? 'account.solapi.balance_low' : 'account.solapi.balance_ok');
+  };
+  const sweep = async () => void (await Promise.all([svc.sweep(), limits.limiter.sweep(), keepSolapiKey()]));
   return { db, svc, router, sweep, logger };
 }
 

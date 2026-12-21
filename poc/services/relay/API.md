@@ -28,6 +28,7 @@
 | `POST /internal/v1/devices/:id/stopped` | 내부(서명, [계정 API](../account/API.md) 인증 표기) | — | — | `200 {closed}` | 계정 서비스의 긴급 정지·폐기 훅: 그 기기의 라이브 연결을 즉시 끊는다 |
 | `POST /internal/v1/queues/purge` | 내부 | — | — | `200 {deleted}` | 릴레이 침해 대응: 큐 전면 폐기(D09 §11) |
 | `POST /internal/v1/rooms/:id/redeem` | 내부 | — | `{deviceId}`(등록하는 데스크톱) | `200 {ok:true}` | 계정 서비스의 폰 대리 등록(팀장 결정 2026-11-06). 그 데스크톱이 만든 룸이고, 정원 2가 한 번 찼고(폰이 붙음), 만료 전이고, 아직 쓰지 않았으면 한 번만 소비한다(룸은 닫지 않는다). 이미 쓴 룸이면 `409 relay.room_used`(그 PC에만 보인다). 그 밖은 모두 `404 relay.room_unavailable` |
+| `POST /internal/v1/solapi` | 내부 | — | `{op:"send", auth, body:{messages:[{to, from, text}]}}` 또는 `{op:"balance", auth}` | `200 {status, body}` | 상태 있는 릴레이(룸 호스트)만, 아니면 `404`. 계정 서비스의 본인 확인 문자(ADR-080 개정 2026-12-21): 솔라피 문자 키가 고정 IP만 받아서 계정 서비스가 서명한 요청(`auth` = 솔라피 `HMAC-SHA256` 머리)을 `api.solapi.com`에 그대로 넘기고 솔라피의 상태·본문을 돌려준다(`status` 0은 솔라피에 닿지 못함, 8초). 문자는 한 통, 휴대폰 번호, `[택스오프] 인증번호 NNNNNN`만 넘긴다(그 밖은 `400`). 저장·기록하지 않는다 |
 
 ## WSS
 

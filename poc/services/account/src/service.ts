@@ -93,6 +93,18 @@ async function mockPassIdentity(q: Sql, ciKey: Buffer, ciName: string, tagHash: 
   return bound;
 }
 
+/** 문자 확인 신원 "phone:" + HMAC(번호). 그 번호의 계정이 없으면 이 설치가 조각을 맡긴 옛 모의 PASS 계정을 한 번만 이 번호로 옮긴다(ADR-080 개정 2026-12-21). */
+async function phoneIdentity(q: Sql, ciHmac: string, tagHash: string | null, linked: () => void): Promise<string> {
+  const ci = `phone:${ciHmac}`;
+  if (!tagHash || (await q.one('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]))) return ci;
+  const old = await q.one<{ id: string }>(
+    "SELECT a.id FROM unlock_pass_shares s JOIN accounts a ON a.id = s.account_id WHERE s.tag_hash = $1 AND a.status = 'active' AND a.pass_ci_hmac NOT LIKE 'phone:%' ORDER BY s.set_at DESC LIMIT 1",
+    [tagHash],
+  );
+  if (old && (await q.run("UPDATE accounts SET pass_ci_hmac = $1 WHERE id = $2 AND pass_ci_hmac NOT LIKE 'phone:%'", [ci, old.id]))) linked();
+  return ci;
+}
+
 export class AccountService {
   readonly db: Sql;
   private readonly d: AccountDeps;
@@ -194,27 +206,45 @@ export class AccountService {
     }
     const row = isPassTxn(txn) ? await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]) : undefined;
     if (!row || row.verified_at !== null || Number(row.expires_at) <= this.now()) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
-    return { status: 200, ...(await provider.page({ txn, returnUrl: `${this.d.publicOrigin}/v1/pass/return`, nonce })) };
+    return { status: 200, ...(await provider.page({ txn, returnUrl: this.passReturnUrl(), nonce })) };
   }
 
-  /** 대행사가 보낸 결과. CI는 HMAC만 남긴다. 거래마다 한 번만 받는다. */
+  private passReturnUrl(): string {
+    return `${this.d.publicOrigin}/v1/pass/return`;
+  }
+
+  /** 창이 보낸 폼. 창 키와 열린 거래를 확인한 뒤에만 대행사에 넘긴다(그 전에는 문자도 보내지 않는다). CI는 HMAC만 남기고, 끝난 거래는 바꾸지 않는다. */
   async passReturn(form: Record<string, string>, nonce: string, windowKey: string): Promise<{ status: number; html: string; csp: string }> {
     const { provider, ciKey } = this.passOrFail();
-    const r = await provider.result(form);
+    const done = (status: number, state: 'done' | 'failed' | 'expired') => ({ status, html: passDonePage(state, nonce), csp: passPageCsp(nonce) });
+    const txn = form.txn ?? '';
+    if (!isPassTxn(txn)) {
+      this.d.onEvent?.('account.pass_result_rejected');
+      return done(400, 'failed');
+    }
+    if (!this.passWindowOk(txn, windowKey)) {
+      this.d.onEvent?.('account.pass_window_mismatch');
+      return done(403, 'failed');
+    }
+    const open = async () => {
+      const row = await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]);
+      return !row || Number(row.expires_at) <= this.now() ? 'expired' : row.verified_at !== null ? 'done' : 'open';
+    };
+    const state = await open();
+    if (state !== 'open') return done(state === 'done' ? 200 : 404, state);
+    const r = await provider.result(form, { txn, returnUrl: this.passReturnUrl(), nonce });
     if (!r) {
       this.d.onEvent?.('account.pass_result_rejected');
-      return { status: 400, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
+      return done(400, 'failed');
     }
-    if (!this.passWindowOk(r.txn, windowKey)) {
-      this.d.onEvent?.('account.pass_window_mismatch');
-      return { status: 403, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
-    }
-    const ci = hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci);
+    if ('html' in r) return { status: 200, ...r };
     const now = this.now();
-    const n = await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [ci, now, r.txn]);
-    if (n) this.d.onEvent?.('account.pass_verified');
-    else if (!(await this.db.one('SELECT txn FROM pass_checks WHERE txn = $1 AND ci_hmac = $2 AND expires_at > $3', [r.txn, ci, now]))) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
-    return { status: 200, html: passDonePage('done', nonce), csp: passPageCsp(nonce) };
+    if (await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), now, txn])) {
+      this.d.onEvent?.('account.pass_verified');
+      return done(200, 'done');
+    }
+    const after = await open();
+    return done(after === 'done' ? 200 : 404, after === 'done' ? 'done' : 'expired');
   }
 
   /**
@@ -233,7 +263,7 @@ export class AccountService {
       }
       if (!row.ci_hmac) return 'pending' as const;
       await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
-      const ci = provider.mode === 'mock' ? await mockPassIdentity(q, ciKey, row.ci_hmac, row.tag_hash) : row.ci_hmac;
+      const ci = provider.mode === 'mock' ? await mockPassIdentity(q, ciKey, row.ci_hmac, row.tag_hash) : provider.mode === 'sms' ? await phoneIdentity(q, row.ci_hmac, row.tag_hash, () => this.d.onEvent?.('account.pass_phone_linked')) : row.ci_hmac;
       if (!ci) return 'unbound' as const;
       const id = randomUUID();
       const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, ci])) === 1;
