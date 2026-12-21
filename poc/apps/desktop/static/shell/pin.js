@@ -46,7 +46,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.isComposing) window.close();
 });
 
-const LEFT_TEXT = (n) => (n > 0 ? `PIN이 맞지 않아요. ${n}번 더 틀리면 PASS로 확인해야 해요` : 'PIN이 맞지 않아요');
+const LEFT_TEXT = (n) => (n > 0 ? `PIN이 맞지 않아요. ${n}번 더 틀리면 문자로 확인해야 해요` : 'PIN이 맞지 않아요');
 
 async function full(pin) {
   if (mode === 'enter') {

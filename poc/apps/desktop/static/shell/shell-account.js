@@ -68,7 +68,7 @@ export function loginScreen(ctx) {
     side = lockedArt();
   } else {
     screen = 'pass';
-    body = [(ctx.gate ? head('서비스 이용을 위해', '본인확인을 부탁드려요', null, { 'data-login-gate': '' }) : head('휴대폰으로', '본인 확인을 해요')), errNote(ctx.error), ctx.gate ? h('div', { class: 'onb-links' }, ...[['terms', '이용약관'], ['privacy', '개인정보 처리방침']].map(([doc, label]) => btn(label, () => ctx.legal?.(doc), 'sx-btn-quiet', { 'data-legal': doc }))) : null, cta(primary(ctx.gate ? '동의하고 본인 확인' : 'PASS로 확인', () => !busy && ctx.pass(), 'account-pass', busy))];
+    body = [(ctx.gate ? head('서비스 이용을 위해', '본인확인을 부탁드려요', null, { 'data-login-gate': '' }) : head('휴대폰으로', '본인 확인을 해요')), errNote(ctx.error), ctx.gate ? h('div', { class: 'onb-links' }, ...[['terms', '이용약관'], ['privacy', '개인정보 처리방침']].map(([doc, label]) => btn(label, () => ctx.legal?.(doc), 'sx-btn-quiet', { 'data-legal': doc }))) : null, cta(primary(ctx.gate ? '동의하고 본인 확인' : '문자로 확인', () => !busy && ctx.pass(), 'account-pass', busy))];
     side = art('휴대폰에서 본인 확인을 마치면 가입이 이어져요', passArt(['택스오프 가입', '김*장']));
   }
   const still = lastScreen === screen;
