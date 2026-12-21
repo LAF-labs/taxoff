@@ -202,6 +202,8 @@ export interface AgentChatPorts {
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
   depositMatch?(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null>;
+  /** 이 PC에 PIN이 있어 바꿀 수 있는지 */
+  canChangePin?(): boolean;
   bank?(bank: WebBank | null): Promise<BankStart>;
   today(): string;
   onProgress(phase: AgentPhase): void;
@@ -246,7 +248,9 @@ type ChatCardShow =
   | { type: 'report'; name: string; month: string; pages: number | null }
   | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null }
   | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null }
-  | ({ type: 'deposit'; name: string } & DepositMatch);
+  | ({ type: 'deposit'; name: string } & DepositMatch)
+  | { type: 'pin' }
+  | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
@@ -785,6 +789,15 @@ export class AgentChat {
           if ('receivedOn' in m) return { ...row(cp.name, m.receivedOn), status: 'deposit_paid' };
           s.chatCards.push({ type: 'deposit', name: cp.name, ...m });
           return { ...row(cp.name), status: 'deposit_card' };
+        }
+        if (call.kind === 'pin_change') {
+          if (!this.ports.canChangePin?.()) return out('not_set_up');
+          s.chatCards.push({ type: 'pin' });
+          return out('pin_card');
+        }
+        if (call.kind === 'feedback') {
+          s.chatCards.push({ type: 'feedback', note: call.note ?? '' });
+          return out('feedback_card');
         }
         if (call.kind === 'report_pdf') {
           if (!this.ports.reportPdf) return out('not_set_up');

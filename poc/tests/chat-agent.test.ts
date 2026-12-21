@@ -108,6 +108,8 @@ class FakePc {
         if (c.kind === 'counterparty_add') return c.counterpartyId ? { ref: ref('r'), status: 'cp_exists', fields: null, needs: null } : c.bizNo ? { ref: ref('r'), status: 'cp_add_card', fields: null, needs: null } : { ref: null, status: 'cp_biz_no_needed', fields: null, needs: null };
         if (c.kind === 'email' || c.kind === 'my_email') return { ref: ref('r'), status: 'email_card', fields: null, needs: null };
         if (c.kind === 'deposit_match') return { ref: ref('r'), status: c.counterpartyId === cpId['B상사'] ? 'deposit_none' : 'deposit_card', fields: null, needs: null };
+        if (c.kind === 'pin_change') return { ref: null, status: 'pin_card', fields: null, needs: null };
+        if (c.kind === 'feedback') return { ref: null, status: 'feedback_card', fields: null, needs: null };
         if (c.doc === '주민등록등본') return { ref: null, status: 'no_document', fields: null, needs: null };
         return { ref: ref('r'), status: c.kind === 'report_pdf' ? 'report_card' : c.kind === 'document' ? 'doc_card' : 'doc_delete_card', fields: null, needs: null };
       case 'invoice_again':
@@ -832,16 +834,16 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
   it('card: 카드가 뜨면 앱 문장으로 닫고 모델을 다시 부르지 않는다. 없는 서류는 모델이 답한다. 표에 없는 kind나 범위 밖 달은 chat.bad_response', async () => {
     const a = agent();
     const before = responds().length;
-    script(() => [...fc('card', { kind: 'document', doc: ' 납세증명서 ', month_offset: null, counterparty: null, biz_no: null, email: null }), ...fc('card', { kind: 'report_pdf', doc: null, month_offset: -1, counterparty: null, biz_no: null, email: null })]);
+    script(() => [...fc('card', { kind: 'document', doc: ' 납세증명서 ', month_offset: null, counterparty: null, biz_no: null, email: null, note: null }), ...fc('card', { kind: 'report_pdf', doc: null, month_offset: -1, counterparty: null, biz_no: null, email: null, note: null })]);
     const shown = await say(a, new FakePc(), '납세증명서 보여 주고 지난달 리포트 PDF로 줘');
     assert.equal(shown.reply.text, '{r1.first.counterparty} {r2.first.counterparty} PDF');
     assert.deepEqual(shown.calls.map(({ callId: _, ...c }) => c), [{ tool: 'card', kind: 'document', doc: '납세증명서', monthOffset: 0 }, { tool: 'card', kind: 'report_pdf', doc: null, monthOffset: -1 }]);
     assert.equal(responds().length - before, 1);
-    script(() => fc('card', { kind: 'document_delete', doc: '그 서류', month_offset: null, counterparty: null, biz_no: null, email: null }));
+    script(() => fc('card', { kind: 'document_delete', doc: '그 서류', month_offset: null, counterparty: null, biz_no: null, email: null, note: null }));
     assert.equal((await say(a, new FakePc(), '그 서류 지워 줘')).reply.text, '{r1.first.counterparty} 지울까요?');
-    script(() => fc('card', { kind: 'document', doc: '주민등록등본', month_offset: null, counterparty: null, biz_no: null, email: null }), (b) => (assert.deepEqual(outputs(b).map((o) => [o.status, Boolean(o.hint)]), [['no_document', true]]), reply({ text: '문서함에 등본이 없어요.' })));
+    script(() => fc('card', { kind: 'document', doc: '주민등록등본', month_offset: null, counterparty: null, biz_no: null, email: null, note: null }), (b) => (assert.deepEqual(outputs(b).map((o) => [o.status, Boolean(o.hint)]), [['no_document', true]]), reply({ text: '문서함에 등본이 없어요.' })));
     assert.equal((await say(a, new FakePc(), '등본 어디 있어')).reply.text, '문서함에 등본이 없어요.');
-    for (const args of [{ kind: 'folder', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null }, { kind: 'report_pdf', doc: null, month_offset: 1, counterparty: null, biz_no: null, email: null }, { kind: 'report_pdf', doc: null, month_offset: -1.5, counterparty: null, biz_no: null, email: null }]) {
+    for (const args of [{ kind: 'folder', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null }, { kind: 'report_pdf', doc: null, month_offset: 1, counterparty: null, biz_no: null, email: null, note: null }, { kind: 'report_pdf', doc: null, month_offset: -1.5, counterparty: null, biz_no: null, email: null, note: null }]) {
       script(() => fc('card', args));
       await code(agent().step({ start: { text: '리포트 줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
     }
@@ -852,7 +854,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     const nb = syntheticBizNo(90);
     const dash = (b: string) => `${b.slice(0, 3)}-${b.slice(3, 5)}-${b.slice(5)}`;
     const nameOf = (b: Item) => toks(nowLine(b), 'NAME')[0] ?? '에이원상사';
-    const add = (o: object) => fc('card', { kind: 'counterparty_add', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, ...o });
+    const add = (o: object) => fc('card', { kind: 'counterparty_add', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null, ...o });
     const calls = (r: Awaited<ReturnType<typeof say>>) => r.calls.map(({ callId: _, ...c }) => c);
     script((b) => add({ counterparty: nameOf(b) }));
     const first = await say(a, new FakePc(), '에이원상사 거래처로 넣어 주게');
@@ -873,7 +875,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
 
   it('card email: 말한 새 주소 토큰은 실제 주소로, 말하지 않았으면 null로 넘기고, 거래처 없는 email과 토큰이 아닌 주소는 넘기지 않는다', async () => {
     const a = agent();
-    const card = (o: object) => fc('card', { kind: 'email', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, ...o });
+    const card = (o: object) => fc('card', { kind: 'email', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null, ...o });
     const calls = (r: Awaited<ReturnType<typeof say>>) => r.calls.map(({ callId: _, ...c }) => c);
     script((b) => card({ counterparty: toks(nowLine(b), 'NAME')[0], email: toks(nowLine(b), 'EMAIL')[0] }));
     const first = await say(a, new FakePc(), 'A상사 메일 주소 new.tax@asangsa.example 으로 바꿔 주게');
@@ -890,7 +892,7 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
 
   it('card deposit_match: 말한 거래처로 넘기고, 앱이 쓴 글로 닫으며, 거래처를 말하지 않으면 되묻는다', async () => {
     const a = agent();
-    const card = (o: object) => fc('card', { kind: 'deposit_match', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, ...o });
+    const card = (o: object) => fc('card', { kind: 'deposit_match', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null, ...o });
     script((b) => card({ counterparty: toks(nowLine(b), 'NAME')[0] }));
     const first = await say(a, new FakePc(), 'A상사 돈 들어왔어');
     assert.deepEqual([first.calls.map(({ callId: _, ...c }) => c), first.reply.text], [[{ tool: 'card', kind: 'deposit_match', counterpartyId: cpId['A상사'] }], '{r1.first.counterparty} 받을 돈']);
@@ -898,6 +900,22 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.equal((await say(a, new FakePc(), 'B상사 현금으로 받았어')).reply.text, '{r1.first.counterparty} 받을 돈은 없어요.');
     script(() => card({}), (b) => (assert.equal(outputs(b).at(-1)!.status, 'unknown_counterparty'), reply({ kind: 'ask', text: '어느 거래처예요?', ask: 'counterparty' })));
     assert.deepEqual((await say(a, new FakePc(), '돈 들어왔어')).calls, []);
+  });
+
+  it('card pin_change·feedback: 카드로 넘기고 앱이 쓴 글로 닫으며, 의견은 말한 이름을 되살리고 말하지 않은 토큰이나 슬롯은 받지 않는다', async () => {
+    const card = (o: object) => fc('card', { kind: 'pin_change', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null, ...o });
+    script(() => card({}));
+    const pin = await say(agent(), new FakePc(), 'PIN 바꿔 줘');
+    assert.deepEqual([pin.calls.map(({ callId: _, ...c }) => c), pin.reply.text], [[{ tool: 'card', kind: 'pin_change' }], 'PIN 바꾸기']);
+    script((b) => card({ kind: 'feedback', note: `${toks(nowLine(b), 'NAME')[0]} 발급이 10분째 멈춰 있어요.` }));
+    const fb = await say(agent(), new FakePc(), 'A상사 발급이 안 끝나, 만든 사람한테 전해 줘');
+    assert.deepEqual([fb.calls.map(({ callId: _, ...c }) => c), fb.reply.text], [[{ tool: 'card', kind: 'feedback', note: 'A상사 발급이 10분째 멈춰 있어요.' }], '의견 보내기']);
+    script(() => card({ kind: 'feedback', note: null }));
+    assert.deepEqual((await say(agent(), new FakePc(), '의견 보낼래')).calls.map(({ callId: _, ...c }) => c), [{ tool: 'card', kind: 'feedback', note: null }]);
+    for (const note of ['[NAME_9] 발급이 멈췄어요.', '{r1.first.counterparty} 건이 멈췄어요.']) {
+      script(() => card({ kind: 'feedback', note }));
+      await code(agent().step({ start: { text: '이거 안 돼, 알려 줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+    }
   });
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {

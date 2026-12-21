@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { cpAddCard, depositCard, emailCard, fileCard } from './shell-chat-cards.js';
+import { cpAddCard, depositCard, emailCard, feedbackCard, fileCard, pinCard, pinChanged } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
@@ -12,7 +12,7 @@ import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
 import { SCREEN_TARGET } from './shell-screens.js';
-import { createFeedback } from './shell-feedback.js';
+import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
@@ -1492,11 +1492,13 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit');
+  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit' || x.type === 'pin' || x.type === 'feedback');
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, chatCards.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
   for (const x of chatCards) {
     if (x.type === 'cp_add') box.append(cpAddCard(x, { call, toast, errOf: (e) => human(e, CP_ERR), onAdded: (res) => void (state.cps = res.counterparties) }));
     else if (x.type === 'deposit') box.append(depositCard(x, { call, toast, errOf: (e) => human(e, BANK_ERR) }));
+    else if (x.type === 'pin') box.append(pinCard({ startChange: () => lockCall('lock.pinChange') }));
+    else if (x.type === 'feedback') box.append(feedbackCard(x, { call, toast, sentText: (r) => FEEDBACK_DONE[r] ?? FEEDBACK_DONE.failed }));
     else if (x.type === 'email') box.append(emailCard(x, { call, toast, errOf: (e) => human(e, x.target === 'cp' ? CP_ERR : BIZ_EDIT_ERR), onSaved: (res) => (x.target === 'cp' ? void (state.cps = res.counterparties) : savedProfile(res)) }));
     else box.append(fileCard(x, { call, toast, errOf: docErr, onDeleted: () => void loadDocs() }));
   }
@@ -3791,7 +3793,7 @@ window.sax.onEvent((ev) => {
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     return renderModal();
   }
-  if (ev.type === 'pin-changed') return toast('PIN을 바꿨어요');
+  if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요'));
   if (ev.type === 'account') {
     setAccount(ev.account);
     if (state.view === 'settings' || loginGate()) render();

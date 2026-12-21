@@ -1,7 +1,7 @@
 import { checkFields, emailInput, field, keys } from './fields.js';
 import { btn, dayText, fmtBiz, h, icon, won } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', cancel: '취소했어요' };
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
 const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘게요.';
 
@@ -165,5 +165,57 @@ export function depositCard(p, { call, toast, errOf }) {
   const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'deposit-no' });
   c.card.replaceChildren(c.head(), h('div', { class: 'sx-cc-picks', role: 'radiogroup', 'aria-label': `${p.name} 받을 돈` }, ...rows.map((r) => r.row)), c.actions(yes, no));
   paint();
+  return c.card;
+}
+
+const pinWaits = new Set();
+/** PIN을 바꿨다는 알림이 오면 [바꾸기]를 누른 PIN 카드를 바꿨어요로 닫는다. 닫은 카드가 있으면 true */
+export function pinChanged() {
+  const had = pinWaits.size > 0;
+  for (const done of pinWaits) done();
+  pinWaits.clear();
+  return had;
+}
+
+/** PIN 바꾸기: [바꾸기]는 설정의 PIN 바꾸기와 같은 금고 창을 띄운다 */
+export function pinCard({ startChange }) {
+  const c = chatCard('pin', { iconName: 'lock', title: 'PIN 바꾸기', sub: null });
+  const change = btn('바꾸기', null, 'sx-btn-primary', { 'data-act': 'pin-card-change' });
+  const done = () => c.card.isConnected && c.done('change');
+  change.onclick = async () => {
+    change.disabled = true;
+    pinWaits.add(done);
+    if (!(await startChange())) pinWaits.delete(done);
+    change.disabled = false;
+  };
+  const hd = c.head();
+  hd.append(change);
+  c.card.replaceChildren(hd);
+  return c.card;
+}
+
+/** 의견 보내기: 앱이 적어 둔 말을 고쳐 보낸다. 화면은 켰을 때만 이 창을 찍어 같이 보낸다 */
+export function feedbackCard(p, { call, toast, sentText }) {
+  const c = chatCard('feedback', { iconName: 'chat', title: '의견 보내기', sub: null });
+  const note = h('textarea', { class: 'sx-cc-note', maxlength: '2000', rows: '3', 'aria-label': '의견', placeholder: '불편한 점이나 바라는 점을 적어 주세요', 'data-cc-note': '' });
+  note.value = p.note;
+  let shot = false;
+  const sw = h('button', { type: 'button', class: 'sx-switch', role: 'switch', 'aria-checked': 'false', 'aria-label': '화면 함께 보내기', 'data-act': 'feedback-shot' });
+  sw.onclick = () => sw.setAttribute('aria-checked', String((shot = !shot)));
+  const send = btn('보내기', null, 'sx-btn-primary', { 'data-act': 'feedback-card-send' });
+  send.onclick = c.run(
+    async () => {
+      const text = note.value.trim();
+      if (!text) return note.focus();
+      if (shot) await call('feedback.capture');
+      const r = await call('feedback.send', { note: text, shot, logs: true });
+      if (r.result === 'sent') c.done('sent');
+      else toast(sentText(r.result));
+    },
+    toast,
+    () => sentText('failed'),
+  );
+  const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'feedback-card-no' });
+  c.card.replaceChildren(c.head(), note, h('div', { class: 'sx-cc-row is-switch' }, h('span', {}, '화면 함께 보내기'), sw), c.actions(send, no));
   return c.card;
 }
