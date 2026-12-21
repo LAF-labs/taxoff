@@ -25,7 +25,7 @@ import type { AgainDraft } from '../apps/desktop/src/board.ts';
 
 const BOOK: AgentCounterparty[] = [
   { id: 'cpA', name: 'A상사', item: '컨설팅' },
-  { id: 'cpB', name: 'B상사', item: null },
+  { id: 'cpB', name: 'B상사', item: null, bizNo: '100-71-27105' },
   { id: 'cpC', name: 'C테크', item: '유지보수' },
 ];
 const ISSUED: IssuedRow[] = [
@@ -34,7 +34,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -127,6 +127,7 @@ let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
+let bizOf: Record<string, Awaited<ReturnType<NonNullable<AgentChatPorts['bizStatus']>>>>;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -158,6 +159,7 @@ function chat(): AgentChat {
       { id: 'doc-4', name: '임대차계약서', code: null, issuedOn: null, printable: false },
     ],
     reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
+    bizStatus: async (bizNo) => (local.push(['bizStatus', bizNo]), bizOf[bizNo] ?? null),
     setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
@@ -191,6 +193,7 @@ beforeEach(() => {
   againOf = {};
   bizNow = {};
   reportFile = null;
+  bizOf = {};
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -462,6 +465,25 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     reportFile = { name: '택스오프 리포트 2026년 10월.pdf', pages: 3 };
     assert.deepEqual(await run({ kind: 'report_pdf', doc: null, monthOffset: -1 }), ['report_card', '10월 리포트', [{ type: 'report', month: '2026-10', name: '택스오프 리포트 2026년 10월.pdf', pages: 3 }]]);
     assert.deepEqual(local, [['reportPdf', '2026-10'], ['reportPdf', '2026-10']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('card counterparty_add: 장부에 있는 곳은 있다고, 번호나 상호가 빠지면 묻고, 국세청에 없는 번호는 카드 없이, 새 곳은 국세청 상태와 함께 카드로 싣는다', async () => {
+    const a = chat();
+    const run = async (call: Pick<Extract<DomainCall, { tool: 'card'; kind: 'counterparty_add' }>, 'counterpartyId' | 'name' | 'bizNo'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '거래처 추가해 줘', () => tools({ tool: 'card', kind: 'counterparty_add', ...call }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    bizOf = { '1234567891': { state: 'unregistered', closedOn: null }, '2208162517': { state: 'closed', closedOn: '2025-03-31' } };
+    assert.deepEqual(await run({ counterpartyId: 'cpA', name: null, bizNo: null }), ['cp_exists', 'A상사', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '1007127105' }), ['cp_exists', 'B상사', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: null }), ['cp_biz_no_needed', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: null, bizNo: '2208162517' }), ['cp_name_needed', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '1234567891' }), ['cp_add_unregistered', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '2208162517' }), ['cp_add_card', '새상회', [{ type: 'cp_add', name: '새상회', bizNo: '2208162517', state: 'closed', closedOn: '2025-03-31' }]]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '바람상회', bizNo: '1018600383' }), ['cp_add_card', '바람상회', [{ type: 'cp_add', name: '바람상회', bizNo: '1018600383', state: null, closedOn: null }]]);
+    assert.deepEqual(local, [['bizStatus', '1234567891'], ['bizStatus', '2208162517'], ['bizStatus', '1018600383']]);
     assert.deepEqual(strays, []);
   });
 });

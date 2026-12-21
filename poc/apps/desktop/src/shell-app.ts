@@ -1751,6 +1751,26 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await refresh();
     },
     documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ id: d.id, name: d.name, code: d.code ?? null, issuedOn: d.issuedOn, printable: !d.ext || PRINTABLE.has(d.ext.toLowerCase()) })),
+    bizStatus: async (bizNo) => {
+      try {
+        const r = (await host.rpc('bizverify.statusMany', { bizNos: [bizNo] })) as { statuses?: Array<{ bizNo?: unknown; statusCode?: unknown; closedAt?: unknown }>; code?: string | null };
+        const x = r.statuses?.find((v) => v.bizNo === bizNo);
+        if (!x) {
+          log.event('chat.biz_status_missing', { code: String(r.code ?? 'none').slice(0, 40) });
+          return null;
+        }
+        const state = ({ '01': 'active', '02': 'paused', '03': 'closed', '': 'unregistered' } as const)[String(x.statusCode) as '01' | '02' | '03' | ''];
+        if (!state) {
+          log.event('chat.biz_status_missing', { code: 'status_code' });
+          return null;
+        }
+        const closed = /^(\d{4})(\d{2})(\d{2})$/.exec(String(x.closedAt ?? ''));
+        return { state, closedOn: closed ? `${closed[1]}-${closed[2]}-${closed[3]}` : null };
+      } catch (e) {
+        log.event('chat.biz_status_failed', { code: (e as Error).message.slice(0, 60) });
+        return null;
+      }
+    },
     reportPdf: async (month) => {
       try {
         const file = await makeReportPdf(month, 1);

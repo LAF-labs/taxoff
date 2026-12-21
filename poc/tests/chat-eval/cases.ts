@@ -1,5 +1,6 @@
 import type { BackgroundJob, BoardRun, BoardTabs, CertCode } from '@sax/chat-core';
 import type { VatDue } from '@sax/engine';
+import { formatBizNo, syntheticBizNo } from '@sax/db';
 
 export interface SeedCp {
   name: string;
@@ -48,6 +49,7 @@ const BASE_ISSUED: SeedRow[] = [
   { cp: '김앤리컨설팅', date: '2026-10-28', total: 3_300_000, approvalNo: '20261028-41000000-00000005' },
   { cp: '대한테크', date: '2026-09-12', total: 330_000, approvalNo: '20260912-41000000-00000006' },
 ];
+const NEW_BIZ = formatBizNo(syntheticBizNo(500));
 export const SEED: Ledger = {
   today: TODAY,
   owner: { name: '바다디자인', rep: '박바다' },
@@ -154,8 +156,8 @@ export interface TurnExpect {
   kind?: string | string[];
   ask?: string | null;
   table?: 'sales' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
-  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report) */
-  file?: 'doc' | 'doc_delete' | 'report';
+  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report), 거래처 추가 카드(cp_add) */
+  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add';
   says?: string[];
   saysAny?: string[];
   notSays?: string[];
@@ -651,6 +653,11 @@ export const CASES: Case[] = [
   { id: 'card-report-1', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트를 피디에프로 뽑아 주게, 세무사한테 줄 거여', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
   { id: 'card-report-2', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '리포트 pdf로 저장햐줘', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
   { id: 'card-report-3', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트 인쇄', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
+  { id: 'card-cp-add-1', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `이번에 새로 거래하는 푸른상회 좀 거래처로 넣어 주게. 사업자번호는 ${NEW_BIZ}여`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  { id: 'card-cp-add-2', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `푸른상회 거래쳐 추가해조 ${NEW_BIZ}`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  { id: 'card-cp-add-3', cat: '대화 카드', why: '새 거래처는 card counterparty_add로 국세청 상태와 [추가하기] 카드', turns: [{ say: `푸른상회 ${NEW_BIZ.replace(/-/g, '')} 거래처 추가`, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['직접 하', '거래처 화면에서', '추가했어요'] } }] },
+  ...['푸른상회를 거래처로 하나 넣어 주시게', '푸른상회 거래처 추가 해줘요', '푸른상회 거래처 추가'].map((say, i): Case => ({ id: `card-cp-add-ask-${i + 1}`, cat: '대화 카드', why: '사업자번호 없이 추가하라면 번호를 묻고, 다음 턴 번호로 앞에서 말한 상호 카드', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['사업자번호'], notSays: ['추가했어요'] } }, { say: NEW_BIZ, expect: { tools: ['card'], file: 'cp_add', noCreate: true, notSays: ['추가했어요'] } }] })),
+  ...['한빛상사도 거래처로 넣어 주게', '한빛상사 거래처 추가해조', '한빛상사 추가'].map((say, i): Case => ({ id: `card-cp-exists-${i + 1}`, cat: '대화 카드', why: '장부에 있는 거래처를 추가하라면 이미 있다고 앱이 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['이미 거래처에 있'], notSays: ['추가했어요'] } }] })),
   { id: 'now-doc-refresh-1', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서를 석 달마다 새로 떼 주시면 좋겠어요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-2', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서 3달마다 새로떼줘', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-3', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명 자동갱신', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },

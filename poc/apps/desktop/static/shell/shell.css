@@ -876,17 +876,23 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .wipe-row.is-keep .lb, .wipe-row.is-keep .st { font-weight: 600; color: var(--ink); }
 .wipe-sep { display: block; height: 1px; margin: 8px 0; background: var(--line); }
 
-.sx-file-card { box-sizing: border-box; width: 440px; max-width: 100%; padding: 16px; gap: 14px; border-radius: 18px; }
-.sx-file-hd { display: flex; align-items: center; gap: 12px; }
-.sx-file-ic { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--canvas); display: grid; place-items: center; color: var(--ink-2); }
-.sx-file-ic svg { width: 18px; height: 18px; }
-.sx-file-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.sx-file-title { font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
-.sx-file-sub { font-size: 13px; line-height: 18px; color: var(--ink-3); }
-.sx-file-done { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-3); white-space: nowrap; }
-.sx-file-done svg { width: 16px; height: 16px; stroke-width: 2.4; }
-.sx-file-acts { display: flex; justify-content: flex-end; gap: 8px; }
-.sx-file-acts .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
+.sx-chat-card { box-sizing: border-box; width: 440px; max-width: 100%; padding: 16px; gap: 14px; border-radius: 18px; }
+.sx-cc-hd { display: flex; align-items: center; gap: 12px; }
+.sx-cc-ic { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--canvas); display: grid; place-items: center; color: var(--ink-2); }
+.sx-cc-ic svg { width: 18px; height: 18px; }
+.sx-cc-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.sx-cc-title { font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.sx-cc-sub { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+.sx-cc-done { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-3); white-space: nowrap; }
+.sx-cc-done svg { width: 16px; height: 16px; stroke-width: 2.4; }
+.sx-cc-rows { display: grid; gap: 6px; padding: 0 2px; }
+.sx-cc-row { display: flex; justify-content: space-between; gap: 16px; font-size: 14px; line-height: 22px; }
+.sx-cc-row > :first-child { color: var(--ink-3); }
+.sx-cc-row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.sx-cc-row .is-none { color: var(--ink-3); }
+.sx-cc-row .is-attention { color: var(--attention); }
+.sx-cc-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.sx-cc-acts .sx-btn { height: 40px; padding: 0 20px; font-size: 15px; }
 /* 대화 에이전트 결과 표(매출·발급 기록·받을 돈): 채움 면 위 줄 */
 .sx-agent-table { margin-top: 8px; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-tint); padding: 4px 4px 2px; }
 .sx-agent-table-title { padding: 8px 10px 6px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); }

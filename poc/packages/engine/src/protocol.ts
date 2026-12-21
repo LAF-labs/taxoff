@@ -21,7 +21,7 @@ export const COMMANDS = [
 ] as const;
 /**
  * main만 부르는 명령(렌더러에 열지 않는다). 새 명령은 렌더러에 열리는 것이 기본이므로 main 전용이면 여기에 더한다.
- * - bizverify.statusMany: 대량 발급 묶음의 거래처 휴폐업 조회와 처음 설정·설정의 내 사업자 확인. main만 부른다(렌더러가 아무 번호나 조회하지 못하게).
+ * - bizverify.statusMany: 대량 발급 묶음의 거래처 휴폐업 조회, 대화의 거래처 추가 카드, 처음 설정·설정의 내 사업자 확인. main만 부른다(렌더러가 아무 번호나 조회하지 못하게).
  * - profile.refreshTaxKind: 내 사업자의 과세 유형을 국세청에 물어 적는다. main이 켤 때와 사업자번호를 바꾼 뒤 한 번 부른다.
  * - bizcert.parse·document.import: main이 docparse 결과를 붙여 부른다(렌더러가 텍스트·바이트를 지어 보낼 수 없다).
  * - document.read: 보관함 파일의 이름과 내용(봉인을 푼 것). main이 기본 뷰어로 열거나 폰·꾸러미에 넣을 때만 쓴다.

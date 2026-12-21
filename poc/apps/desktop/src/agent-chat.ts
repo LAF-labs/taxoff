@@ -185,6 +185,8 @@ export interface AgentChatPorts {
   documents?(): Promise<Array<{ id: string; name: string; code: CertCode | null; issuedOn: string | null; printable: boolean }>>;
   /** 그달(YYYY-MM) 리포트 PDF를 만들어 다운로드에 두고 그 파일 이름과 쪽수를 준다. 못 만들면 null */
   reportPdf?(month: string): Promise<{ name: string; pages: number | null } | null>;
+  /** 장부에 없는 사업자번호의 국세청 상태와 폐업일(YYYY-MM-DD). 조회하지 못했으면 null */
+  bizStatus?(bizNo: string): Promise<{ state: Exclude<BizState, 'mismatch'>; closedOn: string | null } | null>;
   /** doc은 doc_refresh의 증명서 코드다 */
   setting?(key: SettingKey, value: SettingValue, doc?: CertCode): Promise<SettingResult | void>;
   reportSync?(): Promise<ReportSyncStart>;
@@ -221,8 +223,12 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type ChatFileCard = { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean } | { type: 'report'; name: string; month: string; pages: number | null };
-type AgentShow = { type: 'card'; runId: string } | ChatFileCard | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+/** 대화 안 카드(ADR-097 결정 11). cp_add의 state는 국세청 조회 값, 조회하지 못했으면 null */
+type ChatCardShow =
+  | { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean }
+  | { type: 'report'; name: string; month: string; pages: number | null }
+  | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null };
+type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; cause?: string }
@@ -271,7 +277,7 @@ interface Session {
   said?: string;
   g24: G24Doc[];
   screens: ScreenGo[];
-  files: ChatFileCard[];
+  chatCards: ChatCardShow[];
 }
 
 const docNamed = (doc: string | null) => {
@@ -442,7 +448,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], files: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [] };
     return this.session;
   }
 
@@ -718,12 +724,25 @@ export class AgentChat {
         this.ports.lockAfterTurn();
         return out('locking');
       case 'card': {
+        if (call.kind === 'counterparty_add') {
+          const row = (name: string) => this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: name, date: '', total: null }] });
+          const digits = (b: string | undefined) => (b ?? '').replace(/\D/g, '');
+          const have = call.counterpartyId ? cpOf(call.counterpartyId) : book.find((c) => call.bizNo !== null && digits(c.bizNo) === call.bizNo);
+          if (have) return { ...row(have.name), status: 'cp_exists' };
+          if (!call.bizNo) return out('cp_biz_no_needed');
+          if (!call.name) return out('cp_name_needed');
+          if (!this.ports.bizStatus) return out('not_set_up');
+          const st = await this.ports.bizStatus(call.bizNo);
+          if (st?.state === 'unregistered') return out('cp_add_unregistered');
+          s.chatCards.push({ type: 'cp_add', name: call.name, bizNo: call.bizNo, state: st?.state ?? null, closedOn: st?.closedOn ?? null });
+          return { ...row(call.name), status: 'cp_add_card' };
+        }
         if (call.kind === 'report_pdf') {
           if (!this.ports.reportPdf) return out('not_set_up');
           const month = monthOf(this.ports.today(), call.monthOffset);
           const pdf = await this.ports.reportPdf(month);
           if (!pdf) return out('report_failed');
-          s.files.push({ type: 'report', month, ...pdf });
+          s.chatCards.push({ type: 'report', month, ...pdf });
           return { ...this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: `${Number(month.slice(5))}월 리포트`, date: '', total: null }] }), status: 'report_card' };
         }
         if (call.kind === 'document_delete' && call.doc?.includes('계산서')) return out('invoice_not_deletable');
@@ -731,7 +750,7 @@ export class AgentChat {
         const doc = (await this.ports.documents()).filter(docNamed(call.doc)).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? ''))[0];
         if (!doc) return out('no_document');
         const confirm = call.kind === 'document_delete';
-        s.files.push({ type: 'doc', id: doc.id, name: doc.name, issuedOn: doc.issuedOn, print: doc.printable, confirm });
+        s.chatCards.push({ type: 'doc', id: doc.id, name: doc.name, issuedOn: doc.issuedOn, print: doc.printable, confirm });
         return { ...this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: doc.name, date: doc.issuedOn ?? '', total: null }] }), status: confirm ? 'doc_delete_card' : 'doc_card' };
       }
       case 'expected_date_set': {
@@ -968,7 +987,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.files.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })));
+    show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;

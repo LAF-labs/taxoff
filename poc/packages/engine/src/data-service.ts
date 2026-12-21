@@ -208,7 +208,7 @@ export class DataService {
       case 'bizverify.statusMany': {
         if (!Array.isArray(p.bizNos) || p.bizNos.length > 5000 || !p.bizNos.every((b) => typeof b === 'string')) throw new DataError('bad_request');
         const r = await this.verifier.statusMany(p.bizNos as string[]);
-        return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxKind: x.taxKind })), code: r.code };
+        return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxKind: x.taxKind, closedAt: x.closedAt })), code: r.code };
       }
       case 'document.import':
         return this.documents.import(p.bytes, p.extract, { ocr: p.ocr, final: p.final === true });

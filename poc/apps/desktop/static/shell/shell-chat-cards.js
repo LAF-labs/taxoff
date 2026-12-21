@@ -1,22 +1,20 @@
-import { btn, dayText, h, icon } from './shell-views.js';
+import { btn, dayText, fmtBiz, h, icon } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', cancel: '취소했어요' };
+const CP_STATE = { active: '계속사업자', paused: '휴업' };
+const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘게요.';
 
-export function fileCard(f, { call, toast, errOf, onDeleted }) {
-  const doc = f.type === 'doc';
-  const card = h('div', { class: 'sx-card sx-file-card', 'data-file-card': f.type });
-  const title = doc ? f.name : `${Number(f.month.slice(5))}월 리포트`;
-  const sub = doc ? (dayText(f.issuedOn) ? `${dayText(f.issuedOn)} 발급` : null) : f.pages ? `PDF ${f.pages}쪽` : 'PDF';
-  const target = doc ? { doc: f.id } : { report: f.name };
-  const head = (iconName, text, done) =>
+function chatCard(kind, { iconName, title, sub }) {
+  const card = h('div', { class: 'sx-card sx-chat-card', 'data-chat-card': kind });
+  const head = (text, done, ic = iconName) =>
     h(
       'div',
-      { class: 'sx-file-hd' },
-      h('span', { class: 'sx-file-ic' }, icon(iconName)),
-      h('span', { class: 'sx-file-t' }, h('span', { class: 'sx-file-title' }, text), sub ? h('span', { class: 'sx-file-sub' }, sub) : null),
-      done ? h('span', { class: 'sx-file-done', role: 'status', 'data-file-done': done }, icon('check'), DONE_TEXT[done]) : null,
+      { class: 'sx-cc-hd' },
+      h('span', { class: 'sx-cc-ic' }, icon(ic)),
+      h('span', { class: 'sx-cc-t' }, h('span', { class: 'sx-cc-title' }, text ?? title), sub ? h('span', { class: 'sx-cc-sub' }, sub) : null),
+      done ? h('span', { class: 'sx-cc-done', role: 'status', 'data-card-done': done }, icon('check'), DONE_TEXT[done]) : null,
     );
-  const run = (el, work) => async () => {
+  const run = (work, toast, errOf) => async () => {
     const all = [...card.querySelectorAll('button')];
     for (const b of all) b.disabled = true;
     try {
@@ -24,38 +22,68 @@ export function fileCard(f, { call, toast, errOf, onDeleted }) {
     } catch (e) {
       toast(errOf(e));
     } finally {
-      if (el.isConnected) for (const b of all) b.disabled = false;
+      if (card.isConnected) for (const b of all) b.disabled = false;
     }
   };
+  const actions = (...buttons) => h('div', { class: 'sx-cc-acts' }, ...buttons);
+  const done = (state, ic) => card.replaceChildren(head(null, state, ic));
+  return { card, head, run, actions, done };
+}
+
+export function fileCard(f, { call, toast, errOf, onDeleted }) {
+  const doc = f.type === 'doc';
+  const title = doc ? f.name : `${Number(f.month.slice(5))}월 리포트`;
+  const sub = doc ? (dayText(f.issuedOn) ? `${dayText(f.issuedOn)} 발급` : null) : f.pages ? `PDF ${f.pages}쪽` : 'PDF';
+  const c = chatCard(f.type, { iconName: doc ? 'doc' : 'report', title, sub });
+  const target = doc ? { doc: f.id } : { report: f.name };
+  const act = (work) => c.run(work, toast, errOf);
   const fileAct = (how) => async () => {
     const r = await call('chat.file', { how, ...target });
-    if (how !== 'open' && r?.done) show(how);
+    if (how !== 'open' && r?.done) c.done(how);
   };
-  const actions = (...buttons) => h('div', { class: 'sx-file-acts' }, ...buttons);
-  function show(state) {
-    if (state === 'confirm') {
-      const yes = btn('지우기', null, 'sx-btn-primary', { 'data-act': 'file-delete-yes' });
-      yes.onclick = run(yes, async () => {
-        await call('docs.delete', { id: f.id });
-        show('delete');
-        onDeleted();
-      });
-      card.replaceChildren(head('trash', `${title} 지울까요?`), actions(yes, btn('취소', () => show('actions'), 'sx-btn-quiet', { 'data-act': 'file-delete-no' })));
-      return;
-    }
-    if (state !== 'actions') {
-      card.replaceChildren(head(state === 'delete' ? 'trash' : doc ? 'doc' : 'report', title, state));
-      return;
-    }
+  function confirm() {
+    const yes = btn('지우기', null, 'sx-btn-primary', { 'data-act': 'file-delete-yes' });
+    yes.onclick = act(async () => {
+      await call('docs.delete', { id: f.id });
+      c.done('delete', 'trash');
+      onDeleted();
+    });
+    c.card.replaceChildren(c.head(`${title} 지울까요?`, null, 'trash'), c.actions(yes, btn('취소', actions, 'sx-btn-quiet', { 'data-act': 'file-delete-no' })));
+  }
+  function actions() {
     const open = btn('열기', null, 'sx-btn-primary', { 'data-act': 'file-open' });
     const save = btn('저장', null, '', { 'data-act': 'file-save' });
     const print = doc && !f.print ? null : btn('인쇄', null, '', { 'data-act': 'file-print' });
-    const del = doc ? btn('지우기', () => show('confirm'), 'sx-btn-quiet', { 'data-act': 'file-delete' }) : null;
-    open.onclick = run(open, fileAct('open'));
-    save.onclick = run(save, fileAct('save'));
-    if (print) print.onclick = run(print, fileAct('print'));
-    card.replaceChildren(head(doc ? 'doc' : 'report', title), actions(open, save, print, del));
+    const del = doc ? btn('지우기', confirm, 'sx-btn-quiet', { 'data-act': 'file-delete' }) : null;
+    open.onclick = act(fileAct('open'));
+    save.onclick = act(fileAct('save'));
+    if (print) print.onclick = act(fileAct('print'));
+    c.card.replaceChildren(c.head(), c.actions(open, save, print, del));
   }
-  show(doc && f.confirm ? 'confirm' : 'actions');
-  return card;
+  if (doc && f.confirm) confirm();
+  else actions();
+  return c.card;
+}
+
+export function cpAddCard(p, { call, toast, errOf, onAdded }) {
+  const c = chatCard('cp_add', { iconName: 'building', title: p.name, sub: fmtBiz(p.bizNo) });
+  const off = p.state === 'paused' || p.state === 'closed';
+  const closed = p.closedOn ? `${Number(p.closedOn.slice(0, 4))}년 ${Number(p.closedOn.slice(5, 7))}월` : '';
+  const stateText = p.state === null ? '확인 못 함' : p.state === 'closed' ? `폐업 ${closed}`.trim() : CP_STATE[p.state];
+  const row = (label, value, cls) => h('div', { class: 'sx-cc-row' }, h('span', {}, label), h('span', cls ? { class: cls } : {}, value));
+  const rows = h('div', { class: 'sx-cc-rows' }, row('상태', stateText, off ? 'is-attention' : p.state === null ? 'is-none' : null), off ? null : row('받는 이메일', '없음', 'is-none'));
+  const add = btn(off ? '그래도 추가' : '추가하기', null, off ? '' : 'sx-btn-primary', { 'data-act': 'cp-add-yes' });
+  add.onclick = c.run(
+    async () => {
+      const r = await call('counterparty.save', { id: null, name: p.name, bizNo: p.bizNo, rep: '', phone: '', email: '', item: '', certHold: null });
+      c.done('add');
+      c.card.after(h('p', { 'data-cp-next': '' }, CP_NEXT));
+      onAdded(r);
+    },
+    toast,
+    errOf,
+  );
+  const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'cp-add-no' });
+  c.card.replaceChildren(c.head(), rows, c.actions(add, no));
+  return c.card;
 }
