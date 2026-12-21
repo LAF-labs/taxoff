@@ -3,7 +3,8 @@ import { KEYPAD_READ_MAX_WORDS } from '../protocol.ts';
 /**
  * 은행 화면 키패드(TransKey 등). 비밀번호 칸이 읽기 전용이고 화면 키패드의 단추만 글자를 받는다.
  * 키패드 단추는 접근성 이름(aria-label)으로 글자를 밝힌다(2026-12-21 실화면. 신한 TransKey: "1", "q", "빈칸", "왼쪽 쉬프트", "세미콜론".
- * 우리 기업 nProtect: "소문자 q", "대문자 Q", "공백", "특수문자"·"소문자" 판 바꾸기, "느낌표"처럼 이름 붙은 기호, "확인").
+ * 우리 기업 nProtect: "소문자 q", "대문자 Q", "공백", "특수문자"·"소문자" 판 바꾸기, "느낌표"처럼 이름 붙은 기호, "확인".
+ * nProtect 키패드 id는 칸 id 또는 name을 따른다: 로그인 비밀번호 #loginUserPwd(name userPwd)는 nppfs-keypad-userPwd).
  * 단추 자리는 접속마다 섞이므로 매번 이름으로 찾는다.
  */
 export const KEY_NAMES: Readonly<Record<string, string>> = {
@@ -60,7 +61,7 @@ export interface KeypadKey {
 export const KEYPAD_KEYS_FN = `function () {
   const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const doc = this.ownerDocument;
-  const own = this.id ? doc.getElementById(this.id + '_layout') || doc.getElementById('nppfs-keypad-' + this.id) : null;
+  const own = (this.id && (doc.getElementById(this.id + '_layout') || doc.getElementById('nppfs-keypad-' + this.id))) || (this.name && doc.getElementById('nppfs-keypad-' + this.name)) || null;
   const roots = own && visible(own) ? [own] : [...doc.querySelectorAll('div')].filter((d) => visible(d) && d.querySelectorAll('[aria-label]').length >= 10 && d.querySelectorAll('div').length < 400);
   const root = roots.sort((a, b) => a.querySelectorAll('[aria-label]').length - b.querySelectorAll('[aria-label]').length)[0];
   if (!root) return [];

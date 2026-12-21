@@ -20,6 +20,12 @@
 1. **원천은 은행 누리집 하나다.** CODEF 길(게이트웨이 토큰, connectedId, 인증서 봉인)은 지운다. 파일 올리기는 그대로 둔다.
 2. **거래내역은 빠른조회로 받는다.** 빠른조회가 없는 은행만 공동인증서 로그인이나 아이디·비밀번호 로그인으로 조회 화면에 들어간다. 은행마다 프로그램 없이 되는 방법만 묻는다(우리 기업: 빠른조회, 등록은 아이디·비밀번호).
 3. **빠른조회 계좌 등록은 앱이 한 번 한다.** 계좌가 빠른조회에 없으면 앱이 인터넷뱅킹에 로그인해(그 은행에서 프로그램 없이 되는 방법, 우리 기업은 마스터 아이디) 등록한다. 은행이 OTP·보안카드를 물으면 그 한 번만 사장님 차례다. 아이디는 비밀이 아니라 화면에서 받고(ADR-035와 같다), 비밀번호만 금고가 받는다.
+   - 첫 판은 금고 고정 스크립트 `bank.quickRegister`다(우리 기업, 실화면 2026-12-21). 로그인 화면(`BILGN0011`)에서 아이디 칸에 값을 넣고 인터넷뱅킹 비밀번호를 화면 키패드로 넣어 [로그인], 스피드조회계좌 등록/해지 화면(`BIBKM0066`)에서 계좌번호와 계좌 비밀번호(키패드)를 넣어 [등록]한다. 인증서와 OTP는 묻지 않았다.
+   - 사람이 PC에서 연 실행(`local`)에서만 한다. 잠긴 동안·폰에서 연 실행은 `not_local`로 거절한다.
+   - 인터넷뱅킹 비밀번호는 그 한 번만 앱 입력 창으로 묻고 기억하지 않는다(로그인이 끝나면 금고가 들고 있던 값도 바로 버린다). 계좌 비밀번호는 은행이 "등록되었습니다"라고 하면 기억해 바로 이어지는 받기에 쓴다. "이미 등록된 계좌"라는 안내는 비밀번호를 확인했다는 뜻이 아니라서 기억하지 않는다.
+   - 화면 로그인 창 안에서 다시 묻는 갈래: 아이디·인터넷뱅킹 비밀번호 틀림 `login_wrong`, 계좌 비밀번호 틀림 `account_pw_wrong`, 대표(마스터) 아이디가 아님 `not_master_id`(은행 알림창 글로만 본다. 메뉴 글에도 "관리자 권한"이 있다). 그 밖에 잠김 `source.pw_locked`, 다른 로그인 안내 `source.login_failed`, 로그인 뒤 은행이 다른 화면(고객확인 등)을 먼저 보이면 `source.bank_extra_step`이다.
+   - [로그인]을 누른 뒤로는 어떻게 끝나든(시간 초과 포함) 로그아웃 단추를 누르고, 그와 별개로 금고가 실행 브라우저의 모든 쿠키 중 은행 도메인(`wooribank.com`과 그 하위 도메인, 경로 무관) 쿠키를 지우고 같은 방법으로 다시 센다(실행 브라우저 저장소는 계속 쓰이고 엔진 쪽 화면도 은행에 닿을 수 있다). 다 지우지 못하면 결과에 `signedOut: false`를 싣고 엔진이 로그에 남긴다.
+   - 엔진 `bankWeb.register {bank, account, method: 'idpw', loginId}`가 사람 실행을 빌려 금고를 부른다. 등록 뒤 받기는 화면이 `bankWeb.connect`로 다시 시작한다.
 4. **인증서는 은행의 브라우저 저장소에 앱이 넣는다.** 금고가 NPKI 파일을 그 은행 화면의 파일 칸에 넣는다(엔진의 `DOM.setFileInputFiles`는 계속 막는다). 은행 보안 프로그램은 깔지 않는다.
 5. **비밀번호는 금고만 다룬다.** 새 비밀 종류 `bank_account_password`(계좌마다, 범위 `business-b0020-<계좌 해시 16자리>`)와 `bank_login_password`(은행마다, 범위 `business-b0020`)를 둔다. 처음엔 금고가 앱 입력 창으로 묻고(`secret.needed`), 금고 타이피스트가 화면 키패드 단추를 눌러 넣는다(이름 있는 키패드는 이름으로, 그림 키패드는 PC 안 글자 읽기로). 은행이 받아들이면(`typist.authOk`) 기억하고, 틀렸다고 하면(`typist.authFailed`) 바로 지운다. 은행은 몇 번 틀리면 계좌를 잠그므로 틀린 값을 다시 넣지 않는다. 값은 엔진·모델·로그로 가지 않고, 넣은 뒤 그 화면은 오염 상태라 엔진이 칸 값을 읽지 못한다.
    - 그림 키패드(2026-12-21 실화면: 하나·농협 빠른조회 TransKey는 `Tk_<칸>_layoutSingle` 안 그림 한 장, 국민 nProtect는 그림과 이름 없는 map 영역)는 금고가 키패드 그림만 찍어(`Page.captureScreenshot`, 3배) main에 보낸다(`keypad.read_needed` → `keypad.words`). main은 종이 계산서와 같은 PC 안 글자 읽기(macOS Vision, Windows OCR, 0~9를 다 못 찾으면 샌드박스 tesseract)로 낱말과 자리를 돌려준다. 그림은 PC 밖으로 나가지 않는다. 키패드 그림은 비밀이 아니다: 누른 자리는 금고만 알고, 넣는 동안 엔진은 그 화면을 읽지도 찍지도 못한다.
@@ -47,8 +53,8 @@
 
 ## 결과
 
-- 은행 연결 화면과 대화 카드는 별도 스레드가 맡는다. 엔진 호출(main 전용): `bankWeb.methods {bank}` → `{quick, login}`, `bankWeb.connect {bank, account}`(같은 번호 계좌가 있으면 그것을 잇고 첫 받기 시작), `bankWeb.register`(빠른조회 등록, 아직 없음), `bankWeb.runReady`. 새 실패 코드: `source.pw_wrong`, `source.pw_locked`, `source.needs_register`(연결 오류), `source.site_changed`, `source.too_many_rows`, `source.needs_run`.
-- 남은 일: 빠른조회 등록, 다른 은행, CODEF 코드 지우기.
+- 은행 연결 화면과 대화 카드는 별도 스레드가 맡는다. 엔진 호출(main 전용): `bankWeb.methods {bank}` → `{quick, login}`, `bankWeb.connect {bank, account}`(같은 번호 계좌가 있으면 그것을 잇고 첫 받기 시작), `bankWeb.register {bank, account, method: 'idpw', loginId}` → `{ok, already}` 또는 `{ok: false, code}`(빠른조회 등록, 결정 3. 등록 뒤 받기는 화면이 `bankWeb.connect`로 다시 시작한다. `bankWeb.methods`의 `login`은 등록에 쓰는 로그인 방법이다: 우리 기업 `['idpw']`), `bankWeb.runReady`. 새 실패 코드: `source.pw_wrong`, `source.pw_locked`, `source.needs_register`(연결 오류), `source.site_changed`, `source.too_many_rows`, `source.needs_run`.
+- 남은 일: 다른 은행, CODEF 코드 지우기.
 
 - 은행마다 패키지(빠른조회, 인증서 로그인)가 생기고, 실은행 확인은 맥에서 사장님 계좌로 한다.
 - 은행 누리집 약관이 자동 조회를 막는지는 은행마다 확인이 남았다(2026-12-21 미확인).
