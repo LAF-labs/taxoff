@@ -74,6 +74,29 @@ describe('보관함(DocumentService)', () => {
     assert.equal(!('path' in d), true, '렌더러 보기에 경로가 없다');
   });
 
+  it('PDF가 아닌 서류(한글·사진 등)는 읽지 않고 원본 그대로 봉인해 서류로 둔다. 이름은 고른 파일 이름, 확장자는 그대로', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const d = await call<DocumentView>('document.importFile', { bytes, name: '/Users/x/임대차 계약서.HWP' });
+    assert.deepEqual([d.docType, d.displayName, d.ext, d.needsUser, d.issuedOn], ['other', '임대차 계약서', 'hwp', false, null]);
+    assert.deepEqual(await call('document.read', { id: d.id }), { name: '서류_20261110.hwp', bytes });
+    assert.equal((await call<DocumentView>('document.importFile', { bytes, name: '다른이름.hwp' })).duplicate, true);
+    await assert.rejects(call('document.importFile', { bytes: new Uint8Array(randomBytes(8)), name: '확장자없음' }), /bad_name/);
+    await assert.rejects(call('document.importFile', { bytes: new Uint8Array(0), name: 'a.png' }), /input_size/);
+  });
+
+  it('사진은 글자를 읽어 알아보고, 못 알아본 채 들어간 같은 사진을 다시 넣으면 새로 읽어 바로잡는다', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const first = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png' });
+    assert.deepEqual([first.docType, first.ext], ['other', 'png']);
+    const again = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([again.id, again.docType, again.ext, again.duplicate], [first.id, 'biz_registration_cert', 'png', undefined]);
+    assert.equal((await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } })).duplicate, true, '알아본 뒤에는 다시 넣어도 그대로');
+    const photo = await call<DocumentView>('document.importFile', { bytes: new Uint8Array(randomBytes(64)), name: 'scan.jpg', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([photo.docType, photo.ext, photo.issuedOn], ['biz_registration_cert', 'jpg', '2026-10-06']);
+  });
+
   it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
     await business();
     const bytes = pdf('dup');

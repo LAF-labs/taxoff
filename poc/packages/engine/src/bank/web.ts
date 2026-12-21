@@ -35,6 +35,7 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   busy: 'source.bank_busy',
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
+  site_unreachable: 'source.unavailable',
 };
 
 type Read = { ok?: boolean; reason?: string; rows?: QuickRow[] };
@@ -60,10 +61,13 @@ export interface BankWebPorts {
   now?(): number;
 }
 
+function sameTimeAmountBalanceKey(r: QuickRow): string {
+  return `${r.at}|${r.in}|${r.out}|${r.balance}`;
+}
+
 export function bankWebRows(rows: QuickRow[]): SourceRow[] {
   return rows.map((r) => ({
-    // 은행이 거래 번호를 주지 않는다. 거래 시각·금액·잔액이 같은 줄은 같은 거래다(잔액이 매번 바뀐다)
-    sourceId: `${r.at}|${r.in}|${r.out}|${r.balance}`,
+    sourceId: sameTimeAmountBalanceKey(r),
     occurredAt: r.at,
     deposit: r.in,
     withdrawal: r.out,
@@ -119,8 +123,8 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
       }
       if (!res.ok || !Array.isArray(res.rows)) {
         const c = VAULT_CODES[String(res.reason)] ?? 'source.site_changed';
-        // 사람 손이 필요하거나 다른 일이 돌아 못 받은 것은 5분을 세지 않는다. 고친 뒤 바로 다시 받을 수 있다
-        if (c !== 'source.site_changed' && c !== 'source.too_many_rows') last.delete(account.id);
+        const canRetryRightAfterFix = c !== 'source.site_changed' && c !== 'source.too_many_rows';
+        if (canRetryRightAfterFix) last.delete(account.id);
         opts.onProgress?.({ state: 'failed', code: c });
         throw new SourceError(c);
       }

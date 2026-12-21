@@ -695,7 +695,7 @@ function buildChat() {
     }
   });
   const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => (void send(), chat.input.focus()) }, icon('send'));
-  const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': 'PDF 가져오기', title: 'PDF 가져오기', onclick: () => importDoc({ pick: true }) }, icon('plus'));
+  const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': '서류 업로드', title: '서류 업로드', onclick: () => importDoc({ pick: true }) }, icon('plus'));
   chat.chipSlot = h('div', { class: 'bk-chip-row', hidden: '' });
   chat.input.addEventListener('paste', (e) => bulk.onPaste(e));
   const inputBox = h('div', { class: 'sx-input', onpointerdown: (e) => { if (!e.target.closest('button, textarea')) { e.preventDefault(); chat.input.focus(); } } }, chat.chipSlot, attach, chat.input, sendBtn);
@@ -772,7 +772,7 @@ const onbAct = {
     return !!state.boot?.loginRequired;
   },
   cps: () => state.onbCps ?? CPS_ASK,
-  cpsStart: (askPw) => cpsStart(askPw),
+  cpsStart: (askPw, cert) => cpsStart(askPw, cert),
   cpsLater: () => cpsLater(),
   find: () => state.onbFind ?? FIND_ASK,
   findStart: (certId) => findStart(certId),
@@ -788,7 +788,7 @@ const setCps = (patch) => {
   if (onbActive()) renderOnboarding();
 };
 const cpsWorking = () => state.onbCps?.state === 'working';
-async function cpsStart(askPw) {
+async function cpsStart(askPw, cert) {
   if (cpsWorking() || state.onbCps?.busy) return;
   const reqId = state.onbCps?.reqId ?? null;
   setCps({ busy: true });
@@ -801,18 +801,29 @@ async function cpsStart(askPw) {
   } catch (e) {
     return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed', busy: false });
   }
-  setCps({ state: 'working', error: null, reqId: null, busy: false });
-  const r = await call('bank.reportSync', {}).catch(() => null);
+  setCps({ state: 'working', error: null, reqId: null, busy: false, background: !!cert });
+  const sync = call('bank.reportSync', {}).catch(() => null);
+  if (cert) await onbAct.reply('customers', 'started');
+  const r = await sync;
   if (r?.result === 'busy' && reportUi.sync()) return;
-  if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+  if (!cpsWorking()) return;
+  if (state.onbCps.background) return cpsBackgroundEnd(r?.result === 'yielded' ? null : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
+  setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
+}
+function cpsBackgroundEnd(msg) {
+  state.onbCps = null;
+  if (msg) toast(msg);
+  if (state.view === 'cps') void loadCps();
 }
 async function cpsSync(p) {
   if (!cpsWorking()) return;
   const k = p?.kinds?.find((x) => x.kind === 'partner_list');
   if (!k || k.done < 1) return;
-  if (k.failed > 0) return setCps({ state: 'ask', error: 'failed' });
+  const bg = state.onbCps.background;
+  if (k.failed > 0) return bg ? cpsBackgroundEnd('거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요') : setCps({ state: 'ask', error: 'failed' });
   const list = await call('counterparties.list').catch(() => null);
   if (!cpsWorking()) return;
+  if (bg) return cpsBackgroundEnd(list ? (list.length ? `홈택스 거래처 ${list.length}곳을 가져왔어요` : '홈택스에 등록한 거래처가 없어요') : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
   if (!list) return setCps({ state: 'ask', error: 'failed' });
   setCps({ state: 'done', total: list.length, names: list.slice(0, 4).map((c) => c.name) });
 }
@@ -1904,12 +1915,9 @@ function paintPanel() {
     const detail = run ? runPanel(run, act) : h('div');
     el.replaceChildren(...(pane ? [pane, runDock(run, detail, state.dockOpen, (o) => (state.dockOpen = o))] : [detail]));
     paintScreen();
-  } else if (p.kind === 'g24') {
-    el.replaceChildren(g24Panel(state.g24.get(p.id), act));
-  } else if (p.kind === 'cp-edit') {
-    el.replaceChildren(cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }));
-  } else if (p.kind === 'board') {
-    el.replaceChildren(boardPanel());
+  } else if (p.kind === 'g24' || p.kind === 'cp-edit' || p.kind === 'board') {
+    const next = p.kind === 'g24' ? g24Panel(state.g24.get(p.id), act) : p.kind === 'cp-edit' ? cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }) : boardPanel();
+    if (!keepTyping(el.firstElementChild, next)) el.replaceChildren(next);
   } else if (p.kind === 'browser') {
     el.replaceChildren(state.web ? webPane(browserBits('web'), act) : '');
   }
@@ -2138,7 +2146,7 @@ function docsView() {
       ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-doc-get': n, onclick: () => (togglePop(null), getDoc(n)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
       : null,
   );
-  const importBtn = btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
+  const importBtn = btn(state.docBusy ? '올리는 중…' : '서류 업로드', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
   return h(
     'section',
     { class: 'rail-screen pg-screen', 'data-view': 'docs' },
@@ -3252,12 +3260,36 @@ function render() {
     const keep = same ? prev.scrollTop : 0;
     const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
     const el = VIEWS[state.view]();
-    center.replaceChildren(el);
-    if (keep) el.scrollTop = keep;
-    if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
+    if (!same || !keepTyping(prev, el)) {
+      center.replaceChildren(el);
+      if (keep) el.scrollTop = keep;
+      if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
+    }
   }
   renderPanel();
   renderModal();
+}
+
+function keepTyping(cur, next) {
+  const at = document.activeElement;
+  if (!cur || !at?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea') || !cur.contains(at) || !graftable(cur, next, at)) return false;
+  graft(cur, next, at);
+  return true;
+}
+const FIELD_KEYS = ['data-field', 'data-act', 'name', 'aria-label'];
+function graftable(cur, next, keep) {
+  if (cur === keep) return next.tagName === keep.tagName && FIELD_KEYS.every((k) => next.getAttribute(k) === keep.getAttribute(k)) && FIELD_KEYS.some((k) => keep.hasAttribute(k));
+  if (cur.tagName !== next.tagName || cur.children.length !== next.children.length) return false;
+  const i = [...cur.children].findIndex((c) => c.contains(keep));
+  return i >= 0 && graftable(cur.children[i], next.children[i], keep);
+}
+const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
+function graft(cur, next, keep) {
+  if (cur === keep) return;
+  for (const a of [...cur.attributes]) if (!next.hasAttribute(a.name)) cur.removeAttribute(a.name);
+  for (const a of [...next.attributes]) if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
+  const nexts = [...next.children];
+  [...cur.children].forEach((c, i) => (c.contains(keep) ? graft(c, nexts[i], keep) : pairedWith(c, keep) ? null : c.replaceWith(nexts[i])));
 }
 
 function togglePop(name) {
@@ -3266,9 +3298,11 @@ function togglePop(name) {
 }
 
 function renderFind(field) {
-  const at = $(`[data-field="${field}"]`)?.selectionStart ?? null;
+  const old = $(`[data-field="${field}"]`);
+  const at = old?.selectionStart ?? null;
   render();
   const input = $(`[data-field="${field}"]`);
+  if (input === old) return;
   input?.focus();
   if (input && at !== null) input.setSelectionRange(at, at);
 }
@@ -3334,6 +3368,7 @@ function passwordModal() {
 
 const focusIn = (root, sel) => root.querySelector(sel)?.focus({ focusVisible: false });
 const mountLayer = (sel) => (root, el, focus) => {
+  if (keepTyping(root.firstElementChild, el)) return;
   root.replaceChildren(el);
   if (focus) focusIn(root, sel);
 };
@@ -3381,9 +3416,11 @@ function showReportModal(root, el) {
   const keep = document.activeElement?.dataset?.act === 'report-search' ? 'report-search' : null;
   const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
   if (!first || root.querySelector('[data-report-auth]')) el.querySelector('.modal')?.classList.add('is-still');
-  root.replaceChildren(el);
+  const kept = keepTyping(root.firstElementChild, el);
+  if (!kept) root.replaceChildren(el);
   const list = root.querySelector('.modal-list');
   if (list) list.scrollTop = scroll;
+  if (kept) return;
   if (keep) {
     const i = root.querySelector('[data-act=report-search]');
     i?.focus({ focusVisible: false });
@@ -3391,6 +3428,7 @@ function showReportModal(root, el) {
   } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
 }
 function showSimple(root, el, focus) {
+  if (keepTyping(root.firstElementChild, el)) return;
   root.replaceChildren(el);
   if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
 }
@@ -3630,7 +3668,7 @@ function docReview(doc) {
       'div',
       { class: 'sx-actions' },
       confirmBtn,
-      btn('PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
+      btn(doc.ext && doc.ext !== 'pdf' ? '열기' : 'PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
       v.needsUser ? deleteBtn({ doc, name: doc.name }) : btn('취소', () => ((state.docEdit = null), (state.docDraft = null), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit-cancel' }),
     ),
   );

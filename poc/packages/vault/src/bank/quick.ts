@@ -28,9 +28,10 @@ const POLL_MS = 200;
 const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
 export function alertKind(text: string): 'pw_wrong' | 'pw_locked' | 'needs_register' | 'no_data' | 'other' {
   const s = text.replace(/\s+/g, ' ');
-  if (/비밀번호/.test(s) && /(횟수|초과|사고|정지|잠)/.test(s)) return 'pw_locked';
+  if (/(스피드계좌|빠른조회)/.test(s) && /(등록되지|미등록|등록 후|등록하|등록해)/.test(s)) return 'needs_register';
+  const lockedNow = /초과(?!\s*(시|하면|할|될|되면))/.test(s) || /(정지(되었|된|상태)|사고|잠겼|잠금)/.test(s);
+  if (/비밀번호/.test(s) && lockedNow) return 'pw_locked';
   if (/비밀번호/.test(s) && /(오류|틀|불일치|일치하지|다릅니다|확인)/.test(s)) return 'pw_wrong';
-  if (/스피드계좌/.test(s) && /등록/.test(s)) return 'needs_register';
   if (NO_DATA.test(s)) return 'no_data';
   return 'other';
 }
@@ -232,13 +233,12 @@ export class BankQuickReader {
     }
   }
 
-  private async ev<T extends Json>(sid: string, fn: string, args: Json): Promise<T | null> {
+  private async evalOrNullWhileNavigating<T extends Json>(sid: string, fn: string, args: Json): Promise<T | null> {
     try {
       const r = await this.o.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>('Runtime.evaluate', { expression: `${fn}(${JSON.stringify(args)})`, returnByValue: true, userGesture: false, timeout: 10_000 }, sid);
       const v = r.exceptionDetails ? null : r.result?.value;
       return v && typeof v === 'object' ? (v as T) : null;
     } catch {
-      // 문서가 바뀌는 동안은 평가가 실패한다. 다음 폴링에서 다시 본다.
       return null;
     }
   }
@@ -246,7 +246,7 @@ export class BankQuickReader {
   private async until<T extends Json>(sid: string, fn: string, args: Json, done: (v: T) => boolean, waitMs = this.o.waitMs ?? QUICK_WAIT_MS): Promise<T | null> {
     const end = Date.now() + waitMs;
     for (;;) {
-      const v = await this.ev<T>(sid, fn, args);
+      const v = await this.evalOrNullWhileNavigating<T>(sid, fn, args);
       if (v && done(v)) return v;
       if (Date.now() >= end) return v;
       await new Promise((r) => setTimeout(r, this.o.pollMs ?? POLL_MS));
@@ -256,16 +256,20 @@ export class BankQuickReader {
   private async run(t: TargetState, runId: string, targetId: string, account: string, owner: string, scope: SlotScope, from: string, to: string, storedOnly: boolean): Promise<QuickReadResult> {
     const sid = t.vaultSession;
     const site = this.o.site ?? WOORI_BIZ;
-    await this.o.send('Page.navigate', { url: site.main }, sid).catch(() => null);
+    const nav = await this.o.send<{ errorText?: string }>('Page.navigate', { url: site.main }, sid).catch(() => null);
+    if (!nav || nav.errorText) {
+      this.o.log.event('vault.bank_quick_unreachable', { error: String(nav?.errorText ?? 'navigate_failed').slice(0, 60) });
+      return { ok: false, reason: 'site_unreachable' };
+    }
     const main = await this.until<{ ok: boolean; ready?: boolean; reason?: string }>(sid, MAIN_SCRIPT, { host: site.host }, (v) => v.ok && v.ready === true);
     if (!main?.ok || !main.ready) return { ok: false, reason: main?.reason === 'wrong_host' ? 'wrong_host' : 'site_timeout' };
-    if (!(await this.ev(sid, OPEN_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
+    if (!(await this.evalOrNullWhileNavigating(sid, OPEN_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
     const step1 = await this.until<{ ok: boolean; ready: boolean }>(sid, STEP1_SCRIPT, {}, (v) => v.ready);
     if (!step1?.ready) return { ok: false, reason: 'site_changed' };
-    if (!(await this.ev<{ ok: boolean }>(sid, FILL_SCRIPT, { account, owner }))?.ok) return { ok: false, reason: 'site_changed' };
+    if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, FILL_SCRIPT, { account, owner }))?.ok) return { ok: false, reason: 'site_changed' };
     const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ.pwField, scope, waitMs: this.o.askWaitMs ?? QUICK_ASK_WAIT_MS, storedOnly });
     if (!pw.ok) return { ok: false, reason: pw.reason };
-    if (!(await this.ev(sid, SUBMIT1_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
+    if (!(await this.evalOrNullWhileNavigating(sid, SUBMIT1_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
     let alerts: string[] = [];
     const step2 = await this.until<{ ok: boolean; ready: boolean; alerts: string[] }>(sid, STEP2_SCRIPT, {}, (v) => {
       alerts = [...alerts, ...(v.alerts ?? [])];
@@ -307,7 +311,7 @@ export class BankQuickReader {
   }
 
   private async query(sid: string, from: string, to: string): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
-    const q = await this.ev<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to) });
+    const q = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to) });
     if (!q?.ok || typeof q.n !== 'number') return { ok: false, reason: q?.reason === 'period_not_set' ? 'period_not_set' : 'site_changed' };
     const n = q.n;
     const d = await this.until<{ ok: boolean; n: number; pending: number; fresh: boolean; alerts: string[]; period: [string, string] | null }>(sid, DONE_SCRIPT, {}, (v) => (v.n > n && !v.pending && v.fresh) || v.alerts.length > 0);
@@ -318,9 +322,9 @@ export class BankQuickReader {
       return { ok: false, reason: 'site_alert' };
     }
     if (!d || d.n <= n || d.pending || !d.fresh) return { ok: false, reason: 'site_timeout' };
-    // 조회 뒤에도 칸이 이 기간인지 본다. 다른 기간의 표를 이 기간 것으로 받지 않는다.
-    if (!d.period || d.period[0] !== dotted(from) || d.period[1] !== dotted(to)) return { ok: false, reason: 'period_not_set' };
-    const t = await this.ev<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1 });
+    const tableIsForThisPeriod = !!d.period && d.period[0] === dotted(from) && d.period[1] === dotted(to);
+    if (!tableIsForThisPeriod) return { ok: false, reason: 'period_not_set' };
+    const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1 });
     if (!t?.ok || !t.head || !t.rows) return { ok: false, reason: 'site_changed' };
     return parseQuickTable(t.head, t.rows, from, to);
   }

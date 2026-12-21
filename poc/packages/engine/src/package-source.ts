@@ -82,6 +82,23 @@ function weakerThanSigned(local: PackageFiles, signed: PackageFiles): string | n
 }
 
 /**
+ * 개발판 전용(서명 안 한 앱이 SAX_DEV_PACKAGES로 폴더를 줄 때만): 그 폴더에 있는 패키지를 예행과 같은 검사(서명 설치본보다 약하지 않은지)로 읽어
+ * 보통 실행에 쓴다. 고친 패키지를 게시 없이 실화면 전 과정으로 확인하려는 것. 폴더에 없는 패키지는 서명 설치본을 쓴다.
+ */
+export function devIrSource(registry: { loadInstalled(id: string): InstalledPackage }, o: InstalledIrSourceOptions & { dir: string }): () => IrSourceResult {
+  const local = rehearsalIrSource(registry, o);
+  const installed = installedIrSource(registry, o);
+  return () => {
+    const r = local();
+    if (r === null) return installed();
+    if (!r.ok) return r;
+    const ir = { ...r.ir };
+    delete ir.local;
+    return { ok: true, ir };
+  };
+}
+
+/**
  * 예행 전용 패키지 공급(부장 2026-11-13: 고칠 때마다 게시 서명 없이 실화면 예행). <dir>/<id>/에 파일이 없으면 null(레지스트리 판을 쓴다).
  * 서명 대신 같은 로더(loadPackage)를 그대로 지난다: 실행마다 만든 버리는 키 둘로 서명해 그 키만 믿는 문맥으로 로드한다(구조·V 규칙·번들 허용 목록·승인 요약 표).
  * 조회 하위 패키지는 서명 설치본을 쓰고(판이 같아야 한다), 서명 설치본보다 약하면(weakerThanSigned) 받지 않는다.
