@@ -22,6 +22,7 @@ export const RELAY = {
   idleMs: 120 * S,
   statsRetentionDays: 7,
   bundleMaxBytes: 2048,
+  solapiTimeoutMs: 8 * S,
 } as const;
 
 /** D08 §6 바깥 헤더 ver(1B) ‖ kind(1B) ‖ ctr(8B, DATA만) ‖ len(2B). kind 값은 [제안] HS=1, DATA=2(ENV=3은 큐 경로) */
