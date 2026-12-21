@@ -1,10 +1,11 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseTrustRoot } from '../main.ts';
 import type { Channel, RevokedKeys, TrustRoot } from '../verify.ts';
 import { CeremonyError } from '../ceremony/content.ts';
-import { assemble, httpRegistry, prepare, push, verifyPublished, type PublishFs, type RegistryClient, type Work } from './pipeline.ts';
+import { assemble, httpRegistry, prepare, push, verifyPublished, type PublishFs, type RealPasses, type RegistryClient, type Work } from './pipeline.ts';
 import { dryRun, rehearsalPackageSigner } from './rehearsal.ts';
 
 export interface PublishCliDeps {
@@ -14,7 +15,21 @@ export interface PublishCliDeps {
   registry(origin: string): RegistryClient;
   secret(prompt: string): Promise<string>;
   env: NodeJS.ProcessEnv;
+  realPass(): RealPasses;
   settle?: { sleep?: (ms: number) => Promise<void>; settleMs?: number };
+}
+
+export const REAL_PASS_DIR = path.join(os.homedir(), 'sax-publish', 'real-pass');
+
+export function readRealPasses(dir: string): RealPasses {
+  const login = new Set<string>();
+  const own = new Set<string>();
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.json')) : []) {
+    const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { passed?: { login?: unknown; own?: unknown } };
+    for (const x of Array.isArray(r.passed?.login) ? r.passed.login : []) if (typeof x === 'string') login.add(x);
+    for (const x of Array.isArray(r.passed?.own) ? r.passed.own : []) if (typeof x === 'string') own.add(x);
+  }
+  return { login, own };
 }
 
 export const nodeFs: PublishFs = {
@@ -64,6 +79,7 @@ const defaultDeps: PublishCliDeps = {
   registry: (o) => httpRegistry(o),
   secret: readHidden,
   env: process.env,
+  realPass: () => readRealPasses(REAL_PASS_DIR),
 };
 
 function parse(argv: readonly string[]): { flags: Map<string, string[]>; pos: string[] } {
@@ -144,13 +160,13 @@ export async function main(argv: readonly string[], deps: PublishCliDeps = defau
   switch (cmd) {
     case 'dry-run': {
       const t = trustOf();
-      await dryRun({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), out: deps.out });
+      await dryRun({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), realPass: deps.realPass(), out: deps.out });
       return 0;
     }
     case 'prepare': {
       const t = trustOf();
       const r = rehearsalPackageSigner(t.trust);
-      await prepare({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), rehearsalSign: r.sign, rehearsalTrust: r.trust, out: deps.out });
+      await prepare({ ...t, ...planInputs(), work: work(), src: deps.fs, sources: pos, registry: deps.registry(one('registry')), now: deps.now(), rehearsalSign: r.sign, rehearsalTrust: r.trust, realPass: deps.realPass(), out: deps.out });
       return 0;
     }
     case 'assemble':
