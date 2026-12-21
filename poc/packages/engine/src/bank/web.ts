@@ -1,0 +1,166 @@
+import { createHash } from 'node:crypto';
+import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
+
+/** 은행 누리집 원천(ADR-094). 빠른조회 화면 걷기와 표 읽기는 금고 고정 스크립트(bank.quickStatement)가 한다. */
+export const BANK_WEB_PROVIDER = 'bank_web';
+/** [새로고침]은 마지막으로 받은 지 이만큼 지나야 다시 받는다(대표 결정 2026-12-21) */
+export const BANK_WEB_MIN_GAP_MS = 5 * 60_000;
+/** 금고가 받기를 끝내는 상한. 처음 받기에는 사장님이 앱 입력 창에 계좌 비밀번호를 넣는 시간(5분)이 들어간다. */
+export const BANK_WEB_READ_MS = 12 * 60_000;
+
+/** 은행 코드 → 이름과 빠른조회 여부. 빠른조회가 되는 은행만 둔다(우리 기업, 실화면 2026-12-21). */
+export const BANK_WEB_BANKS: Readonly<Record<string, { name: string; quick: boolean }>> = {
+  '0020': { name: '우리은행', quick: true },
+};
+
+export function bankWebCode(bank: string): string | null {
+  const b = bank.trim();
+  if (BANK_WEB_BANKS[b]) return b;
+  return Object.entries(BANK_WEB_BANKS).find(([, v]) => v.name === b || v.name.replace(/은행$/, '') === b)?.[0] ?? null;
+}
+
+/** 계좌 비밀번호를 금고에 두는 칸(ADR-094 결정 5). 계좌번호 해시라 같은 계좌를 지웠다 다시 넣어도 같은 칸이다. */
+export function bankAccountScope(code: string, number: string): string {
+  return `business-b${code}-${createHash('sha256').update(`${code}|${number}`).digest('hex').slice(0, 16)}`;
+}
+
+/** 금고가 거절한 까닭 → 원천 코드. 사람 손이 필요한 것(source.pw_*, needs_register, needs_user)은 연결을 오류로 바꾼다. */
+const VAULT_CODES: Readonly<Record<string, string>> = {
+  pw_wrong: 'source.pw_wrong',
+  pw_locked: 'source.pw_locked',
+  needs_register: 'source.needs_register',
+  needs_user: 'source.needs_user',
+  no_answer: 'source.needs_user',
+  locked: 'source.locked',
+  busy: 'source.bank_busy',
+  secret_window_open: 'source.bank_busy',
+  too_many_rows: 'source.too_many_rows',
+};
+
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[] };
+
+interface QuickRow {
+  at: string;
+  memo: string;
+  note: string;
+  out: number;
+  in: number;
+  balance: number;
+}
+
+export interface BankWebPorts {
+  /** 실행 브라우저 탭을 연다. 다른 실행이 돌고 있으면 열지 않는다(busy) */
+  open(): Promise<{ targetId: string }>;
+  vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> };
+  /** 빠른조회 본인 확인 칸에 넣는 사업자등록번호 */
+  ownerNo(profileId: string): string | null;
+  busy(): boolean;
+  /** 받는 동안 실행 탭을 잡아 둔다. 그동안 홈택스 실행은 시작하지 않는다. 돌려준 함수로 놓는다 */
+  hold(): () => void;
+  now?(): number;
+}
+
+export function bankWebRows(rows: QuickRow[]): SourceRow[] {
+  return rows.map((r) => ({
+    // 은행이 거래 번호를 주지 않는다. 거래 시각·금액·잔액이 같은 줄은 같은 거래다(잔액이 매번 바뀐다)
+    sourceId: `${r.at}|${r.in}|${r.out}|${r.balance}`,
+    occurredAt: r.at,
+    deposit: r.in,
+    withdrawal: r.out,
+    balance: r.balance,
+    remarks: [r.note || null, r.memo || null],
+    memo: null,
+  }));
+}
+
+/**
+ * 빠른조회 원천. 금고 실행 안에서만 돈다(needsRun): BankService가 main에 실행을 빌려(runLease) runId를 준다.
+ * 사람이 연 실행이면 처음 한 번 앱 입력 창으로 계좌 비밀번호를 묻고, 자동(unattended)이면 기억한 값만 쓴다.
+ */
+export function bankWebSource(i: BankWebPorts): TxnSource {
+  const last = new Map<string, number>();
+  return {
+    kind: 'auto',
+    provider: BANK_WEB_PROVIDER,
+    needsRun: true,
+    async fetch(account, range, opts): Promise<SourceFetchResult> {
+      const now = (i.now ?? Date.now)();
+      const runId = opts.run?.runId;
+      if (!runId) throw new SourceError('source.needs_run');
+      const code = bankWebCode(account.bank);
+      if (!code || !BANK_WEB_BANKS[code]?.quick) throw new SourceError('source.unsupported_bank');
+      const prev = last.get(account.id);
+      if (prev !== undefined && now - prev < BANK_WEB_MIN_GAP_MS) throw new SourceError('source.too_soon', new Date(prev + BANK_WEB_MIN_GAP_MS).toISOString());
+      const owner = i.ownerNo(account.profileId);
+      if (!owner) throw new SourceError('source.not_linked');
+      if (i.busy()) throw new SourceError('source.bank_busy');
+      if (opts.signal?.aborted) throw new SourceError('source.cancelled');
+      last.set(account.id, now);
+      opts.onProgress?.({ state: 'requested' });
+      const release = i.hold();
+      let res: Read;
+      try {
+        const { targetId } = await i.open();
+        opts.onProgress?.({ state: 'running' });
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<Read>((r) => {
+          timer = setTimeout(() => r({ ok: false, reason: 'timeout' }), BANK_WEB_READ_MS);
+        });
+        res = await Promise.race<Read>([
+          i.vault.rpc<Read>('bank.quickStatement', {
+            runId, targetId, bank: code, account: account.number, owner, scope: bankAccountScope(code, account.number), from: range.from, to: range.to, unattended: opts.unattended === true,
+          }).catch((): Read => ({ ok: false, reason: 'vault_error' })),
+          late,
+        ]).finally(() => clearTimeout(timer));
+      } catch {
+        res = { ok: false, reason: 'busy' };
+      } finally {
+        release();
+      }
+      if (!res.ok || !Array.isArray(res.rows)) {
+        const c = VAULT_CODES[String(res.reason)] ?? 'source.site_changed';
+        // 사람 손이 필요하거나 다른 일이 돌아 못 받은 것은 5분을 세지 않는다. 고친 뒤 바로 다시 받을 수 있다
+        if (c !== 'source.site_changed' && c !== 'source.too_many_rows') last.delete(account.id);
+        opts.onProgress?.({ state: 'failed', code: c });
+        throw new SourceError(c);
+      }
+      const rows = bankWebRows(res.rows);
+      opts.onProgress?.({ state: 'done', rows: rows.length });
+      return { rows, range: { from: range.from, to: range.to } };
+    },
+  };
+}
+
+/** main 전용 호출(ADR-094 결과). bankWeb.runReady는 main이 bankWeb {phase: 'run_needed'} 알림에 금고 실행을 열어 답하는 것이다 */
+export const BANK_WEB_COMMANDS = ['bankWeb.methods', 'bankWeb.connect', 'bankWeb.register', 'bankWeb.runReady'] as const;
+
+/** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. 빠른조회 등록(아이디 로그인)은 아직 없다 */
+export function bankWebMethods(bank: unknown): { quick: boolean; login: string[] } {
+  const code = typeof bank === 'string' ? bankWebCode(bank) : null;
+  return code && BANK_WEB_BANKS[code]?.quick ? { quick: true, login: [] } : { quick: false, login: [] };
+}
+
+interface BankHandle {
+  handle(method: string, p: Record<string, unknown>): Promise<unknown>;
+}
+
+/**
+ * 계좌를 은행 누리집 받기로 잇고 첫 받기를 시작한다(사람이 시작한 받기라 처음 한 번 계좌 비밀번호를 앱 입력 창으로 묻는다).
+ * 같은 번호 계좌가 있으면 그것을 잇는다(파일로 먼저 넣은 계좌).
+ */
+export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
+  const code = typeof p.bank === 'string' ? bankWebCode(p.bank) : null;
+  const number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
+  if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
+  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
+  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string }>;
+  let accountId: string | null = null;
+  for (const a of accounts) {
+    const r = (await bank.handle('bank.revealAccount', { profileId, accountId: a.id })) as { number?: unknown };
+    if (typeof r.number === 'string' && r.number.replace(/\D/g, '') === number) accountId = a.id;
+  }
+  accountId ??= ((await bank.handle('bank.addAccount', { profileId, bank: BANK_WEB_BANKS[code]!.name, number })) as { id: string }).id;
+  await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_connected', provider: BANK_WEB_PROVIDER });
+  await bank.handle('bank.refresh', { profileId, accountId });
+  return { ok: true, accountId };
+}

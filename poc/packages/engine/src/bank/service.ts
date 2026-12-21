@@ -215,7 +215,14 @@ interface BankServiceOptions {
    */
   onChange?: (e: { profileId: string | null; source: string }) => void;
   log?: (type: string, data: Record<string, string | number | boolean>) => void;
+  /** 금고 실행이 있어야 받는 원천(은행 누리집)에 main이 금고 실행을 열어 준다. 다른 실행이 돌고 있으면 null */
+  runLease?: (o: { unattended: boolean }) => Promise<{ runId: string; release(): void } | null>;
 }
+
+/** 다른 실행이 돌고 있어 받지 못했으면 이만큼 뒤 한 번 더 받는다 */
+export const BANK_BUSY_RETRY_MS = 10 * 60_000;
+/** 금고 실행으로 받는 원천의 자동 받기는 하루 한 번이다(ADR-094 결정 7). 마지막 자동 받기 뒤 이만큼 지나야 다시 받는다 */
+export const RUN_SOURCE_AUTO_GAP_MS = 20 * 60 * 60_000;
 
 /** 자료를 바꾸지 않는 명령. 나머지는 끝나면 변경 알림을 낸다 */
 const READ_ONLY = new Set(['bank.revealAccount', 'bank.revealCpAccount']);
@@ -608,6 +615,10 @@ export class BankService {
     for (const a of this.repo.accounts(pid)) {
       if (a.linkState === 'file_only' || !a.linkProvider || !this.sources.has(a.linkProvider)) continue;
       if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
+      if (this.sources.get(a.linkProvider)!.needsRun) {
+        const lastAuto = this.db.prepare(`SELECT max(created_at) FROM bank_imports WHERE account_id = ? AND source = 'auto'`).pluck().get(a.id) as string | null;
+        if (lastAuto && this.now().getTime() - Date.parse(lastAuto) < RUN_SOURCE_AUTO_GAP_MS) continue;
+      }
       this.refresh({ profileId: pid, accountId: a.id, unattended: true, firstOpen: p.firstOpen === true });
       started++;
     }
@@ -633,20 +644,26 @@ export class BankService {
     };
     this.jobs.set(id, job);
     const first = this.jobView(job)!;
-    void this.runRefresh(pid, acct.id, src, job, p.unattended === true, p.firstOpen === true);
+    void this.runRefresh(pid, acct.id, src, job, p.unattended === true, p.firstOpen === true, p.retried === true);
     return first;
   }
 
-  private async runRefresh(pid: string, accountId: string, src: TxnSource, job: RefreshJob & { abort: AbortController }, unattended: boolean, firstOpen = false) {
+  private async runRefresh(pid: string, accountId: string, src: TxnSource, job: RefreshJob & { abort: AbortController }, unattended: boolean, firstOpen = false, retried = false) {
     const finish = (state: 'done' | 'failed', code: string | null) => {
       job.state = state;
       job.code = code;
       job.finishedAt = this.at();
     };
+    let lease: { runId: string; release(): void } | null = null;
     try {
       const a = this.repo.account(accountId);
       const number = a ? this.repo.revealAccount(accountId) : null;
       if (!a || !number) throw new SourceError('source.not_linked');
+      if (src.needsRun) {
+        lease = (await this.opts.runLease?.({ unattended })) ?? null;
+        if (!lease) throw new SourceError('source.bank_busy');
+      }
+      const run = lease ? { runId: lease.runId } : undefined;
       const onProgress = (pr: SourceProgress) => {
         if (job.state === 'done' || job.state === 'failed') return;
         if (pr.state === 'requested' || pr.state === 'waiting' || pr.state === 'running') {
@@ -655,7 +672,7 @@ export class BankService {
           if (pr.jobs !== undefined) job.jobs = pr.jobs;
         }
       };
-      const got = await src.fetch({ id: a.id, profileId: pid, bank: a.bank, number, last4: a.last4 }, job.range, { onProgress, signal: job.abort.signal, unattended, firstOpen });
+      const got = await src.fetch({ id: a.id, profileId: pid, bank: a.bank, number, last4: a.last4 }, job.range, { onProgress, signal: job.abort.signal, unattended, firstOpen, ...(run ? { run } : {}) });
       if (job.abort.signal.aborted) throw new SourceError('source.cancelled');
       const rows = sourceRowsToInput(src.provider, Array.isArray(got?.rows) ? got.rows : []);
       const result = await this.serial(() => this.importAuto(pid, accountId, src.provider, rows, got?.range ?? job.range, job.range));
@@ -666,6 +683,19 @@ export class BankService {
       const code = e instanceof SourceError ? e.code : e instanceof BankError ? e.code : 'source.failed';
       if (e instanceof SourceError && e.retryAt) job.retryAt = e.retryAt;
       finish('failed', /^[a-z0-9_.-]{1,80}$/i.test(code) ? code : 'source.failed');
+    } finally {
+      lease?.release();
+    }
+    if (job.code === 'source.bank_busy' && src.needsRun && !retried) {
+      job.retryAt = new Date(this.now().getTime() + BANK_BUSY_RETRY_MS).toISOString();
+      setTimeout(() => {
+        if (this.jobs.get(accountId) !== job) return;
+        try {
+          this.refresh({ profileId: pid, accountId, unattended, retried: true });
+        } catch (e) {
+          this.opts.log?.('bank.refresh_retry_failed', { code: e instanceof BankError ? e.code : 'error' });
+        }
+      }, BANK_BUSY_RETRY_MS).unref();
     }
     await this.serial(() => {
       const a = this.repo.account(accountId);

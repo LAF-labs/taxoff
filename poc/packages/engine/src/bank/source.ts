@@ -38,7 +38,9 @@ export interface SourceFetchResult {
 export interface TxnSource {
   readonly kind: 'auto';
   readonly provider: string;
-  fetch(account: SourceAccount, range: SourceRange, opts: { onProgress?: (p: SourceProgress) => void; signal?: AbortSignal; unattended?: boolean; firstOpen?: boolean }): Promise<SourceFetchResult>;
+  /** 금고 실행 안에서만 받는다(은행 누리집). main이 실행을 열고 bank.refresh에 run을 준다. bank.autoRefresh는 이런 원천을 건너뛴다 */
+  readonly needsRun?: boolean;
+  fetch(account: SourceAccount, range: SourceRange, opts: { onProgress?: (p: SourceProgress) => void; signal?: AbortSignal; unattended?: boolean; firstOpen?: boolean; run?: { runId: string } }): Promise<SourceFetchResult>;
 }
 
 /**
@@ -67,4 +69,7 @@ export const SOURCE_NEEDS_USER: ReadonlySet<string> = new Set([
   'source.needs_user',
   'source.not_remembered',
   'source.not_linked',
+  'source.pw_wrong',
+  'source.pw_locked',
+  'source.needs_register',
 ]);

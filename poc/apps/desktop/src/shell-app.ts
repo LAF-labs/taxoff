@@ -13,7 +13,7 @@ import { CAP, wsRelayClient, type DesktopKeys, type DesktopPairResult, type Rela
 import { admission, appPaths, defaultAppRoot, FileEventLog, newProfile, profileOwner, setProfileOwner, startOver } from '@sax/platform';
 import { findInstalledChrome, pageAddress, SESSION_IDLE_REPORT_MS } from '@sax/vault';
 import { execFile } from 'node:child_process';
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
 import { runVersion } from './run-version.ts';
@@ -39,9 +39,10 @@ import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStat
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
+import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
@@ -66,7 +67,7 @@ import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import type { DocPhoneRow, DocumentView, ReportResult, RunHistoryRow, StepParams, StepResult } from '@sax/engine';
 import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
-import { cancelPick, importPdf, pickFileBytes } from './vault-import.ts';
+import { cancelPick, importPdf, pickFileBytes, sandboxPdfOcr, type DocOcr } from './vault-import.ts';
 import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
@@ -86,6 +87,7 @@ import { APPROVE_CAPS, phoneSession, SESSION_CAPS } from './phone-session.ts';
 import { DocPush } from './doc-push.ts';
 import { LockHost, type UnlockCloud } from './lock-host.ts';
 import { ReportSync, type ReportSimpleIdentity } from './report-sync.ts';
+import { BankWebRuns } from './bank-web.ts';
 import { BizFind } from './biz-find.ts';
 import { DeviceManager, type DeviceView } from './remote-devices.ts';
 import { phoneReceiver } from './phone-receive.ts';
@@ -393,7 +395,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setupBlocked = () => setupNeeds().length > 0;
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
-  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, win));
+  const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
+  const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
+    const os = o.password ? null : await osText(b, 'pdf');
+    return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
+  };
+  const docOcr: DocOcr = (b, o) => pdfOcr(b, o).catch((e: unknown) => (log.event('docs.ocr_failed', { error: e instanceof DocparseError ? e.code : 'failed' }), null));
+  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
   const listDocs = async () => {
     try {
       const vault = await docs.list();
@@ -441,13 +449,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const docBytes = async (id: string) => (await ownDoc(id)) ?? (await docs.read(id));
 
+  const themeFile = path.join(paths.userData, 'theme.json');
+  let theme: Theme = loadTheme(themeFile);
+  nativeTheme.themeSource = theme;
   const win = new BrowserWindow({
     width: Math.max(opts.width ?? 1280, WINDOW_MIN.width),
     height: Math.max(opts.height ?? 820, WINDOW_MIN.height),
     useContentSize: true,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 } } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -1094,6 +1105,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     fieldSlot = s.secretField;
     syncField();
   };
+  // 은행 누리집 받기(ADR-094): 엔진이 청하면 금고 실행을 열고, 받기가 끝나면 닫는다
+  const bankWebRuns = new BankWebRuns({
+    rpc: (m, p) => host.rpc(m, p),
+    control: (m, p) => host.control(m, p),
+    busy: () => runs.anyActive() || !!warm || !!reverifying || !!reportSync?.running,
+    log: (n, d) => log.event(n, d),
+  });
+  host.on('bankWeb', (data: unknown) => void bankWebRuns.onEvent(data));
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
     if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown; ok?: unknown });
@@ -1473,11 +1492,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let onbShow = true;
   const onbStore = new EngineOnboardingStore((m, p) => host.rpc(m, p));
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
-  const certOsText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
-    pdfText: async (b, o) => (o.forceOcr ? ((await certOsText(b, 'pdf')) ?? (await parsePdfInSandbox(b, { ocrPages: 1, forceOcr: true })).text) : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
-    imageText: async (b) => (await certOsText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
+    pdfText: async (b, o) => (o.forceOcr ? (await pdfOcr(b, {})).text : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
+    imageText: async (b) => (await osText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
     parse: (text) => host.rpc('bizcert.parse', { text }),
     log: (n, d) => log.event(n, d),
   };
@@ -2556,7 +2574,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (setupBlocked()) return 'setup';
       return fixture ? 'not_ready' : 'simple_auth';
     },
-    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked,
+    busy: () => runs.anyActive() || !!warm || !!reverifying || screenLocked || bankWebRuns.running,
     live: async () => !fixture && !!eb && (await eb.keepSession().catch(() => 'error')) === 'extended',
     identity: async () => (await host.rpc('simpleAuth.load', {})) as ReportSimpleIdentity | null,
     remember: (value) => host.rpc('simpleAuth.save', { value }),
@@ -2682,6 +2700,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       authReopen: !!onb,
       vatDefault,
       notify,
+      theme,
       chatTextMax: CHAT_TEXT_MAX,
     }),
     'chat.history': (p) => chatPage(p.before),
@@ -2693,6 +2712,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'vatDefault.set': async (p) => {
       await setVatDefault(p.vat as Vat);
       return { vatDefault };
+    },
+    'theme.set': (p) => {
+      const next = p.theme as Theme;
+      saveTheme(themeFile, next);
+      theme = next;
+      nativeTheme.themeSource = next;
+      log.event('main.theme', { theme: next });
+      return { theme };
     },
     'notify.set': async (p) => {
       await setNotify(p.key as NotifyKey, !!p.on);
