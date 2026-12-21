@@ -219,7 +219,10 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .board-row.is-late .board-row-title { color: var(--late); }
 .board-row-text { font-size: 14px; line-height: 21px; color: var(--ink); overflow-wrap: anywhere; }
 .board-row-at { flex: none; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.board-empty { margin: 0; padding: 0 4px; color: var(--ink-3); font-size: 13px; }
+/* 빈 알림함(12-21): '알림이 없어요'는 패널 정가운데. 아래 여백 28 + 몸통 16 = 머리 줄 44라 패널 전체 높이의 가운데에 선다 */
+.board-body { flex: 1; }
+.board-body:has(> .board-empty) { display: flex; flex-direction: column; }
+.board-empty { flex: 1; display: grid; place-items: center; margin: 0 0 28px; padding: 0; text-align: center; color: var(--ink-3); font-size: 13px; line-height: 20px; }
 .later-card { padding: var(--space-5) var(--space-4); }
 .board-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .board-setup-item { border: 0; background: var(--surface-tint); color: var(--ink); font: inherit; font-size: 13px; height: 32px; padding: 0 12px; border-radius: var(--radius-full); cursor: pointer; }
