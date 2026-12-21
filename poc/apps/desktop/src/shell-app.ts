@@ -949,8 +949,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let screenOpenedEarly = false;
   let bankUnlocks = 0;
   const unlockWaiters: Array<() => void> = [];
-  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean) =>
-    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
+  const bankAutoRefresh = (why: 'unlock' | 'timer', firstOpen: boolean, locked = false) =>
+    void bank.call<{ started: number }>('bank.autoRefresh', { firstOpen, locked }).then((r) => log.event('main.bank_auto_refresh', { why, started: r.started }), (e: Error) => log.event('main.bank_auto_refresh', { why, error: e.message.slice(0, 40) }));
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
@@ -2747,7 +2747,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
-  const bankTimer = setInterval(() => lockHost.open && businessId && bankAutoRefresh('timer', false), BANK_AUTO_EVERY_MS);
+  const bankTimer = setInterval(() => businessId && bankAutoRefresh('timer', false, lockHost.locked), BANK_AUTO_EVERY_MS);
   bankTimer.unref();
   const handlers: ShellHandlers = {
     'bankAuto.status': () => bankAutoH['bankAuto.status'](),

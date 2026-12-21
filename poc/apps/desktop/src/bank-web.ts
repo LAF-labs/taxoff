@@ -1,7 +1,7 @@
 /**
  * 은행 누리집 받기의 금고 실행(ADR-095 결정 10). 빠른조회는 금고 실행 안에서만 돌고, 금고 실행은 main만 연다(control 포트).
  * 엔진 BankService가 받기를 시작하며 bankWeb {phase: 'run_needed', reqId, unattended}를 알리면 실행을 열어 bankWeb.runReady로 답하고,
- * 받기가 끝나 {phase: 'run_done', runId}가 오면 닫는다. 다른 실행(홈택스 발급, 리포트 받기)이 돌고 있으면 열지 않는다: 엔진은 10분 뒤 한 번 더 받는다.
+ * 받기가 끝나 {phase: 'run_done', runId}가 오면 닫는다. 사람 없이 도는 하루 한 번 받기는 daemon 실행(조회만, 기억한 값만, 앱이 잠겨 있어도, 결정 7)이고 사람이 누른 받기는 local 실행이다. 다른 실행(홈택스 발급, 리포트 받기)이 돌고 있으면 열지 않는다: 엔진은 10분 뒤 한 번 더 받는다.
  */
 export interface BankWebRunPorts {
   rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -46,7 +46,7 @@ export class BankWebRuns {
     }
     const runId = `bank-${(this.#o.now ?? Date.now)().toString(36)}`;
     try {
-      await this.#o.control('run.begin', { runId, trigger: 'local', profile: 'business' });
+      await this.#o.control('run.begin', unattended ? { runId, trigger: 'daemon', playbook: 'bank.quickStatement', profile: 'business' } : { runId, trigger: 'local', profile: 'business' });
     } catch (e) {
       this.#o.log('main.bank_web_run', { why, result: 'refused', code: String((e as Error)?.message ?? 'error').slice(0, 40) });
       await this.#o.rpc('bankWeb.runReady', { reqId, runId: null }).catch(() => {});
