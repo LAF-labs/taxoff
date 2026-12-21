@@ -301,6 +301,22 @@ export class DocumentService {
     return this.view(next);
   }
 
+  remove(id: string): Promise<DocumentView> {
+    const run = this.chain.then(() => this.removeNow(id));
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  private async removeNow(id: string): Promise<DocumentView> {
+    const row = this.repo.get(id);
+    if (!row || !BOX_DOC_TYPES.includes(row.docType)) throw new ValidationError('not_found');
+    if (row.docType === 'tax_invoice') throw new ValidationError('tax_invoice');
+    const gone = this.view(row);
+    this.repo.delete(id);
+    await fs.rm(row.path, { force: true });
+    return gone;
+  }
+
   async read(id: string): Promise<{ name: string; bytes: Uint8Array }> {
     const row = this.repo.get(id);
     if (!row) throw new ValidationError('not_found');
