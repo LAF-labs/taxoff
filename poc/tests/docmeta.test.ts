@@ -176,6 +176,11 @@ describe('메타 추출: 사업자등록증명', () => {
       assert.deepEqual([m.docType, m.issuedOn.value], ['biz_registration_cert', '2026-10-06'], `${from}→${to}`);
     }
   });
+
+  it('비슷한 글자 허용은 머리 제목 줄에만: 본문의 "사업자등록 중"은 등록증으로 보지 않는다', () => {
+    const body = ['임대차 계약서', '임차인 주식회사 가나다', '계약 기간 2026년 1월 1일부터', '보증금 1,000만 원', '월세 100만 원', '특약', '임차인은 사업자등록 중 명의를 바꾸지 않는다.'].join('\n');
+    assert.equal(extractDocMeta(body).kind, 'unknown');
+  });
 });
 
 describe('메타 추출: 사업자등록증', () => {
