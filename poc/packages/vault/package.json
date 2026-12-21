@@ -9,11 +9,6 @@
       "development": "./src/index.ts",
       "default": "./dist/index.js"
     },
-    "./codef-pin": {
-      "types": "./src/codef-pin.ts",
-      "development": "./src/codef-pin.ts",
-      "default": "./dist/codef-pin.js"
-    },
     "./entry": {
       "default": "./dist/entry.js"
     },

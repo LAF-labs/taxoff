@@ -728,7 +728,7 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
     assert.ok(e.provider.responds.every((b) => !('tools' in b)));
   });
 
-  it('폰이 못 여는 것: 다른 툴셋, 판정, 진위확인, CODEF 토큰. 데스크톱은 chat_phone을 못 연다. 공급사는 불리지 않는다', async () => {
+  it('폰이 못 여는 것: 다른 툴셋, 판정, 진위확인. 데스크톱은 chat_phone을 못 연다. 공급사는 불리지 않는다', async () => {
     const rt = await e.runToken(phone, chatId());
     for (const toolset of ['chat_agent', 'chat_reply', 'query_parse', 'selector_repair', 'page_judge', 'browser_agent', 'computer_use', 'nope']) {
       const r = await e.call('/v1/respond', phoneBody(rt, {}, toolset), phone);
@@ -736,7 +736,6 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
     }
     assert.equal((await e.call('/v1/decide', decideBody(rt), phone)).json.error, 'account.scope_denied');
     assert.equal((await e.call('/v1/biz/status', { b_no: ['1234567890'] }, phone)).json.error, 'account.scope_denied');
-    assert.equal((await e.call('/v1/codef/token', {}, phone)).json.error, 'account.scope_denied');
     const pcRt = await e.runToken(e.pc, chatId());
     assert.deepEqual(await e.call('/v1/respond', phoneBody(pcRt)).then((r) => [r.status, r.json.error]), [403, 'account.scope_denied']);
     assert.equal(e.provider.responds.length + e.provider.decides.length, 0);

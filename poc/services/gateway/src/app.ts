@@ -1,5 +1,4 @@
 import { DailySalt, DeviceAuth, Router, fail, json, validator, type Ctx, type DeviceDirectory, type TokenVerifier } from '@sax/svc-shared';
-import { CodefUnavailable, type CodefTokenSource } from './codef.ts';
 import { AGENT_TOOLSETS } from '@sax/model';
 import { CRASH_LIMITS, isCrashReport } from '@sax/redaction';
 import { GATEWAY } from './constants.ts';
@@ -22,7 +21,6 @@ const V = {
     { type: 'object', additionalProperties: false, required: ['b_no'], properties: { b_no: { type: 'array', minItems: 1, maxItems: GATEWAY.bizPerRequest, items: { type: 'string', pattern: '^[0-9]{10}$' } } } },
     'gateway.param_rejected',
   ),
-  codefToken: validator<Record<string, never>>({ type: 'object', additionalProperties: false, properties: {} }, 'gateway.param_rejected'),
 };
 
 export interface GatewayAppOpts {
@@ -30,7 +28,6 @@ export interface GatewayAppOpts {
   verifier: TokenVerifier;
   directory: DeviceDirectory;
   publicOrigin: string;
-  codef?: CodefTokenSource | null;
 }
 
 export function gatewayRouter(o: GatewayAppOpts): Router {
@@ -96,20 +93,6 @@ export function gatewayRouter(o: GatewayAppOpts): Router {
     const b = V.biz(ctx.body);
     await limit('biz', c.acc, GATEWAY.bizPerMinute, MIN);
     return json(200, await svc.bizStatus(b.b_no));
-  });
-  r.add('POST', '/v1/codef/token', async (ctx) => {
-    const c = await device(ctx, false);
-    V.codefToken(ctx.body ?? {});
-    if (!o.codef) fail('gateway.codef_off');
-    await limit('codef', c.dev, GATEWAY.codefTokenPerDeviceHour, 60 * MIN);
-    let t;
-    try {
-      t = await o.codef.token();
-    } catch (e) {
-      if (e instanceof CodefUnavailable) fail('gateway.upstream_error');
-      throw e;
-    }
-    return json(200, { accessToken: t.accessToken, expiresAt: new Date(t.expiresAt).toISOString(), env: o.codef.env, publicKey: o.codef.publicKey });
   });
   const crashIpSalt = svc.limits.salt('crash-ip');
   r.add(

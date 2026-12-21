@@ -14,9 +14,9 @@ export const ROUTES: readonly RouteSpec[] = [
     ownerDoes: '홈택스에서 직접 발급하고 [발급했어요] 또는 [못 해요]', needs: [],
   },
   {
-    id: 'api', kind: 'api', costKrw: null, costBasis: '원천마다 다름: 팝빌 200원(웹 종량제, 파트너 원가 미확인), CODEF 미확인',
-    speed: '수 초(추정, CODEF 타임아웃 200초)',
-    ownerDoes: '동의 카드 [동의하고 발급]', needs: ['popbill.partner_key | codef.issue_product', 'popbill.member_cert'],
+    id: 'api', kind: 'api', costKrw: null, costBasis: '팝빌 200원(웹 종량제, 파트너 원가 미확인)',
+    speed: '수 초(추정)',
+    ownerDoes: '동의 카드 [동의하고 발급]', needs: ['popbill.partner_key', 'popbill.member_cert'],
   },
 ];
 

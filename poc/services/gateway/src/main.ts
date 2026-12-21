@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 import { BundleCatalog } from '@sax/model';
 import { HttpDeviceDirectory, Logger, TokenVerifier, createServer, ed25519Private, fromB64, key32, listen, migrate, openFromEnv, LIMITS_MIGRATIONS_DIR, sqlLimits, type DeviceDirectory } from '@sax/svc-shared';
 import { gatewayRouter } from './app.ts';
-import { codefFromEnv, type CodefTokenSource } from './codef.ts';
 import { LIMIT_PRICES, WEEKLY, ZERO_PRICES, type Prices } from './constants.ts';
 import { MockNtsSource, OdcloudNtsSource, type BizStatusSource } from './nts.ts';
 import { AnthropicProvider, GenerationSplitProvider, MockProvider, OpenAICompatProvider, OpenRouterProvider, SplitProvider, UpstageSystemOneStub, parseAgentPrivacy, parseOpenRouterRouting, type ModelProvider } from './providers.ts';
@@ -100,7 +99,6 @@ function baseProviderFromEnv(env: NodeJS.ProcessEnv, onEvent?: (e: string) => vo
 export interface GatewayBuildDeps {
   provider?: ModelProvider;
   nts?: BizStatusSource;
-  codef?: CodefTokenSource | null;
   directory?: DeviceDirectory;
 }
 
@@ -139,8 +137,7 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     limits: sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY')),
   });
   const directory = deps.directory ?? new HttpDeviceDirectory(remote());
-  const codef = deps.codef !== undefined ? deps.codef : codefFromEnv(env, fail);
-  const router = gatewayRouter({ svc, codef, verifier: new TokenVerifier(parseTokenKeys(env.TOKEN_PUBLIC_KEYS)), directory, publicOrigin: env.GATEWAY_PUBLIC_ORIGIN ?? fail('GATEWAY_PUBLIC_ORIGIN') });
+  const router = gatewayRouter({ svc, verifier: new TokenVerifier(parseTokenKeys(env.TOKEN_PUBLIC_KEYS)), directory, publicOrigin: env.GATEWAY_PUBLIC_ORIGIN ?? fail('GATEWAY_PUBLIC_ORIGIN') });
   return { db, svc, router, logger, sweep: () => svc.sweep() };
 }
 

@@ -22,7 +22,7 @@ export interface ApiIssueDoc {
 export type ApiIssueResult = { t: 'issued'; ref: string } | { t: 'refused'; code: string } | { t: 'unknown' };
 export type ApiLookupResult = { t: 'issued'; ref: string } | { t: 'absent' } | { t: 'unknown' };
 
-/** 연결 원천 경계. 실제 팝빌·CODEF 어댑터는 연결 원천(파트너 키·회원 등록)이 생길 때 만든다. */
+/** 연결 원천 경계. 실제 팝빌 어댑터는 연결 원천(파트너 키·회원 등록)이 생길 때 만든다. */
 export interface IssueApiAdapter {
   readonly provider: ApiProvider;
   issue(doc: ApiIssueDoc): Promise<ApiIssueResult>;
@@ -31,7 +31,6 @@ export interface IssueApiAdapter {
 
 const QUOTE: Readonly<Record<ApiProvider, { costKrw: number | null; costBasis: string }>> = {
   popbill: { costKrw: 200, costBasis: '팝빌 웹 종량제 건당 200원(파트너 원가 미확인)' },
-  codef: { costKrw: null, costBasis: 'CODEF 발행 상품 요금 미확인' },
 };
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -77,10 +76,10 @@ const REAL_CLOCK: ApiClock = { now: () => Date.now(), sleep: (ms) => new Promise
 
 const safeCode = (c: string): string => (/^[A-Za-z0-9_.:-]{1,40}$/.test(c) ? c : 'invalid');
 
-export function apiRung(adapters: { popbill?: IssueApiAdapter | null; codef?: IssueApiAdapter | null }, deps: { runs: RunService; db: Db; lookup?: ApiLookupPolicy; clock?: ApiClock }): Rung {
+export function apiRung(adapters: { popbill?: IssueApiAdapter | null }, deps: { runs: RunService; db: Db; lookup?: ApiLookupPolicy; clock?: ApiClock }): Rung {
   const policy = deps.lookup ?? API_LOOKUP_POLICY;
   const clock = deps.clock ?? REAL_CLOCK;
-  const source = adapters.popbill ?? adapters.codef ?? null;
+  const source = adapters.popbill ?? null;
   const repo = new RunRepo(deps.db);
   const gates = new GateRepo(deps.db);
   const ledger = new Ledger(deps.db);

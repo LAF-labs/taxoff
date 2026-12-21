@@ -26,7 +26,7 @@ function tsFiles(dir: string, out: string[] = []): string[] {
 }
 
 describe('Electron 런타임의 금고 키 연산', () => {
-  it('봉인·개봉, 새 PC 연결의 열쇠 넘기기, 큐 개봉, CODEF 비밀번호 봉인(RSA PKCS#1), 잠금 열쇠 풀기가 Electron에서 돈다', async (t) => {
+  it('봉인·개봉, 새 PC 연결의 열쇠 넘기기, 큐 개봉, 잠금 열쇠 풀기가 Electron에서 돈다', async (t) => {
     const bin = await electronBin();
     if (!bin) {
       assert.ok(!process.env.CI, 'CI에 Electron 실행 파일이 없다');

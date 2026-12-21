@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import { HUMAN_SETTLE_MS, RETYPE_AFTER_MS, SECRET_TTL_MS, SELF_SCAN_TIMEOUT_MS } from '../constants.ts';
 import { scanDir } from '../leak/scanner.ts';
 import { isBankKind, isSlotScope, isTypistKind, profileOf, type BankKind, type ProfileScope, type SecretKind, type SlotScope, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
 import { hostAllowed, type RelayPolicy } from '../relay/policy.ts';
 import type { Relay, TargetState } from '../relay/relay.ts';
-import { findClose, findKey, KEYPAD_KEYS_FN, layerKeys, layoutSig, type KeypadKey } from './keypad.ts';
+import { findClose, findKey, imageKeys, KEYPAD_IMAGE_FN, KEYPAD_KEYS_FN, layerKeys, layoutSig, type KeypadImage, type KeypadKey, type KeypadWord } from './keypad.ts';
 import { KNOWN_VALUE_MIN_LEN, knownValuePrefixVariants, knownValueVariants } from '../relay/sanitize.ts';
 
 type Json = Record<string, unknown>;
@@ -103,6 +104,8 @@ const FIELD_CENTER_FN = `function () {
 const KEYPAD_WAIT_TRIES = 20;
 const KEYPAD_WAIT_MS = 150;
 const KEYPAD_SETTLE_MS = 80;
+/** 그림 키패드를 찍는 배율. 작은 숫자도 글자 읽기가 알아보게 키운다 */
+const KEYPAD_SHOT_SCALE = 3;
 const placeSig = (keys: readonly KeypadKey[]): string => keys.map((k) => `${k.label}@${Math.round(k.x)},${Math.round(k.y)}`).join('\u0001');
 
 interface HumanWatch {
@@ -132,6 +135,8 @@ export interface SecretOpsOptions {
   askApp?: () => boolean;
   /** 1회용 창으로 받은 은행 비밀번호를 은행이 받아들일 때(typist.authOk)까지 들고 있는다 */
   bankHeld?: (runId: string, kind: BankKind, scope: SlotScope, bytes: Uint8Array) => void;
+  /** 그림 키패드 사진(PNG)을 PC 안 글자 읽기(main)에 맡긴다. 그림은 비밀이 아니다(누른 자리는 금고만 안다) */
+  readKeypadImage?: (png: Uint8Array) => Promise<KeypadWord[] | null>;
 }
 
 export type StoredRead = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'vault_locked' | 'secret_missing' | 'credential_suspect' | 'corrupt' | 'kek_unavailable' };
@@ -151,6 +156,7 @@ export class SecretOps {
   private readonly human = new Map<string, HumanWatch>();
   private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (ok: boolean) => void }>();
   private readonly opening = new Set<string>();
+  private readonly imageKeypads = new WeakMap<TargetState, { seen: string; keys: KeypadKey[] }>();
   readonly usedSlots: Set<string>;
   selfScanDone: Promise<void> = Promise.resolve();
   openBlocker: () => Promise<string | null> = async () => 'profile_not_checked';
@@ -354,7 +360,28 @@ export class SecretOps {
 
   private async keypadKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
     const r = await this.relay.send<{ result: { value?: KeypadKey[] } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: KEYPAD_KEYS_FN, returnByValue: true }, t.vaultSession);
-    return Array.isArray(r.result.value) ? r.result.value : [];
+    const named = Array.isArray(r.result.value) ? r.result.value : [];
+    return named.length || !this.opts.readKeypadImage ? named : this.imageKeypadKeys(t, objectId, this.opts.readKeypadImage);
+  }
+
+  /**
+   * 그림 키패드: 읽을 때마다 찍고, 찍은 그림(화소 해시)과 자리가 지난번과 같을 때만 지난 단추를 쓴다.
+   * 같은 주소로 새로 섞은 판이 와도(새로 고침, 다시 시도, 다음 실행) 화소가 달라 다시 읽는다. 0~9를 다 못 읽으면 [] → 입력하지 않는다
+   */
+  private async imageKeypadKeys(t: TargetState, objectId: string, read: (png: Uint8Array) => Promise<KeypadWord[] | null>): Promise<KeypadKey[]> {
+    const r = await this.relay.send<{ result: { value?: KeypadImage | null } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: KEYPAD_IMAGE_FN, returnByValue: true }, t.vaultSession);
+    const img = r.result.value;
+    if (!img) return [];
+    const shot = await this.relay.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: img.px, y: img.py, width: img.w, height: img.h, scale: KEYPAD_SHOT_SCALE } }, t.vaultSession);
+    const png = Buffer.from(shot.data, 'base64');
+    const seen = `${createHash('sha256').update(png).digest('hex')}@${img.sig}`;
+    const last = this.imageKeypads.get(t);
+    if (last?.seen === seen) return last.keys;
+    const words = await read(png).catch(() => null);
+    const keys = imageKeys(words ?? [], img);
+    this.log.event('vault.keypad_image_read', { words: words?.length ?? -1, keys: keys.length });
+    this.imageKeypads.set(t, { seen, keys });
+    return keys;
   }
 
   /** 단추 이름과 자리가 KEYPAD_SETTLE_MS 사이 두 번 같게 읽힐 때까지 읽는다 */
