@@ -345,6 +345,7 @@ interface ShellRunsSource {
   /** 최근 2년 매출 세금계산서 건수와 가장 큰 합계(엔진 db.query.bank.saleScale). 모르면 null */
   saleScale?(): { count: number; max: number } | null;
   vatDefault?(): Vat;
+  soleProprietor?(): boolean;
   simpleIdentity?(): Promise<SimpleIdentity | null>;
   rememberIdentity?(d: SimpleIdentity): Promise<unknown>;
 }
@@ -685,9 +686,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
     });
   }
 
+  certOffered(code: CertCode): boolean {
+    const def = certDocByCode(code);
+    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true);
+  }
+
   createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): RunView {
     const def = certDocByCode(code);
     if (!def) throw new Error('cert.unknown_doc');
+    if (!this.certOffered(code)) throw new Error('cert.not_offered');
     const cert = { code: def.code, playbookId: def.playbookId, name: def.name, docType: def.docType, portal: def.portal, inputs: { ...inputs }, choices: certChoices(def) };
     const run: RunView = {
       id: `run-${randomUUID().slice(0, 8)}`,

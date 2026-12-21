@@ -1,6 +1,6 @@
 # ADR-044. 계좌 자동 연결(CODEF 공동인증서)은 소버린 규칙 2의 사용자 선택 예외다
 
-> 상태: 대체됨(2026-12-21, [ADR-094](ADR-094-bank-statements-from-bank-sites.md)). 이전: 채택(대표 결정 2026-11-12를 기록, 문서화 2026-11-16) · 구현은 이미 main에 있다(게이트웨이 PR #283, PC PR #285)
+> 상태: 대체됨(2026-12-21, [ADR-095](ADR-095-bank-statements-from-bank-sites.md)). 이전: 채택(대표 결정 2026-11-12를 기록, 문서화 2026-11-16) · 구현은 이미 main에 있다(게이트웨이 PR #283, PC PR #285)
 > 관련: [09](../../09-bank-matching.md) §4.4~§4.6·§9.4, [11](../../11-cash-flow.md), README 원칙 2(비밀값은 기기 밖으로 나가지 않는다), D05(금고), D09(클라우드 서비스), D19(공격표면), [ADR-020](ADR-020-design-review-issuance-auth-approval.md)(인증서 비밀번호는 사람이 입력), [ADR-040](ADR-040-engine-gateway-auth-scoped-device-token.md)(게이트웨이 범위 토큰)
 
 ## 맥락

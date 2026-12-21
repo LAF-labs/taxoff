@@ -76,6 +76,7 @@ const state = {
   docBusy: false,
   docDraft: null,
   docEdit: null,
+  docAsk: null,
   docUpdating: false,
   docsRev: 0,
   setTab: 'biz',
@@ -169,6 +170,11 @@ function secretSurface() {
     pad: Number(secretSlot.dataset.vaultPad) || 0,
   };
 }
+function pointerHover(at) {
+  const el = at && document.elementFromPoint(at.x, at.y)?.closest('button:not(:disabled), a[href], .onb-opt');
+  for (const old of document.querySelectorAll('.is-pointer')) if (old !== el) old.classList.remove('is-pointer');
+  el?.classList.add('is-pointer');
+}
 function onSecretField(ev) {
   const el = secretSlot;
   if (!el?.isConnected) return;
@@ -201,6 +207,9 @@ function wakeSurface() {
 }
 new MutationObserver(wakeSurface).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 for (const type of LAYOUT_EVENTS) window.addEventListener(type, wakeSurface, { capture: true, passive: true });
+window.addEventListener('focus', () => {
+  if (document.activeElement?.matches('[data-vault-slot]')) document.activeElement.blur();
+});
 for (const type of ['focus', 'blur']) window.addEventListener(type, wakeSurface);
 document.fonts.addEventListener('loadingdone', wakeSurface);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', wakeSurface);
@@ -772,7 +781,7 @@ const onbAct = {
     return securityOps;
   },
 };
-const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null };
+const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null, busy: false };
 const cpsAsk = async () => ({ ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered });
 const setCps = (patch) => {
   state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
@@ -780,18 +789,19 @@ const setCps = (patch) => {
 };
 const cpsWorking = () => state.onbCps?.state === 'working';
 async function cpsStart(askPw) {
-  if (cpsWorking()) return;
+  if (cpsWorking() || state.onbCps?.busy) return;
   const reqId = state.onbCps?.reqId ?? null;
+  setCps({ busy: true });
   try {
     if (reqId) {
       await call('secret.answer', { reqId });
-      return setCps({ state: 'working', error: null, reqId: null });
+      return setCps({ state: 'working', error: null, reqId: null, busy: false });
     }
     if (askPw) await call('certMemory.save', {});
   } catch (e) {
-    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed' });
+    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed', busy: false });
   }
-  setCps({ state: 'working', error: null, reqId: null });
+  setCps({ state: 'working', error: null, reqId: null, busy: false });
   const r = await call('bank.reportSync', {}).catch(() => null);
   if (r?.result === 'busy' && reportUi.sync()) return;
   if (cpsWorking()) setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
@@ -810,7 +820,7 @@ function cpsSecret(ev) {
   if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
   if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
 }
-const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false };
+const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false, busy: false };
 const setFind = (patch) => {
   state.onbFind = { ...(state.onbFind ?? FIND_ASK), ...patch };
   if (onbActive()) renderOnboarding();
@@ -822,14 +832,15 @@ function findFailed(e) {
 }
 async function findStart(certId) {
   const f = state.onbFind ?? FIND_ASK;
-  if (f.state === 'working') return;
+  if (f.state === 'working' || f.busy) return;
   if (f.reqId) {
+    setFind({ busy: true });
     try {
       await call('secret.answer', { reqId: f.reqId });
     } catch (e) {
-      return errText(e) === 'empty' ? setFind({ error: 'empty' }) : findFailed(e);
+      return errText(e) === 'empty' ? setFind({ error: 'empty', busy: false }) : findFailed(e);
     }
-    return setFind({ state: 'working', error: null, reqId: null });
+    return setFind({ state: 'working', error: null, reqId: null, busy: false });
   }
   setFind({ state: 'working', error: null, running: true });
   try {
@@ -2028,6 +2039,34 @@ async function checkUnsure(x) {
 
 const SUBJECT_MISMATCH_TEXT = '내 사업장과 사업자번호가 다른 서류예요(확인함).';
 
+const canDelete = (e) => e.kind !== 'tax' && !!(e.doc?.vault || e.doc?.runId);
+const deleteBtn = (e) => btn('삭제', () => ((state.docAsk = { id: e.doc.id, name: e.name }), render()), 'sx-btn-quiet', { 'data-act': 'doc-delete' });
+const closeDocAsk = () => ((state.docAsk = null), render());
+
+async function deleteDoc(id) {
+  closeDocAsk();
+  try {
+    await call('docs.delete', { id });
+  } catch (err) {
+    return toast(docErr(err));
+  }
+  if (state.docSel === id) state.docSel = null;
+  await loadDocs();
+  renderRail();
+}
+
+function docAskModal() {
+  const ask = state.docAsk;
+  return modal({
+    id: 'doc-delete',
+    title: `${josa(ask.name, '을')} 삭제할까요?`,
+    body: ['이 PC와 폰에서 지워요.'],
+    acts: actions(btn('삭제', () => void deleteDoc(ask.id), 'sx-btn-primary sx-btn-lg', { 'data-act': 'doc-delete-yes' }), btn('취소', closeDocAsk, 'sx-btn-lg', { 'data-act': 'doc-delete-no' })),
+    onClose: closeDocAsk,
+    attrs: { 'data-doc-delete': ask.id },
+  });
+}
+
 function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
@@ -2054,6 +2093,7 @@ function docDetail(e) {
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;
   if (d?.vault) acts.push(btn('수정', () => ((state.docEdit = d.id), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit' }));
+  if (canDelete(e)) acts.push(deleteBtn(e));
   const st = docStatus(e);
   const head = e.kind === 'tax' ? detailHead(e.name, x?.total != null ? bigWon(x.total) : null, st.text, st.warn) : detailHead(e.kind === 'mine' ? '직접 올림' : e.issuer, e.name, st.text, st.warn);
   return h(
@@ -3376,6 +3416,7 @@ function openSimple() {
 const LAYERS = [
   { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
   { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
+  { id: 'doc-delete', open: () => (state.view === 'docs' && state.docAsk ? docAskModal() : null), show: mountLayer('[data-act=doc-delete-no]'), dismiss: () => closeDocAsk() },
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
@@ -3590,7 +3631,7 @@ function docReview(doc) {
       { class: 'sx-actions' },
       confirmBtn,
       btn('PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
-      v.needsUser ? null : btn('취소', () => ((state.docEdit = null), (state.docDraft = null), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit-cancel' }),
+      v.needsUser ? deleteBtn({ doc, name: doc.name }) : btn('취소', () => ((state.docEdit = null), (state.docDraft = null), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit-cancel' }),
     ),
   );
 }
@@ -3695,6 +3736,7 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'secretAsk') return onSecretAsk(ev);
   if (ev.type === 'secretField') return onSecretField(ev);
+  if (ev.type === 'vaultPointer') return pointerHover(ev.at);
   if (ev.type === 'screen') {
     if (ev.ended) {
       if (state.screen?.runId === ev.runId) state.screen = null;
