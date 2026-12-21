@@ -117,8 +117,10 @@ const UNIT_MONTHS = { month: 1, quarter: 3 } as const;
  * 지난 12개월에서 성공한 받기가 더 바뀌지 않는 자료로 덮지 못한 날(finalThrough 밖)을 모두 화면 단위로 잘라 이른 날부터 받는다.
  * 실패한 구간과 덜 들어온 달, 분기, 아직 늦은 발급이 들어올 수 있는 달의 세금계산서, 일주일 넘게 다시 읽지 않은 지난 3개월의 세금계산서(수정세금계산서는 당초 작성일자로 나중에 발급된다)는 덮음으로 치지 않으니 뒤 구간이 성공했어도 다음 받기가 다시 받는다(ADR-072 결정 3).
  */
+export const partnerStep = (today: string): SyncStep => ({ kind: 'partner_list', from: today, to: today });
+
 export function syncPlan(records: readonly SyncRecord[], today: string): SyncStep[] {
-  const out: SyncStep[] = [{ kind: 'partner_list', from: today, to: today }];
+  const out: SyncStep[] = [partnerStep(today)];
   const earliest = addDays(addMonths(today, -FIRST_MONTHS), 1);
   for (const kind of SYNC_KINDS) {
     const covered = records

@@ -66,6 +66,7 @@ export { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 /** 정부24 서류(ADR-078). 신청 화면 주소의 민원 번호는 2026-11-30 공개 민원안내에서 읽었다. */
 export const GOV24_CERTS = [
   { code: 'G-01', id: 'gov24.resident.copy', docType: 'resident_copy', cappBizCd: '13100000015', name: '주민등록표 등본', label: '주민등록표 등본' },
+  { code: 'G-02', id: 'gov24.resident.abstract', docType: 'resident_abstract', cappBizCd: '13100000015', name: '주민등록표 초본', label: '주민등록표 초본' },
 ] as const;
 
 export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];

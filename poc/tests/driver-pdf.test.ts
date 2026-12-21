@@ -124,12 +124,12 @@ describe('VaultPdfPort(save_pdf 포트, 금고 #164)', () => {
     assert.equal(fs.existsSync(path.join(staging, `${id}.pdf`)), false);
   });
 
-  it('store: needsOcr면 OCR로 다시 읽어 final·altText로 한 번 더(사용자 가져오기와 같은 길)', async () => {
+  it('store: needsOcr면 OCR로 다시 읽어 final·ocr로 한 번 더(사용자 가져오기와 같은 길)', async () => {
     const { port, extracts, imported } = mk({ imports: [{ needsOcr: true }, { id: 'doc-2' } as DocumentView] });
     assert.deepEqual(await port.store({ runId: 'r1', stepId: 's36', fileId: stage(), docType: 'tax_invoice' }), { ok: true, documentId: 'doc-2' });
     assert.deepEqual(extracts, [{ ocr: false }, { ocr: true }]);
-    assert.deepEqual(imported[1]!.opts, { altText: '납세증명서', final: true });
-    assert.equal(imported[1]!.extract.text, 'OCR');
+    assert.deepEqual(imported[1]!.opts, { ocr: { text: 'OCR', confidence: 0.9 }, final: true });
+    assert.equal(imported[1]!.extract.text, '납세증명서');
   });
 
   it('store: fileId 모양·없는 파일·링크·크기·보관함 거부는 사유 코드, 어느 경우에도 staging에 남기지 않는다', async () => {

@@ -95,5 +95,6 @@
 | [ADR-090](ADR-090-tax-kind-from-nts.md) | 과세 유형은 국세청 상태 조회 코드로 정해 사업자 장부(DB v33)에 두고 켤 때마다 다시 묻는다. 간이과세자는 리포트, PDF, 폰, 대화에서 부가세 칸을 빼고(한 해 과세기간), 면세사업자와 발급사업자가 아닌 간이과세자는 엔진에서 세금계산서를 시작하지 않는다 | 채택(대표 2026-12-19) |
 | [ADR-091](ADR-091-hometax-login-by-sign-method-and-cert-expiry.md) | 간편인증 사장님은 홈택스 로그인에서 인증서 창을 열지 않는다(조건 `signMethodIs`, H-01 2.6.0 s4s). 인증서 목록은 이름이 같아야 고르고(행이 하나여도), 같은 이름이 여럿이면 만료일 칸(`rows.expires`)이 가장 늦은 행. 게시 minAppVersion 0.1.54 | 채택(대표 2026-12-20) |
 | [ADR-092](ADR-092-personal-login-certs-answer-not-issue.md) | 대표자 개인 로그인으로만 받는 증명서 11종(H-30, H-35, H-37~H-45)은 서류 표의 `personalLogin`으로 발급 카드를 만들지 않고, PC·폰 대화와 입력창은 "…은 대표자 개인 인증서로 홈택스에서 받아야 해요." 한 줄로 답한다. 머리말에서 두 서류 이름을 뺀다 | 채택(대표 2026-12-21) |
+| [ADR-093](ADR-093-hometax-login-state-and-real-pass-gate.md) | 엔진의 홈택스 로그인 판정은 사용자 줄(in), 머리말 "로그인"(out), 그 밖(unknown) 셋이고 "로그아웃" 글로는 정하지 않는다(재조회, 체크포인트 재진입, 미리 로그인). 홈택스 패키지는 바뀐 로그인·업무 부분(`packageParts`)마다 맥 engine.log에서 `scripts/real-pass.mjs`로 적은 실홈택스 통과 기록이 없으면 게시 CLI가 `publish.real_pass_missing`으로 멈춘다 | 채택(대표 2026-12-21) |
 
 AUDIT-D(설계 v1.3 + PoC 코드) 확정 53건의 처리 배정은 [D19 §3.5](../19-attack-surface.md)에 있다. ADR-025~029가 48건, D19 등록만이 5건이다. AUDIT-D는 처음에 ADR-022~026으로 적었고, main의 ADR-022·023과 겹쳐 2026-11-03 병합 때 ADR-025~029로 옮겼다(022→025 … 026→029, 예약 027→030).

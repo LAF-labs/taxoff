@@ -8,6 +8,13 @@ const MAX_PASSWORD = 256;
 const picks = new PickStore();
 
 export type EngineCall = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+/** 그림에서 글자 읽기. 온보딩 등록증 읽기와 같은 길(OS 글자 읽기, 없으면 샌드박스 tesseract). 읽지 못하면 null: 글자 층 결과로 보관하고 확인을 청한다. */
+export type DocOcr = (bytes: Uint8Array, o: { password?: string }) => Promise<{ text: string; confidence: number | null } | null>;
+
+export const sandboxPdfOcr = async (bytes: Uint8Array, o: { password?: string }): Promise<{ text: string; confidence: number | null }> => {
+  const r = await parsePdfInSandbox(bytes, { password: o.password, ocrPages: 1, forceOcr: true });
+  return { text: r.text, confidence: r.ocrConfidence };
+};
 
 export type ImportResult =
   | { status: 'imported'; document: unknown; parse: { ms: number; pages: number; totalPages: number; hasTextLayer: boolean; scanned: boolean; ocrConfidence: number | null } }
@@ -47,7 +54,7 @@ export async function pickFileBytes(filters: Electron.FileFilter[], parent?: Bro
   return readPicked(pick.filePaths[0]);
 }
 
-export async function importPdf(params: Record<string, unknown>, engine: EngineCall, parent?: BrowserWindow): Promise<ImportResult> {
+export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow): Promise<ImportResult> {
   if (typeof params.password === 'string' && params.password.length > MAX_PASSWORD) throw new Error('password_too_long');
   let bytes: Uint8Array;
   const pickId = typeof params.pickId === 'string' ? params.pickId : null;
@@ -59,7 +66,7 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
   }
   const password = typeof params.password === 'string' && params.password ? params.password : undefined;
   try {
-    const r = await importBytes(bytes, engine, password);
+    const r = await importBytes(bytes, engine, ocr, password);
     if (pickId) picks.cancel(pickId);
     return r;
   } catch (e) {
@@ -74,13 +81,9 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
   }
 }
 
-export async function importBytes(bytes: Uint8Array, engine: EngineCall, password?: string): Promise<Extract<ImportResult, { status: 'imported' }>> {
-  let x = await parsePdfInSandbox(bytes, { password });
+export async function importBytes(bytes: Uint8Array, engine: EngineCall, ocr: DocOcr, password?: string): Promise<Extract<ImportResult, { status: 'imported' }>> {
+  const x = await parsePdfInSandbox(bytes, { password, ocrPages: 0 });
   let document = await engine('document.import', { bytes, extract: extractOf(x) });
-  if ((document as { needsOcr?: boolean } | null)?.needsOcr) {
-    const y = await parsePdfInSandbox(bytes, { password, forceOcr: true }).catch(() => null);
-    document = await engine('document.import', { bytes, extract: extractOf(y ?? x), altText: y ? x.text : null, final: true });
-    if (y) x = (document as { textSource?: string } | null)?.textSource === 'ocr' ? { ...y, ms: x.ms + y.ms } : { ...x, ms: x.ms + y.ms };
-  }
+  if ((document as { needsOcr?: boolean } | null)?.needsOcr) document = await engine('document.import', { bytes, extract: extractOf(x), ocr: await ocr(bytes, { password }), final: true });
   return { status: 'imported', document, parse: { ms: x.ms, pages: x.pages, totalPages: x.totalPages, hasTextLayer: x.hasTextLayer, scanned: x.scanned, ocrConfidence: x.ocrConfidence } };
 }

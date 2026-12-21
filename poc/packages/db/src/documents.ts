@@ -82,6 +82,7 @@ export class DocumentRepo {
 const DOC_FILE_LABEL: Record<string, string> = {
   national_tax_cert: '납세증명서',
   biz_registration_cert: '사업자등록증명',
+  biz_registration: '사업자등록증',
   vat_tax_base_cert: '부가가치세과세표준증명',
   financial_statements_cert: '표준재무제표증명',
   income_amount_cert: '소득금액증명',
@@ -101,6 +102,7 @@ const DOC_FILE_LABEL: Record<string, string> = {
   income_youth_hope_cert: '소득확인증명서',
   income_youth_future_cert: '소득확인증명서',
   resident_copy: '주민등록표등본',
+  resident_abstract: '주민등록표초본',
   tax_invoice: '전자세금계산서',
   paper_receipt: '종이증빙',
   settlement_file: '정산자료',
