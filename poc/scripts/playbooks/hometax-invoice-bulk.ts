@@ -11,7 +11,7 @@ import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-bulk-playbook.ts`로 다시 만든다.
  */
 export const BULK_ID = 'hometax.invoice.bulk';
-export const BULK_VERSION = '1.0.4';
+export const BULK_VERSION = '1.0.5';
 /**
  * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup은 쪽 크기 10에 총 건수를 읽지 않아 하루 10건을 넘으면 결론을 못 낸다.
  * 이 패키지는 받는 곳 번호로 거르고(selectbox5 사업자등록번호 + txprDscmNoA) 쪽 크기 50으로 조회한 뒤 총 건수(txtTotal)로 다 읽었는지 본다.

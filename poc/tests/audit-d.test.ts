@@ -167,7 +167,7 @@ describe('audit-d: D4 사용자 동작 결속(N-27)', () => {
     assert.match(s, /'run\.prepare': async \(p\) => \{\s*needGesture\(2_000\);/);
     assert.match(s, /if \(typeof p\.pickId !== 'string'\) needGesture\(3_000\);/);
     assert.match(s, /'docs\.open': docsCall\(async \(p\) => \{\s*needGesture\(3_000\);/);
-    assert.match(s, /importPdf\(params, engine, docOcr, win\)/);
+    assert.match(s, /importPdf\(params, engine, docOcr, win, imageOcr\)/);
   });
 });
 
