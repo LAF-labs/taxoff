@@ -10,7 +10,7 @@ import { hasGoogleSignin, listInstalledExtensions, removeCrashDumps, removeProfi
 import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
-  PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
+  BANK_DAEMON_PLAYBOOK, PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
   type BankKind, type SlotScope,
   SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
@@ -32,6 +32,7 @@ import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
 import { MemoryItemStore, MemoryWrapper } from './keychain/backend.ts';
 
+const READ_ONLY_TRIGGERS: ReadonlySet<RunTrigger | undefined> = new Set(['unlock', 'daemon']);
 const DB_KEY_LEGACY = 'db-key';
 
 const MIRROR_FRAME_MS = 300;
@@ -438,8 +439,8 @@ export class Vault {
       case 'crypto.hpkeOpen':
         return { pt: await this.crypto.hpkeOpen(p) };
       case 'commitGuard.arm':
-        // unlock 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6)
-        if (this.runTrigger(String(p.runId)) === 'unlock') {
+        // unlock·daemon 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6, ADR-095 결정 7)
+        if (READ_ONLY_TRIGGERS.has(this.runTrigger(String(p.runId)))) {
           this.opts.log.event('vault.commit_arm_refused', { reason: 'read_only_run' });
           return { armed: false, reason: 'read_only_run' };
         }
@@ -484,6 +485,7 @@ export class Vault {
             throw new Error('unlock_expired');
           }
         }
+        if (p.trigger === 'daemon' && (p.playbook !== BANK_DAEMON_PLAYBOOK || p.profile !== 'business')) throw new Error('bad_trigger');
         if (p.profile !== undefined) {
           if (!isProfileScope(p.profile)) throw new Error('bad_profile');
           const was = this.runProfiles.get(runId);
@@ -913,6 +915,7 @@ export class Vault {
       emit,
       usedSlots: this.usedSlots,
       stored: (kind, scope) => this.readStored(kind, scope),
+      storedWhileLocked: (scope) => this.human.readWhileLocked('bank_account_password', scope),
       askApp: () => this.opts.certFromApp !== false,
       certMemory: {
         scopeOf: (runId) => this.runProfiles.get(runId) ?? 'business',

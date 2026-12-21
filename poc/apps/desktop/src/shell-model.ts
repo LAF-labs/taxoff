@@ -89,11 +89,13 @@ export interface Doc {
   ext?: string;
   purpose?: string;
   runId?: string;
+  code?: CertCode;
+  portal?: string;
   vault?: {
     needsUser: boolean;
     reasons: string[];
     suggested: { issuedOn?: string };
-    docType: 'national_tax_cert' | 'biz_registration_cert' | 'biz_registration' | 'other';
+    docType: string;
     textSource: 'text' | 'ocr' | 'scan';
     docNo: string | null;
     issuer: string | null;

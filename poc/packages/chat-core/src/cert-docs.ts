@@ -23,6 +23,7 @@ export type InstantCertDocType = (typeof INSTANT_CERTS)[number]['docType'];
 const PERSONAL_LOGIN: ReadonlySet<string> = new Set(['H-30', 'H-35', 'H-37', 'H-38', 'H-39', 'H-40', 'H-41', 'H-42', 'H-43', 'H-44', 'H-45']);
 
 export type CertCode = `H-${string}` | `G-${string}`;
+export type CertDocType = 'biz_registration_cert' | 'national_tax_cert' | 'vat_tax_base_cert' | 'financial_statements_cert' | InstantCertDocType | 'resident_copy' | 'resident_abstract' | 'localtax_cert';
 export type CertPortal = 'hometax' | 'gov24';
 export const PORTAL_NAME: Readonly<Record<CertPortal, string>> = { hometax: '홈택스', gov24: '정부24' };
 
@@ -31,8 +32,9 @@ export interface CertDocDef {
   playbookId: string;
   name: string;
   label: string;
-  docType: string;
+  docType: CertDocType;
   match: RegExp;
+  paper: { title: RegExp; body?: RegExp };
   portal: CertPortal;
   picks: { purposes: readonly string[]; submitTo: readonly string[]; defaults: { purpose: string; submitTo: string } } | null;
   extra?: (today: string, said: string) => Record<string, string>;
@@ -70,6 +72,24 @@ const MATCH: Readonly<Record<(typeof INSTANT_CERTS)[number]['code'], RegExp>> = 
   'H-39': /(?<![A-Za-z])ISA(?![A-Za-z])|개인\s*종합\s*자산/i,
 };
 
+const PAPER: Readonly<Record<keyof typeof MATCH, RegExp>> = {
+  'H-30': /소득금액증명/,
+  'H-31': /납부내역증명|납세사실증명/,
+  'H-32': /폐업사실증명/,
+  'H-33': /휴업사실증명/,
+  'H-34': /면세사업자수입금액증명/,
+  'H-35': /모범납세자증명/,
+  'H-36': /종된사업장증명/,
+  'H-37': /장려금수급사실증명/,
+  'H-38': /연금보험료.{0,8}공제확인서/,
+  'H-41': /소득확인증명서.{0,3}청년도약계좌/,
+  'H-42': /소득확인증명서.{0,3}청년우대형주택청약/,
+  'H-43': /소득확인증명서.{0,3}청년형장기집합투자/,
+  'H-44': /소득확인증명서.{0,3}청년희망적금/,
+  'H-45': /소득확인증명서.{0,3}청년미래적금/,
+  'H-40': /소득확인증명서.{0,3}조합/,
+  'H-39': /소득확인증명서.{0,3}개인종합자산관리계좌/,
+};
 
 const lastYear = (today: string) => String(Number(today.slice(0, 4)) - 1);
 
@@ -109,23 +129,23 @@ function vatPeriod(today: string, said: string): Record<string, string> {
 export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'H-03', playbookId: 'hometax.cert.biz_registration', name: '사업자등록증명', label: '사업자등록증명', docType: 'biz_registration_cert',
-    match: /사업자\s*등록\s*증명/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
+    match: /사업자\s*등록\s*증명/, paper: { title: /사업자등록증명/, body: /^(?=.*사업자등록일)(?=.*증명합니다).*세무서장/ }, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
   },
   {
     code: 'H-04', playbookId: 'hometax.cert.taxpayment', name: '납세증명서', label: '납세증명서', docType: 'national_tax_cert',
-    match: /^(?!.*지방세).*(납세\s*증명|국세\s*완납)/,
+    match: /^(?!.*지방세).*(납세\s*증명|국세\s*완납)/, paper: { title: /(?<!지방세)납세증명서/, body: /^(?=.*국세징수법).*체납/ },
     portal: 'hometax', picks: { purposes: ['대금수령', '관공서 제출', '금융기관 제출', '입찰 참가', '해외이주', '기타'], submitTo: ['관공서', '금융기관', '공공기관', '기타'],
     defaults: { purpose: '금융기관 제출', submitTo: '금융기관' } },
     noRrn: true,
   },
   {
     code: 'H-08', playbookId: 'hometax.cert.vat_tax_base', name: '부가가치세 과세표준증명', label: '부가세 과세표준증명', docType: 'vat_tax_base_cert',
-    match: /과세\s*표준\s*증명|부가(가치)?세\s*(과표|증명)/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
+    match: /과세\s*표준\s*증명|부가(가치)?세\s*(과표|증명)/, paper: { title: /부가가치세과세표준증명/ }, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
     extra: vatPeriod,
   },
   {
     code: 'H-09', playbookId: 'hometax.cert.financial_statements', name: '표준재무제표증명', label: '표준재무제표증명', docType: 'financial_statements_cert',
-    match: /재무\s*제표\s*증명|표준\s*재무/, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
+    match: /재무\s*제표\s*증명|표준\s*재무/, paper: { title: /표준재무제표증명/ }, quick: true, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } },
     extra: (today, said) => {
       const ys = yearsSaid(said, today);
       return { fiscalYear: ys.length === 1 ? ys[0]! : lastYear(today) };
@@ -133,19 +153,19 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   },
   ...(Object.keys(MATCH) as Array<keyof typeof MATCH>).map((code): CertDocDef => {
     const d = INSTANT_CERTS.find((x) => x.code === code)!;
-    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } }, ...(PERSONAL_LOGIN.has(code) ? { personalLogin: true as const } : {}) };
+    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], paper: { title: PAPER[code] }, portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } }, ...(PERSONAL_LOGIN.has(code) ? { personalLogin: true as const } : {}) };
   }),
   {
     code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
-    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*등본/, quick: true, portal: 'gov24', picks: null, noRrn: true,
+    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*등본/, paper: { title: /주민등록표\(?등본/ }, quick: true, portal: 'gov24', picks: null, noRrn: true,
   },
   {
     code: 'G-02', playbookId: 'gov24.resident.abstract', name: '주민등록표 초본', label: '주민등록표 초본', docType: 'resident_abstract',
-    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*초본/, portal: 'gov24', picks: null, noRrn: true,
+    match: /^(?!.*(?:등기|대장|호적|가족\s*관계)).*초본/, paper: { title: /주민등록표\(?초본/ }, portal: 'gov24', picks: null, noRrn: true,
   },
   {
     code: 'G-03', playbookId: 'gov24.localtax.cert', name: '지방세 납세증명서', label: '지방세 납세증명서', docType: 'localtax_cert',
-    match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/, portal: 'gov24', picks: null, noRrn: true, soleOnly: true,
+    match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/, paper: { title: /지방세납세증명/ }, portal: 'gov24', picks: null, noRrn: true, soleOnly: true,
     extra: (_today, said) => ({ purpose: LOCALTAX_PURPOSES.find(([re]) => re.test(said))?.[1] ?? LOCALTAX_PURPOSE }),
   },
 ];

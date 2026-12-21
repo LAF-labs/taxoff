@@ -27,6 +27,7 @@ import { packageParts } from './core/package-parts.ts';
 import type { PackageFiles, Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
 import { RunTiming } from './run-timing.ts';
+import { RunRecorder, type RecordProfile } from './record/recorder.ts';
 import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watchDialogs } from './rehearsal.ts';
 import { inDoubtPlan, type SyncStep } from './bank/hometax-sync.ts';
 import { pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
@@ -155,6 +156,7 @@ interface ActiveRun {
   /** 미리 로그인 실행: 발급 화면(form 체크포인트)에 닿으면 스스로 끝난다. 입력·승인·발급은 없다. */
   warm: boolean;
   timing: RunTiming;
+  rec: RunRecorder | null;
   page: Page | null;
   kind: 'invoice' | 'cert' | 'report';
   cert: { inputs: Record<string, string>; businessKey: string } | null;
@@ -190,6 +192,7 @@ export interface RunServiceDeps {
   irSource?: () => IrSourceResult;
   rehearsalIrSource?: () => IrSourceResult | null;
   rehearsalSnapDir?: string;
+  record?: { dir: string; app: string | null };
   certSource?: (playbookId: string) => IrSourceResult;
   certRehearsalSource?: (playbookId: string) => IrSourceResult | null;
   amendSource?: () => IrSourceResult;
@@ -658,6 +661,7 @@ export class RunService extends EventEmitter {
       page: null,
       warm: false,
       timing: new RunTiming(),
+      rec: null,
       rehearsal: rehearsal ? new RehearsalReport(irPkg?.local ? `local:${playbookVersion}:${irPkg.local.digest.slice(0, 12)}` : `${irPkg ? 'registry' : 'h01'}:${playbookVersion}`) : null,
       kind: o.kind, cert: o.cert,
     };
@@ -823,6 +827,10 @@ export class RunService extends EventEmitter {
     } else if (a.rehearsal?.gateStep && !rows.length) result = { status: 'stopped', code: REHEARSAL_DONE };
     else if (a.rehearsal?.handedOff && !rows.length) result = { ...result, status: 'stopped', code: REHEARSAL_HANDOFF };
     this.d.log.event('run.timing', a.timing.fields(a.runId, { status: result.status, ...(result.code ? { code: result.code } : {}), playbook: a.playbookId }));
+    if (a.rec) {
+      await a.rec.close(result.status, result.code ?? null).catch(() => {});
+      this.d.log.event('run.recorded', { runId: a.runId, playbook: a.playbookId });
+    }
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
     try {
@@ -892,6 +900,16 @@ export class RunService extends EventEmitter {
   private async executeIr(a: ActiveRun, page: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<{ status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }> {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
+    const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
+    if (this.d.record && !a.warm) {
+      a.rec = new RunRecorder({
+        dir: this.d.record.dir, runId: a.runId, flow: playbookId, version: ir.pkg.files.manifest.version, parts: packageParts(ir.pkg.files), app: this.d.record.app, inputs: runInputs,
+        profile: { bizNo: profile.bizNo, corpNo: profile.corpNo, displayName: profile.displayName, repName: profile.repName, address: profile.address, email: profile.email, certName: profile.certName },
+        counterparts: this.recordCounterparts(a, inputs),
+      });
+      await a.rec.attach(page);
+    }
+    const rec = a.rec;
     const run = new IrRun({
       runId: a.runId, intentId: a.intentId, packageDigest: a.packageDigest, page, ...(freshUrl ? { freshUrl } : {}), ir, portal: a.portal, signals: a.signals, rate: a.rate,
       profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null, address: profile.address ?? null },
@@ -906,7 +924,7 @@ export class RunService extends EventEmitter {
       },
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
-      inputs: inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs },
+      inputs: runInputs,
       ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
@@ -939,6 +957,7 @@ export class RunService extends EventEmitter {
       manualRow: (stepId) => !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
       journal: (type, payload) => {
         this.journal.append(a.runId, type, payload);
+        rec?.journal(type);
         a.rehearsal?.journal(type);
         a.timing.journal(type);
         // 완료 알림: 홈택스 완료 창에 적힌 승인번호가 보이면 바로 보낸다. 발급 목록 확인 조회는 그 뒤에 이어진다(대표 결정 2026-11-23).
@@ -981,7 +1000,14 @@ export class RunService extends EventEmitter {
       ...(this.d.issueLock && !a.rehearsal ? { issueLock: this.d.issueLock } : {}),
       ...(this.d.issueLockWaitMs !== undefined ? { issueLockWaitMs: this.d.issueLockWaitMs } : {}),
       ...(this.d.issueLockRetryMs !== undefined ? { issueLockRetryMs: this.d.issueLockRetryMs } : {}),
-      ...(this.d.trace ? { trace: (e) => this.d.trace!(a.runId, e) } : {}),
+      ...(this.d.trace || rec
+        ? {
+            trace: (e) => {
+              rec?.step(e.name, e.stepId, e.type, e.code);
+              this.d.trace?.(a.runId, e);
+            },
+          }
+        : {}),
       handoff: (h) => this.ev({ runId: a.runId, type: 'handoff', phase: h.phase as Phase, ...(h.code ? { code: h.code } : {}) }),
       ...(this.d.human ? { human: this.d.human } : {}),
       ...(this.d.handoffCapMs !== undefined ? { handoffCapMs: this.d.handoffCapMs } : {}),
@@ -1007,6 +1033,13 @@ export class RunService extends EventEmitter {
     const r = await run.run();
     a.armed = run.armed;
     return { status: r.status, ...(r.maintenanceUntil ? { maintenanceUntil: r.maintenanceUntil } : {}), ...(r.code ? { code: r.code } : {}), ...(r.approvalNo ? { approvalNo: r.approvalNo } : {}), ...(r.approvalNos ? { approvalNos: r.approvalNos } : {}), ...(r.mailConfirmed !== undefined ? { mailConfirmed: r.mailConfirmed } : {}), ...(r.stoppedAt ? { stoppedAt: r.stoppedAt } : {}), ...(r.documentId ? { documentId: r.documentId } : {}) };
+  }
+
+  private recordCounterparts(a: ActiveRun, inputs: RunInputs | null): RecordProfile[] {
+    if (a.bulk) return a.bulk.plan.rows.map((r) => ({ bizNo: r.buyer.bizNo, displayName: r.buyer.name, repName: r.buyer.repName, email: r.buyer.email ?? null }));
+    if (!inputs) return [];
+    const cp = this.d.data.counterparties.get(inputs.counterpart.id);
+    return [{ bizNo: inputs.counterpart.bizNo, displayName: inputs.counterpart.name, repName: cp?.repName ?? null, address: cp?.address ?? null, email: inputs.email ?? cp?.email ?? null, phone: cp?.phone ?? null }];
   }
 
   /** 일괄발급 승인(ADR-063): 묶음 전체 해시, 합계, 첫 거래처를 예약 키로 묶는다. 장부 줄은 묶음 하나를 의도 하나로 적는다. */

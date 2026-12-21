@@ -293,6 +293,8 @@ export interface VaultStateEvent {
  */
 export const RUN_TRIGGERS = ['local', 'remote', 'daemon', 'unlock'] as const;
 export const UNLOCK_PLAYBOOK = 'hometax.report.sync';
+/** daemon은 앱이 잠긴 동안의 하루 한 번 은행 빠른조회다(ADR-095 결정 7). 플레이북 BANK_DAEMON_PLAYBOOK만, 사업자 프로필만, 조회만 한다. */
+export const BANK_DAEMON_PLAYBOOK = 'bank.quickStatement';
 export const UNLOCK_RUN_WINDOW_SEC = 120;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
@@ -304,7 +306,7 @@ export interface RunBeginParams {
   runId: string;
   trigger: RunTrigger;
   profile?: ProfileScope;
-  /** trigger=unlock일 때만 쓰고 UNLOCK_PLAYBOOK이어야 한다 */
+  /** trigger=unlock이면 UNLOCK_PLAYBOOK, trigger=daemon이면 BANK_DAEMON_PLAYBOOK이어야 한다 */
   playbook?: string;
 }
 

@@ -182,7 +182,7 @@ export interface AgentChatPorts {
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
   checkBiz?(ids: string[]): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 ID, 이름, 발급일과 앱이 인쇄할 수 있는 파일인지 */
-  documents?(): Promise<Array<{ id: string; name: string; issuedOn: string | null; printable: boolean }>>;
+  documents?(): Promise<Array<{ id: string; name: string; code: CertCode | null; issuedOn: string | null; printable: boolean }>>;
   /** 그달(YYYY-MM) 리포트 PDF를 만들어 다운로드에 두고 그 파일 이름과 쪽수를 준다. 못 만들면 null */
   reportPdf?(month: string): Promise<{ name: string; pages: number | null } | null>;
   /** doc은 doc_refresh의 증명서 코드다 */
@@ -276,7 +276,7 @@ interface Session {
 
 const docNamed = (doc: string | null) => {
   const want = doc === null ? null : certDocOf(doc);
-  return (d: { name: string }) => doc === null || (want ? certDocOf(d.name)?.code === want.code : d.name.includes(doc));
+  return (d: { name: string; code: CertCode | null }) => doc === null || (want ? d.code === want.code : d.name.includes(doc));
 };
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;

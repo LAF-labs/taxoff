@@ -27,8 +27,14 @@ export const RETIRED_CARD = { kind: 'security_card', slot: 'securitycard', rows:
 
 const SLOT_PREFIX: Record<StorableKind, string> = { cert_password: 'cert', portal_password: 'portal', bank_account_password: 'bankacct', bank_login_password: 'banklogin' };
 export const slotName = (kind: StorableKind, scope: SlotScope): string => `${SLOT_PREFIX[kind]}/${scope}`;
-/** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). */
+/** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). 빠른조회 계좌 비밀번호만 lockedKekItem 사본이 더 있다(ADR-095 결정 7). */
 export const slotKekItem = (slot: string): string => `kek/${slot}/lk`;
+/**
+ * 잠긴 동안에도 꺼낼 수 있는 종류(ADR-095 결정 7): 빠른조회 계좌 비밀번호만. 같은 슬롯 KEK를 기기 결박으로만 한 번 더 감싸 둔다.
+ * 꺼내는 길은 readWhileLocked 하나이고, 금고는 daemon 실행의 빠른조회에서만 부른다.
+ */
+const LOCKED_READ_KINDS: readonly StorableKind[] = ['bank_account_password'];
+export const lockedKekItem = (slot: string): string => `kek/${slot}/locked-read`;
 /** 옛 판의 슬롯 KEK 사본(기기 결박만, Hello). 처음 열릴 때 옮기고 지운다. */
 const legacyKekItems = (slot: string): [device: string, hello: string] => [`kek/${slot}/device`, `kek/${slot}/hello`];
 
@@ -254,6 +260,7 @@ export class HumanSecretVault implements SlotKeks {
       try {
         await this.forget(kind, scope, 'replace');
         await this.b.items.set(slotKekItem(slot), await this.wrap(kek, slot));
+        if (LOCKED_READ_KINDS.includes(kind)) await this.b.items.set(lockedKekItem(slot), await this.b.wrapper.wrap(kek, slot));
         for (let i = 0; i < entries.length; i++) {
           const blob = seal(kek, entries[i]!.bytes, names[i]!);
           if (blob.length > ITEM_MAX_BYTES) throw new Error('vault.item_too_large');
@@ -283,7 +290,7 @@ export class HumanSecretVault implements SlotKeks {
     const info = (await this.index()).get(slot);
     if (!info) return null;
     const items: Array<[string, Uint8Array]> = [];
-    for (const n of [...info.cells, slotKekItem(slot), `consent/${slot}`]) {
+    for (const n of [...info.cells, slotKekItem(slot), lockedKekItem(slot), `consent/${slot}`]) {
       const raw = await this.b.items.get(n);
       if (raw) items.push([n, raw]);
     }
@@ -321,6 +328,35 @@ export class HumanSecretVault implements SlotKeks {
     } catch {
       this.log.event('vault.item_corrupt', { kind });
       return { ok: false, reason: 'corrupt' };
+    }
+  }
+
+  /** 금고가 잠긴 동안의 꺼내기(ADR-095 결정 7). LOCKED_READ_KINDS만, 기기 결박 사본으로. 의심 표시된 값은 꺼내지 않는다. */
+  async readWhileLocked(kind: StorableKind, scope: SlotScope): Promise<ReadResult> {
+    if (!LOCKED_READ_KINDS.includes(kind) || !isSlotScope(kind, scope)) return { ok: false, reason: 'secret_missing' };
+    await this.readyP;
+    const slot = slotName(kind, scope);
+    const name = itemName(kind, scope, { field: 'pw' });
+    const info = (await this.index()).get(slot);
+    if (!info || !info.cells.includes(name)) return { ok: false, reason: 'secret_missing' };
+    if (info.suspect) return { ok: false, reason: 'credential_suspect' };
+    const wrapped = await this.b.items.get(lockedKekItem(slot));
+    const blob = await this.b.items.get(name);
+    if (!wrapped || !blob) return { ok: false, reason: 'kek_unavailable' };
+    let kek: Uint8Array;
+    try {
+      kek = await this.b.wrapper.unwrap(wrapped, slot);
+    } catch {
+      this.log.event('vault.kek_unwrap_failed', { tier: info.tier, why: 'locked_read' });
+      return { ok: false, reason: 'kek_unavailable' };
+    }
+    try {
+      return { ok: true, bytes: open(kek, blob, name) };
+    } catch {
+      this.log.event('vault.item_corrupt', { kind });
+      return { ok: false, reason: 'corrupt' };
+    } finally {
+      kek.fill(0);
     }
   }
 
@@ -379,7 +415,7 @@ export class HumanSecretVault implements SlotKeks {
     const info = idx.get(slot);
     const names = new Set(info?.cells ?? []);
     for (const f of ['id', 'pw']) names.add(`${slot}/${f}`);
-    for (const n of [...names, slotKekItem(slot), ...legacyKekItems(slot), `consent/${slot}`]) await this.b.items.delete(n);
+    for (const n of [...names, slotKekItem(slot), lockedKekItem(slot), ...legacyKekItems(slot), `consent/${slot}`]) await this.b.items.delete(n);
     this.keks.get(slot)?.fill(0);
     this.keks.delete(slot);
     if (info) {

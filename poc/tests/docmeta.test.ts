@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { CERT_DOCS, INSTANT_CERTS } from '@sax/chat-core';
 import { formatBizNo, syntheticBizNo } from '@sax/db';
 import { extractDocMeta, kstToday, l0ShadowPick, validateDocMeta, worthOcr } from '@sax/engine';
 import { assessTextLayer, cleanForOcr, itemsToLines, tidyText } from '@sax/docparse/sandbox';
@@ -170,6 +171,12 @@ describe('메타 추출: 사업자등록증명', () => {
     assert.equal(extractDocMeta(bizText({ title: false })).docType, 'biz_registration_cert');
   });
 
+  it('세무서장 줄을 놓친 OCR 텍스트도 제목과 증명 문구로 알아보고, 등록증으로 보지 않는다. 제목 이름 하나만으로는 정하지 않는다', () => {
+    const noSeal = (t: string) => t.split('\n').filter((l) => !/세\s*무\s*서/.test(l)).join('\n');
+    for (const spaced of [false, true]) assert.equal(extractDocMeta(noSeal(bizText({ spaced }))).docType, 'biz_registration_cert', String(spaced));
+    assert.equal(extractDocMeta('사업자등록증명 1부\n상호 가나상사').kind, 'unknown');
+  });
+
   it('OCR이 비슷한 글자로 잘못 읽은 제목(증→중, 록→목, 등→둥)도 알아본다', () => {
     for (const [from, to] of [['증명', '중명'], ['등록', '둥록'], ['등록', '등목']] as const) {
       const m = extractDocMeta(bizText({ spaced: true }).replaceAll(from.split('').join(' '), to.split('').join(' ')));
@@ -207,9 +214,35 @@ describe('메타 추출: 사업자등록증', () => {
   });
 });
 
+describe('메타 추출: 앱이 발급하는 증명서는 올려도 같은 종류', () => {
+  for (const d of CERT_DOCS) {
+    it(`${d.code} ${d.label}`, () => {
+      const title = (INSTANT_CERTS.find((x) => x.code === d.code)?.name ?? d.name).split('').join(' ');
+      const paper =
+        d.portal === 'hometax'
+          ? [`발급번호 0123-457-5258-910 처리기간 즉시`, title, `상호 가나상사 사업자등록번호 ${BIZ_F}`, '위와 같이 증명합니다.', '2026년 10월 20일', '가나세무서장 (인)']
+          : [title, '위와 같이 증명합니다.', '2026년 10월 20일', '가나구청장 (인)'];
+      const m = extractDocMeta(paper.join('\n'));
+      assert.deepEqual([m.docType, m.issuedOn.value], [d.docType, '2026-10-20']);
+      assert.equal(m.issuer.value, d.portal === 'hometax' ? '가나세무서장' : null);
+      assert.ok(validateDocMeta(m));
+    });
+  }
+
+  it('사업자번호가 없는 대표자 개인·정부24 서류는 번호를 찾지 않는다. 상호는 사업자등록증·증명에서만 읽는다', () => {
+    assert.equal(extractDocMeta('주민등록표 (등본)\n위와 같이 증명합니다.\n2026년 10월 20일\n가나동장').subjectBizNo.reason, 'not_applicable');
+    assert.equal(extractDocMeta('주민등록표 (등본)\n성명 홍길동\n위와 같이 증명합니다.\n2026년 10월 20일\n가나동장').subjectName?.reason, 'not_applicable');
+    assert.equal(extractDocMeta('소득금액증명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장').subjectBizNo.reason, 'not_applicable');
+    assert.equal(extractDocMeta('부가가치세 과세표준증명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장').subjectBizNo.reason, 'not_found');
+  });
+
+  it('여러 증명서 이름을 늘어놓은 안내문은 한 종류로 정하지 않는다', () => {
+    assert.equal(extractDocMeta('입찰 안내\n제출 서류: 사업자등록증명, 납세증명서, 지방세 납세증명서\n문의: 가나세무서').kind, 'ambiguous');
+  });
+});
+
 describe('메타 추출: 지원하지 않는 서류', () => {
   const cases: Array<[string, string]> = [
-    ['지방세 납세증명서\n「지방세징수법」 제5조에 따라 위와 같이 증명합니다.\n2026년 10월 20일\n가나구청장 (인)', 'localtax_cert'],
     ['( 휴업 폐업 ) 사 실 증 명\n위와 같이 증명합니다.\n2026년 10월 20일\n가나세무서장 (인)', 'closure_cert'],
     ['CERTIFICATE OF TAX PAYMENT\nIssue No. 0123-457-5258-910', 'english_cert'],
     ['영수증\n2026년 10월 20일', 'unknown'],
@@ -253,7 +286,7 @@ describe('유효기간 후보·OCR 다시 읽기·한국 날짜', () => {
     assert.equal(worthOcr(extractDocMeta('홈택스 머리말 1/1'), '홈택스 머리말 1/1'), true);
     const longPlain = '일반 문서 본문입니다. '.repeat(40);
     assert.equal(worthOcr(extractDocMeta(longPlain), longPlain), false, '글자가 넉넉한 보통 문서는 다시 읽지 않는다');
-    assert.equal(worthOcr(extractDocMeta('지방세 납세증명서\n가나구청장'), '지방세 납세증명서'), false, '알아본 지원 밖 서류');
+    assert.equal(worthOcr(extractDocMeta('( 휴업 폐업 ) 사 실 증 명\n가나세무서장'), '( 휴업 폐업 ) 사 실 증 명'), false, '알아본 지원 밖 서류');
   });
 
   it('오늘은 한국 시간 달력 기준', () => {

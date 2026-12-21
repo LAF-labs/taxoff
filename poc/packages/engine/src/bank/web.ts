@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { LocateCandidate, LocateModel } from '../core/locate.ts';
 import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
 
 /** 은행 누리집 원천(ADR-095). 빠른조회 화면 걷기와 표 읽기는 금고 고정 스크립트(bank.quickStatement)가 한다. */
@@ -36,9 +37,36 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
+  cancelled: 'source.cancelled',
 };
 
-type Read = { ok?: boolean; reason?: string; rows?: QuickRow[] };
+type QuickHint = { id: string } | { name: string };
+interface QuickMiss {
+  slot: string;
+  role: string;
+  describe: string;
+  namePattern: string;
+  listing: Array<{ n: number; name: string; id: string | null }>;
+}
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[] };
+
+/** 화면이 바뀌어 고정 선택자로 못 찾을 때 위치 찾기 모델을 부르는 횟수: 칸·단추마다, 그리고 한 번 받기 전체 */
+export const BANK_WEB_LOCATE_PER_SLOT = 2;
+export const BANK_WEB_LOCATE_MAX = 10;
+
+/** 모델 후보를 금고가 받는 힌트로. 목록에 있는 id나 접근성 이름만 받는다 */
+export function hintFromCandidates(miss: QuickMiss, cands: LocateCandidate[]): QuickHint | null {
+  for (const c of cands) {
+    if (c.kind === 'css') {
+      const id = /^#([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(c.value)?.[1];
+      if (id && miss.listing.some((x) => x.id === id)) return { id };
+    } else {
+      const name = c.kind === 'role' ? c.name : c.value;
+      if (name && miss.listing.filter((x) => x.name === name).length === 1) return { name };
+    }
+  }
+  return null;
+}
 
 interface QuickRow {
   at: string;
@@ -58,6 +86,8 @@ export interface BankWebPorts {
   busy(): boolean;
   /** 받는 동안 실행 탭을 잡아 둔다. 그동안 홈택스 실행은 시작하지 않는다. 돌려준 함수로 놓는다 */
   hold(): () => void;
+  /** 이 실행의 위치 찾기 모델(결정 모델 먼저, 그다음 생성 모델). 없으면 화면이 바뀐 것으로 끝낸다 */
+  locate?(runId: string): LocateModel | null;
   now?(): number;
 }
 
@@ -87,6 +117,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
     kind: 'auto',
     provider: BANK_WEB_PROVIDER,
     needsRun: true,
+    runsWhileLocked: true,
     async fetch(account, range, opts): Promise<SourceFetchResult> {
       const now = (i.now ?? Date.now)();
       const runId = opts.run?.runId;
@@ -107,15 +138,55 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         const { targetId } = await i.open();
         opts.onProgress?.({ state: 'running' });
         let timer: NodeJS.Timeout | undefined;
+        let over = false;
         const late = new Promise<Read>((r) => {
-          timer = setTimeout(() => r({ ok: false, reason: 'timeout' }), BANK_WEB_READ_MS);
+          timer = setTimeout(() => {
+            over = true;
+            r({ ok: false, reason: 'timeout' });
+          }, BANK_WEB_READ_MS);
         });
-        res = await Promise.race<Read>([
+        let onAbort: (() => void) | undefined;
+        const aborted = new Promise<Read>((r) => {
+          onAbort = () => {
+            over = true;
+            r({ ok: false, reason: 'cancelled' });
+          };
+          opts.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+        const hints: Record<string, QuickHint> = {};
+        const rejected = new Map<string, string[]>();
+        let model: LocateModel | null | undefined;
+        const locateModel = () => (model === undefined ? (model = i.locate?.(runId) ?? null) : model);
+        const read = () =>
           i.vault.rpc<Read>('bank.quickStatement', {
-            runId, targetId, bank: code, account: account.number, owner, scope: bankAccountScope(code, account.number), from: range.from, to: range.to, unattended: opts.unattended === true,
-          }).catch((): Read => ({ ok: false, reason: 'vault_error' })),
-          late,
-        ]).finally(() => clearTimeout(timer));
+            runId, targetId, bank: code, account: account.number, owner, scope: bankAccountScope(code, account.number), from: range.from, to: range.to, unattended: opts.unattended === true, hints,
+          }).catch((): Read => ({ ok: false, reason: 'vault_error' }));
+        const readWithLocate = async (): Promise<Read> => {
+          let r = await read();
+          let calls = 0;
+          while (!over && r.reason === 'site_changed' && r.misses?.length && locateModel()) {
+            let found = 0;
+            for (const m of r.misses) {
+              if (over) break;
+              const was = rejected.get(m.slot) ?? [];
+              if (was.length >= BANK_WEB_LOCATE_PER_SLOT || calls >= BANK_WEB_LOCATE_MAX) continue;
+              calls++;
+              const cands = await locateModel()!.propose({ stepId: `bank.quick.${m.slot}`, key: m.slot, purpose: m.role === 'button' ? 'click' : 'fill', role: m.role, namePattern: m.namePattern, describe: m.describe, listing: m.listing, rejected: was }).catch(() => null);
+              const hint = cands ? hintFromCandidates(m, cands) : null;
+              rejected.set(m.slot, [...was, hint ? ('id' in hint ? `#${hint.id}` : hint.name) : 'not_found']);
+              if (!hint) continue;
+              hints[m.slot] = hint;
+              found++;
+            }
+            if (!found || over) break;
+            r = await read();
+          }
+          return r;
+        };
+        res = await Promise.race<Read>([readWithLocate(), late, aborted]).finally(() => {
+          clearTimeout(timer);
+          if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+        });
       } catch {
         res = { ok: false, reason: 'busy' };
       } finally {

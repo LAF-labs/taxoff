@@ -152,10 +152,10 @@ function chat(): AgentChat {
     onProgress: (p) => phases.push(p),
     now: () => clock,
     documents: async () => [
-      { id: 'doc-1', name: '사업자등록증명', issuedOn: '2026-10-02', printable: true },
-      { id: 'doc-2', name: '납세증명서', issuedOn: '2026-11-01', printable: true },
-      { id: 'doc-3', name: '사업자등록증명', issuedOn: '2026-11-03', printable: true },
-      { id: 'doc-4', name: '임대차계약서', issuedOn: null, printable: false },
+      { id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: '2026-10-02', printable: true },
+      { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-01', printable: true },
+      { id: 'doc-3', name: '은행 낼 것', code: 'H-03', issuedOn: '2026-11-03', printable: true },
+      { id: 'doc-4', name: '임대차계약서', code: null, issuedOn: null, printable: false },
     ],
     reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
     setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
@@ -454,7 +454,7 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
       const r = agent(await say(a, '해줘', () => tools({ tool: 'card', ...call }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
       return [o!.status, r.text, r.show];
     };
-    assert.deepEqual(await run({ kind: 'document', doc: '사업자등록증명', monthOffset: 0 }), ['doc_card', '사업자등록증명', [{ type: 'doc', id: 'doc-3', name: '사업자등록증명', issuedOn: '2026-11-03', print: true, confirm: false }]]);
+    assert.deepEqual(await run({ kind: 'document', doc: '사업자등록증명', monthOffset: 0 }), ['doc_card', '은행 낼 것', [{ type: 'doc', id: 'doc-3', name: '은행 낼 것', issuedOn: '2026-11-03', print: true, confirm: false }]]);
     assert.deepEqual(await run({ kind: 'document_delete', doc: '임대차', monthOffset: 0 }), ['doc_delete_card', '임대차계약서', [{ type: 'doc', id: 'doc-4', name: '임대차계약서', issuedOn: null, print: false, confirm: true }]]);
     assert.deepEqual(await run({ kind: 'document_delete', doc: '지난달 세금계산서', monthOffset: 0 }), ['invoice_not_deletable', '못 했어요.', []]);
     assert.deepEqual(await run({ kind: 'document', doc: '주민등록등본', monthOffset: 0 }), ['no_document', '못 했어요.', []]);

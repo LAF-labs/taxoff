@@ -190,6 +190,8 @@ export interface EngineInit {
   appVersion?: string;
   /** 개발판(서명 안 한 앱)만: 서명 설치본 대신 먼저 읽을 패키지 폴더. */
   devPackages?: string;
+  /** 개발판(서명 안 한 앱)만: 실행마다 실홈택스 녹화를 앱 폴더 recordings/에 남긴다(ADR-099). */
+  record?: boolean;
 }
 
 /** 엔진 → main 푸시(중계 통로). 실행 단계·종료. 게이트 요청은 여기로 오지 않는다. */
