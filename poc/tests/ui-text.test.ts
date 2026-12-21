@@ -15,7 +15,6 @@ const DIRS = [
   'packages/daemon/src',
   'packages/engine/src/bank',
   'packages/engine/src/issue',
-  'packages/engine/src/codef',
 ];
 const FILES = ['packages/engine/src/documents.ts', 'services/account/src/pg-toss.ts'];
 

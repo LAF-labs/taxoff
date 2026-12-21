@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { GATEWAY_ORIGIN, GATEWAY_PATHS, GatewayError, gatewayErrorOf, type EgressSecurityEvent, type GatewayAuth } from './gateway.ts';
-import { CODEF_MAX_BODY, CODEF_MAX_BYTES, CODEF_ORIGINS, CODEF_TIMEOUT_MS, CODEF_TOKEN_RE, decodeCodefBody, encodeCodefBody, isCodefEnv, isCodefPath, type CodefEnv, type CodefPath } from './codef.ts';
 import { cloudHeaders, cloudMaxBody, cloudMaxBytes, cloudRequestCheck, cloudSocketCheck, type CloudMethod } from './cloud.ts';
 import { ModelGuard, type BundleAllowEntry, type GatewayDecideBody, type GatewayRespondBody, type GuardCode, type ModelGuardConfig } from './model-guard.ts';
 
@@ -98,22 +97,12 @@ export type GatewayCall =
   | { surface: 'decide'; body: GatewayDecideBody }
   | { surface: 'respond'; body: GatewayRespondBody }
   | { surface: 'runTokens'; body: { runId: string } | { chatSessionId: string } }
-  | { surface: 'codefToken'; body: Record<string, never> }
   | { surface: 'bizStatus'; body: { b_no: string[] } }
   | { surface: 'usage'; body: Record<string, never> };
-
-/** toCodef() 요청. 토큰은 게이트웨이 /v1/codef/token에서 받은 것, env도 그 응답의 값이다 */
-export interface CodefRequest {
-  env: CodefEnv;
-  path: CodefPath;
-  body: object;
-  accessToken: string;
-}
 
 export interface EgressOptions {
   testOrigins?: Partial<Record<string, string>>;
   timeoutMs?: number;
-  codefTimeoutMs?: number;
   modelGuard?: ModelGuardConfig;
   gateway?: GatewayConfig;
   onSecurityEvent?: (e: EgressSecurityEvent) => void;
@@ -222,7 +211,7 @@ export class Egress {
       if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]{8,64}$/.test(id)) throw new EgressError('path_not_allowed');
     }
     if (req.surface === 'bizStatus' && !bizStatusBodyOk(req.body)) throw new EgressError('path_not_allowed');
-    if ((req.surface === 'codefToken' || req.surface === 'usage') && (typeof req.body !== 'object' || req.body === null || Object.keys(req.body).length !== 0)) throw new EgressError('path_not_allowed');
+    if (req.surface === 'usage' && (typeof req.body !== 'object' || req.body === null || Object.keys(req.body).length !== 0)) throw new EgressError('path_not_allowed');
     const body = JSON.stringify(req.body);
     const bodySha256 = sha256(body);
     const timeoutMs = req.surface === 'respond' && SLOW_TOOLSETS.has(req.body.toolset) ? Math.max(gw.timeoutMs ?? 0, SLOW_TOOLSET_TIMEOUT_MS) : gw.timeoutMs;
@@ -447,44 +436,6 @@ export class Egress {
     const target = check.kind === 'prod' && this.opts.testOrigins?.cloudWs ? this.opts.testOrigins.cloudWs + new URL(url).pathname : url;
     record(this.audit, { dest: 'cloud.ws', path: check.route, status: 101 });
     return new WebSocket(target, (Object.keys(h).length ? { headers: h } : undefined) as never);
-  }
-
-  async toCodef(req: CodefRequest): Promise<EgressResponse> {
-    if (!isCodefEnv(req.env)) throw new EgressError('destination_not_allowed');
-    if (!isCodefPath(req.path)) throw new EgressError('path_not_allowed');
-    if (typeof req.accessToken !== 'string' || !CODEF_TOKEN_RE.test(req.accessToken)) throw new EgressError('header_not_allowed');
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) throw new EgressError('path_not_allowed');
-    const body = encodeCodefBody(req.body);
-    if (Buffer.byteLength(body) > CODEF_MAX_BODY) throw new EgressError('path_not_allowed');
-    if (this.envTampered.length) throw new EgressError('egress_env_tampered');
-    const origin = this.opts.testOrigins?.codef ?? CODEF_ORIGINS[req.env];
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), this.opts.codefTimeoutMs ?? CODEF_TIMEOUT_MS);
-    try {
-      const res = await fetch(origin + req.path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${req.accessToken}` },
-        body,
-        signal: ctl.signal,
-        redirect: 'error',
-      });
-      record(this.audit, { dest: 'codef', path: req.path, status: res.status });
-      if (Number(res.headers.get('content-length') ?? '0') > CODEF_MAX_BYTES) {
-        await res.body?.cancel();
-        throw new EgressError('bad_response', res.status);
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > CODEF_MAX_BYTES) throw new EgressError('bad_response', res.status);
-      const json = decodeCodefBody(buf.toString('utf8'));
-      if (json === null && res.ok) throw new EgressError('bad_response', res.status);
-      return { status: res.status, json };
-    } catch (e) {
-      if (e instanceof EgressError) throw e;
-      record(this.audit, { dest: 'codef', path: req.path, status: 'error' });
-      throw new EgressError((e as Error).name === 'AbortError' ? 'timeout' : 'network');
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   async postJson(dest: DestinationName, path: string, body: unknown, headers: Record<string, string> = {}): Promise<EgressResponse> {

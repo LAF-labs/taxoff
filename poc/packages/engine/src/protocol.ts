@@ -197,6 +197,6 @@ export interface EngineInit {
 /** 엔진 → main 푸시(중계 통로). 실행 단계·종료. 게이트 요청은 여기로 오지 않는다. */
 export interface EngineEvent {
   t: 'ev';
-  name: 'run' | 'codef';
+  name: 'run';
   data: Record<string, unknown>;
 }

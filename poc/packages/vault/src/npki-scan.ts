@@ -53,6 +53,7 @@ export const NPKI_LIMITS = { casPerRoot: 32, certsPerCa: 64, total: 128, entries
 
 const CERT_NAME = /^signcert\.der$/i;
 const KEY_NAME = /^signpri\.key$/i;
+export const NPKI_CERT_ID_RE = /^[0-9a-f]{16}$/;
 const CA_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
 const NOFOLLOW = fsc.O_NOFOLLOW ?? 0;
 
@@ -123,27 +124,6 @@ export async function scanNpki(o: NpkiScanOptions = {}): Promise<NpkiListResult>
   }
   o.log?.event('vault.npki_listed', { roots: rootsFound, certs: certs.length, skipped: Object.values(skipped).reduce((a, b) => a + (b ?? 0), 0) });
   return { certs, skipped };
-}
-
-export type NpkiPairRead = { ok: true; der: Uint8Array; key: Uint8Array } | { ok: false; reason: 'not_found' | 'no_key' | NpkiSkip };
-
-/**
- * 고른 인증서 하나(id = scanNpki의 id)의 signCert.der와 signPri.key를 읽는다(D05 §6 (3)의 CODEF 예외). 열거·링크·바꿔치기·크기 검사는
- * scanNpki·readCert와 같다. 다른 인증서 폴더의 개인키는 열지 않는다. 로그에는 결과만 남긴다(경로·id 없음).
- */
-export async function readNpkiLoginPair(certId: string, o: NpkiScanOptions = {}): Promise<NpkiPairRead> {
-  if (!/^[0-9a-f]{16}$/.test(certId)) return { ok: false, reason: 'not_found' };
-  const fs = o.fs ?? nodeNpkiFs;
-  const listed = await scanNpki({ roots: o.roots, fs });
-  const hit = listed.certs.find((c) => c.id === certId);
-  if (!hit) return { ok: false, reason: 'not_found' };
-  if (!hit.hasKey) return { ok: false, reason: 'no_key' };
-  const files = await dirEntries(fs, hit.dir);
-  const keyEnt = files?.find((f) => KEY_NAME.test(f.name));
-  if (!keyEnt) return { ok: false, reason: 'no_key' };
-  const key = await readCert(fs, path.join(hit.dir, keyEnt.name), keyEnt);
-  if (typeof key === 'string') return { ok: false, reason: key };
-  return { ok: true, der: hit.certDer, key };
 }
 
 async function isRealDir(fs: NpkiFs, p: string): Promise<boolean> {

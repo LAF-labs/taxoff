@@ -51,9 +51,8 @@ import { BUNDLE_REQUEST_COMMANDS } from './protocol.ts';
 import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
+import { retireCodef } from './codef-retire.ts';
 import { BANK_WEB_COMMANDS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
-import { bankServicePort, CODEF_COMMANDS, CodefClient, CodefError, codefFailResult, CodefLink, codefTxnSource, settingsCodefStore, vaultCodefSeal } from './codef/index.ts';
-import { CODEF_PIN } from '@sax/vault/codef-pin';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';
@@ -129,7 +128,6 @@ const INTENT = new Set<string>(INTENT_COMMANDS);
 for (const m of INTENT) ALLOWED.add(m);
 const CHAT_AGENT = new Set<string>(CHAT_AGENT_COMMANDS);
 for (const m of CHAT_AGENT) ALLOWED.add(m);
-const CODEF = new Set<string>(CODEF_COMMANDS);
 const BANK_WEB = new Set<string>(BANK_WEB_COMMANDS);
 /** 은행 누리집 받기가 실행 탭을 쓰는 중이다. 그동안 홈택스 실행과 탭 열기는 busy다 */
 let bankReading = 0;
@@ -151,9 +149,7 @@ function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; rele
     parentPort.postMessage({ t: 'ev', name: 'bankWeb', data: { phase: 'run_needed', reqId, unattended: o.unattended } });
   });
 }
-for (const m of CODEF) ALLOWED.add(m);
 for (const m of BANK_WEB) ALLOWED.add(m);
-let codef: CodefLink | null = null;
 let bankWebRegisterPorts: BankWebRegisterPorts | null = null;
 
 async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: MessagePortMain | undefined, authPort: MessagePortMain | undefined): Promise<void> {
@@ -196,24 +192,10 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
     runLease: leaseBankRun,
   });
   phoneDocs = () => docsForPhone(db);
+  void retireCodef(db, vault, log).catch((e: Error) => log.event('engine.codef_retire_failed', { error: e.message.slice(0, 80) }));
   bankKey.fill(0);
   intent = new IntentResolver(db, { model: gatewayIntentModel(egress) });
   chatAgent = new ChatAgent(db, { model: gatewayChatAgentModel(egress), closeOnCards: true });
-  const codefBank = bankServicePort(bank, db);
-  codef = new CodefLink({
-    client: new CodefClient({ egress, pin: CODEF_PIN }),
-    seal: vaultCodefSeal(vault),
-    store: settingsCodefStore(db),
-    bank: () => codefBank,
-    onEvent: (e) => {
-      log.event('engine.codef', { phase: e.phase, ...(e.code ? { code: e.code } : {}), ...(e.cf ? { cf: e.cf } : {}), ...(e.param ? { param: e.param } : {}), ...(e.clientType ? { clientType: e.clientType } : {}), ...(e.order ? { order: e.order } : {}), ...(e.hint ? { hint: e.hint } : {}) });
-      const shown = { ...e };
-      delete shown.hint;
-      parentPort.postMessage({ t: 'ev', name: 'codef', data: shown });
-    },
-  });
-  if (codef.status().cleanupPending) void codef.sweep().catch(() => undefined);
-  bank.registerSource(codefTxnSource(codef));
   const bankData = data;
   const bankWebPorts = {
     open: async () => ({ targetId: (await slot.open()).targetId }),
@@ -431,34 +413,6 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     const pid = data?.profiles.byKind('business')?.id;
     if (!bank || !pid) throw new Error('db_not_ready');
     return bankWebConnect(bank, pid, params);
-  }
-  if (CODEF.has(method)) {
-    if (!codef) throw new Error('db_not_ready');
-    const c = codef;
-    const run = async (): Promise<object> => {
-      switch (method) {
-        case 'codef.status':
-          return c.status();
-        case 'codef.connect':
-          return c.connect(params);
-        case 'codef.choose':
-          return c.choose(params);
-        case 'codef.sms':
-          return c.sms(params);
-        case 'codef.refresh':
-          return c.refresh();
-        case 'codef.cancel':
-          return c.cancel();
-        default:
-          return c.disconnect();
-      }
-    };
-    try {
-      return { ok: true, ...(await run()) };
-    } catch (e) {
-      if (e instanceof CodefError) return codefFailResult(e);
-      throw e;
-    }
   }
   if (BANK.has(method)) {
     if (!bank) throw new Error('db_not_ready');

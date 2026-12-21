@@ -26,7 +26,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'report.readScreen',
     'bank.quickStatement', 'bank.quickRegister',
     'oacx.request', 'oacx.complete',
-    'codef.seal', 'codef.cancel', 'codef.forget',
+    'codef.retire',
   ],
   control: [
     'run.begin', 'run.end', 'secretWindow.userDone', 'status',
@@ -39,7 +39,6 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'secret.list', 'secret.has', 'secret.forget',
     'keypad.words',
     'npki.list',
-    'codef.windowClosed',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',
     'crypto.publicKeys', 'crypto.noiseDH', 'crypto.signVd', 'crypto.hpkeOpen',
   ],
@@ -133,12 +132,6 @@ export type StoreBind = {
 };
 
 /**
- * 계좌 자동조회(CODEF) 인증서 비밀번호 창 결속. 금고가 보낸 `secret.needed{mode:'codef', reqId, scope, remember}`와 같은 reqId만 붙는다.
- * 창은 secret.provide를 한 번 보낸다(`remember: true`면 사장님이 [이 PC에 기억]을 고른 것). 값은 금고가 CODEF 공개키로 감싸고 지운다.
- */
-export type CodefBind = { mode: 'codef'; reqId: string; scope: ProfileScope; field?: 'cert' | 'account' };
-
-/**
  * PIN 금고 창 결속(ADR-080 결정 2). PIN은 이 창에서만 오가고 main과 본체 렌더러는 보지 못한다.
  * - pin_enter: lock.pinArm이 준 reqId. 창은 pin.enter{pin}을 보내고, 맞으면 금고가 열린다. 틀리면 남은 횟수를 받는다.
  * - pin_create: lock.pinArm이 준 reqId(금고가 열려 있을 때만). 창은 첫 6자리 뒤 pin.again을, 두 번째 뒤 pin.create{pin, again}을 보낸다.
@@ -147,29 +140,7 @@ export type LockWindowBind = { mode: 'pin_enter' | 'pin_create'; reqId: string }
 export const LOCK_WINDOW_MODES = ['pin_enter', 'pin_create'] as const;
 export const LOCK_WINDOW_REQ_ID_RE = /^[0-9a-f]{32}$/;
 
-export type SecretInputBind = OneShotBind | StoreBind | CodefBind | LockWindowBind;
-
-/** codef.seal 결속 요청 id(32 hex) */
-export const CODEF_REQ_ID_RE = /^[0-9a-f]{32}$/;
-/** 비밀번호 창을 기다리는 시간 */
-export const CODEF_SEAL_TTL_MS = 180_000;
-
-/**
- * `codef.seal{certId, env, publicKey, scope, mode}` (engine). mode: 'ask'면 금고 창을 연다, 'stored'면 기억해 둔 비밀번호만 쓴다(없으면 missing).
- * env·publicKey는 게이트웨이가 준 CODEF 환경과 RSA 공개키(base64 DER SPKI). 출시 판 고정 값(CODEF_PIN)과 다르면 pin_mismatch.
- */
-export interface CodefSealParams {
-  certId: string;
-  env: string;
-  publicKey: string;
-  scope: ProfileScope;
-  mode: 'ask' | 'stored' | 'auto';
-  field?: 'cert' | 'account';
-}
-/** 성공이면 CODEF 계정 등록 accountList 원소에 그대로 넣을 base64 세 칸. 실패 사유는 값 없이 */
-export type CodefSealResult =
-  | { ok: true; derFile: string; keyFile: string; password: string; remembered: boolean }
-  | { ok: false; reason: 'cancelled' | 'timeout' | 'busy' | 'not_found' | 'no_key' | 'unreadable' | 'bad_public_key' | 'pin_mismatch' | 'missing' | 'vault_locked' };
+export type SecretInputBind = OneShotBind | StoreBind | LockWindowBind;
 
 /** secret.provide(oneshot) 인자. kind·scope는 생략하거나 결속값과 같아야 한다. */
 export interface SecretProvideParams {
