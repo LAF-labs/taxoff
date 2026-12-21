@@ -2912,10 +2912,36 @@ const generalBody = () =>
     'div',
     { class: 'set-body', 'data-set-general': '' },
     setTitle('일반'),
+    themeRow(),
     setList({ 'data-legal-row': '' }, setLink('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' }), setLink('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), setLink('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
     setList({}, updateRow()),
     versionLine(),
   );
+const THEME_PICKS = [['system', '시스템'], ['light', '라이트'], ['dark', '다크']];
+const themeRow = () => {
+  const cur = state.boot?.theme ?? 'system';
+  const pick = async (theme) => {
+    try {
+      state.boot.theme = (await call('theme.set', { theme })).theme;
+    } catch (e) {
+      toast(human(e));
+    }
+    render();
+  };
+  return setList(
+    {},
+    setItem(
+      '화면 테마',
+      null,
+      { 'data-set-theme': cur },
+      h(
+        'div',
+        { class: 'sx-seg', role: 'group', 'aria-label': '화면 테마' },
+        ...THEME_PICKS.map(([v, label]) => h('button', { type: 'button', class: cur === v ? 'is-on' : null, 'aria-pressed': String(cur === v), 'data-theme-pick': v, onclick: cur === v ? null : () => pick(v) }, label)),
+      ),
+    ),
+  );
+};
 const vatDefaultRow = () => {
   const cur = state.boot?.vatDefault ?? 'separate';
   const pick = async (vat) => {
