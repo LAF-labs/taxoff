@@ -19,6 +19,8 @@ export const WOORI_BIZ_REGISTER = {
   page: 'https://nbi.wooribank.com/nbi/woori?withyou=BIBKM0066',
   loginPwField: '#loginUserPwd',
   accountPwField: '#actPwNo',
+  /** 등록 뒤 실행 브라우저에서 지우는 은행 쿠키의 도메인(nbi, spib 등 모든 하위 도메인과 경로) */
+  cookieDomain: 'wooribank.com',
 } as const;
 export const REGISTER_WAIT_MS = 30_000;
 export const REGISTER_ASK_WAIT_MS = 5 * 60_000;
@@ -40,7 +42,7 @@ export interface BankRegisterOptions {
   /** 로그인이 끝났다: 1회용으로 받아 든 인터넷뱅킹 비밀번호를 바로 버린다(기억하지 않는다) */
   dropLoginPassword(runId: string): void;
   /** 시험용 가짜 은행 화면 주소. 비우면 실제 우리은행 */
-  site?: { login: string; page: string; host: string };
+  site?: { login: string; page: string; host: string; cookieDomain: string };
   waitMs?: number;
   askWaitMs?: number;
   pollMs?: number;
@@ -70,7 +72,6 @@ const put = (id, v) => {
   el.blur();
   return el.value === v;
 };
-const MASTER_ONLY = /(마스터|관리자)[^.]{0,30}(만|권한)|권한이\\s*없/;
 const declineInstall = () => { for (const b of document.querySelectorAll('button, a')) if (vis(b) && (b.textContent || '').trim() === '아니요') b.click(); };`;
 
 const script = (body: string) => `((a) => { ${HOOK}\n try { ${body} } catch (e) { return { ok: false, reason: 'script_error' }; } })`;
@@ -98,8 +99,7 @@ export const REG_READY_SCRIPT = script(`if (location.hostname !== a.host) return
   hook(); declineInstall();
   const here = /withyou=BIBKM0066/.test(location.search);
   const ready = here && ['actNo', 'actPwNo', 'btnReg'].every((id) => vis(document.getElementById(id))) && !!window.c047595 && typeof window.c047595.doReg === 'function';
-  const said = (document.body ? document.body.innerText : '') + ' ' + hook().alerts.join(' ');
-  return { ok: true, here, ready, notMaster: !ready && MASTER_ONLY.test(said) };`);
+  return { ok: true, here, ready, alerts: hook().alerts.splice(0) };`);
 
 export const REG_ACCOUNT_SCRIPT = script(`hook(); return { ok: put('actNo', a.account) };`);
 
@@ -192,7 +192,7 @@ export class BankRegistrar {
 
   private async run(t: TargetState, runId: string, targetId: string, account: string, loginId: string, scope: SlotScope): Promise<RegisterResult> {
     const sid = t.vaultSession;
-    const site = this.o.site ?? { ...WOORI_BIZ_REGISTER, host: WOORI_BIZ.host };
+    const site = this.o.site ?? { ...WOORI_BIZ_REGISTER, host: WOORI_BIZ.host, cookieDomain: WOORI_BIZ_REGISTER.cookieDomain };
     const askWaitMs = this.o.askWaitMs ?? REGISTER_ASK_WAIT_MS;
     if (!(await this.navigate(sid, site.login))) return { ok: false, reason: 'site_unreachable' };
     const ready = await this.until<{ ok: boolean; ready?: boolean; reason?: string }>(sid, LOGIN_READY_SCRIPT, { host: site.host }, (v) => !v.ok || v.ready === true);
@@ -201,6 +201,17 @@ export class BankRegistrar {
     const loginScope = `business-b${WOORI_BIZ.bank}` as SlotScope;
     const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ_REGISTER.loginPwField, kind: 'bank_login_password', scope: loginScope, waitMs: askWaitMs });
     if (!pw.ok) return { ok: false, reason: pw.reason };
+    let r: RegisterResult = { ok: false, reason: 'site_changed' };
+    try {
+      r = await this.loginAndRegister(t, sid, site, runId, targetId, account, scope, askWaitMs);
+    } finally {
+      r = { ...r, signedOut: await this.signOut(sid, site.cookieDomain) };
+    }
+    return r;
+  }
+
+  /** [로그인]부터는 어떻게 끝나든(느린 로그인으로 시간이 다 되어도) 은행 쿠키를 지운다(run의 finally) */
+  private async loginAndRegister(t: TargetState, sid: string, site: { page: string; host: string }, runId: string, targetId: string, account: string, scope: SlotScope, askWaitMs: number): Promise<RegisterResult> {
     if (!(await this.evalOrNullWhileNavigating(sid, LOGIN_SUBMIT_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
     let alerts: string[] = [];
     const login = await this.until<{ ok: boolean; left: boolean; alerts: string[] }>(sid, LOGIN_DONE_SCRIPT, {}, (v) => {
@@ -215,28 +226,26 @@ export class BankRegistrar {
       if (kinds.includes('pw_wrong')) return { ok: false, reason: 'login_pw_wrong' };
       return { ok: false, reason: alerts.length ? 'login_failed' : 'site_timeout' };
     }
-    let r: RegisterResult = { ok: false, reason: 'site_changed' };
-    try {
-      r = await this.registerLoggedIn(t, sid, site, runId, targetId, account, scope, askWaitMs);
-    } finally {
-      r = { ...r, signedOut: await this.signOut(sid, site) };
-    }
-    return r;
+    return this.registerLoggedIn(t, sid, site, runId, targetId, account, scope, askWaitMs);
   }
 
   /**
    * 로그아웃 단추를 누르고, 그와 별개로 은행 쿠키를 실행 브라우저에서 지운다. 실행 브라우저 저장소는 계속 쓰이고 엔진 쪽 화면도 은행에 닿을 수 있어
    * 로그인을 남기지 않는다. 쿠키를 다 지우지 못하면 false다.
    */
-  private async signOut(sid: string, site: { login: string; page: string }): Promise<boolean> {
+  private async signOut(sid: string, cookieDomain: string): Promise<boolean> {
     const out = await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, LOGOUT_SCRIPT, {});
+    const bankCookies = async () => {
+      const all = await this.o.send<{ cookies?: Array<{ name: string; domain: string; path: string }> }>('Network.getAllCookies', {}, sid);
+      return (all.cookies ?? []).filter((c) => {
+        const d = c.domain.replace(/^\./, '');
+        return d === cookieDomain || d.endsWith(`.${cookieDomain}`);
+      });
+    };
     let cleared: boolean;
     try {
-      const urls = [...new Set([site.login, site.page].map((u) => new URL(u).origin + '/'))];
-      const got = await this.o.send<{ cookies?: Array<{ name: string; domain: string; path: string }> }>('Network.getCookies', { urls }, sid);
-      for (const c of got.cookies ?? []) await this.o.send('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path }, sid);
-      const left = await this.o.send<{ cookies?: unknown[] }>('Network.getCookies', { urls }, sid);
-      cleared = (left.cookies ?? []).length === 0;
+      for (const c of await bankCookies()) await this.o.send('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path }, sid);
+      cleared = (await bankCookies()).length === 0;
     } catch {
       cleared = false;
     }
@@ -247,8 +256,12 @@ export class BankRegistrar {
   private async registerLoggedIn(t: TargetState, sid: string, site: { page: string; host: string }, runId: string, targetId: string, account: string, scope: SlotScope, askWaitMs: number): Promise<RegisterResult> {
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
     if (!(await this.navigate(sid, site.page))) return { ok: false, reason: 'site_unreachable' };
-    const page = await this.until<{ ok: boolean; ready?: boolean; here?: boolean; notMaster?: boolean; reason?: string }>(sid, REG_READY_SCRIPT, { host: site.host }, (v) => !v.ok || v.ready === true || v.notMaster === true);
-    if (page?.ok && page.notMaster) return { ok: false, reason: 'not_master_id' };
+    let pageAlerts: string[] = [];
+    const page = await this.until<{ ok: boolean; ready?: boolean; here?: boolean; alerts?: string[]; reason?: string }>(sid, REG_READY_SCRIPT, { host: site.host }, (v) => {
+      pageAlerts = [...pageAlerts, ...(v.alerts ?? [])];
+      return !v.ok || v.ready === true || pageAlerts.length > 0;
+    });
+    if (!page?.ready && pageAlerts.some((x) => NOT_MASTER.test(x))) return { ok: false, reason: 'not_master_id' };
     if (!page?.ok || !page.ready) {
       const bankShowsAnotherStepFirst = page?.ok === true && page.here === false;
       return { ok: false, reason: bankShowsAnotherStepFirst ? 'bank_extra_step' : page?.reason === 'wrong_host' ? 'wrong_host' : 'site_changed' };

@@ -127,7 +127,7 @@ export interface VaultOptions {
   /** 시험용: 빠른조회 가짜 은행 화면과 기다리는 시간 */
   bankQuick?: { site?: { main: string; host: string }; waitMs?: number; askWaitMs?: number };
   /** 시험용: 빠른조회 등록 가짜 은행 화면과 기다리는 시간 */
-  bankRegister?: { site?: { login: string; page: string; host: string }; waitMs?: number; askWaitMs?: number };
+  bankRegister?: { site?: { login: string; page: string; host: string; cookieDomain: string }; waitMs?: number; askWaitMs?: number };
 }
 
 /** 앱 패널 위 읽기 전용 주소 한 줄: 출처와 경로만(검색어·조각은 싣지 않는다). http(s)가 아니면 빈 글. */

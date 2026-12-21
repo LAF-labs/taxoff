@@ -252,7 +252,7 @@ const REGISTER_CODES: Readonly<Record<string, string>> = {
   login_failed: 'source.login_failed',
   pw_wrong: 'account_pw_wrong',
   not_master_id: 'not_master_id',
-  login_pw_locked: 'source.login_pw_locked',
+  login_pw_locked: 'source.pw_locked',
   bank_extra_step: 'source.bank_extra_step',
 };
 
