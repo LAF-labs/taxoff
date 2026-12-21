@@ -160,7 +160,7 @@ describe('셸 배선(소스 검사)', () => {
     assert.match(src, /recognizeBizCert: \(\) => readBizCert\(bizCertPorts\)/);
     assert.match(src, /const bizCertPorts: BizCertReadPorts = \{/);
     assert.match(src, /pickFileBytes\(\[\{ name: '사업자등록증\(PDF\/사진\)', extensions: \['pdf', 'png', 'jpg', 'jpeg'\] \}\], win\)/);
-    assert.match(src, /pdfText: async \(b, o\) => \(o\.forceOcr \? \(await docOcr\(b, \{\}\)\)\.text/);
+    assert.match(src, /pdfText: async \(b, o\) => \(o\.forceOcr \? \(await pdfOcr\(b, \{\}\)\)\.text/);
     assert.match(src, /const os = o\.password \? null : await osText\(b, 'pdf'\);\s*return os === null \? sandboxPdfOcr\(b, o\)/);
     assert.match(src, /\(await osText\(b, 'image'\)\) \?\? \(await ocrImageInSandbox\(b, \{ mode: 'document' \}\)\)\.text/);
     assert.match(src, /parse: \(text\) => host\.rpc\('bizcert\.parse', \{ text \}\)/);

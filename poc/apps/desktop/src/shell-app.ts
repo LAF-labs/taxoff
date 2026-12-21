@@ -41,7 +41,7 @@ import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } fro
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
@@ -400,10 +400,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
-  const docOcr: DocOcr = async (b, o) => {
+  const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
     const os = o.password ? null : await osText(b, 'pdf');
     return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
   };
+  const docOcr: DocOcr = (b, o) => pdfOcr(b, o).catch((e: unknown) => (log.event('docs.ocr_failed', { error: e instanceof DocparseError ? e.code : 'failed' }), null));
   const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
   const listDocs = async () => {
     try {
@@ -1519,7 +1520,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const legacyOnbFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'onboarding-state.json');
   const bizCertPorts: BizCertReadPorts = {
     pick: () => pickFileBytes([{ name: '사업자등록증(PDF/사진)', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }], win),
-    pdfText: async (b, o) => (o.forceOcr ? (await docOcr(b, {})).text : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
+    pdfText: async (b, o) => (o.forceOcr ? (await pdfOcr(b, {})).text : (await parsePdfInSandbox(b, { ocrPages: 0 })).text),
     imageText: async (b) => (await osText(b, 'image')) ?? (await ocrImageInSandbox(b, { mode: 'document' })).text,
     parse: (text) => host.rpc('bizcert.parse', { text }),
     log: (n, d) => log.event(n, d),

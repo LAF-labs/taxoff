@@ -8,10 +8,10 @@ const MAX_PASSWORD = 256;
 const picks = new PickStore();
 
 export type EngineCall = (method: string, params: Record<string, unknown>) => Promise<unknown>;
-/** 그림에서 글자 읽기. 온보딩 등록증 읽기와 같은 길(OS 글자 읽기, 없으면 샌드박스 tesseract). */
-export type DocOcr = (bytes: Uint8Array, o: { password?: string }) => Promise<{ text: string; confidence: number | null }>;
+/** 그림에서 글자 읽기. 온보딩 등록증 읽기와 같은 길(OS 글자 읽기, 없으면 샌드박스 tesseract). 읽지 못하면 null: 글자 층 결과로 보관하고 확인을 청한다. */
+export type DocOcr = (bytes: Uint8Array, o: { password?: string }) => Promise<{ text: string; confidence: number | null } | null>;
 
-export const sandboxPdfOcr: DocOcr = async (bytes, o) => {
+export const sandboxPdfOcr = async (bytes: Uint8Array, o: { password?: string }): Promise<{ text: string; confidence: number | null }> => {
   const r = await parsePdfInSandbox(bytes, { password: o.password, ocrPages: 1, forceOcr: true });
   return { text: r.text, confidence: r.ocrConfidence };
 };
