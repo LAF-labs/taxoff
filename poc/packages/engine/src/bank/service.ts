@@ -615,7 +615,9 @@ export class BankService {
     for (const a of this.repo.accounts(pid)) {
       if (a.linkState === 'file_only' || !a.linkProvider || !this.sources.has(a.linkProvider)) continue;
       if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
-      if (this.sources.get(a.linkProvider)!.needsRun) {
+      const src = this.sources.get(a.linkProvider)!;
+      if (p.locked === true && !src.runsWhileLocked) continue;
+      if (src.needsRun) {
         const lastAuto = this.db.prepare(`SELECT max(created_at) FROM bank_imports WHERE account_id = ? AND source = 'auto'`).pluck().get(a.id) as string | null;
         if (lastAuto && this.now().getTime() - Date.parse(lastAuto) < RUN_SOURCE_AUTO_GAP_MS) continue;
       }
