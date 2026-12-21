@@ -168,6 +168,11 @@ function secretSurface() {
     card: !!secretSlot.closest('.sx-card'),
   };
 }
+function pointerHover(at) {
+  const el = at && document.elementFromPoint(at.x, at.y)?.closest('button:not(:disabled), a[href], .onb-opt');
+  for (const old of document.querySelectorAll('.is-pointer')) if (old !== el) old.classList.remove('is-pointer');
+  el?.classList.add('is-pointer');
+}
 function onSecretField(ev) {
   const el = secretSlot;
   if (!el?.isConnected) return;
@@ -200,7 +205,6 @@ function wakeSurface() {
 }
 new MutationObserver(wakeSurface).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 for (const type of LAYOUT_EVENTS) window.addEventListener(type, wakeSurface, { capture: true, passive: true });
-// The vault field is its own window: coming back to this window means the person left that field.
 window.addEventListener('focus', () => {
   if (document.activeElement?.matches('[data-vault-slot]')) document.activeElement.blur();
 });
@@ -3666,6 +3670,7 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'secretAsk') return onSecretAsk(ev);
   if (ev.type === 'secretField') return onSecretField(ev);
+  if (ev.type === 'vaultPointer') return pointerHover(ev.at);
   if (ev.type === 'screen') {
     if (ev.ended) {
       if (state.screen?.runId === ev.runId) state.screen = null;

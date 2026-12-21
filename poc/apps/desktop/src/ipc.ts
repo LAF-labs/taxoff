@@ -270,6 +270,7 @@ export type ShellEvent =
   | { type: 'bar-layout'; band: boolean; height: number }
   | { type: 'run'; run: unknown }
   | { type: 'secretField'; key: 'enter' | 'escape' | 'typed' }
+  | { type: 'vaultPointer'; at: { x: number; y: number } | null }
   | { type: 'secretAsk'; reqId: string; state: 'open' | 'done' | 'closed'; runId?: string; kind?: string; label?: string; note?: string; wrong?: boolean; report?: boolean; find?: boolean }
   | { type: 'screen'; runId: string; frame?: string; w?: number; h?: number; url?: string; title?: string; paused?: boolean; ended?: boolean; gone?: boolean }
   | { type: 'browser'; shown: boolean; available: boolean; runId: string | null; focus?: boolean; embedded?: boolean; width?: number }

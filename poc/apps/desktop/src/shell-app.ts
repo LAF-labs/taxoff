@@ -484,7 +484,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const gesture = new GestureClock();
   const typing = new GestureClock();
   const panelInput = new GestureClock();
-  // acceptFirstMouse lets a click leave the vault field window in one go; a click that brings the app back from another app still only wakes it.
   let wokeAt = -Infinity;
   let dropUp = false;
   const onActive = () => (wokeAt = performance.now());
@@ -500,7 +499,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       dropUp = false;
       return e.preventDefault();
     }
-    if (m.type === 'mouseMove' && fieldHasKeys()) return;
     panelInput.note(performance.now());
     if (m.type === 'mouseUp') {
       gesture.note(performance.now());
@@ -999,7 +997,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   win.on('move', placeField);
   win.on('resize', placeField);
-  // While the vault field window holds the keyboard, macOS sends this window no pointer moves; pass them on so hover still shows.
   let pointerTimer: NodeJS.Timeout | null = null;
   let pointerAt: { x: number; y: number } | null = null;
   const fieldHasKeys = () => !!field && !field.win.isDestroyed() && field.win.isFocused();
@@ -1011,7 +1008,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const inside = (r: Electron.Rectangle) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
     const at = inside(c) && !inside(f) ? { x: p.x - c.x, y: p.y - c.y } : null;
     if (at?.x === pointerAt?.x && at?.y === pointerAt?.y) return;
-    wc.sendInputEvent(at ? { type: 'mouseMove', ...at } : { type: 'mouseLeave', x: -1, y: -1 });
+    send({ type: 'vaultPointer', at });
     pointerAt = at;
   };
   const followPointerStart = () => {
@@ -1021,6 +1018,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   function stopPointer(): void {
     if (pointerTimer) clearInterval(pointerTimer);
+    if (pointerAt) send({ type: 'vaultPointer', at: null });
     pointerTimer = null;
     pointerAt = null;
   }

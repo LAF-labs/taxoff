@@ -228,6 +228,11 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-cta .sx-btn { height: 48px; padding: 0 24px; font-size: 15px; }
 .onb-cta .sx-btn-primary { padding: 0 28px; }
 .onb-cta .sx-btn-quiet { padding: 0 14px; }
+.sx-btn.is-pointer { background: var(--surface-sunken); }
+.sx-btn-primary.is-pointer { background: var(--ink-2); }
+.sx-btn-approve.is-pointer { background: var(--accent-strong); }
+.sx-btn-quiet.is-pointer { background: var(--surface-tint); color: var(--ink); }
+.sx-btn-text.is-pointer { background: transparent; color: var(--ink); }
 .onb-cta .sx-btn-primary.is-busy, .onb-cta .sx-btn-primary.is-busy:hover { gap: 8px; background: var(--ink); color: var(--on-ink); cursor: progress; }
 .onb-cta .sx-btn.is-busy .onb-spin { width: 16px; height: 16px; }
 .onb-cta .sx-btn.is-busy .onb-spin-track, .onb-cta .sx-btn.is-busy .onb-spin-arc { stroke: currentColor; }
