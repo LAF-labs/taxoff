@@ -1096,7 +1096,6 @@ const resizeEdge = (act) => (act.browserDrag ? h('div', { class: 'bp-resize', ro
 export const webTabTitle = (t) => t.title || parseUrl(t.url ?? '').host || '새 탭';
 export function browserTabs(b, act) {
   const closable = b.web.tabs.length > 1 || !!b.web.tabs[0]?.url;
-  // Tabs live in a horizontal strip that scrolls (wheel too) once they hit min width; [+] stays outside it, always visible.
   const strip = h(
     'div',
     {
