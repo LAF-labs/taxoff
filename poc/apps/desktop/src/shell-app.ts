@@ -25,7 +25,7 @@ import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
-import { certRows, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
+import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, againDraft, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
@@ -3127,6 +3127,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const d = await docBytes(String(p.id));
       if (path.extname(d.name).toLowerCase() !== '.pdf') throw new Error('open_failed');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
+      return {};
+    }),
+    'docs.delete': docsCall(async (p) => {
+      needGesture(3_000);
+      const d = await docs.remove(String(p.id));
+      const mem = d.runId ? store.docs.findIndex((x) => x.id === `d-${d.runId}`) : -1;
+      if (mem >= 0) store.docs.splice(mem, 1);
+      docRun.delete(d.id);
+      const kept = keepIssuedOn(refreshList, d.docType, d.issuedOn);
+      if (kept) await saveRefresh(kept);
+      void docPush.refresh();
       return {};
     }),
     'docs.reveal': docsCall(async (p) => {
