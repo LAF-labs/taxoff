@@ -30,7 +30,7 @@ import {
 } from '@sax/model';
 import type { Egress } from '@sax/net';
 import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
 import { Judge } from './l0/judge.ts';
@@ -528,7 +528,7 @@ export class ChatAgent {
   private readonly maps: ChatTokenMaps;
   private current: Session | null = null;
   private turns: Promise<unknown> = Promise.resolve();
-  private idle: NodeJS.Timeout | null = null;
+  private dayEnd: NodeJS.Timeout | null = null;
 
   constructor(db: Db, opts: ChatAgentOptions) {
     this.db = db;
@@ -536,19 +536,20 @@ export class ChatAgent {
     this.maps = new ChatTokenMaps(() => this.now());
   }
 
-  private watchIdle(): void {
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => {
-      this.idle = null;
+  private watchDay(): void {
+    if (this.dayEnd) clearTimeout(this.dayEnd);
+    const t = this.now();
+    this.dayEnd = setTimeout(() => {
+      this.dayEnd = null;
       const s = this.current;
-      if (s && this.now() - s.lastAt > CHAT_MAP_IDLE_MS) {
+      if (s && chatDayOf(s.lastAt) !== chatDayOf(this.now())) {
         this.maps.end(s.id);
         this.current = null;
       }
       this.maps.sweep();
-      if (this.current) this.watchIdle();
-    }, CHAT_MAP_IDLE_MS + 1000);
-    this.idle.unref();
+      if (this.current) this.watchDay();
+    }, nextChatDayAt(t) - t + 1000);
+    this.dayEnd.unref();
   }
 
   private now(): number {
@@ -741,10 +742,10 @@ export class ChatAgent {
     const s = this.current;
     const t = this.now();
     const turn = s?.turn;
-    if (!s || !turn?.pending || t - s.lastAt > CHAT_MAP_IDLE_MS) throw new ChatError('chat.bad_tool_output');
+    if (!s || !turn?.pending || chatDayOf(s.lastAt) !== chatDayOf(t)) throw new ChatError('chat.bad_tool_output');
     s.lastAt = t;
     this.maps.get(s.id, s.profileId);
-    this.watchIdle();
+    this.watchDay();
     return this.run(s, async () => {
       const outputs = p?.outputs;
       if (!validOutputs(outputs)) throw new ChatError('chat.bad_tool_output');
@@ -1306,10 +1307,11 @@ export class ChatAgent {
   private session(profileId: string): Session {
     const t = this.now();
     let s = this.current;
-    if (s && (s.profileId !== profileId || t - s.lastAt > CHAT_MAP_IDLE_MS)) {
+    if (s && (s.profileId !== profileId || chatDayOf(s.lastAt) !== chatDayOf(t))) {
       this.maps.end(s.id);
       s = null;
     }
+    if (s && t - s.lastAt > CHAT_SCOPE_IDLE_MS) s.scope.renew();
     if (!s) {
       const id = `chat_${randomUUID()}`;
       s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true, askedFree: false };
@@ -1317,7 +1319,7 @@ export class ChatAgent {
     }
     s.lastAt = t;
     this.maps.get(s.id, profileId);
-    this.watchIdle();
+    this.watchDay();
     return s;
   }
 

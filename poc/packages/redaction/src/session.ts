@@ -1,6 +1,10 @@
 import { Redactor, type RedactorOptions } from './apply.ts';
 
-export const CHAT_MAP_IDLE_MS = 15 * 60 * 1000;
+const KST_MS = 9 * 3_600_000;
+const DAY_MS = 86_400_000;
+export const CHAT_SCOPE_IDLE_MS = 15 * 60 * 1000;
+export const chatDayOf = (ms: number): number => Math.floor((ms + KST_MS) / DAY_MS);
+export const nextChatDayAt = (ms: number): number => (chatDayOf(ms) + 1) * DAY_MS - KST_MS;
 
 interface Entry {
   redactor: Redactor;
@@ -11,7 +15,7 @@ interface Entry {
 export class ChatTokenMaps {
   private readonly items = new Map<string, Entry>();
   private readonly now: () => number;
-  readonly discarded: { idle: number; profile_switch: number; ended: number } = { idle: 0, profile_switch: 0, ended: 0 };
+  readonly discarded: { day: number; profile_switch: number; ended: number } = { day: 0, profile_switch: 0, ended: 0 };
 
   constructor(now: () => number = Date.now) {
     this.now = now;
@@ -21,7 +25,7 @@ export class ChatTokenMaps {
     const t = this.now();
     const cur = this.items.get(chatSessionId);
     if (cur) {
-      const reason = cur.profileId !== profileId ? 'profile_switch' : t - cur.lastActive > CHAT_MAP_IDLE_MS ? 'idle' : null;
+      const reason = cur.profileId !== profileId ? 'profile_switch' : chatDayOf(cur.lastActive) !== chatDayOf(t) ? 'day' : null;
       if (!reason) {
         cur.lastActive = t;
         return cur.redactor;
@@ -44,10 +48,10 @@ export class ChatTokenMaps {
 
   sweep(): void {
     const t = this.now();
-    for (const [id, e] of this.items) if (t - e.lastActive > CHAT_MAP_IDLE_MS) {
+    for (const [id, e] of this.items) if (chatDayOf(e.lastActive) !== chatDayOf(t)) {
       e.redactor.map.clear();
       this.items.delete(id);
-      this.discarded.idle++;
+      this.discarded.day++;
     }
   }
 

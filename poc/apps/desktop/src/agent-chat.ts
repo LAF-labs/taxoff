@@ -2,6 +2,7 @@ import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurre
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
@@ -43,7 +44,6 @@ export interface InboxFacts {
 
 export type AgentPhase = 'thinking' | 'reading' | 'drafting';
 
-export const CHAT_MAP_IDLE_MS = 15 * 60 * 1000;
 const TOKEN_RE = /\[[A-Z]+_\d+\]/;
 const SLOT_RE = new RegExp(`\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}`, 'g');
 const FRAME_MAX = 12;
@@ -429,7 +429,7 @@ export class AgentChat {
   private open(profileId: string): Session {
     const t = this.now();
     const s = this.session;
-    if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
+    if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
     this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [] };
     return this.session;
   }

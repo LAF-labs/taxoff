@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { CHAT_ADVICE_TEXT, type DomainCall, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { finalOf, fixJosa, SLOT_FIELDS, type AmendSource } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS as REDACTION_IDLE_MS } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, nextChatDayAt } from '@sax/redaction';
 import {
   AGENT_CASH_MISSING_TEXT,
   AGENT_ERROR_TEXT,
@@ -11,7 +11,6 @@ import {
   AGENT_SLOT_MISSING_TEXT,
   AGENT_STEP_MAX,
   AgentChat,
-  CHAT_MAP_IDLE_MS,
   type AgentChatPorts,
   type ReportSyncStart,
   type SettingResult,
@@ -780,15 +779,18 @@ describe('AgentChat 화면 결과', () => {
     assert.deepEqual(phases, []);
   });
 
-  it('15분 쉬거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 간다', async () => {
+  it('한국 날짜가 바뀌거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 가며, 같은 날은 쉬어도 잇는다', async () => {
     const a = chat();
-    await say(a, '기록', () => tools({ tool: 'invoice_history', counterpartyId: null }), () => reply({}));
+    await say(a, '기록', () => tools({ tool: 'invoice_history', counterpartyId: 'cpA' }), () => reply({}));
     drafts.create('cpA', 10_000, null, null);
-    clock += CHAT_MAP_IDLE_MS + 1;
-    const r = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d2']), reply({ text: '{r1.first.total}이에요.' }))));
+    clock += CHAT_SCOPE_IDLE_MS + 1;
+    const kept = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d2']), reply({ text: '{r1.first.total}이에요.' }))));
+    assert.equal(kept.text, '1,100,000원이에요.');
+    clock = nextChatDayAt(clock);
+    const r = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d3']), reply({ text: '{r1.first.total}이에요.' }))));
     assert.equal(r.text, AGENT_SLOT_MISSING_TEXT);
     profile = 'pf-2';
-    await say(a, '카드', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d3']), reply({})));
+    await say(a, '카드', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d4']), reply({})));
   });
 });
 
@@ -885,11 +887,5 @@ describe('AgentChat 낼 돈·돈 흐름(11 §2·§3)', () => {
       return reply({ text: '계좌 연결이 아직이에요.' });
     });
     assert.deepEqual(strays, []);
-  });
-});
-
-describe('AgentChat 옮겨 둔 상수', () => {
-  it('쉬는 시간이 @sax/redaction과 같다', () => {
-    assert.equal(CHAT_MAP_IDLE_MS, REDACTION_IDLE_MS);
   });
 });

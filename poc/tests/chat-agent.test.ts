@@ -10,7 +10,7 @@ import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AG
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
-import { CHAT_MAP_IDLE_MS } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, nextChatDayAt } from '@sax/redaction';
 import { startGatewayMock, type GatewayMock } from './fixtures/gateway-mock.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -659,27 +659,33 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual(rep.show, ['d1']);
   });
 
-  it('15분 쉬거나 프로필을 바꾸면 대화록·토큰을 버린다(다음 요청에 앞 대화가 없다)', async () => {
+  it('한국 날짜가 바뀌거나 프로필을 바꾸면 대화록·토큰을 버리고, 15분 쉬면 실행 토큰만 새로 받는다', async () => {
     const a = agent();
     const pc = new FakePc();
     const ok = () => reply({});
     const hasPast = () => userText(responds().at(-1)!.body!).startsWith('[앞 대화]');
+    const tokens = () => mock.calls.filter((c) => c.path === '/v1/run-tokens').length;
     script(ok);
     await say(a, pc, 'A상사 안녕');
     script(ok);
     await say(a, pc, '또 안녕');
     assert.ok(hasPast());
-    clock += CHAT_MAP_IDLE_MS + 1;
+    clock += CHAT_SCOPE_IDLE_MS + 1;
+    script(ok);
+    await say(a, pc, '쉬고 왔어');
+    assert.ok(hasPast(), 'same day');
+    assert.equal(tokens(), 2, '15분 쉬면 예산 범위만 새로');
+    clock = nextChatDayAt(clock);
     script(ok);
     await say(a, pc, '다시 왔어');
-    assert.ok(!hasPast(), 'idle');
+    assert.ok(!hasPast(), 'day');
     script(ok);
     await say(a, pc, '한 번 더');
     assert.ok(hasPast());
     script(ok);
     await say(a, pc, '개인으로', 'pf-personal');
     assert.ok(!hasPast(), 'profile switch');
-    assert.equal(mock.calls.filter((c) => c.path === '/v1/run-tokens').length, 3, '세션마다 실행 토큰 하나');
+    assert.equal(tokens(), 4);
   });
 
   it('대화록은 최근 12턴, 입력 상한 안으로 오래된 턴부터 버린다', async () => {

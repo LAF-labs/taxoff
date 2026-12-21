@@ -1,4 +1,4 @@
-import { CHAT_MAP_IDLE_MS, Redactor, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, Redactor, chatDayOf, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
 import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.ts';
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
 import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
@@ -419,10 +419,11 @@ export class PhoneChat {
 
   private open(now: number): Session {
     let s = this.session;
-    if (s && now - s.lastAt > CHAT_MAP_IDLE_MS) {
+    if (s && chatDayOf(s.lastAt) !== chatDayOf(now)) {
       s.red.map.clear();
       s = null;
     }
+    if (s && now - s.lastAt > CHAT_SCOPE_IDLE_MS) this.renew(s);
     if (!s) {
       const id = `chat_${this.ports.randomHex()}`;
       s = { id, red: new Redactor({ chatSessionId: id }), scope: id, token: null, lastAt: now, facts: new Map() };
