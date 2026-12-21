@@ -162,7 +162,10 @@ export class RunRecorder {
 
   async close(status: string, code: string | null): Promise<void> {
     if (this.closed) return;
-    await Promise.all([...this.pages.keys()].map(async (p) => (await this.polling.get(p), await this.poll(p))));
+    await Promise.all([...this.pages.keys()].map(async (p) => {
+      await this.polling.get(p);
+      await this.poll(p);
+    }));
     this.closed = true;
     this.write({ k: 'end', t: this.t(), status, code });
     for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
@@ -210,18 +213,18 @@ export class RunRecorder {
     });
   }
 
-  private polling = new Map<Page, Promise<void>>();
+  private readonly polling = new Map<Page, Promise<void>>();
 
   private poll(page: Page): Promise<void> {
-    if (page.isClosed()) return Promise.resolve();
     const running = this.polling.get(page);
     if (running) return running;
-    const run = this.drain(page).finally(() => this.polling.delete(page));
-    this.polling.set(page, run);
-    return run;
+    if (page.isClosed()) return Promise.resolve();
+    const p = this.drainPage(page).finally(() => this.polling.delete(page));
+    this.polling.set(page, p);
+    return p;
   }
 
-  private async drain(page: Page): Promise<void> {
+  private async drainPage(page: Page): Promise<void> {
     let d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
     if (d === 'missing') {
       await page.evaluate(PAGE_RECORDER).catch(() => {});
