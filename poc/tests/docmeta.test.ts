@@ -181,6 +181,12 @@ describe('메타 추출: 사업자등록증명', () => {
     const body = ['임대차 계약서', '임차인 주식회사 가나다', '계약 기간 2026년 1월 1일부터', '보증금 1,000만 원', '월세 100만 원', '특약', '임차인은 사업자등록 중 명의를 바꾸지 않는다.'].join('\n');
     assert.equal(extractDocMeta(body).kind, 'unknown');
   });
+
+  it('머리 줄의 "사업자등록 중…"도 제목 끝("증" 뒤에 줄 끝이나 괄호)일 때만 등록증으로 본다', () => {
+    assert.equal(extractDocMeta('거래 명세서\n사업자등록 중복 확인 요망\n품목 수량 단가').kind, 'unknown');
+    assert.equal(extractDocMeta('사업자 등록 중\n(법인사업자)\n등록번호').kind, 'biz_registration');
+    assert.equal(extractDocMeta('사업자 등록 중(일반과세자)\n등록번호').kind, 'biz_registration');
+  });
 });
 
 describe('메타 추출: 사업자등록증', () => {
