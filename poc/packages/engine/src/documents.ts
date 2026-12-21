@@ -139,6 +139,29 @@ function checkOcrText(v: unknown): OcrText | null {
   return { text: o.text, confidence: o.confidence };
 }
 
+const unread = (row: DocumentRow): boolean => {
+  const m = (row.meta ?? {}) as unknown as Partial<StoredMeta>;
+  return row.docType === 'other' && !row.runId && !m.confirmedAt && (m.kind ?? 'unknown') === 'unknown';
+};
+
+function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: number | null, pdf: Pick<PdfText, 'pages' | 'totalPages' | 'hasTextLayer' | 'scanned'>, bizNo: string | null, today: string): { docType: StoredDocType; displayName: string; stored: StoredMeta } {
+  const docType: StoredDocType = meta.docType ?? 'other';
+  const subject = meta.subjectBizNo.value;
+  const subjectMismatch = !!subject && !!bizNo && subject !== bizNo;
+  const reasons = [...readReasons(meta, today), ...(used !== 'text' ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
+  const stored: StoredMeta = {
+    v: 1,
+    extractor: meta.extractor,
+    kind: meta.kind,
+    fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo },
+    expiry: { needsUser: reasons.length > 0, reasons },
+    text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? ocrConfidence : null, source: used },
+    subjectMismatch,
+    confirmedAt: null,
+  };
+  return { docType, displayName: meta.docType ? DISPLAY[docType] : (KIND_DISPLAY[meta.kind] ?? DISPLAY.other), stored };
+}
+
 function extractChecked(text: string): DocMetaExtract {
   const meta = validateDocMeta(extractDocMeta(text));
   if (!meta) throw new ValidationError('schema');
@@ -174,8 +197,8 @@ export class DocumentService {
   }
 
   /** PDF가 아닌 서류(사진·한글·워드·엑셀 등): 읽지 않고 원본 그대로 봉인해 '서류'로 둔다. 이름은 고른 파일 이름. */
-  importFile(bytes: unknown, name: unknown): Promise<DocumentView> {
-    const run = this.chain.then(() => this.importFileNow(bytes, name));
+  importFile(bytes: unknown, name: unknown, ocr?: unknown): Promise<DocumentView> {
+    const run = this.chain.then(() => this.importFileNow(bytes, name, ocr));
     this.chain = run.catch(() => {});
     return run;
   }
@@ -231,7 +254,7 @@ export class DocumentService {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
-    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
+    if (existing && !unread(existing)) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
 
@@ -247,22 +270,8 @@ export class DocumentService {
         ocrConfidence = ocr.confidence;
       }
     }
-    const ocrGrade = used !== 'text';
-    const docType: StoredDocType = meta.docType ?? 'other';
-    const subject = meta.subjectBizNo.value;
-    const subjectMismatch = !!subject && !!business.bizNo && subject !== business.bizNo;
-    const reasons = [...readReasons(meta, today), ...(ocrGrade ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
-    const stored: StoredMeta = {
-      v: 1,
-      extractor: meta.extractor,
-      kind: meta.kind,
-      fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo },
-      expiry: { needsUser: reasons.length > 0, reasons },
-      text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? ocrConfidence : null, source: used },
-      subjectMismatch,
-      confirmedAt: null,
-    };
-    const displayName = meta.docType ? DISPLAY[docType] : (KIND_DISPLAY[meta.kind] ?? DISPLAY.other);
+    const { docType, displayName, stored } = storedRead(meta, used, ocrConfidence, pdf, business.bizNo, today);
+    if (existing) return this.reread(existing, bytes, { docType, displayName, stored, issuedOn: meta.issuedOn.value });
     const file = await this.writeFile(bytes, docType, meta.issuedOn.value ?? today);
     try {
       const row = this.repo.insert({
@@ -286,18 +295,34 @@ export class DocumentService {
     }
   }
 
-  private async importFileNow(bytes: unknown, name: unknown): Promise<DocumentView> {
+  private async importFileNow(bytes: unknown, name: unknown, ocrIn: unknown): Promise<DocumentView> {
     if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_PDF) throw new ValidationError('input_size');
     if (typeof name !== 'string' || name.length > 255) throw new ValidationError('bad_name');
     const base = path.basename(name.normalize('NFC'));
     const ext = path.extname(base).slice(1).toLowerCase();
     if (!FILE_EXT.test(ext) || ext === 'pdf') throw new ValidationError('bad_name');
     const stem = [...base.slice(0, -(ext.length + 1))].filter((c) => c.charCodeAt(0) >= 0x20).join('').trim().slice(0, 100);
+    const ocr = checkOcrText(ocrIn);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
-    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
+    if (existing && !unread(existing)) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
     const business = this.profiles.byKind('business');
     if (!business) throw new ValidationError('profile_required');
+    const meta = ocr ? extractChecked(ocr.text) : null;
+    if (meta && (meta.docType || meta.kind !== 'unknown')) {
+      const read = storedRead(meta, 'ocr', ocr!.confidence, { pages: 1, totalPages: 1, hasTextLayer: false, scanned: false }, business.bizNo, today);
+      if (existing) return this.reread(existing, bytes, { ...read, issuedOn: meta.issuedOn.value });
+      const file = await this.writeFile(bytes, read.docType, meta.issuedOn.value ?? today, ext);
+      try {
+        const row = this.repo.insert({ id: randomUUID(), profileId: business.id, docType: read.docType, displayName: read.displayName, issuedAt: meta.issuedOn.value, expiresAt: null, issuer: meta.issuer.value, path: file, bytes: bytes.length, sha256, meta: read.stored as unknown as Record<string, unknown>, runId: null });
+        return this.view(row);
+      } catch (e) {
+        await fs.unlink(file).catch(() => {});
+        throw e;
+      }
+    }
+    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
     const unknown: Field = { value: null, reason: null };
     const stored: StoredMeta = {
       v: 1,
@@ -309,7 +334,7 @@ export class DocumentService {
       subjectMismatch: false,
       confirmedAt: null,
     };
-    const file = await this.writeFile(bytes, 'other', kstToday(this.now()), ext);
+    const file = await this.writeFile(bytes, 'other', today, ext);
     try {
       const row = this.repo.insert({ id: randomUUID(), profileId: business.id, docType: 'other', displayName: stem || DISPLAY.other, issuedAt: null, expiresAt: null, issuer: null, path: file, bytes: bytes.length, sha256, meta: stored as unknown as Record<string, unknown>, runId: null });
       return this.view(row);
@@ -317,6 +342,12 @@ export class DocumentService {
       await fs.unlink(file).catch(() => {});
       throw e;
     }
+  }
+
+  private async reread(row: DocumentRow, bytes: Uint8Array, r: { docType: StoredDocType; displayName: string; stored: StoredMeta; issuedOn: string | null }): Promise<DocumentView> {
+    const kept = await this.restoreFile(row, bytes);
+    if (r.docType === 'other' && r.stored.kind === 'unknown') return { ...this.view(kept), duplicate: true };
+    return this.view(this.repo.update(row.id, { docType: r.docType, displayName: r.displayName, issuedAt: r.issuedOn, issuer: r.stored.fields.issuer.value, meta: r.stored as unknown as Record<string, unknown> }));
   }
 
   update(id: string, patch: { docType?: unknown; issuedOn?: unknown }, seen?: unknown): DocumentView {

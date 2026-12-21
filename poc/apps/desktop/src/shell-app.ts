@@ -407,7 +407,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return os === null ? sandboxPdfOcr(b, o) : { text: os, confidence: null };
   };
   const docOcr: DocOcr = (b, o) => pdfOcr(b, o).catch((e: unknown) => (log.event('docs.ocr_failed', { error: e instanceof DocparseError ? e.code : 'failed' }), null));
-  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win));
+  const ocrErr = (e: unknown) => (e instanceof DocparseError ? e.code : 'failed');
+  const imageOcr = async (b: Uint8Array): Promise<{ text: string; confidence: number | null } | null> => {
+    const os = await osText(b, 'image').catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'os', error: ocrErr(e) }), null));
+    if (os !== null) return { text: os, confidence: null };
+    const r = await ocrImageInSandbox(b, { mode: 'document' }).catch((e: unknown) => (log.event('docs.image_ocr_failed', { step: 'sandbox', error: ocrErr(e) }), null));
+    return r && { text: r.text, confidence: r.confidence };
+  };
+  const docs = opts.docs ?? engineDocsProvider((m, p) => host.rpc(m, p), (params, engine) => importPdf(params, engine, docOcr, win, imageOcr));
   const listDocs = async () => {
     try {
       const vault = await docs.list();
