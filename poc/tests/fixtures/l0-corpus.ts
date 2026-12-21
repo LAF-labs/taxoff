@@ -146,6 +146,7 @@ const INTENTS: Array<[string, string, boolean?]> = [
   ['납세증명서 발급 부탁해', 'hometax.cert.taxpayment'],
   ['국세 완납증명 뽑아줘', 'hometax.cert.taxpayment'],
   ['지방세 납세증명 필요해', 'gov24.localtax.cert'],
+  ['지방세납부증명서 떼줘', 'gov24.localtax.cert'],
   ['등본 한 통 떼줘', 'gov24.resident.copy'],
   ['건강보험 자격득실 확인서', 'gov24.nhis.eligibility'],
   ['토지대장 좀 뽑아줘', 'gov24.land.register'],
