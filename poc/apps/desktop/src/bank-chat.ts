@@ -1,31 +1,6 @@
 import { WEB_BANKS, type WebBank } from '@sax/chat-core';
 import type { BankStart } from './agent-chat.ts';
-
-const BANK_HOSTS: Readonly<Record<WebBank, RegExp>> = {
-  우리은행: /(^|\.)wooribank\.com$/,
-  국민은행: /(^|\.)kbstar\.com$/,
-  신한은행: /(^|\.)shinhan\.com$/,
-  하나은행: /(^|\.)hanabank\.com$/,
-  기업은행: /(^|\.)ibk\.co\.kr$/,
-  농협은행: /(^|\.)nonghyup\.com$/,
-};
-
-const hostOf = (url: string): string | null => {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return null;
-  }
-};
-
-export function bankOfTabs(urls: string[]): WebBank | null {
-  for (const url of urls) {
-    const host = hostOf(url);
-    const bank = host ? WEB_BANKS.find((b) => BANK_HOSTS[b].test(host)) : undefined;
-    if (bank) return bank;
-  }
-  return null;
-}
+import { bankOfTabs } from './web-sites.ts';
 
 export interface BankChatAccount {
   id: string;
