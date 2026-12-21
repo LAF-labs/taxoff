@@ -1900,12 +1900,9 @@ function paintPanel() {
     const detail = run ? runPanel(run, act) : h('div');
     el.replaceChildren(...(pane ? [pane, runDock(run, detail, state.dockOpen, (o) => (state.dockOpen = o))] : [detail]));
     paintScreen();
-  } else if (p.kind === 'g24') {
-    el.replaceChildren(g24Panel(state.g24.get(p.id), act));
-  } else if (p.kind === 'cp-edit') {
-    el.replaceChildren(cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }));
-  } else if (p.kind === 'board') {
-    el.replaceChildren(boardPanel());
+  } else if (p.kind === 'g24' || p.kind === 'cp-edit' || p.kind === 'board') {
+    const next = p.kind === 'g24' ? g24Panel(state.g24.get(p.id), act) : p.kind === 'cp-edit' ? cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }) : boardPanel();
+    if (!keepTyping(el.firstElementChild, next)) el.replaceChildren(next);
   } else if (p.kind === 'browser') {
     el.replaceChildren(state.web ? webPane(browserBits('web'), act) : '');
   }
@@ -3188,9 +3185,7 @@ function render() {
     const keep = same ? prev.scrollTop : 0;
     const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
     const el = VIEWS[state.view]();
-    const typing = same && prev.contains(document.activeElement) && document.activeElement.matches('input[data-field], textarea[data-field]') ? document.activeElement : null;
-    if (typing && graftable(prev, el, typing)) graft(prev, el, typing);
-    else {
+    if (!same || !keepTyping(prev, el)) {
       center.replaceChildren(el);
       if (keep) el.scrollTop = keep;
       if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
@@ -3200,20 +3195,26 @@ function render() {
   renderModal();
 }
 
-// 글을 치는 칸은 다시 그릴 때 새로 만들지 않는다. 칸을 갈아 끼우면 한글 조합이 끊기고 포커스가 나간다.
-// 칸까지 가는 길의 요소만 남기고 나머지는 새로 그린 것으로 바꾼다. 길의 모양이 다르면 통째로 바꾼다.
+function keepTyping(cur, next) {
+  const at = document.activeElement;
+  if (!cur || !at?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea') || !cur.contains(at) || !graftable(cur, next, at)) return false;
+  graft(cur, next, at);
+  return true;
+}
+const FIELD_KEYS = ['data-field', 'data-act', 'name', 'aria-label'];
 function graftable(cur, next, keep) {
-  if (cur === keep) return next.tagName === keep.tagName && next.dataset.field === keep.dataset.field;
+  if (cur === keep) return next.tagName === keep.tagName && FIELD_KEYS.every((k) => next.getAttribute(k) === keep.getAttribute(k)) && FIELD_KEYS.some((k) => keep.hasAttribute(k));
   if (cur.tagName !== next.tagName || cur.children.length !== next.children.length) return false;
   const i = [...cur.children].findIndex((c) => c.contains(keep));
   return i >= 0 && graftable(cur.children[i], next.children[i], keep);
 }
+const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
 function graft(cur, next, keep) {
   if (cur === keep) return;
   for (const a of [...cur.attributes]) if (!next.hasAttribute(a.name)) cur.removeAttribute(a.name);
   for (const a of [...next.attributes]) if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
   const nexts = [...next.children];
-  [...cur.children].forEach((c, i) => (c.contains(keep) ? graft(c, nexts[i], keep) : c.replaceWith(nexts[i])));
+  [...cur.children].forEach((c, i) => (c.contains(keep) ? graft(c, nexts[i], keep) : pairedWith(c, keep) ? null : c.replaceWith(nexts[i])));
 }
 
 function togglePop(name) {
@@ -3292,6 +3293,7 @@ function passwordModal() {
 
 const focusIn = (root, sel) => root.querySelector(sel)?.focus({ focusVisible: false });
 const mountLayer = (sel) => (root, el, focus) => {
+  if (keepTyping(root.firstElementChild, el)) return;
   root.replaceChildren(el);
   if (focus) focusIn(root, sel);
 };
@@ -3339,9 +3341,11 @@ function showReportModal(root, el) {
   const keep = document.activeElement?.dataset?.act === 'report-search' ? 'report-search' : null;
   const scroll = root.querySelector('.modal-list')?.scrollTop ?? 0;
   if (!first || root.querySelector('[data-report-auth]')) el.querySelector('.modal')?.classList.add('is-still');
-  root.replaceChildren(el);
+  const kept = keepTyping(root.firstElementChild, el);
+  if (!kept) root.replaceChildren(el);
   const list = root.querySelector('.modal-list');
   if (list) list.scrollTop = scroll;
+  if (kept) return;
   if (keep) {
     const i = root.querySelector('[data-act=report-search]');
     i?.focus({ focusVisible: false });
@@ -3349,6 +3353,7 @@ function showReportModal(root, el) {
   } else if (first) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog], [role=alertdialog] .sx-btn-primary'))?.focus({ focusVisible: false });
 }
 function showSimple(root, el, focus) {
+  if (keepTyping(root.firstElementChild, el)) return;
   root.replaceChildren(el);
   if (focus && !root.contains(document.activeElement)) (root.querySelector('[data-focus]') ?? root.querySelector('[role=dialog]'))?.focus({ focusVisible: false });
 }

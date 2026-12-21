@@ -23,12 +23,13 @@ import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
 import { primaryCommitSteps } from './core/cfg.ts';
 import type { RunPermit } from './core/permit.ts';
-import type { Policy } from './core/types.ts';
+import { packageParts } from './core/package-parts.ts';
+import type { PackageFiles, Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
 import { RunTiming } from './run-timing.ts';
 import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watchDialogs } from './rehearsal.ts';
 import { inDoubtPlan, type SyncStep } from './bank/hometax-sync.ts';
-import { reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
+import { pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
 import type { RunInputsSummary } from './run-history.ts';
 import { BULK_PLAYBOOK_ID, bulkPlan, type BulkPlan, type BulkStartParams } from './bulk-run.ts';
 import { isReportPlan, type ReportPlanItem, type ReportSink, type ReportSinkItem } from './core/report-steps.ts';
@@ -636,6 +637,14 @@ export class RunService extends EventEmitter {
     this.journal.append(runId, 'run.started', { intentId, portal: kind, conservative: this.rate.clock().conservative });
     if (issueKey) this.journal.append(runId, 'issue.rung', { issueKey, rung: 'hometax.auto' });
     if (rehearsal) this.journal.append(runId, 'run.rehearsal');
+    if (irPkg) {
+      const logPackage = (role: string, files: PackageFiles) => {
+        const parts = packageParts(files);
+        this.d.log.event('run.package', { runId, role, playbook: files.manifest.id, version: files.manifest.version, login: parts.login ?? '', own: parts.own, domain: files.manifest.domains[0] ?? '', local: !!irPkg.local });
+      };
+      logPackage('main', irPkg.pkg.files);
+      for (const l of irPkg.lookupPackages?.values() ?? []) logPackage('lookup', l.files);
+    }
     const gaps = (['block', 'extra_auth', 'captcha'] as const).filter((k) => !SIGNAL_DICT[kind].some((e) => e.kind === k));
     if (gaps.length) {
       this.journal.append(runId, 'run.signal_dict_empty', { kinds: gaps.join(',') });
@@ -1495,11 +1504,7 @@ export class RunService extends EventEmitter {
     }
     const form = files.playbook.steps.find((x) => x.type === 'checkpoint' && x.name === 'form');
     const url = form?.type === 'checkpoint' ? form.url : undefined;
-    const login = files.playbook.steps.find((x) => x.type === 'branch' && 'textMatches' in x.on);
-    const m = login?.type === 'branch' && 'textMatches' in login.on ? login.on.textMatches : null;
-    const css = m ? files.selectors.entries[m.target]?.candidates.find((c) => c.kind === 'css')?.value : undefined;
-    const pattern = m ? files.strings[m.patternRef] : undefined;
-    if (!url || !css || typeof pattern !== 'string') return done('no_form');
+    if (!url) return done('no_form');
     const at = page.url();
     if (!at.startsWith(`${this.d.portal.origin}/`)) return done('elsewhere');
     if (!o.force && this.fresh && at === this.fresh.landed && Date.now() - this.fresh.at < PREWARM_FRESH_MS) return done('already');
@@ -1509,8 +1514,9 @@ export class RunService extends EventEmitter {
         await this.discardLookupPage();
         return 'failed';
       }
-      const text = await page.locator(css).first().innerText({ timeout: 1_000 }).catch(() => '');
-      if (!new RegExp(pattern).test(text.trim())) return 'logged_out';
+      const login = await pageLogin(page, files.selectors, files.strings);
+      if (login === 'out') return 'logged_out';
+      if (login === 'unknown') return 'login_unknown';
       if (this.active) return 'busy';
       this.rate.countNavigation();
       return page.goto(url, { waitUntil: 'load', timeout: 15_000 }).then(() => 'ok', () => 'failed');

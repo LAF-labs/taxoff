@@ -20,7 +20,9 @@ import type { IrPackage } from './service-ir.ts';
 
 const REVERIFY_MAX_ROWS = 5;
 const REVERIFY_BUDGET_MS = 60_000;
-const LOGIN_PROBE = { target: 'hometax.header.loginLink', pattern: 'login.loggedIn' } as const;
+const SESSION_USER = 'hometax.header.userInfo';
+const LOGIN_LINK = 'hometax.header.loginLink';
+const LOGGED_OUT = 'login.loggedOut';
 
 const SKIPS = ['package', 'no_baseline', 'sibling', 'inputs', 'later'] as const;
 type Skip = (typeof SKIPS)[number];
@@ -69,23 +71,30 @@ function wantOf(i: ReverifyInput, ir: IrPackage, row: LedgerRow): Want | null {
   return match ? { step, match } : null;
 }
 
-export async function portalLoggedIn(reader: PageReader, dict: SelectorDict, strings: Strings): Promise<boolean | null> {
-  const re = stringPattern(strings, LOGIN_PROBE.pattern);
-  const entry = dict.entries[LOGIN_PROBE.target];
-  if (!re || !entry) return null;
+export type PortalLogin = 'in' | 'out' | 'unknown';
+
+/**
+ * 홈택스 세션 확인이 정한 표시로만 가른다: 사용자 줄이 보이면 'in', 머리말 링크가 "로그인"이면 'out', 그 밖은 'unknown'.
+ * 링크의 "로그아웃"은 화면 틀에 처음부터 들어 있고 머리말이 숨으면 글이 비어 읽혀서, 어느 쪽으로도 정하지 않는다.
+ */
+export async function portalLogin(reader: PageReader, dict: SelectorDict, strings: Strings): Promise<PortalLogin> {
   try {
-    const r = await resolveTarget(reader, dict, LOGIN_PROBE.target);
-    return r.ok ? re.test(normalizeName(await domValue(reader, entry, r.t.el))) : null;
+    if (dict.entries[SESSION_USER] && (await resolveTarget(reader, dict, SESSION_USER)).ok) return 'in';
+    const re = stringPattern(strings, LOGGED_OUT);
+    const entry = dict.entries[LOGIN_LINK];
+    if (!re || !entry) return 'unknown';
+    const r = await resolveTarget(reader, dict, LOGIN_LINK);
+    return r.ok && re.test(normalizeName(await domValue(reader, entry, r.t.el))) ? 'out' : 'unknown';
   } catch {
-    return null;
+    return 'unknown';
   }
 }
 
-async function loggedIn(page: Page, dict: SelectorDict, strings: Strings): Promise<boolean | null> {
-  if (page.isClosed()) return null;
+export async function pageLogin(page: Page, dict: SelectorDict, strings: Strings): Promise<PortalLogin> {
+  if (page.isClosed()) return 'unknown';
   const reader = new PlaywrightPageReader(page);
   try {
-    return await portalLoggedIn(reader, dict, strings);
+    return await portalLogin(reader, dict, strings);
   } finally {
     await reader.dispose().catch(() => {});
   }
@@ -122,7 +131,7 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
   if (!batch.length) return done();
   if (batch.some((b) => !b.ir.lookupPackages)) return done('reverify.no_lookup');
   const files = batch[0]!.ir.pkg.files;
-  if ((await loggedIn(i.page, files.selectors, files.strings)) === false) return done('reverify.not_logged_in');
+  if ((await pageLogin(i.page, files.selectors, files.strings)) === 'out') return done('reverify.not_logged_in');
   try {
     i.admit();
   } catch (e) {
