@@ -8,7 +8,7 @@ export interface SyntheticCert {
   id: string;
   kind: SyntheticKind;
   html: string;
-  expected: { docType: 'national_tax_cert' | 'biz_registration_cert' | 'biz_registration' | null; issuedOn: string | null; validUntil: string | null; issuer: string | null; docNo: string | null; bizNo: string | null };
+  expected: { docType: 'national_tax_cert' | 'biz_registration_cert' | 'localtax_cert' | 'biz_registration' | null; issuedOn: string | null; validUntil: string | null; issuer: string | null; docNo: string | null; bizNo: string | null };
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -147,9 +147,8 @@ export function syntheticCerts(): SyntheticCert[] {
     });
   }
   out.push({ id: 'bizreg-0', kind: 'biz_registration', html: otherHtml('biz_registration', syntheticBizNo(91), '2026-10-20'), expected: { docType: 'biz_registration', issuedOn: '2026-10-20', validUntil: null, issuer: '가나세무서장', docNo: null, bizNo: syntheticBizNo(91) } });
-  for (const kind of ['localtax_cert', 'closure_cert'] as const) {
-    out.push({ id: `neg-${kind}`, kind, html: otherHtml(kind, syntheticBizNo(90), '2026-10-20'), expected: { docType: null, issuedOn: null, validUntil: null, issuer: null, docNo: null, bizNo: null } });
-  }
+  out.push({ id: 'localtax-0', kind: 'localtax_cert', html: otherHtml('localtax_cert', syntheticBizNo(90), '2026-10-20'), expected: { docType: 'localtax_cert', issuedOn: '2026-10-20', validUntil: null, issuer: null, docNo: null, bizNo: syntheticBizNo(90) } });
+  out.push({ id: 'neg-closure_cert', kind: 'closure_cert', html: otherHtml('closure_cert', syntheticBizNo(90), '2026-10-20'), expected: { docType: null, issuedOn: null, validUntil: null, issuer: null, docNo: null, bizNo: null } });
   return out;
 }
 

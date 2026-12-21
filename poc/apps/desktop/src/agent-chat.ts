@@ -1,5 +1,5 @@
 import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
@@ -162,7 +162,7 @@ export interface AgentChatPorts {
   counterparties(): AgentCounterparty[];
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 이름과 발급일 */
-  documents?(): Promise<Array<{ name: string; issuedOn: string | null }>>;
+  documents?(): Promise<Array<{ name: string; code: CertCode | null; issuedOn: string | null }>>;
   setting?(key: SettingKey, value: SettingValue): Promise<void>;
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
@@ -596,7 +596,7 @@ export class AgentChat {
         if (!this.ports.documents) return out('not_set_up');
         const want = call.doc === null ? null : certDocOf(call.doc);
         const rows = (await this.ports.documents())
-          .filter((d) => call.doc === null || (want ? certDocOf(d.name)?.code === want.code : d.name.includes(call.doc)))
+          .filter((d) => call.doc === null || (want ? d.code === want.code : d.name.includes(call.doc)))
           .map((d): IssuedRow => ({ counterpartyId: null, counterparty: d.name, date: d.issuedOn ?? '', total: null }))
           .sort((a, b) => b.date.localeCompare(a.date));
         return this.remember(s, { kind: 'documents', title: `문서함 ${rows.length}건`, rows });
