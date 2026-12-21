@@ -43,6 +43,9 @@ import { BankService } from './bank/service.ts';
 import { DOC_PHONE_QUERIES } from './protocol.ts';
 import { docsForPhone, type DocPhoneRow } from './docs-phone.ts';
 import { gatewayIntentModel, gatewayRunJudge, IntentResolver } from './intent.ts';
+import { DecisionFirstLocateModel, GatewayLocateModel } from './run/locate-port.ts';
+import { registerLedgerRecords } from './ledger-records.ts';
+import { Redactor } from '@sax/redaction';
 import { ChatAgent, gatewayChatAgentModel } from './chat-agent.ts';
 import { BUNDLE_REQUEST_COMMANDS } from './protocol.ts';
 import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
@@ -222,6 +225,14 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
     hold: () => {
       bankReading++;
       return () => void bankReading--;
+    },
+    locate: (runId) => {
+      const g = gatewayRunJudge(egress);
+      if (!g) return null;
+      const redactor = new Redactor({ runId });
+      registerLedgerRecords(redactor, db);
+      const port = { responder: g.locate, redactor, runToken: () => g.runTokenFor(runId), journal: (type: string, d?: Record<string, string | number | boolean>) => log.event('engine.bank_locate', { type, ...(d ?? {}) }), budget: { spent: false, day: { spent: false } } };
+      return new DecisionFirstLocateModel(port, new GatewayLocateModel(port));
     },
   }));
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;

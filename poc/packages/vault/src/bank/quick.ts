@@ -13,7 +13,6 @@ export const WOORI_BIZ = {
   bank: '0020',
   main: 'https://nbi.wooribank.com/nbi/woori?withyou=bi',
   host: 'nbi.wooribank.com',
-  pwField: '#c049624Pwd',
 } as const;
 /** 빠른조회 한 번의 상한(은행 안내). 이만큼 나오면 더 있을 수 있어 기간을 나눠 다시 받는다. */
 export const QUICK_ROWS_MAX = 600;
@@ -45,7 +44,7 @@ export interface QuickRow {
   balance: number;
 }
 
-export type QuickReadResult = { ok: true; rows: QuickRow[]; from: string; to: string } | { ok: false; reason: string };
+export type QuickReadResult = { ok: true; rows: QuickRow[]; from: string; to: string } | { ok: false; reason: string; misses?: QuickMiss[] };
 
 export type BankSecretResult = { ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'denied' | 'not_found' };
 
@@ -92,70 +91,164 @@ const HOOK = `function hook() {
   };
   return st;
 }
-const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';`;
+const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+const mask = (s) => norm(s).replace(/[0-9]{3,}/g, '#').slice(0, 40);
+const BTN_TYPES = ['button', 'submit', 'image'];
+const roleOf = (e) => {
+  const tag = e.tagName;
+  if (tag === 'INPUT') { const t = (e.type || 'text').toLowerCase(); if (t === 'password') return 'secret'; if (BTN_TYPES.includes(t)) return 'button'; return ['text', 'tel', 'number', 'search', ''].includes(t) ? 'textbox' : null; }
+  if (tag === 'BUTTON' || e.getAttribute('role') === 'button') return 'button';
+  if (tag === 'A' && (e.hasAttribute('href') || e.hasAttribute('onclick'))) return 'button';
+  return null;
+};
+const nameOf = (e) => {
+  const lb = e.id ? document.querySelector('label[for="' + CSS.escape(e.id) + '"]') : null;
+  const own = e.tagName === 'INPUT' && BTN_TYPES.includes((e.type || '').toLowerCase()) ? e.value : e.tagName === 'INPUT' ? '' : e.textContent;
+  return mask(e.getAttribute('aria-label') || e.getAttribute('title') || (lb && lb.textContent) || e.getAttribute('placeholder') || own || e.getAttribute('alt') || '');
+};
+const SAFE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const pick = (h, role) => {
+  if (!h) return null;
+  if (h.id) { const e = document.getElementById(h.id); return e && vis(e) && roleOf(e) === role ? e : null; }
+  if (h.name) { for (const e of document.querySelectorAll('input, button, a, [role=button]')) if (vis(e) && roleOf(e) === role && nameOf(e) === h.name) return e; }
+  return null;
+};
+const el = (h, role, sel) => (h ? pick(h, role) : document.querySelector(sel));`;
 
 const script = (body: string) => `((a) => { ${HOOK}\n try { ${body} } catch (e) { return { ok: false, reason: 'script_error' }; } })`;
 
+/**
+ * 화면이 바뀌어 고정 선택자로 못 찾은 칸이나 단추(ADR-095 결정 11). hint는 엔진이 위치 찾기 모델로 고른 것(id 또는 접근성 이름)이다.
+ * 비밀번호 칸은 모델에 맡기지 않는다: 계좌번호 칸과 같은 양식의 보이는 비밀번호 칸이 하나일 때만 쓴다.
+ */
+export const QUICK_SLOTS = {
+  open: { role: 'button', describe: '빠른조회 창을 여는 스피드계좌조회(거래내역 조회) 단추', namePattern: '스피드|빠른|조회' },
+  account: { role: 'textbox', describe: '빠른조회 1단계 계좌번호 입력칸', namePattern: '계좌' },
+  owner: { role: 'textbox', describe: '빠른조회 1단계 생년월일 또는 사업자등록번호 입력칸', namePattern: '생년월일|사업자|주민' },
+  submit1: { role: 'button', describe: '빠른조회 1단계(계좌번호, 비밀번호 넣은 뒤) 조회 단추', namePattern: '조회|확인' },
+  from: { role: 'textbox', describe: '빠른조회 2단계 조회기간 시작일 입력칸', namePattern: '시작|조회기간|부터' },
+  to: { role: 'textbox', describe: '빠른조회 2단계 조회기간 종료일 입력칸', namePattern: '종료|조회기간|까지' },
+  query: { role: 'button', describe: '빠른조회 2단계 조회기간을 넣은 뒤 누르는 조회 단추', namePattern: '조회' },
+} as const;
+export type QuickSlot = keyof typeof QUICK_SLOTS;
+export type QuickHint = { id: string } | { name: string };
+export type QuickHints = Partial<Record<QuickSlot, QuickHint>>;
+export interface QuickMiss {
+  slot: QuickSlot;
+  role: string;
+  describe: string;
+  namePattern: string;
+  listing: Array<{ n: number; name: string; id: string | null }>;
+}
+
+/** 엔진이 준 힌트를 받아도 되는가(모양만 본다. 실제 칸인지는 화면 안 pick이 역할로 다시 본다) */
+export function parseHints(v: unknown): QuickHints | null {
+  if (v === undefined) return {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: QuickHints = {};
+  for (const [k, h] of Object.entries(v as Json)) {
+    if (!(k in QUICK_SLOTS) || !h || typeof h !== 'object') return null;
+    const x = h as Json;
+    if (typeof x.id === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(x.id) && x.name === undefined) out[k as QuickSlot] = { id: x.id };
+    else if (typeof x.name === 'string' && x.name.length > 0 && x.name.length <= 40 && x.id === undefined) out[k as QuickSlot] = { name: x.name };
+    else return null;
+  }
+  return out;
+}
+
+/** 같은 역할의 보이는 요소 목록. 입력값과 3자리 넘는 숫자는 넣지 않는다(엔진이 모델에 보낼 수 있는 모양만). */
+export const LIST_SCRIPT = script(`const out = [];
+  for (const e of document.querySelectorAll('input, button, a, [role=button]')) {
+    if (out.length >= 80) break;
+    if (!vis(e) || roleOf(e) !== a.role) continue;
+    out.push({ n: out.length + 1, name: nameOf(e), id: e.id && SAFE_ID.test(e.id) ? e.id : null });
+  }
+  return { ok: true, listing: out };`);
+
 /** 첫 화면이 다 떴나. 보안 프로그램 설치 안내가 떠 있으면 [아니요]를 누른다. */
 export const MAIN_SCRIPT = script(`if (location.hostname !== a.host) return { ok: false, reason: 'wrong_host' };
-  if (document.readyState !== 'complete' || !window.c056154 || typeof window.c056154.showSpeedDialog !== 'function' || !window.UI) return { ok: true, ready: false };
+  const complete = document.readyState === 'complete';
+  const canOpen = complete && (a.h.open ? !!pick(a.h.open, 'button') : !!window.c056154 && typeof window.c056154.showSpeedDialog === 'function' && !!window.UI);
+  if (!canOpen) return { ok: true, ready: false, complete };
   hook();
   for (const b of document.querySelectorAll('button, a')) if (vis(b) && (b.textContent || '').trim() === '아니요') b.click();
-  return { ok: true, ready: true };`);
+  return { ok: true, ready: true, complete };`);
 
-export const OPEN_SCRIPT = script(`const st = hook(); st.alerts.length = 0; setTimeout(() => window.c056154.showSpeedDialog('1'), 10); return { ok: true };`);
+export const OPEN_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
+  if (a.h.open) { const b = pick(a.h.open, 'button'); if (!b) return { ok: false }; setTimeout(() => b.click(), 10); return { ok: true }; }
+  setTimeout(() => window.c056154.showSpeedDialog('1'), 10); return { ok: true };`);
 
-/** 1단계 칸(계좌번호, 비밀번호, 생년월일·사업자등록번호)이 보이는가 */
+/** 1단계 칸(계좌번호, 비밀번호, 생년월일·사업자등록번호)과 [조회]가 보이는가. 못 찾은 칸을 돌려준다. */
 export const STEP1_SCRIPT = script(`hook();
-  const f = document.getElementById('c049624Frm');
-  const ids = ['c049624accNo', 'c049624Pwd', 'c049624Psnbizpeno7'];
-  return { ok: true, ready: !!f && ids.every((id) => vis(document.getElementById(id))) && !!window.c049624 && typeof window.c049624.doSubmit === 'function' };`);
+  const acc = el(a.h.account, 'textbox', '#c049624accNo'), own = el(a.h.owner, 'textbox', '#c049624Psnbizpeno7');
+  let pw = document.getElementById('c049624Pwd');
+  if (!vis(pw) && vis(acc) && acc.form) { const c = [...acc.form.querySelectorAll('input[type=password]')].filter(vis); pw = c.length === 1 ? c[0] : null; }
+  if (vis(pw) && pw.id !== 'c049624Pwd') pw.setAttribute('data-sax-pw', '1');
+  const submit = a.h.submit1 ? pick(a.h.submit1, 'button') : window.c049624 && typeof window.c049624.doSubmit === 'function';
+  const missing = [];
+  if (!vis(acc)) missing.push('account');
+  if (!vis(own)) missing.push('owner');
+  if (!vis(pw)) missing.push('pw');
+  if (!submit) missing.push('submit1');
+  return { ok: true, ready: missing.length === 0, missing, pw: vis(pw) ? (pw.id === 'c049624Pwd' ? '#c049624Pwd' : '[data-sax-pw="1"]') : null };`);
 
 /** 비밀이 아닌 칸을 채우고 되읽는다. 마스크가 글자를 바꾸면 숫자만 맞으면 된다. */
 export const FILL_SCRIPT = script(`hook();
-  const put = (id, v) => {
-    const el = document.getElementById(id);
-    if (!el) return false;
+  const put = (e, v) => {
+    if (!e) return false;
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    el.focus(); set.call(el, v);
-    for (const t of ['input', 'keyup', 'change']) el.dispatchEvent(new Event(t, { bubbles: true }));
-    el.blur();
-    return String(el.value).replace(/[^0-9]/g, '') === v;
+    e.focus(); set.call(e, v);
+    for (const t of ['input', 'keyup', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
+    e.blur();
+    return String(e.value).replace(/[^0-9]/g, '') === v;
   };
-  return { ok: put('c049624accNo', a.account) && put('c049624Psnbizpeno7', a.owner) };`);
+  return { ok: put(el(a.h.account, 'textbox', '#c049624accNo'), a.account) && put(el(a.h.owner, 'textbox', '#c049624Psnbizpeno7'), a.owner) };`);
 
 /** 1단계 [조회]. 끝은 2단계 기간 칸이 뜨거나 안내가 뜨는 것이다. */
 export const SUBMIT1_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
-  const old = document.querySelector('#c055998Frm #staDt'); if (old) old.__saxOld = true;
+  const old = el(a.h.from, 'textbox', '#c055998Frm #staDt'); if (old) old.__saxOld = true;
+  if (a.h.submit1) { const b = pick(a.h.submit1, 'button'); if (!b) return { ok: false }; setTimeout(() => b.click(), 10); return { ok: true }; }
   setTimeout(() => window.c049624.doSubmit(), 10); return { ok: true };`);
 
 export const STEP2_SCRIPT = script(`const st = hook();
-  const s = document.querySelector('#c055998Frm #staDt'), e = document.querySelector('#c055998Frm #edDt');
-  return { ok: true, ready: !!s && !!e && !s.__saxOld && vis(s) && !!window.c055998 && typeof window.c055998.doSubmit === 'function', alerts: st.alerts.splice(0) };`);
+  const s = el(a.h.from, 'textbox', '#c055998Frm #staDt'), e = el(a.h.to, 'textbox', '#c055998Frm #edDt');
+  const q = a.h.query ? pick(a.h.query, 'button') : window.c055998 && typeof window.c055998.doSubmit === 'function';
+  const missing = [];
+  if (!s || s.__saxOld || !vis(s)) missing.push('from');
+  if (!e || !vis(e)) missing.push('to');
+  if (!q) missing.push('query');
+  return { ok: true, ready: missing.length === 0, missing, alerts: st.alerts.splice(0) };`);
 
 /** 2단계: 기간을 넣고 되읽은 뒤 [조회]. 앞 조회의 표에는 표시를 달아 새 표만 읽는다. */
 export const QUERY_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
-  const put = (id, v) => { const el = document.querySelector('#c055998Frm #' + id); if (!el) return false; el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); return el.value === v; };
-  if (!put('staDt', a.from) || !put('edDt', a.to)) return { ok: false, reason: 'period_not_set' };
-  const t = document.getElementById('dataTableAll'); if (t) for (const b of t.tBodies) b.__saxOld = true;
+  const put = (e, v) => { if (!e) return false; e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); return e.value === v; };
+  if (!put(el(a.h.from, 'textbox', '#c055998Frm #staDt'), a.from) || !put(el(a.h.to, 'textbox', '#c055998Frm #edDt'), a.to)) return { ok: false, reason: 'period_not_set' };
+  for (const t of document.querySelectorAll('table')) for (const b of t.tBodies) b.__saxOld = true;
   const n = st.done;
-  setTimeout(() => window.c055998.doSubmit(''), 10);
+  if (a.h.query) { const b = pick(a.h.query, 'button'); if (!b) return { ok: false }; setTimeout(() => b.click(), 10); }
+  else setTimeout(() => window.c055998.doSubmit(''), 10);
   return { ok: true, n };`);
 
+/** 거래내역 표: 은행 [파일저장]이 쓰는 전체 줄 표(#dataTableAll), 없으면 머리줄이 거래내역 열을 모두 가진 보이는 표 하나 */
+const TABLE = `const heads = (t) => [...t.querySelectorAll('thead th')].map((x) => norm(x.textContent).replace(/\\s+/g, '').replace(/\\(원\\)$/, ''));
+  const NEED = ['거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후잔액'];
+  let table = document.getElementById('dataTableAll');
+  if (!table) { const c = [...document.querySelectorAll('table')].filter((t) => vis(t) && NEED.every((k) => heads(t).includes(k))); table = c.length === 1 ? c[0] : null; }`;
+
 export const DONE_SCRIPT = script(`const st = hook();
-  const t = document.getElementById('dataTableAll');
-  const fresh = !!t && t.tBodies.length > 0 && [...t.tBodies].every((b) => !b.__saxOld);
-  const s = document.querySelector('#c055998Frm #staDt'), e = document.querySelector('#c055998Frm #edDt');
+  ${TABLE}
+  const fresh = !!table && table.tBodies.length > 0 && [...table.tBodies].every((b) => !b.__saxOld);
+  const s = el(a.h.from, 'textbox', '#c055998Frm #staDt'), e = el(a.h.to, 'textbox', '#c055998Frm #edDt');
   return { ok: true, n: st.done, pending: st.pending, fresh, alerts: st.alerts.slice(), period: s && e ? [s.value, e.value] : null };`);
 
-/** 전체 줄 표(#dataTableAll, 은행 [파일저장]이 쓰는 표). 머리줄로 열을 찾는다(ADR-095 결정 8). */
+/** 전체 줄 표. 머리줄로 열을 찾는다(ADR-095 결정 8). */
 export const READ_SCRIPT = script(`hook();
-  const t = document.getElementById('dataTableAll');
-  if (!t) return { ok: false, reason: 'table_missing' };
-  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
-  const head = [...t.querySelectorAll('thead th')].map((x) => norm(x.textContent));
+  ${TABLE}
+  if (!table) return { ok: false, reason: 'table_missing' };
+  const head = [...table.querySelectorAll('thead th')].map((x) => norm(x.textContent));
   const rows = [];
-  for (const b of t.tBodies) for (const r of b.rows) { if (rows.length > a.max) break; rows.push([...r.cells].map((c) => norm(c.textContent))); }
+  for (const b of table.tBodies) for (const r of b.rows) { if (rows.length > a.max) break; rows.push([...r.cells].map((c) => norm(c.textContent))); }
   return { ok: true, head, rows };`);
 
 const HEAD = { at: '거래일시', memo: '적요', note: '기재내용', out: '찾으신금액', in: '맡기신금액', balance: '거래후잔액' } as const;
@@ -217,6 +310,8 @@ export class BankQuickReader {
     if (typeof account !== 'string' || !/^[0-9]{10,14}$/.test(account) || typeof owner !== 'string' || !/^(?:[0-9]{6}|[0-9]{10})$/.test(owner)) return this.refuse('bad_params');
     if (!isSlotScope('bank_account_password', scope) || !scope.includes(`-b${WOORI_BIZ.bank}-`) || profileOf(scope) !== 'business') return this.refuse('bad_scope');
     if (typeof from !== 'string' || typeof to !== 'string' || !ISO.test(from) || !ISO.test(to) || from > to || days(from, to) > 400) return this.refuse('bad_period');
+    const hints = parseHints(p.hints);
+    if (!hints) return this.refuse('bad_hints');
     const t = this.o.exposed(targetId);
     if (!t) return this.refuse('target_not_exposed');
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
@@ -224,8 +319,11 @@ export class BankQuickReader {
     if (this.busy) return this.refuse('busy');
     this.busy = true;
     try {
-      const r = await this.run(t, runId, targetId, account, owner, scope, from, to, p.unattended === true);
-      if (!r.ok) return this.refuse(r.reason);
+      const r = await this.run(t, runId, targetId, account, owner, scope, from, to, p.unattended === true, hints);
+      if (!r.ok) {
+        this.refuse(r.reason);
+        return r;
+      }
       this.o.log.event('vault.bank_quick_read', { rows: r.rows.length });
       return r;
     } finally {
@@ -253,7 +351,19 @@ export class BankQuickReader {
     }
   }
 
-  private async run(t: TargetState, runId: string, targetId: string, account: string, owner: string, scope: SlotScope, from: string, to: string, storedOnly: boolean): Promise<QuickReadResult> {
+  private async missing(sid: string, slots: QuickSlot[]): Promise<QuickReadResult> {
+    const byRole = new Map<string, QuickMiss['listing']>();
+    const misses: QuickMiss[] = [];
+    for (const slot of slots) {
+      const role = QUICK_SLOTS[slot].role;
+      if (!byRole.has(role)) byRole.set(role, (await this.evalOrNullWhileNavigating<{ ok: boolean; listing?: QuickMiss['listing'] }>(sid, LIST_SCRIPT, { role, h: {} }))?.listing ?? []);
+      misses.push({ slot, ...QUICK_SLOTS[slot], listing: byRole.get(role)! });
+    }
+    this.o.log.event('vault.bank_quick_missing', { slots: slots.join(',') });
+    return { ok: false, reason: 'site_changed', misses };
+  }
+
+  private async run(t: TargetState, runId: string, targetId: string, account: string, owner: string, scope: SlotScope, from: string, to: string, storedOnly: boolean, h: QuickHints): Promise<QuickReadResult> {
     const sid = t.vaultSession;
     const site = this.o.site ?? WOORI_BIZ;
     const nav = await this.o.send<{ errorText?: string }>('Page.navigate', { url: site.main }, sid).catch(() => null);
@@ -261,17 +371,21 @@ export class BankQuickReader {
       this.o.log.event('vault.bank_quick_unreachable', { error: String(nav?.errorText ?? 'navigate_failed').slice(0, 60) });
       return { ok: false, reason: 'site_unreachable' };
     }
-    const main = await this.until<{ ok: boolean; ready?: boolean; reason?: string }>(sid, MAIN_SCRIPT, { host: site.host }, (v) => v.ok && v.ready === true);
-    if (!main?.ok || !main.ready) return { ok: false, reason: main?.reason === 'wrong_host' ? 'wrong_host' : 'site_timeout' };
-    if (!(await this.evalOrNullWhileNavigating(sid, OPEN_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
-    const step1 = await this.until<{ ok: boolean; ready: boolean }>(sid, STEP1_SCRIPT, {}, (v) => v.ready);
-    if (!step1?.ready) return { ok: false, reason: 'site_changed' };
-    if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, FILL_SCRIPT, { account, owner }))?.ok) return { ok: false, reason: 'site_changed' };
-    const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ.pwField, scope, waitMs: this.o.askWaitMs ?? QUICK_ASK_WAIT_MS, storedOnly });
+    const main = await this.until<{ ok: boolean; ready?: boolean; complete?: boolean; reason?: string }>(sid, MAIN_SCRIPT, { host: site.host, h }, (v) => v.ok && v.ready === true);
+    if (main?.reason === 'wrong_host') return { ok: false, reason: 'wrong_host' };
+    if (!main?.ok || !main.ready) return main?.complete ? this.missing(sid, ['open']) : { ok: false, reason: 'site_timeout' };
+    if (!(await this.evalOrNullWhileNavigating(sid, OPEN_SCRIPT, { h }))?.ok) return this.missing(sid, ['open']);
+    const step1 = await this.until<{ ok: boolean; ready: boolean; missing: string[]; pw: string | null }>(sid, STEP1_SCRIPT, { h }, (v) => v.ready);
+    if (!step1?.ready || !step1.pw) {
+      const slots = (step1?.missing ?? []).filter((m): m is QuickSlot => m in QUICK_SLOTS);
+      return slots.length ? this.missing(sid, slots) : { ok: false, reason: 'site_changed' };
+    }
+    if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, FILL_SCRIPT, { account, owner, h }))?.ok) return { ok: false, reason: 'site_changed' };
+    const pw = await this.o.secret({ runId, targetId, selector: step1.pw, scope, waitMs: this.o.askWaitMs ?? QUICK_ASK_WAIT_MS, storedOnly });
     if (!pw.ok) return { ok: false, reason: pw.reason };
-    if (!(await this.evalOrNullWhileNavigating(sid, SUBMIT1_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
+    if (!(await this.evalOrNullWhileNavigating(sid, SUBMIT1_SCRIPT, { h }))?.ok) return this.missing(sid, ['submit1']);
     let alerts: string[] = [];
-    const step2 = await this.until<{ ok: boolean; ready: boolean; alerts: string[] }>(sid, STEP2_SCRIPT, {}, (v) => {
+    const step2 = await this.until<{ ok: boolean; ready: boolean; missing: string[]; alerts: string[] }>(sid, STEP2_SCRIPT, { h }, (v) => {
       alerts = [...alerts, ...(v.alerts ?? [])];
       return v.ready || alerts.length > 0;
     });
@@ -284,12 +398,15 @@ export class BankQuickReader {
       }
       return { ok: false, reason: kinds.includes('needs_register') ? 'needs_register' : 'site_alert' };
     }
-    if (!step2?.ready) return { ok: false, reason: 'site_timeout' };
+    if (!step2?.ready) {
+      const slots = (step2?.missing ?? []).filter((m): m is QuickSlot => m in QUICK_SLOTS);
+      return slots.length ? this.missing(sid, slots) : { ok: false, reason: 'site_timeout' };
+    }
     await this.o.authOk(runId, scope);
     const rows: QuickRow[] = [];
     for (let s = from; s <= to; s = addDays(s, QUICK_SPAN_DAYS)) {
       const e = addDays(s, QUICK_SPAN_DAYS - 1) < to ? addDays(s, QUICK_SPAN_DAYS - 1) : to;
-      const r = await this.span(sid, s, e);
+      const r = await this.span(sid, s, e, h);
       if (!r.ok) return r;
       rows.push(...r.rows);
     }
@@ -297,24 +414,24 @@ export class BankQuickReader {
   }
 
   /** 한 기간을 받는다. 600줄이 나오면 더 있을 수 있어 반으로 나눠 다시 받는다. */
-  private async span(sid: string, from: string, to: string): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
-    const r = await this.query(sid, from, to);
+  private async span(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
+    const r = await this.query(sid, from, to, h);
     if (!r.ok) return r;
     if (r.rows.length < QUICK_ROWS_MAX) return r;
     if (from === to) return { ok: false, reason: 'too_many_rows' };
     const mid = addDays(from, Math.floor(days(from, to) / 2) - 1);
-    const a = await this.span(sid, from, mid);
+    const a = await this.span(sid, from, mid, h);
     if (!a.ok) return a;
-    const b = await this.span(sid, addDays(mid, 1), to);
+    const b = await this.span(sid, addDays(mid, 1), to, h);
     if (!b.ok) return b;
     return { ok: true, rows: [...a.rows, ...b.rows] };
   }
 
-  private async query(sid: string, from: string, to: string): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
-    const q = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to) });
+  private async query(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
+    const q = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to), h });
     if (!q?.ok || typeof q.n !== 'number') return { ok: false, reason: q?.reason === 'period_not_set' ? 'period_not_set' : 'site_changed' };
     const n = q.n;
-    const d = await this.until<{ ok: boolean; n: number; pending: number; fresh: boolean; alerts: string[]; period: [string, string] | null }>(sid, DONE_SCRIPT, {}, (v) => (v.n > n && !v.pending && v.fresh) || v.alerts.length > 0);
+    const d = await this.until<{ ok: boolean; n: number; pending: number; fresh: boolean; alerts: string[]; period: [string, string] | null }>(sid, DONE_SCRIPT, { h }, (v) => (v.n > n && !v.pending && v.fresh) || v.alerts.length > 0);
     if (d?.alerts.length) {
       const kinds = d.alerts.map(alertKind);
       this.o.log.event('vault.bank_quick_alert', { at: 'query', kind: kinds[0]! });
@@ -324,7 +441,7 @@ export class BankQuickReader {
     if (!d || d.n <= n || d.pending || !d.fresh) return { ok: false, reason: 'site_timeout' };
     const tableIsForThisPeriod = !!d.period && d.period[0] === dotted(from) && d.period[1] === dotted(to);
     if (!tableIsForThisPeriod) return { ok: false, reason: 'period_not_set' };
-    const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1 });
+    const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1, h });
     if (!t?.ok || !t.head || !t.rows) return { ok: false, reason: 'site_changed' };
     return parseQuickTable(t.head, t.rows, from, to);
   }
