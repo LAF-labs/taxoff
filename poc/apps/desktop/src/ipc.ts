@@ -53,7 +53,7 @@ export type ParamsOf<S> = Simplify<{ [K in RequiredKeys<S>]: ValueOf<S[K]> } & {
 const ID = { t: 'string', max: 128, required: true } as const;
 const RECT_FIELDS = { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } as const;
 const RECT = { t: 'object', fields: RECT_FIELDS } as const;
-const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' } } } as const;
+const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' }, pad: { t: 'number' } } } as const;
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },

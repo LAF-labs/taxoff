@@ -8,7 +8,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .vf-dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--line-strong); }
 .vf-dots i.is-on { background: var(--ink); }
 .vf.is-pad[aria-invalid='true'] .vf-dots i { background: var(--attention); }
-.vf-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 8px 16px; }
+.vf-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 8px 16px; outline: none; }
 .vf-keys button { height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 22px; font-weight: 500; cursor: pointer; }
 .vf-keys button:hover { background: var(--surface-tint); }
 .vf-keys button:active { background: var(--surface-sunken); }

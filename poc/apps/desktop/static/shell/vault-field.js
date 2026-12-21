@@ -8,7 +8,8 @@ function padInput(n) {
   for (let i = 0; i < n; i++) dots.append(document.createElement('i'));
   const keys = document.createElement('div');
   keys.className = 'vf-keys';
-  const el = { disabled: false, setAttribute: (k, v) => root.setAttribute(k, v), removeAttribute: (k) => root.removeAttribute(k), focus: () => keys.querySelector('button')?.focus() };
+  keys.tabIndex = -1;
+  const el = { disabled: false, setAttribute: (k, v) => root.setAttribute(k, v), removeAttribute: (k) => root.removeAttribute(k), focus: () => keys.focus() };
   const draw = () => [...dots.children].forEach((d, i) => d.classList.toggle('is-on', i < code.length));
   const press = (k) => {
     if (el.disabled) return;

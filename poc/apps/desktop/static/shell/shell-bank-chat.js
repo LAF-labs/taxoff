@@ -136,7 +136,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
         wantPin = null;
         w.card.busy(false);
         openSheet({ kind: 'pin', title: w.title, sub: w.sub, err: w.err, flow: w.flow });
-      } else if (ev.kind !== 'bank_login_password' || sheet?.kind !== 'login') return false;
+      } else if (ev.kind === 'bank_account_password') openSheet({ kind: 'pin', title: '계좌 비밀번호', sub: null, err: null, flow: null });
+      else if (ev.kind !== 'bank_login_password' || sheet?.kind !== 'login') return false;
       sheet.reqId = ev.reqId;
       sheet.typed = false;
       sheet.waiting = false;
@@ -149,6 +150,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (ev.state === 'done' && sheet?.kind === 'pin') {
       const f = sheet.flow;
       closeSheet(false);
+      if (!f) return true;
       f.items = [...(f.preItems ?? []), ['계좌 확인', 'now'], ['거래내역 가져오기', 'todo']];
       progress(f, f.items);
     } else if (ev.state === 'closed' && sheet && !sheet.waiting) closeSheet(false);
