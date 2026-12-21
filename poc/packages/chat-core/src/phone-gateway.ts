@@ -129,7 +129,7 @@ export function validPhoneToolCall(name: unknown, args: unknown): args is Record
 }
 
 export const PHONE_TOOLSET_DIGESTS: Record<PhoneRespondRequest['toolset'], string> = {
-  chat_phone: 'c9bf05fb54ab7cfbb0911898a6e49b19574dee2d8b1ffd1d5a7a318a027b96ee',
+  chat_phone: 'a85bbf1c6d9230682a6f2d6b9bd623986c494274b4d2d3051a99da307438c2e9',
   chat_digest: 'c081065b4f01588d61b71b534686db82b15d82f0c575b25314e6b763ea38b7de',
 };
 

@@ -30,7 +30,7 @@ import { type PhoneScreen } from './features.ts';
 import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
-import { certDocOf, certInputsFor, type CertCode } from './cert-docs.ts';
+import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { amendCardNew, amendSaidDelta, bizNoText, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { splitVat } from './fill.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
@@ -252,6 +252,7 @@ interface Turn {
   created: string[];
   amends: Array<{ id: string; card: AmendCard }>;
   certs: PhoneCertDraft[];
+  personal: string[];
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
   text: string;
   frameRefs: Set<string>;
@@ -539,7 +540,7 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
     const drafts = st.drafts.map((d) => ({ ...d }));
@@ -707,6 +708,7 @@ export class PhoneChat {
         turn.unknownName = undefined;
         return { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: null };
       }
+      if (r.toolCalls.every((c) => turn.done.get(`${c.name}:${JSON.stringify(c.arguments)}`)?.status === 'personal_login')) return { kind: 'did', text: [...new Set(turn.personal)].join(' '), show: [], ask: null, filtered: null };
     }
   }
 
@@ -858,6 +860,10 @@ export class PhoneChat {
       case 'cert_draft': {
         const def = certDocOf(call.doc);
         if (!def) return out('no_script');
+        if (def.personalLogin) {
+          turn.personal.push(personalLoginText(def));
+          return out('personal_login');
+        }
         turn.certs.push({ id: this.ports.newId(), code: def.code, inputs: certInputsFor(def, call.purpose ?? '', kstDate(now), `${call.doc} ${turn.text}`) });
         return out('card_shown');
       }

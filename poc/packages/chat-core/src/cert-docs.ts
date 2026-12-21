@@ -1,3 +1,5 @@
+import { fixJosa } from './fill.ts';
+
 export const INSTANT_CERTS = [
   { code: 'H-30', id: 'hometax.cert.income_amount', docType: 'income_amount_cert', menuCode: '4315011000', name: '소득금액증명', label: '소득금액증명' },
   { code: 'H-31', id: 'hometax.cert.tax_paid_history', docType: 'tax_paid_history_cert', menuCode: '4315010200', name: '납부내역증명(납세사실증명)', label: '납부내역증명' },
@@ -18,6 +20,8 @@ export const INSTANT_CERTS = [
 ] as const;
 export type InstantCertDocType = (typeof INSTANT_CERTS)[number]['docType'];
 
+const PERSONAL_LOGIN: ReadonlySet<string> = new Set(['H-30', 'H-35', 'H-37', 'H-38', 'H-39', 'H-40', 'H-41', 'H-42', 'H-43', 'H-44', 'H-45']);
+
 export type CertCode = `H-${string}` | `G-${string}`;
 export type CertPortal = 'hometax' | 'gov24';
 export const PORTAL_NAME: Readonly<Record<CertPortal, string>> = { hometax: '홈택스', gov24: '정부24' };
@@ -34,6 +38,7 @@ export interface CertDocDef {
   extra?: (today: string, said: string) => Record<string, string>;
   quick?: boolean;
   noRrn?: true;
+  personalLogin?: true;
 }
 
 export const RRN_CHOICES = ['비공개', '공개'] as const;
@@ -127,7 +132,7 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   },
   ...(Object.keys(MATCH) as Array<keyof typeof MATCH>).map((code): CertDocDef => {
     const d = INSTANT_CERTS.find((x) => x.code === code)!;
-    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } } };
+    return { code, playbookId: d.id, name: d.label, label: d.label, docType: d.docType, match: MATCH[code], portal: 'hometax', picks: { purposes: PURPOSES_COMMON, submitTo: SUBMIT_COMMON, defaults: { purpose: '금융기관제출용', submitTo: '금융기관' } }, ...(PERSONAL_LOGIN.has(code) ? { personalLogin: true as const } : {}) };
   }),
   {
     code: 'G-01', playbookId: 'gov24.resident.copy', name: '주민등록표 등본', label: '주민등록표 등본', docType: 'resident_copy',
@@ -152,6 +157,8 @@ export const CERT_DOCS_SHOWN: readonly CertDocDef[] = CERT_DOCS.filter((d) => d.
 export function certDocOf(text: string): CertDocDef | null {
   return CERT_DOCS.find((d) => d.match.test(text)) ?? null;
 }
+
+export const personalLoginText = (doc: CertDocDef): string => `${doc.label}${fixJosa(doc.label, '은 대표자 개인 인증서로 홈택스에서 받아야 해요.')}`;
 
 export function certDocByCode(code: string): CertDocDef | null {
   return CERT_DOCS.find((d) => d.code === code || d.playbookId === code) ?? null;

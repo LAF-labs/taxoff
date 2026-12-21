@@ -2,7 +2,7 @@ import type { AmendCard } from '@sax/chat-core';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, personalLoginText, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dayOffset = (n: number) => kstToday(Date.now() + n * 86_400_000);
@@ -282,6 +282,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   if (parsed.intent === 'cert') {
     const doc = parsed.cert ? certDocByCode(parsed.cert) : null;
     if (!doc) return { kind: 'say', text: CERT_OTHER_TEXT };
+    if (doc.personalLogin) return { kind: 'say', text: personalLoginText(doc) };
     if (profile !== 'business') return { kind: 'say', text: '증명서는 사업자 프로필로 발급해요. 위에서 사업자로 바꿔 주세요.' };
     const inputs = certInputsFor(doc, text, kstToday(Date.now()));
     return { kind: 'draft', run: runs.createCertDraft(doc.code, inputs), text: `${doc.name}${objectJosa(doc.name)} ${PORTAL_NAME[doc.portal]}에서 발급해요.` };
