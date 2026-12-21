@@ -109,6 +109,8 @@ class FakePc {
         if (c.kind === 'email' || c.kind === 'my_email') return { ref: ref('r'), status: 'email_card', fields: null, needs: null };
         if (c.kind === 'deposit_match') return { ref: ref('r'), status: c.counterpartyId === cpId['B상사'] ? 'deposit_none' : 'deposit_card', fields: null, needs: null };
         if (c.kind === 'pin_change') return { ref: null, status: 'pin_card', fields: null, needs: null };
+        if (c.kind === 'auth') return { ref: null, status: 'auth_card', fields: null, needs: null };
+        if (c.kind === 'cert_password') return { ref: null, status: 'cert_pw_simple', fields: null, needs: null };
         if (c.kind === 'feedback') return { ref: null, status: 'feedback_card', fields: null, needs: null };
         if (c.doc === '주민등록등본') return { ref: null, status: 'no_document', fields: null, needs: null };
         return { ref: ref('r'), status: c.kind === 'report_pdf' ? 'report_card' : c.kind === 'document' ? 'doc_card' : 'doc_delete_card', fields: null, needs: null };
@@ -916,6 +918,16 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
       script(() => card({ kind: 'feedback', note }));
       await code(agent().step({ start: { text: '이거 안 돼, 알려 줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
     }
+  });
+
+  it('card auth·cert_password: 카드로 넘기고, 간편인증이라 인증서 비밀번호가 필요 없으면 앱이 쓴 그 말로 닫는다', async () => {
+    const card = (kind: string) => fc('card', { kind, doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null });
+    script(() => card('auth'));
+    const auth = await say(agent(), new FakePc(), '인증서 바꿔 줘');
+    assert.deepEqual([auth.calls.map(({ callId: _, ...c }) => c), auth.reply.text], [[{ tool: 'card', kind: 'auth' }], '홈택스 로그인']);
+    script(() => card('cert_password'));
+    const pw = await say(agent(), new FakePc(), '인증서 비밀번호 바뀌었어');
+    assert.deepEqual([pw.calls.map(({ callId: _, ...c }) => c), pw.reply.text], [[{ tool: 'card', kind: 'cert_password' }], '지금은 간편인증으로 로그인해서 인증서 비밀번호는 필요 없어요.']);
   });
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {

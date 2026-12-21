@@ -1,7 +1,10 @@
-import { checkFields, emailInput, field, keys } from './fields.js';
-import { btn, dayText, fmtBiz, h, icon, won } from './shell-views.js';
+import { checkFields, emailInput, field, fieldBox, keys, vaultSecret } from './fields.js';
+import { pickModal, sheetHead } from './shell-ui.js';
+import { btn, dateKo, dayText, fmtBiz, h, icon, won } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', stored: '넣었어요', cancel: '취소했어요' };
+const CERT_KIND = { corp: '사업자', personal: '개인' };
+const certName = (c) => [c.owner, CERT_KIND[c.kind]].filter(Boolean).join(' ');
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
 const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘게요.';
 
@@ -122,35 +125,40 @@ export function emailCard(p, { call, toast, errOf, onSaved }) {
   return c.card;
 }
 
-/** 입금 맞추기: 받을 돈 한 건에 들어온 입금 하나나 현금을 고른다. 앱이 맞을 법하다고 본 입금만 미리 골라 둔다 */
-export function depositCard(p, { call, toast, errOf }) {
-  const billed = `${dayText(p.writtenOn)} 발급, ${won(p.total)}${p.remaining < p.total ? `, 남은 돈 ${won(p.remaining)}` : ''}`;
-  const c = chatCard('deposit', { iconName: 'coin', title: `${p.name} 받을 돈`, sub: billed });
-  const cash = { txnId: 'cash' };
-  let pick = p.deposits[0]?.accept ? p.deposits[0].txnId : null;
-  const yes = btn('맞추기', null, 'sx-btn-primary', { 'data-act': 'deposit-yes' });
-  const rows = [...p.deposits, cash].map((d) => {
+/** 고르기 줄: 하나만 고른다. 고른 줄이 바뀔 때마다 onPick(id) */
+function pickRows(label, items, first, onPick) {
+  let pick = first;
+  const rows = items.map((x) => {
     const dot = h('span', { class: 'sx-cc-dot' });
-    const row = h(
-      'button',
-      { type: 'button', class: 'sx-cc-pick', role: 'radio', 'data-deposit': d.txnId },
-      dot,
-      d === cash ? h('span', { class: 'sx-cc-pt' }, h('span', {}, '현금으로 받았어요')) : h('span', { class: 'sx-cc-pt' }, h('span', {}, `${dayText(d.day)} ${d.payer ?? '이름 없음'}`), d.account ? h('span', { class: 'sx-cc-p2' }, d.account) : null),
-      d === cash ? null : h('span', { class: 'sx-cc-amt' }, won(d.amount)),
-    );
-    row.addEventListener('click', () => ((pick = d.txnId), paint()));
-    return { row, dot, id: d.txnId };
+    const row = h('button', { type: 'button', class: 'sx-cc-pick', role: 'radio', ...x.attrs }, dot, h('span', { class: 'sx-cc-pt' }, h('span', {}, x.title), x.sub ? h('span', { class: 'sx-cc-p2' }, x.sub) : null), x.tail ?? null);
+    row.addEventListener('click', () => ((pick = x.id), paint()));
+    return { row, dot, id: x.id };
   });
   function paint() {
     for (const r of rows) {
       r.row.setAttribute('aria-checked', String(r.id === pick));
       r.dot.replaceChildren(r.id === pick ? icon('check') : '');
     }
-    yes.disabled = pick === null;
+    onPick(pick);
   }
+  paint();
+  return { el: h('div', { class: 'sx-cc-picks', role: 'radiogroup', 'aria-label': label }, ...rows.map((r) => r.row)), pick: () => pick };
+}
+
+/** 입금 맞추기: 받을 돈 한 건에 들어온 입금 하나나 현금을 고른다. 앱이 맞을 법하다고 본 입금만 미리 골라 둔다 */
+export function depositCard(p, { call, toast, errOf }) {
+  const billed = `${dayText(p.writtenOn)} 발급, ${won(p.total)}${p.remaining < p.total ? `, 남은 돈 ${won(p.remaining)}` : ''}`;
+  const c = chatCard('deposit', { iconName: 'coin', title: `${p.name} 받을 돈`, sub: billed });
+  const yes = btn('맞추기', null, 'sx-btn-primary', { 'data-act': 'deposit-yes' });
+  const items = [
+    ...p.deposits.map((d) => ({ id: d.txnId, title: `${dayText(d.day)} ${d.payer ?? '이름 없음'}`, sub: d.account, tail: h('span', { class: 'sx-cc-amt' }, won(d.amount)), attrs: { 'data-deposit': d.txnId } })),
+    { id: 'cash', title: '현금으로 받았어요', attrs: { 'data-deposit': 'cash' } },
+  ];
+  const picks = pickRows(`${p.name} 받을 돈`, items, p.deposits[0]?.accept ? p.deposits[0].txnId : null, (id) => (yes.disabled = id === null));
   yes.onclick = c.run(
     async () => {
-      if (pick === cash.txnId) {
+      const pick = picks.pick();
+      if (pick === 'cash') {
         await call('bank.markReceived', { receivableId: p.receivableId, method: 'cash' });
         return c.done('received', undefined, `현금, ${won(p.remaining)}`);
       }
@@ -163,9 +171,90 @@ export function depositCard(p, { call, toast, errOf }) {
     errOf,
   );
   const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'deposit-no' });
-  c.card.replaceChildren(c.head(), h('div', { class: 'sx-cc-picks', role: 'radiogroup', 'aria-label': `${p.name} 받을 돈` }, ...rows.map((r) => r.row)), c.actions(yes, no));
-  paint();
+  c.card.replaceChildren(c.head(), picks.el, c.actions(yes, no));
   return c.card;
+}
+
+/** 홈택스 로그인 고르기: 이 PC에서 쓸 수 있는 인증서와 간편인증 가운데 하나. 지금 쓰는 것을 미리 골라 둔다 */
+export function authPickCard(p, { call, toast, errOf, onPicked }) {
+  const c = chatCard('auth', { iconName: 'shield', title: '홈택스 로그인', sub: null });
+  const yes = btn('이걸로 하기', null, 'sx-btn-primary', { 'data-act': 'auth-card-yes' });
+  const items = [
+    ...p.certs.map((x) => ({ id: x.id, title: certName(x), sub: `${dateKo(x.expiresOn)}까지`, attrs: { 'data-auth-pick': x.id } })),
+    { id: 'simple', title: '간편인증', sub: '카카오, 네이버, 토스', attrs: { 'data-auth-pick': 'simple' } },
+  ];
+  const picks = pickRows('홈택스 로그인', items, p.pick, (id) => (yes.disabled = id === null));
+  yes.onclick = c.run(
+    async () => {
+      const id = picks.pick();
+      const r = await call('auth.pick', id === 'simple' ? { choice: 'simple' } : { choice: 'cert', certId: id });
+      c.done('change', undefined, items.find((x) => x.id === id).title);
+      onPicked(r);
+    },
+    toast,
+    errOf,
+  );
+  const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'auth-card-no' });
+  c.card.replaceChildren(c.head(), picks.el, c.actions(yes, no));
+  return c.card;
+}
+
+/** 인증서 비밀번호: [넣기]는 금고 창을 띄우고, 넣은 비밀번호는 설정의 인증서 비밀번호 저장과 같은 자리에 둔다 */
+export function certPwCard(p, { openSheet }) {
+  const name = certName(p);
+  const c = chatCard('cert_pw', { iconName: 'lock', title: '인증서 비밀번호', sub: name });
+  const put = btn('넣기', null, 'sx-btn-approve', { 'data-act': 'cert-pw-card-put' });
+  put.onclick = () => openSheet({ title: '인증서 비밀번호', sub: name, onSaved: () => c.card.isConnected && c.done('stored') });
+  const hd = c.head();
+  hd.append(put);
+  c.card.replaceChildren(hd);
+  return c.card;
+}
+
+/** 인증서 비밀번호 금고 창. 비밀번호는 금고 칸에만 있고 이 창은 저장만 부른다 */
+export function createCertSheet({ call, errText, rerender, onStored }) {
+  let s = null;
+  const close = () => {
+    s = null;
+    rerender();
+  };
+  async function save() {
+    if (!s || s.busy) return;
+    const cur = s;
+    cur.busy = true;
+    try {
+      await call('certMemory.save', {});
+      onStored();
+    } catch (e) {
+      cur.busy = false;
+      if (s !== cur) return;
+      cur.err = errText(e) === 'empty' ? '인증서 비밀번호를 넣어 주세요.' : '넣지 못했어요. 다시 넣어 주세요.';
+      cur.node = null;
+      return rerender();
+    }
+    if (s === cur) close();
+    cur.onSaved();
+  }
+  function view() {
+    if (!s) return null;
+    if (s.node) return s.node;
+    const input = vaultSecret({ onEnter: () => void save(), 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null, 'data-focus': '' });
+    s.node = pickModal(
+      { id: 'cert-sheet', head: sheetHead('cert-sheet', s.title, s.sub, close), attrs: { class: 'bk-sheet', 'data-cert-sheet': '' } },
+      h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), fieldBox(input))),
+      s.err ? h('p', { class: 'bk-sheet-err', role: 'alert' }, s.err) : null,
+      h('div', { class: 'bk-sheet-acts is-two' }, btn('취소', close, 'sx-btn-quiet', { 'data-act': 'cert-sheet-cancel' }), btn('넣기', () => void save(), 'sx-btn-approve', { 'data-act': 'cert-sheet-put' })),
+    );
+    return s.node;
+  }
+  return {
+    open(o) {
+      s = { ...o, busy: false, err: null, node: null };
+      rerender();
+    },
+    modal: view,
+    close,
+  };
 }
 
 const pinWaits = new Set();

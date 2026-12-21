@@ -1,5 +1,5 @@
 import { accountInput, textInput } from './fields.js';
-import { pickModal } from './shell-ui.js';
+import { pickModal, sheetHead } from './shell-ui.js';
 import { atText, btn, h, icon, josa } from './shell-views.js';
 
 const BANK_PHONE = { 우리은행: '1588-5000' };
@@ -67,14 +67,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     const s = sheet;
     const key = JSON.stringify([s.kind, s.reqId, s.err, s.typed, s.title, s.sub]);
     if (memo?.key === key && memo.s === s) return memo.node;
-    const head = h(
-      'div',
-      { class: 'bk-sheet-hd' },
-      h('button', { type: 'button', class: 'panel-x', 'aria-label': '닫기', 'data-act': 'bank-sheet-close', onclick: () => closeSheet(true) }, icon('close')),
-      h('span', { class: 'bk-sheet-tile' }, icon('lock')),
-      h('h2', { class: 'bk-sheet-title', id: 'bank-sheet-title' }, s.title),
-      h('span', { class: 'bk-sheet-sub' }, s.sub),
-    );
+    const head = sheetHead('bank-sheet', s.title, s.sub, () => closeSheet(true));
     const slot = (pad) =>
       s.reqId && !s.waiting
         ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? '4' : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))

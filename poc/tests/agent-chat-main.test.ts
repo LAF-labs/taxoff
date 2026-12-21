@@ -36,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -128,6 +128,7 @@ let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
 let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
 let pinOn: boolean;
+let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
@@ -177,6 +178,7 @@ function chat(): AgentChat {
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
     depositMatch: async (id, name) => (local.push(['depositMatch', id, name]), id in depositOf ? depositOf[id]! : 'none'),
     canChangePin: () => pinOn,
+    authChoices: async () => authNow,
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
 }
@@ -200,6 +202,7 @@ beforeEach(() => {
   againOf = {};
   depositOf = {};
   pinOn = true;
+  authNow = null;
   bizNow = {};
   reportFile = null;
   bizOf = {};
@@ -551,6 +554,31 @@ describe('PIN·의견 카드', () => {
     assert.deepEqual(await run({ tool: 'card', kind: 'pin_change' }), ['not_set_up', []]);
     assert.deepEqual(await run({ tool: 'card', kind: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }), ['feedback_card', [{ type: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }]]);
     assert.deepEqual(await run({ tool: 'card', kind: 'feedback', note: null }), ['feedback_card', [{ type: 'feedback', note: '' }]]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('홈택스 로그인·인증서 비밀번호 카드', () => {
+  it('card auth는 고를 인증서와 지금 고른 것을 싣고, cert_password는 인증서로 로그인할 때 그 인증서 하나만 싣는다', async () => {
+    const a = chat();
+    const run = async (kind: 'auth' | 'cert_password') => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '해 줘', () => tools({ tool: 'card', kind }), (p) => ((o = outputs(p)[0]!), reply({ text: o.status, filtered: 'closed' }))));
+      return [o!.status, r.show];
+    };
+    const certs = [
+      { id: 'npki-1', owner: '가나다컴퍼니', kind: 'corp' as const, expiresOn: '2027-03-02' },
+      { id: 'npki-2', owner: '김가나', kind: 'personal' as const, expiresOn: '2026-12-30' },
+    ];
+    assert.deepEqual(await run('auth'), ['not_set_up', []]);
+    assert.deepEqual(await run('cert_password'), ['not_set_up', []]);
+    authNow = { auth: 'cert', pick: 'npki-1', certs };
+    assert.deepEqual(await run('auth'), ['auth_card', [{ type: 'auth', auth: 'cert', pick: 'npki-1', certs }]]);
+    assert.deepEqual(await run('cert_password'), ['cert_pw_card', [{ type: 'cert_pw', owner: '가나다컴퍼니', kind: 'corp' }]]);
+    authNow = { auth: 'simple', pick: 'simple', certs };
+    assert.deepEqual(await run('cert_password'), ['cert_pw_simple', []]);
+    authNow = { auth: 'cert', pick: null, certs: [] };
+    assert.deepEqual(await run('cert_password'), ['no_cert', []]);
     assert.deepEqual(strays, []);
   });
 });

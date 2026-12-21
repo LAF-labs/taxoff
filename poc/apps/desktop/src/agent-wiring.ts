@@ -73,6 +73,7 @@ interface AgentWiring {
   again?: AgentChatPorts['again'];
   promise?: AgentChatPorts['promise'];
   depositMatch?: AgentChatPorts['depositMatch'];
+  authChoices?: AgentChatPorts['authChoices'];
   canChangePin?: AgentChatPorts['canChangePin'];
   bank?: AgentChatPorts['bank'];
   boardFacts?: () => Promise<MainBoardFacts>;
@@ -334,6 +335,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.runs.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     ...(w.depositMatch ? { depositMatch: w.depositMatch } : {}),
+    ...(w.authChoices ? { authChoices: w.authChoices } : {}),
     ...(w.canChangePin ? { canChangePin: w.canChangePin } : {}),
     ...(w.bank ? { bank: w.bank } : {}),
     today: () => kstToday(w.now?.() ?? Date.now()),
