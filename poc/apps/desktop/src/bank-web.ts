@@ -7,6 +7,7 @@ export interface BankWebRunPorts {
   rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
   control(method: string, params: Record<string, unknown>): Promise<unknown>;
   busy(): boolean;
+  ended(runId: string): void;
   log(name: string, data: Record<string, string | number | boolean>): void;
   now?(): number;
 }
@@ -23,10 +24,15 @@ export class BankWebRuns {
     return this.#open.size > 0;
   }
 
+  isOpen(runId: string): boolean {
+    return this.#open.has(runId);
+  }
+
   async onEvent(e: unknown): Promise<void> {
     const d = (e ?? {}) as { phase?: unknown; reqId?: unknown; runId?: unknown; unattended?: unknown };
     if (d.phase === 'run_needed' && typeof d.reqId === 'string') return this.#begin(d.reqId, d.unattended === true);
     if (d.phase === 'run_done' && typeof d.runId === 'string' && this.#open.delete(d.runId)) {
+      this.#o.ended(d.runId);
       await this.#o.control('run.end', { runId: d.runId }).catch(() => {});
     }
   }
@@ -49,6 +55,9 @@ export class BankWebRuns {
     this.#open.add(runId);
     const r = (await this.#o.rpc('bankWeb.runReady', { reqId, runId }).catch(() => null)) as { ok?: boolean } | null;
     this.#o.log('main.bank_web_run', { why, result: r?.ok ? 'open' : 'late' });
-    if (!r?.ok && this.#open.delete(runId)) await this.#o.control('run.end', { runId }).catch(() => {});
+    if (!r?.ok && this.#open.delete(runId)) {
+      this.#o.ended(runId);
+      await this.#o.control('run.end', { runId }).catch(() => {});
+    }
   }
 }

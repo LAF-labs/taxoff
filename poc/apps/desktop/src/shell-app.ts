@@ -787,7 +787,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     bar.close(reason, reqId);
   });
 
-  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId));
+  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId));
   let runChromePid = 0;
   const appToFront = () => {
     if (win.isDestroyed()) return;
@@ -1190,6 +1190,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     rpc: (m, p) => host.rpc(m, p),
     control: (m, p) => host.control(m, p),
     busy: () => runs.anyActive() || !!warm || !!reverifying || !!reportSync?.running,
+    ended: (runId) => {
+      if (secrets.open?.runId === runId) closeSecret();
+    },
     log: (n, d) => log.event(n, d),
   });
   host.on('bankWeb', (data: unknown) => void bankWebRuns.onEvent(data));
