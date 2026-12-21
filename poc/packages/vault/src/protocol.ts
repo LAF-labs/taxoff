@@ -37,6 +37,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'lock.state', 'lock.identity', 'lock.now', 'lock.idleSet',
     'lock.pinArm', 'lock.passShare', 'lock.passCommit', 'lock.passBegin', 'lock.passOpen',
     'secret.list', 'secret.has', 'secret.forget',
+    'keypad.words',
     'npki.list',
     'codef.windowClosed',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',
@@ -520,11 +521,15 @@ export const PDF_MAX_BYTES = 15 * 1024 * 1024;
 export const ORIGINAL_VIEWER_WAIT_MS = 30_000;
 /** download.arm 유효 시간. */
 export const DOWNLOAD_ARM_TTL_MS = 60_000;
+/** 그림 키패드 읽기(keypad.read_needed → keypad.words)를 기다리는 시간. OS 글자 읽기가 없으면 앱 안 읽기까지 한다 */
+export const KEYPAD_READ_WAIT_MS = 45_000;
+/** keypad.words 낱말 수 상한(숫자판은 단추 십여 개) */
+export const KEYPAD_READ_MAX_WORDS = 200;
 
 /**
  * 금고 → main(control)·엔진 이벤트(I-2·I-3).
  * - 엔진 포트: secret_window.refused·secret_window.leak_suspected·secret_window.closed·commit.body_compared·download.completed·download.failed
- * - control 포트: secret.needed·secret.ask_closed·secret.expired·secret_window.refused·secret_window.leak_suspected·vault.state·secret.suspect
+ * - control 포트: secret.needed·secret.ask_closed·secret.expired·secret_window.refused·secret_window.leak_suspected·vault.state·secret.suspect·keypad.read_needed
  */
 export type VaultEventName =
   | 'secret.needed' | 'secret.ask_closed' | 'secret.expired' | 'secret_window.refused' | 'secret_window.leak_suspected'
@@ -532,4 +537,5 @@ export type VaultEventName =
   | 'screen.frame' | 'screen.paused'
   | 'browser.closed' | 'browser.launched'
   | 'vault.popup_expose_failed'
-  | 'browser.blocked';
+  | 'browser.blocked'
+  | 'keypad.read_needed';

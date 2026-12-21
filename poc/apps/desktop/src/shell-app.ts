@@ -21,6 +21,7 @@ import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
 import { osOcrText } from './paper-ocr.ts';
+import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
@@ -220,6 +221,8 @@ export interface ShellOptions {
 
 const CHAT_REACTIONS_ON = true;
 const CHAT_PAGE = 40;
+/** 금고가 보내는 은행 그림 키패드 사진 상한(3배로 찍은 키패드 한 장) */
+const KEYPAD_PNG_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface RemoteWiring {
   cloud: CloudPorts | null;
@@ -1168,6 +1171,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log: (n, d) => log.event(n, d),
   });
   host.on('bankWeb', (data: unknown) => void bankWebRuns.onEvent(data));
+  const answerKeypadRead = async (data: unknown) => {
+    const d = (data ?? {}) as { reqId?: unknown; png?: unknown };
+    if (typeof d.reqId !== 'string' || !(d.png instanceof Uint8Array) || d.png.byteLength > KEYPAD_PNG_MAX_BYTES) return log.event('main.keypad_read_bad_request');
+    const sandbox = { raster: (b: Uint8Array, k: 'image' | 'pdf') => paperRasterInSandbox(b, k), words: (b: Uint8Array, k: 'image' | 'pdf') => paperWordsInSandbox(b, k) };
+    const got = await readKeypadImage(d.png, { sandbox, dir: openDir, log: (n, x) => log.event(n, x) }).catch((e: unknown) => {
+      log.event('main.keypad_read_failed', { error: e instanceof DocparseError ? e.code : 'error' });
+      return null;
+    });
+    await host.control('keypad.words', { reqId: d.reqId, words: got?.words ?? null }).catch(() => log.event('main.keypad_read_reply_failed'));
+  };
   host.on('vault-event', (name: string, data: unknown) => {
     if (name === 'vault.state') return void lockHost.onVaultState().catch(() => log.event('main.lock_state_failed'));
     if (name === 'lock.pin') return void lockHost.onPinEvent((data ?? {}) as { reqId?: unknown; left?: unknown; stage?: unknown; mismatch?: unknown; set?: unknown; ok?: unknown });
@@ -1203,6 +1216,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       runs.browserClosed();
       return;
     }
+    if (name === 'keypad.read_needed') return void answerKeypadRead(data);
     if (name === 'secret.needed') return openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;

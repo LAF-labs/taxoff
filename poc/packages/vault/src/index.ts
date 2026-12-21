@@ -26,3 +26,4 @@ export * from './bulk/hometax-sheet.ts';
 export * from './report/read.ts';
 export * from './oacx/login.ts';
 export * from './report/screens.ts';
+export * from './secret/keypad.ts';

@@ -10,10 +10,11 @@ import { hasGoogleSignin, listInstalledExtensions, removeCrashDumps, removeProfi
 import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
-  BANK_DAEMON_PLAYBOOK, PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
+  BANK_DAEMON_PLAYBOOK, KEYPAD_READ_WAIT_MS, PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
   type BankKind, type SlotScope,
   SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
+import { keypadWords, type KeypadWord } from './secret/keypad.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
 import { readNpkiLoginPair, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
@@ -194,6 +195,7 @@ export class Vault {
   private profileProblems: string[] | null = null;
   private readonly pendingTriggers = new Map<string, RunTrigger>();
   private readonly needs = new Map<string, number>();
+  private readonly keypadReads = new Map<string, (words: KeypadWord[] | null) => void>();
   private readonly runProfiles = new Map<string, ProfileScope>();
   private readonly pendingCert = new Map<string, { scope: string; bytes: Uint8Array }>();
   private readonly pendingBank = new Map<string, { runId: string; kind: BankKind; scope: SlotScope; bytes: Uint8Array }>();
@@ -317,6 +319,26 @@ export class Vault {
       return false;
     }
     return true;
+  }
+
+  /** 그림 키패드 사진을 main의 PC 안 글자 읽기에 맡기고 낱말을 기다린다. main이 없거나 늦으면 null(입력하지 않는다) */
+  private readKeypadImage(png: Uint8Array): Promise<KeypadWord[] | null> {
+    if (!this.controlPort) return Promise.resolve(null);
+    const reqId = randomBytes(12).toString('hex');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.keypadReads.delete(reqId);
+        this.opts.log.event('vault.keypad_read_timeout');
+        resolve(null);
+      }, KEYPAD_READ_WAIT_MS);
+      timer.unref?.();
+      this.keypadReads.set(reqId, (words) => {
+        clearTimeout(timer);
+        this.keypadReads.delete(reqId);
+        resolve(words);
+      });
+      this.emit(['control'], 'keypad.read_needed', { reqId, png });
+    });
   }
 
   private emit(to: ReadonlyArray<'engine' | 'control'>, name: VaultEventName, data: Record<string, unknown>): void {
@@ -567,6 +589,12 @@ export class Vault {
       }
       case 'secret.list':
         return this.human.list();
+      case 'keypad.words': {
+        const done = typeof p.reqId === 'string' ? this.keypadReads.get(p.reqId) : undefined;
+        if (!done) throw new Error('bad_params');
+        done(Array.isArray(p.words) ? keypadWords(p.words) : null);
+        return {};
+      }
       case 'secret.has':
       case 'secret.forget': {
         const kind = String(p.kind);
@@ -924,6 +952,7 @@ export class Vault {
       stored: (kind, scope) => this.readStored(kind, scope),
       storedWhileLocked: (scope) => this.human.readWhileLocked('bank_account_password', scope),
       askApp: () => this.opts.certFromApp !== false,
+      readKeypadImage: (png) => this.readKeypadImage(png),
       certMemory: {
         scopeOf: (runId) => this.runProfiles.get(runId) ?? 'business',
         read: (scope) => this.readStored('cert_password', scope),
