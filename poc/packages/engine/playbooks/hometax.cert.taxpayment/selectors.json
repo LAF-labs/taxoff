@@ -504,6 +504,51 @@
    "frame": "main",
    "lastVerified": "2026-11-24"
   },
+  "hometax.header.loggedInMark": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_group1503:not(:has(*))[title=\"로그아웃\"]"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^로그아웃$",
+   "frame": "main",
+   "landmark": "hometax.header.loggedInMark",
+   "commits": false,
+   "lastVerified": "2026-12-21",
+   "navigationOnly": true
+  },
+  "hometax.header.loggedOutMark": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_group1503:not(:has(*))[title=\"로그인\"]"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^로그인$",
+   "frame": "main",
+   "landmark": "hometax.header.loggedOutMark",
+   "commits": false,
+   "lastVerified": "2026-12-21",
+   "navigationOnly": true
+  },
+  "hometax.header.loginDecided": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_group1503:not(:has(*))"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^(로그인|로그아웃)$",
+   "frame": "main",
+   "landmark": "hometax.header.loginDecided",
+   "commits": false,
+   "lastVerified": "2026-12-21",
+   "navigationOnly": true
+  },
   "hometax.cert.result.warn.root": {
    "candidates": [
     {

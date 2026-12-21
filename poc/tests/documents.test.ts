@@ -74,6 +74,17 @@ describe('보관함(DocumentService)', () => {
     assert.equal(!('path' in d), true, '렌더러 보기에 경로가 없다');
   });
 
+  it('PDF가 아닌 서류(한글·사진 등)는 읽지 않고 원본 그대로 봉인해 서류로 둔다. 이름은 고른 파일 이름, 확장자는 그대로', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const d = await call<DocumentView>('document.importFile', { bytes, name: '/Users/x/임대차 계약서.HWP' });
+    assert.deepEqual([d.docType, d.displayName, d.ext, d.needsUser, d.issuedOn], ['other', '임대차 계약서', 'hwp', false, null]);
+    assert.deepEqual(await call('document.read', { id: d.id }), { name: '서류_20261110.hwp', bytes });
+    assert.equal((await call<DocumentView>('document.importFile', { bytes, name: '다른이름.hwp' })).duplicate, true);
+    await assert.rejects(call('document.importFile', { bytes: new Uint8Array(randomBytes(8)), name: '확장자없음' }), /bad_name/);
+    await assert.rejects(call('document.importFile', { bytes: new Uint8Array(0), name: 'a.png' }), /input_size/);
+  });
+
   it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
     await business();
     const bytes = pdf('dup');

@@ -30,7 +30,7 @@ export interface PdfText {
 /** 보관함 저장 형식(meta_json). 원문 텍스트는 두지 않는다. */
 export interface StoredMeta {
   v: 1;
-  extractor: DocMetaExtract['extractor'] | 'run_artifact' | 'account_copy';
+  extractor: DocMetaExtract['extractor'] | 'run_artifact' | 'account_copy' | 'file';
   kind: DetectedKind;
   fields: Pick<DocMetaExtract, 'issuedOn' | 'validUntil' | 'issuer' | 'docNo' | 'subjectBizNo'>;
   expiry: { needsUser: boolean; reasons: string[] };
@@ -72,6 +72,8 @@ export interface DocumentView {
   createdAt: string;
   runId: string | null;
   fileMissing: boolean;
+  /** 보관한 원본의 확장자(pdf, jpg, hwp …). */
+  ext: string;
   duplicate?: boolean;
 }
 
@@ -96,6 +98,11 @@ export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice
 const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', biz_registration: '사업자등록증', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
 const MAX_PDF = 15 * 1024 * 1024;
 const MAX_TEXT = 1024 * 1024;
+const FILE_EXT = /^[a-z0-9]{1,10}$/;
+const fileExt = (p: string): string => {
+  const e = path.extname(p).slice(1).toLowerCase();
+  return FILE_EXT.test(e) ? e : 'pdf';
+};
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 const SUBJECT_REASONS = ['subject_mismatch', 'subject_unverified'];
@@ -148,6 +155,13 @@ export class DocumentService {
 
   import(bytes: unknown, extract: unknown, opts: { altText?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
     const run = this.chain.then(() => this.importNow(bytes, extract, opts));
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  /** PDF가 아닌 서류(사진·한글·워드·엑셀 등): 읽지 않고 원본 그대로 봉인해 '서류'로 둔다. 이름은 고른 파일 이름. */
+  importFile(bytes: unknown, name: unknown): Promise<DocumentView> {
+    const run = this.chain.then(() => this.importFileNow(bytes, name));
     this.chain = run.catch(() => {});
     return run;
   }
@@ -256,6 +270,39 @@ export class DocumentService {
     }
   }
 
+  private async importFileNow(bytes: unknown, name: unknown): Promise<DocumentView> {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_PDF) throw new ValidationError('input_size');
+    if (typeof name !== 'string' || name.length > 255) throw new ValidationError('bad_name');
+    const base = path.basename(name.normalize('NFC'));
+    const ext = path.extname(base).slice(1).toLowerCase();
+    if (!FILE_EXT.test(ext) || ext === 'pdf') throw new ValidationError('bad_name');
+    const stem = [...base.slice(0, -(ext.length + 1))].filter((c) => c.charCodeAt(0) >= 0x20).join('').trim().slice(0, 100);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
+    if (existing) return { ...this.view(await this.restoreFile(existing, bytes)), duplicate: true };
+    const business = this.profiles.byKind('business');
+    if (!business) throw new ValidationError('profile_required');
+    const unknown: Field = { value: null, reason: null };
+    const stored: StoredMeta = {
+      v: 1,
+      extractor: 'file',
+      kind: 'unknown',
+      fields: { issuedOn: unknown, validUntil: unknown, issuer: unknown, docNo: unknown, subjectBizNo: unknown },
+      expiry: { needsUser: false, reasons: [] },
+      text: { pages: 0, totalPages: 0, hasTextLayer: false, scanned: false, ocrConfidence: null, source: 'text' },
+      subjectMismatch: false,
+      confirmedAt: null,
+    };
+    const file = await this.writeFile(bytes, 'other', kstToday(this.now()), ext);
+    try {
+      const row = this.repo.insert({ id: randomUUID(), profileId: business.id, docType: 'other', displayName: stem || DISPLAY.other, issuedAt: null, expiresAt: null, issuer: null, path: file, bytes: bytes.length, sha256, meta: stored as unknown as Record<string, unknown>, runId: null });
+      return this.view(row);
+    } catch (e) {
+      await fs.unlink(file).catch(() => {});
+      throw e;
+    }
+  }
+
   update(id: string, patch: { docType?: unknown; issuedOn?: unknown }, seen?: unknown): DocumentView {
     const row = this.repo.get(id);
     if (!row || !BOX_DOC_TYPES.includes(row.docType)) throw new ValidationError('not_found');
@@ -320,6 +367,7 @@ export class DocumentService {
       source: r.runId || m.origin === 'app' ? 'app' : 'import',
       runId: r.runId ?? null,
       fileMissing: !existsSync(r.path),
+      ext: fileExt(r.path),
       textSource: m.text?.source ?? 'text',
       bytes: r.bytes,
       createdAt: r.createdAt,
@@ -329,7 +377,7 @@ export class DocumentService {
   private async restoreFile(row: DocumentRow, bytes: Uint8Array): Promise<DocumentRow> {
     const raw = await fs.readFile(row.path).catch(() => null);
     if (raw && this.opens(raw, row.sha256)) return row;
-    const file = await this.writeFile(bytes, row.docType, row.issuedAt ?? kstToday(this.now()));
+    const file = await this.writeFile(bytes, row.docType, row.issuedAt ?? kstToday(this.now()), fileExt(row.path));
     let next: DocumentRow;
     try {
       next = this.repo.update(row.id, { path: file });
@@ -350,7 +398,7 @@ export class DocumentService {
     }
   }
 
-  private async writeFile(bytes: Uint8Array, docType: string, day: string): Promise<string> {
+  private async writeFile(bytes: Uint8Array, docType: string, day: string, ext = 'pdf'): Promise<string> {
     const dir = this.vaultDir();
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     if (!this.tmpCleared) {
@@ -367,7 +415,7 @@ export class DocumentService {
         await fh.close();
       }
       for (let i = 0; i < 100; i++) {
-        const dest = path.join(dir, docFileName(docType, day, 'pdf', i));
+        const dest = path.join(dir, docFileName(docType, day, ext, i));
         if (await this.place(tmp, dest)) {
           if (process.platform !== 'win32') await fs.open(dir, 'r').then((h) => h.sync().finally(() => h.close())).catch(() => {});
           return dest;

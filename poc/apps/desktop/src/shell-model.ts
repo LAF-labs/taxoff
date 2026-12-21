@@ -75,6 +75,8 @@ export interface Doc {
   source: '앱이 발급' | '직접 발급' | '직접 추가';
   noFile?: boolean;
   deleted?: boolean;
+  /** 보관한 원본의 확장자(pdf, jpg, hwp …). */
+  ext?: string;
   purpose?: string;
   runId?: string;
   vault?: {

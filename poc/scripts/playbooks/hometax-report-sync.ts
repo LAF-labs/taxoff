@@ -11,7 +11,7 @@ import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-report-playbook.ts`로 다시 만든다.
  */
 export const REPORT_ID = 'hometax.report.sync';
-export const REPORT_VERSION = '1.0.4';
+export const REPORT_VERSION = '1.0.5';
 const VERIFIED = '2026-11-25';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');

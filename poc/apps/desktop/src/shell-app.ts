@@ -97,6 +97,8 @@ import { htmlToPdf } from './pdf-render.ts';
 import { reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
+/** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
+const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.pages', '.numbers', '.key']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
 const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
@@ -342,7 +344,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   wipePlainCopies();
   await prepareExistingExports(ownPdfDir, exportCleanupFailed);
   const embedded = opts.externalChrome !== true;
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), embeddedBrowser: embedded, crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), ...(!app.isPackaged && process.env.SAX_DEV_PACKAGES ? { devPackages: process.env.SAX_DEV_PACKAGES } : {}), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -3063,7 +3065,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
       const d = await docBytes(String(p.id));
-      if (path.extname(d.name).toLowerCase() !== '.pdf') throw new Error('open_failed');
+      if (!OPENABLE_DOC_EXT.has(path.extname(d.name).toLowerCase())) throw new Error('open_failed');
       if (await desktop.openPath(await writeOpenCopy(openDir, String(p.id), d.name, d.bytes))) throw new Error('open_failed');
       return {};
     }),

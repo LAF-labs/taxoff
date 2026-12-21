@@ -209,6 +209,8 @@ export class DataService {
       }
       case 'document.import':
         return this.documents.import(p.bytes, p.extract, { altText: p.altText, final: p.final === true });
+      case 'document.importFile':
+        return this.documents.importFile(p.bytes, p.name);
       case 'document.update':
         return this.documents.update(String(p.id), (p.patch ?? {}) as never, p.seen);
       case 'document.read':

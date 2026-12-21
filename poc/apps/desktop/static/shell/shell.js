@@ -685,7 +685,7 @@ function buildChat() {
     }
   });
   const sendBtn = h('button', { type: 'button', class: 'sx-send', 'aria-label': '보내기', onclick: () => (void send(), chat.input.focus()) }, icon('send'));
-  const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': 'PDF 가져오기', title: 'PDF 가져오기', onclick: () => importDoc({ pick: true }) }, icon('plus'));
+  const attach = h('button', { type: 'button', class: 'sx-attach', 'aria-label': '서류 업로드', title: '서류 업로드', onclick: () => importDoc({ pick: true }) }, icon('plus'));
   chat.chipSlot = h('div', { class: 'bk-chip-row', hidden: '' });
   chat.input.addEventListener('paste', (e) => bulk.onPaste(e));
   const inputBox = h('div', { class: 'sx-input', onpointerdown: (e) => { if (!e.target.closest('button, textarea')) { e.preventDefault(); chat.input.focus(); } } }, chat.chipSlot, attach, chat.input, sendBtn);
@@ -2094,7 +2094,7 @@ function docsView() {
       ? h('div', { class: 'menu', role: 'menu', 'aria-label': '서류 발급' }, ...DOC_GETS.map((n) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-doc-get': n, onclick: () => (togglePop(null), getDoc(n)) }, n)), h('button', { type: 'button', role: 'menuitem', class: 'menu-item', onclick: () => (togglePop(null), go('chat')) }, '다른 서류는 대화로'))
       : null,
   );
-  const importBtn = btn(state.docBusy ? '읽는 중…' : 'PDF 넣기', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
+  const importBtn = btn(state.docBusy ? '올리는 중…' : '서류 업로드', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
   return h(
     'section',
     { class: 'rail-screen pg-screen', 'data-view': 'docs' },
@@ -3553,7 +3553,7 @@ function docReview(doc) {
       'div',
       { class: 'sx-actions' },
       confirmBtn,
-      btn('PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
+      btn(doc.ext && doc.ext !== 'pdf' ? '열기' : 'PDF 열기', () => call('docs.open', { id: doc.id }).catch((e) => toast(docErr(e))), '', { 'data-act': 'doc-open' }),
       v.needsUser ? null : btn('취소', () => ((state.docEdit = null), (state.docDraft = null), render()), 'sx-btn-quiet', { 'data-act': 'doc-edit-cancel' }),
     ),
   );
