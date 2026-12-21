@@ -357,6 +357,16 @@ export class SecretOps {
   }
 
   /** 단추 이름과 자리가 KEYPAD_SETTLE_MS 사이 두 번 같게 읽힐 때까지 읽는다 */
+  private async lengthAfterTap(t: TargetState, objectId: string, before: number): Promise<number> {
+    let len = -1;
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      len = (await this.probe(t, objectId))?.len ?? -1;
+      if (len !== before) break;
+      await sleep(KEYPAD_WAIT_MS);
+    }
+    return len;
+  }
+
   private async settledKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
     let keys = await this.keypadKeys(t, objectId);
     for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
@@ -388,7 +398,6 @@ export class SecretOps {
       }
       let typed = (await this.probe(t, objectId))?.len ?? 0;
       for (const ch of text) {
-        // 쉬프트가 한 글자 뒤 풀리거나 누를 때마다 단추를 섞는 키패드가 있어 글자마다 단추를 새로 읽는다. 다시 그리기가 끝나 자리가 멈춘 뒤에 누른다
         keys = await this.settledKeys(t, objectId);
         let k = findKey(keys, ch);
         const tried = new Set<string>();
@@ -407,14 +416,9 @@ export class SecretOps {
           k = findKey(keys, ch);
         }
         await this.tap(t, k);
-        // 누른 단추가 한 글자로 들어갔는지 본다. 빠지거나 두 번 들어가면 더 넣지 않는다(틀린 값으로 은행에 보내지 않는다)
-        let len = -1;
-        for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
-          len = (await this.probe(t, objectId))?.len ?? -1;
-          if (len !== typed) break;
-          await sleep(KEYPAD_WAIT_MS);
-        }
-        if (len !== typed + 1) return { ok: false };
+        const len = await this.lengthAfterTap(t, objectId, typed);
+        const enteredExactlyOneChar = len === typed + 1;
+        if (!enteredExactlyOneChar) return { ok: false };
         typed = len;
       }
       const p = await this.probe(t, objectId);
