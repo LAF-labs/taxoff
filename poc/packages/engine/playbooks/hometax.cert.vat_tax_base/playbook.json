@@ -692,6 +692,13 @@
    "onFail": {
     "retry": 0,
     "then": "handoff"
+   },
+   "signFlow": {
+    "method": "$profile.signMethod",
+    "openTargets": [
+     "hometax.cert.confirm.apply"
+    ],
+    "maxWaitMs": 30000
    }
   },
   {
