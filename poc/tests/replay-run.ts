@@ -11,14 +11,35 @@ import type { Page } from 'playwright-core';
 import { fixtureCertId, loadCertFixtures } from './cert-fixture-package.ts';
 import { startHarness, type Harness } from './harness.ts';
 
-const PDF: PdfPort = {
+const VIEWER_WAIT_MS = 15_000;
+
+async function openedViewer(run: Page | null): Promise<Page | undefined> {
+  if (!run || run.isClosed()) return undefined;
+  const others = run.context().pages().filter((p) => p !== run && !p.isClosed());
+  const openers = await Promise.all(others.map((p) => p.opener().catch(() => null)));
+  return others.filter((_, i) => openers[i] === run).at(-1);
+}
+
+const pdfFromViewerOf = (run: () => Page | null): PdfPort => ({
   print: async () => ({ ok: true, fileId: 'b'.repeat(32) }),
-  original: async () => ({ ok: true, fileId: 'c'.repeat(32) }),
+  original: async () => {
+    const until = Date.now() + VIEWER_WAIT_MS;
+    for (;;) {
+      const v = await openedViewer(run());
+      if (v) {
+        const loaded = await v.waitForURL(/^https?:/, { waitUntil: 'domcontentloaded', timeout: Math.max(1_000, until - Date.now()) }).then(() => true, () => false);
+        await v.close();
+        return loaded ? { ok: true, fileId: 'c'.repeat(32) } : { ok: false, reason: 'viewer_failed' };
+      }
+      if (Date.now() >= until) return { ok: false, reason: 'viewer_not_found' };
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  },
   armDownload: async () => ({ armed: true }),
   awaitDownload: async () => ({ ok: true, fileId: 'b'.repeat(32) }),
   disarmDownload: async () => {},
   store: async () => ({ ok: true, documentId: 'doc-cert' }),
-};
+});
 
 export type RunEnded = Extract<RunEvent, { type: 'end' }>;
 
@@ -64,13 +85,14 @@ export async function startCertRunner(): Promise<CertRunner> {
   let n = 0;
   const events: RunEvent[] = [];
   const gateMsgs: GatePortMessage[] = [];
+  const pdf = pdfFromViewerOf(() => page);
   return {
     profile: (p) => void data.profiles.upsert({ kind: 'business', displayName: p.name, bizNo: p.bizNo, corpNo: null, repName: p.repName, bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' }),
     run: async (o) => {
       const loaded = loadCertFixtures(o.origin, { ...(o.mutate ? { mutate: o.mutate } : {}), ...(o.replay ? { replay: true } : {}), ...(o.packagesDir ? { packagesDir: o.packagesDir } : {}) });
       const portal = fixturePortal(o.origin);
       const pkgs = new Map([...loaded.docs].map(([id, pkg]) => [id, {
-        pkg, lookupPackages: loaded.lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf: PDF,
+        pkg, lookupPackages: loaded.lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf,
         verifyTiming: { minElapsedMs: portal.verify.minElapsedMs, lookups: portal.verify.lookups, maxMs: 20_000 },
         judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
       } satisfies IrPackage]));

@@ -35,7 +35,7 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
   let runner: CertRunner | null = null;
   try {
     for (const file of recordingFiles(o.recordings)) {
-      const rel = path.relative(o.recordings, file);
+      const rel = path.relative(o.recordings, file).split(path.sep).join('/');
       const text = fs.readFileSync(file, 'utf8');
       let rec: Recording;
       try {
