@@ -12,7 +12,10 @@ import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
 import { againFor } from '../../apps/desktop/src/board.ts';
-import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+import { bizState } from '../../apps/desktop/src/shell-model.ts';
+import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+
+const emailOf = (c: SeedCp, i: number): string | null => (c.email === undefined ? `tax${i}@example.invalid` : c.email);
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const FAKE = process.argv.includes('--fake');
@@ -174,7 +177,7 @@ function seedDb(L: Ledger): { db: Db; profileId: string; cpIds: Map<string, stri
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: L.vat.corporate ? '1101110000001' : null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   const repo = new CounterpartyRepo(db);
-  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid`, ...(c.rep ? { repName: c.rep } : {}) }).id]));
+  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: emailOf(c, i), ...(c.rep ? { repName: c.rep } : {}) }).id]));
   return { db, profileId, cpIds, dir };
 }
 
@@ -219,7 +222,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, email: emailOf(x, i), state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };

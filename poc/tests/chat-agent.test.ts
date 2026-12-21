@@ -90,6 +90,8 @@ class FakePc {
       }
       case 'counterparty_remark_set':
         return { ref: ref('r'), status: c.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
+      case 'counterparty_info':
+        return { ref: ref('r'), status: c.about === 'email' ? 'email_shown' : 'cp_closed', fields: null, needs: null };
       case 'setting_set':
         return { ref: ref('r'), status: 'setting_saved', fields: null, needs: null };
       case 'expected_date_set':
@@ -313,6 +315,18 @@ describe('chat.step 역치환', () => {
     script(() => fc('counterparty_remark_set', { scope: 'with_remark', counterparties: [], remark: null }));
     r = await agent().step({ start: { text: '비고 다 지워줘', frame: { cards: [] }, profileId } });
     assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => c.tool === 'counterparty_remark_set' && c.remark), [null]);
+  });
+
+  it('거래처 휴폐업과 이메일을 한 번에 물으면 앱이 쓴 문장 둘을 잇고 모델을 다시 부르지 않는다. about이 표에 없으면 chat.bad_response', async () => {
+    const pc = new FakePc();
+    const before = responds().length;
+    script((b) => [...fc('counterparty_info', { counterparty: toks(nowLine(b), 'NAME')[0], about: 'status' }), ...fc('counterparty_info', { counterparty: toks(nowLine(b), 'NAME')[1], about: 'email' })]);
+    const { reply: r } = await say(agent(), pc, 'A상사 폐업했어? B상사 이메일은?');
+    assert.equal(r.text, '{r1.first.counterparty}은 폐업했어요. {r1.info.checked}에 국세청에서 확인했어요. {r2.first.counterparty} 세금계산서 이메일은 {r2.info.email}이에요.');
+    assert.deepEqual(pc.calls.map(({ callId: _, ...c }) => c), [{ tool: 'counterparty_info', counterpartyId: cpId['A상사'], about: 'status' }, { tool: 'counterparty_info', counterpartyId: cpId['B상사'], about: 'email' }]);
+    assert.equal(responds().length - before, 1);
+    script(() => fc('counterparty_info', { counterparty: null, about: 'phone' }));
+    await code(agent().step({ start: { text: '거래처 전화번호', frame: { cards: [] }, profileId } }), 'chat.bad_response');
   });
 
   it('비고를 바꾼 턴은 다른 도구와 함께여도, 모델 글이 무엇이든 끝에 고정 문장이 붙는다', async () => {

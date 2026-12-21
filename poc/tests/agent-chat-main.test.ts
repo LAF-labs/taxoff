@@ -711,12 +711,37 @@ describe('AgentChat 화면 결과', () => {
     BOOK[0]!.remark = '국민은행 입금';
     try {
       const a = chat();
-      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_remarks', counterpartyId: null }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
+      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_info', counterpartyId: null, about: 'remark' }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
       assert.equal(listed.text, '비고가 있는 곳은 1곳이에요.');
       const contact = agent(await say(a, '국세청 번호', () => tools({ tool: 'official_contact', org: 'nts' }), (p) => reply({ text: `{${outputs(p)[0]!.ref}.count}건이에요.` })));
       assert.equal(contact.text, AGENT_SLOT_MISSING_TEXT);
     } finally {
       delete BOOK[0]!.remark;
+    }
+  });
+
+  it('거래처 휴폐업·이메일: 한 곳은 상태와 확인한 날, 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳', async () => {
+    Object.assign(BOOK[0]!, { state: 'closed', checkedOn: '2026-10-02', email: 'a@hanbit.kr' });
+    Object.assign(BOOK[1]!, { state: 'active', checkedOn: '2026-11-01' });
+    try {
+      const a = chat();
+      const ask = async (call: DomainCall, text: (ref: string) => string): Promise<[string, string]> => {
+        let status = '';
+        const r = agent(await say(a, '거래처', () => tools(call), (p) => {
+          const o = outputs(p)[0]!;
+          status = o.status;
+          return reply({ text: text(o.ref ?? '') });
+        }));
+        return [status, r.text];
+      };
+      const info = (counterpartyId: string | null, about: 'status' | 'email') => ({ tool: 'counterparty_info' as const, counterpartyId, about });
+      assert.deepEqual(await ask(info('cpA', 'status'), (r) => `{${r}.first.counterparty}은 폐업했어요. {${r}.info.checked}에 확인했어요.`), ['cp_closed', 'A상사는 폐업했어요. 10월 2일에 확인했어요.']);
+      assert.deepEqual(await ask(info('cpC', 'status'), (r) => `{${r}.first.counterparty}은 아직 확인하지 못했어요.`), ['cp_unchecked', 'C테크는 아직 확인하지 못했어요.']);
+      assert.deepEqual(await ask(info(null, 'status'), (r) => `{${r}.count}곳이에요. {${r}.info.names}이에요.{${r}.info.text}`), ['cps_closed_listed', '1곳이에요. A상사예요. 아직 확인하지 못한 곳이 1곳 있어요.']);
+      assert.deepEqual(await ask(info('cpA', 'email'), (r) => `{${r}.info.email}이에요.`), ['email_shown', 'a@hanbit.kr이에요.']);
+      assert.deepEqual(await ask(info(null, 'email'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['emails_missing_listed', '2곳, B상사, C테크예요.']);
+    } finally {
+      for (const c of BOOK) for (const k of ['state', 'checkedOn', 'email'] as const) delete c[k];
     }
   });
 

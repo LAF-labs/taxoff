@@ -6,7 +6,7 @@ import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -311,7 +311,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     invoices: w.invoices,
     cashFlow: w.cashFlow,
     vat: w.vat,
-    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null })),
+    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
     ...(w.setting ? { setting: w.setting } : {}),

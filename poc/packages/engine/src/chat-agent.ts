@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_MAP_IDLE_MS, ChatTokenMaps, TOKEN_RE, detokenize, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -184,16 +184,30 @@ const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } =
   setting_set: { no_script: '석 달마다 새로 떼기는 홈택스에서 떼는 증명서만 된다. 어느 서류인지 한 번 되묻는다.' },
 };
 const bare = (t: string): string => t.replace(/\s+/g, '');
-const REMARK_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
-  remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.remark.names}이에요.`,
-  remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.remark.text}예요.`,
+const checked = (r: string | null) => `{${r}.info.checked}에 국세청에서 확인했어요.`;
+const INFO_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
+  cp_active: (r) => `{${r}.first.counterparty}은 정상 사업자예요. ${checked(r)}`,
+  cp_paused: (r) => `{${r}.first.counterparty}은 휴업 중이에요. ${checked(r)}`,
+  cp_closed: (r) => `{${r}.first.counterparty}은 폐업했어요. ${checked(r)}`,
+  cp_unregistered: (r) => `{${r}.first.counterparty} 사업자번호는 국세청에 없는 번호예요. ${checked(r)}`,
+  cp_mismatch: (r) => `{${r}.first.counterparty} 사업자 정보가 국세청과 맞지 않아요. ${checked(r)}`,
+  cp_unchecked: (r) => `{${r}.first.counterparty}은 휴업, 폐업을 아직 확인하지 못했어요.`,
+  cps_closed_listed: (r) => `휴업, 폐업했거나 국세청에 없는 번호인 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.{${r}.info.text}`,
+  cps_closed_none: (r) => `휴업, 폐업한 거래처는 없어요.{${r}.info.text}`,
+  cps_unchecked: () => '거래처 휴업, 폐업을 아직 확인하지 못했어요.',
+  email_shown: (r) => `{${r}.first.counterparty} 세금계산서 이메일은 {${r}.info.email}이에요.`,
+  email_none: (r) => `{${r}.first.counterparty}은 세금계산서 이메일이 없어요.`,
+  emails_missing_listed: (r) => `이메일이 없는 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.`,
+  emails_all_set: () => '거래처 모두 세금계산서 이메일이 있어요.',
+  remarks_listed: (r) => `비고가 있는 곳은 {${r}.count}곳이에요. {${r}.info.names}이에요.`,
+  remark_shown: (r) => `{${r}.first.counterparty} 비고는 {${r}.info.text}예요.`,
   remark_none: (r) => (r ? `{${r}.first.counterparty}은 비고가 없어요.` : '비고를 넣은 거래처가 아직 없어요.'),
   remark_set: (r) => `{${r}.count}곳 비고를 바꿨어요. 다음 발급부터 들어가요.`,
   remark_cleared: (r) => `{${r}.count}곳 비고를 지웠어요.`,
   remark_too_long: () => '비고가 너무 길어요. 한글로 75자 안으로 말씀해 주세요.',
 };
 const forModel = (tool: ChatAgentToolName, o: ToolOutput): string => {
-  const said = REMARK_TEXT[o.status];
+  const said = INFO_TEXT[o.status];
   const hint = TOOL_HINT[tool]?.[o.status] ?? CHAT_AGENT_HINT[o.status] ?? (said && `"${said(o.ref)}"라고 말한다.`);
   return JSON.stringify(hint ? { ...o, hint } : o);
 };
@@ -209,7 +223,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -286,7 +300,7 @@ export type DomainCall =
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
   /** 수정세금계산서(ADR-058 결정 4). invoice는 발급 기록 결과 ref, 금액·품목·날짜는 "고친 뒤"의 값이나 바뀐 날 그대로다. 사유는 없다. */
   | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
-  | { tool: 'counterparty_remarks'; counterpartyId: string | null }
+  | { tool: 'counterparty_info'; counterpartyId: string | null; about: CpInfoAbout }
   | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null }
   /** 문서함 서류. doc은 사장님이 말한 서류 이름이고 null이면 전부다 */
   | { tool: 'documents'; doc: string | null }
@@ -431,7 +445,7 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
-const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', invoice_again: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', open_site: 'r', cert_draft: 'd', official_contact: 'r', counterparty_remarks: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', task_retry: 'd', report_sync: 'r', lock_now: 'r', reply: 'r' };
+const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', invoice_again: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', open_site: 'r', cert_draft: 'd', official_contact: 'r', counterparty_info: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', task_retry: 'd', report_sync: 'r', lock_now: 'r', reply: 'r' };
 const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
 const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
@@ -501,7 +515,7 @@ const SLOTTED: ReadonlySet<AgentReply['filtered']> = new Set([null, 'repeat', 'c
 
 function withLocalChanges(turn: Turn, r: AgentReply): AgentReply {
   const outs = [...turn.done.values()];
-  const changes = new Map(outs.filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, REMARK_TEXT[o.status]!(o.ref)]));
+  const changes = new Map(outs.filter((o) => o.status === 'remark_set' || o.status === 'remark_cleared').map((o) => [o.ref, INFO_TEXT[o.status]!(o.ref)]));
   if (outs.some((o) => o.status === 'memory_saved')) changes.set('memory', CHAT_AGENT_DONE_TEXT.memory_saved!);
   const missing = [...changes.values()].filter((x) => !r.text.includes(x.replace(/\.$/, '')));
   if (!missing.length) return r;
@@ -752,7 +766,7 @@ export class ChatAgent {
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
       const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
       this.answer(s, turn);
-      const closed = this.closeOnRemarks(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
+      const closed = this.closeOnInfo(round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round) : null);
       return closed ? this.finish(s, closed) : this.advance(s);
     });
   }
@@ -879,10 +893,10 @@ export class ChatAgent {
     return { kind: 'answer', text: limit ? CHAT_AGENT_TOO_MANY_TEXT : CHAT_AGENT_FALLBACK_TEXT, show, ask: null, filtered: limit ? 'closed' : 'repeat' };
   }
 
-  private closeOnRemarks(round: Array<{ o: ToolOutput }>): AgentReply | null {
-    if (!round.length || !round.every((r) => REMARK_TEXT[r.o.status])) return null;
-    const last = round.at(-1)!.o;
-    return { kind: 'did', text: REMARK_TEXT[last.status]!(last.ref), show: [], ask: null, filtered: 'closed' };
+  private closeOnInfo(round: Array<{ o: ToolOutput }>): AgentReply | null {
+    if (!round.length || !round.every((r) => INFO_TEXT[r.o.status])) return null;
+    const said = [...new Set(round.map((r) => INFO_TEXT[r.o.status]!(r.o.ref)))];
+    return { kind: 'did', text: said.join(' '), show: [], ask: null, filtered: 'closed' };
   }
 
   private closeOnCards(s: Session, turn: Turn, round: Array<{ o: ToolOutput; args: Record<string, unknown>; call: DomainCall | null }>): AgentReply | null {
@@ -1092,9 +1106,10 @@ export class ChatAgent {
         if (!doc) throw new ChatError('chat.bad_response');
         return { tool: 'cert_draft', doc, purpose: typeof a.purpose === 'string' && a.purpose.trim() ? a.purpose.trim().slice(0, 80) : null };
       },
-      counterparty_remarks: () => {
+      counterparty_info: () => {
+        if (!(CP_INFO_ABOUT as readonly unknown[]).includes(a.about)) throw new ChatError('chat.bad_response');
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
-        return a.counterparty !== null && a.counterparty !== undefined && !id ? unknown(a.counterparty) : { tool: 'counterparty_remarks', counterpartyId: id };
+        return a.counterparty !== null && a.counterparty !== undefined && !id ? unknown(a.counterparty) : { tool: 'counterparty_info', counterpartyId: id, about: a.about as CpInfoAbout };
       },
       counterparty_remark_set: () => {
         if (!(REMARK_SCOPES as readonly unknown[]).includes(a.scope) || !Array.isArray(a.counterparties)) throw new ChatError('chat.bad_response');

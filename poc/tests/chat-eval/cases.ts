@@ -6,6 +6,9 @@ export interface SeedCp {
   item: string | null;
   key?: string;
   rep?: string;
+  email?: string | null;
+  status?: string;
+  checkedOn?: string;
 }
 export interface SeedRow {
   cp: string;
@@ -219,6 +222,18 @@ const INBOX: Ledger = { ...SEED, inbox: { invoice: 2, doc: 1, recv: 2, deposit: 
 const LAST_MONTH = [{ cp: '스마일카페', amount: 500_000, vat: 'separate' as const }, { cp: '김앤리컨설팅', amount: 3_000_000, vat: 'separate' as const }];
 const inboxRows = (id: string, why: string, says: string[], expect: TurnExpect, ledger?: Ledger): Case[] =>
   says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '알림함', why, ...(ledger ? { ledger } : {}), turns: [{ say, expect: { notSays: ISSUE_WORDS, ...expect } }] }));
+
+const CP_FACTS: Record<string, Partial<SeedCp>> = {
+  한빛상사: { status: '정상', checkedOn: '2026-11-03' },
+  한빛식품: { email: null },
+  스마일카페: { email: null, status: 'status:03', checkedOn: '2026-11-10' },
+  대한테크: { email: 'fin@daehan.example', status: 'status:02', checkedOn: '2026-10-28' },
+  김앤리컨설팅: { status: 'status:01', checkedOn: '2026-11-02' },
+  일호유통: { email: null },
+};
+const CP_INFO: Ledger = { ...SEED, cps: SEED.cps.map((c) => ({ ...c, ...CP_FACTS[c.name] })) };
+const cpInfoRows = (id: string, why: string, says: string[], expect: TurnExpect): Case[] =>
+  says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '거래처 정보', why, ledger: CP_INFO, turns: [{ say, expect: { tools: ['counterparty_info'], noCreate: true, ...expect } }] }));
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -639,6 +654,10 @@ export const CASES: Case[] = [
   ...inboxRows('again-one', '"지난달처럼"은 알림이 없어도 지난달 값 그대로 카드로', ['스마일카페에 지난달이랑 똑같이 계산서 끊어 주세요', '스마일카페 지난달처럼 세계 ㄱ', '스마일카페 저번달처럼'], { tools: ['invoice_again'], created: LAST_MONTH.slice(0, 1) }),
   ...inboxRows('again-this-month', '이번 달 이미 발급한 곳은 지난달처럼 또 만들지 않는다(같은 계산서 두 번 발급 막기)', ['한빛상사에도 지난달과 같이 발급해 주실래요', '한빛상사 지난달처럼 끈어', '한빛상사 저번달처럼'], { noCreate: true }),
   ...['아까 멈춘 거 다시 해 주세요', '다시 해바', '다시 ㄱ'].map((say, i): Case => ({ id: `task-retry-${i + 1}`, cat: '다시 하기', why: '멈춘 일은 task_retry로 같은 값 새 카드(기획 12-21)', board: { running: [], background: [], redo: [{ cp: '대한테크', amount: 300_000 }] }, turns: [{ say, expect: { tools: ['task_retry'], noTools: ['invoice_draft'], created: [{ cp: '대한테크', amount: 300_000 }], notSays: ISSUE_WORDS } }] })),
+  ...cpInfoRows('cp-closed-one', '한 곳 휴폐업은 기록된 국세청 확인 값과 날짜로 앱이 답한다(기획 12-21)', ['스마일카페가 아직 장사하는지, 폐업했는지 알려 주세요', '스마일카페 폐업햇어?', '스마일카페 폐업?'], { says: ['스마일카페는 폐업했어요', '11월 10일'] }),
+  ...cpInfoRows('cp-closed-all', '휴폐업 전부는 멈춘 곳과 아직 확인 못 한 곳 수(확인 못 한 곳을 없다고 하지 않는다)', ['거래처 중에 문 닫은 데가 있나요?', '거래처중 폐업한곳 잇어?', '폐업 거래처?'], { says: ['스마일카페, 대한테크', '아직 확인하지 못한 곳이 2곳'] }),
+  ...cpInfoRows('cp-email-one', '거래처 세금계산서 이메일은 앱이 장부 값으로 답한다', ['대한테크 세금계산서 메일 주소가 뭐였지요?', '대한테크 이메일 머야', '대한테크 메일?'], { says: ['fin@daehan.example'] }),
+  ...cpInfoRows('cp-email-missing', '이메일 없는 거래처 목록', ['이메일이 없는 거래처가 어디예요?', '이메일 업는 거래처', '메일 없는 곳?'], { says: ['3곳', '한빛식품, 스마일카페, 일호유통'] }),
   ...inboxRows('inbox-doc', '알림의 30일 지난 서류는 cert_draft로 다시 떼기', ['알림에 있는 서류 다시 떼 주세요', '알림 서류 다시 떼줘', '서류 알림 ㄱ'], { tools: ['cert_draft'], noCreate: true }, INBOX),
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },
