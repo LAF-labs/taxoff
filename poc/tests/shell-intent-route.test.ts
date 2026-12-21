@@ -43,9 +43,9 @@ describe('작업 → 화면 해석(인자는 로컬 파서 그대로)', () => {
   it('세무 상담 거절 → 고정 문구만', () => {
     assert.deepEqual(routed({ outcome: 'refuse_advice', via: 'model' }, local), { say: CHAT_ADVICE_TEXT, note: null });
   });
-  it('등본은 정부24 증명서(G-01), 로컬 파서가 초본을 알면 초본', () => {
-    const r = routed({ outcome: 'route', playbook: 'gov24.resident.copy', adviceMentioned: false, via: 'l0' }, { ...local, intent: 'resident_abstract' });
-    assert.equal('parsed' in r && r.parsed.intent, 'resident_abstract');
+  it('등본은 정부24 증명서(G-01), 로컬 파서가 초본을 알면 초본(G-02)', () => {
+    const r = routed({ outcome: 'route', playbook: 'gov24.resident.copy', adviceMentioned: false, via: 'l0' }, { ...local, intent: 'cert', cert: 'G-02' });
+    assert.deepEqual('parsed' in r && [r.parsed.intent, r.parsed.cert], ['cert', 'G-02']);
     const c = routed({ outcome: 'route', playbook: 'gov24.resident.copy', adviceMentioned: false, via: 'l0' }, local);
     assert.deepEqual('parsed' in c && [c.parsed.intent, c.parsed.cert], ['cert', 'G-01']);
   });
