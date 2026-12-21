@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ValidationError } from '@sax/db';
 import { readRegularFile } from '@sax/platform';
 import { STAGED_FILE_ID, type PdfFileResult, type PdfPort } from '../core/savepdf.ts';
-import type { DocumentView, NeedsOcr, PdfText } from '../documents.ts';
+import type { DocumentView, NeedsOcr, OcrText, PdfText } from '../documents.ts';
 
 type Json = Record<string, unknown>;
 
@@ -15,7 +15,7 @@ export interface PdfVault {
 
 /** 보관함 가져오기(DocumentService.import 모양). */
 export interface PdfDocuments {
-  import(bytes: Uint8Array, extract: PdfText, opts?: { altText?: string; final?: boolean }): Promise<DocumentView | NeedsOcr>;
+  import(bytes: Uint8Array, extract: PdfText, opts?: { ocr?: OcrText; final?: boolean }): Promise<DocumentView | NeedsOcr>;
 }
 
 export interface VaultPdfInput {
@@ -134,7 +134,10 @@ export class VaultPdfPort implements PdfPort {
       const extract = this.i.extract.bind(this.i);
       const text = await extract(bytes, { ocr: false });
       let v = await this.i.documents.import(bytes, text);
-      if ('needsOcr' in v) v = await this.i.documents.import(bytes, await extract(bytes, { ocr: true }), { altText: text.text, final: true });
+      if ('needsOcr' in v) {
+        const read = await extract(bytes, { ocr: true });
+        v = await this.i.documents.import(bytes, text, { ocr: { text: read.text, confidence: read.ocrConfidence }, final: true });
+      }
       if ('needsOcr' in v) return { ok: false, reason: 'import_failed' };
       return { ok: true, documentId: v.id };
     } catch (e) {

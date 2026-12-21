@@ -13,4 +13,4 @@ export function worthOcr(m: DocMetaExtract, text: string): boolean {
 
 /** 두 읽기 중 고를 때의 점수: 종류 > 발급일 > 유효기간. 지원 밖이라도 종류를 알아본 쪽이 못 알아본 쪽보다 낫다. */
 export const readScore = (m: DocMetaExtract): number =>
-  m.docType ? 4 + (m.issuedOn.value ? 2 : 0) + (m.docType === 'biz_registration_cert' || m.validUntil.value ? 1 : 0) : m.kind !== 'unknown' && m.kind !== 'ambiguous' ? 1 : 0;
+  m.docType ? 4 + (m.issuedOn.value ? 2 : 0) + (m.docType !== 'national_tax_cert' || m.validUntil.value ? 1 : 0) : m.kind !== 'unknown' && m.kind !== 'ambiguous' ? 1 : 0;
