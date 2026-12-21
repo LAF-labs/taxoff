@@ -39,6 +39,7 @@ export interface CertKnobs {
   personal: boolean;
   failIssue: boolean;
   lookupDown: boolean;
+  listSpaced: boolean;
   supplier: { bizNo: string; name: string };
 }
 
@@ -123,8 +124,8 @@ function home(): string {
 const REPORT_KEY = (no: string) => `rk${no.replace(/[^0-9]/g, '').padStart(35, '0')}`;
 
 /** 민원신청 처리결과 조회(실화면 2026-11-24): 최근 신청이 맨 위, li 행, 행마다 접수번호와 수령방법 단추(출력). 들어오면 바로 목록이 보인다. */
-function lookupPage(records: readonly CertRecord[]): string {
-  const data = JSON.stringify([...records].reverse().map((r) => ({ n: r.docName.replace(/\s/g, ''), no: r.receiptNo }))).replace(/</g, '\\u003c');
+function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
+  const data = JSON.stringify([...records].reverse().map((r) => ({ n: spaced ? r.docName : r.docName.replace(/\s/g, ''), no: r.receiptNo }))).replace(/</g, '\\u003c');
   return page(`<div id="mf_txppWframe"><h2>민원신청 처리결과 조회</h2>
     <label for="mf_txppWframe_ibx_cvaKndNm">민원명</label> <input type="text" id="mf_txppWframe_ibx_cvaKndNm" title="민원명">
     <input type="button" id="wq_uuid_835_btn_useWeek1" value="1주일" title="선택됨"><input type="button" id="wq_uuid_835_btn_useMonth1" value="1개월">
@@ -203,7 +204,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
   const originals: CertFixture['originals'] = [];
   let posts = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const send = (code: number, html: string) => {
@@ -214,7 +215,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     if (req.method === 'GET' && url.pathname === '/websquare/websquare.html') {
       const code = url.searchParams.get('tm3lIdx') ?? '';
       if (!code) return send(200, home());
-      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records));
+      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records, knobs.listSpaced));
       const doc = (CERT_MENU as Record<string, Doc | undefined>)[code];
       return doc ? send(200, certForm(doc, knobs)) : send(404, page('<p>없는 화면</p>'));
     }

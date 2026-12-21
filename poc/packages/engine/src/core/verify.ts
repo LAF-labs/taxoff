@@ -103,6 +103,7 @@ export async function failSignalKeys(page: PageReader, signals: readonly FailSig
 
 const SPACELESS_KEYS: ReadonlySet<string> = new Set(['certDoc']);
 const matchKey = (dict: SelectorDict, k: string, v: string) => (SPACELESS_KEYS.has(k) ? normalizeFor(dict, k, v).replace(/\s/g, '') : normalizeFor(dict, k, v));
+const searchTerm = (k: string, v: string) => (SPACELESS_KEYS.has(k) ? v.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), '') : v);
 
 /** match 참조를 해석한다. 하나라도 없으면 null(조회하지 않는다, fail-closed). */
 export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<string, string> | null {
@@ -161,10 +162,10 @@ type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]> } | { ok
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 
 async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal): Promise<Ids> {
-  const raw = resolveMatch(d.scope, s.lookup.match);
-  if (!raw) return { ok: false, code: 'step.ref_unresolved' };
-  const want = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, SPACELESS_KEYS.has(k) ? matchKey(d.dict, k, v) : v]));
-  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: want, window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
+  const want = resolveMatch(d.scope, s.lookup.match);
+  if (!want) return { ok: false, code: 'step.ref_unresolved' };
+  const search = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, searchTerm(k, v)]));
+  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: search, window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
   return { ok: true, ids: new Set(rows.keys()), rows };
