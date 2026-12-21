@@ -96,7 +96,7 @@ const TITLE_LINES = 6;
 const TITLE_CHARS = 120;
 const OCR_LOOKALIKE: Readonly<Record<string, string>> = { 중: '증', 목: '록', 복: '록', 둥: '등' };
 const unlike = (line: string) => line.replace(/[중목복둥]/g, (ch) => OCR_LOOKALIKE[ch]!);
-const ISSUED_BY: Readonly<Record<CertPortal, RegExp>> = { hometax: /[세셰]무서|국세청|국세징수법/, gov24: /증명합니다|청장|시장|군수|[읍면동]장/ };
+const ISSUED_BY: Readonly<Record<CertPortal, RegExp>> = { hometax: /[세셰]무서|국세청|국세징수법|[증중]명합니다/, gov24: /[증중]명합니다|청장|시장|군수|[읍면동]장/ };
 const CLOSING = /[증중]명합니다|국세청/;
 const issuedByTaxOffice = (c: Compact) => /[세셰]무서/.test(c.s) && CLOSING.test(c.s);
 
@@ -115,7 +115,7 @@ function classify(c: Compact, head: string[]): DetectedKind {
     ((has(c, '휴업') || has(c, '폐업')) && has(c, '사실증명') ? 'closure_cert' : null) ??
     certOnPaper(c, (d) => !!d.paper.body?.test(c.s));
   if (cert) return cert;
-  if (has(c, '사업자등록증') || (loose.some((l) => /사업자등록증(?:$|\()/.test(l)) && issuedByTaxOffice(c)) || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
+  if (/사업자등록증(?!명)/.test(c.s) || (loose.some((l) => /사업자등록증(?:$|\()/.test(l)) && issuedByTaxOffice(c)) || (has(c, '개업연월일') && has(c, '세무서장') && (has(c, '상호') || has(c, '법인명')))) return 'biz_registration';
   return 'unknown';
 }
 

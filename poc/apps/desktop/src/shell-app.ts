@@ -1697,7 +1697,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await host.rpc('counterparty.setRemark', { ids, remark });
       await refresh();
     },
-    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, issuedOn: d.issuedOn })),
+    documents: async () => (await listDocs()).filter((d) => d.kind !== '세금계산서' && !d.deleted).map((d) => ({ name: d.name, code: d.code ?? null, issuedOn: d.issuedOn })),
     setting: (key, value) => (key === 'vat_default' ? setVatDefault(value as Vat) : setNotify(key, value === 'on')),
     promise: async (counterpartyId, on) => {
       const rows = await bank.promise(counterpartyId, on);

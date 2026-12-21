@@ -171,6 +171,12 @@ describe('메타 추출: 사업자등록증명', () => {
     assert.equal(extractDocMeta(bizText({ title: false })).docType, 'biz_registration_cert');
   });
 
+  it('세무서장 줄을 놓친 OCR 텍스트도 제목과 증명 문구로 알아보고, 등록증으로 보지 않는다. 제목 이름 하나만으로는 정하지 않는다', () => {
+    const noSeal = (t: string) => t.split('\n').filter((l) => !/세\s*무\s*서/.test(l)).join('\n');
+    for (const spaced of [false, true]) assert.equal(extractDocMeta(noSeal(bizText({ spaced }))).docType, 'biz_registration_cert', String(spaced));
+    assert.equal(extractDocMeta('사업자등록증명 1부\n상호 가나상사').kind, 'unknown');
+  });
+
   it('OCR이 비슷한 글자로 잘못 읽은 제목(증→중, 록→목, 등→둥)도 알아본다', () => {
     for (const [from, to] of [['증명', '중명'], ['등록', '둥록'], ['등록', '등목']] as const) {
       const m = extractDocMeta(bizText({ spaced: true }).replaceAll(from.split('').join(' '), to.split('').join(' ')));
