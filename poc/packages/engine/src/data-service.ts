@@ -213,6 +213,8 @@ export class DataService {
         return this.documents.importFile(p.bytes, p.name, p.ocr);
       case 'document.update':
         return this.documents.update(String(p.id), (p.patch ?? {}) as never, p.seen);
+      case 'document.rename':
+        return this.documents.rename(String(p.id), p.name, p.seen);
       case 'document.read':
         return this.documents.read(String(p.id));
       case 'document.delete':

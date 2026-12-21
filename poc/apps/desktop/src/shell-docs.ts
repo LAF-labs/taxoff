@@ -8,6 +8,7 @@ export interface DocsProvider {
   list(): Promise<Doc[]>;
   importPdf(params: Record<string, unknown>): Promise<DocsImportResult>;
   update(id: string, patch: Record<string, unknown>, seen: unknown): Promise<Doc>;
+  rename(id: string, name: string, seen: string): Promise<Doc>;
   read(id: string): Promise<{ name: string; bytes: Uint8Array }>;
   remove(id: string): Promise<DocumentView>;
 }
@@ -40,6 +41,8 @@ export function toShellDoc(v: DocumentView): Doc {
       textSource: v.textSource,
       docNo: v.docNo,
       issuer: v.issuer,
+      subjectName: v.subjectName,
+      subjectBizNo: v.subjectBizNo,
       subjectMismatch: v.subjectMismatch,
     },
   };
@@ -55,6 +58,7 @@ export function engineDocsProvider(engine: EngineCall, importer: Importer): Docs
     list: async () => ((await engine('db.query.documents.list', {})) as DocumentView[]).map(toShellDoc),
     importPdf: async (params) => withDoc(await importer(params, engine)),
     update: async (id, patch, seen) => toShellDoc((await engine('document.update', { id, patch, seen })) as DocumentView),
+    rename: async (id, name, seen) => toShellDoc((await engine('document.rename', { id, name, seen })) as DocumentView),
     read: async (id) => (await engine('document.read', { id })) as { name: string; bytes: Uint8Array },
     remove: async (id) => (await engine('document.delete', { id })) as DocumentView,
   };

@@ -351,12 +351,12 @@ export function pageHero(title, pairs, ...acts) {
 export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
 
 /** 목록 줄: 앞 표(있으면), 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값([값, 'attention'|'quiet']도 된다). 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
-export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {} }) {
+export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {}, still = false }) {
   const parts = sub.filter(Boolean).flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)]);
   const [endText, endTone] = Array.isArray(end) ? end : [end, null];
   return h(
-    'button',
-    { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
+    still ? 'div' : 'button',
+    still ? { class: on ? 'pg-row is-on' : 'pg-row', ...attrs } : { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
     mark,
     h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), parts.length ? h('span', { class: 'pg-row-sub' }, ...parts) : null),
     endText == null ? null : h('span', { class: endTone ? `pg-row-end is-${endTone}` : 'pg-row-end' }, endText),
