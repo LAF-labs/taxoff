@@ -6,7 +6,7 @@ import { INSTANT_CERTS } from '@sax/engine';
 const SELECT_ONLY = '*only';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
-export const H01_LOGIN_STEPS = ['s0', 's2', 's3', 's4', 's4s', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's6', 's7', 's7a', 's7b', 's7c', 's7d', 's7e', 's7f', 's7g'];
+export const H01_LOGIN_STEPS = ['s0', 's2', 's2a', 's3', 's4', 's4s', 's4a', 's4b', 's4c', 's8', 's8a', 's8b', 's4d', 's4e', 's4f', 's4g', 's4h', 's5', 's5a', 's6', 's6a', 's7', 's7a', 's7h', 's7i', 's7b', 's7c', 's7d', 's7e', 's7f', 's7j', 's7g'];
 const H01_LOGIN_STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
 interface H01Login { steps: Step[]; entries: Record<string, SelectorEntry>; strings: Record<string, string>; closeWindows: string[]; closeLayers: { targets: string[]; until: string } }
 let h01Cache: H01Login | null = null;
@@ -38,7 +38,7 @@ export function h01Login(): H01Login {
   return h01Cache;
 }
 
-export const CERT_VERSION = '1.0.3';
+export const CERT_VERSION = '1.0.4';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
 /** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). */
 export const LOOKUP_VERSION = '1.0.1';
@@ -83,7 +83,6 @@ export interface CertDoc {
   menuCode: string | null;
   formTitle: string | null;
   submit: { name: string; css: string | null };
-  confirmLayer?: { apply: { name: string; css: string }; root: string };
   version?: string;
   menuCapture?: string;
   formCapture?: string;
@@ -114,7 +113,6 @@ function instantDoc(d: (typeof INSTANT_CERTS)[number]): CertDoc {
     code: d.code, id: d.id, docType: d.docType, name: d.name, title: `${d.name} 발급`, confirm: `${d.name}${objectJosa(d.name)} 발급할까요?`, fields: [],
     menuCode: d.menuCode, formTitle: null, formCapture: seen ? FORM_SEEN_CAPTURE : FORM_PERSONAL_CAPTURE,
     submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' },
     ...seen,
   };
 }
@@ -124,13 +122,12 @@ export const CERT_DOCS: readonly CertDoc[] = [
     code: 'H-03', id: 'hometax.cert.biz_registration', docType: 'biz_registration_cert', name: '사업자등록증명',
     title: '사업자등록증명 발급', confirm: '사업자등록증명을 발급할까요?', fields: [],
     menuCode: '4315010800', formTitle: '사업자등록증명 발급 신청',
-    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.4',
+    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.5',
   },
   {
     code: 'H-08', id: 'hometax.cert.vat_tax_base', docType: 'vat_tax_base_cert', name: '부가가치세 과세표준증명',
     title: '부가가치세 과세표준증명 발급', confirm: '부가가치세 과세표준증명을 발급할까요?',
-    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.4',
+    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.5',
     fields: [
       { input: 'periodStartYear', inputDef: { type: 'string', required: true }, fieldKey: 'taxPeriodStartYear', label: '과세기간 시작년도', screenName: '과세기간', namePattern: '^과세기간( 시작년도)?$', role: 'combobox', css: '#mf_txppWframe_sbx_txnrmStrtYear' },
       { input: 'periodStartHalf', inputDef: { type: 'enum', required: true, values: HALF }, fieldKey: 'taxPeriodStartHalf', label: '과세기간 시작년도 분기', role: 'combobox', css: '#mf_txppWframe_sbx_strtHt' },
@@ -146,8 +143,7 @@ export const CERT_DOCS: readonly CertDoc[] = [
       { input: 'fiscalYear', inputDef: { type: 'string', required: true }, fieldKey: 'fiscalYear', label: '과세년도', role: 'textbox', css: '#mf_txppWframe_ibx_txyr' },
     ],
     menuCode: '4315011800', formTitle: '표준재무제표증명(개인/법인) 신청',
-    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' },
-    confirmLayer: { apply: { name: '신청하기', css: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, root: '#mf_txppWframe_UTECAAA0A016' }, version: '1.1.4',
+    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.5',
   },
   ...INSTANT_CERTS.map(instantDoc),
 ];
@@ -218,20 +214,7 @@ function formEntries(doc: CertDoc): Record<string, TplEntry> {
       candidates: [...(doc.submit.css ? [{ kind: 'css' as const, value: doc.submit.css }] : []), role('button', doc.submit.name)], expect: { visible: true, enabled: true },
       role: 'button', namePattern: lit(doc.submit.name), landmark: FORM, commits: true, commitEffect: 'issue_document',
     },
-    ...(doc.confirmLayer ? {} : { capture: `[${doc.submit.name}]을 유효한 값으로 누른 뒤: 확인창·전자서명 창이 뜨는지, wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤` }),
   };
-  const layer = doc.confirmLayer;
-  if (layer) {
-    out[CONFIRM_LAYER] = { entry: { candidates: [{ kind: 'css', value: layer.root }], role: 'generic', namePattern: '^$', landmark: CONFIRM_LAYER, commits: false } };
-    out[CONFIRM_APPLY] = {
-      entry: {
-        candidates: [{ kind: 'css', value: layer.apply.css }, role('button', layer.apply.name)], expect: { visible: true, enabled: true },
-        role: 'button', namePattern: lit(layer.apply.name), landmark: CONFIRM_LAYER, commits: true, commitEffect: 'issue_document',
-        reviewNote: { by: 'cert-docs', reason: '[작성완료]가 연 신청 확인 레이어(UTECAAA0A016)의 [신청하기]가 실제 신청이다(실화면 2026-11-18). submit 무장 구간에서만 누른다' },
-      },
-      capture: `[${layer.apply.name}]을 누른 뒤: 전자서명 창이 뜨는지(뜨면 signFlow readyTarget·doneTarget을 더한다), wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤`,
-    };
-  }
   out[ALERT] = {
     entry: { candidates: [role('dialog', '알림')], role: 'dialog', namePattern: '^알림$', landmark: 'hometax.page.root', commits: false },
     capture: '알림창(.w2window.w2popup_window.msg)의 접근성 역할·이름. 본문 「해당 화면은 개인사업자는 이용할 수 없습니다.」',
@@ -343,10 +326,7 @@ function steps(doc: CertDoc): Step[] {
     },
     ...dateEq,
     { id: 's20', type: 'gate', card: 'cert.confirm', authorizes: ['s21'], waitMs: 600000 },
-    {
-      id: 's21', type: 'submit', target: 'hometax.cert.form.issueButton', intent: '$intent.id', verify: 's30', onFail: { retry: 0, then: 'handoff' },
-      ...(doc.confirmLayer ? { signFlow: { method: '$profile.signMethod', openTargets: [CONFIRM_APPLY], maxWaitMs: CONFIRM_WAIT_MS } } : {}),
-    },
+    { id: 's21', type: 'submit', target: 'hometax.cert.form.issueButton', intent: '$intent.id', verify: 's30', onFail: { retry: 0, then: 'handoff' } },
     {
       id: 's30', type: 'verify',
       lookup: {
@@ -388,7 +368,7 @@ function manifest(id: string, kind: 'playbook' | 'lookup', title: string, lookup
 
 export function certPackage(doc: CertDoc): PackageFiles {
   const entries = { ...pageEntries(), ...menuEntries(doc), ...formEntries(doc), ...resultEntries() };
-  return {
+  return withConfirmLayer({
     manifest: manifest(doc.id, 'playbook', 'cert.title', [{ id: LOOKUP_ID, version: LOOKUP_VERSION, digest: ZERO }], [], ['issue_document'], doc.version),
     playbook: {
       ir: 2, id: doc.id, version: doc.version ?? CERT_VERSION, portal: 'hometax', profileKinds: ['business'], effects: ['issue_document'], inputs: inputs(doc),
@@ -401,7 +381,39 @@ export function certPackage(doc: CertDoc): PackageFiles {
     },
     selectors: dict(entries, true),
     strings: strings(doc),
-  } as unknown as PackageFiles;
+  } as unknown as PackageFiles, 'hometax.cert.form.issueButton');
+}
+
+const CONFIRM_SEEN = '실화면 2026-11-18 사업자등록증명, 2026-12-21 부가가치세 과세표준증명';
+
+function confirmEntries(): Record<string, SelectorEntry> {
+  const at = { frame: 'main', lastVerified: VERIFIED } as const;
+  return {
+    [CONFIRM_LAYER]: { candidates: [{ kind: 'css', value: '#mf_txppWframe_UTECAAA0A016' }], role: 'generic', namePattern: '^$', landmark: CONFIRM_LAYER, commits: false, ...at },
+    [CONFIRM_APPLY]: {
+      candidates: [{ kind: 'css', value: '#mf_txppWframe_UTECAAA0A016_wframe_btn_sbms' }, role('button', '신청하기')], expect: { visible: true, enabled: true },
+      role: 'button', namePattern: '^신청하기$', landmark: CONFIRM_LAYER, commits: true, commitEffect: 'issue_document', ...at,
+      reviewNote: { by: 'cert-docs', reason: `양식 단추가 연 신청 확인 레이어(UTECAAA0A016, 「…작성이 완료되었어요. 신청하시겠습니까?」)의 [신청하기]가 실제 신청이다(${CONFIRM_SEEN}). submit 무장 구간에서만 누른다` },
+    },
+  } as Record<string, SelectorEntry>;
+}
+
+/**
+ * 민원증명 신청 확인 레이어. 양식 단추([작성완료]·[신청하기])가 레이어를 열고 레이어의 [신청하기]가 신청이다.
+ * 승인 뒤 양식 단추를 submit하고 같은 무장 구간에서 레이어의 [신청하기]를 누른다(signFlow.openTargets). 이미 바뀌었으면 그대로 둔다.
+ */
+export function withConfirmLayer(f: PackageFiles, formButton: string): PackageFiles {
+  const pb = f.playbook as unknown as { steps: Step[] };
+  const sel = f.selectors as unknown as { entries: Record<string, SelectorEntry> };
+  if (!sel.entries[formButton]?.commits) throw new Error(`${f.manifest.id}: 양식 단추 ${formButton}이 커밋 항목이 아니다`);
+  for (const [k, e] of Object.entries(confirmEntries())) {
+    delete sel.entries[k];
+    sel.entries[k] = e;
+  }
+  const submit = pb.steps.find((s) => s.type === 'submit' && s.target === formButton);
+  if (!submit) throw new Error(`${f.manifest.id}: ${formButton}을 누르는 submit이 없다`);
+  Object.assign(submit, { signFlow: { method: '$profile.signMethod', openTargets: [CONFIRM_APPLY], maxWaitMs: CONFIRM_WAIT_MS } });
+  return f;
 }
 
 export const LOGIN_IDS = new Set(['s1', 's90', 's91', 's92', 's93', ...H01_LOGIN_STEPS]);
@@ -432,12 +444,15 @@ export function withOriginalPdf(f: PackageFiles, docType: string, version: strin
 export function withH01Login(f: PackageFiles): PackageFiles {
   const h = h01Login();
   const pb = f.playbook as unknown as { steps: Step[]; closeWindows?: string[]; closeLayers?: unknown };
-  if (!pb.steps.some((s) => s.id === 's10')) throw new Error(`${f.manifest.id}: 로그인 뒤 s10이 없다`);
-  pb.steps = [...h.steps, ...pb.steps.filter((s) => !LOGIN_IDS.has(s.id))];
+  const end = pb.steps.findIndex((s) => s.id === 's10');
+  if (end < 0) throw new Error(`${f.manifest.id}: 로그인 뒤 s10이 없다`);
+  pb.steps = [...h.steps, ...pb.steps.slice(end).filter((s) => !LOGIN_IDS.has(s.id))];
   pb.closeWindows = h.closeWindows;
   pb.closeLayers = { targets: h.closeLayers.targets, until: 's12' };
   const sel = f.selectors as unknown as { entries: Record<string, SelectorEntry> };
   for (const k of OLD_LOGIN_KEYS) delete sel.entries[k];
+  const own = JSON.stringify(pb.steps);
+  for (const k of Object.keys(sel.entries)) if (k.startsWith('hometax.header.') && !Object.hasOwn(h.entries, k) && !own.includes(`"${k}"`)) delete sel.entries[k];
   sel.entries = { ...sel.entries, ...h.entries, 'hometax.page.root': { ...pageEntries()['hometax.page.root']!.entry, candidates: pageEntries()['hometax.page.root']!.entry.candidates!, frame: 'main', lastVerified: VERIFIED } as SelectorEntry };
   const st = f.strings as Record<string, string>;
   for (const k of ['captcha.prompt', 'hometax.login.successMarker']) delete st[k];
@@ -458,6 +473,7 @@ export function captureList(): string {
       rows.push(`| ${pkg} | \`${k}\` | ${v.capture} |`);
     }
   };
+  rows.push(`| 공통 | \`${CONFIRM_APPLY}\` | [신청하기]을 누른 뒤: 전자서명 창이 뜨는지(뜨면 signFlow readyTarget·doneTarget을 더한다), wqAction actionId(HAR → commitEndpoints). 접수가 실제로 생기므로 사용자 승인 뒤 |`);
   for (const d of CERT_DOCS) {
     add(d.code, { ...menuEntries(d), ...formEntries(d) });
     if (d.formCapture) rows.push(`| ${d.code} | 양식 | ${d.name}: ${d.formCapture} |`);
@@ -471,7 +487,7 @@ export function captureList(): string {
     '',
     '공통 흐름에서 확인할 것:',
     '- 민원증명 발급 로그인 수단(공동·금융인증서, 사업자용 간편인증 가능 여부, S16). 납세증명서·소득금액증명은 개인사업자 로그인으로 막힌다(대표자 개인 로그인 필요)',
-    '- 발급 버튼을 누른 뒤 확인 대화상자·전자서명 창이 뜨는지(뜨면 submit에 expectConfirm·signFlow를 더한다)',
+    '- 양식 단추([작성완료]·[신청하기])는 신청 확인 레이어(UTECAAA0A016)를 연다. 레이어의 [신청하기]가 신청이다(`withConfirmLayer`). 그 뒤 전자서명 창이 뜨는지(뜨면 submit에 signFlow를 더한다)',
     '- 발급 요청의 `wqAction.do` actionId(HAR) → `commitEndpoints`',
     '- 발급 실패 안내의 요소와 문구 → verify `failSignals`(지금은 H-01과 같은 자리표시 `#errorDialog`)',
     '- PDF 경로: [출력]·[PDF 저장]·인쇄 대화상자 중 무엇이 되는지 → `save_pdf.strategy`(R2 §4는 과거 공식 「출력불가 프린터」)',

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CERT_DOCS, captureList, certPackage, withH01Login, withOriginalPdf } from './playbooks/hometax-certificate.ts';
+import { CERT_DOCS, captureList, certPackage, withConfirmLayer, withH01Login, withOriginalPdf } from './playbooks/hometax-certificate.ts';
 import { GOV24_DOCS, gov24HistoryPackage, gov24Package } from './playbooks/gov24-certificate.ts';
 import type { PackageFiles } from '@sax/engine/core';
 
@@ -19,7 +19,7 @@ export function certOutputs(): Map<string, string> {
   for (const d of CERT_DOCS) put(certPackage(d));
   const read = (id: string, f: string) => JSON.parse(fs.readFileSync(path.join(DIR, id, f), 'utf8'));
   const h04 = 'hometax.cert.taxpayment';
-  put(withOriginalPdf(withH01Login({ manifest: read(h04, 'manifest.json'), playbook: read(h04, 'playbook.json'), selectors: read(h04, 'selectors.json'), strings: read(h04, 'strings.ko.json') } as PackageFiles), 'national_tax_cert', '1.1.4'));
+  put(withConfirmLayer(withOriginalPdf(withH01Login({ manifest: read(h04, 'manifest.json'), playbook: read(h04, 'playbook.json'), selectors: read(h04, 'selectors.json'), strings: read(h04, 'strings.ko.json') } as PackageFiles), 'national_tax_cert', '1.1.5'), 'hometax.cert.taxpayment.form.applyButton'));
   put(gov24HistoryPackage());
   for (const d of GOV24_DOCS) put(gov24Package(d));
   out.set('CAPTURE-hometax-cert.md', captureList());

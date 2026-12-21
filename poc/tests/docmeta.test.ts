@@ -169,6 +169,29 @@ describe('메타 추출: 사업자등록증명', () => {
   it('제목을 놓친 OCR 텍스트도 사업자등록일·증명 문구·세무서장으로 알아본다', () => {
     assert.equal(extractDocMeta(bizText({ title: false })).docType, 'biz_registration_cert');
   });
+
+  it('OCR이 비슷한 글자로 잘못 읽은 제목(증→중, 록→목, 등→둥)도 알아본다', () => {
+    for (const [from, to] of [['증명', '중명'], ['등록', '둥록'], ['등록', '등목']] as const) {
+      const m = extractDocMeta(bizText({ spaced: true }).replaceAll(from.split('').join(' '), to.split('').join(' ')));
+      assert.deepEqual([m.docType, m.issuedOn.value], ['biz_registration_cert', '2026-10-06'], `${from}→${to}`);
+    }
+  });
+
+  it('비슷한 글자 허용은 머리 제목 줄에만: 본문의 "사업자등록 중"은 등록증으로 보지 않는다', () => {
+    const body = ['임대차 계약서', '임차인 주식회사 가나다', '계약 기간 2026년 1월 1일부터', '보증금 1,000만 원', '월세 100만 원', '특약', '임차인은 사업자등록 중 명의를 바꾸지 않는다.'].join('\n');
+    assert.equal(extractDocMeta(body).kind, 'unknown');
+  });
+
+  it('머리 줄의 "사업자등록 중…"도 제목 끝("증" 뒤에 줄 끝이나 괄호)일 때만 등록증으로 본다', () => {
+    assert.equal(extractDocMeta('거래 명세서\n사업자등록 중복 확인 요망\n품목 수량 단가').kind, 'unknown');
+    assert.equal(extractDocMeta('임대차 계약 특약\n임차인은 사업자등록 중 명의를 바꾸지 않는다.').kind, 'unknown');
+    assert.equal(extractDocMeta('알림\n사업자등록 중명의 변경').kind, 'unknown');
+    for (const line of ['사업자등록 중 명칭이 바뀐 경우', '사업자등록 중 명단에 없는 거래처', '사업자등록 중 명시된 업종만']) assert.equal(extractDocMeta(`안내\n${line}\n세무서에 문의하세요`).kind, 'unknown', line);
+    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시\n위와 같이 증명합니다.\n김포세무서').kind, 'biz_registration_cert');
+    assert.equal(extractDocMeta('발급번호 사업자 등록 중 명 처리기간\n즉시').kind, 'unknown', '세무서가 발급한 표시가 없으면 비슷한 글자 제목만으로는 아니다');
+    assert.equal(extractDocMeta('사업자 등록 중\n(법인사업자)\n등록번호\n국세청\n김포세무서장').kind, 'biz_registration');
+    assert.equal(extractDocMeta('사업자 등록 중(일반과세자)\n등록번호\n국세청\n김포셰무서장').kind, 'biz_registration');
+  });
 });
 
 describe('메타 추출: 사업자등록증', () => {

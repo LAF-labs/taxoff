@@ -8,7 +8,7 @@ import type { OutsideSale } from '@sax/engine';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'active', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
-  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890' }, email: { value: CP.email }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', ...o }) as RunView;
+  ({ id: 'run-1', status: 'draft', counterparty: { id: 'cpA', name: 'A상사', bizNo: '1234567890' }, email: { value: CP.email }, amount: 1_000_000, supply: 1_000_000, tax: 100_000, vat: 'separate', vatGuessed: true, item: '컨설팅', itemGuessed: true, writeDate: '2026-11-12', steps: [], ...o }) as RunView;
 
 describe('issuedRows: 원장 이력 → 발급 행', () => {
   it('세금계산서 발급(hometax.invoice.issue)이고 승인번호 있는 실행만(민원증명 제외), 날짜는 끝난 시각의 KST, 합계는 공급가+세액, 승인번호·문서함 PDF·메일 상태를 싣는다', () => {
@@ -124,7 +124,7 @@ describe('agentPorts 상황판', () => {
       run({ id: 'run-2', status: 'waiting' }),
       run({ id: 'run-3', status: 'waiting', approvedPending: true }),
       run({ id: 'run-4', status: 'attention' }),
-      { ...run({ id: 'run-5', status: 'preparing' }), doc: 'cert', cert } as RunView,
+      { ...run({ id: 'run-5', status: 'preparing', stepAt: Date.parse('2026-11-12T02:57:30Z'), steps: [{ label: '홈택스 로그인', state: 'now' }, { label: '발급', state: 'todo' }] }), doc: 'cert', cert } as RunView,
       run({ id: 'run-6', status: 'issuing', inDoubt: true }),
       run({ id: 'run-7', status: 'done' }),
       run({ id: 'run-8', status: 'issuing', counterparty: { id: 'gone', name: '지운 곳', bizNo: '1111111111' } }),
@@ -151,12 +151,13 @@ describe('agentPorts 상황판', () => {
     assert.deepEqual(b, {
       payroll: true,
       running: [
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
-        { kind: 'cert', doc: 'H-30', state: 'preparing' },
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
+        { id: 'run-3', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
+        { id: 'run-4', step: null, minutes: 0, attempt: 0, stop: 'ended', kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
+        { id: 'run-5', step: '홈택스 로그인', minutes: 2, attempt: 0, stop: 'now', kind: 'cert', doc: 'H-30', state: 'preparing' },
+        { id: 'run-6', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
       ],
       runningMore: false,
+      background: [],
       inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 },
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
@@ -177,7 +178,7 @@ describe('agentPorts 상황판', () => {
       run({ id: 'run-2', status: 'waiting' }),
       run({ id: 'run-3', status: 'waiting', approvedPending: true }),
       run({ id: 'run-4', status: 'attention' }),
-      { ...run({ id: 'run-5', status: 'preparing' }), doc: 'cert', cert } as RunView,
+      { ...run({ id: 'run-5', status: 'preparing', stepAt: Date.parse('2026-11-12T02:57:30Z'), steps: [{ label: '홈택스 로그인', state: 'now' }, { label: '발급', state: 'todo' }] }), doc: 'cert', cert } as RunView,
       run({ id: 'run-6', status: 'issuing', inDoubt: true }),
       run({ id: 'run-7', status: 'done' }),
       run({ id: 'run-8', status: 'issuing', counterparty: { id: 'gone', name: '지운 곳', bizNo: '1111111111' } }),
@@ -203,12 +204,13 @@ describe('agentPorts 상황판', () => {
     assert.deepEqual(b, {
       payroll: true,
       running: [
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
-        { kind: 'cert', doc: 'H-30', state: 'preparing' },
-        { kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
+        { id: 'run-3', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
+        { id: 'run-4', step: null, minutes: 0, attempt: 0, stop: 'ended', kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
+        { id: 'run-5', step: '홈택스 로그인', minutes: 2, attempt: 0, stop: 'now', kind: 'cert', doc: 'H-30', state: 'preparing' },
+        { id: 'run-6', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
       ],
       runningMore: false,
+      background: [],
       inbox: { invoice: 1, doc: 0, recv: 0, deposit: 0, bank: 0 },
       links: { bank: null, issue: true, phone: true },
       done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],

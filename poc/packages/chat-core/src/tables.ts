@@ -71,6 +71,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'expected_date_set', parameters: obj({ counterparty: { type: 'string' }, date_month_offset: AHEAD_MONTH, date_day: { type: 'string' } }) },
   { name: 'memory_write', parameters: obj({ layer: { type: 'string', enum: MEMORY_LAYERS }, text: { type: 'string' }, due_month_offset: { ...AHEAD_MONTH, type: ['integer', 'null'] }, due_day: NULLABLE_STRING, replaces: NULLABLE_STRING }) },
   { name: 'memory_forget', parameters: obj({ note: { type: 'string' } }) },
+  { name: 'task_stop', parameters: obj({ task: { type: 'string' } }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -159,7 +160,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없고, 기억과 설정, 문서함은 PC 장부에 있다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget'] as const;
+export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */

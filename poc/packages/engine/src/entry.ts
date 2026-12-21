@@ -25,7 +25,7 @@ import { REGISTRY_TRUST_PIN } from './registry-pin.ts';
 import { rateTableSink } from './registry-sinks.ts';
 import { runPermit } from './core/permit.ts';
 import { egressRegistryFetch, GOV24_CERT_IDS, PRODUCT_CERT_IDS, PRODUCT_PACKAGE_IDS, PRODUCT_PACKAGES, RegistrySync, settingsRegistryStore } from './registry-sync.ts';
-import { installedIrSource, REHEARSAL_PACKAGES_DIR, rehearsalIrSource } from './package-source.ts';
+import { devIrSource, installedIrSource, REHEARSAL_PACKAGES_DIR, rehearsalIrSource, type InstalledIrSourceOptions } from './package-source.ts';
 import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
 import { VaultReportPort } from './driver/report.ts';
@@ -168,6 +168,8 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   bankKey.fill(0);
   intent = new IntentResolver(db, { model: gatewayIntentModel(egress) });
   chatAgent = new ChatAgent(db, { model: gatewayChatAgentModel(egress), closeOnCards: true });
+  const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
+  const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages }) : installedIrSource(registry!, o));
   const portal = msg.portal.kind === 'fixture' ? fixturePortal(msg.portal.origin) : HOMETAX_PORTAL;
   if (gatePort) {
     const gate: PortLike = wrapPort(gatePort, 'electron');
@@ -184,20 +186,20 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
     const packagePortals = ir ? [GOV24_PORTAL] : [];
     runs = new RunService({
       db, data, ledgerKey, portal, packagePortals, engine: ir ? 'ir' : 'h01',
-      ...(ir && registry ? { irSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.h01, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
+      ...(ir && registry ? { irSource: irSource({ id: PRODUCT_PACKAGES.h01, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? {
         certSource: (id: string) => PRODUCT_CERT_IDS.includes(id)
-          ? installedIrSource(registry!, { id, ...(GOV24_CERT_IDS.includes(id) ? { portal: GOV24_PORTAL, simpleAuth: vaultSimpleAuth(secret) } : { portal }), pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })()
+          ? irSource({ id, ...(GOV24_CERT_IDS.includes(id) ? { portal: GOV24_PORTAL, simpleAuth: vaultSimpleAuth(secret) } : { portal }), pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })()
           : { ok: false as const, code: 'cert.unknown_doc' },
       } : {}),
-      ...(ir && registry ? { bulkSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.bulk, portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
+      ...(ir && registry ? { bulkSource: irSource({ id: PRODUCT_PACKAGES.bulk, portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? { bulkRehearsalSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.bulk, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       rehearsalSnapDir: path.join(paths.root, 'rehearsal-snaps'),
-      ...(ir && registry ? { reportSource: installedIrSource(registry, { id: PRODUCT_PACKAGES.report, portal, secret, report: new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
+      ...(ir && registry ? { reportSource: irSource({ id: PRODUCT_PACKAGES.report, portal, secret, report: new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       reportSink: hometaxReportSink({ bank: bank!, profileId: () => data!.profiles.byKind('business')?.id ?? null, triggerOf: (id) => reportTriggers.get(id) ?? null }),
       ...(ir && registry ? { rehearsalIrSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? {
-        amendSource: () => installedIrSource(registry!, { id: PRODUCT_PACKAGES.h06, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
+        amendSource: () => irSource({ id: PRODUCT_PACKAGES.h06, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
         amendRehearsalSource: () => rehearsalIrSource(registry!, { id: PRODUCT_PACKAGES.h06, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
       } : {}),
       ...(ir && registry ? {

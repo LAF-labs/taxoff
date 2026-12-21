@@ -75,6 +75,8 @@ export interface Doc {
   source: '앱이 발급' | '직접 발급' | '직접 추가';
   noFile?: boolean;
   deleted?: boolean;
+  /** 보관한 원본의 확장자(pdf, jpg, hwp …). */
+  ext?: string;
   purpose?: string;
   runId?: string;
   vault?: {
@@ -399,6 +401,8 @@ export interface RunViewBase {
   sent?: SentTo[];
   inDoubt?: boolean;
   verifyAttempt?: number;
+  /** 지금 단계(steps의 now)가 시작된 시각(ms) */
+  stepAt?: number;
   regate?: { reason: 'paused' | 'date_changed' | 'value_changed'; note: string };
   handoff?: { phase: string; afterGate: boolean; kind?: 'login' | 'sign' | 'other'; code?: string } | null;
   attest?: { state: 'ready' | 'sent' | 'refused'; note: string } | null;
