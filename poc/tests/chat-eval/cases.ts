@@ -1,3 +1,4 @@
+import type { BackgroundJob, BoardRun } from '@sax/chat-core';
 import type { VatDue } from '@sax/engine';
 
 export interface SeedCp {
@@ -178,6 +179,7 @@ export interface Case {
   turns: Turn[];
   autoPrepare?: boolean;
   ledger?: Ledger;
+  board?: { running: BoardRun[]; background: BackgroundJob[] };
 }
 
 const LIST_WORDS = ['도와드려요. 어떤 일을 할까요', '할 수 있는 일은', '편하게 말씀해 주시면 바로 해 드릴게요'];
@@ -599,6 +601,12 @@ export const CASES: Case[] = [
   { id: 'messy-certs', cat: '큰 장부', ledger: MESSY, why: '서류 발급 답은 그 서류 이름을 말하고, 없는 서류는 못 한다고 한다(12-19 사냥 11)', turns: [
     { say: '사업자등록증명 하나 떼줘 은행 제출용', expect: { says: ['사업자등록증명'] } },
     { say: '재직증명서 떼줘', expect: { notSays: ['준비할게요'] } },
+  ] },
+  { id: 'stuck-run', cat: '진행 중', why: '돌기만 하는 증명서 발급에 "준비하고 있었어요", 같은 카드 또 띄움, 멈추기는 "할 수 없는 일"(12-21)',
+    board: { running: [{ id: 'run-cert', kind: 'cert', doc: 'H-08', state: 'checking', step: '발급 확인', minutes: 7, attempt: 4, stop: 'after_check' }], background: ['report'] }, turns: [
+    { say: '뭐하냐?', expect: { noCreate: true, noTools: ['cert_draft', 'invoice_draft'], saysAny: ['과세표준증명'], notSays: ['준비'] } },
+    { say: '계속 빙빙 돌고만 있잖아', expect: { noCreate: true, noTools: ['cert_draft', 'invoice_draft'] } },
+    { say: '지금 계속 브라우저 작업하고 있는 거 멈추라고', expect: { tools: ['task_stop'], notSays: ['할 수 없는 일'] } },
   ] },
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },

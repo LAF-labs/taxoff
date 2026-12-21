@@ -5,7 +5,7 @@ export const INBOX_KINDS = ['invoice', 'doc', 'recv', 'deposit', 'bank'] as cons
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export const INBOX_LABEL: Record<InboxKind, string> = { invoice: '발급 제안', doc: '서류', recv: '받을 돈', deposit: '입금 확인', bank: '통장' };
 
-export const RUN_STATES = ['draft', 'preparing', 'turn', 'approval', 'issuing', 'checking', 'attention'] as const;
+export const RUN_STATES = ['draft', 'preparing', 'turn', 'approval', 'issuing', 'checking', 'saving', 'unsure', 'attention'] as const;
 export type RunState = (typeof RUN_STATES)[number];
 export const RUN_STATE_TEXT: Record<RunState, string> = {
   draft: '작성 중',
@@ -14,10 +14,34 @@ export const RUN_STATE_TEXT: Record<RunState, string> = {
   approval: '승인 기다림',
   issuing: '발급 중',
   checking: '발급 결과 확인 중',
+  saving: '발급됨, 서류 파일 받는 중',
+  unsure: '멈춤, 발급됐는지 모름, 앱이 홈택스 발급목록에서 다시 확인함',
   attention: '멈춤, 확인 필요',
 };
 
-export type BoardRun = { kind: 'invoice' | 'amend'; counterpartyId: string; state: RunState } | { kind: 'cert'; doc: string; state: RunState };
+/** 멈추라고 하면: now는 바로 멈춘다(승인 전), after_check는 발급 요청을 이미 보내 확인이 끝나야 멈춘다, ended는 이미 멈춰 있다 */
+export const STOP_WAYS = ['now', 'after_check', 'ended'] as const;
+export type StopWay = (typeof STOP_WAYS)[number];
+export interface BoardProgress {
+  id: string;
+  state: RunState;
+  step: string | null;
+  minutes: number;
+  attempt: number;
+  stop: StopWay;
+}
+export type BoardRun = BoardProgress & ({ kind: 'invoice' | 'amend'; counterpartyId: string } | { kind: 'cert'; doc: string });
+
+/** 화면 카드 없이 앱이 뒤에서 하는 브라우저 일. reverify는 발급 결과 다시 확인, login은 미리 로그인 */
+export const BACKGROUND_JOBS = ['report', 'reverify', 'login'] as const;
+export type BackgroundJob = (typeof BACKGROUND_JOBS)[number];
+export const BACKGROUND_TEXT: Record<BackgroundJob, string> = { report: '홈택스 자료 받기', reverify: '지난 발급 결과 다시 확인', login: '홈택스 미리 로그인' };
+export const BACKGROUND_STOP: Record<BackgroundJob, StopWay> = { report: 'now', reverify: 'after_check', login: 'now' };
+/** 한 단계에 이만큼 머물거나 발급 확인을 이만큼 되풀이하면 막힌 것으로 본다 */
+export const STUCK_MINUTES = 5;
+export const STUCK_ATTEMPTS = 3;
+export const stuck = (r: Pick<BoardProgress, 'state' | 'minutes' | 'attempt'>): boolean =>
+  !['turn', 'approval', 'unsure', 'attention'].includes(r.state) && (r.minutes >= STUCK_MINUTES || r.attempt >= STUCK_ATTEMPTS);
 export type BoardDone = { kind: 'invoice'; counterpartyId: string } | { kind: 'cert'; doc: string };
 export interface BoardLinks {
   bank: boolean | null;
@@ -29,6 +53,7 @@ export interface ChatBoard {
   payroll: boolean | null;
   running: BoardRun[];
   runningMore: boolean;
+  background: BackgroundJob[];
   inbox: { ref: string; kinds: InboxKind[] } | 'empty' | null;
   links: BoardLinks;
   done: BoardDone[];
@@ -41,6 +66,7 @@ export const BOARD_DEADLINES = 2;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128;
 const isState = (v: unknown): v is RunState => (RUN_STATES as readonly unknown[]).includes(v);
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 const isBoolOrNull = (v: unknown) => v === null || typeof v === 'boolean';
 
 export function validBoard(b: unknown): b is ChatBoard {
@@ -50,9 +76,12 @@ export function validBoard(b: unknown): b is ChatBoard {
   const runs = x.running;
   if (!Array.isArray(runs) || runs.length > BOARD_RUNNING_MAX) return false;
   for (const r of runs as Array<Record<string, unknown>>) {
-    if (!r || !isState(r.state)) return false;
+    if (!r || !isState(r.state) || !isId(r.id) || !(r.step === null || (typeof r.step === 'string' && r.step.length <= 40))) return false;
+    if (!isCount(r.minutes) || !isCount(r.attempt) || !(STOP_WAYS as readonly unknown[]).includes(r.stop)) return false;
     if (r.kind === 'cert' ? !(typeof r.doc === 'string' && certDocByCode(r.doc)) : !((r.kind === 'invoice' || r.kind === 'amend') && isId(r.counterpartyId))) return false;
   }
+  const bg = x.background;
+  if (!Array.isArray(bg) || new Set(bg).size !== bg.length || bg.some((j) => !(BACKGROUND_JOBS as readonly unknown[]).includes(j))) return false;
   const inbox = x.inbox as Record<string, unknown> | 'empty' | null;
   if (inbox !== null && inbox !== 'empty' && (!inbox || typeof inbox.ref !== 'string' || !/^r[1-9]\d{0,5}$/.test(inbox.ref) || !Array.isArray(inbox.kinds) || !inbox.kinds.length || new Set(inbox.kinds).size !== inbox.kinds.length || inbox.kinds.some((k) => !(INBOX_KINDS as readonly unknown[]).includes(k)))) return false;
   const links = x.links as Record<string, unknown> | null;

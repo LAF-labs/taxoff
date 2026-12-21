@@ -1414,7 +1414,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const i = PHASES.indexOf(phase);
     const label = STEP_LABELS[r.doc][i];
     const stepNote = noteText ?? (state === 'now' ? (STEP_NOW[r.doc][i] ?? undefined) : undefined);
-    if (label !== undefined) r.steps[i] = { label: portalText(r, label), state, note: stepNote && portalText(r, stepNote) };
+    if (label === undefined) return;
+    if (state === 'now' && r.steps[i]?.state !== 'now') r.stepAt = this.clock();
+    r.steps[i] = { label: portalText(r, label), state, note: stepNote && portalText(r, stepNote) };
   }
 
   private onEngine(e: EngineEvent): void {

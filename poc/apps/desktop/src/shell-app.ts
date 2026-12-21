@@ -1652,6 +1652,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       pushBoard();
       return rows;
     },
+    background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],
+    stopBackground: async (job) => {
+      if (job === 'report') await reportSync?.stop();
+      else if (job === 'login') await stopWarm();
+    },
     boardFacts: async () => {
       const today = kstToday(Date.now());
       const count = (kind: BoardItem['kind']) => boardShown.filter((x) => x.kind === kind).length;
