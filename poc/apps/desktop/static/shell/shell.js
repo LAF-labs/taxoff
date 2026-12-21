@@ -1,12 +1,12 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { cpAddCard, emailCard, fileCard } from './shell-chat-cards.js';
+import { cpAddCard, depositCard, emailCard, fileCard } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
 import { BIZ_EDIT_ERR, bizEditStart, bizProfileCard } from './shell-biz.js';
 import { createBilling } from './shell-billing.js';
 import { createDevices } from './shell-devices.js';
-import { createBankScreen, owedByCp } from './shell-bank.js';
+import { BANK_ERR, createBankScreen, owedByCp } from './shell-bank.js';
 import { createBankChat } from './shell-bank-chat.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
@@ -1492,10 +1492,11 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email');
+  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit');
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, chatCards.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
   for (const x of chatCards) {
     if (x.type === 'cp_add') box.append(cpAddCard(x, { call, toast, errOf: (e) => human(e, CP_ERR), onAdded: (res) => void (state.cps = res.counterparties) }));
+    else if (x.type === 'deposit') box.append(depositCard(x, { call, toast, errOf: (e) => human(e, BANK_ERR) }));
     else if (x.type === 'email') box.append(emailCard(x, { call, toast, errOf: (e) => human(e, x.target === 'cp' ? CP_ERR : BIZ_EDIT_ERR), onSaved: (res) => (x.target === 'cp' ? void (state.cps = res.counterparties) : savedProfile(res)) }));
     else box.append(fileCard(x, { call, toast, errOf: docErr, onDeleted: () => void loadDocs() }));
   }

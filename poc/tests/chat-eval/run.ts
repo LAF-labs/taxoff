@@ -295,6 +295,12 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
       setting: async () => undefined,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
+      depositMatch: async (counterpartyId) => {
+        const r = L.receivables.find((x) => env.cpIds.get(x.cp) === counterpartyId);
+        if (!r) return 'none';
+        const id = `rv-${r.cp}`;
+        return { receivableId: id, writtenOn: r.date, total: r.total, remaining: r.total, deposits: [{ txnId: 'tx-1', day: today(), payer: r.cp, account: '우리 8842', amount: r.total, accept: { ids: [id], closeFee: false }, full: true }] };
+      },
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
         return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], redo: redo.map((x, i) => ({ id: `redo-${i}`, kind: 'invoice' as const, counterpartyId: env.cpIds.get(x.cp)! })), inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX, tabs: c.board?.tabs ?? { front: null, behind: [] } };
@@ -431,7 +437,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
-    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);

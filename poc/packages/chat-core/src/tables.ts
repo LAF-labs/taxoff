@@ -46,7 +46,7 @@ export type SettingValue = (typeof SETTING_VALUES)[number];
 /** open_site가 [브라우저]에 여는 곳. search는 query 칸을 네이버에서 찾는다 */
 export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
 export type OpenSite = (typeof OPEN_SITES)[number];
-export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add', 'email', 'my_email'] as const;
+export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add', 'email', 'my_email', 'deposit_match'] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 /** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;

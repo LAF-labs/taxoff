@@ -1,7 +1,7 @@
 import { checkFields, emailInput, field, keys } from './fields.js';
-import { btn, dayText, fmtBiz, h, icon } from './shell-views.js';
+import { btn, dayText, fmtBiz, h, icon, won } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', cancel: '취소했어요' };
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
 const CP_NEXT = '세금계산서 받을 이메일도 알려 주시면 넣어 둘게요.';
 
@@ -119,5 +119,51 @@ export function emailCard(p, { call, toast, errOf, onSaved }) {
       input.focus();
       input.select();
     });
+  return c.card;
+}
+
+/** 입금 맞추기: 받을 돈 한 건에 들어온 입금 하나나 현금을 고른다. 앱이 맞을 법하다고 본 입금만 미리 골라 둔다 */
+export function depositCard(p, { call, toast, errOf }) {
+  const billed = `${dayText(p.writtenOn)} 발급, ${won(p.total)}${p.remaining < p.total ? `, 남은 돈 ${won(p.remaining)}` : ''}`;
+  const c = chatCard('deposit', { iconName: 'coin', title: `${p.name} 받을 돈`, sub: billed });
+  const cash = { txnId: 'cash' };
+  let pick = p.deposits[0]?.accept ? p.deposits[0].txnId : null;
+  const yes = btn('맞추기', null, 'sx-btn-primary', { 'data-act': 'deposit-yes' });
+  const rows = [...p.deposits, cash].map((d) => {
+    const dot = h('span', { class: 'sx-cc-dot' });
+    const row = h(
+      'button',
+      { type: 'button', class: 'sx-cc-pick', role: 'radio', 'data-deposit': d.txnId },
+      dot,
+      d === cash ? h('span', { class: 'sx-cc-pt' }, h('span', {}, '현금으로 받았어요')) : h('span', { class: 'sx-cc-pt' }, h('span', {}, `${dayText(d.day)} ${d.payer ?? '이름 없음'}`), d.account ? h('span', { class: 'sx-cc-p2' }, d.account) : null),
+      d === cash ? null : h('span', { class: 'sx-cc-amt' }, won(d.amount)),
+    );
+    row.addEventListener('click', () => ((pick = d.txnId), paint()));
+    return { row, dot, id: d.txnId };
+  });
+  function paint() {
+    for (const r of rows) {
+      r.row.setAttribute('aria-checked', String(r.id === pick));
+      r.dot.replaceChildren(r.id === pick ? icon('check') : '');
+    }
+    yes.disabled = pick === null;
+  }
+  yes.onclick = c.run(
+    async () => {
+      if (pick === cash.txnId) {
+        await call('bank.markReceived', { receivableId: p.receivableId, method: 'cash' });
+        return c.done('received', undefined, `현금, ${won(p.remaining)}`);
+      }
+      const d = p.deposits.find((x) => x.txnId === pick);
+      if (d.accept) await call('bank.accept', { txnId: d.txnId, ids: d.accept.ids.join(','), closeFee: d.accept.closeFee });
+      else await call('bank.attach', { txnId: d.txnId, receivableId: p.receivableId });
+      c.done(d.full ? 'received' : 'part', undefined, `${dayText(d.day)} 입금, ${won(d.amount)}`);
+    },
+    toast,
+    errOf,
+  );
+  const no = btn('취소', () => c.done('cancel'), 'sx-btn-quiet', { 'data-act': 'deposit-no' });
+  c.card.replaceChildren(c.head(), h('div', { class: 'sx-cc-picks', role: 'radiogroup', 'aria-label': `${p.name} 받을 돈` }, ...rows.map((r) => r.row)), c.actions(yes, no));
+  paint();
   return c.card;
 }

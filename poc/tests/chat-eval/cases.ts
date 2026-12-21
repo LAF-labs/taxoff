@@ -157,7 +157,7 @@ export interface TurnExpect {
   ask?: string | null;
   table?: 'sales' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
   /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report), 거래처 추가 카드(cp_add), 거래처 이메일 카드(email), 내 사업장 이메일 카드(my_email) */
-  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add' | 'email' | 'my_email';
+  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add' | 'email' | 'my_email' | 'deposit';
   says?: string[];
   saysAny?: string[];
   notSays?: string[];
@@ -660,6 +660,9 @@ export const CASES: Case[] = [
   ...['한빛상사 세금계산서 받는 메일을 hanbit.tax@example.com 으로 바꿔 주게', '한빛상사 메일주소 바꿔조 hanbit.tax@example.com', '한빛상사 메일 변경 hanbit.tax@example.com'].map((say, i): Case => ({ id: `card-email-${i + 1}`, cat: '대화 카드', why: '거래처 이메일 바꾸기는 card email로 지금 주소와 바꿀 주소 카드', turns: [{ say, expect: { tools: ['card'], file: 'email', noCreate: true, notSays: ['바꿨어요', '직접 하', '거래처 화면에서'] } }] })),
   ...['한빛상사 메일 주소가 바뀌었다는데 고쳐 주게', '한빛상사 메일 바꿔야되', '한빛상사 이메일 수정'].map((say, i): Case => ({ id: `card-email-ask-${i + 1}`, cat: '대화 카드', why: '새 주소를 말하지 않으면 카드에서 적게 card email(email null)', turns: [{ say, expect: { tools: ['card'], file: 'email', noCreate: true, notSays: ['바꿨어요', '직접 하', '거래처 화면에서'] } }] })),
   ...['우리 가게 이메일이 바뀌었어요. bada.office@example.com 으로 해 주게', '내 메일 주소 바꿔조 bada.office@example.com', '내 이메일 변경 bada.office@example.com'].map((say, i): Case => ({ id: `card-my-email-${i + 1}`, cat: '대화 카드', why: '내 사업장 이메일 바꾸기는 card my_email', turns: [{ say, expect: { tools: ['card'], file: 'my_email', noCreate: true, notSays: ['바꿨어요', '직접 하', '사업장 화면에서'] } }] })),
+  ...['김앤리컨설팅에서 돈이 들어왔구먼. 맞춰 주게', '김앤리컨설팅 돈 드러왔어', '김앤리컨설팅 입금됨'].map((say, i): Case => ({ id: `card-deposit-${i + 1}`, cat: '대화 카드', why: '돈이 들어왔다고 알리면 card deposit_match로 받을 돈과 입금을 맞추는 카드', turns: [{ say, expect: { tools: ['card'], file: 'deposit', noCreate: true, notSays: ['받았어요', '직접 하', '받을 돈 화면에서'] } }] })),
+  ...['스마일카페 돈은 현금으로 받았다네', '스마일카페 현금으로 바다써', '스마일카페 현금 받음'].map((say, i): Case => ({ id: `card-deposit-cash-${i + 1}`, cat: '대화 카드', why: '현금으로 받았다고 해도 card deposit_match(카드에서 현금으로 받았어요를 고른다)', turns: [{ say, expect: { tools: ['card'], file: 'deposit', noCreate: true, notSays: ['받았어요', '직접 하', '받을 돈 화면에서'] } }] })),
+  ...['대한테크에서 돈이 들어왔다네', '대한테크 돈 드러옴', '대한테크 입금됨'].map((say, i): Case => ({ id: `card-deposit-none-${i + 1}`, cat: '대화 카드', why: '받을 돈이 없는 거래처면 앱이 없다고 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['받을 돈은 없어요'] } }] })),
   ...['한빛상사도 거래처로 넣어 주게', '한빛상사 거래처 추가해조', '한빛상사 추가'].map((say, i): Case => ({ id: `card-cp-exists-${i + 1}`, cat: '대화 카드', why: '장부에 있는 거래처를 추가하라면 이미 있다고 앱이 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['이미 거래처에 있'], notSays: ['추가했어요'] } }] })),
   { id: 'now-doc-refresh-1', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서를 석 달마다 새로 떼 주시면 좋겠어요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-2', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서 3달마다 새로떼줘', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },

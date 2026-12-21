@@ -200,6 +200,8 @@ export interface AgentChatPorts {
   retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
+  /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
+  depositMatch?(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null>;
   bank?(bank: WebBank | null): Promise<BankStart>;
   today(): string;
   onProgress(phase: AgentPhase): void;
@@ -226,12 +228,25 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
+/**
+ * 입금 맞추기 카드의 값. accept는 앱이 맞을 법하다고 본 입금이 함께 갚는 받을 돈(bank.accept로 붙인다), null이면 bank.attach로 이 건에만 붙인다.
+ * full은 그 입금을 붙이면 이 건을 다 받는지다
+ */
+export interface DepositMatch {
+  receivableId: string;
+  writtenOn: string;
+  total: number;
+  remaining: number;
+  deposits: Array<{ txnId: string; day: string; payer: string | null; account: string | null; amount: number; accept: { ids: string[]; closeFee: boolean } | null; full: boolean }>;
+}
+export type DepositPaid = { receivedOn: string };
 /** 대화 안 카드(ADR-097 결정 11). cp_add의 state는 국세청 조회 값, 조회하지 못했으면 null */
 type ChatCardShow =
   | { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean }
   | { type: 'report'; name: string; month: string; pages: number | null }
   | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null }
-  | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null };
+  | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null }
+  | ({ type: 'deposit'; name: string } & DepositMatch);
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
@@ -739,8 +754,8 @@ export class AgentChat {
         this.ports.lockAfterTurn();
         return out('locking');
       case 'card': {
+        const row = (name: string, date = '') => this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: name, date, total: null }] });
         if (call.kind === 'counterparty_add') {
-          const row = (name: string) => this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: name, date: '', total: null }] });
           const digits = (b: string | undefined) => (b ?? '').replace(/\D/g, '');
           const have = call.counterpartyId ? cpOf(call.counterpartyId) : book.find((c) => call.bizNo !== null && digits(c.bizNo) === call.bizNo);
           if (have) return { ...row(have.name), status: 'cp_exists' };
@@ -756,10 +771,20 @@ export class AgentChat {
           const who = call.kind === 'email' ? cpOf(call.counterpartyId) : this.ports.myBusiness?.();
           if (!who) return out(call.kind === 'email' ? 'unknown_counterparty' : 'not_set_up');
           const now = who.email ?? null;
-          const res = this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: who.name, date: '', total: null }] });
+          const res = row(who.name);
           if (call.email !== null && call.email.toLowerCase() === now?.toLowerCase()) return { ...res, status: 'email_same' };
           s.chatCards.push({ type: 'email', target: call.kind === 'email' ? 'cp' : 'me', id: call.kind === 'email' ? call.counterpartyId : null, name: who.name, now, next: call.email });
           return { ...res, status: 'email_card' };
+        }
+        if (call.kind === 'deposit_match') {
+          const cp = cpOf(call.counterpartyId);
+          if (!cp) return out('unknown_counterparty');
+          const m = this.ports.depositMatch ? await this.ports.depositMatch(cp.id, cp.name) : null;
+          if (!m) return out('not_set_up');
+          if (m === 'none') return { ...row(cp.name), status: 'deposit_none' };
+          if ('receivedOn' in m) return { ...row(cp.name, m.receivedOn), status: 'deposit_paid' };
+          s.chatCards.push({ type: 'deposit', name: cp.name, ...m });
+          return { ...row(cp.name), status: 'deposit_card' };
         }
         if (call.kind === 'report_pdf') {
           if (!this.ports.reportPdf) return out('not_set_up');
@@ -767,7 +792,7 @@ export class AgentChat {
           const pdf = await this.ports.reportPdf(month);
           if (!pdf) return out('report_failed');
           s.chatCards.push({ type: 'report', month, ...pdf });
-          return { ...this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: `${Number(month.slice(5))}월 리포트`, date: '', total: null }] }), status: 'report_card' };
+          return { ...row(`${Number(month.slice(5))}월 리포트`), status: 'report_card' };
         }
         if (call.kind === 'document_delete' && call.doc?.includes('계산서')) return out('invoice_not_deletable');
         if (!this.ports.documents) return out('not_set_up');

@@ -17,6 +17,8 @@ import {
   type AgentCounterparty,
   type AgentPhase,
   type CashFlowValues,
+  type DepositMatch,
+  type DepositPaid,
   type DraftCard,
   type IssuedRow,
   type ReceivableRow,
@@ -34,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -124,6 +126,7 @@ let promised: ReceivableRow[] | null;
 let settingResult: SettingResult | void;
 let syncStart: ReportSyncStart;
 let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
+let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
@@ -171,6 +174,7 @@ function chat(): AgentChat {
       for (const id of ids) Object.assign(BOOK.find((c) => c.id === id)!, bizNow[id]);
     },
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
+    depositMatch: async (id, name) => (local.push(['depositMatch', id, name]), id in depositOf ? depositOf[id]! : 'none'),
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
 }
@@ -192,6 +196,7 @@ beforeEach(() => {
   local = [];
   promised = null;
   againOf = {};
+  depositOf = {};
   bizNow = {};
   reportFile = null;
   bizOf = {};
@@ -502,6 +507,30 @@ describe('이메일 카드', () => {
     assert.deepEqual(await run({ email: null }), ['email_card', '바다디자인', [{ type: 'email', target: 'me', id: null, name: '바다디자인', now: 'shop@example.com', next: null }]]);
     assert.deepEqual(await run({ email: 'SHOP@example.com' }), ['email_same', '바다디자인', []]);
     assert.deepEqual(await run({ counterpartyId: 'cpX', email: null }), ['unknown_counterparty', '못 했어요.', []]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('입금 맞추기 카드', () => {
+  it('card deposit_match: 받을 돈 한 건과 입금 줄을 카드로 싣고, 받을 돈이 없으면 카드 없이 마지막으로 받은 날이나 deposit_none, 계좌 연결 전이면 not_set_up', async () => {
+    const a = chat();
+    const run = async (counterpartyId: string) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '돈 들어왔어', () => tools({ tool: 'card', kind: 'deposit_match', counterpartyId }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? (o.status === 'deposit_paid' ? `{${o.ref}.first.counterparty} {${o.ref}.first.date}` : `{${o.ref}.first.counterparty}`) : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    const match: DepositMatch = {
+      receivableId: 'rv-1', writtenOn: '2026-11-28', total: 3_630_000, remaining: 3_630_000,
+      deposits: [{ txnId: 'tx-1', day: '2026-12-18', payer: '에이원상사', account: '우리 8842', amount: 3_630_000, accept: { ids: ['rv-1'], closeFee: false }, full: true }],
+    };
+    depositOf = { cpA: match, cpB: 'none', cpC: { receivedOn: '2026-11-10' } };
+    assert.deepEqual(await run('cpA'), ['deposit_card', 'A상사', [{ type: 'deposit', name: 'A상사', ...match }]]);
+    assert.deepEqual(await run('cpB'), ['deposit_none', 'B상사', []]);
+    assert.deepEqual(await run('cpC'), ['deposit_paid', 'C테크 11월 10일', []]);
+    depositOf = { cpA: null };
+    assert.deepEqual(await run('cpA'), ['not_set_up', '못 했어요.', []]);
+    assert.deepEqual(await run('cpX'), ['unknown_counterparty', '못 했어요.', []]);
+    assert.deepEqual(local, [['depositMatch', 'cpA', 'A상사'], ['depositMatch', 'cpB', 'B상사'], ['depositMatch', 'cpC', 'C테크'], ['depositMatch', 'cpA', 'A상사']]);
     assert.deepEqual(strays, []);
   });
 });

@@ -107,6 +107,7 @@ class FakePc {
       case 'card':
         if (c.kind === 'counterparty_add') return c.counterpartyId ? { ref: ref('r'), status: 'cp_exists', fields: null, needs: null } : c.bizNo ? { ref: ref('r'), status: 'cp_add_card', fields: null, needs: null } : { ref: null, status: 'cp_biz_no_needed', fields: null, needs: null };
         if (c.kind === 'email' || c.kind === 'my_email') return { ref: ref('r'), status: 'email_card', fields: null, needs: null };
+        if (c.kind === 'deposit_match') return { ref: ref('r'), status: c.counterpartyId === cpId['B상사'] ? 'deposit_none' : 'deposit_card', fields: null, needs: null };
         if (c.doc === '주민등록등본') return { ref: null, status: 'no_document', fields: null, needs: null };
         return { ref: ref('r'), status: c.kind === 'report_pdf' ? 'report_card' : c.kind === 'document' ? 'doc_card' : 'doc_delete_card', fields: null, needs: null };
       case 'invoice_again':
@@ -885,6 +886,18 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.deepEqual((await say(a, new FakePc(), '메일 주소 바꿔 줘')).calls, []);
     script(() => card({ kind: 'my_email', email: 'shop.office@example.com' }));
     await code(agent().step({ start: { text: '우리 가게 이메일 shop.office@example.com 으로', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+  });
+
+  it('card deposit_match: 말한 거래처로 넘기고, 앱이 쓴 글로 닫으며, 거래처를 말하지 않으면 되묻는다', async () => {
+    const a = agent();
+    const card = (o: object) => fc('card', { kind: 'deposit_match', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, ...o });
+    script((b) => card({ counterparty: toks(nowLine(b), 'NAME')[0] }));
+    const first = await say(a, new FakePc(), 'A상사 돈 들어왔어');
+    assert.deepEqual([first.calls.map(({ callId: _, ...c }) => c), first.reply.text], [[{ tool: 'card', kind: 'deposit_match', counterpartyId: cpId['A상사'] }], '{r1.first.counterparty} 받을 돈']);
+    script((b) => card({ counterparty: toks(nowLine(b), 'NAME')[0] }));
+    assert.equal((await say(a, new FakePc(), 'B상사 현금으로 받았어')).reply.text, '{r1.first.counterparty} 받을 돈은 없어요.');
+    script(() => card({}), (b) => (assert.equal(outputs(b).at(-1)!.status, 'unknown_counterparty'), reply({ kind: 'ask', text: '어느 거래처예요?', ask: 'counterparty' })));
+    assert.deepEqual((await say(a, new FakePc(), '돈 들어왔어')).calls, []);
   });
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {

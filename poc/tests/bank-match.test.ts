@@ -574,6 +574,41 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     assert.ok(early.length && early.length < before.length);
     assert.deepEqual(before.map((v) => after.get(v.id)), before.map((v) => (v.writtenOn < '2026-11-21' ? 'unknown' : 'unpaid')));
   });
+
+  it('대화 입금 맞추기 카드: 입금 들어온 건과 그 입금을 먼저, 그다음 가장 오래된 건. 카드 값 그대로 붙이면 다 받거나 일부 받고, 현금으로 닫으면 마지막으로 받은 날', async () => {
+    const host = (rpc: (m: string, p?: Record<string, unknown>) => Promise<unknown>) =>
+      new BankHost({ rpc, profileId: async () => pid, pick: async () => null, readSheet: async () => { throw new Error('unused'); }, log: () => {} });
+    const bank = host((m, p) => svc.handle(m, { profileId: pid, ...p }));
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '농협', number: '301-0123-4567-81' })).id;
+    const inv = (i: number, writtenOn: string, total: number) => ({ approvalNo: approval(400 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(97), buyerName: '사과농원', total, tax: Math.round(total / 11), receipt: '청구' });
+    await call('bank.importInvoices', { rows: [inv(1, '2026-12-01', 1_100_000), inv(2, '2026-12-02', 550_000)] });
+    const t = (day: string, amount: number, payer: string) => ({ occurredAt: `${day} 14:00`, day, direction: 'in', amount, balance: null, payer, memo: '타행이체' });
+    await call('bank.importTxns', { accountId: acct, period: { from: '2026-12-01', to: '2026-12-07' }, rows: [t('2026-12-04', 1_099_500, '사과농'), t('2026-12-05', 300_000, '박모름')] });
+    const o = await call<Overview>('db.query.bank.overview');
+    const [a, b] = ['2026-12-01', '2026-12-02'].map((d) => o.unpaid.find((v) => v.cpName === '사과농원' && v.writtenOn === d)!);
+    assert.deepEqual([a!.status, b!.status], ['arrived', 'unpaid']);
+    const cp = a!.counterpartyId!;
+    const first = await bank.depositMatch(cp, '사과농원');
+    assert.ok(first && first !== 'none');
+    assert.deepEqual([first.receivableId, first.total, first.remaining], [a!.id, 1_100_000, 1_100_000]);
+    assert.ok(first.deposits.length <= 3);
+    assert.deepEqual(first.deposits[0], { txnId: a!.arrival!.txnId, day: '2026-12-04', payer: '사과농', account: '농협 6781', amount: 1_099_500, accept: { ids: [a!.id], closeFee: true }, full: true });
+    const d0 = first.deposits[0]!;
+    await call('bank.accept', { txnId: d0.txnId, receivableIds: d0.accept!.ids, closeFee: d0.accept!.closeFee });
+    const second = await bank.depositMatch(cp, '사과농원');
+    assert.ok(second && second !== 'none');
+    assert.equal(second.receivableId, b!.id, '다 받은 건은 빠지고 남은 건');
+    const small = second.deposits.find((d) => d.amount === 300_000)!;
+    assert.deepEqual([small.accept, small.full], [null, false]);
+    await call('bank.attach', { txnId: small.txnId, receivableId: b!.id });
+    const third = await bank.depositMatch(cp, '사과농원');
+    assert.ok(third && third !== 'none');
+    assert.deepEqual([third.receivableId, third.total, third.remaining], [b!.id, 550_000, 250_000]);
+    await call('bank.markReceived', { receivableId: b!.id, method: 'cash' });
+    assert.deepEqual(await bank.depositMatch(cp, '사과농원'), { receivedOn: '2026-12-08' });
+    assert.equal(await bank.depositMatch('cp-none', '없는상회'), 'none');
+    assert.equal(await host(async () => ({ accounts: [], unpaid: [], review: [] })).depositMatch(cp, '사과농원'), null);
+  });
 });
 
 describe('낼 돈(11 §2): 매입 건·출금 맞추기·내 쪽 결제 조건', () => {

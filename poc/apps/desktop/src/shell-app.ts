@@ -1781,6 +1781,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       pushBoard();
       return rows;
     },
+    depositMatch: (counterpartyId, name) => bank.depositMatch(counterpartyId, name),
     bank: (said) => bankStart(bankChatDeps(true), said),
     background: () => [...(reportSync?.running ? (['report'] as const) : []), ...(reverifying ? (['reverify'] as const) : []), ...(warm ? (['login'] as const) : [])],
     stopBackground: async (job) => {
