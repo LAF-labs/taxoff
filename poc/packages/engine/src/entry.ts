@@ -149,6 +149,7 @@ function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; rele
   });
 }
 for (const m of CODEF) ALLOWED.add(m);
+for (const m of BANK_WEB) ALLOWED.add(m);
 let codef: CodefLink | null = null;
 
 async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: MessagePortMain | undefined, authPort: MessagePortMain | undefined): Promise<void> {
