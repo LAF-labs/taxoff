@@ -1,12 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import type { EventLog } from '@sax/platform';
 import {
-  isProfileScope, STORABLE_KINDS,
+  isProfileScope, PROFILE_SCOPES, STORABLE_KINDS,
   type ConsentRecord, type KeyTier, type PortalField, type ProfileScope, type StorableKind, type StoredSecretInfo, type VaultLockReason,
 } from '../protocol.ts';
 import { ITEM_MAX_BYTES, open, seal, type KeychainBackend } from './backend.ts';
 import { AccountRefreshStore } from './account.ts';
-import { CodefPasswordStore } from './codef.ts';
 import { LockKeyStore, type UnlockResult } from './lockkey.ts';
 import { SessionLock, type SessionLockOptions } from './session.ts';
 
@@ -24,6 +23,9 @@ const RETIRED_STRICT_ITEM = 'settings/strict';
  * 기동 때 색인에 이 종류가 있으면 칸·KEK·동의 레코드를 지우고 색인에서 뺀다(purgeRetiredCard). 값은 읽지 않는다.
  */
 export const RETIRED_CARD = { kind: 'security_card', slot: 'securitycard', rows: 35 } as const;
+
+/** 뺀 CODEF 계좌 자동조회(2026-12-21)가 인증서마다 남긴 비밀번호 사본과 그 KEK(옛 기기 결박 사본 포함) 항목 이름 */
+const retiredCodefItems = (scope: ProfileScope, certId: string): string[] => [`codef/${scope}/${certId}`, `kek/codef/${scope}/${certId}/lk`, `kek/codef/${scope}/${certId}/device`];
 
 export const slotName = (kind: StorableKind, scope: ProfileScope): string => `${kind === 'cert_password' ? 'cert' : 'portal'}/${scope}`;
 /** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). */
@@ -72,7 +74,6 @@ export class HumanSecretVault implements SlotKeks {
   private indexP: Promise<Map<string, SlotIndex>> | null = null;
   private readonly readyP: Promise<void>;
   readonly account: AccountRefreshStore;
-  readonly codef: CodefPasswordStore;
 
   constructor(opts: HumanVaultOptions) {
     this.b = opts.backend;
@@ -83,7 +84,6 @@ export class HumanSecretVault implements SlotKeks {
     this.lock.onLock = (reason) => this.wipe(reason);
     this.readyP = this.boot();
     this.account = new AccountRefreshStore({ backend: this.b, ready: () => this.readyP, log: this.log });
-    this.codef = new CodefPasswordStore({ backend: this.b, keks: this, ready: () => this.readyP, log: this.log });
   }
 
   /** 잠금 열쇠가 없으면 만들고, 첫 사본만 있으면 그것으로 연다. 사본이 있으면 잠긴 채로 둔다. */
@@ -345,6 +345,13 @@ export class HumanSecretVault implements SlotKeks {
     }
     this.keks.set(slot, kek);
     return { kek };
+  }
+
+  /** CODEF를 쓴 PC에서 엔진이 한 번 부른다. 값은 읽지 않고 지운다. 지운 항목 수 */
+  async retireCodef(certIds: readonly string[]): Promise<number> {
+    let removed = 0;
+    for (const certId of certIds) for (const scope of PROFILE_SCOPES) for (const name of retiredCodefItems(scope, certId)) if (await this.b.items.delete(name)) removed++;
+    return removed;
   }
 
   async has(kind: StorableKind, scope: ProfileScope): Promise<boolean> {

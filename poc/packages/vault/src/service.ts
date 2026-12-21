@@ -11,13 +11,11 @@ import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
   PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isProfileScope, isTypistKind, STORABLE_KINDS,
-  SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
+  SESSION_EVENTS, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
-import { readNpkiLoginPair, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
-import { CodefSealer } from './codef-seal.ts';
-import { CODEF_PIN, type CodefPin } from './codef-pin.ts';
+import { NPKI_CERT_ID_RE, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
 import { CommitGuard } from './relay/commit-guard.ts';
 import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
@@ -91,10 +89,6 @@ export function parseSecretInputBind(b: unknown): SecretInputBind | null {
     if (x.runId !== undefined) return null;
     return { mode: 'store', kind: x.kind as StorableKind, scope: x.scope, notice: { version: notice.version } };
   }
-  if (x.mode === 'codef') {
-    if (typeof x.reqId !== 'string' || !CODEF_REQ_ID_RE.test(x.reqId) || x.kind !== undefined || x.runId !== undefined) return null;
-    return { mode: 'codef', reqId: x.reqId, scope: x.scope };
-  }
   if (x.mode !== undefined && x.mode !== 'oneshot') return null;
   if (typeof x.runId !== 'string' || !RUN_ID_RE.test(x.runId)) return null;
   if (!(isTypistKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind)) return null;
@@ -115,7 +109,6 @@ export interface VaultOptions {
   commitArmTtlMs?: number;
   human?: HumanSecretVault;
   npki?: { roots?: NpkiRoot[]; fs?: NpkiFs };
-  codefPin?: CodefPin | null;
   pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number };
 }
 
@@ -186,7 +179,6 @@ export class Vault {
   private readonly usedSlots = new Set<string>();
   readonly human: HumanSecretVault;
   readonly crypto: VaultCrypto;
-  readonly codef: CodefSealer;
   readonly lockCtl: LockControl;
 
   constructor(opts: VaultOptions) {
@@ -194,14 +186,6 @@ export class Vault {
     this.policy = opts.policy ?? defaultRelayPolicy(SECRET_ORIGINS, TYPIST_KEY_DELAY_MS, TYPIST_INPUT_MODE);
     this.crypto = new VaultCrypto({ keyStore: opts.keyStore, log: opts.log });
     this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
-    this.codef = new CodefSealer({
-      log: opts.log,
-      pin: opts.codefPin === undefined ? CODEF_PIN : opts.codefPin,
-      store: this.human.codef,
-      readPair: (certId) => readNpkiLoginPair(certId, { roots: this.opts.npki?.roots, fs: this.opts.npki?.fs }),
-      askWindow: (data) => this.emit(['control'], 'secret.needed', data),
-      ttlMs: opts.secretTtlMs,
-    });
     const wipe = this.human.lock.onLock;
     this.human.lock.onLock = (reason) => {
       wipe(reason);
@@ -234,11 +218,7 @@ export class Vault {
         port.onMessage((raw) => void this.lockCtl.onWindow(port, b, raw as InboundMessage));
         return;
       }
-      if (b.mode === 'codef' && !this.codef.hasPending(b.reqId, b.scope)) {
-        this.opts.log.event('vault.secret_input_unrequested', { kind: 'codef' });
-        return;
-      }
-      if (b.mode !== 'store' && b.mode !== 'codef' && !this.hasNeed(b)) {
+      if (b.mode !== 'store' && !this.hasNeed(b)) {
         this.opts.log.event('vault.secret_input_unrequested', { kind: b.kind });
         return;
       }
@@ -327,18 +307,6 @@ export class Vault {
           this.post(port, { t: 'rpc', id: msg.id, error: e.message.slice(0, 80) });
         },
       );
-      return;
-    }
-    if (bind.mode === 'codef') {
-      try {
-        if (!bytes) throw new Error('bytes required');
-        if (p.scope !== undefined && p.scope !== bind.scope) throw new Error('bind_mismatch');
-        this.codef.provide(bind.reqId, bytes, p.remember === true);
-        this.post(port, { t: 'rpc', id: msg.id, result: {} });
-      } catch (e) {
-        bytes?.fill(0);
-        this.post(port, { t: 'rpc', id: msg.id, error: (e as Error).message.slice(0, 80) });
-      }
       return;
     }
     try {
@@ -529,17 +497,12 @@ export class Vault {
         return this.human.account.write(p.token as string);
       case 'account.refresh.forget':
         return { removed: await this.human.account.forget() };
-      case 'codef.seal':
-        return this.codef.seal(p as unknown as CodefSealParams);
-      case 'codef.cancel':
-        this.codef.cancel();
-        return {};
-      case 'codef.windowClosed':
-        this.codef.cancel(typeof p.reqId === 'string' ? p.reqId : '');
-        return {};
-      case 'codef.forget': {
-        if (!isProfileScope(p.scope) || typeof p.certId !== 'string') throw new Error('bad_params');
-        return { removed: await this.codef.forget(p.scope, p.certId) };
+      case 'codef.retire': {
+        const ids = new Set((Array.isArray(p.certIds) ? p.certIds : []).filter((x): x is string => typeof x === 'string' && NPKI_CERT_ID_RE.test(x)));
+        for (const c of (await scanNpki({ roots: this.opts.npki?.roots, fs: this.opts.npki?.fs })).certs) ids.add(c.id);
+        const removed = await this.human.retireCodef([...ids]);
+        this.opts.log.event('vault.codef_retired', { certs: ids.size, removed });
+        return { removed };
       }
       case 'npki.list':
         return scanNpki({ roots: this.opts.npki?.roots, fs: this.opts.npki?.fs, log: this.opts.log });

@@ -184,7 +184,7 @@ export type VaultEvent =
   | 'vault.rpc_failed'
   | 'vault.rk_sealed' | 'vault.rk_seal_denied' | 'vault.rk_imported' | 'vault.rk_import_failed'
   | 'vault.npki_listed'
-  | 'vault.codef_sealed' | 'vault.codef_seal_refused' | 'vault.codef_password_stored' | 'vault.codef_password_forgotten'
+  | 'vault.codef_retired'
   | 'vault.pdf_saved' | 'vault.pdf_refused' | 'vault.download_armed' | 'vault.download_arm_refused' | 'vault.download_unexpected' | 'vault.download_stalled'
   | 'vault.staging_swept'
   | 'vault.account_refresh_stored' | 'vault.account_refresh_forgotten' | 'vault.account_refresh_write_failed' | 'vault.account_refresh_corrupt';
