@@ -143,7 +143,6 @@ const kv = x25519Keygen();
 const keys: DesktopKeys = { noise: softNoiseStatic(s.secretKey), vd: softSigner(vd.secretKey, VD_PURPOSES), kvPublic: () => kv.publicKey };
 const deviceId = uuid4();
 // 개발 스택의 mock PASS로 로그인하고(ADR-080 결정 1), 그 세션으로 이 더미 PC를 계정 기기 목록에 넣는다(결정 4).
-// 모의 PASS 신원은 이름과 앱 설치 비밀에 묶인다(ADR-080 결정 8 개정). 더미 PC도 설치 비밀을 낸다.
 const pass = expect(await call('POST', '/v1/pass/start', { body: { tag: randomBytes(32).toString('base64') } }), 200, 'POST /v1/pass/start');
 const txn = String(pass.url).slice(String(pass.url).lastIndexOf('/') + 1);
 const back = await fetch(`http://127.0.0.1:${ACCT}/v1/pass/return`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `sax_pass_window=${pass.windowKey}` }, body: new URLSearchParams({ txn, name: 'owner' }).toString() });
