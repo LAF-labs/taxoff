@@ -264,6 +264,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return connect(f, card);
     }
     f.pwErr = null;
+    if (code && j?.signedIn && f.items) f.items = f.items.map(([t]) => [t, t === '거래내역 가져오기' ? 'now' : 'done']);
     if (!code) {
       card.done();
       f.last4 = f.account.slice(-4);
