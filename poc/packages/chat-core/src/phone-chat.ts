@@ -243,7 +243,7 @@ type DomainCall =
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: PhoneScreen }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
-  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; vat: Vat | null; item: string | null; date: { monthOffset: number | null; day: string | null } | null };
+  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; was: number | null; vat: Vat | null; item: string | null; date: { monthOffset: number | null; day: string | null } | null };
 
 interface Turn {
   user: RedactedText;
@@ -794,7 +794,8 @@ export class PhoneChat {
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid([...this.window(st).filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), turn.user], amountToken(a.amount)), vat: vat(a.vat), item: item(a.item ?? null), date };
+        const heard = amendAmountSaid([...this.window(st).filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), turn.user], amountToken(a.amount));
+        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard, was: heard.was === null ? null : parseKrw(s.red.map.valueOf(heard.was) ?? ''), vat: vat(a.vat), item: item(a.item ?? null), date };
       },
     };
     if (!Object.hasOwn(parse, c.name)) throw bad();
@@ -927,7 +928,7 @@ export class PhoneChat {
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const amt = this.amount(call.amount);
-    if (amt) Object.assign(said, amendSaidMoney(amt.value, amt.vat ?? call.vat, call.heard, copy.vatDefault ?? 'separate'));
+    if (amt) Object.assign(said, amendSaidMoney(amt.value, amt.vat ?? call.vat, call.heard, copy.vatDefault ?? 'separate', call.was));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     turn.amends.push({ id: this.ports.newId(), card: amendCardNew(open, said, today) });

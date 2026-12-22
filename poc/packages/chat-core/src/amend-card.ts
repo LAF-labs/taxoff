@@ -33,17 +33,19 @@ export interface AmendSaid {
   tax?: number;
   item?: string;
   delta?: 'less' | 'more';
+  /** 같이 말한 지금 금액("300만원에서 10만원 빼 줘"의 300만원) */
+  was?: number;
   unclear?: true;
   /** 앞서 한 말의 금액을 다시 넘긴 것(새로 한 말이 아니다) */
   repeated?: true;
 }
 
-/** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. */
-export function amendSaidMoney(amount: number, vat: Vat | null, read: AmendAmountSaid, fallback: Vat): AmendSaid {
+/** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정, was는 read.was의 값이다. */
+export function amendSaidMoney(amount: number, vat: Vat | null, read: AmendAmountSaid, fallback: Vat, was: number | null = null): AmendSaid {
   const repeated = read.now ? {} : { repeated: true as const };
-  if (read.means === 'unclear') return { unclear: true, ...repeated };
+  if (read.means === 'unclear' || (read.was !== null && was === null)) return { unclear: true, ...repeated };
   const v = splitVat(amount, read.vat ?? vat ?? fallback);
-  return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...repeated };
+  return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...(was === null ? {} : { was }), ...repeated };
 }
 
 export interface AmendSource extends AmendOriginal {
@@ -159,16 +161,17 @@ export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid,
 
 /**
  * 말에서 읽은 값을 고른 사유에 맞춘다. 줄이거나 늘린 만큼을 말했으면 금액 바뀜과 반품은 지금 남은 값에 더하고 빼 "고친 뒤" 값으로 바꾸고,
- * 다른 사유는 금액을 미리 채우지 않는다. 부가세가 없는 계산서(영세율, 면세)도 10%를 붙이지 않게 채우지 않는다.
+ * 다른 사유는 금액을 미리 채우지 않는다. 부가세가 없는 계산서(영세율, 면세)는 10%를 붙이지 않게, 같이 말한 지금 금액이 이 계산서와 다르면(단가나 할인액) 다른 금액을 말한 것이라 채우지 않는다.
  */
 function saidFor(o: AmendSource, what: AmendWhat, said: AmendSaid): Partial<AmendValues> {
-  const { delta, supply, tax, issueDate, item } = said;
+  const { delta, supply, tax, issueDate, item, was } = said;
   const rest = { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}) };
+  const cur = amendCurrent(o);
   if (supply === undefined || (o.tax === 0 && o.supply >= 10)) return rest;
+  if (was !== undefined && ![o, cur].some((x) => was === x.supply || was === x.supply + x.tax)) return rest;
   const vat = tax ?? Math.floor(supply / 10);
   if (!delta) return { ...rest, supply, tax: vat };
   if (what !== 'amount_changed' && !(what === 'returned' && delta === 'less')) return rest;
-  const cur = amendCurrent(o);
   const sign = delta === 'more' ? 1 : -1;
   const after = { supply: cur.supply + sign * supply, tax: cur.tax + sign * vat };
   return after.supply >= 0 && after.tax >= 0 ? { ...rest, ...after } : rest;
