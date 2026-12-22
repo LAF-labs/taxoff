@@ -31,6 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
+import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
 import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
@@ -274,6 +275,8 @@ interface Turn {
   intent: IssueIntent;
   screens: PhoneScreen[];
   retry?: boolean;
+  /** 모델이 답을 다 쓰기 전에 길이 상한에 닿았다 */
+  cutOff?: true;
   reaction: ReactionId | null;
   ackReply: boolean;
   replied: ChatMessage | null;
@@ -575,7 +578,8 @@ export class PhoneChat {
       }
     } catch (e) {
       st.drafts = drafts;
-      if (!(e instanceof PhoneChatError && e.code === 'chat.bad_response') || turn.created.length || turn.amends.length || !/\[AMT_\d+\]/.test(user) || !amountRole([user], []).diff) throw e;
+      const noAnswer = turn.cutOff || (e instanceof PhoneChatError && e.code === 'chat.bad_response');
+      if (!noAnswer || turn.created.length || turn.amends.length || !asksForAmount(said, cards.length === 1)) throw e;
       reply = { kind: 'ask', text: PHONE_ASK_TEXT.amount, show: [], ask: 'amount', filtered: null };
     }
     return this.finish(st, s, copy, now, text, turn, reply);
@@ -697,6 +701,7 @@ export class PhoneChat {
           this.renew(s);
           continue;
         }
+        if (r.cutOff) turn.cutOff = true;
         if (r.tokenInvalid || r.code === 'chat.unavailable') s.token = null;
         throw new PhoneChatError(r.code);
       }
@@ -705,6 +710,7 @@ export class PhoneChat {
         const reply = this.checkReply(st, s, turn, r.output);
         const fixed = reply.ask === 'which_card' ? this.fixNamed(st, s, copy, now, turn) : null;
         if (fixed) return fixed;
+        if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
         return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : reply;
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
@@ -822,7 +828,11 @@ export class PhoneChat {
         if (pcOnly()) return out('not_on_phone');
         const id = cp(a.counterparty);
         if (id && badItem(a.item)) return itemAsk(null);
-        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: vat(a.vat), item: item(a.item) } : unknown(a.counterparty);
+        const about = turn.said.slice(s.asked === null ? -1 : -4).filter((line) => {
+          const ids = saidCounterparties(s.red, line, recs).flat();
+          return !ids.length || (id !== null && ids.includes(id));
+        });
+        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: newCardVatSaid(about, s.asked) ? vat(a.vat) : null, item: item(a.item) } : unknown(a.counterparty);
       },
       draft_edit: () => {
         if (pcOnly()) return out('not_on_phone');
@@ -831,7 +841,12 @@ export class PhoneChat {
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
         if (d && leftOut) return out('needs_input', d, ['amount']);
         if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked === 'amount', cardAmount(d))) return out('needs_input', d, ['amount']);
-        return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: ownItem(a.item) } : out('no_such_draft');
+        if (!d) return out('no_such_draft');
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? vat(a.vat) : null, item: ownItem(a.item) };
+        if (call.amount || call.vat || call.item) return call;
+        const own = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
+        const only = own.length === 1 && cards.length === 1 && !unread && isDraftAmount(turn.said, own[0]!, s.asked === 'amount', cardAmount(d)) && !this.goodsSaid(turn, own[0]);
+        return only ? { ...call, amount: amount(own[0]) } : out('needs_input', d, ['amount']);
       },
       draft_discard: () => {
         const d = draft(a.draft);
@@ -885,7 +900,7 @@ export class PhoneChat {
     const tok = amountToken(v);
     const line = tok ? turn.said.findLast((x) => x.includes(tok)) : undefined;
     const goods = line === undefined ? null : pricedGoods(line, tok!);
-    return !!goods && !goods.invoices;
+    return !!goods && (goods.count !== null || goods.unclear) && !goods.invoices;
   }
 
   private typedName(s: Session, turn: Turn, v: unknown): string | null {
