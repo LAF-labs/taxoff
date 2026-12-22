@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, gluedName, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, onlySwaps, plainlyNamed, unreadAmount, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -550,11 +550,11 @@ interface Session {
   drafts: Map<string, InvoiceDraftCall | InvoiceAgainCall>;
   dropped: Map<string, InvoiceDraftCall | InvoiceAgainCall>;
   choices: string[];
+  denied: Set<string>;
 }
 
 type InvoiceDraftCall = Extract<DomainCall, { tool: 'invoice_draft' }>;
 type InvoiceAgainCall = Extract<DomainCall, { tool: 'invoice_again' }>;
-const DROP_WORD = /취소|빼|지워|지우|버려|버리|없던|없애|그만|필요\s?없|안\s?(?:해|할)/u;
 const SWAP_WORD = /말고|대신|아니고|아니라/u;
 const RESTORE_WORD = /원래|도로|되돌|다시/u;
 const PICKED = '(고른 거래처: ';
@@ -582,6 +582,7 @@ interface Turn {
   payroll: boolean;
   commits: Array<{ fresh: boolean; run: () => void }>;
   tasks: Map<string, string>;
+  looked: Set<string>;
   books: Map<string, { tool: 'sales_summary' | 'purchase_summary'; ref: string | null; monthOffset: number; period: SummaryPeriod; partial: boolean }>;
   rechecked?: true;
   repeated?: true;
@@ -810,6 +811,9 @@ export class ChatAgent {
       s.choices = s.choices.filter((id) => book.listed(id));
       const pick = s.asked === 'counterparty' ? choiceSaid(said, s.choices.flatMap((id) => book.listed(id) ?? [])) : null;
       user = s.red.apply(pick ? `${said} ${PICKED}${choiceLabel(pick)})` : said, { frame: 'none' }).redacted;
+      const named = new Set(this.saidCounterparties(s, user, ledgerRecords(this.db), true).flat());
+      if (s.asked === 'counterparty' && s.choices.length === 1 && refused(said) && !named.has(s.choices[0]!)) s.denied.add(s.choices.pop()!);
+      for (const id of named) s.denied.delete(id);
       frameLine = `${this.frameLine(s, cards)}${this.vatLine(s, user)}`;
       if (s.ackReply) frameLine = `${frameLine}\n${ACK_REPLY_HINT}`;
       s.ackReply = false;
@@ -818,7 +822,7 @@ export class ChatAgent {
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, books: new Map() };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, looked: new Set(), books: new Map() };
     s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
@@ -901,13 +905,13 @@ export class ChatAgent {
         throw new ChatError(code);
       }
       turn.replay.push(...r.replay);
-      if (!r.toolCalls.length) return this.finish(s, this.settled(turn, this.checkReply(s, turn, r.output)));
+      if (!r.toolCalls.length) return this.finish(s, this.settled(s, turn, this.checkReply(s, turn, r.output)));
       const tc = r.toolCalls.map((c) => ({ ...c, arguments: braceTokens(c.arguments) }));
       const said = tc.find((c) => c.name === 'reply');
       if (said) {
         const a = said.arguments as Record<string, unknown>;
         const checked = this.checkReply(s, turn, { kind: a.kind, text: a.text, show: [], ask: a.kind === 'ask' ? (a.ask ?? null) : null, reason: a.kind === 'cannot' ? (a.reason ?? null) : null });
-        if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, this.settled(turn, checked));
+        if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, this.settled(s, turn, checked));
         turn.rechecked = true;
         turn.replay.push({ kind: 'function_call_output', callId: said.callId, output: s.red.apply(forModel('reply', engineAnswer('not_looked_up')), { frame: 'none' }).redacted });
         continue;
@@ -962,7 +966,8 @@ export class ChatAgent {
       const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty' || c.answer?.status === 'cp_choose');
       if (unresolved && turn.choices) return this.finish(s, { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' });
       const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
-      const closed = this.closeOnInfo(turn, turn.pending.map((c) => ({ o: c.answer! })));
+      const amountOnly = this.opts.closeOnCards && turn.pending.every((c) => c.answer?.needs?.join() === 'amount');
+      const closed: AgentReply | null = amountOnly ? { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.amount, show: [], ask: 'amount', filtered: 'closed' } : this.closeOnInfo(turn, turn.pending.map((c) => ({ o: c.answer! })));
       this.answer(s, turn);
       if (badBizNo) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_BAD_BIZNO_TEXT, show: [], ask: 'counterparty', filtered: 'closed' });
       if (closed) return this.finish(s, closed);
@@ -977,11 +982,9 @@ export class ChatAgent {
     const recs = ledgerRecords(this.db);
     const wanted = this.saidCounterparties(s, turn.user, recs).filter((ids) => ids.length && !ids.some((id) => settled.has(id)));
     if (!wanted.length) return null;
-    const names = turn.user.match(/\[NAME_\d+\]/g) ?? [];
-    const unclear = names.some((tok) => gluedName(turn.user, tok, /\s/.test(s.red.map.valueOf(tok) ?? ''))) || /\d/.test(turn.user.replace(/\[(?:NAME|BIZNO)_\d+\]/g, ''));
     const ids = new Set(wanted.flat());
     const [id] = ids;
-    if (ids.size > 1 || unclear || recs.some((r) => r.deleted && r.recordId === `cp:${id}`) || DROP_WORD.test(turn.user)) return 'more';
+    if (ids.size > 1 || !onlySwaps(turn.user) || recs.some((r) => r.deleted && r.recordId === `cp:${id}`)) return 'more';
     const was = s.dropped.get(id!);
     const calls: Array<InvoiceDraftCall | InvoiceAgainCall> =
       was ? [was.tool === 'invoice_draft' ? { ...was, restored: true } : was]
@@ -992,23 +995,26 @@ export class ChatAgent {
     return { kind: 'tools', calls: turn.pending.map((c) => ({ callId: c.callId, ...c.call! })) };
   }
 
-  private saidCounterparties(s: Session, user: string, recs: ReturnType<typeof ledgerRecords>): string[][] {
+  private saidCounterparties(s: Session, user: string, recs: ReturnType<typeof ledgerRecords>, plain = false): string[][] {
     return [...user.matchAll(/\[(?:NAME|BIZNO)_\d+\]/g)].map(([tok]) => {
+      if (plain && !plainlyNamed(user, tok!, /\s/.test(s.red.map.valueOf(tok!) ?? ''))) return [];
       const rec = s.red.map.recordOf(tok!);
       const ids = rec?.startsWith('cp:') ? [rec] : tok!.startsWith('[NAME_') ? counterpartiesNamed(s.red.map.valueOf(tok!) ?? '', recs) : [];
       return ids.map((id) => id.slice(3));
     });
   }
 
-  private settled(turn: Turn, r: AgentReply): AgentReply {
+  private settled(s: Session, turn: Turn, r: AgentReply): AgentReply {
     if (r.kind !== 'ask' && r.kind !== 'answer') return r;
-    return turn.done.size ? this.trend(turn, r) : this.askPartName(turn, r);
+    return turn.done.size ? this.trend(turn, r) : this.askPartName(s, turn, r);
   }
 
-  private askPartName(turn: Turn, r: AgentReply): AgentReply {
+  private askPartName(s: Session, turn: Turn, r: AgentReply): AgentReply {
     const part = turn.user.includes(PICKED) ? null : partlyNamed(turn.user, ledgerRecords(this.db));
     if (!part || part.ids.length > CP_CHOICES_MAX || !(takenAsName(part.word, r) || (r.kind === 'ask' && !/\s/.test(turn.user.trim())))) return r;
-    turn.choices = { choices: part.ids.map((id) => id.slice(3)), text: counterpartyChoiceText(null, part.ids.length) };
+    const choices = part.ids.map((id) => id.slice(3)).filter((id) => !s.denied.has(id));
+    if (!choices.length) return r;
+    turn.choices = { choices, text: counterpartyChoiceText(null, choices.length) };
     return { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' };
   }
 
@@ -1125,6 +1131,7 @@ export class ChatAgent {
         turn.made.push(o.ref);
       }
       if (o.status !== 'repeated') turn.done.set(c.key, o);
+      if (c.call && LOOKS_UP.has(c.tool) && 'counterpartyId' in c.call && c.call.counterpartyId) turn.looked.add(`${c.tool}:${c.call.counterpartyId}`);
       if ((c.call?.tool === 'sales_summary' || c.call?.tool === 'purchase_summary') && c.call.counterpartyId === null) turn.books.set(c.key, { tool: c.call.tool, ref: o.ref, monthOffset: c.call.monthOffset, period: c.call.period, partial: o.status === 'partial' });
       if (o.status === 'card_shown' && o.ref && (c.call?.tool === 'invoice_draft' || c.call?.tool === 'invoice_again')) {
         if (c.call.tool === 'invoice_draft') turn.cards.set(cardKey(c.call), o.ref);
@@ -1146,9 +1153,16 @@ export class ChatAgent {
     const a = c.arguments as Record<string, unknown>;
     const recs = ledgerRecords(this.db);
     const several = new Set<unknown>();
+    const looked = new Set<unknown>();
     const cp = (v: unknown): string | null => {
-      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n') }, v, recs);
+      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n'), drafting: c.name === 'invoice_draft' || c.name === 'invoice_again' || c.name === 'invoice_amend' }, v, recs);
+      const only = p && ('id' in p ? p.id : p.choices.length === 1 ? p.choices[0]! : null);
+      if (only && s.denied.has(only)) return null;
       if (p && 'choices' in p) {
+        if (p.choices.length && p.choices.every((id) => turn.looked.has(`${c.name}:${id}`))) {
+          looked.add(v);
+          return null;
+        }
         if (LOOKS_UP.has(c.name) && p.choices.length === 1 && s.asked === 'counterparty' && s.choices.join() === p.choices[0] && !refused(turn.user)) return p.choices[0]!;
         turn.choices ??= p;
         several.add(v);
@@ -1156,6 +1170,7 @@ export class ChatAgent {
       return p && 'id' in p ? p.id : null;
     };
     const unknown = (v: unknown): ToolOutput => {
+      if (looked.has(v)) return engineAnswer('repeated');
       if (several.has(v)) return engineAnswer('cp_choose');
       turn.unknownName ??= typedName(s, turn, v, recs) ?? undefined;
       return engineAnswer('unknown_counterparty');
@@ -1221,6 +1236,8 @@ export class ChatAgent {
       const toks = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
       return toks.length === 1 ? parseKrw(s.red.map.valueOf(toks[0]!) ?? '') : null;
     };
+    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
+    const amountAsk = (ref: string | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: ['amount'] });
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const extra = (): DraftExtra => {
       const mo = a.date_month_offset;
@@ -1268,6 +1285,7 @@ export class ChatAgent {
         if (!id) return unknown(a.counterparty);
         const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && this.amountSaidFor(s, turn, v.trim(), id, recs));
         const asked = { tool: 'invoice_draft' as const, counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), sameMonthOk: typed || saidAgain(turn.user), ...extra() };
+        if (unread) return { ...asked, amount: null, quantity: null, unitPrice: null };
         const was = RESTORE_WORD.test(turn.user) ? s.dropped.get(id) : undefined;
         if (was?.tool !== 'invoice_draft' || !(sameMoney(was, asked) || sameMoney({ amount: null }, asked))) return asked;
         return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}), ...(asked.sameMonthOk ? { sameMonthOk: true, restored: false } : { restored: true }) };
@@ -1281,6 +1299,7 @@ export class ChatAgent {
       draft_edit: () => {
         const d = draft(a.draft);
         if (d && badItem(a.item)) return itemAsk(d);
+        if (d && a.amount !== null && unread) return amountAsk(d);
         return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), ...extra() } : engineAnswer('no_such_draft');
       },
       draft_discard: () => {
@@ -1293,6 +1312,7 @@ export class ChatAgent {
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
         if (a.counterparty !== null && a.counterparty !== undefined && !id) return unknown(a.counterparty);
         if (badItem(a.item)) return itemAsk(null);
+        if (unread) return amountAsk(null);
         const ex = extra();
         return { tool: 'invoice_amend', invoice: ref && s.refs.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), vat: vat(a.vat), item: item(a.item ?? null), date: ex.date ?? null };
       },
@@ -1548,7 +1568,7 @@ export class ChatAgent {
     if (s && t - s.lastAt > CHAT_SCOPE_IDLE_MS) s.scope.renew();
     if (!s) {
       const id = `chat_${randomUUID()}`;
-      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true, askedFree: false, drafts: new Map(), dropped: new Map(), choices: [] };
+      s = { id, profileId, red: this.maps.get(id, profileId), transcript: [], refs: new Set(), scope: new ChatScope((scopeId) => this.opts.model!.runToken(scopeId)), lastAt: t, turn: null, asked: null, ackReply: false, ledgerAsked: true, askedFree: false, drafts: new Map(), dropped: new Map(), choices: [], denied: new Set() };
       this.current = s;
     }
     s.lastAt = t;
