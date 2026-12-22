@@ -22,6 +22,7 @@ describe('세금계산서 알림', () => {
   it('지난달 발급했고 이번 달 아직인 거래처만, 지난달 마지막 건 금액으로 묻고, 누르면 그 거래처로 채운 카드(ADR-033 결정 3)', () => {
     const b = buildBoard(
       base({
+        today: '2026-11-28',
         issued: [
           sold('A상사', '2026-10-04', 3_630_000),
           sold('A상사', '2026-10-28', 1_100_000),
@@ -49,7 +50,7 @@ describe('세금계산서 알림', () => {
       ],
       [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }, { id: 'cpC', name: 'C테크' }, { id: 'cpZ', name: '수출상사' }],
     );
-    assert.deepEqual(texts(buildBoard(base({ issued }))), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
+    assert.deepEqual(texts(buildBoard(base({ today: '2026-11-28', issued }))), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
     assert.deepEqual(lastMonthIssued(issued, '2026-11'), [{ cpId: 'cpA', who: 'A상사', date: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }]);
   });
 
