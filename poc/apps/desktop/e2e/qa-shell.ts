@@ -1,3 +1,4 @@
+import './os-guard.js';
 import { readFileSync } from 'node:fs';
 import { FileEventLog } from '@sax/platform';
 import { app } from 'electron';
