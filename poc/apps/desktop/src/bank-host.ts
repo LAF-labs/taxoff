@@ -187,9 +187,10 @@ export class BankHost {
     const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
     const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
     const { attachable } = await this.call<{ attachable: TxnView[] }>('db.query.bank.receivable', { id: r.id });
-    const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : t.candidates.length ? 1 : 0);
+    const fitOf = (t: TxnView) => t.candidates.find((c) => c.fit !== 'lump' && c.receivableIds.includes(r.id));
+    const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : fitOf(t) ? 1 : 0);
     const deposits = [...attachable].sort((a, b) => rank(b) - rank(a)).slice(0, DEPOSIT_ROWS).map((t) => {
-      const c = t.candidates[0];
+      const c = fitOf(t);
       return {
         txnId: t.id, day: t.day, payer: t.payer, account: t.bank ? `${t.bank} ${t.accountLast4}` : null, amount: t.unallocated,
         accept: c ? { ids: c.receivableIds, closeFee: c.fit === 'fee' } : null,

@@ -953,7 +953,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const flowWord = sd.pay ? '출금' : '입금';
     const flowName = (t) => t.payer ?? '이름 없음';
     const depRow = (date, name, amt, end, attrs = {}) => h('div', { class: 'bank-dep2', ...attrs }, h('span', { class: 'bank-dep2-day' }, date), h('span', { class: 'bank-dep2-name' }, name), h('span', { class: 'bank-dep2-amt' }, won(amt)), end);
-    const sugg = sd.review.flatMap((t) => t.candidates.filter((c) => c.receivableIds.includes(v.id)).map((c) => ({ t, c })));
+    const sugg = sd.review.flatMap((t) => t.candidates.filter((c) => c.fit !== 'lump' && c.receivableIds.includes(v.id)).map((c) => ({ t, c })));
     const suggIds = new Set(sugg.map((x) => x.t.id));
     const others = open ? d.attachable.filter((t) => !suggIds.has(t.id)).slice(0, 5) : [];
     const picking = s.pickOther === v.id;
@@ -1060,6 +1060,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   /** 후보가 있거나(봐 주세요) 없는(어디 돈인지 몰라요) 입금 하나 */
+  function billsOf(c) {
+    const byId = new Map((s.data?.unpaid ?? []).map((v) => [v.id, v]));
+    const bills = c.receivableIds.map((id) => byId.get(id)).filter(Boolean);
+    return paneSection('계산서', `${c.receivableIds.length}장 합계 ${exactWon(c.total)}`, bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id })));
+  }
   function reviewCard(t) {
     const cps = counterparties();
     const g = s.assign?.id === t.id ? s.assign : null;
@@ -1072,6 +1077,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       rerender();
     };
     const pick = t.candidates[Math.min(s.rpick?.id === t.id ? s.rpick.i : 0, t.candidates.length - 1)];
+    const lone = t.candidates.length === 1 && pick.receivableIds.length > 1;
     const others = [
       cps.length
         ? btn('거래처 고르기', () => {
@@ -1098,12 +1104,12 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           )
         : pick
           ? [
-              h(
+              lone ? null : h(
                 'div',
                 { class: 'sx-field' },
                 h('span', { class: 'sx-field-label', id: `bank-cand-${t.id}` }, '어느 건인가요?'),
                 pickRows(
-                  t.candidates.map((c, i) => [i, `${c.cpName ?? '거래처'} ${md(c.writtenOn)} ${won(c.total)}`]),
+                  t.candidates.map((c, i) => [i, `${c.cpName ?? '거래처'} ${c.receivableIds.length > 1 ? `계산서 ${c.receivableIds.length}장` : md(c.writtenOn)} ${won(c.total)}`]),
                   t.candidates.indexOf(pick),
                   (i) => ((s.rpick = { id: t.id, i }), rerender()),
                   { 'data-bank-cands': t.id, 'aria-labelledby': `bank-cand-${t.id}` },
@@ -1115,8 +1121,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
                 btn('맞아요', () => accept(t, pick), 'sx-btn-primary', { 'data-act': 'bank-accept' }),
                 pick.fit === 'fee' ? btn('맞아요(차액 수수료)', () => accept(t, pick, true), '', { 'data-act': 'bank-accept-fee' }) : null,
                 pick.receivableIds.length === 1 ? btn('아니요', () => act('bank.reject', { txnId: t.id, receivableId: pick.receivableIds[0] }, '이 건이 아니라고 했어요'), '', { 'data-act': 'bank-reject' }) : null,
+                ...(lone ? others : []),
               ),
-              h('div', { class: 'pg-acts' }, ...others),
+              lone ? null : h('div', { class: 'pg-acts' }, ...others),
+              pick.receivableIds.length > 1 ? billsOf(pick) : null,
             ]
           : h('div', { class: 'pg-acts' }, ...others),
     );
