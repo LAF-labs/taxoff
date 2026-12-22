@@ -183,7 +183,7 @@
    ],
    "role": "generic",
    "namePattern": "^$",
-   "landmark": "gov24.form.root",
+   "landmark": "gov24.page.root",
    "commits": false,
    "rows": {
     "item": ".form-address .form-row",
@@ -202,7 +202,7 @@
    ],
    "role": "generic",
    "namePattern": "^$",
-   "landmark": "gov24.form.root",
+   "landmark": "gov24.page.root",
    "commits": false,
    "rows": {
     "item": "ul.address-search-list > li",
@@ -262,6 +262,25 @@
    "commits": false,
    "fieldKey": "addressDetail",
    "inputType": "text",
+   "frame": "main",
+   "lastVerified": "2026-11-30"
+  },
+  "gov24.form.rrnDisclosure": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#I_462896A3_1"
+    }
+   ],
+   "role": "radio",
+   "namePattern": "^일부표기$",
+   "landmark": "gov24.form.root",
+   "commits": false,
+   "fieldKey": "rrnDisclosure",
+   "inputType": "radio",
+   "allowedConstants": [
+    "일부표기"
+   ],
    "frame": "main",
    "lastVerified": "2026-11-30"
   },

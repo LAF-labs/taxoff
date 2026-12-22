@@ -701,7 +701,8 @@ button[aria-haspopup='menu'] > svg { flex: none; width: 10px; height: 10px; }
 .set-nav-g + .set-nav-g { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .set-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
 .set-list { padding: 4px 20px; gap: 0; }
-.set-hd .sx-card-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.set-hd .sx-card-title, [data-device-gone] .sx-card-title { margin: 0; }
+.set-hd .sx-card-title { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .set-item { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 14px; }
 /* 설정 묶음(12-21, 폰 앱 Group과 같은 꼴): 묶음 이름은 카드 밖 위에 작은 라벨로, 그 아래 카드에 내용 줄. 이름과 내용이 한 면에 섞여 구분이 안 되던 것을 나눈다 */
 .set-group { display: grid; gap: 8px; min-width: 0; }
@@ -1137,7 +1138,8 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 
 /* 설정 > 기기 연결: 계정 기기 목록·새 PC 연결 요청(shell-devices.js). 줄은 발급 인증 줄(auth-row)과 같은 모양, 줄 사이는 안쪽 선 */
 .dev-group { padding: 4px 20px; gap: 0; }
-.dev-group > p { margin: 0; padding: 0 0 14px; }
+.dev-group > p { margin: 0; padding: 12px 0; }
+.dev-group > .dev-rows + p { padding-top: 0; }
 .dev-rows { display: grid; }
 .dev-rows > * + * { border-top: 1px solid var(--line); }
 .dev-row { min-height: 52px; padding: 6px 0; }
@@ -1902,6 +1904,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 
 .bk-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
 .bk-chips .sx-btn { height: 44px; padding: 0 18px; font-size: 15px; background: var(--surface-tint); }
+.bk-number, .bk-lock, .bk-done, .bk-progress { box-sizing: border-box; max-width: 100%; }
 .bk-number { display: grid; gap: 18px; width: 420px; padding: 20px; border-radius: 20px; }
 .bk-field { display: grid; gap: 6px; }
 .bk-field > span { font-size: 13px; color: var(--ink-2); }
@@ -1909,6 +1912,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .bk-number .sx-btn { height: 48px; border-radius: 14px; font-size: 16px; font-weight: 600; }
 .bk-lock, .bk-done { display: flex; flex-direction: row; align-items: center; gap: 12px; width: 400px; padding: 14px 16px; border-radius: 18px; }
 .bk-done { width: 420px; padding: 16px 20px; }
+.bk-done > svg { flex: none; width: 18px; height: 18px; }
 .bk-lock-tile { flex: none; display: grid; place-items: center; width: 24px; height: 24px; color: var(--ink-2); }
 .bk-lock-tile svg { width: 24px; height: 24px; }
 .bk-lock-tx { flex: 1; display: grid; gap: 2px; min-width: 0; }
