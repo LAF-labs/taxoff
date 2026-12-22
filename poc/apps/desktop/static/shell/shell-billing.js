@@ -3,7 +3,7 @@ import { btn, GESTURE_TEXT, h, kv, setGroup, setHead, won } from './shell-views.
 const ERR = {
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
   'account.subscription_required': '무료 체험이 끝났어요. 구독하면 AI 기능을 다시 쓸 수 있어요.',
-  'account.refund_unavailable': '청약철회 기간(결제 후 7일)이 지났거나 환불할 결제가 없어요.',
+  'account.refund_unavailable': '환불 기간(결제 후 7일)이 지났거나 환불할 결제가 없어요.',
   'account.refund_failed': '환불을 처리하지 못했어요. 잠시 뒤 다시 해 주세요. 계속 안 되면 contact@laf-co.com으로 알려 주세요.',
   'account.billing_unavailable': '지금은 구독을 받을 수 없어요. 잠시 뒤 다시 해 주세요.',
   gesture_required: GESTURE_TEXT,
@@ -83,7 +83,7 @@ export function createBilling(ctx) {
     if (s.confirm === 'cancel')
       return h('div', { class: 'sx-actions', 'data-billing-confirm': 'cancel' }, h('p', { class: 'sx-body-sm' }, v.entitlement.state === 'trial' ? '해지하면 결제되지 않아요. 체험 끝날 때까지는 그대로 써요.' : '해지하면 다음 결제가 없어요. 이미 낸 기간까지는 그대로 써요.'), btn('해지하기', cancel, 'sx-btn-primary', { disabled: s.busy }), btn('그대로 둘게요', () => set({ confirm: null }), 'sx-btn-quiet'));
     if (s.confirm === 'refund' && sub?.refund)
-      return h('div', { class: 'sx-actions', 'data-billing-confirm': 'refund' }, h('p', { class: 'sx-body-sm' }, `청약철회하면 구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요(쓴 날만큼 빼요).`), btn('환불받고 끝내기', refund, 'sx-btn-primary', { disabled: s.busy }), btn('그대로 둘게요', () => set({ confirm: null }), 'sx-btn-quiet'));
+      return h('div', { class: 'sx-actions', 'data-billing-confirm': 'refund' }, h('p', { class: 'sx-body-sm' }, `환불하면 구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요(쓴 날만큼 빼요).`), btn('환불받고 끝내기', refund, 'sx-btn-primary', { disabled: s.busy }), btn('그대로 둘게요', () => set({ confirm: null }), 'sx-btn-quiet'));
     if (!live) out.push(btn(sub?.status === 'canceled' && v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기', subscribe, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribe, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (live) out.push(btn('해지', () => set({ confirm: 'cancel', msg: null }), 'sx-btn-quiet', { 'data-billing': 'cancel' }));

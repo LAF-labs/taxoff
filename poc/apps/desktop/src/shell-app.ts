@@ -3633,6 +3633,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       pushBoard();
       return st;
     },
+    'chrome.install': async () => {
+      needGesture(3_000);
+      await openExternalKey('chrome');
+      return { opened: true };
+    },
     'chrome.check': async () => {
       const ready = chromeReady();
       pushBoard();

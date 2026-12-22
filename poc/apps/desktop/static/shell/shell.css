@@ -852,7 +852,6 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .acct-prog > div { display: flex; align-items: center; gap: 10px; }
 .acct-prog > div.is-now { color: var(--ink-2); }
 .acct-prog svg { width: 18px; height: 18px; flex: none; }
-.acct-prog > div.is-later { color: var(--ink-4); }
 .acct-q { margin: -12px 0 0 -10px; }
 .acct-q .sx-btn { height: 36px; padding: 0 12px; font-size: 14px; }
 .onb-art > .lk-phone { z-index: 1; width: 190px; height: 270px; padding: 40px 12px 12px; }
