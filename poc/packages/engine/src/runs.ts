@@ -901,7 +901,7 @@ export class RunService extends EventEmitter {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
-    if (this.d.record && !a.warm) {
+    if (this.d.record && !a.warm && a.portal.kind !== 'gov24') {
       a.rec = new RunRecorder({
         dir: this.d.record.dir, runId: a.runId, flow: playbookId, version: ir.pkg.files.manifest.version, parts: packageParts(ir.pkg.files), app: this.d.record.app, inputs: runInputs,
         profile: { bizNo: profile.bizNo, corpNo: profile.corpNo, displayName: profile.displayName, repName: profile.repName, address: profile.address, email: profile.email, certName: profile.certName },
