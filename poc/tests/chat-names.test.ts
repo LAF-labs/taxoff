@@ -244,6 +244,15 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     assert.deepEqual((await say(agent(), '홍대 스마일 10만원 끊어줘')).calls, []);
   });
 
+  it('금액 옆에 쓴 날짜(251205)는 모델에 금액으로 보내지 않는다', async () => {
+    for (const [text, want] of [['다온상사 251205 300만원', '251205 [AMT_1]'], ['다온상사 300만원 261205로 끊어줘', '[AMT_1] 261205로 끊어줘'], ['다온상사 20251205에 300만원', '20251205에 [AMT_1]'], ['다온상사 251205원', '[AMT_1]'], ['다온상사 251205 끊어줘', '[AMT_1] 끊어줘']] as const) {
+      let line = '';
+      script((b) => ((line = nowLine(b)), reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' })));
+      await say(agent(), text);
+      assert.equal(line.replace(/_\d+\]/g, '_1]'), `사용자: [NAME_1] ${want}`, text);
+    }
+  });
+
   it('물건을 센 "짜리 4개"는 수량이 4인 계산서 한 장이고, 계산서를 센 말은 그 장 수다', async () => {
     const drafts = async (text: string, copies: number) => {
       script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT'), copies }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
+import { amendAmountSaid, draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type TaxKind } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_CANNOT_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
@@ -1853,6 +1853,8 @@ describe('PR #296 r3 판정 반영', () => {
       assert.deepEqual((await run([text])).did, [['invoice_amend', 100_000, means]], text);
     }
     assert.deepEqual((await run(['290만원으로 고쳐줘', 'A상사'])).did, [['invoice_amend', 2_900_000, 'new']]);
+    for (const [text, means] of [['290만원으로 해줘', 'new'], ['10만원 줄여줘', 'less']] as const) assert.equal(amendAmountSaid(['A상사 금액 고쳐줘', text.replace(/^\S+?원/u, '[AMT_1]')].map((t) => t.replace('A상사', '[NAME_1]')), '[AMT_1]').means, means, text);
+    for (const text of ['의자 [AMT_1]으로 해줘', '배송비 [AMT_1]으로 해줘', '12월 5일자 [AMT_1]으로 해줘']) assert.equal(amendAmountSaid([text], '[AMT_1]').means, 'unclear', text);
     assert.deepEqual(await run(['A상사 300만원에서 10만원 깎아서 끊어줘']), { did: [], ask: 'amount' });
     for (const text of ['A상사 10만원 끊어줘', 'A상사 10만원 더 끊어줘', 'A상사 10만원', 'A상사 10만원 덜 받은 거 끊어줘', 'A상사 10만원 부가세 빼고 끊어줘', 'A상사 10만원 계산서 올려줘', 'A상사 이번달 10만원 올려줘 새로', 'A상사 20만원 깎아서 10만원에 끊어줘', 'A상사 10만원 올리브유', 'A상사 10만원 간판 올려준 비용']) assert.deepEqual((await run([text])).did, [['invoice_draft', 100_000, null]], text);
     for (const text of ['A상사 계산서 10만원 올려줘', 'A상사 10만원 추가해줘', 'A상사 10만원 더']) assert.deepEqual(await run([text]), { did: [], ask: 'amount' }, text);
