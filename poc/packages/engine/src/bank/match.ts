@@ -24,6 +24,7 @@ export interface MatchReceivable {
   remaining: number;
   /** 이 건에 붙은 돈 중 가장 늦은 거래일(또는 받은 날). 이보다 앞선 입금은 지금 남은 돈과 견주어 자동으로 붙이지 않는다 */
   paidThrough?: string | null;
+  receiptOn?: string | null;
 }
 
 export interface MatchTxn {
@@ -93,12 +94,15 @@ export const addDays = (iso: string, d: number) => new Date(Date.parse(`${iso}T0
 const NEAR_DAYS = 90;
 const NAMED_DAYS = 400;
 const ADVANCE_DAYS = 7;
+const RECEIPT_NEAR_DAYS = 5;
 
 function inWindow(day: string, back = NEAR_DAYS): (r: MatchReceivable) => boolean {
   const lo = addDays(day, -back);
   const hi = addDays(day, 30);
-  return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo;
+  return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo && nearReceipt(r.receiptOn, day);
 }
+
+export const nearReceipt = (receiptOn: string | null | undefined, day: string): boolean => !receiptOn || (day >= addDays(receiptOn, -RECEIPT_NEAR_DAYS) && day <= addDays(receiptOn, RECEIPT_NEAR_DAYS));
 
 const KRW = new Intl.NumberFormat('ko-KR');
 const won = (n: number) => `${KRW.format(n)}원`;

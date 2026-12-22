@@ -418,6 +418,31 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
   });
 });
 
+describe('카드로 낸 매입과 다음 달 이체', () => {
+  it('10월은 카드, 11월과 12월은 이체로 낸 매입처: 카드 자료가 이체보다 늦게 와도 이체는 제 달 계산서를 닫고 낼 돈에 남지 않는다', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-card-wire-'));
+    const db = openDatabase(path.join(dir, 'a.db'), new Uint8Array(randomBytes(32)));
+    const [me, shop] = [syntheticBizNo(70), syntheticBizNo(62)];
+    const pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '나', bizNo: me, corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'v'), files: new FileCipher(new Uint8Array(randomBytes(32))), now: () => new Date('2027-01-20T01:00:00Z') });
+    const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+    await call('bank.consent', { version: '09-v1' });
+    const { id: accountId } = await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123456-01-987654' });
+    const months = ['2026-10', '2026-11', '2026-12'];
+    await call('bank.importInvoices', { rows: months.map((ym, i) => ({ approvalNo: `20261001410000${10000001 + i}00`, writtenOn: `${ym}-10`, supplierBizNo: shop, supplierName: '가온자재', buyerBizNo: me, total: 330_000, receipt: '청구' })) });
+    await call('bank.importTxns', { accountId, period: { from: '2026-10-01', to: '2027-01-19' }, rows: ['2026-12-11', '2026-11-11'].map((day, i) => ({ occurredAt: `${day} 10:00`, day, direction: 'out', amount: 330_000, balance: 1_000_000 + 330_000 * i, payer: '가온자재', memo: null })) });
+    const books = async () => (await call('bank.rematch'), (await call<{ payables: { unpaid: Array<{ writtenOn: string }> } }>('db.query.bank.overview')).payables.unpaid.map((v) => v.writtenOn));
+    assert.deepEqual(await books(), ['2026-12-10']);
+    db.prepare(`INSERT INTO runs (id, playbook_id, playbook_version, package_digest, profile_id, trigger, status, started_at, inputs_hash) VALUES ('card', 'hometax.report.sync', '1', 'd', ?, 'local', 'done', '2027-01-20T00:30:00Z', 'i')`).run(pid);
+    await call('bank.hometaxSync', { kind: 'business_card', trigger: 'unlock', runId: 'card', from: '2026-10-01', to: '2026-12-31', rows: [{ usedOn: '2026-10-10', merchant: '가온자재', merchantBizNo: shop, cardLast4: '1234', approvalNo: '30001', amount: 330_000, supplyAmount: null, vatAmount: null }] });
+    assert.deepEqual(await books(), []);
+    const closed = db.prepare('SELECT r.written_on, t.day FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id JOIN bank_txns t ON t.id = a.txn_id WHERE a.removed_at IS NULL ORDER BY t.day').raw().all();
+    assert.deepEqual(closed, [['2026-11-10', '2026-11-11'], ['2026-12-10', '2026-12-11']]);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe('월 리포트(ADR-068, 순수 함수)', () => {
   it('수정세금계산서로 0 아래가 된 거래처: 비율은 0 위 금액끼리 나눠 0~100%이고, 0 아래가 된 달과 마이너스 통장 잔액은 report.v4 폰 사본에 부호 그대로 싣는다', async () => {
     const input = {
