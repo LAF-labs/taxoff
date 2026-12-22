@@ -142,6 +142,17 @@ describe('verify 판정(D02 §4.4, D03 §5.6)', () => {
     assert.ok(h.lookup.reqs.filter((r) => r.purpose === 'verify').length >= 2);
   });
 
+  it('읽은 목록이 누른 때를 보여 주지 않으면(covers) 실패 신호가 있고 0건이 이어져도 not_committed가 아니다. 늦게 보인 새 건은 committed다', async () => {
+    for (const [late, result] of [[rows(), { result: 'unknown' }], [rows(row('NEW')), { result: 'committed', ref: 'NEW' }]] as const) {
+      const box = ERR_BOX({ appearAt: Number.MAX_SAFE_INTEGER });
+      const h = mk([rows(), rows(), rows(), rows(), rows(), late], { els: [box] });
+      await takeBaseline(h.d, IR, S20);
+      await h.dispatched();
+      box.appearAt = 0;
+      assert.deepEqual(await judgeVerify(h.d, S30, { covers: () => false }), result);
+    }
+  });
+
   it('실패 신호가 없으면 0건이 이어져도 not_committed가 아니다: maxMs까지 지수 간격(10·20·40·40…초)으로 조회하고 unknown', async () => {
     const h = mk([rows()]);
     await takeBaseline(h.d, IR, S20);

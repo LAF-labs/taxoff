@@ -402,9 +402,9 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
         zeros = 0;
       } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
-      if (zeros >= lookups && o.covers?.() === false) return { result: 'unknown' };
-      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.near].every((n) => d.book.near(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
-      if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
+      const covered = o.covers?.() !== false;
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: covered && [...r.near].every((n) => d.book.near(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
+      if (covered && dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
         const now = await failSignalKeys(d.page, s.failSignals ?? []).catch(() => new Set<string>());
