@@ -46,7 +46,7 @@ export function certPhoneInputs(def: NonNullable<ReturnType<typeof certDocByCode
   const choices = certChoices(def);
   for (const [k, v] of Object.entries(given)) {
     if (typeof v !== 'string') return null;
-    const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? choices[k as (typeof CERT_PICK_KEYS)[number]] : undefined;
+    const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? (choices[k as (typeof CERT_PICK_KEYS)[number]] ?? def.extraValues?.[k]) : undefined;
     const period = Object.hasOwn(base, k) ? CERT_PERIOD_VALUE[k] : undefined;
     if (pick ? !pick.includes(v) : period ? !period.test(v) : base[k] !== v) return null;
   }
