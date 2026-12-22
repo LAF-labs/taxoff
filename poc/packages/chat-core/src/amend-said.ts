@@ -86,6 +86,7 @@ export interface AmountRole {
 const ORDER = /끊어(?! ?준|졌)|끊자|끊을|발급(?! ?(?:한|했|된|됐))|발행(?! ?(?:한|했|된|됐))|만들어(?!진|졌)|청구해|보내 ?(?:줘|주)|써 ?(?:줘|주)|처럼|똑같이|새로|한 ?장|계산서 ?(?:하나 ?|좀 ?)?(?:해|부탁)/gu;
 const AGAIN = /(?:수정|정정|재|다시) ?$/u;
 const NEAR = 25;
+const HAS_AMOUNT = /\[AMT_\d+\]/;
 const CONJ = '(?:고(?= |$)|자|지|면|니|려고|기로 ?[했해하])';
 /** 금액 바로 뒤에서 그 금액만큼 줄이거나 늘리라는 말. "올리브유", "깎기", "올려준 비용" 같은 품목은 아니다. */
 const BY = new RegExp(
@@ -203,8 +204,21 @@ export const fillingOrder = (lines: readonly string[], asked: string | null): bo
 /** 새로 끊어 달라는 말인가. "수정 발급", "다시 끊어"는 아니다. */
 export const asksOrder = (line: string): boolean => clauses(spokenLine(line)).some((c) => c.order);
 
-/** 줄이거나 늘리라는 말에 앱이 얼마인지 되물어 답한 금액인가. 고친 뒤의 금액을 말한 것일 수 있어 이번 달에 끊은 계산서가 있는지 다시 본다. */
-export const answersChange = (lines: readonly string[]): boolean => lines.length > 1 && !asksOrder(lines.at(-1)!) && !asksOrder(lines.at(-2)!) && amountRole(lines.slice(0, -1), []).diff;
+/**
+ * "10만원 더"처럼 있는 금액을 바꾸라는 말 뒤에 금액만 답했는가. 그 금액은 고친 뒤의 금액이지 새로 끊을 금액이 아니다.
+ * 여러 번 답해도 그대로고, 새로 끊어 달라고 하거나 다른 거래처를 부르면 끝난다. 금액 없이 끊어 달라고 한 말에 답하던 중이었어도 아니다.
+ */
+export function answersChange(lines: readonly string[]): boolean {
+  const from = lines.findLastIndex((line) => asksNew(line) || (HAS_AMOUNT.test(line) && amountRole([line], []).diff));
+  if (from < lines.length - 1 - ANSWERS || from < 0 || asksNew(lines[from]!) || !lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line))) return false;
+  const names = lines.slice(from).map((line) => line.match(/\[NAME_\d+\]/g) ?? []);
+  const first: string[] = names.find((n) => n.length) ?? [];
+  if (names.flat().some((x) => !first.includes(x))) return false;
+  const order = lines.slice(0, from).findLastIndex(asksOrder);
+  return order < from - EARLIER || order < 0 || /처럼|같이/u.test(lines[order]!) || lines.slice(order, from).some((line) => HAS_AMOUNT.test(line));
+}
+const ANSWERS = 10;
+const asksNew = (line: string): boolean => asksOrder(line) || /(?:^| )또 |(?:하나|한 ?[번건개]) ?더/u.test(line);
 
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
