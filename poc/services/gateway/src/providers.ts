@@ -115,7 +115,7 @@ const limitedBy = (timeoutMs: number, signal?: AbortSignal): AbortSignal => (sig
 
 /**
  * 조각(SSE)으로 온 Responses 답에서 끝 이벤트의 완성된 응답 하나를 꺼낸다. `:`로 시작하는 주석(살아 있다는 신호)은 모델이 일한 것이 아니라서 alive로 세지 않는다.
- * 공급사가 받은(200) 호출은 끊겨도 값이 나갈 수 있어 다시 부르지 않는다(fatal). 글을 만들기 전에 공급사가 실패를 알린 것만 다시 부른다.
+ * 공급사가 받은(200) 호출은 끊겨도 값이 나갈 수 있어 다시 부르지 않는다(fatal). 글도 값도 나오기 전에 공급사가 실패를 알린 것만 다시 부른다.
  */
 async function finalResponse(body: AsyncIterable<Uint8Array>, alive: () => void): Promise<Record<string, unknown>> {
   const text = new TextDecoder();
@@ -132,7 +132,10 @@ async function finalResponse(body: AsyncIterable<Uint8Array>, alive: () => void)
         alive();
         const type = String(e.type);
         if ((type === 'response.completed' || type === 'response.incomplete') && e.response) return e.response;
-        if (type === 'response.failed' || type === 'error') throw new ProviderError(made ? 'fatal' : 'retryable', e.response?.usage ? usageOf(e.response.usage) : undefined);
+        if (type === 'response.failed' || type === 'error') {
+          const usage = e.response?.usage ? usageOf(e.response.usage) : undefined;
+          throw new ProviderError(made || usage?.costUsd || usage?.outputTokens ? 'fatal' : 'retryable', usage);
+        }
         if (type.endsWith('.delta')) made = true;
       }
     }
@@ -383,7 +386,7 @@ export class OpenRouterProvider implements ModelProvider {
         signal,
       });
     } catch {
-      throw new ProviderError('retryable');
+      throw new ProviderError(s.silentMs && signal.aborted ? 'fatal' : 'retryable');
     }
     this.o.onEvent(s.unpinned ? (agentField ? `upstream_unpinned_${this.o.agentPrivacy}` : 'upstream_unpinned') : 'upstream_zdr_pinned');
     if (res.status === 429 || res.status >= 500) throw new ProviderError('retryable');

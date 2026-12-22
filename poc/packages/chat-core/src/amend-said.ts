@@ -277,6 +277,10 @@ const changes = (line: string): boolean => (HAS_AMOUNT.test(line) ? amountRole([
 /** 열린 카드가 없을 때 이미 끊은 계산서를 고쳐 달라는 말인가("A상사 290만원으로 바꿔 줘"). 더하라는 말인지 새로 끊으라는 말인지 모르면 아니다. */
 export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_FIELD.test(line) && (HAS_AMOUNT.test(line) ? amountRole([line], []).role === 'change' : FIX_PLAIN.test(line));
 
+/** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
+const CORRECTS = /수정(?! ?(?:테이프|액|펜))|정정|취소|마이너스|반품(?! ?비)|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
+export const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
+
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
  * 금액 없이 끊어 달라고 한 말에 답하던 중이었으면 아니다. 고맙다고 한 뒤 거래처를 다시 부르면 새 이야기다.
