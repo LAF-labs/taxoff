@@ -293,6 +293,17 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       assert.equal(card(req2)['$dup.businessKey'], 'in_doubt');
       runs.stop(second);
       await endOf(second);
+      const gov = svc({
+        packagePortals: [{ ...fixturePortal(fx.origin), kind: 'gov24' }],
+        certSource: (id) => {
+          const ir = pkgs.get(id)!;
+          return { ok: true, ir: { ...ir, pkg: { ...ir.pkg, files: { ...ir.pkg.files, manifest: { ...ir.pkg.files.manifest, portal: 'gov24' } } } } };
+        },
+      });
+      const refuse = (inputs: Record<string, string>, code: string) =>
+        assert.throws(() => start(gov, 'H-08', inputs), (e: unknown) => e instanceof RunEnd && e.code === code, code);
+      refuse({ ...INPUTS['H-08'], purpose: '수금용' }, 'cert.earlier_unconfirmed');
+      refuse(INPUTS['H-08'], 'cert.already_issued_today');
     } catch (e) {
       await diag(runs, runId);
       throw e;
