@@ -52,6 +52,7 @@ class Side {
   dir!: string;
   data!: DataService;
   cp: Record<'A' | 'C', string> = { A: '', C: '' };
+  issued: H01Fixture['issued'] = [];
   sourced = 0;
   constructor(engine: Engine) {
     this.engine = engine;
@@ -160,6 +161,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
   async function observe(s: Side, cp: 'A' | 'C', supply: number, drive: (req: GateRequest | null, runId: string, runs: RunService) => Promise<void>, o: Opts = {}): Promise<Obs> {
     const runId = `${s.engine}-${++n}`;
     const posts = fx.posts();
+    fx.issued.splice(0, fx.issued.length, ...s.issued);
     const runs = o.deps ? s.svc(o.deps) : s.runs;
     o.knob?.set();
     live.set(runId, { s, runs });
@@ -178,6 +180,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
       await endOf(s, runId).catch(() => {});
       throw e;
     } finally {
+      s.issued = [...fx.issued];
       o.knob?.reset();
     }
     live.delete(runId);
@@ -453,7 +456,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
 
   describe('[IR 발급 잠금] 승인 뒤 잠금을 잃고 사람에게 맡긴 사이', () => {
     const byHand = '20261101-41000012-77000001';
-    const handed = async (supply: number, issued: boolean, then: (runs: RunService, runId: string, issue: () => void) => unknown) => {
+    const handed = async (supply: number, issued: boolean, then: (runs: RunService, runId: string, issue: () => void) => unknown, issuedSupply = supply) => {
       const s = sides.ir;
       const lock = fakeLock({ renew: [{ ok: false, code: 'issue.lock_lost' }] });
       let run = '';
@@ -461,7 +464,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
         run = runId;
         assert.deepEqual(runs.answer(approval(req!)), { ok: true });
         assert.equal((await handoffOf(s, runId)).code, 'issue.lock_lost');
-        const issue = () => fx.issued.push({ approvalNo: `${byHand.slice(0, -6)}${supply}`, supplierBizNo: SUPPLIER.bizNo, counterpartBizNo: C.bizNo, counterpartName: C.name, counterpartEmail: C.email, itemName: '경영 컨설팅', supplyAmount: String(supply), taxAmount: String(supply / 10), issueDate: req!.fields.find((f) => f.fieldKey === 'issueDate')!.value });
+        const issue = () => fx.issued.push({ approvalNo: `${byHand.slice(0, -6)}${supply}`, supplierBizNo: SUPPLIER.bizNo, counterpartBizNo: C.bizNo, counterpartName: C.name, counterpartEmail: C.email, itemName: '경영 컨설팅', supplyAmount: String(issuedSupply), taxAmount: String(issuedSupply / 10), issueDate: req!.fields.find((f) => f.fieldKey === 'issueDate')!.value });
         if (issued) issue();
         await then(runs, runId, issue);
       }, { deps: { issueLock: lock.port }, knob: { set: () => {}, reset: () => (fx.knobs.status = null) } });
@@ -503,6 +506,13 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
       const r = await handed(939_000, false, (runs, id) => runs.stop(id));
       assert.deepEqual([r.end.status, r.end.code, r.rows.map((x) => x.state)], ['stopped', 'run.stopped', ['not_committed']], JSON.stringify(r.o));
     });
+
+    for (const [how, supply, back] of [['이어서', 943_000, 'resume'], ['중지', 944_000, 'stop']] as const) {
+      it(`금액을 고쳐 직접 발급하고 [${how}]: 발급 안 됨으로 정하지 않고 새 승인도 묻지 않는다`, async () => {
+        const r = await handed(supply, true, (runs, id) => runs[back](id), supply - 500_000);
+        assert.deepEqual([r.end.status, r.asked, r.rows.map((x) => x.state)], ['in_doubt', 1, ['in_doubt']], JSON.stringify(r.o));
+      });
+    }
 
     it('직접 발급하고 [중지]했는데 발급목록을 못 보면 결과 모름으로 남겨 나중에 다시 확인한다', async () => {
       const r = await handed(941_000, true, (runs, id) => {
