@@ -97,8 +97,11 @@ const GLUED_BEFORE = /(?<![A-Za-z\d.,/:*#~-])(?<![\d.,/:*#~-] )(?:(?:\d{1,4} ?[/
 /** "12. 5300만원"(12월 5일에 300만인지 5,300만인지), "12. 5.3백만원"(12월 5일에 3백만인지 5.3백만인지) */
 const MONTH_BEFORE = /(?<![\p{L}\d.,])(?:0?[1-9]|1[0-2])\. ?$/u;
 const GLUED_MAX = 24;
-/** 금액과 함께 여덟 자리로 쓴 날짜("20261205 300만원") */
-const DAY_NUMBER = /(?<!\d)20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?= [\d일이삼사오육칠팔구십백천만억]|$)/g;
+/** 금액과 함께 여섯 자리나 여덟 자리로 쓴 날짜("251205 300만원", "20261205 300만원") */
+const DAY_NUMBER = /(?<!\d)(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?= [\d일이삼사오육칠팔구십백천만억]|$|일(?:자|에| |$))/gu;
+const DAY_FIGURE = /^(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+/** 금액이라고 분명히 쓴 글(단위, 쉼표, 끝의 000) */
+const CLEAR_AMOUNT = /[십백천만억조원,]|000$/u;
 const COUNT_LABEL = /(?:수량|개수|갯수|번호|규격|호수)[은는이가을를]? ?$/u;
 /** 바로 뒤에 붙여 쓴 금액의 첫 글자가 앞말에 속하지 않는 말끝("금액은삼백만원", "총백만원") */
 const CLEAR_END = /(?:[은는을를에로께님총]|한테|금액|합계|보증금|월세|단가|공급가|대금|잔금)$/u;
@@ -152,7 +155,8 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
     if (rest && valueOf(t.slice(s.start, s.end) + rest) !== null) s.end += rest.length + 1;
   }
   const joined = all.filter((s, i) => !all.slice(0, i).some((o) => s.start < o.end));
-  const named = joined.length > 1 ? joined.filter((s) => t.slice(s.start, s.end).search(DAY_NUMBER) !== 0) : joined;
+  const said = (s: Word) => t.slice(s.start, s.end);
+  const named = joined.filter((s) => !DAY_FIGURE.test(said(s)) || !joined.some((o) => o !== s && CLEAR_AMOUNT.test(said(o))));
   return [...spans.filter((s) => s.kind !== 'AMT'), ...named];
 }
 
