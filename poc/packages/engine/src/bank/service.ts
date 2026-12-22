@@ -2,11 +2,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
+  AMOUNT_MAX, AmendRepo, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cardInvoicePairs, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -1112,6 +1112,24 @@ export class BankService {
     return r.counterpartyId ?? (r.cpBizNo ? `biz:${r.cpBizNo}` : `r:${r.id}`);
   }
 
+  private overcutsOf(pid: string, rows: Receivable[], paid: Map<string, number>): Map<string, number> {
+    const over = new Map(this.repo.saleAdjusts(pid).map((a) => [a.receivableId, -((a.supplyLeft ?? 0) + (a.taxLeft ?? 0))]));
+    const out = new Map<string, number>();
+    if (![...over.values()].some((x) => x > 0)) return out;
+    const originalOf = new Map(new AmendRepo(this.db).all().flatMap((a) => (a.state === 'committed' ? [[a.runId, approvalKey(a.originalApprovalNo)] as const] : [])));
+    for (const orig of rows) {
+      let left = over.get(orig.id) ?? 0;
+      if (left <= 0 || !orig.approvalNo) continue;
+      for (const r of rows) {
+        if (!r.runId || r.excludedAt || originalOf.get(r.runId) !== approvalKey(orig.approvalNo)) continue;
+        const x = Math.min(left, Math.max(0, r.total - (paid.get(r.id) ?? 0)));
+        left -= x;
+        if (x) out.set(r.id, x);
+      }
+    }
+    return out;
+  }
+
   /**
    * 홈택스 목록의 수정세금계산서 음수분(#55)을 같은 거래처의 당초분에 붙여 그 줄의 남은 돈을 줄인다.
    * 목록은 당초 승인번호를 주지 않아 줄을 고른다: 남은 돈이 음수분과 같은 줄(순액을 보낸 경우), 작성일자가 같은 줄(착오 정정),
@@ -1120,12 +1138,12 @@ export class BankService {
    * 붙일 줄이 모자라면 남은 음수분은 그 줄에 그대로 남는다(돌려줄 돈). 영수 줄은 이미 받은(돌려준) 돈이라 붙이지도, 붙지도 않는다.
    * sure: 입금 자동 맞춤용. 고를 줄이 하나뿐이거나 금액, 날짜 단서로 하나로 정해질 때만 붙인다(짐작한 줄로 입금을 자동으로 붙이지 않는다).
    */
-  private creditsOf(rows: Receivable[], paid: Map<string, number>, sure = false): Map<string, number> {
-    const out = new Map<string, number>();
+  private creditsOf(pid: string, rows: Receivable[], paid: Map<string, number>, sure = false): Map<string, number> {
+    const out = this.overcutsOf(pid, rows, paid);
     const open = new Map<string, Array<{ r: Receivable; left: number }>>();
     for (const r of rows) {
       if (r.excludedAt || r.total <= 0 || r.receipt === '영수') continue;
-      const left = r.total - (paid.get(r.id) ?? 0);
+      const left = r.total - (paid.get(r.id) ?? 0) - (out.get(r.id) ?? 0);
       if (left <= 0) continue;
       const k = this.cpKeyOf(r);
       open.set(k, [...(open.get(k) ?? []), { r, left }]);
@@ -1248,7 +1266,7 @@ export class BankService {
       const day = (a.txnId ? dayOf.get(a.txnId) : null) ?? a.receivedOn;
       if (day && day > (paidThrough.get(a.receivableId) ?? '')) paidThrough.set(a.receivableId, day);
     }
-    const credit = this.creditsOf(recvs, paid, true);
+    const credit = this.creditsOf(pid, recvs, paid, true);
     const receivables: MatchReceivable[] = recvs
       .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
@@ -1334,9 +1352,11 @@ export class BankService {
     const lastIn = this.repo.lastReceivedDays(pid);
     const cpNames = new Map((this.db.prepare('SELECT id, name FROM counterparties').all() as Array<{ id: string; name: string }>).map((c) => [c.id, c.name]));
     const rows = this.repo.receivables(pid, kind);
-    const credit = this.creditsOf(rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
+    const credit = this.creditsOf(pid, rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, a]));
-    const byCard = kind === 'purchase' ? new Set(cardInvoicePairs(this.cardRows(pid), rows.map((r) => ({ ...r, kind }))).values()) : new Set<string>();
+    const pairs = kind === 'purchase' ? paidPairs(this.cardRows(pid), this.cashReceiptRows(pid), rows.map((r) => ({ ...r, kind }))) : null;
+    const byCard = new Set(pairs?.byCard.values());
+    const byReceipt = new Set(pairs?.byReceipt.values());
     const arrivalOf = (id: string): ReceivableView['arrival'] => {
       const a = arrived.get(id);
       const t = a ? this.repo.txn(a.txnId) : null;
@@ -1346,7 +1366,7 @@ export class BankService {
     const list = rows.map((r): ReceivableView => {
       const as = byRecv.get(r.id) ?? [];
       // 영수 계산서는 이미 받은 돈이다(현금, 카드 등). 매출에는 들고 받을 돈에는 없다(파이프라인 점검 11-28 F10)
-      const paidOutside = r.receipt === '영수' || byCard.has(r.id);
+      const paidOutside = r.receipt === '영수' || byCard.has(r.id) || byReceipt.has(r.id);
       const received = paidOutside ? r.total : as.reduce((s, a) => s + a.amount, 0);
       const credited = credit.get(r.id) ?? 0;
       const remaining = Math.max(0, r.total - received - (r.total > 0 ? credited : 0));
@@ -1859,9 +1879,7 @@ export class BankService {
       "SELECT r.issued_on AS day, r.amount, r.merchant_biz_no AS merchantBizNo FROM receipts r JOIN documents d ON d.id = r.doc_id WHERE d.profile_id = ? AND r.issued_on IS NOT NULL AND r.amount IS NOT NULL AND r.amount > 0 AND coalesce(r.doc_kind, 'receipt') = 'receipt'",
     );
     const payroll = rows<{ month: string; gross: number; net: number }>(`SELECT l.month, sum(l.gross) AS gross, sum(l.net_pay) AS net FROM payroll_lines l JOIN (${CONFIRMED_PAYROLL}) c ON c.pid = l.profile_id AND c.month = l.month AND c.revision = l.revision GROUP BY l.month`);
-    const cashReceipts = rows<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo: string | null; tax: number | null; deductible: number | null }>(
-      'SELECT side, day, CASE WHEN canceled = 1 THEN -amount ELSE amount END AS amount, cp_biz_no AS cpBizNo, CASE WHEN canceled = 1 THEN -tax ELSE tax END AS tax, deductible FROM cash_receipts WHERE profile_id = ?',
-    ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
+    const cashReceipts = this.cashReceiptRows(pid);
     const cardSales = rows<{ month: string; amount: number; count: number }>('SELECT month, sum(amount) AS amount, sum(count) AS count FROM card_sales WHERE profile_id = ? GROUP BY month');
     const hometax = rows<{ kind: HometaxKind; from: string; to: string; at: string }>(
       'SELECT kind, range_from AS "from", range_to AS "to", finished_at AS at FROM hometax_syncs WHERE profile_id = ? AND code IS NULL',
@@ -1888,6 +1906,14 @@ export class BankService {
     )
       .filter((c) => fetches.find((f) => c.day >= f.from && c.day <= f.to)?.runId === c.runId)
       .map(({ runId: _, ...c }) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
+  }
+
+  private cashReceiptRows(pid: string) {
+    return (
+      this.db
+        .prepare('SELECT side, day, CASE WHEN canceled = 1 THEN -amount ELSE amount END AS amount, cp_biz_no AS cpBizNo, CASE WHEN canceled = 1 THEN -tax ELSE tax END AS tax, deductible FROM cash_receipts WHERE profile_id = ?')
+        .all(pid) as Array<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo: string | null; tax: number | null; deductible: number | null }>
+    ).map((c) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
   }
 
   private paperInvoices(pid: string, etax: readonly CfInvoice[]): CfInvoice[] {
