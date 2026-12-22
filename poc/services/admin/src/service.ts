@@ -3,7 +3,7 @@ import { MERGED, MS, PLAN, addMonthKst, freeUntil, type AccountService } from '@
 import { fail, kstDay, kstMonth, type Sql } from '@sax/svc-shared';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
-export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name';
+export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'view' | 'operator_removed';
 
 interface Row {
   id: string;
@@ -44,7 +44,7 @@ function memberOf(r: Row, now: number): Member {
   if (r.sub === 'past_due') return m('failed', r.next_charge_at === null ? null : { kind: 'retry', at: Number(r.next_charge_at) });
   if (num(r.promo_until) !== null && Number(r.promo_until) > now) return m('promo', { kind: 'end', at: Number(r.promo_until) });
   if (r.sub === 'active' && renew !== null) return m(free > now ? 'trial' : 'paid', { kind: 'charge', at: renew });
-  if (r.sub === 'canceled' && renew !== null && renew > now && renew >= free) return m('paid', { kind: 'end', at: renew });
+  if ((r.sub === 'canceled' || r.sub === 'pending') && renew !== null && renew > now && renew >= free) return m('paid', { kind: 'end', at: renew });
   if (free > now) return m('trial', { kind: 'end', at: free });
   return m('ended', { kind: 'end', at: Math.max(free, r.sub === 'canceled' && renew !== null ? renew : 0) });
 }
@@ -78,6 +78,10 @@ export class AdminService {
 
   async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null): Promise<void> {
     await q.run('INSERT INTO admin_log (id, at, name, account_id, act, val) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), this.now(), by, accountId, act, val]);
+  }
+
+  async operatorRemoved(name: string): Promise<void> {
+    await this.log(this.db, name, 'operator_removed', null);
   }
 
   async signedIn(by: string): Promise<void> {
@@ -131,9 +135,10 @@ export class AdminService {
     return { counts, total: hit.length, rows: hit.slice(o.offset, o.offset + PAGE).map((x) => x.m) };
   }
 
-  async member(id: string): Promise<Record<string, unknown>> {
+  async member(by: string, id: string): Promise<Record<string, unknown>> {
     const row = await this.db.one<Row>(`${MEMBERS} AND a.id = $1`, [id]);
     if (!row) return fail('request.not_found');
+    await this.log(this.db, by, 'view', id);
     const devices = await this.db.all<{ name: string; state: string }>("SELECT name, state FROM devices WHERE account_id = $1 AND state IN ('active', 'suspended') ORDER BY registered_at", [id]);
     const usage = await this.gateway.one<{ c: number }>('SELECT cost_micro_usd AS c FROM usage_monthly WHERE account_id = $1 AND month = $2', [id, kstMonth(this.now())]);
     return {
@@ -241,9 +246,10 @@ export class AdminService {
     });
   }
 
+  /** 바꾼 일만 보인다. 회원을 본 기록과 운영자를 뺀 기록은 표에만 남는다. */
   async history(offset: number): Promise<Record<string, unknown>> {
     const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; admin_name: string | null }>(
-      'SELECT l.at, l.name, l.account_id, l.act, l.val, a.admin_name FROM admin_log l LEFT JOIN accounts a ON a.id = l.account_id ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2',
+      "SELECT l.at, l.name, l.account_id, l.act, l.val, a.admin_name FROM admin_log l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.act NOT IN ('view', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
       [PAGE + 1, offset],
     );
     return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.admin_name), act: r.act, val: num(r.val) })) };
