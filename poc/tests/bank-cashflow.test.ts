@@ -21,6 +21,8 @@ describe('현금흐름 갈래(11 §3.3, 순수 함수)', () => {
     assert.equal(categorizeTxn(tx('1', '2026-11-10', 'out', 300_000, '국민건강보험 지역'), false, none, []), 'tax');
     assert.equal(categorizeTxn(tx('2', '2026-11-10', 'out', 800_000, '삼성카드 결제'), false, none, []), 'card_payment');
     assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, '신한카드 가맹점'), false, none, []), 'card_sales');
+    for (const pg of ['tosspayments', 'TossPayments', 'KGINICIS', 'NICE PAY']) assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, pg), false, none, []), 'card_sales', pg);
+    assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, 'toss'), false, none, []), 'other', '토스로 보낸 개인 송금은 카드 매출이 아니다');
     assert.equal(categorizeTxn(tx('4', '2026-11-10', 'in', 77, '결산이자'), false, none, []), 'interest');
     assert.equal(categorizeTxn(tx('5', '2026-11-10', 'out', 50_000, '김밥천국'), false, none, []), 'other');
   });
