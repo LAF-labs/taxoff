@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import http, { type Server } from 'node:http';
 import { CHAT_CALL_UNTIL_MS } from '@sax/chat-core';
-import { CHAT_WAIT_MS } from '@sax/net';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { BundleCatalog, CHAT_AGENT, CHAT_AGENT_TOOLS, CHAT_DIGEST, CHAT_PHONE, CHAT_PHONE_TOOLS, CHAT_REPLY, OpenAIDecisionsAdapter, canonicalJson, readReleasedToolsets, toolsetDigest, type Egress } from '../packages/model/src/index.ts';
 import { FORBIDDEN_COLUMN, LIMITS_MIGRATIONS_DIR, Logger, createServer, listen, looksSensitive, migrate, openSqlite, schemaColumns, sha256hex, sqlLimits, type Sql } from '../services/shared/src/index.ts';
@@ -890,6 +889,10 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
       await fails([[0, failed]], true);
       await fails([[0, thinking + failed]], false);
       await fails([[0, thinking]], false);
+      const card = { type: 'function_call', call_id: 'c1', name: 'invoice_draft', arguments: '{"counterparty":"[NAME_1]","amount":"[AMT_1]"}' };
+      const half = ev({ type: 'response.output_item.added', item: { ...card, arguments: '' } }) + ev({ type: 'response.function_call_arguments.delta', delta: card.arguments }) + ev({ type: 'response.output_item.done', item: card });
+      await fails([[0, half]], false);
+      await fails([[0, half], [600, ev(whole)]], false);
       await p.respond(SPEC).catch(() => undefined);
       assert.equal('stream' in asked, false, '대화가 아닌 호출은 그대로 한 번에 받는다');
     } finally {
@@ -898,8 +901,8 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
     }
   });
 
-  it('대화가 기다리는 시간: 앱은 게이트웨이보다 늦게 떠나고, 한 턴은 1분을 넘지 않는다', () => {
-    assert.ok(GATEWAY.chatSilentMs < GATEWAY.chatRespondMs && GATEWAY.chatRespondMs < CHAT_WAIT_MS);
+  it('대화가 기다리는 시간: 깔린 PC 앱이 떠나기(20초, chat_reply 12초) 전에 끝나고, 한 턴은 1분을 넘지 않는다', () => {
+    assert.ok(GATEWAY.chatSilentMs < GATEWAY.chatRespondMs && GATEWAY.chatRespondMs < 20_000 && GATEWAY.chatReplyMs < 12_000);
     assert.ok(CHAT_CALL_UNTIL_MS + GATEWAY.chatRespondMs <= 60_000);
   });
 

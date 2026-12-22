@@ -86,9 +86,6 @@ function bizStatusBodyOk(b: unknown): boolean {
 
 const SLOW_TOOLSETS: ReadonlySet<string> = new Set(['page_judge', 'browser_agent', 'computer_use']);
 export const SLOW_TOOLSET_TIMEOUT_MS = 55_000;
-const CHAT_TOOLSETS: ReadonlySet<string> = new Set(['chat_agent', 'chat_reply']);
-/** 게이트웨이의 대화 상한(chatRespondMs 25초)보다 길어야 한다. 먼저 떠나면 이미 만든 답을 버리고 값만 치른다 */
-export const CHAT_WAIT_MS = 30_000;
 
 export interface GatewayConfig {
   auth: GatewayAuth;
@@ -217,8 +214,7 @@ export class Egress {
     if (req.surface === 'usage' && (typeof req.body !== 'object' || req.body === null || Object.keys(req.body).length !== 0)) throw new EgressError('path_not_allowed');
     const body = JSON.stringify(req.body);
     const bodySha256 = sha256(body);
-    const least = req.surface !== 'respond' ? 0 : SLOW_TOOLSETS.has(req.body.toolset) ? SLOW_TOOLSET_TIMEOUT_MS : CHAT_TOOLSETS.has(req.body.toolset) ? CHAT_WAIT_MS : 0;
-    const timeoutMs = least ? Math.max(gw.timeoutMs ?? 0, least) : gw.timeoutMs;
+    const timeoutMs = req.surface === 'respond' && SLOW_TOOLSETS.has(req.body.toolset) ? Math.max(gw.timeoutMs ?? 0, SLOW_TOOLSET_TIMEOUT_MS) : gw.timeoutMs;
     try {
       return await this.gatewayOnce(gw, path, body, bodySha256, timeoutMs);
     } catch (e) {

@@ -205,7 +205,7 @@ export type PhoneCopyState = (typeof PHONE_COPY_STATES)[number];
 
 /** 폰 대화 한 사용자 턴의 모델 호출 상한(게이트웨이 chat_phone maxTurns와 같다. 시험이 대조한다) */
 export const CHAT_PHONE_MAX_TURNS = 4;
-/** 한 턴의 답은 1분 안에 끝낸다(ADR-054 결정 3). 모델 호출 하나가 길어야 25초라서, 이만큼 지난 턴은 모델을 더 부르지 않고 지금까지 한 것으로 답한다. PC와 폰이 같이 쓴다. */
+/** 한 턴의 답은 1분 안에 끝낸다(ADR-054 결정 3). 모델 호출 하나가 길어야 18초라서, 이만큼 지난 턴은 모델을 더 부르지 않고 지금까지 한 것으로 답한다. PC와 폰이 같이 쓴다. */
 export const CHAT_CALL_UNTIL_MS = 35_000;
 /** 요약 글자 상한(가린 글 기준). 공급사 strict 스키마가 maxLength를 받지 않을 수 있어 스키마에는 넣지 않고 부르는 쪽이 검사한다. */
 export const CHAT_DIGEST_MAX_CHARS = 900;

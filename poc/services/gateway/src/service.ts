@@ -511,7 +511,7 @@ export class GatewayService {
     await this.consume(rt.sh, rt.k, agent ? 'agent' : replay.length ? 'l2_turn' : 'l2_new', t!.maxTurns);
     const input: unknown[] = [...b.messages, ...replay.map((r) => ('item' in r ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
     const started = this.now();
-    const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin, GATEWAY.chatRespondMs) : undefined;
+    const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin, t!.id === CHAT_REPLY.id ? GATEWAY.chatReplyMs : GATEWAY.chatRespondMs) : undefined;
     const model = decision ? (this.d.models.decision ?? DEFAULT_DECISION_MODEL) : t!.id === COMPUTER_USE.id ? (this.d.models.vision ?? this.d.models.agent ?? DEFAULT_AGENT_MODEL) : agent ? (this.d.models.agent ?? DEFAULT_AGENT_MODEL) : this.d.models.respond;
     const fallback = t!.id === BROWSER_AGENT.id && this.d.models.agentFallback !== model ? this.d.models.agentFallback : undefined;
     const call = (model: string, timeoutMs: number | undefined, spent: { usage: ProviderUsage | null }) =>

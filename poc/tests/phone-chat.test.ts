@@ -23,6 +23,7 @@ import {
   type PhoneRespondResult,
   type PhoneTurnResult,
 } from '@sax/chat-core';
+import { parseRespond } from '../packages/chat-core/src/phone-gateway.ts';
 import { CHAT_SCOPE_IDLE_MS, Redactor, nextChatDayAt, wasMinted } from '@sax/redaction';
 
 const T0 = Date.UTC(2026, 10, 16, 3, 0);
@@ -474,6 +475,12 @@ describe('폰 대화: 도구와 카드', () => {
     };
     for (const text of ['A상사 261205 300만원', 'A상사 12/5 300만원', 'A상사 12월 5일자로 300만원 끊어줘']) assert.equal(await told(text), true, text);
     for (const text of ['A상사 300만원', 'A상사 300만원 오늘 날짜로', 'A상사 12월 5일 거 290만원으로 고쳐줘', 'A상사 12월 5일 계산서 얼마였어?']) assert.equal(await told(text), false, text);
+  });
+
+  it('다 오지 않은 답에 도구 호출이 온전히 들어 있어도 카드로 만들지 않는다', () => {
+    const item = { type: 'function_call', call_id: 'c1', name: 'invoice_draft', arguments: JSON.stringify({ counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }) };
+    const got = (status: string, args = item.arguments) => parseRespond({ status, output: [{ item: { ...item, arguments: args }, tag: 'a'.repeat(64) }] }).status;
+    assert.deepEqual([got('completed'), got('incomplete'), got(''), got('completed', item.arguments.slice(0, 40))], ['completed', 'error', 'error', 'error']);
   });
 
   it('한 턴이 길어지면 모델을 더 부르지 않고 이미 만든 카드로 답한다', async () => {
