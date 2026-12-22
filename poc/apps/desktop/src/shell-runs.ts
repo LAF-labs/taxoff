@@ -1341,18 +1341,31 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const res = (await this.host.rpc('run.stop', { runId: id })) as { stopped?: unknown } | null;
     if (r.status === 'turn' && r.handoff?.kind === 'sign' && res?.stopped === false) {
       r.notices = [...(r.notices ?? []), STOP_AFTER_SIGN_NOTE];
-      this.leaveHandoff(r, 'issuing');
-      this.step(r, 'sign', 'todo');
-      this.step(r, 'verify', 'now');
+      this.checkIssued(r);
       this.emit('update', r);
     }
     return r;
   }
 
+  private checkIssued(r: RunView): void {
+    this.leaveHandoff(r, 'issuing');
+    if (r.steps[PHASES.indexOf('sign')]!.state === 'now') this.step(r, 'sign', 'todo');
+    this.step(r, 'verify', 'now');
+  }
+
+  private beforeGateAgain(r: RunView): void {
+    this.to(r, 'preparing');
+    r.confirmed = false;
+    r.stopsNow = undefined;
+    r.fetching = undefined;
+    for (const p of ['gate', 'sign', 'verify', 'mail'] as const) this.step(r, p, 'todo');
+  }
+
   async resume(id: string): Promise<RunView> {
     const r = this.handedOff(id);
+    const next = r.handoff!.afterGate ? 'issuing' : 'preparing';
     refused(await this.host.rpc('run.resume', { runId: id }));
-    this.leaveHandoff(r, r.handoff!.afterGate ? 'issuing' : 'preparing');
+    this.leaveHandoff(r, next);
     return r;
   }
 
@@ -1408,7 +1421,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private leaveHandoff(r: RunView, status: 'preparing' | 'issuing'): void {
-    const ph = r.handoff!.phase as Phase;
+    if (!r.handoff) return;
+    const ph = r.handoff.phase as Phase;
     if (r.steps[PHASES.indexOf(ph)]!.state === 'attention') this.step(r, ph, 'now');
     r.handoff = null;
     r.turn = null;
@@ -1469,6 +1483,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const r = this.runs.get(e.runId);
     if (!r) return;
     if (e.type === 'phase') {
+      if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
+      if (e.state === 'now' && e.phase === 'verify' && r.status === 'turn' && r.handoff) this.checkIssued(r);
       const n = e.phase === 'sign' && e.state === 'now' ? (r.cert ? undefined : (signFor(r.auth)?.now ?? SIGN_NOW_DEFAULT)) : e.phase === 'login' && e.state === 'now' ? LOGIN_NOW : e.code ? NOTE[e.code] : undefined;
       if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? CERT_FETCH_NOW : undefined);
       else this.step(r, e.phase, e.state === 'attention' ? 'attention' : e.state, n);
@@ -1476,7 +1492,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
         r.stopsNow = true;
         r.fetching = e.phase === 'mail';
       }
-      if (r.status === 'issuing' && e.state === 'now' && PHASES.indexOf(e.phase) < PHASES.indexOf('gate')) this.again(r);
       if (e.phase === 'verify' && Number.isSafeInteger(e.attempt) && e.attempt! > 0) {
         r.verifyAttempt = e.attempt;
         if (!r.cert && r.steps[i6()]?.state === 'now') r.steps[i6()]!.note = verifyNow(e.attempt);
@@ -1571,15 +1586,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.end(r, e);
   }
 
-  /** 홈택스가 받지 않은 것이 분명해 엔진이 양식부터 다시 채운다. 곧 새 승인 카드가 온다. */
-  private again(r: RunView): void {
-    this.to(r, 'preparing');
-    r.confirmed = false;
-    r.stopsNow = undefined;
-    r.fetching = undefined;
-    for (const p of ['gate', 'sign', 'verify', 'mail'] as const) this.step(r, p, 'todo');
-  }
-
   private onState(r: RunView, e: { state: RunState; code?: string; portalNotice?: string }): void {
     const live = this.liveInDoubt.has(r.id) || this.paused.has(r.id);
     if (!RUN_STATES.includes(e.state) || ['draft', 'done', 'stopped'].includes(r.status) || (r.status === 'attention' && !live)) return;
@@ -1601,7 +1607,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.inDoubt = false;
       r.attest = null;
       r.stoppedNote = undefined;
-      this.again(r);
+      this.beforeGateAgain(r);
     } else if (e.state === 'paused') {
       this.liveInDoubt.delete(r.id);
       this.paused.add(r.id);

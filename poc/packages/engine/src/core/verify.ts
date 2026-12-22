@@ -75,6 +75,9 @@ export class VerifyBook {
   markDispatched(verifyId: string, at: number, failBefore: ReadonlySet<string>): void {
     this.dispatches.set(verifyId, { at, failBefore });
   }
+  forgetDispatch(verifyId: string): void {
+    this.dispatches.delete(verifyId);
+  }
   dispatch(verifyId: string): { at: number; failBefore: ReadonlySet<string> } | undefined {
     return this.dispatches.get(verifyId);
   }
@@ -290,6 +293,7 @@ export interface VerifyPass {
 
 export interface VerifyOptions {
   confirmDeclined?: boolean;
+  handedBackAt?: number;
   signal?: AbortSignal;
   onPass?: (p: VerifyPass) => void;
 }
@@ -318,6 +322,7 @@ function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string,
  * D02 §4.4 판정. committed면 bind로 $vars에 묶고(승인번호, 그 행의 다른 열) book에 verify_ref를 적는다.
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
+ * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
  * rowState가 있으면 새 건이 아직 처리 중일 때 더 지켜본다. 상한이나 멈춤까지 처리 중이면 그 행 그대로 committed다(신청은 접수됐다).
  * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
@@ -372,6 +377,7 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
         zeros = 0;
       } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: 'not_committed' };
       if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
