@@ -17,6 +17,8 @@ export interface StandingInput<O> {
   rows: readonly PriorRow[];
   more: boolean;
   own: readonly O[];
+  /** 사장님이 직접 냈다고 했는데 그때 목록에서 보지 못한 신청(같은 내용으로 부탁한 것만). */
+  byHand: readonly O[];
   /** 지금(포털 시각, 모르면 PC 시각). */
   now: number;
   /** 사장님이 오늘 같은 증명서를 이 앱에 처음 맡긴 때(now와 같은 시계). */
@@ -32,7 +34,7 @@ export interface StandingInput<O> {
 export type Standing<O> =
   /** 새로 신청하지 않고 이 행을 받거나 그 상태로 끝낸다. */
   | { t: 'found'; row: PriorRow; tied: Array<{ own: O; ref: string }> }
-  /** 앞서 낸 신청이 없다. lost는 이 PC가 오늘 낸 같은 신청인데 다 읽은 목록 어디에도 없는 것이다. */
+  /** 앞서 낸 신청이 없다. lost는 이 PC나 사장님이 오늘 낸 같은 신청인데 다 읽은 목록 어디에도 없는 것이다. */
   | { t: 'none'; tied: Array<{ own: O; ref: string }>; lost: O[] }
   /** 오늘 낸 같은 신청이 있는데 목록에서 가려내지 못했다. */
   | { t: 'unseen'; tied: Array<{ own: O; ref: string }> };
@@ -90,6 +92,7 @@ function tie<O extends OwnApplication>(rows: readonly PriorRow[], own: readonly 
  * - 받을 수 있음: 사장님이 오늘 이 증명서를 앱에 맡긴 뒤에 생긴 신청이면 그 행이다. 이 PC가 낸 신청일 수도 있으면 가려내지 못한 것이다(unseen).
  * 이 PC가 다른 내용으로 낸 신청과 원본을 열어 보니 다른 내용이던 신청은 보지 않는다. 누가 냈는지 모르는 행은 원본을 받아 내용을 본 뒤에만 건넨다(cert-paper).
  * 이 PC가 오늘 낸 같은 신청이 목록에 보이지 않으면 신청하지 않는다(unseen). 접수번호를 모르는 신청만, 그것일 수 있는 행이 하나도 없을 때 접수되지 않은 것으로 본다.
+ * 사장님이 직접 냈다고 한 신청도 목록에 늦게 오를 수 있어 같은 시간을 기다린다. 부탁한 뒤에 생긴 같은 서류의 행이 있으면 그것이 그 신청이다.
  */
 export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Standing<O> {
   const by = tie(i.rows, i.own);
@@ -116,11 +119,11 @@ export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Sta
   }
   if (unsure) return { t: 'unseen', tied };
   const oldest = i.rows.at(-1);
-  const absent = (o: O): boolean => {
-    if (o.ref || i.now - o.sentAt < ABSENT_AFTER_MS) return false;
-    if (i.more && !(oldest && !notBefore(oldest, o.sentAt))) return false;
-    return !i.rows.some((r) => !by.has(r.ref) && mayBe(r, o));
-  };
-  if (!missing.every(absent)) return { t: 'unseen', tied };
-  return { t: 'none', tied, lost: missing };
+  const readSince = (ms: number): boolean => !i.more || (!!oldest && !notBefore(oldest, ms));
+  const waited = (o: O): boolean => i.now - o.sentAt >= ABSENT_AFTER_MS;
+  const absent = (o: O): boolean => !o.ref && waited(o) && readSince(o.sentAt) && !i.rows.some((r) => !by.has(r.ref) && mayBe(r, o));
+  const shown = (o: O): boolean => i.rows.some((r) => r.named && !by.has(r.ref) && !o.baselineRefs?.includes(r.ref) && notBefore(r, i.askedAt));
+  const late = i.byHand.filter((o) => isToday(o.sentAt, i.now) && !shown(o));
+  if (!missing.every(absent) || !late.every((o) => waited(o) && readSince(Math.min(o.sentAt, i.askedAt)))) return { t: 'unseen', tied };
+  return { t: 'none', tied, lost: [...missing, ...late] };
 }

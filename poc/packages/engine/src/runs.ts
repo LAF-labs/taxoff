@@ -824,11 +824,8 @@ export class RunService extends EventEmitter {
     if (latched) this.d.log.event('run.signal', { runId: a.runId, code: latched.code });
     const rows = a.commitSteps.flatMap((x) => {
       const r = this.ledger.get(a.intentId, x);
-      if (r && a.cert?.byHandKey === r.businessKey) {
-        this.closeByHand(r);
-        return [];
-      }
-      return r ? [r] : [];
+      const byHand = !!r && a.cert?.byHandKey === r.businessKey;
+      return !r || (byHand && (r.state === 'committed' || r.state === 'not_committed')) ? [] : [r];
     });
     const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched' || r.state === 'observed_manual');
     for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
@@ -1093,9 +1090,9 @@ export class RunService extends EventEmitter {
     return r.filed === 'hand' && r.code === 'cert.not_issued' && cert!.byYear ? { ...r, again: { ref: null } } : r;
   }
 
-  /** 직접 낸 신청은 목록에 있는 그대로 보면 되므로, 결과를 모르는 채로 원장에 남겨 두지 않는다. */
+  /** 직접 냈다고 한 신청을 목록에서 찾았거나, 충분히 기다려 다 읽은 목록에 없다. 이 앱이 낸 신청이 아니므로 그 실행의 결과로 알리지 않는다. */
   private closeByHand(row: LedgerRow): void {
-    if (row.state !== 'committed' && row.state !== 'not_committed') this.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'verify');
+    this.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'verify');
   }
 
   private recordCounterparts(a: ActiveRun, inputs: RunInputs | null): RecordProfile[] {
@@ -1168,24 +1165,28 @@ export class RunService extends EventEmitter {
       const today = Math.min(Date.parse(`${kstDay(now)}T00:00:00+09:00`), now - SAME_DAY_GRACE_MS);
       const asked = this.runs.firstStarted({ playbookId: a.playbookId, inputsHash: a.inputsHash, profileId: profile.id, sinceIso: new Date(today - ahead).toISOString() });
       const sent = this.ledger.sentSince(a.playbookId, new Date(pc - CERT_LIST_MS).toISOString()).filter((x) => x.cpBizNoHmac === cpBizNoHmac);
-      for (const x of sent) if (x.businessKey === cert.byHandKey) this.closeByHand(x);
+      const sentAt = (x: LedgerRow) => (x.portalAt ? Date.parse(x.portalAt) : Date.parse(x.armedAt) + ahead);
+      const byHand = sent.filter((x) => x.businessKey === cert.byHandKey && x.state !== 'committed' && x.inputsHash === a.inputsHash);
       const own = sent
         .filter((x) => a.commitSteps.includes(x.stepId) && x.businessKey !== cert.byHandKey)
         .map((x) => {
           const armed = Date.parse(x.armedAt);
           const same = [armed, armed - 24 * 3_600_000].some((t) => certBusinessKey({ playbookId: a.playbookId, bizNo: profile.bizNo!, day: kstDay(t), inputs: cert.inputs }) === x.businessKey);
-          return { ref: x.verifyRef, sentAt: x.portalAt ? Date.parse(x.portalAt) : armed + ahead, timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same, row: x };
+          return { ref: x.verifyRef, sentAt: sentAt(x), timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same, row: x };
         });
-      const st = certStanding({ rows: r.rows, more: r.more, own, now, askedAt: asked ? Date.parse(asked) + ahead : now, onlyCheck: cert.checkOnly, others: cert.others, byYear: cert.byYear });
+      const said = byHand.map((x) => ({ ref: null, sentAt: sentAt(x), timed: false, baselineRefs: x.baselineRefs, same: true, row: x }));
+      const st = certStanding({ rows: r.rows, more: r.more, own, byHand: said, now, askedAt: asked ? Date.parse(asked) + ahead : now, onlyCheck: cert.checkOnly, others: cert.others, byYear: cert.byYear });
       for (const x of st.tied) this.settle(x.own.row, { state: 'committed', reason: 'reverify', ref: x.ref });
       if (st.t === 'found') {
+        for (const x of byHand) if (!x.baselineRefs?.includes(st.row.ref)) this.closeByHand(x);
         const mine = own.find((x) => x.ref === st.row.ref);
         const filed: FiledBy = mine ? (mine.row.reason === 'reverify' ? 'unsure' : 'app') : st.tied.some((x) => x.ref === st.row.ref) ? 'unsure' : 'hand';
         return { ...st.row, filed };
       }
       if (st.t === 'unseen') return { code: 'cert.earlier_unconfirmed' };
       if (st.lost.length && ++reads < LOST_LOOKUPS) return { again: true };
-      for (const x of st.lost) this.settle(x.row, { state: 'not_committed', reason: 'verify' });
+      for (const x of byHand) this.closeByHand(x);
+      for (const x of st.lost) if (!byHand.includes(x.row)) this.settle(x.row, { state: 'not_committed', reason: 'verify' });
       return cert.checkOnly ? { code: 'cert.not_applied' } : null;
     };
   }
