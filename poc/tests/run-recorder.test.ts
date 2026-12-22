@@ -131,6 +131,36 @@ describe('녹화기 동작 앞 화면(ADR-099)', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('화면 읽기의 답을 기다리는 중에 새 화면이 열려도 그 화면에서 처음 채운 칸이 남는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-load-'));
+    try {
+      const page = await (await browser.newContext()).newPage();
+      const rec = new RunRecorder({ dir, runId: 'run-load', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      const url = (body: string) => `data:text/html;charset=utf-8,${encodeURIComponent(pageHtml(body))}`;
+      await page.goto(url('<p>앞 화면</p>'));
+      await rec.attach(page);
+      await rec.flush(page);
+      const evaluate = page.evaluate.bind(page) as (x: string) => Promise<unknown>;
+      let answer = () => {};
+      const held = new Promise<void>((ok) => (answer = ok));
+      Object.assign(page, { evaluate: (x: string) => evaluate(x).finally(() => held) });
+      const reading = rec.flush(page);
+      await page.goto(url('<select id="use" title="사용용도"><option>선택</option><option>기타</option></select>'));
+      answer();
+      await reading;
+      const ready = `!!(window[Symbol.for('sax.rec')] || {}).on`;
+      for (let i = 0; i < 30 && !(await evaluate(ready)); i++) await sleep(100);
+      await page.selectOption('#use', '기타');
+      await rec.close('success', null);
+      const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
+      assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' && e.a === 'change' ? [e.id] : [])), ['use']);
+    } finally {
+      await browser.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 const LEAKY: DomNode = ['body', 0, '', ['div', { title: '담당 010-9876-5432' }, '', '연락처 이메일 dir.owner@gmail.com', ' 대리인 220-81-39938 ', '주민 900101-1234567', ' 문의 help@nts.go.kr']];
