@@ -10,15 +10,6 @@ const OPEN_GRACE_MS = 400;
 
 type WindowLog = (name: string, data: Record<string, string | number>) => void;
 
-/**
- * 비밀 입력 창. OS 시트(modal)로 띄우면 macOS가 본체를 딤으로 덮고 그 딤은 눌러도 닫히지 않아 창을 빠져나갈 길이 없었다(대표 2026-11-23).
- * 그래서 본체 위에 뜨는 자식 창으로 띄우고, 본체를 누르면(본체가 포커스를 받으면) 이 창을 닫는다. Esc는 창 안에서 닫는다(codef-secret.js).
- * 닫으면 요청은 취소된다: 비밀번호를 넣는 동안 본체를 함께 쓰는 일은 여전히 없다.
- */
-export function openVaultInputWindow(parent: BrowserWindow, port: MessagePortMain, url: string, title: string, height = 300, log?: WindowLog): BrowserWindow {
-  return vaultWindow(parent, port, url, title, { width: 440, height, ...centerOn(parent, 440, height), useContentSize: true }, log);
-}
-
 const OVERLAY_EDGE = 20;
 
 export const overlayBounds = (cells: Electron.Rectangle): Electron.Rectangle => ({ x: cells.x - OVERLAY_EDGE, y: cells.y - OVERLAY_EDGE, width: cells.width + 2 * OVERLAY_EDGE, height: cells.height + 2 * OVERLAY_EDGE });
@@ -92,10 +83,4 @@ function vaultWindow(parent: BrowserWindow, port: MessagePortMain, url: string, 
   win.webContents.on('render-process-gone', (_e, d) => log?.('main.secret_window_blank', { step: 'gone', code: String(d.reason).slice(0, 20) }));
   win.webContents.on('unresponsive', () => log?.('main.secret_window_blank', { step: 'unresponsive' }));
   return win;
-}
-
-function centerOn(parent: BrowserWindow, w: number, h: number): { x?: number; y?: number } {
-  if (parent.isDestroyed()) return {};
-  const b = parent.getBounds();
-  return { x: Math.round(b.x + (b.width - w) / 2), y: Math.round(b.y + Math.max(40, (b.height - h) / 3)) };
 }

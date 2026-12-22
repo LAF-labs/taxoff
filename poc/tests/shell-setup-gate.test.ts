@@ -58,7 +58,7 @@ describe('카드 전 검사: 무엇이 빠졌는지', () => {
     assert.match(src, /const setupNeeds = \(\): SetupItem\[\] => \[\.\.\.setupMissing\(profiles\(\)\.business\), \.\.\.\(chromeReady\(\) \? \[\] : \(\['chrome'\] as const\)\), \.\.\.\(securityMissing\(\) \? \(\['security'\] as const\) : \[\]\)\];/);
     assert.match(src, /const setupBlocked = \(\) => setupNeeds\(\)\.length > 0;/);
     assert.match(src, /const securityMissing = \(\) => profile === 'business' && profiles\(\)\.business\.auth === SIGN_LABEL\.cert && securityBlocks\(securityNow\(\)\);/);
-    assert.match(src.slice(src.indexOf('const setupGate = '), src.indexOf('const bankAutoH')), /const missing = setupNeeds\(\);/);
+    assert.match(src.slice(src.indexOf('const setupGate = '), src.indexOf('const pastNow = ')), /const missing = setupNeeds\(\);/);
     const check = src.slice(src.indexOf("'chrome.check': async"), src.indexOf("'onboarding.reopen': async"));
     assert.ok(check.includes('const ready = chromeReady();') && check.includes('pushBoard();') && !/host\.|needGesture|openExternal/.test(check), check);
     const shell = fs.readFileSync(new URL('../apps/desktop/static/shell/shell.js', import.meta.url), 'utf8');

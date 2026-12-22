@@ -72,7 +72,6 @@ export const ERROR_STATUS = {
   'gateway.run_token_invalid': 401,
   'gateway.run_budget_exceeded': 429,
   'gateway.device_suspended': 403,
-  'gateway.codef_off': 503,
   'registry.issued_in_future': 422,
   'registry.not_found': 404,
   'registry.schema_invalid': 422,

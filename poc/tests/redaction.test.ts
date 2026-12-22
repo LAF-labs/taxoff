@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ChatTokenMaps, CHAT_MAP_IDLE_MS, RECEIPT_CAP, Redactor, RedactionError, apply, applyImage, detokenize, maskRgba, normalizeForDetection, renderTree, wasMinted, type A11yNode } from '@sax/redaction';
+import { ChatTokenMaps, RECEIPT_CAP, Redactor, RedactionError, apply, applyImage, detokenize, maskRgba, nextChatDayAt, normalizeForDetection, renderTree, wasMinted, type A11yNode } from '@sax/redaction';
 import { piiTripwire } from '@sax/net';
 
 describe('마스킹 최소판', () => {
@@ -216,13 +216,15 @@ describe('M1-5 역치환(D06 §8, B-19)', () => {
 });
 
 describe('M1-5 대화 세션 토큰 맵·이미지 인터페이스', () => {
-  it('15분 무활동·프로필 전환이면 맵을 폐기한다(개인↔사업자 토큰이 이어지지 않음)', () => {
-    let now = 0;
+  it('한국 날짜가 바뀌거나 프로필을 바꾸면 맵을 폐기하고, 같은 날은 오래 쉬어도 잇는다(개인↔사업자 토큰이 이어지지 않음)', () => {
+    let now = Date.UTC(2026, 11, 21, 14, 0);
+    assert.equal(nextChatDayAt(now), Date.UTC(2026, 11, 21, 15, 0));
     const maps = new ChatTokenMaps(() => now);
     const a = maps.get('c1', 'biz');
     a.apply('123-45-67890');
+    now += 59 * 60_000;
     assert.equal(maps.get('c1', 'biz'), a);
-    now += CHAT_MAP_IDLE_MS + 1;
+    now = nextChatDayAt(now);
     const b = maps.get('c1', 'biz');
     assert.notEqual(b, a);
     assert.equal(a.map.size, 0);
@@ -230,8 +232,11 @@ describe('M1-5 대화 세션 토큰 맵·이미지 인터페이스', () => {
     const c = maps.get('c1', 'personal');
     assert.notEqual(c, b);
     assert.equal(b.map.size, 0);
-    assert.deepEqual(maps.discarded, { idle: 1, profile_switch: 1, ended: 0 });
-    now += CHAT_MAP_IDLE_MS + 1;
+    assert.deepEqual(maps.discarded, { day: 1, profile_switch: 1, ended: 0 });
+    now = nextChatDayAt(now) - 1;
+    maps.sweep();
+    assert.equal(maps.size, 1);
+    now += 1;
     maps.sweep();
     assert.equal(maps.size, 0);
   });

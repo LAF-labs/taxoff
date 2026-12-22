@@ -55,5 +55,7 @@ export function counterpartyChoiceText(name: string | null, n: number): string {
  * 사장님이 칩 대신 "두 번째 거"처럼 답하면 모델이 그 사업자번호 토큰으로 부를 수 있다.
  */
 export function choicesNote(red: Redactor, cps: ReadonlyArray<{ name: string; bizNo?: string | null }>): string {
-  return cps.length ? ` (고를 곳: ${cps.map((c) => red.apply(`${c.name} ${bizNoText(c.bizNo ?? '')}`.trim(), { frame: 'none' }).redacted).join(', ')})` : '';
+  return cps.length ? ` (고를 곳: ${cps.map((c) => red.apply(choiceLabel(c), { frame: 'none' }).redacted).join(', ')})` : '';
 }
+
+export const choiceLabel = (c: { name: string; bizNo?: string | null }): string => `${c.name} ${bizNoText(c.bizNo ?? '')}`.trim();

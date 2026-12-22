@@ -10,20 +10,20 @@ import { hasGoogleSignin, listInstalledExtensions, removeCrashDumps, removeProfi
 import type { KeyStore } from './keystore.ts';
 import type { PortLike } from '@sax/platform';
 import {
-  PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
+  BANK_DAEMON_PLAYBOOK, KEYPAD_READ_WAIT_MS, PORTAL_LOGIN_ID_MAX, RPC_BY_PORT, RUN_TRIGGERS, UNLOCK_PLAYBOOK, isBankKind, isProfileScope, isSlotScope, isTypistKind, profileOf, STORABLE_KINDS,
   type BankKind, type SlotScope,
-  SESSION_EVENTS, CODEF_REQ_ID_RE, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type CodefSealParams, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
+  SESSION_EVENTS, LOCK_WINDOW_MODES, LOCK_WINDOW_REQ_ID_RE, type InboundMessage, type ProfileScope, type SecretStoreResult, type OneShotBind, type PortalField, type SessionEventKind, type OutboundMessage, type PortKind, type RunTrigger, type SecretInputBind, type LockWindowBind, type SecretKind, type StorableKind, type VaultEventName,
 } from './protocol.ts';
+import { keypadWords, type KeypadWord } from './secret/keypad.ts';
 import { defaultRelayPolicy, type RelayPolicy } from './relay/policy.ts';
 import { VaultCrypto } from './crypto/ops.ts';
-import { readNpkiLoginPair, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
-import { CodefSealer } from './codef-seal.ts';
-import { CODEF_PIN, type CodefPin } from './codef-pin.ts';
+import { NPKI_CERT_ID_RE, scanNpki, type NpkiFs, type NpkiRoot } from './npki-scan.ts';
 import { CommitGuard } from './relay/commit-guard.ts';
 import { PdfSaver, sweepStagingDir } from './pdf/save.ts';
 import { BulkSheet } from './bulk/upload.ts';
 import { ReportReader } from './report/read.ts';
 import { BankQuickReader } from './bank/quick.ts';
+import { BankRegistrar } from './bank/register.ts';
 import { OacxLogin } from './oacx/login.ts';
 import { Relay, type TargetState } from './relay/relay.ts';
 import { SecretOps, type StoredRead } from './secret/ops.ts';
@@ -32,6 +32,7 @@ import { LockControl } from './keychain/lock-control.ts';
 import type { OpenVerdict } from './keychain/session.ts';
 import { MemoryItemStore, MemoryWrapper } from './keychain/backend.ts';
 
+const READ_ONLY_TRIGGERS: ReadonlySet<RunTrigger | undefined> = new Set(['unlock', 'daemon']);
 const DB_KEY_LEGACY = 'db-key';
 
 const MIRROR_FRAME_MS = 300;
@@ -95,11 +96,6 @@ export function parseSecretInputBind(b: unknown): SecretInputBind | null {
     if (x.runId !== undefined) return null;
     return { mode: 'store', kind: x.kind as StorableKind, scope: x.scope, notice: { version: notice.version } };
   }
-  if (x.mode === 'codef') {
-    if (!isProfileScope(x.scope)) return null;
-    if (typeof x.reqId !== 'string' || !CODEF_REQ_ID_RE.test(x.reqId) || x.kind !== undefined || x.runId !== undefined) return null;
-    return { mode: 'codef', reqId: x.reqId, scope: x.scope };
-  }
   if (x.mode !== undefined && x.mode !== 'oneshot') return null;
   if (typeof x.runId !== 'string' || !RUN_ID_RE.test(x.runId)) return null;
   if (!(isTypistKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind) || !isSlotScope(x.kind, x.scope)) return null;
@@ -120,10 +116,11 @@ export interface VaultOptions {
   commitArmTtlMs?: number;
   human?: HumanSecretVault;
   npki?: { roots?: NpkiRoot[]; fs?: NpkiFs };
-  codefPin?: CodefPin | null;
   pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number };
   /** 시험용: 빠른조회 가짜 은행 화면과 기다리는 시간 */
   bankQuick?: { site?: { main: string; host: string }; waitMs?: number; askWaitMs?: number };
+  /** 시험용: 빠른조회 등록 가짜 은행 화면과 기다리는 시간 */
+  bankRegister?: { site?: { login: string; page: string; host: string; cookieDomain: string }; waitMs?: number; askWaitMs?: number };
 }
 
 /** 앱 패널 위 읽기 전용 주소 한 줄: 출처와 경로만(검색어·조각은 싣지 않는다). http(s)가 아니면 빈 글. */
@@ -173,6 +170,7 @@ export class Vault {
   private bulk: BulkSheet | null = null;
   private report: ReportReader | null = null;
   private bankQuick: BankQuickReader | null = null;
+  private bankRegistrar: BankRegistrar | null = null;
   private oacx: OacxLogin | null = null;
   private readonly policy: RelayPolicy;
   private chrome: RunBrowser | null = null;
@@ -189,13 +187,13 @@ export class Vault {
   private profileProblems: string[] | null = null;
   private readonly pendingTriggers = new Map<string, RunTrigger>();
   private readonly needs = new Map<string, number>();
+  private readonly keypadReads = new Map<string, (words: KeypadWord[] | null) => void>();
   private readonly runProfiles = new Map<string, ProfileScope>();
   private readonly pendingCert = new Map<string, { scope: string; bytes: Uint8Array }>();
   private readonly pendingBank = new Map<string, { runId: string; kind: BankKind; scope: SlotScope; bytes: Uint8Array }>();
   private readonly usedSlots = new Set<string>();
   readonly human: HumanSecretVault;
   readonly crypto: VaultCrypto;
-  readonly codef: CodefSealer;
   readonly lockCtl: LockControl;
 
   constructor(opts: VaultOptions) {
@@ -203,14 +201,6 @@ export class Vault {
     this.policy = opts.policy ?? defaultRelayPolicy(SECRET_ORIGINS, TYPIST_KEY_DELAY_MS, TYPIST_INPUT_MODE);
     this.crypto = new VaultCrypto({ keyStore: opts.keyStore, log: opts.log });
     this.human = opts.human ?? new HumanSecretVault({ backend: { items: new MemoryItemStore(), wrapper: new MemoryWrapper() }, log: opts.log });
-    this.codef = new CodefSealer({
-      log: opts.log,
-      pin: opts.codefPin === undefined ? CODEF_PIN : opts.codefPin,
-      store: this.human.codef,
-      readPair: (certId) => readNpkiLoginPair(certId, { roots: this.opts.npki?.roots, fs: this.opts.npki?.fs }),
-      askWindow: (data) => this.emit(['control'], 'secret.needed', data),
-      ttlMs: opts.secretTtlMs,
-    });
     const wipe = this.human.lock.onLock;
     this.human.lock.onLock = (reason) => {
       wipe(reason);
@@ -265,11 +255,7 @@ export class Vault {
         port.onMessage((raw) => void this.lockCtl.onWindow(port, b, raw as InboundMessage));
         return;
       }
-      if (b.mode === 'codef' && !this.codef.hasPending(b.reqId, b.scope)) {
-        this.opts.log.event('vault.secret_input_unrequested', { kind: 'codef' });
-        return;
-      }
-      if (b.mode !== 'store' && b.mode !== 'codef' && !this.hasNeed(b)) {
+      if (b.mode !== 'store' && !this.hasNeed(b)) {
         this.opts.log.event('vault.secret_input_unrequested', { kind: b.kind });
         return;
       }
@@ -312,6 +298,26 @@ export class Vault {
       return false;
     }
     return true;
+  }
+
+  /** 그림 키패드 사진을 main의 PC 안 글자 읽기에 맡기고 낱말을 기다린다. main이 없거나 늦으면 null(입력하지 않는다) */
+  private readKeypadImage(png: Uint8Array): Promise<KeypadWord[] | null> {
+    if (!this.controlPort) return Promise.resolve(null);
+    const reqId = randomBytes(12).toString('hex');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.keypadReads.delete(reqId);
+        this.opts.log.event('vault.keypad_read_timeout');
+        resolve(null);
+      }, KEYPAD_READ_WAIT_MS);
+      timer.unref?.();
+      this.keypadReads.set(reqId, (words) => {
+        clearTimeout(timer);
+        this.keypadReads.delete(reqId);
+        resolve(words);
+      });
+      this.emit(['control'], 'keypad.read_needed', { reqId, png });
+    });
   }
 
   private emit(to: ReadonlyArray<'engine' | 'control'>, name: VaultEventName, data: Record<string, unknown>): void {
@@ -358,18 +364,6 @@ export class Vault {
           this.post(port, { t: 'rpc', id: msg.id, error: e.message.slice(0, 80) });
         },
       );
-      return;
-    }
-    if (bind.mode === 'codef') {
-      try {
-        if (!bytes) throw new Error('bytes required');
-        if (p.scope !== undefined && p.scope !== bind.scope) throw new Error('bind_mismatch');
-        this.codef.provide(bind.reqId, bytes, p.remember === true);
-        this.post(port, { t: 'rpc', id: msg.id, result: {} });
-      } catch (e) {
-        bytes?.fill(0);
-        this.post(port, { t: 'rpc', id: msg.id, error: (e as Error).message.slice(0, 80) });
-      }
       return;
     }
     try {
@@ -438,8 +432,8 @@ export class Vault {
       case 'crypto.hpkeOpen':
         return { pt: await this.crypto.hpkeOpen(p) };
       case 'commitGuard.arm':
-        // unlock 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6)
-        if (this.runTrigger(String(p.runId)) === 'unlock') {
+        // unlock·daemon 실행은 조회만 한다. 무엇을 확정하는 요청은 걸 수 없다(ADR-068 결정 6, ADR-095 결정 7)
+        if (READ_ONLY_TRIGGERS.has(this.runTrigger(String(p.runId)))) {
           this.opts.log.event('vault.commit_arm_refused', { reason: 'read_only_run' });
           return { armed: false, reason: 'read_only_run' };
         }
@@ -465,6 +459,9 @@ export class Vault {
       case 'bank.quickStatement':
         if (!this.bankQuick) throw new Error('not_ready');
         return this.bankQuick.read(p);
+      case 'bank.quickRegister':
+        if (!this.bankRegistrar) throw new Error('not_ready');
+        return this.bankRegistrar.register(p);
       case 'report.readScreen':
         if (!this.report) throw new Error('browser not launched');
         return this.report.read(p);
@@ -484,6 +481,7 @@ export class Vault {
             throw new Error('unlock_expired');
           }
         }
+        if (p.trigger === 'daemon' && (p.playbook !== BANK_DAEMON_PLAYBOOK || p.profile !== 'business')) throw new Error('bad_trigger');
         if (p.profile !== undefined) {
           if (!isProfileScope(p.profile)) throw new Error('bad_profile');
           const was = this.runProfiles.get(runId);
@@ -558,6 +556,12 @@ export class Vault {
       }
       case 'secret.list':
         return this.human.list();
+      case 'keypad.words': {
+        const done = typeof p.reqId === 'string' ? this.keypadReads.get(p.reqId) : undefined;
+        if (!done) throw new Error('bad_params');
+        done(Array.isArray(p.words) ? keypadWords(p.words) : null);
+        return {};
+      }
       case 'secret.has':
       case 'secret.forget': {
         const kind = String(p.kind);
@@ -573,17 +577,12 @@ export class Vault {
         return this.human.account.write(p.token as string);
       case 'account.refresh.forget':
         return { removed: await this.human.account.forget() };
-      case 'codef.seal':
-        return this.codef.seal(p as unknown as CodefSealParams);
-      case 'codef.cancel':
-        this.codef.cancel();
-        return {};
-      case 'codef.windowClosed':
-        this.codef.cancel(typeof p.reqId === 'string' ? p.reqId : '');
-        return {};
-      case 'codef.forget': {
-        if (!isProfileScope(p.scope) || typeof p.certId !== 'string') throw new Error('bad_params');
-        return { removed: await this.codef.forget(p.scope, p.certId) };
+      case 'codef.retire': {
+        const ids = new Set((Array.isArray(p.certIds) ? p.certIds : []).filter((x): x is string => typeof x === 'string' && NPKI_CERT_ID_RE.test(x)));
+        for (const c of (await scanNpki({ roots: this.opts.npki?.roots, fs: this.opts.npki?.fs })).certs) ids.add(c.id);
+        const removed = await this.human.retireCodef([...ids]);
+        this.opts.log.event('vault.codef_retired', { certs: ids.size, removed });
+        return { removed };
       }
       case 'npki.list':
         return scanNpki({ roots: this.opts.npki?.roots, fs: this.opts.npki?.fs, log: this.opts.log });
@@ -913,7 +912,9 @@ export class Vault {
       emit,
       usedSlots: this.usedSlots,
       stored: (kind, scope) => this.readStored(kind, scope),
+      storedWhileLocked: (scope) => this.human.readWhileLocked('bank_account_password', scope),
       askApp: () => this.opts.certFromApp !== false,
+      readKeypadImage: (png) => this.readKeypadImage(png),
       certMemory: {
         scopeOf: (runId) => this.runProfiles.get(runId) ?? 'business',
         read: (scope) => this.readStored('cert_password', scope),
@@ -964,6 +965,18 @@ export class Vault {
       authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
       authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
       ...this.opts.bankQuick,
+    });
+    this.bankRegistrar = new BankRegistrar({
+      log: this.opts.log,
+      send: (m, params, sid) => relay.send(m, params, sid),
+      exposed: (id) => relay.exposedTarget(id),
+      scrub,
+      trigger: (runId) => this.runTrigger(runId),
+      secret: (req) => this.ops?.bankSecret(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
+      authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
+      authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
+      dropLoginPassword: (runId) => void this.dropPendingBank((v) => v.runId === runId && v.kind === 'bank_login_password'),
+      ...this.opts.bankRegister,
     });
     this.oacx = new OacxLogin({ log: this.opts.log, pages: this.policy.humanOnlyPages, send: (m, params, sid) => relay.send(m, params, sid), exposed: (id) => relay.exposedTarget(id) });
     relay.onDownloadEvent = (m, params) => pdf.onBrowserEvent(m, params);

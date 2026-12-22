@@ -1,4 +1,5 @@
 import type { AmendCard } from '@sax/chat-core';
+import { BIZNO_OK_STATUS } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
@@ -63,6 +64,15 @@ export interface Counterparty {
   addedSeq: number;
 }
 
+export type BizState = 'active' | 'paused' | 'closed' | 'unregistered' | 'mismatch';
+const BIZ_CODE: Readonly<Record<string, BizState>> = { '01': 'active', '02': 'paused', '03': 'closed' };
+export function bizState(status: string): BizState | null {
+  if (status === BIZNO_OK_STATUS) return 'active';
+  if (status === 'invalid') return 'mismatch';
+  if (status === 'status:unregistered') return 'unregistered';
+  return BIZ_CODE[/^(?:status|valid):(0[123])$/.exec(status)?.[1] ?? ''] ?? null;
+}
+
 export interface Doc {
   id: string;
   name: string;
@@ -79,14 +89,18 @@ export interface Doc {
   ext?: string;
   purpose?: string;
   runId?: string;
+  code?: CertCode;
+  portal?: string;
   vault?: {
     needsUser: boolean;
     reasons: string[];
     suggested: { issuedOn?: string };
-    docType: 'national_tax_cert' | 'biz_registration_cert' | 'biz_registration' | 'other';
+    docType: string;
     textSource: 'text' | 'ocr' | 'scan';
     docNo: string | null;
     issuer: string | null;
+    subjectName: string | null;
+    subjectBizNo: string | null;
     subjectMismatch: boolean;
   };
 }

@@ -38,8 +38,10 @@ export interface SourceFetchResult {
 export interface TxnSource {
   readonly kind: 'auto';
   readonly provider: string;
-  /** 금고 실행 안에서만 받는다(은행 누리집). main이 실행을 열고 bank.refresh에 run을 준다. bank.autoRefresh는 이런 원천을 건너뛴다 */
+  /** 금고 실행 안에서만 받는다(은행 누리집). main이 실행을 열고 bank.refresh에 run을 준다. bank.autoRefresh는 마지막 자동 받기 20시간 뒤에만 이런 원천을 받는다 */
   readonly needsRun?: boolean;
+  /** 앱이 잠긴 동안에도 받을 수 있다(ADR-095 결정 7, 빠른조회처럼 조회만 하고 금고가 잠긴 동안 꺼낼 수 있는 값만 쓴다) */
+  readonly runsWhileLocked?: boolean;
   fetch(account: SourceAccount, range: SourceRange, opts: { onProgress?: (p: SourceProgress) => void; signal?: AbortSignal; unattended?: boolean; firstOpen?: boolean; run?: { runId: string } }): Promise<SourceFetchResult>;
 }
 

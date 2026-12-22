@@ -4,8 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { docFileLabel, docFileName, DocumentRepo, FileCipherError, ProfileRepo, sealPlainFiles, ValidationError, type Db, type DocumentRow, type FileCipher, type SealResult } from '@sax/db';
 import { DOC_TYPES, extractDocMeta, kstToday, readScore, validateDocMeta, worthOcr, type DetectedKind, type DocMetaExtract, type DocType, type Field } from './docmeta/index.ts';
-import { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
-import { GOV24_CERTS, type Gov24CertDocType } from './cert.ts';
+import { CERT_DOCS } from '@sax/chat-core';
 
 const sha256Hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
@@ -38,24 +37,21 @@ export interface StoredMeta {
   v: 1;
   extractor: DocMetaExtract['extractor'] | 'run_artifact' | 'account_copy' | 'file';
   kind: DetectedKind;
-  fields: Pick<DocMetaExtract, 'issuedOn' | 'validUntil' | 'issuer' | 'docNo' | 'subjectBizNo'>;
+  fields: Pick<DocMetaExtract, 'issuedOn' | 'validUntil' | 'issuer' | 'docNo' | 'subjectBizNo' | 'subjectName'>;
   expiry: { needsUser: boolean; reasons: string[] };
   text: Omit<PdfText, 'text'> & { source: TextSource };
   subjectMismatch: boolean;
   confirmedAt: string | null;
   /** 다른 PC에서 받은 문서: 처음 문서가 앱 발급인지 직접 넣은 것인지. 받은 PC에는 그 실행 기록이 없다. ADR-064 시절 줄을 읽으려고 남긴다. */
   origin?: 'app' | 'import';
+  /** 사장님이 이름을 직접 바꿨다. 종류를 바꾸거나 다시 읽어도 그 이름을 둔다. */
+  named?: true;
 }
 
-/**
- * tax_invoice·vat_tax_base_cert·financial_statements_cert: 앱이 실행에서 발급하고 보관한 서류(importRunArtifact)로만 생긴다. 사용자 가져오기의 종류(DocType)에는 없다.
- * national_tax_cert·biz_registration_cert는 가져오기 종류이면서 민원증명 실행 산출물이기도 하다(앱 발급 여부는 run_id로 가른다).
- */
-export type StoredDocType = DocType | 'tax_invoice' | 'vat_tax_base_cert' | 'financial_statements_cert' | InstantCertDocType | Gov24CertDocType | 'other';
+/** 앱이 발급하는 증명서는 가져오기로도 같은 종류가 된다(앱 발급 여부는 run_id로 가른다). tax_invoice는 실행 산출물로만 생긴다. */
+export type StoredDocType = DocType | 'tax_invoice' | 'other';
 
-const INSTANT_CERT_DISPLAY = Object.fromEntries(INSTANT_CERTS.map((d) => [d.docType, d.label])) as Record<InstantCertDocType, string>;
-const GOV24_CERT_DISPLAY = Object.fromEntries(GOV24_CERTS.map((d) => [d.docType, d.label])) as Record<Gov24CertDocType, string>;
-const isGov24Doc = (docType: string): boolean => GOV24_CERTS.some((d) => d.docType === docType);
+const isGov24Doc = (docType: string): boolean => CERT_DOCS.some((d) => d.docType === docType && d.portal === 'gov24');
 export type TextSource = 'text' | 'ocr' | 'scan';
 
 /** 렌더러에 주는 보관함 항목. 파일 경로는 주지 않는다. */
@@ -71,6 +67,8 @@ export interface DocumentView {
   issuer: string | null;
   docNo: string | null;
   subjectBizNo: string | null;
+  /** 서류 주인의 상호. 읽지 못했으면 null. */
+  subjectName: string | null;
   subjectMismatch: boolean;
   source: 'app' | 'import';
   textSource: TextSource;
@@ -89,20 +87,19 @@ export interface NeedsOcr {
 }
 
 const DISPLAY: Record<StoredDocType, string> = {
+  ...(Object.fromEntries(CERT_DOCS.map((d) => [d.docType, d.label])) as Record<DocType, string>),
   national_tax_cert: '납세증명서(국세)',
-  biz_registration_cert: '사업자등록증명',
-  biz_registration: '사업자등록증',
   vat_tax_base_cert: '부가가치세 과세표준증명',
-  financial_statements_cert: '표준재무제표증명',
-  ...INSTANT_CERT_DISPLAY,
-  ...GOV24_CERT_DISPLAY,
+  biz_registration: '사업자등록증',
   tax_invoice: '전자세금계산서',
   other: '서류',
 };
 /** 문서함 서류 종류(증명서·세금계산서·직접 넣은 서류). 같은 표의 꾸러미 증빙·통장 파일·정산 파일은 문서함 서류가 아니다. */
+export const DOC_NAME_MAX = 60;
 export const BOX_DOC_TYPES: readonly string[] = Object.keys(DISPLAY);
-export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', 'national_tax_cert', 'biz_registration_cert', 'vat_tax_base_cert', 'financial_statements_cert', ...INSTANT_CERTS.map((d) => d.docType), ...GOV24_CERTS.map((d) => d.docType)]);
-const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { localtax_cert: '지방세 납세증명서', closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
+export const RUN_ARTIFACT_DOC_TYPES: ReadonlySet<string> = new Set(['tax_invoice', ...CERT_DOCS.map((d) => d.docType)]);
+export const DOC_TYPE_CHOICES: ReadonlyArray<readonly [string, string]> = DOC_TYPES.map((t) => [t, DISPLAY[t]] as const);
+const KIND_DISPLAY: Partial<Record<DetectedKind, string>> = { closure_cert: '휴업/폐업 사실증명', english_cert: '영문 증명' };
 const MAX_PDF = 15 * 1024 * 1024;
 const MAX_TEXT = 1024 * 1024;
 const FILE_EXT = /^[a-z0-9]{1,10}$/;
@@ -148,12 +145,12 @@ function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: numbe
   const docType: StoredDocType = meta.docType ?? 'other';
   const subject = meta.subjectBizNo.value;
   const subjectMismatch = !!subject && !!bizNo && subject !== bizNo;
-  const reasons = [...readReasons(meta, today), ...(used !== 'text' ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject ? ['subject_unverified'] : [])];
+  const reasons = [...readReasons(meta, today), ...(used !== 'text' ? [ocrReason(used)!] : []), ...(subjectMismatch ? ['subject_mismatch'] : meta.docType && !subject && meta.subjectBizNo.reason !== 'not_applicable' ? ['subject_unverified'] : [])];
   const stored: StoredMeta = {
     v: 1,
     extractor: meta.extractor,
     kind: meta.kind,
-    fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo },
+    fields: { issuedOn: meta.issuedOn, validUntil: meta.validUntil, issuer: meta.issuer, docNo: meta.docNo, subjectBizNo: meta.subjectBizNo, ...(meta.subjectName ? { subjectName: meta.subjectName } : {}) },
     expiry: { needsUser: reasons.length > 0, reasons },
     text: { pages: pdf.pages, totalPages: pdf.totalPages, hasTextLayer: pdf.hasTextLayer, scanned: pdf.scanned, ocrConfidence: used === 'ocr' ? ocrConfidence : null, source: used },
     subjectMismatch,
@@ -347,7 +344,8 @@ export class DocumentService {
   private async reread(row: DocumentRow, bytes: Uint8Array, r: { docType: StoredDocType; displayName: string; stored: StoredMeta; issuedOn: string | null }): Promise<DocumentView> {
     const kept = await this.restoreFile(row, bytes);
     if (r.docType === 'other' && r.stored.kind === 'unknown') return { ...this.view(kept), duplicate: true };
-    return this.view(this.repo.update(row.id, { docType: r.docType, displayName: r.displayName, issuedAt: r.issuedOn, issuer: r.stored.fields.issuer.value, meta: r.stored as unknown as Record<string, unknown> }));
+    const named = (row.meta as Partial<StoredMeta> | null)?.named;
+    return this.view(this.repo.update(row.id, { docType: r.docType, displayName: named ? row.displayName : r.displayName, issuedAt: r.issuedOn, issuer: r.stored.fields.issuer.value, meta: (named ? { ...r.stored, named } : r.stored) as unknown as Record<string, unknown> }));
   }
 
   update(id: string, patch: { docType?: unknown; issuedOn?: unknown }, seen?: unknown): DocumentView {
@@ -372,7 +370,7 @@ export class DocumentService {
     const reasons = [...(docType !== 'other' && !issuedOn ? ['issued_on_missing'] : []), ...carried];
     const next = this.repo.update(id, {
       docType: docType as string,
-      displayName: typeChanged ? DISPLAY[docType as StoredDocType] : row.displayName,
+      displayName: typeChanged && !meta.named ? DISPLAY[docType as StoredDocType] : row.displayName,
       issuedAt: issuedOn,
       meta: { ...meta, expiry: { needsUser: reasons.length > 0, reasons }, confirmedAt: this.now().toISOString() } as unknown as Record<string, unknown>,
     });
@@ -393,6 +391,17 @@ export class DocumentService {
     this.repo.delete(id);
     await fs.rm(row.path, { force: true });
     return gone;
+  }
+
+  rename(id: string, name: unknown, seen: unknown): DocumentView {
+    const row = this.repo.get(id);
+    if (!row || !BOX_DOC_TYPES.includes(row.docType)) throw new ValidationError('not_found');
+    if (typeof seen !== 'string') throw new ValidationError('seen_required');
+    if (seen !== row.displayName) throw new ValidationError('stale');
+    const next = typeof name === 'string' ? name.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '';
+    if (!next || [...next].length > DOC_NAME_MAX) throw new ValidationError('invalid_name');
+    if (next === row.displayName) return this.view(row);
+    return this.view(this.repo.update(id, { displayName: next, meta: { ...(row.meta ?? {}), named: true } }));
   }
 
   async read(id: string): Promise<{ name: string; bytes: Uint8Array }> {
@@ -426,6 +435,7 @@ export class DocumentService {
       issuer: r.issuer,
       docNo: value(f?.docNo),
       subjectBizNo: value(f?.subjectBizNo),
+      subjectName: value(f?.subjectName),
       subjectMismatch: m.subjectMismatch ?? false,
       source: r.runId || m.origin === 'app' ? 'app' : 'import',
       runId: r.runId ?? null,

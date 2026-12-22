@@ -97,6 +97,21 @@ describe('보관함(DocumentService)', () => {
     assert.deepEqual([photo.docType, photo.ext, photo.issuedOn], ['biz_registration_cert', 'jpg', '2026-10-06']);
   });
 
+  it('서류 이름은 사장님이 바꿀 수 있고, 종류를 고치거나 다시 읽어도 그 이름을 둔다', async () => {
+    await business();
+    const bytes = new Uint8Array(randomBytes(64));
+    const a = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png' });
+    await assert.rejects(call('document.rename', { id: a.id, name: '새 이름', seen: '다른 이름' }), /stale/);
+    await assert.rejects(call('document.rename', { id: a.id, name: '  ', seen: a.displayName }), /invalid_name/);
+    await assert.rejects(call('document.rename', { id: a.id, name: '가'.repeat(61), seen: a.displayName }), /invalid_name/);
+    const r = await call<DocumentView>('document.rename', { id: a.id, name: '  에스제이\n사업자등록증명 ', seen: a.displayName });
+    assert.equal(r.displayName, '에스제이 사업자등록증명');
+    const read = await call<DocumentView>('document.importFile', { bytes, name: '카톡사진.png', ocr: { text: bizText, confidence: 0.9 } });
+    assert.deepEqual([read.docType, read.displayName], ['biz_registration_cert', '에스제이 사업자등록증명']);
+    const typed = await upd(read.id, { docType: 'national_tax_cert' });
+    assert.equal(typed.displayName, '에스제이 사업자등록증명');
+  });
+
   it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
     await business();
     const bytes = pdf('dup');
@@ -132,8 +147,8 @@ describe('보관함(DocumentService)', () => {
 
   it('알아보지 못한 서류도 보관한다(종류 other, 확인 필요)', async () => {
     await business();
-    const d = await call<DocumentView>('document.import', { bytes: pdf('x'), extract: extract('지방세 납세증명서\n가나구청장') });
-    assert.deepEqual([d.docType, d.kind, d.displayName, d.needsUser], ['other', 'localtax_cert', '지방세 납세증명서', true]);
+    const d = await call<DocumentView>('document.import', { bytes: pdf('x'), extract: extract('( 휴업 폐업 ) 사 실 증 명\n가나세무서장') });
+    assert.deepEqual([d.docType, d.kind, d.displayName, d.needsUser], ['other', 'closure_cert', '휴업/폐업 사실증명', true]);
     assert.match((await fsp.readdir(vault))[0]!, /^서류_20261110\.pdf$/);
   });
 
@@ -202,8 +217,8 @@ describe('보관함(DocumentService)', () => {
     assert.deepEqual([d.docType, d.textSource, d.needsUser, d.reasons], ['national_tax_cert', 'ocr', true, ['read_by_ocr']]);
     const e = await call<DocumentView>('document.import', { bytes: pdf('retry2'), extract: extract(bizText), ocr: { text: '알아볼 수 없는 OCR 결과', confidence: 40 }, final: true });
     assert.deepEqual([e.docType, e.textSource, e.needsUser], ['biz_registration_cert', 'text', false]);
-    const local = await call<DocumentView>('document.import', { bytes: pdf('local'), extract: extract('지방세 납세증명서\n가나구청장') });
-    assert.equal(local.kind, 'localtax_cert');
+    const local = await call<DocumentView>('document.import', { bytes: pdf('local'), extract: extract('지방세 납세증명서\n위와 같이 증명합니다.\n2026년 11월 2일\n가나구청장') });
+    assert.deepEqual([local.docType, local.displayName, local.issuedOn, local.needsUser], ['localtax_cert', '지방세 납세증명서', '2026-11-02', false]);
   });
 
   it('같은 파일을 동시에 넣어도 한 건만 저장한다(가져오기는 한 번에 하나)', async () => {

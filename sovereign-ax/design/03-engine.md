@@ -208,7 +208,6 @@ token = HMAC(runKey, CBOR{runId, gateStepId, actionHash, exp, nonce})
 | 1 | `hometax.auto` (H-01 패키지) | 0원 | 로그인·서명 차례, 승인 카드 | Chrome·패키지 |
 | 2 | `hometax.manual` | 0원 | 홈택스에서 직접 발급, [발급했어요]/[못 해요] | 없음 |
 | 3 | `api.popbill` | 건당 요금 | 동의 카드 | 팝빌 파트너 키, 사장님 팝빌 가입·인증서 등록 |
-| 4 | `api.codef` (팝빌 제휴 상품) | 건당 요금(미확인) | 동의 카드 | CODEF 발행 상품, 팝빌 가입·인증서 등록 |
 
 - **판정은 원장으로 한다.** 칸이 끝나면 같은 발급 키의 원장 행을 읽는다. committed면 끝(발급됨). 미종결(armed·dispatched·in_doubt·observed_manual)이면 멈춘다: 발급목록 대조(verify 재시도)나 사장님 증언으로 종결되기 전에는 다음 칸으로 가지 않는다. 행이 없거나 모두 not_committed일 때만 끝 코드로 갈래를 나눈다.
 - 갈래(앱 내장 표 하나): 홈택스 쪽 문제(로그인·인증·화면 불일치·차단·캡차·Chrome 없음·verify not_committed)는 다음 칸, 내용 오류(`assert.*`·금액·거래처)·사장님 [중지]·승인 만료·하루 상한·서버 정지·발급 화면 이후 사람 대기 시간 초과는 멈춤. 모르는 코드는 멈춤.

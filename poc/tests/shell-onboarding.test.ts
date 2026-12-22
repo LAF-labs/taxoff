@@ -17,6 +17,32 @@ async function walk(flow: OnboardingFlow, answers: OnbAnswer[]) {
   for (const a of answers) await flow.answer(a);
 }
 
+describe('대화에서 홈택스 로그인 바꾸기(changeAuth)', () => {
+  it('처음 설정을 마친 뒤에만 바꾸고, 로그인 방법만 저장하며, 쓸 수 없는 인증서는 받지 않고 상태를 되돌린다', async () => {
+    const calls: [string | null, string | null, boolean][] = [];
+    const a = make({ saveProfile: async (p, authOnly) => void calls.push([p.signMethod, p.certId, authOnly]) });
+    assert.equal(await code(a.flow.changeAuth('simple', null)), 'onboarding_open');
+    await walk(a.flow, [
+      { step: 'terms', choice: 'agree' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
+      { step: 'auth', choice: 'simple' },
+      { step: 'customers', choice: 'done' },
+      { step: 'phone', choice: 'later' },
+      { step: 'first', choice: 'later' },
+    ]);
+    assert.equal(a.flow.state.step, 'done');
+    calls.length = 0;
+    await a.flow.changeAuth('cert', 'npki-2');
+    assert.deepEqual([a.flow.state.auth, a.flow.state.certId, a.ports.saved?.certId], ['cert', 'npki-2', 'npki-2']);
+    await a.flow.changeAuth('simple', null);
+    const before = a.flow.state;
+    assert.equal(await code(a.flow.changeAuth('cert', 'npki-9')), 'bad_cert');
+    assert.deepEqual(a.flow.state, before);
+    assert.deepEqual(calls, [[AUTH_SIGN_METHOD.cert, 'npki-2', true], [AUTH_SIGN_METHOD.simple, null, true]]);
+  });
+});
+
 describe('온보딩: 한 번에 하나씩', () => {
   it('처음 단계는 약관(④). 지금 단계가 아닌 답은 stale_step, 표에 없는 답은 bad_choice, 실패한 답은 상태를 바꾸지 않는다', async () => {
     const { flow } = make();

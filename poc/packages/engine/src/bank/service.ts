@@ -112,6 +112,8 @@ export interface ReceivableView {
   /** 수정세금계산서 음수분을 붙인 금액. 당초분 줄은 남은 돈에서 뺀 금액, 음수 줄은 당초분에 붙인 금액(양수) */
   credited: number;
   remaining: number;
+  /** 마지막으로 돈이 들어온 날(수수료 몫 빼고). 받은 적 없거나 영수·카드로 받은 건이면 null */
+  lastReceivedOn: string | null;
   dueOn: string | null;
   promisedOn: string | null;
   dueIn: number | null;
@@ -615,7 +617,9 @@ export class BankService {
     for (const a of this.repo.accounts(pid)) {
       if (a.linkState === 'file_only' || !a.linkProvider || !this.sources.has(a.linkProvider)) continue;
       if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
-      if (this.sources.get(a.linkProvider)!.needsRun) {
+      const src = this.sources.get(a.linkProvider)!;
+      if (p.locked === true && !src.runsWhileLocked) continue;
+      if (src.needsRun) {
         const lastAuto = this.db.prepare(`SELECT max(created_at) FROM bank_imports WHERE account_id = ? AND source = 'auto'`).pluck().get(a.id) as string | null;
         if (lastAuto && this.now().getTime() - Date.parse(lastAuto) < RUN_SOURCE_AUTO_GAP_MS) continue;
       }
@@ -1273,6 +1277,7 @@ export class BankService {
     const allocs = this.repo.liveAllocs(pid);
     const byRecv = new Map<string, Alloc[]>();
     for (const a of allocs) byRecv.set(a.receivableId, [...(byRecv.get(a.receivableId) ?? []), a]);
+    const lastIn = this.repo.lastReceivedDays(pid);
     const cpNames = new Map((this.db.prepare('SELECT id, name FROM counterparties').all() as Array<{ id: string; name: string }>).map((c) => [c.id, c.name]));
     const rows = this.repo.receivables(pid, kind);
     const credit = this.creditsOf(rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
@@ -1302,7 +1307,7 @@ export class BankService {
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
       return {
         id: r.id, counterpartyId: r.counterpartyId, cpName: (r.counterpartyId ? cpNames.get(r.counterpartyId) : null) ?? r.cpName, cpBizNo: r.cpBizNo, item: r.item,
-        approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, dueOn: due, promisedOn: r.promisedOn, dueIn,
+        approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
         status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,

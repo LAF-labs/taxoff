@@ -382,6 +382,34 @@ export class OnboardingFlow {
     return { ...this.state, consent: kind ? CONSENT_NOTICES[kind] : null, config: this.s.step === 'model' || this.s.step === 'terms' ? await this.ports.consentConfig() : null, tasksCatalog: ONB_TASKS };
   }
 
+  /** 대화 카드의 인증 고르기: 처음 설정을 다시 열지 않고 홈택스 로그인 방법만 바꾼다. 인증서는 지금 이 PC에서 찾은 쓸 수 있는 것만 */
+  async changeAuth(kind: 'simple' | 'cert', certId: string | null): Promise<OnbResult> {
+    if (this.s.step !== 'done') throw new Error('onboarding_open');
+    if (!this.s.biz || this.s.skipped.includes('biz')) throw new Error('biz_missing');
+    if (this.busy) throw new Error('busy');
+    this.busy = true;
+    const before = structuredClone(this.s);
+    try {
+      const s = this.s;
+      if (kind === 'cert') {
+        s.certs = await this.ports.findCerts();
+        const c = s.certs.find((x) => x.id === certId);
+        if (!c || c.usable === false) throw new Error('bad_cert');
+        s.certId = c.id;
+      } else s.certId = null;
+      s.auth = kind;
+      this.unskip('auth');
+      await this.saveProfile(true);
+      await this.ports.save(this.state);
+      return { state: this.state };
+    } catch (e) {
+      this.s = before;
+      throw e;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   async answer(a: OnbAnswer): Promise<OnbResult> {
     if (this.s.step === 'done') throw new Error('onboarding_done');
     if (a.step !== this.s.step) throw new Error('stale_step');
@@ -459,7 +487,7 @@ export class OnboardingFlow {
     const s = this.s;
     return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : 'phone';
   }
-  private async saveProfile() {
+  private async saveProfile(authOnly = this.s.redo === 'auth') {
     const s = this.s;
     if (!s.biz || s.skipped.includes('biz')) return;
     await this.ports.saveProfile({
@@ -473,7 +501,7 @@ export class OnboardingFlow {
       email: s.biz.email || null,
       signMethod: s.auth ? AUTH_SIGN_METHOD[s.auth] : 'cert',
       certId: !s.auth || s.auth === 'cert' ? (s.certId ?? defaultCertId(s.certs)) : null,
-    }, s.redo === 'auth');
+    }, authOnly);
   }
   private useDefaultCert() {
     const s = this.s;

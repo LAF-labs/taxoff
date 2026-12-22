@@ -2,7 +2,7 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { atText, bigWon, btn, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
+import { atText, bigWon, btn, clockText, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
 import { findBox } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
@@ -11,7 +11,7 @@ const md = (iso) => dayText(iso) ?? '—';
 const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', '카카오뱅크', '토스뱅크', '케이뱅크', '새마을금고', '우체국', '수협', '부산', '아이엠뱅크', '경남', '광주', '전북', '제주', 'SC제일', '씨티', '신협', '기타'];
 const ROLE_LABEL = { date: '거래일(시)', time: '시간', in: '입금', out: '출금', amount: '금액(한 칸)', kind: '입출 구분', balance: '잔액', payer: '입금자/보낸분', memo: '적요', counter_account: '상대 계좌' };
 const METHOD_LABEL = { account: '계좌', cash: '현금', other_account: '다른 계좌', offset: '상계', other: '기타', fee: '수수료' };
-const ERR = {
+export const BANK_ERR = {
   consent_required: '먼저 안내를 읽고 동의해 주세요.',
   duplicate_account: '이미 등록한 계좌예요.',
   bad_account_number: '계좌번호를 숫자로 6~20자리 넣어 주세요.',
@@ -39,18 +39,15 @@ const ERR = {
 const ACTION_LABEL = { attach: '입금을 연결했어요', detach: '연결을 끊었어요', reject: '이 건이 아니라고 했어요', mark_received: '받았다고 적었어요', close_fee: '차액을 수수료로 닫았어요', promise: '기다리는 날을 정했어요', exclude: '숨겼어요', undo: '되돌렸어요' };
 const LINK_LABEL = { file_only: '파일로 올려요', auto_connected: '자동으로 가져와요', auto_error: '다시 연결이 필요해요' };
 const SOURCE_ERR = {
-  'source.login_failed': '은행 로그인이 안 됐어요. 인증서를 확인해 주세요.',
-  'source.cert_expired': '인증서 기간이 끝났어요. 새 인증서로 다시 연결해 주세요.',
+  'source.pw_wrong': '계좌 비밀번호가 맞지 않아요. 다시 연결해 주세요.',
+  'source.pw_locked': '은행에서 비밀번호를 막았어요. 은행에 전화해 풀어 주세요.',
+  'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
+  'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
-  'source.login_locked': '인증서 비밀번호를 여러 번 틀려 은행에서 막혔어요. 은행 인터넷뱅킹에서 먼저 풀어 주세요.',
-  'source.cert_missing': '고른 인증서를 이 PC에서 찾지 못했어요. 인증서를 다시 골라 주세요.',
-  'source.not_remembered': '인증서 비밀번호가 저장돼 있지 않아요. 다시 연결해 주세요.',
-  'source.cert_not_registered': '이 인증서가 은행 인터넷뱅킹에 등록돼 있지 않아요. 은행 인터넷뱅킹에서 [인증센터 > 타기관 인증서 등록]을 먼저 해 주세요.',
-  'source.cert_kind': '이 인증서는 이 업무에 쓸 수 없어요. 다시 연결해 주세요.',
-  'source.bank_error': '은행이 조회를 거절했어요. 잠시 뒤 다시 하거나 거래내역 파일을 올려 주세요.',
-  'source.bank_busy': '은행 응답이 늦어요. 잠시 뒤 다시 해 주세요.',
-  'source.unavailable': '연결이 안 돼요. 인터넷과 로그인 상태를 확인하고 다시 해 주세요.',
-  'source.subscription_required': '무료 체험이 끝났어요. 구독하거나 거래내역 파일을 올려 주세요.',
+  'source.site_changed': '은행 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.',
+  'source.bank_busy': '은행이 대답하지 않아요. 10분 뒤 다시 할게요.',
+  'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
+  'source.unavailable': '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
 };
 const sourceErrText = (code) => SOURCE_ERR[code] ?? '최신화하지 못했어요. 이미 넣은 거래내역은 그대로예요. 다시 해 주세요.';
 /** 원천의 하루 상한(오류 아님) */
@@ -58,7 +55,7 @@ const DAILY_TEXT = '오늘은 다 가져왔어요. 내일 다시 가져올 수 �
 /** 방금 가져와서 이번엔 은행에 묻지 않았다(오류 아님). retryAt까지 남은 분 */
 const soonText = (retryAt) => {
   const min = Math.max(1, Math.ceil((Date.parse(retryAt) - Date.now()) / 60_000));
-  return Number.isFinite(min) ? `방금 가져왔어요. ${min}분 뒤에 다시 가져올 수 있어요.` : '방금 가져왔어요. 잠시 뒤에 다시 가져올 수 있어요.';
+  return Number.isFinite(min) ? `${min}분 뒤에 다시 할 수 있어요` : '조금 뒤에 다시 할 수 있어요';
 };
 const LOAD_FAIL = '받을 돈을 불러오지 못했어요.';
 const REFRESH_STEP = { requested: '요청함', waiting: '은행 응답 기다리는 중', running: '받는 중' };
@@ -100,7 +97,7 @@ const pickRows = (opts, value, onPick, attrs = {}) =>
     ),
   );
 
-export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, bankAuto, goReport, pop, setupTodo }) {
+export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, connectInChat, goReport, pop, setupTodo }) {
   const s = {
     tab: 'unpaid',
     data: null,
@@ -124,7 +121,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     busy: false,
     invoiceResult: null,
     refreshing: {}, // 계좌 id → 최신화 진행(엔진 RefreshJob)
-    connect: false, // 이 화면 안에서 은행 자동 연결을 하는 중
     q: '', // 거래처 찾기
     filter: 'open', // 목록 거르기: open | overdue | review | done
     view: 'list', // 보기: cal(달력) | list(목록)
@@ -137,8 +133,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     cpAll: false, // 거래처 표를 다 펼쳤는지
   };
   /** 거래처 상세(cpSection)는 받을 돈 화면 밖이라 토스트로 알린다 */
-  const say = (e) => toast(ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.');
-  const errMsg = (e) => ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
+  const say = (e) => toast(BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.');
+  const errMsg = (e) => BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
   const tell = (text, o = {}) => (s.notice = { text, ...o });
   /** 실패는 그 폼 안(where)의 그 칸 아래, 칸을 모르면 폼 끝 한 줄, 폼이 없으면 화면 위 알림 한 줄로 */
   const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e), { bad: true }));
@@ -175,7 +171,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
     } catch (e) {
       const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
-      tell(ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
+      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
     } finally {
       s.loading = false;
     }
@@ -231,7 +227,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const lostPreview = () => {
     s.preview = null;
     s.tab = 'unpaid';
-    tell(ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
+    tell(BANK_ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
   };
   async function pickStatement() {
     try {
@@ -378,17 +374,35 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-menu', role: 'menu', hidden: open ? null : '' },
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일'), h('small', {}, '엑셀이나 CSV')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일'), h('small', {}, '앱 밖에서 발급한 세금계산서')),
-      h('div', { class: 'menu-sep', role: 'separator' }),
-      h('button', { type: 'button', role: 'menuitem', 'data-bank-tab': 'accounts', onclick: run(() => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender())) }, h('b', {}, '계좌 관리')),
     );
+    const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
     const right = !d
       ? []
       : [
+          refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : null,
+          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' }),
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
+  }
+
+  function refreshBtn(accounts) {
+    const auto = accounts.filter((a) => a.linkState !== 'file_only');
+    if (!auto.length) return null;
+    const last = auto.map((a) => a.lastImportAt).filter(Boolean).sort().at(-1);
+    const busy = auto.some((a) => s.refreshing[a.id]);
+    const today = last && new Date(last).toDateString() === new Date().toDateString();
+    return h(
+      'button',
+      { type: 'button', class: 'sx-btn sx-btn-quiet bank-refresh', 'aria-label': '새로고침', 'data-act': 'bank-refresh', disabled: busy, onclick: () => refreshAll(auto) },
+      last ? (today ? clockText(last) : atText(last)) : null,
+      busy ? h('span', { class: 'pair-spin' }) : icon('refresh'),
+    );
+  }
+
+  async function refreshAll(auto) {
+    for (const a of auto) await startRefresh(a.id);
   }
 
   /** 줄 아래 작은 글: 상태와 기한을 한 마디로 */
@@ -1101,11 +1115,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   function openConnect() {
-    if (!bankAuto) return goAccounts();
-    s.connect = true;
-    s.tab = 'unpaid';
-    rerender();
-    void bankAuto.start();
+    connectInChat();
   }
 
   /** [최신화]: 원천 → 넣기 → 맞추기. 진행을 1.5초마다 본다. 결과는 화면 위 알림 한 줄 */
@@ -1128,9 +1138,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         delete s.refreshing[id];
         if (j?.state === 'done') tell(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요.` : '새 거래가 없어요.', { extra: j.result?.match?.auto ? `자동으로 맞춘 입금 ${j.result.match.auto}건` : null });
         else if (j?.state === 'failed') {
-          if (j.code === 'source.too_soon') tell(soonText(j.retryAt));
+          if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
-          else if (j.code === 'source.subscription_required') tell(sourceErrText(j.code), { bad: true });
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', openConnect] });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
@@ -1173,7 +1184,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             h('h2', { class: 'board-card-title' }, '계좌 거래내역을 이 PC에서만 맞춰요'),
             h('p', { class: 'sx-body-sm' }, '넣으신 거래내역과 계좌번호는 이 PC에 암호화해 저장해요. 우리 서버와 AI 모델로 보내지 않아요.'),
             h('p', { class: 'sx-body-sm' }, '거래내역에는 입금하신 분의 이름처럼 다른 사람의 정보도 들어 있어요. 사업 거래 확인에만 써 주세요.'),
-            h('p', { class: 'sx-body-sm' }, '앱은 은행에 로그인하지 않아요(파일을 넣을 때). 돈을 보내거나 이체하지 않아요.'),
+            h('p', { class: 'sx-body-sm' }, '앱은 돈을 보내거나 이체하지 않아요.'),
             h('p', { class: 'sx-body-sm' }, '언제든 받을 돈 > 계좌 관리에서 계좌와 거래내역을 지울 수 있어요.'),
             formMsg('account'),
             h(
@@ -1250,8 +1261,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return h(
       'div',
       { class: 'bank-tab' },
-      list.length ? h('div', { class: 'bank-rows' }, ...list.map(row)) : a ? null : h('div', { class: 'empty' }, h('div', {}, '등록한 계좌가 없어요.'), h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, 'sx-btn-primary', { 'data-act': 'bank-auto-open' }) : null, addBtn(bankAuto ? 'sx-btn-quiet' : 'sx-btn-primary'))),
-      form ?? (list.length ? h('div', { class: 'sx-actions' }, bankAuto ? btn('은행 연결하기', openConnect, '', { 'data-act': 'bank-auto-open' }) : null, addBtn('sx-btn-quiet')) : null),
+      list.length ? h('div', { class: 'bank-rows' }, ...list.map(row)) : a ? null : h('div', { class: 'empty' }, h('div', {}, '등록한 계좌가 없어요.'), h('div', { class: 'sx-actions' }, btn('은행 연결하기', openConnect, 'sx-btn-primary', { 'data-act': 'bank-connect' }), addBtn('sx-btn-quiet'))),
+      form ?? (list.length ? h('div', { class: 'sx-actions' }, btn('은행 연결하기', openConnect, '', { 'data-act': 'bank-connect' }), addBtn('sx-btn-quiet')) : null),
     );
   }
 
@@ -1307,7 +1318,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     );
   }
 
-  /** 계좌가 없을 때 [계좌 연결하기]: 자동 연결 화면이 없으면 내 계좌 탭의 계좌 추가(파일)로 */
   function goAccounts() {
     s.tab = 'accounts';
     s.sel = null;
@@ -1317,16 +1327,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
 
   function view() {
     const d = s.data;
-    // 이 화면에서 연결을 마치면 연결 카드를 닫고 새 값으로 다시 그린다
-    if (s.connect && bankAuto?.state.step === 'connected') {
-      s.connect = false;
-      void refresh();
-    }
     const home = s.tab === 'unpaid';
     const back = () => ((s.tab = 'unpaid'), (s.filter = 'open'), (s.sel = null), (s.detail = null), (s.confirmDel = null), rerender());
     const subTitle = { received: '받은 계산서', accounts: '계좌 관리', import: '올린 파일' }[s.tab];
     const body = [
-      home ? head() : pageBack('받을 돈', back, subTitle, s.tab === 'accounts' && d?.accounts?.length ? btn('거래내역 올리기', pickStatement, 'sx-btn-quiet', { 'data-act': 'bank-statement' }) : null, s.tab === 'accounts' ? btn('발급목록 올리기', pickInvoices, 'sx-btn-quiet', { 'data-act': 'bank-invoices' }) : null),
+      home ? head() : pageBack('받을 돈', back, subTitle, s.tab === 'accounts' && d?.accounts?.length ? btn('거래내역 올리기', pickStatement, 'sx-btn-quiet', { 'data-act': 'bank-statement' }) : null),
       // 처음 불러오기에 실패하면 화면 가운데 [다시 시도] 하나(알림 줄과 같은 말을 두 번 쓰지 않는다)
       d ? noticeBar() : null,
       undoBar(),
@@ -1338,7 +1343,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         : null,
       d && home
         ? [
-            s.connect && bankAuto ? h('div', { class: 'bank-connect' }, bankAuto.view({ onClose: () => ((s.connect = false), rerender()) })) : null,
             nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : listView(),
           ]
         : null,
@@ -1386,7 +1390,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const errAt = (f) => (formErr?.field === f ? formErr.text : null);
       const fail = (e, fallback) => {
         const code = errText(e);
-        formErr = { text: ERR[code] ?? fallback, field: ERR_FIELD[code] ?? null };
+        formErr = { text: BANK_ERR[code] ?? fallback, field: ERR_FIELD[code] ?? null };
       };
       const formLine = () => (formErr && !formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, formErr.text) : null);
       const saved = () => ((adding = null), (formErr = null), (vals = {}), reload());
@@ -1463,7 +1467,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   async function addFile() {
-    s.connect = false;
     if (!s.data) await load();
     if (s.data?.accounts?.length) return pickStatement();
     goAccounts();

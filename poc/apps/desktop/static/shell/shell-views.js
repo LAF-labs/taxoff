@@ -45,6 +45,8 @@ const ICONS = {
   receipt: [16, 'M4 2h8v12l-2-1.3L8 14l-2-1.3L4 14z', 'M6 5.5h4M6 8h4M6 10.5h2'],
   contract: [16, 'M4 2h5l3 3v9H4z', 'M9 2v3h3', 'M6 7.5h3', 'M5.8 11.6c.9-1.2 1.6-1.2 1.9 0s1 .7 1.8-.4'],
   doc: [16, 'M4 2h5l3 3v9H4z', 'M9 2v3h3', 'M6 8.5h4M6 11h4'],
+  trash: [24, 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'],
+  building: [24, 'M4 21V5l8-2v18M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2'],
   search: [16, 'M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 1 1 9 0z', 'M10.5 10.5 14 14'],
   repeat: [20, 'M14 2.5l2.5 2.5L14 7.5', 'M3.5 9.5V8a3 3 0 0 1 3-3h10', 'M6 17.5L3.5 15 6 12.5', 'M16.5 10.5V12a3 3 0 0 1-3 3h-10'],
   check: [16, 'M3.5 8.5 6.5 11.5 12.5 4.5'],
@@ -73,6 +75,7 @@ const ICONS = {
   circle: [16, 'M13.5 8a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0z'],
   keypad: [24, 'M7.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 6a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM7.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 12a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM7.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM13.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0zM19.2 18a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0z'],
   shield: [24, 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z', 'M9 12l2 2 4-4'],
+  coin: [24, 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z', 'M9 9h4.5a2 2 0 0 1 0 4H9h5a2 2 0 0 1 0 4H9M11 7v2M11 17v2'],
 };
 export function icon(name) {
   const [box, ...paths] = ICONS[name];
@@ -296,7 +299,12 @@ export function noteGroup(items, attention = true, ic = attention ? 'warn' : 'in
 const tagged = (el, key, value) => ((el.dataset[key] = value), el);
 
 export const btn = (label, onclick, kind = '', attrs = {}) => h('button', { type: 'button', class: `sx-btn ${kind}`.trim(), onclick, ...attrs }, label);
-export const setList = (attrs, ...rows) => h('div', { class: 'sx-card set-list', ...attrs }, ...rows.flat().filter(Boolean));
+export const setGroup = (head, card, attrs = {}) => (head ? h('section', { class: 'set-group', ...attrs }, head, card) : card);
+export const setList = (attrs, ...rows) => {
+  const list = rows.flat().filter(Boolean);
+  const head = list[0]?.classList?.contains('set-hd') ? list.shift() : null;
+  return setGroup(head, h('div', { class: 'sx-card set-list', ...attrs }, ...list));
+};
 export const setHead = (title, ...right) => h('div', { class: 'sx-card-hd set-hd' }, h('h3', { class: 'sx-card-title' }, title), ...right.filter(Boolean));
 export const setItem = (label, value, attrs = {}, ...acts) => h('div', { class: 'set-item', ...attrs }, h('span', { class: 'set-k' }, label), value == null ? null : h('span', { class: 'set-v' }, value), ...acts.filter(Boolean));
 export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'button', class: 'set-item set-link', onclick, ...attrs }, h('span', { class: 'set-k' }, label), icon('chevron'));
@@ -351,12 +359,12 @@ export function pageHero(title, pairs, ...acts) {
 export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
 
 /** 목록 줄: 앞 표(있으면), 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값([값, 'attention'|'quiet']도 된다). 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
-export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {} }) {
+export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {}, still = false }) {
   const parts = sub.filter(Boolean).flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)]);
   const [endText, endTone] = Array.isArray(end) ? end : [end, null];
   return h(
-    'button',
-    { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
+    still ? 'div' : 'button',
+    still ? { class: on ? 'pg-row is-on' : 'pg-row', ...attrs } : { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
     mark,
     h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), parts.length ? h('span', { class: 'pg-row-sub' }, ...parts) : null),
     endText == null ? null : h('span', { class: endTone ? `pg-row-end is-${endTone}` : 'pg-row-end' }, endText),
@@ -413,6 +421,7 @@ export const dayText = (d) => {
   const md = `${Number(String(d).slice(5, 7))}월 ${Number(String(d).slice(8, 10))}일`;
   return y === Number(kstToday().slice(0, 4)) ? md : `${y}년 ${md}`;
 };
+export const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
 export const hmText = (hm) => {
   const [hh, mm] = String(hm).split(':').map(Number);
   return `${hh < 12 ? '오전' : '오후'} ${hh % 12 || 12}:${String(mm).padStart(2, '0')}`;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
+  afterCommitPart,
   canonicalJson,
   decodeSxp,
   encodeSxp,
@@ -296,21 +297,89 @@ function readSource(fsys: PublishFs, dir: string): Source {
 const parseRaw = (b: Uint8Array) => JSON.parse(Buffer.from(b).toString('utf8')) as never;
 const sourceFiles = (s: Source): PackageFiles => ({ manifest: s.manifest, playbook: parseRaw(s.raw.playbook), selectors: parseRaw(s.raw.selectors), strings: parseRaw(s.raw.strings) });
 
-async function requireRealPass(srcs: Source[], passes: RealPasses, index: RegistryIndex | null, published: (e: IndexEntry) => Promise<PackageFiles | null>): Promise<void> {
+const CERT_PREFIX = 'hometax.cert.';
+const CERT_LOOKUP = 'hometax.cert.issued_list';
+
+/** 녹화 하나를 지금 패키지로 재생한 결과(scripts/replay-recordings.ts --json 한 줄, ADR-099). */
+export interface RecordingCheck {
+  file: string;
+  flow: string;
+  /** 녹화한 판의 packageParts own. */
+  own: string;
+  /** 녹화의 모든 http(s) 화면이 hometax.go.kr이다. */
+  real: boolean;
+  /** 녹화의 끝 status. */
+  end: string;
+  /** 녹화에서 패키지의 커밋 단추(신청 확인 창의 단추, 없으면 submit 단추)를 눌렀다. */
+  committed: boolean;
+  ok: boolean;
+  problems: string[];
+}
+
+/** 증명 패키지의 녹화를 packagesDir의 패키지로 재생한다. only가 null이면 모든 녹화. */
+export type ReplayGate = (o: { packagesDir: string; only: readonly string[] | null }) => Promise<RecordingCheck[]>;
+
+/**
+ * 바뀐 홈택스 증명 패키지(hometax.cert.*)의 녹화를 지금 패키지로 재생하고, 하나라도 어긋나면 서명 전에 멈춘다(ADR-099).
+ * 발급 목록 조회 패키지가 바뀌면 모든 증명 녹화를 재생한다. 녹화가 없는 패키지는 실홈택스 통과 기록 관문만 지난다.
+ */
+async function requireReplay(srcs: Source[], replay: ReplayGate): Promise<RecordingCheck[]> {
+  const certs = srcs.filter((s) => s.manifest.id.startsWith(CERT_PREFIX));
+  if (!certs.length) return [];
+  const dirs = [...new Set(certs.map((s) => path.dirname(path.resolve(s.dir))))];
+  if (dirs.length !== 1) err('publish.replay_sources', `증명 패키지는 한 폴더에서 게시한다: ${dirs.join(', ')}`);
+  const checks = await replay({ packagesDir: dirs[0]!, only: certs.some((s) => s.manifest.id === CERT_LOOKUP) ? null : certs.map((s) => s.manifest.id) });
+  const bad = checks.filter((c) => !c.ok);
+  if (bad.length) err('publish.replay_failed', `${bad.map((c) => `${c.file}: ${c.problems.slice(0, 3).join(' / ')}`).join('; ')}. 패키지를 고치고, 홈택스 화면이 바뀌었으면 맥에서 다시 녹화한다`);
+  return checks;
+}
+
+/**
+ * 시험 사업자에게 홈택스가 발급하지 않는 증명(폐업·휴업사실증명, 면세사업자 수입금액증명, 종된사업장증명). 업무 부분 성공 기록을 만들 수 없어
+ * 형제 통과(siblingPassed)로 갈음할 수 있다(ADR-093 고침, 대표 2026-12-21).
+ */
+export const SIBLING_PASS_IDS: ReadonlySet<string> = new Set(['hometax.cert.closure', 'hometax.cert.suspension', 'hometax.cert.exempt_revenue', 'hometax.cert.unit_branch']);
+
+/**
+ * 형제 통과: 이 판으로 실홈택스에서 신청 단추까지 누르고 홈택스가 발급하지 않은 녹화가 있고 그 녹화를 지금 패키지로 재생해도 같으며,
+ * 커밋 뒤 부분(afterCommitPart)이 업무 부분 성공 기록이 있는 다른 증명 패키지의 것과 같다. passedTails는 그 성공 패키지들의 커밋 뒤 부분이다.
+ */
+export function siblingPassed(f: PackageFiles, recordings: readonly RecordingCheck[], passedTails: ReadonlySet<string>): boolean {
+  const own = packageParts(f).own;
+  const tail = afterCommitPart(f);
+  return SIBLING_PASS_IDS.has(f.manifest.id) && tail !== null && passedTails.has(tail)
+    && recordings.some((r) => r.flow === f.manifest.id && r.own === own && r.real && r.committed && r.end !== 'success' && r.ok);
+}
+
+async function requireRealPass(srcs: Source[], passes: RealPasses, recordings: readonly RecordingCheck[], index: RegistryIndex | null, published: (e: IndexEntry) => Promise<PackageFiles | null>): Promise<void> {
   const missing: string[] = [];
+  let tails: Set<string> | null = null;
+  const passedTails = async (): Promise<Set<string>> => {
+    if (tails) return tails;
+    const live: PackageFiles[] = [];
+    for (const e of index?.entries ?? []) {
+      if (!e.id.startsWith(CERT_PREFIX) || e.kind !== 'playbook') continue;
+      const f = await published(e);
+      if (f) live.push(f);
+    }
+    tails = new Set([...srcs.map(sourceFiles), ...live].filter((f) => !SIBLING_PASS_IDS.has(f.manifest.id) && passes.own.has(packageParts(f).own)).flatMap((f) => afterCommitPart(f) ?? []));
+    return tails;
+  };
   for (const s of srcs) {
     if (!REAL_PASS_PORTALS.has(s.manifest.portal)) continue;
-    const parts = packageParts(sourceFiles(s));
+    const files = sourceFiles(s);
+    const parts = packageParts(files);
     const live = index?.entries.find((e) => e.id === s.manifest.id);
     const liveFiles = live ? await published(live) : null;
     const was = liveFiles ? packageParts(liveFiles) : null;
+    const ownGap = !passes.own.has(parts.own) && parts.own !== was?.own && !(SIBLING_PASS_IDS.has(s.manifest.id) && siblingPassed(files, recordings, await passedTails()));
     const gaps = [
       ...(parts.login !== null && !passes.login.has(parts.login) && parts.login !== was?.login ? [`login ${parts.login}`] : []),
-      ...(!passes.own.has(parts.own) && parts.own !== was?.own ? [`own ${parts.own}`] : []),
+      ...(ownGap ? [`own ${parts.own}`] : []),
     ];
     if (gaps.length) missing.push(`${s.manifest.id}@${s.manifest.version}(${gaps.join(', ')})`);
   }
-  if (missing.length) err('publish.real_pass_missing', `실홈택스 통과 기록이 없다: ${missing.join('; ')}. 맥에서 이 판으로 실홈택스 실행을 성공(발급·확인·원본 PDF)까지 한 번 끝낸 뒤 node scripts/real-pass.mjs record --run <실행 id>. 예행은 로그인 부분만 통과로 친다`);
+  if (missing.length) err('publish.real_pass_missing', `실홈택스 통과 기록이 없다: ${missing.join('; ')}. 맥에서 이 판으로 실홈택스 실행을 성공(발급·확인·원본 PDF)까지 한 번 끝낸 뒤 node scripts/real-pass.mjs record --run <실행 id>. 예행은 로그인 부분만 통과로 친다. 시험 사업자가 못 떼는 증명은 이 판으로 신청까지 누른 녹화와, 커밋 뒤 부분이 같은 성공 증명이 있어야 한다`);
 }
 
 function order(srcs: Source[]): Source[] {
@@ -352,6 +421,7 @@ export interface PrepareOpts {
   rehearsalSign: (manifest: Manifest) => Manifest;
   rehearsalTrust: TrustRoot;
   realPass: RealPasses | null;
+  replay: ReplayGate | null;
   out: (line: string) => void;
 }
 
@@ -425,7 +495,9 @@ export async function prepare(o: PrepareOpts): Promise<Plan> {
     return { name: b.pkg.name, raw };
   });
   engineLoadAll(rehearsal, o.rehearsalTrust, new Set(), o.now);
-  if (o.realPass) await requireRealPass(built.filter((b) => !b.pkg.published).map((b) => b.src), o.realPass, index, async (e) => {
+  const changed = built.filter((b) => !b.pkg.published).map((b) => b.src);
+  const recordings = o.replay ? await requireReplay(changed, o.replay) : [];
+  if (o.realPass) await requireRealPass(changed, o.realPass, recordings, index, async (e) => {
     const b = await o.registry.get(at(`/packages/${e.id}@${e.version}.sxp`));
     const d = b ? decodeSxp(b) : null;
     return d?.ok && d.sxp.kind === 'package' ? { manifest: parseRaw(d.sxp.raw.manifest), playbook: parseRaw(d.sxp.raw.playbook), selectors: parseRaw(d.sxp.raw.selectors), strings: parseRaw(d.sxp.raw.strings) } : null;
