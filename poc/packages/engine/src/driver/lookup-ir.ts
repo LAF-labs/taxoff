@@ -117,7 +117,7 @@ export class IrLookupPort implements LookupPort {
     const domains = files.manifest.domains;
     const url = (first as GotoStep).url;
     if (navigationUrlProblem(url, domains, this.i.fixtureGrant)) return { ok: false, code: 'lookup.package_invalid' };
-    const a = await this.i.policy.beforeAction('navigate');
+    const a = await this.i.policy.beforeAction('navigate', signal);
     if (!a.ok) return { ok: false, code: a.code };
 
     const timeout = this.i.timeoutMs ?? 10_000;
@@ -161,13 +161,13 @@ export class IrLookupPort implements LookupPort {
       const text = await popup.locator('body').innerText({ timeout }).catch(() => '');
       signal?.throwIfAborted();
       this.i.policy.observe({ text });
-      const s = await this.i.policy.settled();
+      const s = await this.i.policy.settled(signal);
       if (!s.ok) return { ok: false, code: s.code };
       const h0 = halted();
       if (h0) return h0;
 
       const act = new GuardedActuator({
-        driver: new PlaywrightActuator({ page: popup, reader, afterNavigation: () => this.i.policy.settled() }),
+        driver: new PlaywrightActuator({ page: popup, reader, afterNavigation: () => this.i.policy.settled(signal) }),
         reader, dict: files.selectors, domains, policy: this.i.policy, events: this.i.events,
         commitArmed: () => false, armedConfirm: () => null, fixtureGrant: this.i.fixtureGrant ?? null,
       });
@@ -297,7 +297,7 @@ export class IrLookupPort implements LookupPort {
       popup.off('framenavigated', onNav);
       ctx.off('response', onResponse);
       await reader.release().catch(() => {});
-      if (req.purpose === 'verify' || req.purpose === 'prior') this.kept = popup;
+      if (!signal?.aborted && (req.purpose === 'verify' || req.purpose === 'prior')) this.kept = popup;
       else await this.closePopup(popup);
     }
   }

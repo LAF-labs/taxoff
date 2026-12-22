@@ -8,8 +8,8 @@ import type { LookupDef } from '../portal.ts';
 
 /** 집행기에서 조회 포트가 쓰는 부분(RunEnforcer). */
 export interface LookupPolicy {
-  beforeAction(kind: 'navigate'): Promise<ActResult>;
-  settled(): Promise<ActResult>;
+  beforeAction(kind: 'navigate', stop?: AbortSignal): Promise<ActResult>;
+  settled(stop?: AbortSignal): Promise<ActResult>;
   observe(where: { url?: string; text?: string }): void;
   observeStatus(status: number, document: boolean): void;
   readonly halted: string | null;
@@ -149,7 +149,7 @@ export class PopupLookupPort implements LookupPort {
     if (!def) return { ok: false, code: 'lookup.unknown_playbook' };
     const url = new URL(def.path, this.i.origin);
     for (const [k, q] of Object.entries(def.query)) if (q) url.searchParams.set(q, req.match[k] ?? '');
-    const a = await this.i.policy.beforeAction('navigate');
+    const a = await this.i.policy.beforeAction('navigate', signal);
     if (!a.ok) return { ok: false, code: a.code };
     const timeout = this.i.timeoutMs ?? 10_000;
     const ctx = this.i.page.context();
@@ -183,7 +183,7 @@ export class PopupLookupPort implements LookupPort {
       const text = await popup.locator('body').innerText({ timeout }).catch(() => '');
       signal?.throwIfAborted();
       this.i.policy.observe({ text });
-      const s = await this.i.policy.settled();
+      const s = await this.i.policy.settled(signal);
       if (!s.ok) return { ok: false, code: s.code };
       if (this.i.policy.halted) return { ok: false, code: this.i.policy.halted };
       const ready = popup.locator(def.ready);
