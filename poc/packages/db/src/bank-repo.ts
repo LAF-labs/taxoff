@@ -689,7 +689,26 @@ export class BankRepo {
     return (this.db.prepare('SELECT * FROM receivable_allocs WHERE receivable_id = ? ORDER BY created_at, rowid').all(receivableId) as Row[]).map(toAlloc);
   }
 
-  removeAlloc(id: string, by: 'user' | 'undo', at: string): Alloc {
+  strandedAllocs(profileId: string): Array<{ alloc: Alloc; replacedBy: string | null }> {
+    const rows = this.db
+      .prepare(`SELECT a.* FROM receivables r JOIN receivable_allocs a ON a.receivable_id = r.id AND a.removed_at IS NULL
+        WHERE r.profile_id = ? AND r.kind = 'sale' AND r.total = 0 ORDER BY a.method = 'fee', a.txn_id IS NOT NULL, a.created_at, a.rowid`)
+      .all(profileId) as Row[];
+    const next = this.db
+      .prepare(`SELECT n.id, n.total, n.excluded_at FROM receivable_adjusts d JOIN invoice_amends m ON m.run_id = d.run_id AND m.what IN ('wrong_entry','local_lc') JOIN receivables n ON n.run_id = d.run_id
+        WHERE d.receivable_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`);
+    const last = (id: string): string | null => {
+      const n = next.get(id) as { id: string; total: number; excluded_at: string | null } | undefined;
+      return !n || n.id === id ? null : n.total === 0 ? last(n.id) : n.excluded_at ? null : n.id;
+    };
+    return rows.map((r) => ({ alloc: toAlloc(r), replacedBy: last(String(r.receivable_id)) }));
+  }
+
+  releasedTxns(profileId: string): Set<string> {
+    return new Set(this.db.prepare('SELECT DISTINCT txn_id FROM receivable_allocs WHERE profile_id = ? AND txn_id IS NOT NULL AND removed_at IS NOT NULL AND removed_by IS NULL').pluck().all(profileId) as string[]);
+  }
+
+  removeAlloc(id: string, by: 'user' | 'undo' | null, at: string): Alloc {
     if (this.db.prepare('UPDATE receivable_allocs SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL').run(at, by, id).changes === 0) throw new ValidationError('not_found');
     return this.alloc(id)!;
   }
