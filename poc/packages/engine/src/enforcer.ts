@@ -168,12 +168,13 @@ export class RunEnforcer implements ActionPolicy {
     return r;
   }
 
-  async beforeAction(kind: ActionKind): Promise<ActResult> {
-    const c = this.check();
+  /** stop: 이 동작을 부탁한 쪽이 그만두면 기다리기를 멈추고 세지 않는다. */
+  async beforeAction(kind: ActionKind, stop?: AbortSignal): Promise<ActResult> {
+    const c = this.check(stop);
     if (!c.ok) return c;
     if (kind === 'navigate') {
       for (let w = this.g.navigationWaitMs(); w > 0; w = this.g.navigationWaitMs()) {
-        const s = await this.sleep(w);
+        const s = await this.sleep(w, stop);
         if (!s.ok) return s;
       }
     }
@@ -197,8 +198,8 @@ export class RunEnforcer implements ActionPolicy {
     this.actuations++;
   }
 
-  async settled(): Promise<ActResult> {
-    return this.pace(this.g.policy.pace.afterNavSettleMs);
+  async settled(stop?: AbortSignal): Promise<ActResult> {
+    return this.pace(this.g.policy.pace.afterNavSettleMs, stop);
   }
 
   observe(where: { url?: string; text?: string }): void {
@@ -267,9 +268,9 @@ export class RunEnforcer implements ActionPolicy {
     if (this.g.positive('portal.unknown_screen')) this.i.journal('cooldown.started', { hours: this.g.policy.cooldown.onBlockSignalHours });
   }
 
-  private check(): ActResult {
+  private check(stop?: AbortSignal): ActResult {
     if (this.latch) return no(this.latch.code);
-    if (!this.committed && this.i.stopRequested?.()) return no('run.stopped');
+    if (stop?.aborted || (!this.committed && this.i.stopRequested?.())) return no('run.stopped');
     return OK;
   }
 
@@ -281,10 +282,10 @@ export class RunEnforcer implements ActionPolicy {
     return OK;
   }
 
-  private pace(range: readonly [number, number]): Promise<ActResult> {
+  private pace(range: readonly [number, number], stop?: AbortSignal): Promise<ActResult> {
     const ms = this.delay(range);
     this.i.onPace?.(ms);
-    return this.sleep(ms);
+    return this.sleep(ms, stop);
   }
 
   private delay(range: readonly [number, number]): number {
@@ -293,10 +294,10 @@ export class RunEnforcer implements ActionPolicy {
     return Math.round(this.g.clock().conservative ? ms * this.g.policy.pace.slowFactor : ms);
   }
 
-  private async sleep(ms: number): Promise<ActResult> {
+  private async sleep(ms: number, stop?: AbortSignal): Promise<ActResult> {
     const until = this.i.clock.now() + ms;
     for (;;) {
-      const c = this.check();
+      const c = this.check(stop);
       if (!c.ok) return c;
       const left = until - this.i.clock.now();
       if (left <= 0) return OK;

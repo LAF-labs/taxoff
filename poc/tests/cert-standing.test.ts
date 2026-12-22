@@ -8,9 +8,9 @@ const at = (hm: string, day = '2026-12-22') => `${day} ${hm}:00`;
 const row = (ref: string, receivedAt: string, state: RowState, named = true): PriorRow => ({ ref, named, receivedAt, state, row: {} });
 const ms = (kst: string) => Date.parse(`${kst.replace(' ', 'T')}+09:00`);
 const own = (sent: string, o: Partial<OwnApplication> = {}): OwnApplication => ({ ref: null, sentAt: ms(sent), timed: true, baselineRefs: [], same: true, ...o });
-const look = (rows: PriorRow[], mine: OwnApplication[] = [], o: { more?: boolean; onlyCheck?: boolean; now?: string; asked?: string; others?: string[]; byYear?: boolean } = {}) => {
+const look = (rows: PriorRow[], mine: OwnApplication[] = [], o: { more?: boolean; onlyCheck?: boolean; now?: string; asked?: string; others?: string[]; byYear?: boolean; byHand?: OwnApplication[] } = {}) => {
   const now = o.now ? ms(o.now) : NOW;
-  const r = certStanding({ rows, own: mine, now, askedAt: o.asked ? ms(o.asked) : now, more: o.more ?? false, onlyCheck: o.onlyCheck ?? false, others: new Set(o.others), byYear: o.byYear ?? false });
+  const r = certStanding({ rows, own: mine, byHand: o.byHand ?? [], now, askedAt: o.asked ? ms(o.asked) : now, more: o.more ?? false, onlyCheck: o.onlyCheck ?? false, others: new Set(o.others), byYear: o.byYear ?? false });
   return r.t === 'found' ? `found ${r.row.ref}` : r.t;
 };
 
@@ -38,7 +38,7 @@ describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-104)', 
 
   it('결과를 못 본 신청은 신청 전 목록에 없던, 그때 접수된 행이 하나뿐이면 그 행이다', () => {
     const mine = own(at('09:00'), { baselineRefs: ['1'] });
-    const r = certStanding({ rows: [row('2', at('09:01'), 'done'), row('1', at('08:58'), 'done')], own: [mine], now: NOW, askedAt: NOW, more: false, onlyCheck: false, others: new Set(), byYear: false });
+    const r = certStanding({ rows: [row('2', at('09:01'), 'done'), row('1', at('08:58'), 'done')], own: [mine], byHand: [], now: NOW, askedAt: NOW, more: false, onlyCheck: false, others: new Set(), byYear: false });
     assert.equal(r.t, 'found');
     assert.deepEqual(r.tied, [{ own: mine, ref: '2' }]);
     assert.equal(look([row('2', at('09:01'), 'done')], [own(at('12:00'))]), 'none', '그때 접수된 행이 없으면 접수되지 않은 신청이다');
@@ -58,7 +58,7 @@ describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-104)', 
 
   it('none은 오늘 낸 같은 신청 가운데 목록 어디에도 없는 것을 함께 준다(다른 내용·어제 신청은 빼고)', () => {
     const lost = own(at('09:00'));
-    const r = certStanding({ rows: [row('9', at('12:00'), 'spent')], own: [lost, own(at('09:30'), { same: false }), own(at('09:00', '2026-12-21'))], now: NOW, askedAt: NOW, more: false, onlyCheck: false, others: new Set(), byYear: false });
+    const r = certStanding({ rows: [row('9', at('12:00'), 'spent')], own: [lost, own(at('09:30'), { same: false }), own(at('09:00', '2026-12-21'))], now: NOW, askedAt: NOW, byHand: [], more: false, onlyCheck: false, others: new Set(), byYear: false });
     assert.ok(r.t === 'none');
     assert.deepEqual(r.lost, [lost]);
   });
@@ -95,6 +95,21 @@ describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-104)', 
     assert.equal(look(rows, [], { ...asked, others: ['2'] }), 'found 1');
     assert.equal(look(rows, [], { ...asked, others: ['1', '2'] }), 'none');
     assert.equal(look(rows, [own(at('13:20'), { ref: '1' })], { ...asked, others: ['1', '2'] }), 'none', '접수 시각으로만 짝지은 행이 다른 서류였다');
+  });
+
+  it('사장님이 직접 냈다고 한 신청은 목록에 늦게 오를 수 있어, 기다려 다 읽은 목록에 없을 때만 새로 신청한다', () => {
+    const said = (sent: string, o: Partial<OwnApplication> = {}) => ({ asked: at('13:10'), byHand: [own(sent, { timed: false, baselineRefs: ['1'], ...o })] });
+    const before = row('1', at('13:12'), 'spent');
+    assert.equal(look([before], [], said('2026-12-22 13:59:30')), 'unseen', '방금 냈다고 했다');
+    assert.equal(look([before], [], said(at('13:50'))), 'none');
+    assert.equal(look([row('9', at('13:55'), 'spent', false), before], [], said(at('13:50'))), 'none', '다른 서류를 낸 것');
+    assert.equal(look([row('9', at('13:20'), 'spent', false)], [], { ...said(at('13:50')), more: true }), 'unseen', '부탁한 때까지 읽지 못함');
+    assert.equal(look([row('9', at('13:00'), 'spent', false)], [], { ...said(at('13:50')), more: true }), 'none');
+    assert.equal(look([row('2', at('13:30'), 'done'), before], [], said('2026-12-22 13:59:30')), 'found 2');
+    assert.equal(look([row('2', at('13:30'), 'done'), before], [], { ...said('2026-12-22 13:59:30'), others: ['2'] }), 'none', '열어 보니 다른 해의 것');
+    assert.equal(look([row('2', at('13:30'), 'spent'), before], [], said('2026-12-22 13:59:30')), 'none', '창에서 이미 받아 갔다');
+    assert.equal(look([], [], said(at('13:50', '2026-12-21'))), 'none', '어제 것은 막지 않는다');
+    assert.equal(look([before], [own(at('13:12'), { ref: '7' })], said(at('13:50'))), 'unseen', '이 PC가 낸 것도 보이지 않는다');
   });
 
   it('연도나 기간을 고르는 증명서는 이 PC가 내지 않은 거절을 부탁한 해의 거절로 보지 않는다', () => {

@@ -6,10 +6,10 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, FEE_TOLERANCE, nearReceipt, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -270,6 +270,7 @@ export interface RefreshJob {
 interface TxnClasses {
   counted: ReadonlySet<string>;
   unclassified: ReadonlySet<string>;
+  payouts: ReadonlySet<string>;
 }
 
 const isCorporate = (p: Profile | null): boolean => !!p?.corpNo || bizNoKind(p?.bizNo) === 'corporate';
@@ -1298,9 +1299,10 @@ export class BankService {
       if (day && day > (paidThrough.get(a.receivableId) ?? '')) paidThrough.set(a.receivableId, day);
     }
     const credit = this.creditsOf(pid, recvs, paid, true);
+    const { byCard, receiptOn } = this.paidOutside(pid, kind, recvs);
     const receivables: MatchReceivable[] = recvs
-      .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
-      .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
+      .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수' && !byCard.has(r.id))
+      .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null, receiptOn: receiptOn.get(r.id) ?? null }));
     const released = this.repo.releasedTxns(pid);
     const listed = new Map<string, Set<string>>();
     const knows = (name: string | null, id: string) => {
@@ -1313,6 +1315,16 @@ export class BankService {
     const rest = others.map((c) => ({ id: c.id, n: normalizePayerName(c.name) })).filter((c) => c.n.length >= 3);
     const leansTo = new Map<string, Set<string>>();
     const lean = (n: string, k: string) => leansTo.set(n, (leansTo.get(n) ?? new Set()).add(k));
+    const customers = [...cpMap.values()].map((c) => ({ key: c.key, n: normalizePayerName(c.name) }));
+    const cutPayouts = new Set<string>();
+    for (const t of rows) {
+      const n = cls.payouts.has(t.id) ? normalizePayerName(t.payer) : '';
+      for (const c of n.length < 2 ? [] : customers) {
+        if (c.n.length <= n.length || !c.n.startsWith(n)) continue;
+        cutPayouts.add(t.id);
+        knows(t.payer, c.key);
+      }
+    }
     const cpKeyOf = new Map(recvs.map((r) => [r.id, this.cpKeyOf(r)]));
     const payerOf = new Map(rows.map((t) => [t.id, normalizePayerName(t.payer)]));
     for (const a of this.repo.liveAllocs(pid)) {
@@ -1323,7 +1335,7 @@ export class BankService {
     if (rest.length) for (const n of new Set(payerOf.values())) if (n.length >= 3) for (const c of rest) if (c.n.startsWith(n) || n.startsWith(c.n)) lean(n, c.id);
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id), released: released.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: (cls.unclassified.has(t.id) && !(t.direction === 'in' && isReturned(t.payer))) || cutPayouts.has(t.id), released: released.has(t.id), askOnly: cutPayouts.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
@@ -1348,10 +1360,42 @@ export class BankService {
     return this.memoized('rematch', pid, () => this.rematchRun(pid));
   }
 
+  private paidOutside(pid: string, kind: Kind, rows: readonly Receivable[]): { byCard: Set<string>; receiptOn: Map<string, string> } {
+    if (kind !== 'purchase' || !rows.length) return { byCard: new Set(), receiptOn: new Map() };
+    const receipts = this.cashReceiptRows(pid);
+    const pairs = paidPairs(this.cardRows(pid), receipts, rows.map((r) => ({ ...r, kind })));
+    return { byCard: new Set(pairs.byCard.values()), receiptOn: new Map([...pairs.byReceipt].map(([i, id]) => [id, receipts[i]!.day])) };
+  }
+
+  private freeMisplaced(pid: string): void {
+    const rows = this.repo.receivables(pid, 'purchase');
+    const { byCard, receiptOn } = this.paidOutside(pid, 'purchase', rows);
+    if (!byCard.size && !receiptOn.size) return;
+    const cpOf = new Map(rows.map((r) => [r.id, this.cpKeyOf(r)]));
+    const dayOf = new Map(this.repo.txns(pid, { direction: 'out' }).map((t) => [t.id, t.day]));
+    const autos = this.repo.liveAllocs(pid).flatMap((a) => {
+      const cp = a.decidedBy === 'auto' ? cpOf.get(a.receivableId) : undefined;
+      const day = a.txnId ? dayOf.get(a.txnId) : a.receivedOn;
+      return cp && day ? [{ a, cp, day }] : [];
+    });
+    const from = new Map<string, string>();
+    for (const { a, cp, day } of autos) if ((byCard.has(a.receivableId) || !nearReceipt(receiptOn.get(a.receivableId), day)) && day < (from.get(cp) ?? '9999')) from.set(cp, day);
+    if (!from.size) return;
+    const at = this.at();
+    this.db.transaction(() => {
+      for (const { a, cp, day } of autos) {
+        if (day < (from.get(cp) ?? '9999-12-31')) continue;
+        this.repo.removeAlloc(a.id, null, at);
+        this.repo.addEvent(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, actor: 'auto', action: 'detach', reason: 'paid_outside', undoOf: null }, at);
+      }
+    })();
+  }
+
   private rematchRun(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
+    this.freeMisplaced(pid);
     const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
-    const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other' && !isPayout(x.txn)).map((x) => x.txn.id)) };
+    const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other' && !isPayout(x.txn)).map((x) => x.txn.id)), payouts: new Set(classes.filter((x) => x.category === 'card_sales' || (x.category === 'other' && isPayout(x.txn))).map((x) => x.txn.id)) };
     const sale = this.rematchKind(pid, 'sale', cls);
     const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>(), splits: [] };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
@@ -1406,9 +1450,7 @@ export class BankService {
     const rows = this.repo.receivables(pid, kind);
     const credit = this.creditsOf(pid, rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, a]));
-    const pairs = kind === 'purchase' ? paidPairs(this.cardRows(pid), this.cashReceiptRows(pid), rows.map((r) => ({ ...r, kind }))) : null;
-    const byCard = new Set(pairs?.byCard.values());
-    const byReceipt = new Set(pairs?.byReceipt.values());
+    const { byCard, receiptOn } = this.paidOutside(pid, kind, rows);
     const arrivalOf = (id: string): ReceivableView['arrival'] => {
       const a = arrived.get(id);
       const t = a ? this.repo.txn(a.txnId) : null;
@@ -1418,7 +1460,7 @@ export class BankService {
     const list = rows.map((r): ReceivableView => {
       const as = byRecv.get(r.id) ?? [];
       // 영수 계산서는 이미 받은 돈이다(현금, 카드 등). 매출에는 들고 받을 돈에는 없다(파이프라인 점검 11-28 F10)
-      const paidOutside = r.receipt === '영수' || byCard.has(r.id) || byReceipt.has(r.id);
+      const paidOutside = r.receipt === '영수' || byCard.has(r.id) || receiptOn.has(r.id);
       const received = paidOutside ? r.total : as.reduce((s, a) => s + a.amount, 0);
       const credited = credit.get(r.id) ?? 0;
       const remaining = Math.max(0, r.total - received - (r.total > 0 ? credited : 0));
