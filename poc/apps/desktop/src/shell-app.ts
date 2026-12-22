@@ -1399,10 +1399,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pendingWork(
       runs.list(),
       (r) => runs.batchWaiting(r),
-      (id) => cps.find((c) => c.id === id)?.email,
+      (id) => cps.find((c) => c.id === id),
     );
   const saveResume = () => resumeStore.save(resumeWork(), Date.now());
   runs.on('update', () => void saveResume());
+  runs.on('created', () => queueMicrotask(() => void saveResume()));
   let restored = false;
   const restoreRuns = async () => {
     if (restored) return;

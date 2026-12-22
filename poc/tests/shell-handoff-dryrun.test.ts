@@ -236,6 +236,41 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
     }
   });
 
+  const dupOf = (x: Rig) => x.gates.flatMap((m) => (m.t === 'gate.request' ? [m.req.fields.find((f) => f.fieldKey === '$dup.businessKey')?.value ?? ''] : []));
+  const elsewhere = (x: Rig, r: RunView, itemName = x.cp.item) =>
+    x.fx.inner.issued.push({ approvalNo: '20261101-41000012-77000009', supplierBizNo: '1234567891', counterpartBizNo: x.cp.bizNo, counterpartName: x.cp.name, counterpartEmail: x.cp.email, itemName, supplyAmount: String(r.supply), taxAmount: String(r.tax), issueDate: r.writeDate });
+
+  it('다른 PC가 발급하는 동안 멈췄다가 [이어서]: 그 사이 같은 건이 발급됐으면 "이미 발급됨"으로 다시 묻고, 앞 카드에 누른 승인은 쓰지 않는다', { timeout: 120_000 }, async () => {
+    let held = true;
+    const issueLock = { acquire: async () => (held ? { ok: false, code: 'issue.locked_elsewhere' } : { ok: true }), renew: async () => ({ ok: true }), release: () => {}, close: () => {} };
+    const x = await rig({ loggedIn: true, deps: { issueLock, issueLockWaitMs: 0 } });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'turn', 40_000), `잠금 차례가 오지 않음: ${r().status}`);
+      elsewhere(x, r());
+      held = false;
+      await x.shell.resume(d.id);
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      if (dupOf(x).length === 1) approve(x, d.id);
+      assert.ok(await until(() => dupOf(x).at(-1) === 'committed' && r().status === 'waiting', 40_000), `다시 묻지 않음: ${r().status} ${JSON.stringify(dupOf(x))}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, r().approvedPending ?? false, x.fx.inner.posts(), dupOf(x)], ['waiting', false, 0, ['', 'committed']]);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(x.fx.inner.posts(), 1);
+      assert.notEqual(r().result?.approvalNo, '20261101-41000012-77000009');
+      const same = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(same.id);
+      assert.ok(await until(() => x.shell.get(same.id)!.status === 'waiting', 40_000), `두 번째 건의 승인 대기가 오지 않음: ${x.shell.get(same.id)!.status}`);
+      await sleep(3_000);
+      assert.deepEqual([x.shell.get(same.id)!.status, dupOf(x)], ['waiting', ['', 'committed', 'committed']]);
+    } finally {
+      await x.close();
+    }
+  });
+
   it('사람 차례 상한(run.handoff_timeout): 끝 문구 + "아무것도 발급하지 않았어요" + [다시 준비]', { timeout: 120_000 }, async () => {
     const x = await rig({ loggedIn: false, deps: { handoffCapMs: 2000 } });
     try {
