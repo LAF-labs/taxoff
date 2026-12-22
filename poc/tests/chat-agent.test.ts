@@ -1823,7 +1823,7 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual([r.calls, r.reply.ask], [[], 'amount']);
   });
 
-  it('같은 계산서를 고칠 카드에 금액을 더 말하면 바꾼 금액을 말한다. 깎은 만큼을 말한 금액은 바꾼 금액이라고 하지 않는다', async () => {
+  it('같은 계산서를 고칠 카드에 금액을 더 말하면 카드를 띄웠다고만 한다. 금액을 채웠는지는 고른 계산서에 달렸다', async () => {
     const a = closing();
     const pc = new FakePc();
     const amend = (b: Item) => fc('invoice_amend', { invoice: null, amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: toks(userText(b), 'NAME')[0] });
@@ -1832,7 +1832,7 @@ describe('PR #296 r3 판정 반영', () => {
       script(amend);
       said.push(shownText((await say(a, pc, text)).reply));
     }
-    assert.deepEqual(said, ['고칠 계산서를 띄워 뒀어요.', '금액을 120만으로 바꿔 뒀어요.', '고칠 계산서를 띄워 뒀어요.']);
+    assert.deepEqual(said, ['고칠 계산서를 띄워 뒀어요.', '고칠 계산서를 띄워 뒀어요.', '고칠 계산서를 띄워 뒀어요.']);
   });
 
   it('고를 곳을 보인 뒤 상호 일부로 답하면("전자몰이요") 모델에게 고른 거래처로 알린다. 못 고른 채 다시 물으면 같은 고를 곳을 다시 띄운다', async () => {
