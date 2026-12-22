@@ -200,7 +200,6 @@ export function amendPackage(): PackageFiles {
     // 거래 취소: 계약 해제일만. 금액(전액 음수)과 비고(당초 작성일자, 승인번호)는 홈택스가 채운다.
     fill('s80', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
     fill('s80a', 'hometax.invoice.form.item1.day', '$inputs.issueDay'),
-    // 받는 이메일은 앱에 저장된 값이다. 홈택스는 당초 계산서의 이메일로 채워 둔다(잘못 적음의 새 계산서 칸은 id를 아직 모른다).
     ...['s15', 's15a'].map((id): Step => ({ ...byId(id), onFail: { retry: 0, then: 'abort' } }) as Step),
     // [발급미리보기]와 되읽기 2
     byId('s18'), byId('s18a'), byId('s18b'),
