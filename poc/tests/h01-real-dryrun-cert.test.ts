@@ -45,6 +45,19 @@ describe('H-01 실화면 패키지 + 공동인증서 비밀번호 포트(B1·B2)
     assert.deepEqual(commits(o), []);
   });
 
+  it('사람에게 넘길 때 로그인 스텝만 빼고 한 번만 보내기를 켠다(단계 표에 없는 스텝에서도 사장님이 직접 발급할 수 있다)', async () => {
+    const turn = async (sc: Parameters<typeof realDryRun>[0]) => {
+      const vault = new FakeVault();
+      const o = await realDryRun({ ...sc, secret: { vault, targetId: () => 'T1' }, human: () => {}, handoffCapMs: 1_000 });
+      return { at: o.end?.stoppedAt?.stepId, sent: vault.calls.filter((c) => c.startsWith('browser.sendOnce')), o };
+    };
+    const unlisted = (f: PackageFiles) => void (f.playbook.steps.find((s) => s.id === 's19b')!.id = 's19z');
+    const form = await turn({ loggedIn: true, knobs: { tamperPreview: true }, patchIssue: unlisted });
+    assert.deepEqual([form.at, form.sent], ['s19z', ['browser.sendOnce:true', 'browser.sendOnce:false']], show(form.o));
+    const login = await turn({ loggedIn: false });
+    assert.deepEqual([login.at?.startsWith('s4'), login.sent], [true, []], show(login.o));
+  });
+
   it('human:secret을 넣은 판: 금고가 칸을 못 찾으면 금고 창 없이 곧바로 서명 차례(handoff sign) → doneTarget이 보여 [다 했어요] 없이 verify → success', async () => {
     const vault = new FakeVault();
     const o = await realDryRun({ loggedIn: true, secret: { vault, targetId: () => 'T1' }, patchIssue: withSecret });

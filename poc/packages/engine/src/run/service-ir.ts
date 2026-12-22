@@ -638,6 +638,7 @@ export class IrRun {
     const kind = i.kind ?? 'invoice';
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
+    const loginSteps = new Set(ir.steps.slice(0, Math.max(0, ir.steps.findIndex((s) => s.id === 's10'))).map((s) => s.id));
     const commitSteps = primaryCommitSteps(ir.steps);
     const ledgerStates = (): LedgerState[] => commitSteps.flatMap((x) => {
       const r = i.ledger.get(i.intentId, x);
@@ -840,7 +841,7 @@ export class IrRun {
             }
           }
         }
-        if (kind !== 'report' && phase !== 'login') await sendOnce(true);
+        if (kind !== 'report' && !loginSteps.has(out.at ?? '')) await sendOnce(true);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';

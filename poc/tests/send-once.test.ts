@@ -27,6 +27,8 @@ describe('발급 요청은 한 번만 나간다(실제 Electron)', () => {
       assert.deepEqual(run.once, { fetch: 1, 'other-host': 1, 'sync-xhr': 1, form: 1, beside: 1 });
       assert.equal(run.guarded, true);
       assert.equal(run.slow, 'true', '먼저 나간 다른 요청은 끊지 않는다');
+      assert.ok(run.afterCancel < 2_000, `기다리다 취소된 요청이 다음 요청을 늦추지 않는다(${run.afterCancel}ms)`);
+      assert.equal(run.http, '1.1', 'HTTP/2는 새 연결에서도 답 없는 요청을 다시 보낸다');
     } finally {
       await fs.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }

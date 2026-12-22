@@ -55,6 +55,7 @@ import { BANK_CONSENT_VERSION } from './bank-ipc.ts';
 import { openVaultFieldWindow, openVaultOverlayWindow, overlayBounds } from './secret-window.ts';
 import { barBounds, browserPanelWidth, fitInto, SHELL, WINDOW_MIN, windowMinimum } from './shell-layout.ts';
 import { EmbeddedBrowser, keepDrawingWhenHidden } from './embedded-browser.ts';
+import { onlyHttp1 } from './send-once.ts';
 import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
@@ -114,6 +115,7 @@ const SHELL_URL = `${SHELL_SCHEME}://shell/shell.html`;
 export function registerShellSchemes(): void {
   hardenApp(app, [`${SHELL_SCHEME}:`, `${APPROVAL_SCHEME}:`, `${DOCPARSE_SCHEME}:`]);
   keepDrawingWhenHidden(app);
+  onlyHttp1(app);
   protocol.registerSchemesAsPrivileged([
     { scheme: SHELL_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: APPROVAL_SCHEME, privileges: { standard: true, secure: true } },
