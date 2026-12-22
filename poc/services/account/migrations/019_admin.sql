@@ -9,7 +9,7 @@ CREATE TABLE payments (
   payment_key TEXT UNIQUE,
   amount INTEGER NOT NULL,
   at {{BIGINT}} NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('paid', 'failed', 'refunding', 'refunded')),
+  status TEXT NOT NULL CHECK (status IN ('charging', 'paid', 'failed', 'refunding', 'refunded')),
   refund_amount INTEGER,
   refund_at {{BIGINT}},
   refund_tries INTEGER NOT NULL DEFAULT 0

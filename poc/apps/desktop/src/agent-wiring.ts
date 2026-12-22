@@ -280,6 +280,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (!old || !cp) throw new Error('not_draft');
         const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
+        copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };

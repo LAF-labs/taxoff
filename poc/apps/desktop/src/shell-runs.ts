@@ -10,7 +10,7 @@ import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
-import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
 
 
@@ -570,6 +570,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
+      madeAt: this.clock(),
       counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo },
       email: { value: cp.email },
       amount,
@@ -593,6 +594,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.markScale(run);
     this.markDate(run);
     this.runs.set(run.id, run);
+    this.emit('created', run);
     return run;
   }
 
@@ -607,6 +609,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert: null,
       status: 'draft',
       createdAt: hm(),
+      madeAt: this.clock(),
       counterparty: { id: first.counterpartyId, name: first.counterpartName, bizNo: first.counterpartBizNo },
       email: { value: cp?.email ?? '' },
       amount: 0,
@@ -628,6 +631,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     };
     this.syncAmend(run);
     this.runs.set(run.id, run);
+    this.emit('created', run);
     return run;
   }
 
@@ -719,6 +723,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       cert,
       status: 'draft',
       createdAt: hm(),
+      madeAt: this.clock(),
       counterparty: { id: '', name: '', bizNo: '' },
       email: { value: '' },
       amount: 0,
@@ -1068,11 +1073,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const made: Array<{ d: RunView; it: ResumeItem }> = [];
     for (const it of items) {
       const cp = this.src.counterparties().find((c) => c.id === it.counterpartyId);
-      if (!cp) continue;
-      const d = this.createDraft(cp, it.amount, it.vat, it.item, it);
+      if (!cp && !it.amend) continue;
+      const d = it.amend ? this.amendAgain(it.amend) : this.createDraft(cp!, it.amount, it.vat, it.item, it);
       if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
-      d.resumedFrom = it.from;
-      d.info = RESUMED_NOTE;
+      if (it.remark !== undefined) d.remark = it.remark;
+      d.madeAt = it.madeAt;
+      if (!it.draft) {
+        d.resumedFrom = it.from;
+        d.info = RESUMED_NOTE;
+      }
       made.push({ d, it });
     }
     const groups = new Map<string, RunView[]>();
@@ -1080,7 +1089,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const g of groups.values()) this.makeBatch(g.map((d) => d.id));
     for (const { d } of made) this.emit('update', d);
     this.src.log?.('main.run_restored', { count: String(made.length), dropped: String(items.length - made.length) });
-    return made.find(({ d }) => !d.batch || d.batch.index === 0)?.d ?? null;
+    return made.find(({ d, it }) => !it.draft && (!d.batch || d.batch.index === 0))?.d ?? null;
   }
 
   private wokeAt = Number.NEGATIVE_INFINITY;
@@ -1209,17 +1218,20 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const r = this.runs.get(id);
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));
     if (!r || !r.redo || !(r.status === 'attention' || r.status === 'stopped')) throw new Error('not_redoable');
-    if (r.amend) {
-      const d = this.createAmend(r.amend.originals, r.amend.said);
-      d.amend = amendCardToday({ ...r.amend }, dayOffset(0));
-      this.syncAmend(d);
-      return this.markRestarted(r, d);
-    }
+    if (r.amend) return this.markRestarted(r, this.amendAgain(r.amend));
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
     const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item, draftExtraOf(r));
     if (emailOk(r.email.value)) d.email = { value: r.email.value };
+    d.remark = r.remark;
     return this.markRestarted(r, d);
+  }
+
+  private amendAgain(card: AmendCard): RunView {
+    const d = this.createAmend(card.originals, card.said);
+    d.amend = amendCardToday({ ...card }, dayOffset(0));
+    this.syncAmend(d);
+    return d;
   }
 
   private markRestarted(r: RunView, d: RunView): RunView {

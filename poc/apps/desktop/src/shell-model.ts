@@ -354,6 +354,7 @@ export interface RunViewBase {
   id: string;
   status: RunStatus;
   createdAt: string;
+  madeAt: number;
   counterparty: { id: string; name: string; bizNo: string };
   email: { value: string };
   amount: number;

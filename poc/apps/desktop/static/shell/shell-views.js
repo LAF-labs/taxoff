@@ -81,6 +81,8 @@ export function icon(name) {
   const [box, ...paths] = ICONS[name];
   const s = document.createElementNS(SVG, 'svg');
   s.setAttribute('viewBox', `0 0 ${box} ${box}`);
+  s.setAttribute('width', box);
+  s.setAttribute('height', box);
   s.setAttribute('fill', 'none');
   s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '1.5');

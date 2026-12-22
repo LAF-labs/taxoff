@@ -17,21 +17,51 @@ class FakeHost extends EventEmitter {
 const make = (host = new FakeHost()) => new ShellRuns(host, { counterparties: () => [CP], auth: () => '공동인증서' });
 const at = (r: RunView, status: 'waiting' | 'issuing') => Object.assign(r, { status });
 
-async function reopened(list: RunView[]) {
+const HOUR = 3_600_000;
+async function reopened(list: RunView[], after = 1_000) {
   let kept: string | null = null;
   const port = { save: async (v: string | null) => void (kept = v), take: async () => kept };
-  await new RunResumeStore(port).save(pendingWork(list, () => false, () => CP.email), 1_000);
-  return new RunResumeStore(port).take(2_000);
+  const now = Date.now();
+  await new RunResumeStore(port).save(pendingWork(list, () => false, () => CP), now);
+  return new RunResumeStore(port).take(now + after);
 }
 
 describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
-  it('승인 전에 멈춘 수정 발급은 같은 금액의 새 세금계산서로 되살리지 않는다', async () => {
+  it('시작하지 않은 작성 카드는 고친 값 그대로 돌아오고, 앱이 스스로 시작하지 않는다', async () => {
+    const before = make();
+    const d = before.createDraft(CP, 400_000, null, null, { writeDate: dayOffset(-1) });
+    before.updateDraft(d.id, { item: '강의', email: 'new@ctech.example', remark: '12월분' });
+    before.discardDraft(before.createDraft(CP, 1_000, null, null).id);
+    const { items } = await reopened(before.list(), 20 * HOUR);
+    const after = make();
+    assert.equal(after.restore(items), null);
+    const shown = (r: RunView) => [r.status, r.supply, r.tax, r.vatGuessed, r.item, r.email.value, r.remark, r.writeDate, r.info, r.madeAt];
+    assert.deepEqual(after.list().map(shown), [shown(d)]);
+    assert.deepEqual((await reopened(after.list(), 80 * HOUR)).items, []);
+  });
+
+  it('준비를 기다리던 카드와 준비 중이던 건은 이어서 하고, 여섯 시간이 지났으면 작성 카드로만 돌아온다', async () => {
+    for (const change of [{ starting: true }, { status: 'waiting' as const }]) {
+      const before = make();
+      const run = Object.assign(before.createDraft(CP, 400_000, 'separate', null), change);
+      before.createDraft(CP, 200_000, 'separate', null);
+      const after = make();
+      const first = after.restore((await reopened(before.list())).items);
+      assert.deepEqual([first?.supply, first?.resumedFrom, after.list().length], [400_000, run.id, 2]);
+      const late = make();
+      assert.equal(late.restore((await reopened(before.list(), 7 * HOUR)).items), null);
+      assert.deepEqual(late.list().map((r) => [r.status, r.supply]), [['draft', 400_000], ['draft', 200_000]]);
+    }
+  });
+
+  it('수정 발급은 고치던 수정 카드로 돌아오고, 같은 금액의 새 세금계산서가 되지 않는다', async () => {
     const runs = make();
     const src = { approvalNo: '20261221-10000001-00000001', issueDate: dayOffset(-1), issuedOn: dayOffset(-1), counterpartyId: CP.id, counterpartBizNo: CP.bizNo, counterpartName: CP.name, item: CP.item, supply: 100_000, tax: 10_000 };
     const amend = at(runs.createAmendFrom(src, 'wrong_entry', { issueDate: dayOffset(-1), supply: 300_000, tax: 30_000, item: CP.item, counterpartBizNo: CP.bizNo }), 'waiting');
     assert.equal(amend.total, 330_000);
-    const plain = at(runs.createDraft(CP, 400_000, 'separate', null), 'waiting');
-    assert.deepEqual((await reopened([amend, plain])).items.map((it) => it.from), [plain.id]);
+    const after = make();
+    const back = after.restore((await reopened([amend])).items)!;
+    assert.deepEqual([back.status, back.total, back.amend], ['draft', 330_000, amend.amend]);
   });
 
   it('승인한 건은 장부에 보낸 적이 없을 때만 새 승인을 받게 되살리고, 보냈을 수 있으면 다시 만들지 않는다', async () => {

@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { run as runTests } from 'node:test';
+import { spec } from 'node:test/reporters';
 
 const root = path.resolve(import.meta.dirname, '..');
 const files = [];
@@ -40,6 +41,18 @@ const pick = (list, spec) => {
 };
 const run = process.env.SAX_TEST_SHARD ? pick(chosen, process.env.SAX_TEST_SHARD) : chosen;
 if (!run.length) process.exit(0);
-const timeout = ['--test-force-exit', `--test-timeout=${process.env.SAX_TEST_TIMEOUT_MS || 600000}`];
-const r = spawnSync(process.execPath, ['--conditions=development', '--test', `--test-concurrency=${concurrency}`, ...timeout, ...run], { cwd: root, stdio: 'inherit' });
-process.exit(r.status ?? 1);
+const waiting = new Set(run.map((f) => path.join(root, f)));
+let ok = false;
+const results = runTests({
+  cwd: root,
+  files: run,
+  concurrency: Number(concurrency),
+  timeout: Number(process.env.SAX_TEST_TIMEOUT_MS || 600000),
+  execArgv: ['--conditions=development', '--test-force-exit', '--import=data:text/javascript,process.stdout._handle?.setBlocking?.(true)'],
+});
+results.on('test:summary', (s) => (s.file ? waiting.delete(path.resolve(root, s.file)) : (ok = s.success)));
+results.compose(spec).pipe(process.stdout);
+results.on('end', () => {
+  for (const f of waiting) console.error(`✖ 시험 결과를 끝까지 보내지 않은 파일: ${path.relative(root, f)}`);
+  process.exitCode = ok && !waiting.size ? 0 : 1;
+});
