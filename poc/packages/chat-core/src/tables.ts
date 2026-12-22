@@ -23,10 +23,10 @@ export const AGENT_REPLY_KINDS = ['answer', 'did', 'ask', 'cannot', 'tax_advice'
 export const AGENT_ASKS = ['counterparty', 'amount', 'item', 'vat', 'which_card', 'date'] as const;
 export const REMARK_SCOPES = ['listed', 'all', 'with_remark'] as const;
 export type RemarkScope = (typeof REMARK_SCOPES)[number];
-export const CP_INFO_ABOUT = ['status', 'email', 'remark'] as const;
+export const CP_INFO_ABOUT = ['status', 'email', 'remark', 'phone'] as const;
 export type CpInfoAbout = (typeof CP_INFO_ABOUT)[number];
 /** 할 수 없는 일의 이유(reply kind cannot). 문장은 앱이 이유별 고정 문구로 쓴다. */
-export const CANNOT_REASONS = ['local_files', 'other_program', 'other_site', 'secret', 'other'] as const;
+export const CANNOT_REASONS = ['local_files', 'other_program', 'other_site', 'secret', 'contact', 'other'] as const;
 export type CannotReason = (typeof CANNOT_REASONS)[number];
 
 /**
@@ -110,7 +110,7 @@ export const CASH_FIELDS = ['in', 'out', 'net', 'balance', 'next_in', 'next_out'
 export type CashField = (typeof CASH_FIELDS)[number];
 /**
  * 매출·매입 결과(sales_summary·purchase_summary)의 그달 합계 `{r<N>.book.total}`: 리포트의 그달 매출이나 매입 합계(세금계산서, 카드, 현금영수증 등을 다 더한 것, ADR-072).
- * sum·count는 세금계산서 줄만이다.
+ * sum·count는 세금계산서 줄만이다. `{r<N>.book.compare}`는 사장님이 댄 금액과, 대지 않았으면 앞 기간(덜 끝난 기간은 같은 날까지)과 견준 말이다.
  */
 export const BOOK_FIELDS = ['total', 'compare'] as const;
 /** 공공기관 상담 번호 결과(official_contact)의 칸 `{r<N>.contact.<칸>}`. 값은 앱의 표(OFFICIAL_CONTACTS)에서 채운다. */
@@ -123,7 +123,7 @@ export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const VAT_FIELDS = ['deadline', 'from', 'to', 'sale', 'purchase', 'due'] as const;
 export type VatField = (typeof VAT_FIELDS)[number];
 export const VAT_DATE_FIELDS: readonly VatField[] = ['deadline', 'from', 'to'];
-export const INFO_FIELDS = ['names', 'text', 'email', 'checked'] as const;
+export const INFO_FIELDS = ['names', 'text', 'email', 'checked', 'phone'] as const;
 export type InfoField = (typeof INFO_FIELDS)[number];
 /** 합계를 낼 수 있는 칸(돈) */
 export const SLOT_SUM_FIELDS = ['supply', 'total'] as const satisfies readonly SlotField[];
