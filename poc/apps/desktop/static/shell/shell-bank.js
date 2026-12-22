@@ -946,7 +946,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const flowWord = sd.pay ? '출금' : '입금';
     const flowName = (t) => t.payer ?? '이름 없음';
     const depRow = (date, name, amt, end, attrs = {}) => h('div', { class: 'bank-dep2', ...attrs }, h('span', { class: 'bank-dep2-day' }, date), h('span', { class: 'bank-dep2-name' }, name), h('span', { class: 'bank-dep2-amt' }, won(amt)), end);
-    const sugg = sd.review.flatMap((t) => t.candidates.filter((c) => c.receivableIds.includes(v.id)).map((c) => ({ t, c })));
+    const sugg = sd.review.flatMap((t) => t.candidates.filter((c) => c.fit !== 'lump' && c.receivableIds.includes(v.id)).map((c) => ({ t, c })));
     const suggIds = new Set(sugg.map((x) => x.t.id));
     const others = open ? d.attachable.filter((t) => !suggIds.has(t.id)).slice(0, 5) : [];
     const picking = s.pickOther === v.id;
@@ -1056,7 +1056,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   function billsOf(c) {
     const byId = new Map((s.data?.unpaid ?? []).map((v) => [v.id, v]));
     const bills = c.receivableIds.map((id) => byId.get(id)).filter(Boolean);
-    return paneSection('계산서', `${bills.length}장 합계 ${exactWon(c.total)}`, bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id })));
+    return paneSection('계산서', `${c.receivableIds.length}장 합계 ${exactWon(c.total)}`, bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id })));
   }
   function reviewCard(t) {
     const cps = counterparties();
