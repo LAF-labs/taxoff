@@ -5,7 +5,7 @@ import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-g
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
@@ -72,9 +72,10 @@ const HANDOFF_BY_CODE: Record<string, { text: string; note: string }> = {
 };
 const RESUME_ONLY: ReadonlySet<string> = new Set(['issue.locked_elsewhere', 'issue.lock_unavailable', 'issue.lock_lost', 'commit.precheck_failed']);
 export function handoffTurn(phase: Phase, code: string | undefined, auth?: string, labels: readonly string[] = STEP_LABELS['H-01']): { kind: 'login' | 'sign' | 'other'; text: string; note: string } {
-  if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
   const byCode = code ? HANDOFF_BY_CODE[code] : undefined;
-  if (byCode) return { kind: phase === 'login' || RESUME_ONLY.has(code!) ? 'login' : 'other', ...byCode };
+  if (byCode && RESUME_ONLY.has(code!)) return { kind: 'login', ...byCode };
+  if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
+  if (byCode) return { kind: phase === 'login' ? 'login' : 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
   return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }
@@ -527,8 +528,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.paused.clear();
     for (const r of this.runs.values()) {
       if (!['preparing', 'turn', 'waiting', 'issuing'].includes(r.status)) continue;
-      const unsure = r.status === 'issuing' || r.approvedPending === true || r.handoff?.afterGate === true;
-      this.end(r, unsure ? { status: 'in_doubt', code: 'engine.exit' } : { status: 'failed', code: 'engine.exit_before_approval' });
+      this.end(r, maybeIssued(r) ? { status: 'in_doubt', code: 'engine.exit' } : { status: 'failed', code: 'engine.exit_before_approval' });
     }
   }
 
@@ -839,7 +839,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   replaceable(id: string): boolean {
     const r = this.runs.get(id);
     if (!r || !['preparing', 'turn', 'waiting'].includes(r.status) || r.cert || r.batch || r.rehearsal) return false;
-    return !(r.approvedPending === true || r.handoff?.afterGate === true || this.stopEarly.has(id));
+    return !maybeIssued(r) && !this.stopEarly.has(id);
   }
 
   anyActive(): boolean {
@@ -1436,6 +1436,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         r.verifyAttempt = e.attempt;
         if (!r.cert && r.steps[i6()]?.state === 'now') r.steps[i6()]!.note = verifyNow(e.attempt);
       }
+      if (e.phase === 'verify' && e.state === 'done') r.handUnchecked = false;
       if (['sign', 'verify', 'mail'].includes(e.phase) && r.status === 'waiting') {
         this.to(r, 'issuing');
         r.approvedPending = false;
@@ -1461,6 +1462,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const t = handoffTurn(e.phase, code, r.auth, STEP_LABELS[r.doc]);
       this.to(r, 'turn');
       if (!afterGate) r.approvedPending = false;
+      else if (!r.cert) r.handUnchecked = true;
       r.handoff = { phase: e.phase, afterGate, kind: t.kind, ...(code ? { code } : {}) };
       r.turn = { text: portalText(r, t.text), note: portalText(r, t.note) };
       if (simpleOnly) {
@@ -1577,7 +1579,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.attest = null;
     }
     void this.host.control('run.end', { runId: r.id }).catch(() => {});
-    const past = pastGate(r);
+    const past = maybeIssued(r);
     const lastTurn = r.turn;
     r.turn = null;
     r.handoff = null;

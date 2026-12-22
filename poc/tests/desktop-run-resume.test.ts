@@ -14,7 +14,7 @@ class FakeHost extends EventEmitter {
     return {};
   }
 }
-const make = () => new ShellRuns(new FakeHost(), { counterparties: () => [CP], auth: () => '공동인증서' });
+const make = (host = new FakeHost()) => new ShellRuns(host, { counterparties: () => [CP], auth: () => '공동인증서' });
 const at = (r: RunView, status: 'waiting' | 'issuing') => Object.assign(r, { status });
 
 async function reopened(list: RunView[]) {
@@ -54,6 +54,38 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     const work = await reopened([run]);
     for (const kind of ['issued', 'unsure'] as const) assert.deepEqual(resumePlan(work, [{ runId: run.id, kind }]).items, []);
     assert.equal(resumePlan(work, []).items.length, 1);
+  });
+
+  it('승인 뒤 홈택스를 사장님께 넘겼던 건은 장부에 줄이 없어도, [이어서] 뒤 다시 승인을 기다려도 새 건으로 만들지 않는다', async () => {
+    const host = new FakeHost();
+    const runs = make(host);
+    const run = at(runs.createDraft(CP, 400_000, 'separate', null), 'issuing');
+    const plan = async (kind: 'stopped_before_gate' | 'not_issued') => {
+      const p = resumePlan(await reopened([run]), [{ runId: run.id, kind }]);
+      return [p.items.map((it) => it.from), p.unsure.map((a) => a.from)];
+    };
+    host.emit('run', { runId: run.id, type: 'handoff', phase: 'sign', code: 'issue.lock_lost' });
+    assert.deepEqual([run.handoff?.kind, run.turn?.text], ['login', '다른 PC와 겹치는지 다시 확인해야 해요']);
+    assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
+    assert.deepEqual(await plan('not_issued'), [[], [run.id]]);
+
+    await runs.resume(run.id);
+    run.status = 'waiting';
+    assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
+    assert.equal(runs.replaceable(run.id), false);
+    host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'step.timeout' });
+    assert.deepEqual([run.status, run.redo], ['attention', false]);
+    assert.deepEqual(await reopened([run]), { items: [], approved: [] });
+  });
+
+  it('넘긴 뒤 홈택스 발급목록에서 발급되지 않은 것을 확인한 건은 다시 새 승인을 받게 되살린다', async () => {
+    const host = new FakeHost();
+    const run = at(make(host).createDraft(CP, 400_000, 'separate', null), 'issuing');
+    host.emit('run', { runId: run.id, type: 'handoff', phase: 'sign', code: 'sign.waiting' });
+    host.emit('run', { runId: run.id, type: 'phase', phase: 'verify', state: 'now' });
+    host.emit('run', { runId: run.id, type: 'phase', phase: 'verify', state: 'done' });
+    at(run, 'waiting').handoff = null;
+    assert.deepEqual(resumePlan(await reopened([run]), [{ runId: run.id, kind: 'not_issued' }]).items.map((it) => it.from), [run.id]);
   });
 
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {

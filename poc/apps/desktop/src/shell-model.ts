@@ -325,6 +325,7 @@ export const RUN_STATUS_NEXT: Readonly<Record<RunStatus, readonly RunStatus[]>> 
 
 /** 승인을 지났다(발급 중이거나, 승인을 보냈거나, 승인 뒤 단계에서 사람 손을 기다린다). 여기서 멈추면 발급됐을 수 있다. */
 export const pastGate = (r: Pick<RunView, 'status' | 'approvedPending' | 'handoff'>): boolean => r.status === 'issuing' || r.approvedPending === true || r.handoff?.afterGate === true;
+export const maybeIssued = (r: Pick<RunView, 'status' | 'approvedPending' | 'handoff' | 'handUnchecked'>): boolean => pastGate(r) || r.handUnchecked === true;
 export type StepState = 'todo' | 'now' | 'done' | 'attention';
 
 export type SentTo = 'openrouter_demo' | 'gateway.decide' | 'gateway.run_tokens' | 'gateway.respond';
@@ -419,6 +420,7 @@ export interface RunViewBase {
   stepAt?: number;
   regate?: { reason: 'paused' | 'date_changed' | 'value_changed'; note: string };
   handoff?: { phase: string; afterGate: boolean; kind?: 'login' | 'sign' | 'other'; code?: string } | null;
+  handUnchecked?: boolean;
   attest?: { state: 'ready' | 'sent' | 'refused'; note: string } | null;
   /** 수정세금계산서 카드(ADR-058). 있으면 이 실행은 hometax.invoice.amend이고, 금액은 나가는 장의 부호 있는 값이다. */
   amend?: AmendCard;

@@ -1,7 +1,7 @@
 import { isIsoDay, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import type { PastRun } from './run-history.ts';
-import { draftExtraOf, pastGate, type RunView } from './shell-model.ts';
+import { draftExtraOf, maybeIssued, type RunView } from './shell-model.ts';
 
 const RESUME_MAX_MS = 6 * 3_600_000;
 
@@ -20,6 +20,7 @@ interface ResumeApproved {
   from: string;
   name: string;
   total: number;
+  handed: boolean;
   item?: ResumeItem;
 }
 
@@ -33,7 +34,7 @@ interface ResumePort {
   take(): Promise<unknown>;
 }
 
-const live = (r: RunView) => r.status === 'preparing' || r.status === 'waiting' || (r.status === 'turn' && r.handoff?.afterGate !== true);
+const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
 
 export function pendingWork(list: RunView[], queued: (r: RunView) => boolean, bookEmail: (counterpartyId: string) => string | undefined): ResumeWork {
   const plain = (r: RunView) => !r.cert && !r.amend;
@@ -48,18 +49,20 @@ export function pendingWork(list: RunView[], queued: (r: RunView) => boolean, bo
     ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
-  const items = mine.filter((r) => plain(r) && ((live(r) && !pastGate(r)) || (r.status === 'draft' && queued(r)))).map(itemOf);
-  const approved = mine.filter(pastGate).map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, ...(plain(r) ? { item: itemOf(r) } : {}) }));
+  const items = mine.filter((r) => plain(r) && ((running(r) && !maybeIssued(r)) || (r.status === 'draft' && queued(r)))).map(itemOf);
+  const approved = mine
+    .filter((r) => running(r) && maybeIssued(r))
+    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, ...(plain(r) ? { item: itemOf(r) } : {}) }));
   return { items, approved };
 }
 
 export function resumePlan(work: ResumeWork, past: readonly Pick<PastRun, 'runId' | 'kind'>[]): { items: ResumeItem[]; unsure: ResumeApproved[] } {
   const kind = new Map(past.map((p) => [p.runId, p.kind]));
   const sent = (id: string) => kind.get(id) === 'issued' || kind.get(id) === 'unsure';
-  const unsent = (id: string) => kind.has(id) && !sent(id);
+  const unsent = (a: ResumeApproved) => a.handed === false && kind.has(a.from) && !sent(a.from);
   return {
-    items: [...work.items.filter((it) => !sent(it.from)), ...work.approved.flatMap((a) => (a.item && unsent(a.from) ? [a.item] : []))],
-    unsure: work.approved.filter((a) => !unsent(a.from) && kind.get(a.from) !== 'issued'),
+    items: [...work.items.filter((it) => !sent(it.from)), ...work.approved.flatMap((a) => (a.item && unsent(a) ? [a.item] : []))],
+    unsure: work.approved.filter((a) => !unsent(a) && kind.get(a.from) !== 'issued'),
   };
 }
 
