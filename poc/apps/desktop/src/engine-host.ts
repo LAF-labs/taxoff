@@ -25,6 +25,7 @@ interface EngineHostOptions {
   log: EventLog;
   appVersion?: string;
   devPackages?: string;
+  devGateway?: string | null;
   record?: boolean;
   embeddedBrowser?: boolean;
   crash?: CrashSink;
@@ -118,7 +119,7 @@ export class EngineHost extends EventEmitter {
       opts.log.event('main.engine_fatal', { code });
       if (!this.dead) opts.crash?.report('pc.engine.exit', null, `fatal:${code}`);
     });
-    const init: EngineInit & { appVersion?: string } = { t: 'init', root: opts.root, portal: opts.portal, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}), ...(opts.devPackages ? { devPackages: opts.devPackages } : {}), ...(opts.record ? { record: true } : {}) };
+    const init: EngineInit & { appVersion?: string } = { t: 'init', root: opts.root, portal: opts.portal, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}), ...(opts.devPackages ? { devPackages: opts.devPackages } : {}), ...(opts.devGateway ? { devGateway: opts.devGateway } : {}), ...(opts.record ? { record: true } : {}) };
     this.engine.postMessage(init, [relay.port2, gate.port1, auth.port1]);
     this.engine.on('exit', (c) => this.exited('engine', c));
   }
