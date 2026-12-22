@@ -600,6 +600,16 @@ function progressCount(run) {
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
 }
+export function setMore(b, open) {
+  b.textContent = open ? '닫기' : '자세히';
+  b.setAttribute('aria-expanded', String(open));
+}
+/** 끝난 카드의 [자세히]: 그 건의 옆 화면이 열려 있는 동안 [닫기]가 된다(대표 12-22). 폭은 그대로 */
+function moreBtn(id, act, open, cls, name) {
+  const b = btn('자세히', () => (act.runShown(id) ? act.closePanel() : open()), cls, { 'data-act': name, 'data-more-run': id });
+  setMore(b, act.runShown(id));
+  return b;
+}
 /** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
 export function historyCard(card, at, act) {
   const total = card.cert || card.status !== 'done' ? '' : won(card.total);
@@ -608,7 +618,7 @@ export function historyCard(card, at, act) {
     { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
     cardTitle(card, '', total ? `, ${total}` : ''),
     h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
-    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : btn('자세히', () => act.openRunDetail(card), 'sx-btn-quiet', { 'data-act': 'history-more' }),
+    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : moreBtn(card.id, act, () => act.openRunDetail(card), 'sx-btn-quiet', 'history-more'),
   );
 }
 const LIVE = ['draft', 'preparing', 'turn', 'waiting', 'issuing'];
@@ -785,7 +795,7 @@ export function taskCard(run, act) {
         { class: 'sx-actions' },
         ...(run.cert
           ? [btn('열기', () => act.openRunDoc(run), 'sx-btn-quiet', { 'data-act': 'done-open' }), btn('폴더에서 보기', () => act.openRunDoc(run, true), 'sx-btn-quiet', { 'data-act': 'done-reveal' })]
-          : [btn('자세히', () => act.open(run.id), '', { 'data-act': 'done-more' })]),
+          : [moreBtn(run.id, act, () => act.open(run.id), '', 'done-more')]),
       ),
     );
   } else if (st === 'stopped' && run.replaced) {
@@ -1188,7 +1198,7 @@ export function webNavButtons(t, act) {
 }
 const WEB_ERROR_TEXT = { offline: '인터넷이 끊겼어요', no_host: '없는 주소예요', no_reply: '사이트가 응답하지 않아요', unsafe: '안전하지 않은 사이트예요', blocked: '여기서 열 수 없는 주소예요', other: '페이지를 열 수 없어요' };
 export function webScreen(t) {
-  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('span', {}, '아직 열린 탭이 없어요'))];
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'))];
   if (t.error) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, WEB_ERROR_TEXT[t.error] ?? WEB_ERROR_TEXT.other), h('span', {}, parseUrl(t.url).host))];
   return [];
 }
