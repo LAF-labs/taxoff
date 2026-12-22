@@ -289,65 +289,72 @@ type PaidRow = { day: string; amount: number; bizNo: string | null | undefined }
 type PairInvoice = Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>;
 const bizDigits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
 
-/** 취소 줄(같은 번호, 같은 금액의 음수)이 지운 승인 줄. 승인과 취소를 잇는 번호가 없어 취소한 날이나 그 앞의 가장 늦은 승인을 지운다 */
-function canceledApprovals(rows: readonly PaidRow[]): Set<number> {
+/** 취소 줄(같은 번호, 같은 금액의 음수)이 지운 승인 줄 → 그 취소 줄. 승인과 취소를 잇는 번호가 없어 취소한 날이나 그 앞의 가장 늦은 승인을 지운다 */
+function canceledApprovals(rows: readonly PaidRow[]): Map<number, number> {
   const approvals = new Map<string, number[]>();
   rows.forEach((r, i) => {
     if (r.amount <= 0) return;
     const k = `${bizDigits(r.bizNo)} ${r.amount}`;
     approvals.set(k, [...(approvals.get(k) ?? []), i]);
   });
-  const gone = new Set<number>();
-  for (const c of rows) {
-    if (c.amount >= 0) continue;
+  const gone = new Map<number, number>();
+  rows.forEach((c, at) => {
+    if (c.amount >= 0) return;
     const hit = (approvals.get(`${bizDigits(c.bizNo)} ${-c.amount}`) ?? []).filter((i) => !gone.has(i) && rows[i]!.day <= c.day).sort((a, b) => rows[b]!.day.localeCompare(rows[a]!.day) || b - a)[0];
-    if (hit !== undefined) gone.add(hit);
-  }
+    if (hit !== undefined) gone.set(hit, at);
+  });
   return gone;
 }
 
 /**
  * 매입 세금계산서와 같은 거래인 줄(ADR-072 결정 5): 상대 번호가 계산서의 공급자 번호와 같고, 금액이 같고, 날짜가 3일 안이다.
- * 계산서 한 장에 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다. 취소로 지운 승인은 붙이지 않는다(승인과 취소가 서로 지워 계산서만 남는다). taken의 계산서는 이미 다른 줄이 붙었다.
+ * paid는 계산서를 낸 줄이다. 계산서 한 장에 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다. taken의 계산서는 이미 다른 줄이 붙었다.
+ * voided는 같은 거래로 긁었다가 취소한 승인과 그 취소 줄이다. 계산서를 낸 것이 아니고, 달이 갈려도 계산서만 세도록 둘 다 뺀다.
  */
-function invoicePairs(rows: readonly PaidRow[], invoices: readonly PairInvoice[], taken: ReadonlySet<string> = new Set()): Map<number, string> {
+function invoicePairs(rows: readonly PaidRow[], invoices: readonly PairInvoice[], taken: ReadonlySet<string> = new Set()): { paid: Map<number, string>; voided: Set<number> } {
   const gone = canceledApprovals(rows);
-  const free = new Map<string, number[]>();
+  const byKey = new Map<string, number[]>();
   rows.forEach((r, i) => {
     const biz = bizDigits(r.bizNo);
-    if (!biz || r.amount <= 0 || gone.has(i)) return;
+    if (!biz || r.amount <= 0) return;
     const k = `${biz} ${r.amount}`;
-    free.set(k, [...(free.get(k) ?? []), i]);
+    byKey.set(k, [...(byKey.get(k) ?? []), i]);
   });
-  const matched = new Map<number, string>();
-  const purchases = invoices.filter((v) => v.kind === 'purchase' && bizDigits(v.cpBizNo) && !taken.has(v.id)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
+  const paid = new Map<number, string>();
+  const voided = new Set<number>();
+  const purchases = invoices.filter((v) => v.kind === 'purchase' && bizDigits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
   for (const v of purchases) {
-    const pool = free.get(`${bizDigits(v.cpBizNo)} ${v.total}`);
-    if (!pool) continue;
     const gap = (i: number) => Math.abs(daysBetween(rows[i]!.day, v.writtenOn));
-    const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || rows[a]!.day.localeCompare(rows[b]!.day) || a - b)[0];
-    if (near !== undefined) matched.set(near, v.id);
+    const near = (byKey.get(`${bizDigits(v.cpBizNo)} ${v.total}`) ?? []).filter((i) => gap(i) <= CARD_INVOICE_DAYS);
+    for (const i of near) if (gone.has(i)) voided.add(i).add(gone.get(i)!);
+    if (taken.has(v.id)) continue;
+    const hit = near.filter((i) => !gone.has(i) && !paid.has(i)).sort((a, b) => gap(a) - gap(b) || rows[a]!.day.localeCompare(rows[b]!.day) || a - b)[0];
+    if (hit !== undefined) paid.set(hit, v.id);
   }
-  return matched;
+  return { paid, voided };
 }
 
-/** 사업용 카드 줄 번호 → 같은 거래의 매입 세금계산서 id. 낼 돈은 카드로 낸 계산서를 낸 것으로 본다 */
-export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly PairInvoice[]): Map<number, string> {
-  return invoicePairs(cards.map((c) => ({ day: c.day, amount: c.amount, bizNo: c.merchantBizNo })), invoices);
-}
+type CashReceipts = NonNullable<CfInput['cashReceipts']>;
 
-/**
- * 매입 세금계산서와 같은 거래인 사업용 카드 줄과 현금영수증(지출증빙) 줄에 onInvoice를 단다. 매입 합계와 부가세 어림은 세금계산서만 센다.
- * 카드가 먼저 붙고, 현금영수증은 카드가 붙지 않은 계산서에만 붙는다.
- */
-export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: NonNullable<CfInput['cashReceipts']>, invoices: readonly PairInvoice[]): { cardTxns: CfCardTxn[]; cashReceipts: NonNullable<CfInput['cashReceipts']> } {
-  const byCard = cardInvoicePairs(cards, invoices);
+/** 줄 번호 → 그 줄로 낸 매입 세금계산서 id. 카드가 먼저 붙고, 현금영수증(지출증빙)은 카드가 붙지 않은 계산서에만 붙는다 */
+export function paidPairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], cashReceipts: CashReceipts, invoices: readonly PairInvoice[]) {
+  const card = invoicePairs(cards.map((c) => ({ day: c.day, amount: c.amount, bizNo: c.merchantBizNo })), invoices);
   const out = cashReceipts.flatMap((c, i) => (c.side === 'out' ? [i] : []));
-  const byReceipt = invoicePairs(out.map((i) => ({ day: cashReceipts[i]!.day, amount: cashReceipts[i]!.amount, bizNo: cashReceipts[i]!.cpBizNo })), invoices, new Set(byCard.values()));
-  const receiptOnInvoice = new Set([...byReceipt.keys()].map((k) => out[k]!));
+  const receipt = invoicePairs(out.map((i) => ({ day: cashReceipts[i]!.day, amount: cashReceipts[i]!.amount, bizNo: cashReceipts[i]!.cpBizNo })), invoices, new Set(card.paid.values()));
   return {
-    cardTxns: cards.map((c, i) => (byCard.has(i) ? { ...c, onInvoice: true } : c)),
-    cashReceipts: cashReceipts.map((c, i) => (receiptOnInvoice.has(i) ? { ...c, onInvoice: true } : c)),
+    byCard: card.paid,
+    byReceipt: new Map([...receipt.paid].map(([k, id]) => [out[k]!, id])),
+    voidedCards: card.voided,
+    voidedReceipts: new Set([...receipt.voided].map((k) => out[k]!)),
+  };
+}
+
+/** 매입 세금계산서와 같은 거래인 사업용 카드 줄과 현금영수증(지출증빙) 줄에 onInvoice를 단다. 매입 합계와 부가세 어림은 세금계산서만 센다. */
+export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: CashReceipts, invoices: readonly PairInvoice[]): { cardTxns: CfCardTxn[]; cashReceipts: CashReceipts } {
+  const p = paidPairs(cards, cashReceipts, invoices);
+  return {
+    cardTxns: cards.map((c, i) => (p.byCard.has(i) || p.voidedCards.has(i) ? { ...c, onInvoice: true } : c)),
+    cashReceipts: cashReceipts.map((c, i) => (p.byReceipt.has(i) || p.voidedReceipts.has(i) ? { ...c, onInvoice: true } : c)),
   };
 }
 
