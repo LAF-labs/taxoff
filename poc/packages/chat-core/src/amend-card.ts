@@ -38,13 +38,15 @@ export interface AmendSaid {
   unclear?: true;
   /** 앞서 한 말의 금액을 다시 넘긴 것(새로 한 말이 아니다) */
   repeated?: true;
+  /** 고를 계산서의 작성일 끝자리("-11-05", "-05") */
+  issued?: string;
 }
 
-/** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. */
-export function amendSaidMoney(amount: number, vat: Vat | null, read: AmendAmountSaid, fallback: Vat): AmendSaid {
+/** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. 모델이 준 부가세 값은 사장님이 하지 않은 말일 수 있어 받지 않는다. */
+export function amendSaidMoney(amount: number, read: AmendAmountSaid, fallback: Vat): AmendSaid {
   const repeated = read.now ? {} : { repeated: true as const };
   if (read.means === 'unclear') return { unclear: true, ...repeated };
-  const v = splitVat(amount, read.vat ?? vat ?? fallback);
+  const v = splitVat(amount, read.vat ?? fallback);
   return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...(read.vat ? {} : { bare: amount }), ...repeated };
 }
 
@@ -150,13 +152,19 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
   };
 }
 
+/** 말한 날짜에 끊은 계산서가 하나뿐이면 그 자리 */
+function pickIssued(os: readonly AmendSource[], issued: string | undefined): number | null {
+  const at = issued ? os.flatMap((o, i) => (o.issueDate.endsWith(issued) ? [i] : [])) : [];
+  return at.length === 1 ? at[0]! : null;
+}
+
 const withView = (c: Omit<AmendCard, 'view'>): AmendCard => ({ ...c, view: viewOf(c) });
 
 /** 대화에서 찾은 당초분(최신이 앞)으로 카드를 만든다. 사유는 비워 둔다(결정 2: 사장님이 카드에서 고른다). */
 export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid, today: string): AmendCard {
   const os = originals.slice(0, MAX_ORIGINALS);
   if (!os.length) throw new Error('amend.not_amendable');
-  return withView({ originals: os, pick: os.length === 1 ? 0 : null, what: null, values: null, said, today });
+  return withView({ originals: os, pick: os.length === 1 ? 0 : pickIssued(os, said.issued), what: null, values: null, said, today });
 }
 
 /**
@@ -228,7 +236,9 @@ function moneyMoved(card: AmendCard, today: string): boolean {
  * 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다.
  * 금액을 말했는데 채울 수 없으면 앞서 채운 금액을 남기지 않고 지금 금액으로 되돌려 사장님이 넣게 한다.
  */
-export function amendCardSay(card: AmendCard, heard: AmendSaid, today: string = card.today): AmendCard {
+export function amendCardSay(was: AmendCard, heard: AmendSaid, today: string = was.today): AmendCard {
+  const pick = pickIssued(was.originals, heard.issued);
+  const card = pick === null || pick === was.pick ? was : amendCardUpdate(was, { pick }, today);
   const others: AmendSaid = { ...(heard.issueDate ? { issueDate: heard.issueDate } : {}), ...(heard.item ? { item: heard.item } : {}) };
   const said: AmendSaid = heard.repeated && sameMoney(card.said, heard) ? others : !heard.repeated && heard.delta && moneyMoved(card, today) ? { ...others, unclear: true } : heard;
   const { issueDate, item } = card.said;

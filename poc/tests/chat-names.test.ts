@@ -290,6 +290,13 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     script((b) => fc('draft_edit', { draft: 'd1', amount: tok(nowLine(b), 'AMT'), vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }), () => reply({ kind: 'did', text: '고쳤어요.' }));
     const edit = (await say(a, '5만원짜리 4개로 바꿔줘')).calls[0]!;
     assert.deepEqual(edit.tool === 'draft_edit' && [edit.amount, edit.quantity, edit.unitPrice], [null, '4', { value: 50_000 }]);
+    for (const more of ['5만원짜리 4개 더 넣어줘', '5만원짜리 의자 4개 추가', '5만원짜리 4개 빼줘']) {
+      const b = agent();
+      script((x) => fc('invoice_draft', { counterparty: tok(nowLine(x), 'NAME'), amount: tok(nowLine(x), 'AMT') }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      await say(b, '다온상사 10만원 끊어줘');
+      script((x) => fc('draft_edit', { draft: 'd1', amount: tok(nowLine(x), 'AMT'), vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+      assert.deepEqual((await say(b, more)).calls, [], more);
+    }
     assert.deepEqual((await drafts('다온상사 5만원짜리 의자 하나')).cards, [[50_000, undefined, undefined]]);
     assert.deepEqual((await drafts('다온상사 12월 5일에 5만원짜리 의자')).cards, [[50_000, undefined, undefined]]);
   });

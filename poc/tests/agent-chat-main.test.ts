@@ -431,7 +431,7 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
       { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null },
     ];
     const a = chat();
-    const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, vat: null, item: null, date: null });
+    const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, item: null, date: null });
     let status = '';
     await say(a, 'B상사 계산서 취소해줘', () => tools(amend('cpB')), (p) => ((status = outputs(p)[0]!.status), reply({})));
     assert.equal(status, 'issued_outside');
