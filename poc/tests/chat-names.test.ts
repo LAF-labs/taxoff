@@ -306,6 +306,18 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     assert.deepEqual((await drafts('다온상사 12월 5일에 5만원짜리 의자')).cards, [[50_000, undefined, undefined]]);
   });
 
+  it('물건 이름에 든 수는 센 수로 보지 않고, "총"이라고 한 금액은 합계로 넣는다. 센 수가 둘이면 묻는다', async () => {
+    const draft = async (text: string, args: (amt: string) => Record<string, unknown>) => {
+      script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), ...args(tok(nowLine(b), 'AMT')!) }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      return (await say(agent(), text)).calls.map((c) => c.tool === 'invoice_draft' && [c.amount?.value, c.quantity, c.unitPrice?.value]);
+    };
+    const only = (amount: string) => ({ amount });
+    assert.deepEqual(await draft('다온상사 3만원짜리 볼펜 5색 끊어줘', only), [[30_000, undefined, undefined]]);
+    for (const text of ['다온상사 3만원짜리 볼펜 5색 10자루 끊어줘', '다온상사 3만원짜리 10인치 패널 10개', '다온상사 3만원짜리 A4 용지 10박스', '다온상사 3만원짜리 생수 2L 10병']) assert.deepEqual(await draft(text, only), [[undefined, '10', 30_000]], text);
+    for (const text of ['다온상사 3만원짜리 쌀 20kg 3포', '다온상사 3만원짜리 볼펜 2박스 10자루', '다온상사 3만원짜리 볼펜 5가지']) assert.ok((await draft(text, only)).every((c) => c && c[0] === undefined && c[2] === undefined), text);
+    for (const args of [(amount: string) => ({ amount, quantity: '4' }), (unit: string) => ({ amount: null, unit_price: unit, quantity: '4' }), (amount: string) => ({ amount, unit_price: '50000', quantity: '4' })]) assert.deepEqual(await draft('다온상사 의자 4개 총 20만원', args), [[200_000, undefined, undefined]]);
+  });
+
   it('있는 금액에 더하고 빼라는 말에 모델이 틀린 모양으로 답하면 얼마인지 묻고, 다음 말의 금액으로 만든다', async () => {
     const wrong: Array<(b: Item) => unknown> = [
       (b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: '{r1.last.total+50000}' }),

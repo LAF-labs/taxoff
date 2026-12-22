@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -756,9 +756,7 @@ export class PhoneChat {
   }
 
   private parseCall(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, c: PhoneToolCall): DomainCall | ToolOutput {
-    const added = summedItem(turn.user);
-    const given = braceTokens(c.arguments);
-    const a = added !== null && given.item === added ? { ...given, item: null } : given;
+    const a = braceTokens(c.arguments);
     const bad = () => new PhoneChatError('chat.bad_response');
     const recs = copyRecords(copy);
     const cp = (v: unknown): string | null => {
@@ -804,7 +802,11 @@ export class PhoneChat {
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || workedOutAmount(a.amount, turn.user, turn.message) || this.goodsSaid(turn, a.amount);
-    const leftOut = (a.amount ?? null) === null && this.openCards(st, copy).length === 1 && leavesOutAmount(turn.said, s.asked === 'amount');
+    const cardAmount = (ref: string | undefined): CardAmount => ({ now: st.drafts.find((d) => d.ref === ref)?.amount ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? '') });
+    const cards = this.openCards(st, copy);
+    const leftOut = (a.amount ?? null) === null && cards.length === 1 && leavesOutAmount(turn.said, s.asked === 'amount', cardAmount(cards[0]!.ref));
+    const added = summedItem(turn.user);
+    const ownItem = (v: unknown): string | null => (added !== null && v === added ? null : item(v));
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
       sales_summary: () => ({ tool: 'sales_summary', monthOffset: a.month_offset as number }),
@@ -828,8 +830,8 @@ export class PhoneChat {
         if (d && badItem(a.item)) return itemAsk(d);
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
         if (d && leftOut) return out('needs_input', d, ['amount']);
-        if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked === 'amount')) return out('needs_input', d, ['amount']);
-        return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item) } : out('no_such_draft');
+        if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked === 'amount', cardAmount(d))) return out('needs_input', d, ['amount']);
+        return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: ownItem(a.item) } : out('no_such_draft');
       },
       draft_discard: () => {
         const d = draft(a.draft);
@@ -847,7 +849,7 @@ export class PhoneChat {
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), item: item(a.item ?? null), date: picksByDate(turn.user) ? null : date, issued: saidInvoiceDay(turn.user, kstDate(this.ports.now())) };
+        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), item: ownItem(a.item ?? null), date: picksByDate(turn.user) ? null : date, issued: saidInvoiceDay(turn.user, kstDate(this.ports.now())) };
       },
     };
     if (!Object.hasOwn(parse, c.name)) throw bad();
@@ -857,7 +859,7 @@ export class PhoneChat {
     const role = amountRole(turn.said, [said]);
     const open = st.drafts.find((d) => d.counterpartyId === p.counterpartyId && d.state === 'open')?.ref ?? null;
     const to = open === null && answersChange(turn.said) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
-    if (to === 'draft') return open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(turn.said, said, s.asked === 'amount')) || leftOut) ? out('needs_input', open, ['amount']) : p;
+    if (to === 'draft') return open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(turn.said, said, s.asked === 'amount', cardAmount(open))) || leftOut) ? out('needs_input', open, ['amount']) : open !== null && !asksNew(turn.user) ? { ...p, item: ownItem(a.item) } : p;
     if (to === 'ask') return out('needs_input', open, ['amount']);
     const token = role.token ?? said ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
     return this.amendNamed(s, turn, p.counterpartyId, token);

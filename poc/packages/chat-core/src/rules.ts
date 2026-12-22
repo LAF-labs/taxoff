@@ -424,6 +424,19 @@ const COUNT_BEFORE = new RegExp(`${COUNTED}(?:[^\\s\\d[\\]]*[ ,]+)(?:[^\\s\\d[\\
 const INVOICE_COUNT = /계산서[를은]? ?(?!1 ?개|한 ?개)(?:\d+|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?개|따로|각각|나눠/u;
 const NOT_COUNT = /\d+ ?(?:월|일|년|시(?!간)|분기|차|호|층|번|주|%|프로)|\d+[/.-]\d[\d/.-]*|(?!x\d)[A-Za-z]+-?\d+|\d+[A-Za-z]+/gu;
 
+/** 물건 이름에 든 수("5색", "10인치", "2L", "A4"). 센 수가 아니다 */
+const ITEM_SPEC = /(?<![\d.])\d+(?:\.\d+)? ?(?:색상?|인치|(?:구|호|층|인용|인승|년형|년식|등급|단계)(?![가-힣])|(?:cm|mm|ml|cc|l|g|gb|tb|mb|mah|w|v|hz|inch|oz)(?![A-Za-z]))|(?<![A-Za-z\d])(?!x\d)[A-Za-z]+-?\d+(?!\d)/giu;
+const ANY_COUNT = new RegExp(COUNTED, 'giu');
+const TOTAL_BEFORE = /(?<![가-힣])(?:총액?|총합|합계|도합|합쳐서?|합해서?|(?:다|전부|모두) ?(?:해서|합쳐서?|합해서?))[은는이가]? ?$/u;
+
+/** 이 금액 토큰이 물건 전체 값이라고 말한 것인가("의자 4개 총 20만원"). 금액을 하나만 말했고 계산서를 여러 장 센 말이 아닐 때만이다 */
+export function saidTotal(line: string, token: string): boolean {
+  const at = line.lastIndexOf(token);
+  if (at < 0 || line.match(/\[AMT_\d+\]/g)!.length > 1 || new Set(line.match(/\[NAME_\d+\]/g)).size > 1) return false;
+  const invoices = INVOICE_COUNT.test(line) || [...line.matchAll(ANY_COUNT)].some((m) => /^[장건번]$/u.test(m[2]!) && countOf(m[1]!) !== 1);
+  return !invoices && TOTAL_BEFORE.test(line.slice(0, at)) && !/^ ?(?:짜리|씩)/u.test(line.slice(at + token.length));
+}
+
 /** 물건 값과 수. count가 null이면 수를 말했는데 하나로 읽지 못한 것이고, invoices면 물건이 아니라 계산서를 센 말일 수 있다 */
 export interface PricedGoods {
   count: number | null;
@@ -447,7 +460,7 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   const at = line.lastIndexOf(token);
   if (at < 0 || !new RegExp(PRICED, 'u').test(line.slice(at + token.length))) return null;
   const several = new Set(line.match(/\[NAME_\d+\]/g)).size > 1;
-  const flat = (t: string) => t.replace(/\[(?:NAME|BIZNO)_\d+\][가-힣]*/g, ' ').replace(/ +/g, ' ');
+  const flat = (t: string) => t.replace(/\[(?:NAME|BIZNO)_\d+\][가-힣]*/g, ' ').replace(ITEM_SPEC, ' ').replace(/ +/g, ' ');
   const before = flat(several ? line.slice(Math.max(0, line.slice(0, at).lastIndexOf('[NAME_')), at) : line.slice(0, at)).replace(/(?<=\S)$/, ' ');
   const rest = line.slice(at + token.length);
   const next = several ? rest.indexOf('[NAME_') : -1;
@@ -461,7 +474,8 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
     const left = own.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
     return /\d/.test(left) ? { count: null, invoices } : null;
   }
-  if (priced > 1 || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
+  const counts = [...`${before}\n${after}`.matchAll(ANY_COUNT)].filter((m) => !/^[장건번]$/u.test(m[2]!));
+  if (priced > 1 || counts.length > 1 || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
   const count = countOf(said);
   return count === 1 ? null : { count, invoices };
 }

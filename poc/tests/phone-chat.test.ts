@@ -231,6 +231,8 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     const o = rig({ copy: { ...COPY, issued }, script: (r, n) => (r.replay.length ? say(n, 'did', '네.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: r.text.match(/\[AMT_\d+\]/g)!.at(-1), vat: null, item: '부품' })) });
     await o.chat.send('한빛전자 300만원 끊어줘');
     o.setScript((r, n) => (r.replay.length ? say(n, 'did', '네.') : call(n, 'draft_edit', { draft: r.text.match(/카드 (d\d+)/)![1], amount: r.text.match(/\[AMT_\d+\]/g)!.at(-1), vat: null, item: '배송비' })));
+    for (const text of ['배송비 1만원 깎아서 4만원으로', '의자값 1만원 깎아서 4만원으로', '1만원 깎아서 4만원으로']) await o.chat.send(text);
+    assert.deepEqual((await o.chat.drafts()).map((d) => [d.amount, d.item]), [[3000000, '부품']]);
     await o.chat.send('배송비 10만원 더해서 310만원으로 해줘');
     assert.deepEqual((await o.chat.drafts()).map((d) => [d.amount, d.item]), [[3100000, '부품']]);
     const which = rig({ copy: { ...COPY, issued }, script: (_r, n) => say(n, 'ask', '어느 카드예요?', [], 'which_card') });
