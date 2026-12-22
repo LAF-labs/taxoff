@@ -199,7 +199,11 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     assert.deepEqual([(await t.chat.drafts()).length, fix!.card.said.supply, fix!.card.said.delta], [0, 100000, 'more']);
     await t.chat.send('한빛전자 30만원 끊어줘');
     await t.chat.send('한빛전자 10만원 올려줘');
+    await t.chat.send('한빛전자 10만원 더 해줘');
     assert.deepEqual((await t.chat.drafts()).map((d) => d.amount), [300000]);
+    const fresh = rig({ copy: { ...COPY, issued }, script: drafting });
+    await fresh.chat.send('한빛전자 40만원 계산서 올려줘');
+    assert.deepEqual((await fresh.chat.drafts()).map((d) => d.amount), [400000]);
   });
 });
 

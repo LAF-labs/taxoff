@@ -1824,13 +1824,14 @@ describe('PR #296 r3 판정 반영', () => {
   });
 
   it('줄이거나 늘릴 만큼을 모델이 새 금액으로 넘겨도 새 계산서를 만들거나 열린 카드 금액으로 쓰지 않는다. 새로 끊어 달라는 말은 그대로 만든다', async () => {
-    const run = async (texts: string[], tool: 'invoice_draft' | 'draft_edit' = 'invoice_draft', pc = new FakePc()) => {
+    const run = async (texts: string[], tool: 'invoice_draft' | 'draft_edit' | 'invoice_again' = 'invoice_draft', pc = new FakePc()) => {
       const a = closing();
       let last: Awaited<ReturnType<typeof say>>;
       for (const [i, text] of texts.entries()) {
         const amt = (b: Item) => toks(nowLine(b), 'AMT').at(-1) ?? null;
         if (i < texts.length - 1) script(() => reply({ kind: 'ask', text: '어느 거래처예요?', ask: 'counterparty' }));
         else if (tool === 'draft_edit') script((b) => fc('draft_edit', { draft: 'd1', amount: amt(b), vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }));
+        else if (tool === 'invoice_again') script((b) => fc('invoice_again', { counterparty: toks(nowLine(b), 'NAME')[0] }));
         else script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: amt(b) ?? userText(b).match(/\[AMT_\d+\]/)?.[0] ?? null, vat: null, item: '부품', date_month_offset: null, date_day: null, quantity: null, unit_price: null }));
         last = await say(a, pc, text);
       }
@@ -1841,9 +1842,12 @@ describe('PR #296 r3 판정 반영', () => {
     }
     assert.deepEqual((await run(['290만원으로 고쳐줘', 'A상사'])).did, [['invoice_amend', 2_900_000, 'new']]);
     assert.deepEqual(await run(['A상사 300만원에서 10만원 깎아서 끊어줘']), { did: [], ask: 'amount' });
-    for (const text of ['A상사 10만원 끊어줘', 'A상사 10만원 더 끊어줘', 'A상사 10만원', 'A상사 10만원 덜 받은 거 끊어줘', 'A상사 10만원 부가세 빼고 끊어줘']) assert.deepEqual((await run([text])).did, [['invoice_draft', 100_000, null]], text);
+    for (const text of ['A상사 10만원 끊어줘', 'A상사 10만원 더 끊어줘', 'A상사 10만원', 'A상사 10만원 덜 받은 거 끊어줘', 'A상사 10만원 부가세 빼고 끊어줘', 'A상사 10만원 계산서 올려줘', 'A상사 이번달 10만원 올려줘 새로', 'A상사 20만원 깎아서 10만원에 끊어줘', 'A상사 10만원 올리브유', 'A상사 10만원 간판 올려준 비용']) assert.deepEqual((await run([text])).did, [['invoice_draft', 100_000, null]], text);
+    for (const text of ['A상사 계산서 10만원 올려줘', 'A상사 10만원 추가해줘', 'A상사 10만원 더']) assert.deepEqual(await run([text]), { did: [], ask: 'amount' }, text);
+    for (const text of ['A상사 60만원 한번 더 끊어', 'A상사 60만원 저번이랑 똑같이']) assert.deepEqual((await run([text], 'invoice_again')).did, [['invoice_draft', 600_000, null]], text);
+    assert.deepEqual((await run(['A상사 지난달처럼 끊어줘'], 'invoice_again')).did, [['invoice_again', null, null]]);
     const open = () => Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, vat: null, item: true, open: true }] });
-    for (const text of ['10만원 올려줘', '10만원 깎아줘', '10만원 더 받기로 했어']) assert.deepEqual(await run([text], 'draft_edit', open()), { did: [], ask: 'amount' }, text);
+    for (const text of ['10만원 올려줘', '10만원 깎아줘', '10만원 더 받기로 했어', '10만원 더 해줘', '10만원 추가', '10만원 까줘']) assert.deepEqual(await run([text], 'draft_edit', open()), { did: [], ask: 'amount' }, text);
     assert.deepEqual(await run(['A상사 10만원 올려줘'], 'invoice_draft', open()), { did: [], ask: 'amount' });
     assert.deepEqual((await run(['B상사 290만원으로 바꿔줘'], 'invoice_draft', open())).did, [['invoice_draft', 2_900_000, null]]);
     assert.deepEqual((await run(['B상사 10만원 올려줘'], 'invoice_draft', open())).did, [['invoice_amend', 100_000, 'more']]);
