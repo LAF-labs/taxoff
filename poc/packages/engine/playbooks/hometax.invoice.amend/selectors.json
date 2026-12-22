@@ -1557,39 +1557,6 @@
    "commits": false,
    "navigationOnly": true,
    "lastVerified": "2026-11-13"
-  },
-  "hometax.menu.amend": {
-   "candidates": [
-    {
-     "kind": "css",
-     "value": "#menuAtag_4601010400"
-    }
-   ],
-   "role": "link",
-   "namePattern": "^(전자\\(세금\\)계산서 수정발급)?$",
-   "frame": "main",
-   "landmark": "hometax.page.root",
-   "commits": false,
-   "lastVerified": "2026-11-24",
-   "inputType": "button",
-   "reviewNote": {
-    "by": "amend-package",
-    "reason": "상단 메뉴 링크(직접 주소 이동은 로그아웃을 일으킨다, 2026-11-24 실측)"
-   }
-  },
-  "hometax.page.root": {
-   "candidates": [
-    {
-     "kind": "css",
-     "value": "#mf_wrap"
-    }
-   ],
-   "role": "generic",
-   "namePattern": "^$",
-   "frame": "main",
-   "landmark": "hometax.page.root",
-   "commits": false,
-   "lastVerified": "2026-11-11"
   }
  },
  "commitEndpoints": [

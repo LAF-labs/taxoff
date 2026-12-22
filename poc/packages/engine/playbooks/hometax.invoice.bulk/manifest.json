@@ -1,6 +1,6 @@
 {
  "id": "hometax.invoice.bulk",
- "version": "1.0.5",
+ "version": "1.0.6",
  "kind": "playbook",
  "portal": "hometax",
  "title": "bulk.title",

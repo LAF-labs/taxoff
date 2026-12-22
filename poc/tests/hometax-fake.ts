@@ -180,9 +180,9 @@ const CLIENT = String.raw`
       '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
       '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
       '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
-      ' <nav><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
-      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
-      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
+      ' <nav style="display:none"><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
+      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
+      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
       ' <a id="menuAtag_4606010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4606000000&tm3lIdx=4606010100') + '">현금영수증 매출내역 조회</a>' +
       ' <a id="menuAtag_4605010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4605000000&tm3lIdx=4605010100') + '">현금영수증 매입내역(지출증빙) 조회</a>' +
@@ -913,6 +913,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       return send(res, 200, 'text/html; charset=utf-8', '<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><div class="info"><h1>홈택스 시스템 점검 안내</h1><p>홈택스 시스템 점검 작업으로 인하여 아래와 같이 서비스가 중지되오니 시스템 이용에 참고하시기 바랍니다.</p><p>중단일시 : 2026.11.14(토) 00:00 ~ 06:00</p><p>이용에 불편을 드려서 죄송합니다.</p></div></body></html>');
     }
     if (u.pathname === W2 && req.method === 'GET') {
+      if (u.searchParams.get('tm2lIdx') === '4601010000') state.loggedIn = false;
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
       state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
