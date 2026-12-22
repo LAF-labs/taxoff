@@ -107,7 +107,7 @@ export const PROFILE_RESIDUE_PATHS = [
   'Default/History', 'Default/History-journal', 'Default/Sessions', 'Default/Current Session', 'Default/Current Tabs',
   'Default/Last Session', 'Default/Last Tabs', 'Default/Visited Links', 'Default/Top Sites', 'Default/Top Sites-journal',
   'Default/Shortcuts', 'Default/Shortcuts-journal', 'Default/Network Action Predictor', 'Default/Network Action Predictor-journal',
-  'Default/Favicons', 'Default/Favicons-journal', 'segmentation_platform',
+  'Default/Favicons', 'Default/Favicons-journal', 'Default/annotated_page_contents_db', 'Default/annotated_page_contents_db-journal', 'segmentation_platform',
 ] as const;
 
 /**

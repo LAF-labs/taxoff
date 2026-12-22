@@ -69,9 +69,9 @@ describe('정적·구성 경계', () => {
     assert.ok(!args.some((a) => a === '--enable-automation' || a.startsWith('--enable-automation=')), '배너 플래그는 계속 쓰지 않는다');
     assert.deepEqual(args.slice(0, 3), ['--remote-debugging-pipe', '--user-data-dir=/p', '--no-first-run']);
     const slow = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
-    assert.deepEqual(args.slice(3), ['--disable-breakpad', '--disable-default-apps', ...slow, `--app=${CHROME_APP_START_URL}`, '--no-default-browser-check', '--disable-blink-features=AutomationControlled']);
-    assert.deepEqual(buildChromeArgs('/p', [], true).slice(11), ['--headless=new', '--window-size=1400,1000']);
-    assert.deepEqual(buildChromeArgs('/p', ['--headless=new'], true).slice(11), ['--window-size=1400,1000', '--headless=new']);
+    assert.deepEqual(args.slice(3), ['--disable-breakpad', '--disable-default-apps', '--disable-features=PageContentCache', ...slow, `--app=${CHROME_APP_START_URL}`, '--no-default-browser-check', '--disable-blink-features=AutomationControlled']);
+    assert.deepEqual(buildChromeArgs('/p', [], true).slice(12), ['--headless=new', '--window-size=1400,1000']);
+    assert.deepEqual(buildChromeArgs('/p', ['--headless=new'], true).slice(12), ['--window-size=1400,1000', '--headless=new']);
     for (const bad of ['--remote-debugging-port=0', '--remote-allow-origins=*', '--no-sandbox', '--disable-extensions']) assert.throws(() => buildChromeArgs('/p', [bad]));
     const env = chromeEnv({ HOME: '/h', PATH: '/bin', HTTPS_PROXY: 'http://evil', CHROME_LOG_FILE: '/tmp/x', ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect' });
     assert.deepEqual(Object.keys(env).sort(), ['HOME', 'PATH']);

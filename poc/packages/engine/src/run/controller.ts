@@ -148,6 +148,7 @@ export interface RunControllerInput {
    * 카드를 읽는 동안 조회가 끝나므로 카드가 그만큼 일찍 뜬다. 실패하면 승인을 거두고 그 코드로 끝낸다(발급 요청은 나가지 않았다).
    */
   baseline?: (g: StepOf<'gate'>, signal: AbortSignal) => Promise<ActResult>;
+  baselineFreshMs?: number;
   baselineDiagnosticFailed?: (stepId: string) => void;
   beforeCommit?: (x: string) => Promise<ActResult>;
   wmaxMs: (x: string) => number;
@@ -1235,6 +1236,7 @@ export class RunController {
     return new Promise<GateOutcome>((resolve) => {
       const baseline = this.i.baseline;
       let ready = !baseline;
+      let readAt = 0;
       let approval: Extract<GateWait, { kind: 'answer' }> | null = null;
       let cancel = () => {};
       const finish = (w: GateOutcome) => {
@@ -1248,7 +1250,11 @@ export class RunController {
         if (w.kind === 'answer' && w.a.decision === 'approved') {
           approval = w;
           this.i.journal('gate.approved', { stepId: g.id, actionHash: w.a.actionHash, by: w.a.by });
-          if (ready) finish(w);
+          if (!ready) return true;
+          if (baseline && this.i.clock.now() - readAt > (this.i.baselineFreshMs ?? Infinity)) {
+            ready = false;
+            read();
+          } else finish(w);
         } else {
           if (approval && w.kind === 'abort') this.i.journal('gate.withdrawn', { stepId: g.id, cause: 'deny_priority' });
           finish(w);
@@ -1257,13 +1263,15 @@ export class RunController {
       };
       this.gateWake = wake;
       cancel = this.timers.after(ms, () => finish(approval ? { kind: 'baseline_failed', code: 'verify.baseline_missing' } : { kind: 'timeout' }));
-      if (!baseline) return;
-      void Promise.resolve().then(async () => {
+      const read = (): void => void Promise.resolve().then(async () => {
         if (this.gateWake !== wake) return;
-        const result = await baseline(g, signal);
+        const result = await baseline!(g, signal);
         if (!result.ok) finish({ kind: 'baseline_failed', code: result.code });
         else if (approval) finish(approval);
-        else ready = true;
+        else {
+          ready = true;
+          readAt = this.i.clock.now();
+        }
       }).catch((e: unknown) => {
         finish({ kind: 'baseline_failed', code: 'verify.baseline_missing' });
         try {
@@ -1276,6 +1284,7 @@ export class RunController {
           }
         }
       });
+      if (baseline) read();
     });
   }
 
