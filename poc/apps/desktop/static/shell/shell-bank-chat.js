@@ -45,6 +45,9 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       put.disabled = on;
       put.replaceChildren(on ? h('span', { class: 'pair-spin' }) : '넣기');
     };
+    card.spent = () => {
+      put.disabled = true;
+    };
     card.done = () => right.replaceChildren(h('span', { class: 'bk-lock-done', 'data-bank-put': 'done' }, icon('check'), '넣었어요'));
     return card;
   };
@@ -238,6 +241,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return register(f);
     }
     if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
+    card.spent();
     fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null);
   }
 
@@ -274,6 +278,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
             return openLogin(f, card, SHEET_FAIL[r.code], r.code === 'not_master_id' ? '' : id);
           }
           closeSheet(false);
+          card.spent();
           fail(f, r?.code, () => openLogin(f, card));
         });
     };
