@@ -1,9 +1,5 @@
-import { AMOUNT_RE, detokenize, normalizeForRedaction, type Redactor } from '@sax/redaction';
+import { AMOUNT_RE, detokenize, normalizeForRedaction, readAmount, type Redactor } from '@sax/redaction';
 import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
-
-const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
-const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
-const BIG: Record<string, number> = { 만: 1e4, 억: 1e8, 조: 1e12 };
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
 const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에서|으로|로|을|를|이|가|은|는|도|만|짜리|정도|쯤|씩|예요|이에요|였|이었))';
@@ -132,48 +128,8 @@ function koNumberRun(t: string): boolean {
   return false;
 }
 
-/**
- * 금액 토큰의 원값("110만원", "1,100,000원", "3백만", "1억 2천", "삼백삼십만원", "일조이천억원")을 원 단위 정수로 읽는다. 읽을 수 없으면 null.
- * 억 뒤에 만 없이 남은 수는 만 단위로, 조 뒤에 억 없이 남은 수는 억 단위로 읽는다("1억 2천" = 1억 2천만, "1조 2천" = 1조 2천억, 말로 쓰는 금액).
- */
-export function parseKrw(raw: string): number | null {
-  const s = normalizeForRedaction(raw)
-    .replace(/[\s,원]/g, '')
-    .replace(/[영공일이삼사오육륙칠팔구]/g, (c) => KO_NUM[c]!)
-    .replace(/^\d{1,3}(?:\.\d{3})+$/, (v) => v.replace(/\./g, ''));
-  if (!s) return null;
-  let total = 0;
-  let section = 0;
-  let num: number | null = null;
-  let lastBig = Infinity;
-  let used = 0;
-  for (const m of s.matchAll(/\d+(?:\.\d+)?|[십백천]|[만억조]/g)) {
-    const x = m[0];
-    used += x.length;
-    if (/\d/.test(x[0]!)) {
-      if (num !== null) return null;
-      num = Number(x);
-    } else if (x in SMALL) {
-      section += (num ?? 1) * SMALL[x]!;
-      num = null;
-    } else {
-      const big = BIG[x]!;
-      if (big >= lastBig) return null;
-      total += (section + (num ?? 0) || 1) * big;
-      section = 0;
-      num = null;
-      lastBig = big;
-    }
-  }
-  if (used !== s.length) return null;
-  let tail = section + (num ?? 0);
-  if (lastBig === BIG['억'] && tail) tail *= BIG['만']!;
-  if (lastBig === BIG['조'] && tail) tail *= BIG['억']!;
-  total += tail;
-  const n = Math.round(total);
-  if (!(n > 0) || n > Number.MAX_SAFE_INTEGER || Math.abs(n - total) > 1e-6 * total) return null;
-  return n;
-}
+/** 금액 토큰의 원값을 원 단위 정수로 읽는다. 읽을 수 없으면 null이고 얼마인지 묻는다 */
+export const parseKrw = readAmount;
 
 /** 가림 사전에 올릴 장부 레코드 하나. recordId는 'cp:<거래처 id>'·'pf:<프로필 id>' 꼴이다. names[0]이 상호다. */
 export interface ChatRecord {
@@ -390,7 +346,7 @@ const BARE_NUMBER = /(?<![\d가-힣/.:-])(?<!(?:수량|개수|번호|규격|품�
 /** 금액으로 들리는데 앱이 값을 읽지 못한 말만 있는가("육십", "반만", "두 배로"). 앞에 나온 금액을 대신 쓰지 않고 묻는다. 단위 없이 말로 한 수("백오십", "오백")도 만 단위인지 원인지 알 수 없어 못 읽은 것이다. 다른 칸을 물은 뒤면(bare=false) "3"처럼 숫자만 든 말은 그 답으로 본다 */
 export function unreadAmount(red: Redactor, user: string, bare = true): boolean {
   const said = [...user.matchAll(/(\[AMT_\d+\])(?! ?(?:개|장|건|번|명|박스))/g)].map(([, tok]) => red.map.valueOf(tok!) ?? '');
-  if (said.length) return said.every((v) => /^[일이삼사오육륙칠팔구십백천\s]+$/.test(v));
+  if (said.length) return said.every((v) => parseKrw(v) === null || /^(?=.*[일이삼사오육륙칠팔구십백천])[\d일이삼사오육륙칠팔구십백천\s]+$/u.test(v));
   const t = user.replace(/\[[A-Z]+_\d+\]/g, ' ');
   return UNREAD_AMOUNT.test(t) || (bare && BARE_NUMBER.test(t));
 }
