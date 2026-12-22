@@ -94,6 +94,8 @@ export class PlaywrightPageReader implements PageReader {
     const loc = c.kind === 'role' ? f.getByRole(c.role as Parameters<Frame['getByRole']>[0], { name: c.name, exact: true }) : c.kind === 'css' ? f.locator(c.value) : f.getByLabel(c.value, { exact: true });
     const scope = within ? this.handle(within) : null;
     if (within && !scope) return [];
+    const after = c.kind === 'role' && c.after ? await this.onlyVisible(f.getByTitle(c.after, { exact: true }).or(f.getByLabel(c.after, { exact: true }))) : null;
+    if (c.kind === 'role' && c.after && !after) return [];
     const out: ElementRef[] = [];
     let n: number;
     try {
@@ -112,11 +114,28 @@ export class PlaywrightPageReader implements PageReader {
           continue;
         }
       }
+      if (after && !(await after.evaluate((a, e) => !!(a.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING), h).catch(() => false))) {
+        await h.dispose().catch(() => {});
+        continue;
+      }
       const ref = `e${this.next++}`;
       this.held.set(ref, { handle: h, loc: nth });
       out.push({ ref });
+      if (after) break;
     }
+    await after?.dispose().catch(() => {});
     return out;
+  }
+
+  private async onlyVisible(loc: Locator): Promise<ElementHandle | null> {
+    const shown: ElementHandle[] = [];
+    for (const h of await loc.elementHandles().catch(() => [])) {
+      if (await h.isVisible().catch(() => false)) shown.push(h);
+      else await h.dispose().catch(() => {});
+    }
+    if (shown.length === 1) return shown[0]!;
+    await Promise.all(shown.map((h) => h.dispose().catch(() => {})));
+    return null;
   }
 
   async info(el: ElementRef): Promise<ElementInfo> {

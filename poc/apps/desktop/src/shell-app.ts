@@ -1312,7 +1312,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const manyShown = !!offer && actionText(req) === ACTION_TEXT;
     if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
     void (async () => {
-      const auth = gr?.auth === SIGN_LABEL.cert && (await certMemory.has()) ? undefined : gr?.auth;
+      const auth = gr?.cert?.portal === 'gov24' || (gr?.auth === SIGN_LABEL.cert && (await certMemory.has())) ? undefined : gr?.auth;
       if (runs.get(runId)?.status !== 'waiting') return;
       const o = await bar.open(req, auth, offer);
       if (o.decision === 'approve') {

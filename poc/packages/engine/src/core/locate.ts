@@ -48,7 +48,7 @@ export function locatable(entry: SelectorEntry | undefined, stepId: string, irre
 type Cand = SelectorEntry['candidates'][number];
 
 /** 저널·제외 목록에 쓰는 선택자 글(코드 이름·접근성 이름뿐). */
-export const candidateText = (c: Cand): string => (c.kind === 'role' ? `role=${c.role}[name="${c.name}"]` : c.kind === 'css' ? c.value : `label=${c.value}`);
+export const candidateText = (c: Cand): string => (c.kind === 'role' ? `role=${c.role}[name="${c.name}"]${c.after ? ` after "${c.after}"` : ''}` : c.kind === 'css' ? c.value : `label=${c.value}`);
 
 async function tryCandidate(page: PageReader, dict: SelectorDict, key: string, cand: Cand, namePattern?: string): Promise<{ ok: true; t: Resolved } | { ok: false; code: string }> {
   const before = dict.entries[key]!;
