@@ -2,6 +2,7 @@ export type { RedactedText } from './redacted.ts';
 export { wasMinted, RECEIPT_CAP } from './redacted.ts';
 export * from './apply.ts';
 export * from './entities.ts';
+export { readAmount } from './amounts.ts';
 export * from './tree.ts';
 export * from './detokenize.ts';
 export * from './image.ts';
