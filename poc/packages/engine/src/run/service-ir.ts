@@ -684,6 +684,7 @@ export class IrRun {
     let unknownRow = false;
     let filed: FiledBy = 'app';
     let otherPaper = false;
+    let seenInList = false;
     const handOver = (): boolean => {
       filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
       return commit.handedOver(sole!);
@@ -704,6 +705,7 @@ export class IrRun {
       const added = book.listedSince(soleVerify!.id);
       if (!added.length) return { ok: true };
       unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
+      seenInList = true;
       book.setBaseline(soleVerify!.id, book.firstListed(soleVerify!.id)!);
       return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
     };
@@ -949,7 +951,10 @@ export class IrRun {
         else if (cmd === 'resume' && guarded) {
           unknownRow = true;
           handOver();
-        } else if (cmd === 'manual' && sole) filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
+        } else if (cmd === 'manual' && sole) {
+          seenInList = false;
+          filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
+        }
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
       const byHand = !!i.paper && (filed as FiledBy) === 'hand';
@@ -960,7 +965,7 @@ export class IrRun {
         if (r === 'committed' && byHand) again = { ref: null };
       }
       if (otherPaper) again = { ref: scope.vars.get('issueNo') ?? null };
-      if (byHand && (out.state === 'InDoubt' || ledgerStates().includes('in_doubt'))) {
+      if (byHand && seenInList && (out.state === 'InDoubt' || ledgerStates().includes('in_doubt'))) {
         commit.ledgerEffect('ledger.not_committed', sole);
         if (out.state === 'InDoubt') {
           out = { state: 'Failed', at: out.at, code: 'cert.earlier_unconfirmed' };
