@@ -11,14 +11,14 @@ import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-bulk-playbook.ts`로 다시 만든다.
  */
 export const BULK_ID = 'hometax.invoice.bulk';
-export const BULK_VERSION = '1.0.5';
+export const BULK_VERSION = '1.0.7';
 /**
  * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup은 쪽 크기 10에 총 건수를 읽지 않아 하루 10건을 넘으면 결론을 못 낸다.
  * 이 패키지는 받는 곳 번호로 거르고(selectbox5 사업자등록번호 + txprDscmNoA) 쪽 크기 50으로 조회한 뒤 총 건수(txtTotal)로 다 읽었는지 본다.
  * 화면 id와 동작은 2026-11-24 맥북 실측(/mnt/project-files/hometax-ref/list-probe.md).
  */
 export const BUYER_LOOKUP_ID = 'hometax.invoice.buyer_lookup';
-export const BUYER_LOOKUP_VERSION = '1.0.0';
+export const BUYER_LOOKUP_VERSION = '1.1.0';
 const LIST_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100';
 const VERIFIED = '2026-11-24';
 /** 일괄발급 화면 주소(실측). 처음에는 메뉴를 눌러 들어가고(직접 주소 이동은 로그아웃을 일으킨다), 이 주소는 다시 열 때만 쓴다. */
@@ -176,6 +176,7 @@ export function buyerLookupPackage(): PackageFiles {
     [L]: e('#mf_txppWframe', 'generic', { landmark: 'hometax.page.root' }),
     'hometax.lookup.searchButton': { ...lk.selectors.entries['hometax.lookup.searchButton'], landmark: L },
     'hometax.lookup.rows': lk.selectors.entries['hometax.lookup.rows'],
+    'hometax.lookup.periodKind': { ...lk.selectors.entries['hometax.lookup.periodKind'], landmark: L },
     'hometax.lookup.buyerKind': e(`${P}selectbox5`, 'combobox', { namePattern: '^.{0,30}$', inputType: 'select', allowedConstants: ['사업자등록번호'] }),
     'hometax.lookup.buyerNo': e(`${P}txprDscmNoA`, 'textbox', { namePattern: '^.{0,30}$', inputType: 'text', expect: { visible: true, enabled: true, editable: true } }),
     'hometax.lookup.pageSize': e(`${P}selectbox90`, 'combobox', { namePattern: '^(조회건수 선택)?$', inputType: 'select', allowedConstants: ['50'] }),
@@ -188,6 +189,7 @@ export function buyerLookupPackage(): PackageFiles {
     steps: [
       { id: 's0', type: 'goto', url: LIST_URL },
       { id: 's1', type: 'wait', for: 'selector', value: 'hometax.lookup.searchButton', timeoutMs: 30000 },
+      { id: 's1a', type: 'select', target: 'hometax.lookup.periodKind', option: '발급일자' },
       // 번호 칸은 종류를 「사업자등록번호」로 고른 뒤에 켜진다. 키보드 입력이라 하이픈 없는 10자리가 그대로 들어간다(실측).
       { id: 's2', type: 'select', target: 'hometax.lookup.buyerKind', option: '사업자등록번호' },
       { id: 's3', type: 'fill', target: 'hometax.lookup.buyerNo', value: '$inputs.counterpartBizNo', keyEvents: true },

@@ -3,6 +3,7 @@ import type { ElementHandle, Locator, Page } from 'playwright-core';
 import { readbackHash } from '../gate.ts';
 import { H01, normalizeField, type Cond, type Phase, type Step } from './playbook.ts';
 import { failureMatches, READBACK_FIELDS, SELECTOR_KEYS, type LookupDef, type PortalConfig, type ReadbackKey, type SelectorKey } from '../portal.ts';
+import { ACTION_TIMEOUT_MS } from '../driver/actuator.ts';
 import { ariaValue } from '../driver/aria-tree.ts';
 import { openLookupPopup } from '../driver/lookup.ts';
 import { RunEnd, type RunnerPolicy, type RunStatus } from '../run-end.ts';
@@ -53,8 +54,6 @@ export function mailStatusVerdict(status: string): 'sent' | 'not_sent' | 'unknow
   return MAIL_SENT.has(s) ? 'sent' : 'unknown';
 }
 
-const CLICK_TIMEOUT_MS = 1_500;
-
 function clickableNow(el: Element): boolean {
   if (!el.isConnected || (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') return false;
   el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -73,7 +72,7 @@ export async function dispatchClick(button: Pick<ElementHandle, 'click' | 'evalu
   const ready = await button.evaluate(clickableNow).catch(() => false);
   if (!ready) return 'blocked';
   try {
-    await button.click({ timeout: CLICK_TIMEOUT_MS });
+    await button.click({ timeout: ACTION_TIMEOUT_MS });
   } catch {
     // 요청이 나갔는지 알 수 없다
   }
