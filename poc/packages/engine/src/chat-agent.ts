@@ -118,6 +118,7 @@ const PARTIAL_HINT = '확인 못 한 부분이 있다. 건수와 합계는 확�
 export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   partial: PARTIAL_HINT,
   unknown_counterparty: '거래처 목록에서 못 찾았다. reply kind ask, ask counterparty로 어느 거래처인지 되묻는다.',
+  cp_choose: '그 이름의 거래처가 여러 곳이라 어느 곳인지 고르지 않았다. 목록에 없다고 하지 말고 reply kind ask, ask counterparty로 어느 곳인지 묻는다. 고를 곳은 앱이 붙인다.',
   not_set_up: '계좌 연결 전이다. 계좌 연결이 아직이라고 말한다.',
   not_received: '그달 홈택스 세금계산서 목록을 아직 못 받았다. 0이라고 하지 않는다.',
   needs_input: 'needs의 칸 하나를 되묻는다.',
@@ -165,7 +166,7 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   locking: '답을 보인 뒤 이 PC를 잠근다. 잠근다고 한 문장으로만 말한다.',
   card_open: '이 거래처 카드가 이미 열려 있어 새로 만들지 않았다고 말한다.',
   no_last_month: '지난달 이 거래처에 발급한 세금계산서가 없어 카드를 만들지 않았다. reply kind ask, ask amount로 금액을 묻는다.',
-  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 또 끊으려면 금액을 말해 달라고 한다.',
+  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 사장님이 지난번과 같은 금액으로 한 장 더 끊어 달라고 했으면 invoice_history로 지난 발급을 보고 그 공급가로 invoice_draft를 부른다. 아니면 이번 달에 이미 끊었다고 말한다.',
   task_retried: '같은 값으로 새 카드를 띄웠다. 앱이 다시 준비하고, 세금계산서면 다 되면 [승인]만 누르면 된다고 말한다.',
   not_redoable: '발급됐는지 모르거나 이미 끝나 같은 값으로 다시 할 수 없다. 왜 멈췄는지는 그 카드에 있다고 말한다.',
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
@@ -251,7 +252,7 @@ const CARD_CLOSE: ReadonlySet<ToolStatus> = new Set(['card_shown', 'card_updated
 const UNRECORDED_CODES: readonly ChatErrorCode[] = ['chat.unavailable', 'chat.budget_exceeded', 'chat.quota_exceeded', 'chat.secret_rejected'];
 const REPLAY_MAX = 12;
 
-export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same', 'deposit_card', 'deposit_none', 'deposit_paid', 'auth_card', 'cert_pw_card', 'cert_pw_simple', 'no_cert', 'phone_card', 'pin_card', 'feedback_card'] as const;
+export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_login', 'partial', 'empty', 'unknown_counterparty', 'cp_choose', 'not_set_up', 'not_received', 'card_shown', 'needs_input', 'setup_missing', 'card_updated', 'no_such_draft', 'not_editable', 'discarded', 'opened', 'amend_card_shown', 'not_amendable', 'issued_outside', 'nothing_left', 'amend_not_ready', 'no_script', 'refund', 'simple_taxpayer', 'exempt_business', 'date_future', 'date_closed', 'date_invalid', 'amount_too_large', 'cp_active', 'cp_paused', 'cp_closed', 'cp_unregistered', 'cp_mismatch', 'cp_unchecked', 'cps_closed_listed', 'cps_closed_none', 'cps_unchecked', 'email_shown', 'email_none', 'emails_missing_listed', 'emails_all_set', 'remarks_listed', 'remark_shown', 'remark_none', 'remark_set', 'remark_cleared', 'remark_too_long', 'biz_unknown', 'bad_date', 'setting_saved', 'date_set', 'memory_saved', 'memory_forgotten', 'memory_confirm', 'memory_secret', 'memory_not_said', 'memory_too_long', 'memory_full', 'no_such_note', 'repeated', 'no_such_task', 'task_stopped', 'task_finishing', 'task_partly', 'task_ended', 'task_unsure', 'already_running', 'already_unsure', 'no_phone', 'refresh_manual', 'sync_started', 'sync_simple', 'sync_running', 'sync_busy', 'sync_needs_screen', 'locking', 'card_open', 'no_last_month', 'issued_this_month', 'task_retried', 'not_redoable', 'doc_card', 'doc_delete_card', 'report_card', 'no_document', 'invoice_not_deletable', 'report_failed', 'cp_add_card', 'cp_exists', 'cp_biz_no_needed', 'cp_name_needed', 'cp_add_unregistered', 'biz_no_invalid', 'bank_pick', 'bank_connect', 'bank_fetching', 'bank_unsupported', 'email_card', 'email_same', 'deposit_card', 'deposit_none', 'deposit_paid', 'auth_card', 'cert_pw_card', 'cert_pw_simple', 'no_cert', 'phone_card', 'pin_card', 'feedback_card'] as const;
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
@@ -915,7 +916,7 @@ export class ChatAgent {
         }
       }
       if (calls.length) return { kind: 'tools', calls };
-      const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty');
+      const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty' || c.answer?.status === 'cp_choose');
       if (unresolved && turn.choices) return this.finish(s, { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' });
       const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
       const closed = this.closeOnInfo(turn.pending.map((c) => ({ o: c.answer! })));
@@ -929,7 +930,7 @@ export class ChatAgent {
     const askOf = (o: ToolOutput): { ask: AgentAsk; text: string } | null => {
       const refused = REFUSAL_ASK[o.status];
       if (refused) return refused;
-      const ask = o.status === 'needs_input' && o.needs?.length ? o.needs[0]! : o.status === 'unknown_counterparty' ? 'counterparty' : o.status === 'no_such_draft' ? 'which_card' : null;
+      const ask = o.status === 'needs_input' && o.needs?.length ? o.needs[0]! : o.status === 'unknown_counterparty' || o.status === 'cp_choose' ? 'counterparty' : o.status === 'no_such_draft' ? 'which_card' : null;
       return ask && { ask, text: CHAT_AGENT_ASK_TEXT[ask] };
     };
     const outs = [...turn.done.values()];
@@ -1033,12 +1034,17 @@ export class ChatAgent {
   private parseCall(s: Session, turn: Turn, c: ToolCall): Parsed {
     const a = c.arguments as Record<string, unknown>;
     const recs = ledgerRecords(this.db);
+    const several = new Set<unknown>();
     const cp = (v: unknown): string | null => {
       const p = pickCounterparty(s.red, turn, v, recs);
-      if (p && 'choices' in p) turn.choices ??= p;
+      if (p && 'choices' in p) {
+        turn.choices ??= p;
+        several.add(v);
+      }
       return p && 'id' in p ? p.id : null;
     };
     const unknown = (v: unknown): ToolOutput => {
+      if (several.has(v)) return engineAnswer('cp_choose');
       turn.unknownName ??= typedName(s, turn, v) ?? undefined;
       return engineAnswer('unknown_counterparty');
     };

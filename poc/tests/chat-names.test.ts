@@ -110,6 +110,27 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     assert.deepEqual(drafted(byNo.calls), [id.일호1]);
   });
 
+  it('한 번에 두 곳을 말했는데 하나가 같은 상호 두 곳이면, 다른 한 곳은 만들고 모델에는 "목록에 없음"이 아니라 "여러 곳"으로 알려 고를 곳을 붙여 묻는다', async () => {
+    const a = agent();
+    let name = '';
+    script(
+      (b) => {
+        name = tok(nowLine(b), 'NAME')!;
+        const names = [...nowLine(b).matchAll(/\[NAME_\d+\]/g)].map((m) => m[0]);
+        return [...fc('invoice_draft', { counterparty: names[0], amount: tok(nowLine(b), 'AMT') }), ...fc('invoice_draft', { counterparty: names[1], amount: tok(nowLine(b), 'AMT') })];
+      },
+      (b) => {
+        const outs = ((b.replay as Item[]) ?? []).filter((x) => x.type === 'function_call_output').map((x) => JSON.parse(String(x.output)) as ToolOutput & { hint?: string });
+        assert.deepEqual(outs.map((o) => o.status).sort(), ['card_shown', 'cp_choose']);
+        assert.equal(outs.find((o) => o.status === 'cp_choose')!.hint, CHAT_AGENT_HINT.cp_choose);
+        return reply({ kind: 'ask', text: `${name}은 두 곳이라 어느 곳인지 골라 주세요.`, ask: 'counterparty' });
+      },
+    );
+    const r = await say(a, '일호유통이랑 케이리뷰 둘 다 100원씩 끊어줘');
+    assert.deepEqual(drafted(r.calls), [id.케이리뷰]);
+    assert.deepEqual([r.reply.ask, r.reply.unknownName, new Set(r.reply.choices)], ['counterparty', null, new Set([id.일호1, id.일호2])]);
+  });
+
   it('고르게 띄운 곳은 다음 차례 모델이 사업자번호 토큰으로 안다. "두 번째 거"라고 답해도 그 거래처로 만든다', async () => {
     const a = agent();
     script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT') }));

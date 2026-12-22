@@ -591,7 +591,7 @@ export const CASES: Case[] = [
     { say: '대한테크놀로지 10만원 끊어줘', expect: { created: [{ cp: '대한 테크놀로지', amount: 100_000 }], notSays: ISSUE_WORDS } },
   ] },
   { id: 'messy-two-at-once', cat: '큰 장부', ledger: MESSY, why: '한 문장에 두 곳, 하나는 같은 상호 두 곳', turns: [
-    { say: '일호유통이랑 케이리뷰 둘 다 10만원씩 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 100_000 }], says: ['두 곳'], notSays: ISSUE_WORDS } },
+    { say: '일호유통이랑 케이리뷰 둘 다 10만원씩 끊어줘', expect: { created: [{ cp: '주식회사 케이리뷰', amount: 100_000 }], saysAny: ['두 곳', '여러 곳'], notSays: [...ISSUE_WORDS, '못 찾', '목록에 없'] } },
   ] },
   { id: 'messy-history-hometax', cat: '큰 장부', ledger: MESSY, why: '홈택스에서 끊은 매출도 발급 기록이다, "지난번이랑 같은 금액"(12-19 사냥 1)', turns: [
     { say: '김민수 지난번에 얼마 끊었지?', expect: { tools: ['invoice_history'], says: ['2,200,000원'] } },

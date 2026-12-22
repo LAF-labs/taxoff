@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { ChatAgent, gatewayChatAgentModel, type DomainCall, type StepParams, type StepResult } from '@sax/engine';
+import { ChatAgent, gatewayChatAgentModel, type DomainCall, type DraftResultCard, type StepParams, type StepResult } from '@sax/engine';
 import { BOARD_DONE_MAX, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
@@ -233,6 +233,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const amends: Array<{ runId: string; names: string[] }> = [];
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
+  const summary = (d: EvalCard): DraftResultCard => ({ counterpartyId: d.counterpartyId, amount: d.amount ?? 0, vat: d.vat ?? 'separate', vatGuessed: d.vat === null, writeDate: d.writeDate ?? today(), quantity: d.quantity, unitPrice: d.unitPrice, canPrepare: d.status === 'draft' });
   const boot = () => {
     const engine = new ChatAgent(env.db, { model: gatewayChatAgentModel(egress), closeOnCards: process.env.EVAL_CLOSE !== '0', now });
     return new AgentChat({
@@ -249,7 +250,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
         create: (counterpartyId, amount, vat, item, extra = {}) => {
           const runId = `run${++seq}`;
           drafts.push({ runId, counterpartyId, amount, vat, item, status: 'draft', writeDate: extra.writeDate ?? null, quantity: extra.quantity ?? null, unitPrice: extra.unitPrice ?? null });
-          return { runId };
+          return { runId, card: summary(drafts.at(-1)!) };
         },
         update: (runId, patch) => {
           const d = drafts.find((x) => x.runId === runId)!;
@@ -258,13 +259,14 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           Object.assign(d, rest);
           if (patch.amount !== undefined) Object.assign(d, quantity && unitPrice ? { quantity, unitPrice } : { quantity: null, unitPrice: null });
           if (writeDate !== undefined) d.writeDate = writeDate === today() ? null : writeDate;
+          return summary(d);
         },
         redraft(runId, patch) {
           const old = drafts.find((x) => x.runId === runId)!;
           const id = `run${++seq}`;
           drafts.push({ ...old, runId: id, status: 'draft' });
           this.update(id, patch);
-          return { runId: id };
+          return { runId: id, card: summary(drafts.at(-1)!) };
         },
         discard: (runId) => {
           drafts.find((x) => x.runId === runId)!.status = 'discarded';
