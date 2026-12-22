@@ -38,7 +38,7 @@ export const BANK_ERR = {
 };
 /** 원천 연결 상태(원천 이름은 쓰지 않는다) */
 const ACTION_LABEL = { attach: '입금을 연결했어요', detach: '연결을 끊었어요', reject: '이 건이 아니라고 했어요', mark_received: '받았다고 적었어요', close_fee: '차액을 수수료로 닫았어요', promise: '기다리는 날을 정했어요', exclude: '숨겼어요', undo: '되돌렸어요' };
-const LINK_LABEL = { file_only: '파일로 올려요', auto_connected: '자동으로 가져와요', auto_error: '다시 연결이 필요해요' };
+const LINK_LABEL = { file_only: '파일로 올려요', auto_connected: '자동으로 가져와요' };
 const SOURCE_ERR = {
   'source.pw_wrong': '계좌 비밀번호가 맞지 않아요. 다시 연결해 주세요.',
   'source.pw_locked': '은행에서 비밀번호를 막았어요. 은행에 전화해 풀어 주세요.',
@@ -99,7 +99,7 @@ const pickRows = (opts, value, onPick, attrs = {}) =>
     ),
   );
 
-export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, connectInChat, goReport, pop, setupTodo }) {
+export function createBankScreen({ call, toast, rerender: draw, errText, counterparties, connectInChat, reconnectInChat, goReport, pop, setupTodo }) {
   const s = {
     tab: 'unpaid',
     data: null,
@@ -394,14 +394,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     if (!auto.length) return null;
     const last = auto.map((a) => a.lastImportAt).filter(Boolean).sort().at(-1);
     const busy = auto.some((a) => s.refreshing[a.id]);
+    const broken = auto.find((a) => a.linkState === 'auto_error');
+    if (broken) return h('span', { class: 'bank-refresh-slot' }, reconnectBtn(broken));
     const today = last && new Date(last).toDateString() === new Date().toDateString();
-    return h(
+    const button = h(
       'button',
       { type: 'button', class: 'sx-btn sx-btn-quiet bank-refresh', 'aria-label': '새로고침', 'data-act': 'bank-refresh', disabled: busy, onclick: () => refreshAll(auto) },
       last ? (today ? clockText(last) : atText(last)) : null,
       busy ? h('span', { class: 'pair-spin' }) : icon('refresh'),
     );
+    return h('span', { class: 'bank-refresh-slot' }, button);
   }
+
+  const reconnectBtn = (a) => btn('다시 연결', () => reconnectInChat(a), 'sx-btn-primary', { 'data-act': 'bank-reconnect', title: sourceErrText(a.linkError), disabled: !!s.refreshing[a.id] });
 
   async function refreshAll(auto) {
     for (const a of auto) await startRefresh(a.id);
@@ -1144,7 +1149,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
           else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
-          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', openConnect] });
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
@@ -1250,7 +1255,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         h(
           'span',
           { class: 'bank-acct-end' },
-          h('span', { class: `bank-link bank-link-${x.linkState}`, 'data-bank-link': x.linkState, title: x.linkState === 'auto_error' ? sourceErrText(x.linkError) : null }, LINK_LABEL[x.linkState] ?? LINK_LABEL.file_only),
+          h('span', { class: 'bank-link-slot', 'data-bank-link': x.linkState }, x.linkState === 'auto_error' ? reconnectBtn(x) : h('span', { class: `bank-link bank-link-${x.linkState}` }, LINK_LABEL[x.linkState] ?? LINK_LABEL.file_only)),
           btn('번호 보기', reveal, 'sx-btn-quiet'),
           btn('지우기', () => {
             s.confirmDel = x.id;
