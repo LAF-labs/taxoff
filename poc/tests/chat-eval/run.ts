@@ -414,7 +414,7 @@ function matchDraft(e: DraftExpect, d: { name: string; amount: number | null; va
     const total = d.amount === null ? null : d.vat === 'included' ? d.amount : d.amount + Math.floor(d.amount / 10);
     if (total !== e.total) return `합계 ${total}≠${e.total}`;
   }
-  if (e.vat !== undefined && d.vat !== e.vat) return `부가세 ${d.vat}≠${e.vat}`;
+  if (e.vat !== undefined && (d.vat ?? 'separate') !== e.vat) return `부가세 ${d.vat}≠${e.vat}`;
   if (e.item !== undefined && !(d.itemShown ?? '').includes(e.item)) return `품목 ${d.itemShown}∌${e.item}`;
   return null;
 }
