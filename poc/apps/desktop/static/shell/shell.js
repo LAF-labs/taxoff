@@ -77,6 +77,7 @@ const state = {
   docLocked: new Set(),
   docPreview: new Map(),
   docPreviewing: false,
+  docPreviewFailed: null,
   docRefresh: { rows: [], auto: false },
   docBusy: false,
   docDraft: null,
@@ -2027,6 +2028,7 @@ function pickDoc(key) {
   if (state.docDraft?.id !== key) state.docDraft = null;
   if (state.docEdit !== key) state.docEdit = null;
   state.docSel = key;
+  state.docPreviewFailed = null;
 }
 
 const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' ? 'check' : e.kind);
@@ -2172,12 +2174,14 @@ async function loadPreview(id) {
   state.docPreviewing = true;
   const got = await call('docs.preview', { id }).catch((e) => {
     if (errText(e) === 'file_missing') void loadDocs();
-    return { pages: [], total: 0 };
+    return null;
   });
   state.docPreviewing = false;
   if (state.lock?.locked) return;
-  if (state.docPreview.size >= DOC_PREVIEWS_KEPT) state.docPreview.delete(state.docPreview.keys().next().value);
-  state.docPreview.set(id, previewPane(id, got));
+  if (got) {
+    if (state.docPreview.size >= DOC_PREVIEWS_KEPT) state.docPreview.delete(state.docPreview.keys().next().value);
+    state.docPreview.set(id, previewPane(id, got));
+  } else state.docPreviewFailed = id;
   if (state.view === 'docs') render();
 }
 
@@ -2189,13 +2193,16 @@ const previewPane = (id, { pages, total }) =>
         h('button', { type: 'button', class: 'doc-pv-pages', 'aria-label': '열기', 'data-act': 'doc-preview-open', onclick: () => act.openDoc(id) }, ...pages.map((src) => h('img', { src, alt: '' }))),
         total > pages.length ? btn(`전체 ${total}쪽 열기`, () => act.openDoc(id), '', { 'data-act': 'doc-preview-more' }) : null,
       )
-    : h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), '미리보기가 없는 파일이에요');
+    : noPreview(id, '미리보기가 없는 파일이에요');
+
+const noPreview = (id, text) => h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), text);
 
 function docPreview(d) {
   if (!canOpen(d)) return null;
   const pane = state.docPreview.get(d.id);
   if (pane) return pane;
-  if (!state.docPreviewing) void loadPreview(d.id);
+  if (state.docPreviewFailed === d.id) return noPreview(d.id, '미리보기를 불러오지 못했어요');
+  if (!state.docPreviewing && !state.lock?.locked) void loadPreview(d.id);
   return h('div', { class: 'doc-pv-wait', 'data-doc-preview-wait': d.id });
 }
 
@@ -3366,6 +3373,7 @@ async function go(v) {
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
+  state.docPreviewFailed = null;
   const own = { chat: ['run', 'g24', 'board', 'browser'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
@@ -3645,10 +3653,12 @@ function syncLoginGate() {
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
+  const lockTurned = document.body.classList.contains('is-locked') !== locked;
   document.body.classList.toggle('is-locked', locked);
-  if (locked && state.docPreview.size) {
+  if (lockTurned) {
     state.docPreview.clear();
-    if (state.view === 'docs') render();
+    state.docPreviewFailed = null;
+    if (state.view === 'docs') return render();
   }
   if (!state.wipe && !locked) {
     if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();

@@ -130,6 +130,8 @@ const DOC_CODES = new Set([
   'gesture_required', 'throttled', 'pick_password_tries',
 ]);
 
+const NO_PREVIEW = new Set(['password_required', 'invalid_pdf', 'input_size']);
+
 function docsError(e: unknown): Error {
   const code = (e as { code?: unknown }).code ?? (e as Error).message;
   if (typeof code === 'string' && DOC_CODES.has(code)) return new Error(code);
@@ -3292,6 +3294,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const { pngs, totalPages } = await previewPagesInSandbox(d.bytes, ext === 'pdf' ? 'pdf' : 'image');
         return { pages: pngs.map((b) => `data:image/png;base64,${Buffer.from(b).toString('base64')}`), total: totalPages };
       } catch (e) {
+        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0 };
         throw docsError(e);
       }
     },
