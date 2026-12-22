@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, TAX_DEADLINE_NAME, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, TAX_DEADLINE_NAME, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -44,7 +44,7 @@ export const CHAT_AGENT_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조�
  * 답 문장에 슬롯·토큰 밖의 숫자가 있을 때(모델이 셈하거나 지어낸 값일 수 있다). 문장은 버리고 같이 보일 표·카드는 그대로 둔다.
  * 다시 묻지 않는 이유: 한 번 더 부르면 3~4초가 늘고 또 틀릴 수 있다. 표·카드의 값은 PC가 낸 것이라 언제나 맞다.
  */
-export const CHAT_AGENT_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
+export const CHAT_AGENT_NUMBER_TEXT = PHONE_NUMBER_TEXT;
 /** 답이 링크·전화·식별 번호·비밀 유도 말로 걸렸을 때. 사장님 말을 못 알아들은 것이 아니라 그 답을 보여 줄 수 없는 것이다. */
 export const CHAT_AGENT_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
 /** 장부 물음에 조회 없이 금액·건수를 지어낸 답을 한 번 다시 돌려도 같을 때 */
@@ -175,20 +175,29 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
 };
 const NO_INVOICE_TEXT = {
-  simple_taxpayer: '간이과세자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
-  exempt_business: '면세사업자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
+  simple_taxpayer: '간이과세자는 세금계산서를 발급할 수 없어요.',
+  exempt_business: '면세사업자는 세금계산서를 발급할 수 없어요.',
 } as const;
+const NOTHING_ISSUED_TEXT = '아무것도 발급하지 않았어요.';
 type NoInvoice = keyof typeof NO_INVOICE_TEXT;
 const isNoInvoice = (s: ToolStatus): s is NoInvoice => Object.hasOwn(NO_INVOICE_TEXT, s);
-const NO_INVOICE_HINT = Object.fromEntries(Object.entries(NO_INVOICE_TEXT).map(([k, text]) => [k, `"${text}"라고만 답한다.`]));
+const NO_INVOICE_HINT = Object.fromEntries(Object.entries(NO_INVOICE_TEXT).map(([k, text]) => [k, `"${text} ${NOTHING_ISSUED_TEXT}"라고만 답한다.`]));
 /** 면세사업자가 끊는 것은 부가세 없는 계산서이고, 앱은 아직 발급하지 않아 홈택스로 안내한다 */
-const NO_INVOICE_SITE_TEXT = `${NO_INVOICE_TEXT.exempt_business} 계산서는 홈택스에서 발급할 수 있어요. ${CHAT_AGENT_DONE_TEXT.opened}`;
+const NO_INVOICE_SITE_TEXT = `계산서는 홈택스에서 발급할 수 있어요. ${CHAT_AGENT_DONE_TEXT.opened}`;
 const NO_INVOICE_KEY = 'no-invoice';
 const NO_VAT_TEXT = '면세사업자는 부가세 신고가 없어요.';
 /** 세금을 통틀어 얼마나 언제 내는지 묻는 말. 소득세처럼 세금 이름을 대거나 줄이는 법을 물으면 아니다 */
 const ASKS_TAX = /^(?:(?:저|나|저희|우리|전|난|내가|제가|이번|이번 ?[달해]|이번에|올해|내년|지금|그럼|그러면|근데|면세사업자인데|면세인데)(?:는|은|엔|에는?)? ?)*(?:세금|부가세)(?:은|을|이|는|를|가)? ?(?:얼마|언제)[가-힣 ]{0,14}[?!.~ ]*$/u;
 /** 세금계산서를 끊을 수 있는지만 묻는 말("세금계산서 돼?", "세금계산서도 끊을 수 있어?") */
 const ASKS_CAN_ISSUE = /^(?:(?:저|나|우리|여기|여기서|이거|이걸로|앱|앱에서|혹시|그럼)(?:도|는)? ?)*(?:전자 ?)?세금계산서(?:도|는|를)? ?(?:(?:발급|발행)(?:도|이|은)? ?|(?:발급|발행)?할 ?|끊을 ?|끊어도 ?)?(?:돼|되|가능|수 ?있)[가-힣 ]{0,6}[?!.~ ]*$/u;
+/** 끊어 달라는 말이 아니라 끊을 수 있는지, 어떻게 끊는지 묻는 말 */
+const asksAbout = (line: string): boolean => /\?[!.~ ]*$|어떻게|왜/u.test(line) || ASKS_CAN_ISSUE.test(line);
+const SAYS_NO_INVOICE = /계산서[^.]{0,20}(?:없|못|안 ?[되돼])/u;
+/** 사장님이 스스로 밝힌 과세 유형("나 면세사업자인데"). 거래처나 물건 이야기, 묻는 말, 지난 일은 아니다 */
+const OWN_TAX_KIND = /^(?:(?:아니|근데|그런데|참|어|네|음),? )*(?:(?:저|나|전|난|저희|우리|내가|제가)(?:는|은|도)? ?(?:지금 ?)?(면세|간이|일반)(?: ?(?:과세자|사업자|과세))?|(면세|간이|일반) ?(?:과세자|사업자))(?:인데요?|이?라니까요?|이라서?|라서|이?거든요?|이니까|니까|(?:이?야|이?에요|예요|입니다|임)(?!\s*\?))[,.!~ ]*/u;
+const TAX_KIND_WORD = /면세|간이|일반과세|부가세|세금/u;
+const TAX_KIND_SAID: Record<string, readonly TaxKind[]> = { 면세: ['exempt'], 간이: ['simple', 'simple_invoice'], 일반: ['general'] };
+const TAX_KIND_NAME: Record<TaxKind, string> = { general: '일반과세자', simple: '간이과세자', simple_invoice: '간이과세자', exempt: '면세사업자' };
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
 const CORRECTS = /수정(?! ?(?:테이프|액|펜))|정정|취소|마이너스|반품(?! ?비)|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
 const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
@@ -651,6 +660,8 @@ interface Turn {
   numberDay?: true;
   unknownName?: string;
   choices?: { choices: string[]; text: string };
+  /** 홈택스 [이동]을 붙인 뒤 이 말로 끝낸다 */
+  refusal?: AgentReply;
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -829,23 +840,44 @@ export class ChatAgent {
     return { kind: 'answer', text: `${NO_VAT_TEXT}${filings.join('')}`, show: [], ask: null, filtered: 'closed' };
   }
 
-  /** 세금계산서를 낼 수 없는 사업자의 발급 거절. 면세사업자에게는 홈택스를 여는 [이동]을 붙인다 */
-  private refuseInvoice(s: Session, turn: Turn, why: NoInvoice): StepResult {
-    if (why === 'simple_taxpayer') return this.finish(s, { kind: 'answer', text: NO_INVOICE_TEXT[why], show: [], ask: null, filtered: 'closed' });
+  /**
+   * 세금계산서를 낼 수 없는 사업자의 발급 거절. 면세사업자에게는 홈택스를 여는 [이동]을 붙인다.
+   * also는 같은 턴에 찾은 것을 알리는 모델의 답이다. 거절이 그 답을 지우지 않고 뒤에 붙는다.
+   */
+  private refuseInvoice(s: Session, turn: Turn, why: NoInvoice, also: AgentReply | null = null): StepResult {
+    const no = also && SAYS_NO_INVOICE.test(also.text) ? null : [NO_INVOICE_TEXT[why], asksAbout(turn.user.trim()) ? null : NOTHING_ISSUED_TEXT];
+    const site = why === 'exempt_business' && ![...turn.done.values()].some((o) => o.status === 'opened');
+    const text = [also?.text, ...(no ?? []), site ? NO_INVOICE_SITE_TEXT : null].filter((x) => x).join(' ');
+    const reply: AgentReply = also ? { ...also, text } : { kind: 'answer', text, show: [], ask: null, filtered: 'closed' };
+    if (!site) return this.finish(s, reply);
     const call = { tool: 'open_site' as const, site: 'hometax' as const, query: null };
     turn.pending = [{ callId: NO_INVOICE_KEY, tool: 'open_site', key: NO_INVOICE_KEY, call, args: {}, answer: null, extra: true }];
+    turn.refusal = reply;
     return { kind: 'tools', calls: [{ callId: NO_INVOICE_KEY, ...call }] };
   }
 
-  /** 모델이 도구 없이 답한 말이 사업자 유형과 어긋날 때: 낼 수 없는 세금계산서를 된다고 하거나 빈칸을 묻거나 까닭 없이 거절했을 때, 면세사업자의 세금 물음을 세무사에게 넘겼을 때 */
+  /** 모델의 답이 사업자 유형과 어긋날 때: 낼 수 없는 세금계산서를 된다고 하거나 빈칸을 묻거나 [이동] 없이 거절했을 때, 면세사업자의 세금 물음을 세무사에게 넘겼을 때 */
   private byTaxKind(s: Session, turn: Turn, r: AgentReply): StepResult | null {
-    if (turn.done.size) return null;
-    if (r.kind === 'tax_advice' && this.isExempt() && ASKS_TAX.test(turn.user.trim()) && !LESS_TAX.test(turn.user)) return this.finish(s, this.noVatReply(turn.user));
+    const line = turn.user.trim().replace(OWN_TAX_KIND, '');
+    const fresh = !turn.done.size;
+    if (fresh && r.kind === 'tax_advice' && this.isExempt() && ASKS_TAX.test(line) && !LESS_TAX.test(line)) return this.finish(s, this.noVatReply(turn.user));
     const why = this.noInvoice();
-    if (why && ASKS_CAN_ISSUE.test(turn.user.trim())) return this.refuseInvoice(s, turn, why);
-    if (!why || !asksOrder(turn.user) || correctsIssued(turn.user)) return null;
+    if (fresh && why && ASKS_CAN_ISSUE.test(line)) return this.refuseInvoice(s, turn, why);
+    if (!why || r.kind === 'did' || !asksOrder(turn.user) || correctsIssued(turn.user)) return null;
     const asksBlank = r.kind === 'ask' && r.ask !== null && r.ask !== 'which_card';
-    return asksBlank || (r.kind === 'cannot' && /계산서/u.test(turn.user)) ? this.refuseInvoice(s, turn, why) : null;
+    if (!asksBlank && (r.kind === 'ask' || !/계산서/u.test(turn.user))) return null;
+    const found = [...turn.done].some(([key, o]) => (key.startsWith('vat_summary:') || !isNoInvoice(o.status)) && o.status !== 'unknown_counterparty' && o.status !== 'cp_choose');
+    return this.refuseInvoice(s, turn, why, found && !asksBlank ? this.settled(s, turn, r) : null);
+  }
+
+  /** 사장님이 밝힌 과세 유형이 앱이 아는 것과 다르면 앱의 유형과 확인할 곳을 먼저 말한다. 도구 없이 사장님 말을 그대로 받아 답한 세금 이야기는 그 말로 바꾼다 */
+  private withOwnTaxKind(turn: Turn, r: AgentReply): AgentReply {
+    const own = OWN_TAX_KIND.exec(turn.user.trim());
+    const kind = this.biz()?.taxKind;
+    if (!own || !kind || TAX_KIND_SAID[(own[1] ?? own[2])!]!.includes(kind)) return r;
+    const note = `앱에는 ${TAX_KIND_NAME[kind]}로 되어 있어요. 국세청에서 확인한 유형이에요. 사업자등록증명을 떼면 지금 유형을 볼 수 있어요.`;
+    if (!turn.done.size && r.kind === 'answer' && r.filtered !== 'closed' && TAX_KIND_WORD.test(r.text)) return { kind: 'answer', text: note, show: [], ask: null, filtered: 'closed' };
+    return { ...r, text: `${note} ${r.text}` };
   }
 
   private cannotText(): Record<CannotReason, string> {
@@ -962,9 +994,8 @@ export class ChatAgent {
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
       const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
       const seen = new Set(s.refs);
-      const refused = turn.pending![0]?.key === NO_INVOICE_KEY;
       this.answer(s, turn);
-      if (refused) return this.finish(s, { kind: 'answer', text: NO_INVOICE_SITE_TEXT, show: [], ask: null, filtered: 'closed' });
+      if (turn.refusal) return this.finish(s, turn.refusal);
       const next = this.opts.closeOnCards ? this.afterDrop(s, turn, round) : null;
       if (next) return next === 'more' ? this.advance(s) : next;
       const closed = this.closeOnInfo(turn, round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round, seen) : null);
@@ -1693,7 +1724,7 @@ export class ChatAgent {
   }
 
   private finish(s: Session, said: AgentReply): StepResult {
-    const r = this.withCardDay(s, withLocalChanges(s.turn!, said));
+    const r = this.withOwnTaxKind(s.turn!, this.withCardDay(s, withLocalChanges(s.turn!, said)));
     const unknownName = r.filtered && r.filtered !== 'slot' ? null : (s.turn!.unknownName ?? null);
     const shown = s.asked === 'counterparty' && s.choices.length && !unknownName ? s.choices : undefined;
     const choices = r.ask === 'counterparty' ? (s.turn!.choices?.choices ?? shown) : undefined;
