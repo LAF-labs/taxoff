@@ -669,6 +669,7 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        if (!call.sameMonthOk && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
         const ex = this.extra(s, call);
         if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);
@@ -760,7 +761,8 @@ export class AgentChat {
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
         const r = await (call.doc ? this.ports.setting(call.setting, call.value, call.doc) : this.ports.setting(call.setting, call.value));
-        if (r === 'no_phone') this.go(s, { screen: 'devices' });
+        if (r === 'no_phone' && this.ports.canPair?.()) s.chatCards.push({ type: 'phone' });
+        else if (r === 'no_phone') this.go(s, { screen: 'devices' });
         return out(r ?? 'setting_saved');
       }
       case 'report_sync': {
