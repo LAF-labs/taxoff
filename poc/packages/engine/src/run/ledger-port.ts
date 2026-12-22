@@ -114,11 +114,12 @@ export class LedgerCommitPort implements CommitPort {
     return true;
   }
 
-  handedOver(x: string): boolean {
+  /** blind: 맡기기 전에 목록을 읽지 못했다. 그 뒤에 읽은 목록은 기준선이 아니므로 비워 둔다. */
+  handedOver(x: string, blind = false): boolean {
     const row = this.i.manualRow(x);
     try {
       if (!row) throw new LedgerError('ledger.row_missing');
-      this.i.ledger.handedOver(this.withBaseline(row, x));
+      this.i.ledger.handedOver({ ...this.withBaseline(row, x), ...(blind ? { baselineRefs: null } : {}) });
       this.i.journal('ledger.in_doubt', { stepId: x });
       return true;
     } catch (e) {

@@ -98,14 +98,25 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual([run.handoff?.kind, run.turn?.text], ['login', '다른 PC와 겹치는지 다시 확인해야 해요']);
     assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
     assert.deepEqual(await plan('not_issued'), [[], [run.id]]);
+    assert.deepEqual(resumePlan(await reopened([run]), [{ runId: run.id, kind: 'not_issued', approvalNo: null, closed: true }]).items.map((it) => it.from), [run.id], '원장이 발급 안 됨으로 닫았으면 새 승인을 받게 되살린다');
 
     await runs.resume(run.id);
     run.status = 'waiting';
     assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
     assert.equal(runs.replaceable(run.id), false);
-    host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'step.timeout' });
-    assert.deepEqual([run.status, run.redo], ['attention', false]);
-    assert.deepEqual(await reopened([run]), { items: [], approved: [], certs: [] });
+    host.emit('run', { runId: run.id, type: 'end', status: 'in_doubt', code: 'step.timeout' });
+    assert.deepEqual([run.status, run.redo, run.inDoubt], ['attention', false, true]);
+  });
+
+  it('승인 전에 로그인한 홈택스 창을 넘긴 건은 발급목록을 보고 끝났을 때만 다시 만들 수 있다', () => {
+    for (const [end, redo] of [['failed', true], ['in_doubt', false]] as const) {
+      const host = new FakeHost();
+      const run = at(make(host).createDraft(CP, 400_000, 'separate', null), 'preparing');
+      host.emit('run', { runId: run.id, type: 'handoff', phase: 'form', code: 'step.fallback', formOpen: true });
+      assert.equal(run.handUnchecked, true);
+      host.emit('run', { runId: run.id, type: 'end', status: end, code: 'step.timeout' });
+      assert.deepEqual([run.status, run.redo, run.inDoubt], ['attention', redo, !redo], end);
+    }
   });
 
   it('넘긴 뒤 홈택스 발급목록에서 발급되지 않은 것을 확인한 건은 다시 새 승인을 받게 되살린다', async () => {

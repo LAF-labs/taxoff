@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BulkRepo } from '@sax/db';
 import type { BulkStartRow } from '@sax/engine';
-import { realDryRun, type Outcome } from './h01-real-dryrun.ts';
+import { realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday } from './hometax-fake.ts';
 
 /** 검사 숫자가 맞는 가짜 사업자번호(앞 9자리 + 검사 숫자). */
@@ -50,5 +50,47 @@ describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(A
     assert.equal(o.end?.status, 'failed', show(o));
     assert.equal(o.gate, false);
     assert.deepEqual(commits(o), []);
+  });
+
+  describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다(ADR-042 결정 8)', () => {
+    const turn = async (press: 'stop' | 'resume', byHand: boolean, more: Partial<Scenario> = {}) => {
+      let etan = '';
+      let last: unknown = null;
+      const o = await realDryRun({
+        loggedIn: true, bulk: { rows: rows(2) }, verifyMaxMs: 15_000, maxMs: 180_000,
+        patchIssue: (files) => void (files.selectors.entries['hometax.bulk.convert']!.candidates = [{ kind: 'css', value: '#noConvertButton' }]), ...more,
+        onTurn: ({ fx, runs, n }) => {
+          if (byHand && n === 1) {
+            for (const [k, r] of rows(2).entries()) {
+              const no = `${kstToday().replaceAll('-', '')}-10000077-0000007${k}`;
+              etan ||= no;
+              const w = (x: number) => x.toLocaleString('en-US');
+              fx.state.invoices.push({ etan: no, wrtDt: r.writeDate, dmnrTxprDscmNo: r.buyer.bizNo.replace(/^(\d{3})(\d{2})(\d{5})$/, '$1-$2-$3'), tnmNm: r.buyer.name, rprsFnm: r.buyer.repName, lsatNm: r.item, totaAmtStr: w(r.supply + r.tax), sumSplCftStr: w(r.supply), sumTxamtStr: w(r.tax), dmnrEmail: '', visibleAt: 0, isnDt: kstToday() });
+            }
+          }
+          runs[press]('r1');
+        },
+        afterRun: (db) => void (last = {
+          ledger: db.prepare('SELECT state, reason, verify_ref AS ref FROM irreversible_log').all(),
+          rows: new BulkRepo(db).byRun('r1').map((r) => r.state),
+        }),
+      });
+      assert.deepEqual([commits(o), o.gate], [[], false], show(o));
+      return { o, etan, last };
+    };
+
+    for (const press of ['stop', 'resume'] as const) {
+      it(`직접 발급하고 [${press}]: 발급목록에서 첫 줄을 찾아 발급한 묶음으로 끝낸다`, async () => {
+        const { o, etan, last } = await turn(press, true);
+        assert.equal(o.end?.status, 'completed_with_issues', show(o));
+        assert.deepEqual(last, { ledger: [{ state: 'committed', reason: press === 'stop' ? 'reverify' : null, ref: etan }], rows: ['committed', 'committed'] });
+      });
+    }
+
+    it('아무것도 하지 않고 [중지]: 발급목록에 새 건이 없는 것을 보고 멈춘다', async () => {
+      const { o, last } = await turn('stop', false, { verifyMaxMs: 90_000 });
+      assert.equal(o.end?.status, 'stopped', show(o));
+      assert.deepEqual(last, { ledger: [{ state: 'not_committed', reason: 'window', ref: null }], rows: ['failed', 'failed'] });
+    });
   });
 });

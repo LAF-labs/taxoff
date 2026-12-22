@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AmendRepo } from '@sax/db';
-import { realDryRun, AMEND_ORIGINAL, type Outcome } from './h01-real-dryrun.ts';
+import { AmendRepo, type Db } from '@sax/db';
+import { realDryRun, AMEND_ORIGINAL, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
@@ -38,9 +38,13 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     const o = await realDryRun({ loggedIn: true, amend: { what: 'deal_cancelled' } });
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(amends(o).map((i) => [i.totaAmtStr, i.wrtDt]), [['-3,630,000', o.today]]);
-    await assert.rejects(realDryRun({ loggedIn: true, amend: { what: 'duplicate', prior: (db) => {
-      new AmendRepo(db).open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: kstToday(), supply: -3_300_000, tax: -330_000, item: '유지보수', cpBizNo: '2148651233' });
-    } } }), /amend\.already_cancelled/);
+    const again = (state: 'committed' | 'in_doubt') => realDryRun({ loggedIn: true, amend: { what: 'duplicate', prior: (db) => {
+      const repo = new AmendRepo(db);
+      repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: kstToday(), supply: -3_300_000, tax: -330_000, item: '유지보수', cpBizNo: '2148651233' });
+      repo.finish('r0', state, null);
+    } } });
+    await assert.rejects(again('committed'), /amend\.already_cancelled/);
+    await assert.rejects(again('in_doubt'), /amend\.unconfirmed/);
   });
 
   it('반품(50만): 남는 금액으로 음수 1장', async () => {
@@ -61,5 +65,70 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     const o = await realDryRun({ loggedIn: true, amend: { what: 'returned', values: { supply: 2_800_000, tax: 280_000 }, original: { dmnrTxprDscmNo: '214-86-51234' } } });
     assert.deepEqual([o.end?.status, o.end?.code, o.gate], ['failed', 'assert.original_mismatch', false], show(o));
     assert.deepEqual(commits(o), []);
+  });
+
+  describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 취소했을 수 있다(ADR-042 결정 8)', () => {
+    const noPreview: Scenario['patchIssue'] = (files) => void (files.selectors.entries['hometax.invoice.form.previewButton']!.candidates = [{ kind: 'css', value: '#noPreviewButton' }]);
+    const read = (db: Db) => ({
+      ledger: db.prepare('SELECT state, reason, verify_ref AS ref FROM irreversible_log').all(),
+      amend: db.prepare('SELECT state, approval_no AS ref FROM invoice_amends').all(),
+    });
+    const turn = async (press: 'stop' | 'resume', byHand: boolean, more: Partial<Scenario> = {}) => {
+      let etan = '';
+      let last: ReturnType<typeof read> | null = null;
+      const o = await realDryRun({
+        loggedIn: true, patchIssue: noPreview, maxMs: 180_000, verifyMaxMs: 15_000, amend: { what: 'deal_cancelled' }, ...more,
+        onTurn: ({ fx, runs, n }) => {
+          if (byHand && n === 1) {
+            etan = `${kstToday().replaceAll('-', '')}-10000077-00000077`;
+            fx.state.invoices.push({ ...AMEND_ORIGINAL, etan, wrtDt: kstToday(), totaAmtStr: '-3,630,000', sumSplCftStr: '-3,300,000', sumTxamtStr: '-330,000', isnDt: kstToday(), amendOf: AMEND_ORIGINAL.etan });
+          }
+          runs[press]('r1');
+        },
+        afterRun: (db) => void (last = read(db)),
+      });
+      assert.deepEqual([commits(o), o.gate], [[], false], show(o));
+      return { o, etan, last: last as ReturnType<typeof read> | null };
+    };
+
+    for (const press of ['stop', 'resume'] as const) {
+      it(`직접 취소하고 [${press}]: 발급목록에서 그 건을 찾아 취소한 것으로 끝낸다`, async () => {
+        const { o, etan, last } = await turn(press, true);
+        assert.deepEqual([o.end?.status, o.end?.approvalNo], ['completed_with_issues', etan], show(o));
+        assert.deepEqual(last, { ledger: [{ state: 'committed', reason: press === 'stop' ? 'reverify' : null, ref: etan }], amend: [{ state: 'committed', ref: etan }] });
+      });
+    }
+
+    it('아무것도 하지 않고 [중지]: 발급목록에 새 건이 없는 것을 보고 멈춘다. 다시 취소할 수 있다', async () => {
+      const { o, last } = await turn('stop', false, { verifyMaxMs: 90_000 });
+      assert.deepEqual([o.end?.status, last], ['stopped', { ledger: [{ state: 'not_committed', reason: 'window', ref: null }], amend: [{ state: 'failed', ref: null }] }], show(o));
+    });
+
+    it('맡긴 동안 앱이 꺼지면 다시 켰을 때 결과 모름이고, 같은 날 목록에 없으면 발급 안 됨으로 정리해 다시 취소할 수 있다', async () => {
+      const seen: unknown[] = [];
+      let done = false;
+      await realDryRun({
+        loggedIn: true, patchIssue: noPreview, amend: { what: 'deal_cancelled' }, maxMs: 300_000, verifyMaxMs: 5_000,
+        onTurn: ({ fx, runs, db, restart }) => {
+          if (done) return;
+          done = true;
+          fx.knobs.listDown = true;
+          restart();
+          seen.push(read(db));
+          runs.stop('r1');
+        },
+        later: async ({ fx, db, restart }) => {
+          fx.knobs.listDown = false;
+          db.prepare(`UPDATE runs SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', finished_at, '-61 seconds')`).run();
+          db.prepare(`UPDATE irreversible_log SET armed_at = strftime('%Y-%m-%dT%H:%M:%fZ', armed_at, '-61 seconds')`).run();
+          await restart().reverify(true);
+          seen.push(read(db));
+        },
+      });
+      assert.deepEqual(seen, [
+        { ledger: [{ state: 'in_doubt', reason: 'window', ref: null }], amend: [{ state: 'in_doubt', ref: null }] },
+        { ledger: [{ state: 'not_committed', reason: 'window', ref: null }], amend: [{ state: 'failed', ref: null }] },
+      ]);
+    });
   });
 });

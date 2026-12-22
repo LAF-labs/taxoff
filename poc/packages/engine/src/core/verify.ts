@@ -52,12 +52,12 @@ export interface VerifyJudgement {
 /** 실행 하나의 verify 기록: 기준선·클릭 시각·클릭 전 실패 신호·판정 근거. */
 export class VerifyBook {
   private readonly baselines = new Map<string, ReadonlySet<string>>();
-  private readonly sameDays = new Map<string, ReadonlySet<string>>();
+  private readonly nears = new Map<string, ReadonlySet<string>>();
   private readonly dispatches = new Map<string, { at: number; failBefore: ReadonlySet<string> }>();
   private readonly refs = new Map<string, string>();
   private readonly lists = new Map<string, { first: ReadonlySet<string>; last: ReadonlySet<string> }>();
 
-  /** 이 실행이 읽은 신청 목록 전체(서류 이름과 상관없이). 처음 읽은 것과 마지막에 읽은 것만 둔다. */
+  /** 이 실행이 읽은 목록: 신청은 전체(서류 이름과 상관없이), 계산서는 부탁한 건과 한 곳까지만 다른 것(nearIds). 처음 읽은 것과 마지막에 읽은 것만 둔다. */
   setListed(verifyId: string, ids: ReadonlySet<string>): void {
     this.lists.set(verifyId, { first: this.lists.get(verifyId)?.first ?? ids, last: ids });
   }
@@ -75,11 +75,11 @@ export class VerifyBook {
   baseline(verifyId: string): ReadonlySet<string> | undefined {
     return this.baselines.get(verifyId);
   }
-  setSameDay(verifyId: string, ids: ReadonlySet<string>): void {
-    this.sameDays.set(verifyId, ids);
+  setNear(verifyId: string, ids: ReadonlySet<string>): void {
+    this.nears.set(verifyId, ids);
   }
-  sameDay(verifyId: string): ReadonlySet<string> | undefined {
-    return this.sameDays.get(verifyId);
+  near(verifyId: string): ReadonlySet<string> | undefined {
+    return this.nears.get(verifyId);
   }
   markDispatched(verifyId: string, at: number, failBefore: ReadonlySet<string>): void {
     this.dispatches.set(verifyId, { at, failBefore });
@@ -111,6 +111,17 @@ export interface VerifyDeps {
   /** 지금의 포털 시각(epoch ms), 모르면 null. */
   portalNow?: () => number | null;
 }
+
+const INPUT_OF: Readonly<Record<string, string>> = {
+  '$readback.certDoc': '$inputs.certDoc',
+  '$readback.counterpartBizNo': '$inputs.counterpart.bizNo',
+  '$readback.issueDate': '$inputs.issueDate',
+  '$readback.supplyAmount': '$inputs.amounts.supply',
+  '$readback.taxAmount': '$inputs.amounts.tax',
+};
+
+/** 화면에서 되읽은 값 대신 부탁받은 값으로 찾는다. 승인 전에는 되읽은 값이 없거나 틀릴 수 있다. */
+export const matchOnInputs = (match: Lookup['match']): Lookup['match'] => Object.fromEntries(Object.entries(match).map(([k, ref]) => [k, INPUT_OF[ref] ?? ref]));
 
 /** 지금 보이고 문구 패턴(^…$)에 맞는 실패 신호 요소의 키(css + 정규화 문구). 문구 없는 항목은 V-03j″가 막는다. */
 export async function failSignalKeys(page: PageReader, signals: readonly FailSignal[]): Promise<Set<string>> {
@@ -173,6 +184,14 @@ export function matchingIds(dict: SelectorDict, rows: readonly LookupRow[], want
   return new Set(matchingRows(dict, rows, want).keys());
 }
 
+const EDITABLE: ReadonlyArray<ReadonlySet<string>> = [new Set(['counterpartBizNo']), new Set(['issueDate']), new Set(['supplyAmount', 'taxAmount'])];
+
+/** 계산서에서 거래처, 작성일자, 금액 가운데 하나까지만 다른 행의 승인번호. 사람이 한 곳을 고쳐서, 또는 한 곳이 틀린 채로 발급한 것일 수 있다. */
+export function nearIds(dict: SelectorDict, rows: readonly LookupRow[], want: Readonly<Record<string, string>>): Set<string> {
+  const groups = EDITABLE.filter((g) => Object.keys(want).some((k) => g.has(k)));
+  return new Set((groups.length ? groups : [new Set<string>()]).flatMap((g) => [...matchingIds(dict, rows, Object.fromEntries(Object.entries(want).filter(([k]) => !g.has(k))))]));
+}
+
 export type RowVerdict = 'sent' | 'not_sent' | 'unknown';
 
 /**
@@ -211,7 +230,7 @@ export function rowStateOf(strings: Strings, rule: RowStateRule, row: LookupRow)
   return (['refused', 'spent', 'done', 'closed'] as const).find((k) => hit(rule[k])) ?? 'processing';
 }
 
-type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; sameDay: Set<string>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
+type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; near: Set<string>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
 
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 
@@ -222,15 +241,12 @@ async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequ
   const r = await untilStop(read, signal, { ok: false, code: 'run.stopped' });
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
-  return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)), raw: r.rows, more: r.more === true };
+  return { ok: true, ids: new Set(rows.keys()), rows, near: nearIds(d.dict, r.rows, want), raw: r.rows, more: r.more === true };
 }
 
 const released = (d: Pick<VerifyDeps, 'lookup'>, signal?: AbortSignal) => untilStop(Promise.resolve(d.lookup.release?.()), signal, undefined);
 
 const idsOf = (rows: readonly LookupRow[]): Set<string> => new Set(rows.map((row) => normalizeName(row[VERIFY_ID_COLUMN] ?? '')).filter(Boolean));
-
-const AMOUNT_KEYS: ReadonlySet<string> = new Set(['supplyAmount', 'taxAmount']);
-const withoutAmounts = (want: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(want).filter(([k]) => !AMOUNT_KEYS.has(k)));
 
 const stopsPolling = (code: string) => FORCED_STOPS.get(code) === 'abort';
 
@@ -244,9 +260,9 @@ export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gat
   const r = await lookupIds(d, v, 'baseline', signal, match);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: stopsPolling(r.code) || r.code === LOOKUP_POPUP_EXPOSE_FAILED ? r.code : 'verify.baseline_missing' };
-  d.book.setListed(v.id, idsOf(r.raw));
+  d.book.setListed(v.id, 'supplyAmount' in v.lookup.match ? r.near : idsOf(r.raw));
   d.book.setBaseline(v.id, r.ids);
-  d.book.setSameDay(v.id, r.sameDay);
+  d.book.setNear(v.id, r.near);
   return { ok: true };
 }
 
@@ -328,7 +344,7 @@ function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string,
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
  * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
- * 이때 금액만 다른 같은 거래처·작성일자의 새 건이 있으면 사람이 고쳐 발급했을 수 있어 unknown이다(매출 목록 판정 saleListVerdict와 같은 규칙).
+ * 이때 한 곳만 다른 새 건(nearIds)이 있으면 사람이 고쳐 발급했을 수 있어 unknown이다(매출 목록 판정 saleListVerdict와 같은 규칙).
  * rowState가 있으면 새 건이 아직 처리 중일 때 더 지켜본다. 상한이나 멈춤까지 처리 중이면 그 행 그대로 committed다(신청은 접수됐다).
  * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
@@ -383,7 +399,7 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
         zeros = 0;
       } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
-      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.sameDay].every((n) => d.book.sameDay(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.near].every((n) => d.book.near(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
       if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
@@ -407,25 +423,29 @@ export interface ReverifyDeps {
   deadline: number;
 }
 
-/** 재확인이 원장에 적을 수 있는 것은 committed뿐이다. */
-export type ReverifyJudgement = { result: 'committed'; ref: string } | { result: 'unknown' } | { result: 'failed'; code: string };
+/** absent: 정한 횟수를 모두 읽었고 그때마다 한 곳까지만 다른 새 건(nearIds)도 하나도 없었다. */
+export type ReverifyJudgement = { result: 'committed'; ref: string } | { result: 'absent' } | { result: 'unknown' } | { result: 'failed'; code: string };
 
 /**
  * 재시작 뒤 재확인(run.reverify). judgeVerify처럼 B₁ \ B₀를 센다. B₀는 무장할 때 원장 행에 적어 둔 기준선이고,
  * 이 PC의 다른 committed 행이 가진 승인번호도 함께 뺀다(exclude).
  * - 남은 것이 정확히 1건이고 rowVerdict가 없거나 sent면 committed. not_sent·결론 없음은 unknown이다.
- *   재확인은 not_committed를 적지 않는다. 적으면 같은 발급 키의 새 발급이 열린다.
- * - 2건 이상은 어느 건인지 모른다(unknown). 0건은 부재 증거가 아니다(목록 기간 밖·반영 지연, 상한·마감에서 unknown).
+ * - 2건 이상은 어느 건인지 모른다(unknown).
+ * - 0건은 absent이거나 unknown이다. 앱이 눌렀던 건이면 absent도 부재 증거가 아니다(반영 지연). 부른 쪽은 창만 맡긴 건일 때만 not_committed로 적는다.
  * - 조회 실패는 failed(그 코드). 부른 쪽이 이번 호출을 멈추고 원장을 바꾸지 않는다.
  */
 export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: Readonly<Record<string, string>>, exclude: ReadonlySet<string>): Promise<ReverifyJudgement> {
-  for (let i = 0; i < d.lookups && d.clock.now() < d.deadline; i++) {
+  const lookups = Math.max(d.lookups, s.lookup.notCommittedPolicy.lookups);
+  let absent = true;
+  for (let i = 0; i < lookups; i++) {
+    if (d.clock.now() >= d.deadline) return { result: 'unknown' };
     if (i) await d.clock.sleep(d.intervalMs);
     const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose: 'reverify' }).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
     if (!r.ok) return { result: 'failed', code: r.code };
     const rows = matchingRows(d.dict, r.rows, want);
     const fresh = [...rows.keys()].filter((n) => !exclude.has(n));
     if (fresh.length > 1) return { result: 'unknown' };
+    if ([...nearIds(d.dict, r.rows, want)].some((n) => !exclude.has(n))) absent = false;
     if (fresh.length === 0) continue;
     const ref = fresh[0]!;
     const rv = s.lookup.rowVerdict;
@@ -433,7 +453,7 @@ export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: 
     if (verdict === 'sent') return { result: 'committed', ref };
     if (verdict === 'not_sent') return { result: 'unknown' };
   }
-  return { result: 'unknown' };
+  return { result: absent ? 'absent' : 'unknown' };
 }
 
 /** 실행 조율기 밖(커밋 구간이 아닌 verify)에서 쓰는 핸들러: 판정 → on[결과]. 커밋 구간은 RunController가 상태 머신에 결과를 넣는다. */

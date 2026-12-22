@@ -14,10 +14,12 @@ export interface RunInputsSummary {
   amendOf?: string | null;
 }
 
-/** 당초분 하나에 걸린 수정 상태(ADR-058 결정 7). adjusted는 금액 바뀜, 반품 수정분의 합(음수)이다. */
+/** 당초분 하나에 걸린 수정 상태(ADR-058 결정 7). 발급이 확정된 수정분만 센다. adjusted는 금액 바뀜, 반품 수정분의 합(음수)이다. */
 export interface RunHistoryAmend {
   cancelled: boolean;
   replaced: boolean;
+  /** 발급됐는지 아직 모르는 수정분이 있다. */
+  unconfirmed: boolean;
   adjusted: { supply: number; tax: number };
 }
 
@@ -29,6 +31,8 @@ export interface RunHistoryRow {
   startedAt: string;
   finishedAt: string | null;
   ledger: string | null;
+  /** 앱은 누르지 않고 창만 맡겼고, 발급목록에 새 건이 없는 것까지 확인했다. */
+  onlyWindow?: true;
   approvalNo: string | null;
   mailConfirmed: boolean | null;
   /** 발급 전 기록(irreversible_log)에 받는 이메일이 있었는가. 기록이 없으면 null. */
@@ -140,13 +144,14 @@ export function issuedHistory(db: Db, cipher: ColumnCipher | null, counterpartyI
 function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, unknown>>): RunHistoryRow[] {
   const ended = db.prepare(`SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'run.ended' ORDER BY seq DESC LIMIT 1`).pluck();
   const gated = db.prepare(`SELECT 1 FROM run_events WHERE run_id = ? AND type = 'gate.requested' LIMIT 1`).pluck();
-  const ledger = db.prepare('SELECT state, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
+  const ledger = db.prepare('SELECT state, reason, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
   const doc = db.prepare('SELECT id FROM documents WHERE run_id = ? ORDER BY created_at DESC LIMIT 1').pluck();
   const cpName = db.prepare('SELECT name FROM counterparties WHERE id = ?').pluck();
   const amends = new Map<string, RunHistoryAmend>();
   for (const a of new AmendRepo(db).all()) {
-    const m = amends.get(a.originalApprovalNo) ?? { cancelled: false, replaced: false, adjusted: { supply: 0, tax: 0 } };
-    if (a.blockKey === 'full_cancel') m.cancelled = true;
+    const m = amends.get(a.originalApprovalNo) ?? { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: 0, tax: 0 } };
+    if (a.state !== 'committed') m.unconfirmed = true;
+    else if (a.blockKey === 'full_cancel') m.cancelled = true;
     else if (a.blockKey === 'replace') m.replaced = true;
     else m.adjusted = { supply: m.adjusted.supply + a.supply, tax: m.adjusted.tax + a.tax };
     amends.set(a.originalApprovalNo, m);
@@ -165,7 +170,7 @@ function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, 
         code = null;
       }
     }
-    const l = ledger.get(runId) as { state: string; verify_ref: string | null; recipient_email_hmac: string | null } | undefined;
+    const l = ledger.get(runId) as { state: string; reason: string | null; verify_ref: string | null; recipient_email_hmac: string | null } | undefined;
     const opened = openInputs(cipher, runId, r.inputs_json_enc);
     const inputs = opened?.kind === 'invoice' ? opened.s : null;
     const name = inputs ? cpName.get(inputs.counterpartyId) : undefined;
@@ -179,6 +184,7 @@ function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, 
       startedAt: String(r.started_at),
       finishedAt: r.finished_at ? String(r.finished_at) : null,
       ledger: l?.state ?? null,
+      ...(l?.state === 'not_committed' && l.reason === 'window' ? { onlyWindow: true as const } : {}),
       approvalNo,
       mailConfirmed,
       recipientEmail: l ? !!l.recipient_email_hmac : null,

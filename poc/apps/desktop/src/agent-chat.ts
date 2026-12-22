@@ -105,6 +105,7 @@ export interface AgentDrafts {
 export interface IssuedAmend {
   cancelled: boolean;
   replaced: boolean;
+  unconfirmed?: boolean;
   adjusted: { supply: number; tax: number };
 }
 
@@ -992,7 +993,7 @@ export class AgentChat {
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
-        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
+        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
       }];
     });
     if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');

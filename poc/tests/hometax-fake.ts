@@ -42,6 +42,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
+  /** 발급목록 조회가 답하지 않는다. */
+  listDown: boolean;
   mail: 'done' | 'sending';
   syncConfirmAlert: boolean;
   fieldLabels: boolean;
@@ -872,7 +874,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -1051,6 +1053,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
+        if (knobs.listDown) return HANG;
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
         const now = Date.now();

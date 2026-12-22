@@ -93,10 +93,10 @@ export function pendingWork(
   return { items, approved, certs };
 }
 
-export function resumePlan(work: Pick<ResumeWork, 'items' | 'approved'>, past: readonly Pick<PastRun, 'runId' | 'kind' | 'approvalNo'>[]): { items: ResumeItem[]; unsure: UnsureRun[] } {
+export function resumePlan(work: Pick<ResumeWork, 'items' | 'approved'>, past: readonly Pick<PastRun, 'runId' | 'kind' | 'approvalNo' | 'closed'>[]): { items: ResumeItem[]; unsure: UnsureRun[] } {
   const row = new Map(past.map((p) => [p.runId, p]));
   const sent = (id: string) => row.get(id)?.kind === 'issued' || row.get(id)?.kind === 'unsure';
-  const unsent = (a: ResumeApproved) => a.handed === false && row.has(a.from) && !sent(a.from);
+  const unsent = (a: ResumeApproved) => row.has(a.from) && !sent(a.from) && (a.handed === false || row.get(a.from)!.closed === true);
   const again = (a: ResumeApproved) => !!a.item && !a.check && unsent(a);
   const unsure = work.approved.filter((a) => !again(a)).map((a): UnsureRun => {
     const p = row.get(a.from);
