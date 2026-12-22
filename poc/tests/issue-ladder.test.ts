@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
   apiRung, BizVerifier, branchOf, connectRunBrowser, DataService, docKeyOf, FakeIssueApi, fixturePortal, hometaxAutoRung, hometaxManualRung, IssueLadder, parseIssueKey, RunEnd, RunService, ulid,
-  API_LOOKUP_POLICY, type ApiClock, type ApiLookupPolicy, type GatePortMessage, type GateRequest, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type LocalApproval, type RunEvent,
+  API_LOOKUP_POLICY, type ApiClock, type ApiLookupPolicy, type GatePortMessage, type GateRequest, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type LocalApproval, type PortalConfig, type RunEvent,
 } from '@sax/engine';
 import { FileCipher, GateRepo, Ledger, LedgerError, openDatabase, RunRepo, type ArmRow, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
@@ -27,7 +27,6 @@ async function tempDb(): Promise<Db> {
   return openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
 }
 const key = (): IssueKey => parseIssueKey(ulid())!;
-const slowRunnerPortal = (origin: string) => ({ ...fixturePortal(origin), verify: { ...fixturePortal(origin).verify, maxMs: 15_000 } });
 const poll = <T>(pred: () => T | undefined, ms = 60_000): Promise<T> =>
   new Promise((resolve, reject) => {
     const until = Date.now() + ms;
@@ -129,12 +128,11 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
   let supply = 100_000;
 
   const sharedPage = async () => (page && !page.isClosed() ? page : (page = (await connectRunBrowser(h.client)).page));
-  const irPackage = (judge?: IrPackage['judge']): IrPackage => {
+  const irPackage = (p: PortalConfig, judge?: IrPackage['judge']): IrPackage => {
     const { pkg } = loadH01Fixture(fx.origin);
-    const p = fixturePortal(fx.origin);
     return {
       pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg),
-      verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs },
+      verifyTiming: p.verify,
       judge: judge ?? { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
     };
   };
@@ -144,13 +142,15 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
   const gateCount = () => gateMsgs.filter((m) => m.t === 'gate.request').length;
   const gateAfter = (n: number) => poll(() => (gateMsgs.filter((m) => m.t === 'gate.request')[n] as { req: GateRequest } | undefined)?.req);
 
-  async function world(o: { api?: FakeIssueApi | null; page?: () => Promise<Page>; ir?: boolean; judge?: IrPackage['judge']; lookup?: ApiLookupPolicy; clock?: ApiClock } = {}) {
+  async function world(o: { api?: FakeIssueApi | null; page?: () => Promise<Page>; ir?: boolean; judge?: IrPackage['judge']; lookup?: ApiLookupPolicy; clock?: ApiClock; verifyMaxMs?: number } = {}) {
     const db = await tempDb();
     dbs.push(db);
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     const cp = data.counterparties.create({ ...C }).id;
-    const runs = new RunService({ ...(o.ir ? { engine: 'ir' as const, ir: irPackage(o.judge) } : { engine: 'h01' as const }), db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: slowRunnerPortal(fx.origin), log, page: o.page ?? sharedPage, postGate: (m) => gateMsgs.push(m) });
+    const portal = fixturePortal(fx.origin);
+    portal.verify.maxMs = o.verifyMaxMs ?? portal.verify.maxMs;
+    const runs = new RunService({ ...(o.ir ? { engine: 'ir' as const, ir: irPackage(portal, o.judge) } : { engine: 'h01' as const }), db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal, log, page: o.page ?? sharedPage, postGate: (m) => gateMsgs.push(m) });
     const runEvents: RunEvent[] = [];
     runs.on('event', (e: RunEvent) => runEvents.push(e));
     const api = o.api === undefined ? new FakeIssueApi('ok') : o.api;
@@ -279,7 +279,7 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
   });
 
   it('홈택스 결과 모름(in_doubt)이면 멈춘다: held, 동의 카드 없음, API 0. 같은 키 재요청도 held이고 새 실행이 없다', async () => {
-    const w = await world();
+    const w = await world({ verifyMaxMs: 3_000 });
     const g = gateCount();
     fx.knobs.dropIssue = true;
     let k: IssueKey;
@@ -520,7 +520,7 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
   it('제품 실행기(IR): 발급 결과 모름(in_doubt)이면 held, 동의 카드 없음, API 0', async () => {
     fx.knobs.dropIssue = true;
     try {
-      const w = await world({ ir: true });
+      const w = await world({ ir: true, verifyMaxMs: 3_000 });
       const n = gateCount();
       const { k } = w.request();
       assert.deepEqual(w.runs.answer(approval(await gateAfter(n))), { ok: true });

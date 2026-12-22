@@ -61,7 +61,7 @@ interface Rig {
   close(): Promise<void>;
 }
 
-async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown> }): Promise<Rig> {
+async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown>; verifyMaxMs?: number }): Promise<Rig> {
   const fx = await startLoginFixture({ loggedIn: o.loggedIn });
   const h = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-shell-handoff-'));
@@ -69,13 +69,14 @@ async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown> }): Pr
   const host = new EngineHost();
   const { pkg } = loadPublishedDryRun(fx.origin, { s5: S5_SHORT, s21: PUSH_SHORT });
   const p = fixturePortal(fx.origin);
+  p.verify.maxMs = o.verifyMaxMs ?? p.verify.maxMs;
   const judge = {
     decide: async (bundle: string) => {
       const outcome = bundle.startsWith('screen_state') ? (fx.state.loggedIn ? 'logged_in' : fx.state.captcha ? 'captcha' : fx.state.pending ? 'mfa_pending' : 'login_required') : 'no_visible_error';
       return { outcome, confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] } as never;
     },
   };
-  const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs }, judge, pdf: PDF };
+  const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: p.verify, judge, pdf: PDF };
   const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
   data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
   const cpId = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
@@ -154,7 +155,7 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
   });
 
   it('서명 차례 [중지]: 바로 끝나지 않고 확인 중(발급목록) → 끝. 서명하지 않았고 발급 요청을 다시 보내지 않는다', { timeout: 120_000 }, async () => {
-    const x = await rig({ loggedIn: true });
+    const x = await rig({ loggedIn: true, verifyMaxMs: 3_000 });
     try {
       x.fx.state.signDelayMs = 60_000;
       const d = x.shell.createDraft(x.cp, 100_000, null);

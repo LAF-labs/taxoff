@@ -175,7 +175,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const base = fixturePortal(fx.origin);
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
     const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
-    const issue = sc.amend ? loadReal(fx.origin, teetHost) : null;
+    const issue = sc.amend || sc.report ? loadReal(fx.origin, teetHost) : null;
     const issueIr: IrPackage = issue ? { ...ir, pkg: issue.pkg, lookupPackages: issue.lookups, fixtureGrant: fixtureOriginGrant(issue.pkg) } : ir;
     sc.beforeRun?.(db);
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));

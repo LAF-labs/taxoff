@@ -19,7 +19,7 @@ import { CERT_CARDS, certBusinessKey, certByHandKey, certInputs, type CertStartP
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
+import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
 import { primaryCommitSteps } from './core/cfg.ts';
@@ -32,7 +32,7 @@ import { RunTiming } from './run-timing.ts';
 import { RunRecorder, type RecordProfile } from './record/recorder.ts';
 import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watchDialogs } from './rehearsal.ts';
 import { inDoubtPlan, type SyncStep } from './bank/hometax-sync.ts';
-import { pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
+import { loggedInBizNo, pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
 import type { RunInputsSummary } from './run-history.ts';
 import { BULK_PLAYBOOK_ID, bulkPlan, type BulkPlan, type BulkStartParams } from './bulk-run.ts';
 import { isReportPlan, type ReportPlanItem, type ReportSink, type ReportSinkItem } from './core/report-steps.ts';
@@ -975,7 +975,7 @@ export class RunService extends EventEmitter {
           },
         },
       } : {}),
-      ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
+      ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink), loggedInBizNo: (p, policy) => this.readLogin(p, policy) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
       ...(inputs && !a.bulk ? {
@@ -1623,6 +1623,11 @@ export class RunService extends EventEmitter {
     if (ir.pkg.files.manifest.id === AMEND_PLAYBOOK_ID || amend.pkg.files.manifest.id !== AMEND_PLAYBOOK_ID) return null;
     const pm = this.d.permit?.(AMEND_PLAYBOOK_ID);
     return pm && !pm.ok ? null : amend;
+  }
+
+  private async readLogin(page: Page, policy: RunEnforcer): Promise<string | null> {
+    const r = this.d.irSource?.();
+    return r?.ok ? loggedInBizNo(page, r.ir, policy) : null;
   }
 
   private settlingSink(sink: ReportSink): ReportSink {

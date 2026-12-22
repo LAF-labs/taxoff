@@ -34,6 +34,7 @@ interface Scenario {
   human?: (fx: LoginFixture) => void;
   approve?: boolean;
   maxMs?: number;
+  verifyMaxMs?: number;
   stopAfterStep?: string;
   onHandoff?: (h: { phase: string; code?: string }, c: { runs: RunService; fx: LoginFixture; n: number }) => void;
   deps?: Record<string, unknown>;
@@ -66,6 +67,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
   try {
     const { pkg } = loadPublishedDryRun(fx.origin, sc.patches);
     const p = fixturePortal(fx.origin);
+    p.verify.maxMs = sc.verifyMaxMs ?? p.verify.maxMs;
     const judge = {
       decide: async (bundle: string, _obs: unknown, input: string) => {
         modelInputs.push(input);
@@ -73,7 +75,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
         return { outcome, confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] } as never;
       },
     };
-    const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs }, judge, pdf: PDF };
+    const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: p.verify, judge, pdf: PDF };
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
@@ -211,7 +213,7 @@ describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
   it('서명 차례 안전: [다 했어요]·[중지]는 버튼을 누르지 않고 verify로만(발급 요청을 엔진이 다시 내보내지 않는다, POST 0번이어도 in_doubt 유지)', async () => {
     for (const how of ['resume', 'stop'] as const) {
       const o = await dryRun({
-        signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), maxMs: 60_000,
+        signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), maxMs: 60_000, verifyMaxMs: 3_000,
         onHandoff: (_h, c) => (how === 'resume' ? resume(c) : assert.deepEqual(c.runs.stop('r1'), { stopped: false })),
       });
       assert.equal(st(o).status, 'in_doubt', `${how}: ${show(o)}`);
