@@ -496,6 +496,67 @@ describe('자동 확정·입금 들어옴과 입금 순서(09 §6.3)', () => {
   });
 });
 
+describe('거래처를 정한 입금(09 §6.5)', () => {
+  let tmp: string;
+  let db: Db;
+  let pid: string;
+  let svc: BankService;
+  const me = syntheticBizNo(60);
+  const call = <T = unknown>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+  type Overview = { unpaid: ReceivableView[]; review: TxnView[] };
+  const seen = async (payer: string) => {
+    const t = (await call<Overview>('db.query.bank.overview')).review.find((x) => x.payer === payer);
+    return t ? t.candidates.length : null;
+  };
+  before(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-bank-assign-'));
+    db = openDatabase(path.join(tmp, 'sax.db'), randomBytes(32));
+    pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: me, corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(tmp, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => new Date('2026-11-12T01:00:00Z') });
+  });
+  after(() => {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('맞춰 볼 건이 어느 길로 없어져도 남은 돈은 다시 보인다. 처음부터 맞출 건이 없는 거래처로 정한 줄은 끝난 일이다', async () => {
+    await call('bank.consent', { version: '09-v1' });
+    const acct = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '12345601987654' })).id;
+    const ways = ['받음', '숨김', '아니요', '떼기', '다른입금'];
+    const rows = ways.map((w, i) => ({ approvalNo: approval(60 + i), writtenOn: '2026-10-05', supplierBizNo: me, buyerBizNo: syntheticBizNo(61 + i), buyerName: `${w}상사`, total: 1_100_000 + i * 110_000 }));
+    await call('bank.importInvoices', { rows });
+    const txn = (payer: string, amount: number, day = '2026-11-03') => ({ occurredAt: day, day, direction: 'in', amount, balance: null, payer, memo: null });
+    await call('bank.importTxns', { accountId: acct, rows: [...ways.map((w, i) => txn(`${w}손님`, 700_000 + i * 1_000)), txn('빈손님', 333_000)] });
+    const o = await call<Overview>('db.query.bank.overview');
+    const cpOf = (w: string) => new CounterpartyRepo(db).byBizNo(syntheticBizNo(61 + ways.indexOf(w)))!.id;
+    const inv = (w: string) => o.unpaid.find((v) => v.cpName === `${w}상사`)!;
+    const dep = (w: string) => o.review.find((t) => t.payer === `${w}손님`)!;
+    for (const w of ways) {
+      await call('bank.assignTxn', { txnId: dep(w).id, counterpartyId: cpOf(w) });
+      assert.equal(await seen(`${w}손님`), 1, w);
+    }
+    const mark = await call<{ seq: number }>('bank.markReceived', { receivableId: inv('받음').id, method: 'cash' });
+    await call('bank.exclude', { receivableId: inv('숨김').id, reason: 'other' });
+    await call('bank.reject', { txnId: dep('아니요').id, receivableId: inv('아니요').id });
+    await call('bank.accept', { txnId: dep('떼기').id, receivableIds: [inv('떼기').id] });
+    const alloc = (await call<{ allocs: Array<{ id: string }> }>('db.query.bank.receivable', { id: inv('떼기').id })).allocs[0]!;
+    await call('bank.detach', { allocId: alloc.id });
+    await call('bank.importTxns', { accountId: acct, rows: [txn('다른입금상사', inv('다른입금').total, '2026-11-05')] });
+    for (const w of ways) assert.equal(await seen(`${w}손님`), 0, w);
+    await call('bank.undo', { seq: mark.seq });
+    assert.equal(await seen('받음손님'), 1, '되돌리면 정한 거래처의 후보가 다시 나온다');
+
+    await call('bank.assignTxn', { txnId: dep('숨김').id, counterpartyId: cpOf('숨김') });
+    await call('bank.assignTxn', { txnId: dep('빈').id, counterpartyId: cpOf('숨김') });
+    assert.deepEqual([await seen('숨김손님'), await seen('빈손님')], [null, null]);
+    await call('bank.importInvoices', { rows: [{ ...rows[1]!, approvalNo: approval(70), writtenOn: '2026-11-01' }] });
+    assert.equal(await seen('빈손님'), 1, '계산서가 생기면 후보');
+    const later = (await call<Overview>('db.query.bank.overview')).unpaid.find((v) => v.writtenOn === '2026-11-01')!;
+    await call('bank.markReceived', { receivableId: later.id, method: 'cash' });
+    assert.equal(await seen('빈손님'), 0);
+  });
+});
+
 describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
   let dir: string;
   let db: Db;
