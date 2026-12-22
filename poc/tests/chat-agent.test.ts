@@ -726,6 +726,33 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual(Object.keys(pc.calls.at(-1)!).sort(), ['amount', 'callId', 'counterpartyId', 'item', 'sameMonthOk', 'tool', 'vat']);
   });
 
+  it('이미 끊은 계산서를 취소하거나 고칠 말이면 모델이 새 카드를 만들라고 해도 수정 카드를 띄운다. 거래처를 다음 말에 답해도 그렇고, 품목에 든 말이면 새 카드다', async () => {
+    const draft = (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0] ?? toks(userText(b), 'NAME').at(-1), amount: toks(userText(b), 'AMT').at(-1) ?? null, vat: null, item: '자문' });
+    const called = async (...lines: string[]) => {
+      const a = agent();
+      const pc = new FakePc();
+      for (const line of lines.slice(0, -1)) {
+        script(() => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }));
+        await say(a, pc, line);
+      }
+      script(draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
+      await say(a, pc, lines.at(-1)!);
+      plan.length = 0;
+      return pc.calls.map((c) => (c.tool === 'invoice_draft' ? (c.takesBack ? `draft:${c.takesBack.amounts.join()}` : 'draft') : c.tool)).join();
+    };
+    for (const text of ['300만원 취소분 계산서 끊어줘', '300만원 마이너스로 끊어줘', '수정세금계산서 끊어줘', '취소하고 290만원으로 다시 끊어줘', '계산서 두 번 끊었어']) {
+      assert.equal(await called(`A상사 ${text}`), 'invoice_amend', text);
+      assert.equal(await called(text, 'A상사'), 'invoice_amend', `${text} > A상사`);
+    }
+    assert.equal(await called('300만원 반품됐어 계산서 끊어줘', 'A상사'), 'draft:3000000');
+    assert.equal(await called('A상사 취소 수수료 30만원 계산서 끊어줘'), 'draft:300000');
+    assert.equal(await called('A상사 반품됐어 계산서 끊어줘', '300만원'), 'draft:3000000');
+    assert.equal(await called('환불해준 거 계산서 끊어줘', 'A상사', '300만원'), 'draft:3000000');
+    assert.equal(await called('취소 계산서 끊어줘', 'A상사', '300만원'), 'invoice_amend');
+    assert.equal(await called('A상사 300만원 취소분 계산서 끊어줘', 'B상사 50만원 계산서 끊어줘'), 'draft');
+    for (const work of ['디자인 수정비', '도면 수정한 거', '간판 바꿔 단 거', '에어컨 고쳐서', '잘못 나온 전단지 재인쇄']) assert.equal(await called(`A상사 ${work} 30만원 계산서 끊어줘`), 'draft', work);
+  });
+
   it('중괄호 토큰("{AMT_1}")은 대괄호 토큰으로 받는다(인자·문장)', async () => {
     const a = agent();
     const pc = new FakePc();

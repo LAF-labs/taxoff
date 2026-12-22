@@ -440,6 +440,23 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.equal(status, 'amend_card_shown');
     assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
   });
+
+  it('취소하거나 돌려받은 금액으로 이미 끊은 계산서가 있으면 새 카드 대신 수정 카드를 띄운다. 금액이 다르거나 이미 취소했으면 새 카드다', async () => {
+    const row = (over: object = {}) => ({ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-10-05', issueDate: '2026-10-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261005-41000012-00000009', amend: null, ...over });
+    const amend = { tool: 'invoice_amend' as const, invoice: null, counterpartyId: 'cpA', amount: null, heard: { means: 'unclear' as const, vat: null, now: true }, vat: null, item: null, date: null, };
+    const made = async (rows: object[], amount: number) => {
+      issued = rows as typeof issued;
+      const before = [drafts.creates.length, drafts.amends.length];
+      let status = '';
+      await say(chat(), 'A상사 반품됐어 계산서 끊어줘', () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: amount }, vat: null, item: '컨설팅', sameMonthOk: true, takesBack: { amounts: [amount], amend } }), (p) => ((status = outputs(p)[0]!.status), reply({})));
+      return [status, drafts.creates.length - before[0]!, drafts.amends.length - before[1]!];
+    };
+    assert.deepEqual(await made([row()], 1_000_000), ['amend_card_shown', 0, 1]);
+    assert.deepEqual(await made([row()], 1_100_000), ['amend_card_shown', 0, 1]);
+    assert.deepEqual(await made([row({ outside: true, approvalNo: undefined })], 1_100_000), ['issued_outside', 0, 0]);
+    assert.deepEqual(await made([row()], 300_000), ['card_shown', 1, 0]);
+    assert.deepEqual(await made([row({ amend: { adjusted: null, cancelled: true, replaced: false, unconfirmed: false } })], 1_000_000), ['card_shown', 1, 0]);
+  });
 });
 
 describe('AgentChat 이 PC 안 일(ADR-088)', () => {
