@@ -64,6 +64,11 @@ export function certInputs(decl: Readonly<Record<string, InputDecl>>, raw: unkno
 export function certBusinessKey(x: { playbookId: string; bizNo: string; day: string; inputs: Readonly<Record<string, string>> }): string {
   return createHash('sha256').update(jcs({ kind: 'cert', playbookId: x.playbookId, bizNo: x.bizNo.replace(/\D/g, ''), day: x.day, inputs: x.inputs })).digest('hex');
 }
+
+/** 사장님이 직접 낸 신청의 업무 키. 어떤 내용으로 냈는지 모르므로 이 PC가 낸 신청(certBusinessKey)과 섞이지 않는다. */
+export function certByHandKey(x: { playbookId: string; bizNo: string }): string {
+  return createHash('sha256').update(jcs({ kind: 'cert', playbookId: x.playbookId, bizNo: x.bizNo.replace(/\D/g, ''), byHand: true })).digest('hex');
+}
 export { INSTANT_CERTS, type InstantCertDocType } from '@sax/chat-core';
 /** 정부24 서류(ADR-078). 신청 화면 주소의 민원 번호는 2026-11-30 공개 민원안내에서 읽었다. */
 export const GOV24_CERTS = [

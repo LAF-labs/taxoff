@@ -1,4 +1,5 @@
 import { LedgerError, type ArmRow, type Db, type Ledger, type NotCommittedReason } from '@sax/db';
+import type { FiledBy } from './cert-paper.ts';
 import type { ArmInput } from '../commitguard/guard.ts';
 import { flatten } from '../core/cfg.ts';
 import type { ActResult } from '../core/page.ts';
@@ -20,6 +21,8 @@ export interface LedgerPortInput {
   baseline?(verifyStepId: string): ReadonlySet<string> | undefined;
   /** 지금의 포털 시각(epoch ms), 모르면 null. */
   portalNow?(): number | null;
+  /** 찾은 건을 이 앱이 눌러 냈는가. unsure면 원장에 나중에 확인한 건으로 적는다. */
+  filedBy?(): FiledBy;
   journal(type: string, payload?: Record<string, string | number | boolean>): void;
 }
 
@@ -101,7 +104,7 @@ export class LedgerCommitPort implements CommitPort {
         step = this.i.ledger.attestManual(this.withBaseline(row, x0));
         if (step !== x0) this.ledgerStepOf.set(x0, step);
       } else if (kind === 'dispatched') this.i.ledger.dispatched(this.i.intentId, x);
-      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', null, this.i.verifyRef(this.verifyOf.get(x0) ?? x0));
+      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', this.i.filedBy?.() === 'unsure' ? 'reverify' : null, this.i.verifyRef(this.verifyOf.get(x0) ?? x0));
       else if (kind === 'not_committed') this.i.ledger.resolve(this.i.intentId, x, 'not_committed', (arg ?? 'verify') as NotCommittedReason, null);
       else this.i.ledger.resolve(this.i.intentId, x, 'in_doubt');
       this.i.journal(`ledger.${kind}`, { stepId: step, ...(arg && kind === 'not_committed' ? { reason: arg } : {}) });

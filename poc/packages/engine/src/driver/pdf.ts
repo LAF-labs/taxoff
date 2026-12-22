@@ -4,6 +4,7 @@ import { ValidationError } from '@sax/db';
 import { readRegularFile } from '@sax/platform';
 import { STAGED_FILE_ID, type PdfFileResult, type PdfPort } from '../core/savepdf.ts';
 import type { DocumentView, NeedsOcr, OcrText, PdfText } from '../documents.ts';
+import type { CertPaperPort } from '../run/cert-paper.ts';
 
 type Json = Record<string, unknown>;
 
@@ -25,6 +26,9 @@ export interface VaultPdfInput {
   documents: PdfDocuments;
   extract?(bytes: Uint8Array, o: { ocr: boolean }): Promise<PdfText>;
   artifact?(bytes: Uint8Array, o: { runId: string; docType: string }): Promise<{ id: string }>;
+  /** PDF의 글자 층(격리 창에서 읽는다). 못 읽으면 null. */
+  text?(bytes: Uint8Array): Promise<string | null>;
+  other?(bytes: Uint8Array, o: { docType: string }): Promise<{ id: string }>;
   maxBytes?: number;
   printTimeoutMs?: number;
   setTimer?: (fn: () => void, ms: number) => () => void;
@@ -40,7 +44,7 @@ const defaultTimer = (fn: () => void, ms: number) => {
   return () => clearTimeout(t);
 };
 
-export class VaultPdfPort implements PdfPort {
+export class VaultPdfPort implements PdfPort, CertPaperPort {
   private readonly i: VaultPdfInput;
   private pending: { result: PdfFileResult | null; wake: (() => void) | null; off: () => void } | null = null;
 
@@ -120,9 +124,8 @@ export class VaultPdfPort implements PdfPort {
 
   async store(r: { runId: string; stepId: string; fileId: string; docType: string; nameTemplate?: string }): Promise<{ ok: true; documentId: string } | { ok: false; reason: string }> {
     if (!STAGED_FILE_ID.test(r.fileId)) return { ok: false, reason: 'bad_file_id' };
-    const file = path.join(this.i.staging, `${r.fileId}.pdf`);
     try {
-      const read = await readRegularFile(file, this.i.maxBytes ?? MAX_BYTES);
+      const read = await this.staged(r.fileId);
       if (!read.ok) {
         if (read.reason === 'missing') return { ok: false, reason: 'staged_missing' };
         if (read.reason === 'empty' || read.reason === 'too_large') return { ok: false, reason: 'too_large' };
@@ -143,8 +146,34 @@ export class VaultPdfPort implements PdfPort {
     } catch (e) {
       return { ok: false, reason: e instanceof ValidationError ? code(e.code, 'import_failed') : 'import_failed' };
     } finally {
-      await fs.rm(file, { force: true }).catch(() => {});
+      await this.unstage(r.fileId);
     }
+  }
+
+  async text(fileId: string): Promise<string | null> {
+    if (!STAGED_FILE_ID.test(fileId) || !this.i.text) return null;
+    const read = await this.staged(fileId);
+    return read.ok ? this.i.text(read.bytes) : null;
+  }
+
+  async keep(fileId: string, o: { docType: string }): Promise<boolean> {
+    if (!STAGED_FILE_ID.test(fileId) || !this.i.other) return false;
+    try {
+      const read = await this.staged(fileId);
+      if (!read.ok) return false;
+      await this.i.other(read.bytes, o);
+      return true;
+    } finally {
+      await this.unstage(fileId);
+    }
+  }
+
+  private staged(fileId: string) {
+    return readRegularFile(path.join(this.i.staging, `${fileId}.pdf`), this.i.maxBytes ?? MAX_BYTES);
+  }
+
+  private async unstage(fileId: string): Promise<void> {
+    await fs.rm(path.join(this.i.staging, `${fileId}.pdf`), { force: true }).catch(() => {});
   }
 
   private clear(): void {

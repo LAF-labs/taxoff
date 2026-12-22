@@ -21,6 +21,10 @@ export interface StandingInput<O> {
   now: number;
   /** 사장님이 오늘 같은 증명서를 이 앱에 처음 맡긴 때(now와 같은 시계). */
   askedAt: number;
+  /** 원본을 열어 보니 부탁한 것과 달랐던 접수번호. */
+  others: ReadonlySet<string>;
+  /** 연도나 기간을 고르는 증명서인가. 이 PC가 내지 않은 거절이 어느 연도의 것인지는 목록만으로 알 수 없다. */
+  byYear: boolean;
   /** 새로 신청하지 않을 실행이다. 목록에 남아 있는 앞선 신청이면 며칠 전 것도 본다. */
   onlyCheck: boolean;
 }
@@ -82,9 +86,9 @@ function tie<O extends OwnApplication>(rows: readonly PriorRow[], own: readonly 
  * 이 PC가 같은 내용으로 낸 신청이 먼저다. 처리 중이거나(언제 낸 것이든) 오늘 냈고 받을 수 있으면, 더 새 행이 있어도 그 행이다.
  * 그런 것이 없으면 새 행부터 본다. 누가 낸 것인지 모르는 행은 연도 같은 내용을 알 수 없지만 같은 신청일 수 있다.
  * - 처리 중: 언제 낸 것이든 그 행이다. 하나가 끝나기 전에 또 신청하지 않는다.
- * - 거절: 오늘 낸 것이고 그 뒤에 처리된 같은 신청이 없으면 그 행이다. 다음 날부터는 다시 신청할 수 있다.
+ * - 거절: 오늘 낸 것이고 그 뒤에 처리된 같은 신청이 없으면 그 행이다. 다음 날부터는 다시 신청할 수 있다. 연도나 기간을 고르는 증명서면 보지 않는다.
  * - 받을 수 있음: 사장님이 오늘 이 증명서를 앱에 맡긴 뒤에 생긴 신청이면 그 행이다. 이 PC가 낸 신청일 수도 있으면 가려내지 못한 것이다(unseen).
- * 이 PC가 다른 내용으로 낸 신청은 보지 않는다.
+ * 이 PC가 다른 내용으로 낸 신청과 원본을 열어 보니 다른 내용이던 신청은 보지 않는다. 누가 냈는지 모르는 행은 원본을 받아 내용을 본 뒤에만 건넨다(cert-paper).
  * 이 PC가 오늘 낸 같은 신청이 목록에 보이지 않으면 신청하지 않는다(unseen). 접수번호를 모르는 신청만, 그것일 수 있는 행이 하나도 없을 때 접수되지 않은 것으로 본다.
  */
 export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Standing<O> {
@@ -94,7 +98,7 @@ export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Sta
     const { day, at } = received(r);
     return i.onlyCheck || (at === null ? day === kstDay(i.now) : isToday(at, i.now));
   };
-  const mine = i.rows.find((r) => by.get(r.ref)?.same && (r.state === 'processing' || (r.state === 'done' && recent(r))));
+  const mine = i.rows.find((r) => by.get(r.ref)?.same && !i.others.has(r.ref) && (r.state === 'processing' || (r.state === 'done' && recent(r))));
   if (mine) return { t: 'found', row: mine, tied };
   const listed = new Set(i.rows.flatMap((r) => by.get(r.ref) ?? []));
   const missing = i.own.filter((o) => o.same && !listed.has(o) && isToday(o.sentAt, i.now));
@@ -103,7 +107,7 @@ export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Sta
   let unsure = false;
   for (const row of i.rows) {
     const own = by.get(row.ref);
-    if (own ? !own.same : !row.named) continue;
+    if ((own ? !own.same : !row.named || (i.byYear && row.state === 'refused')) || i.others.has(row.ref)) continue;
     const asked = !own && row.state === 'done' && notBefore(row, i.askedAt);
     const mixed = asked && (missing.some((o) => o.ref) || lost.some((o) => mayBe(row, o)));
     if (row.state === 'processing' || (!settled && recent(row) && !mixed && (row.state === 'refused' || asked))) return { t: 'found', row, tied };
