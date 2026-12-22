@@ -38,6 +38,7 @@ export interface AgentRuns {
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
+  vatDefault?(): Vat;
   sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
@@ -300,6 +301,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
         },
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
+        vatDefault: () => w.runs.vatDefault?.() ?? 'separate',
       } : {}),
       ...(w.runs.createCertDraft ? {
         cert: (doc: string, purpose: string | null, said: string) => {
