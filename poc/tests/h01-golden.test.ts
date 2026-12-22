@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps } from '@sax/engine';
+import { BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type PortalConfig, type RunEvent, type RunServiceDeps } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
@@ -66,6 +66,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
   const log = new FileEventLog(null, 'engine');
   const sides: Record<Engine, Side> = { h01: new Side('h01'), ir: new Side('ir') };
   let n = 0;
+  let portal: PortalConfig;
 
   const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
     new Promise((resolve, reject) => {
@@ -93,7 +94,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     const ledgerKey = new Uint8Array(randomBytes(32));
     s.svc = (over = {}) => {
       const r = new RunService({
-      db: s.db, data: s.data, ledgerKey, portal: fixturePortal(fx.origin), log,
+      db: s.db, data: s.data, ledgerKey, portal, log,
       page: async () => (page && !page.isClosed() ? page : (page = (await connectRunBrowser(h.client)).page)),
       postGate: (m) => s.gateMsgs.push(m),
       ...(ir ? { engine: 'ir' as const, irSource: () => (s.sourced++, { ok: true as const, ir }) } : { engine: 'h01' as const }),
@@ -115,7 +116,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     fx = await startH01Fixture({ registry: { [A.bizNo]: A.name, [C.bizNo]: C.name }, supplier: SUPPLIER });
     h = await startHarness();
     const { pkg } = loadH01Fixture(fx.origin);
-    const p = fixturePortal(fx.origin);
+    portal = fixturePortal(fx.origin);
     const pdf: PdfPort = {
       print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
       original: async () => ({ ok: false, reason: 'unused' }),
@@ -126,7 +127,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     };
     const ir: IrPackage = {
       pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), pdf,
-      verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs },
+      verifyTiming: portal.verify,
       judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
     };
     await setup(sides.h01, undefined);
@@ -155,6 +156,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     extra?: Record<string, unknown>;
     noGate?: boolean;
     deps?: Partial<RunServiceDeps>;
+    verifyMaxMs?: number;
     knob?: { set: () => void; reset: () => void };
   }
 
@@ -163,6 +165,8 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     const posts = fx.posts();
     fx.issued.splice(0, fx.issued.length, ...s.issued);
     const runs = o.deps ? s.svc(o.deps) : s.runs;
+    const { maxMs } = portal.verify;
+    portal.verify.maxMs = o.verifyMaxMs ?? maxMs;
     o.knob?.set();
     live.set(runId, { s, runs });
     runs.start({ runId, counterpartyId: s.cp[cp], supply, tax: Math.floor(supply / 10), itemName: '경영 컨설팅', ...o.extra });
@@ -182,6 +186,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     } finally {
       s.issued = [...fx.issued];
       o.knob?.reset();
+      portal.verify.maxMs = maxMs;
     }
     live.delete(runId);
     const ins = runs.inspect(runId);
@@ -250,7 +255,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
   });
 
   it('발급 요청을 보냈는데 목록에 안 보이면 in_doubt(verify.unknown)', async () => {
-    const o = await both('C', 800_000, approve, { knob: { set: () => (fx.knobs.dropIssue = true), reset: () => (fx.knobs.dropIssue = false) } });
+    const o = await both('C', 800_000, approve, { verifyMaxMs: 3_000, knob: { set: () => (fx.knobs.dropIssue = true), reset: () => (fx.knobs.dropIssue = false) } });
     same(o);
     assert.deepEqual([o.ir.status, o.ir.code, o.ir.ledger, o.ir.posts], ['in_doubt', 'verify.unknown', 'in_doubt', 1]);
   });
@@ -292,9 +297,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
   });
 
   it('늦은 반영(최소 경과 뒤)은 committed', async () => {
-    const portal = fixturePortal(fx.origin);
     const o = await both('C', 150_000, approve, {
-      deps: { portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } } },
       knob: { set: () => (fx.knobs.reflectDelayMs = 1_500), reset: () => (fx.knobs.reflectDelayMs = 0) },
     });
     same(o);
@@ -456,7 +459,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
 
   describe('[IR 발급 잠금] 승인 뒤 잠금을 잃고 사람에게 맡긴 사이', () => {
     const byHand = '20261101-41000012-77000001';
-    const handed = async (supply: number, issued: boolean, then: (runs: RunService, runId: string, issue: () => void) => unknown, issuedSupply = supply) => {
+    const handed = async (supply: number, issued: boolean, then: (runs: RunService, runId: string, issue: () => void) => unknown, issuedSupply = supply, verifyMaxMs?: number) => {
       const s = sides.ir;
       const lock = fakeLock({ renew: [{ ok: false, code: 'issue.lock_lost' }] });
       let run = '';
@@ -467,7 +470,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
         const issue = () => fx.issued.push({ approvalNo: `${byHand.slice(0, -6)}${supply}`, supplierBizNo: SUPPLIER.bizNo, counterpartBizNo: C.bizNo, counterpartName: C.name, counterpartEmail: C.email, itemName: '경영 컨설팅', supplyAmount: String(issuedSupply), taxAmount: String(issuedSupply / 10), issueDate: req!.fields.find((f) => f.fieldKey === 'issueDate')!.value });
         if (issued) issue();
         await then(runs, runId, issue);
-      }, { deps: { issueLock: lock.port }, knob: { set: () => {}, reset: () => (fx.knobs.status = null) } });
+      }, { verifyMaxMs, deps: { issueLock: lock.port }, knob: { set: () => {}, reset: () => (fx.knobs.status = null) } });
       const asked = s.gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === run).length;
       const rows = s.db.prepare('SELECT state, verify_ref, baseline_refs FROM irreversible_log WHERE run_id = ?').all(run) as Array<{ state: string; verify_ref: string | null; baseline_refs: string | null }>;
       const end = s.events.find((e) => e.runId === run && e.type === 'end') as Extract<RunEvent, { type: 'end' }>;
@@ -518,7 +521,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
       const r = await handed(941_000, true, (runs, id) => {
         fx.knobs.status = { path: '/invoice/list', code: 500 };
         return runs.stop(id);
-      });
+      }, 941_000, 3_000);
       assert.deepEqual([r.end.status, r.rows.map((x) => x.state)], ['in_doubt', ['in_doubt']], JSON.stringify(r.o));
       assert.ok(r.rows[0]!.baseline_refs, '승인 때 본 발급목록을 함께 남긴다');
     });

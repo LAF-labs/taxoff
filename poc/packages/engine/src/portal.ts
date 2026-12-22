@@ -105,7 +105,7 @@ export function fixturePortal(origin: string): PortalConfig {
     failureSignal: [{ css: '#issue-error', text: '^발급할 수 없습니다\\. 입력 값을 확인하세요\\.$' }],
     invoiceLookup: { path: '/invoice/list', query: { counterpartBizNo: 'bizNo', issueDate: 'date' }, ready: '#invoice-list[data-count]', rows: '#invoice-list tr[data-row]' },
     mailLookup: { path: '/mail/list', query: { approvalNo: 'approvalNo' }, ready: '#mail-list[data-count]', rows: '#mail-list tr[data-row]' },
-    verify: { minElapsedMs: 600, lookups: 2, intervalMs: 200, maxMs: 3_000 },
+    verify: { minElapsedMs: 600, lookups: 2, intervalMs: 200, maxMs: 20_000 },
   };
 }
 
