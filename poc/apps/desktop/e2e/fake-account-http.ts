@@ -14,10 +14,14 @@ const R: Record<string, Route> = {
     return [200, { ...r, expiresInSec: 3600 }];
   },
   'POST /v1/auth/logout': async (c, _b, s) => (await c.logout(s), [204, null]),
+  'POST /v1/device-tokens': async (c, b) => [200, await c.deviceToken(String(b.deviceId), null as never, b.scopes as string[] | undefined)],
+  'POST /v1/issue-lock/acquire': async (c) => [200, await c.acquireIssueLock(null as never)],
+  'POST /v1/issue-lock/renew': async (c, b) => [200, await c.renewIssueLock(null as never, String(b.lockId))],
+  'POST /v1/issue-lock/release': async (c, b) => (await c.releaseIssueLock(null as never, String(b.lockId)), [204, null]),
   'POST /v1/devices/enroll': async (c, b, s) => (await c.enrollDesktop(s, b as never), [201, { state: 'active' }]),
 };
 
-export async function serveAccount(client: AccountClient): Promise<{ origin: string; hits: string[]; cookies: string[]; close(): void }> {
+export async function serveAccount(client: AccountClient): Promise<{ origin: string; hits: string[]; cookies: string[]; srv: http.Server; close(): void }> {
   const hits: string[] = [];
   const cookies: string[] = [];
   const srv = http.createServer((req, res) => {
@@ -47,5 +51,5 @@ export async function serveAccount(client: AccountClient): Promise<{ origin: str
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-  return { origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, hits, cookies, close: () => srv.close() };
+  return { origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, hits, cookies, srv, close: () => srv.close() };
 }

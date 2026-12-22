@@ -14,7 +14,7 @@ import { DEV_ONLY_RE, reachable } from '../scripts/packaged-files.mjs';
 
 const POC = path.join(import.meta.dirname, '..');
 const DESKTOP = path.join(POC, 'apps/desktop');
-const DOOR = /qa-door|openQaDoor|qa-shell|qa-protocol|door\.sock|SovereignAX-dev-qa|qa\.cert_start|qa-gateway|e2e-dist/;
+const DOOR = /qa-door|openQaDoor|qa-shell|qa-protocol|door\.sock|SovereignAX-dev-qa|qa\.cert_start|qa-gateway|crash-(shell|child|clock)|CRASH_(ROOT|PORT|HOMETAX)|e2e-dist/;
 
 describe('설치본에는 시험용 문(ADR-101)이 없다', () => {
   const entry = (JSON.parse(fs.readFileSync(path.join(DESKTOP, 'build/app-identity.json'), 'utf8')) as { entry: string }).entry;
@@ -42,7 +42,7 @@ describe('설치본에는 시험용 문(ADR-101)이 없다', () => {
 });
 
 describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'win32' }, () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-qa-door-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-qa-door-'));
   const socket = path.join(root, 'qa', 'door.sock');
   const log = new FileEventLog(null, 'qa');
   const view = { locked: false, signedIn: true, onboarded: true };
