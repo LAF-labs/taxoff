@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AmendRepo, type Db } from '@sax/db';
-import { realDryRun, AMEND_ORIGINAL, type Outcome, type Scenario } from './h01-real-dryrun.ts';
+import { realDryRun, AMEND_ORIGINAL, dropButton, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
@@ -68,7 +68,7 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
   });
 
   describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 취소했을 수 있다(ADR-042 결정 8)', () => {
-    const noPreview: Scenario['patchIssue'] = (files) => void (files.selectors.entries['hometax.invoice.form.previewButton']!.candidates = [{ kind: 'css', value: '#noPreviewButton' }]);
+    const noPreview: Scenario['patchIssue'] = (files) => dropButton(files, 'hometax.invoice.form.previewButton');
     const read = (db: Db) => ({
       ledger: db.prepare('SELECT state, reason, verify_ref AS ref FROM irreversible_log').all(),
       amend: db.prepare('SELECT state, approval_no AS ref FROM invoice_amends').all(),
@@ -77,7 +77,7 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
       let etan = '';
       let last: ReturnType<typeof read> | null = null;
       const o = await realDryRun({
-        loggedIn: true, patchIssue: noPreview, maxMs: 180_000, verifyMaxMs: 15_000, amend: { what: 'deal_cancelled' }, ...more,
+        loggedIn: true, patchIssue: noPreview, maxMs: 90_000, verifyMaxMs: 15_000, amend: { what: 'deal_cancelled' }, ...more,
         onTurn: ({ fx, runs, n }) => {
           if (byHand && n === 1) {
             etan = `${kstToday().replaceAll('-', '')}-10000077-00000077`;
@@ -108,7 +108,7 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
       const seen: unknown[] = [];
       let done = false;
       await realDryRun({
-        loggedIn: true, patchIssue: noPreview, amend: { what: 'deal_cancelled' }, maxMs: 300_000, verifyMaxMs: 5_000,
+        loggedIn: true, patchIssue: noPreview, amend: { what: 'deal_cancelled' }, maxMs: 90_000, verifyMaxMs: 5_000,
         onTurn: ({ fx, runs, db, restart }) => {
           if (done) return;
           done = true;

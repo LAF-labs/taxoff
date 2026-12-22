@@ -1,4 +1,4 @@
-import type { Page, Response } from 'playwright-core';
+import type { Page, Request, Response } from 'playwright-core';
 import { GuardedActuator, type ActionPolicy, type ActuatorEvents } from '../core/actuator.ts';
 import { Interpreter } from '../core/interp.ts';
 import { navigationUrlProblem, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
@@ -44,7 +44,10 @@ export function newestComplete(strings: Readonly<Record<string, string>>, countV
   return receivedAt.every((t, i) => RECEIVED_AT.test(t) && (i === 0 || t <= receivedAt[i - 1]!));
 }
 
-/** 결과가 다 왔는가: 건수 변수가 있으면 행 수와 같아야 하고, 없으면 'idle' 완결 규칙. 그 밖은 아니다(fail-closed). */
+/**
+ * 결과가 다 왔는가: 건수 변수가 있으면 행 수와 같아야 하고, 없으면 'idle' 완결 규칙. 그 밖은 아니다(fail-closed).
+ * 빈 표는 이것만으로 0건이 아니다. 조회 요청이 실패해도 표와 건수가 비어 보이므로, 부르는 쪽이 요청이 모두 답을 받았는지 함께 본다.
+ */
 export function lookupComplete(steps: readonly Step[], strings: Readonly<Record<string, string>>, countVar: string | undefined, rows: number): boolean {
   if (countVar !== undefined) {
     const count = countOf(countVar);
@@ -122,31 +125,50 @@ export class IrLookupPort implements LookupPort {
 
     const timeout = this.i.timeoutMs ?? 10_000;
     const ctx = this.i.page.context();
+    const portal = (u: string) => {
+      try {
+        return hostAllowed(new URL(u).hostname, domains);
+      } catch {
+        return false;
+      }
+    };
+    const frameOf = (r: Request | Response) => {
+      try {
+        return r.frame();
+      } catch {
+        return null;
+      }
+    };
+    /** 조회를 누른 뒤 이 창이 포털에 보낸 요청과, 그 가운데 답을 받지 못한 것이 있는지. */
+    const asked = new Set<Request>();
+    let unanswered = false;
+    const onRequest = (r: Request) => {
+      if (r.method() === 'POST' && r.resourceType() !== 'document' && portal(r.url()) && frameOf(r)?.page() !== this.i.page) asked.add(r);
+    };
+    const onRequestFailed = (r: Request) => {
+      if (asked.has(r)) unanswered = true;
+    };
     const onResponse = (r: Response) => {
-      if (signal?.aborted) return;
-      let portal = false;
-      try {
-        portal = hostAllowed(new URL(r.url()).hostname, domains);
-      } catch {
-        // 주소가 아니면 포털 응답이 아니다
-      }
-      if (!portal) return;
-      let f: ReturnType<Response['frame']> | null;
-      try {
-        f = r.frame();
-      } catch {
-        f = null;
-      }
+      if (asked.has(r.request()) && !r.ok()) unanswered = true;
+      if (signal?.aborted || !portal(r.url())) return;
+      const f = frameOf(r);
       if (f?.page() === this.i.page) return;
       this.i.policy.observeStatus(r.status(), r.request().resourceType() === 'document' && (f === null || f.parentFrame() === null));
     };
+    const unwatch = () => {
+      ctx.off('request', onRequest);
+      ctx.off('requestfailed', onRequestFailed);
+      ctx.off('response', onResponse);
+    };
+    ctx.on('request', onRequest);
+    ctx.on('requestfailed', onRequestFailed);
     ctx.on('response', onResponse);
     let popup: Page;
     try {
       popup = await this.openAt(url, timeout, signal);
     } catch (e) {
       await this.release();
-      ctx.off('response', onResponse);
+      unwatch();
       return { ok: false, code: lookupPopupFailureCode(e, signal) };
     }
     const onNav = (f: ReturnType<Page['mainFrame']>) => {
@@ -173,7 +195,13 @@ export class IrLookupPort implements LookupPort {
       });
       const scope = newScope({ inputs: { ...req.match, window: req.window } });
       const env = stepEnv({ page: reader, act, clock: this.i.clock, dict: files.selectors, strings: files.strings, scope, domains, fixtureGrant: this.i.fixtureGrant ?? null, irreversible: new Set() });
-      const interp = new Interpreter(ir, LOOKUP_HANDLERS, env, { retries: { stepMax: 1, backoff: 'equal_jitter', baseMs: 500, capMs: 2_000 }, retryFloorMs: 0, maxStepExecutions: 200, ...(signal ? { stop: signal } : {}) });
+      const interp = new Interpreter(ir, LOOKUP_HANDLERS, env, { retries: { stepMax: 1, backoff: 'equal_jitter', baseMs: 500, capMs: 2_000 }, retryFloorMs: 0, maxStepExecutions: 200, ...(signal ? { stop: signal } : {}) }, {
+        event: (name, d) => {
+          if (name !== 'step.started' || d.type !== 'click') return;
+          asked.clear();
+          unanswered = false;
+        },
+      });
       const stop = await interp.run(ir.steps[1]!.id, first.id);
       const h1 = halted();
       if (h1) return h1;
@@ -270,7 +298,7 @@ export class IrLookupPort implements LookupPort {
         },
       );
       const tableFail = (code: string) => {
-        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length) });
+        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length), unanswered: String(unanswered) });
         return { ok: false as const, code };
       };
       const newest = files.strings[COMPLETE] === 'newest';
@@ -278,7 +306,7 @@ export class IrLookupPort implements LookupPort {
       const head = (table.header ?? []).map(norm);
       const receivedAt = head.indexOf(norm(files.strings[`${LOOKUP_COLUMN_PREFIX}${RECEIVED_AT_COLUMN}`] ?? ''));
       const complete = newest ? newestComplete(files.strings, count, table.body.map((r) => norm(r[receivedAt] ?? ''))) : lookupComplete(ir.steps, files.strings, count, table.body.length);
-      if (table.bad || !complete) return tableFail('lookup.incomplete');
+      if (table.bad || !complete || (!table.body.length && unanswered)) return tableFail('lookup.incomplete');
       if ((labelled || byId) && table.body.length === 0) return halted() ?? { ok: true, rows: [] };
       const col = new Map<string, number>();
       for (const [k, v] of Object.entries(files.strings)) {
@@ -295,7 +323,7 @@ export class IrLookupPort implements LookupPort {
       return halted() ?? { ok: false, code: 'lookup.failed' };
     } finally {
       popup.off('framenavigated', onNav);
-      ctx.off('response', onResponse);
+      unwatch();
       await reader.release().catch(() => {});
       if (!signal?.aborted && (req.purpose === 'verify' || req.purpose === 'prior')) this.kept = popup;
       else await this.closePopup(popup);

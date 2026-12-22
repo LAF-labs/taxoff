@@ -42,7 +42,7 @@ export interface FakeKnobs extends FakeReportKnobs {
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
-  /** 발급목록 조회가 답하지 않는다. */
+  /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
   listDown: boolean;
   mail: 'done' | 'sending';
   syncConfirmAlert: boolean;
@@ -1055,7 +1055,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
-        if (knobs.listDown) return HANG;
+        if (knobs.listDown) return DOWN;
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
         const now = Date.now();
@@ -1083,6 +1083,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     }
   };
   const HANG = Symbol('hang');
+  const DOWN = Symbol('down');
 
   teetOrigin = await listen(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -1108,6 +1109,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         hung.add(res);
         return;
       }
+      if (out === DOWN) return send(res, 500, 'text/plain', 'error', { 'access-control-allow-origin': '*' });
       return json(res, out);
     }
     send(res, 404, 'text/plain', 'not found', { 'access-control-allow-origin': '*' });

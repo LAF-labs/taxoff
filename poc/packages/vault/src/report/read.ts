@@ -38,7 +38,7 @@ const isNoData = (text: string) => NO_DATA.has(text.replace(/\s+/g, ' ').trim())
 const HOOK = `function hook() {
   const w = window;
   if (w.__saxReport) return w.__saxReport;
-  const st = { alerts: [], done: {}, pending: 0, last: 0 };
+  const st = { alerts: [], done: {}, bad: {}, pending: 0, last: 0 };
   Object.defineProperty(w, '__saxReport', { value: st, enumerable: false });
   w.alert = (m) => { st.alerts.push(String(m === undefined ? '' : m).slice(0, 200)); };
   w.confirm = (m) => { st.alerts.push(String(m === undefined ? '' : m).slice(0, 200)); return false; };
@@ -47,7 +47,7 @@ const HOOK = `function hook() {
   X.send = function () {
     const m = /[?&]actionId=([A-Za-z0-9]{1,40})/.exec(this.__saxUrl || '');
     st.pending++; st.last = Date.now();
-    this.addEventListener('loadend', () => { st.pending--; st.last = Date.now(); if (m) st.done[m[1]] = (st.done[m[1]] || 0) + 1; });
+    this.addEventListener('loadend', () => { st.pending--; st.last = Date.now(); if (!m) return; const n = this.status >= 200 && this.status < 300 ? st.done : st.bad; n[m[1]] = (n[m[1]] || 0) + 1; });
     return send.apply(this, arguments);
   };
   return st;
@@ -122,14 +122,14 @@ export const PERIOD_SET_SCRIPT = script(`hook();
   if (!put(s.from, p.from) || !put(s.to, p.to) || !pick(s.pageSize.id, (t, v) => v === s.pageSize.value)) return { ok: false, reason: 'period_not_set' };
   return { ok: true };`);
 
-/** 조회 직전: 안내를 비우고 지금까지 끝난 조회 요청 수를 돌려준다. */
-export const ARM_SCRIPT = script(`const st = hook(); st.alerts.length = 0; return { ok: true, n: st.done[a.action] || 0 };`);
+/** 조회 직전: 안내를 비우고 지금까지 끝난 조회 요청 수와 실패한 요청 수를 돌려준다. */
+export const ARM_SCRIPT = script(`const st = hook(); st.alerts.length = 0; return { ok: true, n: st.done[a.action] || 0, bad: st.bad[a.action] || 0 };`);
 
 /** 단추나 쪽 링크를 비동기로 누른다. */
 export const CLICK_SCRIPT = script(`hook(); const el = $(a.id); if (!el) return { ok: false, reason: 'button_missing' }; setTimeout(() => el.click(), 10); return { ok: true };`);
 
-/** 조회 요청이 끝난 수, 처리 중인지, 모인 안내. */
-export const DONE_SCRIPT = script(`const st = hook(); return { ok: true, n: st.done[a.action] || 0, busy: busy(), alerts: st.alerts.slice(0) };`);
+/** 조회 요청이 끝난 수와 실패한 수, 처리 중인지, 모인 안내. 실패한 조회의 빈 표를 0건으로 읽지 않는다. */
+export const DONE_SCRIPT = script(`const st = hook(); return { ok: true, n: st.done[a.action] || 0, bad: st.bad[a.action] || 0, busy: busy(), alerts: st.alerts.slice(0) };`);
 
 /**
  * 표 읽기. 표 API($p.getComponentById)의 getRowCount, getCellData로 읽는다(DOM은 보이는 줄만 그린다). last4 열은 여기서 끝 4자리만 남긴다.
@@ -401,16 +401,17 @@ export class ReportReader {
 
   /** 단추를 누르고 그 조회 요청이 하나 더 끝나고 처리 중 표시가 사라질 때까지 기다린다. */
   private async searchOnce(sid: string, screen: ReportScreenId, spec: ScreenSpec, button: string, turn = false): Promise<{ ok: true; noData: boolean } | { ok: false; reason: string }> {
-    const armed = await this.ev<{ ok: boolean; n: number }>(sid, ARM_SCRIPT, { action: spec.action });
+    const armed = await this.ev<{ ok: boolean; n: number; bad: number }>(sid, ARM_SCRIPT, { action: spec.action });
     if (!armed?.ok) return { ok: false, reason: 'screen_lost' };
     const c = await this.ev<{ ok: boolean; reason?: string }>(sid, CLICK_SCRIPT, { id: button });
     if (!c?.ok) return { ok: false, reason: c?.reason === 'button_missing' ? 'button_missing' : 'screen_lost' };
     let alerts: unknown[] = [];
-    const d = await this.until<{ ok: boolean; n: number; busy: boolean; alerts: unknown[] }>(sid, DONE_SCRIPT, { action: spec.action }, (v) => {
+    const d = await this.until<{ ok: boolean; n: number; bad: number; busy: boolean; alerts: unknown[] }>(sid, DONE_SCRIPT, { action: spec.action }, (v) => {
       alerts = v.alerts ?? [];
-      return (v.n > armed.n && !v.busy) || alerts.length > 0;
+      return (v.n > armed.n && !v.busy) || v.bad > armed.bad || alerts.length > 0;
     }, turn ? { pollMs: this.o.pollMs ?? TURN_POLL_MS } : {});
     if (this.blocking(alerts, screen, 'search')) return { ok: false, reason: 'portal_alert' };
+    if (d && d.bad > armed.bad) return { ok: false, reason: 'search_failed' };
     if (alerts.length) return { ok: true, noData: true };
     if (!d || d.n <= armed.n || d.busy) return { ok: false, reason: 'search_timeout' };
     if (!turn) await this.sleep(this.o.settleMs ?? REPORT_SETTLE_MS);

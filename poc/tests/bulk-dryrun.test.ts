@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BulkRepo } from '@sax/db';
 import type { BulkStartRow } from '@sax/engine';
-import { realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
+import { dropButton, realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday } from './hometax-fake.ts';
 
 /** 검사 숫자가 맞는 가짜 사업자번호(앞 9자리 + 검사 숫자). */
@@ -66,8 +66,8 @@ describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(A
       let etan = '';
       let last: unknown = null;
       const o = await realDryRun({
-        loggedIn: true, bulk: { rows: rows(2) }, verifyMaxMs: 15_000, maxMs: 180_000,
-        patchIssue: (files) => void (files.selectors.entries['hometax.bulk.convert']!.candidates = [{ kind: 'css', value: '#noConvertButton' }]), ...more,
+        loggedIn: true, bulk: { rows: rows(2) }, verifyMaxMs: 15_000, maxMs: 90_000,
+        patchIssue: (files) => dropButton(files, 'hometax.bulk.convert'), ...more,
         onTurn: ({ fx, runs, n }) => {
           if (byHand && n === 1) {
             for (const [k, r] of rows(2).entries()) {

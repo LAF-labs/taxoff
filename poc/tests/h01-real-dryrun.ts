@@ -57,6 +57,12 @@ export function loadReal(origin: string, teetHost: string, patchIssue?: (files: 
   return { pkg: r.pkg, lookups };
 }
 
+/** 패키지에서 단추 하나를 못 찾게 해 사람에게 창을 맡기게 한다. 기다리지 않고 바로 못 찾는다. */
+export function dropButton(files: PackageFiles, target: string): void {
+  files.selectors.entries[target]!.candidates = [{ kind: 'css', value: '#dropped' }];
+  for (const s of files.playbook.steps) if (s.type === 'click' && s.target === target) Object.assign(s, { timeoutMs: 500 });
+}
+
 const PDF: PdfPort = {
   print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
   original: async () => ({ ok: false, reason: 'unused' }),
