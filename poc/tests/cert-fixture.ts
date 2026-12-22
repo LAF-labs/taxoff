@@ -9,7 +9,7 @@ export const CERT_MENU = {
   '4315011700': 'H-32',
 } as const;
 type Doc = (typeof CERT_MENU)[keyof typeof CERT_MENU];
-const LOOKUP_MENU = '4315050000';
+export const LOOKUP_MENU = '4315050000';
 
 export const CERT_DOC_NAME: Readonly<Record<Doc, string>> = {
   'H-03': '사업자등록증명',
@@ -47,6 +47,8 @@ export interface CertKnobs {
   personal: boolean;
   failIssue: boolean;
   lookupDown: boolean;
+  /** 다음 신청을 받는 순간부터 처리결과 조회가 안 된다(lookupDown). */
+  lookupDownOnApply: boolean;
   listSpaced: boolean;
   /** 접수를 받되 처리(발급)불가로 둔다. */
   refuse: boolean;
@@ -64,6 +66,8 @@ export interface CertFixture {
   records: CertRecord[];
   /** 처리결과 조회 화면을 연 횟수. */
   lists: () => number;
+  /** 마지막 신청을 받은 뒤 처리결과 조회 화면을 연 횟수. */
+  listsAfterApply: () => number;
   /** 원본 PDF 요청(ClipAndMarkAny.jsp ClipID=R08) 기록. */
   originals: Array<{ receiptNo: string; uid: string; endNum: number }>;
   posts: () => number;
@@ -237,8 +241,9 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
   const originals: CertFixture['originals'] = [];
   let posts = 0;
   let lists = 0;
+  let listsAtApply = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, refuse: false, hold: false, moveResult: false, clockMs: 0, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, lookupDownOnApply: false, listSpaced: false, refuse: false, hold: false, moveResult: false, clockMs: 0, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     res.setHeader('date', new Date(Date.now() + knobs.clockMs).toUTCString());
@@ -297,6 +302,8 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
         const doc = f.get('doc') as Doc | null;
         if (!doc || !(doc in CERT_DOC_NAME)) return send(400, page('<p>잘못된 요청</p>'));
         if (knobs.failIssue) return send(200, page('<div id="errorDialog" role="alert">발급에 실패했습니다. 잠시 후 다시 신청해 주세요.</div>'));
+        listsAtApply = lists;
+        if (knobs.lookupDownOnApply) Object.assign(knobs, { lookupDown: true, lookupDownOnApply: false });
         const receiptNo = `2026-${String(++seq).padStart(6, '0')}`;
         records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, receivedAt: kstStamp(Date.now() + knobs.clockMs), values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0, ...(knobs.refuse ? { refused: true } : {}), ...(knobs.hold ? { processing: true } : {}) });
         if (doc === 'H-04') return send(200, page(`<section aria-label="민원신청 결과"><p>신청이 접수되었습니다.</p><button type="button" onclick="location.href='/cert/doc'">출력</button></section>`));
@@ -314,6 +321,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     originals,
     posts: () => posts,
     lists: () => lists,
+    listsAfterApply: () => lists - listsAtApply,
     knobs,
     close: () => new Promise<void>((r) => {
       server.close(() => r());

@@ -79,10 +79,12 @@ function tie<O extends OwnApplication>(rows: readonly PriorRow[], own: readonly 
 
 /**
  * 새로 신청하기 전에 포털 신청 목록에서 앞서 낸 같은 신청을 찾는다(ADR-104). 시각은 모두 포털 시각으로 잰다.
+ * 이 PC가 같은 내용으로 낸 신청이 먼저다. 처리 중이거나(언제 낸 것이든) 오늘 냈고 받을 수 있으면, 더 새 행이 있어도 그 행이다.
+ * 그런 것이 없으면 새 행부터 본다. 누가 낸 것인지 모르는 행은 연도 같은 내용을 알 수 없지만 같은 신청일 수 있다.
  * - 처리 중: 언제 낸 것이든 그 행이다. 하나가 끝나기 전에 또 신청하지 않는다.
  * - 거절: 오늘 낸 것이고 그 뒤에 처리된 같은 신청이 없으면 그 행이다. 다음 날부터는 다시 신청할 수 있다.
- * - 받을 수 있음: 이 PC가 오늘 같은 내용으로 냈거나, 사장님이 오늘 이 증명서를 앱에 맡긴 뒤에 생긴 신청이면 그 행이다.
- * 이 PC가 다른 내용으로 낸 신청은 보지 않는다. 누가 낸 것인지 모르는 행은 같은 신청일 수 있으므로 처리 중과 거절에서는 본다.
+ * - 받을 수 있음: 사장님이 오늘 이 증명서를 앱에 맡긴 뒤에 생긴 신청이면 그 행이다. 이 PC가 낸 신청일 수도 있으면 가려내지 못한 것이다(unseen).
+ * 이 PC가 다른 내용으로 낸 신청은 보지 않는다.
  * 이 PC가 오늘 낸 같은 신청이 목록에 보이지 않으면 신청하지 않는다(unseen). 접수번호를 모르는 신청만, 그것일 수 있는 행이 하나도 없을 때 접수되지 않은 것으로 본다.
  */
 export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Standing<O> {
@@ -92,27 +94,29 @@ export function certStanding<O extends OwnApplication>(i: StandingInput<O>): Sta
     const { day, at } = received(r);
     return i.onlyCheck || (at === null ? day === kstDay(i.now) : isToday(at, i.now));
   };
-  const lost = i.own.filter((o) => !o.ref && !tied.some((t) => t.own === o));
+  const mine = i.rows.find((r) => by.get(r.ref)?.same && (r.state === 'processing' || (r.state === 'done' && recent(r))));
+  if (mine) return { t: 'found', row: mine, tied };
+  const listed = new Set(i.rows.flatMap((r) => by.get(r.ref) ?? []));
+  const missing = i.own.filter((o) => o.same && !listed.has(o) && isToday(o.sentAt, i.now));
+  const lost = i.own.filter((o) => !o.ref && !listed.has(o));
   let settled = false;
   let unsure = false;
   for (const row of i.rows) {
     const own = by.get(row.ref);
     if (own ? !own.same : !row.named) continue;
     const asked = !own && row.state === 'done' && notBefore(row, i.askedAt);
-    const mixed = asked && lost.some((o) => mayBe(row, o));
-    if (row.state === 'processing' || (!settled && recent(row) && !mixed && (row.state === 'refused' || (row.state === 'done' && own) || asked))) return { t: 'found', row, tied };
+    const mixed = asked && (missing.some((o) => o.ref) || lost.some((o) => mayBe(row, o)));
+    if (row.state === 'processing' || (!settled && recent(row) && !mixed && (row.state === 'refused' || asked))) return { t: 'found', row, tied };
     unsure ||= mixed;
     settled = true;
   }
   if (unsure) return { t: 'unseen', tied };
-  const listed = new Set(i.rows.flatMap((r) => by.get(r.ref) ?? []));
   const oldest = i.rows.at(-1);
   const absent = (o: O): boolean => {
     if (o.ref || i.now - o.sentAt < ABSENT_AFTER_MS) return false;
     if (i.more && !(oldest && !notBefore(oldest, o.sentAt))) return false;
     return !i.rows.some((r) => !by.has(r.ref) && mayBe(r, o));
   };
-  const missing = i.own.filter((o) => o.same && !listed.has(o) && isToday(o.sentAt, i.now));
   if (!missing.every(absent)) return { t: 'unseen', tied };
   return { t: 'none', tied, lost: missing };
 }

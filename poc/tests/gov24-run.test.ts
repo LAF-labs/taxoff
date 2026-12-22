@@ -62,7 +62,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let daysLater = 0;
   let listDelay = 0;
   let lists = 0;
-  let atGate = { lists: 0, tabs: 0 };
+  let listsAtGate = 0;
   const applied: Array<{ no: string; name: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
@@ -154,7 +154,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       postGate: (m: GatePortMessage) => {
         if (m.t !== 'gate.request') return;
         gates.push(m.req);
-        atGate = { lists, tabs: page.context().pages().length };
+        listsAtGate = lists;
       },
       trace: (runId, e) => traces.push(`${runId} ${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`),
       certSource: (id) => ({ ok: true, ir: pkgs.get(id)! }),
@@ -269,16 +269,14 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     noResult = false;
   });
 
-  it('G-03: 승인 카드를 띄우고 오래 지난 뒤 승인하면 목록을 다시 읽고, 그 사이 생긴 신청이 있으면 다시 신청하지 않는다', async (t) => {
+  it('G-03: 승인하면 신청하기 직전에 목록을 다시 읽고, 승인 카드가 떠 있는 동안 생긴 신청이 있으면 다시 신청하지 않는다', async () => {
     daysLater = 6;
     applied.splice(3);
     const before = applied.length;
     const runId = start('gov24.localtax.cert');
     const req = await next(() => gates.find((g) => g.runId === runId));
-    await next(() => (lists > atGate.lists && page.context().pages().length === atGate.tabs ? true : undefined));
+    await next(() => (lists > listsAtGate ? true : undefined));
     applied.unshift({ no: '2026-9997 [2026.12.22 15:20]', name: '지방세 납세증명서 발급' });
-    const now = Date.now.bind(Date);
-    t.mock.method(Date, 'now', () => now() + 90_000);
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     const end = await next(() => events.find((e) => e.runId === runId && (e.type === 'end' || e.type === 'handoff')));
     assert.deepEqual([end.type, (end as { status?: string }).status, applied.length - before], ['end', 'success', 1], JSON.stringify([end, runs.inspect(runId)]));

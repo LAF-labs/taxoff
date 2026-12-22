@@ -669,10 +669,8 @@ export class IrRun {
     const byInput = () => (kind === 'cert' && !scope.readback.has('certDoc') ? { match: { certDoc: '$inputs.certDoc' } } : {});
     const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
     const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
-    let listReadAt = 0;
     let unknownRow = false;
     const claimListed = (): ActResult => {
-      listReadAt = clock.now();
       const added = book.listedSince(soleVerify!.id);
       if (!added.length) return { ok: true };
       unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
@@ -785,7 +783,7 @@ export class IrRun {
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
-      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: async (): Promise<ActResult> => (clock.now() - listReadAt > settleMs ? readList(this.stopAbort.signal) : { ok: true }) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readList(this.stopAbort.signal) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {

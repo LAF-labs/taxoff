@@ -88,6 +88,18 @@ describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-104)', 
     assert.equal(look([row('2', at('13:21'), 'done'), ...rows], [own(at('13:20'), { same: false })], { asked: at('13:10') }), 'unseen', '어느 행이 다른 내용으로 낸 것인지 모름');
   });
 
+  it('이 PC가 같은 내용으로 낸 신청이 누가 냈는지 모르는 더 새 행보다 먼저다', () => {
+    const mine = [own(at('13:12'), { ref: '1' })];
+    const asked = { asked: at('13:10') };
+    for (const newer of ['done', 'spent', 'closed', 'refused', 'processing'] as const) {
+      assert.equal(look([row('2', at('13:20'), newer), row('1', at('13:12'), 'done')], mine, asked), 'found 1', newer);
+      assert.equal(look([row('2', at('13:20'), newer), row('1', at('13:12'), 'processing')], mine, asked), 'found 1', newer);
+    }
+    assert.equal(look([row('2', at('13:20'), 'done'), row('1', at('13:12'), 'spent')], mine, asked), 'found 2', '우리 것은 이미 받아 갔다');
+    assert.equal(look([row('2', at('13:20'), 'done'), row('1', at('13:12'), 'refused')], mine, asked), 'found 2', '거절된 뒤 사장님이 다시 냈다');
+    assert.equal(look([row('2', at('13:20'), 'done')], mine, asked), 'unseen', '접수된 우리 신청이 목록에 없으면 다른 행을 대신 받지 않는다');
+  });
+
   it('자정을 막 넘겨도 조금 전에 낸 신청은 오늘 것이다', () => {
     const late = at('23:58', '2026-12-22');
     const o = { now: at('00:03', '2026-12-23') };

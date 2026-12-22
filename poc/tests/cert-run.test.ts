@@ -14,7 +14,7 @@ import { ColumnCipher, FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
-import { CERT_DOC_NAME, kstStamp, startCertFixture, type CertFixture } from './cert-fixture.ts';
+import { CERT_DOC_NAME, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
 import { startHarness, testPolicy, type Harness } from './harness.ts';
 
@@ -47,7 +47,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   const log = new FileEventLog(null, 'engine');
   const events: RunEvent[] = [];
   const gateMsgs: GatePortMessage[] = [];
-  const atGate = new Map<string, { lists: number; tabs: number }>();
+  const listsAtGate = new Map<string, number>();
   const traces = new Map<string, string[]>();
   const ledgerKey = new Uint8Array(randomBytes(32));
   let n = 0;
@@ -69,7 +69,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       page: openPage,
       postGate: (m) => {
         gateMsgs.push(m);
-        if (m.t === 'gate.request') atGate.set(m.req.runId, { lists: fx.lists(), tabs: tabs() });
+        if (m.t === 'gate.request') listsAtGate.set(m.req.runId, fx.lists());
       },
       trace: (runId, e) => traces.set(runId, [...(traces.get(runId) ?? []), `${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`]),
       certSource: (id) => {
@@ -94,12 +94,6 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       tick();
     });
   const gateFor = (runId: string, nth = 0) => next(() => (gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === runId)[nth] as { req: GateRequest } | undefined)?.req, nth > 0 ? 60_000 : 30_000);
-  const listedGate = async (runId: string) => {
-    const req = await gateFor(runId);
-    const at = atGate.get(runId)!;
-    await next(() => (fx.lists() > at.lists && tabs() === at.tabs ? true : undefined));
-    return req;
-  };
   const endOf = (runId: string) => next(() => events.find((e) => e.runId === runId && e.type === 'end') as Extract<RunEvent, { type: 'end' }> | undefined, 60_000);
   const approval = (req: GateRequest): LocalApproval => ({
     v: 2, runId: req.runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1',
@@ -309,14 +303,14 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   };
   const now = () => ({ posts: fx.posts(), gates: gateMsgs.length });
   const patient = (maxMs: number) => svc({ portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs } } });
-  const tabs = () => page!.context().pages().length;
+  const listTabs = () => page!.context().pages().filter((p) => p !== page && p.url().includes(LOOKUP_MENU)).length;
 
   it('접수 뒤 처리결과 조회가 안 되면 in_doubt. 다음 같은 신청은 목록에서 앞 신청을 찾아 새로 신청하지 않고 원본을 받고, 앞 실행의 원장도 정리한다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '수금용' };
     const runId = start(runs, 'H-08', inputs);
     try {
-      const req = await listedGate(runId);
-      fx.knobs.lookupDown = true;
+      const req = await gateFor(runId);
+      fx.knobs.lookupDownOnApply = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       const end = await endOf(runId);
       fx.knobs.lookupDown = false;
@@ -351,6 +345,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       await diag(runs, runId);
       throw e;
     } finally {
+      fx.knobs.lookupDownOnApply = false;
       fx.knobs.lookupDown = false;
     }
   });
@@ -362,7 +357,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const runId = start(runs, 'H-08', inputs);
     try {
       const req = await gateFor(runId);
-      fx.knobs.lookupDown = true;
+      fx.knobs.lookupDownOnApply = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       assert.equal((await endOf(runId)).status, 'in_doubt');
       fx.knobs.lookupDown = false;
@@ -379,6 +374,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       await diag(runs, runId);
       throw e;
     } finally {
+      fx.knobs.lookupDownOnApply = false;
       fx.knobs.lookupDown = false;
       fx.knobs.clockMs = 0;
       fx.records.splice(0, fx.records.length, ...kept);
@@ -406,13 +402,35 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     }
   });
 
+  for (const [what, code, doc] of [['같은 서류', 'H-32', 'H-32'], ['다른 서류', 'H-03', 'H-08']] as const) {
+    it(`승인 카드가 떠 있는 동안 사장님이 직접 신청하고 승인하면 새로 신청하지 않는다(${what})`, async () => {
+      const runId = start(runs, code, { ...INPUTS[code], purpose: '신용카드발급용' });
+      const rec = { doc, docName: CERT_DOC_NAME[doc], receiptNo: `2026-90000${doc === code ? 3 : 4}`, receivedAt: '', values: {}, printed: 0 };
+      try {
+        const req = await gateFor(runId);
+        await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
+        fx.records.push(Object.assign(rec, { receivedAt: kstStamp() }));
+        const posts = fx.posts();
+        assert.deepEqual(runs.answer(approval(req)), { ok: true });
+        const end = await endOf(runId);
+        assert.equal(fx.posts(), posts, '신청 요청이 더 나가지 않는다');
+        assert.deepEqual([end.status, end.approvalNo, row(runId)!.state], doc === code ? ['success', rec.receiptNo, 'committed'] : ['in_doubt', undefined, 'in_doubt']);
+      } catch (e) {
+        await diag(runs, runId);
+        throw e;
+      } finally {
+        if (fx.records.includes(rec)) fx.records.splice(fx.records.indexOf(rec), 1);
+      }
+    });
+  }
+
   it('결과를 못 본 신청이 다 읽은 목록에 두 번 잇달아 없으면 원장을 not_committed로 정리하고 새로 신청한다. 목록을 못 읽으면 그대로 막는다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '여권또는비자신청용' };
     const runId = start(runs, 'H-08', inputs);
     const kept: typeof fx.records = [];
     try {
-      const req = await listedGate(runId);
-      fx.knobs.lookupDown = true;
+      const req = await gateFor(runId);
+      fx.knobs.lookupDownOnApply = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       assert.equal((await endOf(runId)).status, 'in_doubt');
       db.prepare('UPDATE irreversible_log SET armed_at = ? WHERE run_id = ?').run(new Date(Date.now() - 90_000).toISOString(), runId);
@@ -426,7 +444,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const lists = fx.lists();
       const again = start(runs, 'H-08', inputs);
       const card = await gateFor(again);
-      assert.equal(atGate.get(again)!.lists - lists, 2, '없는 것을 두 번 확인한다');
+      assert.equal(listsAtGate.get(again)! - lists, 2, '없는 것을 두 번 확인한다');
       assert.deepEqual(row(runId), { state: 'not_committed', reason: 'verify', verify_ref: null });
       assert.deepEqual(runs.answer(approval(card)), { ok: true });
       assert.equal((await endOf(again)).status, 'success');
@@ -435,6 +453,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       await diag(runs, runId);
       throw e;
     } finally {
+      fx.knobs.lookupDownOnApply = false;
       fx.knobs.lookupDown = false;
       fx.records.unshift(...kept.slice(0, -1));
     }
@@ -471,14 +490,13 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const runId = start(runs, 'H-09', inputs);
     let again = '';
     try {
-      const req = await listedGate(runId);
-      const lists = fx.lists();
+      const req = await gateFor(runId);
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       const end = await endOf(runId);
       const rec = fx.records.at(-1)!;
       assert.deepEqual([end.status, end.code, end.approvalNo, end.documentId], ['completed_with_issues', 'cert.not_issued', rec.receiptNo, undefined]);
       assert.equal(fx.posts(), posts + 1, '신청은 한 번');
-      assert.equal(fx.lists(), lists + 1, '목록은 한 번만 읽는다');
+      assert.equal(fx.listsAfterApply(), 1, '신청한 뒤에는 목록을 한 번만 읽는다');
       assert.equal(runs.inspect(runId).ledger, 'committed');
       assert.ok(!(traces.get(runId) ?? []).some((t) => t.startsWith('step.started:s31')), '처리결과 조회로 가지 않는다');
       fx.knobs.refuse = false;
@@ -523,14 +541,14 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     fx.knobs.hold = true;
     const runId = start(runs, 'H-08', { ...INPUTS['H-08'], purpose: '신용카드발급용' });
     let most = 0;
-    const watch = setInterval(() => (most = Math.max(most, tabs())), 20);
+    const watch = setInterval(() => (most = Math.max(most, listTabs())), 20);
     try {
-      const req = await listedGate(runId);
-      const [lists, base] = [fx.lists(), tabs()];
+      const req = await gateFor(runId);
+      const posts = fx.posts();
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
-      await next(() => (fx.lists() >= lists + 3 ? true : undefined));
-      assert.equal(tabs(), base + 1, '목록을 세 번 읽는 동안 탭 하나');
-      assert.equal(most, base + 1);
+      await next(() => (fx.posts() > posts && fx.listsAfterApply() >= 3 ? true : undefined));
+      assert.equal(listTabs(), 1, '목록을 세 번 읽는 동안 탭 하나');
+      assert.equal(most, 1);
       clearInterval(watch);
       const rec = fx.records.at(-1)!;
       rec.processing = false;
@@ -553,17 +571,17 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     runs.startCert({ runId, playbookId: ID('H-08'), inputs });
     let last = runId;
     try {
-      const req = await listedGate(runId);
-      const [lists, base] = [fx.lists(), tabs()];
+      const req = await gateFor(runId);
+      const posts = fx.posts();
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
-      await next(() => (fx.lists() >= lists + 2 ? true : undefined));
+      await next(() => (fx.posts() > posts && fx.listsAfterApply() >= 2 ? true : undefined));
       const t0 = Date.now();
       assert.deepEqual(runs.stop(runId), { stopped: true });
       assert.deepEqual(runs.stop(runId), { stopped: true }, '두 번 눌러도 된다');
       const end = await endOf(runId);
       assert.ok(Date.now() - t0 < 3_000, `${Date.now() - t0}ms`);
       assert.deepEqual([end.status, end.code, end.documentId], ['stopped', 'run.stopped_after_apply', undefined]);
-      assert.equal(tabs(), base);
+      assert.equal(listTabs(), 0);
       const rec = fx.records.at(-1)!;
       assert.deepEqual(row(runId), { state: 'committed', reason: null, verify_ref: rec.receiptNo });
 
