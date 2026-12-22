@@ -186,7 +186,7 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 ```
 
 - [`check-vercel-output.ts`](check-vercel-output.ts)는 `.vercel/output/functions/api/*.func`를 저장소 밖으로 복사하고 `.vc-config.json`의 `filePathMap` 링크를 배포 때처럼 되살린다.
-- 그 복사본에서 다섯 함수를 띄워 요청을 보낸다. 네 서비스 조립까지 거친다. 기대: 계정 코드 200, 인증 없는 경로 401, 내부 경로 404, cron 200, 레지스트리: 구성 없음 503 → 시험 구성(공개 시험 trust·메모리 저장소)으로 로그 헤드 200·재서명 cron 200.
+- 그 복사본에서 여섯 함수를 띄워 요청을 보낸다. 네 서비스 조립까지 거친다. 기대: 계정 코드 200, 인증 없는 경로 401, 내부 경로 404, cron 200, 레지스트리: 구성 없음 503 → 시험 구성(공개 시험 trust·메모리 저장소)으로 로그 헤드 200·재서명 cron 200.
 - env는 시험용 무작위 값과 sqlite 파일이다. 메일·결제·모델·NTS·푸시는 mock이라 외부 송신이 없다.
 - **비밀번호 경로 없음(ADR-061)**: `sax` 점검이 `POST /v1/auth/password`가 404인지 본다. 다섯 묶음 모두 `.node` 네이티브 애드온이 없어야 한다(`네이티브 없음`).
 - **레지스트리 묶음의 better-sqlite3**: 레지스트리는 `@sax/engine/core`를 쓰고, 엔진 코어가 `@sax/db`(데스크톱 원장, better-sqlite3-multiple-ciphers)를 값으로 가져온다. 그래서 그 패키지 JS가 묶음에 따라온다. 애드온은 `Database` 생성자에서만 읽고 레지스트리는 열지 않으므로, 플랫폼별 prebuild(16개, 약 20MB)는 `vercel.json`의 레지스트리 두 함수 `excludeFiles`로 뺀다. nft 무시 규칙은 `**`가 `.pnpm` 같은 점 폴더를 지나지 않아, 경로에 `.pnpm`을 직접 쓴다.

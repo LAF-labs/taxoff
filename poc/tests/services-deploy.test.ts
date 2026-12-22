@@ -294,11 +294,12 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
 
   it('Vercel api/*.js는 빌드된 dist의 진입점을 기본 내보내기로 둔다(공개·내부·정리 + 레지스트리·레지스트리 재서명)', () => {
     const dir = path.join(DEPLOY, 'vercel', 'api');
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['cron.js', 'internal.js', 'registry-cron.js', 'registry.js', 'sax.js']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['admin.js', 'cron.js', 'internal.js', 'registry-cron.js', 'registry.js', 'sax.js']);
     for (const [f, fn, pkg] of [
       ['sax', 'cloudFunction', 'cloud'],
       ['internal', 'internalFunction', 'cloud'],
       ['cron', 'cronFunction', 'cloud'],
+      ['admin', 'adminFunction', 'admin'],
       ['registry', 'registryFunction', 'registry'],
       ['registry-cron', 'registryCronFunction', 'registry'],
     ]) {
@@ -548,7 +549,7 @@ describe('Supabase 마이그레이션 내보내기', () => {
     await assert.rejects(accountDb.all('SELECT * FROM relay.mailboxes'), /permission denied/);
     await accountDb.close();
     const done = await admin.all<{ service: string; version: number }>('SELECT service, version FROM relay.schema_migrations ORDER BY service, version');
-    assert.deepEqual(done.map((r) => `${r.service}:${r.version}`), ['limits:1', 'limits:2', 'relay:1']);
+    assert.deepEqual(done.map((r) => `${r.service}:${r.version}`), ['limits:1', 'limits:2', 'relay:1', 'relay:2']);
     const regDb = as('registry');
     const log = await TransparencyLog.open({ db: regDb, signer: { keyId: 'timestamp-test', key: ed25519Private(randomBytes(32)) }, now: Date.now, migrate: false });
     assert.equal((await log.append({ kind: 'status', path: 'registry/status.json', sha256: '0'.repeat(64) })).index, 0);
