@@ -1,5 +1,6 @@
 import { AMOUNT_RE, detokenize, normalizeForRedaction, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
 import { certDocOf } from './cert-docs.ts';
+import { slotPattern } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
@@ -405,19 +406,64 @@ export function unreadAmount(red: Redactor, user: string, bare = true): boolean 
 export const ownAmountWord = (v: unknown, said: readonly string[]): boolean =>
   typeof v === 'string' && v.trim() !== '' && !/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()));
 
-/** 사장님이 금액을 말했는데 모델이 그것으로 셈한 값을 넣었는가("지난번 금액에 5만원 더해서" → "650000", "{r1.last.total}+[AMT_1]"). 셈한 금액은 받지 않고 얼마인지 묻는다. 말한 금액이 없으면 지어낸 값이라 오류다 */
-export const workedOutAmount = (v: unknown, user: string): boolean =>
-  /\[AMT_\d+\]/.test(user) && /\d/.test(String(v ?? '')) && !/^\s*(?:\[[A-Z]+_\d+\]|\{[^{}]*\})\s*$/.test(String(v));
+/** 사장님이 금액을 말했는데 모델이 그것으로 셈한 값("650000", "{r1.last.total+50000}")이나 말한 적 없는 토큰을 넣었는가. 셈한 금액은 받지 않고 얼마인지 묻는다. seen은 모델이 본 글이다. 말한 금액이 없으면 지어낸 값이라 오류다 */
+export function workedOutAmount(v: unknown, user: string, seen: string): boolean {
+  const t = String(v ?? '').trim();
+  if (!/\[AMT_\d+\]/.test(user) || !/\d/.test(t) || slotPattern.test(t)) return false;
+  return /^\[[A-Z]+_\d+\]$/.test(t) ? t.startsWith('[AMT_') && !seen.includes(t) : true;
+}
 
-const COUNTS = ['두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
-const COUNT = `\\d+|${COUNTS.join('|')}`;
-const GOODS_AFTER = new RegExp(`^ ?짜리 ?(?:(?!\\S*(?:계산서|영수증|증명서))[^\\s\\d[\\]]+ )?(${COUNT}) ?(?:개|박스|세트|병|통|포|롤|대|벌|켤레|자루|봉지)(?!씩|월)`, 'u');
-const INVOICE_COUNT = new RegExp(`(?:한|${COUNT}) ?(?:장|건)(?![가-힣]{2})|(?:${COUNT}) ?번(?![가-힣]{2})|계산서 ?(?:${COUNT}) ?개|따로|각각|나눠`, 'u');
-/** 이 금액 토큰이 물건 값이고 바로 뒤에 물건 수를 말했으면 그 수("5만원짜리 4개 계산서" → 4). 같은 계산서 네 장이 아니라 수량 4, 단가 5만원인 한 장이다. 장·건·번으로 세거나 계산서를 센 말("5만원짜리 4장", "5만원짜리 계산서 4개")이면 null */
-export function goodsCount(user: string, token: string): number | null {
-  const at = user.indexOf(token);
-  const n = at < 0 || INVOICE_COUNT.test(user) ? undefined : GOODS_AFTER.exec(user.slice(at + token.length))?.[1];
-  return n === undefined ? null : COUNTS.includes(n) ? COUNTS.indexOf(n) + 2 : Number(n);
+const ONES = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
+const TENS = ['열', '스물', '서른', '마흔', '쉰'];
+const COUNT = `\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}|[일이삼사오육칠팔구]?[십백천][일이삼사오육칠팔구십백]{0,5}`;
+const COUNTER = '개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|팩|캔|묶음|다스|권|부|매|판|줄|단|톤|평|마리|인분|명|시간|회|킬로|미터|kg|ea|box|set|m(?![a-z])|장|건|번';
+const COUNTED = `(?<![\\d.,가-힣A-Za-z])(${COUNT}) ?(${COUNTER})(?!씩|월|째|호)`;
+const PRICED = '^ ?짜리[가-힣]*';
+const COUNT_AFTER = new RegExp(`${PRICED}[ ,]*((?:[^\\s\\d[\\]]+ ){0,3}?)${COUNTED}`, 'iu');
+const COUNT_BEFORE = new RegExp(`${COUNTED}(?:[^\\s\\d[\\]]*[ ,]+)(?:[^\\s\\d[\\]]+[ ,]+){0,2}$`, 'iu');
+const INVOICE_COUNT = /계산서[를은]? ?(?!1 ?개|한 ?개)(?:\d+|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?개|따로|각각|나눠/u;
+const NOT_COUNT = /\d+ ?(?:월|일|년|시(?!간)|분기|차|호|층|번|주|%|프로)|\d+[/.-]\d[\d/.-]*|(?!x\d)[A-Za-z]+-?\d+|\d+[A-Za-z]+/gu;
+
+/** 물건 값과 수. count가 null이면 수를 말했는데 하나로 읽지 못한 것이고, invoices면 물건이 아니라 계산서를 센 말일 수 있다 */
+export interface PricedGoods {
+  count: number | null;
+  invoices: boolean;
+}
+
+function countOf(said: string): number | null {
+  const n = Number(said.replace(/,/g, ''));
+  if (Number.isInteger(n)) return n;
+  if (said === '스무') return 20;
+  const ten = TENS.findIndex((t) => said.startsWith(t));
+  const one = ONES.indexOf(ten < 0 ? said : said.slice(TENS[ten]!.length));
+  return ten >= 0 || one >= 0 ? (ten + 1) * 10 + one + 1 : parseKrw(said);
+}
+
+/**
+ * 이 금액 토큰이 "짜리"라고 한 물건 하나의 값이고 물건 수를 함께 말했으면 그 수("5만원짜리 의자 4개", "의자 4개 5만원짜리로" → 4). 수를 말하지 않았거나 하나면 null이다.
+ * 장·건·번으로 세거나 계산서를 센 말("5만원짜리 4장", "5만원짜리 계산서 4개")은 invoices다.
+ */
+export function pricedGoods(line: string, token: string): PricedGoods | null {
+  const at = line.lastIndexOf(token);
+  if (at < 0 || !new RegExp(PRICED, 'u').test(line.slice(at + token.length))) return null;
+  const several = new Set(line.match(/\[NAME_\d+\]/g)).size > 1;
+  const flat = (t: string) => t.replace(/\[(?:NAME|BIZNO)_\d+\][가-힣]*/g, ' ').replace(/ +/g, ' ');
+  const before = flat(several ? line.slice(Math.max(0, line.slice(0, at).lastIndexOf('[NAME_')), at) : line.slice(0, at)).replace(/(?<=\S)$/, ' ');
+  const rest = line.slice(at + token.length);
+  const next = several ? rest.indexOf('[NAME_') : -1;
+  const after = flat(next < 0 ? rest : rest.slice(0, next));
+  const own = `${before}${token}${after}`;
+  const hit = COUNT_AFTER.exec(after);
+  const [words, said, counter] = hit ? [hit[1]!, hit[2]!, hit[3]!] : ['', ...(COUNT_BEFORE.exec(before)?.slice(1) ?? [])];
+  const invoices = INVOICE_COUNT.test(own) || (counter !== undefined && /^[장건번]$/u.test(counter));
+  const priced = own.match(/\[AMT_\d+\] ?짜리/g)!.length;
+  if (said === undefined) {
+    const left = own.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
+    return /\d/.test(left) ? { count: null, invoices } : null;
+  }
+  if (priced > 1 || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
+  const count = countOf(said);
+  return count === 1 ? null : { count, invoices };
 }
 
 /** 이 말이 장부의 상호를 다른 말 없이 부르고 뒤에서 마다하지도 않는가. "한빛인쇄에", "한빛 인쇄에", "한빛 아닌데요"는 아니다 */

@@ -5,7 +5,7 @@ import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledg
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { choiceLabel, choicesNote } from './names.ts';
-import { chatInput, hearAnswer, issueIntent, ownAmountWord, parseKrw, PICKED, pickCounterparty, refused, registerChatRecords, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
+import { chatInput, hearAnswer, issueIntent, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
@@ -575,7 +575,8 @@ export class PhoneChat {
       }
     } catch (e) {
       st.drafts = drafts;
-      throw e;
+      if (!(e instanceof PhoneChatError && e.code === 'chat.bad_response') || turn.created.length || turn.amends.length || !/\[AMT_\d+\]/.test(user) || !amountRole([user], []).diff) throw e;
+      reply = { kind: 'ask', text: PHONE_ASK_TEXT.amount, show: [], ask: 'amount', filtered: null };
     }
     return this.finish(st, s, copy, now, text, turn, reply);
   }
@@ -798,7 +799,7 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
-    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || workedOutAmount(a.amount, turn.user);
+    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || workedOutAmount(a.amount, turn.user, turn.message) || this.goodsSaid(turn, a.amount);
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
       sales_summary: () => ({ tool: 'sales_summary', monthOffset: a.month_offset as number }),
@@ -854,6 +855,14 @@ export class PhoneChat {
     const token = role.token ?? amountToken(a.amount) ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
     const value = token ? parseKrw(s.red.map.valueOf(token) ?? '') : null;
     return { tool: 'invoice_amend', invoice: null, counterpartyId: p.counterpartyId, amount: value === null ? null : { value }, heard: amendAmountSaid(turn.said, token), vat: null, item: null, date: null };
+  }
+
+  /** 폰 카드에는 수량 칸이 없어, 물건 값에 수를 붙여 말하면 합계를 묻는다 */
+  private goodsSaid(turn: Turn, v: unknown): boolean {
+    const tok = amountToken(v);
+    const line = tok ? turn.said.findLast((x) => x.includes(tok)) : undefined;
+    const goods = line === undefined ? null : pricedGoods(line, tok!);
+    return !!goods && !goods.invoices;
   }
 
   private typedName(s: Session, turn: Turn, v: unknown): string | null {

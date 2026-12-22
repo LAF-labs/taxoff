@@ -19,7 +19,7 @@ function figure(raw: string, unit: string | undefined): number | null {
   const unitNext = unit !== undefined;
   if (/^\d+$/.test(raw)) return unitNext && raw.length > (unit in BIG ? 5 : 3) ? null : Number(raw);
   if (unitNext && (unit in BIG ? /\.\d{3,}$/ : /\.\d{2,}$/).test(raw)) return null;
-  if (/\.(?:\d{1,2}|\d{4,}),/.test(raw)) return null;
+  if (/\.\d+,/.test(raw)) return null;
   if (/^\d{1,3}(?:,\d{3})+$/.test(raw)) return Number(raw.replace(/,/g, ''));
   if (/^\d{1,3}(?:[.,]\d{3})+$/.test(raw)) return unitNext ? null : Number(raw.replace(/[.,]/g, ''));
   return unitNext && /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d+$/.test(raw) ? Number(raw.replace(/,/g, '')) : null;
@@ -52,7 +52,9 @@ function valueOf(whole: string): number | null {
     const big = BIG[x];
     if (small !== undefined) {
       const part: number = (num ?? 1) * small;
+      const next = atoms[i + 1];
       if (part === 0 || part >= below || (x === '십' && (num ?? 1) >= 10)) return null;
+      if (atoms[i - 1]?.includes('.') && next !== undefined && !(next in BIG)) return null;
       section += part;
       below = small;
       num = null;
@@ -92,7 +94,7 @@ const DAY = /(?<!\d)\d{1,4} ?(?:년|월|일(?!\d))|(?<![가-힣\d])[이삼]?십[
 const SHORT_DATE = /(?<![A-Za-z\d./,-])(?<![\d./,-] )(?:(?:\d{4}|\d{2}) ?([./-]) ?(?:0?[1-9]|1[0-2]) ?\1|(?:0?[1-9]|1[0-2])(?:[/-]|\. ?(?=\d{1,2} \d)|\. )) ?(?:0?[1-9]|[12]\d|3[01])\.?(?= )(?! ?(?:[만억조원]|[십백천]+원))/gu;
 /** 날짜나 범위에 붙어 어디부터 금액인지 알 수 없는 앞 수와, 단위 없이 말한 보증금("12/5300만원", "10~20만원", "300에 30만원") */
 const GLUED_BEFORE = /(?<![A-Za-z\d.,/:*#~-])(?<![\d.,/:*#~-] )(?:(?:\d{1,4} ?[/~+-] ?|\d{1,4}\. ?\d{1,2}\. ?)+|\d{1,4}에 )$/u;
-/** "12. 5300만원": 12월 5일에 300만인지 5,300만인지 */
+/** "12. 5300만원"(12월 5일에 300만인지 5,300만인지), "12. 5.3백만원"(12월 5일에 3백만인지 5.3백만인지) */
 const MONTH_BEFORE = /(?<![\p{L}\d.,])(?:0?[1-9]|1[0-2])\. ?$/u;
 const GLUED_MAX = 24;
 /** 금액과 함께 여덟 자리로 쓴 날짜("20261205 300만원") */
@@ -141,7 +143,7 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
   const whole = found.map((f) => {
     const sign = money.find((s) => touches(s, f) && CURRENCY.test(t.slice(s.start, s.end)));
     const before = text.slice(Math.max(0, f.start - GLUED_MAX), f.start);
-    const glued = (GLUED_BEFORE.exec(before) ?? (/^\d{4}/.test(t.slice(f.start, f.end)) ? MONTH_BEFORE.exec(before) : null))?.[0].length ?? 0;
+    const glued = (GLUED_BEFORE.exec(before) ?? (/^(?:\d{4}|\d{1,2}\.\d)/.test(t.slice(f.start, f.end)) ? MONTH_BEFORE.exec(before) : null))?.[0].length ?? 0;
     return { start: Math.min(f.start - glued, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? f.end), kind: 'AMT' as const };
   });
   const all = [...kept, ...whole].map((s) => ({ ...s })).sort((a, b) => a.start - b.start);
