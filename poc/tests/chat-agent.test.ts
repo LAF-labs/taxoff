@@ -810,7 +810,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
       }
       return { a, pc, ask: r?.reply.ask };
     };
-    for (const text of ['A상사 300만원 반품됐어 계산서 끊어줘', 'A상사 취소하고 290만원으로 다시 끊어줘', 'A상사 디자인 수정비 30만원 계산서 끊어줘']) {
+    for (const text of ['A상사 300만원 반품됐어 계산서 끊어줘', 'A상사 취소하고 290만원으로 다시 끊어줘', 'A상사 반품 배송비 30만원 계산서 끊어줘']) {
       const { a, pc, ask } = await asked(true, text);
       assert.deepEqual([ask, pc.drafts.length], ['cancel_or_new', 0], text);
       const before = responds().length;
@@ -830,6 +830,17 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     await say(b2, pc2, 'A상사 반품됐어');
     script(draft);
     assert.equal((await say(b2, pc2, '300만원 계산서 끊어줘')).reply.ask, 'cancel_or_new', '앞말에서 반품됐다고 했다');
+    const { a: a3, pc: pc3 } = await asked(true, 'A상사 300만원 반품됐어 계산서 끊어줘');
+    await say(a3, pc3, '취소하기', profileId, { approvalNo: '20261103-41000000-00000001' });
+    script(draft);
+    assert.deepEqual((await say(a3, pc3, '응')).calls.map((c) => c.tool), ['invoice_amend'], '취소하기로 한 금액으로 새 카드를 만들지 않는다');
+    const two = new FakePc();
+    two.oldInvoice = true;
+    const a4 = agent();
+    script((b) => toks(nowLine(b), 'AMT').flatMap((amount) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount, vat: null, item: '자문' })));
+    assert.equal((await say(a4, two, 'A상사 반품 처리비 30만원, 배송비 5만원 각각 계산서 끊어줘')).reply.ask, 'cancel_or_new');
+    script(() => reply({ kind: 'did', text: '띄웠어요.' }));
+    assert.deepEqual((await say(a4, two, '새로 발급하기', profileId, { approvalNo: null })).calls.map((c) => 'amount' in c && c.amount), [{ value: 300_000 }, { value: 50_000 }], '같이 시킨 둘 다 만든다');
     const other = await asked(true, 'A상사 300만원 반품됐어 계산서 끊어줘', 'B상사 50만원 계산서 끊어줘');
     assert.deepEqual([other.ask, other.pc.drafts.map((d) => d.cp)], [null, [cpId['B상사']]]);
   });

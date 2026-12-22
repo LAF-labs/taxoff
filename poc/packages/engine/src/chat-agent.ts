@@ -395,9 +395,9 @@ export interface DraftExtra {
   unitPrice?: DraftAmount;
 }
 
-/** 전에 끊은 계산서를 취소할 말일 수도 있다. 그 거래처에 살아 있는 계산서가 있으면 main이 카드 대신 물음을 돌려준다. 없으면 refuse(낼 수 없는 사업자)거나 새 카드다 */
+/** 전에 끊은 계산서를 취소할 말일 수도 있다. 그 거래처에 살아 있는 계산서(sameOnly면 말한 금액과 같은 것)가 있으면 main이 카드 대신 물음을 돌려준다. 없으면 refuse(낼 수 없는 사업자)거나 새 카드다 */
 interface MayCancel {
-  mayCancel?: { refuse: ToolStatus | null };
+  mayCancel?: { refuse: ToolStatus | null; sameOnly: boolean };
 }
 
 type DocCardKind = Extract<CardKind, 'document' | 'document_delete' | 'report_pdf'>;
@@ -501,7 +501,7 @@ export interface AgentTurnRecord {
   invoiceCard: boolean;
   amendCard: boolean;
   /** 취소할지 새로 끊을지 물은 데 답한 말 */
-  settled?: true;
+  settled?: 'cancel' | 'new';
   /** 취소할지 새로 끊을지 물었다 */
   heldAsk?: true;
 }
@@ -638,9 +638,9 @@ interface Session {
   held: Held | null;
 }
 
-/** 취소할지 새로 끊을지 물은 새 카드. said는 그 일을 말한 데까지의 말이다 */
+/** 취소할지 새로 끊을지 물은 새 카드들(같은 거래처). said는 그 일을 말한 데까지의 말이다 */
 interface Held {
-  call: InvoiceDraftCall | InvoiceAgainCall;
+  calls: Array<InvoiceDraftCall | InvoiceAgainCall>;
   said: RedactedText[];
   token: string | null;
 }
@@ -689,7 +689,7 @@ interface Turn {
   choices?: { choices: string[]; text: string };
   /** 홈택스 [이동]을 붙인 뒤 이 말로 끝낸다 */
   refusal?: AgentReply;
-  settled?: true;
+  settled?: 'cancel' | 'new';
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -999,12 +999,16 @@ export class ChatAgent {
   /** 취소할지 새로 끊을지 물은 데 답한 대로 카드를 띄운다. 모델을 부르지 않는다 */
   private async settleHeld(s: Session, held: Held, approvalNo: string | null): Promise<StepResult> {
     const turn = s.turn!;
-    turn.settled = true;
-    const { mayCancel: asked, ...fresh } = held.call;
-    if (approvalNo === null && asked?.refuse) return this.refuseInvoice(s, turn, asked.refuse as NoInvoice);
-    const call: DomainCall = approvalNo !== null ? { ...this.amendOf(s, held.said, held.call.counterpartyId, held.token), approvalNo } : fresh.tool === 'invoice_draft' ? { ...fresh, sameMonthOk: true } : fresh;
-    turn.pending = [{ callId: HELD_KEY, tool: call.tool as ChatAgentToolName, key: HELD_KEY, call, args: {}, answer: null, extra: true }];
-    return { kind: 'tools', calls: [{ callId: HELD_KEY, ...call }] };
+    turn.settled = approvalNo === null ? 'new' : 'cancel';
+    const [first] = held.calls;
+    if (approvalNo === null && first!.mayCancel?.refuse) return this.refuseInvoice(s, turn, first!.mayCancel.refuse as NoInvoice);
+    const calls: DomainCall[] = approvalNo !== null ? [{ ...this.amendOf(s, held.said, first!.counterpartyId, held.token), approvalNo }] : held.calls.map((c) => {
+      const fresh = { ...c };
+      delete fresh.mayCancel;
+      return fresh.tool === 'invoice_draft' ? { ...fresh, sameMonthOk: true } : fresh;
+    });
+    turn.pending = calls.map((call, i) => ({ callId: `${HELD_KEY}#${i}`, tool: call.tool as ChatAgentToolName, key: `${HELD_KEY}#${i}`, call, args: {}, answer: null, extra: true }));
+    return { kind: 'tools', calls: calls.map((call, i) => ({ callId: `${HELD_KEY}#${i}`, ...call })) };
   }
 
   private async cont(p: Extract<StepParams, { continue: unknown }>['continue']): Promise<StepResult> {
@@ -1034,14 +1038,16 @@ export class ChatAgent {
         }
       }
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
-      const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
+      const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call, dup: !!c.dupOf }));
       const seen = new Set(s.refs);
       this.answer(s, turn);
       if (turn.refusal) return this.finish(s, turn.refusal);
-      const asked = round.find((r) => r.o.status === 'cancel_or_new')?.call;
-      if (asked && (asked.tool === 'invoice_draft' || asked.tool === 'invoice_again')) {
+      const asked = round.flatMap(({ o, call, dup }) => (o.status === 'cancel_or_new' && !dup && (call?.tool === 'invoice_draft' || call?.tool === 'invoice_again') ? [call] : []));
+      if (asked.length) {
         const said = this.talk(s, turn).lines as RedactedText[];
-        s.held = { call: asked, said, token: amountRole(said, []).token };
+        const amount = asked[0]!.tool === 'invoice_draft' && asked[0]!.amount && 'value' in asked[0]!.amount ? asked[0]!.amount.value : null;
+        const token = amount === null ? null : (said.at(-1)!.match(/\[AMT_\d+\]/g)?.find((t) => parseKrw(s.red.map.valueOf(t) ?? '') === amount) ?? null);
+        s.held = { calls: asked, said, token: amountRole(said, []).token ?? token };
         return this.finish(s, { kind: 'ask', text: CANCEL_ASK_TEXT, show: turn.made.filter((r) => r.startsWith('d')), ask: 'cancel_or_new', filtered: 'closed' });
       }
       const barred = round.every((r) => r.call && 'mayCancel' in r.call && isNoInvoice(r.o.status)) ? round[0]!.o.status : null;
@@ -1388,7 +1394,8 @@ export class ChatAgent {
   }
 
   private talk(s: Session, turn: Turn): OwnerTalk {
-    return { lines: [...s.transcript.map((t) => t.user), turn.user], cardAt: s.transcript.findLastIndex((t) => t.invoiceCard || t.amendCard || t.heldAsk), asked: s.asked !== null, settledAt: s.transcript.findLastIndex((t) => t.settled) };
+    const settledAt = s.transcript.findLastIndex((t) => t.settled);
+    return { lines: [...s.transcript.map((t) => t.user), turn.user], cardAt: s.transcript.findLastIndex((t) => t.invoiceCard || t.amendCard || t.heldAsk), asked: s.asked !== null, settledAt, cancelled: s.transcript[settledAt]?.settled === 'cancel' };
   }
 
   private parseCall(s: Session, turn: Turn, c: ToolCall): Parsed {
@@ -1735,7 +1742,7 @@ export class ChatAgent {
       const who = String(a.counterparty ?? '').trim();
       const cancels = minusAmount((c.arguments as Record<string, unknown>).amount) || cancelsIssued(talk, who);
       const to = cancels || (open === null && (amends || (barred && corrects))) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
-      if (to === 'draft' && open === null && unsure) p.mayCancel = { refuse: barred };
+      if (to === 'draft' && open === null && unsure) p.mayCancel = { refuse: barred, sameOnly: unsure === 'same' };
       else if (barred && to !== 'amend') return engineAnswer(barred);
       if (to === 'ask' || (to === 'draft' && open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(spoken, said, s.asked === 'amount', cardAmount(open))) || (unit && saysChange(spoken, unit)) || strayGoods || leftOut))) return amountAsk(open);
       if (p.tool === 'invoice_draft' && open !== null && !asksNew(turn.user)) p.item = ownItem(a.item);
@@ -1812,7 +1819,7 @@ export class ChatAgent {
     const choices = r.ask === 'counterparty' ? (s.turn!.choices?.choices ?? shown) : undefined;
     const book = new CounterpartyRepo(this.db);
     const note = choices ? choicesNote(s.red, choices.flatMap((id) => book.get(id) ?? [])) : '';
-    this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show }, invoiceCard: invoiceCarded(s.turn!), amendCard: amendCarded(s.turn!), ...(s.turn!.settled ? { settled: true as const } : {}), ...(r.ask === 'cancel_or_new' ? { heldAsk: true as const } : {}) });
+    this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show }, invoiceCard: invoiceCarded(s.turn!), amendCard: amendCarded(s.turn!), ...(s.turn!.settled ? { settled: s.turn!.settled } : {}), ...(r.ask === 'cancel_or_new' ? { heldAsk: true as const } : {}) });
     s.asked = r.ask === 'cancel_or_new' ? null : (r.ask ?? null);
     s.choices = choices ?? [];
     s.askedFree = r.kind === 'ask' && r.ask === null;

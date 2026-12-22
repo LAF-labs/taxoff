@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  cancelAnswer,
   saidInvoiceDay,
   PHONE_CONTEXT_MAX_TOKENS,
   PHONE_NUMBER_TEXT,
@@ -387,6 +388,20 @@ describe('폰 대화: 컨텍스트와 가림', () => {
   });
 });
 
+describe('취소할지 새로 발급할지 물은 데 답한 말', () => {
+  const pick = (label: string, approvalNo: string | null) => ({ label, approvalNo });
+  const one = { text: '', picks: [pick('취소하기', 'A'), pick('새로 발급하기', null)] };
+  const two = { text: '', picks: [pick('1월 3일 77만원', 'J'), pick('2월 5일 88만원', 'F'), pick('새로 발급하기', null)] };
+
+  it('말 전체가 답일 때만 고른 것이다. 다른 말이 섞이면 답이 아니다', () => {
+    for (const text of ['취소하기', '응', '네', '맞아요', '취소해줘', '네 취소요', '응 취소해 주세요']) assert.equal(cancelAnswer(text, one), 'A', text);
+    for (const text of ['새로 발급하기', '아니요', '새로 끊어줘', '네 새로 끊어주세요', '응 새로', '취소 안 해', '취소하지마', '취소 말고 새로']) assert.equal(cancelAnswer(text, one), null, text);
+    for (const text of ['B상사 계산서 끊어줘', '고마워', '통장 보여줘', '하지마', '됐어', '응 근데 B상사 거야', '어 그거 아니야', '취소하기 전에 확인할게', '취소할까?', '네 B상사도 끊어줘', '300만원']) assert.equal(cancelAnswer(text, one), undefined, text);
+    assert.deepEqual(['1월 3일 77만원', '1월 3일 거', '2월5일', '2월 5일 거 취소해줘'].map((x) => cancelAnswer(x, two)), ['J', 'J', 'F', 'F']);
+    for (const text of ['11월 3일 거', '12월 5일', '3일 거', '응', '취소해줘', '1월 3일에 B상사 거 끊어줘']) assert.equal(cancelAnswer(text, two), undefined, text);
+  });
+});
+
 describe('폰 대화: 도구와 카드', () => {
   it('카드 만들기: 금액 토큰은 폰에서 읽고, 품목은 거래처 저장 품목으로 채운다. 발급은 없다(맡기기는 사장님이 카드에서)', async () => {
     const t = rig({ script: (r, n) => (r.replay.length ? say(n, 'did', '[NAME_1] 카드를 만들었어요. 맡기면 PC를 켰을 때 시작해요.', ['d3']) : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null })) });
@@ -559,10 +574,11 @@ describe('폰 대화: 도구와 카드', () => {
     };
     const either = async (text: string) => assert.deepEqual([await shown(text), await shown(text, none)], ['ask', 'card'], text);
     for (const work of ['디자인 수정비', '취소 수수료', '반품 배송비', '도면 수정한 거', '간판 바꿔 단 거', '에어컨 고쳐서']) {
-      await either(`한빛전자 ${work} 30만원 계산서 끊어줘`);
+      if (/취소|반품/.test(work)) await either(`한빛전자 ${work} 30만원 계산서 끊어줘`);
+      else assert.equal(await shown(`한빛전자 ${work} 30만원 계산서 끊어줘`), 'card', work);
       assert.notEqual(await shown(`한빛전자 ${work} 계산서 끊어줘`), 'amend', work);
     }
-    await either('한빛전자 디자인 수정비 30만원 계산서');
+    assert.equal(await shown('한빛전자 디자인 수정비 30만원 계산서'), 'card');
     assert.equal(await shown('한빛전자 300만원 취소분 계산서 끊어줘'), 'amend');
     for (const text of ['계약 취소 위약금 30만원 계산서 끊어줘', '반품 처리 30만원 계산서 끊어줘', '디자인 수정비 300만원 계산서 끊어줘']) await either(`한빛전자 ${text}`);
     assert.equal(await shown('한빛전자 취소 수수료 300만원 새로 끊어줘'), 'card');
@@ -617,8 +633,20 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual([many.r.text, many.r.ask!.chips.map((c) => c.label)], ['어느 계산서를 취소할까요?', ['11월 3일 330만원', '10월 20일 55만원', '새로 발급하기']]);
     assert.deepEqual(reply(await many.t.chat.send('10월 20일 55만원')).show.map((x) => x.type === 'amend' && x.card.originals.map((o) => o.approvalNo).join()), ['20261020-41000000-00000002']);
 
-    const fresh = await open('한빛전자 디자인 수정비 30만원 계산서 끊어줘');
+    const fresh = await open('한빛전자 반품 배송비 30만원 계산서 끊어줘');
     assert.deepEqual(reply(await fresh.t.chat.send('새로 발급하기')).show.map((x) => x.type === 'card' && x.draft.amount), [300_000]);
+
+    const twice: Script = (r, n) => {
+      if (r.replay.length) return say(n, 'did', '만들었어요.');
+      const [x, y] = ['자문', '용역'].map((item) => call(n, 'invoice_draft', { counterparty: tok(r, 'NAME'), amount: tok(r, 'AMT'), vat: null, item }));
+      return { ...x!, toolCalls: [...x!.toolCalls, ...y!.toolCalls.map((c) => ({ ...c, callId: `${c.callId}b` }))] };
+    };
+    for (const from of [copy, { ...COPY, issued: [] }]) {
+      const d = rig({ copy: from, script: twice });
+      const first = reply(await d.chat.send('한빛전자 300만원 계산서 두 번 끊었어'));
+      const cards = first.ask?.kind === 'cancel_or_new' ? [...first.show, ...reply(await d.chat.send('새로 발급하기')).show] : first.show;
+      assert.equal(cards.filter((x) => x.type === 'card').length, 1);
+    }
 
     const left = await open('한빛전자 300만원 반품됐어 계산서 끊어줘');
     const next = reply(await left.t.chat.send('A상사 50만원 계산서 끊어줘'));
