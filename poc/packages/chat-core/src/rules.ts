@@ -1,5 +1,5 @@
-import { AMOUNT_RE, detokenize, normalizeForRedaction, type Redactor } from '@sax/redaction';
-import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
+import { AMOUNT_RE, detokenize, normalizeForRedaction, type RedactedText, type Redactor } from '@sax/redaction';
+import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
 const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
@@ -334,6 +334,37 @@ export function choiceSaid<T extends { name: string }>(text: string, choices: re
     if (like?.length === 1) hit.add(like[0]!);
   }
   return hit.size === 1 ? [...hit][0]! : null;
+}
+
+/** 거래처를 되물은 뒤의 상태: 물은 칸, 보인 고를 곳, 이 대화에서 마다한 곳. PC 대화와 폰 대화가 같이 쓴다 */
+export interface CounterpartyAsk {
+  asked: string | null;
+  choices: string[];
+  denied: Set<string>;
+}
+
+/** 고를 곳을 보인 뒤 "응"이나 상호 일부로 답하면 가린 말 뒤에 붙이는 표시. 이 앞까지가 사장님 말이다 */
+export const PICKED = '(고른 거래처: ';
+
+/** 이번 말의 이름·사업자번호 토큰마다 가리키는 거래처들. plain이면 다른 말이 붙거나 마다한 이름은 뺀다 */
+export function saidCounterparties(red: Redactor, user: string, recs: readonly ChatRecord[], plain = false): string[][] {
+  return [...user.matchAll(/\[(?:NAME|BIZNO)_\d+\]/g)].map(([tok]) => {
+    if (plain && !plainlyNamed(user, tok, /\s/.test(red.map.valueOf(tok) ?? ''))) return [];
+    const rec = red.map.recordOf(tok);
+    const ids = rec?.startsWith('cp:') ? [rec] : tok.startsWith('[NAME_') ? counterpartiesNamed(red.map.valueOf(tok) ?? '', recs) : [];
+    return ids.map((id) => id.slice(3));
+  });
+}
+
+/** 이번 말을 가린다. 보인 고를 곳 가운데 하나로 정해지는 답이면 그 거래처를 뒤에 붙인다. 하나만 보였는데 마다하면 denied에 넣고, 그 상호를 다시 부르면 뺀다 */
+export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cpOf: (id: string) => { name: string; bizNo?: string | null } | null | undefined, recs: readonly ChatRecord[]): RedactedText {
+  const shown = ask.asked === 'counterparty' ? ask.choices : [];
+  const pick = choiceSaid(said, shown.flatMap((id) => cpOf(id) ?? []));
+  const user = red.apply(pick ? `${said} ${PICKED}${choiceLabel(pick)})` : said, { frame: 'none' }).redacted;
+  const named = new Set(saidCounterparties(red, user, recs, true).flat());
+  if (shown.length === 1 && refused(said) && !named.has(shown[0]!)) ask.denied.add(ask.choices.pop()!);
+  for (const id of named) ask.denied.delete(id);
+  return user;
 }
 
 const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;

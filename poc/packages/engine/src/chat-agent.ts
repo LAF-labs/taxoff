@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, onlySwaps, plainlyNamed, unreadAmount, ownAmountWord, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -557,7 +557,6 @@ type InvoiceAgainCall = Extract<DomainCall, { tool: 'invoice_again' }>;
 const DROP_WORD = /취소|빼|지워|지우|버려|버리|없던|없애|그만|됐|필요\s?없|안\s?(?:해|할)/u;
 const SWAP_WORD = /말고|대신|아니고|아니라/u;
 const RESTORE_WORD = /원래|도로|되돌|다시/u;
-const PICKED = '(고른 거래처: ';
 const LOOKS_UP: ReadonlySet<string> = new Set(['sales_summary', 'purchase_summary', 'invoice_history', 'receivables', 'payables', 'counterparty_info']);
 const NOW_LABEL: Record<SummaryPeriod, string> = { month: '이번 달', quarter: '이번 분기', year: '올해' };
 
@@ -808,11 +807,7 @@ export class ChatAgent {
       const said = chatInput(text);
       this.register(s.red, said);
       const book = new CounterpartyRepo(this.db);
-      const pick = s.asked === 'counterparty' ? choiceSaid(said, s.choices.flatMap((id) => book.get(id) ?? [])) : null;
-      user = s.red.apply(pick ? `${said} ${PICKED}${choiceLabel(pick)})` : said, { frame: 'none' }).redacted;
-      const named = new Set(this.saidCounterparties(s, user, ledgerRecords(this.db), true).flat());
-      if (s.asked === 'counterparty' && s.choices.length === 1 && refused(said) && !named.has(s.choices[0]!)) s.denied.add(s.choices.pop()!);
-      for (const id of named) s.denied.delete(id);
+      user = hearAnswer(s.red, s, said, (id) => book.get(id), ledgerRecords(this.db));
       frameLine = `${this.frameLine(s, cards)}${this.vatLine(s, user)}`;
       if (s.ackReply) frameLine = `${frameLine}\n${ACK_REPLY_HINT}`;
       s.ackReply = false;
@@ -978,7 +973,7 @@ export class ChatAgent {
     const refs = new Set(round.map((r) => r.o.ref!));
     const gone = [...refs].flatMap((ref) => s.drafts.get(ref) ?? []);
     const settled = new Set([...turn.frameRefs.values(), ...[...turn.cards.values()].map((ref) => s.drafts.get(ref)?.counterpartyId)]);
-    const wanted = this.saidCounterparties(s, turn.user, ledgerRecords(this.db)).filter((ids) => ids.length && !ids.some((id) => settled.has(id)));
+    const wanted = saidCounterparties(s.red, turn.user, ledgerRecords(this.db)).filter((ids) => ids.length && !ids.some((id) => settled.has(id)));
     if (!wanted.length) return /\[AMT_\d+\]/.test(turn.user) && !DROP_WORD.test(turn.user) ? 'more' : null;
     const ids = new Set(wanted.flat());
     const [id] = ids;
@@ -991,15 +986,6 @@ export class ChatAgent {
     if (!calls.length) return 'more';
     turn.pending = calls.map((call, i) => ({ callId: `back-${turn.replay.length}-${i}`, tool: call.tool, key: `back-${turn.replay.length}-${i}`, call, args: {}, answer: null, extra: true as const }));
     return { kind: 'tools', calls: turn.pending.map((c) => ({ callId: c.callId, ...c.call! })) };
-  }
-
-  private saidCounterparties(s: Session, user: string, recs: ReturnType<typeof ledgerRecords>, plain = false): string[][] {
-    return [...user.matchAll(/\[(?:NAME|BIZNO)_\d+\]/g)].map(([tok]) => {
-      if (plain && !plainlyNamed(user, tok!, /\s/.test(s.red.map.valueOf(tok!) ?? ''))) return [];
-      const rec = s.red.map.recordOf(tok!);
-      const ids = rec?.startsWith('cp:') ? [rec] : tok!.startsWith('[NAME_') ? counterpartiesNamed(s.red.map.valueOf(tok!) ?? '', recs) : [];
-      return ids.map((id) => id.slice(3));
-    });
   }
 
   private unread(s: Session, turn: Turn): boolean {
@@ -1515,7 +1501,7 @@ export class ChatAgent {
     const since = [...s.transcript.slice(s.transcript.findLastIndex((t) => t.invoiceCard) + 1).map((t) => t.user), turn.user];
     return since.some((u) => {
       if (!u.includes(tok)) return false;
-      const ids = this.saidCounterparties(s, u, recs).flat();
+      const ids = saidCounterparties(s.red, u, recs).flat();
       return !ids.length || ids.includes(cpId);
     });
   }

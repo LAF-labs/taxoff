@@ -57,6 +57,7 @@ function rig(o: { pc?: boolean; reply?: (n: number) => PhoneRespondResult }) {
     model,
     store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
+    openAmends: async () => [],
     now: () => T0,
     newId: () => `01KA${String(++id).padStart(22, '0')}`,
     randomHex: () => 'a'.repeat(32),

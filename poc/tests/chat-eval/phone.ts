@@ -179,6 +179,7 @@ async function runCase(c: Case): Promise<TurnLog[]> {
     model: new PhoneGateway({ origin: 'http://127.0.0.1', fetch: gatewayFetch(sink), authHeaders: async () => ({}) }),
     store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
+    openAmends: async () => [],
     now: () => now,
     newId: () => ulid(now),
     randomHex: () => randomBytes(16).toString('hex'),

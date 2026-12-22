@@ -10,7 +10,7 @@ import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
-import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, amendKey, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
 
 
@@ -639,9 +639,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   /** 같은 계산서를 고칠 카드가 이미 열려 있으면 새로 말한 값만 더해 그 카드를 돌려준다. 없으면 null. */
   sayAmend(originals: readonly AmendSource[], said: AmendSaid): RunView | null {
-    const key = (c: NonNullable<RunView['amend']>) => c.originals.map((x) => x.approvalNo).join();
-    const want = key(amendCardNew(originals, said, dayOffset(0)));
-    const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && key(x.amend) === want);
+    const want = amendKey(amendCardNew(originals, said, dayOffset(0)));
+    const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendKey(x.amend) === want);
     if (!r) return null;
     r.amend = amendCardSay(r.amend!, said, dayOffset(0));
     this.syncAmend(r);
