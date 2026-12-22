@@ -62,7 +62,7 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     payment_key: '결제 참조 ID(환불용)',
     amount: '결제 금액',
     at: '결제 시각',
-    status: '결제 결과(결제됨, 실패, 환불 확인 중, 환불됨)',
+    status: '결제 결과(확인 중, 결제됨, 실패, 환불 확인 중, 환불됨)',
     refund_amount: '환불 금액',
     refund_at: '환불 시각',
     refund_tries: '거절된 환불 수',

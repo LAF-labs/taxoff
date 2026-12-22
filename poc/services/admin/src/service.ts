@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BILLING, MS, PLAN, addMonthKst, freeUntil, trialEnd, type AccountService } from '@sax/svc-account';
+import { MERGED, MS, PLAN, addMonthKst, freeUntil, type AccountService } from '@sax/svc-account';
 import { fail, kstDay, kstMonth, type Sql } from '@sax/svc-shared';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
@@ -29,7 +29,7 @@ export interface Member {
 
 const MEMBERS = `SELECT a.id, a.status, a.created_at, a.delete_after, a.promo_until, a.admin_name, s.status AS sub, s.renew_at, s.next_charge_at,
   (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = a.id) AS seen_at
-  FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id`;
+  FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id WHERE (a.pass_ci_hmac IS NULL OR a.pass_ci_hmac NOT LIKE '${MERGED}%')`;
 
 const PAGE = 100;
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
@@ -132,7 +132,7 @@ export class AdminService {
   }
 
   async member(id: string): Promise<Record<string, unknown>> {
-    const row = await this.db.one<Row>(`${MEMBERS} WHERE a.id = $1`, [id]);
+    const row = await this.db.one<Row>(`${MEMBERS} AND a.id = $1`, [id]);
     if (!row) return fail('request.not_found');
     const devices = await this.db.all<{ name: string; state: string }>("SELECT name, state FROM devices WHERE account_id = $1 AND state IN ('active', 'suspended') ORDER BY registered_at", [id]);
     const usage = await this.gateway.one<{ c: number }>('SELECT cost_micro_usd AS c FROM usage_monthly WHERE account_id = $1 AND month = $2', [id, kstMonth(this.now())]);
@@ -151,7 +151,7 @@ export class AdminService {
     const mode = this.svc.billingMode;
     if (!mode) return [];
     const rows = await this.db.all<{ order_id: string; account_id: string; amount: number; at: number; status: Payment['status']; refund_amount: number | null; payment_key: string | null; admin_name: string | null }>(
-      `SELECT p.order_id, p.account_id, p.amount, p.at, p.status, p.refund_amount, p.payment_key, a.admin_name FROM payments p LEFT JOIN accounts a ON a.id = p.account_id WHERE p.mode = $1 AND ${where} ORDER BY p.at DESC, p.order_id`,
+      `SELECT p.order_id, p.account_id, p.amount, p.at, p.status, p.refund_amount, p.payment_key, a.admin_name FROM payments p LEFT JOIN accounts a ON a.id = p.account_id WHERE p.mode = $1 AND p.status <> 'charging' AND ${where} ORDER BY p.at DESC, p.order_id`,
       [mode, ...params],
     );
     return rows.map((r) => ({ id: r.order_id, accountId: r.account_id, name: labelOf(r.account_id, r.admin_name), amount: Number(r.amount), at: Number(r.at), status: r.status, refund: num(r.refund_amount), refundable: r.status === 'paid' && r.payment_key !== null }));
@@ -179,24 +179,21 @@ export class AdminService {
     }
   }
 
-  /** 프로모션 끝(그날 끝까지). 카드가 등록된 구독은 다음 결제를 그 뒤로 미루고, 이미 낸 기간은 줄이지 않는다. */
-  async promo(by: string, id: string, until: number, q0: Sql = this.db): Promise<void> {
-    const now = this.now();
-    if (until <= now || until > now + 3 * 366 * MS.D) fail('request.param_rejected');
-    await q0.tx(async (q) => {
-      const a = await q.one<{ created_at: number; promo_until: number | null; status: string }>(`SELECT created_at, promo_until, status FROM accounts WHERE id = $1${q.forUpdate}`, [id]);
-      if (!a || a.status !== 'active') return fail('request.not_found');
-      const s = await q.one<{ status: string; renew_at: number | null; next_charge_at: number | null; last_paid_at: number | null }>(`SELECT status, renew_at, next_charge_at, last_paid_at FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [id]);
-      if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due')) {
-        const renew = Number(s.renew_at);
-        if (renew <= now && s.next_charge_at !== null && Number(s.next_charge_at) > now && Number(s.next_charge_at) <= now + BILLING.chargeLeaseMs) fail('account.charge_running');
-        const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
-        const owed = pushed ? Math.max(trialEnd(Number(a.created_at)), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
-        await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
-      }
-      await q.run('UPDATE accounts SET promo_until = $2 WHERE id = $1', [id, until]);
+  /** 프로모션 끝(그날 끝까지). 답을 못 받은 결제가 있으면 먼저 그 답부터 받는다. */
+  async promo(by: string, id: string, until: number): Promise<void> {
+    this.checkPromo(until);
+    if (!(await this.svc.settleCharges(id))) fail('account.charge_running');
+    await this.db.tx(async (q) => {
+      const a = await q.one<{ status: string }>(`SELECT status FROM accounts WHERE id = $1${q.forUpdate}`, [id]);
+      if (a?.status !== 'active') fail('request.not_found');
+      if (!(await this.svc.setPromo(q, id, until))) fail('account.charge_running');
       await this.log(q, by, 'promo', id, until);
     });
+  }
+
+  private checkPromo(until: number): void {
+    const now = this.now();
+    if (until <= now || until > now + 3 * 366 * MS.D) fail('request.param_rejected');
   }
 
   async rename(by: string, id: string, name: string): Promise<void> {
@@ -209,12 +206,16 @@ export class AdminService {
   async add(by: string, o: { phone: string; name: string; until: number | null }): Promise<{ id: string; created: boolean }> {
     const ci = this.svc.phoneIdOf(o.phone);
     if (!ci) return fail('request.param_rejected');
+    if (o.until !== null) this.checkPromo(o.until);
     return this.db.tx(async (q) => {
       const id = randomUUID();
       const n = await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, admin_name) VALUES ($1, NULL, 'active', $2, $3, $4) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, this.now(), ci, o.name.trim() || null]);
       if (!n) return { id: (await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]))!.id, created: false };
       await this.log(q, by, 'add', id);
-      if (o.until !== null) await this.promo(by, id, o.until, q);
+      if (o.until !== null) {
+        await this.svc.setPromo(q, id, o.until);
+        await this.log(q, by, 'promo', id, o.until);
+      }
       return { id, created: true };
     });
   }

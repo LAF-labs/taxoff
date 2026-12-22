@@ -13,6 +13,8 @@ export type PaymentEvent =
 /** 청구 결과. uncertain = 결제됐는지 모름(네트워크·5xx·처리 중·우리 설정 문제): 같은 주문번호로 다시 물어야 하고 카드 실패로 세지 않는다 */
 export type ChargeResult = { ok: true; paymentKey?: string } | { ok: false; uncertain: boolean; code: string };
 
+export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'none' } | { state: 'uncertain'; code: string };
+
 /** 빌링키 방식 PG(토스페이먼츠 자동결제). PG가 매달 스스로 청구하지 않아서 우리가 갱신일에 청구한다(정리 cron). */
 export interface BillingKeyGateway {
   readonly kind: 'billing_key';
@@ -20,6 +22,8 @@ export interface BillingKeyGateway {
   cardPage(o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number }): string;
   issueBillingKey(o: { authKey: string; customerKey: string }): Promise<{ billingKey: string } | null>;
   charge(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult>;
+  /** 주문번호로 그 청구가 됐는지 묻는다. 돈은 움직이지 않는다. */
+  lookup(o: { orderId: string; amountKrw: number }): Promise<LookupResult>;
   refund(o: { paymentKey: string; amountKrw: number; reason: string; idempotencyKey: string }): Promise<{ ok: true } | { ok: false; uncertain: boolean; code: string }>;
 }
 
@@ -70,6 +74,8 @@ export class MockBillingGateway implements PaymentGateway {
   readonly nextRefund: Array<{ ok: true } | { ok: false; uncertain: boolean; code: string }> = [];
   readonly issued: string[] = [];
   readonly next: ChargeResult[] = [];
+  readonly nextLookup: LookupResult[] = [];
+  readonly lookups: string[] = [];
   readonly billing: BillingKeyGateway;
   readonly publicOrigin: string;
   constructor(publicOrigin = 'https://acct.test.invalid') {
@@ -87,6 +93,10 @@ export class MockBillingGateway implements PaymentGateway {
       charge: async (o) => {
         this.charges.push({ billingKey: o.billingKey, customerKey: o.customerKey, orderId: o.orderId, amountKrw: o.amountKrw });
         return this.next.shift() ?? { ok: true, paymentKey: `pay_${o.orderId}` };
+      },
+      lookup: async (o) => {
+        this.lookups.push(o.orderId);
+        return this.nextLookup.shift() ?? { state: 'none' };
       },
       refund: async (o) => {
         this.refunds.push({ paymentKey: o.paymentKey, amountKrw: o.amountKrw, idempotencyKey: o.idempotencyKey });
