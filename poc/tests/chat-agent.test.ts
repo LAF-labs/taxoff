@@ -1709,7 +1709,7 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual((await after('아니 그거 말고 B상사로', (b) => [...drop(), ...draft(0)(b)])).made, [['B상사', 500_000, false]]);
     assert.deepEqual((await after('B상사도 같은 금액으로', draft(0))).made, [['B상사', 500_000, false]]);
     assert.deepEqual((await after('A상사 말고', drop)).made, []);
-    for (const text of ['A상사 말고 B상사로 육십', 'A상사 말고 B상사 반만', 'A상사 말고 B상사 두 배로', 'A상사 말고 B상사, 금액은 다시 말할게', 'A상사 말고 B상사로 60', 'A상사 말고 B상사 20프로 깎아서']) {
+    for (const text of ['A상사 말고 B상사로 육십', 'A상사 말고 B상사로 백오십', 'A상사 말고 B상사 오백으로', 'A상사 말고 B상사 반만', 'A상사 말고 B상사 두 배로', 'A상사 말고 B상사, 금액은 다시 말할게', 'A상사 말고 B상사로 60', 'A상사 말고 B상사 20프로 깎아서']) {
       const left = await after(text, drop, draft(1));
       assert.deepEqual([left.made, left.open.length], [[['B상사', null, false]], 1], text);
       assert.deepEqual((await after(text, (b) => [...drop(), ...draft(1)(b)])).made, [['B상사', null, false]], text);
@@ -1720,7 +1720,7 @@ describe('PR #296 r3 판정 반영', () => {
     }
     for (const text of ['A상사 말고 B상사로 해 줘', '아, A상사 대신에 B상사!', 'A상사 아니고 B상사요', '그거 말고 B상사 앞으로 끊어주세요']) assert.deepEqual((await after(text, drop)).made, [['B상사', 500_000, false]], text);
     const said60 = (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[1], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '컨설팅' });
-    assert.deepEqual((await after('A상사 말고 B상사 60만', drop, said60)).made, [['B상사', 600_000, true]]);
+    for (const text of ['A상사 말고 B상사 60만', 'A상사 말고 B상사 육십만', 'A상사 말고 B상사 육십만원으로']) assert.deepEqual((await after(text, drop, said60)).made, [['B상사', 600_000, true]], text);
     const longer = await after('A상사 대신 B상사인쇄에', drop, draft(1));
     assert.deepEqual([longer.made, longer.reply.ask, longer.reply.choices], [[], 'counterparty', [cpId['B상사']]]);
     const issuedB = closing();
@@ -1840,7 +1840,7 @@ describe('PR #296 r3 판정 반영', () => {
         return { asked: r.reply.choices ?? null, looked: r.calls.map((c) => c.tool === 'receivables' && c.counterpartyId) };
       };
       assert.deepEqual(await next('입금됐나'), { asked: null, looked: [id] });
-      for (const no of ['아니 도담 말고', '도담 아닌데요', '아뇨', '아닙니다', '아니에요', '틀렸어']) assert.deepEqual(await next(no), { asked: null, looked: [] }, no);
+      for (const no of ['아니 도담 말고', '도담 아닌데요', '아뇨', '아닙니다', '아니에요', '틀렸어', '안 맞아요']) assert.deepEqual(await next(no), { asked: null, looked: [] }, no);
     } finally {
       book.delete(id);
     }

@@ -1231,7 +1231,7 @@ export class ChatAgent {
       const toks = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
       return toks.length === 1 ? parseKrw(s.red.map.valueOf(toks[0]!) ?? '') : null;
     };
-    const unread = unreadAmount(turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
+    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
     const amountAsk = (ref: string | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: ['amount'] });
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const extra = (): DraftExtra => {
