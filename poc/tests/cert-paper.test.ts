@@ -24,6 +24,8 @@ describe('받은 증명서 원본이 부탁한 것인가(cert-paper)', () => {
     assert.deepEqual(read(financial('2023'), a), ['different', '2023년']);
     assert.deepEqual(read(financial('2024').replace('2024년 01월 01일 ~ 2024년 12월 31일', '2024.01.01.～2024.12.31.'), a), ['same', '2024년']);
     assert.deepEqual(read(financial('2024').replace(/2024년 01월 01일 ~ 2024년 12월 31일/, '2024'), a), ['same', '2024년']);
+    assert.deepEqual(read(financial('2023').replace('사업연도', '사업연도 성명 김가나'), a), ['different', '2023년'], '칸 이름과 값이 떨어져 나옴');
+    assert.deepEqual(read(`${financial('2024').replace('사업연도', '사업연도 당기')} 전기 2023.01.01 ~ 2023.12.31`, a), ['unknown', '']);
     assert.deepEqual(read(financial('2024').replace('2024년 12월 31일', '2025년 06월 30일'), a), ['unknown', ''], '해를 넘는 사업연도는 어느 해인지 종이만으로 모른다');
     assert.deepEqual(read(financial('2024').replace(/사업연도.*31일/, ''), a), ['unknown', '']);
   });

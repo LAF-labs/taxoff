@@ -41,14 +41,16 @@ const LABEL_GAP = String.raw`[:|()\[\]·]*(?:제\d{1,3}기)?[:|()\[\]·]*`;
 const DATE = String.raw`(20\d{2})[년.\-/](\d{1,2})[월.\-/](\d{1,2})(?:일|\.)?`;
 const RANGE = new RegExp(String.raw`${DATE}(?:부터|[~∼〜\-–—])${DATE}`, 'g');
 const FISCAL = new RegExp(String.raw`(?:사업|과세|귀속)(?:연|년)도${LABEL_GAP}(?:${DATE}(?:부터|[~∼〜\-–—])${DATE}|(20\d{2})(?!\d|[.\-/]))`, 'g');
+const FISCAL_LABEL = /(?:사업|과세|귀속)(?:연|년)도/;
 const HALF = /(20\d{2})년?도?제?([12])기/g;
 const MASK = String.raw`[*●○•xX]`;
 const MASKED_RRN = new RegExp(String.raw`(?:\d{6}|${MASK}{6})-\d?${MASK}{6,7}`);
 const FULL_RRN = /\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-\d{7}/g;
 
-/** 사업연도 칸이 모두 같은 해 하나를 가리킬 때만 그 해다. 해를 넘는 사업연도는 어느 해로 부르는지 종이만으로 모른다. */
+/** 사업연도 칸이 모두 같은 해 하나를 가리킬 때만 그 해다. 해를 넘는 사업연도는 어느 해로 부르는지 종이만으로 모른다. 칸 이름과 값이 떨어져 나오면 종이의 기간들로 본다. */
 function fiscalYear(t: string): string | null {
-  const years = new Set([...t.matchAll(FISCAL)].flatMap((m) => (m[7] ? [m[7]] : [m[1]!, m[4]!])));
+  const labelled = [...t.matchAll(FISCAL)].flatMap((m) => (m[7] ? [m[7]] : [m[1]!, m[4]!]));
+  const years = new Set(labelled.length || !FISCAL_LABEL.test(t) ? labelled : [...t.matchAll(RANGE)].flatMap((m) => [m[1]!, m[4]!]));
   return years.size === 1 ? [...years][0]! : null;
 }
 
