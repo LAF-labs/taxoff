@@ -1196,6 +1196,8 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 .sx-draft-more { display: contents; }
 .sx-draft-more[hidden] { display: none; }
 .sx-more-btn { margin-left: auto; }
+.sx-btn[data-more-run] { display: inline-grid; row-gap: 0; justify-items: center; align-content: center; }
+.sx-btn[data-more-run]::after { content: '자세히'; height: 0; overflow: hidden; visibility: hidden; }
 /* 앱 안 브라우저 아래: 제목 · 지금 한 줄 · 칩 · [자세히] 한 줄(진행 막대는 대화 카드에 있다) */
 .bp-dock-now { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; color: var(--ink-2); }
 .bp-dock-hd .sx-card-title { flex: 0 1 auto; }

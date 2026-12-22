@@ -85,7 +85,7 @@ describe('F-04 발급 PDF가 이 PC에 없다(화면만)', () => {
     assert.match(v, /export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서 확인할 수 있어요\.';/);
     // 완료 카드는 기준판(PC 부품 "발급 완료")대로 [자세히]만, 파일 열기와 폴더에서 보기는 [자세히]로 여는 패널에 있다
     assert.match(v, /fileBtns\(\(\) => act\.openRunDoc\(run\), \(\) => act\.openRunDoc\(run, true\), 'panel-'\)/);
-    assert.match(v, /btn\('자세히', \(\) => act\.open\(run\.id\), '', \{ 'data-act': 'done-more' \}\)/);
+    assert.match(v, /moreBtn\(run\.id, act, \(\) => act\.open\(run\.id\), '', 'done-more'\)/);
     assert.match(v, /run\.result\.noFile \? line\(run\.cert \? CERT_NO_FILE_TEXT : NO_FILE_TEXT, true\)/);
     assert.match(v, /btn\('열기', open, 'sx-btn-primary'.*btn\('폴더에서 보기', reveal/);
     assert.match(s, /const canOpen = \(d\) => !!d && !d\.noFile && !d\.deleted;/);
