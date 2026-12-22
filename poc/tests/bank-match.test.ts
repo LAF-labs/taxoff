@@ -177,6 +177,38 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(run([tx('t5', '2026-11-03', 1_000_000, '모르는분')], new Set(['r1|t5'])).candidates.get('t5'), [], '뗀 짝은 다시 내지 않는다');
   });
 
+  it('여러 건을 한 번에 낸 돈은 맞는 묶음이 하나뿐일 때만 닫는다(받을 돈·낼 돈 같다). 떨어진 달끼리도 맞거나, 큰 건의 일부일 수 있거나, 건이 많아 다 못 보면 닫지 않는다', () => {
+    const open = (...amounts: number[]) => amounts.map((remaining, i) => {
+      const day = new Date(Date.UTC(2026, 6, 5 + i * 9)).toISOString().slice(0, 10);
+      return { id: `r${i}`, cpKey: 'A', writtenOn: day, dueOn: day, remaining };
+    });
+    for (const side of ['in', 'out'] as const) {
+      const run = (receivables: ReturnType<typeof open>, amount: number) => {
+        const o = runMatch({ counterparties: [cp('A', { name: '가람상사' })], receivables, txns: [tx('t', '2026-11-03', amount, '가람상사')], rejects: new Set(), side });
+        return { auto: o.auto.map((x) => x.receivableId), arrived: [...o.arrived.keys()], candidates: o.candidates.get('t')?.length ?? 0 };
+      };
+      const none = (r: ReturnType<typeof run>) => assert.deepEqual([r.auto, r.arrived, r.candidates > 0], [[], [], true], side);
+      assert.deepEqual(run(open(110_000, 220_000, 300_000), 330_000).auto, ['r0', 'r1']);
+      none(run(open(110_000, 220_000, 440_000, 220_000), 330_000));
+      none(run(open(110_000, 220_000, 220_000, 110_000), 330_000));
+      const part = run(open(110_000, 220_000, 1_100_000), 330_000);
+      assert.deepEqual([part.auto, part.arrived], [[], side === 'in' ? ['r0', 'r1'] : []]);
+      none(run(open(110_000, 440_000, 220_000, 330_000), 330_000));
+      none(run(open(110_000, 220_000, ...Array.from({ length: 9 }, () => 300_000)), 330_000));
+      none(run([...open(...Array.from({ length: 11 }, () => 100_000)), { ...open(200_000)[0]!, id: 'one' }], 200_000));
+      const regular = Array.from({ length: 30 }, (_, i) => ({ ...open(100_003 + i * i * 7_919)[0]!, id: `r${i}` }));
+      assert.deepEqual(run(regular, regular[20]!.remaining).auto, ['r20'], '밀린 건이 많아 다 못 더해도 이름이 맞고 그 금액이 한 건뿐이고 두세 건 묶음이 없으면 닫는다');
+      assert.deepEqual(run([...regular, { ...regular[0]!, id: 'two', remaining: regular[3]!.remaining + regular[5]!.remaining }], regular[3]!.remaining + regular[5]!.remaining).auto, [], '다 못 더할 때 두 건 묶음이 있으면 닫지 않는다');
+      const nameless = (receivables: Array<ReturnType<typeof open>[number]>, amount: number, payer: string | null) => runMatch({ counterparties: [cp('A', { name: '가람상사' }), cp('B', { name: '나래상사' })], receivables, txns: [tx('t', '2026-10-20', amount, payer)], rejects: new Set(), side }).auto.map((x) => x.receivableId);
+      const [a, b, both] = open(330_000, 223_300, 553_300);
+      assert.deepEqual(nameless([both!], 553_300, null), ['r2']);
+      for (const payer of [null, '홍길동']) for (const cpKey of ['A', 'B']) assert.deepEqual(nameless([{ ...a!, cpKey }, { ...b!, cpKey }, both!], 553_300, payer), [], '이름 없는 돈은 어느 거래처든 두 건 묶음이 맞으면 닫지 않는다');
+      assert.deepEqual(nameless([both!, { ...both!, id: 'old', cpKey: 'B', writtenOn: '2026-01-05', dueOn: '2026-02-04' }], 553_300, null), [], '이름 없는 돈은 오래된 건까지 그 금액이 하나뿐일 때만 닫는다');
+      assert.deepEqual(run(open(330_000), 330_000).auto, ['r0'], '한 건을 한 번에 낸 돈은 그대로 닫는다');
+      assert.deepEqual(run(open(330_000, 330_000, 330_000), 330_000).auto.length, 1);
+    }
+  });
+
   it('이름 없이 나눠 들어온 돈: 합이 남은 돈과 같은 묶음이 하나뿐이면 묶음으로 내놓고 자동으로 붙이지 않는다. 다른 건에도 맞는 묶음이면 내놓지 않는다', () => {
     const cps = [cp('A', { name: '다온식품' }), cp('B', { name: '비상사' })];
     const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 11_000_000 };

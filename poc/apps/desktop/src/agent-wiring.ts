@@ -6,7 +6,7 @@ import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { bizState, draftExtraOf, pastGate, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, maybeIssued, pastGate, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -126,7 +126,7 @@ const outsideRow = (v: OutsideSale): IssuedRow => ({
 
 /** 홈택스 준비 중이거나 승인 카드가 떠 있고 아직 승인하지 않은 건. 멈추면 아무것도 나가지 않는다. */
 function beforeApproval(r: RunView): boolean {
-  return ['preparing', 'turn', 'waiting'].includes(r.status) && r.approvedPending !== true && r.handoff?.afterGate !== true;
+  return ['preparing', 'turn', 'waiting'].includes(r.status) && !maybeIssued(r);
 }
 
 function runState(r: RunView): RunState {

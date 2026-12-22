@@ -73,14 +73,14 @@ const AGENT_STUB: Array<[RegExp, (t: string, p: Extract<StepParams, { start: unk
   [/같은\s*금액/, () => {
     const cp = cpIn(stepSeen.flatMap((p) => ('start' in p ? [p.start.text] : [])).reverse().find((x) => !!cpIn(x)) ?? '')!;
     pending = (o) => R({ kind: 'did', text: '지난번과 같은 금액으로 카드를 만들었어요.', show: o.ref ? [o.ref] : [] });
-    return call({ tool: 'invoice_draft', counterpartyId: cp.id, amount: { slot: `{${lastResult}.first.supply}` }, vat: 'separate', item: null });
+    return call({ tool: 'invoice_draft', counterpartyId: cp.id, amount: { slot: `{${lastResult}.first.supply}` }, vat: 'separate', item: null, sameMonthOk: true });
   }],
   [/끊어|세계|계산서/, (t) => {
     const cp = cpIn(t)!;
     const m = /(\d+)\s*만/.exec(t);
     const first = !stepSeen.slice(0, -1).some((p) => 'start' in p && /끊어|세계/.test(p.start.text));
     pending = (o) => R({ kind: 'did', text: first ? '[NAME_1]에 보낼 세금계산서 카드를 만들었어요. 금액은 공급가로 보고 부가세를 따로 붙였는데, 합계로 말씀하신 거면 알려 주세요.' : '[NAME_1]에 한 장 더 만들었어요. 앞 카드와 따로예요.', values: tok(cp), show: o.ref ? [o.ref] : [] });
-    return call({ tool: 'invoice_draft', counterpartyId: cp.id, amount: m ? { value: Number(m[1]) * 10_000 } : null, vat: null, item: null });
+    return call({ tool: 'invoice_draft', counterpartyId: cp.id, amount: m ? { value: Number(m[1]) * 10_000 } : null, vat: null, item: null, sameMonthOk: true });
   }],
 ];
 const agentStep = async (p: StepParams): Promise<StepResult> => {

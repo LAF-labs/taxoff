@@ -413,16 +413,21 @@ export class SecretOps {
   }
 
   private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
+    const failed = (step: string, keys: readonly KeypadKey[] = []): { ok: false } => {
+      this.log.event('vault.keypad_failed', { step, keys: keys.length });
+      return { ok: false };
+    };
     try {
       let keys = await this.keypadKeys(t, objectId);
       if (!keys.length) {
         const box = await this.relay.send<{ result: { value?: { x: number; y: number } } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_CENTER_FN, returnByValue: true }, t.vaultSession);
-        if (!box.result.value) return { ok: false };
+        if (!box.result.value) return failed('no_field');
         await this.tap(t, box.result.value);
         for (let i = 0; i < KEYPAD_WAIT_TRIES && !keys.length; i++) {
           await sleep(KEYPAD_WAIT_MS);
           keys = await this.keypadKeys(t, objectId);
         }
+        if (!keys.length) return failed('keypad_closed');
       }
       let typed = (await this.probe(t, objectId))?.len ?? 0;
       for (const ch of text) {
@@ -431,7 +436,7 @@ export class SecretOps {
         const tried = new Set<string>();
         while (!k) {
           const layer = layerKeys(keys).find((x) => !tried.has(x.label));
-          if (!layer) return { ok: false };
+          if (!layer) return failed('no_key', keys);
           tried.add(layer.label);
           const before = layoutSig(keys);
           await this.tap(t, layer);
@@ -446,15 +451,15 @@ export class SecretOps {
         await this.tap(t, k);
         const len = await this.lengthAfterTap(t, objectId, typed);
         const enteredExactlyOneChar = len === typed + 1;
-        if (!enteredExactlyOneChar) return { ok: false };
+        if (!enteredExactlyOneChar) return failed(len === typed ? 'tap_ignored' : 'tap_miscount', keys);
         typed = len;
       }
       const p = await this.probe(t, objectId);
       const close = findClose(await this.keypadKeys(t, objectId));
       if (close) await this.tap(t, close);
-      return { ok: !!p && p.len === [...text].length };
+      return p && p.len === [...text].length ? { ok: true } : failed('length');
     } catch {
-      return { ok: false };
+      return failed('error');
     }
   }
 

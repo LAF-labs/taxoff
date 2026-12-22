@@ -236,10 +236,7 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .onb-top button { -webkit-app-region: no-drag; }
 body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-brand { display: flex; align-items: center; gap: 10px; font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; }
-.onb-brand svg { width: 26px; height: 26px; }
-.onb-mark-bg { fill: var(--ink); }
-.onb-mark-doc { fill: var(--canvas); }
-.onb-mark-tick { fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.onb-brand img { width: 26px; height: 26px; }
 .onb-stage { min-height: 100%; box-sizing: border-box; padding: 72px 28px 64px; display: grid; grid-template-columns: 400px 560px; gap: 96px; justify-content: center; align-content: center; align-items: center; }
 .onb-left { display: flex; flex-direction: column; gap: 28px; }
 .onb-left > * { animation: onb-rise .62s cubic-bezier(.2, .8, .2, 1) both; }

@@ -40,5 +40,6 @@ export { coveredTo, settledThrough, SYNC_KINDS, SYNC_UNIT, syncDue, syncPlan, ty
 export { hometaxReportSink, type ReportSinkPorts, type SyncTrigger } from './bank/report-sink.ts';
 export { BankError, BankService, DEFAULT_TERMS, dueDate, rowKeys, sourceRowsToInput, STALE_DAYS, type BankSummary, type OutsideSale, type PayableSummary, type ReceivableStatus, type ReceivableView, type RefreshJob, type TxnView } from './bank/service.ts';
 export { docsForPhone, type DocPhoneRow } from './docs-phone.ts';
+export { BANK_WEB_HUMAN_TURN_MS } from './bank/web.ts';
 export { SourceError, type SourceAccount, type SourceFetchResult, type SourceProgress, type SourceRange, type SourceRow, type TxnSource } from './bank/source.ts';
 export { RehearsalReport } from './rehearsal.ts';
