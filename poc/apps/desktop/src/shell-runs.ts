@@ -1291,6 +1291,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.resumedFrom = c.from;
       this.certMissing(r);
       this.emit('update', r);
+      this.emit('restart', { from: c.from, to: r.id });
       this.fetchLater(r.id, CERT_FETCH_RESTART_MS, 'restart');
     }
     if (certs.length) this.src.log?.('main.cert_restored', { count: String(certs.length) });
@@ -1298,6 +1299,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   private certMissing(r: RunView): void {
     r.certEnd = { kind: 'missing', again: true };
+    r.endedAt = this.clock();
     this.certEnded(r, undefined);
   }
 
