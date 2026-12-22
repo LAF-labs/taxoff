@@ -27,6 +27,33 @@ const spoken = fc.oneof(
   fc.integer({ min: 1, max: 9_000 }).chain((jo) => fc.integer({ min: 0, max: 9_999 }).map((eok) => ({ n: jo * 1e12 + eok * 1e8, text: `${comma(jo)}조${eok ? ` ${comma(eok)}억` : ''}원` }))),
 );
 
+const SINO = '영일이삼사오육칠팔구';
+const gap = fc.constantFrom('', '', ' ');
+const joined = (parts: string[], gaps: string[]) => parts.reduce((a, b, i) => a + gaps[i % gaps.length]! + b);
+/** 1~9999를 숫자와 한글을 섞어 쓴 글("2백오십", "천2백", "백20") */
+const underMan = (n: number) =>
+  fc.record({ plain: fc.boolean(), ko: fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }), cut: fc.integer({ min: 0, max: 5 }), gaps: fc.array(gap, { minLength: 3, maxLength: 3 }) }).map(({ plain, ko, cut, gaps }) => {
+    if (plain) return String(n);
+    const parts: string[] = [];
+    let rest = n;
+    for (const [i, [unit, word]] of ([[1000, '천'], [100, '백'], [10, '십']] as const).entries()) {
+      if (parts.length && i === cut) break;
+      const q = Math.floor(rest / unit);
+      rest %= unit;
+      if (q) parts.push(`${q === 1 ? '' : ko[i] ? SINO[q] : q}${word}`);
+    }
+    if (rest) parts.push(rest < 10 && ko[3] ? SINO[rest]! : String(rest));
+    return joined(parts, gaps);
+  });
+const typed = fc.record({ man: fc.integer({ min: 1, max: 9_999 }), rest: fc.constantFrom(0, 0, 500, 3_000, 5_500, 9_900), a: gap, b: gap }).chain(({ man, rest, a, b }) =>
+  fc.tuple(underMan(man), rest ? underMan(rest) : fc.constant('')).map(([m, r]) => ({ n: man * 1e4 + rest, text: `${man === 1 ? '' : m + a}만${r && b + r}원` })));
+const amountsRead = (line: string): Array<number | null> => {
+  const red = new Redactor({ chatSessionId: 'pbt' });
+  const t = chatInput(line);
+  registerChatRecords(red, t, ['A상사', 'B상사'].map((name, i) => ({ recordId: `cp:${i}`, names: [name], emails: [], bizNos: [] })));
+  return [...red.apply(t, { frame: 'none' }).redacted.matchAll(/\[AMT_\d+\]/g)].map(([tok]) => parseKrw(red.map.valueOf(tok)!));
+};
+
 const parseShort = (s: string) => {
   const m = /^(−?)([\d,.]+)([만억조]?)원$/.exec(s);
   assert.ok(m, `모양: ${s}`);
@@ -63,6 +90,30 @@ describe('속성: 금액 글', () => {
         assert.doesNotMatch(out, /\d/, `${t} → ${out}`);
       }),
     );
+  });
+
+  it('숫자와 한글을 섞거나 띄어 쓴 금액은 말한 값 그대로 읽거나 묻는다. 다른 값으로 읽거나 둘로 나누지 않는다', () => {
+    fc.assert(
+      fc.property(typed, fc.constantFrom('A상사 ', 'A상사에 ', '금액은 ', '금액이 ', '12월 5일자로 ', '볼트 3개 ', '123-45-67890 '), fc.constantFrom('', ' 끊어줘', '으로 해 줘', '짜리 두 장'), ({ n, text }, pre, post) => {
+        const line = `${pre}${text}${post}`;
+        const got = amountsRead(line);
+        assert.ok(got.length === 1 && (got[0] === n || (got[0] === null && /(?:^| )(?:이|[이삼]? ?십 ?일) [십백천만]/.test(text))), `${line} → ${got.join(', ')}`);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  it('금액 옆의 날짜, 개수, 번호, 다른 금액은 금액에 붙이지 않는다', () => {
+    for (const [line, want] of [
+      ['A상사 10만원 B상사 백20만원', [100_000, 1_200_000]], ['A상사 10만원 20만원', [100_000, 200_000]], ['100만, 200만', [1_000_000, 2_000_000]], ['공급가 100만 부가세 10만', [1_000_000, 100_000]],
+      ['5일 백20만원', [1_200_000]], ['이십오일 백만원', [1_000_000]], ['12/5 10만원', [100_000]], ['2026-12-05 10만원', [100_000]], ['50만 12월 5일자로', [500_000]],
+      ['볼트 백개 20만원', [200_000]], ['볼트 수량 3 10만원', [100_000]], ['20만 5장', [200_000]], ['50만 3 박스', [500_000]], ['302호 10만원', [100_000]],
+      ['010-1234-5678 10만원', [100_000]], ['123-45-67890 50만원', [500_000]], ['금액이 20만원', [200_000]], ['금액이20만원', [200_000]], ['이 20만원은 뭐야', [200_000]], ['라온상사20만원', [200_000]],
+    ] as const) assert.deepEqual(amountsRead(line), want, line);
+  });
+
+  it('두 가지로 읽히는 금액은 값을 정하지 않는다', () => {
+    for (const line of ['이 백만원', '십일 만원', '3만 5', '1 20만원', '1,5만원', '1,00,000원', '1.500만원', '1억 2천원', '백200만원', '10만20만원', '라온상사백만원', '금액이백20만원']) assert.deepEqual(amountsRead(line), [null], line);
   });
 
   it('한글 이름 뒤 조사는 받침에 맞는 한 꼴만 쓴다(#109)', () => {

@@ -367,6 +367,18 @@ describe('chat.step 역치환', () => {
     assert.equal(r.kind, 'tools');
     assert.deepEqual(r.kind === 'tools' && [r.calls[0]!.tool, (r.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).amount], ['invoice_draft', null]);
   });
+
+  it('한 금액은 띄어 쓰거나 한글 수가 앞에 붙어도 한 토큰으로 온전히 넘어가고, 두 가지로 읽히면 금액 없이 넘겨 묻는다', async () => {
+    for (const [said, value] of [['백20만원', 1_200_000], ['천200만원', 12_000_000], ['만5천원', 15_000], ['1,000.000원', 1_000_000], ['3만 삼천원', 33_000], ['250만 5,000원', 2_505_000], ['이 백만원', null], ['1 20만원', null], ['1,5만원', null]] as const) {
+      const a = agent();
+      script((body) => {
+        assert.equal(toks(nowLine(body), 'AMT').length, 1, nowLine(body));
+        return fc('invoice_draft', { counterparty: toks(nowLine(body), 'NAME')[0], amount: toks(nowLine(body), 'AMT')[0], vat: null, item: null });
+      });
+      const r = await a.step({ start: { text: `A상사 ${said} 끊어줘`, frame: { cards: [] }, profileId } });
+      assert.deepEqual(r.kind === 'tools' && r.calls.map((c) => (c as Extract<DomainCall, { tool: 'invoice_draft' }>).amount), [value === null ? null : { value }], said);
+    }
+  });
 });
 
 describe('chat.step 답 검사', () => {
