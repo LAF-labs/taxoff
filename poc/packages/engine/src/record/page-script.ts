@@ -54,8 +54,9 @@ function __saxListen(push) {
 /**
  * 녹화 중인 홈택스 페이지에 새 문서마다 거는 스크립트. 사람·엔진이 쓰는 칸은 어디를 건드렸는지만 남기고 값은 읽지 않는다.
  * 값은 홈택스가 채워 보여 주는 칸(readonly·disabled)만, 비밀번호·비밀 이름 칸은 빼고 남긴다.
- * 비밀번호 칸 이벤트는 남기지 않는다. DOM이 바뀌면 dirty만 세우고, 직렬화는 엔진이 drain으로 부를 때 한다.
- * 문서가 바뀌기 직전 동작(제출 단추 등)은 drain 전에 문서가 사라지므로 탭의 sessionStorage에 넘겨 다음 문서가 이어 받는다.
+ * 비밀번호 칸 이벤트는 남기지 않는다. DOM이 바뀌면 dirty만 세우고, 직렬화는 동작이 일어날 때(그 동작 직전 화면)와 엔진이 drain으로
+ * 부를 때 한다. 동작 직전 화면을 그 자리에서 남기므로, 두 drain 사이에 지나간 화면도 그 화면에서 한 동작 앞에 남는다.
+ * 문서가 바뀌기 직전 동작(제출 단추 등)과 그 앞 화면은 drain 전에 문서가 사라지므로 탭의 sessionStorage에 넘겨 다음 문서가 이어 받는다.
  */
 export const PAGE_RECORDER = String.raw`(() => {
   const K = Symbol.for('sax.rec');
@@ -67,7 +68,17 @@ export const PAGE_RECORDER = String.raw`(() => {
   const SECRETISH = /pw|pass|pin|secur|card|cert|transkey|keypad|otp|rrn|jumin/i;
   const st = { q: [], dirty: true };
   window[K] = st;
-  __saxListen((a) => st.q.push(a));
+  const snapNow = (at) => {
+    if (mo.takeRecords().length) st.dirty = true;
+    if (!st.dirty || !document.documentElement) return null;
+    st.dirty = false;
+    return { k: 'snap', at, snap: ser(document.documentElement, 'v'), url: location.href, title: document.title };
+  };
+  __saxListen((a) => {
+    const s = snapNow(a.at);
+    if (s) st.q.push(s);
+    st.q.push(a);
+  });
   const SK = 'sax.rec.q';
   try {
     const kept = sessionStorage.getItem(SK);
@@ -77,7 +88,8 @@ export const PAGE_RECORDER = String.raw`(() => {
     }
   } catch (e) {}
   addEventListener('pagehide', () => { try { if (st.q.length) sessionStorage.setItem(SK, JSON.stringify(st.q.splice(0))); } catch (e) {} }, true);
-  new MutationObserver(() => { st.dirty = true; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const mo = new MutationObserver(() => { st.dirty = true; });
+  mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const ser = (n, pvis) => {
     if (n.nodeType === 3) {
       const t = n.nodeValue;
@@ -118,12 +130,9 @@ export const PAGE_RECORDER = String.raw`(() => {
   };
   st.drain = () => {
     const q = st.q.splice(0);
-    let snap = null;
-    if (st.dirty && document.documentElement) {
-      st.dirty = false;
-      snap = ser(document.documentElement, 'v');
-    }
-    return { q, snap, url: location.href, title: document.title };
+    const s = snapNow(Date.now());
+    if (s) q.push(s);
+    return { q };
   };
 })()`;
 
