@@ -64,7 +64,7 @@ export function certRuns() {
 
   const svc = (over: Partial<RunServiceDeps> = {}) => {
     const r = new RunService({
-      db, data, ledgerKey, portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs: 20_000 } }, log, engine: 'ir',
+      db, data, ledgerKey, portal: fixturePortal(fx.origin), log, engine: 'ir',
       page: sharedPage,
       postGate: (m) => {
         gateMsgs.push(m);
