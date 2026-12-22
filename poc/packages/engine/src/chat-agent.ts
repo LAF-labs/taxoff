@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, saidInvoiceDay, saidNew, type AmendAmountSaid, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, saidInvoiceDay, saidNew, type AmendAmountSaid, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -258,13 +258,18 @@ interface CardMoney {
 const HAS_AMT = /\[AMT_\d+\]/;
 const moneyKey = (c: CardMoney): string => `${JSON.stringify(c.amount)}${c.quantity || c.unitPrice ? `:${c.quantity ?? ''}x${JSON.stringify(c.unitPrice ?? null)}` : ''}`;
 const sameMoney = (a: CardMoney, b: CardMoney): boolean => moneyKey(a) === moneyKey(b);
-const goodsArgs = (name: string, a: ToolCall['arguments'], goodsOf: (v: unknown) => PricedGoods | null): ToolCall['arguments'] => {
+const countedArgs = (name: string, a: ToolCall['arguments'], goodsOf: (v: unknown) => PricedGoods | null): ToolCall['arguments'] => {
   const { copies, amount, quantity, unit_price: unitPrice } = a as Record<string, unknown>;
   if (name !== 'invoice_draft' && name !== 'draft_edit') return a;
   const price = goodsOf(unitPrice) ? unitPrice : (unitPrice ?? null) === null ? amount : null;
   const goods = goodsOf(price);
   if (!goods?.count || goods.invoices || [copies, quantity].some((v) => (v ?? null) !== null && String(v) !== String(goods.count))) return a;
   return { ...(a as Record<string, unknown>), amount: amount === price ? null : amount, quantity: String(goods.count), unit_price: price, ...(name === 'invoice_draft' ? { copies: null } : {}) };
+};
+const goodsArgs = (name: string, raw: ToolCall['arguments'], goodsOf: (v: unknown) => PricedGoods | null): ToolCall['arguments'] => {
+  const a = countedArgs(name, raw, goodsOf) as Record<string, unknown>;
+  const count = Number(a.quantity ?? 0);
+  return count > 0 && typeof a.item === 'string' ? { ...a, item: itemWithoutCount(a.item, count) } : a;
 };
 /** 열린 카드의 금액을 이 물건 값과 수로 바꾸라는 말인가("의자 4개 5만원짜리로 바꿔줘"). "4개 더 넣어줘"처럼 더하거나 빼라는 말이면 아니다 */
 const swapsGoods = (line: string): boolean => !/더|추가|빼|넣|말고|제외/u.test(line) && /로(?:요)?(?: ?(?:바꿔|바꾸|고쳐|변경|수정|해|할)[가-힣 ]*)?[.!~ ]*$/u.test(line);

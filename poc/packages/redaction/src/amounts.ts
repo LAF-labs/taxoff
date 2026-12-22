@@ -61,7 +61,7 @@ function valueOf(whole: string): number | null {
     } else if (big !== undefined) {
       if (num === 0 || (num ?? 0) >= below) return null;
       const part: number = (section + (num ?? 0) || 1) * big;
-      if (part >= bigBelow) return null;
+      if (part >= bigBelow || (atoms[i - 1]?.includes('.') && i + 1 < atoms.length)) return null;
       total += part;
       section = 0;
       num = null;

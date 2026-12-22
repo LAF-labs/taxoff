@@ -276,6 +276,11 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
       ['다온상사 3만원짜리 검정 볼펜 스무 자루 계산서 한 장', '20', 30_000],
       ['3만원짜리 볼펜 다온상사에 10자루', '10', 30_000],
     ] as const) assert.deepEqual((await drafts(text)).cards, [[undefined, n, unit]], text);
+    for (const [item, quantity, want] of [['볼펜 10자루', null, '볼펜'], ['볼펜 10자루', '10', '볼펜'], ['볼펜(10자루)', null, '볼펜'], ['10자루 볼펜', null, '볼펜'], ['볼펜 5색', null, '볼펜 5색']] as const) {
+      script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: quantity ? null : tok(nowLine(b), 'AMT'), quantity, unit_price: quantity ? tok(nowLine(b), 'AMT') : null, item }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      const c = (await say(agent(), '다온상사 3만원짜리 볼펜 10자루 끊어줘')).calls[0]!;
+      assert.deepEqual(c.tool === 'invoice_draft' && [c.quantity, c.item], ['10', want], item);
+    }
     for (const text of ['다온상사 3만원짜리 볼펜이랑 의자 10개', '다온상사 3만원짜리 볼펜 x10', '다온상사 월 5만원짜리 3개월치', '다온상사 3만원짜리 볼펜 10자루랑 5만원짜리 의자 2개']) {
       const r = await drafts(text);
       assert.ok(r.cards.every((c) => c && c[0] === undefined && c[2] === undefined), `${text} ${JSON.stringify(r)}`);
