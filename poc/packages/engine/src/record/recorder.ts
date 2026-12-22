@@ -250,7 +250,7 @@ export class RunRecorder {
     const onNav = (f: ReturnType<Page['mainFrame']>) => {
       if (f === page.mainFrame()) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(f.url()) });
     };
-    const onLoad = () => void this.poll(page);
+    const onLoad = () => void (this.polling.get(page) ?? Promise.resolve()).then(() => this.poll(page));
     const onReq = (r: Request) => {
       if (r.resourceType() !== 'document' && r.resourceType() !== 'xhr' && r.resourceType() !== 'fetch') return;
       void r.response().then((res: Response | null) => {
@@ -291,7 +291,7 @@ export class RunRecorder {
   private poll(page: Page): Promise<void> {
     const running = this.polling.get(page);
     if (running) return running;
-    if (page.isClosed()) return Promise.resolve();
+    if (this.closed || page.isClosed()) return Promise.resolve();
     const p = this.drainPage(page).finally(() => this.polling.delete(page));
     this.polling.set(page, p);
     return p;
