@@ -24,6 +24,8 @@ export interface RespondSpec {
   unpinned?: true;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** 있으면 답을 조각으로 받고, 모델이 이 시간 동안 아무것도 보내지 않을 때만 끊는다(대화). 조각은 밖으로 나가지 않는다 */
+  silentMs?: number;
   decision?: { state: string; choices: Record<string, string> };
 }
 
@@ -110,6 +112,38 @@ export class ProviderError extends Error {
 }
 
 const limitedBy = (timeoutMs: number, signal?: AbortSignal): AbortSignal => (signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs));
+
+/**
+ * 조각(SSE)으로 온 Responses 답에서 끝 이벤트의 완성된 응답 하나를 꺼낸다. `:`로 시작하는 주석(살아 있다는 신호)은 모델이 일한 것이 아니라서 alive로 세지 않는다.
+ * 공급사가 받은(200) 호출은 끊겨도 값이 나갈 수 있어 다시 부르지 않는다(fatal). 글도 값도 나오기 전에 공급사가 실패를 알린 것만 다시 부른다.
+ */
+async function finalResponse(body: AsyncIterable<Uint8Array>, alive: () => void): Promise<Record<string, unknown>> {
+  const text = new TextDecoder();
+  let rest = '';
+  let made = false;
+  try {
+    for await (const chunk of body) {
+      rest += text.decode(chunk, { stream: true });
+      const lines = rest.split(/\r?\n/);
+      rest = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
+        const e = JSON.parse(line.slice(5)) as { type?: unknown; response?: Record<string, unknown> };
+        alive();
+        const type = String(e.type);
+        if ((type === 'response.completed' || type === 'response.incomplete') && e.response) return e.response;
+        if (type === 'response.failed' || type === 'error') {
+          const usage = e.response?.usage ? usageOf(e.response.usage) : undefined;
+          throw new ProviderError(made || usage?.costUsd || usage?.outputTokens ? 'fatal' : 'retryable', usage);
+        }
+        if (type.endsWith('.delta')) made = true;
+      }
+    }
+  } catch (e) {
+    throw e instanceof ProviderError ? e : new ProviderError('fatal');
+  }
+  throw new ProviderError('fatal');
+}
 
 export interface ModelProvider {
   readonly name: string;
@@ -331,7 +365,17 @@ export class OpenRouterProvider implements ModelProvider {
     }
     const agentField = s.unpinned ? agentProviderField(this.o.agentPrivacy) : null;
     if (s.decision) return this.decisions(s, agentField);
-    const body = s.unpinned ? (agentField ? { ...openAIResponsesBody(s), provider: agentField } : openAIResponsesBody(s)) : { ...openAIResponsesBody(s), provider: openRouterProviderField(this.routing) };
+    const body = s.unpinned ? (agentField ? { ...openAIResponsesBody(s), provider: agentField } : openAIResponsesBody(s)) : { ...openAIResponsesBody(s), provider: openRouterProviderField(this.routing), ...(s.silentMs ? { stream: true } : {}) };
+    const silent = new AbortController();
+    const quiet = s.silentMs ? setTimeout(() => (this.o.onEvent('upstream_silent'), silent.abort()), s.silentMs) : undefined;
+    try {
+      return await this.answer(s, body, agentField, AbortSignal.any([limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal), silent.signal]), () => quiet?.refresh());
+    } finally {
+      clearTimeout(quiet);
+    }
+  }
+
+  private async answer(s: RespondSpec, body: object, agentField: Record<string, unknown> | null, signal: AbortSignal, alive: () => void): Promise<RespondResult> {
     let res: Response;
     try {
       res = await this.o.fetchFn(`${this.o.baseUrl}/v1/responses`, {
@@ -339,19 +383,22 @@ export class OpenRouterProvider implements ModelProvider {
         headers: { authorization: `Bearer ${this.o.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal),
+        signal,
       });
     } catch {
-      throw new ProviderError('retryable');
+      throw new ProviderError(s.silentMs && signal.aborted ? 'fatal' : 'retryable');
     }
     this.o.onEvent(s.unpinned ? (agentField ? `upstream_unpinned_${this.o.agentPrivacy}` : 'upstream_unpinned') : 'upstream_zdr_pinned');
     if (res.status === 429 || res.status >= 500) throw new ProviderError('retryable');
     if (res.status !== 200) throw new ProviderError('fatal');
     let d: Record<string, unknown>;
-    try {
-      d = (await res.json()) as Record<string, unknown>;
-    } catch {
-      throw new ProviderError('fatal');
+    if (s.silentMs && res.body && res.headers.get('content-type')?.startsWith('text/event-stream')) d = await finalResponse(res.body, alive);
+    else {
+      try {
+        d = (await res.json()) as Record<string, unknown>;
+      } catch {
+        throw new ProviderError('fatal');
+      }
     }
     if (!s.unpinned && typeof d.provider === 'string' && !this.routing.only.some((x) => x.toLowerCase() === String(d.provider).toLowerCase())) {
       this.o.onEvent('upstream_provider_mismatch');

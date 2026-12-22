@@ -335,6 +335,13 @@ export function saidCounterparties(red: Redactor, user: string, recs: readonly C
   });
 }
 
+/** 끊어 달라고 부른 거래처 가운데 카드를 만들지 못한 곳을 알리는 말. 다 만들었으면 null */
+export function leftOverText(red: Redactor, user: string, recs: readonly ChatRecord[], made: ReadonlySet<string>): string | null {
+  const names = user.match(/\[NAME_\d+\](?!(?:은|는|이|가|을|를)? ?(?:말고|대신|아니|빼|제외))/g) ?? [];
+  const left = [...new Set(names)].filter((tok) => saidCounterparties(red, tok, recs).some((ids) => ids.length && !ids.some((id) => made.has(id))));
+  return left.length ? `${left.join(', ')} 계산서는 아직 못 만들었어요. 다시 말씀해 주세요.` : null;
+}
+
 /** 이번 말을 가린다. 보인 고를 곳 가운데 하나로 정해지는 답이면 그 거래처를 뒤에 붙인다. 하나만 보였는데 마다하면 denied에 넣고, 그 상호를 다시 부르면 뺀다 */
 export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cpOf: (id: string) => { name: string; bizNo?: string | null } | null | undefined, recs: readonly ChatRecord[]): RedactedText {
   const shown = ask.asked === 'counterparty' ? ask.choices : [];
@@ -513,6 +520,57 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   const count = countOf(n);
   return { ...told, count: count === 1 ? null : count, unclear: count === null };
 }
+
+const TIMES = '[x×*@]|곱하기';
+const UNIT_PRICE = new RegExp(
+  `(?:(?<![식강성서사])당|(?<![가-힣])각각?|각자|개별|낱개로?|건별|똑같이|하루에?|${TIMES}|(?<![\\d가-힣])(?:매? ?[월주달]|하나에?|(?:한|1) ?[가-힣]{1,3}?에?)) ?(?=\\[AMT_)|\\[AMT_\\d+\\] ?(?:씩|${TIMES})|단가|시급|일당|일급`,
+  'iu',
+);
+const MEASURE = 'kg|g|t|m|㎡|L|ml|EA|킬로|키로|그램|톤|미터|평|리터|시간|명|마리|곳|군데|인분|회|매|부|식|판|묶음|포대|일|달|개월|주|칸|줄';
+const NOT_COUNTER = '(?:으로|로|은|는|이|가|을|를|에|도|와|과|의|요|이요)(?![가-힣])|[원만천백억호동월입]|일(?:자|로|에|날)|들이|번지';
+const SPOKEN_COUNT = ['', '', '둘|이틀', '셋|사흘', '넷|나흘', '다섯|닷새', '여섯|엿새', '일곱|이레', '여덟|여드레', '아홉|아흐레', '열|열흘'];
+const WORD_NUMBER = new RegExp(`(?<![가-힣])((?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')})(?: (?=[가-힣])|(?=달|사람|곳|군데|마리|칸|줄|시간|명|부|매|주|${COUNTER}))`, 'gu');
+
+/**
+ * 모델이 준 수량이 사장님 말에 어떻게 있는가. 뒤에 세는 말이 붙었으면("1205개", "10kg", "네 자루", "x 10", "수량 10") counted,
+ * 수만 있으면("볼펜 1205 300만원", "1205호") bare, 없으면 unsaid다. lines는 오래된 것부터이고, 지금 한 말에 그 수가 있으면 지금 말로만 본다.
+ */
+export function quantitySaid(lines: readonly string[], quantity: number): 'counted' | 'bare' | 'unsaid' {
+  const number = `(?<![\\d.,/-])(?:${quantity}|${quantity.toLocaleString('en-US')})(?![\\d/-]|[.,]\\d)`;
+  const flat = lines.map((line) => line.replace(/\[[A-Z]+_\d+\]/g, '[]').replace(/\d+월 ?\d+일(?:자?로|자|에)?/gu, ' '));
+  const bare = new RegExp(number, 'u');
+  const counted = new RegExp(
+    `(?<![A-Za-z])${number}(?: ?(?:${COUNTER}|${MEASURE})(?!입|들이|당|[A-Za-z])|(?=[A-Za-z가-힣㎡])(?!${NOT_COUNTER})| ?(?:${TIMES}))|(?:수량[은을이]?|${TIMES}) ?${number}|^\\s*${number}\\s*$`,
+    'iu',
+  );
+  const now = flat.at(-1) ?? '';
+  const from = bare.test(now) ? [now] : flat;
+  const said = (line: string): boolean =>
+    counted.test(line) || [...line.matchAll(ANY_COUNT), ...line.matchAll(WORD_NUMBER)].some((m) => !/\d/.test(m[1]!) && countOf(m[1]!) === quantity) ||
+    new RegExp(`(?<![가-힣])(?:${SPOKEN_COUNT[quantity] || '(?!)'})(?![가-힣]{2})`, 'u').test(line);
+  return from.some(said) ? 'counted' : from.some((line) => bare.test(line)) ? 'bare' : 'unsaid';
+}
+
+/** 이 금액 바로 앞에서 합계라고 말했는가("5장 총 25만원", "5건 다 해서 25만원") */
+export const saysTotal = (line: string, token: string): boolean => {
+  const at = line.lastIndexOf(token);
+  return at >= 0 && TOTAL_BEFORE.test(line.slice(0, at)) && !/^ ?(?:짜리|씩)/u.test(line.slice(at + token.length));
+};
+
+const GOODS_COUNTER = `${COUNTER.replace(/\|건\|번$/u, '')}|kg|g|t|m|㎡|L|ml|EA|킬로|키로|그램|톤|미터|평|리터|마리|매|부|식|판|묶음|포대|칸|줄`;
+/** 이보다 작은 금액은 물건 하나의 값일 때가 많다("볼펜 1000개 500원") */
+const SMALL_PRICE = 10_000;
+const COUNT_RIGHT_BEFORE = new RegExp(`(?<![\\d.,A-Za-z가-힣])(?:\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}) ?(?:${GOODS_COUNTER})(?:[을를]|에)?,? ?(?:(?:전부|모두|다) )?$`, 'iu');
+
+/** "의자 4개 20만원 끊어줘"처럼 센 수 바로 뒤에 금액 하나만 말하고 부탁으로 끝냈는가. 하나의 값이라는 말이 없으면 그 금액이 합계다. 시간·사람·횟수를 센 말과 작은 금액은 하나의 값일 때가 많아 아니다 */
+export function countThenTotal(line: string, token: string, won: number | null): boolean {
+  const said = line.split(PICKED)[0]!;
+  const at = said.lastIndexOf(token);
+  return at >= 0 && won !== null && won >= SMALL_PRICE && said.match(/\[AMT_\d+\]/g)!.length === 1 && !saysUnitPrice(said) && COUNT_RIGHT_BEFORE.test(said.slice(0, at)) && orderOnly(said.slice(at + token.length));
+}
+
+/** 이 말이 하나의 값을 말했는가("kg당 5만원", "5만원씩", "하나에 5만원", "3만원 x 10") */
+export const saysUnitPrice = (line: string): boolean => UNIT_PRICE.test(line);
 
 const ITEM_COUNT_END = new RegExp(`(?:^|[ ,]+|(?=[(]))[(]?${COUNTED}[)]?$`, 'iu');
 const ITEM_COUNT_START = new RegExp(`^${COUNTED}[ ,]+(?!들이|묶음|세트|짜리)`, 'iu');
