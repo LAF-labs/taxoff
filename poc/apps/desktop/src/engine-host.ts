@@ -8,6 +8,7 @@ import type { CrashSink } from './crash-host.ts';
 import { childEnv } from './child-env.ts';
 import { authPortResponder, type GwAuthResult } from './gateway-auth.ts';
 import { isIssueLockMessage, issueLockResponder, type IssueLockResult } from './issue-lock-host.ts';
+import { isPdfTextMessage, pdfTextResponder, type PdfTextReader } from './pdf-text-host.ts';
 import type { SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 type SecretInputBind = OneShotInputBind | { mode: 'store'; kind: 'cert_password'; scope: 'business' | 'personal'; notice: { version: string } };
 
@@ -48,6 +49,7 @@ export class EngineHost extends EventEmitter {
   private readonly browserPort: MessagePortMain | null;
   private gatewayAuth: ((m: unknown) => Promise<GwAuthResult | null>) | null = null;
   private issueLock: ((m: unknown) => Promise<IssueLockResult | null>) | null = null;
+  private pdfText: PdfTextReader | null = null;
   private readonly pending = new Map<number, Pending>();
   private readonly answers = new Map<string, (r: GateAnswerResult) => void>();
   private readonly attestAnswers = new Map<string, (r: AttestAnswerResult) => void>();
@@ -86,7 +88,14 @@ export class EngineHost extends EventEmitter {
         if (!this.dead) this.authPort.postMessage(r);
       },
     );
-    this.authPort.on('message', (e) => (isIssueLockMessage(e.data) ? onLock(e.data) : void onAuth(e.data)));
+    const onPdfText = pdfTextResponder({
+      reader: () => this.pdfText,
+      post: (r) => {
+        if (!this.dead) this.authPort.postMessage(r);
+      },
+      failed: (code) => opts.log.event('main.pdf_text_failed', { code }),
+    });
+    this.authPort.on('message', (e) => (isIssueLockMessage(e.data) ? onLock(e.data) : isPdfTextMessage(e.data) ? onPdfText(e.data) : void onAuth(e.data)));
     this.authPort.start();
     const br = opts.embeddedBrowser ? new MessageChannelMain() : null;
     this.browserPort = br?.port2 ?? null;
@@ -148,6 +157,10 @@ export class EngineHost extends EventEmitter {
 
   setIssueLock(handler: (m: unknown) => Promise<IssueLockResult | null>): void {
     this.issueLock = handler;
+  }
+
+  setPdfText(reader: PdfTextReader): void {
+    this.pdfText = reader;
   }
 
   private onReply(msg: { t?: string; id?: number; result?: unknown; error?: string }): void {

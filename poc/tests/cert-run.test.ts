@@ -1,33 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
-import {
-  BizVerifier, certInputs, connectRunBrowser, recordCertInputs, runHistory, DataService, fixturePortal, gateSelfCheck, RunEnd, RunService,
-  type CertStartParams, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps,
-} from '@sax/engine';
-import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
+import { before, describe, it } from 'node:test';
+import { certInputs, gateSelfCheck, recordCertInputs, RunEnd, runHistory, type CertStartParams, type DataService, type IrPackage, type RunService } from '@sax/engine';
 import { parseRecording } from '@sax/engine/record';
-import { ColumnCipher, FileCipher, openDatabase, type Db } from '@sax/db';
-import { Egress } from '@sax/net';
-import { FileEventLog } from '@sax/platform';
-import type { Page } from 'playwright-core';
-import { CERT_DOC_NAME, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture } from './cert-fixture.ts';
-import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
-import { startHarness, testPolicy, type Harness } from './harness.ts';
+import { ColumnCipher, type Db } from '@sax/db';
+import { CERT_DOC_NAME, kstStamp, type CertFixture } from './cert-fixture.ts';
+import type { CertCode } from './cert-fixture-package.ts';
+import { certRuns, ID, INPUTS } from './cert-run-setup.ts';
+import type { Harness } from './harness.ts';
 
-const SUPPLIER = { bizNo: '1234567891', name: '가나다컴퍼니' };
-const ID = (c: CertCode) => fixtureCertId(CERT_PRODUCT_IDS[c]);
-
-const INPUTS: Readonly<Record<CertCode, Record<string, string>>> = {
-  'H-03': { purpose: '금융기관제출용', submitTo: '금융기관', rrnDisclosure: '비공개' },
-  'H-04': { purpose: '금융기관 제출', submitTo: '금융기관' },
-  'H-08': { purpose: '대출용', submitTo: '금융기관', periodStartYear: '2025', periodStartHalf: '1기', periodEndYear: '2025', periodEndHalf: '2기' },
-  'H-09': { purpose: '입찰, 계약용', submitTo: '관공서', fiscalYear: '2024' },
-  'H-32': { purpose: '금융기관제출용', submitTo: '금융기관' },
-};
 const CARD: Readonly<Record<CertCode, [string, string, string, string]>> = {
   'H-03': [CERT_DOC_NAME['H-03'], '금융기관제출용', '금융기관', '비공개'],
   'H-04': [CERT_DOC_NAME['H-04'], '금융기관 제출', '금융기관', '공개안함'],
@@ -35,127 +18,19 @@ const CARD: Readonly<Record<CertCode, [string, string, string, string]>> = {
   'H-09': [CERT_DOC_NAME['H-09'], '입찰, 계약용', '관공서', '비공개'],
   'H-32': [CERT_DOC_NAME['H-32'], '금융기관제출용', '금융기관', '비공개'],
 };
-
 describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이지)', () => {
+  const t = certRuns();
+  const { svc, start, next, gateFor, endOf, approval, card, diag, row, noApply, now, patient, listTabs, events, gateMsgs, listsAtGate, traces, pdfCalls } = t;
   let fx: CertFixture;
   let h: Harness;
-  let page: Page | null = null;
   let dir: string;
   let db: Db;
   let data: DataService;
   let pkgs: Map<string, IrPackage>;
-  const log = new FileEventLog(null, 'engine');
-  const events: RunEvent[] = [];
-  const gateMsgs: GatePortMessage[] = [];
-  const listsAtGate = new Map<string, number>();
-  const traces = new Map<string, string[]>();
-  const ledgerKey = new Uint8Array(randomBytes(32));
-  let n = 0;
   let runs: RunService;
-  const pdfCalls: string[] = [];
-
-  // 실행 브라우저는 하나를 같이 쓴다. 여는 중에 다른 실행이 부르면 같은 열기를 기다린다
-  // (두 번 열면 금고가 두 번째 launch를 거부해 그 실행이 engine.error로 끝난다).
-  let opening: Promise<Page> | null = null;
-  const openPage = (): Promise<Page> => {
-    if (page && !page.isClosed()) return Promise.resolve(page);
-    opening ??= connectRunBrowser(h.client).then((b) => (page = b.page)).finally(() => (opening = null));
-    return opening;
-  };
-
-  const svc = (over: Partial<RunServiceDeps> = {}) => {
-    const r = new RunService({
-      db, data, ledgerKey, portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs: 20_000 } }, log, engine: 'ir',
-      page: openPage,
-      postGate: (m) => {
-        gateMsgs.push(m);
-        if (m.t === 'gate.request') listsAtGate.set(m.req.runId, fx.lists());
-      },
-      trace: (runId, e) => traces.set(runId, [...(traces.get(runId) ?? []), `${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`]),
-      certSource: (id) => {
-        const ir = pkgs.get(id);
-        return ir ? { ok: true, ir } : { ok: false, code: 'cert.unknown_doc' };
-      },
-      ...over,
-    });
-    r.on('event', (e: RunEvent) => events.push(e));
-    return r;
-  };
-
-  const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
-    new Promise((resolve, reject) => {
-      const until = Date.now() + ms;
-      const tick = () => {
-        const v = pred();
-        if (v !== undefined) return resolve(v);
-        if (Date.now() > until) return reject(new Error('timeout'));
-        setTimeout(tick, 50);
-      };
-      tick();
-    });
-  const gateFor = (runId: string, nth = 0) => next(() => (gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === runId)[nth] as { req: GateRequest } | undefined)?.req, nth > 0 ? 60_000 : 30_000);
-  const endOf = (runId: string) => next(() => events.find((e) => e.runId === runId && e.type === 'end') as Extract<RunEvent, { type: 'end' }> | undefined, 60_000);
-  const approval = (req: GateRequest): LocalApproval => ({
-    v: 2, runId: req.runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1',
+  before(() => {
+    ({ fx, h, dir, db, data, pkgs, runs } = t.live());
   });
-  const card = (req: GateRequest) => Object.fromEntries(req.fields.map((f) => [f.fieldKey, f.value]));
-  const start = (r: RunService, c: CertCode, inputs: Record<string, string> = INPUTS[c], over: Partial<CertStartParams> = {}) => {
-    const runId = `cert-${++n}`;
-    r.startCert({ runId, playbookId: ID(c), inputs, ...over });
-    return runId;
-  };
-
-  before(async () => {
-    fx = await startCertFixture({ supplier: SUPPLIER });
-    h = await startHarness({ policy: testPolicy({ humanOnlyPages: [{ host: '127.0.0.1', pathPrefix: '/nlogin' }] }) });
-    const loaded = loadCertFixtures(fx.origin);
-    const p = fixturePortal(fx.origin);
-    const pdf: PdfPort = {
-      print: async (r) => (pdfCalls.push(`print ${r.stepId}`), { ok: true, fileId: 'b'.repeat(32) }),
-      original: async (r) => (pdfCalls.push(`original ${r.stepId}`), { ok: true, fileId: 'c'.repeat(32) }),
-      armDownload: async () => ({ armed: true }),
-      awaitDownload: async () => ({ ok: true, fileId: 'b'.repeat(32) }),
-      disarmDownload: async () => {},
-      store: async () => ({ ok: true, documentId: 'doc-cert' }),
-    };
-    pkgs = new Map([...loaded.docs].map(([id, pkg]) => [id, {
-      pkg, lookupPackages: loaded.lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf,
-      verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs },
-      judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
-    } satisfies IrPackage]));
-    dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-cert-run-'));
-    db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
-    data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
-    data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
-    runs = svc();
-    // Windows 러너에서 처음 Chrome을 띄우는 데 30초를 넘긴 적이 있다. 첫 서류 시험의 승인 대기(30초)에 넣지 않고 여기서 연다.
-    const t0 = Date.now();
-    await openPage();
-    console.log(`실행 브라우저 열기 ${Date.now() - t0}ms`);
-  });
-
-  after(async () => {
-    const id = runs?.activeRunId;
-    if (id) {
-      try {
-        runs.stop(id);
-      } catch { /* 커밋 구간 */ }
-      await endOf(id).catch(() => {});
-    }
-    await page?.context().browser()?.close().catch(() => {});
-    await h?.close();
-    await fx?.close();
-    db?.close();
-    if (dir) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
-  const diag = async (r: RunService, runId: string) => {
-    console.error(runId, JSON.stringify({ events: events.filter((x) => x.runId === runId), journal: r.inspect(runId).journal, steps: traces.get(runId), vault: h.log.lines.slice(-30) }));
-    try {
-      r.stop(runId);
-    } catch { /* 커밋 구간 */ }
-    await endOf(runId).catch(() => {});
-  };
 
   for (const c of ['H-03', 'H-04', 'H-08', 'H-09', 'H-32'] as const) {
     it(`${c}: 시작 → 칸 채움 → 승인 카드(cert, 4칸) → 승인 → 접수 → 처리결과 조회 → 원장 committed`, async () => {
@@ -243,8 +118,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   it('용도가 다르면 다른 업무 키(중복 경고 없음). 승인 대기 시간이 지나면 expired, 접수 없음', async () => {
     const r = svc({ gateWaitMs: 400 });
     const posts = fx.posts();
-    const runId = `cert-${++n}`;
-    r.startCert({ runId, playbookId: ID('H-03'), inputs: { ...INPUTS['H-03'], purpose: '대출용' } });
+    const runId = start(r, 'H-03', { ...INPUTS['H-03'], purpose: '대출용' });
     const req = await gateFor(runId);
     assert.equal(card(req)['$dup.businessKey'], undefined);
     const end = await endOf(runId);
@@ -293,17 +167,6 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     }
   });
 
-  const row = (runId: string) => db.prepare('SELECT state, reason, verify_ref FROM irreversible_log WHERE run_id = ?').get(runId) as { state: string; reason: string | null; verify_ref: string | null } | undefined;
-  /** 신청 화면에 가지 않고, 승인 카드도 접수도 없이 끝났다. */
-  const noApply = (runId: string, before: { posts: number; gates: number }) => {
-    assert.equal(fx.posts(), before.posts, '신청하지 않는다');
-    assert.equal(gateMsgs.length, before.gates, '승인 카드 없음');
-    assert.equal(row(runId), undefined);
-    assert.ok(!(traces.get(runId) ?? []).some((t) => t.startsWith('step.started:s10g')), '신청 화면으로 가지 않는다');
-  };
-  const now = () => ({ posts: fx.posts(), gates: gateMsgs.length });
-  const patient = (maxMs: number) => svc({ portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs } } });
-  const listTabs = () => page!.context().pages().filter((p) => p !== page && p.url().includes(LOOKUP_MENU)).length;
 
   it('접수 뒤 처리결과 조회가 안 되면 in_doubt. 다음 같은 신청은 목록에서 앞 신청을 찾아 새로 신청하지 않고 원본을 받고, 앞 실행의 원장도 정리한다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '수금용' };
@@ -380,49 +243,6 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       fx.records.splice(0, fx.records.length, ...kept);
     }
   });
-
-  it('사장님이 직접 신청하고 [중지]한 뒤 다시 맡기면 새로 신청하지 않고 그 신청의 원본을 받는다', async () => {
-    const inputs = { ...INPUTS['H-32'], purpose: '대출용' };
-    const runId = start(runs, 'H-32', inputs);
-    let again = '';
-    try {
-      await gateFor(runId);
-      runs.stop(runId);
-      await endOf(runId);
-      const rec = { doc: 'H-32' as const, docName: CERT_DOC_NAME['H-32'], receiptNo: '2026-900002', receivedAt: kstStamp(), values: {}, printed: 0 };
-      fx.records.push(rec);
-      const before = now();
-      again = start(runs, 'H-32', inputs);
-      const end = await endOf(again);
-      assert.deepEqual([end.status, end.documentId, end.approvalNo], ['success', 'doc-cert', rec.receiptNo]);
-      noApply(again, before);
-    } catch (e) {
-      await diag(runs, again || runId);
-      throw e;
-    }
-  });
-
-  for (const [what, code, doc] of [['같은 서류', 'H-32', 'H-32'], ['다른 서류', 'H-03', 'H-08']] as const) {
-    it(`승인 카드가 떠 있는 동안 사장님이 직접 신청하고 승인하면 새로 신청하지 않는다(${what})`, async () => {
-      const runId = start(runs, code, { ...INPUTS[code], purpose: '신용카드발급용' });
-      const rec = { doc, docName: CERT_DOC_NAME[doc], receiptNo: `2026-90000${doc === code ? 3 : 4}`, receivedAt: '', values: {}, printed: 0 };
-      try {
-        const req = await gateFor(runId);
-        await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
-        fx.records.push(Object.assign(rec, { receivedAt: kstStamp() }));
-        const posts = fx.posts();
-        assert.deepEqual(runs.answer(approval(req)), { ok: true });
-        const end = await endOf(runId);
-        assert.equal(fx.posts(), posts, '신청 요청이 더 나가지 않는다');
-        assert.deepEqual([end.status, end.approvalNo, row(runId)!.state], doc === code ? ['success', rec.receiptNo, 'committed'] : ['in_doubt', undefined, 'in_doubt']);
-      } catch (e) {
-        await diag(runs, runId);
-        throw e;
-      } finally {
-        if (fx.records.includes(rec)) fx.records.splice(fx.records.indexOf(rec), 1);
-      }
-    });
-  }
 
   it('결과를 못 본 신청이 다 읽은 목록에 두 번 잇달아 없으면 원장을 not_committed로 정리하고 새로 신청한다. 목록을 못 읽으면 그대로 막는다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '여권또는비자신청용' };
@@ -567,8 +387,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     fx.knobs.hold = true;
     const inputs = { ...INPUTS['H-08'], purpose: '기타' };
     const r = patient(2_500);
-    const runId = `cert-${++n}`;
-    runs.startCert({ runId, playbookId: ID('H-08'), inputs });
+    const runId = start(runs, 'H-08', inputs);
     let last = runId;
     try {
       const req = await gateFor(runId);
@@ -693,7 +512,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const posts = fx.posts();
       await gateFor(runId);
       assert.ok(!h.log.lines.some((l) => JSON.stringify(l).includes('hooked_tab_refused')));
-      await page!.close();
+      await t.page().close();
       const end = await endOf(runId);
       assert.deepEqual([end.status, end.code, fx.posts()], ['failed', 'browser.closed', posts]);
       const rec = parseRecording(await fs.readFile(path.join(recDir, `${runId}.jsonl`), 'utf8'));
@@ -719,6 +538,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   });
 
   it('입력·프로필·서류 검사: 브라우저를 열기 전에 사람 말로 옮길 수 있는 코드로 거절한다', () => {
+    let n = 0;
     const refuse = (p: Partial<CertStartParams>, code: string, r = runs) => {
       assert.throws(() => r.startCert({ runId: `bad-${++n}`, playbookId: ID('H-03'), inputs: INPUTS['H-03'], ...p } as CertStartParams), (e: unknown) => e instanceof RunEnd && e.code === code, code);
     };

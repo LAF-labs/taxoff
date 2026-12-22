@@ -309,7 +309,7 @@ describe('발급 잠금: 배선(소스 검사)', () => {
 
   it('main: auth 포트의 lock.*은 게이트웨이 인증 줄과 따로 답하고, 셸이 계정 기기 세션으로 답하는 쪽을 붙인다. 엔진이 죽으면 놓는다', () => {
     const host = read('apps/desktop/src/engine-host.ts');
-    assert.match(host, /this\.authPort\.on\('message', \(e\) => \(isIssueLockMessage\(e\.data\) \? onLock\(e\.data\) : void onAuth\(e\.data\)\)\);/);
+    assert.match(host, /this\.authPort\.on\('message', \(e\) => \(isIssueLockMessage\(e\.data\) \? onLock\(e\.data\) : isPdfTextMessage\(e\.data\) \? onPdfText\(e\.data\) : void onAuth\(e\.data\)\)\);/);
     const shell = read('apps/desktop/src/shell-app.ts');
     assert.match(shell, /const issueLock = new IssueLockHost\(\{\s*client: opts\.remote\?\.keys \? \(opts\.remote\.cloud\?\.account \?\? null\) : null,\s*device: async \(\) => \{\s*await accountInit\(\);\s*return account\.device\(\);/);
     assert.match(shell, /host\.setIssueLock\(\(m\) => issueLock\.handle\(m\)\);/);

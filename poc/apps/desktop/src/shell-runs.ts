@@ -90,6 +90,7 @@ type EngineEvent =
   | { runId: string; type: 'issued'; approvalNo: string }
   | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
   | { runId: string; type: 'settled'; state: 'not_committed' }
+  | { runId: string; type: 'kept' }
   | { runId: string; type: 'end'; status: string; code?: string; approvalNo?: string; mailConfirmed?: boolean; portalNotice?: string; maintenanceUntil?: string; until?: string }
   | { runId: string; type: 'secret'; state: 'open' | 'closed'; stepId?: string; why?: string; wrong?: number }
   | { runId: string; type: 'notice'; stepId?: string; key?: string; text?: string; ok?: boolean }
@@ -1612,7 +1613,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const r = this.runs.get(e.runId);
     if (!r) return;
     if (e.type === 'phase') {
-      if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
+      if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.stopsNow || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
       if (e.state === 'now' && e.phase === 'verify' && r.status === 'turn' && r.handoff) this.checkIssued(r);
       const n = e.phase === 'sign' && e.state === 'now' ? (r.cert ? undefined : (signFor(r.auth)?.now ?? SIGN_NOW_DEFAULT)) : e.phase === 'login' && e.state === 'now' ? LOGIN_NOW : e.code ? NOTE[e.code] : undefined;
       if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? CERT_FETCH_NOW : undefined);
@@ -1683,6 +1684,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       return;
     }
     if (e.type === 'settled') return this.settled(r, e);
+    if (e.type === 'kept') return void this.emit('docs');
     if (e.type === 'issued') {
       if (r.cert || r.rehearsal || !e.approvalNo || !['issuing', 'turn', 'preparing', 'waiting'].includes(r.status)) return;
       this.to(r, 'done');

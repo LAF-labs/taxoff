@@ -12,7 +12,7 @@ import type { GateToken, GateTokens, TokenDiscardTrigger } from '../core/token.t
 import type { PlaybookIR, SignMethod, Step, StepOf } from '../core/types.ts';
 import { failSignalKeys, verifyOfIrreversible, type VerifyBook, type VerifyJudgement } from '../core/verify.ts';
 import { readField } from '../core/readback.ts';
-import { savePdf, type PdfPort } from '../core/savepdf.ts';
+import { OTHER_DOCUMENT, savePdf, type PdfPort, type SavePdfDeps } from '../core/savepdf.ts';
 import { fillConfirmPattern } from '../core/bulk.ts';
 import { readRef, scalar } from '../core/scope.ts';
 import { SECURITY_REJECTIONS } from '../core/token.ts';
@@ -167,6 +167,7 @@ export interface RunControllerInput {
   pdf?: PdfPort;
   /** [중지]가 PDF를 기다리던 것도 그만두게 한다. */
   pdfStop?: AbortSignal;
+  pdfCheck?: SavePdfDeps['check'];
   verifyBook?: VerifyBook;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
   onState?: (e: RunStateEvent) => void;
@@ -740,9 +741,9 @@ export class RunController {
   };
 
   private readonly savePdfStep: Handler<'save_pdf'> = async (s) => {
-    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.pdfStop ? { stop: this.i.pdfStop } : {}) }, s);
+    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.pdfCheck ? { check: this.i.pdfCheck } : {}), ...(this.i.pdfStop ? { stop: this.i.pdfStop } : {}) }, s);
     if (r.ok) return NEXT;
-    if (r.code === 'run.stopped') return fail(r.code);
+    if (r.code === 'run.stopped' || r.code === OTHER_DOCUMENT) return fail(r.code);
     if (this.i.ledgerStates().includes('committed')) {
       this.fire({ t: 'post_commit_failed' }, s.id, r.code);
       return fail('run.state_stop');
