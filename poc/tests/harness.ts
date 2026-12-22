@@ -33,6 +33,12 @@ export interface Harness {
   close(): Promise<void>;
 }
 
+/** 화면 프로세스를 모두 죽인다. Page.crash는 쓰지 않는다: CI 리눅스에서는 그렇게 죽은 탭을 Chrome이 4분 가까이 지나서야 알린다. */
+export async function killTabs(h: Harness): Promise<void> {
+  const { processInfo } = await h.vault.relay!.send<{ processInfo: Array<{ type: string; id: number }> }>('SystemInfo.getProcessInfo', {});
+  for (const p of processInfo) if (p.type === 'renderer') process.kill(p.id, 'SIGKILL');
+}
+
 export async function startHarness(opts: { root?: string; policy?: RelayPolicy; headful?: boolean; appCert?: boolean; dirGuard?: DirGuard; launchTimeoutMs?: number; secretTtlMs?: number; human?: HumanSecretVault; pdf?: { maxBytes?: number; armTtlMs?: number; viewerWaitMs?: number } } = {}): Promise<Harness> {
   const root = opts.root ?? await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-poc-'));
   const { paths } = await prepareLayout(root);

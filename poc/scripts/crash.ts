@@ -105,6 +105,20 @@ class World {
     this.elsewhere++;
   }
 
+  async tabDies(o: { how?: 'killTab' | 'freezeTab'; down?: boolean } = {}): Promise<Run> {
+    await this.app.cmd(o.how ?? 'killTab');
+    if (o.down) await this.fake.ctl('/hometax?up=0');
+    await until('실행 끝남', async () => !['preparing', 'turn', 'waiting', 'issuing'].includes((await this.last())!.status), o.how === 'freezeTab' ? 240_000 : 30_000);
+    return (await this.last())!;
+  }
+
+  /** 발급됐는지 모르는 동안에는 같은 건을 다시 시작할 길이 없다: 카드에 단추가 없고, 같은 말을 해도 새 카드가 뜨지 않는다. */
+  async closedToNew(id: string): Promise<void> {
+    const again = ['restart', 'redraft', 'redo', 'prepare'].map((a) => `[data-run="${id}"] [data-act=${a}]`).join();
+    if (await this.app.cmd('js', { code: `!!document.querySelector(${JSON.stringify(again)})` })) throw new Error('발급됐는지 모르는 카드에 다시 시작하는 단추가 있음');
+    if (await this.app.cmd('say', { text: ASK, owner: true })) throw new Error('발급됐는지 모르는데 같은 말에 새 카드가 뜸');
+  }
+
   marked = () => until('"이미 발급됨" 표시', async () => (await this.app.cmd<string | null>('barText'))?.includes('이미 발급됨'), 60_000);
 
   async safe(): Promise<void> {
@@ -202,6 +216,40 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
       await w.settle((r, f) => atRest(r, f) || r?.check?.over === true);
     },
   }])),
+  ...Object.fromEntries((['login', 'bar'] as const).map((point) => [`tab-${point}`, {
+    run: async (w: World) => {
+      await w.begin();
+      await KILLS[point]!(w);
+      const r = await w.tabDies();
+      await w.safe();
+      await w.app.cmd('press', { sel: `[data-run="${r.id}"] [data-act=restart]` });
+      await w.toBar();
+      await w.approve();
+      await w.settle((r) => r?.status === 'done', 180_000);
+    },
+  }])),
+  ...Object.fromEntries((['tab-accepted', 'tab-frozen'] as const).map((name) => [name, {
+    run: async (w: World) => {
+      await accepted(w);
+      const r = await w.tabDies({ how: name === 'tab-frozen' ? 'freezeTab' : 'killTab' });
+      await w.closedToNew(r.id);
+      await w.fake.ctl('/unhold');
+      await w.settle((x) => x?.status === 'done');
+    },
+  }])),
+  'tab-down': {
+    run: async (w) => {
+      await accepted(w);
+      const r = await w.tabDies({ down: true });
+      await w.closedToNew(r.id);
+      await w.fake.ctl('/unhold');
+      await w.settle((x) => x?.check?.over === true);
+      await w.closedToNew(r.id);
+      await w.fake.ctl('/hometax?up=1');
+      await w.app.cmd('press', { sel: `[data-run="${r.id}"] [data-act=check-again]` });
+      await w.settle((x) => x?.status === 'done');
+    },
+  },
   'by-hand': {
     run: async (w) => {
       await w.begin();

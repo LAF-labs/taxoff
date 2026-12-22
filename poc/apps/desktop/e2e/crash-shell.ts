@@ -162,6 +162,12 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
     await click('[id$=UTEETZZA89_wframe_trigger20]');
     await click(`[id$=UTEETZZA08_wframe_${a.sign === 'cert' ? 'group596123' : 'group111'}] button`);
   },
+  async killTab() {
+    webContents.getAllWebContents().find((w) => /hometax/.test(w.getURL()))!.forcefullyCrashRenderer();
+  },
+  async freezeTab() {
+    void webContents.getAllWebContents().find((w) => /hometax/.test(w.getURL()))!.executeJavaScript('for (;;);').catch(() => {});
+  },
   async stop(a: { id: string }) {
     await S.runs.stop(a.id);
   },

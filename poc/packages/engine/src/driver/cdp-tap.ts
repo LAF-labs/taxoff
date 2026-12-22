@@ -5,6 +5,16 @@ type Json = Record<string, unknown>;
 
 export const TAP_ID_BASE = 1_000_000_000;
 
+/** 홈택스가 긴 요청을 기다리며 화면을 막는 시간보다 넉넉히 길다. */
+const FROZEN_MS = 180_000;
+const FROZEN_LOOKS = 18;
+
+export interface FrozenWatch {
+  driving?: () => boolean;
+  onFrozen?: () => void;
+  frozenMs?: number;
+}
+
 export class CdpTap {
   readonly transport: CdpTransport;
   private readonly inner: CdpTransport;
@@ -43,6 +53,31 @@ export class CdpTap {
       });
       this.waiters.set(targetId, list);
     });
+  }
+
+  /**
+   * 앱이 창을 쓰는 동안 탭마다 살아 있는지 묻고, 3분 동안 답이 없으면 닫는다. 얼어붙은 화면은 죽었다는 알림이 오지 않아, 두면 실행이 끝없이 기다린다.
+   * 사람에게 맡긴 동안은 묻지 않는다. 인쇄 창이나 알림창을 띄워 둔 탭도 답을 하지 않는다. 물은 횟수로 세므로 PC가 잠든 시간은 들어가지 않는다.
+   */
+  closeFrozen(o: FrozenWatch): () => void {
+    const asked = new Map<string, number>();
+    const timer = setInterval(() => {
+      if (o.driving && !o.driving()) return asked.clear();
+      for (const [targetId, sid] of this.sessions) {
+        const n = asked.get(sid);
+        if (n === undefined) {
+          asked.set(sid, 1);
+          void this.make(sid).send('Page.getFrameTree').catch(() => {}).then(() => asked.delete(sid));
+        } else if (n < FROZEN_LOOKS) asked.set(sid, n + 1);
+        else {
+          asked.delete(sid);
+          o.onFrozen?.();
+          this.inner.send({ id: this.nextId++, method: 'Target.closeTarget', params: { targetId } });
+        }
+      }
+    }, (o.frozenMs ?? FROZEN_MS) / FROZEN_LOOKS);
+    timer.unref();
+    return () => clearInterval(timer);
   }
 
   private make(sessionId: string): CdpSessionLike {

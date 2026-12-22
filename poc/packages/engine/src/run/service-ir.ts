@@ -959,6 +959,7 @@ export class IrRun {
 
     let out: RunOutcome;
     let again: IrRunResult['again'];
+    page.once('crash', this.pageGone);
     page.once('close', this.pageGone);
     try {
       if (page.isClosed()) this.pageGone();
@@ -1074,6 +1075,7 @@ export class IrRun {
       }
     } finally {
       await sendOnce(false);
+      page.off('crash', this.pageGone);
       page.off('close', this.pageGone);
       c.dispose();
       this.dropIssueLock();

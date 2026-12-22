@@ -1,0 +1,55 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 6893f1cf133efec2c5dccc35c77cc7a53870ccbc..3cdc7644da4b694dfced0c2b45b1b618e0e6db2c 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -20699,7 +20699,7 @@ var init_javascript = __esm({
+         this.delegate = delegate;
+       }
+       contextDestroyed(reason) {
+-        this._contextDestroyedScope.close(new Error(reason));
++        this._contextDestroyedScope.close(typeof reason === "string" ? new Error(reason) : reason);
+       }
+       async raceAgainstContextDestroyed(promise) {
+         return this._contextDestroyedScope.race(promise);
+@@ -24439,7 +24439,7 @@ var init_frames = __esm({
+       }
+       dispose(error) {
+         for (const frame of this._frames.values()) {
+-          frame._stopNetworkIdleTimer();
++          frame._onDetached(error);
+           frame.invalidateNonStallingEvaluations(error);
+         }
+       }
+@@ -24975,10 +24975,10 @@ var init_frames = __esm({
+       context(world) {
+         if (this._page.delegate.noUtilityWorld?.())
+           world = "main";
+-        return this._contextData.get(world).contextPromise.then((contextOrDestroyedReason) => {
+-          if (contextOrDestroyedReason instanceof ExecutionContext)
+-            return contextOrDestroyedReason;
+-          throw new Error(contextOrDestroyedReason.destroyedReason);
++        return this._contextData.get(world).contextPromise.then((contextOrDestroyedError) => {
++          if (contextOrDestroyedError instanceof ExecutionContext)
++            return contextOrDestroyedError;
++          throw contextOrDestroyedError.destroyedError;
+         });
+       }
+       mainContext() {
+@@ -25792,13 +25792,13 @@ var init_frames = __esm({
+         ]);
+         progress2.setAllowConcurrentOrNestedRaces(false);
+       }
+-      _onDetached() {
++      _onDetached(error = new Error("Frame was detached")) {
+         this._stopNetworkIdleTimer();
+-        this._detachedScope.close(new Error("Frame was detached"));
++        this._detachedScope.close(error);
+         for (const data of this._contextData.values()) {
+           if (data.context)
+-            data.context.contextDestroyed("Frame was detached");
+-          data.contextPromise.resolve({ destroyedReason: "Frame was detached" });
++            data.context.contextDestroyed(error);
++          data.contextPromise.resolve({ destroyedError: error });
+         }
+         if (this._parentFrame)
+           this._parentFrame._childFrames.delete(this);
