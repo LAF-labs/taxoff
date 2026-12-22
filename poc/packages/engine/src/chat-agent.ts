@@ -157,7 +157,6 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   task_unsure: sayAs('task_unsure'),
   already_running: sayAs('already_running'),
   already_unsure: sayAs('already_unsure'),
-  no_phone: '연결한 폰이 없다. 폰부터 연결해야 한다고 말한다. 연결하는 카드나 [이동] 단추는 앱이 붙였다.',
   refresh_manual: '켰다. 앱이 홈택스에 저절로 로그인할 수 없어(인증서 비밀번호를 저장하지 않았거나 간편인증) 때가 되면 문서함에 [다시 발급]이 뜬다고 말한다.',
   sync_started: '홈택스 자료 받기를 시작했다. 몇 분 걸리고 끝나면 리포트와 매출 답에 들어간다고 말한다. [이동] 단추를 붙였다.',
   sync_simple: '시작했다. 간편인증이라 폰 인증 앱에서 승인하고 리포트 화면에서 [인증 완료]를 눌러야 받는다고 말한다. [이동] 단추를 붙였다.',
@@ -233,6 +232,7 @@ const INFO_TEXT: Partial<Record<ToolStatus, (ref: string | null) => string>> = {
   cert_pw_simple: () => '지금은 간편인증으로 로그인해서 인증서 비밀번호는 필요 없어요.',
   no_cert: () => '이 PC에 쓸 수 있는 공동인증서가 없어요. 은행에서 받은 인증서를 이 PC에 넣어 주세요.',
   phone_card: () => '폰 연결',
+  no_phone: () => '폰이 아직 연결돼 있지 않아요. 폰부터 연결해 주세요.',
   pin_card: () => 'PIN 바꾸기',
   feedback_card: () => '의견 보내기',
 };

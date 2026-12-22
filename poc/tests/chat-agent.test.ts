@@ -846,6 +846,15 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.equal(await statusOf(a, '등본 석 달마다 떼 줘', () => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '주민등록등본' })), 'no_script');
     script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'did', text: '켰어요.' }));
     assert.deepEqual((await say(a, new FakePc(), '폰으로 승인하게 해 줘')).calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['phone_approve', 'on', undefined]]);
+    const noPhone = new (class extends FakePc {
+      override exec(c: DomainCall): ToolOutput {
+        return c.tool === 'setting_set' ? { ref: null, status: 'no_phone', fields: null, needs: null } : super.exec(c);
+      }
+    })();
+    const asked = responds().length;
+    script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'cannot', text: '할 수 없어요.', reason: 'other' }));
+    const paired = await say(a, noPhone, '폰 승인 켜');
+    assert.deepEqual([paired.reply.kind, paired.reply.text, paired.reply.filtered, responds().length - asked], ['did', '폰이 아직 연결돼 있지 않아요. 폰부터 연결해 주세요.', 'closed', 1]);
 
     const promise = (o: object) => (b: Item) => fc('expected_date_set', { counterparty: toks(nowLine(b), 'NAME')[0], date_month_offset: null, date_day: null, ...o });
     assert.equal(await statusOf(a, 'A상사 1일에 준대', promise({ date_month_offset: 0, date_day: '1' })), 'bad_date');
