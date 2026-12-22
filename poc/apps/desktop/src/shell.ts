@@ -155,7 +155,7 @@ void app.whenReady().then(async () => {
         app.quit();
       },
     };
-    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1', profiles, daemon: false });
+    shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: !app.isPackaged && process.env.SAX_EXTERNAL_CHROME === '1', profiles, daemon: false });
     markStarted(shell);
     await shell.ready;
   } catch (e) {

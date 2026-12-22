@@ -3,17 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { electronBin } from './electron-bin.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
-
-async function electronBin(): Promise<string | null> {
-  try {
-    const p = (await import('electron')).default as unknown;
-    return typeof p === 'string' && fs.existsSync(p) ? p : null;
-  } catch {
-    return null;
-  }
-}
 
 function tsFiles(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

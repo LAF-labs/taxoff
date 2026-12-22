@@ -14,7 +14,7 @@ export const CHROME_ARG_ALLOWLIST = [
   '--remote-debugging-pipe', '--user-data-dir', '--no-first-run', '--disable-breakpad', '--disable-default-apps',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
   '--headless', '--window-size',
-  '--app', '--no-default-browser-check', '--disable-blink-features',
+  '--app', '--no-default-browser-check', '--disable-blink-features', '--disable-features',
 ] as const;
 /**
  * 앱 모드 창의 시작 문서. 금고가 이 창(탭줄·주소창 없음)을 실행 탭으로 쓴다(relay createRunPage). 페이지는 최상위 data: 문서를 열 수 없으니
