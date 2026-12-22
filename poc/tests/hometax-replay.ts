@@ -244,6 +244,7 @@ const CLIENT = (nonce: string) => String.raw`(() => {
  */
 export async function startReplay(rec: Recording, o: { from: number; maxDelayMs?: number }): Promise<Replay> {
   const nonce = randomBytes(6).toString('hex');
+  const aheadMs = Date.parse(rec.head.started) + o.from - Date.now();
   const pages = timeline(rec, o.from);
   const maxDelay = o.maxDelayMs ?? 1_000;
   const violations: string[] = [];
@@ -362,6 +363,7 @@ export async function startReplay(rec: Recording, o: { from: number; maxDelayMs?
 
   const server = http.createServer((req, res) => {
     const url = req.url ?? '/';
+    res.setHeader('date', new Date(Date.now() + aheadMs).toUTCString());
     const json = (v: unknown) => {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify(v));

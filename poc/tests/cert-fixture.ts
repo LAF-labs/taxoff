@@ -54,6 +54,8 @@ export interface CertKnobs {
   hold: boolean;
   /** 창을 연 쪽이 없는 탭(실행 탭)의 처리결과 조회를 홈택스 스크립트가 곧바로 다른 메뉴(발급 목록조회)로 옮긴다(실화면 2026-12-22 납부내역증명). 조회 팝업은 그대로. */
   moveResult: boolean;
+  /** 홈택스 시계가 이 PC 시계보다 이만큼 빠르다(접수일시와 응답의 Date 머리글). */
+  clockMs: number;
   supplier: { bizNo: string; name: string };
 }
 
@@ -236,9 +238,10 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
   let posts = 0;
   let lists = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, refuse: false, hold: false, moveResult: false, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, refuse: false, hold: false, moveResult: false, clockMs: 0, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    res.setHeader('date', new Date(Date.now() + knobs.clockMs).toUTCString());
     const send = (code: number, html: string) => {
       res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(html);
@@ -295,7 +298,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
         if (!doc || !(doc in CERT_DOC_NAME)) return send(400, page('<p>잘못된 요청</p>'));
         if (knobs.failIssue) return send(200, page('<div id="errorDialog" role="alert">발급에 실패했습니다. 잠시 후 다시 신청해 주세요.</div>'));
         const receiptNo = `2026-${String(++seq).padStart(6, '0')}`;
-        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, receivedAt: kstStamp(), values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0, ...(knobs.refuse ? { refused: true } : {}), ...(knobs.hold ? { processing: true } : {}) });
+        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, receivedAt: kstStamp(Date.now() + knobs.clockMs), values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0, ...(knobs.refuse ? { refused: true } : {}), ...(knobs.hold ? { processing: true } : {}) });
         if (doc === 'H-04') return send(200, page(`<section aria-label="민원신청 결과"><p>신청이 접수되었습니다.</p><button type="button" onclick="location.href='/cert/doc'">출력</button></section>`));
         return send(200, page('<p>신청이 접수되었습니다.</p>'));
       });

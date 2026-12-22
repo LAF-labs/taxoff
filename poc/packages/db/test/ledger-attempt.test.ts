@@ -146,7 +146,7 @@ describe('원장 시도 번호(ADR-042)', () => {
     assert.equal(db.pragma('user_version', { simple: true }), MIGRATIONS.length);
     const after = db.prepare('SELECT * FROM irreversible_log ORDER BY intent_id, step_id').all() as Array<Record<string, unknown>>;
     assert.deepEqual(
-      after.map(({ attempt, issue_key, baseline_refs, reverify_day, ...r }) => (assert.equal(attempt, 1), assert.equal(issue_key, null), assert.equal(baseline_refs, null), assert.equal(reverify_day, null), r)),
+      after.map(({ attempt, issue_key, baseline_refs, reverify_day, portal_at, ...r }) => (assert.equal(attempt, 1), assert.deepEqual([issue_key, baseline_refs, reverify_day, portal_at], [null, null, null, null]), r)),
       before,
     );
     const pk = (db.prepare('PRAGMA table_info(irreversible_log)').all() as Array<{ name: string; pk: number }>).filter((c) => c.pk).sort((a, b) => a.pk - b.pk).map((c) => c.name);

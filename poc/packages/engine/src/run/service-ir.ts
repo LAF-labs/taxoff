@@ -40,6 +40,7 @@ import { PopupLookupPort } from '../driver/lookup.ts';
 import { PlaywrightPageReader } from '../driver/reader.ts';
 import { gov24Address } from '../cert.ts';
 import { PlaywrightScreenSource } from '../driver/screen.ts';
+import { PortalClock } from '../driver/portal-clock.ts';
 import { wireRun, type RunWiring } from '../driver/wire.ts';
 import { RunEnforcer } from '../enforcer.ts';
 import type { GateField, GatePortMessage, GateRequest } from '../gate.ts';
@@ -491,6 +492,7 @@ export class IrRun {
     const paths = i.heal === false ? null : new AgentPathMemory(new DbJsonStore<AgentPathFile>(i.db, agentPathKey(files.manifest.id)), { now: () => clock.now(), journal: i.journal });
     const page = i.page;
     const reader = new PlaywrightPageReader(page);
+    const portalClock = new PortalClock(page.context(), domains, clock);
 
     const enforcer = new RunEnforcer({
       guard: i.rate, clock, mono: () => performance.now(), dict: i.signals ?? SIGNAL_DICT[i.portal.kind], profileId: i.profile.id,
@@ -583,6 +585,7 @@ export class IrRun {
       book, page: reader, clock, dict, strings: files.strings, scope,
       policy: () => ({ minElapsedMs: vpol.minElapsedMs, lookups: vpol.lookups, maxMs: vpol.maxMs }),
       intervals: { firstMs: vpol.intervalMs, capMs: vpol.intervalMs },
+      portalNow: () => portalClock.now(),
     };
     const decide = i.ir.judge
       ? new DecideRunner({
@@ -598,6 +601,7 @@ export class IrRun {
       pageUrl: () => page.url(),
       verifyRef: (v) => book.ref(v) ?? null,
       baseline: (v) => book.baseline(v),
+      portalNow: () => portalClock.now(),
       journal: i.journal,
     });
     const sv = i.ir.secret;
@@ -930,6 +934,7 @@ export class IrRun {
       enforcer.finish({ userStopped: this.stopRequested });
       await this.wiring?.dispose().catch(() => {});
       raw.dispose();
+      portalClock.dispose();
       await reader.dispose().catch(() => {});
     }
     if (this.mail === undefined && kind === 'invoice' && scope.vars.get('approvalNo')) this.mail = typeof i.inputs.email === 'string' && i.inputs.email !== '';
