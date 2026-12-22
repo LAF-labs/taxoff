@@ -93,7 +93,9 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
     await S.ready;
     await until('renderer', async () => (await js('document.body.dataset.ready')) === '1');
   },
-  async say(a: { text: string }) {
+  async say(a: { text: string; owner?: boolean }) {
+    if (a.owner) gesture();
+    await sleep(a.owner ? 40 : 2_100);
     const had = new Set(S.runs.list().map((r) => r.id));
     await js(`(() => { const b = document.querySelector('#composer'); b.value = ${JSON.stringify(a.text)}; b.dispatchEvent(new Event('input')); document.querySelector('.sx-send').click(); })()`);
     await until('answer', async () => !(await js(`!!document.querySelector('[data-agent-progress]')`)) && (await js<number>(`document.querySelectorAll('.sx-thread > *').length`)) > 1, 30_000);
@@ -106,9 +108,8 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
   },
   async prepare(a: { id: string }) {
     const sel = `[data-run="${a.id}"] [data-act=prepare]`;
-    const started = () => S.runs.get(a.id)?.status !== 'draft';
-    await until('card', async () => started() || (await js(`!!document.querySelector(${JSON.stringify(sel)})`)), 5000);
-    if (!started()) await press(sel);
+    await until('card', () => js(`!!document.querySelector(${JSON.stringify(sel)})`), 5000);
+    await press(sel);
   },
   async press(a: { sel: string }) {
     await press(a.sel);

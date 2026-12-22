@@ -69,10 +69,15 @@ class World {
   shot = (name: string) => this.app.cmd('shot', { file: path.join(this.home, `${name}.png`) });
   last = async (): Promise<Run | undefined> => (await this.state()).runs.at(-1);
 
-  async draft(): Promise<string> {
-    const id = await this.app.cmd<string | null>('say', { text: ASK });
+  async draft(owner = false): Promise<string> {
+    const id = await this.app.cmd<string | null>('say', { text: ASK, owner });
     if (!id) throw new Error('작성 카드가 뜨지 않음');
     return id;
+  }
+
+  async begin(): Promise<void> {
+    await this.draft(true);
+    await until('스스로 시작', async () => (await this.last())?.status !== 'draft', 5_000);
   }
 
   async toBar(): Promise<void> {
@@ -142,7 +147,7 @@ const KILLS: Record<string, (w: World) => Promise<unknown>> = {
 };
 
 async function accepted(w: World): Promise<void> {
-  await w.app.cmd('prepare', { id: await w.draft() });
+  await w.begin();
   await KILLS.accepted!(w);
 }
 
@@ -157,7 +162,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   },
   ...Object.fromEntries(Object.entries(KILLS).map(([point, go]) => [`kill-${point}`, {
     run: async (w: World) => {
-      await w.app.cmd('prepare', { id: await w.draft() });
+      await w.begin();
       await go(w);
       await w.reopen();
       await w.settle(atRest);
@@ -186,7 +191,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   },
   'by-hand': {
     run: async (w) => {
-      await w.app.cmd('prepare', { id: await w.draft() });
+      await w.begin();
       await w.toBar();
       await w.app.cmd('lock', { lost: true });
       await w.approve();
@@ -201,7 +206,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   },
   'elsewhere': {
     run: async (w) => {
-      await w.app.cmd('prepare', { id: await w.draft() });
+      await w.begin();
       await w.issueElsewhere();
       await w.toBar();
       await w.marked();
@@ -212,7 +217,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   },
   'elsewhere-late': {
     run: async (w) => {
-      await w.app.cmd('prepare', { id: await w.draft() });
+      await w.begin();
       await w.toBar();
       await sleep(3_000);
       await w.issueElsewhere();
@@ -242,7 +247,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   'midnight': {
     at: '2026-12-31T23:58:15+09:00',
     run: async (w) => {
-      await w.app.cmd('prepare', { id: await w.draft() });
+      await w.begin();
       await w.toBar();
       await w.app.cmd('clock', { ahead: Date.parse('2027-01-01T00:00:20+09:00') - Date.now() });
       await sleep(65_000);
@@ -275,8 +280,7 @@ async function prepareBase(base: string): Promise<void> {
     await app.kill();
     app = await open();
     await app.cmd('unlock');
-    const id = await app.cmd<string>('say', { text: ASK });
-    await app.cmd('prepare', { id });
+    const id = await app.cmd<string>('say', { text: ASK, owner: true });
     await app.cmd('secret', { text: 'fake-cert-pw-0000' });
     await until('승인 막대', async () => (await app.cmd<AppState>('state')).runs.at(-1)?.status === 'waiting', 90_000);
     await app.cmd('stop', { id });
