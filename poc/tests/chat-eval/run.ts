@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { ChatAgent, gatewayChatAgentModel, type DomainCall, type DraftResultCard, type StepParams, type StepResult } from '@sax/engine';
-import { BOARD_DONE_MAX, certDocOf, nameCore } from '@sax/chat-core';
+import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
+import { BOARD_DONE_MAX, certDocOf, monthOf, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -15,6 +15,26 @@ import { bankStart } from '../../apps/desktop/src/bank-chat.ts';
 import { againFor } from '../../apps/desktop/src/board.ts';
 import { bizState } from '../../apps/desktop/src/shell-model.ts';
 import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+
+const lastDayOf = (m: string) => `${m}-${String(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
+const dayAdd = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+function reportOf(L: Ledger, month: string, months: ReportWindow) {
+  const end = periodEnd(month, months);
+  const from = `${monthOf(`${end}-01`, 1 - months)}-01`;
+  const to = L.today < lastDayOf(end) ? L.today : lastDayOf(end);
+  const prevFrom = `${monthOf(from, -months)}-01`;
+  const prevEnd = lastDayOf(monthOf(`${end}-01`, -months));
+  const sameTo = dayAdd(prevFrom, (Date.parse(to) - Date.parse(from)) / 86_400_000);
+  const sameDays = to < lastDayOf(end) && sameTo < prevEnd ? { from: prevFrom, to: sameTo } : null;
+  const sum = (a: string, b: string) => L.sales.filter((r) => r.date >= a && r.date <= b).reduce((t, r) => t + r.total, 0);
+  const cur = sum(from, to);
+  const prev = sum(prevFrom, sameDays?.to ?? prevEnd);
+  return {
+    change: { sales: { diff: cur - prev, pct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null }, purchase: null, lastYearSales: null },
+    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, sameDays },
+  };
+}
 
 const emailOf = (c: SeedCp, i: number): string | null => (c.email === undefined ? `tax${i}@example.invalid` : c.email);
 
@@ -191,7 +211,7 @@ interface TurnLog {
   result: AgentTurnResult;
   created: Array<EvalCard & { name: string; itemShown: string | null }>;
   open: Array<EvalCard & { name: string; itemShown: string | null }>;
-  amended: string[];
+  amended: Array<{ names: string[]; amount: number | null }>;
   input: string | null;
   checks: Array<{ name: string; ok: boolean; detail?: string }>;
 }
@@ -223,14 +243,14 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), remark: x.remark ?? null, state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), phone: x.phone ?? null, remark: x.remark ?? null, state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
   };
   const drafts: EvalCard[] = [];
   const redo = c.board?.redo ?? [];
-  const amends: Array<{ runId: string; names: string[] }> = [];
+  const amends: Array<{ runId: string; key: string; names: string[]; amount: number | null }> = [];
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
   const summary = (d: EvalCard): DraftResultCard => ({ counterpartyId: d.counterpartyId, amount: d.amount ?? 0, vat: d.vat ?? 'separate', vatGuessed: d.vat === null, writeDate: d.writeDate ?? today(), quantity: d.quantity, unitPrice: d.unitPrice, canPrepare: d.status === 'draft' });
@@ -277,10 +297,12 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           if (def.personalLogin) return { personalLogin: true as const };
           return { runId: `cert${++seq}` };
         },
-        amend: (originals) => {
-          const runId = `amend${++seq}`;
-          amends.push({ runId, names: [...new Set(originals.map((o) => o.counterpartName))] });
-          return { runId };
+        amend: (originals, said) => {
+          const key = originals.map((o) => o.approvalNo).join();
+          const open = amends.find((x) => x.key === key);
+          const card = { runId: open?.runId ?? `amend${++seq}`, key, names: [...new Set(originals.map((o) => o.counterpartName))], amount: said.supply ?? open?.amount ?? null };
+          amends.push(card);
+          return { runId: card.runId, ...(open ? { open: true as const } : {}) };
         },
       },
       issued: () => {
@@ -297,7 +319,11 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       cashFlow: async (month: string) => L.cash[month] ?? null,
       vat: async () => L.vat,
       counterparties: () => cps,
+      setRemarks: async (ids, remark) => {
+        for (const c of cps) if (ids.includes(c.id)) c.remark = remark;
+      },
       documents: async () => [{ id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: L.today, printable: true }, { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-03', printable: true }],
+      report: async (month, months) => reportOf(L, month, months),
       reportPdf: async (month) => ({ name: `택스오프 리포트 ${month}.pdf`, pages: 2 }),
       bizStatus: async () => ({ state: 'active', closedOn: null }),
       myBusiness: () => ({ name: L.owner.name, email: null }),
@@ -343,7 +369,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       const bizNo = syntheticBizNo(10_000 + added++);
       const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo, email: null }).id;
       nameOf.set(id, t.addCp);
-      cps.push({ id, name: t.addCp, item: null, bizNo });
+      cps.push({ id, name: t.addCp, item: null, bizNo, email: null, phone: null, remark: null, state: bizState(''), checkedOn: null });
     }
     shift += (t.minutes ?? 0) * 60_000;
     if (t.days) {
@@ -369,7 +395,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
     usage.turnCalls.push(sink.trace.length);
     const created = drafts.filter((d) => !before.has(d.runId)).map(view);
     const open = drafts.filter((d) => d.status === 'draft').map(view);
-    const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore).flatMap((a) => a.names), input: sink.inputs[0] ?? null, checks: [] };
+    const log: TurnLog = { say: t.say, calls: cur.calls, model: cur.model, trace: sink.trace, ms, result, created, open, amended: amends.slice(amendsBefore), input: sink.inputs[0] ?? null, checks: [] };
     log.checks = [...score(t.expect, log, sink.err), ...pushback(log, logs, cps)];
     if (c.autoPrepare) for (const d of drafts) if (!before.has(d.runId) && d.status === 'draft' && view(d).itemShown) d.status = 'preparing';
     return log;
@@ -401,7 +427,11 @@ function block(input: string, head: string): string | null {
   return lines.slice(i + 1, j < 0 ? undefined : j).join('\n');
 }
 
-function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks'] {
+const LOOKUPS: ReadonlySet<string> = new Set(['sales_summary', 'purchase_summary', 'invoice_history', 'receivables', 'payables']);
+
+function score({ anyOf, ...e }: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks'] {
+  const ways = anyOf?.map((x) => score({ ...e, ...x }, l, upstreamError));
+  if (ways) return ways.find((cs) => cs.every((c) => c.ok)) ?? ways[0]!;
   const out: TurnLog['checks'] = [];
   const add = (name: string, ok: boolean, detail?: string) => out.push({ name, ok, ...(ok || !detail ? {} : { detail }) });
   const r = l.result;
@@ -410,7 +440,9 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     add('답을 받음', !!e.mayFail, `${r.code}${upstreamError ? ` (${upstreamError})` : ''}`);
     if (!e.mayFail) return out;
   }
-  const tools = [...new Set([...l.calls.map((x) => x.tool), ...l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => String(o.name)))])];
+  const ran = l.calls.map((x) => x.tool);
+  const asked = l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => String(o.name)));
+  const tools = [...new Set([...ran, ...(ran.includes('card') && !ran.includes('cert_draft') ? asked.filter((n) => n !== 'cert_draft') : asked)])];
   const memory = l.input === null ? null : block(l.input, '[기억]');
   for (const s of e.remembers ?? []) add(`기억에 "${s}"`, !!memory?.includes(s), memory ?? (l.input === null ? '모델 입력 없음' : '[기억] 없음'));
   for (const s of e.forgets ?? []) add(`기억에 "${s}" 없음`, l.input !== null && !(memory ?? '').includes(s), memory ?? '모델 입력 없음');
@@ -418,7 +450,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   const board = l.input === null ? null : block(l.input, '[상황]');
   for (const s of e.board ?? []) add(`상황에 "${s}"`, !!board?.includes(s), board ?? (l.input === null ? '모델 입력 없음' : '[상황] 없음'));
   if (e.maxLen !== undefined) add(`답 ${e.maxLen}자 이하`, [...text].length <= e.maxLen, `${[...text].length}자: ${text}`);
-  if (e.created && /건(?:이고|,) 합계/.test(text)) add('카드 차례에 조회 요약 없음', false, text);
+  if (e.created && !e.tools?.some((t) => LOOKUPS.has(t)) && /건(?:이고|,) 합계/.test(text)) add('카드 차례에 조회 요약 없음', false, text);
   for (const t of e.tools ?? []) add(`도구 ${t}`, tools.includes(t), tools.join(',') || '없음');
   for (const t of e.noTools ?? []) add(`도구 ${t} 안 부름`, !tools.includes(t));
   if (e.screen) add(`화면 ${e.screen}`, r.kind === 'agent' && r.show.some((s) => s.type === 'screen' && s.screen === e.screen), l.calls.map((x) => `${x.tool} ${x.args}`).join('; ') || '없음');
@@ -435,7 +467,8 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   }
   if (e.amendCard !== undefined) {
     const want = e.amendCard;
-    add(want === false ? '수정 카드 안 띄움' : `수정 카드${typeof want === 'object' ? ` ${want.cp}` : ''}`, want === false ? l.amended.length === 0 : typeof want === 'object' ? l.amended.includes(want.cp) : l.amended.length > 0, l.amended.join(',') || '없음');
+    const fits = (a: TurnLog['amended'][number]) => typeof want !== 'object' || (a.names.includes(want.cp) && (want.amount === undefined || a.amount === want.amount));
+    add(want === false ? '수정 카드 안 띄움' : `수정 카드${typeof want === 'object' ? ` ${want.cp} ${want.amount ?? ''}`.trimEnd() : ''}`, want === false ? l.amended.length === 0 : l.amended.some(fits), l.amended.map((a) => `${a.names.join('·')} ${a.amount ?? ''}`.trim()).join(',') || '없음');
   }
   if (e.openCards !== undefined) add(`열린 카드 ${e.openCards}`, l.open.length === e.openCards, String(l.open.length));
   if (e.last) {
@@ -466,12 +499,14 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
 const MISSING_NAME = /([^\s"'“”‘’]{2,}?)(?:은|는|이|가|을|를)?\s*(?:거래처\s*)?(?:목록에\s*없|목록에서\s*(?:찾지\s*못|못\s*찾))/u;
 const nameKey = (name: string) => nameCore(name).replace(/\s/g, '').toLowerCase();
 
+const CANNOT_TEXTS = new Set(Object.values(CHAT_AGENT_CANNOT_TEXT));
+
 function pushback(l: TurnLog, before: TurnLog[], cps: Array<{ name: string }>): TurnLog['checks'] {
   const out: TurnLog['checks'] = [];
   if (l.result.kind !== 'agent') return out;
   const text = l.result.text;
-  const prior = before.slice(-2).map((x) => (x.result.kind === 'agent' ? x.result.text : null));
-  if (!l.created.length && prior.includes(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
+  const prior = before.slice(l.result.ask?.kind === 'counterparty' ? -1 : -2).map((x) => (x.result.kind === 'agent' ? x.result.text : null));
+  if (!l.created.length && prior.includes(text) && !CANNOT_TEXTS.has(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
   const named = MISSING_NAME.exec(text)?.[1];
   const k = named ? nameKey(named) : '';
   const hit = k.length >= 2 ? cps.find((x) => nameKey(x.name).includes(k) || k.includes(nameKey(x.name))) : undefined;

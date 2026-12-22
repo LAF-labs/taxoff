@@ -10,7 +10,7 @@ import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
-import { amendCardNew, amendCardPlan, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
 
 
@@ -637,6 +637,18 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
+  /** 같은 계산서를 고칠 카드가 이미 열려 있으면 새로 말한 값만 더해 그 카드를 돌려준다. 없으면 null. */
+  sayAmend(originals: readonly AmendSource[], said: AmendSaid): RunView | null {
+    const key = (c: NonNullable<RunView['amend']>) => c.originals.map((x) => x.approvalNo).join();
+    const want = key(amendCardNew(originals, said, dayOffset(0)));
+    const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && key(x.amend) === want);
+    if (!r) return null;
+    r.amend = amendCardSay(r.amend!, said, dayOffset(0));
+    this.syncAmend(r);
+    this.emit('update', r);
+    return r;
+  }
+
   updateAmend(id: string, patch: AmendPatch): RunView {
     const r = this.mustDraft(id);
     if (!r.amend) throw new Error('not_draft');
@@ -1118,14 +1130,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   async prepare(id: string): Promise<RunView> {
     const r = this.mustDraft(id);
-    const invoice = !r.cert && !r.amend;
-    if (r.amend) {
-      r.amend = amendCardToday(r.amend, dayOffset(0));
-      this.syncAmend(r);
-      if (!amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
-    }
-    if (invoice) {
-      this.markDate(r);
+    if (!r.cert) this.dateToday(r);
+    if (r.amend && !amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
+    if (!r.cert && !r.amend) {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
     }
@@ -1169,6 +1176,24 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.auth = auth;
       this.emit('update', r);
     }
+  }
+
+  syncDay(): void {
+    for (const r of this.runs.values()) {
+      if (r.status !== 'draft' || r.cert) continue;
+      this.dateToday(r);
+      if (!r.amend) this.markDup(r);
+      this.emit('update', r);
+    }
+  }
+
+  private dateToday(r: RunView): void {
+    if (r.amend) {
+      r.amend = amendCardToday(r.amend, dayOffset(0));
+      return this.syncAmend(r);
+    }
+    if (!r.writeDateSet) r.writeDate = dayOffset(0);
+    this.markDate(r);
   }
 
   redraft(id: string): RunView {

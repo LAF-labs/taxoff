@@ -194,6 +194,19 @@ export function amendCardToday(card: AmendCard, today: string): AmendCard {
   return withView({ originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: card.said, today });
 }
 
+/** 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다. */
+export function amendCardSay(card: AmendCard, said: AmendSaid, today: string = card.today): AmendCard {
+  const { issueDate, item } = card.said;
+  const told: AmendSaid = said.supply === undefined ? { ...card.said, ...said } : { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...said };
+  const next = { originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: told, today };
+  const o = amendCardOriginal(card);
+  if (!o || !card.what || !card.values) return withView(next);
+  const v = saidFor(o, card.what, said);
+  const put = amendStart(o, card.what, today, v);
+  const money = v.supply === undefined ? {} : { supply: put.supply, tax: put.tax };
+  return withView({ ...next, values: { ...card.values, ...money, ...(v.issueDate ? { issueDate: put.issueDate } : {}), ...(v.item ? { item: put.item } : {}) } });
+}
+
 export type AmendPatch =
   | { pick: number }
   | { what: string }

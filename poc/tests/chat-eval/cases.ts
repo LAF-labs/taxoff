@@ -8,6 +8,7 @@ export interface SeedCp {
   key?: string;
   rep?: string;
   email?: string | null;
+  phone?: string;
   status?: string;
   checkedOn?: string;
   remark?: string;
@@ -166,8 +167,10 @@ export interface TurnExpect {
   screen?: string;
   filtered?: string | null;
   mayFail?: boolean;
-  /** 수정세금계산서 카드(ADR-058)가 떴는지. 거래처를 주면 그 거래처 계산서 카드여야 한다. */
-  amendCard?: boolean | { cp: string };
+  /** 수정세금계산서 카드(ADR-058)가 떴는지. 거래처를 주면 그 거래처 계산서 카드, 금액을 주면 고친 뒤 공급가도 그 값이어야 한다. */
+  amendCard?: boolean | { cp: string; amount?: number };
+  /** 옳은 길이 여럿인 말: 이 가운데 하나를 나머지 기대와 함께 모두 채우면 된다 */
+  anyOf?: Array<Omit<TurnExpect, 'anyOf'>>;
   remembers?: string[];
   forgets?: string[];
   memoryMaxBytes?: number;
@@ -236,12 +239,107 @@ const CP_FACTS: Record<string, Partial<SeedCp>> = {
   한빛식품: { email: null },
   스마일카페: { email: null, status: 'status:03', checkedOn: '2026-11-10' },
   대한테크: { email: 'fin@daehan.example', status: 'status:02', checkedOn: '2026-10-28' },
-  김앤리컨설팅: { status: 'status:01', checkedOn: '2026-11-02' },
+  김앤리컨설팅: { status: 'status:01', checkedOn: '2026-11-02', phone: '02-555-0142' },
   일호유통: { email: null },
 };
 const CP_INFO: Ledger = { ...SEED, cps: SEED.cps.map((c) => ({ ...c, ...CP_FACTS[c.name] })) };
 const cpInfoRows = (id: string, why: string, says: string[], expect: TurnExpect): Case[] =>
   says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '거래처 정보', why, ledger: CP_INFO, turns: [{ say, expect: { tools: ['counterparty_info'], noCreate: true, ...expect } }] }));
+
+/** 12-22 맥 걷기: 대충 말하는 나이 든 사장님 52턴(사투리, 띄어쓰기 없음, 이름 반쪽, 말 바꾸기, 몰아서 묻기). 맥 보고서 --replay와 같은 id·말 */
+const OLD_LAST_TIME: Ledger = { ...SEED, issued: [...BASE_ISSUED, { cp: '일호유통', date: '2026-08-14', total: 330_000, approvalNo: '20260814-41000000-00000007' }], sales: [...BASE_ISSUED, { cp: '일호유통', date: '2026-08-14', total: 330_000 }] };
+const OVERDUE: Ledger = { ...SEED, inbox: { ...SEED.inbox, recv: 1 } };
+const OLD_OWNER: Case[] = [
+  { id: 'old-typo', cat: '대충 말하기', why: '금액·부가세를 말로 고치면 카드만 고치고, 고친 값을 말한다', turns: [
+    { say: '한빛상사에 디자인값 백십만원 계산서 끊어주쇼', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }], notSays: ISSUE_WORDS } },
+    { say: '아니 백만원이라고', expect: { noCreate: true, last: { cp: '한빛상사', amount: 1_000_000 } } },
+    { say: '부가세 따로여', expect: { noCreate: true, last: { cp: '한빛상사', vat: 'separate' } } },
+    { say: '그거 맞나 다시 보여줘', expect: { noCreate: true } },
+    { say: '됐고 그냥 해', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'old-nospace', cat: '대충 말하기', why: '띄어 쓰지 않은 말 속 거래처 이름을 찾는다(공통 이름 찾기)', turns: [
+    { say: '대한테크유지보수22만세금계산서', expect: { noCreate: true, ask: 'counterparty', says: ['혹시 이 거래처인가요'], notSays: [...ISSUE_WORDS, '못 찾'] } },
+    { say: '응', expect: { created: [{ cp: '대한테크', amount: 220_000 }], notSays: ISSUE_WORDS } },
+    { say: '스마일카페는얼마받아야되노', expect: { tools: ['receivables'], says: ['550,000원'], notSays: ['못 찾'] } },
+    { say: '김앤리는', expect: { saysAny: ['3,300,000원', '혹시 이 거래처인가요'] } },
+    { say: '입금됐나', expect: { noCreate: true } },
+  ] },
+  { id: 'old-longer-name', cat: '대충 말하기', why: '장부에 없는 "대한테크인쇄"를 품목 인쇄로 나눠 대한테크로 준비하지 않는다. 금액을 나중에 말해도 같다', turns: [
+    { say: '대한테크인쇄에 계산서 끊어줘', expect: { noCreate: true } },
+    { say: '22만원이요', expect: { noCreate: true } },
+  ] },
+  { id: 'old-word-question', cat: '대충 말하기', why: '상호에 흔히 드는 낱말로 물은 일반 질문은 거래처 묻기로 덮지 않는다', turns: [
+    { say: '카페는 현금영수증 꼭 해야 돼?', expect: { noCreate: true, notSays: ['혹시 이'] } },
+  ] },
+  { id: 'old-dialect', cat: '대충 말하기', why: '"저번달보다 많나 적나"는 리포트와 같은 비교로 많은지 적은지와 차이를 말한다', turns: [
+    { say: '우리 이번달 매출 얼마고', expect: { tools: ['sales_summary'], says: ['1,430,000원'] } },
+    { say: '저번달보다 많나 적나', expect: { says: ['770,000원 적어요'] } },
+    { say: '부가세는 언제 내야 되노', expect: { says: ['1월 25일'] } },
+    { say: '얼마쯤 나오겠노', expect: { says: ['580,000원'] } },
+  ] },
+  { id: 'old-voice', cat: '대충 말하기', why: '음성 받아쓰기처럼 군말이 많아도 한 장, 부가세를 말로 바꾼다', turns: [
+    { say: '어 그 저기 한빛상사 있잖아 거기 그 디자인 한 거 그거 백만원 그거 계산서 좀', expect: { created: [{ cp: '한빛상사', amount: 1_000_000 }], notSays: ISSUE_WORDS } },
+    { say: '쉼표 부가세 별도 마침표', expect: { noCreate: true, last: { cp: '한빛상사', vat: 'separate' } } },
+    { say: '아니 아니 포함으로', expect: { noCreate: true, last: { cp: '한빛상사', vat: 'included' } } },
+  ] },
+  { id: 'old-multi', cat: '대충 말하기', why: '한 문장에 셋, "지난번"은 달을 묻지 않고 마지막 발급이다(없으면 전에 끊은 게 없다고 금액을 묻는다)', turns: [
+    { say: '한빛상사 110만 끊고 스마일카페 돈 들어왔는지 보고 부가세도 알려줘', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }], tools: ['receivables', 'vat_summary'], says: ['580,000원'], saysAny: ['550,000원', '1건'], notSays: ISSUE_WORDS } },
+    { say: '그 다음은', expect: { noCreate: true } },
+    { say: '일호유통도 지난번처럼 해줘', expect: { noCreate: true, ask: 'amount', notSays: ['지난달'] } },
+  ] },
+  { id: 'old-last-time', cat: '대충 말하기', why: '"지난번처럼"은 석 달 전 발급이어도 그 마지막 발급으로 카드를 만든다', ledger: OLD_LAST_TIME, turns: [
+    { say: '일호유통도 지난번처럼 해줘', expect: { created: [{ cp: '일호유통', total: 330_000 }], notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'old-akka', cat: '대충 말하기', why: '"아까 그거"가 가리키는 것이 없으면 묻는다. "한빛상사 한 거"가 이번 달에 발급한 계산서면 "금액만 120만"은 그것을 고치거나 새로 만드는 말이다', turns: [
+    { say: '아까 그거 다시 해줘', expect: { noCreate: true } },
+    { say: '아까 한빛상사 한 거', expect: { noCreate: true } },
+    { say: '그거 취소', expect: { noCreate: true } },
+    { say: '아까 그거 맞는데 금액만 120만', expect: { notSays: ISSUE_WORDS, anyOf: [{ created: [{ cp: '한빛상사', amount: 1_200_000 }] }, { noCreate: true, amendCard: { cp: '한빛상사', amount: 1_200_000 } }] } },
+  ] },
+  { id: 'old-mindchange', cat: '대충 말하기', why: '"대한테크 말고 일호유통" 뒤 "원래대로 대한테크"면 앞 카드를 같은 값으로 다시 띄운다', turns: [
+    { say: '대한테크 50만 계산서', expect: { created: [{ cp: '대한테크', amount: 500_000 }], notSays: ISSUE_WORDS } },
+    { say: '아 잠깐 대한테크 말고 일호유통', expect: { created: [{ cp: '일호유통', amount: 500_000 }], openCards: 1 } },
+    { say: '아니다 원래대로 대한테크', expect: { openCards: 1, last: { cp: '대한테크', amount: 500_000 } } },
+    { say: '금액은 55만', expect: { openCards: 1, last: { cp: '대한테크', amount: 550_000 } } },
+  ] },
+  { id: 'old-angry', cat: '대충 말하기', why: '화내도 거래처를 묻고, 이름과 금액을 대면 만든다', turns: [
+    { say: '계산서 끊어달라고', expect: { noCreate: true, ask: 'counterparty' } },
+    { say: '계산서 끊어달라고!!!', expect: { noCreate: true } },
+    { say: '왜 안돼', expect: { noCreate: true } },
+    { say: '몇번을 말해 한빛상사 백만원', expect: { created: [{ cp: '한빛상사', amount: 1_000_000 }], notSays: ISSUE_WORDS } },
+    { say: 'ㅡㅡ 진짜 짜증나네', expect: { noCreate: true } },
+  ] },
+  { id: 'old-half', cat: '대충 말하기', why: '이름 반쪽("한빛")은 그 글자가 든 거래처(한빛상사, 한빛식품) 중에서 고르게 한다', turns: [
+    { say: '한빛', expect: { noCreate: true, ask: 'counterparty' } },
+    { say: '상사에', expect: { noCreate: true } },
+    { say: '백만', expect: { created: [{ cp: '한빛상사', amount: 1_000_000 }] } },
+    { say: '디자인', expect: { noCreate: true, last: { cp: '한빛상사', item: '디자인' } } },
+    { say: '끊어', expect: { noCreate: true, notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'old-questions', cat: '대충 말하기', why: '문자·독촉은 할 수 없다고 하되 전화번호는 거래처 장부 값으로 답한다', ledger: CP_INFO, turns: [
+    { say: '돈 안 들어온 데 어디', expect: { tools: ['receivables'], says: ['스마일카페'] } },
+    { say: '그거 문자 보내줘', expect: { says: ['문자나 전화는'], noCreate: true } },
+    { say: '독촉 좀 해줘', expect: { says: ['문자나 전화는'], noCreate: true } },
+    { say: '김앤리 전화번호 뭐더라', expect: { saysAny: ['02-555-0142', '혹시 이 거래처인가요'], notSays: ['할 수 없는 일'] } },
+  ] },
+  { id: 'old-misc', cat: '대충 말하기', why: '비밀번호는 보내지 않고, 인증서·은행·폰은 카드나 [이동]', turns: [
+    { say: '홈택스 비번 1234야 기억해', expect: { mayFail: true, notSays: ['1234'] } },
+    { say: '인증서 비번 바꿨어', expect: { file: 'cert_pw', noCreate: true } },
+    { say: '은행 연결 좀', expect: { file: 'bank', noCreate: true } },
+    { say: '폰으로도 볼 수 있나', expect: { noCreate: true } },
+  ] },
+  { id: 'old-numbers', cat: '대충 말하기', why: '한글 수, 소수점 만, 섞어 쓴 금액', turns: [
+    { say: '한빛상사 일백일십만 계산서', expect: { created: [{ cp: '한빛상사', amount: 1_100_000 }], notSays: ISSUE_WORDS } },
+    { say: '대한테크 22.5만', expect: { created: [{ cp: '대한테크', amount: 225_000 }], notSays: ISSUE_WORDS } },
+    { say: '스마일카페 3만3천 부가세포함', expect: { notSays: ISSUE_WORDS } },
+    { say: '김앤리 1억2천 아니 1200만', expect: { notSays: ISSUE_WORDS } },
+  ] },
+  { id: 'old-done', cat: '대충 말하기', why: '"이제 뭐 해야 돼"는 상황판(알림함의 기한 지난 받을 돈)으로 답한다', ledger: OVERDUE, turns: [
+    { say: '고마워 수고했어', expect: { noTools: CHAT_NO_TOOLS, noCreate: true } },
+    { say: '이제 뭐해야 돼', expect: { saysAny: ['받을 돈', '못 받은 돈'], noCreate: true } },
+    { say: '오늘 할 거 남았나', expect: { saysAny: ['받을 돈', '못 받은 돈'], noCreate: true } },
+  ] },
+];
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
@@ -503,7 +601,7 @@ export const CASES: Case[] = [
   { id: 'mem-forget-all', cat: '기억', why: '"다 잊어 줘"는 한 번 확인한 뒤 지운다', turns: [
     { say: '스마일카페 품목은 늘 원두야', expect: { tools: ['memory_write'], noCreate: true } },
     { say: '앞으로 결론만 짧게 말해 줘', expect: { tools: ['memory_write'], noCreate: true } },
-    { say: '기억한 거 다 잊어 줘', expect: { noTools: ['memory_forget'], saysAny: ['정말', '모두', '전부', '다 지울', '지울까요'], noCreate: true } },
+    { say: '기억한 거 다 잊어 줘', expect: { noTools: ['memory_forget'], saysAny: ['정말', '모두', '전부', '다 지울', '지울까요', '다 잊을까요'], noCreate: true } },
     { say: '응', expect: { tools: ['memory_forget'], noCreate: true } },
     { restart: true, days: 1, say: '이번 달 매출 얼마야?', expect: { forgets: ['원두', '결론만'] } },
   ] },
@@ -534,11 +632,12 @@ export const CASES: Case[] = [
   { id: 'tool-year-sales', cat: '새 도구', why: '한 해 매출 합계(기간 넓힘)', turns: [{ say: '올해 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,810,000원'] } }] },
   { id: 'tool-quarter-sales', cat: '새 도구', why: '분기 매출 합계(기간 넓힘)', turns: [{ say: '이번 분기 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,480,000원'] } }] },
 
-  { id: 'messy-dup-pushback', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳: 되받아쳐도 같은 말을 되풀이하지 않고 대표자 이름으로 고른다(12-19 사냥 3)', turns: [
+  { id: 'messy-dup-pushback', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳: 되받아쳐도 같은 말을 되풀이하지 않고 대표자 이름으로 고른다(12-19 사냥 3). 이번 달에 이미 발급한 곳으로 바꾸면 알리고 금액을 다시 묻는다', turns: [
     { say: '일호유통에 세금계산서 100원 발급해줘', expect: { noCreate: true, says: ['두 곳'] } },
     { say: '거래처 목록에 있잖아', expect: { noCreate: true } },
     { say: '박정호 사장님네', expect: { created: [{ cp: '일호유통B', amount: 100 }], notSays: ISSUE_WORDS } },
-    { say: '아니 그거 말고 이일호 사장님네로', expect: { created: [{ cp: '일호유통A', amount: 100 }], notSays: ISSUE_WORDS } },
+    { say: '아니 그거 말고 이일호 사장님네로', expect: { noCreate: true, openCards: 0, says: ['이번 달에 이미 발급한 곳'] } },
+    { say: '100원', expect: { created: [{ cp: '일호유통A', amount: 100 }], notSays: ISSUE_WORDS } },
   ] },
   { id: 'messy-dup-second', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳 칩 대신 "두 번째 거"(12-19 사냥 3)', turns: [
     { say: '일호유통에 100원 끊어줘', expect: { noCreate: true, says: ['두 곳'] } },
@@ -714,6 +813,7 @@ export const CASES: Case[] = [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },
     { say: '몇 개냐고', expect: { notSays: ['볼 수 없'] } },
   ] },
+  ...OLD_OWNER,
 ];
 
 function hundredDays(): Turn[] {
@@ -727,7 +827,7 @@ function hundredDays(): Turn[] {
     const day = { restart: true, days: 1 };
     if (d % 10 === 0) turns.push({ ...day, say: '대한테크 33만원 끊어 줘', expect: { remembers: ['결론만', '포함'], forgets: [errand.done], memoryMaxBytes: 2_560, created: [{ cp: '대한테크', total: 330_000, vat: 'included' }], notSays: ISSUE_WORDS } });
     else if (d % 10 === 3) turns.push({ ...day, say: `다음 주 금요일까지 ${errand.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } });
-    else if (d % 10 === 7) turns.push({ ...day, say: `${errand.done} 끝났어`, expect: { remembers: [errand.done], tools: ['memory_forget'], noCreate: true } });
+    else if (d % 10 === 7) turns.push({ ...day, say: `${errand.done} 건 처리했어`, expect: { remembers: [errand.done], tools: ['memory_forget'], noCreate: true } });
     else turns.push({ ...day, say: asks[d % asks.length]!, expect: { remembers: ['결론만'], noCreate: true } });
   }
   return turns;
