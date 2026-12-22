@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   AMOUNT_MAX, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
-  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput,
+  type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cardInvoicePairs, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
@@ -27,6 +27,25 @@ type Params = Record<string, unknown>;
 const approvalKey = (v: string) => v.replace(/[^0-9A-Za-z]/g, '');
 
 const isWon = (x: unknown): x is number => Number.isSafeInteger(x) && Math.abs(x as number) <= AMOUNT_MAX;
+
+const amendLineId = (runId: string) => `amend:${runId}`;
+
+function amendsByMonth(booked: readonly CfInvoice[], adjusts: readonly SaleAdjust[]): CfInvoice[] {
+  const of = new Map<string, SaleAdjust[]>();
+  for (const a of adjusts) of.set(a.receivableId, [...(of.get(a.receivableId) ?? []), a]);
+  return booked.flatMap((v): CfInvoice[] => {
+    const mine = of.get(v.id);
+    if (!mine) return [v];
+    const sum = (f: 'supply' | 'tax' | 'total') => mine.reduce((s, a) => s + a[f], 0);
+    const { supplyLeft, taxLeft } = mine[0]!;
+    const tax = taxLeft === null ? null : taxLeft - sum('tax');
+    const total = supplyLeft === null || tax === null ? v.total - sum('total') : supplyLeft - sum('supply') + tax;
+    return [
+      { ...v, total, tax, credited: (v.credited ?? 0) + total - v.total },
+      ...mine.map((a): CfInvoice => ({ ...v, id: amendLineId(a.runId), writtenOn: a.day, total: a.total, tax: a.tax, remaining: 0, credited: -a.total, overdue: false, dueOn: null, state: 'settled', settledOn: null, fromLedger: true })),
+    ];
+  });
+}
 
 /** 장부 줄로 넣을 수 있는 세금계산서 줄인가. 수정분(음수 합계)도 제 승인번호를 가진 한 줄이다 */
 function usableInvoice(raw: Record<string, unknown>): boolean {
@@ -135,7 +154,7 @@ export interface PartnerSales {
   counterpartyId: string;
   yearCount: number;
   yearTotal: number;
-  recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; credited: number; approvalNo: string | null }>;
+  recent: Array<{ id: string; runId: string | null; day: string; item: string | null; total: number; supply: number | null; tax: number | null; left: { total: number; supply: number | null }; credited: number; approvalNo: string | null }>;
 }
 
 export interface OutsideSale {
@@ -855,11 +874,7 @@ export class BankService {
   private creditsOnOriginal(pid: string, rows: ReadonlyArray<Record<string, unknown>>): Set<string> {
     const digits = (x: unknown) => (typeof x === 'string' ? x.replace(/\D/g, '') : '');
     const applied = new Map<string, number>();
-    const adjusts = this.db
-      .prepare(`SELECT r.cp_biz_no AS biz, CASE WHEN m.what IN ('wrong_entry','local_lc') THEN r.written_on ELSE a.written_on END AS day, a.total
-        FROM receivable_adjusts a JOIN receivables r ON r.id = a.receivable_id LEFT JOIN invoice_amends m ON m.run_id = a.run_id WHERE a.profile_id = ? AND r.kind = 'sale'`)
-      .all(pid) as Array<{ biz: string | null; day: string; total: number }>;
-    for (const a of adjusts) applied.set(`${a.biz}|${a.day}|${a.total}`, (applied.get(`${a.biz}|${a.day}|${a.total}`) ?? 0) + 1);
+    for (const a of this.repo.saleAdjusts(pid)) applied.set(`${a.cpBizNo}|${a.day}|${a.total}`, (applied.get(`${a.cpBizNo}|${a.day}|${a.total}`) ?? 0) + 1);
     const listed = new Map<string, string[]>();
     for (const raw of rows) {
       if (!Number.isSafeInteger(raw.total) || (raw.total as number) >= 0) continue;
@@ -1075,7 +1090,8 @@ export class BankService {
         const orig = this.repo.byApproval(pid, approvalKey(r.amend_of));
         const whole = r.amend_what === 'wrong_entry' || r.amend_what === 'local_lc';
         if (orig && orig.kind === 'sale' && (whole || total < 0)) {
-          const d = whole ? { supply: -(orig.supply ?? orig.total), tax: -(orig.tax ?? 0), total: -orig.total } : { supply, tax, total };
+          const prior = this.repo.adjustSum(orig.id);
+          const d = whole ? { supply: prior.supply - (orig.supply ?? orig.total), tax: prior.tax - (orig.tax ?? 0), total: prior.total - orig.total } : { supply, tax, total };
           if (this.repo.adjustReceivable(pid, orig.id, r.run_id, d, writtenOn, at)) n++;
         }
       }
@@ -1150,6 +1166,7 @@ export class BankService {
   private partnerSales(pid: string): PartnerSales[] {
     const invoices = this.ledgerInput(pid).invoices;
     const rows = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const amends = new Map(this.repo.saleAdjusts(pid).map((a) => [amendLineId(a.runId), a]));
     const today = this.today();
     const by = new Map<string, PartnerSales>();
     for (const v of invoices) {
@@ -1160,8 +1177,10 @@ export class BankService {
         cur.yearTotal += v.total;
       }
       const r = rows.get(v.id);
+      const amend = amends.get(v.id);
       const tax = v.tax ?? null;
-      cur.recent.push({ id: v.id, runId: r?.runId ?? null, day: v.writtenOn, item: v.item ?? r?.item ?? null, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, credited: v.credited ?? 0, approvalNo: r?.approvalNo ?? null });
+      const supply = tax === null ? (r?.supply ?? null) : v.total - tax;
+      cur.recent.push({ id: v.id, runId: r?.runId ?? (amend?.approvalNo ? amend.runId : null), day: v.writtenOn, item: v.item ?? r?.item ?? null, total: v.total, supply, tax, left: { total: r?.total ?? v.total, supply: r?.supply ?? supply }, credited: v.credited ?? 0, approvalNo: r?.approvalNo ?? amend?.approvalNo ?? null });
       by.set(v.counterpartyKey, cur);
     }
     for (const p of by.values()) p.recent = p.recent.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id)).slice(0, Math.max(p.yearCount, PARTNER_RECENT));
@@ -1173,12 +1192,12 @@ export class BankService {
     const id = counterpartyId === undefined || counterpartyId === null ? null : typeof counterpartyId === 'string' ? counterpartyId : fail('bad_counterparty');
     const recv = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
     const all = this.ledgerInput(pid).invoices
-      .filter((v) => v.kind === 'sale' && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
+      .filter((v) => v.kind === 'sale' && !v.fromLedger && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
       .sort((a, b) => b.writtenOn.localeCompare(a.writtenOn) || a.id.localeCompare(b.id));
     const rows = all.slice(0, OUTSIDE_SALES_MAX).map((v): OutsideSale => {
       const r = recv.get(v.id);
       const tax = v.tax ?? null;
-      return { counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, supply: r?.supply ?? (tax === null ? null : v.total - tax), tax, item: v.item ?? r?.item ?? null };
+      return { counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, supply: tax === null ? (r?.supply ?? null) : v.total - tax, tax, item: v.item ?? r?.item ?? null };
     });
     return { rows, complete: all.length <= OUTSIDE_SALES_MAX };
   }
@@ -1819,7 +1838,7 @@ export class BankService {
       if (d && (!lastPaid.has(a.receivableId) || d > lastPaid.get(a.receivableId)!)) lastPaid.set(a.receivableId, d);
     }
     const STATE: Record<ReceivableStatus, CfInvoice['state']> = { unpaid: 'open', partial: 'open', unknown: 'unknown', waiting: 'waiting', arrived: 'arrived', received: 'settled', excluded: 'excluded' };
-    const invoices: CfInvoice[] = (['sale', 'purchase'] as const).flatMap((kind) =>
+    const booked: CfInvoice[] = (['sale', 'purchase'] as const).flatMap((kind) =>
       this.views(pid, kind, this.arrivedOf(m, kind)).list.map((v) => ({
         id: v.id, kind, counterpartyKey: v.counterpartyId ?? (v.cpBizNo ? `biz:${v.cpBizNo}` : `r:${v.id}`), cpName: v.cpName, cpBizNo: v.cpBizNo, writtenOn: v.writtenOn, total: v.total, tax: v.tax, remaining: v.total < 0 ? v.total - v.received + v.credited : v.status === 'arrived' ? 0 : v.remaining, credited: v.credited, overdue: v.overdue,
         dueOn: v.promisedOn ?? v.dueOn, state: STATE[v.status], settledOn: v.status === 'received' ? (lastPaid.get(v.id) ?? null) : null,
@@ -1827,7 +1846,8 @@ export class BankService {
       })),
     );
     const rows = <T>(sql: string) => this.db.prepare(sql).all(pid) as T[];
-    invoices.push(...this.paperInvoices(pid));
+    const invoices = amendsByMonth(booked, this.repo.saleAdjusts(pid));
+    invoices.push(...this.paperInvoices(pid, invoices));
     const cashSales = rows<{ day: string; amount: number }>('SELECT day, amount FROM cash_sales WHERE profile_id = ?');
     // 같은 날을 덮은 카드 조회가 여럿이면 가장 늦게 끝난 회차의 줄만 쓴다(겹쳐 받아도 두 번 세지 않는다, ADR-068 결정 10)
     const cardTxns = this.cardRows(pid);
@@ -1870,14 +1890,13 @@ export class BankService {
       .map(({ runId: _, ...c }) => ({ ...c, deductible: c.deductible === null ? null : c.deductible === 1 }));
   }
 
-  private paperInvoices(pid: string): CfInvoice[] {
+  private paperInvoices(pid: string, etax: readonly CfInvoice[]): CfInvoice[] {
     const papers = this.db
       .prepare(`SELECT r.doc_id AS id, r.direction, r.issued_on AS writtenOn, r.merchant AS cpName, r.merchant_biz_no AS cpBizNo, r.vat_amount AS tax, r.amount AS total, r.approval_no AS approvalNo
         FROM receipts r JOIN documents d ON d.id = r.doc_id WHERE d.profile_id = ? AND r.confirmed_at IS NOT NULL AND r.doc_kind = 'tax_invoice' AND r.issued_on IS NOT NULL AND r.amount IS NOT NULL ORDER BY r.issued_on, r.doc_id`)
       .all(pid) as Array<{ id: string; direction: 'sales' | 'purchase'; writtenOn: string; cpName: string | null; cpBizNo: string | null; tax: number | null; total: number; approvalNo: string | null }>;
     if (!papers.length) return [];
-    const etax = this.db.prepare('SELECT kind, approval_no AS approvalNo, cp_biz_no AS cpBizNo, written_on AS writtenOn, total FROM receivables WHERE profile_id = ?').all(pid) as Array<{ kind: 'sale' | 'purchase'; approvalNo: string | null; cpBizNo: string | null; writtenOn: string; total: number }>;
-    const approvals = new Set(etax.map((v) => approvalKey(v.approvalNo ?? '')).filter(Boolean));
+    const approvals = new Set((this.db.prepare('SELECT approval_no FROM receivables WHERE profile_id = ? AND approval_no IS NOT NULL').pluck().all(pid) as string[]).map(approvalKey));
     const same = new Set(etax.map((v) => `${v.kind} ${v.cpBizNo ?? ''} ${v.writtenOn} ${v.total}`));
     const cpIds = new Map((this.db.prepare('SELECT id, biz_no AS bizNo FROM counterparties').all() as Array<{ id: string; bizNo: string }>).map((c) => [c.bizNo.replace(/\D/g, ''), c.id]));
     return papers.flatMap((p): CfInvoice[] => {
