@@ -677,6 +677,8 @@ interface Turn {
   commits: Array<{ fresh: boolean; run: () => void }>;
   tasks: Map<string, string>;
   looked: Set<string>;
+  /** 끊어 달라는 말에 모델이 고치는 카드를 부른 거래처 */
+  heardFix: ReadonlySet<unknown>;
   startedAt: number;
   books: Map<string, { tool: 'sales_summary' | 'purchase_summary'; ref: string | null; monthOffset: number; period: SummaryPeriod; partial: boolean }>;
   rechecked?: true;
@@ -988,7 +990,7 @@ export class ChatAgent {
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), frameAmounts: new Map(cards.map((c) => [c.ref, c.won ?? null])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, looked: new Set(), startedAt: this.now(), books: new Map() };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), frameAmounts: new Map(cards.map((c) => [c.ref, c.won ?? null])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, looked: new Set(), heardFix: new Set(), startedAt: this.now(), books: new Map() };
     s.ledgerAsked = true;
     const { held } = s;
     s.held = null;
@@ -1144,7 +1146,8 @@ export class ChatAgent {
         return this.enough(s, turn);
       }
       if (repeat) turn.repeated = true;
-      const parsed = tc.map((c) => ({ c, p: turn.done.has(key(c)) ? repeatedOf(turn.done.get(key(c))!) : this.readCall(s, turn, c) }));
+      const read = this.readCalls(s, turn, tc);
+      const parsed = tc.map((c, i) => ({ c, p: turn.done.has(key(c)) ? repeatedOf(turn.done.get(key(c))!) : this.parseCall(s, turn, read[i]!) }));
       for (const c of turn.commits.splice(0)) c.run();
       const alone = !turn.done.size && parsed.length && parsed.every(({ p }) => 'status' in p && isNoInvoice(p.status) && p.status === (parsed[0]!.p as ToolOutput).status);
       if (alone && parsed.every(({ c }) => c.name === 'vat_summary')) return this.finish(s, this.noVatReply(turn.user));
@@ -1403,9 +1406,11 @@ export class ChatAgent {
   }
 
   /** 모델이 고치는 카드를 불렀어도 끊어 달라는 말이면 새 계산서를 부른 것과 같은 길로 읽는다 */
-  private readCall(s: Session, turn: Turn, c: ToolCall): Parsed {
-    const order = asOrder(c.name, braceTokens(c.arguments) as Record<string, unknown>, this.talk(s, turn));
-    return this.parseCall(s, turn, order ? { ...c, name: 'invoice_draft', arguments: order } : c);
+  private readCalls(s: Session, turn: Turn, calls: readonly ToolCall[]): ToolCall[] {
+    const talk = this.talk(s, turn);
+    const orders = calls.map((c) => asOrder(c.name, braceTokens(c.arguments) as Record<string, unknown>, talk));
+    turn.heardFix = new Set(orders.map((x) => x?.counterparty));
+    return calls.map((c, i) => (orders[i] ? { ...c, name: 'invoice_draft', arguments: orders[i] } : c));
   }
 
   private parseCall(s: Session, turn: Turn, c: ToolCall): Parsed {
@@ -1498,7 +1503,8 @@ export class ChatAgent {
     const barred = this.noInvoice();
     const talk = this.talk(s, turn);
     const amends = answersChange(spoken);
-    const unsure = mayCancel(talk, typeof a.counterparty === 'string' ? a.counterparty.trim() : null);
+    const who = typeof a.counterparty === 'string' ? a.counterparty.trim() : null;
+    const unsure = mayCancel(talk, who, turn.heardFix.has(who));
     const corrects = correctsIssued(turn.user) || (!asksOrder(turn.user) && spoken.slice(-4, -1).some(correctsIssued));
     const app = s.transcript.at(-1)?.agent?.text ?? null;
     const unsaid = (v: unknown): boolean => unsaidAmount(v, spoken, app, turn.message, (ref) => s.refs.has(ref));

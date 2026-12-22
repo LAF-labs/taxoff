@@ -115,25 +115,34 @@ const FIXES_BILL = new RegExp(
   'u',
 );
 
-/** 그 거래처에 살아 있는 계산서가 있으면 물을 말인가(any). 고치는 말뿐이면 금액이 같은 계산서가 있을 때만이다(same) */
-export function mayCancel(talk: OwnerTalk, who: string | null): 'any' | 'same' | null {
+const ORDERS_NEW = /새로|신규|새 ?계산서|따로|(?:하나|한 ?[번건개장]) ?더 ?(?:끊|발급|발행|만들|해)/u;
+/** "글자 수정"처럼 작업에도 쓰는 고치는 말 */
+const JOB_FIX = /수정|정정|고[쳐치친]|바[꿔꾸뀐]/u;
+
+/**
+ * 그 거래처에 살아 있는 계산서가 있으면 물을 말인가(any). 고치는 말뿐이면 금액이 같은 계산서가 있을 때만이다(same).
+ * heardFix는 모델이 이 거래처의 고치는 카드를 불렀는지다. 우리가 모르는 취소할 말("폐기해줘")일 수 있어, 새로 끊으라거나 취소가 아니라고 하지 않았으면 묻는다.
+ */
+export function mayCancel(talk: OwnerTalk, who: string | null, heardFix: boolean): 'any' | 'same' | null {
   const from = talk.settledAt + 1;
   const rest = { ...talk, lines: talk.lines.slice(from), cardAt: talk.cardAt - from, newAt: talk.newAt - from, cancelled: false };
   if (!rest.lines.length) return null;
-  const said = [...behind(rest, who), ...sinceCard(rest, who)].map(stillOpen);
+  const heard = [...behind(rest, who), ...sinceCard(rest, who)];
+  const said = heard.map(stillOpen);
   if (said.some(undoesBill)) return 'any';
+  if (heardFix && !ORDERS_NEW.test(aboutBills(rest.lines.at(-1)!)) && !said.some((line, i) => line !== heard[i] || JOB_FIX.test(line))) return 'any';
   return said.some((line) => FIXES.test(line)) ? 'same' : null;
 }
 
 /** 취소나 수정이 아니라고 한 말, 벌써 했다는 말, 고맙다는 말은 지금 취소할 말이 아니다("취소 말고", "저번 계산서 취소했으니까", "날짜 고쳐줘서 고마워") */
 const SAID_NOT = /(?:취소|반품|환불|마이너스|음수|수정|정정)(?:하지|하는|한|할)? ?(?:거|게|건|분|계산서)? ?(?:말고|마시고|아니고|아니라)/gu;
-const SAID_DONE = /계산서(?:는|은|를|도)? ?(?:벌써 ?|이미 ?|다 ?)?(?:취소|수정|정정)했(?:으니까?|고|어서)/gu;
+const SAID_DONE = /계산서(?:는|은|를|도)? ?(?:벌써 ?|이미 ?|다 ?)?(?:취소|수정|정정)(?:(?:했|됐)(?:으니까?|고)|했어서|돼서)/gu;
 const SAID_THANKS = /[가-힣]+ ?(?:줘서|주셔서) ?(?:고마|감사)[가-힣]*/gu;
 const stillOpen = (line: string): string => line.replace(SAID_NOT, ' ').replace(SAID_DONE, ' ').replace(SAID_THANKS, ' ');
 
 /** 거래를 되돌리거나 계산서를 고치는 말. "배너 수정"처럼 작업을 말한 것은 아니다 */
 const undoesBill = (line: string): boolean => UNDOES.test(line) || DOUBLED.test(line) || FIXES_BILL.test(line);
-export const undoes = (line: string): boolean => undoesBill(aboutBills(line));
+export const undoes = (line: string): boolean => undoesBill(stillOpen(aboutBills(line)));
 
 
 /** 마지막 카드나 물음 뒤로 이 거래처를 두고 한 말. "반품됐어" 다음에 "300만원 계산서 끊어줘"라고 따로 말한 것도 본다. "그럼 계산서 끊어줘"처럼 거래처도 금액도 없는 말은 카드나 물음으로 답한 일까지, 금액만 답한 말은 고치는 카드와 답을 못 들은 물음까지 거슬러 본다 */
