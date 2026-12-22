@@ -7,6 +7,7 @@ export const ADMIN = {
   maxMs: 12 * MS.H,
   triesPer: 10,
   triesMs: 15 * 60_000,
+  inviteMs: 24 * MS.H,
 } as const;
 
 export const COOKIE = '__Secure-sax_admin';
@@ -15,17 +16,18 @@ const SCRYPT = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 } as const;
 const derive = (pw: string, salt: Buffer): Promise<Buffer> =>
   new Promise((ok, bad) => scrypt(pw.normalize('NFC'), salt, 32, SCRYPT, (e, k) => (e ? bad(e) : ok(k))));
 
-/** 비밀번호를 정할 수 있는 1회용 초대. 토큰은 링크에만 있고 여기에는 해시만 온다(ADMIN__INVITES). */
+/** 비밀번호를 정할 수 있는 1회용 초대. 토큰은 링크에만 있고 여기에는 해시만 온다(ADMIN__INVITES). remove면 초대가 아니라 그 운영자를 빼라는 뜻이다. */
 export interface Invite {
   name: string;
   hash: string;
   exp: number;
+  remove?: true;
 }
 
 export function parseInvites(raw: string | undefined): Invite[] {
   if (!raw) return [];
   const list = JSON.parse(raw) as Invite[];
-  if (!Array.isArray(list) || !list.every((i) => typeof i.name === 'string' && /^[\p{L}\p{N} ]{1,20}$/u.test(i.name) && /^[0-9a-f]{64}$/.test(i.hash) && Number.isSafeInteger(i.exp))) throw new Error('config_INVITES');
+  if (!Array.isArray(list) || !list.every((i) => typeof i.name === 'string' && /^[\p{L}\p{N} ]{1,20}$/u.test(i.name) && /^[0-9a-f]{64}$/.test(i.hash) && Number.isSafeInteger(i.exp) && (i.remove === undefined || i.remove === true))) throw new Error('config_INVITES');
   return list;
 }
 
@@ -71,16 +73,36 @@ export class AdminAuth {
     return this.open(name);
   }
 
-  private async invite(token: string, ip: string): Promise<Invite> {
+  /**
+   * 그만둔 운영자를 뺀다. 아무도 모르는 비밀번호로 바꾸고 로그인을 끊는다. 행을 남겨 두어 전에 만든 초대로도 되살아나지 않는다.
+   * 뺀 이름을 돌려준다. 이미 뺐거나 그 뒤에 새로 초대한 이름은 건드리지 않는다.
+   */
+  async applyRemovals(): Promise<string[]> {
+    const out: string[] = [];
+    for (const i of this.invites.filter((x) => x.remove)) {
+      const n = await this.db.tx(async (q) => {
+        const done = await q.run('UPDATE admin_users SET pw_salt = $2, pw_hash = $3, invite_hash = $4, set_at = $5 WHERE name = $1 AND invite_hash <> $4 AND set_at < $6', [i.name, randomBytes(16), randomBytes(32), i.hash, this.now(), i.exp - ADMIN.inviteMs]);
+        if (done) await q.run('DELETE FROM admin_sessions WHERE name = $1', [i.name]);
+        return done;
+      });
+      if (n) out.push(i.name);
+    }
+    return out;
+  }
+
+  private async invite(token: string, ip: string, forRemoval = false): Promise<Invite> {
     await this.tryOnce('ip', ip, 'ip');
     const hash = sha256hex(token);
     const inv = this.invites.find((i) => safeEqual(i.hash, hash) && i.exp > this.now());
-    if (!inv || (await this.db.one('SELECT 1 FROM admin_users WHERE invite_hash = $1', [hash]))) return fail('account.unauthorized');
+    const u = inv && (await this.db.one<{ invite_hash: string; set_at: number }>('SELECT invite_hash, set_at FROM admin_users WHERE name = $1', [inv.name]));
+    if (inv?.remove) return forRemoval && u?.invite_hash === hash ? inv : fail('account.unauthorized');
+    if (!inv || inv.exp > this.now() + ADMIN.inviteMs || (u && (u.invite_hash === hash || Number(u.set_at) >= inv.exp - ADMIN.inviteMs))) return fail('account.unauthorized');
     return inv;
   }
 
+  /** 초대받은 이름. 운영자를 빼는 요청이면 정말 뺐을 때만 그 이름을 준다(admin-invite.sh가 확인한다). */
   async inviteName(token: string, ip: string): Promise<string> {
-    return (await this.invite(token, ip)).name;
+    return (await this.invite(token, ip, true)).name;
   }
 
   async setPassword(token: string, pw: string, ip: string): Promise<Opened> {

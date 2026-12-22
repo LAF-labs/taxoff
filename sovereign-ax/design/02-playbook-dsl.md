@@ -1,5 +1,9 @@
 # D02. 플레이북 IR 스펙
 
+> 2026-12-22 정부24 지방세 납세증명서(ADR-078): IR rev v1.3.13. ① role 후보의 `after`(제목이나 라벨이 이 글인 보이는 칸이 꼭 하나일 때, 문서 순서로 그 칸 다음에 오는 첫 요소만 받는다. 같은 이름 [검색]이 둘인 양식) ② rows.button `pick`은 timeoutMs까지 행이 하나도 없으면 `ifNone`으로 간다(인증서 목록처럼 `selected`를 쓰는 pick은 전처럼 실패).
+
+> 2026-12-22 홈택스 증명서 신청 목록 먼저 읽기(ADR-104): IR rev v1.3.12. ① `prior{of, match, on:{found, none}}`: 신청 화면을 열기 전에 verify 스텝 `of`의 조회로 신청 목록을 읽는다. 앞서 낸 같은 신청이 있으면 그 행을 `of`의 `bind` 이름으로 묶고 `found`로, 없으면 `none`으로 간다. 어느 행을 고를지는 엔진이 정한다(처리 중이면 `verify.maxMs`까지 지켜본다) ② `verify.lookup.rowState{receivedAt, refused, spent, done, closed}`: 신청 행의 상태를 열 글(NFKC, 공백 없앰)로 정한다. 어디에도 안 맞으면 처리 중이고, 처리 중인 새 행은 계속 지켜본다 ③ `verify.lookup.bind`는 열 이름 → 변수 이름 여럿이다. `approvalNo` 열은 새 건의 승인번호이고, 다른 열은 그 행의 값(공백 정리)이다 ④ 조건 `{varMatches:{name, patternRef}}`: `$vars.name`을 NFKC·공백 없앰으로 맞춰 본다(없으면 거짓) ⑤ `wait for:"cond"`와 `until`(조건): 조건이 참이 될 때까지 `pollMs`마다 보고, `timeoutMs` 안에 안 되면 `step.timeout`, 멈춤 요청이면 `run.stopped`다(`value`는 쓰지 않는다) ⑥ 조회 결과 `completeness: "newest"`: 최신순 목록의 앞부분만 읽었다 ⑦ 발급 확인은 조회마다 `verify.pass`(차례, 성공, 새 건 수, 경과)를 저널에 남기고, 실행을 멈추면 다음 조회 없이 `unknown`이다. 정적 규칙: V-28(`prior.of`는 `rowState`가 있는 verify, `prior`는 모든 비가역 스텝을 지배, `found`에서 `prior`를 다시 지나지 않고 비가역 스텝에 닿지 않음). `until`은 `for:"cond"`에만, `varMatches`의 patternRef는 V-01, name은 지배하는 bind·extract·capture·prior가 있어야 한다.
+
 > 2026-12-21 정부24 지방세 납세증명서(ADR-078): IR rev v1.3.11. ① `rows.nameBefore`(이름 칸 글에서 이 글자 앞까지만 이름) ② rows.button `pick` 스텝이 `by`를 쓰지 않으면 행이 꼭 하나일 때만 그 행의 단추를 누른다(여럿이면 `pick.name_absent`, `by` 값이 비면 행이 하나여도 누르지 않는다, V-02는 `use`만 막는다) ③ `{profileHas}`를 스텝 조건에서도 쓴다(실행 프로필 값) ④ 제목(heading) 되읽기 값은 접근성 이름. css 후보 규칙은 그대로다.
 
 > 2026-11-19 대표 결정: 보안카드는 지원 안 함(대표 결정 2026-11-19). 앱·금고·엔진에서 뺐고, 옛 판이 남긴 보안카드 값·발급 인증은 기동 때 지운다. 이 문서의 보안카드 내용은 그 전 설계 기록이다.
@@ -172,7 +176,7 @@
 
 ### 4.1 조건식
 
-열거형 객체만: `{exists}`, `{textMatches:{target, patternRef}}`, `{varEquals}`, `{varSet}`, `{inputPresent}`, `{sumEquals}`, `{readbackEquals:{fieldKey, ref, ifAbsent?}}`, `{readbackEmpty: fieldKey}`, `{fieldsFilled:{fields[]}}`, `{all}`, `{any}`, `{not}`, `{profileHas}`(IR rev v1.3.11부터 스텝에서도 쓴다: 실행 프로필 값이 비지 않았는가, ADR-078), 그리고 전제·사후조건 전용 `{inputVerified}`, `{artifact}`. `patternRef`는 strings 파일의 정규식 키이고 RE2로 컴파일되어야 한다(V-01, B-35). 임의 스크립트 없음.
+열거형 객체만: `{exists}`, `{textMatches:{target, patternRef}}`, `{varEquals}`, `{varSet}`, `{varMatches:{name, patternRef}}`(IR rev v1.3.12), `{inputPresent}`, `{sumEquals}`, `{readbackEquals:{fieldKey, ref, ifAbsent?}}`, `{readbackEmpty: fieldKey}`, `{fieldsFilled:{fields[]}}`, `{all}`, `{any}`, `{not}`, `{profileHas}`(IR rev v1.3.11부터 스텝에서도 쓴다: 실행 프로필 값이 비지 않았는가, ADR-078), 그리고 전제·사후조건 전용 `{inputVerified}`, `{artifact}`. `patternRef`는 strings 파일의 정규식 키이고 RE2로 컴파일되어야 한다(V-01, B-35). 임의 스크립트 없음.
 - `readbackEquals`(B-05): readback 값과 `$profile.*`·`$inputs.*` 참조를 정규화해 비교한다. 대표 용도는 `supplierBizNo == $profile.bizNo`로, 잘못된 사업자 세션으로 발급하는 것과 대리 사용(B-28)을 함께 막는다.
 - `readbackEquals.ifAbsent: "empty"`(V-03m, 팀장 결정 2026-11-06, 엔진 #158·스키마 rev v1.3.3): 참조한 입력이 없으면, 되읽은 칸이 비었을 때만 참이다. 입력이 있으면 보통의 `readbackEquals`다. 선택 입력과 대조할 때 쓴다(포털이 미리 채운 이전 주소가 남는 것을 막는다). `ifAbsent`가 없으면 입력 없음은 평가 오류다(fail-closed).
 - `readbackEmpty`(엔진 #158): readback이 고정한 `$readback.<fieldKey>`가 빈 값인지 본다. 화면을 다시 읽지 않는다. 그 칸을 입력으로 채우지 않는 플레이북이 빈 칸을 확인할 때 쓴다.
@@ -287,6 +291,7 @@
 | **V-23a** | **`save_pdf.strategy` 지원 범위**(팀장 결정 2026-11-06). Phase 1 엔진은 `print`·`page_pdf`만 지원한다(둘 다 금고 `pdf.print`: 금고 세션의 `Page.printToPDF`로 지금 포털 탭을 인쇄, staging `fileId`만 엔진에, 금고 #164). `original`(포털 다운로드 버튼, IR에 버튼 타깃 없음)·`wallet`(구현 없음)은 실행 중에 터지지 않게 로드 때 거부한다. 원본 다운로드가 필요한 포털이 생기면 스키마(`save_pdf.target`)와 이 규칙을 함께 바꾼다(엔진 #177) |
 | **V-24** | **`expectConfirm` 앵커**(B-24). `expectConfirm`이 가리키는 정규식은 `^…$` 앵커가 필수이고, 빈 문자열이나 `.*`·`.+`에 맞으면 거부한다. 수락한 confirm 텍스트의 해시를 저널 `commit.confirm_accepted`에 남긴다 |
 | **V-25** | **fixture 포털 URL 경계**(ADR-039, 팀장 결정 2026-11-06). portal이 `fixture`인 패키지(manifest·IR·셀렉터 사전 중 하나라도)는 `domains`가 `127.0.0.1`·`[::1]`만이다. `goto`·`checkpoint` URL은 `http:`이고 호스트가 그 둘 중 하나(`domains` 안)이며 포트가 있고 userinfo가 없어야 한다. `localhost` 같은 이름은 받지 않는다(hosts 파일로 바뀐다). 실제 포털 패키지는 루프백 URL이나 IP 주소 `domains`를 쓸 수 없다. 둘이 섞이면 로드를 거부한다. 스키마는 모양만 넓히고(IR v1.3.5 URL 패턴, manifest v1.3.1) 묶음은 이 규칙이 본다. 제품 로더와 레지스트리도 따로 거부한다(ADR-039 결정 2) |
+| **V-28** | **앞 신청 먼저 보기**(ADR-104, IR rev v1.3.12). `prior.of`는 `verify.lookup.rowState`가 있는 verify 스텝이어야 한다. `prior`는 모든 비가역 스텝을 지배한다(목록을 읽지 않고 신청하는 길이 없다). `prior.on.found`에서 `prior`를 다시 지나지 않고 비가역 스텝에 닿을 수 없다(찾은 신청이 있으면 새로 신청하지 않는다) |
 
 ### 6.2 반례 회귀 세트
 

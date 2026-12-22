@@ -7,6 +7,7 @@ import {
   CAP, MemoryRelay, b64, fromB64, hpkeOpen, issueCmd, MAX_INNER, vatDefaultCmd, encodeEnvelope, makeEnvelope, monotonicClock, openMobileSession, ulid, x25519Keygen,
   type CmdAckBody, type Link, type PhoneCopyBody, type RelayLink, type RunEventBody,
 } from '@sax/remote';
+import { certDocByCode, certInputsFor } from '@sax/chat-core';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
 import { alertOf, bizNoOf, buildPhoneCopy, copyCounterparties, issueCounts, copyMoney, lastIssues, maskEmail, type BankSummaryLike, type CashFlowLike } from '../apps/desktop/src/phone-copy.ts';
 import { CmdLog, eventOf, parseIssueInputs, phaseOf, PHONE_CMDS_PER_DAY, PhoneIssue, type PhoneIssuePorts, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
@@ -242,6 +243,15 @@ describe('PhoneIssue', () => {
     assert.deepEqual(sink.events.map((e) => [e.runId, e.phase]), [[a2.runId, 'login']]);
     const keyless = await issueWorld({ createCert });
     assert.equal((await keyless.p.handle('p', new Sink(), certCmd())).state, 'pc_only', '승인 키를 모르면 기다린다');
+  });
+
+  it('폰에서 "입찰용"이라고 말한 지방세 납세증명서도 폰이 고른 용도 그대로 받는다', async () => {
+    const got: unknown[] = [];
+    const x = await issueWorld({ createCert: (code, inputs) => (got.push([code, inputs]), run({ status: 'draft', cert: { code } as never })) });
+    const send = async (inputs: Record<string, string>) => (await x.p.handle('p', new Sink(), { ...issueCmd(ulid(NOW), req), playbookId: 'gov24.localtax.cert', inputs })).reason;
+    assert.equal(await send(certInputsFor(certDocByCode('G-03')!, '', '2026-11-17', '입찰에 낼 지방세 납세증명서')), undefined);
+    assert.deepEqual(got, [['G-03', { purpose: '입찰, 계약용' }]]);
+    assert.equal(await send({ purpose: '아무 용도' }), 'input_invalid');
   });
 
   it('거절 이유', async () => {

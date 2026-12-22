@@ -160,9 +160,9 @@ export class DataService {
       case 'db.query.profiles.list':
         return this.profiles.list();
       case 'db.query.counterparties.list':
-        return this.counterparties.list(typeof p.q === 'string' ? p.q : undefined);
+        return p.deleted === true ? this.counterparties.listAll() : this.counterparties.list(typeof p.q === 'string' ? p.q : undefined);
       case 'db.query.counterparties.get':
-        return this.counterparties.get(String(p.id));
+        return this.counterparties.listed(String(p.id));
       case 'db.query.documents.list':
         return this.documents.list();
       case 'profile.upsert':
@@ -183,7 +183,7 @@ export class DataService {
         return this.counterparties.setItems(cpId(p.id), p.items);
       case 'counterparty.status': {
         if (!Array.isArray(p.ids) || p.ids.length > 5000) throw new DataError('bad_request');
-        const cps = p.ids.map((x) => this.counterparties.get(String(x)) ?? null);
+        const cps = p.ids.map((x) => this.counterparties.listed(String(x)));
         if (cps.some((c) => !c)) throw new DataError('not_found');
         const r = await this.verifier.statusMany(cps.map((c) => c!.bizNo));
         const got = new Map(r.statuses.map((x) => [x.bizNo, x.statusCode]));
@@ -191,7 +191,7 @@ export class DataService {
         return { counterparties: checked, code: r.code };
       }
       case 'counterparty.verify': {
-        const cp = this.counterparties.get(String(p.id));
+        const cp = this.counterparties.listed(String(p.id));
         if (!cp) throw new DataError('not_found');
         if (!cp.repName) throw new DataError('rep_name_required');
         const r = await this.verifier.validate({ bizNo: cp.bizNo, startDate: String(p.startDate ?? ''), repName: cp.repName, name: cp.name });

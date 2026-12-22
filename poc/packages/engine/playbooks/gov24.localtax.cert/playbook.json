@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "gov24.localtax.cert",
- "version": "1.0.0",
+ "version": "1.0.1",
  "portal": "gov24",
  "profileKinds": [
   "business"
@@ -16,6 +16,13 @@
     "지방세 납세증명서 발급"
    ],
    "default": "지방세 납세증명서 발급"
+  },
+  "rrnDisclosure": {
+   "type": "enum",
+   "values": [
+    "일부표기"
+   ],
+   "default": "일부표기"
   },
   "purposeKind": {
    "type": "enum",
@@ -80,24 +87,13 @@
    "id": "s5",
    "type": "wait",
    "for": "selector",
-   "value": "gov24.form.submit",
+   "value": "gov24.header.signedIn",
    "timeoutMs": 60000,
    "pace": "slow",
    "onFail": {
     "retry": 0,
     "then": "handoff"
    }
-  },
-  {
-   "id": "s6",
-   "type": "branch",
-   "on": {
-    "exists": "gov24.form.submit"
-   },
-   "cases": {
-    "true": "s11"
-   },
-   "default": "handoff"
   },
   {
    "id": "s10",
@@ -108,7 +104,7 @@
    "id": "s10w",
    "type": "wait",
    "for": "selector",
-   "value": "gov24.form.submit",
+   "value": "gov24.form.service",
    "timeoutMs": 30000
   },
   {
@@ -116,7 +112,7 @@
    "type": "checkpoint",
    "name": "form",
    "expect": {
-    "exists": "gov24.form.submit"
+    "exists": "gov24.form.service"
    },
    "url": "https://www.gov.kr/mw/AA040OfferMainFrm.do?capp_biz_cd=13100000056&HighCtgCD=A01010001&FAX_TYPE=N&img=02&selectedSeq=",
    "sessionRequired": true,
@@ -126,7 +122,7 @@
    "id": "s11",
    "type": "wait",
    "for": "selector",
-   "value": "gov24.form.submit"
+   "value": "gov24.form.service"
   },
   {
    "id": "s11t",
@@ -154,7 +150,7 @@
     ]
    },
    "cases": {
-    "true": "s14"
+    "true": "s14w"
    },
    "default": "s14h"
   },
@@ -162,7 +158,24 @@
    "id": "s14h",
    "type": "handoff",
    "reason": "gov24.address",
-   "resumeAt": "s15"
+   "resumeAt": "s14r"
+  },
+  {
+   "id": "s14w",
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 15000
+  },
+  {
+   "id": "s14x",
+   "type": "branch",
+   "on": {
+    "exists": "gov24.form.addressSearch"
+   },
+   "cases": {
+    "true": "s14"
+   },
+   "default": "s14h"
   },
   {
    "id": "s14",
@@ -172,9 +185,19 @@
   {
    "id": "s14a",
    "type": "wait",
-   "for": "selector",
-   "value": "gov24.address.query",
+   "for": "idle",
    "timeoutMs": 15000
+  },
+  {
+   "id": "s14y",
+   "type": "branch",
+   "on": {
+    "exists": "gov24.address.query"
+   },
+   "cases": {
+    "true": "s14b"
+   },
+   "default": "s14h"
   },
   {
    "id": "s14b",
@@ -233,6 +256,12 @@
    "value": "$profile.addressDetail"
   },
   {
+   "id": "s14r",
+   "type": "select",
+   "target": "gov24.form.rrnDisclosure",
+   "option": "일부표기"
+  },
+  {
    "id": "s15",
    "type": "select",
    "target": "gov24.form.purpose",
@@ -258,6 +287,17 @@
    "option": "온라인발급(본인출력)"
   },
   {
+   "id": "s19",
+   "type": "wait",
+   "for": "selector",
+   "value": "gov24.form.submit",
+   "timeoutMs": 15000,
+   "onFail": {
+    "retry": 0,
+    "then": "handoff"
+   }
+  },
+  {
    "id": "s19a",
    "type": "assert",
    "cond": {
@@ -265,6 +305,7 @@
      "fields": [
       "addressBase",
       "addressDetail",
+      "rrnDisclosure",
       "purposeKind",
       "purpose",
       "receiveMethod"
@@ -280,6 +321,7 @@
     "certDoc",
     "addressBase",
     "addressDetail",
+    "rrnDisclosure",
     "purposeKind",
     "purpose",
     "receiveMethod"
@@ -299,6 +341,12 @@
       "readbackEquals": {
        "fieldKey": "certDoc",
        "ref": "$inputs.certDoc"
+      }
+     },
+     {
+      "readbackEquals": {
+       "fieldKey": "rrnDisclosure",
+       "ref": "$inputs.rrnDisclosure"
       }
      },
      {

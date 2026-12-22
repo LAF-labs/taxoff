@@ -50,6 +50,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       put.disabled = on;
       put.replaceChildren(on ? h('span', { class: 'pair-spin' }) : '넣기');
     };
+    card.pressable = () => card.isConnected && put.isConnected;
     card.spent = () => {
       put.disabled = true;
     };
@@ -121,6 +122,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
         if (sheet !== s) return;
         s.waiting = true;
         s.reqId = null;
+        s.err = null;
         rerender();
       },
       (e) => {
@@ -192,7 +194,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   function finish(f, j) {
     progress(f, f.items.map(([t]) => [t, 'done']));
     const n = Number.isInteger(j.result?.newCount) ? j.result.newCount : null;
-    say(h('div', { class: 'sx-app' }, h('p', {}, f.connected ? (n === null ? `${josa(f.bank, '에서')} 가져왔어요.` : `${josa(f.bank, '에서')} 새 거래 ${n}건을 가져왔어요.`) : n === null ? '연결했어요. 이제 매일 알아서 가져올게요.' : `연결했어요. 거래내역 ${n}건을 가져왔어요. 이제 매일 알아서 가져올게요.`)));
+    say(h('div', { class: 'sx-app' }, h('p', {}, f.connected ? (n === null ? `${f.bank}에서 가져왔어요.` : `${f.bank}에서 새 거래 ${n}건을 가져왔어요.`) : n === null ? '연결했어요. 이제 매일 알아서 가져올게요.' : `연결했어요. 거래내역 ${n}건을 가져왔어요. 이제 매일 알아서 가져올게요.`)));
     say(doneCard(f, new Date().toISOString()));
   }
 
@@ -214,9 +216,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return fetchAll(f, accountId);
     }
     if (code === 'needs_register') {
-      stopSpin(f);
       const number = f.reconnect ? await call('bank.revealAccount', { id: accountId }).then((r) => r.number, () => null) : null;
-      if (!number) return askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
+      if (!number) return stopSpin(f), askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
       f.account = number.replace(/\D/g, '');
       f.pwCard = passwordCard(f);
       return register(f);
@@ -262,7 +263,10 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (wantPin?.flow === f) wantPin = null;
     card.busy(false);
     if (sheet?.flow === f) closeSheet(false);
-    if (code === 'cancelled' || code === 'needs_user') return void stopSpin(f);
+    if (code === 'cancelled' || code === 'needs_user') {
+      stopSpin(f);
+      return showPasswordCard(f);
+    }
     if (code === 'pw_wrong') {
       f.pwErr = SHEET_FAIL.account_pw_wrong;
       return connect(f, card);
@@ -281,24 +285,27 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     }
     if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
     fail(f, code, () => connect(f, card), j?.retryAt);
-    if (!PRESS_AGAIN.includes(code)) card.spent();
+    if (PRESS_AGAIN.includes(code)) showPasswordCard(f);
+    else card.spent();
   }
 
   function register(f) {
-    say(h('div', { class: 'sx-app' }, h('p', {}, `${josa(f.bank, '에')} 빠른조회를 한 번 등록할게요. 기업뱅킹 대표 아이디로 로그인해요.`)));
+    f.progress?.remove();
+    f.progress = null;
+    say(h('div', { class: 'sx-app' }, h('p', {}, `${f.bank}에 빠른조회를 한 번 등록할게요. 기업뱅킹 대표 아이디로 로그인해요.`)));
     say(lockCard('대표 아이디', `${f.bank} 기업뱅킹`, (c) => openLogin(f, c)));
   }
 
   function openLogin(f, card, err = null, loginId = '') {
     let started = null;
-    const commitId = (id) => {
+    const commitId = (id, why = null) => {
       if (!id || started === id) return;
       if (started && ask) void call('secret.answer', { reqId: ask, cancel: true }).catch(() => {});
       started = id;
       const mine = sheet;
       mine.reqId = null;
       mine.typed = false;
-      mine.err = null;
+      mine.err = why;
       rerender();
       void call('bankWeb.register', { bank: f.bank, account: f.account, method: 'idpw', loginId: id })
         .catch((e) => ({ ok: false, code: errText(e) }))
@@ -322,10 +329,16 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
         });
     };
     openSheet({ kind: 'login', title: '대표 아이디', sub: `${f.bank} 기업뱅킹`, err, loginId, commitId, onCancel: () => (started = null) });
-    if (loginId) commitId(loginId);
+    if (loginId) commitId(loginId, err);
   }
 
   const passwordCard = (f) => lockCard('계좌 비밀번호', `${f.bank} ${shape(f.bank, f.account)}`, (c) => connect(f, c));
+
+  function showPasswordCard(f) {
+    if (f.pwCard.pressable()) return;
+    f.pwCard = passwordCard(f);
+    say(f.pwCard);
+  }
 
   function askNumber(f, line) {
     if (line) say(h('div', { class: 'sx-app' }, h('p', {}, line)));

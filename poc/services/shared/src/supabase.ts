@@ -118,6 +118,7 @@ function serviceSql(s: ExportService, withLimits: boolean): string {
     '-- 권한: 이 서비스 역할만 행을 읽고 쓴다(DDL 없음). Supabase API 역할(anon·authenticated)과 PUBLIC에는 아무것도 없다.',
     `REVOKE ALL ON ALL TABLES IN SCHEMA ${s.name}, ${lim} FROM PUBLIC;`,
     `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${s.name}, ${lim} TO ${role};`,
+    ...APPEND_ONLY.filter((t) => t.service === s.name && s.versions.to >= t.from).map((t) => `REVOKE UPDATE, DELETE ON ${s.name}.${t.table} FROM ${role};`),
     `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${s.name}, ${lim} TO ${role};`,
     `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON ALL TABLES IN SCHEMA ${s.name}, ${lim} FROM anon, authenticated; END IF; END $$;`,
     'RESET search_path;',
@@ -125,6 +126,9 @@ function serviceSql(s: ExportService, withLimits: boolean): string {
   );
   return out.join('\n');
 }
+
+/** 더하기만 하는 표: 서비스 역할도 고치거나 지우지 못한다. from은 표가 생긴 마이그레이션. 단계마다 권한을 다시 주므로 그 뒤 단계에도 거둔다. */
+const APPEND_ONLY = [{ service: 'account', table: 'admin_log', from: 19 }] as const;
 
 /** supabase/migrations/<시각>_<이름>.sql 목록. 시각은 고정(같은 입력이면 같은 출력, 시험이 저장소 파일과 대조한다). 단계마다 역할 파일 + 서비스 파일 */
 export function exportSupabase(phases: readonly ExportPhase[] = SUPABASE_PHASES): { name: string; sql: string }[] {

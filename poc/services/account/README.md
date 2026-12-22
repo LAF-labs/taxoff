@@ -40,7 +40,7 @@
 | subscriptions | account_id, plan, status, period, renew_at, pg_customer_ref, pg_event_at | 구독 플랜·상태·갱신일·결제 참조 ID, **추가 필요**: 마지막 반영 PG 이벤트 시각(PG 쪽 시각, 웹훅 순서 판정) |
 | consents | account_id, version, at | 동의 이력 |
 | accounts(백오피스) | promo_until, admin_name | 프로모션이 끝나는 시각, 운영자가 적은 회원 이름(ADR-102) |
-| payments | order_id, account_id, mode, payment_key, amount, at, status, refund_amount, refund_at, refund_tries | 결제 한 건마다 한 줄. 계정이 지워져도 남긴다 |
+| payments | order_id, account_id, mode, payment_key, amount, at, status, refund_amount, refund_at, refund_tries | 결제 한 건마다 한 줄. 청구를 보내기 전에 `charging`으로 적고 답이 오면 결과로 바꾼다. 계정이 지워져도 남긴다 |
 | admin_users · admin_sessions · admin_log | 이름, 비밀번호 scrypt 해시, 세션 토큰 해시, 한 일 | 백오피스 운영자와 작업 기록 |
 | lim_salts | label, day, salt | 한도 키 솔트(KST 당일 행만, 다음 날 삭제). 공용 마이그레이션 `shared/migrations` |
 | lim_windows | k, start_ms, n, expires_at | 한도 창(키는 HMAC만: IP·이메일은 당일 솔트, 계정·기기 ID는 서버 비밀. 창이 끝나면 sweep 삭제) |

@@ -94,6 +94,7 @@ export interface SignTurnPort {
   closed(r: { runId: string; stepId: string; why: SignTurnEnd }): void;
 }
 
+export const PORTAL_EXISTING = 'dup.portal_existing';
 export type GateCloseReason = 'approved' | 'denied' | 'edit' | 'expired' | 'aborted' | 'stopped';
 
 export interface GatePort {
@@ -163,6 +164,8 @@ export interface RunControllerInput {
   verifyStep?: (v: StepOf<'verify'>, o?: { confirmDeclined?: boolean }) => Promise<VerifyJudgement>;
   commit?: CommitPort;
   pdf?: PdfPort;
+  /** [중지]가 PDF를 기다리던 것도 그만두게 한다. */
+  pdfStop?: AbortSignal;
   verifyBook?: VerifyBook;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
   onState?: (e: RunStateEvent) => void;
@@ -654,7 +657,7 @@ export class RunController {
         this.i.journal('gate.withdrawn', { stepId: g.id, cause: 'baseline', code: w.code });
         this.fire({ t: 'gate_baseline_failed' }, g.id, w.code);
         done('aborted');
-        return fail(w.code);
+        return w.code === PORTAL_EXISTING ? { t: 'jump', to: g.id } : fail(w.code);
       case 'answer': {
         const a = w.a;
         if (a.decision === 'approved' && !this.ctx().allowed) {
@@ -736,8 +739,9 @@ export class RunController {
   };
 
   private readonly savePdfStep: Handler<'save_pdf'> = async (s) => {
-    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p) }, s);
+    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.pdfStop ? { stop: this.i.pdfStop } : {}) }, s);
     if (r.ok) return NEXT;
+    if (r.code === 'run.stopped') return fail(r.code);
     if (this.i.ledgerStates().includes('committed')) {
       this.fire({ t: 'post_commit_failed' }, s.id, r.code);
       return fail('run.state_stop');

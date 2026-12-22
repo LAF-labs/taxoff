@@ -230,6 +230,7 @@ function phone(script: (req: PhoneRespondRequest, n: number) => PhoneRespondResu
     store: { load: async () => saved, save: async (d) => void (saved = d) },
     archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY,
+    openAmends: async () => [],
     now: () => Date.UTC(2026, 11, 18, 6, 0),
     newId: () => `01KA${String(++n).padStart(22, '0')}`,
     randomHex: () => (++n).toString(16).padStart(32, '0'),
@@ -267,6 +268,12 @@ describe('대화가 거래처 목록의 이름을 찾는다(폰)', () => {
     const k = phoneReply(await p.chat.send('케이리뷰에 55만원 끊어줘'));
     const kCard = k.show.find((x) => x.type === 'card');
     assert.equal(kCard?.type === 'card' && kCard.draft.counterpartyId, '케이리뷰');
+    const both = phone((req, n) => (req.replay.length ? phoneSay(n, '일호유통은 거래처 목록에 없어요.') : {
+      ...phoneCall(n, {}),
+      toolCalls: [...said(req).matchAll(/\[NAME_\d+\]/g)].map(([t], i) => ({ callId: `call_${n}_${i}`, name: 'invoice_draft' as never, arguments: { vat: null, item: null, counterparty: t, amount: tok(said(req), 'AMT') } })),
+    }));
+    const b = phoneReply(await both.chat.send('일호유통이랑 케이리뷰 둘 다 100원 끊어줘'));
+    assert.deepEqual([b.text, b.ask?.chips.length, b.show.map((x) => x.type === 'card' && x.draft.counterpartyId)], ['일호유통이 두 곳이에요. 어느 곳인가요?', 2, ['케이리뷰']]);
     const out = p.reqs.map((r) => [r.text, ...r.replay.map((x) => ('output' in x ? x.output : JSON.stringify(x.item)))].join('\n')).join('\n');
     for (const raw of RAW) assert.ok(!out.includes(raw), `모델에 원값이 나갔다: ${raw}`);
   });

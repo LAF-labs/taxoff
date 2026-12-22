@@ -79,6 +79,7 @@ CREATE TABLE counterparties (
   verified_at TEXT, verified_status TEXT, source TEXT CHECK(source IN ('manual','ocr','hometax')),
   last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0,
   local_approved_at TEXT                             -- 로컬에서 한 번이라도 승인된 거래처(표시용). 처음 거래 판정(D08 §6.1 newCounterpartyRequiresLocal, 승인 바)은 이 열이 아니라 irreversible_log의 committed 행으로 한다(ADR-021)
+  -- v34 deleted_at TEXT: 사장님이 삭제한 때. 목록에서 숨고 줄은 남는다(ADR-103)
 );
 CREATE UNIQUE INDEX ux_cp_bizno ON counterparties(biz_no);
 

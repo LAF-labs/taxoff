@@ -82,6 +82,7 @@ export const SHELL_METHODS = {
   'board.dismiss': { id: { t: 'string', max: 200, required: true } },
   'board.clear': {},
   'run.redraft': { id: ID },
+  'issue.check': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, remark: { t: 'string', max: 300 }, counterpartyId: { t: 'string', max: 128 } },
   'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
   'cert.update': { id: ID, key: { t: 'enum', of: ['purpose', 'submitTo', 'rrnDisclosure'], required: true }, value: { t: 'string', max: 100, required: true } },
@@ -165,6 +166,7 @@ export const SHELL_METHODS = {
   },
   'counterparty.setEmail': { id: ID, email: { t: 'string', max: 320, required: true } },
   'counterparty.readCert': {},
+  'counterparty.delete': { id: ID },
   'clipboard.copy': { text: { t: 'string', max: 2000, required: true } },
   'update.view': {},
   'update.check': {},
@@ -220,7 +222,17 @@ export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typ
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
-export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'chat.file': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankChat.start': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.open': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'auth.pick': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'chrome.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
+export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'issue.check': 3_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'chat.file': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'counterparty.delete': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankChat.start': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.open': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'auth.pick': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'chrome.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
+
+/** 다른 앱에서 돌아오며 누른 첫 클릭으로는 하지 않는 일(ADR-094): 승인, 발급, 결제, 비밀번호 보내기, 지우기 */
+export const WAKE_PRESS_REFUSED: ReadonlySet<string> = new Set<ShellMethod>([
+  'run.prepare', 'run.resume', 'run.retryCert', 'run.resendMail', 'run.simpleDone', 'run.simpleRequest', 'run.manualDone', 'bulk.issue', 'doc.request', 'docs.refreshSet',
+  'browser.input', 'bank.reportSimpleAuth', 'pair.submit', 'devices.px',
+  'billing.subscribe', 'billing.cancel', 'billing.refund',
+  'secret.answer', 'certMemory.save', 'onboarding.findBiz', 'account.pass', 'bankWeb.connect', 'bankWeb.register', 'bank.reportCertUse',
+  'docs.delete', 'counterparty.delete', 'pack.paperRemove', 'bank.deleteAccount', 'bank.deleteCpAccount', 'bank.deleteAlias', 'board.dismiss', 'board.clear',
+  'certMemory.forget', 'certName.clear', 'devices.unlink', 'devices.leave', 'account.wipe', 'account.delete',
+]);
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 

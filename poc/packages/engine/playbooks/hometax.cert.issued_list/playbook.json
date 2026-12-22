@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.issued_list",
- "version": "1.0.1",
+ "version": "1.0.2",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -31,28 +31,28 @@
   },
   {
    "id": "s2",
-   "type": "fill",
-   "target": "hometax.certlookup.searchKey",
-   "value": "$inputs.certDoc"
+   "type": "wait",
+   "for": "cond",
+   "until": {
+    "any": [
+     {
+      "exists": "hometax.certlookup.firstRow"
+     },
+     {
+      "exists": "hometax.certlookup.empty"
+     }
+    ]
+   },
+   "timeoutMs": 20000
   },
   {
    "id": "s3",
-   "type": "click",
-   "target": "hometax.certlookup.week"
-  },
-  {
-   "id": "s4",
-   "type": "click",
-   "target": "hometax.certlookup.searchButton"
-  },
-  {
-   "id": "s4b",
    "type": "wait",
    "for": "idle",
    "timeoutMs": 15000
   },
   {
-   "id": "s5",
+   "id": "s4",
    "type": "extract",
    "name": "rows",
    "from": {
@@ -62,7 +62,7 @@
    }
   },
   {
-   "id": "s5b",
+   "id": "s5",
    "type": "extract",
    "name": "count",
    "from": {

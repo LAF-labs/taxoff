@@ -24,6 +24,8 @@ const HELP = `pnpm -s qa <명령>   개발판 앱을 스크립트로 시험한�
       --timeout <분>              한 건이 이만큼 안 끝나면 멈추고 다음으로(기본 10).
                                   이미 발급 단추를 눌러 못 멈추면 거기서 목록을 그만둔다
       --dry-run                   발급하지 않고 무엇을 발급할지만 보인다
+      --check-only                새로 신청하지 않는다. 홈택스 신청 목록에서 앞서 낸 신청만 찾아
+                                  받거나, 거절됐으면 거절로 끝난다
   chat "<글>"                     대화창에 보내고 답을 받는다. 답에 나온 증명서 카드는 issue <카드 id>로 발급한다
   stop <카드 id>                  도는 증명서 발급을 멈춘다
 
@@ -61,11 +63,11 @@ function ask(req: QaRequest, onRun: (c: QaCert) => void = () => {}): Promise<QaE
   });
 }
 
-async function issue(targets: string[], o: { dryRun: boolean; timeoutMs: number }): Promise<boolean> {
+async function issue(targets: string[], o: { dryRun: boolean; checkOnly: boolean; timeoutMs: number }): Promise<boolean> {
   let allOk = true;
   for (const target of targets) {
     let run = '';
-    const going = ask({ cmd: 'issue', target, dryRun: o.dryRun }, (c) => {
+    const going = ask({ cmd: 'issue', target, dryRun: o.dryRun, checkOnly: o.checkOnly }, (c) => {
       run = c.run;
       console.error(`${c.code} ${c.name} ${c.status}${c.step ? `: ${c.step}` : ''}${c.needsPerson ? ` / 사람이 할 일: ${c.needsPerson}` : ''}`);
     });
@@ -115,7 +117,7 @@ async function start(withGateway: boolean): Promise<number> {
 
 const { values, positionals } = (() => {
   try {
-    return parseArgs({ allowPositionals: true, options: { help: { type: 'boolean' }, 'no-gateway': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, timeout: { type: 'string', default: '10' } } });
+    return parseArgs({ allowPositionals: true, options: { help: { type: 'boolean' }, 'no-gateway': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'check-only': { type: 'boolean' }, timeout: { type: 'string', default: '10' } } });
   } catch (e) {
     return usage((e as Error).message);
   }
@@ -129,7 +131,7 @@ if (command === 'start') process.exit(await start(!values['no-gateway']));
 if (command === 'issue') {
   const minutes = Number(values.timeout);
   if (!rest.length || !(minutes > 0)) usage('issue에는 증명서가 하나 이상, --timeout에는 0보다 큰 분이 필요하다');
-  process.exit((await issue(rest, { dryRun: values['dry-run'] === true, timeoutMs: minutes * 60_000 })) ? 0 : 1);
+  process.exit((await issue(rest, { dryRun: values['dry-run'] === true, checkOnly: values['check-only'] === true, timeoutMs: minutes * 60_000 })) ? 0 : 1);
 }
 const one = rest.length === 1 ? rest[0]! : '';
 const req: QaRequest | null = command === 'status' ? { cmd: 'status' } : command === 'chat' && one ? { cmd: 'chat', text: one } : command === 'stop' && one ? { cmd: 'stop', run: one } : null;

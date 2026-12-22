@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 import { parseBankStatement, parseHometaxIssueList, type Cell } from '@sax/docparse';
 import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
-import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
+import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BankHost } from '../apps/desktop/src/bank-host.ts';
 
@@ -873,6 +873,15 @@ describe('거래내역 원천: 파일 | 자동 연결(가짜 원천)', () => {
     assert.match(String(out[0]!.sourceKey), /^[0-9a-f]{32}:in$/);
     assert.deepEqual([out[1]!.payer, out[1]!.memo, out[2]!.direction, out[2]!.sourceKey], ['박영희', '대체입금 메모', 'out', null]);
     assert.throws(() => sourceRowsToInput('fakesrc', [{ sourceId: 'bad', occurredAt: '11/10', deposit: 1, withdrawal: 0, balance: null, remarks: [], memo: null }]), (e: Error & { code?: string }) => e.code === 'source.bad_rows', '돈이 오간 줄의 날짜를 못 읽으면 빼지 않고 실패한다');
+  });
+
+  it('받은 줄에서 빠진 까닭과 잔액이 끊긴 곳은 수만 센다', () => {
+    const row = (at: string, deposit: number, withdrawal: number, balance: number | null) => ({ sourceId: null, occurredAt: at, deposit, withdrawal, balance, remarks: ['가나상사'], memo: null });
+    const rows = [row('2026-12-01 09:00:00', 1_000, 0, 1_000), row('2026-12-02 09:00:00', 500, 0, 1_500), row('2026-12-02 09:00:00', 0, 200, 1_300), row('2026-12-03 09:00:00', 0, 0, 1_300)];
+    const whole = { read: 4, no_amount: 1, no_date: 0, no_balance: 0, balance_breaks: 0 };
+    assert.deepEqual(sourceRowCounts(rows), whole);
+    assert.deepEqual(sourceRowCounts([...rows].reverse()), whole, '은행이 새 줄부터 줘도 같다');
+    assert.deepEqual(sourceRowCounts([rows[0]!, rows[3]!, row('', 0, 0, null)]), { read: 3, no_amount: 1, no_date: 1, no_balance: 1, balance_breaks: 1 });
   });
 
   it('연결 상태: 처음은 파일만, 파일만 계좌는 최신화할 수 없고 원천이 꽂히지 않으면 못 쓴다', async () => {

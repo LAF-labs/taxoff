@@ -184,6 +184,10 @@ export function normalizeAccountNumber(raw: unknown): string {
 const BANK_WORDS = /^(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹|오픈뱅킹)+|(cms|펌뱅킹|인터넷|모바일|타행|스마트|폰뱅킹)+$/;
 const TXN_KIND_ONLY = /^(?:건별|대체|입금|출금|이체|송금|지급|당행|타행|자동|계좌|현금|창구|일괄|뱅킹|전자금융|인터넷|모바일|스마트|폰|텔레|오픈|펌|cms|fbs|fb|ib|atm|cd)+$/;
 
+/** 통장 글을 띄어쓰기, 부호, 숫자, 법인 표기에서 나눈 낱말(NFKC, 영문 소문자). 은행 표기 낱말은 지우지 않는다('스마트로'의 '스마트') */
+export const payerWords = (raw: string | null | undefined): string[] =>
+  (raw ?? '').normalize('NFKC').toLowerCase().replace(LEGAL_FORMS, ' ').split(/[^\p{L}]+/u).filter(Boolean);
+
 /**
  * 이름 다듬기(09 §6.1): NFKC(전각→반각), 법인 표기·공백·점·괄호·하이픈 제거, 영문 소문자, 앞뒤 은행 표기 낱말 제거.
  * 다듬은 뒤 빈 글이거나 거래 구분 낱말(대체입금, 타행건별 등)뿐이면 ''(이름이 아니다. 신호로 쓰지 않는다).
@@ -328,7 +332,7 @@ export class BankRepo {
   }
 
   addCpAccount(input: { counterpartyId: string; bank?: unknown; number: unknown; holder?: unknown; usage?: unknown; memo?: unknown }, at: string): CpBankAccount {
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(input.counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(input.counterpartyId)) throw new ValidationError('not_found');
     const digits = normalizeAccountNumber(input.number);
     const hmac = this.accountHmac(digits);
     if (this.db.prepare('SELECT 1 FROM cp_bank_accounts WHERE counterparty_id = ? AND number_hmac = ?').get(input.counterpartyId, hmac)) throw new ValidationError('duplicate_account');
@@ -366,7 +370,7 @@ export class BankRepo {
     const name = optText(raw, ALIAS_MAX, 'bad_alias');
     const norm = normalizePayerName(name);
     if (!name || norm.length < 2) throw new ValidationError('bad_alias');
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(counterpartyId)) throw new ValidationError('not_found');
     const prev = this.db.prepare('SELECT * FROM cp_payer_aliases WHERE counterparty_id = ? AND name_norm = ?').get(counterpartyId, norm) as Row | undefined;
     if (prev) return toAlias(prev);
     const id = randomUUID();

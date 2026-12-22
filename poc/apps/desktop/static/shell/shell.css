@@ -50,6 +50,11 @@ body[data-platform='darwin'] #titlebar { padding-left: 84px; -webkit-app-region:
 .frame:not(.panel-closed) .tb-inbox { right: 16px; }
 .frame:not(.panel-closed) #panel > :first-child > :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar) { height: 44px; padding-right: 96px; }
 .frame:not(.panel-closed) #panel > :first-child:not(:has(> :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar))) { margin-top: 44px; }
+/* 목록과 자세히가 나란한 화면은 창이 좁으면 패널을 자세히 위에 겹친다. 목록이 눌려 글자가 겹치지 않게 */
+@media (max-width: 1240px) {
+  body:not(.browser-live, .bar-active) .frame:not(.panel-closed) #center:has(.pg-split) { grid-column: 2 / -1; }
+  body:not(.browser-live, .bar-active) .frame:not(.panel-closed) #center:has(.pg-split) ~ #panel { z-index: 1; }
+}
 /* [브라우저] 자리: 실행 중이면 패널을 홈택스가 넓은 배치로 뜨는 폭(720px)까지 넓힌다. */
 body.browser-live .frame { grid-template-columns: var(--l-rail) minmax(0, 1fr) max(var(--l-panel), 720px); }
 /* 패널 크게(사람 차례·[브라우저]): 대화 열을 줄이고 브라우저 패널을 키운다 */
@@ -207,16 +212,15 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 .board-body { display: grid; gap: 12px; align-content: start; padding: 0 12px 16px; }
 .board-inbox { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .board-inbox > li { position: relative; }
-.board-x { position: absolute; top: -6px; left: -6px; z-index: 1; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-full); background: var(--canvas); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,0.08); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out); }
-.board-x svg { width: 10px; height: 10px; }
-.board-x:hover { color: var(--ink); }
-.board-inbox > li:hover > .board-x, .board-inbox > li:focus-within > .board-x { opacity: 1; pointer-events: auto; }
+.board-x { position: absolute; top: 5px; right: 6px; z-index: 1; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-full); background: none; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
+.board-x svg { width: 16px; height: 16px; }
+.board-x:hover { background: var(--surface-sunken); color: var(--ink); }
 .board-row { width: 100%; display: flex; align-items: center; gap: 12px; border: 0; background: var(--surface-tint); text-align: left; padding: 14px 16px; border-radius: var(--radius-lg); cursor: pointer; color: var(--ink); font: inherit; min-width: 0; transition: background-color var(--motion-fast) var(--ease-out); }
 .board-row:hover, .board-row:active { background: var(--surface-sunken); }
 .board-row-icon { flex: none; width: 24px; height: 24px; color: var(--ink-2); display: grid; place-items: center; }
 .board-row-icon svg { width: 24px; height: 24px; }
 .board-row-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.board-row-title { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.board-row-title { display: flex; gap: 8px; padding-right: 24px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .board-row.is-attention .board-row-title { color: var(--attention); }
 .board-row.is-late .board-row-title { color: var(--late); }
 .board-row-text { font-size: 14px; line-height: 21px; color: var(--ink); overflow-wrap: anywhere; }
@@ -657,6 +661,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .sx-card .cp-cert-row.sx-actions { justify-content: flex-start; }
 /* 폼 끝 단추 줄(12-21): 카드·모달처럼 오른쪽에 붙인다(디자인 시스템 단추 줄 규칙) */
 .cp-form > .sx-actions:last-child { justify-content: flex-end; }
+#panel .cp-form > .sx-actions:last-child { position: sticky; bottom: 0; margin: -12px 0 -24px; padding: 12px 0 24px; background: var(--canvas); }
 /* 내 사업장 수정(12-21): 제목은 발급 화면처럼 카드 위 라벨로, 칸은 카드 너비를 꽉 채운다 */
 .biz-edit > .cp-form { margin: 0; }
 .rail-screen .biz-edit .cp-form, .rail-screen .biz-edit .cp-field { max-width: none; }
@@ -701,7 +706,8 @@ button[aria-haspopup='menu'] > svg { flex: none; width: 10px; height: 10px; }
 .set-nav-g + .set-nav-g { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .set-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
 .set-list { padding: 4px 20px; gap: 0; }
-.set-hd .sx-card-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.set-hd .sx-card-title, [data-device-gone] .sx-card-title { margin: 0; }
+.set-hd .sx-card-title { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .set-item { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 14px; }
 /* 설정 묶음(12-21, 폰 앱 Group과 같은 꼴): 묶음 이름은 카드 밖 위에 작은 라벨로, 그 아래 카드에 내용 줄. 이름과 내용이 한 면에 섞여 구분이 안 되던 것을 나눈다 */
 .set-group { display: grid; gap: 8px; min-width: 0; }
@@ -1137,7 +1143,8 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 
 /* 설정 > 기기 연결: 계정 기기 목록·새 PC 연결 요청(shell-devices.js). 줄은 발급 인증 줄(auth-row)과 같은 모양, 줄 사이는 안쪽 선 */
 .dev-group { padding: 4px 20px; gap: 0; }
-.dev-group > p { margin: 0; padding: 0 0 14px; }
+.dev-group > p { margin: 0; padding: 12px 0; }
+.dev-group > .dev-rows + p { padding-top: 0; }
 .dev-rows { display: grid; }
 .dev-rows > * + * { border-top: 1px solid var(--line); }
 .dev-row { min-height: 52px; padding: 6px 0; }
@@ -1189,6 +1196,8 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 .sx-draft-more { display: contents; }
 .sx-draft-more[hidden] { display: none; }
 .sx-more-btn { margin-left: auto; }
+.sx-btn[data-more-run] { display: inline-grid; row-gap: 0; justify-items: center; align-content: center; }
+.sx-btn[data-more-run]::after { content: '자세히'; height: 0; overflow: hidden; visibility: hidden; }
 /* 앱 안 브라우저 아래: 제목 · 지금 한 줄 · 칩 · [자세히] 한 줄(진행 막대는 대화 카드에 있다) */
 .bp-dock-now { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; color: var(--ink-2); }
 .bp-dock-hd .sx-card-title { flex: 0 1 auto; }
@@ -1625,10 +1634,9 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-strong.is-unknown { display: inline-flex; align-items: center; gap: 6px; color: var(--attention); }
 .rp-strong.is-unknown::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .rp-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; word-break: keep-all; }
 .rp-figure { font-size: 22px; line-height: 30px; letter-spacing: -0.02em; white-space: nowrap; }
-.rp-trend { word-break: keep-all; }
-.rp-change { white-space: nowrap; }
+.rp-change, .rp-card .sx-kv .sx-val { white-space: nowrap; }
 .rp-card .sx-kv dd.is-later .sx-val { color: var(--ink-2); }
 .rp-meter { height: 8px; border-radius: 4px; background: var(--surface-sunken); overflow: hidden; }
 .rp-meter > i { display: block; height: 100%; border-radius: 4px; background: var(--data-sale); }
@@ -1660,12 +1668,16 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-rank > .v { font-variant-numeric: tabular-nums; }
 .rp-rank > .p { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-rank > .rp-meter { grid-column: 1 / -1; }
-.rp-stack { display: flex; gap: 3px; height: 12px; border-radius: 6px; overflow: hidden; }
+.rp-stack { display: flex; gap: 3px; height: 12px; }
 .rp-stack > * { display: block; height: 100%; min-width: 0; padding: 0; border: 0; }
+.rp-stack > :first-child { border-start-start-radius: 6px; border-end-start-radius: 6px; }
+.rp-stack > :last-child { border-start-end-radius: 6px; border-end-end-radius: 6px; }
 .rp-stack > button { cursor: pointer; }
 .rp-bank { display: flex; flex-direction: column; gap: 10px; }
 .rp-bank-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .rp-bank-row > .v { font-variant-numeric: tabular-nums; }
+.rp-bank-bar { position: relative; }
+.rp-bank-bar .sx-tip.is-below { right: auto; left: 0; }
 .rp-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 24px; }
 .rp-sources > span { display: flex; gap: 8px; align-items: center; }
 .rp-sources svg { width: 18px; height: 18px; flex: none; }
@@ -1701,8 +1713,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-month > .sx-btn { width: 32px; padding: 0; background: transparent; color: var(--ink-2); }
 .rp-month > .sx-btn:disabled { color: var(--ink-4); }
 .rp-month svg { width: 16px; height: 16px; }
-.rp-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-.rp-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.rp-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr)); gap: 16px; align-items: stretch; }
+.rp-grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 16px; align-items: stretch; }
 .rp-card { display: flex; flex-direction: column; gap: 12px; }
 .rp-card > .sx-card-hd .sx-card-title { font-size: 14px; }
 .rp-card > .sx-actions { margin-top: auto; }
@@ -1909,6 +1921,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 
 .bk-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
 .bk-chips .sx-btn { height: 44px; padding: 0 18px; font-size: 15px; background: var(--surface-tint); }
+.bk-number, .bk-lock, .bk-done, .bk-progress { box-sizing: border-box; max-width: 100%; }
 .bk-number { display: grid; gap: 18px; width: 420px; padding: 20px; border-radius: 20px; }
 .bk-field { display: grid; gap: 6px; }
 .bk-field > span { font-size: 13px; color: var(--ink-2); }
@@ -1916,6 +1929,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .bk-number .sx-btn { height: 48px; border-radius: 14px; font-size: 16px; font-weight: 600; }
 .bk-lock, .bk-done { display: flex; flex-direction: row; align-items: center; gap: 12px; width: 400px; padding: 14px 16px; border-radius: 18px; }
 .bk-done { width: 420px; padding: 16px 20px; }
+.bk-done > svg { flex: none; width: 18px; height: 18px; }
 .bk-lock-tile { flex: none; display: grid; place-items: center; width: 24px; height: 24px; color: var(--ink-2); }
 .bk-lock-tile svg { width: 24px; height: 24px; }
 .bk-lock-tx { flex: 1; display: grid; gap: 2px; min-width: 0; }

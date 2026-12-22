@@ -134,6 +134,7 @@ function beforeApproval(r: RunView): boolean {
 function runState(r: RunView): RunState {
   if (r.status === 'done') return 'saving';
   if (r.inDoubt) return r.status === 'attention' ? 'unsure' : 'checking';
+  if (r.stopsNow) return 'checking';
   if (r.status === 'attention') return 'attention';
   if (pastGate(r)) return r.verifyAttempt ? 'checking' : 'issuing';
   return r.status === 'waiting' ? 'approval' : r.status === 'turn' ? 'turn' : 'preparing';
@@ -142,7 +143,7 @@ function runState(r: RunView): RunState {
 function stopWay(r: RunView): StopWay {
   if (r.status === 'done') return r.settling ? 'after_check' : 'ended';
   if (r.status === 'attention' || r.status === 'stopped') return 'ended';
-  return pastGate(r) ? 'after_check' : 'now';
+  return pastGate(r) && !r.stopsNow ? 'after_check' : 'now';
 }
 
 const isCardRun = (r: RunView) => !r.cert && !r.amend && (r.status === 'draft' || beforeApproval(r));
@@ -157,7 +158,7 @@ function sameBusy(w: AgentWiring, same: (r: RunView) => boolean, running: (r: Ru
 async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOutput['status']> {
   const list = w.runs.list();
   const targets = ids === 'all' ? [...list.filter(isBusy).map((r) => r.id), ...(w.background?.() ?? []).map((j) => `bg:${j}`)] : ids;
-  const got = new Set<'stopped' | 'finishing' | 'ended' | 'unsure'>();
+  const got = new Set<'stopped' | 'filed' | 'finishing' | 'ended' | 'unsure'>();
   for (const id of targets) {
     if (id.startsWith('bg:')) {
       const job = id.slice(3) as BackgroundJob;
@@ -173,16 +174,17 @@ async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOut
     if (!r || way === 'ended') got.add(r?.inDoubt && !r.cert ? 'unsure' : 'ended');
     else if (way === 'after_check' || !w.runs.stop) got.add('finishing');
     else {
+      const filed = r.stopsNow === true;
       try {
         await w.runs.stop(r.id);
-        got.add('stopped');
+        got.add(filed ? 'filed' : 'stopped');
       } catch (e) {
         if ((e as Error).message !== 'already_issuing') throw e;
         got.add('finishing');
       }
     }
   }
-  if (got.has('stopped')) return got.has('finishing') ? 'task_partly' : 'task_stopped';
+  if (got.has('stopped') || got.has('filed')) return got.has('finishing') ? 'task_partly' : got.has('filed') ? 'cert_stopped' : 'task_stopped';
   if (got.has('finishing')) return 'task_finishing';
   return got.has('unsure') || (ids === 'all' && list.some((r) => r.status === 'attention' && r.inDoubt && !r.cert)) ? 'task_unsure' : 'task_ended';
 }
@@ -202,7 +204,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     });
   const redo = w.runs
     .list()
-    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? true : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
     .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };
@@ -280,6 +282,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (!old || !cp) throw new Error('not_draft');
         const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
+        copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };

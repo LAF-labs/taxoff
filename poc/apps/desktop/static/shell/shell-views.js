@@ -81,6 +81,8 @@ export function icon(name) {
   const [box, ...paths] = ICONS[name];
   const s = document.createElementNS(SVG, 'svg');
   s.setAttribute('viewBox', `0 0 ${box} ${box}`);
+  s.setAttribute('width', box);
+  s.setAttribute('height', box);
   s.setAttribute('fill', 'none');
   s.setAttribute('stroke', 'currentColor');
   s.setAttribute('stroke-width', '1.5');
@@ -188,6 +190,7 @@ export const CHIP = {
   waiting: ['승인 대기', 'is-waiting'],
   issuing: ['발급 중', ''],
   checking: ['확인 중', ''],
+  fetching: ['받는 중', ''],
   done: ['완료', 'is-done'],
   stopped: ['중지됨', 'is-stopped'],
   discarded: ['취소함', 'is-stopped'],
@@ -195,9 +198,11 @@ export const CHIP = {
 };
 export const chip = (status, label) => h('span', { class: `sx-chip ${CHIP[status][1]}` }, label ?? CHIP[status][0]);
 
-export const verifying = (run) => run.status === 'issuing' && run.steps[6]?.state === 'now';
-const settling = (run) => run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
-export const shownStatus = (run) => (verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
+const fetching = (run) => !!run.fetching && (run.status === 'issuing' || run.status === 'preparing');
+export const verifying = (run) => (run.status === 'issuing' || (!!run.cert && run.status === 'preparing')) && run.steps[6]?.state === 'now' && !run.fetching;
+const unsureEnd = (run) => !!run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+export const settling = (run) => unsureEnd(run) && !run.check?.over;
+export const shownStatus = (run) => (fetching(run) ? 'fetching' : verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
 
 export function amount(total, supply, tax, note, split = true) {
   if (!num(total)) return null;
@@ -475,6 +480,8 @@ export function replyOptions(opts, attrs = {}) {
   return box;
 }
 
+const CERT_REFUSED_TEXT = '홈택스에서 발급할 수 없대요.';
+const CERT_MISSING_TEXT = '증명서를 받지 못했어요.';
 export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서 확인할 수 있어요.';
 export const CERT_NO_FILE_TEXT = '원본 PDF를 받지 못했어요.';
 /** 발급한 파일을 여는 단추 둘(대표 11-24): 파일 열기, 폴더에서 보기. */
@@ -499,8 +506,8 @@ const cardTitle = (run, prefix = '', suffix = '') => {
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
   return titleWithIcon(name, `${prefix}${runTitle(run)}${st === 'done' && !run.amend ? ' 발급 완료' : ''}${suffix}`, tone);
 };
-/** 머리 줄 칩은 진행 상태(준비 중, 발급 중, 확인 중)뿐이다. 승인 대기, 내 차례, 확인 필요, 완료, 실패는 아이콘이 말한다(README v3.0 규칙 3). */
-const progressChip = (run) => (['preparing', 'issuing', 'checking'].includes(shownStatus(run)) ? chip(shownStatus(run)) : null);
+/** 머리 줄 칩은 진행 상태(준비 중, 발급 중, 확인 중, 받는 중)뿐이다. 승인 대기, 내 차례, 확인 필요, 완료, 실패는 아이콘이 말한다(README v3.0 규칙 3). */
+const progressChip = (run) => (['preparing', 'issuing', 'checking', 'fetching'].includes(shownStatus(run)) ? chip(shownStatus(run)) : null);
 const CERT_PICKS = [['purpose', '사용 용도'], ['submitTo', '제출처'], ['rrnDisclosure', '주민번호 공개']];
 const RRN_TEXT = { 비공개: '뒷자리 가림', 공개: '모두 보임' };
 const certPickText = (key, value) => (key === 'rrnDisclosure' ? (RRN_TEXT[value] ?? value) : value);
@@ -589,9 +596,19 @@ function stepsToggle(run, act) {
 }
 
 function progressCount(run) {
-  if (run.status === 'attention' || run.status === 'stopped') return null;
+  if (fetching(run) || run.status === 'attention' || run.status === 'stopped') return null;
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
+}
+export function setMore(b, open) {
+  b.textContent = open ? '닫기' : '자세히';
+  b.setAttribute('aria-expanded', String(open));
+}
+/** 끝난 카드의 [자세히]: 그 건의 옆 화면이 열려 있는 동안 [닫기]가 된다(대표 12-22). 폭은 그대로 */
+function moreBtn(id, act, open, cls, name) {
+  const b = btn('자세히', () => (act.runShown(id) ? act.closePanel() : open()), cls, { 'data-act': name, 'data-more-run': id });
+  setMore(b, act.runShown(id));
+  return b;
 }
 /** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
 export function historyCard(card, at, act) {
@@ -601,7 +618,7 @@ export function historyCard(card, at, act) {
     { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
     cardTitle(card, '', total ? `, ${total}` : ''),
     h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
-    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : btn('자세히', () => act.openRunDetail(card), 'sx-btn-quiet', { 'data-act': 'history-more' }),
+    card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : moreBtn(card.id, act, () => act.openRunDetail(card), 'sx-btn-quiet', 'history-more'),
   );
 }
 const LIVE = ['draft', 'preparing', 'turn', 'waiting', 'issuing'];
@@ -718,10 +735,10 @@ export function taskCard(run, act) {
             btn('취소', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'cancel' }),
           ),
     );
+  } else if (fetching(run) || verifying(run)) {
+    fold(card, run, act, fetching(run) ? stepLine(now) : h('span', { 'data-verify-attempt': run.verifyAttempt ? String(run.verifyAttempt) : null }, verifyLine(run.verifyAttempt)), run.stopsNow ? stopBtn(run, act) : null);
   } else if (st === 'preparing') {
     fold(card, run, act, stepLine(now, run.steps[0].state !== 'now'), stopBtn(run, act));
-  } else if (verifying(run)) {
-    fold(card, run, act, h('span', { 'data-verify-attempt': run.verifyAttempt ? String(run.verifyAttempt) : null }, verifyLine(run.verifyAttempt)));
   } else if (st === 'issuing' && run.steps[5].state === 'now' && run.steps[5].note) {
     card.dataset.signNow = '';
     fold(card, run, act, stepLine(now, false));
@@ -772,13 +789,13 @@ export function taskCard(run, act) {
         run.cert ? null : [h('dt', {}, '받는 이메일'), h('dd', { 'data-done-mail': mail }, DONE_MAIL_TEXT[mail])],
         run.cert || !won(run.total) ? null : [h('dt', {}, '합계'), h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(run.total)))],
       ),
-      r.noFile ? line(run.cert ? CERT_NO_FILE_TEXT : NO_FILE_TEXT) : null,
+      r.noFile ? line(NO_FILE_TEXT) : null,
       h(
         'div',
         { class: 'sx-actions' },
-        ...(run.cert && !r.noFile
+        ...(run.cert
           ? [btn('열기', () => act.openRunDoc(run), 'sx-btn-quiet', { 'data-act': 'done-open' }), btn('폴더에서 보기', () => act.openRunDoc(run, true), 'sx-btn-quiet', { 'data-act': 'done-reveal' })]
-          : [btn('자세히', () => act.open(run.id), '', { 'data-act': 'done-more' })]),
+          : [moreBtn(run.id, act, () => act.open(run.id), '', 'done-more')]),
       ),
     );
   } else if (st === 'stopped' && run.replaced) {
@@ -790,9 +807,21 @@ export function taskCard(run, act) {
     card.append(line(run.stoppedNote || '중지했어요.', true));
     if (run.browserClosed) card.append(h('div', { class: 'sx-actions' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'restart' })));
     else if (run.redo) card.append(h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'redraft' })));
+  } else if (run.certEnd) {
+    const end = run.certEnd;
+    card.dataset.certEnd = end.kind;
+    fold(card, run, act, null);
+    card.append(
+      end.kind === 'refused' ? todoLine(CERT_REFUSED_TEXT, end.reason) : todoLine(CERT_MISSING_TEXT),
+      end.again ? h('div', { class: 'sx-actions' }, btn('다시 발급', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'cert-again' })) : null,
+    );
   } else if (settling(run)) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, '발급됐는지 확인하고 있어요');
+  } else if (unsureEnd(run)) {
+    card.dataset.inDoubt = '1';
+    fold(card, run, act, null);
+    card.append(todoLine('발급됐는지 확인하지 못했어요.'), h('div', { class: 'sx-actions' }, btn('다시 확인', () => act.checkIssued(run.id), 'sx-btn-primary', { 'data-act': 'check-again' })));
   } else if (st === 'attention' && run.inDoubt) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, stepLine(now, false));
@@ -1067,8 +1096,8 @@ export function runPanel(run, act) {
           : run.cert
             ? joinShown('요청 문장과 기본 용도/제출처로 채움', shown(run.createdAt) && hmText(run.createdAt))
             : joinShown('요청 문장과 거래처 장부에서 채움', shown(run.createdAt) && hmText(run.createdAt));
-  const canStop = st === 'preparing' || st === 'waiting' || (st === 'turn' && (!!run.handoff || run.steps[4].state !== 'done'));
-  const promise = st === 'preparing' ? '승인하기 전에는 아무것도 발급하지 않아요.' : st === 'issuing' ? '홈택스 발급목록에서 확인할 때까지 다시 발급하지 않아요.' : null;
+  const canStop = run.stopsNow || st === 'preparing' || st === 'waiting' || (st === 'turn' && (!!run.handoff || run.steps[4].state !== 'done'));
+  const promise = st === 'preparing' && !run.stopsNow ? '승인하기 전에는 아무것도 발급하지 않아요.' : st === 'issuing' ? '홈택스 발급목록에서 확인할 때까지 다시 발급하지 않아요.' : null;
   return h(
     'div',
     { class: 'panel-in', 'data-panel-run': run.id },
@@ -1081,7 +1110,7 @@ export function runPanel(run, act) {
     steps(runSteps(run)),
     promise ? line(promise, true) : null,
     canStop ? h('div', { class: 'sx-actions' }, btn('중지', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'panel-stop' })) : null,
-    st === 'done' ? (run.result.noFile ? line(run.cert ? CERT_NO_FILE_TEXT : NO_FILE_TEXT, true) : h('div', { class: 'sx-actions' }, ...fileBtns(() => act.openRunDoc(run), () => act.openRunDoc(run, true), 'panel-'))) : null,
+    st === 'done' ? (run.result.noFile ? line(NO_FILE_TEXT, true) : h('div', { class: 'sx-actions' }, ...fileBtns(() => act.openRunDoc(run), () => act.openRunDoc(run, true), 'panel-'))) : null,
   );
 }
 
@@ -1169,7 +1198,7 @@ export function webNavButtons(t, act) {
 }
 const WEB_ERROR_TEXT = { offline: '인터넷이 끊겼어요', no_host: '없는 주소예요', no_reply: '사이트가 응답하지 않아요', unsafe: '안전하지 않은 사이트예요', blocked: '여기서 열 수 없는 주소예요', other: '페이지를 열 수 없어요' };
 export function webScreen(t) {
-  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('span', {}, '아직 열린 탭이 없어요'))];
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'))];
   if (t.error) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, WEB_ERROR_TEXT[t.error] ?? WEB_ERROR_TEXT.other), h('span', {}, parseUrl(t.url).host))];
   return [];
 }
