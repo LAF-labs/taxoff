@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, gluedName, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -334,7 +334,7 @@ export type DomainCall =
   | { tool: 'payables'; counterpartyId: string | null }
   | { tool: 'cash_flow'; monthOffset: number }
   | { tool: 'vat_summary' }
-  | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; sameMonthOk: boolean } & DraftExtra)
+  | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; sameMonthOk: boolean; restored?: boolean } & DraftExtra)
   | { tool: 'invoice_again'; counterpartyId: string }
   | ({ tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
   | { tool: 'draft_discard'; draft: string }
@@ -557,6 +557,7 @@ const DROP_WORD = /취소|빼|지워|지우|버려|버리|없던|없애|그만|�
 const SWAP_WORD = /말고|대신|아니고|아니라/u;
 const RESTORE_WORD = /원래|도로|되돌|다시/u;
 const PICKED = '(고른 거래처: ';
+const LOOKS_UP: ReadonlySet<string> = new Set(['sales_summary', 'purchase_summary', 'invoice_history', 'receivables', 'payables', 'counterparty_info']);
 const NOW_LABEL: Record<SummaryPeriod, string> = { month: '이번 달', quarter: '이번 분기', year: '올해' };
 
 const editedCall = (d: InvoiceDraftCall, e: Extract<DomainCall, { tool: 'draft_edit' }>): InvoiceDraftCall => {
@@ -580,7 +581,6 @@ interface Turn {
   payroll: boolean;
   commits: Array<{ fresh: boolean; run: () => void }>;
   tasks: Map<string, string>;
-  dropping: Set<string>;
   books: Map<string, { tool: 'sales_summary' | 'purchase_summary'; ref: string | null; monthOffset: number; period: SummaryPeriod; partial: boolean }>;
   rechecked?: true;
   repeated?: true;
@@ -816,7 +816,7 @@ export class ChatAgent {
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, dropping: new Set(), books: new Map() };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, books: new Map() };
     s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
@@ -920,7 +920,6 @@ export class ChatAgent {
         return this.finish(s, { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show: [], ask: null, filtered: 'closed' });
       }
       if (repeat) turn.repeated = true;
-      for (const c of tc) if (c.name === 'draft_discard') turn.dropping.add(String((c.arguments as Record<string, unknown>).draft).trim());
       const parsed = tc.map((c) => ({ c, p: turn.done.has(key(c)) ? repeatedOf(turn.done.get(key(c))!) : this.parseCall(s, turn, c) }));
       for (const c of turn.commits.splice(0)) c.run();
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
@@ -975,11 +974,16 @@ export class ChatAgent {
     const settled = new Set([...turn.frameRefs.values(), ...[...turn.cards.values()].map((ref) => s.drafts.get(ref)?.counterpartyId)]);
     const wanted = this.saidCounterparties(s, turn.user, ledgerRecords(this.db)).filter((ids) => ids.length && !ids.some((id) => settled.has(id)));
     if (!wanted.length) return null;
+    const names = turn.user.match(/\[NAME_\d+\]/g) ?? [];
+    const unclear = names.some((tok) => gluedName(turn.user, tok, /\s/.test(s.red.map.valueOf(tok) ?? ''))) || /\d/.test(turn.user.replace(/\[(?:NAME|BIZNO)_\d+\]/g, ''));
     const ids = new Set(wanted.flat());
     const [id] = ids;
-    if (ids.size > 1 || DROP_WORD.test(turn.user)) return 'more';
+    if (ids.size > 1 || unclear || DROP_WORD.test(turn.user)) return 'more';
     const was = s.dropped.get(id!);
-    const calls = was ? [was] : SWAP_WORD.test(turn.user) && new Set(gone.map((c) => c.counterpartyId)).size === 1 ? gone.map((c) => ({ ...c, counterpartyId: id! })) : [];
+    const calls: Array<InvoiceDraftCall | InvoiceAgainCall> =
+      was ? [was.tool === 'invoice_draft' ? { ...was, restored: true } : was]
+      : SWAP_WORD.test(turn.user) && new Set(gone.map((c) => c.counterpartyId)).size === 1 ? gone.map((c) => (c.tool === 'invoice_draft' ? { ...c, counterpartyId: id!, sameMonthOk: false } : { ...c, counterpartyId: id! }))
+      : [];
     if (!calls.length) return 'more';
     turn.pending = calls.map((call, i) => ({ callId: `back-${turn.replay.length}-${i}`, tool: call.tool, key: `back-${turn.replay.length}-${i}`, call, args: {}, answer: null, extra: true as const }));
     return { kind: 'tools', calls: turn.pending.map((c) => ({ callId: c.callId, ...c.call! })) };
@@ -1000,8 +1004,7 @@ export class ChatAgent {
 
   private askPartName(turn: Turn, r: AgentReply): AgentReply {
     const part = turn.user.includes(PICKED) ? null : partlyNamed(turn.user, ledgerRecords(this.db));
-    if (!part || part.ids.length > CP_CHOICES_MAX) return r;
-    if (part.ids.length === 1 && !(r.text.includes(part.word) && (r.kind === 'ask' || r.text.includes('거래처')))) return r;
+    if (!part || part.ids.length > CP_CHOICES_MAX || !(takenAsName(part.word, r) || (r.kind === 'ask' && !/\s/.test(turn.user.trim())))) return r;
     turn.choices = { choices: part.ids.map((id) => id.slice(3)), text: counterpartyChoiceText(null, part.ids.length) };
     return { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' };
   }
@@ -1042,7 +1045,7 @@ export class ChatAgent {
       const say = round.map((r) => r.args.say).find((x): x is string => typeof x === 'string' && x.trim().length > 0);
       return this.checkReply(s, turn, { kind: 'did', text: say ?? CHAT_AGENT_DONE_TEXT.opened!, show: [], ask: null }, true);
     }
-    if (round.length && round.every((r) => r.o.status === 'issued_this_month') && !saidAgain(turn.user)) return { kind: 'ask', text: CHAT_AGENT_THIS_MONTH_TEXT, show: [], ask: 'amount', filtered: 'closed' };
+    if (round.some((r) => r.o.status === 'issued_this_month') && round.every((r) => r.o.status === 'issued_this_month' || r.o.status === 'discarded') && !saidAgain(turn.user)) return { kind: 'ask', text: CHAT_AGENT_THIS_MONTH_TEXT, show: [], ask: 'amount', filtered: 'closed' };
     if (!round.length || !round.every((r) => CARD_CLOSE.has(r.o.status))) return null;
     const show = [...new Set(turn.made)].filter((r) => r.startsWith('d')).slice(-AGENT_SHOW_MAX);
     const refused = round.map((r) => REFUSAL_ASK[r.o.status]).find((x) => x);
@@ -1141,9 +1144,9 @@ export class ChatAgent {
     const recs = ledgerRecords(this.db);
     const several = new Set<unknown>();
     const cp = (v: unknown): string | null => {
-      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n'), item: a.item }, v, recs);
+      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n') }, v, recs);
       if (p && 'choices' in p) {
-        if (p.choices.length === 1 && s.asked === 'counterparty' && s.choices.join() === p.choices[0] && !/아니|말고/u.test(turn.user)) return p.choices[0]!;
+        if (LOOKS_UP.has(c.name) && p.choices.length === 1 && s.asked === 'counterparty' && s.choices.join() === p.choices[0] && !refused(turn.user)) return p.choices[0]!;
         turn.choices ??= p;
         several.add(v);
       }
@@ -1261,9 +1264,8 @@ export class ChatAgent {
         const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && this.amountSaidFor(s, turn, v.trim(), id, recs));
         const asked = { tool: 'invoice_draft' as const, counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), sameMonthOk: typed || saidAgain(turn.user), ...extra() };
         const was = RESTORE_WORD.test(turn.user) ? s.dropped.get(id) : undefined;
-        if (was?.tool === 'invoice_draft' && (sameMoney(was, asked) || sameMoney({ amount: null }, asked))) return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}) };
-        const swapped = SWAP_WORD.test(turn.user) && this.saidCounterparties(s, turn.user, recs).some((ids) => ids.length === 1 && ids[0] === id) && [...turn.dropping].map((ref) => s.drafts.get(ref)).some((d) => d?.tool === 'invoice_draft' && d.sameMonthOk && sameMoney(d, asked));
-        return swapped ? { ...asked, sameMonthOk: true } : asked;
+        if (was?.tool !== 'invoice_draft' || !(sameMoney(was, asked) || sameMoney({ amount: null }, asked))) return asked;
+        return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}), ...(asked.sameMonthOk ? { sameMonthOk: true, restored: false } : { restored: true }) };
       },
       invoice_again: () => {
         const taxKind = this.biz()?.taxKind ?? null;

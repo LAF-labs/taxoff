@@ -263,28 +263,33 @@ export type CounterpartyPick = { id: string } | { choices: string[]; text: strin
  * 그래도 여러 곳이면 choices로 돌려 사장님이 고르게 한다. 같은 이름이 없으면 그 이름을 품은 상호의 거래처를 choices로 돌린다(하나여도 고르게 한다).
  * 토큰이 아닌 글은 낱말마다 사장님 말(said가 있으면 앞 대화의 사장님 말까지)에 그대로 있을 때만 이름으로 본다. 고를 곳을 보인 뒤 "강남점"이라고만 답해도
  * 앞 턴의 "스마일카페"와 이어 그 곳을 찾는다.
+ * 사장님이 그 이름을 마지막으로 말한 문장에서 이름 뒤에 다른 말이 붙어 있으면("한빛인쇄에") 품목인지 긴 상호인지 알 수 없어 그 거래처인지 묻는다.
+ * "아니", "말고"라고 했거나 앞에 다른 말이 붙은 이름("신한빛에")은 못 찾은 것으로 둔다.
  */
-export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string; item?: unknown }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
+export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   const nameToken = /^\[NAME_\d+\]$/.test(t);
   if (nameToken && !turn.message.includes(t)) return null;
-  if (gluedName(turn.user, t, /\s/.test(red.map.valueOf(t) ?? ''), typeof turn.item === 'string' ? turn.item : null)) return null;
+  const line = (turn.said ?? turn.user).split('\n').findLast((l) => l.includes(t)) ?? turn.user;
+  const glued = gluedName(line, t, /\s/.test(red.map.valueOf(t) ?? ''));
+  if (glued && (refused(line) || !new RegExp(`(?<![\\p{L}\\p{N}\\]])${t.replace(/[[\]]/g, '\\$&')}`, 'u').test(line))) return null;
+  const one = (id: string): CounterpartyPick => (glued ? { choices: [id.slice(3)], text: counterpartyChoiceText(null, 1) } : { id: id.slice(3) });
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
-  if (bound.startsWith('cp:')) return { id: bound.slice(3) };
+  if (bound.startsWith('cp:')) return one(bound);
   const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => (turn.said ?? turn.user).includes(w)) ? t : '';
   const said = TYPO_OF.get(red)?.get(spoken) ?? spoken;
   const named = counterpartiesNamed(said, recs);
   const typed = new Set([...turn.user.matchAll(/\[BIZNO_\d+\]/g)].map(([tok]) => red.map.recordOf(tok)));
   const picked = named.length > 1 ? named.filter((id) => typed.has(id)) : named;
-  if (picked.length === 1) return { id: picked[0]!.slice(3) };
+  if (picked.length === 1) return one(picked[0]!);
   const like = named.length ? [] : counterpartiesLike(said, recs);
-  if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return { id: like[0]!.slice(3) };
+  if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return one(like[0]!);
   if (like.length > CP_CHOICES_MAX) return { choices: [], text: counterpartyChoiceText(null, like.length) };
   const choices = (named.length ? named : like).map((id) => id.slice(3));
   if (!choices.length) return null;
-  const nameTok = named.length && nameToken ? (said === spoken ? t : red.map.token('NAME', said)) : null;
+  const nameTok = named.length && nameToken && !glued ? (said === spoken ? t : red.map.token('NAME', said)) : null;
   return { choices, text: counterpartyChoiceText(nameTok, choices.length) };
 }
 
@@ -307,9 +312,22 @@ export function partlyNamed(user: string, recs: readonly ChatRecord[]): { word: 
   return null;
 }
 
-/** 고를 거래처를 보인 뒤 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞으면 그 곳. "식품 말고"처럼 빼는 말이면 null */
+/** 모델이 낱말을 거래처 이름으로 다뤘는가: 없는 이름이라고 했거나, 거래처를 되물었거나, 그곳에 끊을지 물었다. "카페는 의무 업종이에요"처럼 뜻으로 답한 말은 아니다 */
+export function takenAsName(word: string, reply: { kind: string; text: string; ask?: string | null }): boolean {
+  const w = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`${w}[^.?!]*(?:거래처\\s?(?:목록)?(?:에|에는|에서|에서는|로는)?\\s?(?:없|못\\s?찾|안\\s?보)|없는\\s?(?:이름|거래처)|못\\s?찾|찾지\\s?못)`, 'u').test(reply.text)) return true;
+  if (reply.kind !== 'ask') return false;
+  return reply.ask === 'counterparty' || new RegExp(`${w}(?:으로|로|에|에게|한테)\\s?(?:(?:세금)?계산서|얼마|발급|끊)`, 'u').test(reply.text);
+}
+
+/** 앱이 보인 거래처나 카드를 마다하는 말인가 */
+export const refused = (text: string): boolean => /말고|아니/u.test(text);
+const YES = /^(?:응+|어|엉|네+|넵|넹|예|그래요?|그렇지|맞(?:아|어|네|다|습니다)?요?|ㅇㅇ|오케이|ok)(?![가-힣a-z])/iu;
+
+/** 고를 거래처를 보인 뒤 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
 export function choiceSaid<T extends { name: string }>(text: string, choices: readonly T[]): T | null {
-  if (/말고|아니/u.test(text)) return null;
+  if (refused(text)) return null;
+  if (choices.length === 1 && YES.test(normalizeForRedaction(text).trim())) return choices[0]!;
   const hit = new Set<T>();
   for (const word of normalizeForRedaction(text).split(/\s+/)) {
     const like = nameHeads(word).map((head) => choices.filter((c) => nameKey(c.name).includes(nameKey(head)))).find((x) => x.length);
@@ -326,22 +344,21 @@ const CASE_JOSA = /^(?:에서|에게|한테|께서|이랑|으로|에|께|도|랑
  * 이번 문장에서 이 이름 토큰이 모두 다른 글자에 붙어 있는가("신[NAME_1]에", "[NAME_1]몰에"). 그러면 장부에 없는 긴 이름의 일부라
  * 그 거래처로 풀지 않는다(되묻기). 이번 문장에 없는 토큰(앞 턴에서 온 것)은 보지 않는다.
  */
-export function gluedName(user: string, tok: string, spaced = false, item: string | null = null): boolean {
+export function gluedName(user: string, tok: string, spaced = false): boolean {
   if (!/^\[NAME_\d+\]$/.test(tok)) return false;
   let at = user.indexOf(tok);
   if (at < 0) return false;
-  const itemWord = item?.replace(/\s+/g, '') ?? '';
   for (; at >= 0; at = user.indexOf(tok, at + 1)) {
     const before = user.slice(0, at);
     const after = user.slice(at + tok.length);
-    if (/[\p{L}\p{N}]$/u.test(before)) continue;
+    if (/(?:[\p{L}\p{N}]|\[NAME_\d+\])$/u.test(before) || after.startsWith('[NAME_')) continue;
     if (NAME_TAIL.test(after) && !(spaced && trailingSyllable(after))) return false;
-    if (GLUED_ON.test(after) || ([...itemWord].length >= 2 && after.startsWith(itemWord))) return false;
+    if (GLUED_ON.test(after)) return false;
   }
   return true;
 }
 
-const GLUED_ON = /^(?:(?:에서|에|한테|에게|께)?는|를|한테|에게|께서|세금계산서|계산서|세계|얼마|입금|매출)/u;
+const GLUED_ON = /^(?:(?:에서|에|한테|에게|께)?는|를|한테(?!크)|에게|께서|(?:세금)?계산서(?!비스)|얼마)/u;
 
 const ONE_SYLLABLE_WORDS = new Set([...'좀또꼭더다잘딱막쫌왜총약각첫새앞뒤몇한두세네전분씨및등']);
 function trailingSyllable(after: string): boolean {

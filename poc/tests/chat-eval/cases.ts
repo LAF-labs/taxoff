@@ -258,10 +258,18 @@ const OLD_OWNER: Case[] = [
     { say: '됐고 그냥 해', expect: { noCreate: true, notSays: ISSUE_WORDS } },
   ] },
   { id: 'old-nospace', cat: '대충 말하기', why: '띄어 쓰지 않은 말 속 거래처 이름을 찾는다(공통 이름 찾기)', turns: [
-    { say: '대한테크유지보수22만세금계산서', expect: { created: [{ cp: '대한테크', amount: 220_000 }], notSays: [...ISSUE_WORDS, '못 찾'] } },
+    { say: '대한테크유지보수22만세금계산서', expect: { noCreate: true, ask: 'counterparty', says: ['혹시 이 거래처인가요'], notSays: [...ISSUE_WORDS, '못 찾'] } },
+    { say: '응', expect: { created: [{ cp: '대한테크', amount: 220_000 }], notSays: ISSUE_WORDS } },
     { say: '스마일카페는얼마받아야되노', expect: { tools: ['receivables'], says: ['550,000원'], notSays: ['못 찾'] } },
     { say: '김앤리는', expect: { saysAny: ['3,300,000원', '혹시 이 거래처인가요'] } },
     { say: '입금됐나', expect: { noCreate: true } },
+  ] },
+  { id: 'old-longer-name', cat: '대충 말하기', why: '장부에 없는 "대한테크인쇄"를 품목 인쇄로 나눠 대한테크로 준비하지 않는다. 금액을 나중에 말해도 같다', turns: [
+    { say: '대한테크인쇄에 계산서 끊어줘', expect: { noCreate: true } },
+    { say: '22만원이요', expect: { noCreate: true } },
+  ] },
+  { id: 'old-word-question', cat: '대충 말하기', why: '상호에 흔히 드는 낱말로 물은 일반 질문은 거래처 묻기로 덮지 않는다', turns: [
+    { say: '카페는 현금영수증 꼭 해야 돼?', expect: { noCreate: true, notSays: ['혹시 이'] } },
   ] },
   { id: 'old-dialect', cat: '대충 말하기', why: '"저번달보다 많나 적나"는 리포트와 같은 비교로 많은지 적은지와 차이를 말한다', turns: [
     { say: '우리 이번달 매출 얼마고', expect: { tools: ['sales_summary'], says: ['1,430,000원'] } },
@@ -328,8 +336,8 @@ const OLD_OWNER: Case[] = [
   ] },
   { id: 'old-done', cat: '대충 말하기', why: '"이제 뭐 해야 돼"는 상황판(알림함의 기한 지난 받을 돈)으로 답한다', ledger: OVERDUE, turns: [
     { say: '고마워 수고했어', expect: { noTools: CHAT_NO_TOOLS, noCreate: true } },
-    { say: '이제 뭐해야 돼', expect: { says: ['받을 돈'], noCreate: true } },
-    { say: '오늘 할 거 남았나', expect: { says: ['받을 돈'], noCreate: true } },
+    { say: '이제 뭐해야 돼', expect: { saysAny: ['받을 돈', '못 받은 돈'], noCreate: true } },
+    { say: '오늘 할 거 남았나', expect: { saysAny: ['받을 돈', '못 받은 돈'], noCreate: true } },
   ] },
 ];
 
@@ -624,11 +632,12 @@ export const CASES: Case[] = [
   { id: 'tool-year-sales', cat: '새 도구', why: '한 해 매출 합계(기간 넓힘)', turns: [{ say: '올해 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,810,000원'] } }] },
   { id: 'tool-quarter-sales', cat: '새 도구', why: '분기 매출 합계(기간 넓힘)', turns: [{ say: '이번 분기 매출 얼마야?', expect: { tools: ['sales_summary'], saysAny: ['7,480,000원'] } }] },
 
-  { id: 'messy-dup-pushback', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳: 되받아쳐도 같은 말을 되풀이하지 않고 대표자 이름으로 고른다(12-19 사냥 3)', turns: [
+  { id: 'messy-dup-pushback', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳: 되받아쳐도 같은 말을 되풀이하지 않고 대표자 이름으로 고른다(12-19 사냥 3). 이번 달에 이미 발급한 곳으로 바꾸면 알리고 금액을 다시 묻는다', turns: [
     { say: '일호유통에 세금계산서 100원 발급해줘', expect: { noCreate: true, says: ['두 곳'] } },
     { say: '거래처 목록에 있잖아', expect: { noCreate: true } },
     { say: '박정호 사장님네', expect: { created: [{ cp: '일호유통B', amount: 100 }], notSays: ISSUE_WORDS } },
-    { say: '아니 그거 말고 이일호 사장님네로', expect: { created: [{ cp: '일호유통A', amount: 100 }], notSays: ISSUE_WORDS } },
+    { say: '아니 그거 말고 이일호 사장님네로', expect: { noCreate: true, openCards: 0, says: ['이번 달에 이미 발급한 곳'] } },
+    { say: '100원', expect: { created: [{ cp: '일호유통A', amount: 100 }], notSays: ISSUE_WORDS } },
   ] },
   { id: 'messy-dup-second', cat: '큰 장부', ledger: MESSY, why: '같은 상호 두 곳 칩 대신 "두 번째 거"(12-19 사냥 3)', turns: [
     { say: '일호유통에 100원 끊어줘', expect: { noCreate: true, says: ['두 곳'] } },

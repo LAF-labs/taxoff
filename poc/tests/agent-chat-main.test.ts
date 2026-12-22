@@ -657,6 +657,23 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(drafts.creates.map((c) => c[0]), ['cpC', 'cpA']);
     assert.deepEqual(local, [['again', 'cpC'], ['again', 'cpA']]);
   });
+
+  it('되돌린 카드(restored)는 처음 뜬 뒤 그 거래처로 더 발급한 것이 없을 때만 이번 달 발급 막기를 지난다', async () => {
+    const a = chat();
+    againOf = { cpA: 'this_month' };
+    issued = [{ counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-02', total: 330_000, approvalNo: '20261102-41000012-00000009' }];
+    const run = async (more: { sameMonthOk: boolean; restored?: boolean }) => {
+      let o: ToolOutput | undefined;
+      agent(await say(a, 'A상사', () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 220_000 }, vat: null, item: '디자인', ...more }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return o!.status;
+    };
+    assert.equal(await run({ sameMonthOk: true, restored: true }), 'issued_this_month');
+    assert.equal(await run({ sameMonthOk: true }), 'card_shown');
+    assert.equal(await run({ sameMonthOk: true, restored: true }), 'card_shown');
+    issued = [...issued, { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-12', total: 242_000 }];
+    assert.equal(await run({ sameMonthOk: true, restored: true }), 'issued_this_month');
+    assert.equal(await run({ sameMonthOk: true }), 'card_shown');
+  });
 });
 
 describe('다시 하기(task_retry)', () => {

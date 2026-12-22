@@ -326,6 +326,7 @@ interface Session {
   screens: ScreenGo[];
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
+  issuedAt: Map<string, string>;
 }
 
 const docNamed = (doc: string | null) => {
@@ -512,7 +513,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map() };
     return this.session;
   }
 
@@ -690,7 +691,9 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (!call.sameMonthOk && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
+        const issued = call.sameMonthOk ? await this.issuedMark(cp.id) : null;
+        const allowed = issued !== null && (!call.restored || s.issuedAt.get(cp.id) === issued);
+        if (!allowed && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
         const ex = this.extra(s, call);
         if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);
@@ -705,6 +708,7 @@ export class AgentChat {
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
+        if (issued !== null) s.issuedAt.set(cp.id, issued);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
       }
       case 'invoice_again': {
@@ -997,6 +1001,12 @@ export class AgentChat {
     if ('setup' in r) return out('setup_missing');
     if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
+  }
+
+  /** 이번 달 그 거래처로 발급한 계산서들. 되돌린 카드가 처음 뜬 뒤 하나라도 더 발급됐는지 견준다. */
+  private async issuedMark(cpId: string): Promise<string> {
+    const month = this.ports.today().slice(0, 7);
+    return (await this.ports.issued(cpId)).filter((x) => x.date.startsWith(month)).map((x) => `${x.approvalNo ?? ''} ${x.date} ${x.total}`).sort().join();
   }
 
   private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>): AmendSaid {
