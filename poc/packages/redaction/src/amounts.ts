@@ -102,6 +102,8 @@ const DAY_NUMBER = /(?<!\d)(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(
 const DAY_FIGURE = /^(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
 /** 금액이라고 분명히 쓴 글(단위, 쉼표, 끝의 000) */
 const CLEAR_AMOUNT = /[십백천만억조원,]|000$/u;
+/** 같은 글을 다시 가릴 때 이미 토큰이 된 금액 */
+const MASKED_AMOUNT = /\[AMT_\d+\]/;
 const COUNT_LABEL = /(?:수량|개수|갯수|번호|규격|호수)[은는이가을를]? ?$/u;
 /** 바로 뒤에 붙여 쓴 금액의 첫 글자가 앞말에 속하지 않는 말끝("금액은삼백만원", "총백만원") */
 const CLEAR_END = /(?:[은는을를에로께님총]|한테|금액|합계|보증금|월세|단가|공급가|대금|잔금)$/u;
@@ -156,7 +158,12 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
   }
   const joined = all.filter((s, i) => !all.slice(0, i).some((o) => s.start < o.end));
   const said = (s: Word) => t.slice(s.start, s.end);
-  const named = joined.filter((s) => !DAY_FIGURE.test(said(s)) || !joined.some((o) => o !== s && CLEAR_AMOUNT.test(said(o))));
+  const lineOf = (s: Word) => ({ start: t.lastIndexOf('\n', s.start) + 1, end: `${t}\n`.indexOf('\n', s.end) });
+  const besideAmount = (s: Word) => {
+    const line = lineOf(s);
+    return MASKED_AMOUNT.test(t.slice(line.start, line.end)) || joined.some((o) => o !== s && o.start >= line.start && o.end <= line.end && CLEAR_AMOUNT.test(said(o)));
+  };
+  const named = joined.filter((s) => !DAY_FIGURE.test(said(s)) || !besideAmount(s));
   return [...spans.filter((s) => s.kind !== 'AMT'), ...named];
 }
 
