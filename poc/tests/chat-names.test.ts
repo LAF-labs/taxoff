@@ -250,8 +250,8 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
       return (await say(agent(), text)).calls.map((c) => c.tool === 'invoice_draft' && [c.amount, c.quantity, c.unitPrice]);
     };
     const won = { value: 50_000 };
-    for (const text of ['다온상사 5만원짜리 4개 계산서', '다온상사 5만원짜리 의자 4개 계산서 끊어줘', '다온상사 5만원짜리 네 개 계산서']) assert.deepEqual(await drafts(text, 4), [[null, '4', won]], text);
-    for (const text of ['다온상사 5만원짜리 계산서 4장', '다온상사 5만원짜리 계산서 4개', '다온상사 5만원짜리 4개 끊어줘', '다온상사 5만원 네 장 끊어줘']) assert.deepEqual(await drafts(text, 4), Array(4).fill([won, undefined, undefined]), text);
+    for (const text of ['다온상사 5만원짜리 4개 계산서', '다온상사 5만원짜리 의자 4개 계산서 끊어줘', '다온상사 5만원짜리 네 개 계산서', '다온상사 5만원짜리 4개 끊어줘', '다온상사 5만원짜리 4개 한번 끊어줘']) assert.deepEqual(await drafts(text, 4), [[null, '4', won]], text);
+    for (const text of ['다온상사 5만원짜리 계산서 4장', '다온상사 5만원짜리 계산서 4개', '다온상사 5만원짜리 4장 끊어줘', '다온상사 5만원짜리 4건 끊어줘', '다온상사 5만원짜리 네 번 끊어줘', '다온상사 5만원 네 장 끊어줘']) assert.deepEqual(await drafts(text, 4), Array(4).fill([won, undefined, undefined]), text);
   });
 
   it('모델이 셈한 금액은 오류로 끝내지 않고 얼마인지 묻는다', async () => {

@@ -405,9 +405,9 @@ export const workedOutAmount = (v: unknown, user: string): boolean =>
 
 const COUNTS = ['두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
 const COUNT = `\\d+|${COUNTS.join('|')}`;
-const GOODS_AFTER = new RegExp(`^ ?짜리 ?(?:(?!\\S*(?:계산서|영수증|증명서))[^\\s\\d[\\]]+ )?(${COUNT}) ?(?:개|박스|세트|병|통|포|롤|대|벌|켤레|자루|봉지)(?!씩|월)(?! ?(?:좀 )?(?:끊|발급|발행|만들))`, 'u');
-const INVOICE_COUNT = new RegExp(`(?:한|${COUNT}) ?(?:장|건)(?![가-힣]{2})|계산서 ?(?:${COUNT}) ?개|따로|각각|나눠`, 'u');
-/** 이 금액 토큰이 물건 값이고 바로 뒤에 물건 수를 말했으면 그 수("5만원짜리 4개 계산서" → 4). 같은 계산서 네 장이 아니라 수량 4, 단가 5만원인 한 장이다. 계산서를 센 말("5만원짜리 계산서 4장")이면 null */
+const GOODS_AFTER = new RegExp(`^ ?짜리 ?(?:(?!\\S*(?:계산서|영수증|증명서))[^\\s\\d[\\]]+ )?(${COUNT}) ?(?:개|박스|세트|병|통|포|롤|대|벌|켤레|자루|봉지)(?!씩|월)`, 'u');
+const INVOICE_COUNT = new RegExp(`(?:한|${COUNT}) ?(?:장|건)(?![가-힣]{2})|(?:${COUNT}) ?번(?![가-힣]{2})|계산서 ?(?:${COUNT}) ?개|따로|각각|나눠`, 'u');
+/** 이 금액 토큰이 물건 값이고 바로 뒤에 물건 수를 말했으면 그 수("5만원짜리 4개 계산서" → 4). 같은 계산서 네 장이 아니라 수량 4, 단가 5만원인 한 장이다. 장·건·번으로 세거나 계산서를 센 말("5만원짜리 4장", "5만원짜리 계산서 4개")이면 null */
 export function goodsCount(user: string, token: string): number | null {
   const at = user.indexOf(token);
   const n = at < 0 || INVOICE_COUNT.test(user) ? undefined : GOODS_AFTER.exec(user.slice(at + token.length))?.[1];
