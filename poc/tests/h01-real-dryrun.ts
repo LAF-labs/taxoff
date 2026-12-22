@@ -100,8 +100,9 @@ export interface Scenario {
   ladder?: LadderScenario;
   page?: (real: () => Promise<import('playwright-core').Page>) => () => Promise<import('playwright-core').Page>;
   handoffCapMs?: number;
-  /** 로그인과 서명이 아닌 사람 차례마다 한 번 부른다. 사장님이 홈택스 창에서 한 일과 앱에서 누른 단추를 흉내 낸다. */
-  onTurn?: (x: { fx: HometaxFake; runs: RunService; n: number; db: Database; restart: () => RunService }) => void | Promise<void>;
+  /** 로그인과 서명이 아닌(allTurns면 모든) 사람 차례마다 한 번 부른다. 사장님이 홈택스 창에서 한 일과 앱에서 누른 단추를 흉내 낸다. */
+  onTurn?: (x: { fx: HometaxFake; runs: RunService; n: number; db: Database; restart: () => RunService; page: import('playwright-core').Page; phase: string }) => void | Promise<void>;
+  allTurns?: boolean;
   /** 실행이 끝난 뒤 브라우저를 닫기 전에 부른다. restart는 같은 원장으로 앱을 다시 켠 것이다. */
   later?: (x: { fx: HometaxFake; db: Database; restart: () => RunService }) => void | Promise<void>;
   locate?: IrPackage['locate'];
@@ -158,7 +159,7 @@ const INPUTS = new ColumnCipher(new Uint8Array(32));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
-  if (sc.later) await clearOfMidnight(90_000);
+  if (sc.later || sc.onTurn) await clearOfMidnight(sc.maxMs ?? 90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
   const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
@@ -248,9 +249,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
           runs.resume('r1');
         }
       }
-      if (turn && sc.onTurn && turn.phase !== 'login' && turn.phase !== 'sign') {
+      if (turn && sc.onTurn && (sc.allTurns || (turn.phase !== 'login' && turn.phase !== 'sign'))) {
         answered = turns.length;
-        await sc.onTurn({ fx, runs, n: ++formTurns, db, restart });
+        await sc.onTurn({ fx, runs, n: ++formTurns, db, restart, page: rb.page, phase: turn.phase });
       }
       const g = gm.find((m) => m.t === 'gate.request');
       if (g && !approved && sc.approve !== false && g.t === 'gate.request') {

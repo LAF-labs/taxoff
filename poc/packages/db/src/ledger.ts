@@ -259,8 +259,8 @@ export class Ledger {
     })();
   }
 
-  /** 앱이 누르지 않은 채 홈택스 창을 사람에게 맡겼다. 이미 열려 있거나 확정된 줄이 있으면 그대로 둔다. */
-  handedOver(a: ArmRow): void {
+  /** 앱이 누르지 않은 채 홈택스 창을 at에(없으면 지금) 사람에게 맡겼다. 이미 열려 있거나 확정된 줄이 있으면 그대로 둔다. */
+  handedOver(a: ArmRow, at?: number): void {
     this.db.transaction(() => {
       const prev = this.attempts(a.intentId, a.stepId);
       if (this.blockingAttempt(prev)) return;
@@ -268,7 +268,7 @@ export class Ledger {
       this.db
         .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at, reason)
           VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt, 'window')`)
-        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, attempt: prev.length + 1, armedAt: now() });
+        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, attempt: prev.length + 1, armedAt: at === undefined ? now() : new Date(at).toISOString() });
     })();
   }
 

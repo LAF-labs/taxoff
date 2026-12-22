@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Db } from '@sax/db';
-import { realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
+import { dropButton, realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday, type FakeInvoice, type HometaxFake } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
 const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA002C0[458]$/.test(a));
+
+type Turn = Parameters<NonNullable<Scenario['onTurn']>>[0];
+const tomorrow = () => new Date(Date.parse(kstToday()) + 86_400_000).toISOString().slice(0, 10);
+/** 사장님이 맡은 창에서 로그인하고 발급 화면을 연다. */
+const openIssueScreen = async ({ fx, page }: Turn) => {
+  fx.login();
+  const used = page.waitForRequest((r) => r.url().startsWith(fx.teetOrigin));
+  await page.goto(`${fx.origin}/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100`);
+  await used;
+};
+const loginTurn: Partial<Scenario> = { loggedIn: false, allTurns: true, human: () => {}, patchIssue: (f) => dropButton(f, 'hometax.login.certOpen') };
 
 /** 사장님이 홈택스 창에서 직접 발급한 한 장 */
 const issueByHand = (fx: HometaxFake, over: Partial<FakeInvoice> = {}): string => {
@@ -53,6 +64,12 @@ describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발�
 
   for (const [what, act, more, baseline] of [
     ['거래처 번호가 틀린 채로 직접 발급하면', ({ fx, runs }) => (void issueByHand(fx, { dmnrTxprDscmNo: '214-86-51234' }), runs.stop('r1')), {}, '[]'],
+    ['금액과 작성일자를 둘 다 고쳐 직접 발급하면', ({ fx, runs }) => (void issueByHand(fx, { sumSplCftStr: '2,000', sumTxamtStr: '200', totaAmtStr: '2,200', wrtDt: '2026-12-01' }), runs.stop('r1')), {}, '[]'],
+    ['자정 전에 직접 발급하고 자정 뒤 [중지]하면', ({ fx, runs }) => (void issueByHand(fx), (fx.knobs.today = tomorrow()), runs.stop('r1')), {}, '[]'],
+    ['자정 전에 직접 발급하고 자정 뒤 [이어서]를 누르면', ({ fx, runs }) => (void issueByHand(fx), (fx.knobs.today = tomorrow()), (fx.knobs.tamperPreview = false), runs.resume('r1')), {}, '[]'],
+    ['로그인할 때 직접 발급하고 [중지]하면', async (t) => (await openIssueScreen(t), issueByHand(t.fx), t.runs.stop('r1')), loginTurn, null],
+    ['자정 전 로그인할 때 직접 발급하고 자정 뒤 [이어서]를 누르면', async (t) => (await openIssueScreen(t), issueByHand(t.fx), (t.fx.knobs.today = tomorrow()), t.runs.resume('r1')), { ...loginTurn, knobs: {} }, null],
+    ['로그인할 때 직접 발급하고 [이어서], 폼에서 다시 맡긴 뒤 [중지]하면', async (t) => (t.n === 1 && (await openIssueScreen(t), issueByHand(t.fx)), t.runs[t.n === 1 ? 'resume' : 'stop']('r1')), loginTurn, null],
     ['발급목록을 읽지 못하면', ({ fx, runs }) => (void ((fx.knobs.listDown = true), issueByHand(fx)), runs.stop('r1')), {}, '[]'],
     ['맡기기 전부터 발급목록을 읽지 못했으면', ({ fx, runs, n }) => (void (n === 1 && issueByHand(fx)), (fx.knobs.listDown = false), runs.resume('r1')), { knobs: { tamperPreview: true, listDown: true } }, null],
   ] as Array<[string, NonNullable<Scenario['onTurn']>, Partial<Scenario>, string | null]>) {
@@ -61,6 +78,35 @@ describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발�
       assert.deepEqual([o.end?.status, o.gate, rows], ['in_doubt', false, [{ state: 'in_doubt', reason: 'window', ref: null, baseline }]], show(o));
     });
   }
+
+  it('로그인할 때 발급 화면을 열지 않고 [중지]하면 목록을 볼 것 없이 멈춘다', async () => {
+    const { o, rows } = await turn(({ fx, runs }) => (fx.login(), runs.stop('r1')), loginTurn);
+    assert.deepEqual([o.end?.status, o.end?.code, rows, o.actions.filter((a) => a === 'ATEETBDA001R01')], ['stopped', 'run.stopped', [], []], show(o));
+  });
+
+  it('승인한 뒤 맡긴 창에서 자정 전에 직접 발급하고 자정 뒤 [중지]하면 결과 모름으로 끝낸다', async () => {
+    const { o, rows } = await turn(({ fx, runs }) => (void issueByHand(fx), (fx.knobs.today = tomorrow()), runs.stop('r1')), { knobs: {}, allTurns: true, patchIssue: (f) => dropButton(f, 'hometax.invoice.preview.issueButton') });
+    assert.deepEqual([o.end?.status, o.gate, rows.map((r) => r.state)], ['in_doubt', true, ['not_committed', 'in_doubt']], show(o));
+  });
+
+  it('모름으로 끝난 건을 같은 날 다시 읽을 때 다른 사업자로 로그인돼 있으면 정하지 않고, 이 사업자로 로그인돼 있으면 발급 안 됨으로 정한다', async () => {
+    const seen: string[] = [];
+    await turn(({ fx, runs }) => ((fx.knobs.listDown = true), runs.stop('r1')), {
+      later: async ({ fx, db, restart }) => {
+        fx.knobs.listDown = false;
+        db.prepare(`UPDATE runs SET finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', finished_at, '-61 seconds')`).run();
+        db.prepare(`UPDATE irreversible_log SET armed_at = strftime('%Y-%m-%dT%H:%M:%fZ', armed_at, '-61 seconds')`).run();
+        const mine = fx.supplier.bizNo;
+        for (const bizNo of ['2208139938', mine]) {
+          fx.supplier.bizNo = bizNo;
+          const r = await restart().reverify(true);
+          assert.deepEqual([r.ok, r.checked], [true, 1], JSON.stringify(r));
+          seen.push(read(db)[0]!.state);
+        }
+      },
+    });
+    assert.deepEqual(seen, ['in_doubt', 'not_committed']);
+  });
 
   for (const [what, before, hand, state] of [
     ['아무것도 발급하지 않았으면 발급 안 됨으로', false, false, 'not_committed'],
