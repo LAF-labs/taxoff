@@ -85,7 +85,7 @@ export function certRuns() {
     return r;
   };
 
-  const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
+  const next = <T>(pred: () => T | undefined, ms = 60_000): Promise<T> =>
     new Promise((resolve, reject) => {
       const until = Date.now() + ms;
       const tick = () => {

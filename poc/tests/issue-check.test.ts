@@ -415,7 +415,7 @@ describe('매출 목록에 없는 건을 발급 안 됨으로 정리하기', () 
         bizNoHmac: () => 'h',
         settle: (_row, s) => said.push(s.state) > 0,
         log: { event: () => {} } as never,
-        list: { from: '2026-12-31', to: '2027-01-01', rows },
+        list: { from: '2026-12-31', to: '2027-01-01', rows, mine: true },
       });
       return said;
     };

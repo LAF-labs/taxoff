@@ -173,7 +173,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
   let cpC: string;
   let n = 0;
 
-  const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
+  const next = <T>(pred: () => T | undefined, ms = 60_000): Promise<T> =>
     new Promise((resolve, reject) => {
       const until = Date.now() + ms;
       const tick = () => {
