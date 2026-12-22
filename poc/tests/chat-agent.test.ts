@@ -847,6 +847,47 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual([other.ask, other.pc.drafts.map((d) => d.cp)], [null, [cpId['B상사']]]);
   });
 
+  it('모델이 고치는 카드를 스스로 불러도 끊어 달라는 말이면 새 계산서를 부른 것과 같다: 취소할 말일 수 있으면 묻고 아니면 새 카드다. 고치는 카드와 새 카드를 함께 불러도 하나다', async () => {
+    const amend = (b: Item) => fc('invoice_amend', { invoice: null, counterparty: toks(userText(b), 'NAME').at(-1) ?? null, amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: '자문', date_month_offset: null, date_day: null });
+    const both = (b: Item) => [...amend(b), ...(toks(nowLine(b), 'AMT').length ? fc('invoice_draft', { counterparty: toks(userText(b), 'NAME').at(-1), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '자문' }) : [])];
+    const got = async (tool: (b: Item) => Item[], ...lines: string[]) => {
+      const pc = new FakePc();
+      pc.oldInvoice = true;
+      const a = agent();
+      let r: Awaited<ReturnType<typeof say>> | undefined;
+      for (const line of lines) {
+        script(tool, () => reply({ kind: 'did', text: '띄웠어요.' }));
+        r = await say(a, pc, line);
+        plan.length = 0;
+      }
+      return r!.reply.ask === 'cancel_or_new' ? 'ask' : r!.calls.map((c) => c.tool).join();
+    };
+    for (const tool of [amend, both]) {
+      for (const text of ['글자 수정 30만원 계산서 끊어줘', '이번 달 수정분 30만원 계산서 끊어줘', '취소하지 말고 300만원 계산서 끊어줘', '저번 계산서는 수정했고 이번 거 30만원 끊어줘', '계약서 날짜 고쳐줘서 고마워 30만원 계산서 끊어줘']) {
+        const pc = new FakePc();
+        script(tool, () => reply({ kind: 'did', text: '띄웠어요.' }));
+        await say(agent(), pc, `A상사 ${text}`);
+        plan.length = 0;
+        assert.equal(pc.drafts.length, 1, text);
+      }
+      for (const text of ['병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘', '실수로 두 번 발급했어 하나 취소 300만원 끊어줘']) assert.equal(await got(tool, `A상사 ${text}`), 'ask', text);
+      for (const text of ['계산서 취소해줘', '300만원 취소분 계산서 끊어줘', '금액 280만원으로 고쳐줘']) assert.match(await got(tool, `A상사 ${text}`), /^invoice_amend/, text);
+      assert.equal(await got(tool, 'A상사 반품됐어', '계산서 끊어줘', '300만원'), 'ask', '고치는 카드와 답을 못 들은 물음 뒤에 금액만 답했다');
+      assert.equal(await got(tool, 'A상사 반품됐어', '300만원 계산서 끊어줘'), 'ask');
+      assert.match(await got(tool, 'A상사 금액 고쳐줘', '280만원'), /^invoice_amend/);
+    }
+  });
+
+  it('"두 장짜리 전단"은 계산서 두 장이 아니다', async () => {
+    for (const [text, cards] of [['A상사 두 장짜리 전단 300만원 계산서 끊어줘', 1], ['A상사 300만원 계산서 두 장 끊어줘', 2]] as const) {
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '전단', copies: 2 }), () => reply({ kind: 'did', text: '띄웠어요.' }));
+      await say(agent(), pc, text);
+      plan.length = 0;
+      assert.equal(pc.drafts.length, cards, text);
+    }
+  });
+
   it('"두 번 끊었어"는 두 장 끊으라는 말이 아니다. 모델이 두 장을 부르거나 두 번 불러도 새 카드는 한 장까지다', async () => {
     const one = (b: Item, amount: string | undefined, copies: number | null) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount, vat: null, item: '자문', copies });
     for (const text of ['A상사 300만원 계산서 두 번 끊었어', 'A상사 똑같은 거 두 장 나갔어 300만원']) {

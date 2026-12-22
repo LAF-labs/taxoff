@@ -580,7 +580,8 @@ describe('폰 대화: 도구와 카드', () => {
     }
     assert.equal(await shown('한빛전자 디자인 수정비 30만원 계산서'), 'card');
     assert.equal(await shown('한빛전자 300만원 취소분 계산서 끊어줘'), 'amend');
-    for (const text of ['계약 취소 위약금 30만원 계산서 끊어줘', '반품 처리 30만원 계산서 끊어줘', '디자인 수정비 300만원 계산서 끊어줘']) await either(`한빛전자 ${text}`);
+    for (const text of ['계약 취소 위약금 30만원 계산서 끊어줘', '반품 처리 30만원 계산서 끊어줘']) await either(`한빛전자 ${text}`);
+    assert.equal(await shown('한빛전자 디자인 수정비 300만원 계산서 끊어줘'), 'card');
     assert.equal(await shown('한빛전자 취소 수수료 300만원 새로 끊어줘'), 'card');
     for (const text of ['한빛전자 300만원 마이너스로 끊어줘', '한빛전자 수정세금계산서 끊어줘', '한빛전자 -300만원 계산서 끊어줘']) assert.equal(await shown(text), 'amend', text);
   });
@@ -652,6 +653,43 @@ describe('폰 대화: 도구와 카드', () => {
     const next = reply(await left.t.chat.send('A상사 50만원 계산서 끊어줘'));
     assert.deepEqual([next.ask, next.show.map((x) => x.type === 'card' && [x.draft.counterpartyId, x.draft.amount])], [null, [['c3', 500_000]]]);
     assertNoRaw([...t.reqs, ...many.t.reqs, ...fresh.t.reqs, ...left.t.reqs], ['3000000', '11월 3일 300만원', '10월 20일 55만원']);
+  });
+
+  it('모델이 고치는 카드를 스스로 불러도 끊어 달라는 말이면 묻거나 새 카드 하나다. 물을 때는 고치는 카드를 함께 띄우지 않고, 물음을 지나친 금액에는 다시 묻는다', async () => {
+    const copy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
+    const tok = (r: PhoneRespondRequest, k: string) => r.text.split('사용자: ').at(-1)!.match(new RegExp(`\\[${k}_\\d+\\]`))?.[0] ?? null;
+    const amend: Script = (r, n) => (r.replay.length ? say(n, 'did', '띄웠어요.') : call(n, 'invoice_amend', { invoice: null, counterparty: tok(r, 'NAME') ?? '[NAME_1]', amount: tok(r, 'AMT'), item: '자문', date_month_offset: null, date_day: null }));
+    const both: Script = (r, n) => {
+      const x = amend(r, n);
+      if (r.replay.length || !tok(r, 'AMT')) return x;
+      const y = call(n, 'invoice_draft', { counterparty: tok(r, 'NAME') ?? '[NAME_1]', amount: tok(r, 'AMT'), vat: null, item: '용역' });
+      return { ...x, toolCalls: [...x.toolCalls, ...y.toolCalls.map((c) => ({ ...c, callId: `${c.callId}b` }))] };
+    };
+    const got = async (script: Script, ...lines: string[]) => {
+      const t = rig({ copy, script });
+      let r = reply(await t.chat.send(`한빛전자 ${lines[0]}`));
+      for (const line of lines.slice(1)) r = reply(await t.chat.send(line));
+      return [...r.show.map((x) => x.type), ...(r.ask ? [r.ask.kind] : [])].join();
+    };
+    for (const script of [amend, both]) {
+      for (const text of ['글자 수정 30만원 계산서 끊어줘', '수정 30만원 계산서 끊어줘', '취소 말고 300만원 계산서 끊어줘']) assert.equal(await got(script, text), 'card', text);
+      for (const text of ['병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘']) {
+        assert.equal(await got(script, text), 'cancel_or_new', text);
+        assert.equal(await got(script, text, '새로 발급하기'), 'card', text);
+        assert.equal(await got(script, text, '취소하기'), 'amend', text);
+      }
+      assert.equal(await got(script, '거래 취소됐어', '응 계산서 끊어줘', '300만원'), 'cancel_or_new');
+      for (const text of ['계산서 취소해줘', '금액 280만원으로 고쳐줘']) assert.equal(await got(script, text), 'amend', text);
+    }
+  });
+
+  it('카드가 없는데 모델이 카드를 만들었다고 하면 한 번 더 부르고, 또 그러면 그 말을 전하지 않는다', async () => {
+    const claim: Script = (_r, n) => say(n, 'did', '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.');
+    const t = rig({ script: claim });
+    const r = reply(await t.chat.send('한빛전자 30만원 끊어줘'));
+    assert.deepEqual([r.text, r.show, t.reqs.length], ['제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?', [], 2]);
+    const again = rig({ script: (q, n) => (n === 1 ? claim(q, n) : q.replay.length ? claim(q, n) : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: '자문' })) });
+    assert.deepEqual(reply(await again.chat.send('한빛전자 30만원 끊어줘')).show.map((x) => x.type), ['card']);
   });
 
   it('취소했는지 묻는 말에는 고치는 카드 대신 발급 기록으로 답하고, 거래처를 말한 취소할 말에 모델이 거래처를 또 물으면 그 계산서를 띄운다', async () => {

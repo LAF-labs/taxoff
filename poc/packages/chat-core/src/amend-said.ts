@@ -1,4 +1,4 @@
-import { aboutBills, saysCorrection } from './cancel-said.ts';
+import { aboutBills, cancelsIssued, ONLY_NAME, type OwnerTalk, saysCorrection, undoes } from './cancel-said.ts';
 import { PICKED } from './rules.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
 import type { Vat } from './tables.ts';
@@ -334,6 +334,31 @@ export function answersChange(lines: readonly string[]): boolean {
   if (!followsChange(lines) || asksNew(lines.at(-1)!)) return false;
   const from = lines.findLastIndex((line, i) => i < lines.length - 1 && changes(line));
   return !changes(lines.at(-1)!) && lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line));
+}
+
+/**
+ * 모델이 고치는 카드를 불렀는데 사장님은 끊어 달라고 했는가. 그러면 새 계산서를 부른 것과 똑같이 다룬다: 취소할 말일 수 있으면 묻고, 아니면 새 카드다.
+ * 취소분, 마이너스, 수정세금계산서라고 했거나 금액을 고치는 말이면 아니다. 끊어 달라는 말에 이어 빈 칸만 답한 말과, 다른 일을 꺼낸 뒤 금액만 답한 말도 본다.
+ */
+function ordersNew(talk: OwnerTalk, who: string): boolean {
+  const line = talk.lines.at(-1)!;
+  if (cancelsIssued(talk, who) || followsChange(talk.lines) || fixesIssued(line)) return false;
+  if (orders(line) || saidNew(line) || /다시 ?(?:끊|발급|발행)/u.test(line)) return true;
+  const near = talk.lines.slice(-EARLIER - 1, -1);
+  if (talk.asked && near.some(orders)) return true;
+  if (!HAS_AMOUNT.test(line) || undoes(line)) return false;
+  const job = near.findLastIndex((x) => /\[NAME_\d+\]/.test(x) && !ONLY_NAME.test(x) && !undoes(x));
+  return near.some(orders) || !near.slice(Math.max(job, 0)).some(undoes);
+}
+
+/** 모델이 부른 고치는 카드가 실은 끊어 달라는 말이면 새 계산서를 부른 것으로 바꾼다. 아니면 null */
+export function asOrder(name: string, args: Readonly<Record<string, unknown>>, talk: OwnerTalk): Record<string, unknown> | null {
+  if (name !== 'invoice_amend') return null;
+  const line = talk.lines.at(-1)!;
+  const who = typeof args.counterparty === 'string' ? args.counterparty.trim() : talk.lines.findLast((x) => /\[NAME_\d+\]/.test(x))?.match(/\[NAME_\d+\]/g)?.at(-1);
+  if (!who || asksAboutIssued(line) || !ordersNew(talk, who)) return null;
+  const own = new Set(line.match(/\[AMT_\d+\]/g) ?? []);
+  return { counterparty: who, amount: own.size === 1 ? [...own][0]! : (args.amount ?? null), vat: null, item: args.item ?? null };
 }
 
 /** 고쳐 달라는 말에 이번 말로 답한 금액 하나("금액 고쳐줘" 다음의 "290만원으로 해줘"). 없거나 둘이면 null */
