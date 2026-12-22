@@ -11,6 +11,7 @@ import {
   AGENT_SHOW_MAX,
   CHAT_DIGEST_MAX_CHARS,
   CHAT_TEXT_MAX,
+  CHAT_CALL_UNTIL_MS,
   CHAT_PHONE_MAX_TURNS,
   PHONE_REPLY_KINDS,
   SLOT_FIELDS,
@@ -60,6 +61,8 @@ export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
 export const PHONE_CARD_TEXT = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
 /** 다른 날짜를 말한 발급에 오늘 날짜로 카드를 만들었을 때 답에 붙인다 */
+/** 오늘이 아닌 날짜가 있는 말에 싣는 한 줄. 카드를 어느 날로 만들지는 앱이 정하고 사장님께도 앱이 알리므로 모델이 따질 것이 없다. */
+const PHONE_DAY_HINT = '앱 판단: 오늘이 아닌 날짜를 말함. 새 카드는 앱이 늘 오늘 날짜로 만들고 그 사실도 앱이 알린다. invoice_draft는 날짜 칸을 null로 두고 부르고, 날짜 때문에 defer로 답하거나 되묻지 않는다';
 export const PHONE_TODAY_TEXT = '작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 카드를 만들었어요.';
 const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
 export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
@@ -572,7 +575,7 @@ export class PhoneChat {
     try {
       turn.message = this.compose(st, s, copy, now, turn, facts, cards);
       reply = await this.advance(st, s, copy, now, turn);
-      if (intentMissed(turn, reply)) {
+      if (intentMissed(turn, reply) && this.ports.now() - now < CHAT_CALL_UNTIL_MS) {
         turn.retry = true;
         turn.replay.length = 0;
         turn.done.clear();
@@ -657,8 +660,9 @@ export class PhoneChat {
         ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${mask(c.name)}, 금액 있음, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'})`).join('; ')}`
         : '화면: 열린 카드 없음';
       const hint = !turn.intent.issue ? '' : turn.retry ? '\n앱 판단: 세금계산서 발급 요청(앞 답이 발급으로 잇지 않았다. 카드를 만들거나 빈 칸 하나를 되묻는다)' : '\n앱 판단: 세금계산서 발급 요청';
+      const day = (turn.intent.issue || turn.intent.amount || s.asked !== null) && !picksByDate(turn.user) && this.askedOtherDay(s, kstDate(now), turn) ? `\n${PHONE_DAY_HINT}` : '';
       const replied = turn.replied ? `\n답장한 말: ${turn.replied.from === 'user' ? '사용자' : '앱'}: ${this.line(s, recs, turn.replied)}` : '';
-      const nowBlock = `[지금]\n${frame}${hint}${turn.ackReply ? `\n${ACK_REPLY_HINT}` : ''}${replied}\n사용자: ${turn.user}`;
+      const nowBlock = `[지금]\n${frame}${hint}${day}${turn.ackReply ? `\n${ACK_REPLY_HINT}` : ''}${replied}\n사용자: ${turn.user}`;
       const copyLine = `PC: ${this.ports.pcOnline?.() ? '켜짐' : '꺼짐'}\n사본: ${this.copyState(copy, now)}`;
       let nFacts = factBlocks.length;
       let from = 0;
@@ -690,6 +694,7 @@ export class PhoneChat {
     const model = this.ports.model;
     let renewed = false;
     for (;;) {
+      if (turn.replay.length && this.ports.now() - now >= CHAT_CALL_UNTIL_MS) return this.settled(turn);
       let r: PhoneRespondResult;
       try {
         r = await model.respond({ toolset: 'chat_phone', text: turn.message, replay: [...turn.replay], runToken: await this.runToken(s) });
@@ -718,9 +723,7 @@ export class PhoneChat {
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
-        const settled = this.settle(turn);
-        if (settled) return settled;
-        throw new PhoneChatError('chat.turn_limit');
+        return this.settled(turn);
       }
       for (const c of r.toolCalls) {
         const key = `${c.name}:${JSON.stringify(c.arguments)}`;
@@ -742,6 +745,12 @@ export class PhoneChat {
       }
       if (r.toolCalls.every((c) => turn.done.get(`${c.name}:${JSON.stringify(c.arguments)}`)?.status === 'personal_login')) return { kind: 'did', text: [...new Set(turn.personal)].join(' '), show: [], ask: null, filtered: null };
     }
+  }
+
+  private settled(turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> {
+    const reply = this.settle(turn);
+    if (!reply) throw new PhoneChatError('chat.turn_limit');
+    return reply;
   }
 
   /** 모델이 답 없이 도구만 부르다 상한에 닿은 턴의 답. 이미 만든 카드와 찾은 표를 버리지 않고, 빈 칸이 남았으면 그것을 묻는다 */
