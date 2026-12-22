@@ -54,6 +54,7 @@ INSERT INTO schema_migrations (service, version) VALUES ('account', 19) ON CONFL
 -- 권한: 이 서비스 역할만 행을 읽고 쓴다(DDL 없음). Supabase API 역할(anon·authenticated)과 PUBLIC에는 아무것도 없다.
 REVOKE ALL ON ALL TABLES IN SCHEMA account, account_limits FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA account, account_limits TO sax_account;
+REVOKE UPDATE, DELETE ON account.admin_log FROM sax_account;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA account, account_limits TO sax_account;
 DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON ALL TABLES IN SCHEMA account, account_limits FROM anon, authenticated; END IF; END $$;
 RESET search_path;
