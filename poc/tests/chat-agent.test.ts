@@ -1908,7 +1908,7 @@ describe('PR #296 r3 판정 반영', () => {
       return (await say(closing(), new FakePc(), text)).calls.map((c) => c.tool === 'invoice_draft' && c.vat);
     };
     assert.deepEqual(await vats('A상사 디자인 110만원 끊어줘'), [null]);
-    for (const said of ['부가세 포함 110만원', '110만원 세포함', '세금까지 다 해서 110만원', '110만원 + 세금', '110만원 별도']) assert.deepEqual(await vats(`A상사 디자인 ${said} 끊어줘`), ['included'], said);
+    for (const said of ['부가세 포함 110만원', '110만원 세포함', '세금까지 다 해서 110만원', '110만원 + 세금', '110만원 별도', '110만원(포함)', '110만원 (별도)', '110만원, 별도', '세전 110만원', '세후 110만원', '10% 포함 110만원', 'v.a.t 포함 110만원']) assert.deepEqual(await vats(`A상사 디자인 ${said} 끊어줘`), ['included'], said);
     assert.deepEqual(await vats('A상사 디자인 재료비 포함 110만원 끊어줘'), [null]);
     const mine = (t: string) => t === '[NAME_1]';
     assert.deepEqual(['[NAME_1] 부가세 포함\n[NAME_2] 부가세 별도', '[NAME_2] 부가세 포함', '계산서는 부가세 포함\n[NAME_1] 부가세 별도', '계산서는 부가세 포함', '[NAME_1] 부가세 포함\n[NAME_1] 부가세 별도', '[NAME_1] 배송비 포함'].map((m) => rememberedVat(m, mine)), ['included', null, 'separate', 'included', null, null]);
