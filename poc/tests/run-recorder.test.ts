@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { chromium, type Page } from 'playwright-core';
-import { expand, NodePool, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingPrivacyFindings, recordingText, rescrubRecording, RunRecorder, type DomNode, type PooledNode } from '@sax/engine/record';
+import { expand, NodePool, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingPrivacyFindings, recordingText, rescrubRecording, RunRecorder, secretActFindings, type DomNode, type PooledNode, type RecEvent } from '@sax/engine/record';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -172,5 +172,103 @@ describe('녹화기 개인 값 지우기(ADR-099)', () => {
     assert.deepEqual(privacyFindings(text), ['휴대폰 번호 010…']);
     assert.deepEqual(recordingPrivacyFindings(text), []);
     assert.equal(rescrubRecording(text), text);
+  });
+});
+
+const KEYPAD_PAGE = pageHtml([
+  '<input id="pw" type="password">',
+  '<div class="transkey_div" id="tk">', ...'5803916472'.split('').map((d) => `<button>${d}</button>`), '</div>',
+  '<div id="pad">', ...'4071852963ab'.split('').map((d) => `<button aria-label="숫자${d}">${d}</button>`), '</div>',
+  '<div id="pages">', ...'123456789'.split('').map((d) => `<a href="#">${d}</a>`), '<a href="#">10</a></div>',
+  '<table id="cal"><tr><th>일</th><th>월</th></tr><tr>', ...'1234567'.split('').map((d) => `<td><a href="#">${d}</a></td>`), '</tr></table>',
+  '<button id="go">조회</button>',
+].join(''));
+
+describe('녹화기 비밀 입력(보안 검토 2026-12-22)', () => {
+  it('비밀번호 칸·화면 키패드(이름표가 있든 없든) 동작은 남지 않고, 쪽 번호·달력·보통 단추는 남는다. 녹화가 끝난 뒤 그 창의 동작은 다음 녹화에 섞이지 않는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-secret-'));
+    const closers: Array<() => Promise<void>> = [];
+    try {
+      const site = http.createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(KEYPAD_PAGE);
+      });
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      closers.push(() => new Promise<void>((ok) => site.close(() => ok())));
+      const page = await (await browser.newContext()).newPage();
+      const make = (runId: string) => new RunRecorder({ dir, runId, flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      const acts = async (rec: RunRecorder) => parseRecording(await fs.readFile(rec.path, 'utf8')).events.flatMap((e) => (e.k === 'act' ? [`${e.a} ${e.label}`] : []));
+      const rec = make('run-secret');
+      await rec.attach(page);
+      await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+      await rec.flush(page);
+      await page.click('#pw');
+      await page.keyboard.type('a1');
+      for (const d of '1590') await page.click(`#tk button:text-is("${d}")`);
+      for (const d of '2468') await page.click(`#pad button[aria-label="숫자${d}"]`);
+      await page.click('#pages a:text-is("3")');
+      await page.click('#cal a:text-is("5")');
+      await page.click('#go');
+      await rec.close('success', null);
+      assert.deepEqual(await acts(rec), ['click 3', 'click 5', 'click 조회']);
+      assert.deepEqual(recordingPrivacyFindings(await fs.readFile(rec.path, 'utf8')), []);
+
+      for (const d of '1357') await page.click(`#tk button:text-is("${d}")`);
+      await page.click('#pages a:text-is("2")');
+      const next = make('run-next');
+      await next.attach(page);
+      await next.flush(page);
+      await page.click('#go');
+      await next.close('success', null);
+      assert.deepEqual(await acts(next), ['click 조회']);
+    } finally {
+      await browser.close();
+      for (const c of closers) await c();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('비밀을 넣는 스텝 동안의 키 이름·이름 없는 단추 누름과, 녹화를 시작하기 전에 쌓인 동작은 남지 않는다', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-step-'));
+    try {
+      const { page, click } = slowPage(5);
+      click('7');
+      await sleep(5);
+      const rec = new RunRecorder({ dir, runId: 'run-step', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 1_000 });
+      await rec.attach(page);
+      rec.step('step.started', 's4g', 'human');
+      for (const l of ['7', '숫자2', '', '확인']) click(l);
+      await rec.flush(page);
+      rec.step('step.finished', 's4g', 'human');
+      await sleep(5);
+      click('3');
+      await rec.close('success', null);
+      const text = await fs.readFile(rec.path, 'utf8');
+      assert.deepEqual(parseRecording(text).events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['확인', '3']);
+      assert.deepEqual(secretActFindings(text), []);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('녹화 점검은 키패드·비밀번호 입력이 남은 녹화를 찾고 누른 글은 옮기지 않는다. 쪽 번호를 차례로 누른 것은 아니다', () => {
+    const head = { k: 'head', v: 1, runId: 'run-keys', flow: 'hometax.cert.vat_tax_base', version: '1.1.5', parts: { login: null, own: 'own' }, started: '2026-12-22T00:00:00.000Z', app: null, inputs: {} } as const;
+    const act = (t: number, label: string, more: Partial<Extract<RecEvent, { k: 'act' }>> = {}): RecEvent => ({ k: 'act', t, p: 'p0', a: 'click', trusted: true, id: 'box', path: 'a:1', tag: 'a', type: '', role: '', label, ...more });
+    const text = (events: RecEvent[]) => recordingText({ head, pool: new Map(), events: events as never });
+    const typed = text(['k', '7', 'q', '2'].map((l, i) => act(100 + i * 300, l)));
+    assert.deepEqual(secretActFindings(typed), ['키패드·비밀번호 입력']);
+    assert.ok(!recordingPrivacyFindings(typed).join(' ').match(/[k7q2]/), '찾은 것에 누른 글이 없다');
+    assert.deepEqual(secretActFindings(text(['1', '2', '3', '4', '5'].map((l, i) => act(100 + i * 300, l)))), []);
+    assert.deepEqual(secretActFindings(text(['7', '2', '9'].map((l, i) => act(100 + i * 5_000, l)))), []);
+    assert.deepEqual(secretActFindings(text([act(5, '', { a: 'input', type: 'password', label: '' })])), ['키패드·비밀번호 입력']);
+    assert.deepEqual(secretActFindings(text([act(5, '확인', { id: 'nppfs-keypad-pw' })])), ['키패드·비밀번호 입력']);
+    assert.deepEqual(secretActFindings(text([act(-50, '')])), ['키패드·비밀번호 입력']);
+    assert.deepEqual(secretActFindings(text([
+      { k: 'step', t: 10, name: 'step.started', stepId: 's4g', type: 'human', code: null },
+      act(20, '숫자5'),
+      { k: 'step', t: 30, name: 'step.finished', stepId: 's4g', type: 'human', code: null },
+    ])), ['키패드·비밀번호 입력']);
+    assert.deepEqual(secretActFindings(text([act(-50, '하드디스크·브라우저', { id: 'stg_hdd', path: '' }), act(20, '숫자5')])), []);
   });
 });
