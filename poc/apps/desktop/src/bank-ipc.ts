@@ -29,7 +29,7 @@ export const BANK_SHELL_METHODS = {
   'bank.commitStatement': { token: { t: 'string', max: 32, required: true }, accountId: ID, columns: COLS },
   'bank.cancelStatement': {},
   'bank.pickInvoices': {},
-  'bank.accept': { txnId: ID, ids: { t: 'string', max: 1400, required: true }, closeFee: { t: 'boolean' } },
+  'bank.accept': { txnId: ID, ids: { t: 'string', max: 19_000, required: true }, closeFee: { t: 'boolean' } },
   'bank.acceptMany': { items: { t: 'string', max: 90000, required: true } },
   'bank.attach': { txnId: ID, receivableId: ID },
   'bank.detach': { allocId: ID },

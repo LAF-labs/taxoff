@@ -32,7 +32,7 @@ async function refreshRun(end: Record<string, unknown>) {
 }
 
 describe('3개월마다 새로 발급(ADR-077)', () => {
-  it('신청은 나갔는데 PDF를 못 받은 실행은 발급이 아니고, 석 달 동안 또 신청하지 않으며 까닭을 남긴다(ADR-062, ADR-103)', async () => {
+  it('신청은 나갔는데 PDF를 못 받은 실행은 발급이 아니고, 석 달 동안 또 신청하지 않으며 까닭을 남긴다(ADR-062, ADR-104)', async () => {
     for (const [end, failure] of [
       [{ status: 'completed_with_issues', code: 'save_pdf.failed', approvalNo: '1' }, '증명서를 받지 못했어요.'],
       [{ status: 'completed_with_issues', code: 'cert.result_page_moved', approvalNo: '1' }, '증명서를 받지 못했어요.'],

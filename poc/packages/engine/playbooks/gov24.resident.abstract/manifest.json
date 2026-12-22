@@ -1,6 +1,6 @@
 {
  "id": "gov24.resident.abstract",
- "version": "1.0.0",
+ "version": "1.0.1",
  "kind": "playbook",
  "portal": "gov24",
  "title": "cert.title",

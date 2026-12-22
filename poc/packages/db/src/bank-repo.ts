@@ -328,7 +328,7 @@ export class BankRepo {
   }
 
   addCpAccount(input: { counterpartyId: string; bank?: unknown; number: unknown; holder?: unknown; usage?: unknown; memo?: unknown }, at: string): CpBankAccount {
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(input.counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(input.counterpartyId)) throw new ValidationError('not_found');
     const digits = normalizeAccountNumber(input.number);
     const hmac = this.accountHmac(digits);
     if (this.db.prepare('SELECT 1 FROM cp_bank_accounts WHERE counterparty_id = ? AND number_hmac = ?').get(input.counterpartyId, hmac)) throw new ValidationError('duplicate_account');
@@ -366,7 +366,7 @@ export class BankRepo {
     const name = optText(raw, ALIAS_MAX, 'bad_alias');
     const norm = normalizePayerName(name);
     if (!name || norm.length < 2) throw new ValidationError('bad_alias');
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(counterpartyId)) throw new ValidationError('not_found');
     const prev = this.db.prepare('SELECT * FROM cp_payer_aliases WHERE counterparty_id = ? AND name_norm = ?').get(counterpartyId, norm) as Row | undefined;
     if (prev) return toAlias(prev);
     const id = randomUUID();

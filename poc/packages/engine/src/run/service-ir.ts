@@ -638,14 +638,15 @@ export class IrRun {
         },
       }),
     };
+    const kind = i.kind ?? 'invoice';
     let phase: string | null = null;
     const enter = (p: string) => {
       if (p === phase) return;
-      if (phase) i.phase(phase, 'done');
+      const before = phase ?? (kind === 'cert' ? 'login' : null);
+      if (before) i.phase(before, 'done');
       phase = p;
       i.phase(p, 'now');
     };
-    const kind = i.kind ?? 'invoice';
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
     const commitSteps = primaryCommitSteps(ir.steps);
