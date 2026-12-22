@@ -2159,7 +2159,7 @@ async function deleteCp(id) {
     return toast(human(e));
   }
   if (state.cpSel === id) state.cpSel = null;
-  toast('지웠어요');
+  toast('지웠어요', 'done');
   render();
 }
 function cpAskModal() {

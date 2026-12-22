@@ -10,6 +10,25 @@ export class GestureClock {
   }
 }
 
+/** 다른 앱에서 돌아오며 누른 첫 클릭인가(ADR-094). 그 뒤에 새로 누르거나 글쇠를 치면 풀린다 */
+export class WakePress {
+  private wokeAt = Number.NEGATIVE_INFINITY;
+  on = false;
+
+  woke(now: number): void {
+    this.wokeAt = now;
+  }
+
+  press(now: number): void {
+    this.on = now - this.wokeAt < 500;
+    this.wokeAt = Number.NEGATIVE_INFINITY;
+  }
+
+  key(): void {
+    this.on = false;
+  }
+}
+
 export class RateWindow {
   private readonly max: number;
   private readonly windowMs: number;

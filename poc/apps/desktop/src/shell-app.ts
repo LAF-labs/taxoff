@@ -46,9 +46,9 @@ import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
 import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
-import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
+import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from './gesture.ts';
 import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
-import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
+import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, WAKE_PRESS_REFUSED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { bankStart, type BankChatDeps } from './bank-chat.ts';
 import { BANK_CONSENT_VERSION } from './bank-ipc.ts';
@@ -529,21 +529,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const gesture = new GestureClock();
   const typing = new GestureClock();
   const panelInput = new GestureClock();
-  let wokeAt = -Infinity;
-  let dropUp = false;
-  const onActive = () => (wokeAt = performance.now());
+  const wake = new WakePress();
+  const onActive = () => wake.woke(performance.now());
   app.on('did-become-active', onActive);
   win.once('closed', () => app.off('did-become-active', onActive));
-  wc.on('before-mouse-event', (e, m) => {
-    if (m.type === 'mouseDown' && performance.now() - wokeAt < 500) {
-      wokeAt = -Infinity;
-      dropUp = true;
-      return e.preventDefault();
-    }
-    if (m.type === 'mouseUp' && dropUp) {
-      dropUp = false;
-      return e.preventDefault();
-    }
+  wc.on('before-mouse-event', (_e, m) => {
+    if (m.type === 'mouseDown') wake.press(performance.now());
     panelInput.note(performance.now());
     if (m.type === 'mouseUp') {
       gesture.note(performance.now());
@@ -551,6 +542,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
   });
   wc.on('before-input-event', (_e, i) => {
+    if (i.type === 'keyDown') wake.key();
     if (i.type === 'keyDown' || i.type === 'keyUp') panelInput.note(performance.now());
     if (isGestureKey(i)) gesture.note(performance.now());
     if (isTypingKey(i)) typing.note(performance.now());
@@ -561,6 +553,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const needGesture = (ms: number) => {
     if (gesture.within(performance.now(), ms)) return;
     log.event('main.gesture_required', { kind: 'gesture' });
+    throw new Error('gesture_required');
+  };
+  const refuseWakePress = () => {
+    if (!wake.on) return;
+    log.event('main.gesture_required', { kind: 'wake' });
     throw new Error('gesture_required');
   };
   const needTyping = (ms: number) => {
@@ -896,6 +893,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.secret_ask_shown', { kind: r.kind });
   };
   const storeCertField = async (): Promise<{ remembered: boolean }> => {
+    refuseWakePress();
     try {
       await takeField('store');
     } catch (e) {
@@ -1137,6 +1135,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const f = field;
     if (!f || f.win.isDestroyed() || e.sender !== f.win.webContents) return;
     const d = (m ?? {}) as { t?: unknown; key?: unknown; ok?: unknown; error?: unknown };
+    if (d.t === 'typed' || d.t === 'key') wake.key();
     if (d.t === 'result') return f.waiting?.({ ok: d.ok === true, error: typeof d.error === 'string' ? d.error.slice(0, 40) : '' });
     if (d.t === 'typed') return send({ type: 'secretField', key: 'typed' });
     if (d.t !== 'key' || (d.key !== 'enter' && d.key !== 'escape')) return;
@@ -2924,7 +2923,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { notify };
     },
     'request.send': async (p) => {
-      sendByUser = gesture.within(performance.now(), 2_000);
+      sendByUser = !wake.on && gesture.within(performance.now(), 2_000);
       const vat = p.vat === 'separate' || p.vat === 'included' ? (p.vat as Vat) : null;
       if (!termsOk()) throw new Error('onboarding_terms');
       await needLogin();
@@ -3782,6 +3781,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const heldWhileLocked = new Map<string, Promise<unknown>>();
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
+    if (WAKE_PRESS_REFUSED.has(String(req?.method))) refuseWakePress();
     if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
     const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
     const key = JSON.stringify([req?.method, req?.params ?? null]);
