@@ -77,8 +77,7 @@ async function ocrImage({ bytes }) {
 }
 
 // 종이 계산서(ADR-073): 사진이나 PDF 첫 쪽을 여기서 풀어 긴 변 paperMaxSide 이하로 다시 그린다. 바깥(main, OS 글자 읽기)은 원본 파일을 열지 않는다
-async function paperCanvas({ bytes, format }) {
-  const max = IMAGE_LIMITS.paperMaxSide;
+async function paperCanvas({ bytes, format }, max = IMAGE_LIMITS.paperMaxSide) {
   const canvas = document.createElement('canvas');
   if (format === 'pdf') {
     const { worker, failed } = pdfWorker();
@@ -149,21 +148,18 @@ async function pngOf(canvas) {
   return { png: new Uint8Array(await png.arrayBuffer()) };
 }
 
-async function printPages(data) {
-  if (data.format !== 'pdf') return { pages: [await pngOf((await paperCanvas(data)).canvas)] };
-  const max = IMAGE_LIMITS.paperMaxSide;
+async function drawPdfPages(bytes, scaleOf, countOf) {
   const { worker, failed } = pdfWorker();
   pdfjs.GlobalWorkerOptions.workerPort = worker;
   let task = null;
   try {
-    task = pdfjs.getDocument(pdfParams(data.bytes));
+    task = pdfjs.getDocument(pdfParams(bytes));
     const doc = await Promise.race([task.promise, failed]);
-    if (doc.numPages > PRINT_MAX_PAGES) throw new JobError('too_many_pages');
     const pages = [];
-    for (let i = 1; i <= doc.numPages; i++) {
+    const count = countOf(doc.numPages);
+    for (let i = 1; i <= count; i++) {
       const page = await doc.getPage(i);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(PRINT_DPI / 72, max / Math.max(base.width, base.height)) });
+      const viewport = page.getViewport({ scale: scaleOf(page.getViewport({ scale: 1 })) });
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.floor(viewport.width));
       canvas.height = Math.max(1, Math.floor(viewport.height));
@@ -174,13 +170,39 @@ async function printPages(data) {
       page.cleanup();
       pages.push(await pngOf(canvas));
     }
-    return { pages };
+    return { pages, totalPages: doc.numPages };
   } catch (e) {
     throw pdfError(e);
   } finally {
     await task?.destroy().catch(() => {});
     worker.terminate();
   }
+}
+
+async function printPages(data) {
+  if (data.format !== 'pdf') return { pages: [await pngOf((await paperCanvas(data)).canvas)] };
+  const { pages } = await drawPdfPages(
+    data.bytes,
+    (base) => Math.min(PRINT_DPI / 72, IMAGE_LIMITS.paperMaxSide / Math.max(base.width, base.height)),
+    (total) => {
+      if (total > PRINT_MAX_PAGES) throw new JobError('too_many_pages');
+      return total;
+    },
+  );
+  return { pages };
+}
+
+const PREVIEW_WIDTH = 800;
+const PREVIEW_MAX_SIDE = 1600;
+const PREVIEW_MAX_PAGES = 10;
+
+async function previewPages(data) {
+  if (data.format !== 'pdf') return { pages: [await pngOf((await paperCanvas(data, PREVIEW_MAX_SIDE)).canvas)], totalPages: 1 };
+  return drawPdfPages(
+    data.bytes,
+    (base) => Math.min(PREVIEW_WIDTH / base.width, PREVIEW_MAX_SIDE / base.height),
+    (total) => Math.min(total, PREVIEW_MAX_PAGES),
+  );
 }
 
 async function paperWords(data) {
@@ -336,9 +358,9 @@ window.addEventListener('message', (ev) => {
   port.onmessage = async ({ data }) => {
     try {
       const kind = data?.kind;
-      port.postMessage(kind === 'printPages' ? await printPages(data) : kind === 'paperRaster' ? await paperRaster(data) : kind === 'pdf' ? await parsePdf(data) : kind === 'image' ? await ocrImageJob(data) : kind === 'sheet' ? await readSheetBytes(data.bytes) : kind === 'certInfo' ? readCertInfo(data.bytes) : kind === 'paperWords' ? await paperWords(data) : await ocrImage(data));
+      port.postMessage(kind === 'printPages' ? await printPages(data) : kind === 'previewPages' ? await previewPages(data) : kind === 'paperRaster' ? await paperRaster(data) : kind === 'pdf' ? await parsePdf(data) : kind === 'image' ? await ocrImageJob(data) : kind === 'sheet' ? await readSheetBytes(data.bytes) : kind === 'certInfo' ? readCertInfo(data.bytes) : kind === 'paperWords' ? await paperWords(data) : await ocrImage(data));
     } catch (e) {
-      const fallback = data?.kind === 'sheet' ? 'sheet_invalid' : data?.kind === 'pdf' ? 'parse_failed' : data?.kind === 'certInfo' ? 'cert_invalid' : data?.kind === 'paperRaster' || data?.kind === 'printPages' ? 'render_failed' : 'ocr_failed';
+      const fallback = data?.kind === 'sheet' ? 'sheet_invalid' : data?.kind === 'pdf' ? 'parse_failed' : data?.kind === 'certInfo' ? 'cert_invalid' : data?.kind === 'paperRaster' || data?.kind === 'printPages' || data?.kind === 'previewPages' ? 'render_failed' : 'ocr_failed';
       port.postMessage({ error: typeof e?.code === 'string' && KNOWN_ERRORS.has(e.code) ? e.code : fallback });
     }
   };

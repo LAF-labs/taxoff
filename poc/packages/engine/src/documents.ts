@@ -107,6 +107,7 @@ const fileExt = (p: string): string => {
   const e = path.extname(p).slice(1).toLowerCase();
   return FILE_EXT.test(e) ? e : 'pdf';
 };
+const fileStem = (base: string, ext: string) => [...(ext && base.toLowerCase().endsWith(`.${ext}`) ? base.slice(0, -(ext.length + 1)) : base)].filter((c) => c.charCodeAt(0) >= 0x20).join('').trim().slice(0, 100);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 const SUBJECT_REASONS = ['subject_mismatch', 'subject_unverified'];
@@ -141,7 +142,7 @@ const unread = (row: DocumentRow): boolean => {
   return row.docType === 'other' && !row.runId && !m.confirmedAt && (m.kind ?? 'unknown') === 'unknown';
 };
 
-function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: number | null, pdf: Pick<PdfText, 'pages' | 'totalPages' | 'hasTextLayer' | 'scanned'>, bizNo: string | null, today: string): { docType: StoredDocType; displayName: string; stored: StoredMeta } {
+function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: number | null, pdf: Pick<PdfText, 'pages' | 'totalPages' | 'hasTextLayer' | 'scanned'>, bizNo: string | null, today: string, fileName = ''): { docType: StoredDocType; displayName: string; stored: StoredMeta } {
   const docType: StoredDocType = meta.docType ?? 'other';
   const subject = meta.subjectBizNo.value;
   const subjectMismatch = !!subject && !!bizNo && subject !== bizNo;
@@ -156,7 +157,7 @@ function storedRead(meta: DocMetaExtract, used: TextSource, ocrConfidence: numbe
     subjectMismatch,
     confirmedAt: null,
   };
-  return { docType, displayName: meta.docType ? DISPLAY[docType] : (KIND_DISPLAY[meta.kind] ?? DISPLAY.other), stored };
+  return { docType, displayName: meta.docType ? DISPLAY[docType] : (KIND_DISPLAY[meta.kind] ?? (fileName || DISPLAY.other)), stored };
 }
 
 function extractChecked(text: string): DocMetaExtract {
@@ -187,7 +188,7 @@ export class DocumentService {
     return this.repo.list(BOX_DOC_TYPES).map((r) => this.view(r));
   }
 
-  import(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean } = {}): Promise<DocumentView | NeedsOcr> {
+  import(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean; name?: unknown } = {}): Promise<DocumentView | NeedsOcr> {
     const run = this.chain.then(() => this.importNow(bytes, extract, opts));
     this.chain = run.catch(() => {});
     return run;
@@ -243,9 +244,10 @@ export class DocumentService {
     }
   }
 
-  private async importNow(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean }): Promise<DocumentView | NeedsOcr> {
+  private async importNow(bytes: unknown, extract: unknown, opts: { ocr?: unknown; final?: boolean; name?: unknown }): Promise<DocumentView | NeedsOcr> {
     if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_PDF) throw new ValidationError('input_size');
     if (Buffer.from(bytes.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new ValidationError('not_pdf');
+    if (opts.name !== undefined && (typeof opts.name !== 'string' || opts.name.length > 255)) throw new ValidationError('bad_name');
     const pdf = checkPdfText(extract);
     const ocr = checkOcrText(opts.ocr);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -267,7 +269,7 @@ export class DocumentService {
         ocrConfidence = ocr.confidence;
       }
     }
-    const { docType, displayName, stored } = storedRead(meta, used, ocrConfidence, pdf, business.bizNo, today);
+    const { docType, displayName, stored } = storedRead(meta, used, ocrConfidence, pdf, business.bizNo, today, fileStem(path.basename((opts.name ?? '').normalize('NFC')), 'pdf'));
     if (existing) return this.reread(existing, bytes, { docType, displayName, stored, issuedOn: meta.issuedOn.value });
     const file = await this.writeFile(bytes, docType, meta.issuedOn.value ?? today);
     try {
@@ -298,7 +300,7 @@ export class DocumentService {
     const base = path.basename(name.normalize('NFC'));
     const ext = path.extname(base).slice(1).toLowerCase();
     if (!FILE_EXT.test(ext) || ext === 'pdf') throw new ValidationError('bad_name');
-    const stem = [...base.slice(0, -(ext.length + 1))].filter((c) => c.charCodeAt(0) >= 0x20).join('').trim().slice(0, 100);
+    const stem = fileStem(base, ext);
     const ocr = checkOcrText(ocrIn);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
