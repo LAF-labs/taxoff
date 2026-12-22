@@ -9,7 +9,7 @@ export const HUMAN_CATEGORIES = ['own_transfer', 'tax', 'card_payment', 'payroll
 export type HumanCategory = (typeof HUMAN_CATEGORIES)[number];
 
 const CARD_COMPANIES = ['삼성카드', '신한카드', '현대카드', '국민카드', 'KB카드', '롯데카드', '하나카드', '우리카드', '비씨카드', 'BC카드', '농협카드', 'NH카드', '씨티카드', '카카오뱅크카드', '토스카드'];
-const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코'];
+const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코', 'tosspayments', 'inicis', 'nicepay', 'kakaopay', 'naverpay', 'naverfinancial', 'hectofinancial', 'payletter', 'coupangpay', 'nhnpayco'];
 const TAX_WORDS = ['국세', '지방세', '국민연금', '건강보험', '고용보험', '산재보험', '근로복지공단', '국민건강보험', '위택스', '세무서', '부가세', '종합소득세', '원천세'];
 const INTEREST_WORDS = ['이자', '결산이자', '예금이자'];
 const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boolean);
