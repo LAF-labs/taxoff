@@ -550,6 +550,15 @@ export const saysTotal = (line: string, token: string): boolean => {
   return at >= 0 && TOTAL_BEFORE.test(line.slice(0, at)) && !/^ ?(?:짜리|씩)/u.test(line.slice(at + token.length));
 };
 
+const COUNT_RIGHT_BEFORE = new RegExp(`(?<![\\d.,A-Za-z가-힣])(?:\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}) ?(?:${COUNTER}|${MEASURE})(?:[을를]|에)?,? ?(?:(?:전부|모두|다) )?$`, 'iu');
+
+/** "의자 4개 20만원 끊어줘"처럼 센 수 바로 뒤에 금액 하나만 말하고 부탁으로 끝냈는가. 하나의 값이라는 말이 없으면 그 금액이 합계다 */
+export function countThenTotal(line: string, token: string): boolean {
+  const said = line.split(PICKED)[0]!;
+  const at = said.lastIndexOf(token);
+  return at >= 0 && said.match(/\[AMT_\d+\]/g)!.length === 1 && !saysUnitPrice(said) && COUNT_RIGHT_BEFORE.test(said.slice(0, at)) && orderOnly(said.slice(at + token.length));
+}
+
 /** 이 말이 하나의 값을 말했는가("kg당 5만원", "5만원씩", "하나에 5만원", "3만원 x 10") */
 export const saysUnitPrice = (line: string): boolean => UNIT_PRICE.test(line);
 
