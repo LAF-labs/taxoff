@@ -143,6 +143,7 @@ const FILES: Record<string, string> = {
   '/shell.js': 'text/javascript',
   '/shell-views.js': 'text/javascript',
   '/shell-lists.js': 'text/javascript',
+  '/mark.svg': 'image/svg+xml',
   '/issuer-hometax.svg': 'image/svg+xml',
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
