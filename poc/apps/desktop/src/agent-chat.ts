@@ -543,7 +543,7 @@ export class AgentChat {
   }
 
   private frame(s: Session): ScreenFrame {
-    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {

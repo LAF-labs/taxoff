@@ -169,15 +169,42 @@ function amountsIn(text: string, order: boolean): Array<{ token: string; after: 
   });
 }
 
+/** 열린 카드에 지금 적힌 금액(비었으면 null)과, 금액 토큰을 원으로 읽는 길 */
+export interface CardAmount {
+  now: number | null;
+  valueOf: (token: string) => number | null;
+}
+
+const CHANGES = /(\[AMT_\d+\])원?(?:어치)?(?:만|을|를|은|는)? ?(?:더 ?)?(?:(더하|더해|추가|포함|합치|합쳐|얹|보태|붙[이여]|넣|올[리려]|늘[리려])|빼|뺀|뺐|깎|깍|할인|에누리|네고|줄[이여]|내[리려]|낮[추춰]|덜)/gu;
+const VAT_NAMED = /부가세|세금(?!계산서)|vat/iu;
+
+/** 바꿀 만큼과 바꾼 뒤의 금액을 함께 말했는가("1만원 깎아서 4만원으로"). 바꾼 뒤의 금액이 카드 전체인지 물건 하나인지는 셈해 봐야 안다. */
+export const saysChange = (lines: readonly string[], token: string): boolean => changesBeside(spokenLine((lines.at(-1) ?? '').split(PICKED)[0]!), token).length > 0;
+const changesBeside = (line: string, token: string): RegExpExecArray[] => (line.includes(token) ? [...line.matchAll(CHANGES)].filter((m) => m[1] !== token) : []);
+
+/** 카드에 적힌 금액에 말한 만큼 더하거나 뺀 값이 새 금액과 같은가. 부가세를 말하면 어느 금액으로 셈하는지 모르므로 아니다. */
+function sumsUp(said: string, line: string, token: string, card: CardAmount): boolean {
+  if (card.now === null || VAT_NAMED.test(said)) return false;
+  let sum = card.now;
+  for (const m of changesBeside(line, token)) {
+    const by = card.valueOf(m[1]!);
+    if (by === null) return false;
+    sum += m[2] ? by : -by;
+  }
+  return sum === card.valueOf(token);
+}
+
 /**
  * 열린 새 계산서 카드의 금액을 이 금액으로 바꿔도 되는가. 지금 한 말이 새 금액을 분명히 말할 때만이고, 나머지는 얼마인지 묻는다.
+ * 바꿀 만큼도 함께 말했으면("10만원 더해서 310만원으로") 셈이 카드 금액과 맞을 때만이다.
  * asked는 앱이 막 금액을 물었다는 뜻이다. 그때는 줄이거나 늘릴 만큼만 아니면 앞뒤에 품목 이름이 와도 그 금액이다.
  */
-export function isDraftAmount(lines: readonly string[], token: string, asked: boolean): boolean {
+export function isDraftAmount(lines: readonly string[], token: string, asked: boolean, card: CardAmount): boolean {
   if (amountRole(lines, [token]).diff) return false;
   const line = spokenLine((lines.at(-1) ?? '').split(PICKED)[0]!);
   const at = line.lastIndexOf(token);
   if (at < 0) return true;
+  if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked) return !PART_BEFORE.test(before);
   const field = /,? ?(?:품목|비고|메일|이메일|날짜|작성일|수량)/u.exec(after);
@@ -191,10 +218,10 @@ export function summedItem(line: string): string | null {
 }
 
 /** 열린 카드 하나를 두고 새 금액이 아닌 금액을 말했는가("배송비 10만원 넣어줘"). 모델이 금액을 빼고 품목만 넘겨도 카드를 고치지 않고 얼마인지 묻는다. */
-export function leavesOutAmount(lines: readonly string[], asked: boolean): boolean {
+export function leavesOutAmount(lines: readonly string[], asked: boolean, card: CardAmount): boolean {
   const line = (lines.at(-1) ?? '').split(PICKED)[0]!;
   const token = line.match(/\[AMT_\d+\]/g)?.at(-1);
-  return token !== undefined && !OTHER_FIELD.test(line) && !asksNew(line) && !isDraftAmount(lines, token, asked);
+  return token !== undefined && !OTHER_FIELD.test(line) && !asksNew(line) && !isDraftAmount(lines, token, asked, card);
 }
 
 const spokenLine = (line: string): string => plain(line).replace(/(?:부가세|세금|vat)[는를은]? ?(?:포함|별도|빼고)(?:해서|한|된)?(?=(?:으로|로)?(?: |$))/giu, ' ').replace(/ +/g, ' ').trim();
