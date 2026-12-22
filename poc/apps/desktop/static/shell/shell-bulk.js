@@ -11,7 +11,7 @@ const DOC_MAX = 15 * 1024 * 1024;
 /** 카드에 건마다 한 줄을 보이는 상한(결정 3). 넘으면 요약 카드 */
 const CARD_ROWS = 10;
 const READ_ERR = {
-  header_not_found: '표에서 거래처와 금액 칸을 찾지 못했어요. 첫 줄에 거래처, 공급가액 같은 칸 이름이 있는지 봐 주세요. 앱 양식에 옮겨 적어도 돼요.',
+  header_not_found: '거래처와 금액 칸을 못 찾았어요. 첫 줄에 거래처, 공급가액 같은 칸 이름을 적어 주세요.',
   no_rows: '표에 발급할 줄이 없어요.',
   not_sheet: '엑셀이나 CSV 파일만 읽을 수 있어요.',
   too_big: '10MB보다 큰 파일은 읽지 못해요.',
@@ -156,10 +156,24 @@ export function createBulk(ctx) {
   async function saveTemplate() {
     try {
       const r = await ctx.call('bulk.template', {});
-      ctx.toast(`내려받기 폴더에 ${r.name}을 저장했어요`);
+      ctx.toast(`내려받기 폴더에 ${r.name}을 저장했어요`, 'done');
     } catch {
       ctx.toast('양식을 저장하지 못했어요');
     }
+  }
+  async function again() {
+    const r = await ctx.call('board.againAll', {});
+    for (const [id, b] of st.batches) {
+      if (!b.again || b.started || b.starting) continue;
+      withdraw(b);
+      b.cardEl.remove();
+      st.batches.delete(id);
+    }
+    if (!r.rows.length) return null;
+    showRows(r);
+    const batch = [...st.batches.values()].at(-1);
+    batch.again = true;
+    return batch;
   }
   const templateBtn = () => h('div', { class: 'sx-actions' }, btn('양식 받기', () => void saveTemplate(), '', { 'data-act': 'bulk-template' }));
 
@@ -328,24 +342,32 @@ export function createBulk(ctx) {
     b.starting = true;
     let r;
     try {
-      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)) });
+      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
     } catch (e) {
       withdraw(b);
-      ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+      if (ctx.errText(e) === 'bulk.again_changed') {
+        b.starting = false;
+        const next = await again();
+        if (next) askApproval(next);
+        return ctx.toast(next ? '값이 바뀌어 승인 카드를 다시 띄웠어요' : '발급할 건이 없어요');
+      }
+      ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '아무것도 발급되지 않았어요. 묶음 카드에서 다시 발급해 주세요.');
       return;
     } finally {
       b.starting = false;
     }
     if (r?.kind === 'status') {
+      const sent = b.rows.filter((x) => x.on);
       const n = applyStatus(b, r.status, ctx.cps());
+      const out = [...new Map(sent.filter((x) => !x.on).map((x) => [x.bizNo, x.name])).values()];
       withdraw(b);
       paintCard(b);
-      ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, '방금 국세청에 다시 물어보니 폐업했거나 없는 번호가 있어 빼 두었어요. 묶음 카드에서 다시 발급해 주세요.')));
+      ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, `폐업했거나 없는 번호라 뺐어요: ${out[0]}${out.length > 1 ? ` 외 ${out.length - 1}곳` : ''}.${summary(b).ready ? ' 나머지를 다시 발급해 주세요.' : ''}`)));
       return;
     }
     if (r?.kind !== 'started') {
       withdraw(b);
-      return ctx.toast('발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
+      return ctx.toast('아무것도 발급되지 않았어요. 묶음 카드에서 다시 발급해 주세요.');
     }
     // 10건까지(건별 길)는 main이 만든 묶음 카드(차례로 발급)가 진행을 보이고, 홈택스가 읽은 값의 승인은 앱 승인 카드가 받는다.
     b.started = r;
@@ -522,6 +544,7 @@ export function createBulk(ctx) {
   }
 
   return {
+    again,
     onPaste,
     wireDrop,
     pending,

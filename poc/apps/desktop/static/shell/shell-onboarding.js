@@ -333,7 +333,7 @@ const SCREEN = {
           if (noCert) noCert.hidden = true;
           sec.append(
             securityBox(st, act.security, () => {
-              act.toast('보안 프로그램이 준비됐어요');
+              act.toast('보안 프로그램이 준비됐어요', 'done');
               if (noCert) noCert.hidden = false;
             }),
           );

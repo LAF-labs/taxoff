@@ -10,7 +10,7 @@ const ERR = {
   'pair.handshake': '폰과 이어지지 않았어요. 새 QR로 다시 해 주세요.',
   'policy.rate_limited': '연결 시도가 많았어요. 잠시 뒤에 다시 해 주세요.',
   'relay.room_used': '이 QR은 이미 쓰였어요. 새 QR로 다시 해 주세요.',
-  'account.device_limit': '이 계정에는 폰을 3대까지 연결할 수 있어요. 설정 > 기기에서 안 쓰는 폰을 끊은 뒤 다시 해 주세요.',
+  'account.device_limit': '폰은 3대까지예요. 설정 > 기기에서 안 쓰는 폰을 끊어 주세요.',
   account_required: '먼저 로그인해 주세요.',
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요.',
   gesture_required: GESTURE_TEXT,
