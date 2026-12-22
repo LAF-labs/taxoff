@@ -2,6 +2,7 @@
 // [승인하고 발급]은 main bulk.issue로 홈택스 발급을 시작한다. 홈택스가 읽은 값의 승인은 언제나 앱 승인 카드(별도 창)에서 한 번 더 받는다.
 import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, setOn, summary, totalOf } from './bulk-model.js';
 import { btn, GESTURE_TEXT, h, icon, num, replyOptions, titleWithIcon } from './shell-views.js';
+import { findIn } from './shell-lists.js';
 import { actions, listModal } from './shell-ui.js';
 
 const SHEET_EXT = /\.(xlsx|xls|csv|htm|html)$/i;
@@ -396,7 +397,7 @@ export function createBulk(ctx) {
     find.addEventListener('input', () => ((m.q = find.value.trim()), onChange()));
     return { el: h('div', { class: 'bk-tools' }, seg, h('label', { class: 'bk-find' }, icon('search'), find)), paintSeg };
   }
-  const match = (m, r) => !m.q || r.name.toLowerCase().includes(m.q.toLowerCase());
+  const find = (m, rows) => findIn(rows, m.q ?? '', (r) => [r.name]);
 
   // 목록 모달(결정 4): 모든 칸이 언제나 테두리 없는 입력 칸
   function editModal(m) {
@@ -423,7 +424,7 @@ export function createBulk(ctx) {
     };
     const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(flagged)}`]], () => paintBody());
     const paintBody = () => {
-      const list = b.rows.filter((r) => (m.filter !== 'check' || r.flagged) && match(m, r));
+      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || r.flagged));
       body.replaceChildren(...(list.length ? list.map((r) => editRowEl(b, r, paintTop)) : [h('p', { class: 'bk-empty' }, m.q ? '찾는 거래처가 없어요' : '확인할 건이 없어요')]));
     };
     paintTop();
@@ -502,7 +503,7 @@ export function createBulk(ctx) {
     const t = tools(m, () => [['on', `발급할 ${num(s.ready)}`], ['off', `뺀 ${num(s.excluded)}`]], () => paintBody());
     const sorted = [...b.rows].sort((x, y) => (totalOf(y) ?? 0) - (totalOf(x) ?? 0));
     const paintBody = () => {
-      const list = sorted.filter((r) => (m.filter === 'on' ? r.on : !r.on) && match(m, r));
+      const list = find(m, sorted.filter((r) => (m.filter === 'on' ? r.on : !r.on)));
       body.replaceChildren(
         ...(list.length
           ? list.map((r) =>

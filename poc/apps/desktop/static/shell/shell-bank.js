@@ -3,7 +3,7 @@
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
 import { atText, bigWon, btn, clockText, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
-import { findBox } from './shell-lists.js';
+import { findBox, findIn } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
 const won = bigWon;
@@ -543,7 +543,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     rerender();
   }
-  const findIn = (xs, q) => (q ? xs.filter((x) => x.name.toLowerCase().includes(q) || x.txns.some((t) => (t.payer ?? '').toLowerCase().includes(q))) : xs);
+  const findItems = (xs, q) => findIn(xs, q, (x) => [x.name, ...x.txns.map((t) => t.payer)]);
   const find = () => findBox({ value: s.q, placeholder: '거래처 찾기', label: '거래처 찾기', field: 'bank-find', onInput: (v) => ((s.q = v), rerender()) });
 
   // ---- 목록 보기: 숫자 셋 → 왼쪽 거래처, 오른쪽 고른 거래처(또는 고른 건) ----
@@ -560,8 +560,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const all = groups(sd.unpaid.filter((v) => v.status !== 'arrived' && !splitIds.has(v.id))).sort((a, b) => rank(a) - rank(b));
     const late = all.filter((g) => g.items.some((v) => v.overdue));
     const base = s.filter === 'overdue' ? late : all;
-    const list = q ? base.filter((g) => g.name.toLowerCase().includes(q)) : base;
-    const arr = s.filter === 'open' ? findIn(arrivals, q) : [];
+    const list = findIn(base, q, (g) => [g.name]);
+    const arr = s.filter === 'open' ? findItems(arrivals, q) : [];
     const hiddenGroups = groups(sd.hidden);
     const pick = (f) => () => ((s.filter = f), (s.cp = null), (s.sel = null), (s.mkey = null), (s.detail = null), (s.form = null), rerender());
     const chip = (f, label, n, tab, then = null) =>
@@ -584,7 +584,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     let bulk = null;
     let top = find();
     if (s.filter === 'review') {
-      const shown = findIn(items, q);
+      const shown = findItems(items, q);
       const on = shown.find((x) => x.key === s.mkey) ?? shown[0] ?? null;
       const st = stateOf(shown);
       if (st) top = h('div', { class: 'bank-all' }, chkBox(st, '모두 고르기', () => setOn(shown, st !== 'on')), h('span', { class: 'bank-all-t' }, '전체 선택'), find());
@@ -599,7 +599,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       right = on ? matchPane(on) : null;
       bulk = bulkBar(shown);
     } else if (s.filter === 'hidden') {
-      const shown = q ? hiddenGroups.filter((g) => g.name.toLowerCase().includes(q)) : hiddenGroups;
+      const shown = findIn(hiddenGroups, q, (g) => [g.name]);
       const on = s.cp ?? shown[0]?.key ?? null;
       rows = shown.length
         ? h(

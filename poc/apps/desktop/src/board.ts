@@ -120,7 +120,10 @@ export function buildBoard(input: BoardInput): Board {
   const drafting: BoardItem[] = [];
 
   const busy = new Set(input.runs.filter((x) => ACTIVE_RUN.has(x.status)).map((x) => x.who));
+  const { day } = parse(input.today);
+  const monthEnd = daysBetween(`${month}-01`, `${addMonths(month, 1)}-01`) === day;
   for (const x of lastMonthIssued(input.issued, month)) {
+    if (parse(x.date).day > day && !monthEnd) continue;
     (busy.has(x.who) ? drafting : items).push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail: `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`, tone: null, target: { to: 'again', counterpartyId: x.cpId, draft: againDraft(x) } });
   }
 

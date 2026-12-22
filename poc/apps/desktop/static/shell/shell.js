@@ -14,7 +14,7 @@ import { createBulk } from './shell-bulk.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
-import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
+import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
 import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
@@ -2201,7 +2201,7 @@ function docsView() {
   const q = state.docQ.trim().toLowerCase();
   const all = docEntries();
   const count = (k) => (k === 'all' ? all.length : all.filter((e) => e.kind === k).length);
-  const list = all.filter((e) => (tab === 'all' || e.kind === tab) && (!q || [e.name, e.issuer, e.issued?.approvalNo].some((s) => s && s.toLowerCase().includes(q))));
+  const list = findIn(all.filter((e) => tab === 'all' || e.kind === tab), q, (e) => [e.name, e.issuer, e.issued?.approvalNo]);
   const sort = state.docSort;
   const byOn = (a, b) => (b.on ?? '').localeCompare(a.on ?? '');
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
@@ -2274,7 +2274,7 @@ function cpsView() {
   const chip = state.cpChip;
   const sort = state.cpSort;
   const CHIP_TEST = { all: () => true, month: (c) => !!c.lastIssuedOn?.startsWith(month), late, closed };
-  const list = state.cps.filter((c) => cpMatches(c, q) && CHIP_TEST[chip](c));
+  const list = findCps(state.cps, q).filter(CHIP_TEST[chip]);
   if (sort === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   else if (sort === 'added') list.sort((a, b) => b.addedSeq - a.addedSeq);
   else if (sort === 'big') list.sort((a, b) => yearTotal(b) - yearTotal(a) || a.name.localeCompare(b.name, 'ko'));

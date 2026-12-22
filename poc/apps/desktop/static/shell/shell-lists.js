@@ -7,11 +7,24 @@ export const firstSound = (s) => {
   return c >= 0 && c < 11172 ? CHO[Math.floor(c / 588)] : (s[0] ?? '').toUpperCase();
 };
 
-export function cpMatches(c, q) {
+const VOWEL_KEYS = { ᅪ: 'ᅩᅡ', ᅫ: 'ᅩᅢ', ᅬ: 'ᅩᅵ', ᅯ: 'ᅮᅥ', ᅰ: 'ᅮᅦ', ᅱ: 'ᅮᅵ', ᅴ: 'ᅳᅵ' };
+const FINAL_KEYS = 'ㄱ ㄲ ㄱㅅ ㄴ ㄴㅈ ㄴㅎ ㄷ ㄹ ㄹㄱ ㄹㅁ ㄹㅂ ㄹㅅ ㄹㅌ ㄹㅍ ㄹㅎ ㅁ ㅂ ㅂㅅ ㅅ ㅆ ㅇ ㅈ ㅊ ㅋ ㅌ ㅍ ㅎ'.split(' ').map((k) => k.normalize('NFKD'));
+/** 두벌식으로 친 순서. 조합 중인 끝 글자('온겨', '온겲')도 이어질 이름('온결', '온결미디어')의 앞부분이 된다 */
+const typedKeys = (s) => s.normalize('NFKD').replace(/[\u1161-\u1175\u11a8-\u11c2]/g, (c) => (c < '\u11a8' ? (VOWEL_KEYS[c] ?? c) : FINAL_KEYS[c.charCodeAt(0) - 0x11a8]));
+
+export function findIn(list, q, words) {
   const t = q.trim().toLowerCase();
-  if (!t) return true;
-  const d = digits(t);
-  return c.name.toLowerCase().includes(t) || c.rep.toLowerCase().includes(t) || (d.length >= 3 && (digits(c.bizNo).includes(d) || digits(c.phone).includes(d)));
+  if (!t) return list;
+  const hits = (key) => list.filter((x) => words(x).some((w) => w && key(w.toLowerCase()).includes(key(t))));
+  const same = hits((w) => w);
+  return same.length ? same : hits(typedKeys);
+}
+
+export function findCps(cps, q) {
+  const d = digits(q);
+  const byNumber = d.length >= 3 ? cps.filter((c) => digits(c.bizNo).includes(d) || digits(c.phone).includes(d)) : [];
+  const byName = new Set([...findIn(cps, q, (c) => [c.name, c.rep]), ...byNumber]);
+  return cps.filter((c) => byName.has(c));
 }
 
 const CP_STATE = { '01': ['계속사업자', ''], '02': ['휴업', 'is-attention'], '03': ['폐업', 'is-attention'] };
