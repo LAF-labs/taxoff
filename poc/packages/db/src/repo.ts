@@ -75,7 +75,7 @@ export interface Counterparty {
   remark: string | null;
   /** 장부에 넣은 차례(SQLite rowid). 클수록 나중에 넣었다. */
   addedSeq: number;
-  /** 사장님이 삭제한 때(ADR-102). 목록과 찾기에서는 숨고, 지난 계산서와 받을 돈은 이 줄에서 이름을 읽는다. */
+  /** 사장님이 삭제한 때(ADR-103). 목록과 찾기에서는 숨고, 지난 계산서와 받을 돈은 이 줄에서 이름을 읽는다. */
   deletedAt: string | null;
 }
 
@@ -378,7 +378,7 @@ export class CounterpartyRepo {
     return (this.db.prepare('SELECT biz_no FROM profiles WHERE biz_no IS NOT NULL').pluck().all() as string[]).some((b) => normalizeBizNo(b) === want);
   }
 
-  /** 삭제한 번호를 다시 넣으면 같은 거래처를 새 값으로 되살려 지난 계산서와 받을 돈이 이어진다(ADR-102) */
+  /** 삭제한 번호를 다시 넣으면 같은 거래처를 새 값으로 되살려 지난 계산서와 받을 돈이 이어진다(ADR-103) */
   create(input: CounterpartyInput): Counterparty {
     const bizNo = normalizeBizNo(input.bizNo);
     if (!isValidBizNo(bizNo)) throw new ValidationError('invalid_biz_no');
@@ -473,7 +473,7 @@ export class CounterpartyRepo {
     for (const b of bizNos) put.run(normalizeBizNo(b));
   }
 
-  /** 목록에서 숨긴다(ADR-102). 저장한 계좌, 입금자 이름, 품목, 비고, 전화번호는 실제로 지우고, 지난 기록이 쓰는 이름, 번호, 결제 조건은 둔다 */
+  /** 목록에서 숨긴다(ADR-103). 저장한 계좌, 입금자 이름, 품목, 비고, 전화번호는 실제로 지우고, 지난 기록이 쓰는 이름, 번호, 결제 조건은 둔다 */
   delete(id: string): boolean {
     return this.db.transaction(() => {
       if (this.db.prepare('UPDATE counterparties SET deleted_at = ?, saved_items_json = NULL, remark = NULL, phone = NULL WHERE id = ? AND deleted_at IS NULL').run(now(), id).changes === 0) return false;

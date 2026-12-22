@@ -97,7 +97,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     logger.event(won < SMS.lowBalanceWon ? 'account.solapi.balance_low' : 'account.solapi.balance_ok');
   };
   const sweep = async () => void (await Promise.all([svc.sweep(), limits.limiter.sweep(), keepSolapiKey()]));
-  return { db, svc, router, sweep, logger };
+  return { db, svc, router, sweep, logger, limits, smsBalance: sms ? () => sms.balance() : null };
 }
 
 export async function startAccount(env: NodeJS.ProcessEnv = process.env, deps: AccountBuildDeps = {}) {

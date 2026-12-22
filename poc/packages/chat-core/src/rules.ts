@@ -181,7 +181,7 @@ export interface ChatRecord {
   names: string[];
   emails: string[];
   bizNos: string[];
-  /** 사장님이 삭제한 거래처(ADR-102): 이름은 가리지만 말 속의 거래처로 찾지는 않는다 */
+  /** 사장님이 삭제한 거래처(ADR-103): 이름은 가리지만 말 속의 거래처로 찾지는 않는다 */
   deleted?: boolean;
 }
 
