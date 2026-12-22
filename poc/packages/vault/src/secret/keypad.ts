@@ -78,6 +78,17 @@ export const KEYPAD_KEYS_FN = `function () {
   return [...root.querySelectorAll('[aria-label]')].filter(visible).map((e) => { const r = e.getBoundingClientRect(); return { label: String(e.getAttribute('aria-label')).trim(), x: dx + r.left + r.width / 2, y: dy + r.top + r.height / 2 }; });
 }`;
 
+/** 칸(this)에 딸린 키패드가 떠 있는가. 단추를 읽었는지와 무관하다: 떠 있는 키패드 위에서 칸을 다시 누르지 않으려고 본다 */
+export const KEYPAD_SHOWN_FN = `function () {
+  const doc = this.ownerDocument;
+  return [this.id, this.name].filter(Boolean).flatMap((n) => ['Tk_' + n + '_layoutSingle', 'Tk_' + n + '_layout', n + '_layout', 'nppfs-keypad-' + n]).some((id) => {
+    const e = doc.getElementById(id);
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+  });
+}`;
+
 const LAYER = /^(?:(?:왼쪽|오른쪽) )?(?:쉬프트|shift)$|^(?:특수문자|소문자|대문자|기호|영문)$/i;
 const DONE = [/^(?:확인|입력완료|완료)$/, /키보드 닫기/];
 const CASED = /^(?:소문자|대문자) (\S)$/;

@@ -3,6 +3,7 @@ import { app, session, WebContentsView, type App, type BaseWindow, type Rectangl
 import type { EventLog } from '@sax/platform';
 import { CHROME_APP_START_URL } from '@sax/vault';
 import { assertWebPrefs, NAV_EXEMPT_SESSIONS } from './harden.ts';
+import { InjectedMouse } from './injected-mouse.ts';
 
 export const EMBEDDED_PARTITION = 'persist:sax-hometax';
 
@@ -71,6 +72,7 @@ export class EmbeddedBrowser {
   private slot: Rectangle | null = null;
   private placed: Rectangle = HIDDEN_BOUNDS;
   private blocked = false;
+  private readonly injected = new InjectedMouse();
   private connected = false;
 
   constructor(o: EmbeddedBrowserOptions) {
@@ -144,7 +146,8 @@ export class EmbeddedBrowser {
     if (msg.sessionId) {
       const t = this.bySession.get(msg.sessionId);
       if (!t || t.gone) return done(Promise.reject(new Error(`No session with given id`)));
-      return done(this.watch(t, msg.method, this.session(t, msg.sessionId, msg.method, msg.params ?? {}) ?? (t.wc.debugger.sendCommand(msg.method, msg.params ?? {}, msg.sessionId) as Promise<Json>)));
+      const answered = msg.method === 'Input.dispatchMouseEvent' ? this.injected.sent(msg.params ?? {}) : null;
+      return done(this.watch(t, msg.method, this.session(t, msg.sessionId, msg.method, msg.params ?? {}) ?? (t.wc.debugger.sendCommand(msg.method, msg.params ?? {}, msg.sessionId) as Promise<Json>)).finally(() => answered?.()));
     }
     done(this.root(msg.method, msg.params ?? {}));
   }
@@ -396,8 +399,8 @@ export class EmbeddedBrowser {
     wc.on('before-input-event', (e) => {
       if (this.blocked) e.preventDefault();
     });
-    wc.on('before-mouse-event', (e) => {
-      if (this.blocked) e.preventDefault();
+    wc.on('before-mouse-event', (e, m) => {
+      if (this.blocked && !this.injected.has(m, wc.getZoomFactor())) e.preventDefault();
     });
     wc.setWindowOpenHandler(({ url }) => {
       if (!/^(https?:|about:blank)/i.test(url)) return { action: 'deny' };
