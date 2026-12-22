@@ -87,6 +87,7 @@ export interface Doc {
   deleted?: boolean;
   /** 보관한 원본의 확장자(pdf, jpg, hwp …). */
   ext?: string;
+  addedOn?: string;
   purpose?: string;
   runId?: string;
   code?: CertCode;
