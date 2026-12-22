@@ -237,6 +237,7 @@ export interface RefreshJob {
   state: 'requested' | 'waiting' | 'running' | 'done' | 'failed';
   done?: number;
   jobs?: number;
+  signedIn?: true;
   range: { from: string; to: string };
   startedAt: string;
   finishedAt: string | null;
@@ -605,7 +606,7 @@ export class BankService {
 
   private jobView(j: (RefreshJob & { abort: AbortController }) | undefined): RefreshJob | null {
     if (!j) return null;
-    return { id: j.id, accountId: j.accountId, state: j.state, done: j.done, jobs: j.jobs, range: { ...j.range }, startedAt: j.startedAt, finishedAt: j.finishedAt, code: j.code, retryAt: j.retryAt ?? null, result: j.result };
+    return { id: j.id, accountId: j.accountId, state: j.state, done: j.done, jobs: j.jobs, signedIn: j.signedIn, range: { ...j.range }, startedAt: j.startedAt, finishedAt: j.finishedAt, code: j.code, retryAt: j.retryAt ?? null, result: j.result };
   }
 
   private refreshStatus(p: Params): RefreshJob | null {
@@ -673,6 +674,7 @@ export class BankService {
           job.state = pr.state;
           if ('done' in pr && pr.done !== undefined) job.done = pr.done;
           if (pr.jobs !== undefined) job.jobs = pr.jobs;
+          if ('signedIn' in pr && pr.signedIn) job.signedIn = true;
         }
       };
       visited = true;
