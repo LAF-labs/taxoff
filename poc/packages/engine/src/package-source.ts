@@ -85,7 +85,7 @@ function weakerThanSigned(local: PackageFiles, signed: PackageFiles): string | n
  * 개발판 전용(서명 안 한 앱이 SAX_DEV_PACKAGES로 폴더를 줄 때만): 그 폴더에 있는 패키지를 예행과 같은 검사(서명 설치본보다 약하지 않은지)로 읽어
  * 보통 실행에 쓴다. 고친 패키지를 게시 없이 실화면 전 과정으로 확인하려는 것. 폴더에 없는 패키지는 서명 설치본을 쓴다.
  */
-export function devIrSource(registry: { loadInstalled(id: string): InstalledPackage }, o: InstalledIrSourceOptions & { dir: string }): () => IrSourceResult {
+export function devIrSource(registry: { loadInstalled(id: string): InstalledPackage }, o: InstalledIrSourceOptions & { dir: string; unsignedBaseline?: string }): () => IrSourceResult {
   const local = rehearsalIrSource(registry, o);
   const installed = installedIrSource(registry, o);
   return () => {
@@ -119,7 +119,7 @@ export function rehearsalIrSource(
       if (weaker) return { ok: false, code: `rehearsal.weaker_than_signed.${weaker}` };
       lookups = base.lookups;
     } else {
-      const anchor = o.unsignedBaseline ? registry.loadInstalled(o.unsignedBaseline) : null;
+      const anchor = o.unsignedBaseline && base.code === 'package.not_loaded' ? registry.loadInstalled(o.unsignedBaseline) : null;
       if (!anchor?.ok) return { ok: false, code: 'rehearsal.no_signed_baseline' };
       if (!files.manifest?.domains || !files.selectors?.entries) return { ok: false, code: 'rehearsal.weaker_than_signed.shape' };
       if (files.manifest.portal !== anchor.pkg.files.manifest.portal) return { ok: false, code: 'rehearsal.weaker_than_signed.id_or_portal' };
@@ -142,7 +142,7 @@ export function rehearsalIrSource(
     if (!r.ok) return { ok: false, code: r.code };
     return {
       ok: true,
-      ir: { pkg: r.pkg, lookupPackages: lookups, local: { digest: r.pkg.manifestDigest }, ...(o.judge ? { judge: o.judge } : {}), ...(o.pdf ? { pdf: o.pdf } : {}), ...(o.bulk ? { bulk: o.bulk } : {}), ...(o.report ? { report: o.report } : {}), ...(o.runToken ? { runToken: o.runToken } : {}), ...(o.runTokenFor ? { runTokenFor: o.runTokenFor } : {}), ...(o.secret ? { secret: o.secret } : {}), ...(o.locate ? { locate: o.locate } : {}) },
+      ir: { pkg: r.pkg, lookupPackages: lookups, local: { digest: r.pkg.manifestDigest }, ...(o.judge ? { judge: o.judge } : {}), ...(o.pdf ? { pdf: o.pdf } : {}), ...(o.bulk ? { bulk: o.bulk } : {}), ...(o.report ? { report: o.report } : {}), ...(o.runToken ? { runToken: o.runToken } : {}), ...(o.runTokenFor ? { runTokenFor: o.runTokenFor } : {}), ...(o.secret ? { secret: o.secret } : {}), ...(o.locate ? { locate: o.locate } : {}), ...(o.simpleAuth ? { simpleAuth: o.simpleAuth } : {}) },
     };
   };
 }

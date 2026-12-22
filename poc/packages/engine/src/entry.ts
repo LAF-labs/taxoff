@@ -24,7 +24,7 @@ import { REGISTRY_COMMANDS, REGISTRY_READ_QUERIES } from './protocol.ts';
 import { REGISTRY_TRUST_PIN } from './registry-pin.ts';
 import { rateTableSink } from './registry-sinks.ts';
 import { runPermit } from './core/permit.ts';
-import { egressRegistryFetch, GOV24_CERT_IDS, PRODUCT_CERT_IDS, PRODUCT_PACKAGE_IDS, PRODUCT_PACKAGES, RegistrySync, settingsRegistryStore } from './registry-sync.ts';
+import { egressRegistryFetch, GOV24_CERT_IDS, GOV24_SIGNED_BASELINE, PRODUCT_CERT_IDS, PRODUCT_PACKAGE_IDS, PRODUCT_PACKAGES, RegistrySync, settingsRegistryStore } from './registry-sync.ts';
 import { devIrSource, installedIrSource, REHEARSAL_PACKAGES_DIR, rehearsalIrSource, type InstalledIrSourceOptions } from './package-source.ts';
 import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
@@ -223,7 +223,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   }));
   bankWebRegisterPorts = { ...bankWebPorts, lease: () => leaseBankRun({ unattended: false }), log: (name, d) => log.event(name, d) };
   const devPackages = typeof msg.devPackages === 'string' && msg.devPackages ? msg.devPackages : null;
-  const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages }) : installedIrSource(registry!, o));
+  const irSource = (o: InstalledIrSourceOptions): ReturnType<typeof installedIrSource> => (devPackages ? devIrSource(registry!, { ...o, dir: devPackages, unsignedBaseline: o.portal.kind === 'gov24' ? GOV24_SIGNED_BASELINE : PRODUCT_PACKAGES.h01 }) : installedIrSource(registry!, o));
   const portal = msg.portal.kind === 'fixture' ? fixturePortal(msg.portal.origin) : HOMETAX_PORTAL;
   if (gatePort) {
     const gate: PortLike = wrapPort(gatePort, 'electron');

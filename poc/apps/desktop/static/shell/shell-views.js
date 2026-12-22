@@ -1103,8 +1103,16 @@ const navIcon = (name, label, onclick = null) => h('button', { type: 'button', c
 const sizeIcon = (big, act) => h('button', { type: 'button', class: 'bp-icon', 'data-act': 'browser-size', 'aria-pressed': String(big), title: big ? '브라우저 작게' : '브라우저 크게', 'aria-label': big ? '브라우저 작게' : '브라우저 크게', onclick: () => act.browserSize(!big) }, icon(big ? 'shrink' : 'expand'));
 const resizeEdge = (act) => (act.browserDrag ? h('div', { class: 'bp-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '브라우저 폭 조절', title: '끌어서 폭 조절', onpointerdown: act.browserDrag }) : null);
 export const webTabTitle = (t) => t.title || parseUrl(t.url ?? '').host || '새 탭';
+const browserTab = ({ current, url, onSelect, onClose }, ...label) =>
+  h(
+    'div',
+    { class: 'bp-tab', 'aria-current': current ? 'page' : null },
+    h('button', { type: 'button', class: 'bp-tab-go', title: url || null, onclick: onSelect }, ...label),
+    h('button', { type: 'button', class: 'bp-tab-x', 'aria-label': '탭 닫기', title: '탭 닫기', onclick: onClose }, icon('close')),
+  );
+let stripView = { current: '', left: 0 };
 export function browserTabs(b, act) {
-  const closable = b.web.tabs.length > 1 || !!b.web.tabs[0]?.url;
+  const current = b.on === 'run' ? b.run?.id : b.web.active;
   const strip = h(
     'div',
     {
@@ -1116,16 +1124,13 @@ export function browserTabs(b, act) {
       },
     },
     b.run
-      ? h('button', { type: 'button', class: 'bp-tab', 'aria-current': b.on === 'run' ? 'page' : null, title: b.run.url || null, onclick: () => act.open(b.run.id) }, b.on === 'run' ? null : h('i', { class: 'bp-tab-dot', 'aria-label': '작업 중' }), h('span', { id: 'browser-tab-title' }, b.run.title))
+      ? browserTab(
+          { current: b.on === 'run', url: b.run.url, onSelect: () => act.open(b.run.id), onClose: () => act.runTabClose(b.run.id) },
+          b.on === 'run' ? null : h('i', { class: 'bp-tab-dot', 'aria-label': '작업 중' }),
+          h('span', { id: 'browser-tab-title' }, b.run.title),
+        )
       : null,
-    ...b.web.tabs.map((t) =>
-      h(
-        'div',
-        { class: 'bp-tab', 'aria-current': b.on === 'web' && t.id === b.web.active ? 'page' : null, 'data-web-tab': t.id },
-        h('button', { type: 'button', class: 'bp-tab-go', title: t.url || null, onclick: () => act.webSelect(t.id) }, h('span', {}, webTabTitle(t))),
-        closable ? h('button', { type: 'button', class: 'bp-tab-x', 'aria-label': '탭 닫기', title: '탭 닫기', onclick: () => act.webClose(t.id) }, icon('close')) : null,
-      ),
-    ),
+    ...b.web.tabs.map((t) => browserTab({ current: b.on === 'web' && t.id === b.web.active, url: t.url, onSelect: () => act.webSelect(t.id), onClose: () => act.webClose(t.id) }, h('span', {}, webTabTitle(t)))),
   );
   const fit = () => {
     const over = strip.scrollWidth > strip.clientWidth + 1;
@@ -1133,9 +1138,19 @@ export function browserTabs(b, act) {
     strip.classList.toggle('at-start', strip.scrollLeft <= 1);
     strip.classList.toggle('at-end', strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1);
   };
-  strip.addEventListener('scroll', fit, { passive: true });
+  strip.addEventListener(
+    'scroll',
+    () => {
+      stripView.left = strip.scrollLeft;
+      fit();
+    },
+    { passive: true },
+  );
   requestAnimationFrame(() => {
-    strip.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!strip.isConnected) return;
+    strip.scrollLeft = stripView.left;
+    if (stripView.current !== current) strip.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    stripView = { current, left: strip.scrollLeft };
     fit();
   });
   return h('div', { class: 'bp-tabs' }, strip, navIcon('plus', '새 탭', act.webOpen));
