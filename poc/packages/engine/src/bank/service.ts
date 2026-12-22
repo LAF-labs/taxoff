@@ -1393,10 +1393,10 @@ export class BankService {
 
   private rematchRun(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
+    this.freeMisplaced(pid);
     const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
     const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other' && !isPayout(x.txn)).map((x) => x.txn.id)), payouts: new Set(classes.filter((x) => x.category === 'card_sales' || (x.category === 'other' && isPayout(x.txn))).map((x) => x.txn.id)) };
     const sale = this.rematchKind(pid, 'sale', cls);
-    this.freeMisplaced(pid);
     const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>(), splits: [] };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
   }

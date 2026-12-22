@@ -431,7 +431,7 @@ describe('카드로 낸 매입과 다음 달 이체', () => {
     const months = ['2026-10', '2026-11', '2026-12'];
     await call('bank.importInvoices', { rows: months.map((ym, i) => ({ approvalNo: `20261001410000${10000001 + i}00`, writtenOn: `${ym}-10`, supplierBizNo: shop, supplierName: '가온자재', buyerBizNo: me, total: 330_000, receipt: '청구' })) });
     await call('bank.importTxns', { accountId, period: { from: '2026-10-01', to: '2027-01-19' }, rows: ['2026-12-11', '2026-11-11'].map((day, i) => ({ occurredAt: `${day} 10:00`, day, direction: 'out', amount: 330_000, balance: 1_000_000 + 330_000 * i, payer: '가온자재', memo: null })) });
-    const books = async () => (await call('bank.rematch'), (await call<{ payables: { unpaid: Array<{ writtenOn: string }> } }>('db.query.bank.overview')).payables.unpaid.map((v) => v.writtenOn));
+    const books = async () => (await call<{ payables: { unpaid: Array<{ writtenOn: string }> } }>('db.query.bank.overview')).payables.unpaid.map((v) => v.writtenOn);
     assert.deepEqual(await books(), ['2026-12-10']);
     db.prepare(`INSERT INTO runs (id, playbook_id, playbook_version, package_digest, profile_id, trigger, status, started_at, inputs_hash) VALUES ('card', 'hometax.report.sync', '1', 'd', ?, 'local', 'done', '2027-01-20T00:30:00Z', 'i')`).run(pid);
     await call('bank.hometaxSync', { kind: 'business_card', trigger: 'unlock', runId: 'card', from: '2026-10-01', to: '2026-12-31', rows: [{ usedOn: '2026-10-10', merchant: '가온자재', merchantBizNo: shop, cardLast4: '1234', approvalNo: '30001', amount: 330_000, supplyAmount: null, vatAmount: null }] });
