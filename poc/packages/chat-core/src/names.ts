@@ -25,11 +25,17 @@ export function counterpartiesNamed(said: string, recs: readonly ChatRecord[]): 
   return (byName.length ? byName : cps.filter((r) => r.names.slice(1).some((n) => nameKey(n) === key))).map((r) => r.recordId);
 }
 
-/** 사장님이 말한 이름을 상호 안에 품은 거래처 레코드 ID("일호" → "일호유통", "한남대" → "한남대학교 산학협력단"). */
+/** 사장님이 말한 이름을 상호 안에 품은 거래처 레코드 ID("일호" → "일호유통", "한남대" → "한남대학교 산학협력단"). 띄어 말한 낱말은 그 차례대로 들어 있으면 된다("스마일 홍대" → "스마일카페 홍대점"). */
 export function counterpartiesLike(said: string, recs: readonly ChatRecord[]): string[] {
   const key = nameKey(said);
   if ([...key].length < 2) return [];
-  return recs.filter((r) => r.recordId.startsWith('cp:') && !r.deleted && nameKey(r.names[0] ?? '').includes(key)).map((r) => r.recordId);
+  const words = nameCore(said).split(' ').map(nameKey);
+  const parts = words.every((w) => [...w].length >= 2) ? words : [key];
+  const holds = (name: string) => {
+    let at = 0;
+    return parts.every((w) => (at = name.indexOf(w, at) + w.length) >= w.length);
+  };
+  return recs.filter((r) => r.recordId.startsWith('cp:') && !r.deleted && holds(nameKey(r.names[0] ?? ''))).map((r) => r.recordId);
 }
 
 /** 말한 이름이 상호의 띄어 쓴 낱말 하나와 같은가("이마트24" → "이마트24 역삼점", "강남점" → "스마일카페 강남점"). */

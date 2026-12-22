@@ -191,6 +191,26 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     t.amends.length = 0;
     assert.notEqual((await amended(t, '한빛전자 계산서 고쳐줘'))[0]!.id, first!.id);
   });
+
+  it('줄이거나 늘릴 만큼을 모델이 새 금액으로 넘기면 새 카드 대신 고칠 카드를 띄우고, 열린 카드에는 금액을 되묻는다', async () => {
+    const drafting: Script = (r, n) => (r.replay.length ? say(n, 'did', '카드를 띄웠어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: r.text.match(/\[AMT_\d+\]/g)?.at(-1) ?? null, vat: null, item: '부품' }));
+    const t = rig({ copy: { ...COPY, issued }, script: drafting });
+    const [fix] = await amended(t, '한빛전자 10만원 더 받기로 했어');
+    assert.deepEqual([(await t.chat.drafts()).length, fix!.card.said.supply, fix!.card.said.delta], [0, 100000, 'more']);
+    await t.chat.send('한빛전자 30만원 끊어줘');
+    await t.chat.send('한빛전자 10만원 올려줘');
+    await t.chat.send('한빛전자 10만원 더 해줘');
+    assert.deepEqual((await t.chat.drafts()).map((d) => d.amount), [300000]);
+    const more = rig({ copy: { ...COPY, issued }, script: drafting });
+    await more.chat.send('한빛전자 10만원 더');
+    const [answered] = await amended(more, '310만원');
+    assert.deepEqual([(await more.chat.drafts()).length, answered!.card.said.supply ?? null], [0, null]);
+    await more.chat.send('새로 310만원 끊어줘');
+    assert.deepEqual((await more.chat.drafts()).map((d) => d.amount), [3100000]);
+    const fresh = rig({ copy: { ...COPY, issued }, script: drafting });
+    await fresh.chat.send('한빛전자 40만원 계산서 올려줘');
+    assert.deepEqual((await fresh.chat.drafts()).map((d) => d.amount), [400000]);
+  });
 });
 
 describe('폰 대화: 컨텍스트와 가림', () => {

@@ -5,7 +5,7 @@ import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledg
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { choiceLabel, choicesNote } from './names.ts';
-import { chatInput, hearAnswer, issueIntent, ownAmountWord, parseKrw, PICKED, pickCounterparty, refused, registerChatRecords, unreadAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
+import { chatInput, hearAnswer, issueIntent, ownAmountWord, parseKrw, PICKED, pickCounterparty, refused, registerChatRecords, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendAmountSaid, amountToken, type AmendAmountSaid } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, answersChange, fillingOrder, isDraftAmount, newInvoiceFor, picksByDate, type AmendAmountSaid } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -528,7 +528,7 @@ export class PhoneChat {
     let said: string[];
     try {
       const recs = copyRecords(copy);
-      const input = chatInput(text);
+      const input = chatInput(text, recs);
       registerChatRecords(s.red, input, recs);
       user = hearAnswer(s.red, s, input, (id) => copy?.counterparties.find((c) => c.id === id), recs);
       said = [...this.window(st).filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), user];
@@ -623,7 +623,7 @@ export class PhoneChat {
 
   private line(s: Session, recs: readonly ChatRecord[], m: ChatMessage): string {
     if (m.ctx) return rebind(s.red, m.ctx);
-    const said = chatInput(m.text);
+    const said = chatInput(m.text, recs);
     registerChatRecords(s.red, said, recs);
     return s.red.apply(said, { frame: 'none' }).redacted;
   }
@@ -798,7 +798,7 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
-    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said);
+    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || workedOutAmount(a.amount, turn.user);
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
       sales_summary: () => ({ tool: 'sales_summary', monthOffset: a.month_offset as number }),
@@ -821,6 +821,7 @@ export class PhoneChat {
         const d = draft(a.draft);
         if (d && badItem(a.item)) return itemAsk(d);
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
+        if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked === 'amount')) return out('needs_input', d, ['amount']);
         return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item) } : out('no_such_draft');
       },
       draft_discard: () => {
@@ -839,11 +840,20 @@ export class PhoneChat {
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), vat: vat(a.vat), item: item(a.item ?? null), date };
+        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), vat: vat(a.vat), item: item(a.item ?? null), date: picksByDate(turn.user) ? null : date };
       },
     };
     if (!Object.hasOwn(parse, c.name)) throw bad();
-    return parse[c.name]();
+    const p = parse[c.name]();
+    if ('status' in p || p.tool !== 'invoice_draft') return p;
+    const role = amountRole(turn.said, [amountToken(a.amount)]);
+    const open = st.drafts.find((d) => d.counterpartyId === p.counterpartyId && d.state === 'open')?.ref ?? null;
+    const to = open === null && answersChange(turn.said) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
+    if (to === 'draft') return p;
+    if (to === 'ask') return out('needs_input', open, ['amount']);
+    const token = role.token ?? amountToken(a.amount) ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
+    const value = token ? parseKrw(s.red.map.valueOf(token) ?? '') : null;
+    return { tool: 'invoice_amend', invoice: null, counterpartyId: p.counterpartyId, amount: value === null ? null : { value }, heard: amendAmountSaid(turn.said, token), vat: null, item: null, date: null };
   }
 
   private typedName(s: Session, turn: Turn, v: unknown): string | null {

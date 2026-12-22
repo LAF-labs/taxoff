@@ -180,6 +180,62 @@ describe('녹화기 개인 값 지우기(ADR-099)', () => {
     assert.equal(rescrubRecording(fresh), fresh);
   });
 
+  it('요청은 칸 이름만 남는다: 홈택스가 JSON 뒤에 붙이는 글이 있어도, 읽지 못한 본문이어도 값은 남지 않는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-body-'));
+    const site = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(pageHtml('<button id="a">다음</button>'));
+    });
+    try {
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      const page = await browser.newPage();
+      const rec = new RunRecorder({ dir, runId: 'run-body', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      await rec.attach(page);
+      await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+      const json = '{"strtYm":"202501","aplcVO":{"fnm":"홍길순","adr":"가나시 다라로 1","가나다":"x"}}';
+      await page.evaluate(async (bodies) => {
+        for (const body of bodies) await fetch('/wqAction.do?actionId=ATTRNABA086A01', { method: 'POST', body }).then((r) => r.text());
+      }, [`${json}<nts<nts>nts>50Zabc`, `${json}?`, '홍길순=1&userId=x', '9001011234567']);
+      await rec.close('success', null);
+      const text = await fs.readFile(rec.path, 'utf8');
+      assert.ok(!/홍길순|다라로|9001011/.test(text));
+      assert.deepEqual(parseRecording(text).events.flatMap((e) => (e.k === 'net' && e.m === 'POST' ? [e.keys] : [])), [['strtYm', 'aplcVO', 'aplcVO.fnm', 'aplcVO.adr'], [], ['userId'], []]);
+      assert.deepEqual(recordingPrivacyFindings(text), []);
+    } finally {
+      await browser.close();
+      await new Promise<void>((ok) => site.close(() => ok()));
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('요청 본문이나 다른 사업자의 표 줄이 남은 녹화를 찾고, 다시 지우면 칸 이름과 자리만 남는다', () => {
+    const pool = new Map<string, PooledNode>();
+    const row: DomNode = ['tr', 0, '', ['td', 0, '', ['label', 0, '', '234-56-78904 라마상회 홍길순 1,100,000 sales@example.org']], ['td', { title: '라마상회' }, '', '라마상회']];
+    const mine: DomNode = ['tr', 0, '', ['td', 0, '', '123-45-67891'], ['td', 0, '', '가나다컴퍼니 001213-*******'], ['td', 0, '', '서울특별시 가나구 가나로 1 다라마빌딩 3층(바사동)'], ['td', 0, '', '대전광역시 유성구 가나동 12-3 401호']];
+    const root = new NodePool().intern(['table', 0, '', row, mine], (h, n) => void pool.set(h, n));
+    const old = recordingText({
+      head: { k: 'head', v: 1, runId: 'run-body', flow: 'hometax.cert.tax_paid_history', version: '1.0.4', parts: { login: null, own: 'own' }, started: '2026-12-22T00:00:00.000Z', app: null, inputs: {} },
+      pool,
+      events: [
+        { k: 'net', t: 1, p: 'p0', m: 'POST', url: 'https://hometax.go.kr/wqAction.do', rt: 'xhr', s: 200, ct: 'application/json', action: null, keys: ['{"cvaKndCd":"B0005","fnm":"홍길순"}<nts<nts>nts>19abc'] },
+        { k: 'snap', t: 2, p: 'p0', url: 'https://hometax.go.kr/', title: '', root },
+        { k: 'end', t: 3, status: 'success', code: null },
+      ],
+    });
+    assert.deepEqual(recordingPrivacyFindings(old), ['가린 주민번호의 생년월일 001…', '주소 서울특…', '주소 대전광…', '요청 본문', '다른 사업자의 줄']);
+    const fresh = rescrubRecording(old);
+    assert.deepEqual(recordingPrivacyFindings(fresh), []);
+    const r = parseRecording(fresh);
+    assert.deepEqual(r.events.flatMap((e) => (e.k === 'net' ? e.keys : [])), ['cvaKndCd', 'fnm']);
+    const snap = r.events.find((e) => e.k === 'snap')!;
+    assert.ok(snap.k === 'snap');
+    assert.deepEqual(expand(r.pool, snap.root), ['table', 0, '',
+      ['tr', 0, '', ['td', 0, '', ['label', 0, '', `234-56-78904 가가가가 가가가 0,000,000 ${RECORD_PLACEHOLDER.email}`]], ['td', { title: '가가가가' }, '', '가가가가']],
+      ['tr', 0, '', ['td', 0, '', '123-45-67891'], ['td', 0, '', '가나다컴퍼니 000000-*******'], ['td', 0, '', RECORD_PLACEHOLDER.address], ['td', 0, '', RECORD_PLACEHOLDER.address]]]);
+    assert.equal(rescrubRecording(fresh), fresh);
+  });
+
   it('노드 해시·패키지 다이제스트 안의 숫자가 휴대폰 번호 모양이어도 개인 값이 아니다', () => {
     const pool = new Map<string, PooledNode>();
     const root = new NodePool().intern(['div', { class: 'row-11820' }, '', '합계'], (h, n) => void pool.set(h, n));
