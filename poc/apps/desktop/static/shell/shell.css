@@ -50,6 +50,11 @@ body[data-platform='darwin'] #titlebar { padding-left: 84px; -webkit-app-region:
 .frame:not(.panel-closed) .tb-inbox { right: 16px; }
 .frame:not(.panel-closed) #panel > :first-child > :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar) { height: 44px; padding-right: 96px; }
 .frame:not(.panel-closed) #panel > :first-child:not(:has(> :is(.bp-bar:first-child, .bp-resize:first-child + .bp-bar))) { margin-top: 44px; }
+/* 목록과 자세히가 나란한 화면은 창이 좁으면 패널을 자세히 위에 겹친다. 목록이 눌려 글자가 겹치지 않게 */
+@media (max-width: 1240px) {
+  body:not(.browser-live, .bar-active) .frame:not(.panel-closed) #center:has(.pg-split) { grid-column: 2 / -1; }
+  body:not(.browser-live, .bar-active) .frame:not(.panel-closed) #center:has(.pg-split) ~ #panel { z-index: 1; }
+}
 /* [브라우저] 자리: 실행 중이면 패널을 홈택스가 넓은 배치로 뜨는 폭(720px)까지 넓힌다. */
 body.browser-live .frame { grid-template-columns: var(--l-rail) minmax(0, 1fr) max(var(--l-panel), 720px); }
 /* 패널 크게(사람 차례·[브라우저]): 대화 열을 줄이고 브라우저 패널을 키운다 */
@@ -657,6 +662,7 @@ body.bar-active .rs-waiting { display: inline-flex; }
 .sx-card .cp-cert-row.sx-actions { justify-content: flex-start; }
 /* 폼 끝 단추 줄(12-21): 카드·모달처럼 오른쪽에 붙인다(디자인 시스템 단추 줄 규칙) */
 .cp-form > .sx-actions:last-child { justify-content: flex-end; }
+#panel .cp-form > .sx-actions:last-child { position: sticky; bottom: 0; margin: -12px 0 -24px; padding: 12px 0 24px; background: var(--canvas); }
 /* 내 사업장 수정(12-21): 제목은 발급 화면처럼 카드 위 라벨로, 칸은 카드 너비를 꽉 채운다 */
 .biz-edit > .cp-form { margin: 0; }
 .rail-screen .biz-edit .cp-form, .rail-screen .biz-edit .cp-field { max-width: none; }
@@ -1625,10 +1631,9 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-strong.is-unknown { display: inline-flex; align-items: center; gap: 6px; color: var(--attention); }
 .rp-strong.is-unknown::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .rp-total { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-total-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; word-break: keep-all; }
 .rp-figure { font-size: 22px; line-height: 30px; letter-spacing: -0.02em; white-space: nowrap; }
-.rp-trend { word-break: keep-all; }
-.rp-change { white-space: nowrap; }
+.rp-change, .rp-card .sx-kv .sx-val { white-space: nowrap; }
 .rp-card .sx-kv dd.is-later .sx-val { color: var(--ink-2); }
 .rp-meter { height: 8px; border-radius: 4px; background: var(--surface-sunken); overflow: hidden; }
 .rp-meter > i { display: block; height: 100%; border-radius: 4px; background: var(--data-sale); }
@@ -1701,8 +1706,8 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-month > .sx-btn { width: 32px; padding: 0; background: transparent; color: var(--ink-2); }
 .rp-month > .sx-btn:disabled { color: var(--ink-4); }
 .rp-month svg { width: 16px; height: 16px; }
-.rp-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-.rp-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.rp-grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr)); gap: 16px; align-items: stretch; }
+.rp-grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 16px; align-items: stretch; }
 .rp-card { display: flex; flex-direction: column; gap: 12px; }
 .rp-card > .sx-card-hd .sx-card-title { font-size: 14px; }
 .rp-card > .sx-actions { margin-top: auto; }

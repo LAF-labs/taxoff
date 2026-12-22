@@ -120,7 +120,7 @@ export function bigWon(n: number): string {
   return `${n < 0 && abs ? '−' : ''}${parts.join(' ')}원`;
 }
 const won = (n: DocAmount) => (n === null ? '확인 못 함' : bigWon(n));
-const pct = (s: number) => (s > 0 && s < 0.01 ? '1% 미만' : `${s < 1 ? Math.min(Math.round(s * 100), 99) : Math.round(s * 100)}%`);
+const pct = (s: number) => (s <= 0 ? '—' : s < 0.01 ? '1% 미만' : `${s < 1 ? Math.min(Math.round(s * 100), 99) : Math.round(s * 100)}%`);
 /** 화면과 같은 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
 export function shortWon(v: number): string {
   if (!Number.isFinite(v)) return '';
