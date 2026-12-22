@@ -5,7 +5,7 @@ import { connectRunBrowser, RunBrowserSlot, warmForSecretWindow } from '@sax/eng
 import { scanDir, testSecret } from '@sax/vault';
 import { startFixture, type Fixture } from './fixtures/server.ts';
 import { writeMeasure } from './measure-out.ts';
-import { startHarness, type Harness } from './harness.ts';
+import { killTabs, startHarness, type Harness } from './harness.ts';
 
 async function outcome(fn: () => Promise<unknown>): Promise<string> {
   try {
@@ -190,7 +190,7 @@ describe('RunBrowserSlot + 실제 금고: 동시 열기, Chrome이 내려간 뒤
       const a = await slot.open();
       const closed = new Promise<void>((r) => a.page.once('close', () => r()));
       const work = assert.rejects(a.page.evaluate(() => new Promise(() => {})));
-      void h.vault.relay!.send('Page.crash', {}, h.vault.relay!.targets.get(a.targetId)!.vaultSession).catch(() => {});
+      await killTabs(h);
       await Promise.all([work, closed]);
       const b = await slot.open();
       assert.notEqual(b.targetId, a.targetId);

@@ -9,7 +9,7 @@ import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
-import { startHarness } from './harness.ts';
+import { killTabs, startHarness } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type LoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -104,7 +104,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
       sc.human?.(fx);
       if (!dead && sc.tabDies?.(fx)) {
         dead = true;
-        void h.vault.relay!.send('Page.crash', {}, h.vault.relay!.targets.get(rb.targetId)!.vaultSession).catch(() => {});
+        await killTabs(h);
       }
       for (const e of handoffs().slice(seen)) sc.onHandoff?.(e, { runs, fx, n: seen++ });
       const g = gm.find((m) => m.t === 'gate.request');
