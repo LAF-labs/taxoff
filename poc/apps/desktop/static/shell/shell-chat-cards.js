@@ -261,7 +261,13 @@ export function createCertSheet({ call, errText, rerender, onStored }) {
 let phoneOwner = null;
 /** 폰 연결 상태가 바뀌면 [QR 띄우기]를 누른 카드를 다시 그린다 */
 export function phonePaint(p) {
-  phoneOwner?.(p);
+  phoneOwner?.paint(p);
+}
+/** 다른 카드나 설정의 폰 연결 창이 연결을 새로 열면, 앞 카드는 [QR 띄우기]로 돌아간다 */
+export function phoneRelease() {
+  const o = phoneOwner;
+  phoneOwner = null;
+  o?.reset();
 }
 
 /** 폰 연결: [QR 띄우기]는 설정의 폰 연결과 같은 연결을 카드 안에서 연다. 폰에 뜬 6자리를 카드에 넣으면 끝난다 */
@@ -269,8 +275,16 @@ export function phoneCard({ act }) {
   const c = chatCard('phone', { iconName: 'phone', title: '폰 연결', sub: '폰 택스오프 앱으로 찍기' });
   let started = false;
   const start = btn('QR 띄우기', null, 'sx-btn-primary', { 'data-act': 'phone-card-start' });
+  const owner = {
+    paint: (p) => paint(p),
+    reset: () => {
+      started = false;
+      if (c.card.isConnected) first(false);
+    },
+  };
   start.onclick = () => {
-    phoneOwner = paint;
+    phoneRelease();
+    phoneOwner = owner;
     started = false;
     void act.start();
   };
@@ -309,7 +323,7 @@ export function phoneCard({ act }) {
     if (!busy && !checking) boxes.querySelectorAll('.sas-box')[Math.min(act.codeOf().length, SAS_LEN - 1)]?.focus({ preventScroll: true });
   }
   function paint({ view: v, busy, shake }) {
-    if (!c.card.isConnected) return void (phoneOwner === paint && (phoneOwner = null));
+    if (!c.card.isConnected) return void (phoneOwner === owner && (phoneOwner = null));
     const step = v?.step ?? 'idle';
     if (!started && (step === 'opening' || step === 'waiting_phone')) started = true;
     if (!started) return first(busy);
