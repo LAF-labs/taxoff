@@ -467,6 +467,23 @@ describe('폰 대화: 도구와 카드', () => {
     assert.equal(await run('A상사 디자인 300만원', '준비했어요.'), '준비했어요.');
   });
 
+  it('금액까지 든 카드를 만든 턴에는 금액을 되묻거나 날짜를 카드에서 바꿀 수 있다고 하지 않는다. 카드가 없는 거래처의 금액은 묻는다', async () => {
+    const plain = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+    const run = async (text: string, kind: 'ask' | 'did', said: string) => {
+      const pick = (r: { text: string }, re: RegExp) => re.exec(r.text.split('사용자: ').at(-1)!)![0];
+      const t = rig({ script: (r, n) => (n < 2 ? call(n, 'invoice_draft', { counterparty: pick(r, /\[NAME_\d+\]/), amount: pick(r, /\[AMT_\d+\]/), vat: null, item: '디자인' }) : say(n, kind, said, [], kind === 'ask' ? 'amount' : null)) });
+      const got = reply(await t.chat.send(text));
+      assert.deepEqual(got.show.map((x) => x.type), ['card'], text);
+      return [got.text, got.ask?.kind ?? null];
+    };
+    assert.deepEqual(await run('A상사 디자인 300만원', 'ask', '얼마로 할까요?'), [plain, null]);
+    assert.deepEqual(await run('A상사 261205 디자인 300만원', 'did', '준비했어요. 날짜는 카드에서 바꿀 수 있어요.'), ['작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.', null]);
+    assert.deepEqual(await run('A상사 디자인 300만원', 'did', '날짜는 폰에서 바꿀 수 없어요.'), ['날짜는 폰에서 바꿀 수 없어요.', null]);
+    assert.deepEqual(await run('A상사 디자인 300만원', 'ask', '금액은 얼마로 할까요?'), [plain, null]);
+    assert.deepEqual(await run('A상사 디자인 300만원이랑 서울상사 계산서 끊어줘', 'ask', '얼마로 할까요?'), ['얼마로 할까요?', 'amount']);
+    assert.deepEqual(await run('A상사 디자인 300만원이랑 B상사 계산서 끊어줘', 'ask', 'B상사는 얼마로 할까요?'), ['B상사는 얼마로 할까요?', 'amount']);
+  });
+
   it('카드에 못 쓰는 날짜를 말하면 모델에 앱이 정한 대로 알린다. 날짜가 없거나 이미 발급한 것을 날짜로 고른 말에는 알리지 않는다', async () => {
     const told = async (text: string) => {
       const t = rig({ script: (_r, n) => say(n, 'answer', '네.') });

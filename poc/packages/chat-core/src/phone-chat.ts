@@ -60,10 +60,14 @@ const NAME_MAX = 40;
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
 export const PHONE_CARD_TEXT = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
-/** 다른 날짜를 말한 발급에 오늘 날짜로 카드를 만들었을 때 답에 붙인다 */
 /** 오늘이 아닌 날짜가 있는 말에 싣는 한 줄. 카드를 어느 날로 만들지는 앱이 정하고 사장님께도 앱이 알리므로 모델이 따질 것이 없다. */
 const PHONE_DAY_HINT = '앱 판단: 오늘이 아닌 날짜를 말함. 새 카드는 앱이 늘 오늘 날짜로 만들고 그 사실도 앱이 알린다. invoice_draft는 날짜 칸을 null로 두고 부르고, 날짜 때문에 defer로 답하거나 되묻지 않는다';
+/** 다른 날짜를 말한 발급에 오늘 날짜로 카드를 만들었을 때 답에 붙인다 */
 export const PHONE_TODAY_TEXT = '작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 카드를 만들었어요.';
+/** 카드의 날짜를 바꿀 수 있다는 말. 폰 카드에는 날짜 칸이 없어 사실이 아니다 */
+const SAYS_DAY_EDIT = /(?:날짜|일자|작성일)[^.?!]{0,20}(?:바꿀|바꾸실|고칠|고치실|수정할|수정하실|변경할|변경하실|정할|정하실|고를|고르실) ?수 ?있/u;
+/** 금액을 묻는 말이 가리키는 것("B상사는 얼마로 할까요?") */
+const ASKS_AMOUNT_OF = /(\S+?)(?:에는|은|는) (?:금액을 |공급가를? )?얼마/u;
 const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
 export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
 export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
@@ -719,7 +723,7 @@ export class PhoneChat {
         const fixed = reply.ask === 'which_card' ? this.fixNamed(st, s, copy, now, turn) : null;
         if (fixed) return fixed;
         if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
-        return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : reply;
+        return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : this.besideCard(st, s, copy, turn, reply);
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
@@ -772,6 +776,17 @@ export class PhoneChat {
   private askedOtherDay(s: Session, today: string, turn: Turn): boolean {
     const lines = turn.said.slice(s.asked === null || s.asked === 'date' ? -1 : -4);
     return lines.some((line) => saidOtherDay(line.replace(/\[ACCT_\d+\]/g, (tok) => s.red.map.valueOf(tok) ?? tok), today));
+  }
+
+  /** 이번 턴에 만든 카드와 어긋나는 말(다 만든 카드의 금액을 묻거나 날짜를 바꿀 수 있다고 함)을 앱의 말로 바꾼다. 카드가 없는 거래처를 불렀거나 그 금액을 묻는 말이면 그대로 둔다 */
+  private besideCard(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, reply: CheckedReply<PhoneReplyKind, AgentAsk>): CheckedReply<PhoneReplyKind, AgentAsk> {
+    const made = new Set(st.drafts.filter((d) => turn.created.includes(d.ref) && d.state !== 'discarded').map((d) => d.counterpartyId));
+    if (!made.size) return reply;
+    const left = turn.unknownName || [...turn.done.values()].at(-1)?.status === 'needs_input' || saidCounterparties(s.red, turn.user, copyRecords(copy)).some((ids) => !ids.some((id) => made.has(id)));
+    const of = ASKS_AMOUNT_OF.exec(reply.text)?.[1];
+    const other = of !== undefined && !/^(?:금액|공급가액?|합계|(?:세금)?계산서)$/u.test(of) && !made.has(s.red.map.recordOf(of)?.replace(/^cp:/, '') ?? '');
+    const asksDone = reply.ask === 'amount' && !left && !other;
+    return asksDone || (reply.ask === null && SAYS_DAY_EDIT.test(reply.text)) ? { kind: 'did', text: PHONE_CARD_TEXT, show: reply.show, ask: null, filtered: null } : reply;
   }
 
   private askWhich(turn: Turn, text: string): CheckedReply<PhoneReplyKind, AgentAsk> {
