@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { probeLookupPopup } from '@sax/platform';
-import type { Page, Response } from 'playwright-core';
+import type { Page, Request, Response } from 'playwright-core';
 import type { ActResult } from '../core/page.ts';
 import { LOOKUP_POPUP_EXPOSE_FAILED, type LookupPort, type LookupRequest, type LookupResult, type LookupRow } from '../core/verify.ts';
 import { hostAllowed } from '../core/validate.ts';
@@ -44,6 +45,21 @@ export function lookupPopupFailureCode(error: unknown, signal?: AbortSignal): st
   return error instanceof LookupPopupExposeError ? LOOKUP_POPUP_EXPOSE_FAILED : 'lookup.popup_failed';
 }
 
+const moves = new WeakMap<Page, Request>();
+
+/** 홈택스가 화면을 스스로 옮기는 중인지 알도록, 실행 탭이 마지막으로 시작한 이동을 적어 둔다. */
+export function watchMoves(page: Page): void {
+  page.on('request', (r) => {
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) moves.set(page, r);
+  });
+}
+
+async function moveDone(page: Page, signal?: AbortSignal): Promise<void> {
+  const end = AbortSignal.any([AbortSignal.timeout(POPUP_CLEANUP_MS), ...(signal ? [signal] : [])]);
+  const move = moves.get(page)?.response().then((r) => r?.finished());
+  await Promise.race([move, once(end, 'abort')]).catch(() => {});
+}
+
 function trackPopupWork(page: Page, work: Promise<unknown>): void {
   popupWork.set(page, work);
   const done = () => {
@@ -79,7 +95,10 @@ export function openLookupPopup(page: Page, url: string, timeout: number, signal
   return open;
 }
 
+/** 화면이 넘어가는 중에 창을 열면 탭이 죽을 수 있어, 시작된 이동이 끝난 뒤에 연다. */
 async function openPopup(page: Page, url: string, timeout: number, signal?: AbortSignal): Promise<Page> {
+  signal?.throwIfAborted();
+  await moveDone(page, signal);
   signal?.throwIfAborted();
   const waiting = new AbortController();
   const open = Promise.resolve().then(() => page.evaluateHandle((url) => {

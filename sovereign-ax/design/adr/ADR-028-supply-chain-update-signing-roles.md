@@ -29,6 +29,7 @@
    - CI(RETRO B-01)는 push·PR 필수 체크로 `--frozen-lockfile` → build → lint → test → `bundles-digest --check` → `pnpm audit --prod`를 돈다.
    - `allowlist.ts`·`profiles/thresholds.json`·`bundles/*.json`에 CODEOWNERS 보안 리뷰를 건다.
    - Renovate로 electron·playwright-core·pdfjs-dist·tesseract.js·better-sqlite3-multiple-ciphers 보안 릴리스를 받는다(`minimumReleaseAge`는 RETRO A-14). `@sax/docparse`(docparse PR #78)도 이 갱신 목록에 올린다. 새 외부 의존은 없다(ajv 8.20.0은 기존 의존, OCR 언어 데이터는 `@tesseract.js-data/kor` 안의 다른 파일).
+   - 남의 코드는 `poc/patches/`로만 고친다(2026-12-23 메모). playwright-core 1.64.1은 탭이 죽거나 닫힐 때 화면이 넘어가는 중이면 읽기(`count()`, `evaluate()`)가 답 없이 남아 실행이 끝나지 않는다. 공식 1.65에서 고친 줄만 옮겼고, 1.65 이상으로 올릴 때 지운다.
 7. **승인 바 색은 앱 내장이다(N-80, D-50).** `approval-gate.ts`에 내장 팔레트(accent·on-accent·accent-soft·ink·ink-3·surface·line-strong·attention·attention-soft, 라이트·다크)를 둔다. 외부 토큰은 `^#[0-9A-Fa-f]{6}$`와 상태별 글자/배경 대비 ≥ 4.5:1을 통과한 색만 받는다. 하나라도 실패하면 내장 팔레트 전체로 대체하고 `bar.tokens_rejected`를 남긴다. 레이아웃·가시성 규칙은 앱 상수다. 빌드 시 생성기(`tokens.gen.ts`)는 RETRO A-18과 함께 Phase 1 패키징 때 선택한다.
 8. **폐기 목록은 축소할 수 없다.** 채택(2026-11-05 팀장). 한 번 폐기된 키는 새 `revoked_keys.json`에서 빠질 수 없다. 엔진은 저장된 목록보다 짧거나 이전 키가 빠진 목록을 `registry.revoked_shrunk`로 거부한다(롤백 방지, 엔진 PR #52, D09 §8.4). 서명 바이트 규약의 정본은 `design/schemas/SIGNING.md`(엔진 트랙 작성)다.
 
