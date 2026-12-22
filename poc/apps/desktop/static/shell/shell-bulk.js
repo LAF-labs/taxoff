@@ -36,7 +36,7 @@ function b64(buf) {
 }
 
 /**
- * ctx: { call, errText, toast, appendThread, today: () => 'YYYY-MM-DD', cps: () => 거래처, renderModal, composer: { chipSlot, input, refresh } }
+ * ctx: { call, errText, toast, appendThread, today: () => 'YYYY-MM-DD', cps: () => 거래처, setCps, renderModal, composer: { chipSlot, input, refresh } }
  */
 export function createBulk(ctx) {
   const st = { attach: null, batches: new Map(), modal: null, modalEl: null };
@@ -182,6 +182,7 @@ export function createBulk(ctx) {
       ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-error': r?.reason ?? 'failed' }, h('p', {}, READ_ERR[r?.reason] ?? '표를 읽지 못했어요. 다시 올려 주세요.'), r?.reason === 'not_sheet' || r?.reason === 'too_big' ? null : templateBtn()));
       return;
     }
+    ctx.setCps(r.counterparties);
     const batch = makeBatch(r.rows, ctx.cps(), ctx.today(), undefined, r.status ?? {});
     batch.source = r.source;
     st.batches.set(batch.id, batch);
@@ -292,6 +293,7 @@ export function createBulk(ctx) {
 
   // 승인 카드(결정 5): 단추는 [승인하고 발급] [자세히 보기] [중지]
   function askApproval(b) {
+    if (recheck(b)) return;
     const s = summary(b);
     if (!s.ready) return ctx.toast('발급할 건이 없어요');
     withdraw(b);
@@ -326,6 +328,22 @@ export function createBulk(ctx) {
     );
     ctx.appendThread(b.approvalEl);
   }
+  /** 거래처 목록과 국세청 상태를 다시 맞춰, 발급할 수 없게 된 건을 뺀 까닭을 말한다. 뺀 건이 있으면 true */
+  function recheck(b, status = {}) {
+    const sent = b.rows.filter((x) => x.on);
+    const n = applyStatus(b, status, ctx.cps());
+    const out = sent.filter((x) => !x.on);
+    if (!out.length) return false;
+    withdraw(b);
+    paintCard(b);
+    const why = (r) => (r.gone ? '거래처 목록에 없어 뺐어요' : r.issues.some((c) => c === 'biz_closed' || c === 'biz_unregistered') ? '폐업했거나 없는 번호라 뺐어요' : REASON[r.issues.find((c) => isHard([c]))]);
+    const lines = [...Map.groupBy(out, why)].map(([text, rows]) => {
+      const names = [...new Map(rows.map((x) => [x.fileBizNo ?? x.name, x.name])).values()];
+      return `${text}: ${names[0]}${names.length > 1 ? ` 외 ${names.length - 1}곳` : ''}.`;
+    });
+    ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, `${lines.join(' ')}${summary(b).ready ? ' 나머지를 다시 발급해 주세요.' : ''}`)));
+    return true;
+  }
   function withdraw(b) {
     b.approvalEl?.remove();
     b.approvalEl = null;
@@ -357,12 +375,8 @@ export function createBulk(ctx) {
       b.starting = false;
     }
     if (r?.kind === 'status') {
-      const sent = b.rows.filter((x) => x.on);
-      const n = applyStatus(b, r.status, ctx.cps());
-      const out = [...new Map(sent.filter((x) => !x.on).map((x) => [x.bizNo, x.name])).values()];
-      withdraw(b);
-      paintCard(b);
-      ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, `폐업했거나 없는 번호라 뺐어요: ${out[0]}${out.length > 1 ? ` 외 ${out.length - 1}곳` : ''}.${summary(b).ready ? ' 나머지를 다시 발급해 주세요.' : ''}`)));
+      ctx.setCps(r.counterparties);
+      recheck(b, r.status);
       return;
     }
     if (r?.kind !== 'started') {

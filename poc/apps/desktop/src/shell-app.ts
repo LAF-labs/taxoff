@@ -30,7 +30,7 @@ import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleR
 import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { againRows, bulkRoute, EACH_MAX, goneRows, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -1895,8 +1895,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return out;
   };
   const bulkCounterparty = async (row: IssueRow): Promise<Counterparty> => {
-    const known = (row.cpId && cps.find((c) => c.id === row.cpId && c.bizNo === row.bizNo)) || cps.find((c) => c.bizNo === row.bizNo);
+    const known = cps.find((c) => c.bizNo === row.bizNo);
     if (known) return known;
+    if (row.cpId) throw new Error('counterparty_missing');
     await cpBook.save({ name: row.name, bizNo: row.bizNo });
     await refresh();
     const made = cps.find((c) => c.bizNo === row.bizNo);
@@ -3082,7 +3083,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'board.againAll': async () => {
       const today = kstToday(Date.now());
       const rows = againRows(againDue(await issuedInvoices()).slice(0, EACH_MAX), cps, today);
-      return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)) };
+      return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)), counterparties: cps };
     },
     'board.dismiss': async (p) => {
       await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardIds(boardShown, String(p.id))), out: null }));
@@ -3209,7 +3210,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       else throw new Error('bad_request');
       if (r.kind === 'rows') r.status = await bizStatus(statusTargets(r.rows, cps));
       log.event('bulk.read', { source: typeof p.data === 'string' ? 'file' : 'text', kind: r.kind, rows: r.kind === 'rows' ? r.rows.length : 0, reason: r.kind === 'none' ? r.reason : undefined, mapped: typeof p.mapping === 'string' ? 'yes' : undefined, closed: r.kind === 'rows' ? Object.keys(r.status ?? {}).length : undefined });
-      return r;
+      return r.kind === 'rows' ? { ...r, counterparties: cps } : r;
     },
     'bulk.template': async () => {
       needGesture(3_000);
@@ -3243,9 +3244,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const rows = parsed.rows;
       const status = await bizStatus(rows.map((r) => r.bizNo));
       const blocked = rows.filter((r) => status[r.bizNo] === '03' || status[r.bizNo] === '');
-      if (blocked.length) {
-        log.event('bulk.issue_status', { blocked: blocked.length });
-        return { kind: 'status', status };
+      const gone = goneRows(rows, cps);
+      if (blocked.length || gone.length) {
+        log.event('bulk.issue_status', { blocked: blocked.length, gone: gone.length });
+        return { kind: 'status', status, counterparties: cps };
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });

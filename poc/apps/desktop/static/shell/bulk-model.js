@@ -4,6 +4,7 @@
 export const REASON = {
   party_missing: '거래처가 비어 있어요',
   cp_ambiguous: '같은 이름 거래처가 여럿이에요',
+  cp_gone: '거래처 목록에 없어요',
   bizno_missing: '사업자번호가 없어요',
   bizno_invalid: '사업자번호가 틀려요',
   bizno_not_business: '사업자번호가 아니에요',
@@ -55,12 +56,16 @@ export function matchParty(row, cps) {
 export function rowIssues(row, cps, today, status = {}) {
   const out = new Set(row.fileIssues.filter((c) => FILE_KEEP.has(c)));
   const party = matchParty(row, cps);
+  const unlisted = !party.cpId && (!party.issue || party.issue === 'bizno_missing');
+  row.gone = unlisted && (row.gone === true || !!row.cpId);
   row.bizNo = party.bizNo;
   row.cpId = party.cpId;
   if (party.bizNo) {
     out.delete('bizno_invalid');
     out.delete('bizno_not_business');
-  } else if (party.issue && !(party.issue === 'bizno_missing' && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
+  }
+  if (row.gone) out.add('cp_gone');
+  else if (!party.bizNo && party.issue && !(party.issue === 'bizno_missing' && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
   if (party.bizNo && party.bizNo in status) out.add(STATUS_ISSUE[status[party.bizNo]]);
   if (!String(row.item ?? '').trim() && row.cpId) row.item = cps.find((c) => c.id === row.cpId)?.item ?? '';
   if (!String(row.item ?? '').trim()) out.add('item_missing');
@@ -80,7 +85,7 @@ export const totalOf = (r) => (r.supply == null ? null : r.supply + (r.vat ?? 0)
 /** main이 읽은 행(BulkRow) → 화면 행. 확인할 건은 체크가 꺼진 채 맨 위로 모은다(결정 4). */
 export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = {}) {
   const list = rows.map((r) => {
-    const row = { key: r.key, line: r.line, name: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, issues: [], on: true, flagged: false };
+    const row = { key: r.key, line: r.line, name: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, gone: false, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, issues: [], on: true, flagged: false };
     row.issues = rowIssues(row, cps, today, status);
     row.on = row.issues.length === 0;
     row.flagged = !row.on;
@@ -95,6 +100,7 @@ export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
+    if (!row.fileBizNo) Object.assign(row, { cpId: null, gone: false });
   } else if (field === 'item') row.item = String(value).trim();
   else if (field === 'date') row.date = value;
   else if (field === 'supply') {
@@ -140,7 +146,7 @@ export function summary(batch) {
   };
 }
 
-/** 발급 직전 main이 다시 조회한 상태를 묶음에 더한다. 폐업이나 없는 번호가 된 건은 체크가 꺼지고 확인할 건으로 올라간다. 바뀐 건 수를 돌려준다. */
+/** 발급 직전에 main이 다시 조회한 상태와 지금 거래처 목록으로 묶음을 다시 본다. 폐업이나 없는 번호가 된 건, 거래처를 지운 건은 체크가 꺼지고 확인할 건으로 올라간다. 바뀐 건 수를 돌려준다. */
 export function applyStatus(batch, status, cps) {
   batch.status = { ...batch.status, ...status };
   let n = 0;

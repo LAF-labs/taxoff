@@ -116,6 +116,9 @@ export interface IssueRow {
   taxable: boolean;
 }
 
+/** 표를 읽을 때 거래처 목록에 있었는데 지금은 없는 건. 처음 보는 번호(cpId 없음)는 새 거래처로 넣는다(ADR-103 결정 5). */
+export const goneRows = (rows: readonly IssueRow[], cps: ReadonlyArray<{ bizNo: string }>): IssueRow[] => rows.filter((r) => r.cpId !== null && !cps.some((c) => c.bizNo === r.bizNo));
+
 /** 건별 화면을 이어서 쓰는 상한(결정 1). 홈택스 직접 입력 일괄발급 10건과 같다. */
 export const EACH_MAX = 10;
 export const ISSUE_ROWS_MAX = 5000;

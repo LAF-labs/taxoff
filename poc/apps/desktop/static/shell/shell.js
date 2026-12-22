@@ -1341,6 +1341,7 @@ const bulk = createBulk({
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
   today: kstToday,
   cps: () => state.cps ?? [],
+  setCps: (cps) => void (state.cps = cps),
   renderModal: () => renderModal(),
   composer: {
     get chipSlot() {

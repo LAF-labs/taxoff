@@ -998,6 +998,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return !!b && r.status === 'draft' && !r.batch!.skipped && !r.batch!.halted && (b.approval?.keys.has(r.id) === true || this.batchRuns(b.id).some((x) => this.isActive(x.id)));
   }
 
+  private listed(r: RunView): boolean {
+    return !!r.amend || this.src.counterparties().some((c) => c.id === r.counterparty.id);
+  }
+
   batchOffer(runId: string): BatchOffer | null {
     const b = this.batchFor(runId);
     if (!b || b.approval || b.halted) return null;
@@ -1027,6 +1031,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const key = b?.approval?.keys.get(runId);
     if (!b?.approval || key === undefined) return false;
     b.approval.keys.delete(runId);
+    if (!this.listed(this.runs.get(runId)!)) return false;
     const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
     const shape = (() => {
       try {
@@ -1075,6 +1080,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const t = setTimeout(() => void this.batchNext(batchId, tries + 1), ms);
       t.unref?.();
     };
+    const skip = (note: string, why: string) => {
+      b.approval?.keys.delete(next.id);
+      next.batch = { ...next.batch!, skipped: true };
+      next.notices = [...(next.notices ?? []).filter((x) => x !== note), note];
+      this.emit('update', next);
+      this.src.log?.('main.batch_skip', { why: why.slice(0, 60) });
+      return this.batchNext(batchId, tries);
+    };
+    if (!this.listed(next)) return skip(NOTE.counterparty_missing!, 'counterparty_missing');
     if (this.busy()) return tries < BATCH_BUSY_TRIES ? later(BATCH_BUSY_RETRY_MS) : this.batchHalt(b, 'busy');
     try {
       await (this.src.prepare ? this.src.prepare(next.id) : this.prepare(next.id));
@@ -1084,12 +1098,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (wait) return tries < BATCH_BUSY_TRIES ? later(Number(wait[1]) * 1000 + 500) : this.batchHalt(b, 'throttled');
       if (why === 'busy') return tries < BATCH_BUSY_TRIES ? later(BATCH_BUSY_RETRY_MS) : this.batchHalt(b, 'busy');
       if (why === 'not_draft' || this.runs.get(next.id)?.status !== 'draft') return;
-      b.approval?.keys.delete(next.id);
-      next.batch = { ...next.batch!, skipped: true };
-      next.notices = [...(next.notices ?? []).filter((x) => x !== BATCH_SKIPPED_NOTE), BATCH_SKIPPED_NOTE];
-      this.emit('update', next);
-      this.src.log?.('main.batch_skip', { why: why.slice(0, 60) });
-      return this.batchNext(batchId, tries);
+      return skip(BATCH_SKIPPED_NOTE, why);
     }
   }
 
