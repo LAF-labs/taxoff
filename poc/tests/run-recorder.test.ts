@@ -10,11 +10,14 @@ import { expand, NodePool, parseRecording, privacyFindings, RECORD_PLACEHOLDER, 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function slowPage(evalMs: number, snap: DomNode | null = null): { page: Page; click: (label: string) => void } {
+function slowPage(evalMs: number, snap: DomNode | null = null, openerMs = 0): { page: Page; click: (label: string) => void } {
   const queue: Array<Record<string, unknown>> = [];
   const page = {
     context: () => ctx,
-    opener: async () => null,
+    opener: async () => {
+      await sleep(openerMs);
+      return null;
+    },
     on: () => page,
     off: () => page,
     isClosed: () => false,
@@ -45,6 +48,25 @@ describe('녹화기 닫기(ADR-099)', () => {
       const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
       assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['예']);
       assert.equal(r.events.at(-1)?.k, 'end');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('창이 열린 때는 창이 보인 때다: 여는 창(opener) 답이 늦어도 그 창의 첫 동작보다 앞이고, 닫기 전에 답이 안 왔어도 남는다', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-page-'));
+    try {
+      const rec = new RunRecorder({ dir, runId: 'run-page', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 1_000 });
+      const { page, click } = slowPage(10, null, 300);
+      await rec.attach(page);
+      await sleep(20);
+      click('예');
+      await rec.close('success', null);
+      const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
+      const opened = r.events.find((e) => e.k === 'page');
+      const act = r.events.find((e) => e.k === 'act');
+      assert.ok(opened && act, '창 열림과 동작이 다 남는다');
+      assert.ok(opened.t < act.t, `창 ${opened.t} < 동작 ${act.t}`);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

@@ -133,6 +133,7 @@ export class RunRecorder {
   private readonly pages = new Map<Page, string>();
   private readonly lastRoot = new Map<string, string>();
   private readonly cleanups: Array<() => Promise<void> | void> = [];
+  private readonly opening = new Set<Promise<void>>();
   private closed = false;
   private seq = 0;
 
@@ -179,6 +180,7 @@ export class RunRecorder {
   async close(status: string, code: string | null): Promise<void> {
     if (this.closed) return;
     await Promise.all([...this.pages.keys()].map((p) => this.flush(p)));
+    await Promise.all(this.opening);
     this.closed = true;
     this.write({ k: 'end', t: this.t(), status, code });
     for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
@@ -189,7 +191,10 @@ export class RunRecorder {
     if (this.pages.has(page) || this.closed) return;
     const id = `p${this.seq++}`;
     this.pages.set(page, id);
-    void page.opener().then((o) => this.write({ k: 'page', t: this.t(), p: id, opener: (o && this.pages.get(o)) ?? null }), () => this.write({ k: 'page', t: this.t(), p: id, opener: null }));
+    const t = this.t();
+    const opened = page.opener().then((o) => this.write({ k: 'page', t, p: id, opener: (o && this.pages.get(o)) ?? null }), () => this.write({ k: 'page', t, p: id, opener: null }));
+    this.opening.add(opened);
+    void opened.finally(() => this.opening.delete(opened));
     const onNav = (f: ReturnType<Page['mainFrame']>) => {
       if (f === page.mainFrame()) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(f.url()) });
     };
