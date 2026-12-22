@@ -1870,6 +1870,18 @@ describe('PR #296 r3 판정 반영', () => {
       const [c] = (await say(a, new FakePc(), text)).calls;
       assert.equal(c!.tool === 'invoice_draft' && c!.sameMonthOk, ok, `${text}: 이번 달에 끊은 계산서가 있으면 되묻는가`);
     }
+    for (const first of ['배송비 10만원 넣어줘', '의자 1만원 깎아서 4만원으로 해줘', '의자값 4만원으로 바꿔줘']) for (const yes of ['응', '맞아', '그렇게 해줘']) {
+      const pc = Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, won: 3_000_000, vat: null, item: true, open: true }] });
+      const a = closing();
+      const pass = (b: Item) => fc('draft_edit', { draft: 'd1', amount: userText(b).match(/\[AMT_\d+\]/g)!.at(-1), vat: null, item: null });
+      script(pass);
+      await say(a, pc, first);
+      script(pass);
+      const { calls, reply: r } = await say(a, pc, yes);
+      assert.deepEqual([calls.length, r.ask], [0, 'amount'], `${first} / ${yes}`);
+    }
+    assert.deepEqual((await run(['A상사 100만원어치 반품'])).did.map(([tool]) => tool), ['invoice_amend']);
+    for (const text of ['A상사 반품비 5만원', 'A상사 반품 택배비 5만원', 'A상사 반품 2개 5만원 끊어줘']) assert.deepEqual((await run([text])).did.map(([tool]) => tool), ['invoice_draft'], text);
     for (const yes of ['응', '그래 해줘']) assert.deepEqual((await run(['A상사 10만원 더', '310만원', yes])).did.map(([tool]) => tool), ['invoice_amend'], yes);
     const open = () => Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, vat: null, item: true, open: true }] });
     for (const text of ['10만원 올려줘', '10만원 깎아줘', '10만원 더 받기로 했어', '10만원 더 해줘', '10만원 추가', '10만원 까줘', '배송비 10만원 넣어줘', '올려줘 10만원', '10만원 받은 거 빼고', '선금 10만원 받았어']) assert.deepEqual(await run([text], 'draft_edit', open()), { did: [], ask: 'amount' }, text);
@@ -1896,6 +1908,8 @@ describe('PR #296 r3 판정 반영', () => {
     }
     assert.deepEqual(await edit('배송비 10만원 더해서 310만원으로 해줘', (b) => ({ amount: last(b) }), null), [[], 'amount']);
     assert.deepEqual(await edit('10만원 깎아서 290만원으로', (b) => ({ amount: last(b) })), [[[2_900_000, null]], null]);
+    for (const text of ['배송비 금액 4만원으로 바꿔줘', '의자 금액은 4만원으로', '단가 금액 4만원으로 고쳐줘', '반품 2개 5만원']) assert.deepEqual(await edit(text, (b) => ({ amount: last(b) })), [[], 'amount'], text);
+    for (const text of ['A상사 계산서 금액 290만원으로 바꿔줘', '아니 금액은 290만원', '볼트로 바꾸고 금액은 290만원', '품목은 볼트, 금액은 290만원으로']) assert.deepEqual(await edit(text, (b) => ({ amount: last(b) })), [[[2_900_000, null]], null], text);
     assert.deepEqual(await edit('300만원 말고 290만원 넣어줘', (b) => ({ amount: last(b) })), [[[2_900_000, null]], null]);
     assert.deepEqual(await edit('배송비 10만원 넣어줘', () => ({ item: '배송비' })), [[], 'amount']);
     assert.deepEqual(await edit('10만원 깎아줘', () => ({ amount: '{r9.last.total}' })), [[], 'amount']);

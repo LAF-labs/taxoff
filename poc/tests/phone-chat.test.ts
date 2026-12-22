@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  saidInvoiceDay,
   PHONE_CONTEXT_MAX_TOKENS,
   PHONE_NUMBER_TEXT,
   PHONE_FALLBACK_TEXT,
@@ -200,6 +201,14 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     t.amends.push({ id: first!.id, card: first!.card });
     const [picked] = await amended(t, '한빛전자 10월 5일 거');
     assert.deepEqual([picked!.id, picked!.card.view.original?.date, picked!.card.said.supply, picked!.card.said.issueDate], [first!.id, '2026-10-05', 500000, undefined]);
+  });
+
+  it('"지난달 5일 거"는 지난달 계산서다. 마다한 날짜이거나 달과 해를 못 정하면 고르지 않고 카드에서 묻는다', async () => {
+    const day = (line: string) => saidInvoiceDay(line, '2026-01-16');
+    for (const [line, want] of [['지난달 5일 거 고쳐줘', '2025-12-05'], ['이번 달 5일 거', '2026-01-05'], ['지지난달 5일 거', '2025-11-05'], ['작년 11월 5일 거', '2025-11-05'], ['11월 5일 거', '-11-05'], ['11.5일 거', '-11-05'], ['5일에 끊은 거', '-05'], ['어제 끊은 거', '2026-01-15'], ['11월 5일 거 300만원 말고 290만원으로', '-11-05']] as const) assert.equal(day(line), want, line);
+    for (const line of ['11월 5일 거 말고 다른 거 고쳐줘', '어제 끊은 거 아니고 그저께 거', '5일 거 빼고', '작년 5일 거', '지난달 11월 5일 거', '지난주 5일 거']) assert.equal(day(line), null, line);
+    const old = [...issued, { ...issued.find((x) => x.approvalNo)!, date: '2026-09-05', approvalNo: '20260905-41000000-00000002' }];
+    for (const text of ['한빛전자 지난달 5일 거 고쳐줘', '한빛전자 9월 5일 거 말고 다른 거 고쳐줘']) assert.equal((await amended(rig({ copy: { ...COPY, issued: old }, script: amending }), text))[0]!.card.view.stage, 'which', text);
   });
 
   it('줄이거나 늘릴 만큼을 모델이 새 금액으로 넘기면 새 카드 대신 고칠 카드를 띄우고, 열린 카드에는 금액을 되묻는다', async () => {

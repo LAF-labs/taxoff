@@ -102,15 +102,15 @@ const BY_ALONE = /^원? ?(?:만|을|정도|씩)? ?(?:(?:더|덜)(?=$|요| |받|�
 const OTHER_FIELD = /품목|비고|메일|작성일|날짜|수량|번호|주소|상호/u;
 const LESS_RECEIVED = /^원? ?(?:만|을)? ?(?:더|덜) ?받고/u;
 const LESS_BEFORE = /(?:할인|에누리|디씨|dc|네고|마이너스|플러스)(?:액|은|을)? ?$|[-+]$/iu;
+/** 물건이 돌아왔다는 말("100만원어치 반품", "반품 2개 5만원"). "반품비", "반품 택배비" 같은 품목은 아니다. */
+const RETURNED = /(?<![가-힣])반품(?! ?(?:비|[가-힣]{1,6}[비료](?![가-힣])|없|안 |불가))/u;
 const TO = /^원? ?(?:으로|로)(?= |$|[가-힣])/u;
 const FIX = /^원? ?(?:으로|로) ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경|줄여|낮춰|내려|올려|깎아|인상)/u;
 const GIVE = '(?:줘|줘요|주세요|주십시오|줄래|주실래요?|주면 ?돼)';
 const TOTAL = '(?:금액|총액|합계|공급가액?|총)(?:은|는|을|를|만|이|가)?';
 /** 열린 카드의 금액을 바꾸는 말은 이 꼴뿐이다: "(아니) (금액은) 290만원(으로 고쳐 줘)", "300만원 말고 290만원", "10만원 깎아서 290만원". */
-const TOTAL_BEFORE = new RegExp(
-  String.raw`(?:^|(?<!(?:할인|추가|더한|깎은|뺀|차액) ?)${TOTAL} ?|^(?:(?:\[NAME_\d+\](?:은|는|거|건)?|아니야?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )+)$`,
-  'u',
-);
+const LEAD = String.raw`(?:(?:\[NAME_\d+\](?:은|는|거|건|의)?|아니야?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )`;
+const TOTAL_BEFORE = new RegExp(String.raw`^(?:${LEAD}*(?:${TOTAL} ?)?|(?:.* )?(?:하고|바꾸고|고치고|이고|두고|빼고) ${TOTAL} ?|${LEAD}*품목(?:은|을)? .* 금액[은을] ?)$`, 'u');
 /** "배송비 10만원 더해서 310만원으로"의 앞부분. 더하거나 뺄 것을 부른 말 하나까지만 받고, "개당", "단가"처럼 한 개 값을 부르거나 "볼펜은"처럼 다른 것과 가르는 말은 받지 않는다. */
 const SUM_BEFORE = /^(?:\[NAME_\d+\](?:은|는|거|건)? )?(?!단가)(?:([가-힣]{1,10})(?<![은는이가도당씩]) )?\[AMT_\d+\]원?(?:만|을)? ?(?:더 ?)?(?:더해|추가해|포함해|합쳐|얹어|보태|붙여|넣어|빼|깎아|할인해|줄여) ?(?:줘)?서 $/u;
 /** 금액 앞의 이 말은 그 금액이 줄이거나 늘릴 만큼이라는 뜻이다("추가로 10만원", "빼줘 10만원"). */
@@ -153,10 +153,10 @@ function roleIn(line: string, token: string): AmountRole {
     const diff = amounts.slice(i).some((m) => m.diff) || (!rest.includes('[NAME_') && all.at(-1)!.order === false && amountsIn(all.at(-1)!.text, false).some((m) => m.diff));
     return { role: diff ? 'part' : 'order', diff, token };
   }
-  const diff = amounts.slice(i).some((m) => m.diff);
+  const diff = amounts.slice(i).some((m) => m.diff) || RETURNED.test(text);
   const { after } = amounts[i]!;
   if (diff && EITHER.test(after)) return { role: 'part', diff, token };
-  return { role: amounts.some((m) => m.diff || FIX.test(m.after)) ? 'change' : 'order', diff, token };
+  return { role: diff || amounts.some((m) => m.diff || FIX.test(m.after)) ? 'change' : 'order', diff, token };
 }
 
 function amountsIn(text: string, order: boolean): Array<{ token: string; after: string; diff: boolean }> {
@@ -203,7 +203,10 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: bo
   if (amountRole(lines, [token]).diff) return false;
   const line = spokenLine((lines.at(-1) ?? '').split(PICKED)[0]!);
   const at = line.lastIndexOf(token);
-  if (at < 0) return true;
+  if (at < 0) {
+    const was = lines.findLastIndex((x) => x.includes(token));
+    return was < 0 || was === lines.length - 1 || card.valueOf(token) === card.now || isDraftAmount(lines.slice(0, was + 1), token, false, card);
+  }
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked) return !PART_BEFORE.test(before);
@@ -300,12 +303,29 @@ export function answersChange(lines: readonly string[]): boolean {
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
 
-/** "11월 5일 거", "5일에 끊은 거"처럼 고른 계산서의 작성일 끝자리("-11-05", "-05"). 날짜로 고른 말이 아니면 null이다. */
+const REFUSED_DAY = /^(?:에|자)? ?[가-힣 ]{0,10}?(?:말고|아니|아닌|빼고|빼면|제외)/u;
+
+/**
+ * "11월 5일 거", "지난달 5일 거"처럼 고른 계산서의 작성일이나 그 끝자리("2026-10-05", "-11-05", "-05").
+ * 날짜로 고른 말이 아니거나, 그 날짜를 마다했거나("5일 거 말고"), 달과 해를 하나로 못 읽으면 null이고 카드에서 고른다.
+ */
 export function saidInvoiceDay(line: string, today: string): string | null {
-  if (!picksByDate(line)) return null;
-  const m = /(?:(\d{1,2})월 ?)?(\d{1,2}) ?일/u.exec(line);
-  if (m) return `${m[1] ? `-${m[1].padStart(2, '0')}` : ''}-${m[2]!.padStart(2, '0')}`;
-  const d = new Date(`${today}T00:00:00Z`);
-  if (/어제/u.test(line)) d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
+  if (!picksByDate(line) || /다음 ?달|내년|(?:지난|저번|이번|다음) ?주/u.test(line)) return null;
+  const m = /(?:(\d{1,2}) ?(?:월 ?|[./]))?(?<!\d)(\d{1,2}) ?일/u.exec(line);
+  const near = m ?? /오늘|어제/u.exec(line);
+  if (!near || REFUSED_DAY.test(line.slice(near.index + near[0].length))) return null;
+  const [y, mo] = today.split('-').map(Number) as [number, number];
+  if (!m) {
+    const d = new Date(`${today}T00:00:00Z`);
+    if (near[0] === '어제') d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+  const two = (n: number | string) => String(n).padStart(2, '0');
+  const day = two(m[2]!);
+  const back = /지지난 ?달|저저번 ?달|전전달/u.test(line) ? 2 : /지난 ?달|저번 ?달|전달/u.test(line) ? 1 : /이번 ?달|이달/u.test(line) ? 0 : null;
+  const named = /(\d{4}|(?<!\d)\d{2}) ?년/u.exec(line)?.[1];
+  const year = named ? Number(named.length === 2 ? `20${named}` : named) : /재작년/u.test(line) ? y - 2 : /작년|지난 ?해/u.test(line) ? y - 1 : /올해|금년/u.test(line) ? y : null;
+  if (back !== null) return m[1] || year !== null ? null : `${new Date(Date.UTC(y, mo - 1 - back, 1)).toISOString().slice(0, 7)}-${day}`;
+  if (year !== null) return m[1] ? `${year}-${two(m[1])}-${day}` : null;
+  return `${m[1] ? `-${two(m[1])}` : ''}-${day}`;
 }
