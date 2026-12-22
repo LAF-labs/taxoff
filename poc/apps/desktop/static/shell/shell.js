@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, pageTabs, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -504,22 +504,16 @@ function renderTitlebar() {
       h('span', { class: 'menu-check' }, state.profile === kind ? icon('check') : null),
       h('span', {}, label),
     );
+  const two = !!p.personal && !p.personal.placeholder;
   $('#titlebar').replaceChildren(
     ...[
     h(
       'div',
       { class: 'tb-profile' },
-      h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: (e) => toggleMenu(!state.menu, e.detail === 0) }, cur.name, icon('chevron')),
-      state.menu
-        ? h(
-            'div',
-            { class: 'menu', role: 'menu', 'aria-label': '프로필' },
-            item('business', `사업자 ${p.business.name}`),
-            p.personal && !p.personal.placeholder ? item('personal', `개인 ${p.personal.name}`) : null,
-            h('i', { class: 'menu-sep', role: 'separator' }),
-            h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-act': 'profile-biz', onclick: () => (toggleMenu(false), go('biz')) }, h('span', { class: 'menu-check' }), h('span', {}, '내 사업장 정보')),
-          )
-        : null,
+      two
+        ? h('button', { type: 'button', class: 'tb-co', 'aria-haspopup': 'menu', 'aria-expanded': String(state.menu), onclick: (e) => toggleMenu(!state.menu, e.detail === 0) }, cur.name, icon('chevron'))
+        : h('span', { class: 'tb-co is-plain' }, cur.name),
+      two && state.menu ? h('div', { class: 'menu', role: 'menu', 'aria-label': '프로필' }, item('business', `사업자 ${p.business.name}`), item('personal', `개인 ${p.personal.name}`)) : null,
     ),
     onbActive() && !state.browser.available ? null : browserButton(),
     ...(state.boot?.build ?? []).map((t) => h('span', { class: 'mock-badge', 'data-build-badge': '' }, t)),
@@ -2080,14 +2074,14 @@ function docRow(e, on) {
 function docStatus(e) {
   const x = e.issued;
   if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요' : '발급됐는지 확인하고 있어요', warn: true };
-  if (e.kind === 'tax' && x) return { text: `${mdKo(e.on)}에 발급했어요`, warn: false };
+  if (e.kind === 'tax' && x) return { text: null, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
   if (rf?.on && rf.failure) return { text: '새로 발급하지 못했어요', warn: true };
   if (rf?.on && rf.due) return { text: '새로 발급할 때예요', warn: true };
   if (e.doc?.deleted) return { text: '삭제됐어요', warn: false };
   if (longAgo(e)) return { text: ISSUE_AGE_TEXT, warn: true };
-  return { text: e.kind === 'mine' ? `${mdKo(e.on)}에 올렸어요` : `${mdKo(e.on)}에 발급했어요`, warn: false };
+  return { text: null, warn: false };
 }
 
 async function checkUnsure(x) {
@@ -2190,8 +2184,6 @@ function docsView() {
   else list.sort((a, b) => (tab === 'all' ? DOC_GROUP[docGroup(a)][1] - DOC_GROUP[docGroup(b)][1] : 0) || byOn(a, b));
   const head = (e) => (sort !== 'recent' ? null : tab === 'all' ? DOC_GROUP[docGroup(e)][0] : e.on ? `${e.on.slice(0, 4) === state.today.slice(0, 4) ? '' : `${e.on.slice(0, 4)}년 `}${Number(e.on.slice(5, 7))}월` : '날짜 모름');
   const sel = list.find((e) => e.key === state.docSel || e.doc?.id === state.docSel) ?? list[0] ?? null;
-  const checkN = all.filter((e) => docGroup(e) === 'check').length;
-  const renewN = all.filter((e) => e.kind === 'cert' && refreshLate(refreshOf(e.doc))).length;
   const inGroup = new Map();
   for (const e of list) inGroup.set(head(e), (inGroup.get(head(e)) ?? 0) + 1);
   let prev = null;
@@ -2212,16 +2204,16 @@ function docsView() {
       : null,
   );
   const importBtn = btn(state.docBusy ? '올리는 중…' : '서류 업로드', () => importDoc({ pick: true }), '', { 'data-act': 'doc-import', disabled: state.docBusy });
+  const activityBtn = btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' });
   return h(
     'section',
     { class: 'rail-screen pg-screen', 'data-view': 'docs' },
     h(
       'div',
       { class: 'pg-col' },
-      pageTabs([['docs', '서류']], 'docs', () => {}, waitingChip(), btn('활동 기록', () => go('activity'), 'sx-btn-quiet', { 'data-act': 'go-activity' })),
       all.length
         ? [
-            pageHero(`서류 ${all.length}개`, [checkN ? ['확인할 서류', `${checkN}개`, 'attention'] : null, renewN ? ['새로 발급할 서류', `${renewN}개`, 'attention'] : null].filter(Boolean), getMenu, importBtn),
+            pageHero(`서류 ${all.length}개`, [], waitingChip(), getMenu, importBtn, activityBtn),
             h(
               'div',
               { class: 'pg-split' },
@@ -2235,7 +2227,7 @@ function docsView() {
               sel ? docDetail(sel) : h('section', { class: 'pg-detail' }),
             ),
           ]
-        : (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, getMenu, importBtn))),
+        : (loadState('docs', '서류 목록', () => void loadDocs()) ?? emptyState('아직 서류가 없어요', null, h('div', { class: 'sx-actions' }, waitingChip(), getMenu, importBtn, activityBtn))),
     ),
   );
 }
@@ -2290,20 +2282,18 @@ function cpsView() {
   const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', '기한 지남'], ['closed', '휴폐업', 'is-attention']]
     .map(([k, label, cls]) => [k, label, count(k), cls])
     .filter(([k, , n]) => k === 'all' || k === 'month' || n > 0 || k === chip);
-  const lateN = count('late');
   return h(
     'section',
     { class: 'rail-screen pg-screen', 'data-view': 'cps' },
     h(
       'div',
       { class: 'pg-col' },
-      pageTabs([['cps', '거래처']], 'cps', () => {}),
       state.onb?.step === 'counterparties'
         ? h('div', { class: 'sx-note', 'data-onb-band': 'cps' }, h('div', {}, '거래처를 다 넣으면 대화로 돌아가 [다 했어요]를 눌러 주세요.'), btn('대화로 돌아가기', () => go('chat'), 'sx-btn-primary', { 'data-act': 'onb-back' }))
         : null,
       state.cps.length
         ? [
-            pageHero(`거래처 ${state.cps.length}곳`, [['이번 달 발급한 곳', `${count('month')}곳`], lateN ? ['기한 지난 곳', `${lateN}곳`, 'late'] : null].filter(Boolean), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            pageHero(`거래처 ${state.cps.length}곳`, [], btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
             h(
               'div',
               { class: 'pg-split' },

@@ -57,7 +57,7 @@ const ISSUERS = [
   [/등기사항|법인인감/, '인터넷등기소'],
 ];
 const KNOWN_CERT = /증명|확인서|등본|초본|원부/;
-const LOGO = { 홈택스: 'issuer-hometax.svg', 위택스: 'issuer-wetax.png' };
+const LOGO = { 홈택스: 'issuer-hometax.svg', 정부24: 'issuer-hometax.svg', 위택스: 'issuer-wetax.png' };
 
 export function docIssuer(d) {
   if (d.portal) return d.portal;

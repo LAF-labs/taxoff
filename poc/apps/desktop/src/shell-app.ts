@@ -497,7 +497,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     useContentSize: true,
     show: opts.show ?? true,
     title: fixture ? '택스오프 (PoC 데모, 가짜 홈택스 페이지)' : '택스오프',
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 }, acceptFirstMouse: true } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 19 }, acceptFirstMouse: true } : { autoHideMenuBar: true }),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -2403,7 +2403,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!backgroundNoted) {
       backgroundNoted = true;
       try {
-        showOsNotification({ title: '택스오프가 계속 켜져 있어요', body: '폰에서 시킨 발급을 바로 하려고 창만 내렸어요. 끝내려면 메뉴 [창 > 택스오프 끝내기]를 누르세요.' }, () => onActivate());
+        showOsNotification({ title: '택스오프가 계속 켜져 있어요', body: `폰에서 시킨 발급을 바로 하려고 창만 내렸어요. 끝내려면 ${process.platform === 'darwin' ? '' : 'Alt 키를 누르고 '}메뉴 [택스오프 > 택스오프 끝내기]를 누르세요.` }, () => onActivate());
       } catch {
         /* 알림을 못 띄우는 OS */
       }
@@ -3936,10 +3936,21 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           { role: 'hideOthers', label: '기타 가리기' },
           { role: 'unhide', label: '모두 보기' },
           { type: 'separator' },
-          { role: 'quit', label: '택스오프 끝내기' },
+          { role: 'quit', label: '택스오프 끝내기', accelerator: 'CmdOrCtrl+Q' },
         ],
       },
-      { role: 'editMenu' },
+      {
+        label: '편집',
+        submenu: [
+          { role: 'undo', label: '실행 취소' },
+          { role: 'redo', label: '실행 복귀' },
+          { type: 'separator' },
+          { role: 'cut', label: '오려두기' },
+          { role: 'copy', label: '복사하기' },
+          { role: 'paste', label: '붙여넣기' },
+          { role: 'selectAll', label: '모두 선택' },
+        ],
+      },
       {
         label: '도구',
         submenu: [
@@ -3948,7 +3959,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           { id: 'rehearsalStop', label: '예행 중지', click: () => stopRehearsals() },
         ],
       },
-      { label: '창', submenu: [{ role: 'minimize' }, { role: 'close' }, { type: 'separator' }, { label: '택스오프 끝내기', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() }] },
+      { label: '창', submenu: [{ role: 'minimize', label: '최소화' }, { role: 'close', label: '창 닫기' }] },
     ]),
   );
   const close = async () => {

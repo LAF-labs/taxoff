@@ -31,6 +31,7 @@ body[data-platform='darwin'] #titlebar { padding-left: 84px; -webkit-app-region:
 .tb-profile { position: relative; }
 .tb-co { font-weight: 600; color: var(--ink); background: transparent; border: 0; height: 32px; padding: 0 10px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; line-height: 20px; transition: background-color var(--motion-fast) var(--ease-out); }
 .tb-co:hover, .tb-co[aria-expanded=true] { background: var(--surface-tint); }
+.tb-co.is-plain { cursor: default; background: transparent; }
 .tb-co svg { width: 10px; height: 10px; color: var(--ink-3); }
 /* 오른쪽 위 둥근 아이콘 단추(12-21): 브라우저는 지구본, 알림함은 벨. 단추 사이 4px(제목줄 gap 12에서 -8), 새 알림은 벨 오른쪽 위 빨간 점 */
 .tb-browser { margin-left: auto; order: 99; position: relative; display: grid; place-items: center; -webkit-app-region: no-drag; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-2); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }

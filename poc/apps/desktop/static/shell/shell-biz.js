@@ -49,7 +49,7 @@ function viewCard(ctx) {
   return h(
     'article',
     { class: 'sx-card', 'data-biz-card': 'view' },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, `사업자 ${b.name}`), btn(has ? '수정' : '등록', ctx.onEdit, 'sx-btn-quiet', { 'data-act': 'biz-edit' })),
+    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '사업자 정보'), btn(has ? '수정' : '등록', ctx.onEdit, 'sx-btn-quiet', { 'data-act': 'biz-edit' })),
     kv(
       [
         ['상호', has && !b.nameMissing ? b.name : null, ht('name')],
