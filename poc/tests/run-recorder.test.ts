@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { Page } from 'playwright-core';
-import { parseRecording, RunRecorder } from '@sax/engine/record';
+import { expand, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingText, rescrubRecording, RunRecorder, type DomNode } from '@sax/engine/record';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function slowPage(evalMs: number): { page: Page; click: (label: string) => void } {
+function slowPage(evalMs: number, snap: DomNode | null = null): { page: Page; click: (label: string) => void } {
   const queue: Array<Record<string, unknown>> = [];
   const page = {
     context: () => ctx,
@@ -19,7 +19,7 @@ function slowPage(evalMs: number): { page: Page; click: (label: string) => void 
     evaluate: async () => {
       const q = queue.splice(0);
       await sleep(evalMs);
-      return { q, snap: null, url: 'https://hometax.go.kr/', title: '' };
+      return { q, snap, url: 'https://hometax.go.kr/', title: '' };
     },
   };
   const ctx = { addInitScript: async () => null, on: () => ctx, off: () => ctx, pages: () => [page] };
@@ -46,5 +46,53 @@ describe('녹화기 닫기(ADR-099)', () => {
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+const LEAKY: DomNode = ['body', 0, '', ['div', { title: '담당 010-9876-5432' }, '', '연락처 이메일 dir.owner@gmail.com', ' 대리인 220-81-39938 ', '주민 900101-1234567', ' 문의 help@nts.go.kr']];
+
+describe('녹화기 개인 값 지우기(ADR-099)', () => {
+  it('사장님 정보에 없던 메일·휴대폰·사업자·주민 번호도 녹화 파일에 남지 않는다(공공기관 메일은 남김)', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-scrub-'));
+    try {
+      const rec = new RunRecorder({ dir, runId: 'run-scrub', flow: 'hometax.cert.biz_registration', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: { memo: 'x@naver.com' }, profile: { bizNo: null }, pollMs: 1_000 });
+      const { page, click } = slowPage(10, LEAKY);
+      await rec.attach(page);
+      click('010-1111-2222로 보내기');
+      await rec.close('success', null);
+      const text = await fs.readFile(rec.path, 'utf8');
+      assert.deepEqual(privacyFindings(text), []);
+      const r = parseRecording(text);
+      const snap = r.events.find((e) => e.k === 'snap');
+      assert.ok(snap && snap.k === 'snap');
+      assert.equal(JSON.stringify(expand(r.pool, snap.root)), JSON.stringify(['body', 0, '', ['div', { title: '담당 010-0000-0000' }, '', `연락처 이메일 ${RECORD_PLACEHOLDER.email}`, ' 대리인 234-56-78904 ', '주민 000000-0000000', ' 문의 help@nts.go.kr']]));
+      assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['010-0000-0000로 보내기']);
+      assert.deepEqual(r.head.inputs, { memo: RECORD_PLACEHOLDER.email });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('이미 남긴 녹화도 다시 지울 수 있다: 값만 바뀌고 화면·동작 순서는 그대로, 깨끗한 녹화는 그대로', () => {
+    const head = { k: 'head', v: 1, runId: 'run-old', flow: 'hometax.cert.vat_tax_base', version: '1.1.5', parts: { login: null, own: 'own' }, started: '2026-12-22T00:00:00.000Z', app: null, inputs: {} } as const;
+    const pool = new Map([['h1', ['body', 0, '', '이메일 dir.owner@gmail.com'] as never]]);
+    const old = recordingText({
+      head, pool,
+      events: [
+        { k: 'page', t: 0, p: 'p0', opener: null },
+        { k: 'snap', t: 1, p: 'p0', url: 'https://hometax.go.kr/', title: '', root: 'h1' },
+        { k: 'act', t: 2, p: 'p0', a: 'click', trusted: true, id: 'btn', path: '', tag: 'button', type: '', role: '', label: '신청하기' },
+        { k: 'end', t: 3, status: 'success', code: null },
+      ],
+    });
+    assert.deepEqual(privacyFindings(old), ['메일 주소 dir…']);
+    const fresh = rescrubRecording(old);
+    assert.deepEqual(privacyFindings(fresh), []);
+    const r = parseRecording(fresh);
+    assert.deepEqual(r.events.map((e) => e.k), ['page', 'snap', 'act', 'end']);
+    const snap = r.events[1]!;
+    assert.ok(snap.k === 'snap');
+    assert.deepEqual(expand(r.pool, snap.root), ['body', 0, '', `이메일 ${RECORD_PLACEHOLDER.email}`]);
+    assert.equal(rescrubRecording(fresh), fresh);
   });
 });

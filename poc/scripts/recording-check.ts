@@ -1,28 +1,36 @@
 import fs from 'node:fs';
-import { parseRecording, privacyFindings } from '@sax/engine/record';
+import { parseRecording, privacyFindings, rescrubRecording } from '@sax/engine/record';
 
-const HELP = `node --conditions=development scripts/recording-check.ts <녹화.jsonl>...
+const HELP = `node --conditions=development scripts/recording-check.ts [--scrub] <녹화.jsonl>...
 
 맥 개발판(SAX_RECORD=1)이 남긴 실홈택스 녹화(<앱 데이터>/recordings/<실행 id>.jsonl)를 비공개 저장소
 LAF-labs/taxoff-recordings의 hometax/<패키지 id>/에 넣기 전에 본다(ADR-099). 개인·사업자 값이 남아 있거나
-읽을 수 없는 녹화가 하나라도 있으면 1로 끝난다. 녹화마다 패키지·판·끝·누른 단추·연 창을 한 줄로 보인다.`;
+읽을 수 없는 녹화가 하나라도 있으면 1로 끝난다. 녹화마다 패키지·판·끝·누른 단추·연 창을 한 줄로 보인다.
+--scrub: 개인·사업자 값이 남은 녹화를 지금 녹화기의 지우기로 그 자리에서 다시 쓴 뒤 본다.`;
 
 const args = process.argv.slice(2);
-if (!args.length || args.includes('--help')) {
+const scrub = args.includes('--scrub');
+const files = args.filter((a) => a !== '--scrub');
+if (!files.length || args.includes('--help')) {
   console.log(HELP);
-  process.exit(args.length ? 0 : 1);
+  process.exit(args.includes('--help') ? 0 : 1);
 }
 let bad = 0;
-for (const f of args) {
+for (const f of files) {
   try {
-    const text = fs.readFileSync(f, 'utf8');
+    let text = fs.readFileSync(f, 'utf8');
+    const scrubbed = scrub && privacyFindings(text).length > 0;
+    if (scrubbed) {
+      text = rescrubRecording(text);
+      fs.writeFileSync(f, text);
+    }
     const r = parseRecording(text);
     const end = r.events.find((e) => e.k === 'end');
     const pressed = r.events.flatMap((e) => (e.k === 'act' && e.a === 'click' && /^(button|a)$|^input$/.test(e.tag) && !/^(radio|checkbox|text)$/.test(e.type) ? [e.label || e.id] : []));
     const pages = r.events.filter((e) => e.k === 'page').length;
     const found = privacyFindings(text);
     if (found.length) bad++;
-    console.log(JSON.stringify({ file: f, flow: r.head.flow, version: r.head.version, app: r.head.app, end: end ? `${end.status}${end.code ? ` ${end.code}` : ''}` : '끝 없음', pages, pressed, privacy: found }));
+    console.log(JSON.stringify({ file: f, flow: r.head.flow, version: r.head.version, app: r.head.app, end: end ? `${end.status}${end.code ? ` ${end.code}` : ''}` : '끝 없음', pages, pressed, privacy: found, ...(scrubbed ? { scrubbed: true } : {}) }));
     if (!end) bad++;
   } catch (e) {
     bad++;

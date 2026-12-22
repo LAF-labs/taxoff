@@ -1,12 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
-import { NodePool, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type RecEvent } from './format.ts';
+import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
 import { DRAIN_EXPR, PAGE_RECORDER } from './page-script.ts';
-
-/** 녹화에 들어가면 안 되는 사장님 값과 그 자리에 넣을 값. 재생 시험의 사업자 정보가 같은 값을 쓴다. */
-export const RECORD_PLACEHOLDER = { bizNo: '1234567891', name: '가나다컴퍼니', repName: '김가나', address: '서울특별시 가나구 가나로 1', email: 'owner@example.com', phone: '010-0000-0000' } as const;
-export const RECORD_COUNTERPART = { bizNo: '2345678904', name: '라마바상사', repName: '이라마', address: '서울특별시 라마구 라마로 2', email: 'buyer@example.com', phone: '010-0000-0001' } as const;
+import { RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
 
 type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
 
@@ -49,6 +46,19 @@ export function profileSwaps(p: RecordProfile, to: Placeholder = RECORD_PLACEHOL
   add(p.certName, to.repName);
   return out.sort((a, b) => b[0].length - a[0].length);
 }
+
+const URL_ATTRS = new Set(['href', 'src', 'action']);
+
+function mapDom(n: DomNode, text: (s: string) => string, attr: (k: string, v: string) => string): DomNode {
+  const [tag, attrs, flags, ...kids] = n;
+  const a = attrs ? Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, attr(k, v)])) : 0;
+  return [tag, a, flags, ...kids.map((c): DomChild => (typeof c === 'string' ? text(c) : Array.isArray(c) ? mapDom(c, text, attr) : { d: mapDom(c.d, text, attr) }))];
+}
+
+const scrubStrings = (v: unknown): unknown =>
+  typeof v === 'string' ? scrubPrivacy(v) : Array.isArray(v) ? v.map(scrubStrings) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubStrings(x)])) : v;
+
+const scrubEvent = (e: RecEvent): RecEvent => (e.k === 'node' ? e : e.k === 'snap' ? { ...(scrubStrings(e) as typeof e), root: e.root } : (scrubStrings(e) as RecEvent));
 
 const QUERY_KEEP = new Set(['w2xPath', 'tmIdx', 'tm2lIdx', 'tm3lIdx', 'actionId', 'screenId', 'popupYn', 'realScreenId', 'menuCd', 'ClipID']);
 const ACTION_RE = /["']?actionId["']?\s*[:=]\s*["']?([A-Za-z0-9_]{4,40})/;
@@ -245,7 +255,7 @@ export class RunRecorder {
   private scrub(s: string): string {
     let out = s;
     for (const [from, to] of this.swaps) if (out.includes(from)) out = out.split(from).join(to);
-    return out;
+    return scrubPrivacy(out);
   }
 
   private scrubJson(v: unknown): unknown {
@@ -256,9 +266,7 @@ export class RunRecorder {
   }
 
   private scrubNode(n: DomNode): DomNode {
-    const [tag, attrs, flags, ...kids] = n;
-    const a = attrs ? Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, k === 'href' || k === 'src' || k === 'action' ? scrubUrl(v) : this.scrub(v)])) : 0;
-    return [tag, a, flags, ...kids.map((c): DomChild => (typeof c === 'string' ? this.scrub(c) : Array.isArray(c) ? this.scrubNode(c) : { d: this.scrubNode(c.d) }))];
+    return mapDom(n, (s) => this.scrub(s), (k, v) => (URL_ATTRS.has(k) ? scrubPrivacy(scrubUrl(v)) : this.scrub(v)));
   }
 
   private t(): number {
@@ -267,6 +275,23 @@ export class RunRecorder {
 
   private write(e: RecEvent): void {
     if (this.closed && e.k !== 'end') return;
-    fs.writeSync(this.fd, `${JSON.stringify(e)}\n`);
+    fs.writeSync(this.fd, `${JSON.stringify(scrubEvent(e))}\n`);
   }
+}
+
+/** 이미 남긴 녹화를 지금 녹화기의 개인 값 지우기로 다시 쓴다(privacyFindings가 찾는 값을 자리값으로). */
+export function rescrubRecording(text: string): string {
+  const r = parseRecording(text);
+  const pool = new Map<string, PooledNode>();
+  const nodes = new NodePool();
+  const roots = new Map<string, string>();
+  const root = (h: string): string => {
+    const known = roots.get(h);
+    if (known) return known;
+    const next = nodes.intern(mapDom(expand(r.pool, h), scrubPrivacy, (_, v) => scrubPrivacy(v)), (k, n) => void pool.set(k, n));
+    roots.set(h, next);
+    return next;
+  };
+  const events = r.events.map((e) => (e.k === 'snap' ? { ...scrubEvent(e), root: root(e.root) } : scrubEvent(e))) as Recording['events'];
+  return recordingText({ head: scrubEvent(r.head) as Recording['head'], pool, events });
 }
