@@ -67,7 +67,6 @@ const MONTH_ONLY = /(?<!\d)(1[0-2]|0?[1-9])월(?=자|로| ?날짜)/gu;
 const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초|로|날짜))${AS_DATE}|(?:지난|저번|다음) ?달(?=로| ?날짜)|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
 /** 거래처나 금액 바로 옆의 "1205". 날짜로 정하지는 않고 작성일을 알릴 까닭으로만 본다. "볼펜 1205"는 품목이다 */
 const FOUR_DIGITS = /(?:^|\[(?:NAME|AMT)_\d+\](?:에게?|한테|께|[은는이가을를])? ?)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:일?자로?|에|으?로)?(?= ?\[(?:NAME|AMT)_|$)/gu;
-const DAY_TALK = /(?:지지난|저저번|지난|저번|이번|요번|전) ?(?:달|주|분기|해)(?! ?(?:처럼|같이|이?랑|하고|과|와))|전월|월말|월초|말일|말경|중순|초순|(?<!\d)\d{1,2} ?월|[일이삼사오육칠팔구십시유]월|\d ?일|어제|그제|그저께|오늘|[월화수목금토일]요일|날짜|일자|작성일/u;
 const TODAY_WORD = /오늘 ?(?:날짜|일자|자|로)/u;
 
 interface SaidDay {
@@ -102,8 +101,16 @@ export function saidOtherDay(text: string, date: string, today: string = date): 
   return !days.some((x) => (x.y === null || x.y === y) && (x.m === null || x.m === m) && (x.d === null || x.d === d));
 }
 
-/** 사장님 말에 작성일로 볼 만한 말이 있는가. 없으면 모델이 준 날짜는 "볼펜 1205" 같은 품목에서 지어낸 것이라 쓰지 않는다 */
-export const saidAnyDay = (text: string): boolean => saidDays(text).length > 0 || DAY_WORDS.test(text) || DAY_TALK.test(text);
+/**
+ * 모델이 준 작성일이 "볼펜 1205"의 1205 같은 맨숫자에서 나왔는가. 다른 날짜를 말하지 않았고, 날짜로 붙여 쓴 말("1205로", "1205자")도 아닐 때다.
+ * 맨숫자는 날짜로 정하지 않으므로 그 날짜는 쓰지 않고 카드의 작성일을 답에 덧붙인다.
+ */
+export function dayFromNumber(text: string, date: string): boolean {
+  const [m, d] = [Number(date.slice(5, 7)), Number(date.slice(8, 10))];
+  const forms = [`${pad(m)}${pad(d)}`, `${m}${pad(d)}`, `${m}${d}`].filter((x) => x.length > 2);
+  const bare = [...text.matchAll(/(?<![\d./,-])\d{3,4}(?![\d./,-]| ?(?:일|자|로|으로|에|날))/gu)];
+  return !saidDays(text).length && !DAY_WORDS.test(text) && bare.some(([x]) => forms.includes(x));
+}
 
 /** 이 말이 있으면 말한 날짜는 돈이 오가거나 물건이 간 날, 다른 계산서의 날일 수 있다 */
 const OTHER_DAY = /입금|취소|납품|배송|받[았은을]|보냈|들어[왔온오]|줬|결제|계약|견적|주문|명세|처럼|같은|똑같/u;

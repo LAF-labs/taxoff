@@ -534,8 +534,10 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     for (const text of ['A상사 디자인 261205 300만원', 'A상사 251205 300만원', 'A상사 1/5 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
     assert.deepEqual(await run('A상사 디자인 261205 300만원', {}, '오늘 날짜로 준비했어요.'), [null, '오늘 날짜로 준비했어요.']);
     assert.deepEqual(await run('A상사 디자인 261205 300만원', wrongMonth, '준비했어요.'), [{ monthOffset: -1, day: '5' }, '준비했어요. 작성일은 11월 5일이에요.']);
-    for (const text of ['A상사 디자인 300만원', 'A상사 볼펜 1205 300만원']) for (const day of [{}, { date_month_offset: 0, date_day: '5' }]) assert.deepEqual(await run(text, day, '준비했어요.'), [null, '준비했어요.'], text);
-    assert.deepEqual(await run('A상사 1205 300만원', { date_month_offset: 0, date_day: '5' }, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.']);
+    for (const text of ['A상사 디자인 300만원', 'A상사 볼펜 1205 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요.'], text);
+    const fifth = { date_month_offset: 0, date_day: '5' };
+    for (const text of ['A상사 볼펜 1205 300만원', 'A상사 1205 300만원']) assert.deepEqual(await run(text, fifth, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
+    for (const text of ['A상사 1205로 300만원 끊어줘', 'A상사 이틀 전으로 300만원 끊어줘', 'A상사 월욜로 300만원 끊어줘', 'A상사 볼펜 1204 300만원 그날로']) assert.deepEqual((await run(text, fifth, '준비했어요.'))[0], { monthOffset: 0, day: '5' }, text);
     assert.deepEqual(await run('A상사 지난달 납품분 300만원', { date_month_offset: -1, date_day: 'last' }, '준비했어요.'), [{ monthOffset: -1, day: 'last' }, '준비했어요.']);
   });
 
