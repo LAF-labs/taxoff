@@ -5,7 +5,7 @@ import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledg
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { choiceLabel, choicesNote } from './names.ts';
-import { chatInput, hearAnswer, issueIntent, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, saidCounterparties, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
+import { chatInput, hearAnswer, issueIntent, leftOverText, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, saidCounterparties, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
@@ -33,7 +33,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -68,6 +68,8 @@ export const PHONE_TODAY_TEXT = '작성일을 따로 정하는 건 폰에서 아
 const SAYS_DAY_EDIT = /(?:날짜|일자|작성일)[^.?!]{0,20}(?:바꿀|바꾸실|고칠|고치실|수정할|수정하실|변경할|변경하실|정할|정하실|고를|고르실) ?수 ?있/u;
 /** 금액을 묻는 말이 가리키는 것("B상사는 얼마로 할까요?") */
 const ASKS_AMOUNT_OF = /(\S+?)(?:에는|은|는) (?:금액을 |공급가를? )?얼마/u;
+/** 묻는 말이거나 돈이 오간 이야기. 새 계산서를 끊어 달라는 말이 아니다 */
+const ASKS_OR_PAID = /\?|입금|송금|들어[왔온]|받[았은]|보[냈낸]/u;
 const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
 export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
 export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
@@ -664,7 +666,7 @@ export class PhoneChat {
         ? `화면: ${cards.map((c) => `카드 ${c.ref}(세금계산서, 거래처 ${mask(c.name)}, 금액 있음, 부가세 ${c.vat ? VAT_LABEL[c.vat] : '미정'}, 품목 ${c.item ? '있음' : '없음'})`).join('; ')}`
         : '화면: 열린 카드 없음';
       const hint = !turn.intent.issue ? '' : turn.retry ? '\n앱 판단: 세금계산서 발급 요청(앞 답이 발급으로 잇지 않았다. 카드를 만들거나 빈 칸 하나를 되묻는다)' : '\n앱 판단: 세금계산서 발급 요청';
-      const day = (turn.intent.issue || turn.intent.amount || s.asked !== null) && !picksByDate(turn.user) && this.askedOtherDay(s, kstDate(now), turn) ? `\n${PHONE_DAY_HINT}` : '';
+      const day = (turn.intent.issue || turn.intent.amount || s.asked !== null) && !picksByDate(turn.user) && !correctsIssued(turn.user) && (asksOrder(turn.user) || !ASKS_OR_PAID.test(turn.user)) && this.askedOtherDay(s, kstDate(now), turn) ? `\n${PHONE_DAY_HINT}` : '';
       const replied = turn.replied ? `\n답장한 말: ${turn.replied.from === 'user' ? '사용자' : '앱'}: ${this.line(s, recs, turn.replied)}` : '';
       const nowBlock = `[지금]\n${frame}${hint}${day}${turn.ackReply ? `\n${ACK_REPLY_HINT}` : ''}${replied}\n사용자: ${turn.user}`;
       const copyLine = `PC: ${this.ports.pcOnline?.() ? '켜짐' : '꺼짐'}\n사본: ${this.copyState(copy, now)}`;
@@ -698,7 +700,7 @@ export class PhoneChat {
     const model = this.ports.model;
     let renewed = false;
     for (;;) {
-      if (turn.replay.length && this.ports.now() - now >= CHAT_CALL_UNTIL_MS) return this.settled(turn);
+      if (turn.replay.length && this.ports.now() - now >= CHAT_CALL_UNTIL_MS) return this.settled(st, s, copy, turn);
       let r: PhoneRespondResult;
       try {
         r = await model.respond({ toolset: 'chat_phone', text: turn.message, replay: [...turn.replay], runToken: await this.runToken(s) });
@@ -727,7 +729,7 @@ export class PhoneChat {
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
-        return this.settled(turn);
+        return this.settled(st, s, copy, turn);
       }
       for (const c of r.toolCalls) {
         const key = `${c.name}:${JSON.stringify(c.arguments)}`;
@@ -751,10 +753,12 @@ export class PhoneChat {
     }
   }
 
-  private settled(turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> {
+  private settled(st: State, s: Session, copy: PhoneCopy | null, turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> {
     const reply = this.settle(turn);
     if (!reply) throw new PhoneChatError('chat.turn_limit');
-    return reply;
+    const made = this.madeFor(st, turn);
+    const left = made.size && reply.ask === null ? leftOverText(s.red, turn.user, copyRecords(copy), made) : null;
+    return left ? { ...reply, text: `${reply.text} ${left}`, filtered: null } : reply;
   }
 
   /** 모델이 답 없이 도구만 부르다 상한에 닿은 턴의 답. 이미 만든 카드와 찾은 표를 버리지 않고, 빈 칸이 남았으면 그것을 묻는다 */
@@ -778,9 +782,14 @@ export class PhoneChat {
     return lines.some((line) => saidOtherDay(line.replace(/\[ACCT_\d+\]/g, (tok) => s.red.map.valueOf(tok) ?? tok), today));
   }
 
+  /** 이번 턴에 새 카드를 만든 거래처 */
+  private madeFor(st: State, turn: Turn): Set<string> {
+    return new Set(st.drafts.filter((d) => turn.created.includes(d.ref) && d.state !== 'discarded').map((d) => d.counterpartyId));
+  }
+
   /** 이번 턴에 만든 카드와 어긋나는 말(다 만든 카드의 금액을 묻거나 날짜를 바꿀 수 있다고 함)을 앱의 말로 바꾼다. 카드가 없는 거래처를 불렀거나 그 금액을 묻는 말이면 그대로 둔다 */
   private besideCard(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, reply: CheckedReply<PhoneReplyKind, AgentAsk>): CheckedReply<PhoneReplyKind, AgentAsk> {
-    const made = new Set(st.drafts.filter((d) => turn.created.includes(d.ref) && d.state !== 'discarded').map((d) => d.counterpartyId));
+    const made = this.madeFor(st, turn);
     if (!made.size) return reply;
     const left = turn.unknownName || [...turn.done.values()].at(-1)?.status === 'needs_input' || saidCounterparties(s.red, turn.user, copyRecords(copy)).some((ids) => !ids.some((id) => made.has(id)));
     const of = ASKS_AMOUNT_OF.exec(reply.text)?.[1];

@@ -490,8 +490,8 @@ describe('폰 대화: 도구와 카드', () => {
       await t.chat.send(text);
       return t.reqs[0]!.text.includes('앱 판단: 오늘이 아닌 날짜를 말함.');
     };
-    for (const text of ['A상사 261205 300만원', 'A상사 12/5 300만원', 'A상사 12월 5일자로 300만원 끊어줘']) assert.equal(await told(text), true, text);
-    for (const text of ['A상사 300만원', 'A상사 300만원 오늘 날짜로', 'A상사 12월 5일 거 290만원으로 고쳐줘', 'A상사 12월 5일 계산서 얼마였어?']) assert.equal(await told(text), false, text);
+    for (const text of ['A상사 261205 300만원', 'A상사 12/5 300만원', 'A상사 12월 5일자로 300만원 끊어줘', 'A상사 12월 5일자로 300만원 끊어줄래?']) assert.equal(await told(text), true, text);
+    for (const text of ['A상사 300만원', 'A상사 300만원 오늘 날짜로', 'A상사 12월 5일 거 290만원으로 고쳐줘', 'A상사 12월 5일 계산서 얼마였어?', 'A상사 12월 5일 300만원짜리 두 번 끊었어', 'A상사 12월 5일 300만원 마이너스로 끊어줘', '12월 5일에 300만원 들어왔어?', '12월 5일에 A상사에서 300만원 들어왔어']) assert.equal(await told(text), false, text);
   });
 
   it('다 오지 않은 답에 도구 호출이 온전히 들어 있어도 카드로 만들지 않는다', () => {
@@ -505,6 +505,17 @@ describe('폰 대화: 도구와 카드', () => {
     const r = reply(await t.chat.send('A상사 디자인 300만원'));
     assert.equal(t.reqs.length, 2);
     assert.equal(r.show.filter((x) => x.type === 'card').length, 1);
+    assert.equal(r.text, '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.');
+  });
+
+  it('한 턴이 길어져 멈췄는데 카드를 못 만든 거래처가 있으면 그 이름을 말한다', async () => {
+    const run = async (text: string) => {
+      const t = rig({ script: (r, n) => (t.tick(20_000), call(n, n === 1 ? 'invoice_draft' : 'receivables', n === 1 ? { counterparty: /\[NAME_\d+\]/.exec(r.text.split('사용자: ').at(-1)!)![0], amount: '[AMT_1]', vat: null, item: '디자인' } : { counterparty: null })) });
+      return reply(await t.chat.send(text)).text;
+    };
+    const card = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+    assert.equal(await run('A상사 디자인 300만원, 서울상사 디자인 200만원 끊어줘'), `${card} 서울상사 계산서는 아직 못 만들었어요. 다시 말씀해 주세요.`);
+    assert.equal(await run('A상사 디자인 300만원 끊어줘, 서울상사 말고'), card);
   });
 
   it('같은 턴에 같은 도구를 같은 인자로 또 부르면 실행하지 않고 첫 결과로 답한다(카드가 두 장 생기지 않는다)', async () => {

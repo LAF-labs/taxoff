@@ -904,6 +904,15 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.ok(got.reply.show.length > 0);
   });
 
+  it('한 턴이 길어져 멈췄는데 카드를 못 만든 거래처가 있으면 그 이름을 말한다', async () => {
+    clock = DEC19;
+    const card = (b: Item) => ((clock += 20_000), fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인' }));
+    script(card, () => ((clock += 20_000), fc('receivables', { counterparty: null })));
+    const got = await say(agent(), new FakePc(), 'A상사 300만원, B상사 200만원 끊어줘');
+    assert.match(got.reply.text, /^네, 세금계산서 준비할게요\. \[NAME_\d+\] 계산서는 아직 못 만들었어요\. 다시 말씀해 주세요\.$/u);
+    assert.deepEqual(Object.values(got.reply.values), ['B상사']);
+  });
+
   it('기한은 엔진이 사업자 갈래로 답하고, 설정은 짝이 맞는 값만, 받을 날은 오늘부터 앞날만 main에 넘긴다', async () => {
     clock = DEC19;
     const a = agent();

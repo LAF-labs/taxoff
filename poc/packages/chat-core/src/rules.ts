@@ -335,6 +335,13 @@ export function saidCounterparties(red: Redactor, user: string, recs: readonly C
   });
 }
 
+/** 끊어 달라고 부른 거래처 가운데 카드를 만들지 못한 곳을 알리는 말. 다 만들었으면 null */
+export function leftOverText(red: Redactor, user: string, recs: readonly ChatRecord[], made: ReadonlySet<string>): string | null {
+  const names = user.match(/\[NAME_\d+\](?!(?:은|는|이|가|을|를)? ?(?:말고|대신|아니|빼|제외))/g) ?? [];
+  const left = [...new Set(names)].filter((tok) => saidCounterparties(red, tok, recs).some((ids) => ids.length && !ids.some((id) => made.has(id))));
+  return left.length ? `${left.join(', ')} 계산서는 아직 못 만들었어요. 다시 말씀해 주세요.` : null;
+}
+
 /** 이번 말을 가린다. 보인 고를 곳 가운데 하나로 정해지는 답이면 그 거래처를 뒤에 붙인다. 하나만 보였는데 마다하면 denied에 넣고, 그 상호를 다시 부르면 뺀다 */
 export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cpOf: (id: string) => { name: string; bizNo?: string | null } | null | undefined, recs: readonly ChatRecord[]): RedactedText {
   const shown = ask.asked === 'counterparty' ? ask.choices : [];
