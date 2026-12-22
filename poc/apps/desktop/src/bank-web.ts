@@ -51,6 +51,7 @@ export class BankWebRuns {
     const until = now() + BANK_WEB_HUMAN_TURN_MS;
     let waited = false;
     while ((this.running || this.#o.busy()) && now() < until) {
+      if (!waited) this.#o.log('main.bank_web_waiting', {});
       waited = true;
       await sleep(TURN_CHECK_MS);
     }

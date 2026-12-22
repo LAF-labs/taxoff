@@ -12,10 +12,16 @@ const FAIL = {
   pw_locked: (b) => `은행에서 비밀번호를 막았어요.${BANK_PHONE[b] ? ` ${b} ${BANK_PHONE[b]}` : ''}`,
   not_member: (b) => `${b} 인터넷뱅킹에 가입돼 있지 않아요.`,
   site_changed: () => '지금은 못 가져왔어요. 거래내역 파일을 올려 주세요.',
+  cancelled: () => '입력하지 않았어요.',
+  too_many_rows: () => '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
+  login_unclear: (b) => `${josa(b, '이')} 계좌를 확인해 주지 않아 멈췄어요. 거래내역 파일을 올려 주세요.`,
+  unavailable: () => '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
   bank_busy: () => '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   bank_extra_step: (b) => `${b}에서 한 번 더 확인할 게 있어요. ${b} 사이트에서 한 번 로그인해 마치고 다시 해 주세요.`,
   too_soon: (b, at) => `방금 가져왔어요. ${Math.max(1, Math.ceil((Date.parse(at) - Date.now()) / 60_000)) || 5}분 뒤에 다시 할 수 있어요.`,
 };
+const CAN_RETRY = ['bank_extra_step', 'cancelled', 'unavailable'];
+const PRESS_AGAIN = ['bank_busy', 'too_soon'];
 const SHEET_FAIL = {
   account_pw_wrong: '비밀번호가 맞지 않아요. 다시 눌러 주세요.',
   login_wrong: '아이디나 비밀번호가 맞지 않아요.',
@@ -68,12 +74,12 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   function sheetView() {
     if (!sheet) return null;
     const s = sheet;
-    const key = JSON.stringify([s.kind, s.reqId, s.err, s.typed, s.title, s.sub]);
+    const key = JSON.stringify([s.kind, s.reqId, s.err, s.title, s.sub]);
     if (memo?.key === key && memo.s === s) return memo.node;
     const head = sheetHead('bank-sheet', s.title, s.sub, () => closeSheet(true));
     const slot = (pad) =>
       s.reqId && !s.waiting
-        ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? '4' : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))
+        ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? String(s.digits ?? 4) : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))
         : h('span', { class: pad ? 'sx-field-box bk-pad is-wait' : 'sx-field-box is-wait', 'aria-busy': 'true' }, h('span', { class: 'pair-spin' }));
     if (s.reqId)
       queueMicrotask(() => {
@@ -89,9 +95,10 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       body = [slot(true), err, h('div', { class: 'bk-sheet-acts' }, btn('취소', () => closeSheet(true), 'sx-btn-quiet', { 'data-act': 'bank-sheet-cancel' }))];
     } else {
       const id = textInput({ value: s.loginId ?? '', max: 40, 'aria-label': '아이디', 'data-bank-login': '', onkeydown: (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && (e.preventDefault(), s.commitId(id.value.trim())) });
-      id.addEventListener('input', () => (s.loginId = id.value));
+      id.addEventListener('input', () => ((s.loginId = id.value), (go.disabled = !(s.reqId && s.typed && id.value.trim()))));
       id.addEventListener('blur', () => id.value.trim() && s.commitId(id.value.trim()));
       const go = btn('등록하기', () => submit(), 'sx-btn-primary', { 'data-act': 'bank-register', disabled: !(s.reqId && s.typed && (s.loginId ?? '').trim()) });
+      s.typedNow = () => (go.disabled = !(s.loginId ?? '').trim());
       body = [
         h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('label', { class: 'bk-idrow' }, h('span', {}, '아이디'), id), h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), slot(false))),
         err,
@@ -128,10 +135,14 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
 
   function onSecret(ev) {
     if (ev.state === 'open') {
-      if (ev.kind === 'bank_account_password' && wantPin) {
+      if (ev.kind === 'bank_owner_birth') {
+        const again = sheet?.birth;
+        wantPin?.card?.busy(false);
+        openSheet({ kind: 'pin', birth: true, digits: 6, title: '대표님 생년월일', sub: '6자리, 예) 900101', err: again ? '생년월일을 다시 확인해 주세요.' : null, flow: wantPin?.flow ?? null });
+      } else if (ev.kind === 'bank_account_password' && wantPin) {
         const w = wantPin;
         wantPin = null;
-        w.card.busy(false);
+        w.card?.busy(false);
         openSheet({ kind: 'pin', title: w.title, sub: w.sub, err: w.err, flow: w.flow });
       } else if (ev.kind === 'bank_account_password') openSheet({ kind: 'pin', title: '계좌 비밀번호', sub: null, err: null, flow: null });
       else if (ev.kind !== 'bank_login_password' || sheet?.kind !== 'login') return false;
@@ -144,6 +155,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     }
     if (ask !== ev.reqId) return false;
     ask = null;
+    if (ev.state === 'done' && sheet?.birth) return true;
     if (ev.state === 'done' && sheet?.kind === 'pin') {
       const f = sheet.flow;
       closeSheet(false);
@@ -157,7 +169,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   function onTyped() {
     if (!sheet?.reqId || sheet.typed) return;
     sheet.typed = true;
-    rerender();
+    sheet.typedNow?.();
   }
 
   function progress(f, items) {
@@ -166,6 +178,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (!f.progress) say(box);
     f.progress = box;
   }
+
+  const stopSpin = (f) => f.items && progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
 
   async function poll(accountId) {
     for (;;) {
@@ -183,16 +197,27 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   }
 
   async function fetchAll(f, accountId, started = false) {
-    f.items = [...(f.items ?? []).map(([t]) => [t, 'done']), ['거래내역 가져오기', 'now']];
+    f.items = [['거래내역 가져오기', 'now']];
     progress(f, f.items);
     const again = () => fetchAll(f, accountId);
-    if (!started) {
-      const r = await call('bank.refresh', { accountId }).then(() => null, (e) => errText(e));
-      if (r) return fail(f, r, again);
+    const want = { card: null, flow: f, title: '계좌 비밀번호', sub: f.bank, err: f.pwErr ?? null };
+    f.pwErr = null;
+    wantPin = want;
+    const refused = started ? null : await call('bank.refresh', { accountId }).then(() => null, (e) => errText(e));
+    const j = refused ? null : await poll(accountId);
+    if (wantPin === want) wantPin = null;
+    if (sheet?.flow === f) closeSheet(false);
+    if (j?.state === 'done') return finish(f, j);
+    const code = (refused ?? j?.code)?.replace(/^source\./, '') ?? null;
+    if (code === 'pw_wrong') {
+      f.pwErr = SHEET_FAIL.account_pw_wrong;
+      return fetchAll(f, accountId);
     }
-    const j = await poll(accountId);
-    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt);
-    finish(f, j);
+    if (code === 'needs_register') {
+      stopSpin(f);
+      return askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
+    }
+    fail(f, code, again, j?.retryAt, false);
   }
 
   function doneCard(f, lastAt) {
@@ -205,13 +230,23 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     );
   }
 
-  function fail(f, code, retry, retryAt) {
+  function retryBtn(retry) {
+    const b = btn('다시 하기', async () => {
+      b.disabled = true;
+      b.replaceChildren(h('span', { class: 'pair-spin' }));
+      await retry();
+      b.disabled = false;
+      b.replaceChildren('다시 하기');
+    }, '', { 'data-act': 'bank-retry' });
+    return b;
+  }
+
+  function fail(f, code, retry, retryAt, hasCard = true) {
     code = code?.replace(/^source\./, '') ?? null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
-    if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
-    const again = !FAIL[code] || code === 'bank_extra_step';
-    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' })) : null));
-    return again;
+    stopSpin(f);
+    const again = !FAIL[code] || CAN_RETRY.includes(code) || (!hasCard && PRESS_AGAIN.includes(code));
+    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, retryBtn(retry)) : null));
   }
 
   async function connect(f, card) {
@@ -223,10 +258,10 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (wantPin?.flow === f) wantPin = null;
     card.busy(false);
     if (sheet?.flow === f) closeSheet(false);
-    if (code === 'cancelled' || code === 'needs_user') return;
+    if (code === 'cancelled' || code === 'needs_user') return void stopSpin(f);
     if (code === 'pw_wrong') {
       f.pwErr = SHEET_FAIL.account_pw_wrong;
-      return void connect(f, card);
+      return connect(f, card);
     }
     f.pwErr = null;
     if (!code) {
@@ -240,7 +275,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return register(f);
     }
     if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
-    if (fail(f, code, () => connect(f, card), j?.retryAt)) card.spent();
+    fail(f, code, () => connect(f, card), j?.retryAt);
+    if (!PRESS_AGAIN.includes(code)) card.spent();
   }
 
   function register(f) {
@@ -276,7 +312,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
             return openLogin(f, card, SHEET_FAIL[r.code], r.code === 'not_master_id' ? '' : id);
           }
           closeSheet(false);
-          if (fail(f, r?.code, () => openLogin(f, card))) card.spent();
+          fail(f, r?.code, () => openLogin(f, card));
+          if (!PRESS_AGAIN.includes(r?.code?.replace(/^source\./, ''))) card.spent();
         });
     };
     openSheet({ kind: 'login', title: '대표 아이디', sub: `${f.bank} 기업뱅킹`, err, loginId, commitId, onCancel: () => (started = null) });

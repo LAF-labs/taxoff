@@ -13,6 +13,7 @@ export const SECRET_LABELS: Record<SecretKind, string> = {
   portal_password: '홈택스 비밀번호',
   bank_account_password: '계좌 비밀번호',
   bank_login_password: '인터넷뱅킹 비밀번호',
+  bank_owner_birth: '대표님 생년월일',
 };
 
 const isKind = (k: unknown): k is SecretKind => typeof k === 'string' && Object.hasOwn(SECRET_LABELS, k);

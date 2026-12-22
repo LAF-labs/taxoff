@@ -920,6 +920,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       syncField();
       const next = secrets.closed();
       log.event('main.secret_ask_cancelled', { kind: ask.bind.kind });
+      void host.control('secret.appCancel', { ...ask.bind }).catch((e: Error) => log.event('main.secret_cancel_failed', { error: e.message.slice(0, 40) }));
       if (next) openSecret(next);
       return { ok: true };
     }
@@ -1006,11 +1007,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   type VaultField = { win: BrowserWindow; key: string; ready: boolean; used: boolean; waiting: ((r: { ok: boolean; error: string }) => void) | null };
   let field: VaultField | null = null;
   const STORE_FIELD = { mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } } as const;
-  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number } | null => {
+  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number; show?: boolean } | null => {
     const s = fieldSlot;
     if (!s) return null;
     if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password, pad: 0 };
-    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad } : null;
+    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad, show: secretAsk.bind.kind === 'bank_owner_birth' } : null;
   };
   const placeField = () => {
     if (!field || field.win.isDestroyed()) return;
@@ -1095,7 +1096,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort(want.bind);
-      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}) });
+      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}), ...(want.show ? { show: '1' } : {}) });
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
@@ -1711,7 +1712,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.agent_phone_approve', { on, phones: pairs.length });
     return undefined;
   };
-  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account }));
+  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account, accountId: p.accountId }));
   const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
   const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
     tabs: () => {
@@ -3590,7 +3591,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return storeCertField();
     },
     'secret.answer': (p) => {
-      needGesture(3_000);
+      if (p.cancel !== true) needGesture(3_000);
       return answerSecret(p);
     },
     'security.check': async () => {

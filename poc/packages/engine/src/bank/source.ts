@@ -74,4 +74,5 @@ export const SOURCE_NEEDS_USER: ReadonlySet<string> = new Set([
   'source.pw_wrong',
   'source.pw_locked',
   'source.needs_register',
+  'source.login_unclear',
 ]);

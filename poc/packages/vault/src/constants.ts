@@ -85,6 +85,7 @@ export const SECRET_ORIGINS: Record<string, string[]> = {
   portal_password: ['hometax.go.kr'],
   bank_account_password: BANK_ETLD1,
   bank_login_password: BANK_ETLD1,
+  bank_owner_birth: BANK_ETLD1,
 };
 
 export const RELAY_DOMAIN_METHOD_ALLOWLIST: Record<string, string[]> = {

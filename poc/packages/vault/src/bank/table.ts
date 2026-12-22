@@ -99,7 +99,7 @@ const DATE = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})(?:\s*\(?\s*(\d{2})[.:](\d{2})
 const TIME = /^(\d{2})[.:](\d{2})(?:[.:](\d{2}))?$/;
 
 /** 은행이 "조회된 내역이 없습니다" 한 줄만 주는 표. 칸이 머리글보다 적은 한 줄이다 */
-export const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
+export const NO_DATA = /(조회|거래)\S{0,3}\s*(거래)?\s*(내역|자료)[이은]?\s*(없|존재하지\s*않)/;
 
 /** 줄 순서는 거래 시각으로 정한다. 시각이 앞뒤로 섞이면 표를 믿지 않고, 모든 줄의 시각이 같으면 순서를 모른다 */
 export function rowOrder(rows: readonly QuickRow[]): 'oldest_first' | 'newest_first' | 'unknown' | 'mixed' {
