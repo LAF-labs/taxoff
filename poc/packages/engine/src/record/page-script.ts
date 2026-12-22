@@ -52,12 +52,13 @@ function __saxListen(push) {
 }`;
 
 /**
- * 녹화 중인 홈택스 페이지에 새 문서마다 거는 스크립트. 사람·엔진이 쓰는 칸은 어디를 건드렸는지만 남기고 값은 읽지 않는다.
+ * 녹화 중인 홈택스 페이지에 엔진이 문서마다 거는 스크립트(새 문서마다 도는 훅으로 두면 금고가 그 탭을 정부24에서 떼어 낸다, ADR-078). 사람·엔진이 쓰는 칸은 어디를 건드렸는지만 남기고 값은 읽지 않는다.
  * 값은 홈택스가 채워 보여 주는 칸(readonly·disabled)만, 비밀번호·비밀 이름 칸은 빼고 남긴다.
  * 비밀번호 칸 이벤트는 남기지 않는다. DOM이 바뀌면 dirty만 세우고, 직렬화는 엔진이 drain으로 부를 때 한다.
  * 문서가 바뀌기 직전 동작(제출 단추 등)은 drain 전에 문서가 사라지므로 탭의 sessionStorage에 넘겨 다음 문서가 이어 받는다.
+ * 새 창은 연 탭의 sessionStorage를 복사해 태어나므로, 열쇠에 탭 이름을 넣어 자기 탭이 넘긴 것만 받는다.
  */
-export const PAGE_RECORDER = String.raw`(() => {
+export const pageRecorder = (tab: string): string => String.raw`(() => {
   const K = Symbol.for('sax.rec');
   if (window[K]) return;
   ${ACTION_SOURCE}
@@ -65,18 +66,18 @@ export const PAGE_RECORDER = String.raw`(() => {
   const KEEP = /^(id|class|role|aria-[a-z-]+|type|name|title|alt|for|tabindex|disabled|readonly|hidden|placeholder|maxlength|colspan|rowspan|scope|lang|href|src|target|action|method|multiple|size|open|label|accesskey|contenteditable|dir)$/;
   const BUTTONISH = /^(button|submit|reset|image|radio|checkbox)$/;
   const SECRETISH = /pw|pass|pin|secur|card|cert|transkey|keypad|otp|rrn|jumin/i;
-  const st = { q: [], dirty: true };
+  const st = { q: [], dirty: true, tab: ${JSON.stringify(tab)} };
   window[K] = st;
   __saxListen((a) => st.q.push(a));
-  const SK = 'sax.rec.q';
+  const SK = () => 'sax.rec.q.' + st.tab;
   try {
-    const kept = sessionStorage.getItem(SK);
+    const kept = sessionStorage.getItem(SK());
     if (kept) {
-      sessionStorage.removeItem(SK);
+      sessionStorage.removeItem(SK());
       st.q.unshift(...JSON.parse(kept));
     }
   } catch (e) {}
-  addEventListener('pagehide', () => { try { if (st.q.length) sessionStorage.setItem(SK, JSON.stringify(st.q.splice(0))); } catch (e) {} }, true);
+  addEventListener('pagehide', () => { try { if (st.q.length) sessionStorage.setItem(SK(), JSON.stringify(st.q.splice(0))); } catch (e) {} }, true);
   new MutationObserver(() => { st.dirty = true; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const ser = (n, pvis) => {
     if (n.nodeType === 3) {
@@ -116,7 +117,8 @@ export const PAGE_RECORDER = String.raw`(() => {
     }
     return out;
   };
-  st.drain = () => {
+  st.drain = (tab) => {
+    st.tab = tab;
     const q = st.q.splice(0);
     let snap = null;
     if (st.dirty && document.documentElement) {
@@ -127,5 +129,5 @@ export const PAGE_RECORDER = String.raw`(() => {
   };
 })()`;
 
-/** 엔진이 주기적으로 부르는 식. 스크립트가 없는 문서(붙기 전에 열린 문서)면 'missing'이고, 엔진이 PAGE_RECORDER를 건 뒤 다시 부른다. */
-export const DRAIN_EXPR = `(() => { const s = window[Symbol.for('sax.rec')]; return s ? s.drain() : 'missing'; })()`;
+/** 엔진이 주기적으로 부르는 식. 스크립트가 아직 없는 문서면 'missing'이고, 엔진이 pageRecorder를 건 뒤 다시 부른다. */
+export const drainExpr = (tab: string): string => `(() => { const s = window[Symbol.for('sax.rec')]; return s ? s.drain(${JSON.stringify(tab)}) : 'missing'; })()`;
