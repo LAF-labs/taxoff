@@ -13,6 +13,7 @@ import {
   type EntityKind,
   type Span,
 } from './entities.ts';
+import { wholeAmounts } from './amounts.ts';
 import { normalizeForRedaction, utf8Length } from './normalize.ts';
 import { RedactionError, lineText, renderTree, type A11yLine, type A11yNode, type RenderOptions, type RenderStats } from './tree.ts';
 
@@ -203,7 +204,7 @@ export class Redactor {
     }
     if (!opts.needsAmounts) for (const m of t.matchAll(AMOUNT_RE)) add(m.index!, m.index! + m[0].length, 'AMT');
     for (const f of this.finders) for (const s of f(t)) if (!(s.kind === 'AMT' && opts.needsAmounts)) add(s.start, s.end, s.kind);
-    return out.sort((a, b) => a.start - b.start);
+    return wholeAmounts(t, out).sort((a, b) => a.start - b.start);
   }
 
   private replace(t: string, spans: Span[], byKind: RedactionStats['byKind']): { text: string; replaced: number } {
