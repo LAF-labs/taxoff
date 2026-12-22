@@ -27,7 +27,8 @@ export function bankAccountScope(code: string, number: string): string {
   return `business-b${code}-${createHash('sha256').update(`${code}|${number}`).digest('hex').slice(0, 16)}`;
 }
 
-/** 금고가 거절한 까닭 → 원천 코드. 사람 손이 필요한 것(source.pw_*, needs_register, needs_user)은 연결을 오류로 바꾼다. */
+/** 금고가 거절한 까닭 → 원천 코드. 사람 손이 필요한 것(source.pw_*, needs_register, needs_user)은 연결을 오류로 바꾼다.
+ * 비밀번호를 보냈는데 은행이 받았는지 모르면(unconfirmed) source.login_unclear다: 틀린 비밀번호일 수 있어 다음 날 스스로 다시 넣지 않는다. */
 const VAULT_CODES: Readonly<Record<string, string>> = {
   pw_wrong: 'source.pw_wrong',
   pw_locked: 'source.pw_locked',
@@ -42,6 +43,11 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   tab_lost: 'source.unavailable',
   typing_failed: 'source.typing_failed',
   cancelled: 'source.cancelled',
+  site_timeout: 'source.failed',
+  site_alert: 'source.failed',
+  period_not_set: 'source.failed',
+  timeout: 'source.failed',
+  vault_error: 'source.failed',
 };
 
 type QuickHint = { id: string } | { name: string };
@@ -52,7 +58,7 @@ interface QuickMiss {
   namePattern: string;
   listing: Array<{ n: number; name: string; id: string | null }>;
 }
-type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[] };
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[]; unconfirmed?: boolean };
 
 /** 화면이 바뀌어 고정 선택자로 못 찾을 때 위치 찾기 모델을 부르는 횟수: 칸·단추마다, 그리고 한 번 받기 전체 */
 export const BANK_WEB_LOCATE_PER_SLOT = 2;
@@ -197,7 +203,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         release();
       }
       if (!res.ok || !Array.isArray(res.rows)) {
-        const c = VAULT_CODES[String(res.reason)] ?? 'source.site_changed';
+        const c = res.unconfirmed ? 'source.login_unclear' : (VAULT_CODES[String(res.reason)] ?? 'source.site_changed');
         const canRetryRightAfterFix = c !== 'source.site_changed' && c !== 'source.too_many_rows';
         if (canRetryRightAfterFix) last.delete(account.id);
         opts.onProgress?.({ state: 'failed', code: c });

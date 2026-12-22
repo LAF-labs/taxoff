@@ -341,18 +341,32 @@ export class SecretOps {
   /**
    * 은행 비밀번호 칸은 은행 화면 키패드로만 넣는다. 보안 프로그램 없이 은행이 받는 길이 키패드뿐이고, 일반 칸으로 열려 있으면
    * 키 입력 암호화가 글자를 먹어 반쯤 찬 칸이 된다(2026-12-22 앱 안 브라우저: 읽기 전용이 아닌 칸에 넣은 네 글자가 덜 들어갔다).
-   * 키패드가 늦게 붙는 화면을 BANK_KEYPAD_WAIT_MS까지 기다리고, 끝내 일반 칸(읽기 전용이 아님)이면 까닭을 남기고 false를 준다.
+   * 키패드가 늦게 붙는 화면을 BANK_KEYPAD_WAIT_MS까지 기다리고, 끝내 키패드 칸이 아니면 까닭을 남기고 false를 준다.
    */
   private async keypadField(t: TargetState, objectId: string): Promise<boolean> {
     let last: Probe | string;
     for (const end = Date.now() + BANK_KEYPAD_WAIT_MS; ; ) {
       last = await this.probeOrWhy(t, objectId);
-      if (typeof last !== 'string' && last.readOnly) return true;
+      if (typeof last !== 'string' && ((await this.nppfsKeypad(t, objectId))?.on ?? last.readOnly)) return true;
       if (typeof last === 'string' || Date.now() >= end) break;
       await sleep(KEYPAD_WAIT_MS);
     }
-    this.log.event('vault.type_failed', typeof last === 'string' ? { step: 'field_lost', why: last } : { step: 'not_keypad', type: last.type.slice(0, 20), connected: last.connected });
+    this.log.event('vault.type_failed', typeof last === 'string' ? { step: 'field_lost', why: last } : { step: 'not_keypad', type: last.type.slice(0, 20), connected: last.connected, readOnly: last.readOnly });
     return false;
+  }
+
+  /**
+   * nProtect 키패드(칸에 nppfs-keypad-uuid)의 상태. nProtect 칸이 아니거나 화면 스크립트에서 못 읽으면 null이다.
+   * 읽기 전용인지로 판단하지 않는다: 키패드가 숨을 때(다른 칸에 초점이 가거나 [확인]을 누름) nProtect가 readonly를 떼지만 키패드 칸인 것은 그대로다(nppfs 1.13.0 hide, isUseYn).
+   */
+  private async nppfsKeypad(t: TargetState, objectId: string): Promise<{ on: boolean; enter: string } | null> {
+    const u = await this.relay.send<{ result: { value?: unknown } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){return this.getAttribute("nppfs-keypad-uuid")}', returnByValue: true }, t.vaultSession).catch(() => null);
+    const uuid = u?.result.value;
+    if (typeof uuid !== 'string' || !uuid) return null;
+    const r = await this.relay
+      .send<{ result: { value?: { on: boolean; enter: string } | null } }>('Runtime.evaluate', { expression: `(() => { const l = window.npVCtrl && Array.isArray(npVCtrl.keypadObject) ? npVCtrl.keypadObject : []; const o = l.find((x) => x && x._element && x._element.getAttribute && x._element.getAttribute('nppfs-keypad-uuid') === ${JSON.stringify(uuid)}); return o && o._keypadinfo && typeof o.isUseYn === 'function' ? { on: o.isUseYn() === true, enter: String(o._keypadinfo.enter) } : null; })()`, returnByValue: true }, t.vaultSession)
+      .catch(() => null);
+    return r?.result.value ?? null;
   }
 
   private async typeInto(t: TargetState, objectId: string, text: string, keypadOnly = false): Promise<{ ok: boolean }> {
@@ -362,8 +376,8 @@ export class SecretOps {
     };
     const p0 = await this.probeOrWhy(t, objectId);
     if (typeof p0 === 'string') return failed('no_field', { why: p0 });
-    if (p0.readOnly) return this.typeByKeypad(t, objectId, text);
     if (keypadOnly) return (await this.keypadField(t, objectId)) ? this.typeByKeypad(t, objectId, text) : { ok: false };
+    if (p0.readOnly) return this.typeByKeypad(t, objectId, text);
     if (p0.type !== 'password' || !p0.connected) return failed('not_password', { type: p0.type.slice(0, 20), connected: p0.connected });
     const keyEvents = this.policy.typistInput === 'keyEvents';
     try {
@@ -454,13 +468,23 @@ export class SecretOps {
     const u = await this.relay.send<{ result: { value?: unknown } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){return this.getAttribute("nppfs-keypad-uuid")}', returnByValue: true }, t.vaultSession);
     const uuid = u.result.value;
     if (typeof uuid !== 'string' || !uuid) return true;
-    const r = await this.relay
-      .send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression: `(() => { const l = window.npVCtrl && Array.isArray(npVCtrl.keypadObject) ? npVCtrl.keypadObject : []; const o = l.find((x) => x && x._element && x._element.getAttribute && x._element.getAttribute('nppfs-keypad-uuid') === ${JSON.stringify(uuid)}); return o && o._keypadinfo ? String(o._keypadinfo.enter) : null; })()`, returnByValue: true }, t.vaultSession)
-      .catch(() => null);
-    const enter = r?.result.value;
+    const enter = (await this.nppfsKeypad(t, objectId))?.enter;
     const hides = enter === 'hide' || enter === 'hideall';
     if (!hides) this.log.event('vault.keypad_done_skipped', { enter: typeof enter === 'string' ? (enter.startsWith('function') ? 'function' : enter.slice(0, 12)) : 'unknown' });
     return hides;
+  }
+
+  /** 닫힌 키패드를 칸을 눌러 연다. 키패드는 칸이 초점을 새로 받을 때 열리므로, 이미 초점이 있으면 먼저 뗀다 */
+  private async openKeypad(t: TargetState, objectId: string): Promise<boolean> {
+    await this.relay.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){this.blur()}' }, t.vaultSession);
+    const box = await this.relay.send<{ result: { value?: { x: number; y: number } } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_CENTER_FN, returnByValue: true }, t.vaultSession);
+    if (!box.result.value) return false;
+    await this.tap(t, box.result.value);
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      await sleep(KEYPAD_WAIT_MS);
+      if ((await this.keypadKeys(t, objectId)).length) return true;
+    }
+    return false;
   }
 
   private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
@@ -469,20 +493,13 @@ export class SecretOps {
       return { ok: false };
     };
     try {
-      let keys = await this.keypadKeys(t, objectId);
-      if (!keys.length) {
-        const box = await this.relay.send<{ result: { value?: { x: number; y: number } } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_CENTER_FN, returnByValue: true }, t.vaultSession);
-        if (!box.result.value) return failed('no_field');
-        await this.tap(t, box.result.value);
-        for (let i = 0; i < KEYPAD_WAIT_TRIES && !keys.length; i++) {
-          await sleep(KEYPAD_WAIT_MS);
-          keys = await this.keypadKeys(t, objectId);
-        }
-        if (!keys.length) return failed('keypad_closed');
-      }
       let typed = (await this.probe(t, objectId))?.len ?? 0;
       for (const ch of text) {
-        keys = await this.settledKeys(t, objectId);
+        let keys = await this.settledKeys(t, objectId);
+        if (!keys.length) {
+          if (!(await this.openKeypad(t, objectId))) return failed('keypad_closed');
+          keys = await this.settledKeys(t, objectId);
+        }
         let k = findKey(keys, ch);
         const tried = new Set<string>();
         while (!k) {

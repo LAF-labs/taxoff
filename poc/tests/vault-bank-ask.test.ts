@@ -14,12 +14,15 @@ ${['모두지움', '버튼섞기', '닫기', ...DIGITS.slice(0, 9), '한개지�
 </div></div></div>\`;
 const pw = document.getElementById('c049624Pwd'), kp = document.getElementById('nppfs-keypad-pwd');
 pw.addEventListener('beforeinput', (e) => { if (e.data && e.data.length === 1 && pw.value.length % 2 === 1) e.preventDefault(); });
-${keypadAfterMs === null ? '' : `setTimeout(() => pw.setAttribute('readonly', 'readonly'), ${keypadAfterMs});`}
-pw.addEventListener('click', () => { if (pw.readOnly) kp.style.display = 'block'; });
+let on = false;
+${keypadAfterMs === null ? '' : `setTimeout(() => { on = true; pw.setAttribute('readonly', 'readonly'); }, ${keypadAfterMs});`}
+const hide = () => { kp.style.display = 'none'; pw.removeAttribute('readonly'); };
+pw.addEventListener('focus', () => { if (on) { pw.setAttribute('readonly', 'readonly'); kp.style.display = 'block'; } });
+document.getElementById('c049624accNo').addEventListener('focus', hide);
 window.__submitted = 0;
 document.getElementById('c049624Frm').addEventListener('submit', (e) => { e.preventDefault(); window.__submitted++; });
-window.npVCtrl = { keypadObject: ${enter === null ? '[]' : `[{ _element: pw, _keypadinfo: { keypadUuid: 'x1', enter: ${JSON.stringify(enter)} } }]`} };
-for (const k of kp.querySelectorAll('img')) k.addEventListener('click', () => { const l = k.getAttribute('aria-label'); if (/^\\d$/.test(l)) pw.value += l; if (l === '확인') { if (${JSON.stringify(enter)} === 'hide') kp.style.display = 'none'; else document.getElementById('c049624Frm').requestSubmit(); } });
+window.npVCtrl = { hideAll: hide, keypadObject: ${enter === null ? '[]' : `[{ _element: pw, isUseYn: () => on, _keypadinfo: { keypadUuid: 'x1', enter: ${JSON.stringify(enter)} } }]`} };
+for (const k of kp.querySelectorAll('img')) k.addEventListener('click', () => { const l = k.getAttribute('aria-label'); if (/^\\d$/.test(l)) pw.value += l; if (l === '확인') { if (${JSON.stringify(enter)} === 'hide') hide(); else document.getElementById('c049624Frm').requestSubmit(); } });
 'ok'`;
 
 describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 기업 빠른조회 칸 모양, 읽기 전용 + 화면 키패드)', () => {
@@ -79,6 +82,26 @@ describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 �
       await sleep(answerAfterMs);
       await h.provide({ runId, kind: 'bank_account_password', scope }, '1234');
       assert.deepEqual(await res, { ok: true, fresh: true });
+    });
+  }
+
+  for (const when of ['묻기 전', '묻는 동안', '답한 뒤 첫 누름 전', '초점이 있는 채로 묻기 전'] as const) {
+    it(`은행 화면이 키패드를 숨겨 readonly가 떨어져도(${when}) 키패드 칸으로 보고 다시 열어 네 자리를 넣는다(2026-12-22 실화면 nppfs hide)`, { timeout: 60_000 }, async () => {
+      const runId = `r-hide-${when.length}`;
+      await open(runId, 0);
+      await sleep(50);
+      if (when === '묻기 전') await eng.evaluate(sid, `document.getElementById('c049624Pwd').focus(); document.getElementById('c049624accNo').focus(); 'ok'`);
+      if (when === '초점이 있는 채로 묻기 전') await eng.evaluate(sid, `document.getElementById('c049624Pwd').focus(); npVCtrl.hideAll(); 'ok'`);
+      const needed = h.control.once('secret.needed', (d) => d.runId === runId);
+      const res = ops().bankSecret({ runId, targetId, selector: '#c049624Pwd', kind: 'bank_account_password', scope, waitMs: 30_000 });
+      await needed;
+      const t = h.vault.relay!.targets.get(targetId)!;
+      const inPage = (expression: string) => h.vault.relay!.send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression, returnByValue: true }, t.vaultSession);
+      if (when === '묻는 동안') await inPage('npVCtrl.hideAll()');
+      if (when === '답한 뒤 첫 누름 전') await inPage(`document.getElementById('c049624Pwd').focus()`);
+      await Promise.all([h.provide({ runId, kind: 'bank_account_password', scope }, '1234'), when === '답한 뒤 첫 누름 전' ? inPage('npVCtrl.hideAll()') : null]);
+      assert.deepEqual(await res, { ok: true, fresh: true });
+      assert.equal((await inPage(`document.getElementById('c049624Pwd').value`)).result.value, '1234');
     });
   }
 

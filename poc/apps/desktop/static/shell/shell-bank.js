@@ -44,6 +44,7 @@ const SOURCE_ERR = {
   'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
   'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
+  'source.login_unclear': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
   'source.site_changed': '은행 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.',
   'source.bank_busy': '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
@@ -1140,8 +1141,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
-          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
-          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', openConnect] });
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', openConnect] });
           else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
