@@ -154,7 +154,7 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     assert.equal(amendEditAmount(w, 'supply', 1.5), w, '원 아래는 받지 않는다');
   });
 
-  it('같은 말을 되풀이해 붙여 넣은 줄도 바로 읽고 금액은 비워 둔다', () => {
+  it('긴 줄을 붙여 넣어도 말한 금액 읽기가 멈추지 않는다', () => {
     for (const unit of ['6월 3일 ', '[NAME_1] 6월 3일 계산서 ', '[NAME_1] 이 계산서 ']) for (const long of [180, 5_000]) {
       const line = `${unit.repeat(Math.floor(long / unit.length))}[AMT_1] 배송비`;
       const from = performance.now();
