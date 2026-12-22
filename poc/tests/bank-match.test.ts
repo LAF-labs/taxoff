@@ -177,6 +177,29 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(run([tx('t5', '2026-11-03', 1_000_000, '모르는분')], new Set(['r1|t5'])).candidates.get('t5'), [], '뗀 짝은 다시 내지 않는다');
   });
 
+  it('여러 건을 한 번에 낸 돈은 맞는 묶음이 하나뿐일 때만 닫는다(받을 돈·낼 돈 같다). 떨어진 달끼리도 맞거나, 큰 건의 일부일 수 있거나, 건이 많아 다 못 보면 닫지 않는다', () => {
+    const open = (...amounts: number[]) => amounts.map((remaining, i) => {
+      const day = new Date(Date.UTC(2026, 6, 5 + i * 9)).toISOString().slice(0, 10);
+      return { id: `r${i}`, cpKey: 'A', writtenOn: day, dueOn: day, remaining };
+    });
+    for (const side of ['in', 'out'] as const) {
+      const run = (receivables: ReturnType<typeof open>, amount: number) => {
+        const o = runMatch({ counterparties: [cp('A', { name: '가람상사' })], receivables, txns: [tx('t', '2026-11-03', amount, '가람상사')], rejects: new Set(), side });
+        return { auto: o.auto.map((x) => x.receivableId), arrived: [...o.arrived.keys()], candidates: o.candidates.get('t')?.length ?? 0 };
+      };
+      const none = (r: ReturnType<typeof run>) => assert.deepEqual([r.auto, r.arrived, r.candidates > 0], [[], [], true], side);
+      assert.deepEqual(run(open(110_000, 220_000, 300_000), 330_000).auto, ['r0', 'r1']);
+      none(run(open(110_000, 220_000, 440_000, 220_000), 330_000));
+      none(run(open(110_000, 220_000, 220_000, 110_000), 330_000));
+      const part = run(open(110_000, 220_000, 1_100_000), 330_000);
+      assert.deepEqual([part.auto, part.arrived], [[], side === 'in' ? ['r0', 'r1'] : []]);
+      none(run(open(110_000, 440_000, 220_000, 330_000), 330_000));
+      none(run(open(110_000, 220_000, ...Array.from({ length: 9 }, () => 300_000)), 330_000));
+      assert.deepEqual(run(open(330_000), 330_000).auto, ['r0'], '한 건을 한 번에 낸 돈은 그대로 닫는다');
+      assert.deepEqual(run(open(330_000, 330_000, 330_000), 330_000).auto.length, 1);
+    }
+  });
+
   it('이름 없이 나눠 들어온 돈: 합이 남은 돈과 같은 묶음이 하나뿐이면 묶음으로 내놓고 자동으로 붙이지 않는다. 다른 건에도 맞는 묶음이면 내놓지 않는다', () => {
     const cps = [cp('A', { name: '다온식품' }), cp('B', { name: '비상사' })];
     const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 11_000_000 };
