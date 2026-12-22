@@ -1,11 +1,42 @@
+import { KEYPAD_LABEL_JS, KEYPAD_MARK } from '@sax/vault/keypad';
+
 /**
  * 화면 동작을 받는 리스너와 요소를 가리키는 말(가장 가까운 id 있는 조상과 거기서 내려가는 태그·순번 길).
  * 녹화(실홈택스)와 재생(가짜)이 같은 코드로 받아야 같은 요소로 맞춰진다.
  * Playwright의 trial 클릭은 mousedown 없이 click만 창 캡처 단계에 보이고 페이지 처리기 전에 막히므로 동작으로 치지 않는다.
+ * 비밀번호 칸과 화면 키패드 안의 동작은 받지 않는다(누른 키 순서가 곧 비밀번호다). 키패드는 가까운 조상의 보안 키패드 이름표(id·class·name)나,
+ * 누른 단추가 키 이름(금고 keypadKeyOf: 한 글자, 「느낌표」 같은 이름 붙은 기호, 「왼쪽 쉬프트」 같은 판 바꾸기)이고 가까운 조상 안에 서로 다른 키가
+ * 10개 이상 있으며 그중에 0, 영문자 10개 이상, 또는 키패드에만 있는 이름(keypadOnlyName)이 있는 것으로 안다(쪽 번호·달력에는 한 글자 0도 그런 이름도 없다).
  */
 export const ACTION_SOURCE = String.raw`
 function __saxActionable(el) {
   return el.closest('a,button,input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[onclick]') || el;
+}
+const __saxKeypadMark = ${KEYPAD_MARK};
+${KEYPAD_LABEL_JS}
+function __saxKeyLabel(el) {
+  return el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || (el.tagName === 'INPUT' ? el.value || '' : el.textContent) || '';
+}
+function __saxSecret(el) {
+  for (let c = el, d = 0; c && c.nodeType === 1 && c !== document.body && d < 8; c = c.parentElement, d++) {
+    if ((c.getAttribute('type') || '').toLowerCase() === 'password') return true;
+    if (__saxKeypadMark.test((c.id || '') + ' ' + (typeof c.className === 'string' ? c.className : '') + ' ' + (c.getAttribute('name') || ''))) return true;
+  }
+  if (__saxKeypadKeyOf(__saxKeyLabel(el)) === null) return false;
+  for (let box = el.parentElement, d = 0; box && box !== document.body && d < 4; box = box.parentElement, d++) {
+    const keys = new Set();
+    let named = 0;
+    for (const k of box.querySelectorAll('a,button,input,img,[aria-label],[role=button],[onclick]')) {
+      const label = __saxKeyLabel(k);
+      const key = __saxKeypadKeyOf(label);
+      if (key === null) continue;
+      keys.add(key.toLowerCase());
+      if (__saxKeypadOnlyName(label)) named++;
+    }
+    if (keys.size < 10) continue;
+    return keys.has('0') || [...keys].filter((t) => t.length === 1 && t >= 'a' && t <= 'z').length >= 10 || named > 0;
+  }
+  return false;
 }
 function __saxAttr(el, name) {
   for (const a of el.attributes) if (a.name === name) return a.nodeValue;
@@ -40,7 +71,7 @@ function __saxListen(push) {
       down = false;
     }
     const el = kind === 'click' ? __saxActionable(t) : t;
-    if ((el.getAttribute('type') || '').toLowerCase() === 'password') return;
+    if (__saxSecret(el)) return;
     push(Object.assign({ k: kind, at: Date.now(), trusted: e.isTrusted }, __saxAnchor(el)));
   };
   addEventListener('mousedown', (e) => { if (e.isTrusted) down = true; }, true);
@@ -60,13 +91,13 @@ function __saxListen(push) {
  */
 export const PAGE_RECORDER = String.raw`(() => {
   const K = Symbol.for('sax.rec');
-  if (window[K]) return;
+  if (window[K]) return window[K].start();
   ${ACTION_SOURCE}
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK', 'META', 'TEMPLATE', 'BASE', 'OBJECT', 'EMBED']);
   const KEEP = /^(id|class|role|aria-[a-z-]+|type|name|title|alt|for|tabindex|disabled|readonly|hidden|placeholder|maxlength|colspan|rowspan|scope|lang|href|src|target|action|method|multiple|size|open|label|accesskey|contenteditable|dir)$/;
   const BUTTONISH = /^(button|submit|reset|image|radio|checkbox)$/;
   const SECRETISH = /pw|pass|pin|secur|card|cert|transkey|keypad|otp|rrn|jumin/i;
-  const st = { q: [], dirty: true };
+  const st = { q: [], dirty: true, on: true };
   window[K] = st;
   const snapNow = (at) => {
     if (mo.takeRecords().length) st.dirty = true;
@@ -75,6 +106,7 @@ export const PAGE_RECORDER = String.raw`(() => {
     return { k: 'snap', at, snap: ser(document.documentElement, 'v'), url: location.href, title: document.title };
   };
   __saxListen((a) => {
+    if (!st.on) return;
     const s = snapNow(a.at);
     if (s) st.q.push(s);
     st.q.push(a);
@@ -134,7 +166,23 @@ export const PAGE_RECORDER = String.raw`(() => {
     if (s) q.push(s);
     return { q };
   };
+  st.stop = () => {
+    st.on = false;
+    st.q.length = 0;
+    try { sessionStorage.removeItem(SK); } catch (e) {}
+  };
+  st.start = () => {
+    if (st.on) return;
+    st.on = true;
+    st.dirty = true;
+  };
 })()`;
 
-/** 엔진이 주기적으로 부르는 식. 스크립트가 없는 문서(붙기 전에 열린 문서)면 'missing'이고, 엔진이 PAGE_RECORDER를 건 뒤 다시 부른다. */
-export const DRAIN_EXPR = `(() => { const s = window[Symbol.for('sax.rec')]; return s ? s.drain() : 'missing'; })()`;
+/**
+ * 엔진이 주기적으로 부르는 식. 스크립트가 없거나 멈춘 문서(붙기 전에 열렸거나 앞 녹화가 끝난 문서)면 'missing'이고,
+ * 엔진이 PAGE_RECORDER를 건 뒤(멈춘 것은 다시 켠 뒤) 다시 부른다.
+ */
+export const DRAIN_EXPR = `(() => { const s = window[Symbol.for('sax.rec')]; return s && s.on ? s.drain() : 'missing'; })()`;
+
+/** 녹화가 끝날 때 문서마다 부른다. 녹화 사이(미리 로그인, 사장님 손)의 동작이 쌓였다가 다음 녹화에 섞이지 않게 받기를 멈추고 쌓인 것을 버린다. */
+export const STOP_EXPR = `(() => { const s = window[Symbol.for('sax.rec')]; if (s) s.stop(); })()`;
