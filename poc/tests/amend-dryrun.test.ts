@@ -61,6 +61,14 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     assert.deepEqual(rows.map((r) => r.state), ['committed']);
   });
 
+  it('거래처 이메일이 당초 계산서와 다르거나 없으면 앱에 저장된 이메일로 발급한다', async () => {
+    for (const email of ['new@asangsa.example', null]) {
+      const o = await realDryRun({ loggedIn: true, email, amend: { what: 'deal_cancelled' } });
+      assert.equal(o.end?.status, 'success', show(o));
+      assert.deepEqual(amends(o).map((i) => i.dmnrEmail), [email ?? '']);
+    }
+  });
+
   it('홈택스 작성 화면의 당초 공급받는자 번호가 장부와 다르면 멈추고 게이트, 커밋 요청이 없다', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'returned', values: { supply: 2_800_000, tax: 280_000 }, original: { dmnrTxprDscmNo: '214-86-51234' } } });
     assert.deepEqual([o.end?.status, o.end?.code, o.gate], ['failed', 'assert.original_mismatch', false], show(o));

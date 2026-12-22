@@ -836,6 +836,46 @@
     "visible": true
    }
   },
+  "hometax.invoice.form.counterpartEmailDomain": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_edtDmnrMchrgEmlDmanTop"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-13",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
+  "hometax.invoice.form.counterpartEmailId": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_edtDmnrMchrgEmlIdTop"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-13",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
   "hometax.invoice.form.item1.day": {
    "candidates": [
     {

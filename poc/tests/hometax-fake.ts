@@ -644,6 +644,7 @@ ${REPORT_CLIENT}
     v('edtDmnrBsnoTop').after(disp);
     v('edtDmnrTnmNmTop').value = orig.tnmNm; v('edtDmnrRprsFnmTop').value = orig.rprsFnm; v('edtDmnrPfbAdrTop').value = '부산광역시 가짜구 1';
     const at = orig.dmnrEmail.lastIndexOf('@');
+    if (what !== 'wrong_entry') for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
     if (at > 0) { v('edtDmnrMchrgEmlIdTop').value = orig.dmnrEmail.slice(0, at); v('edtDmnrMchrgEmlDmanTop').value = orig.dmnrEmail.slice(at + 1); }
     v('calWrtDtTop_input').value = sameDate ? orig.wrtDt : C.today;
     if (sameDate) lock('calWrtDtTop_input');

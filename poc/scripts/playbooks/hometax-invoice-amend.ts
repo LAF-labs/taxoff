@@ -11,7 +11,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.6';
+export const AMEND_VERSION = '1.1.7';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
@@ -174,7 +174,7 @@ export function amendPackage(): PackageFiles {
     when('s17', 'wrong_entry', 's70', 's17a'),
     when('s17a', 'amount_changed', 's75', 's17b'),
     when('s17b', 'returned', 's75', 's17c'),
-    when('s17c', 'deal_cancelled', 's80', 's18'),
+    when('s17c', 'deal_cancelled', 's80', 's15'),
     // 잘못 적음: 아래 칸(새로 작성하는 계산서, 당초 값으로 채워져 있다)을 카드 값으로 다시 쓴다. 위 칸(당초분 취소)은 홈택스가 채우고 잠근다.
     fill('s70', 'hometax.amend.new.counterpartBizNo', '$inputs.counterpart.bizNo'),
     click('s70a', 'hometax.amend.new.bizNoConfirm'),
@@ -196,10 +196,12 @@ export function amendPackage(): PackageFiles {
     fill('s75c', 'hometax.invoice.form.item1.supply', '$inputs.amounts.supply'),
     { id: 's75d', type: 'press', key: 'Tab', target: 'hometax.invoice.form.item1.supply' } as Step,
     totalShown('s75e', 'hometax.invoice.form.total'),
-    jump('s75f', 's18'),
+    jump('s75f', 's15'),
     // 거래 취소: 계약 해제일만. 금액(전액 음수)과 비고(당초 작성일자, 승인번호)는 홈택스가 채운다.
     fill('s80', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
     fill('s80a', 'hometax.invoice.form.item1.day', '$inputs.issueDay'),
+    // 받는 이메일은 앱에 저장된 값이다. 홈택스는 당초 계산서의 이메일로 채워 둔다(잘못 적음의 새 계산서 칸은 id를 아직 모른다).
+    ...['s15', 's15a'].map((id): Step => ({ ...byId(id), onFail: { retry: 0, then: 'abort' } }) as Step),
     // [발급미리보기]와 되읽기 2
     byId('s18'), byId('s18a'), byId('s18b'),
     { id: 's19b', type: 'readback', fields: ['amendReason', 'supplierBizNo', 'supplierName', 'counterpartBizNo', 'counterpartName', 'counterpartEmail', 'itemName', 'itemCount', 'supplyAmount', 'taxAmount', 'totalAmount', 'issueDate', 'remark', 'receiptType', 'counterpartRepName', 'counterpartAddress'] } as Step,
@@ -280,6 +282,8 @@ export function amendPackage(): PackageFiles {
       issueDate: { type: 'date', required: true },
       issueDay: { type: 'string', required: true },
       email: { type: 'email', required: false },
+      emailLocal: h01.playbook.inputs.emailLocal,
+      emailDomain: h01.playbook.inputs.emailDomain,
     },
     preconditions: [{ profileHas: 'signMethod' }],
     recovery: h01.playbook.recovery,
