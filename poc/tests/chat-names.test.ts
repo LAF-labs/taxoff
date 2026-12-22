@@ -254,11 +254,12 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     for (const text of ['다온상사 5만원짜리 계산서 4장', '다온상사 5만원짜리 계산서 4개', '다온상사 5만원짜리 4개 끊어줘', '다온상사 5만원 네 장 끊어줘']) assert.deepEqual(await drafts(text, 4), Array(4).fill([won, undefined, undefined]), text);
   });
 
-  it('모델이 셈한 금액은 오류로 끝내지 않고 금액이 빈 카드로 얼마인지 묻는다', async () => {
+  it('모델이 셈한 금액은 오류로 끝내지 않고 얼마인지 묻는다', async () => {
     for (const made of ['650000', '600,000원', (t: string) => `${t}+600000`, (t: string) => `{r1.total} + ${t}`]) {
       script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: typeof made === 'string' ? made : made(tok(nowLine(b), 'AMT')!) }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
       const r = await say(agent(), '다온상사 지난번 금액에 5만원 더해서 계산서');
-      assert.deepEqual(r.calls.map((c) => c.tool === 'invoice_draft' && [c.counterpartyId, c.amount]), [[id.다온, null]], String(made));
+      assert.ok(r.calls.every((c) => c.tool === 'invoice_draft' && c.amount === null && !c.unitPrice), String(made));
+      assert.equal(r.reply.ask, 'amount', String(made));
     }
   });
 });
