@@ -26,7 +26,7 @@ import { DEBUG_SWITCHES, findDebugSwitch } from '../apps/desktop/src/harden.ts';
 import { MAX_TRIES, PICK_TTL_MS, PickStore } from '../apps/desktop/src/pick-store.ts';
 import { parseSecretNeeded, SecretWindowCoordinator } from '../apps/desktop/src/secret-labels.ts';
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
-import { fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
+import { CERT_LOOKED, CERT_REFUSED, fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
 import { loadTokens } from '../apps/desktop/src/shell-tokens.ts';
 import { smokeRootPlan } from '../apps/desktop/src/smoke-plan.ts';
 
@@ -382,7 +382,7 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     assert.equal(NOTE['checkpoint.expect_failed'], NOTE['step.target_not_found']);
   });
 
-  it('제품 플레이북(packages/engine/playbooks)의 스텝 멈춤 코드마다 NOTE 문구가 있다(s19d·s19f 포함, 값 없음)', () => {
+  it('제품 플레이북(packages/engine/playbooks)의 스텝 멈춤 코드마다 NOTE 문구가 있다(s19d·s19f 포함, 값 없음). 신청 목록을 읽고 끝난 증명서는 카드가 따로 말한다', () => {
     const dir = new URL('../packages/engine/playbooks/', import.meta.url);
     const codes = new Set<string>();
     for (const id of fs.readdirSync(dir).filter((n) => fs.existsSync(new URL(`${n}/playbook.json`, dir)))) {
@@ -396,7 +396,7 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
       walk(JSON.parse(fs.readFileSync(new URL(`${id}/playbook.json`, dir), 'utf8')));
     }
     assert.ok(codes.has('assert.input_mismatch') && codes.has('assert.total_mismatch'));
-    for (const c of codes) assert.ok(NOTE[c] && /아무것도 발급하지 않았어요\.$/.test(NOTE[c]!), c);
+    for (const c of codes) if (!CERT_REFUSED[c] && !CERT_LOOKED.has(c)) assert.ok(NOTE[c] && /아무것도 발급하지 않았어요\.$/.test(NOTE[c]!), c);
   });
 
   it('portalNotice is carried as plain text in the run view', async () => {

@@ -247,12 +247,12 @@ export const CERT_MISSING_NOTE = '증명서를 받지 못했어요.';
 export const CERT_REFUSED_NOTE = '홈택스에서 발급할 수 없대요.';
 export const CERT_NO_REASON = '이유는 홈택스가 알려 주지 않았어요.';
 const CERT_FETCH_NOW = '홈택스에서 증명서 받는 중';
-const CERT_REFUSED: Readonly<Record<string, string>> = {
+export const CERT_REFUSED: Readonly<Record<string, string>> = {
   'cert.not_issued': CERT_NO_REASON,
   'portal.personal_login_required': '개인사업자는 대표자 개인 인증서로 받아야 해요.',
 };
 /** 홈택스 신청 목록을 읽고 원본 없이 끝난 코드 */
-const CERT_LOOKED = new Set([EARLIER_UNCONFIRMED, 'cert.not_ready', 'cert.not_applied', 'cert.result_page_moved']);
+export const CERT_LOOKED: ReadonlySet<string> = new Set([EARLIER_UNCONFIRMED, 'cert.not_ready', 'cert.not_applied', 'cert.result_page_moved']);
 /** 수정세금계산서 시작 거절(엔진 startAmend가 막는 조건 amend.<막는 것>, ADR-058). 문장은 카드와 같은 chat-core 문장이다. */
 for (const [k, t] of Object.entries(AMEND_TEXT)) {
   if (t && !['increase_is_new', 'deadline', 'vat_filed'].includes(k) && !NOTE[`amend.${k}`]) NOTE[`amend.${k}`] = `${t} 아무것도 발급하지 않았어요.`;

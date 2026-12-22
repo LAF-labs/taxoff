@@ -164,6 +164,17 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     return runId;
   };
 
+  it('로그인한 뒤 [신청하기]가 끝내 켜지지 않으면 로그인이 아니라 양식 단계에서 멈추고 신청하지 않는다', async () => {
+    signedIn = stuck = true;
+    const before = applied.length;
+    const runId = start('gov24.resident.abstract');
+    const e = await find(runId, 'handoff');
+    assert.deepEqual([e.phase, e.code, gates.some((g) => g.runId === runId), applied.length], ['readback', 'step.timeout', false, before]);
+    runs.stop(runId);
+    await find(runId, 'end');
+    stuck = false;
+  });
+
   for (const d of [...GOV24_DOCS].reverse()) {
     it(`${d.code}: 빈 양식에서 [신청하기]가 꺼져 있어도 칸을 다 채워 신청하고 문서를 받는다`, async () => {
       signedIn = d.code !== 'G-03';
@@ -179,14 +190,4 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       assert.deepEqual([end.status, end.code, applied[0]!.name], ['success', undefined, d.serviceName], JSON.stringify(runs.inspect(runId)));
     });
   }
-
-  it('로그인한 뒤 [신청하기]가 끝내 켜지지 않으면 로그인이 아니라 양식 단계에서 멈추고 신청하지 않는다', async () => {
-    stuck = true;
-    const before = applied.length;
-    const runId = start('gov24.resident.abstract');
-    const e = await find(runId, 'handoff');
-    assert.deepEqual([e.phase, e.code, gates.some((g) => g.runId === runId), applied.length], ['readback', 'step.timeout', false, before]);
-    runs.stop(runId);
-    await find(runId, 'end');
-  });
 });
