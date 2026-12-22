@@ -45,7 +45,7 @@ export interface QuickRow {
   balance: number;
 }
 
-export type QuickReadResult = { ok: true; rows: QuickRow[]; from: string; to: string } | { ok: false; reason: string; misses?: QuickMiss[]; /** 비밀번호를 은행에 보냈지만 받아들였는지 모른다 */ unconfirmed?: true };
+export type QuickReadResult = { ok: true; rows: QuickRow[]; from: string; to: string } | { ok: false; reason: string; misses?: QuickMiss[]; /** 비밀번호를 은행에 보냈지만 받아들였는지 모른다 */ unconfirmed?: true; /** 은행이 계좌와 비밀번호를 받아들였다. 그 뒤에서 멈췄다 */ signedIn?: true };
 
 export type BankSecretResult = { ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'cancelled' | 'denied' | 'not_found' };
 
@@ -128,7 +128,9 @@ const pick = (h, role) => {
   if (h.name) { for (const e of document.querySelectorAll('input, button, a, [role=button]')) if (vis(e) && roleOf(e) === role && nameOf(e) === h.name) return e; }
   return null;
 };
-const el = (h, role, sel) => (h ? pick(h, role) : document.querySelector(sel));`;
+const el = (h, role, sel) => (h ? pick(h, role) : document.querySelector(sel));
+const guessed = (h) => !!(h.from || h.to || h.query);
+const loginShown = () => ['#c049624Frm', '#c049624Pwd', '[data-sax-pw="1"]'].some((q) => vis(document.querySelector(q)));`;
 
 const script = (body: string) => `((a) => { ${HOOK}\n try { ${body} } catch (e) { return { ok: false, reason: 'script_error' }; } })`;
 
@@ -246,6 +248,10 @@ export const SUBMIT1_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
   setTimeout(() => { try { if (b) b.click(); else window.c049624.doSubmit(); } finally { if (own) own.value = ''; } }, 10);
   return { ok: true };`);
 
+/**
+ * 2단계 기간 화면이 떴나. bankPanel은 은행의 고정 칸으로 찾았다는 뜻이고, 그때만 비밀번호를 받아들인 것으로 본다.
+ * 힌트가 하나라도 있으면 모델이 고른 칸이다. 1단계 화면이 아직 보이는데 그 칸을 기간 화면으로 보면 [조회]로 비밀번호를 또 보낼 수 있어 뜨지 않은 것으로 본다(2026-12-22 검수).
+ */
 export const STEP2_SCRIPT = script(`const st = hook();
   const s = el(a.h.from, 'textbox', '#c055998Frm #staDt'), e = el(a.h.to, 'textbox', '#c055998Frm #edDt');
   const q = a.h.query ? pick(a.h.query, 'button') : window.c055998 && typeof window.c055998.doSubmit === 'function';
@@ -253,13 +259,15 @@ export const STEP2_SCRIPT = script(`const st = hook();
   if (!s || s.__saxOld || !vis(s)) missing.push('from');
   if (!e || !vis(e)) missing.push('to');
   if (!q) missing.push('query');
-  return { ok: true, ready: missing.length === 0, missing, alerts: st.alerts.splice(0), left: typeof st.before === 'number' ? st.done + st.pending > st.before : null };`);
+  const login = loginShown();
+  return { ok: true, ready: missing.length === 0 && !(guessed(a.h) && login), bankPanel: missing.length === 0 && !guessed(a.h), login, missing, alerts: st.alerts.splice(0), left: typeof st.before === 'number' ? st.done + st.pending > st.before : null };`);
 
-/** 2단계: 기간을 넣고 되읽은 뒤 [조회]. 앞 조회의 표에는 표시를 달아 새 표만 읽고, 은행이 센 줄 수(totCnt)도 비워 이번 조회의 수만 본다. */
+/** 2단계: 기간을 넣고 되읽은 뒤 [조회]. 은행은 표를 다시 만들지 않고 줄만 갈아 끼우므로(실화면 스크립트 2026-12-22) 앞 조회의 줄에 표시를 달아 새 줄만 읽고, 은행이 센 줄 수(totCnt)도 비워 이번 조회의 수만 본다. */
 export const QUERY_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
+  if (guessed(a.h) && loginShown()) return { ok: false };
   const put = (e, v) => { if (!e) return false; e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); return e.value === v; };
   if (!put(el(a.h.from, 'textbox', '#c055998Frm #staDt'), a.from) || !put(el(a.h.to, 'textbox', '#c055998Frm #edDt'), a.to)) return { ok: false, reason: 'period_not_set' };
-  for (const t of document.querySelectorAll('table')) for (const b of t.tBodies) b.__saxOld = true;
+  for (const r of document.querySelectorAll('table tr')) r.__saxOld = true;
   if (window.c055998) window.c055998.totCnt = null;
   const n = st.done;
   if (a.h.query) { const b = pick(a.h.query, 'button'); if (!b) return { ok: false }; setTimeout(() => b.click(), 10); }
@@ -272,11 +280,14 @@ export const QUERY_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
  */
 const TABLE = `const table = document.getElementById('dataTableAll');`;
 
+/** 이번 조회가 끝났나. 은행이 조회를 거절한 까닭은 안내창이 아니라 보이는 표(#dataTable)의 한 칸짜리 줄로 나온다(실화면 스크립트 2026-12-22). 그 줄을 0줄로 읽지 않는다. */
 export const DONE_SCRIPT = script(`const st = hook();
   ${TABLE}
-  const fresh = !!table && table.tBodies.length > 0 && [...table.tBodies].every((b) => !b.__saxOld);
+  const newRows = (t) => { const all = t ? [...t.tBodies].flatMap((b) => [...b.rows]) : []; return all.length && all.every((r) => !r.__saxOld) ? all : []; };
+  const rows = newRows(table), shown = newRows(document.getElementById('dataTable'));
+  const said = !rows.length && shown.length === 1 && shown[0].cells.length === 1 ? [norm(shown[0].textContent).slice(0, 300)] : [];
   const s = el(a.h.from, 'textbox', '#c055998Frm #staDt'), e = el(a.h.to, 'textbox', '#c055998Frm #edDt');
-  return { ok: true, n: st.done, pending: st.pending, fresh, none: !!window.c055998 && window.c055998.totCnt === 0, alerts: st.alerts.slice(), period: s && e ? [s.value, e.value] : null };`);
+  return { ok: true, n: st.done, pending: st.pending, table: !!table, fresh: rows.length > 0, rows: rows.length, count: window.c055998 && typeof window.c055998.totCnt === 'number' ? window.c055998.totCnt : null, tables: [...document.querySelectorAll('table')].filter((t) => SAFE_ID.test(t.id)).slice(0, 10).map((t) => t.id + ':' + [...t.tBodies].reduce((n, b) => n + b.rows.length, 0)).join('.').slice(0, 80), alerts: st.alerts.concat(said), period: s && e ? [s.value, e.value] : null };`);
 
 /** 전체 줄 표. 머리줄로 열을 찾는다(ADR-095 결정 8). */
 export const READ_SCRIPT = script(`hook();
@@ -285,13 +296,16 @@ export const READ_SCRIPT = script(`hook();
   const head = [...table.querySelectorAll('thead th')].map((x) => norm(x.textContent));
   const rows = [];
   for (const b of table.tBodies) for (const r of b.rows) { if (rows.length > a.max) break; rows.push([...r.cells].map((c) => norm(c.textContent))); }
-  return { ok: true, head, rows };`);
+  return { ok: true, head, rows, count: window.c055998 && typeof window.c055998.totCnt === 'number' ? window.c055998.totCnt : null };`);
 
 const HEAD = { at: '거래일시', memo: '적요', note: '기재내용', out: '찾으신금액', in: '맡기신금액', balance: '거래후잔액' } as const;
 const headKey = (s: string) => s.replace(/\s+/g, '').replace(/\(원\)$/, '');
 
+/** 못 읽은 칸의 모양만(숫자 묶음은 9, 글자는 x): 로그에 값을 남기지 않고 은행 표기가 무엇과 달랐는지 안다 */
+const cellShape = (col: string, s: string): string => `${col}:${s.replace(/[0-9]+/g, '9').replace(/[^0-9.:\-,\s]+/g, 'x').replace(/[\s,]/g, '_')}`.slice(0, 40);
+
 /** 표 줄 → 거래. 읽지 못한 줄은 빼지 않고 표 전체를 실패로 본다. */
-export function parseQuickTable(head: string[], rows: string[][], from: string, to: string): { ok: true; rows: QuickRow[] } | { ok: false; reason: string } {
+export function parseQuickTable(head: string[], rows: string[][], from: string, to: string): { ok: true; rows: QuickRow[] } | { ok: false; reason: string; shape?: string } {
   const keys = head.map(headKey);
   const col = Object.fromEntries(Object.entries(HEAD).map(([k, h]) => [k, keys.indexOf(h)])) as Record<keyof typeof HEAD, number>;
   if (Object.values(col).some((i) => i < 0)) return { ok: false, reason: 'site_changed' };
@@ -310,7 +324,10 @@ export function parseQuickTable(head: string[], rows: string[][], from: string, 
     const o = money(r[col.out]!, false);
     const i = money(r[col.in]!, false);
     const bal = money(r[col.balance]!, true);
-    if (!m || o === null || i === null || bal === null || r[col.balance]!.trim() === '') return { ok: false, reason: 'site_changed' };
+    if (!m || o === null || i === null || bal === null || r[col.balance]!.trim() === '') {
+      const bad = !m ? 'at' : o === null ? 'out' : i === null ? 'in' : 'balance';
+      return { ok: false, reason: 'site_changed', shape: cellShape(bad, r[col[bad]]!) };
+    }
     const day = `${m[1]}-${m[2]}-${m[3]}`;
     if (day < from || day > to) return { ok: false, reason: 'site_changed' };
     out.push({ at: `${day} ${m[4]}:${m[5]}:${m[6]}`, memo: r[col.memo]!, note: r[col.note]!, out: o, in: i, balance: bal });
@@ -324,7 +341,7 @@ const dotted = (iso: string) => iso.replace(/-/g, '.');
 
 /**
  * 빠른조회로 한 계좌의 거래내역을 받는다(ADR-095 결정 2·5·8). 계좌 비밀번호를 넣은 화면은 엔진이 읽지 못하므로(오염 상태) 화면 걷기와 표 읽기를 모두 금고가 한다.
- * 첫 기간 조회에 은행이 답하면(줄 또는 내역 없음) 비밀번호를 받아들인 것으로 보고 기억한다. 틀렸다고 하거나 받아들였는지 모르면 지워, 사장님이 다시 넣기 전에는 보내지 않는다.
+ * 2단계 기간 화면이 뜨면 비밀번호를 받아들인 것으로 보고 기억한다: 은행 스크립트는 1단계 요청에 result=true를 받아야만 이 화면을 부르고, 기간 조회에는 비밀번호를 보내지 않는다(2026-12-22). 힌트로 찾은 화면은 첫 기간 조회의 답을 봐야 기억한다. 틀렸다고 하거나 받아들였는지 모르면 지워, 사장님이 다시 넣기 전에는 보내지 않는다.
  * 비밀번호를 보낸 뒤 못 찾은 칸이 있어 엔진이 힌트를 들고 다시 부르면, 처음부터 다시 하지 않고 열려 있는 그 화면에서 잇는다(submitted).
  */
 export class BankQuickReader {
@@ -397,9 +414,10 @@ export class BankQuickReader {
           if (this.submitted.birth) await this.o.authOk(runId, 'bank_owner_birth', bankScopeOf(scope));
           this.submitted.birth = false;
         }
+        const signedIn = this.submitted?.accepted === true;
         const unconfirmed = this.submitted !== null && !this.submitted.accepted && !passwordRefused && r.reason !== 'needs_register';
         if (!r.misses) await this.dropSubmitted();
-        return unconfirmed ? { ...r, unconfirmed } : r;
+        return unconfirmed ? { ...r, unconfirmed } : signedIn ? { ...r, signedIn } : r;
       }
       this.submitted = null;
       this.o.log.event('vault.bank_quick_read', { rows: r.rows.length });
@@ -487,16 +505,18 @@ export class BankQuickReader {
     const failed = this.submitted ? null : await this.signIn(t, runId, targetId, account, owner, scope, storedOnly, h);
     if (failed) return failed;
     let alerts: string[] = [];
-    const step2 = await this.until<{ ok: boolean; ready: boolean; missing: string[]; alerts: string[]; left: boolean | null }>(sid, STEP2_SCRIPT, { h }, (v) => {
+    const step2 = await this.until<{ ok: boolean; ready: boolean; bankPanel: boolean; login: boolean; missing: string[]; alerts: string[]; left: boolean | null }>(sid, STEP2_SCRIPT, { h }, (v) => {
       alerts = [...alerts, ...(v.alerts ?? [])];
       return v.ready || alerts.length > 0;
     });
-    this.o.log.event('vault.bank_quick_login', { request_left: typeof step2?.left === 'boolean' ? step2.left : 'unknown', ready: step2?.ready === true, alerts: alerts.length });
+    this.o.log.event('vault.bank_quick_login', { request_left: typeof step2?.left === 'boolean' ? step2.left : 'unknown', ready: step2?.ready === true, login_shown: step2?.login ?? 'unknown', alerts: alerts.length });
     if (alerts.length) return { ok: false, reason: this.refusal('login', alerts) };
     if (!step2?.ready) {
+      if (step2?.login) return { ok: false, reason: 'site_timeout' };
       const slots = (step2?.missing ?? []).filter((m): m is QuickSlot => m in QUICK_SLOTS);
       return slots.length ? this.missing(sid, slots) : { ok: false, reason: 'site_timeout' };
     }
+    if (step2.left && step2.bankPanel) await this.accept();
     const rows: QuickRow[] = [];
     for (let s = from; s <= to; s = addDays(s, QUICK_SPAN_DAYS)) {
       const e = addDays(s, QUICK_SPAN_DAYS - 1) < to ? addDays(s, QUICK_SPAN_DAYS - 1) : to;
@@ -532,7 +552,7 @@ export class BankQuickReader {
     const q = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to), h });
     if (!q?.ok || typeof q.n !== 'number') return { ok: false, reason: q?.reason === 'period_not_set' ? 'period_not_set' : 'site_changed' };
     const n = q.n;
-    const d = await this.until<{ ok: boolean; n: number; pending: number; fresh: boolean; none: boolean; alerts: string[]; period: [string, string] | null }>(sid, DONE_SCRIPT, { h }, (v) => (v.n > n && !v.pending && (v.fresh || v.none)) || v.alerts.length > 0);
+    const d = await this.until<{ ok: boolean; n: number; pending: number; table: boolean; fresh: boolean; rows: number; count: number | null; tables: string; alerts: string[]; period: [string, string] | null }>(sid, DONE_SCRIPT, { h }, (v) => (v.n > n && !v.pending && v.fresh) || v.alerts.length > 0);
     if (d?.alerts.length) {
       const kinds = d.alerts.map(alertKind);
       const reason = this.refusal('query', d.alerts);
@@ -540,15 +560,22 @@ export class BankQuickReader {
       await this.accept();
       return { ok: true, rows: [] };
     }
-    if (!d || d.n <= n || d.pending || !(d.fresh || d.none)) return { ok: false, reason: 'site_timeout' };
+    if (!d || d.n <= n || d.pending || !d.fresh) {
+      this.o.log.event('vault.bank_quick_wait', d ? { requests: d.n - n, pending: d.pending, table: d.table, fresh: d.fresh, rows: d.rows, count: d.count ?? 'unknown', tables: d.tables } : { requests: 'unknown' });
+      return { ok: false, reason: d && d.n > n && !d.pending && !d.table ? 'site_changed' : 'site_timeout' };
+    }
     const tableIsForThisPeriod = !!d.period && d.period[0] === dotted(from) && d.period[1] === dotted(to);
     if (!tableIsForThisPeriod) return { ok: false, reason: 'period_not_set' };
     await this.accept();
-    if (d.none) return { ok: true, rows: [] };
-    const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1, h });
+    const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][]; count?: number | null }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1, h });
     if (!t?.ok || !t.head || !t.rows) return { ok: false, reason: 'site_changed' };
     const fixed = parseQuickTable(t.head, t.rows, from, to);
+    if (typeof t.count === 'number' && t.count !== (fixed.ok ? fixed.rows.length : t.rows.length)) {
+      this.o.log.event('vault.bank_quick_count', { count: t.count, rows: t.rows.length });
+      return { ok: false, reason: 'site_changed' };
+    }
     if (fixed.ok || fixed.reason !== 'site_changed') return fixed;
+    this.o.log.event('vault.bank_quick_unread', { shape: fixed.shape ?? 'columns', rows: t.rows.length });
     const r = readBankTable(t.head, t.rows, h, from, to);
     if (!r.ok && r.misses) this.o.log.event('vault.bank_quick_missing', { slots: r.misses.map((m) => m.slot).join(',') });
     return r;

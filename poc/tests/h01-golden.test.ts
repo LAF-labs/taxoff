@@ -428,7 +428,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     }
   });
 
-  it('[IR 발급 잠금] 승인한 뒤 커밋 직전 갱신이 안 되면 발급 버튼을 누르지 않는다: 원장 행 없음, 사람 차례. [이어서]면 게이트 앞부터 새 승인을 받아야 발급한다', async () => {
+  it('[IR 발급 잠금] 승인한 뒤 커밋 직전 갱신이 안 되면 발급 버튼을 누르지 않는다: 사람 차례. [이어서]면 게이트 앞부터 새 승인을 받아야 발급한다', async () => {
     const s = sides.ir;
     const lock = fakeLock({ renew: [{ ok: false, code: 'issue.lock_lost' }] });
     const o = await observe(s, 'C', 935_000, async (req, runId, runs) => {
@@ -437,7 +437,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
       const hd = await handoffOf(s, runId);
       assert.equal(hd.code, 'issue.lock_lost');
       assert.equal(fx.posts(), posts, '제출 요청이 나가지 않았다');
-      assert.equal(runs.inspect(runId).ledger, null, '원장 armed도 쓰지 않았다');
+      assert.equal(runs.inspect(runId).ledger, 'in_doubt', '사람에게 맡긴 동안은 발급됐는지 모름으로 둔다');
       assert.deepEqual(lock.calls, ['acquire', 'renew', 'release']);
       assert.deepEqual(runs.resume(runId), { ok: true });
       const again = await gateFor(s, runId, 1);
@@ -449,6 +449,69 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     assert.deepEqual([o.status, o.ledger, o.posts], ['success', 'committed', 1], JSON.stringify(o));
     assert.deepEqual(lock.calls, ['acquire', 'renew', 'release', 'acquire', 'renew', 'release']);
     assert.ok(o.journal.includes('submit.not_entered'));
+  });
+
+  describe('[IR 발급 잠금] 승인 뒤 잠금을 잃고 사람에게 맡긴 사이', () => {
+    const byHand = '20261101-41000012-77000001';
+    const handed = async (supply: number, issued: boolean, then: (runs: RunService, runId: string, issue: () => void) => unknown) => {
+      const s = sides.ir;
+      const lock = fakeLock({ renew: [{ ok: false, code: 'issue.lock_lost' }] });
+      let run = '';
+      const o = await observe(s, 'C', supply, async (req, runId, runs) => {
+        run = runId;
+        assert.deepEqual(runs.answer(approval(req!)), { ok: true });
+        assert.equal((await handoffOf(s, runId)).code, 'issue.lock_lost');
+        const issue = () => fx.issued.push({ approvalNo: `${byHand.slice(0, -6)}${supply}`, supplierBizNo: SUPPLIER.bizNo, counterpartBizNo: C.bizNo, counterpartName: C.name, counterpartEmail: C.email, itemName: '경영 컨설팅', supplyAmount: String(supply), taxAmount: String(supply / 10), issueDate: req!.fields.find((f) => f.fieldKey === 'issueDate')!.value });
+        if (issued) issue();
+        await then(runs, runId, issue);
+      }, { deps: { issueLock: lock.port }, knob: { set: () => {}, reset: () => (fx.knobs.status = null) } });
+      const asked = s.gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === run).length;
+      const rows = s.db.prepare('SELECT state, verify_ref, baseline_refs FROM irreversible_log WHERE run_id = ?').all(run) as Array<{ state: string; verify_ref: string | null; baseline_refs: string | null }>;
+      const end = s.events.find((e) => e.runId === run && e.type === 'end') as Extract<RunEvent, { type: 'end' }>;
+      assert.equal(o.posts, 0);
+      return { o, asked, rows, end, ref: `${byHand.slice(0, -6)}${supply}` };
+    };
+
+    it('직접 발급하고 [이어서]: 발급목록에서 그 건을 찾아 새 승인을 묻지 않고 끝낸다', async () => {
+      const r = await handed(936_000, true, (runs, id) => runs.resume(id));
+      assert.deepEqual([r.end.status, r.end.approvalNo, r.asked], ['success', r.ref, 1], JSON.stringify(r.o));
+      assert.deepEqual(r.rows.map((x) => [x.state, x.verify_ref]), [['committed', r.ref]]);
+    });
+
+    it('직접 발급하고 [직접 발급함]: 찾은 승인번호로 끝낸다', async () => {
+      const r = await handed(937_000, true, (runs, id) => runs.manualDone(id));
+      assert.deepEqual([r.end.status, r.end.approvalNo, r.asked], ['success', r.ref, 1], JSON.stringify(r.o));
+    });
+
+    it('직접 발급하고 [중지]: 발급 안 됨이 아니라 찾은 승인번호로 끝낸다', async () => {
+      const r = await handed(938_000, true, (runs, id) => runs.stop(id));
+      assert.deepEqual([r.end.status, r.end.approvalNo, r.asked], ['completed_with_issues', r.ref, 1], JSON.stringify(r.o));
+      assert.deepEqual(r.rows.map((x) => [x.state, x.verify_ref]), [['committed', r.ref]]);
+    });
+
+    it('발급목록에 늦게 올라와도 [이어서] 뒤 새 승인을 거두고 그 승인번호로 끝낸다', async () => {
+      const r = await handed(942_000, false, async (runs, id, issue) => {
+        runs.resume(id);
+        await next(() => sides.ir.events.find((e) => e.runId === id && e.type === 'phase' && e.phase === 'verify' && e.state === 'done'));
+        issue();
+      });
+      assert.deepEqual([r.end.status, r.end.approvalNo, r.o.closed.at(-1)], ['success', r.ref, 'aborted'], JSON.stringify(r.o));
+      assert.deepEqual(r.rows.map((x) => [x.state, x.verify_ref]), [['not_committed', null], ['committed', r.ref]]);
+    });
+
+    it('발급하지 않고 [중지]: 발급목록에 없는 것을 보고 멈춘다', async () => {
+      const r = await handed(939_000, false, (runs, id) => runs.stop(id));
+      assert.deepEqual([r.end.status, r.end.code, r.rows.map((x) => x.state)], ['stopped', 'run.stopped', ['not_committed']], JSON.stringify(r.o));
+    });
+
+    it('직접 발급하고 [중지]했는데 발급목록을 못 보면 결과 모름으로 남겨 나중에 다시 확인한다', async () => {
+      const r = await handed(941_000, true, (runs, id) => {
+        fx.knobs.status = { path: '/invoice/list', code: 500 };
+        return runs.stop(id);
+      });
+      assert.deepEqual([r.end.status, r.rows.map((x) => x.state)], ['in_doubt', ['in_doubt']], JSON.stringify(r.o));
+      assert.ok(r.rows[0]!.baseline_refs, '승인 때 본 발급목록을 함께 남긴다');
+    });
   });
 
   it('[IR ③] 초안에 이메일이 없는데 포털이 주소를 다시 채우면 s19f(assert.input_mismatch)에서 멈춘다: 게이트 요청·제출·원장 행 없음', async () => {

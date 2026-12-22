@@ -50,9 +50,7 @@ export class LedgerCommitPort implements CommitPort {
   arm(a: { stepId: string; reqId: string; actionHash: string }): ActResult {
     const draft = this.i.row(a);
     if (!draft || draft.intentId !== this.i.intentId || draft.stepId !== a.stepId || draft.actionHash !== a.actionHash) return { ok: false, code: 'ledger.row_missing' };
-    const v = this.verifyOf.get(a.stepId);
-    const b0 = v ? this.i.baseline?.(v) : undefined;
-    const row: ArmRow = { ...draft, baselineRefs: b0 ? [...b0] : null };
+    const row = this.withBaseline(draft, a.stepId);
     try {
       this.i.db.transaction(() => {
         const c = this.i.inTx?.() ?? { ok: true };
@@ -98,10 +96,10 @@ export class LedgerCommitPort implements CommitPort {
       if (kind === 'observed_manual') {
         const row = this.i.manualRow(x0);
         if (!row) throw new LedgerError('ledger.row_missing');
-        step = this.i.ledger.attestManual(row);
+        step = this.i.ledger.attestManual(this.withBaseline(row, x0));
         if (step !== x0) this.ledgerStepOf.set(x0, step);
       } else if (kind === 'dispatched') this.i.ledger.dispatched(this.i.intentId, x);
-      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', null, at && at !== x0 ? this.i.verifyRef(at) : null);
+      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', null, this.i.verifyRef(this.verifyOf.get(x0) ?? x0));
       else if (kind === 'not_committed') this.i.ledger.resolve(this.i.intentId, x, 'not_committed', (arg ?? 'verify') as NotCommittedReason, null);
       else this.i.ledger.resolve(this.i.intentId, x, 'in_doubt');
       this.i.journal(`ledger.${kind}`, { stepId: step, ...(arg && kind === 'not_committed' ? { reason: arg } : {}) });
@@ -109,6 +107,25 @@ export class LedgerCommitPort implements CommitPort {
       this.i.journal('ledger.write_failed', { effect: kind!, code: e instanceof LedgerError ? e.code : 'ledger.error' });
     }
     return true;
+  }
+
+  handedOver(x: string): boolean {
+    const row = this.i.manualRow(x);
+    try {
+      if (!row) throw new LedgerError('ledger.row_missing');
+      this.i.ledger.handedOver(this.withBaseline(row, x));
+      this.i.journal('ledger.in_doubt', { stepId: x });
+      return true;
+    } catch (e) {
+      this.i.journal('ledger.write_failed', { effect: 'in_doubt', code: e instanceof LedgerError ? e.code : 'ledger.error' });
+      return false;
+    }
+  }
+
+  private withBaseline(row: ArmRow, x: string): ArmRow {
+    const v = this.verifyOf.get(x);
+    const b0 = v ? this.i.baseline?.(v) : undefined;
+    return { ...row, baselineRefs: b0 ? [...b0] : null };
   }
 
   private closeAmbiguous(xs: string[], kind: string): void {
