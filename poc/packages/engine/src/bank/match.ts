@@ -81,6 +81,7 @@ export interface SplitSuggestion {
 
 export const FEE_TOLERANCE = 1000;
 const SUM_MAX_RECEIVABLES = 10;
+const SUMS_MAX = 10_000;
 
 export const addDays = (iso: string, d: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + d * 86_400_000).toISOString().slice(0, 10);
 
@@ -198,6 +199,37 @@ function sumRuns(list: MatchReceivable[], amount: number): MatchReceivable[][] {
   return out;
 }
 
+function setsFor(list: readonly MatchReceivable[], amount: number): number {
+  const parts = list.map((r) => r.remaining).filter((v) => v < amount);
+  let rest = parts.reduce((n, v) => n + v, 0);
+  const ways = new Map<number, number>();
+  let found = 0;
+  for (const v of parts) {
+    found += ways.get(amount - v) ?? 0;
+    if (found > 1) return 2;
+    rest -= v;
+    for (const [sum, n] of [...ways, [0, 1] as const]) {
+      const next = sum + v;
+      if (next < amount && next + rest >= amount) ways.set(next, Math.min(2, (ways.get(next) ?? 0) + n));
+    }
+    if (ways.size > SUMS_MAX) return Infinity;
+  }
+  return found;
+}
+
+function smallSet(list: readonly MatchReceivable[], amount: number): boolean {
+  const parts = list.map((r) => r.remaining).filter((v) => v < amount);
+  const has = (from: number, left: number) => {
+    const seen = new Set<number>();
+    for (let k = from; k < parts.length; k++) {
+      if (seen.has(left - parts[k]!)) return true;
+      seen.add(parts[k]!);
+    }
+    return false;
+  };
+  return has(0, amount) || parts.some((v, i) => has(i + 1, amount - v));
+}
+
 function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejected: ReadonlySet<string>, back = NEAR_DAYS): MatchReceivable[] {
   const fits = inWindow(txn.day, back);
   return receivables.filter((r) => r.remaining > 0 && fits(r) && !rejected.has(r.id));
@@ -243,7 +275,7 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
   const first = (c: Candidate) => byId.get(c.receivableIds[0]!)!.writtenOn;
   const gap = (c: Candidate) => dueGap(byId.get(c.receivableIds[0]!)!, txn.day);
   out.sort((a, b) => b.strength - a.strength || FIT_RANK[b.fit] - FIT_RANK[a.fit] || gap(a) - gap(b) || (first(a) < first(b) ? -1 : first(a) > first(b) ? 1 : 0) || (a.receivableIds[0]! < b.receivableIds[0]! ? -1 : 1));
-  return out.slice(0, 3);
+  return out;
 }
 
 /**
@@ -364,46 +396,82 @@ export function runMatch(input: MatchInput): MatchResult {
     const s = named.get(cpKey);
     return s && named.size === 1 && STRENGTH[s] >= 2 ? s : null;
   };
-  for (const t of txns) {
-    if (t.unallocated <= 0) continue;
-    const pool = poolOf(t);
-    const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
-    const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t));
-    if (a) {
-      take(t, byId.get(a.receivableId)!, t.unallocated, a.signal);
-      continue;
-    }
-    if (cands.some((c) => c.fit === 'exact')) continue;
-    const settled = (c: Candidate) => c.receivableIds.every((id) => fresh(byId.get(id)!, t.day));
-    const sums = cands.filter((c) => c.fit === 'sum');
-    const s = sums.length === 1 && settled(sums[0]!) ? onlyName(t, sums[0]!.cpKey) : null;
-    if (s) for (const id of sums[0]!.receivableIds) take(t, byId.get(id)!, byId.get(id)!.remaining, s);
-    const fees = cands.filter((c) => c.fit === 'fee');
-    const f = !s && fees.length === 1 && settled(fees[0]!) ? onlyName(t, fees[0]!.cpKey) : null;
-    if (f) {
-      const r = byId.get(fees[0]!.receivableIds[0]!)!;
-      take(t, r, t.unallocated, f);
-      auto[auto.length - 1]!.feeGap = r.remaining;
-      setRemaining(r, 0);
-    }
-  }
-  for (const r of [...recv].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0))) {
-    if (r.remaining <= 0) continue;
+  const openOf = (t: MatchTxn, cpKey: string) => {
+    const hi = addDays(t.day, 30);
+    return (recvByCp.get(cpKey) ?? []).filter((r) => r.remaining > 0 && r.writtenOn <= hi && !rejectedOf(t).has(r.id));
+  };
+  const setsOf = (t: MatchTxn, cpKey: string) => setsFor(openOf(t, cpKey), t.unallocated);
+  const alone = (t: MatchTxn, cpKey: string) => {
+    const sets = setsOf(t, cpKey);
+    if (sets !== Infinity) return sets === 0;
+    const open = openOf(t, cpKey);
+    return !!onlyName(t, cpKey) && open.filter((r) => r.remaining === t.unallocated).length === 1 && !smallSet(open, t.unallocated);
+  };
+  const oneFits = (t: MatchTxn, r: MatchReceivable) => {
+    if (sigOf(t).size) return [...new Set([r.cpKey, ...sigOf(t).keys()])].every((k) => alone(t, k));
+    const same = [...(byRemaining.get(t.unallocated) ?? [])].filter((x) => x.writtenOn <= t.day && !rejectedOf(t).has(x.id));
+    return same.length === 1 && [...recvByCp.keys()].every((k) => alone(t, k));
+  };
+  const partsFor = (r: MatchReceivable) => {
     const lo = addDays(r.writtenOn, -SPLIT_AHEAD_DAYS);
-    const parts = (soleCp.get(r.cpKey) ?? []).filter((t) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fresh(r, t.day) && !rejectedOf(t).has(r.id) && onlyName(t, r.cpKey)).slice(0, SPLIT_POOL);
-    const hits = splitsOf(parts, r.remaining);
-    if (hits.length !== 1) continue;
-    for (const t of hits[0]!) take(t, r, t.unallocated, onlyName(t, r.cpKey)!);
-  }
+    return (soleCp.get(r.cpKey) ?? []).filter((t) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fresh(r, t.day) && !rejectedOf(t).has(r.id) && onlyName(t, r.cpKey));
+  };
+  const byWritten = [...recv].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0));
+  let before: number;
+  do {
+    before = auto.length;
+    for (const t of txns) {
+      if (t.unallocated <= 0) continue;
+      const pool = poolOf(t);
+      const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
+      const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t));
+      if (a && oneFits(t, byId.get(a.receivableId)!)) {
+        take(t, byId.get(a.receivableId)!, t.unallocated, a.signal);
+        continue;
+      }
+      if (cands.some((c) => c.fit === 'exact')) continue;
+      const key = [...sigOf(t).keys()][0];
+      if (!key || !onlyName(t, key)) continue;
+      const settled = (c: Candidate) => c.receivableIds.every((id) => fresh(byId.get(id)!, t.day));
+      const sums = cands.filter((c) => c.fit === 'sum');
+      const fees = cands.filter((c) => c.fit === 'fee');
+      if (sums.length !== 1 && fees.length !== 1) continue;
+      const sets = setsOf(t, key);
+      const s = sets === 1 && sums.length === 1 && settled(sums[0]!) && !openOf(t, key).some((r) => r.remaining > t.unallocated) ? onlyName(t, key) : null;
+      if (s) for (const id of sums[0]!.receivableIds) take(t, byId.get(id)!, byId.get(id)!.remaining, s);
+      const f = sets === 0 && fees.length === 1 && settled(fees[0]!) ? onlyName(t, key) : null;
+      if (f) {
+        const r = byId.get(fees[0]!.receivableIds[0]!)!;
+        take(t, r, t.unallocated, f);
+        auto[auto.length - 1]!.feeGap = r.remaining;
+        setRemaining(r, 0);
+      }
+    }
+    for (const r of byWritten) {
+      if (r.remaining <= 0) continue;
+      const parts = partsFor(r);
+      const hits = parts.length > SPLIT_POOL ? [] : splitsOf(parts, r.remaining);
+      if (hits.length !== 1 || hits[0]!.some((t) => setsOf(t, r.cpKey) > 0)) continue;
+      const elsewhere = recvByCp.get(r.cpKey)!.some((o) => {
+        if (o === r || o.remaining <= 0) return false;
+        const ps = partsFor(o);
+        return hits[0]!.some((t) => ps.includes(t)) && (ps.length > SPLIT_POOL || splitsOf(ps, o.remaining).some((ts) => ts.some((t) => hits[0]!.includes(t))));
+      });
+      if (elsewhere) continue;
+      for (const t of hits[0]!) take(t, r, t.unallocated, onlyName(t, r.cpKey)!);
+    }
+  } while (auto.length > before);
   const candidates = new Map<string, Candidate[]>();
   const arrived = new Map<string, Arrival>();
   for (const t of txns) {
     if (t.unallocated <= 0) continue;
     const cands = candidatesFor(t, poolOf(t), sigOf(t), rejectedOf(t), tol, side);
-    candidates.set(t.id, cands);
+    candidates.set(t.id, cands.slice(0, 3));
     if (side !== 'in') continue;
     const c = (arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands)[0];
-    if (c?.signal && ARRIVAL_FITS.has(c.fit)) for (const id of c.receivableIds) arrived.set(id, { txnId: t.id, candidate: c });
+    if (!c?.signal || !ARRIVAL_FITS.has(c.fit)) continue;
+    if (c.fit === 'exact' ? !oneFits(t, byId.get(c.receivableIds[0]!)!) : setsOf(t, c.cpKey) !== (c.fit === 'sum' ? 1 : 0)) continue;
+    for (const id of c.receivableIds) arrived.set(id, { txnId: t.id, candidate: c });
   }
   const splits: SplitSuggestion[] = [];
   if (side === 'in') {

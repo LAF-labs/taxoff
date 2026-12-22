@@ -106,7 +106,7 @@ async function flow() {
   await js('window.__phases = []');
   await turn(
     `${cp.name}에 세금계산서 끊어줘 110만원`,
-    () => tools({ tool: 'invoice_draft', counterpartyId: cp.id, amount: { value: 1_100_000 }, vat: null, item: '컨설팅' }),
+    () => tools({ tool: 'invoice_draft', counterpartyId: cp.id, amount: { value: 1_100_000 }, vat: null, item: '컨설팅', sameMonthOk: true }),
     (p) => reply({ kind: 'did', text: '[NAME_1]으로 보낼 카드를 만들었어요.', values: { '[NAME_1]': cp.name }, show: [outputs(p)[0]!.ref!] }),
   );
   a = await lastAgent();
@@ -178,7 +178,7 @@ async function flow() {
   const unk = await js<{ text: string; name: string; bizNo: string } | null>(`(() => { const b = [...document.querySelectorAll('[data-agent-reply]')].pop(); const f = b.querySelector('[data-cp-ask]'); return f ? { text: b.querySelector('p').textContent, name: f.querySelector('[name="name"]').value, bizNo: f.querySelector('[name="bizNo"]').value } : null; })()`);
   check('장부에 없는 이름: 앱 문장(조사 맞춤)과 그 이름이 채워진 대화 안 거래처 칸', unk?.text === '라온상사는 거래처 목록에 없어요. 사업자번호를 넣으면 바로 만들게요.' && unk.name === '라온상사' && unk.bizNo === '', unk);
   const raon = () => js<{ id: string } | undefined>(`window.sax.call('counterparties.list', {}).then((l) => l.find((c) => c.name === '라온상사'))`);
-  plan = [async () => tools({ tool: 'invoice_draft', counterpartyId: (await raon())?.id ?? '', amount: { value: 550_000 }, vat: 'separate', item: '광고비' }), () => reply({ text: '카드를 만들었어요.' })];
+  plan = [async () => tools({ tool: 'invoice_draft', counterpartyId: (await raon())?.id ?? '', amount: { value: 550_000 }, vat: 'separate', item: '광고비', sameMonthOk: true }), () => reply({ text: '카드를 만들었어요.' })];
   const before = { me: await js<number>(`document.querySelectorAll('.sx-me').length`), cards: (await cards()).length, starts: sent.filter((p) => 'start' in p).length };
   await js(`(() => { const f = [...document.querySelectorAll('[data-cp-ask]')].pop(); f.querySelector('[name="bizNo"]').value = '101-01-11113'; f.querySelector('[data-act="cp-ask-save"]').click(); })()`);
   const made = await until('cp ask card', async () => (await cards()).length > before.cards);
