@@ -25,19 +25,20 @@ const HISTORY = '온라인 신청민원 내역은 접수번호[신청일시], �
 const radios = (id: string, labels: string[]) => labels.map((l, i) => `<input type="radio" name="${id}" id="${id}_${i}"${i ? '' : ' checked'}><label for="${id}_${i}">${l}</label>`).join('');
 
 const localtaxForm = `<h2>지방세 납세증명서 발급</h2>${radios('I_462896A3', ['전체표기', '일부표기'])}
-<div data-id="I_241B88E0"><input name="I_241B88E0_address1" title="기본주소" readonly><button type="button" id="open">검색</button><input name="I_241B88E0_address2" title="상세주소"></div>
+<dl><dd><div><div><input id="base" title="기본주소" readonly><input hidden data-optional></div><input type="button" id="open" value="검색"></div><div><input title="상세주소"></div></dd>
+<dd><div><input data-optional title="사업의 종류(선택)" readonly><input type="button" value="검색"></div></dd></dl>
 <div id="layer"></div>${radios('I_D6AB841A', ['대금수령', '해외이주', '부동산 신탁등기', '그 밖의 목적'])}<div id="why"></div>${radios('I_4754238D', ['온라인발급(본인출력)', '방문수령'])}
 <script>
 const $ = (s) => document.querySelector(s);
-const why = () => { $('#why').innerHTML = $('#I_D6AB841A_3').checked ? '<input name="I_1818DB9C" title="목적">' : '<input name="payer" title="대금지급자">'; };
+const why = () => { $('#why').innerHTML = $('#I_D6AB841A_3').checked ? '<input title="목적">' : '<input name="payer" title="대금지급자">'; };
 document.querySelectorAll('[name="I_D6AB841A"]').forEach((r) => r.addEventListener('change', why)); why();
 $('#open').onclick = () => { $('#layer').innerHTML = '<div class="form-address"><div class="form-row"><input id="q" title="도로명+건물번호, 지번을 입력하세요"><button type="button" id="go">검색</button></div><ul class="address-search-list"></ul><div id="office"></div></div>';
   $('#go').onclick = () => { if ($('#q').value !== '신탄진로 12') return;
     $('.address-search-list').innerHTML = ['${ADDRESS}(신탄진동,가나빌딩)', '${ADDRESS}3(석봉동)'].map((a) => '<li><a href="#" class="btn-address-item"><span class="add-detail-txt">' + a + '</span></a></li>').join('');
     document.querySelectorAll('.btn-address-item').forEach((a) => a.onclick = (e) => { e.preventDefault();
       $('#office').innerHTML = '<table><caption>관할처리기관 목록 게시판은 기관명 정보를 제공합니다.</caption><tbody><tr><td><a href="#">대전광역시 대덕구</a></td></tr></tbody></table>';
-      $('#office a').onclick = (x) => { x.preventDefault(); $('[name="I_241B88E0_address1"]').value = a.textContent.split('(')[0]; $('#layer').innerHTML = ''; }; }); }; };
-const filled = () => [...document.querySelectorAll('#iw_container input:not([type])')].every((x) => x.value);
+      $('#office a').onclick = (x) => { x.preventDefault(); $('#base').value = a.textContent.split('(')[0]; $('#layer').innerHTML = ''; }; }); }; };
+const filled = () => [...document.querySelectorAll('#iw_container input:not([type]):not([data-optional])')].every((x) => x.value);
 </script>`;
 const residentForm = (seq: string) => {
   const [name, address, scope, receive] = seq === '02' ? ['초본', 'I_4E3C084E', 'I_EE21134B', 'I_BA67C64A'] : ['등본', 'I_35BDE6BE', 'I_404E8A61', 'I_90424F3E'];
@@ -57,6 +58,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let runs: RunService;
   let signedIn = false;
   let stuck = false;
+  let noResult = false;
+  let daysLater = 0;
   const applied: Array<{ no: string; name: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
@@ -91,7 +94,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
         const local = u.searchParams.get('capp_biz_cd') === '13100000056';
         const name = local ? '지방세 납세증명서 발급' : `주민등록표 ${seq === '02' ? '초본' : '등본'} 발급`;
         const commit = local ? '/minwon/apply/general/api/iwcas/apply/aplyPrcs' : '/minwon/apply/jumin/api/iwcas/apply/aplyPrcs';
-        return void send(`${local ? localtaxForm : residentForm(seq)}<input type="button" id="requestBtn" value="신청하기" disabled><script>
+        return void send(`${local ? localtaxForm.replace('신탄진로 12\')', noResult ? '없는 길\')' : '신탄진로 12\')') : residentForm(seq)}<input type="button" id="requestBtn" value="신청하기" disabled><script>
           setInterval(() => { document.querySelector('#requestBtn').disabled = ${stuck} || !filled(); }, 50);
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
@@ -142,7 +145,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: '대전 대덕구 신탄진로 12, 101호', email: null, signMethod: 'simple_auth' });
     page = (await connectRunBrowser(h.client)).page;
     runs = new RunService({
-      db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page,
+      db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page, clock: { wall: () => Date.now() + daysLater * 86_400_000, mono: () => performance.now() },
       postGate: (m: GatePortMessage) => void (m.t === 'gate.request' && gates.push(m.req)),
       trace: (runId, e) => traces.push(`${runId} ${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`),
       certSource: (id) => ({ ok: true, ir: pkgs.get(id)! }),
@@ -190,4 +193,21 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       assert.deepEqual([end.status, end.code, applied[0]!.name], ['success', undefined, d.serviceName], JSON.stringify(runs.inspect(runId)));
     });
   }
+
+  it('G-03: 주소를 찾지 못하면 사장님이 주소를 넣고 [다 했어요]를 눌러 이어 간다', async () => {
+    noResult = true;
+    daysLater = 1;
+    const runId = start('gov24.localtax.cert');
+    const e = await next(() => events.find((x) => x.runId === runId && x.type === 'handoff') as Extract<RunEvent, { type: 'handoff' }> | undefined, 40_000);
+    assert.deepEqual([e.phase, gates.some((g) => g.runId === runId)], ['form', false]);
+    await page.evaluate((a) => {
+      document.querySelector<HTMLInputElement>('#base')!.value = a;
+      document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value = '101호';
+    }, ADDRESS);
+    assert.deepEqual(runs.resume(runId), { ok: true });
+    const req = await next(() => gates.find((g) => g.runId === runId));
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.equal((await find(runId, 'end')).status, 'success');
+    noResult = false;
+  });
 });

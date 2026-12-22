@@ -203,7 +203,7 @@ export interface PlaybookIR {
   closeLayers?: { targets: string[]; until: string };
 }
 
-export type Candidate = { kind: 'role'; role: string; name: string } | { kind: 'css'; value: string } | { kind: 'label'; value: string };
+export type Candidate = { kind: 'role'; role: string; name: string; after?: string } | { kind: 'css'; value: string } | { kind: 'label'; value: string };
 
 export interface SelectorEntry {
   candidates: Candidate[];

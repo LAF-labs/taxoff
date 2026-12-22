@@ -389,7 +389,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       node = modal({
         id: 'report-auth',
         title: `${simpleApp(a.provider)}에서 간편인증을 승인해 주세요`,
-        body: ['5분 안에 승인하면 홈택스 자료를 받아요.'],
+        body: ['5분 안에 승인하고 [승인했어요]를 눌러 주세요.'],
         acts: actions(btn('승인했어요', authDone, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-auth-done', disabled: busy }), cancel),
         attrs: { 'data-report-auth': 'sent' },
       });

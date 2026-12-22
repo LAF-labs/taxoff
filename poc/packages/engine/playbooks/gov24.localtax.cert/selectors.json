@@ -69,6 +69,11 @@
     {
      "kind": "css",
      "value": "#I_4754238D_0"
+    },
+    {
+     "kind": "role",
+     "role": "radio",
+     "name": "온라인발급(본인출력)"
     }
    ],
    "role": "radio",
@@ -123,31 +128,18 @@
    "frame": "main",
    "lastVerified": "2026-11-30"
   },
-  "gov24.form.addressBox": {
-   "candidates": [
-    {
-     "kind": "css",
-     "value": "[data-id=\"I_241B88E0\"]"
-    }
-   ],
-   "role": "generic",
-   "namePattern": "^$",
-   "landmark": "gov24.form.root",
-   "commits": false,
-   "frame": "main",
-   "lastVerified": "2026-11-30"
-  },
   "gov24.form.addressSearch": {
    "candidates": [
     {
      "kind": "role",
      "role": "button",
-     "name": "검색"
+     "name": "검색",
+     "after": "기본주소"
     }
    ],
    "role": "button",
    "namePattern": "^검색$",
-   "landmark": "gov24.form.addressBox",
+   "landmark": "gov24.form.root",
    "commits": false,
    "navigationOnly": true,
    "frame": "main",
@@ -238,6 +230,11 @@
     {
      "kind": "css",
      "value": "[name=\"I_241B88E0_address1\"]"
+    },
+    {
+     "kind": "role",
+     "role": "textbox",
+     "name": "기본주소"
     }
    ],
    "role": "textbox",
@@ -254,6 +251,11 @@
     {
      "kind": "css",
      "value": "[name=\"I_241B88E0_address2\"]"
+    },
+    {
+     "kind": "role",
+     "role": "textbox",
+     "name": "상세주소"
     }
    ],
    "role": "textbox",
@@ -270,6 +272,11 @@
     {
      "kind": "css",
      "value": "#I_462896A3_1"
+    },
+    {
+     "kind": "role",
+     "role": "radio",
+     "name": "일부표기"
     }
    ],
    "role": "radio",
@@ -289,6 +296,11 @@
     {
      "kind": "css",
      "value": "#I_D6AB841A_3"
+    },
+    {
+     "kind": "role",
+     "role": "radio",
+     "name": "그 밖의 목적"
     }
    ],
    "role": "radio",
@@ -308,6 +320,11 @@
     {
      "kind": "css",
      "value": "[name=\"I_1818DB9C\"]"
+    },
+    {
+     "kind": "role",
+     "role": "textbox",
+     "name": "목적"
     }
    ],
    "role": "textbox",
