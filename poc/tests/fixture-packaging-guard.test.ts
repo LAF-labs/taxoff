@@ -8,15 +8,11 @@ import { bundleOutcomes, h01, lookups } from './core-fixtures.ts';
 import { sampleKeys } from './registry-samples.ts';
 // @ts-expect-error 설정은 .mjs(타입 없음)
 import { EXCLUDE } from '../apps/desktop/build/electron-builder.config.mjs';
+// @ts-expect-error 설정은 .mjs(타입 없음)
+import { DEV_ONLY_RE } from '../scripts/packaged-files.mjs';
 
 const POC = path.join(import.meta.dirname, '..');
 const read = (p: string) => fs.readFileSync(path.join(POC, p), 'utf8');
-
-function devOnlyRe(): RegExp {
-  const m = /const DEV_ONLY_RE = \/(.+)\/([a-z]*);/.exec(read('scripts/package-win.mjs'));
-  assert.ok(m, 'package-win.mjs에 DEV_ONLY_RE가 없다(포장 판정이 바뀌었으면 ADR-039 결정 4를 함께 고친다)');
-  return new RegExp(m[1]!, m[2]);
-}
 
 function walk(dir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
@@ -54,20 +50,18 @@ const BUILDS_FIXTURE = /\bportal['"]?\s*[:=]\s*['"]fixture['"]|\.portal\s*=\s*FI
 
 describe('ADR-039 결정 4 포장 가드(2차 방어)', () => {
   it('DEV_ONLY_RE는 fixture 모듈 이름을 잡고 제품 모듈은 잡지 않는다', () => {
-    const re = devOnlyRe();
-    for (const f of ['h01-fixture.js', 'fixture-package.js', 'h01-fixture-ir.js']) assert.ok(re.test(f), f);
-    for (const f of ['loader.js', 'validate.js', 'registry-sync.js', 'portal.js']) assert.ok(!re.test(f), f);
+    for (const f of ['h01-fixture.js', 'fixture-package.js', 'h01-fixture-ir.js']) assert.ok(DEV_ONLY_RE.test(f), f);
+    for (const f of ['loader.js', 'validate.js', 'registry-sync.js', 'portal.js']) assert.ok(!DEV_ONLY_RE.test(f), f);
   });
 
   it('제품 소스에서 fixture 패키지를 만드는 모듈은 이름이 DEV_ONLY_RE에 걸린다(진입점에서 닿으면 dev_only_code_included)', () => {
-    const re = devOnlyRe();
     const offenders: string[] = [];
     for (const [, dir] of productPackages()) {
       for (const f of walk(path.join(POC, dir, 'src'))) {
         if (!/\.(ts|mts|js|mjs)$/.test(f) || /\.test\.ts$/.test(f)) continue;
         if (!BUILDS_FIXTURE.test(fs.readFileSync(f, 'utf8'))) continue;
         const js = path.basename(f).replace(/\.m?ts$/, '.js');
-        if (!re.test(js)) offenders.push(path.relative(POC, f));
+        if (!DEV_ONLY_RE.test(js)) offenders.push(path.relative(POC, f));
       }
     }
     assert.deepEqual(offenders, [], 'fixture 패키지를 만드는 코드는 파일 이름에 fixture를 넣는다(ADR-039 결정 4)');
