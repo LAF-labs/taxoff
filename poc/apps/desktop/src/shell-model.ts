@@ -316,7 +316,7 @@ export const RUN_STATUS_NEXT: Readonly<Record<RunStatus, readonly RunStatus[]>> 
   draft: ['preparing', 'attention', 'stopped'],
   preparing: ['preparing', 'turn', 'waiting', 'done', 'attention', 'stopped'],
   turn: ['turn', 'preparing', 'waiting', 'issuing', 'done', 'attention', 'stopped'],
-  waiting: ['turn', 'issuing', 'done', 'attention', 'stopped'],
+  waiting: ['turn', 'preparing', 'issuing', 'done', 'attention', 'stopped'],
   issuing: ['turn', 'preparing', 'done', 'attention', 'stopped'],
   attention: ['attention', 'preparing', 'done', 'stopped'],
   done: ['done'],
@@ -353,6 +353,7 @@ export interface RunViewBase {
   id: string;
   status: RunStatus;
   createdAt: string;
+  madeAt: number;
   counterparty: { id: string; name: string; bizNo: string };
   email: { value: string };
   amount: number;

@@ -94,6 +94,7 @@ export interface SignTurnPort {
   closed(r: { runId: string; stepId: string; why: SignTurnEnd }): void;
 }
 
+export const PORTAL_EXISTING = 'dup.portal_existing';
 export type GateCloseReason = 'approved' | 'denied' | 'edit' | 'expired' | 'aborted' | 'stopped';
 
 export interface GatePort {
@@ -656,7 +657,7 @@ export class RunController {
         this.i.journal('gate.withdrawn', { stepId: g.id, cause: 'baseline', code: w.code });
         this.fire({ t: 'gate_baseline_failed' }, g.id, w.code);
         done('aborted');
-        return fail(w.code);
+        return w.code === PORTAL_EXISTING ? { t: 'jump', to: g.id } : fail(w.code);
       case 'answer': {
         const a = w.a;
         if (a.decision === 'approved' && !this.ctx().allowed) {

@@ -139,6 +139,28 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.equal((await st(e, ref)).status, 'active');
   });
 
+  it('답을 못 받은 결제는 해지한 뒤에도 주문번호로 물어 기록에 남기고 환불할 수 있다', async () => {
+    const s = await login(e, 'lost@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const { ref } = await subscribe(e, s);
+    const due = (await st(e, ref)).renewAt as number;
+    e.clock.t = due + 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    assert.equal((await e.svc.chargeDue()).uncertain, 1);
+    const orderId = e.pg.charges.at(-1)!.orderId;
+    await e.svc.cancelSubscription({ accountId });
+    await e.svc.sweep();
+    assert.deepEqual(e.pg.lookups, [], '아직 답을 기다리는 동안에는 묻지 않는다');
+    e.clock.advance(BILLING.chargeLeaseMs + 1);
+    e.pg.nextLookup.push({ state: 'uncertain', code: 'network' });
+    await e.svc.sweep();
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_late' });
+    await e.svc.sweep();
+    assert.deepEqual(e.pg.lookups, [orderId, orderId]);
+    assert.deepEqual([(await st(e, ref)).status, (await st(e, ref)).renewAt], ['canceled', addMonthKst(due)]);
+    assert.deepEqual(await e.svc.refundPayment(orderId, { reason: '시험' }), { amountKrw: 19900, state: 'refunded' });
+  });
+
   it('첫 결제 거절: 빌링키를 지우고 자동 재시도하지 않는다. 다른 카드로 다시 등록하면 새 주문번호', async () => {
     const s = await login(e, 'declined@example.com');
     e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
@@ -406,6 +428,23 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
       throw new Error('timeout');
     };
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'network' });
+  });
+
+  it('주문 조회: 된 결제와 없는 주문만 확실한 답이고, 나머지는 모른다고 한다', async () => {
+    const ask = () => toss().billing.lookup({ orderId: 'order-1', amountKrw: 19900 });
+    calls.length = 0;
+    reply = () => Response.json({ status: 'DONE', orderId: 'order-1', totalAmount: 19900, paymentKey: 'pk_1' });
+    assert.deepEqual(await ask(), { state: 'paid', paymentKey: 'pk_1' });
+    assert.equal(calls[0]!.url, 'https://api.tosspayments.com/v1/payments/orders/order-1');
+    assert.deepEqual([calls[0]!.init.method, calls[0]!.init.body], ['GET', undefined]);
+    reply = () => Response.json({ code: 'NOT_FOUND_PAYMENT' }, { status: 404 });
+    assert.deepEqual(await ask(), { state: 'none' });
+    reply = () => Response.json({ status: 'ABORTED', orderId: 'order-1' });
+    assert.deepEqual(await ask(), { state: 'none' });
+    for (const [body, status] of [[{ code: 'NOT_FOUND' }, 404], [{ code: 'UNAUTHORIZED_KEY' }, 401], [{ status: 'IN_PROGRESS', orderId: 'order-1' }, 200], [{ status: 'DONE', orderId: 'order-1', totalAmount: 1, paymentKey: 'pk_1' }, 200]] as const) {
+      reply = () => Response.json(body, { status });
+      assert.equal((await ask()).state, 'uncertain', JSON.stringify(body));
+    }
   });
 
   it('카드 등록 창: 토스 SDK·customerKey·돌아올 주소, 값은 스크립트 안 JSON으로만(태그 깨기 불가)', () => {

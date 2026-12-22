@@ -53,6 +53,7 @@ export interface VerifyJudgement {
 /** 실행 하나의 verify 기록: 기준선·클릭 시각·클릭 전 실패 신호·판정 근거. */
 export class VerifyBook {
   private readonly baselines = new Map<string, ReadonlySet<string>>();
+  private readonly sameDays = new Map<string, ReadonlySet<string>>();
   private readonly dispatches = new Map<string, { at: number; failBefore: ReadonlySet<string> }>();
   private readonly refs = new Map<string, string>();
   private readonly snapshots = new Map<string, { at: number; rows: readonly LookupRow[] }>();
@@ -71,6 +72,12 @@ export class VerifyBook {
   }
   baseline(verifyId: string): ReadonlySet<string> | undefined {
     return this.baselines.get(verifyId);
+  }
+  setSameDay(verifyId: string, ids: ReadonlySet<string>): void {
+    this.sameDays.set(verifyId, ids);
+  }
+  sameDay(verifyId: string): ReadonlySet<string> | undefined {
+    return this.sameDays.get(verifyId);
   }
   markDispatched(verifyId: string, at: number, failBefore: ReadonlySet<string>): void {
     this.dispatches.set(verifyId, { at, failBefore });
@@ -200,7 +207,7 @@ export function rowStateOf(strings: Strings, rule: RowStateRule, row: LookupRow)
   return (['refused', 'spent', 'done', 'closed'] as const).find((k) => hit(rule[k])) ?? 'processing';
 }
 
-type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
+type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; sameDay: Set<string>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
 
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 
@@ -210,8 +217,11 @@ async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequ
   const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
-  return { ok: true, ids: new Set(rows.keys()), rows, raw: r.rows, more: r.more === true };
+  return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)), raw: r.rows, more: r.more === true };
 }
+
+const AMOUNT_KEYS: ReadonlySet<string> = new Set(['supplyAmount', 'taxAmount']);
+const withoutAmounts = (want: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(want).filter(([k]) => !AMOUNT_KEYS.has(k)));
 
 const stopsPolling = (code: string) => FORCED_STOPS.get(code) === 'abort';
 
@@ -226,12 +236,14 @@ export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gat
   const want = seen ? resolveMatch(d.scope, v.lookup.match) : null;
   if (seen && want) {
     d.book.setBaseline(v.id, matchingIds(d.dict, seen, want));
+    d.book.setSameDay(v.id, matchingIds(d.dict, seen, withoutAmounts(want)));
     return { ok: true };
   }
   const r = await lookupIds(d, v, 'baseline', signal);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: stopsPolling(r.code) || r.code === LOOKUP_POPUP_EXPOSE_FAILED ? r.code : 'verify.baseline_missing' };
   d.book.setBaseline(v.id, r.ids);
+  d.book.setSameDay(v.id, r.sameDay);
   return { ok: true };
 }
 
@@ -323,6 +335,7 @@ function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string,
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
  * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
+ * 이때 금액만 다른 같은 거래처·작성일자의 새 건이 있으면 사람이 고쳐 발급했을 수 있어 unknown이다(매출 목록 판정 saleListVerdict와 같은 규칙).
  * rowState가 있으면 새 건이 아직 처리 중일 때 더 지켜본다. 상한이나 멈춤까지 처리 중이면 그 행 그대로 committed다(신청은 접수됐다).
  * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
@@ -377,7 +390,7 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
         zeros = 0;
       } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
-      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: 'not_committed' };
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.sameDay].every((n) => d.book.sameDay(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
       if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
