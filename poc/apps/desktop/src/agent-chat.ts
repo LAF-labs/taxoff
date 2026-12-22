@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -96,6 +96,8 @@ export interface AgentDrafts {
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
+  /** 말한 금액에 부가세 말이 없을 때 볼 값(설정 > 일반 > 세금계산서 금액) */
+  vatDefault?(): Vat;
   cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true } | { busy: 'running' | 'unsure' };
 }
 
@@ -1015,13 +1017,7 @@ export class AgentChat {
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
-    if (a) {
-      const v = splitVat(a.value, a.vat ?? call.vat ?? 'separate');
-      said.supply = v.supply;
-      said.tax = v.tax;
-      const text = s.said ?? '';
-      if (amendSaidDelta(text)) said.delta = true;
-    }
+    if (a) Object.assign(said, amendSaidMoney(a.value, a.vat ?? call.vat, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     return said;

@@ -31,8 +31,8 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendCardNew, amendSaidDelta, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
-import { splitVat } from './fill.ts';
+import { amendAmountSaid, amountToken, type AmendAmountSaid } from './amend-said.ts';
+import { amendCardNew, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
 /** 한 번 부를 때의 입력 상한(추정 토큰, 머리말·도구 정의 포함). 주간 한도(한 주 1,000원, ADR-067) 안에서 대화 횟수를 지키는 값이다. */
@@ -127,6 +127,8 @@ export interface PhoneCopy {
   issuedFrom?: string | null;
   receivables: CopyRow[] | null;
   sales?: CopyRow[] | null;
+  /** 말한 금액에 부가세 말이 없을 때 볼 값(phone.copy vatDefault) */
+  vatDefault?: Vat;
 }
 
 /**
@@ -241,7 +243,7 @@ type DomainCall =
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: PhoneScreen }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
-  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; vat: Vat | null; item: string | null; date: { monthOffset: number | null; day: string | null } | null };
+  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; vat: Vat | null; item: string | null; date: { monthOffset: number | null; day: string | null } | null };
 
 interface Turn {
   user: RedactedText;
@@ -792,7 +794,7 @@ export class PhoneChat {
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), vat: vat(a.vat), item: item(a.item ?? null), date };
+        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid([...this.window(st).filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), turn.user], amountToken(a.amount)), vat: vat(a.vat), item: item(a.item ?? null), date };
       },
     };
     if (!Object.hasOwn(parse, c.name)) throw bad();
@@ -925,12 +927,7 @@ export class PhoneChat {
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const amt = this.amount(call.amount);
-    if (amt) {
-      const v = splitVat(amt.value, amt.vat ?? call.vat ?? 'separate');
-      said.supply = v.supply;
-      said.tax = v.tax;
-      if (amendSaidDelta(turn.text)) said.delta = true;
-    }
+    if (amt) Object.assign(said, amendSaidMoney(amt.value, amt.vat ?? call.vat, call.heard, copy.vatDefault ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     turn.amends.push({ id: this.ports.newId(), card: amendCardNew(open, said, today) });

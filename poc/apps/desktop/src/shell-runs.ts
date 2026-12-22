@@ -561,7 +561,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   createDraft(cp: Counterparty, amount: number, vat: Vat | null, item?: string | null, extra: DraftExtraValues = {}): RunView {
-    const v = vat ?? this.src.vatDefault?.() ?? 'separate';
+    const v = vat ?? this.vatDefault();
     const s = draftSplit(amount, v);
     const run: RunView = {
       id: `run-${randomUUID().slice(0, 8)}`,
@@ -593,6 +593,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.markDate(run);
     this.runs.set(run.id, run);
     return run;
+  }
+
+  vatDefault(): Vat {
+    return this.src.vatDefault?.() ?? 'separate';
   }
 
   /** 수정세금계산서 카드를 만든다(ADR-058). 사유는 사장님이 카드에서 고른다. 고르기 전에는 금액이 0이다. */

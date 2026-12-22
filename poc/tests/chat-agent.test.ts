@@ -1793,7 +1793,7 @@ describe('PR #296 r3 판정 반영', () => {
       script(amend);
       said.push(shownText((await say(a, pc, text)).reply));
     }
-    assert.deepEqual(said, ['고칠 계산서를 띄워 뒀어요.', '금액을 120만으로 바꿔 뒀어요.', '말씀하신 대로 고쳤어요.']);
+    assert.deepEqual(said, ['고칠 계산서를 띄워 뒀어요.', '금액을 120만으로 바꿔 뒀어요.', '고칠 계산서를 띄워 뒀어요.']);
   });
 
   it('고를 곳을 보인 뒤 상호 일부로 답하면("전자몰이요") 모델에게 고른 거래처로 알린다. 못 고른 채 다시 물으면 같은 고를 곳을 다시 띄운다', async () => {
