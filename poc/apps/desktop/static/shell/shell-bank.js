@@ -24,7 +24,7 @@ export const BANK_ERR = {
   already_undone: '이미 되돌렸어요.',
   mixed_counterparties: '한 입금은 한 거래처 건에만 붙일 수 있어요.',
   alias_conflict: '다른 거래처가 이미 쓰는 입금자 이름이에요.',
-  txn_used_elsewhere: '그 입금이 이미 다른 건에 붙어 있어 되돌릴 수 없어요.',
+  txn_used_elsewhere: '이 입금은 다른 계산서에 맞춰져 있어요. 그 계산서에서 먼저 연결을 끊어 주세요.',
   receivable_settled: '그 건은 이미 다 받아서 되돌릴 수 없어요.',
   nothing_to_attach: '붙일 금액이 없어요.',
   account_not_found: '계좌를 골라 주세요.',
@@ -43,13 +43,13 @@ const SOURCE_ERR = {
   'source.pw_locked': '은행에서 비밀번호를 막았어요. 은행에 전화해 풀어 주세요.',
   'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
   'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
-  'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
-  'source.site_changed': '은행 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.',
+  'source.needs_user': '계좌 비밀번호를 넣어야 해요. 다시 연결해 주세요.',
+  'source.site_changed': '지금은 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   'source.bank_busy': '은행이 대답하지 않아요. 10분 뒤 다시 할게요.',
   'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   'source.unavailable': '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
 };
-const sourceErrText = (code) => SOURCE_ERR[code] ?? '최신화하지 못했어요. 이미 넣은 거래내역은 그대로예요. 다시 해 주세요.';
+const sourceErrText = (code) => SOURCE_ERR[code] ?? '새 거래내역을 못 가져왔어요. 넣어 둔 거래내역은 그대로예요. 다시 해 주세요.';
 /** 원천의 하루 상한(오류 아님) */
 const DAILY_TEXT = '오늘은 다 가져왔어요. 내일 다시 가져올 수 있어요.';
 /** 방금 가져와서 이번엔 은행에 묻지 않았다(오류 아님). retryAt까지 남은 분 */
@@ -1299,7 +1299,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return h(
       'article',
       { class: 'sx-card', 'data-bank-preview': '', onkeydown: keys(null, cancel) },
-      h('h2', { class: 'board-card-title' }, p.ok ? `${p.bankHint ?? ''} 거래내역 ${p.period.from ? `${md(p.period.from)}~${md(p.period.to)}` : ''}, 입금 ${p.totals.inCount}줄 출금 ${p.totals.outCount}줄` : '열을 알아보지 못했어요. 각 열이 무엇인지 골라 주세요.'),
+      h('h2', { class: 'board-card-title' }, p.ok ? `${p.bankHint ?? ''} 거래내역 ${p.period.from ? `${md(p.period.from)}~${md(p.period.to)}` : ''}, 입금 ${p.totals.inCount}줄 출금 ${p.totals.outCount}줄` : '칸 이름을 못 읽었어요. 칸마다 무엇인지 골라 주세요.'),
       p.skipped ? h('p', { class: 'sx-meta' }, `날짜/금액을 읽지 못해 뺀 줄 ${p.skipped}줄`) : null,
       field({ label: '어느 계좌의 거래내역인가요?', input: selectInput(accounts.map((a) => [a.id, `${a.bank} 끝 ${a.last4}${a.alias ? ` ${a.alias}` : ''}`]), { value: s.previewAccount, compact: true, 'data-field': 'account', onchange: (e) => (s.previewAccount = e.target.value) }) }),
       p.accountLast4 && !accounts.some((a) => a.last4 === p.accountLast4) ? note(`파일의 계좌 끝자리(${p.accountLast4})와 같은 등록 계좌가 없어요. 맞는 계좌인지 확인해 주세요.`, true) : null,
@@ -1315,7 +1315,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       ),
       formMsg('import'),
       h('div', { class: 'sx-actions' }, btn(s.busy ? '넣는 중…' : '넣고 맞추기', commitStatement, 'sx-btn-primary', { 'data-act': 'bank-commit', disabled: !p.ok || s.busy }), btn('그만두기', cancel, 'sx-btn-quiet')),
-      h('p', { class: 'sx-meta' }, '파일은 이 PC에서만 읽어요. 내용은 우리 서버와 AI 모델로 보내지 않아요. 고친 열은 다음에 같은 서식 파일에 그대로 써요.'),
+      h('p', { class: 'sx-meta' }, '파일은 이 PC에서만 읽어요. 고른 칸은 같은 모양의 파일에 다시 써요.'),
     );
   }
 
@@ -1339,7 +1339,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       offerBar(),
       !d && !s.preview
         ? s.notice?.load && !s.loading
-          ? emptyState(s.notice.text.replace(/\.$/, ''), s.notice.text === LOAD_FAIL ? '이 PC의 앱 엔진이 잠시 답하지 않았어요. 넣어 둔 거래내역과 맞춘 기록은 그대로예요.' : null, s.notice.fix ? btn(s.notice.fix.label, s.notice.fix.run, 'sx-btn-primary', { 'data-act': 'bank-setup' }) : btn('다시 시도', () => ((s.notice = null), rerender(), void refresh()), 'sx-btn-primary', { 'data-act': 'bank-retry' }), { role: 'alert', 'data-bank-load': 'error' })
+          ? emptyState(s.notice.text.replace(/\.$/, ''), s.notice.text === LOAD_FAIL ? '앱이 잠깐 멈췄어요. 넣은 내용은 그대로예요.' : null, s.notice.fix ? btn(s.notice.fix.label, s.notice.fix.run, 'sx-btn-primary', { 'data-act': 'bank-setup' }) : btn('다시 시도', () => ((s.notice = null), rerender(), void refresh()), 'sx-btn-primary', { 'data-act': 'bank-retry' }), { role: 'alert', 'data-bank-load': 'error' })
           : emptyState('불러오는 중이에요', null, null, { 'aria-busy': 'true', 'data-bank-load': 'loading' })
         : null,
       d && home

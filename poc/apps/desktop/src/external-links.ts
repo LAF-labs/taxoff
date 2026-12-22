@@ -3,11 +3,12 @@ import { shell } from 'electron';
 export const EXTERNAL_LINKS = {
   'magicline.mac': 'https://hometax.go.kr/MagicLine4XML/ML4Web/install_bin/MagicLine4NX.pkg',
   'magicline.win': 'https://hometax.go.kr/MagicLine4XML/ML4Web/install_bin/magicline4nx_setup.exe',
+  chrome: 'https://www.google.com/chrome/',
   'legal.terms': 'https://tax.laf-co.com/terms',
   'legal.privacy': 'https://tax.laf-co.com/privacy',
 } as const;
 export type ExternalLinkKey = keyof typeof EXTERNAL_LINKS;
-const ALLOWED_SITES = ['hometax.go.kr', 'tax.laf-co.com'];
+const ALLOWED_SITES = ['hometax.go.kr', 'tax.laf-co.com', 'google.com'];
 
 export function externalUrl(key: string): string {
   if (!Object.hasOwn(EXTERNAL_LINKS, key)) throw new Error('unknown_link');
