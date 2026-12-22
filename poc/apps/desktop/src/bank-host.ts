@@ -352,7 +352,9 @@ export interface BankSummaryLike {
   unconfirmedCount: number;
   overdueCount: number;
   overdueTotal: number;
+  overdueIds: string[];
   reviewCount: number;
+  reviewIds: string[];
 }
 
 export function bankBoardItems(s: BankSummaryLike): BoardItem[] {
@@ -360,8 +362,8 @@ export function bankBoardItems(s: BankSummaryLike): BoardItem[] {
   const target = { to: 'view' as const, view: 'bank' as const };
   if (s.linkBlocked) items.push({ id: 'bank-link', kind: 'bank', label: '통장', detail: s.linkBlocked === 'source.cert_expired' ? '인증서가 만료돼 통장 내역을 못 받고 있어요.' : '통장 내역을 못 받고 있어요.', tone: 'attention', target: { ...target, tab: 'accounts' } });
   else if (s.latestDay && s.stale && s.unconfirmedCount > 0) items.push({ id: 'bank-stale', kind: 'recv', label: '받을 돈', detail: '거래내역이 오래됐어요. 새로 받아 주세요.', tone: 'attention', target });
-  if (s.overdueCount > 0) items.push({ id: 'bank-overdue', kind: 'recv', label: '받을 돈', detail: `기한이 지난 돈이 ${bigWon(s.overdueTotal)} 있어요.`, tone: 'late', target: { ...target, filter: 'overdue' } });
-  if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${s.reviewCount}건 있어요.`, tone: null, target: { ...target, filter: 'review' } });
+  if (s.overdueCount > 0) items.push({ id: 'bank-overdue', kind: 'recv', label: '받을 돈', detail: `기한이 지난 돈이 ${bigWon(s.overdueTotal)} 있어요.`, tone: 'late', target: { ...target, filter: 'overdue' }, about: s.overdueIds });
+  if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${s.reviewCount}건 있어요.`, tone: null, target: { ...target, filter: 'review' }, about: s.reviewIds });
   return items;
 }
 

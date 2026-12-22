@@ -469,7 +469,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       seen.add(a.txnId);
       const fee = a.fit === 'fee';
       const txn = { id: a.txnId, day: a.day, amount: a.amount, payer: a.payer, bank: a.bank, accountLast4: a.accountLast4 };
-      out.push({ key: a.txnId, kind: 'exact', fee, v, bills: a.receivableIds.map((id) => byId.get(id)).filter(Boolean), txns: [txn], name: v.cpName ?? '거래처 미상', day: a.day, amount: a.amount, gap: left(a.receivableIds) - a.amount, def: true, accept: [[a.txnId, a.receivableIds, fee]] });
+      out.push({ key: a.txnId, kind: 'exact', fee, v, bills: a.receivableIds.map((id) => byId.get(id)).filter(Boolean), txns: [txn], name: v.cpName ?? '거래처 미상', day: a.day, amount: a.amount, gap: left(a.receivableIds) - a.amount, def: true, named: true, accept: [[a.txnId, a.receivableIds, fee]] });
     }
     for (const sp of d.splits ?? []) {
       const v = byId.get(sp.receivableId);
@@ -477,7 +477,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (!v || ts.some((t) => !t)) continue;
       for (const t of ts) seen.add(t.id);
       const txns = ts.map((t) => ({ ...t, amount: t.unallocated })).sort((x, y) => (x.day < y.day ? -1 : 1));
-      out.push({ key: `split:${v.id}`, kind: 'split', v, bills: [v], txns, name: v.cpName ?? '거래처 미상', day: txns.at(-1).day, amount: txns.reduce((n, t) => n + t.amount, 0), gap: 0, def: false, accept: txns.map((t) => [t.id, [v.id], false]) });
+      out.push({ key: `split:${v.id}`, kind: 'split', v, bills: [v], txns, name: v.cpName ?? '거래처 미상', day: txns.at(-1).day, amount: txns.reduce((n, t) => n + t.amount, 0), gap: 0, def: false, named: sp.named, accept: txns.map((t) => [t.id, [v.id], false]) });
     }
     for (const t of review) {
       if (seen.has(t.id)) continue;
@@ -485,19 +485,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const one = t.candidates.length === 1;
       const base = { key: t.id, t, txns: [{ ...t, amount: t.unallocated }], day: t.day, amount: t.unallocated, def: false };
       if (!c) out.push({ ...base, kind: 'unknown', bills: [], name: t.payer ?? '이름 없는 입금', gap: 0, accept: null });
-      else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', gap: one ? left(c.receivableIds) - t.unallocated : 0, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
+      else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', gap: one ? left(c.receivableIds) - t.unallocated : 0, named: c.named, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
   }
   const ARRIVED_KINDS = new Set(['exact', 'split']);
   const isOn = (x) => !!x.accept && (s.checks.has(x.key) ? s.checks.get(x.key) : x.def);
-  const setOn = (xs, on) => {
-    for (const x of xs) if (x.accept) s.checks.set(x.key, on);
+  const setOn = (xs, on, one = false) => {
+    for (const x of xs) if (x.accept && (x.named || !on || one)) s.checks.set(x.key, on);
     rerender();
   };
   /** 고를 수 있는 줄들의 상태: on | off | some, 고를 줄이 없으면 null */
   const stateOf = (xs) => {
-    const ys = xs.filter((x) => x.accept);
+    const ys = xs.filter((x) => x.accept && x.named);
     const n = ys.filter(isOn).length;
     return !ys.length ? null : n === 0 ? 'off' : n === ys.length ? 'on' : 'some';
   };
@@ -524,7 +524,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     h(
       'div',
       { class: on ? 'bank-crow is-on' : 'bank-crow', role: 'listitem' },
-      x.accept ? chkBox(isOn(x) ? 'on' : 'off', `${x.name} 고르기`, () => setOn([x], !isOn(x))) : noBox(),
+      x.accept ? chkBox(isOn(x) ? 'on' : 'off', `${x.name} 고르기`, () => setOn([x], !isOn(x), true)) : noBox(),
       listRow({ name: x.name, sub: itemSub(x, short), end: won(x.amount), on, onclick: openItem(x), attrs: { 'data-bank-match': x.key, 'data-bank-kind': x.kind } }),
     );
   const checkGroup = (title, meta, xs, first) => {
