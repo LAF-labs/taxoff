@@ -44,6 +44,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   listLagMs: number;
   /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
   listDown: boolean;
+  /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
+  onList: (() => void) | null;
   mail: 'done' | 'sending';
   syncConfirmAlert: boolean;
   fieldLabels: boolean;
@@ -752,7 +754,7 @@ ${REPORT_CLIENT}
       const links = [];
       for (let i = first; i <= lastLink; i++) links.push('<a href="#" id="' + P + 'pglNavi_page_' + i + '"' + (i === cur ? ' class="active"' : '') + '>' + i + '</a>');
       pg.innerHTML = pages ? '<button type="button" id="' + P + 'pglNavi_prevPage_btn">이전</button> ' + links.join(' ') + ' <button type="button" id="' + P + 'pglNavi_nextPage_btn">다음</button>' : '';
-      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; await request(); if (!C.reportPagerStuck) cur = i; show(); };
+      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; const r = await request(); if (!C.reportPagerStuck) { all = r.rows || []; cur = i; } show(); };
       for (let i = first; i <= lastLink; i++) $(P + 'pglNavi_page_' + i).onclick = go(i);
       if (pages) { $(P + 'pglNavi_prevPage_btn').onclick = go(first - 10); $(P + 'pglNavi_nextPage_btn').onclick = go(first + 10); }
     };
@@ -877,7 +879,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -1058,6 +1060,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       }
       case 'ATEETBDA001R01': {
         if (knobs.listDown) return DOWN;
+        knobs.onList?.();
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
         const now = Date.now();

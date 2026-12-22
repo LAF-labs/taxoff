@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
 import { connectRunBrowser, IrLookupPort, LOOKUP_STEP_TYPES, lookupComplete, newestComplete, RateGuard, ratePolicyFrom, RunEnforcer, SIGNAL_DICT, type RunBrowser } from '@sax/engine';
 import {
-  clampPolicy, FIXTURE_PORTAL, fixtureOriginGrant, lookupViolations, newScope, takeBaseline, VerifyBook,
+  clampPolicy, FIXTURE_PORTAL, fixtureOriginGrant, LOOKUP_PAGE_PREFIX, lookupViolations, newScope, takeBaseline, VerifyBook,
   type LoadedPackage, type LookupRequest, type PackageFiles, type Policy, type Step, type StepOf, type VerifyDeps,
 } from '@sax/engine/core';
 import { golden, h01, loadPkg, POLICY_EXAMPLE } from './core-fixtures.ts';
@@ -26,7 +26,7 @@ const page = {
   rows: [] as Row[],
   countSkew: 0,
   noSearch: false,
-  list: 'ok' as 'ok' | 'error' | 'dropped',
+  list: 'ok' as 'ok' | 'error' | 'dropped' | 'ignored',
   requests: [] as string[],
 };
 
@@ -46,6 +46,7 @@ ${page.noSearch ? '' : '<input type="search" aria-label="검색어" id="q">'}
 <script>
 const DATA = ${data};
 document.getElementById('go').onclick = () => {
+  if (${page.list === 'ignored'}) return;
   const q = (document.getElementById('q') || {}).value || '';
   const x = new XMLHttpRequest();
   x.open('POST', '/list');
@@ -156,13 +157,14 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
     assert.deepEqual(await setup().port.run(REQ()), { ok: true, rows: [] });
   });
 
-  for (const list of ['error', 'dropped'] as const) {
-    it(`조회 요청이 답을 받지 못했으면(${list}) 표와 건수가 비어 보여도 0건이 아니라 lookup.incomplete`, async () => {
+  for (const [list, why] of [['error', { sent: 'true', unanswered: 'true' }], ['dropped', { sent: 'true', unanswered: 'true' }], ['ignored', { sent: 'false', unanswered: 'false' }]] as const) {
+    it(`조회 요청이 답을 받지 못했거나 나가지 않았으면(${list}) 표와 건수가 비어 보여도 0건이 아니라 lookup.incomplete`, async () => {
       page.rows = [INV];
       page.list = list;
       const { port, journal } = setup();
       assert.deepEqual(await port.run(REQ()), { ok: false, code: 'lookup.incomplete' });
-      assert.equal(journal.find(([t]) => t === 'lookup.table_failed')?.[1].unanswered, 'true');
+      const { sent, unanswered } = journal.find(([t]) => t === 'lookup.table_failed')?.[1] ?? {};
+      assert.deepEqual({ sent, unanswered }, why);
       page.list = 'ok';
       const again = await port.run(REQ());
       assert.ok(again.ok && again.rows.length === 1, JSON.stringify(again));
@@ -277,18 +279,22 @@ describe('제품 조회 패키지 원본(게시할 판): IrLookupPort 관례', (
     assert.ok(!full('1', ['']) && !full('1', ['2026-12-22']), '접수일시를 못 읽음');
     assert.ok(!newestComplete(f.strings, undefined, []), '건수를 못 읽음');
   });
-  it(`${LOOKUP}: 첫 스텝 goto, [조회] 뒤 wait idle → rows extract(건수 문구 없는 'idle' 완결), data-col_id 열, 승인번호 열`, () => {
+  it(`${LOOKUP}: 쪽 크기 50을 고르고 조회한 뒤 총 건수(count)로 완결을 본다. 한 쪽이 꽉 차도 건수와 같으면 다 왔다`, () => {
     const f = loadPkg(LOOKUP);
-    assert.equal(f.manifest.version, '1.3.0');
+    assert.equal(f.manifest.version, '1.4.0');
     assert.equal(f.playbook.steps[0]?.type, 'goto');
     const ex = f.playbook.steps.filter((s) => s.type === 'extract').map((s) => (s as StepOf<'extract'>).name);
-    assert.deepEqual(ex, ['rows']);
+    assert.deepEqual(ex, ['rows', 'count']);
+    const sel = f.playbook.steps.filter((s) => s.type === 'select') as StepOf<'select'>[];
+    assert.deepEqual(sel.map((s) => s.option), ['발급일자', f.strings['lookup.table.pageSize']]);
     assert.equal(f.strings['lookup.table.colAttr'], 'data-col_id');
-    assert.equal(f.strings['lookup.table.complete'], 'idle');
     assert.ok(f.strings['lookup.column.approvalNo']);
-    assert.ok(lookupComplete(f.playbook.steps, f.strings, undefined, 0), '빈 결과도 다 온 것으로 본다(wait idle 뒤)');
-    assert.ok(!lookupComplete(f.playbook.steps, f.strings, undefined, Number(f.strings['lookup.table.pageSize'])), '한 쪽이 꽉 차면 다 왔다고 보지 않는다');
+    assert.ok(lookupComplete(f.playbook.steps, f.strings, '0', 0) && lookupComplete(f.playbook.steps, f.strings, '50', 50));
+    assert.ok(!lookupComplete(f.playbook.steps, f.strings, '51', 50) && !lookupComplete(f.playbook.steps, f.strings, '', 0), '건수가 더 많거나 건수를 못 읽음');
     assert.deepEqual(lookupViolations(f), []);
+    const page2 = f.selectors.entries[`${f.strings[LOOKUP_PAGE_PREFIX]}2`]!;
+    page2.navigationOnly = false;
+    assert.deepEqual(lookupViolations(f).map((x) => x.target), [`${f.strings[LOOKUP_PAGE_PREFIX]}2`]);
   });
   it(`${MAIL}: 승인번호와 공급받는자로 좁혀 조회하고 총 건수(count)로 완결을 본다. 한 쪽이 꽉 차도 건수와 같으면 다 왔다`, () => {
     const f = loadPkg(MAIL);
@@ -307,10 +313,10 @@ describe('제품 조회 패키지 원본(게시할 판): IrLookupPort 관례', (
     assert.ok(!lookupComplete(f.playbook.steps, f.strings, String(size + 6), size), '총 건수보다 행이 적으면 다 안 왔다');
     assert.deepEqual(lookupViolations(f), []);
   });
-  it('H-01 2.x의 lookupsUsed는 발급 목록 1.3.0뿐(메일발송목록은 보지 않는다), verify match 열은 모두 조회 패키지 열이 있다', () => {
+  it('H-01 2.x의 lookupsUsed는 발급 목록 1.4.0뿐(메일발송목록은 보지 않는다), verify match 열은 모두 조회 패키지 열이 있다', () => {
     const g = loadPkg('hometax.invoice.issue');
     assert.match(g.manifest.version, /^2\.\d+\.\d+$/);
-    assert.deepEqual(g.manifest.lookupsUsed.map((l) => `${l.id}@${l.version}`), [`${LOOKUP}@1.3.0`]);
+    assert.deepEqual(g.manifest.lookupsUsed.map((l) => `${l.id}@${l.version}`), [`${LOOKUP}@1.4.0`]);
     const flat: Step[] = [];
     const walk = (ss: readonly Step[]) => {
       for (const s of ss) {

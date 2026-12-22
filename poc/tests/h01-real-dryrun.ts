@@ -64,6 +64,15 @@ export function dropButton(files: PackageFiles, target: string): void {
   for (const s of files.playbook.steps) if (s.type === 'click' && s.target === target) Object.assign(s, { timeoutMs: 500 });
 }
 
+/** 오늘 홈택스에 이미 발급돼 있는 다른 거래처 계산서 n건. */
+export function issuedToday(n: number): FakeInvoice[] {
+  const day = kstToday();
+  return Array.from({ length: n }, (_, k) => ({
+    etan: `${day.replaceAll('-', '')}-10000099-${String(k + 1).padStart(8, '0')}`, wrtDt: day, isnDt: day, dmnrTxprDscmNo: '220-81-39938', tnmNm: '다른상사', rprsFnm: '박대표', lsatNm: '용역',
+    totaAmtStr: '55,000', sumSplCftStr: '50,000', sumTxamtStr: '5,000', dmnrEmail: '', visibleAt: 0,
+  }));
+}
+
 const PDF: PdfPort = {
   print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
   original: async () => ({ ok: false, reason: 'unused' }),
@@ -81,6 +90,8 @@ export interface Scenario {
   email?: string | null;
   supply?: number;
   human?: (fx: HometaxFake) => void;
+  /** 시작 전부터 홈택스 발급 목록에 있는 계산서. */
+  listed?: FakeInvoice[];
   approve?: boolean;
   maxMs?: number;
   verifyMaxMs?: number;
@@ -149,7 +160,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
   if (sc.later) await clearOfMidnight(90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
-  const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, ...(original ? { invoices: [original] } : {}), ...(sc.report ? { report: sc.report.data } : {}) });
+  const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
   const h = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-real-'));

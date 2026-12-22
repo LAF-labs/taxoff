@@ -8,5 +8,6 @@
  "lookup.column.supplyAmount": "sumSplCftStr",
  "lookup.column.taxAmount": "sumTxamtStr",
  "lookup.column.approvalNo": "etan",
+ "lookup.table.pagePrefix": "hometax.lookup.page.",
  "lookup.countPattern": "^([0-9,]+)$"
 }

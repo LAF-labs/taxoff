@@ -7,7 +7,7 @@ import { resolveTarget } from '../core/resolve.ts';
 import { newScope } from '../core/scope.ts';
 import { BASIC_HANDLERS, stepEnv, type Handlers } from '../core/steps.ts';
 import type { GotoStep, Step } from '../core/types.ts';
-import { hostAllowed, lookupViolations } from '../core/validate.ts';
+import { hostAllowed, LOOKUP_PAGE_PREFIX, lookupViolations } from '../core/validate.ts';
 import { VERIFY_ID_COLUMN, type LookupPort, type LookupRequest, type LookupResult, type LookupRow } from '../core/verify.ts';
 import { PlaywrightActuator } from './actuator.ts';
 import { lookupPopupFailureCode, openLookupPopup, type LookupPolicy } from './lookup.ts';
@@ -46,7 +46,7 @@ export function newestComplete(strings: Readonly<Record<string, string>>, countV
 
 /**
  * 결과가 다 왔는가: 건수 변수가 있으면 행 수와 같아야 하고, 없으면 'idle' 완결 규칙. 그 밖은 아니다(fail-closed).
- * 빈 표는 이것만으로 0건이 아니다. 조회 요청이 실패해도 표와 건수가 비어 보이므로, 부르는 쪽이 요청이 모두 답을 받았는지 함께 본다.
+ * 빈 표는 이것만으로 0건이 아니다. 조회 요청이 나가지 않았거나 실패해도 표와 건수가 비어 보이므로, 부르는 쪽이 요청이 나갔고 모두 답을 받았는지 함께 본다.
  */
 export function lookupComplete(steps: readonly Step[], strings: Readonly<Record<string, string>>, countVar: string | undefined, rows: number): boolean {
   if (countVar !== undefined) {
@@ -139,11 +139,14 @@ export class IrLookupPort implements LookupPort {
         return null;
       }
     };
-    /** 조회를 누른 뒤 이 창이 포털에 보낸 요청과, 그 가운데 답을 받지 못한 것이 있는지. */
+    /** 조회를 누른 뒤 이 창이 포털에 보낸 요청이 있는지, 그 가운데 답을 받지 못한 것이 있는지. */
     const asked = new Set<Request>();
+    let sent = true;
     let unanswered = false;
     const onRequest = (r: Request) => {
-      if (r.method() === 'POST' && r.resourceType() !== 'document' && portal(r.url()) && frameOf(r)?.page() !== this.i.page) asked.add(r);
+      if (!portal(r.url()) || frameOf(r)?.page() === this.i.page) return;
+      sent = true;
+      if (r.method() === 'POST' && r.resourceType() !== 'document') asked.add(r);
     };
     const onRequestFailed = (r: Request) => {
       if (asked.has(r)) unanswered = true;
@@ -195,14 +198,14 @@ export class IrLookupPort implements LookupPort {
       });
       const scope = newScope({ inputs: { ...req.match, window: req.window } });
       const env = stepEnv({ page: reader, act, clock: this.i.clock, dict: files.selectors, strings: files.strings, scope, domains, fixtureGrant: this.i.fixtureGrant ?? null, irreversible: new Set() });
-      const interp = new Interpreter(ir, LOOKUP_HANDLERS, env, { retries: { stepMax: 1, backoff: 'equal_jitter', baseMs: 500, capMs: 2_000 }, retryFloorMs: 0, maxStepExecutions: 200, ...(signal ? { stop: signal } : {}) }, {
+      const interpret = (x: typeof ir) => new Interpreter(x, LOOKUP_HANDLERS, env, { retries: { stepMax: 1, backoff: 'equal_jitter', baseMs: 500, capMs: 2_000 }, retryFloorMs: 0, maxStepExecutions: 200, ...(signal ? { stop: signal } : {}) }, {
         event: (name, d) => {
           if (name !== 'step.started' || d.type !== 'click') return;
           asked.clear();
-          unanswered = false;
+          sent = unanswered = false;
         },
       });
-      const stop = await interp.run(ir.steps[1]!.id, first.id);
+      const stop = await interpret(ir).run(ir.steps[1]!.id, first.id);
       const h1 = halted();
       if (h1) return h1;
       if (stop.t !== 'end' || stop.status !== 'success') {
@@ -220,9 +223,6 @@ export class IrLookupPort implements LookupPort {
       const rowsStep = [...flattenSteps(ir.steps)].find((x) => x.type === 'extract' && x.name === LOOKUP_ROWS_VAR) as (Step & { from: { a11y?: { target: string }; selector?: string } }) | undefined;
       const tableKey = rowsStep?.from.a11y?.target ?? rowsStep?.from.selector;
       if (!tableKey) return { ok: false, code: 'lookup.package_invalid' };
-      const t = await resolveTarget(reader, files.selectors, tableKey);
-      const handle = t.ok ? reader.handle(t.t.el) : null;
-      if (!handle) return { ok: false, code: 'lookup.incomplete' };
       const labelled = !!(files.strings[LABEL_CSS] && files.strings[VALUE_CSS]);
       const colAttr = files.strings[COL_ATTR];
       const cellId = files.strings[CELL_ID];
@@ -236,77 +236,103 @@ export class IrLookupPort implements LookupPort {
         if (groups < 2) return { ok: false, code: 'lookup.package_invalid' };
       }
       const byId = !!cellId;
-      const table = await handle.evaluate(
-        (el, css) => {
-          const text = (c: Element) => (c instanceof HTMLInputElement ? c.value : ((c as HTMLElement).innerText ?? c.textContent ?? ''));
-          if (css.cellId) {
-            const re = new RegExp(css.cellId);
-            const rows = new Map<string, Map<string, string>>();
-            for (const c of (el as Element).querySelectorAll('[id]')) {
-              const m = re.exec(c.id);
-              if (!m || m[1] === undefined || m[2] === undefined) continue;
-              let r = rows.get(m[1]);
-              if (!r) rows.set(m[1], (r = new Map()));
-              if (!r.has(m[2])) r.set(m[2], text(c));
+      const readTable = async () => {
+        const t = await resolveTarget(reader, files.selectors, tableKey);
+        const handle = t.ok ? reader.handle(t.t.el) : null;
+        return handle ? handle.evaluate(
+          (el, css) => {
+            const text = (c: Element) => (c instanceof HTMLInputElement ? c.value : ((c as HTMLElement).innerText ?? c.textContent ?? ''));
+            if (css.cellId) {
+              const re = new RegExp(css.cellId);
+              const rows = new Map<string, Map<string, string>>();
+              for (const c of (el as Element).querySelectorAll('[id]')) {
+                const m = re.exec(c.id);
+                if (!m || m[1] === undefined || m[2] === undefined) continue;
+                let r = rows.get(m[1]);
+                if (!r) rows.set(m[1], (r = new Map()));
+                if (!r.has(m[2])) r.set(m[2], text(c));
+              }
+              const all = [...rows.values()];
+              const header = all.length ? [...new Set(all.flatMap((r) => [...r.keys()]))] : null;
+              return { header, body: all.map((r) => (header ?? []).map((h) => r.get(h) ?? '')), bad: false };
             }
-            const all = [...rows.values()];
-            const header = all.length ? [...new Set(all.flatMap((r) => [...r.keys()]))] : null;
-            return { header, body: all.map((r) => (header ?? []).map((h) => r.get(h) ?? '')), bad: false };
-          }
-          const rows = [...(el as Element).querySelectorAll(css.row)];
-          const cells = (r: Element) => [...r.querySelectorAll(css.cell)];
-          const isHead = (c: Element) => c.tagName === 'TH' || c.getAttribute('role') === 'columnheader';
-          let header: string[] | null = null;
-          const body: string[][] = [];
-          if (css.label && css.value) {
+            const rows = [...(el as Element).querySelectorAll(css.row)];
+            const cells = (r: Element) => [...r.querySelectorAll(css.cell)];
+            const isHead = (c: Element) => c.tagName === 'TH' || c.getAttribute('role') === 'columnheader';
+            let header: string[] | null = null;
+            const body: string[][] = [];
+            if (css.label && css.value) {
+              for (const r of rows) {
+                const ls = [...r.querySelectorAll(css.label)].map(text);
+                const vs = [...r.querySelectorAll(css.value)].map(text);
+                if (!ls.length || ls.length !== vs.length) return { header, body, bad: true };
+                header ??= ls;
+                if (ls.join('\u0000') !== header.join('\u0000')) return { header, body, bad: true };
+                body.push(vs);
+              }
+              return { header, body, bad: false };
+            }
             for (const r of rows) {
-              const ls = [...r.querySelectorAll(css.label)].map(text);
-              const vs = [...r.querySelectorAll(css.value)].map(text);
-              if (!ls.length || ls.length !== vs.length) return { header, body, bad: true };
-              header ??= ls;
-              if (ls.join('\u0000') !== header.join('\u0000')) return { header, body, bad: true };
-              body.push(vs);
+              const cs = cells(r);
+              if (!cs.length) continue;
+              if (css.attr) {
+                const named = cs.filter((c) => c.hasAttribute(css.attr!));
+                if (!named.length || named.every(isHead)) continue;
+                header ??= named.map((c) => c.getAttribute(css.attr!) ?? '');
+                const byName = new Map(named.map((c) => [c.getAttribute(css.attr!) ?? '', text(c)]));
+                body.push(header.map((h) => byName.get(h) ?? ''));
+                continue;
+              }
+              if (cs.every(isHead)) {
+                header ??= cs.map(text);
+                continue;
+              }
+              body.push(cs.map(text));
             }
             return { header, body, bad: false };
-          }
-          for (const r of rows) {
-            const cs = cells(r);
-            if (!cs.length) continue;
-            if (css.attr) {
-              const named = cs.filter((c) => c.hasAttribute(css.attr!));
-              if (!named.length || named.every(isHead)) continue;
-              header ??= named.map((c) => c.getAttribute(css.attr!) ?? '');
-              const byName = new Map(named.map((c) => [c.getAttribute(css.attr!) ?? '', text(c)]));
-              body.push(header.map((h) => byName.get(h) ?? ''));
-              continue;
-            }
-            if (cs.every(isHead)) {
-              header ??= cs.map(text);
-              continue;
-            }
-            body.push(cs.map(text));
-          }
-          return { header, body, bad: false };
-        },
-        {
-          row: files.strings[ROW_CSS] ?? DEFAULT_ROW_CSS,
-          cell: files.strings[CELL_CSS] ?? (colAttr ? `[${colAttr}]` : DEFAULT_CELL_CSS),
-          attr: colAttr ?? null,
-          label: labelled ? files.strings[LABEL_CSS]! : '',
-          value: labelled ? files.strings[VALUE_CSS]! : '',
-          cellId: cellId ?? '',
-        },
-      );
+          },
+          {
+            row: files.strings[ROW_CSS] ?? DEFAULT_ROW_CSS,
+            cell: files.strings[CELL_CSS] ?? (colAttr ? `[${colAttr}]` : DEFAULT_CELL_CSS),
+            attr: colAttr ?? null,
+            label: labelled ? files.strings[LABEL_CSS]! : '',
+            value: labelled ? files.strings[VALUE_CSS]! : '',
+            cellId: cellId ?? '',
+          },
+        ) : null;
+      };
+      const table = await readTable();
+      if (!table) return { ok: false, code: 'lookup.incomplete' };
       const tableFail = (code: string) => {
-        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length), unanswered: String(unanswered) });
+        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length), sent: String(sent), unanswered: String(unanswered) });
         return { ok: false as const, code };
       };
       const newest = files.strings[COMPLETE] === 'newest';
       const count = scope.vars.get(LOOKUP_COUNT_VAR);
+      const pages = newest ? undefined : files.strings[LOOKUP_PAGE_PREFIX];
+      /** 쪽 링크를 누르고, 첫 쪽에서 조회를 누른 뒤에 한 스텝을 그대로 되풀이해 그 쪽을 읽는다. */
+      const turnTo = async (page: number) => {
+        const from = ir.steps.findLastIndex((x) => x.type === 'click');
+        const search = ir.steps[from];
+        const target = `${pages}${page}`;
+        if (search?.type !== 'click' || !files.selectors.entries[target]) return null;
+        const turned = await interpret({ ...ir, steps: [{ ...search, target }, ...ir.steps.slice(from + 1)] }).run(search.id);
+        return turned.t === 'end' && turned.status === 'success' ? readTable() : null;
+      };
+      const total = countOf(count);
+      const perPage = table.body.length;
+      for (let page = 2; pages && !table.bad && perPage > 0 && table.body.length < total; page++) {
+        const next = await turnTo(page);
+        const h = halted();
+        if (h) return h;
+        const same = next && countOf(scope.vars.get(LOOKUP_COUNT_VAR)) === total && JSON.stringify(next.header) === JSON.stringify(table.header);
+        if (!same || next.bad || next.body.length !== Math.min(perPage, total - table.body.length)) return tableFail('lookup.incomplete');
+        table.body.push(...next.body);
+      }
       const head = (table.header ?? []).map(norm);
       const receivedAt = head.indexOf(norm(files.strings[`${LOOKUP_COLUMN_PREFIX}${RECEIVED_AT_COLUMN}`] ?? ''));
       const complete = newest ? newestComplete(files.strings, count, table.body.map((r) => norm(r[receivedAt] ?? ''))) : lookupComplete(ir.steps, files.strings, count, table.body.length);
-      if (table.bad || !complete || (!table.body.length && unanswered)) return tableFail('lookup.incomplete');
+      if (table.bad || !complete || (!table.body.length && (unanswered || !sent))) return tableFail('lookup.incomplete');
       if ((labelled || byId) && table.body.length === 0) return halted() ?? { ok: true, rows: [] };
       const col = new Map<string, number>();
       for (const [k, v] of Object.entries(files.strings)) {
@@ -315,6 +341,8 @@ export class IrLookupPort implements LookupPort {
         if (ix >= 0) col.set(k.slice(LOOKUP_COLUMN_PREFIX.length), ix);
       }
       for (const need of [...Object.keys(req.match), VERIFY_ID_COLUMN]) if (!col.has(need)) return tableFail('lookup.columns_missing');
+      const idIx = col.get(VERIFY_ID_COLUMN)!;
+      if (table.body.length > perPage && new Set(table.body.map((r) => norm(r[idIx] ?? ''))).size !== table.body.length) return tableFail('lookup.incomplete');
       const rows: LookupRow[] = table.body.map((cs) => Object.fromEntries([...col].map(([k, ix]) => [k, cs[ix] ?? ''])));
       const h2 = halted();
       if (h2) return h2;
