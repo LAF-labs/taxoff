@@ -48,6 +48,7 @@ const CONFIRMED_PAYROLL = `SELECT m.profile_id AS pid, m.month, m.revision FROM 
 export const STALE_DAYS = 7;
 const BANK_FILE_MAX = 15 * 1024 * 1024;
 const ROWS_MAX = 20_000;
+const ACCEPT_MAX = 500;
 const METHODS: readonly AllocMethod[] = ['account', 'cash', 'other_account', 'offset', 'other'];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -987,7 +988,7 @@ export class BankService {
 
   /**
    * 홈택스 거래처 관리 목록을 거래처 장부에 넣는다. 없는 거래처는 만들고(source hometax), 있는 거래처는 빈 칸(대표자, 주소, 메일)만 채운다. 사장님이 적은 값은 바꾸지 않는다.
-   * 사업자등록번호가 아닌 번호로 등록한 거래처와 내 사업자는 넣지 않는다(skipped).
+   * 사업자등록번호가 아닌 번호로 등록한 거래처, 내 사업자, 사장님이 삭제한 거래처는 넣지 않는다(skipped).
    */
   private hometaxPartners(p: Params): { rows: number; created: number; filled: number; skipped: number } {
     const read = Array.isArray(p.rows) && p.rows.length <= 5000 ? (p.rows as Array<Record<string, unknown>>) : fail('bad_rows');
@@ -1003,6 +1004,10 @@ export class BankService {
           continue;
         }
         const had = cps.byBizNo(bizNo);
+        if (had?.deletedAt) {
+          out.skipped++;
+          continue;
+        }
         const id = had?.id ?? cps.create({ bizNo, name, source: 'hometax' }).id;
         const filled = cps.fillFromPortal(id, { repName: str(r.rep), address: str(r.address), email: str(r.email) });
         if (!had) out.created++;
@@ -1441,7 +1446,7 @@ export class BankService {
   }
 
   private cpBanking(cpId: string) {
-    if (!new CounterpartyRepo(this.db).get(cpId)) return fail('not_found');
+    if (!new CounterpartyRepo(this.db).listed(cpId)) return fail('not_found');
     return { accounts: this.repo.cpAccounts(cpId), aliases: this.repo.aliases(cpId), terms: this.repo.payTerms(cpId) };
   }
 
@@ -1490,7 +1495,7 @@ export class BankService {
   }
 
   private aliasOffer(txn: BankTxn, cpId: string | null): { name: string; counterpartyId: string; conflict: boolean } | null {
-    if (!cpId || !txn.payer) return null;
+    if (!cpId || !txn.payer || !new CounterpartyRepo(this.db).listed(cpId)) return null;
     const norm = normalizePayerName(txn.payer);
     if (norm.length < 2) return null;
     const owners = this.repo.aliasOwners(norm);
@@ -1501,7 +1506,7 @@ export class BankService {
   private accept(p: Params) {
     const pid = this.profile(p.profileId);
     const txn = this.ownTxn(pid, p.txnId);
-    if (!Array.isArray(p.receivableIds) || !p.receivableIds.length || p.receivableIds.length > 10) return fail('bad_request');
+    if (!Array.isArray(p.receivableIds) || !p.receivableIds.length || p.receivableIds.length > ACCEPT_MAX) return fail('bad_request');
     const recvs = p.receivableIds.map((id) => this.ownReceivable(pid, id));
     const seqs = this.allocate(pid, txn, recvs, null, 'candidate', 'confirmed');
     if (p.closeFee === true && recvs.length === 1) {
@@ -1516,7 +1521,7 @@ export class BankService {
     const pid = this.profile(p.profileId);
     if (!Array.isArray(p.items) || !p.items.length || p.items.length > 60) return fail('bad_request');
     const items = (p.items as Array<Record<string, unknown>>).map((x) => {
-      const ids = Array.isArray(x?.receivableIds) && x.receivableIds.length && x.receivableIds.length <= 10 ? (x.receivableIds as unknown[]) : fail('bad_request');
+      const ids = Array.isArray(x?.receivableIds) && x.receivableIds.length && x.receivableIds.length <= ACCEPT_MAX ? (x.receivableIds as unknown[]) : fail('bad_request');
       return { txn: this.ownTxn(pid, x.txnId), recvs: ids.map((id) => this.ownReceivable(pid, id)), closeFee: x.closeFee === true };
     });
     const seqs: number[] = [];
@@ -1602,7 +1607,7 @@ export class BankService {
   private assignTxn(p: Params) {
     const pid = this.profile(p.profileId);
     const t = this.ownTxn(pid, p.txnId);
-    const cpId = typeof p.counterpartyId === 'string' && new CounterpartyRepo(this.db).get(p.counterpartyId) ? p.counterpartyId : fail('not_found');
+    const cpId = typeof p.counterpartyId === 'string' && new CounterpartyRepo(this.db).listed(p.counterpartyId) ? p.counterpartyId : fail('not_found');
     let alias: { id: string } | null = null;
     let conflict = false;
     this.repo.assignTxn(t.id, cpId);

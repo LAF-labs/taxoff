@@ -5,7 +5,7 @@ import type { Redactor } from '@sax/redaction';
 /** 마스킹 사전에 올리는 장부 기록(D06 §4): 거래처 상호·대표자·이메일·사업자번호, 내 프로필 상호·대표자·사업자번호. */
 export function ledgerRecords(db: Db): ChatRecord[] {
   return [
-    ...new CounterpartyRepo(db).list().map((c) => ({ recordId: `cp:${c.id}`, names: [c.name, ...(c.repName ? [c.repName] : [])], emails: c.email ? [c.email] : [], bizNos: [c.bizNo] })),
+    ...new CounterpartyRepo(db).listAll().map((c) => ({ recordId: `cp:${c.id}`, ...(c.deletedAt ? { deleted: true } : {}), names: [c.name, ...(c.repName ? [c.repName] : [])], emails: c.email ? [c.email] : [], bizNos: [c.bizNo] })),
     ...new ProfileRepo(db).list().map((p) => ({ recordId: `pf:${p.id}`, names: [p.displayName, ...(p.repName ? [p.repName] : [])], emails: [] as string[], bizNos: p.bizNo ? [p.bizNo] : [] })),
   ];
 }
