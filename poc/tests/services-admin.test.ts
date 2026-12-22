@@ -9,7 +9,7 @@ import { LIMITS_MIGRATIONS_DIR, Logger, MemoryLimiter, functionEntry, listen, mi
 import { MIGRATIONS_DIR as ACCOUNT_MIGRATIONS, MockBillingGateway, addMonthKst, trialEnd } from '../services/account/src/index.ts';
 import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
 import { MIGRATIONS_DIR as GATEWAY_MIGRATIONS } from '../services/gateway/src/index.ts';
-import { ADMIN, buildAdmin } from '../services/admin/src/index.ts';
+import { ADMIN, AdminAuth, buildAdmin } from '../services/admin/src/index.ts';
 import { D, client, type Res } from './services-kit.ts';
 
 const ORIGIN = 'https://tax.test.invalid';
@@ -247,6 +247,41 @@ describe('백오피스 API(ADR-102)', () => {
     assert.equal(await list(null), true);
     const row = await one<{ created_at: number }>('SELECT created_at FROM accounts WHERE id = $1', [m.id]);
     assert.ok(trialEnd(Number(row!.created_at)) < Date.now());
+  });
+
+  it('회원을 본 일은 기록 표에 남고 [기록] 화면에는 바꾼 일만 보인다', async () => {
+    const m = await member();
+    assert.equal((await post(`/member/${m.id}`)).status, 200);
+    assert.deepEqual({ ...(await one("SELECT name, act FROM admin_log WHERE account_id = $1 AND act = 'view'", [m.id])) }, { name: '대표', act: 'view' });
+    assert.ok(!((await post('/log', { offset: 0 })).json.rows as Array<{ act: string }>).some((r) => r.act === 'view'));
+  });
+
+  it('뺀 운영자는 로그인이 끊기고 비밀번호와 옛 초대가 듣지 않는다. 뒤에 새로 초대하면 다시 들어온다', async () => {
+    const now = Date.now();
+    const entry = (token: string, exp: number, remove?: true) => ({ name: '직원', hash: sha256hex(token), exp, ...(remove ? { remove } : {}) });
+    const old = entry('a'.repeat(43), now + D);
+    const spare = entry('b'.repeat(43), now + D);
+    const gone = entry('c'.repeat(43), now + 60_000 + D, true);
+    const back = entry('d'.repeat(43), now + 180_000 + D);
+    let t = now;
+    const at = (invites: Array<ReturnType<typeof entry>>) => new AdminAuth({ db: a.account.db, limits: a.account.limits, invites, now: () => t });
+    const first = at([old, spare]);
+    const s = await first.setPassword('a'.repeat(43), PW, '10.9.0.1');
+    const cookie = `__Secure-sax_admin=${s.token}`;
+    assert.equal((await first.check(cookie, s.tab)).name, '직원');
+    t = now + 120_000;
+    const second = at([gone]);
+    await assert.rejects(second.inviteName('c'.repeat(43), '10.9.0.1'));
+    assert.deepEqual([await second.applyRemovals(), await second.applyRemovals()], [['직원'], []]);
+    assert.equal(await second.inviteName('c'.repeat(43), '10.9.0.1'), '직원');
+    await assert.rejects(second.setPassword('c'.repeat(43), PW, '10.9.0.1'));
+    await assert.rejects(first.check(cookie, s.tab));
+    await assert.rejects(first.login('직원', PW, '10.9.0.1'));
+    await assert.rejects(first.setPassword('b'.repeat(43), PW, '10.9.0.1'));
+    t = now + 200_000;
+    await at([back]).setPassword('d'.repeat(43), PW, '10.9.0.2');
+    assert.deepEqual(await second.applyRemovals(), []);
+    assert.equal((await first.login('직원', PW, '10.9.0.2')).name, '직원');
   });
 
   it('대시보드 수와 이번 달 합계는 목록과 같다', async () => {
