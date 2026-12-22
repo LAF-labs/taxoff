@@ -630,8 +630,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const pid = await businessProfileId();
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
-  const againDue = async () => {
-    const issued = await issuedInvoices();
+  const againDue = (issued: Awaited<ReturnType<typeof issuedInvoices>>) => {
     const shown = new Set(againCps(boardShown));
     const open = new Set(runs.list().flatMap((r) => (!r.cert && ACTIVE_RUN.has(r.status) ? [r.counterparty.id] : [])));
     return lastMonthIssued(issued, kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
@@ -3018,7 +3017,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'board.againAll': async () => {
       const today = kstToday(Date.now());
-      const rows = againRows((await againDue()).slice(0, EACH_MAX), cps, today);
+      const rows = againRows(againDue(await issuedInvoices()).slice(0, EACH_MAX), cps, today);
       return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)) };
     },
     'board.dismiss': async (p) => {
@@ -3181,11 +3180,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
-      const parties = [];
+      const parties: Counterparty[] = [];
       if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
       if (p.again === true) {
-        const due = new Set((await againDue()).map((x) => x.cpId));
-        if (rows.some((r) => !r.cpId || !due.has(r.cpId))) throw new Error('bulk.again_changed');
+        const issued = await issuedInvoices();
+        const due = new Set(againDue(issued).map((x) => x.cpId));
+        if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
       }
       if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
