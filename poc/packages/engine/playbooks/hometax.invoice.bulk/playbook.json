@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.bulk",
- "version": "1.0.7",
+ "version": "1.0.8",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -376,8 +376,8 @@
   },
   {
    "id": "s10",
-   "type": "click",
-   "target": "hometax.menu.bulk"
+   "type": "goto",
+   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500"
   },
   {
    "id": "s10a",
@@ -393,7 +393,7 @@
    "expect": {
     "exists": "hometax.bulk.grid"
    },
-   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500",
+   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500",
    "sessionRequired": true,
    "reentry": "reload"
   },

@@ -11,7 +11,7 @@ import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-bulk-playbook.ts`로 다시 만든다.
  */
 export const BULK_ID = 'hometax.invoice.bulk';
-export const BULK_VERSION = '1.0.7';
+export const BULK_VERSION = '1.0.8';
 /**
  * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup은 쪽 크기 10에 총 건수를 읽지 않아 하루 10건을 넘으면 결론을 못 낸다.
  * 이 패키지는 받는 곳 번호로 거르고(selectbox5 사업자등록번호 + txprDscmNoA) 쪽 크기 50으로 조회한 뒤 총 건수(txtTotal)로 다 읽었는지 본다.
@@ -21,8 +21,8 @@ export const BUYER_LOOKUP_ID = 'hometax.invoice.buyer_lookup';
 export const BUYER_LOOKUP_VERSION = '1.1.0';
 const LIST_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100';
 const VERIFIED = '2026-11-24';
-/** 일괄발급 화면 주소(실측). 처음에는 메뉴를 눌러 들어가고(직접 주소 이동은 로그아웃을 일으킨다), 이 주소는 다시 열 때만 쓴다. */
-const BULK_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500';
+/** 일괄발급 화면 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
+const BULK_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
@@ -37,10 +37,6 @@ const ent = (css: string, role: string, extra: Partial<SelectorEntry> & Record<s
 
 function bulkEntries(): Record<string, SelectorEntry> {
   return {
-    'hometax.menu.bulk': ent('#menuAtag_4601010500', 'link', {
-      landmark: 'hometax.page.root', namePattern: '^(전자\\(세금\\)계산서 일괄발급)?$', inputType: 'button',
-      reviewNote: { by: 'bulk-package', reason: '상단 메뉴 링크(직접 주소 이동은 로그아웃을 일으킨다, 2026-11-24 실측)' },
-    }),
     'hometax.bulk.grid': ent(`${P}grdBndlEtxivIsn`, 'grid', { expect: { visible: true }, reviewNote: { by: 'bulk-package', reason: '변환 목록 표. 값은 금고 bulk.readGrid가 표 API로 읽는다(DOM은 보이는 줄만 그린다)' } }),
     'hometax.bulk.convert': ent(`${P}trigger37`, 'button', {
       namePattern: '^(엑셀 ?파일 ?변환하기)?$', inputType: 'button',
@@ -69,7 +65,7 @@ export function bulkPackage(): PackageFiles {
   const first = '$inputs.rows[0]';
   const steps: Step[] = [
     ...H01_LOGIN_STEPS.map(byId),
-    click('s10', 'hometax.menu.bulk'),
+    { id: 's10', type: 'goto', url: BULK_URL } as Step,
     waitSel('s10a', 'hometax.bulk.grid'),
     { id: 's11', type: 'checkpoint', name: 'bulk', expect: { exists: 'hometax.bulk.grid' }, url: BULK_URL, sessionRequired: true, reentry: 'reload' } as Step,
     idle('s11a'),
