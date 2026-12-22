@@ -405,7 +405,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
   const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
   const setupBlocked = () => setupNeeds().length > 0;
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, certAlone: () => certAlone(), log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
@@ -1401,6 +1401,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       runs.list(),
       (r) => runs.batchWaiting(r),
       (id) => cps.find((c) => c.id === id)?.email,
+      (r) => runs.followed(r.id),
     );
   const saveResume = () => resumeStore.save(resumeWork(), Date.now());
   runs.on('update', () => void saveResume());
@@ -1410,6 +1411,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     restored = true;
     const work = await resumeStore.take(Date.now());
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
+    runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
     void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
     for (const a of unsure) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
@@ -2755,6 +2757,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (await certMemory.has()) ? 'ready' : 'no_password';
   };
   const certLoginReady = async () => (await certLogin()) === 'ready';
+  const certAlone = async (): Promise<'ready' | 'wait' | 'person'> => (screenLocked || warm || reverifying || reportSync?.running ? 'wait' : (await certLoginReady()) ? 'ready' : 'person');
   // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
   const reportLogin = async (): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
     if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
@@ -2849,7 +2852,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     void saveRefresh(settleRefresh(refreshList, code, end, kstToday(Date.now()))).catch((e: Error) => log.event('main.doc_refresh_save_failed', { error: e.message.slice(0, 80) }));
   };
   runs.on('update', (r: RunView) => {
-    if (r.certRetryOf && refreshRuns.has(r.certRetryOf)) refreshRuns.add(r.id);
+    const from = r.certRetryOf ?? (r.checkOnly ? r.resumedFrom : undefined);
+    if (from && refreshRuns.has(from)) refreshRuns.add(r.id);
     const end = r.cert && refreshRuns.has(r.id) ? refreshEndOf(r) : null;
     if (!end || refreshEnded.get(r.id) === refreshEndKey(r)) return;
     refreshEnded.set(r.id, refreshEndKey(r));

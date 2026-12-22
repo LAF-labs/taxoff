@@ -313,7 +313,7 @@ export type RunStatus = 'draft' | 'preparing' | 'turn' | 'waiting' | 'issuing' |
  * 자기 자신으로 가는 줄은 상태는 그대로 두고 다른 값만 바꾸는 경우다(손 넘김이 이어짐, 확인 중 멈춤 등).
  */
 export const RUN_STATUS_NEXT: Readonly<Record<RunStatus, readonly RunStatus[]>> = {
-  draft: ['preparing', 'stopped'],
+  draft: ['preparing', 'attention', 'stopped'],
   preparing: ['preparing', 'turn', 'waiting', 'done', 'attention', 'stopped'],
   turn: ['turn', 'preparing', 'waiting', 'issuing', 'done', 'attention', 'stopped'],
   waiting: ['turn', 'issuing', 'done', 'attention', 'stopped'],
@@ -379,6 +379,8 @@ export interface RunViewBase {
   rehearsal?: boolean;
   batch?: { id: string; index: number; count: number; approved?: boolean; halted?: boolean; skipped?: boolean };
   resumedFrom?: string;
+  /** 새로 신청하지 않고 앞서 낸 신청의 증명서만 찾아 받는 실행(ADR-103). restart는 앱을 다시 켠 뒤의 것이고, 다시 켜도 또 하지 않는다. */
+  checkOnly?: 'session' | 'restart';
   certRetryOf?: string;
   /** 승인 전 일시 오류로 멈춘 앞 시도를 앱이 스스로 한 번 다시 한 실행(앞 시도의 id). 여기서 또 멈추면 다시 하지 않는다. */
   autoRetryOf?: string;

@@ -17,11 +17,11 @@ class FakeHost extends EventEmitter {
 const make = (host = new FakeHost()) => new ShellRuns(host, { counterparties: () => [CP], auth: () => '공동인증서' });
 const at = (r: RunView, status: 'waiting' | 'issuing') => Object.assign(r, { status });
 
-async function reopened(list: RunView[]) {
+async function reopened(list: RunView[], after = 1_000) {
   let kept: string | null = null;
   const port = { save: async (v: string | null) => void (kept = v), take: async () => kept };
   await new RunResumeStore(port).save(pendingWork(list, () => false, () => CP.email), 1_000);
-  return new RunResumeStore(port).take(2_000);
+  return new RunResumeStore(port).take(1_000 + after);
 }
 
 describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
@@ -75,7 +75,7 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.equal(runs.replaceable(run.id), false);
     host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'step.timeout' });
     assert.deepEqual([run.status, run.redo], ['attention', false]);
-    assert.deepEqual(await reopened([run]), { items: [], approved: [] });
+    assert.deepEqual(await reopened([run]), { items: [], approved: [], certs: [] });
   });
 
   it('넘긴 뒤 홈택스 발급목록에서 발급되지 않은 것을 확인한 건은 다시 새 승인을 받게 되살린다', async () => {
@@ -90,6 +90,15 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
 
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {
     const cert = at(make().createCertDraft('H-03', {}), 'issuing');
-    assert.deepEqual(await reopened([cert]), { items: [], approved: [] });
+    const { items, approved, certs } = await reopened([cert]);
+    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, code: 'H-03', inputs: {} }]]);
+  });
+
+  it('받지 못한 증명서는 사흘까지, 세금계산서는 6시간까지 이어한다', async () => {
+    const hour = 3_600_000;
+    const runs = make();
+    const list = [at(runs.createCertDraft('H-03', {}), 'issuing'), at(runs.createDraft(CP, 400_000, 'separate', null), 'waiting')];
+    const kept = async (h: number) => Object.values(await reopened(list, h * hour)).map((x) => x.length).join();
+    assert.deepEqual([await kept(5), await kept(7), await kept(71), await kept(73)], ['1,0,1', '0,0,1', '0,0,1', '0,0,0']);
   });
 });

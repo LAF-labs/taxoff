@@ -23,7 +23,12 @@ async function refreshRun(end: Record<string, unknown>) {
   const run = runs.createCertDraft('H-03', { purpose: '금융기관제출용', submitTo: '금융기관', rrnDisclosure: '비공개' });
   await runs.prepare(run.id);
   host.emit('run', { runId: run.id, type: 'end', ...end });
-  return runs.get(run.id)!;
+  if (!runs.get(run.id)!.replaced) return runs.get(run.id)!;
+  assert.equal(refreshEndOf(runs.get(run.id)!), null, '앱이 한 번 더 받는 동안은 끝이 아니다');
+  await new Promise<void>((r) => setImmediate(() => setImmediate(r)));
+  const next = runs.list().find((r) => r.resumedFrom === run.id)!;
+  host.emit('run', { runId: next.id, type: 'end', ...end });
+  return runs.get(next.id)!;
 }
 
 describe('3개월마다 새로 발급(ADR-077)', () => {

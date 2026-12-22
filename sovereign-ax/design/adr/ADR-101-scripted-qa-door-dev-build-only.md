@@ -12,7 +12,7 @@
 1. 문은 `apps/desktop/e2e/qa-door.ts`에만 있다. `scripts/qa.ts start`가 `e2e-dist/qa-shell.js`로 개발판을 띄우고, 이 파일이 제품 셸(`dist/shell.js`)을 그대로 켠 뒤 문을 연다. 제품 코드에는 문의 코드도, 문을 여는 설정도 없다. 셸이 내놓는 것은 `started`(켜진 `Shell`) 하나다.
 2. 문은 소유자만 여는 폴더(0700) 안의 유닉스 소켓(0600)이다. 네트워크 포트는 열지 않는다.
 3. 받는 말은 `status`, `issue`, `chat`, `stop` 네 가지다.
-   - `issue`와 `stop`은 증명서 실행만 받는다. 세금계산서 카드 id는 `not_cert`로 거절한다. 시작은 사람이 [발급하기]를 눌렀을 때와 같은 `prepareNow`를 부른다(`ShellRuns.src.prepare`). 증명서 승인은 원래 셸이 시작한 실행에 스스로 하므로 승인하는 길을 따로 두지 않는다.
+   - `issue`와 `stop`은 증명서 실행만 받는다. 세금계산서 카드 id는 `not_cert`로 거절한다. 시작은 사람이 [발급하기]를 눌렀을 때와 같은 `prepareNow`를 부른다(`ShellRuns.src.prepare`). 증명서 승인은 원래 셸이 시작한 실행에 스스로 하므로 승인하는 길을 따로 두지 않는다. `issue --check-only`는 새로 신청하지 않고 앞서 낸 홈택스 신청만 찾아 받는 실행(ADR-103 결정 6)으로 시작한다.
    - 화면이 보내는 `run.prepare`, 승인 바, 은행, 삭제, 설정의 사람 입력 검사는 그대로다. 문에는 그것을 부르는 말이 없다.
    - 잠겨 있으면 `locked`, 로그인 전이면 `signed_out`, 처음 설정 전이면 `not_onboarded`로 거절한다. PIN은 사람이 넣고 정부24 인증은 사람이 폰에서 승인한다.
    - 시작, 끝, 실패, 멈춤, 막은 도구를 `logs/qa.log`에 남긴다.
