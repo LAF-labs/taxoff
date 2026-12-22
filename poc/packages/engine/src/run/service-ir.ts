@@ -50,7 +50,7 @@ import type { RunStatus } from '../run-end.ts';
 import { SIGNAL_DICT, type SignalDict } from '../signals.ts';
 import { ISSUE_LOCK_LOST, ISSUE_LOCK_RETRY_MS, ISSUE_LOCK_WAIT_MS, ISSUE_LOCKED_ELSEWHERE, type IssueLockPort } from '../issue-lock.ts';
 import { readbackCard } from './card.ts';
-import { RunController, type HumanPort, type RunOutcome } from './controller.ts';
+import { PORTAL_EXISTING, RunController, type HumanPort, type RunOutcome } from './controller.ts';
 import { bundleInfoFrom, DecideRunner } from './decide.ts';
 import { LedgerCommitPort } from './ledger-port.ts';
 import { BundleCatalog } from '@sax/model';
@@ -113,7 +113,8 @@ export interface IrRunInput {
   decision?: boolean;
   ledger: Ledger;
   gates: GateRepo;
-  history: (rb: Readonly<Record<string, string>>, card: string) => GateHistory | null;
+  history: (rb: Readonly<Record<string, string>>, card: string, listed: boolean) => GateHistory | null;
+  issuedElsewhere?: (listed: ReadonlySet<string>) => string[];
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
@@ -634,6 +635,7 @@ export class IrRun {
     const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
     let approved = false;
     let approvedList: ReadonlySet<string> | undefined;
+    let elsewhere = false;
     let handedBackAt: number | null = null;
     const issuedByHand = async (v: StepOf<'verify'>): Promise<VerifyResult> => {
       i.phase('verify', 'now');
@@ -696,7 +698,8 @@ export class IrRun {
       card: (g) => {
         const rb = readbackCard(scope, g.card);
         if (!rb) return null;
-        const h = i.history(rb, g.card);
+        const h = i.history(rb, g.card, elsewhere);
+        elsewhere = false;
         if (!h) return null;
         this.history = h;
         i.readbackFixed?.(scope.readback, g.card);
@@ -712,9 +715,19 @@ export class IrRun {
         const result = await takeBaseline(verifyDeps, ir, g, signal);
         if (!result.ok) return result;
         i.baselineFinished?.();
-        if (!sole || !soleVerify || !approvedList || [...book.baseline(soleVerify.id)!].every((n) => approvedList!.has(n))) return result;
-        book.setBaseline(soleVerify.id, approvedList);
-        return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
+        const listed = soleVerify ? book.baseline(soleVerify.id) : undefined;
+        if (!sole || !soleVerify || !listed) return result;
+        if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
+          book.setBaseline(soleVerify.id, approvedList);
+          return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
+        }
+        const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
+        const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
+        if (!unknown.length) return result;
+        elsewhere = true;
+        i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
+        i.phase('gate', 'now');
+        return { ok: false, code: PORTAL_EXISTING };
       },
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),

@@ -932,7 +932,13 @@ export class RunService extends EventEmitter {
       ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
-      history: (rb, card) => {
+      ...(inputs && !a.bulk ? {
+        issuedElsewhere: (listed: ReadonlySet<string>) => {
+          const known = new Set([...this.ledger.committedRefs(), ...(a.amend ? [a.amend.originalApprovalNo] : [])].map(portalApprovalNo));
+          return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
+        },
+      } : {}),
+      history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
         if ((card !== 'invoice.confirm' && card !== AMEND_CARD) || (card === AMEND_CARD) !== !!a.amend || !inputs) return null;
@@ -946,6 +952,7 @@ export class RunService extends EventEmitter {
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];
+        if (listed) dupStates.push('committed');
         if (dupStates.length) reserved.push({ fieldKey: '$dup.businessKey', value: [...new Set(dupStates)].sort().join(',') });
         if (h.priorNotCommitted) reserved.push({ fieldKey: '$dup.priorNotCommitted', value: 'true' });
         if (a.amend) reserved.push({ fieldKey: '$amend.what', value: a.amend.what }, { fieldKey: '$amend.original', value: a.amend.originalApprovalNo });
