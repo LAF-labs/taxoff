@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.bulk",
- "version": "1.0.5",
+ "version": "1.0.7",
  "portal": "hometax",
  "profileKinds": [
   "business"
