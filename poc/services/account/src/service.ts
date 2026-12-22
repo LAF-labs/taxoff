@@ -559,7 +559,7 @@ export class AccountService {
     const saved = await this.db.tx(async (q) => {
       const s = await q.one<{ status: string }>(`SELECT status FROM subscriptions WHERE pg_customer_ref = $1${q.forUpdate}`, [customerKey]);
       if (s?.status !== sub.status) return 'changed' as const;
-      if (await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging'", [sub.account_id])) return 'open' as const;
+      if (await this.chargeOpen(q, sub.account_id)) return 'open' as const;
       await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, status = $4 WHERE pg_customer_ref = $1", [
         customerKey,
         sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')),
@@ -715,6 +715,11 @@ export class AccountService {
     return known;
   }
 
+  /** 답을 못 받은 청구가 있는지. settleCharges가 물을 수 있는 지금 모드(시험·실결제) 것만 본다. */
+  private async chargeOpen(q: Sql, accountId: string): Promise<boolean> {
+    return !!(await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging' AND mode = $2", [accountId, this.d.payments.billing?.mode ?? '']));
+  }
+
   /**
    * 프로모션 끝을 정하고 다음 결제를 그 뒤로 미룬다. 이미 낸 기간은 줄이지 않는다.
    * 답을 못 받은 청구가 있으면 결제일은 그대로 두고 false(그 청구가 됐으면 settlePaid가 미룬다).
@@ -723,7 +728,7 @@ export class AccountService {
     const s = await q.one<{ status: string; renew_at: number | null; last_paid_at: number | null; billing_key_sealed: Buffer | null }>(`SELECT status, renew_at, last_paid_at, billing_key_sealed FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [id]);
     const a = (await q.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [id]))!;
     await q.run('UPDATE accounts SET promo_until = $2 WHERE id = $1', [id, until]);
-    if (await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging'", [id])) return false;
+    if (await this.chargeOpen(q, id)) return false;
     if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due' || (s.status === 'pending' && s.billing_key_sealed))) {
       const renew = Number(s.renew_at);
       const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;

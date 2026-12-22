@@ -15,7 +15,7 @@ const doc = (months: Array<{ sales: number | null; purchase: number | null }>): 
   salesTotal: line('매출'),
   purchase: [],
   purchaseTotal: line('매입'),
-  bank: { in: 0, out: 0, net: 0 },
+  bank: { in: 0, out: 0, net: 0, ownOut: 0 },
   months: months.map((m, i) => ({ label: `${i + 1}월`, on: true, in: 0, out: 0, ...m })),
   partnersSale: null,
   partnersPurchase: null,

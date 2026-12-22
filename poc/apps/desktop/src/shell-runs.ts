@@ -9,7 +9,7 @@ import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, par
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { IssueCheckState } from './issue-check.ts';
-import type { ResumeItem, UnsureRun } from './run-resume.ts';
+import type { ResumeCert, ResumeItem, UnsureRun } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, amendKey, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
@@ -358,6 +358,8 @@ interface ShellRunsSource {
   log?(name: string, data: Record<string, string>): void;
   crash?: CrashSink;
   prepare?(id: string): Promise<unknown>;
+  /** 사장님 손 없이 홈택스에 들어갈 수 있는가. wait: 지금 다른 일을 하거나 잠겨 있다. person: 폰 승인이나 비밀번호가 있어야 한다. */
+  certAlone?(): Promise<'ready' | 'wait' | 'person'>;
   /** 최근 2년 매출 세금계산서 건수와 가장 큰 합계(엔진 db.query.bank.saleScale). 모르면 null */
   saleScale?(): { count: number; max: number } | null;
   vatDefault?(): Vat;
@@ -383,6 +385,12 @@ const MAINTENANCE_CODE = 'portal.maintenance';
 const MAINTENANCE_GRACE_MS = 2 * 60_000;
 const MAINTENANCE_BUSY_RETRY_MS = 60_000;
 const MAINTENANCE_MAX_MS = 12 * 3_600_000;
+/** 증명서를 못 받고 끝난 뒤 스스로 한 번 더 받아 보지 않는 끝: 받을 신청이 없거나, 홈택스·앱이 지금 막혀 있거나, 사장님이 브라우저를 닫았다. */
+const CERT_FETCH_NO = /^(cert\.not_applied|browser\.closed|portal\.(blocked|maintenance)|policy\.|package\.|profile_missing)/;
+const CERT_FETCH_LATER_MS = 10 * 60_000;
+const CERT_FETCH_RESTART_MS = 5_000;
+const CERT_FETCH_BUSY_MS = 60_000;
+const CERT_FETCH_MAX_MS = 12 * 3_600_000;
 const KST_MS = 9 * 3_600_000;
 
 export function invoiceDraftError(r: RunView, today = dayOffset(0)): string | null {
@@ -722,7 +730,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true) && this.src.playbookReady?.(def.playbookId) !== false;
   }
 
-  createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): RunView {
+  createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean; checkOnly?: RunView['checkOnly'] } = {}): RunView {
     const def = certDocByCode(code);
     if (!def) throw new Error('cert.unknown_doc');
     if (!this.certOffered(code)) throw new Error('cert.not_offered');
@@ -752,6 +760,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       result: null,
       warnings: [],
       ...(o.rehearsal ? { rehearsal: true } : {}),
+      ...(o.checkOnly ? { checkOnly: o.checkOnly } : {}),
     };
     this.runs.set(run.id, run);
     return run;
@@ -1092,6 +1101,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         d.resumedFrom = it.from;
         d.info = RESUMED_NOTE;
       }
+      this.emit('restart', { from: it.from, to: d.id });
       made.push({ d, it });
     }
     const groups = new Map<string, RunView[]>();
@@ -1204,7 +1214,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       }
       const rehearsal = r.rehearsal ? { rehearsal: true } : {};
       if (r.amend) await this.startAmend(r, rehearsal);
-      else if (r.cert) await this.host.rpc('run.startCert', { runId: r.id, playbookId: r.cert.playbookId, inputs: r.cert.inputs, ...rehearsal });
+      else if (r.cert) await this.host.rpc('run.startCert', { runId: r.id, playbookId: r.cert.playbookId, inputs: r.cert.inputs, ...(r.checkOnly ? { checkOnly: true } : {}), ...rehearsal });
       else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, remark: r.remark || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
       if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
     } catch (e) {
@@ -1262,6 +1272,73 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (emailOk(r.email.value)) d.email = { value: r.email.value };
     d.remark = r.remark;
     return this.markRestarted(r, d);
+  }
+
+  /** [다시 발급]이나 앱이 이어 받아 다음 실행이 있는 카드인가. */
+  followed(id: string): boolean {
+    return this.nextOf.has(id);
+  }
+
+  /** 앱을 다시 켰다. 앞에서 신청했는데 받지 못한 증명서마다 카드를 놓고, 손 없이 들어갈 수 있으면 한 번 찾아 받는다. */
+  restoreCerts(certs: readonly ResumeCert[]): void {
+    for (const c of certs) {
+      let r: RunView;
+      try {
+        r = this.createCertDraft(c.code, c.inputs, { checkOnly: 'restart' });
+      } catch {
+        continue;
+      }
+      r.resumedFrom = c.from;
+      this.certMissing(r);
+      this.emit('update', r);
+      this.fetchLater(r.id, CERT_FETCH_RESTART_MS, 'restart');
+    }
+    if (certs.length) this.src.log?.('main.cert_restored', { count: String(certs.length) });
+  }
+
+  private certMissing(r: RunView): void {
+    r.certEnd = { kind: 'missing', again: true };
+    this.certEnded(r, undefined);
+  }
+
+  /**
+   * 신청은 됐는데 증명서를 못 받고 끝났으면 앱이 한 번 더 찾아 받는다(ADR-104). 새로 신청하지 않는다.
+   * 목록에서 본 신청이면 바로, 아직 처리 중이거나 목록을 못 봤으면 나중에 한다. 그 실행도 못 받으면 [다시 발급]만 남는다.
+   */
+  private fetchAfter(r: RunView, status: string, code: string | undefined): void {
+    if (r.certEnd?.kind !== 'missing' || !r.certEnd.again || r.checkOnly || r.rehearsal || CERT_FETCH_NO.test(code ?? '') || !this.certOffered(r.cert!.code)) return;
+    if (code === 'cert.not_ready' || !(status === 'success' || status === 'completed_with_issues')) return this.fetchLater(r.id, CERT_FETCH_LATER_MS, 'session');
+    this.to(r, 'stopped');
+    r.replaced = true;
+    setImmediate(() => this.fetchCert(r, 'session'));
+  }
+
+  private fetchLater(id: string, ms: number, how: NonNullable<RunView['checkOnly']>, until = this.clock() + CERT_FETCH_MAX_MS): void {
+    const again = () => this.fetchLater(id, CERT_FETCH_BUSY_MS, how, until);
+    const t = setTimeout(() => {
+      const r = this.runs.get(id);
+      if (!r || r.discarded || this.nextOf.has(id) || this.clock() > until || !this.certOffered(r.cert!.code)) return;
+      if (this.busy()) return again();
+      void Promise.resolve(this.src.certAlone?.() ?? 'ready').then(
+        (s) => (s === 'wait' || this.busy() ? again() : s === 'ready' && !this.nextOf.has(id) ? this.fetchCert(r, how) : undefined),
+        (e: Error) => this.src.log?.('main.cert_fetch_failed', { why: e.message.slice(0, 60) }),
+      );
+    }, ms);
+    t.unref?.();
+  }
+
+  private fetchCert(r: RunView, how: NonNullable<RunView['checkOnly']>): void {
+    const d = this.markRestarted(r, this.createCertDraft(r.cert!.code, r.cert!.inputs, { checkOnly: how }));
+    d.resumedFrom = r.id;
+    this.emit('update', d);
+    this.emit('restart', { from: r.id, to: d.id });
+    this.src.log?.('main.cert_fetch', { how });
+    void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => {
+      this.src.log?.('main.cert_fetch_failed', { why: e.message.slice(0, 60) });
+      if (d.status !== 'draft') return;
+      this.certMissing(d);
+      this.emit('update', d);
+    });
   }
 
   private amendAgain(card: AmendCard): RunView {
@@ -1355,6 +1432,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         return;
       }
       d.certRetryOf = r.id;
+      d.checkOnly = r.checkOnly;
       d.resumedFrom = r.id;
       d.info = CERT_RETRY_NOTE;
       this.emit('update', d);
@@ -1692,12 +1770,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.approvedPending = false;
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
-    r.certEnd = r.cert && !e.documentId ? this.certEndOf(r.cert.portal, e.status, code, looked) : undefined;
+    r.certEnd = r.cert && !e.documentId ? this.certEndOf(r.cert.portal, e.status, code, looked || !!r.checkOnly) : undefined;
     if (r.certEnd?.kind !== 'refused' && typeof e.portalNotice === 'string' && e.portalNotice.trim()) r.notices = [...(r.notices ?? []), portalNoticeText(e.portalNotice)];
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
     if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
     if (r.certEnd) {
       this.certEnded(r, code);
+      this.fetchAfter(r, e.status, code);
     } else if ((e.status === 'success' || e.status === 'completed_with_issues') && (e.approvalNo || r.cert)) {
       const doc = issuedDoc(r);
       this.to(r, 'done');
@@ -1709,7 +1788,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('doc', doc);
     } else if (e.status === 'stopped' || e.status === 'expired') {
       this.to(r, 'stopped');
-      r.stoppedNote = note(r.cert && looked ? 'run.stopped_after_apply' : code, r);
+      r.stoppedNote = note(r.cert && (looked || r.checkOnly) ? 'run.stopped_after_apply' : code, r);
       if (TIMED_OUT.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
       if (r.rehearsal && code === 'rehearsal.handoff') {
         const at = r.steps.findLast((s) => s.state === 'attention' || s.state === 'now');

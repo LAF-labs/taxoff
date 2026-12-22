@@ -1696,6 +1696,18 @@ describe('PR #296 r3 판정 반영', () => {
   const closing = () => new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => clock, closeOnCards: true });
   const madeOf = (cs: DomainCall[]) => cs.flatMap((c) => (c.tool === 'invoice_draft' ? [[Object.entries(cpId).find(([, x]) => x === c.counterpartyId)![0], c.amount && 'value' in c.amount ? c.amount.value : null, c.sameMonthOk]] : []));
 
+  it('멈추기: 이미 낸 증명서를 멈춘 답은 모델에 다시 묻지 않고 앱의 글로 끝난다', async () => {
+    const a = closing();
+    const running = [{ id: 'run-9', kind: 'cert', doc: 'H-09', state: 'checking', step: '발급 확인', minutes: 1, attempt: 1, stop: 'now' }] as ChatBoard['running'];
+    const board: ChatBoard = { payroll: false, running, runningMore: false, background: [], redo: [], inbox: 'empty', links: { bank: true, issue: true, phone: false }, done: [], doneMore: false, tabs: { front: null, behind: [] } };
+    script(() => fc('task_stop', { task: 'all' }));
+    const r = await a.step({ start: { text: '멈춰', frame: { cards: [] }, profileId, board } });
+    assert.ok(r.kind === 'tools');
+    const end = await a.step({ continue: { outputs: [{ callId: r.calls[0]!.callId, output: { ref: null, status: 'cert_stopped', fields: null, needs: null } }] } });
+    assert.ok(end.kind === 'reply');
+    assert.equal(end.reply.text, '멈췄어요. 증명서는 받지 않았어요.');
+  });
+
   it('"A상사 말고 B상사"에 모델이 A상사 카드만 취소해도 앱이 같은 내용의 B상사 카드를 만든다. A상사에 댄 금액이라 B상사가 이번 달에 이미 발급한 곳이면 막히게 sameMonthOk는 넘기지 않는다. 금액도 새로 말했거나 이름 뒤에 다른 말이 붙었으면 앱이 만들지 않는다', async () => {
     const draft = (n: number) => (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[n], amount: toks(userText(b), 'AMT')[0], vat: null, item: '컨설팅' });
     const after = async (text: string, step: (b: Item) => Item[], ...more: Array<(b: Item) => Item[]>) => {

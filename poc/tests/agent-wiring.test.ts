@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
-import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
+import { CERT_NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import { agentPorts, draftCard, issuedRows, type AgentRuns } from '../apps/desktop/src/agent-wiring.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 import { boardTabs } from '../apps/desktop/src/web-sites.ts';
-import type { OutsideSale } from '@sax/engine';
+import { CHAT_AGENT_DONE_TEXT, type OutsideSale } from '@sax/engine';
 
 const CP: Counterparty = { id: 'cpA', name: 'A상사', bizNo: '1234567890', rep: '김', email: 'a@x.kr', item: '컨설팅', status: 'status:01', checkedOn: '2026-11-01', lastIssuedOn: null };
 const run = (o: Partial<RunView> = {}): RunView =>
@@ -209,6 +209,46 @@ describe('ShellRuns.discardDraft(draft_discard)', () => {
     assert.deepEqual(runs.list(), []);
     assert.throws(() => runs.discardDraft(r.id), /not_draft/);
     assert.throws(() => runs.updateDraft(r.id, { vat: 'included' }), /not_draft/);
+  });
+});
+
+describe('agentPorts stopTasks(대화로 멈추기)', () => {
+  class FakeHost extends EventEmitter {
+    async control(): Promise<unknown> {
+      return {};
+    }
+    async rpc(): Promise<unknown> {
+      return { stopped: true };
+    }
+  }
+  const cert = async (...phases: Array<[string, string]>) => {
+    const host = new FakeHost();
+    const runs = new ShellRuns(host as never, { counterparties: () => [CP], auth: () => '공동인증서' } as never);
+    const id = runs.createCertDraft('H-09', { purpose: '대출', submitTo: '금융기관' }).id;
+    await runs.prepare(id);
+    for (const [phase, state] of phases) host.emit('run', { runId: id, type: 'phase', phase, state });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    return { runs, id, ports };
+  };
+
+  it('홈택스에 이미 낸 증명서를 멈추면 카드와 같은 글로 답하고, 신청 전이면 아무것도 발급하지 않았다고 답한다', async () => {
+    const before = await cert(['login', 'now']);
+    assert.equal(await before.ports.stopTasks!([before.id]), 'task_stopped');
+    for (const at of ['verify', 'mail']) {
+      const filed = await cert(['form', 'now'], [at, 'now']);
+      assert.equal(await filed.ports.stopTasks!([filed.id]), 'cert_stopped', at);
+    }
+    assert.equal(CHAT_AGENT_DONE_TEXT.cert_stopped, CERT_NOTE['run.stopped_after_apply']);
+  });
+
+  it('모두 멈출 때도 이미 낸 증명서가 끼어 있으면 아무것도 발급하지 않았다고 하지 않는다', async () => {
+    const t = await cert(['form', 'now'], ['verify', 'now']);
+    const early = t.runs.createCertDraft('H-04', {}).id;
+    t.runs.get(early)!.status = 'preparing';
+    assert.equal(await t.ports.stopTasks!('all'), 'cert_stopped');
+    const invoice = t.runs.createDraft(CP, 1_000_000, null, '컨설팅').id;
+    t.runs.get(invoice)!.status = 'issuing';
+    assert.equal(await t.ports.stopTasks!('all'), 'task_partly');
   });
 });
 

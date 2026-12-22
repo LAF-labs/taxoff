@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { CHECK_MS, CHECK_TRIES, IssueCheck, LAST_CHECK_MS } from '../apps/desktop/src/issue-check.ts';
+import { PhoneIssue } from '../apps/desktop/src/phone-issue.ts';
 import type { PastKind } from '../apps/desktop/src/run-history.ts';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
+import type { RunEventBody } from '@sax/remote';
 
 const CP: Counterparty = { id: 'cp-a', name: 'A상사', bizNo: '2148651233', rep: '김가나', email: 'tax@asangsa.example', phone: '', item: '컨설팅', remark: '', status: '계속사업자', checkedOn: '', lastIssuedOn: null, addedSeq: 1 };
 const MIN = 60_000;
@@ -33,6 +35,8 @@ class Pc {
   host = new FakeHost();
   runs!: ShellRuns;
   check!: IssueCheck;
+  phone!: PhoneIssue;
+  told: RunEventBody[] = [];
   #timers = new Set<{ at: number; fn: () => void }>();
 
   boot(): void {
@@ -55,11 +59,34 @@ class Pc {
         return () => void timers.delete(t);
       },
     });
+    const save = () => void store.save({ ...pendingWork(runs.list(), () => false, () => CP), phone: phone.saved() }, this.now);
+    const phone: PhoneIssue = new PhoneIssue({
+      counterparty: () => null,
+      createDraft: () => assert.fail(),
+      prepare: async () => {},
+      anyActive: () => false,
+      cmds: { get: async () => null, put: async () => {} },
+      get: (id) => runs.get(id),
+      checkIssue: (id) => void check.again(id, false),
+      changed: save,
+      now: () => this.now,
+    });
+    runs.on('restart', (x: { from: string; to: string }) => phone.relink(x.from, x.to));
     runs.on('update', (r: RunView) => {
-      void store.save(pendingWork(runs.list(), () => false, () => CP), this.now);
+      save();
+      phone.update(r);
       if (r.inDoubt && !r.check) check.tick();
     });
-    Object.assign(this, { runs, check });
+    Object.assign(this, { runs, check, phone });
+  }
+
+  connect(): void {
+    this.phone.attach('p', { send: (_type: string, body: object) => void this.told.push(body as RunEventBody) });
+  }
+
+  get left(): Array<string | number> {
+    const e = this.told.at(-1)!;
+    return [e.phase, e.code ?? '', ...(e.deadline === undefined ? [] : [Math.max(0, e.deadline - e.at)])];
   }
 
   async reopen(): Promise<void> {
@@ -70,7 +97,11 @@ class Pc {
     this.kept = kept;
     const work = await new RunResumeStore({ save: async () => {}, take: async () => kept }).take(this.now);
     const ids = work.approved.map((a) => a.from);
-    this.runs.restoreUnsure(resumePlan(work, ids.map((runId) => ({ runId, kind: this.kind, approvalNo: this.kind === 'issued' ? NO : null }))).unsure);
+    const { items, unsure } = resumePlan(work, ids.map((runId) => ({ runId, kind: this.kind, approvalNo: this.kind === 'issued' ? NO : null })));
+    this.phone.restore(work.phone ?? []);
+    this.runs.restoreUnsure(unsure);
+    if (items.length) this.runs.restore(items);
+    this.phone.dropGone();
     this.check.back();
   }
 
@@ -241,5 +272,53 @@ describe('발급됐는지 확인 중은 반드시 끝난다', () => {
     const said = pc.check.again(pc.run.id);
     await pc.pass(0);
     assert.deepEqual([await said, pc.shown, pc.run.redo], ['read', 'stopped', true]);
+  });
+
+  it('폰에도 끝나는 때를 보내고, 폰의 [다시 확인]은 끝난 뒤에만 로그인 창 없이 한 번 본다', async () => {
+    const pc = await unsure();
+    const { runId } = pc.phone.adopt(pc.run.id, 'p');
+    pc.connect();
+    assert.deepEqual(pc.left, ['stopped', 'in_doubt', CHECK_MS]);
+    const ask = () => pc.phone.resume('p', { send: () => undefined }, { runId });
+    await ask();
+    await pc.pass(0);
+    assert.equal(pc.looks.length, 0);
+    pc.connect();
+    await pc.pass(CHECK_MS);
+    assert.deepEqual([pc.left, pc.looks.length], [['stopped', 'in_doubt', 0], CHECK_TRIES]);
+    pc.phone.resume('p', { send: (_t: string, b: object) => void pc.told.push(b as RunEventBody) }, { runId });
+    assert.deepEqual(pc.left, ['stopped', 'in_doubt', CHECK_MS]);
+    await pc.pass(0);
+    assert.deepEqual([pc.left, pc.looks.length, pc.looks.at(-1)!.human], [['stopped', 'in_doubt', 0], CHECK_TRIES + 1, false]);
+  });
+
+  it('PC를 껐다 켜도 폰이 맡긴 건은 같은 번호로 이어지고, 폰이 꺼져 못 받은 결과도 한 번 전한다', async () => {
+    const pc = await unsure();
+    const { runId } = pc.phone.adopt(pc.run.id, 'p');
+    pc.connect();
+    await pc.pass(1_000);
+    await pc.reopen();
+    pc.connect();
+    pc.kind = 'issued';
+    await pc.pass(1_000);
+    await pc.reopen();
+    await pc.reopen();
+    const before = pc.told.length;
+    pc.connect();
+    assert.deepEqual([pc.told.length - before, pc.left, pc.told.at(-1)!.result?.approvalNo], [1, ['done', ''], NO]);
+    assert.deepEqual([new Set(pc.told.map((e) => `${e.runId} ${e.cmdId}`)).size, pc.told[0]!.runId], [1, runId]);
+    assert.ok(pc.told.every((e, i) => i === 0 || e.rev! > pc.told[i - 1]!.rev!), JSON.stringify(pc.told.map((e) => e.rev)));
+    await pc.reopen();
+    pc.connect();
+    assert.equal(pc.told.length - before, 1);
+  });
+
+  it('승인 전에 꺼졌다 이어 하는 건도 폰에서 같은 건으로 보인다', async () => {
+    const pc = await unsure();
+    const { runId } = pc.phone.adopt(pc.run.id, 'p');
+    Object.assign(pc.run, { status: 'waiting', inDoubt: false, endedAt: undefined });
+    pc.runs.emit('update', pc.run);
+    await pc.reopen();
+    assert.deepEqual([pc.phone.trackedOf(pc.run.id), pc.run.status], [{ pairId: 'p', runId }, 'draft']);
   });
 });

@@ -105,7 +105,7 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.equal(runs.replaceable(run.id), false);
     host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'step.timeout' });
     assert.deepEqual([run.status, run.redo], ['attention', false]);
-    assert.deepEqual(await reopened([run]), { items: [], approved: [] });
+    assert.deepEqual(await reopened([run]), { items: [], approved: [], certs: [] });
   });
 
   it('넘긴 뒤 홈택스 발급목록에서 발급되지 않은 것을 확인한 건은 다시 새 승인을 받게 되살린다', async () => {
@@ -130,6 +130,14 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
 
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {
     const cert = at(make().createCertDraft('H-03', {}), 'issuing');
-    assert.deepEqual(await reopened([cert]), { items: [], approved: [] });
+    const { items, approved, certs } = await reopened([cert]);
+    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, code: 'H-03', inputs: {} }]]);
+  });
+
+  it('받지 못한 증명서는 사흘까지 이어 받는다', async () => {
+    const hour = 3_600_000;
+    const list = [at(make().createCertDraft('H-03', {}), 'issuing')];
+    const kept = async (h: number) => (await reopened(list, h * hour)).certs.length;
+    assert.deepEqual([await kept(7), await kept(71), await kept(73)], [1, 1, 0]);
   });
 });
