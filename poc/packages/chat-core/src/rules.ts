@@ -6,7 +6,7 @@ const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에�
 const CHAT_MASKS = new WeakMap<Redactor, { names: Array<{ re: RegExp }>; emails: RegExp[] }>();
 const TYPO_OF = new WeakMap<Redactor, Map<string, string>>();
 const BARE_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z.,\-/_])/gu;
-const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} \d{4})(?![\dA-Za-z,\-/_]|\.\d)/gu;
+const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} 0000)(?![\dA-Za-z,\-/_]|\.\d)/gu;
 const CURRENCY_AMOUNT = /(?<![A-Za-z\d])(?:(?:KRW|₩|x)\s?(?:\d{1,3}(?:,\d{3})+|\d{4,})|(?:\d{1,3}(?:,\d{3})+|\d{4,})\s?KRW)(?![A-Za-z\d])/giu;
 const UNIT_AMOUNT = /(?<![가-힣\d.,])[백천만억]\s?원(?!래|칙|인)/gu;
 const BIZNO_SLASH = /(?<![\d,])\d{3} ?[/_,:] ?\d{2} ?[/_,:] ?\d{5}(?![\d,])/gu;
@@ -35,6 +35,12 @@ const JO_AMOUNT = (m: string, after: string) => {
 const WORK_ONLY = /(?<![가-힣])(?:할|한|그|이|저|요|고|남은|급한|하는|하던|그런|이런|저런|다른|무슨|내|제|딴|밀린|쌓인) $/u;
 const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만' && /^\s?(?:끝|줄|하|할|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after)) || (m === '일만' && WORK_ONLY.test(before)) || m === '이일만';
 
+/** 띄어 쓴 자릿수("1 100 000원", "55 0000"). 앞 수가 날짜나 규격이거나 뒤 수가 따로 금액이면("12/5 300만원", "M10 100만원", "볼트 5 300,000원") 잇지 않는다 */
+const DIGITS_ALONE = '(?<![\\d.,] ?)(?<![A-Za-z/:~*#-])';
+const NOT_OWN_AMOUNT = '(?! ?\\d|[.,]\\d| ?[십백천만억조])';
+const SPACED_THOUSANDS = new RegExp(`${DIGITS_ALONE}\\d{1,3}(?: \\d{3})*(?: 000|(?<= \\d{3}) \\d{3})${NOT_OWN_AMOUNT}`, 'gu');
+const SPACED_MYRIAD = new RegExp(`${DIGITS_ALONE}\\d{1,4} 0000${NOT_OWN_AMOUNT}`, 'gu');
+
 /**
  * 대화 입력을 가리기 전에 고르게 편다. 공백 덩어리는 한 칸으로(사전 이름의 공백 변형은 한 칸까지만 잡는다).
  * 띄어 쓴 금액 자리(550 000원, 1 100 000, 55 0000)는 붙인다. 기본 금액 규칙이 뒤 조각("000원")만 가리고 앞 수를 남기지 않게 한다.
@@ -46,8 +52,8 @@ export function chatInput(text: string): string {
     .trim()
     .replace(SPACED_UNIT_HEAD, '$1')
     .replace(/(?<![가-힣])하나(?=\s?더(?:요|만)?(?![가-힣]))/gu, '한 개')
-    .replace(/(?<![\d.,] ?)\d{1,3}(?: \d{3})+(?! ?\d)/gu, (v) => v.replace(/ /g, ','))
-    .replace(/(?<![\d.,] ?)\d{1,4} \d{4}(?! ?\d)/gu, (v) => v.replace(/ /g, ''));
+    .replace(SPACED_THOUSANDS, (v) => v.replace(/ /g, ','))
+    .replace(SPACED_MYRIAD, (v) => v.replace(/ /g, ''));
 }
 
 /** 대화 경로 추가 마스킹 구간: 장부 이름 변형(NAME), 장부 이메일 조각(EMAIL), 구분자가 다른 사업자번호(BIZNO), 단위 없는·통화 글자가 붙은·끊어 쓴·띄어 쓴 금액(AMT). 앞이 이긴다. */
