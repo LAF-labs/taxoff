@@ -166,6 +166,8 @@ export interface ChatRecord {
   names: string[];
   emails: string[];
   bizNos: string[];
+  /** 사장님이 삭제한 거래처(ADR-102): 이름은 가리지만 말 속의 거래처로 찾지는 않는다 */
+  deleted?: boolean;
 }
 
 function maskVariants(red: Redactor, text: string, recs: ReadonlyArray<Pick<ChatRecord, 'recordId' | 'names' | 'emails'>>): void {
@@ -227,7 +229,7 @@ export function registerChatRecords(red: Redactor, text: string, recs: readonly 
   }
   maskVariants(red, text, all);
   const known = new Set(all.flatMap((r) => r.names.map(plain)));
-  const cps = all.filter((r) => r.recordId.startsWith('cp:')).flatMap((r) => withCores([r.names[0]!]).map((name) => ({ recordId: r.recordId, name })));
+  const cps = all.filter((r) => r.recordId.startsWith('cp:') && !r.deleted).flatMap((r) => withCores([r.names[0]!]).map((name) => ({ recordId: r.recordId, name })));
   for (const a of typoAliases(text, cps, known)) {
     if (a.name) (TYPO_OF.get(red) ?? TYPO_OF.set(red, new Map()).get(red)!).set(a.alias, a.name);
     try {
@@ -257,7 +259,7 @@ export function pickCounterparty(red: Redactor, turn: { user: string; message: s
   if (gluedName(turn.user, t, /\s/.test(red.map.valueOf(t) ?? ''))) return null;
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
-  if (bound.startsWith('cp:')) return { id: bound.slice(3) };
+  if (bound.startsWith('cp:') && !recs.some((r) => r.recordId === bound && r.deleted)) return { id: bound.slice(3) };
   const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => (turn.said ?? turn.user).includes(w)) ? t : '';
   const said = TYPO_OF.get(red)?.get(spoken) ?? spoken;
   const named = counterpartiesNamed(said, recs);

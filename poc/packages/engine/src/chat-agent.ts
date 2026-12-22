@@ -497,11 +497,12 @@ const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, f
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
 const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
 const NAME_MAX = 40;
-function typedName(s: { red: { map: { valueOf(tok: string): string | undefined; recordOf(tok: string): string | undefined } } }, turn: { user: string }, v: unknown): string | null {
+function typedName(s: { red: { map: { valueOf(tok: string): string | undefined; recordOf(tok: string): string | undefined } } }, turn: { user: string }, v: unknown, recs: ReturnType<typeof ledgerRecords>): string | null {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   if (/^\[NAME_\d+\]$/.test(t)) {
-    const raw = turn.user.includes(t) && !s.red.map.recordOf(t) ? s.red.map.valueOf(t)?.trim() : undefined;
+    const rec = s.red.map.recordOf(t);
+    const raw = turn.user.includes(t) && (!rec || recs.some((r) => r.recordId === rec && r.deleted)) ? s.red.map.valueOf(t)?.trim() : undefined;
     return raw && [...raw].length <= NAME_MAX ? raw : null;
   }
   return t && !/[[\]]/.test(t) && [...t].length <= NAME_MAX && turn.user.includes(t) ? t : null;
@@ -1050,7 +1051,7 @@ export class ChatAgent {
     };
     const unknown = (v: unknown): ToolOutput => {
       if (several.has(v)) return engineAnswer('cp_choose');
-      turn.unknownName ??= typedName(s, turn, v) ?? undefined;
+      turn.unknownName ??= typedName(s, turn, v, recs) ?? undefined;
       return engineAnswer('unknown_counterparty');
     };
     const draft = (v: unknown): string | null => (typeof v === 'string' && /^d[1-9]\d{0,5}$/.test(v) && (turn.frameRefs.has(v) || s.refs.has(v)) ? v : null);
@@ -1084,10 +1085,12 @@ export class ChatAgent {
       if (bizArg && !/^\[BIZNO_\d+\]$/.test(bizArg)) throw new ChatError('chat.bad_response');
       const record = (tok: string) => s.red.map.recordOf(tok)?.match(/^cp:(.+)$/)?.[1] ?? null;
       const known = (bizArg && record(bizArg)) || (/^\[NAME_\d+\]$/.test(nameArg) && record(nameArg)) || null;
+      const gone = known ? new CounterpartyRepo(this.db).get(known) : null;
+      if (gone?.deletedAt) return { tool: 'card', kind: 'counterparty_add', counterpartyId: null, name: gone.name, bizNo: gone.bizNo };
       if (known) return { tool: 'card', kind: 'counterparty_add', counterpartyId: known, name: null, bizNo: null };
       const bizNo = bizArg ? (s.red.map.valueOf(bizArg) ?? '').replace(/\D/g, '') : null;
       if (bizNo !== null && !isValidBizNo(bizNo)) return engineAnswer('biz_no_invalid');
-      return { tool: 'card', kind: 'counterparty_add', counterpartyId: null, name: typedName(s, said, nameArg), bizNo };
+      return { tool: 'card', kind: 'counterparty_add', counterpartyId: null, name: typedName(s, said, nameArg, recs), bizNo };
     };
     const cardCp = (): string | ToolOutput => (a.counterparty === null || a.counterparty === undefined ? engineAnswer('unknown_counterparty') : (cp(a.counterparty) ?? unknown(a.counterparty)));
     const emailCard = (kind: 'email' | 'my_email'): Extract<DomainCall, { tool: 'card' }> | ToolOutput => {
@@ -1410,7 +1413,7 @@ export class ChatAgent {
     const recs = ledgerRecords(this.db);
     const listed = (text: string) => [...new Set(text.match(/\[NAME_\d+\]/g) ?? [])].filter((tok) => {
       const rec = s.red.map.recordOf(tok);
-      return rec?.startsWith('cp:') ? book.get(rec.slice(3)) !== null : counterpartiesNamed(s.red.map.valueOf(tok)!, recs).length > 0;
+      return rec?.startsWith('cp:') ? book.listed(rec.slice(3)) !== null : counterpartiesNamed(s.red.map.valueOf(tok)!, recs).length > 0;
     });
     for (let from = 0; from <= s.transcript.length; from++) {
       const past = s.transcript.slice(from);

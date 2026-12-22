@@ -659,4 +659,9 @@ CREATE TABLE agent_memory (
     name: 'profile_tax_kind',
     sql: `ALTER TABLE profiles ADD COLUMN tax_kind TEXT CHECK(tax_kind IN ('general','simple','simple_invoice','exempt'));`,
   },
+  {
+    version: 34,
+    name: 'counterparty_deleted',
+    sql: `ALTER TABLE counterparties ADD COLUMN deleted_at TEXT;`,
+  },
 ];

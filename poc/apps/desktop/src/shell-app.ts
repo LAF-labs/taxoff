@@ -759,7 +759,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pushBoard();
   });
   const makeOwnPdf = async (run: RunView) => {
-    const cp = ((await host.rpc('db.query.counterparties.list')) as Array<{ bizNo: string; repName: string | null; address: string | null }>).find((c) => c.bizNo === run.counterparty.bizNo) ?? null;
+    const cp = ((await host.rpc('db.query.counterparties.list', { deleted: true })) as Array<{ bizNo: string; repName: string | null; address: string | null }>).find((c) => c.bizNo === run.counterparty.bizNo) ?? null;
     const b = profiles().business;
     const form = formFromRun(run, runs.readback(run.id), { bizNo: b.bizNo, name: b.name, rep: b.rep, address: b.address, bizType: b.bizType, bizItem: b.bizItem, email: b.email }, cp);
     if (!form) return;
@@ -3327,6 +3327,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'counterparty.setEmail': async (p) => {
       await cpBook.setEmail(String(p.id), String(p.email));
       await refresh();
+      return { counterparties: cps };
+    },
+    'counterparty.delete': async (p) => {
+      needGesture(3_000);
+      await cpBook.remove(String(p.id));
+      await refresh();
+      pushBoard();
       return { counterparties: cps };
     },
     'counterparty.readCert': () => {
