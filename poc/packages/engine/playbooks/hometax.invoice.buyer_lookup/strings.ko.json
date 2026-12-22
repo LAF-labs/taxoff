@@ -8,6 +8,7 @@
  "lookup.column.supplyAmount": "sumSplCftStr",
  "lookup.column.taxAmount": "sumTxamtStr",
  "lookup.column.approvalNo": "etan",
+ "lookup.table.request": "ATEETBDA001R01",
  "lookup.table.pagePrefix": "hometax.lookup.page.",
  "lookup.countPattern": "^([0-9,]+)$"
 }

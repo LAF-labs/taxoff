@@ -919,10 +919,10 @@ function checkLoops(cfg: Cfg, bad: (rule: string, message: string, step?: string
   }
 }
 
-/** V-22: 조회 하위 패키지(kind: lookup) 자체의 제한. */
 /** strings 키: 쪽 넘김 링크 셀렉터 키의 앞부분. 뒤에 쪽 번호가 붙는다(2부터). 스텝이 가리키지 않고, 총 건수가 한 쪽보다 많을 때 조회 포트가 누른다. */
 export const LOOKUP_PAGE_PREFIX = 'lookup.table.pagePrefix';
 
+/** V-22: 조회 하위 패키지(kind: lookup) 자체의 제한. */
 export function lookupViolations(pkg: PackageFiles, cfg = buildCfg(pkg.playbook)): Violation[] {
   const v: Violation[] = [];
   const { manifest, playbook: ir, selectors: sel } = pkg;

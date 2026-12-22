@@ -26,7 +26,7 @@ const page = {
   rows: [] as Row[],
   countSkew: 0,
   noSearch: false,
-  list: 'ok' as 'ok' | 'error' | 'dropped' | 'ignored',
+  list: 'ok' as 'ok' | 'error' | 'dropped' | 'ignored' | 'other',
   requests: [] as string[],
 };
 
@@ -47,6 +47,7 @@ ${page.noSearch ? '' : '<input type="search" aria-label="검색어" id="q">'}
 const DATA = ${data};
 document.getElementById('go').onclick = () => {
   if (${page.list === 'ignored'}) return;
+  if (${page.list === 'other'}) return void fetch('/menu', { method: 'POST' });
   const q = (document.getElementById('q') || {}).value || '';
   const x = new XMLHttpRequest();
   x.open('POST', '/list');
@@ -86,6 +87,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
       if (req.url === '/list' && page.list === 'dropped') return void res.destroy();
       if (req.url === '/list') return void res.writeHead(page.list === 'ok' ? 200 : 500).end();
       if (req.url === '/run') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>발급</title><main>발급 화면</main>');
+      if (req.url === '/menu') return void res.writeHead(200).end();
       res.writeHead(404).end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -171,6 +173,18 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
       await port.release();
     });
   }
+
+  it('패키지가 목록 요청을 적어 두었으면(lookup.table.request) 다른 요청이 나간 것만으로는 0건이 아니다', async () => {
+    const mutate = (f: PackageFiles) => void ((f.strings as Record<string, string>)['lookup.table.request'] = '/list');
+    page.list = 'other';
+    const { port, journal } = setup({ mutate });
+    assert.deepEqual(await port.run(REQ()), { ok: false, code: 'lookup.incomplete' });
+    assert.equal(journal.find(([t]) => t === 'lookup.table_failed')?.[1].sent, 'false');
+    assert.ok(page.requests.includes('POST /menu'));
+    page.list = 'ok';
+    assert.deepEqual(await port.run(REQ()), { ok: true, rows: [] });
+    await port.release();
+  });
 
   it('건수 문구와 행 수가 다르면 lookup.incomplete(덜 그린 표·쪽 넘김은 부재가 아니다)', async () => {
     page.rows = [INV];

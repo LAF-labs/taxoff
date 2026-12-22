@@ -62,7 +62,7 @@ describe('발급 목록 읽기: 다 읽은 것만 답이고, 다 읽지 못하�
     await fsp.rm(dir, { recursive: true, force: true });
   });
   beforeEach(() => {
-    Object.assign(fx.knobs, { reportPagerStuck: false, reportLateInit: false, listDown: false, onList: null, today: kstToday() });
+    Object.assign(fx.knobs, { reportPagerStuck: false, reportLateInit: false, listDown: false, onList: null, today: kstToday(), xhrDelayMs: 120 });
   });
 
   async function read(n: number, playbook = 'hometax.invoice.lookup') {
@@ -94,6 +94,21 @@ describe('발급 목록 읽기: 다 읽은 것만 답이고, 다 읽지 못하�
     fx.knobs.reportLateInit = true;
     const x = await read(51);
     assert.deepEqual(x.ids, all(), JSON.stringify(x.r).slice(0, 200));
+  });
+
+  it('준비를 기다리지 않고 [조회]를 누르던 패키지(1.3.0)도, 화면이 느리게 준비되면 엔진이 기다렸다 눌러 있는 건을 0건으로 읽지 않는다', async () => {
+    const now = lookups.get('hometax.invoice.lookup')!;
+    const files = structuredClone(now.files);
+    files.playbook.steps = files.playbook.steps.filter((s) => s.id !== 's2');
+    delete (files.strings as Record<string, string>)['lookup.table.request'];
+    lookups.set('hometax.invoice.lookup', { ...now, files });
+    Object.assign(fx.knobs, { reportLateInit: true, xhrDelayMs: 2000 });
+    try {
+      const x = await read(1);
+      assert.deepEqual([x.ids, x.asked], [all(), 1], JSON.stringify(x.r));
+    } finally {
+      lookups.set('hometax.invoice.lookup', now);
+    }
   });
 
   const incomplete = { ok: false, code: 'lookup.incomplete' };

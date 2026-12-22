@@ -101,10 +101,14 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           setInterval(() => { document.querySelector('#requestBtn').disabled = ${stuck} || !filled(); }, 50);
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
-      if (u.pathname === '/mypage/mbrAplySrvcList') {
-        lists++;
-        const shown = listDelay-- > 0 ? applied.slice(1) : applied;
-        return void send(`<input title="민원 사무명 입력"><button>조회</button><table><caption>${HISTORY}</caption><thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태</th></tr></thead><tbody>${shown.map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>처리완료 <button class="btn xsm" onclick="window.open('/doc')">문서출력</button></td></tr>`).join('')}</tbody></table>`);
+      if (u.pathname.startsWith('/mypage/')) {
+        const rows = (listDelay > 0 ? applied.slice(1) : applied).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>처리완료 <button class="btn xsm" onclick="window.open('/doc')">문서출력</button></td></tr>`).join('');
+        if (u.pathname === '/mypage/search') {
+          lists++;
+          listDelay--;
+          return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(rows);
+        }
+        return void send(`<input title="민원 사무명 입력"><button onclick="fetch('/mypage/search').then((r) => r.text()).then((t) => { document.querySelector('tbody').innerHTML = t; })">조회</button><table><caption>${HISTORY}</caption><thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태</th></tr></thead><tbody>${rows}</tbody></table>`);
       }
       return void send('');
     });

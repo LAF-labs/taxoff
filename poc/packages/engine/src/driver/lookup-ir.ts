@@ -30,6 +30,7 @@ const COL_ATTR = 'lookup.table.colAttr';
 const CELL_ID = 'lookup.table.cellIdPattern';
 const COMPLETE = 'lookup.table.complete';
 const PAGE_SIZE = 'lookup.table.pageSize';
+const LIST_REQUEST = 'lookup.table.request';
 
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 export const RECEIVED_AT_COLUMN = 'receivedAt';
@@ -79,6 +80,13 @@ export interface IrLookupInput {
   beforeClose?: (popup: Page) => Promise<void>;
 }
 
+function readyFirst(steps: readonly Step[]): readonly Step[] {
+  const at = steps.findIndex((s) => s.type === 'select' || s.type === 'fill' || s.type === 'click');
+  const before = steps[at - 1];
+  if (at < 1 || (before?.type === 'wait' && before.for === 'idle')) return steps;
+  return [...steps.slice(0, at), { id: 'ready', type: 'wait', for: 'idle', timeoutMs: 15_000 } as Step, ...steps.slice(at)];
+}
+
 const norm = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 
 export class IrLookupPort implements LookupPort {
@@ -114,7 +122,7 @@ export class IrLookupPort implements LookupPort {
     if (!pkg) return { ok: false, code: 'lookup.unknown_playbook' };
     const files = pkg.files;
     if (files.manifest.kind !== 'lookup' || lookupViolations(files).length) return { ok: false, code: 'lookup.package_invalid' };
-    const ir = files.playbook;
+    const ir = { ...files.playbook, steps: readyFirst(files.playbook.steps) } as typeof files.playbook;
     const first = ir.steps[0] as Step | undefined;
     if (first?.type !== 'goto' || !ir.steps[1]) return { ok: false, code: 'lookup.package_invalid' };
     const domains = files.manifest.domains;
@@ -139,12 +147,13 @@ export class IrLookupPort implements LookupPort {
         return null;
       }
     };
-    /** 조회를 누른 뒤 이 창이 포털에 보낸 요청이 있는지, 그 가운데 답을 받지 못한 것이 있는지. */
+    const listUrl = files.strings[LIST_REQUEST] ?? '';
+    /** 조회를 누른 뒤 이 창이 목록 요청을 보냈는지, 그 가운데 답을 받지 못한 것이 있는지. */
     const asked = new Set<Request>();
     let sent = true;
     let unanswered = false;
     const onRequest = (r: Request) => {
-      if (!portal(r.url()) || frameOf(r)?.page() === this.i.page) return;
+      if (!portal(r.url()) || !r.url().includes(listUrl) || frameOf(r)?.page() === this.i.page) return;
       sent = true;
       if (r.method() === 'POST' && r.resourceType() !== 'document') asked.add(r);
     };
