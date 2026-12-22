@@ -635,8 +635,8 @@ describe('다시 하기(task_retry)', () => {
 });
 
 describe('조사 맞추기', () => {
-  it('끝소리: 한글 받침, 숫자는 한국어 읽기, 영문은 모름', () => {
-    assert.deepEqual(['원', '사', '일', '1', '2', '3', '7', 'C', ''].map(finalOf), ['other', 'none', 'rieul', 'rieul', 'none', 'other', 'rieul', null, null]);
+  it('끝소리: 한글 받침, 숫자는 한국어 읽기, 영문은 모름, 따옴표로 닫으면 따옴표 안 끝 글자', () => {
+    assert.deepEqual(['원', '사', '일', '1', '2', '3', '7', 'C', '', '"월말 정산"', '"계좌 안내"', '“A상사”'].map(finalOf), ['other', 'none', 'rieul', 'rieul', 'none', 'other', 'rieul', null, null, 'other', 'none', 'none']);
   });
   it('바꾼 값 바로 뒤의 조사만 받침에 맞춘다', () => {
     const cases: Array<[string, string, string]> = [
@@ -657,6 +657,7 @@ describe('조사 맞추기', () => {
       ['A상사', '가게', '가게'],
       ['ABC', '이에요', '이에요'],
       ['A상사', '에 보낼', '에 보낼'],
+      ['"월말에 한꺼번에 정산"', '예요.', '이에요.'],
     ];
     for (const [v, rest, want] of cases) assert.equal(fixJosa(v, rest), want, `${v}+${rest}`);
   });

@@ -154,7 +154,8 @@ export function cleanRemark(v: string | null | undefined): string | null {
   return t || null;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** 메일이 닿을 수 있는 이메일 모양. 끝에 붙은 마침표·쉼표·괄호, 이어진 마침표, 하이픈으로 시작하거나 끝나는 도메인 단계는 받지 않는다. */
+export const EMAIL_SHAPE = /^(?=[^@]{1,64}@)[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)*@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}$/u;
 
 /** 포털 아이디: 앞뒤 공백을 뗀 1~64자, 공백·제어 문자 없음. 틀리면 bad_login_id */
 export function normalizeLoginId(raw: string): string {
@@ -192,7 +193,7 @@ export function normalizeCounterpartyItems(raw: unknown): CounterpartyItem[] {
 }
 
 function checkEmail(email: string | null | undefined): void {
-  if (email && !EMAIL.test(email)) throw new ValidationError('invalid_email');
+  if (email && !EMAIL_SHAPE.test(email)) throw new ValidationError('invalid_email');
 }
 
 /** 프로필: 개인 1 + 사업자 1(ux_profiles_kind). 비밀 컬럼 없음. */
@@ -240,7 +241,7 @@ export class ProfileRepo {
         const v = values[k]?.replace(/\s+/g, ' ').trim().slice(0, PORTAL_PROFILE_MAX[k]);
         if (!v) continue;
         const empty = k === 'displayName' ? nameMissing(cur) : !cur[k]?.trim();
-        if (!empty || (k === 'email' && !EMAIL.test(v))) continue;
+        if (!empty || (k === 'email' && !EMAIL_SHAPE.test(v))) continue;
         this.db.prepare(`UPDATE profiles SET ${PORTAL_PROFILE_COL[k]} = ?, updated_at = ? WHERE id = ?`).run(v, now(), id);
         filled.push(k);
       }
@@ -415,7 +416,7 @@ export class CounterpartyRepo {
     const filled: Array<'repName' | 'address' | 'email'> = [];
     for (const [k, col, max] of [['repName', 'rep_name', 100], ['address', 'address', 200], ['email', 'email', 200]] as const) {
       const v = values[k]?.replace(/\s+/g, ' ').trim().slice(0, max);
-      if (!v || cur[k]?.trim() || (k === 'email' && !EMAIL.test(v))) continue;
+      if (!v || cur[k]?.trim() || (k === 'email' && !EMAIL_SHAPE.test(v))) continue;
       this.db.prepare(`UPDATE counterparties SET ${col} = ? WHERE id = ?`).run(v, id);
       filled.push(k);
     }

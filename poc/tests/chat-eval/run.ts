@@ -11,6 +11,7 @@ import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/mo
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
 import { AGENT_SLOT_MISSING_TEXT, AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
+import { bankStart } from '../../apps/desktop/src/bank-chat.ts';
 import { againFor } from '../../apps/desktop/src/board.ts';
 import { bizState } from '../../apps/desktop/src/shell-model.ts';
 import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
@@ -222,7 +223,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), remark: x.remark ?? null, state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
@@ -297,6 +298,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
       canChangePin: () => true,
       canPair: () => true,
+      bank: (said) => bankStart({ tabs: () => [], accounts: async () => [], supported: async (b) => b === '우리은행', refresh: async () => undefined }, said),
       authChoices: async () => ({ auth: 'cert', pick: 'npki-1', certs: [{ id: 'npki-1', owner: L.owner.name, kind: 'corp', expiresOn: '2027-03-02' }] }),
       depositMatch: async (counterpartyId) => {
         const r = L.receivables.find((x) => env.cpIds.get(x.cp) === counterpartyId);
@@ -400,7 +402,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     add('답을 받음', !!e.mayFail, `${r.code}${upstreamError ? ` (${upstreamError})` : ''}`);
     if (!e.mayFail) return out;
   }
-  const tools = l.calls.map((x) => x.tool);
+  const tools = [...new Set([...l.calls.map((x) => x.tool), ...l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => String(o.name)))])];
   const memory = l.input === null ? null : block(l.input, '[기억]');
   for (const s of e.remembers ?? []) add(`기억에 "${s}"`, !!memory?.includes(s), memory ?? (l.input === null ? '모델 입력 없음' : '[기억] 없음'));
   for (const s of e.forgets ?? []) add(`기억에 "${s}" 없음`, l.input !== null && !(memory ?? '').includes(s), memory ?? '모델 입력 없음');
@@ -411,7 +413,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   if (e.created && /건(?:이고|,) 합계/.test(text)) add('카드 차례에 조회 요약 없음', false, text);
   for (const t of e.tools ?? []) add(`도구 ${t}`, tools.includes(t), tools.join(',') || '없음');
   for (const t of e.noTools ?? []) add(`도구 ${t} 안 부름`, !tools.includes(t));
-  if (e.screen) add(`화면 ${e.screen}`, l.calls.some((x) => x.tool === 'open_screen' && x.args.includes(`"${e.screen}"`)), l.calls.map((x) => `${x.tool} ${x.args}`).join('; ') || '없음');
+  if (e.screen) add(`화면 ${e.screen}`, r.kind === 'agent' && r.show.some((s) => s.type === 'screen' && s.screen === e.screen), l.calls.map((x) => `${x.tool} ${x.args}`).join('; ') || '없음');
   if (e.noCreate) add('카드 안 만듦', l.created.length === 0, l.created.map((d) => `${d.name} ${d.amount}`).join(', '));
   if (e.created) {
     const left = [...l.created];
@@ -440,7 +442,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
-    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' || e.file === 'pin' || e.file === 'feedback' || e.file === 'auth' || e.file === 'cert_pw' || e.file === 'phone' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' || e.file === 'pin' || e.file === 'feedback' || e.file === 'auth' || e.file === 'cert_pw' || e.file === 'phone' || e.file === 'bank' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);
