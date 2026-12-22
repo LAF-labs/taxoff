@@ -150,7 +150,7 @@
     ]
    },
    "cases": {
-    "true": "s14"
+    "true": "s14w"
    },
    "default": "s14h"
   },
@@ -161,6 +161,23 @@
    "resumeAt": "s14r"
   },
   {
+   "id": "s14w",
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 15000
+  },
+  {
+   "id": "s14x",
+   "type": "branch",
+   "on": {
+    "exists": "gov24.form.addressSearch"
+   },
+   "cases": {
+    "true": "s14"
+   },
+   "default": "s14h"
+  },
+  {
    "id": "s14",
    "type": "click",
    "target": "gov24.form.addressSearch"
@@ -168,9 +185,19 @@
   {
    "id": "s14a",
    "type": "wait",
-   "for": "selector",
-   "value": "gov24.address.query",
+   "for": "idle",
    "timeoutMs": 15000
+  },
+  {
+   "id": "s14y",
+   "type": "branch",
+   "on": {
+    "exists": "gov24.address.query"
+   },
+   "cases": {
+    "true": "s14b"
+   },
+   "default": "s14h"
   },
   {
    "id": "s14b",

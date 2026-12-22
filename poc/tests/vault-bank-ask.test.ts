@@ -157,6 +157,58 @@ describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 �
     );
   });
 
+  const stored = { kind: 'bank_account_password', scope } as const;
+  let kept = false;
+  const remember = async () => {
+    if (kept) return;
+    await typeWith('r-keep', 'hide');
+    assert.deepEqual(await h.vault['dispatch']('typist.authOk', { runId: 'r-keep', ...stored }), { saved: true });
+    kept = true;
+  };
+  const inPage = async (expression: string) => (await h.vault.relay!.send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression, returnByValue: true }, h.vault.relay!.targets.get(targetId)!.vaultSession)).result.value;
+  const SCREENS = {
+    '창이 미끄러져 올라오는 중': `document.getElementById('pop').animate([{ transform: 'translateY(300px)' }, { transform: 'none' }], { duration: 700 });`,
+    '은행 스크립트가 첫 누름을 놓침': `{ let n = 0; window.addEventListener('focus', (e) => { if (e.target.id === 'c049624Pwd' && n++ === 0) e.stopImmediatePropagation(); }, true); }`,
+    '안내 창이 칸을 잠깐 덮음': `{ const c = document.createElement('div'); c.style.cssText = 'position:fixed;inset:0;z-index:9;background:#fff'; c.onclick = () => (window.__covered = 1); document.body.append(c); setTimeout(() => c.remove(), 1500); }`,
+  };
+
+  for (const [what, script] of Object.entries(SCREENS)) {
+    it(`기억한 비밀번호를 화면이 뜨자마자 넣을 때 ${what}이어도 키패드를 열어 네 자리를 한 번 넣는다(2026-12-22 실화면: 두 번째 받기에서 키패드가 안 열렸다)`, { timeout: 60_000 }, async () => {
+      await remember();
+      const runId = `r-stored-${what.length}`;
+      await open(runId, 0);
+      await inPage(script);
+      const before = logged('vault.keypad_open').length;
+      assert.deepEqual(await ops().bankSecret({ runId, targetId, selector: '#c049624Pwd', ...stored, waitMs: 1_000, storedOnly: true }), { ok: true, fresh: false });
+      assert.deepEqual([await inPage(`document.getElementById('c049624Pwd').value`), await inPage('window.__submitted'), await inPage('window.__covered || 0')], ['1234', 0, 0]);
+      const [e] = logged('vault.keypad_open').slice(before);
+      assert.deepEqual([e!.opened, e!.taps, e!.hit], [true, /놓침/.test(what) ? 2 : 1, true]);
+    });
+  }
+
+  it('키패드가 끝내 안 열리면 한 글자도 넣지 않고, 까닭을 값 없이 남긴다', { timeout: 60_000 }, async () => {
+    await remember();
+    await open('r-dead', 0);
+    await inPage(`window.addEventListener('focus', (e) => { if (e.target.id === 'c049624Pwd') e.stopImmediatePropagation(); }, true)`);
+    const before = logged('vault.keypad_open').length;
+    assert.deepEqual(await ops().bankSecret({ runId: 'r-dead', targetId, selector: '#c049624Pwd', ...stored, waitMs: 1_000, storedOnly: true }), { ok: false, reason: 'typing_failed' });
+    assert.equal(await inPage(`document.getElementById('c049624Pwd').value.length + window.__submitted`), 0);
+    const [e] = logged('vault.keypad_open').slice(before);
+    assert.deepEqual([e!.opened, e!.taps, e!.visible, typeof e!.since_load, /^\d+x\d+$/.test(String(e!.field))], [false, 4, true, 'number', true]);
+  });
+
+  it('사람 없이 도는 하루 한 번 받기(daemon 실행)도 기억한 비밀번호를 움직이는 창의 키패드로 넣는다', { timeout: 60_000 }, async () => {
+    await remember();
+    await h.control.rpc('run.begin', { runId: 'r-daily', trigger: 'daemon', playbook: 'bank.quickStatement', profile: 'business' });
+    await eng.navigate(sid, `${fx.origin}/session`);
+    assert.equal(await eng.evaluate(sid, page(0)), 'ok');
+    await inPage(SCREENS['창이 미끄러져 올라오는 중']);
+    let asked = false;
+    void h.control.once('secret.needed', (d) => d.runId === 'r-daily').then(() => (asked = true));
+    assert.deepEqual(await ops().bankSecret({ runId: 'r-daily', targetId, selector: '#c049624Pwd', ...stored, waitMs: 1_000, storedOnly: true }), { ok: true, fresh: false });
+    assert.deepEqual([await inPage(`document.getElementById('c049624Pwd').value`), asked], ['1234', false]);
+  });
+
   it('대표 생년월일은 화면 칸 없이 앱 입력 창으로 묻고, 날짜가 아니면 invalid, 닫으면 취소로 끝난다', { timeout: 60_000 }, async () => {
     const birth = (h.vault as unknown as { ops: { bankBirth: (r: unknown) => Promise<unknown> } }).ops;
     const kind = 'bank_owner_birth';
