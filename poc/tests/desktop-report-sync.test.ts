@@ -4,7 +4,7 @@ import { REPORT_PLAYBOOK, ReportSync, type ReportSyncPorts } from '../apps/deskt
 
 type RunEv = { type?: string; runId?: string; status?: string; code?: string };
 
-function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_auth' | 'not_ready' | 'setup'; busy?: boolean; beginFails?: string; handoff?: string } = {}) {
+function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_auth' | 'not_ready' | 'setup'; busy?: boolean; live?: boolean; beginFails?: string; handoff?: string } = {}) {
   const calls: Array<[string, Record<string, unknown>]> = [];
   const listeners = new Set<(e: RunEv) => void>();
   const logs: Array<Record<string, unknown>> = [];
@@ -28,6 +28,7 @@ function harness(o: { due?: boolean; status?: string; login?: 'ready' | 'simple_
     },
     profileId: async () => 'p1',
     login: async () => o.login ?? 'ready',
+    live: async () => o.live ?? false,
     busy: () => o.busy ?? false,
     identity: async () => null,
     remember: async () => undefined,
@@ -86,6 +87,19 @@ describe('월 리포트 자동 받기 예약(PC, ADR-068 결정 6)', () => {
     assert.deepEqual(late.calls.map(([m]) => m), ['db.query.bank.hometaxPlan', 'run.begin', 'run.end']);
     assert.equal(late.logs.at(-1)!.code, 'unlock_expired');
     assert.equal(await harness({ status: 'failed' }).sync.screenOpened(), 'failed');
+  });
+
+  it('발급됐는지 보러 갈 때: 기억해 둔 인증서면 스스로 로그인하고, 간편인증은 사람이 눌렀을 때만 간다. 받기에 동의한 것으로 적지 않는다', async () => {
+    const read = [{ kind: 'sale_invoice', from: '2026-12-22', to: '2026-12-22' }] as Parameters<ReportSync['settle']>[0];
+    const settle = async (login: 'ready' | 'simple_auth', by: 'open' | 'cert' | 'human', live = false) => {
+      const h = harness({ login, live });
+      return [await h.sync.settle(read, by), h.calls.find(([m]) => m === 'run.startReport')?.[1].trigger];
+    };
+    assert.deepEqual(await settle('ready', 'open'), ['not_live', undefined]);
+    assert.deepEqual(await settle('ready', 'cert'), ['done', 'run']);
+    assert.deepEqual(await settle('simple_auth', 'cert'), ['not_live', undefined]);
+    assert.deepEqual(await settle('simple_auth', 'cert', true), ['done', 'run']);
+    assert.deepEqual(await settle('ready', 'human'), ['done', 'run']);
   });
 
   it('홈택스가 사람을 부르며 멈추면 이유대로 돌려준다: 비밀번호 틀림·여러 번 틀림은 따로, 나머지는 failed(비밀번호를 기억해 둔 사람에게 "기억해 두면" 하지 않는다)', async () => {

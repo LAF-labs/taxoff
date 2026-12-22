@@ -75,7 +75,7 @@ export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigi
     const b = V.add(ctx.body);
     return o.svc.add(by, { ...b, until: b.until === null ? null : endOfDay(b.until) });
   });
-  add('/member/:id', (ctx) => o.svc.member(ctx.params.id!));
+  add('/member/:id', (ctx, by) => o.svc.member(by, ctx.params.id!));
   add('/member/:id/name', (ctx, by) => o.svc.rename(by, ctx.params.id!, V.name(ctx.body).name));
   add('/member/:id/promo', (ctx, by) => o.svc.promo(by, ctx.params.id!, endOfDay(V.promo(ctx.body).until)));
   add('/member/:id/cancel', (ctx, by) => o.svc.cancel(by, ctx.params.id!));

@@ -60,22 +60,22 @@ export function nextToRun(rows: readonly CertRow[]): CertRow | null {
   return rows.filter((s) => s.on && s.due && !s.failedToday).sort((a, b) => a.dueOn!.localeCompare(b.dueOn!))[0] ?? null;
 }
 
-export type RefreshEnd = { ok: true; file: boolean } | { ok: false; failure: string; maybeIssued: boolean };
+export type RefreshEnd = { ok: true } | { ok: false; failure: string; wait: boolean };
 
-export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced' | 'result' | 'inDoubt'>): RefreshEnd | null {
+/** wait: 신청이 나갔는데 PDF를 못 받았다(ADR-062, ADR-104). 다음 날 또 신청하지 않고 석 달 뒤로 미룬다. */
+export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced' | 'inDoubt' | 'certEnd'>): RefreshEnd | null {
   if (r.replaced) return null;
-  if (r.status === 'done') return { ok: true, file: !r.result?.noFile };
-  if (r.status === 'attention' || r.status === 'stopped') return { ok: false, failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped', maybeIssued: r.inDoubt === true };
+  if (r.status === 'done') return { ok: true };
+  if (r.status === 'attention' || r.status === 'stopped') return { ok: false, failure: (r.stoppedNote ?? '').slice(0, 200) || 'stopped', wait: r.inDoubt === true || !!r.certEnd };
   return null;
 }
 
 export const refreshEndKey = (r: Pick<RunView, 'status' | 'inDoubt'>): string => `${r.status}:${r.inDoubt === true}`;
 
 export function settleRefresh(list: readonly DocRefresh[], code: string, end: RefreshEnd, today: string): DocRefresh[] {
-  const issued = end.ok ? !end.file : end.maybeIssued;
   return list.map((x) => {
     if (x.code !== code) return x;
-    const kept = issued ? { issuedOn: today } : x.issuedOn ? { issuedOn: x.issuedOn } : {};
+    const kept = !end.ok && end.wait ? { issuedOn: today } : x.issuedOn ? { issuedOn: x.issuedOn } : {};
     return end.ok ? { code, purpose: x.purpose, submitTo: x.submitTo, ...kept } : { ...x, ...kept, failedOn: today, failure: end.failure };
   });
 }

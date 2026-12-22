@@ -59,6 +59,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let signedIn = false;
   let stuck = false;
   let noResult = false;
+  let daysLater = 0;
   const applied: Array<{ no: string; name: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
@@ -144,7 +145,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: '대전 대덕구 신탄진로 12, 101호', email: null, signMethod: 'simple_auth' });
     page = (await connectRunBrowser(h.client)).page;
     runs = new RunService({
-      db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page,
+      db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page, clock: { wall: () => Date.now() + daysLater * 86_400_000, mono: () => performance.now() },
       postGate: (m: GatePortMessage) => void (m.t === 'gate.request' && gates.push(m.req)),
       trace: (runId, e) => traces.push(`${runId} ${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`),
       certSource: (id) => ({ ok: true, ir: pkgs.get(id)! }),
@@ -166,6 +167,17 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     return runId;
   };
 
+  it('로그인한 뒤 [신청하기]가 끝내 켜지지 않으면 로그인이 아니라 양식 단계에서 멈추고 신청하지 않는다', async () => {
+    signedIn = stuck = true;
+    const before = applied.length;
+    const runId = start('gov24.resident.abstract');
+    const e = await find(runId, 'handoff');
+    assert.deepEqual([e.phase, e.code, gates.some((g) => g.runId === runId), applied.length], ['readback', 'step.timeout', false, before]);
+    runs.stop(runId);
+    await find(runId, 'end');
+    stuck = false;
+  });
+
   for (const d of [...GOV24_DOCS].reverse()) {
     it(`${d.code}: 빈 양식에서 [신청하기]가 꺼져 있어도 칸을 다 채워 신청하고 문서를 받는다`, async () => {
       signedIn = d.code !== 'G-03';
@@ -184,6 +196,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
 
   it('G-03: 주소를 찾지 못하면 사장님이 주소를 넣고 [다 했어요]를 눌러 이어 간다', async () => {
     noResult = true;
+    daysLater = 1;
     const runId = start('gov24.localtax.cert');
     const e = await next(() => events.find((x) => x.runId === runId && x.type === 'handoff') as Extract<RunEvent, { type: 'handoff' }> | undefined, 40_000);
     assert.deepEqual([e.phase, gates.some((g) => g.runId === runId)], ['form', false]);
@@ -196,15 +209,5 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     assert.equal((await find(runId, 'end')).status, 'success');
     noResult = false;
-  });
-
-  it('로그인한 뒤 [신청하기]가 끝내 켜지지 않으면 로그인이 아니라 양식 단계에서 멈추고 신청하지 않는다', async () => {
-    stuck = true;
-    const before = applied.length;
-    const runId = start('gov24.resident.abstract');
-    const e = await find(runId, 'handoff');
-    assert.deepEqual([e.phase, e.code, gates.some((g) => g.runId === runId), applied.length], ['readback', 'step.timeout', false, before]);
-    runs.stop(runId);
-    await find(runId, 'end');
   });
 });

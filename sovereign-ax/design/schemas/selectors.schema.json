@@ -30,7 +30,7 @@
         {"type": "object", "required": ["kind", "role", "name"], "additionalProperties": false,
          "properties": {"kind": {"const": "role"}, "role": {"type": "string", "maxLength": 40}, "name": {"type": "string", "maxLength": 80}, "after": {"description": "IR rev v1.3.13: title or label of the one visible field this element follows. Only the first match after that field in document order counts (two same-name buttons, 정부24 address search).", "type": "string", "minLength": 1, "maxLength": 80}}},
         {"type": "object", "required": ["kind", "value"], "additionalProperties": false,
-         "properties": {"kind": {"const": "css"}, "value": {"type": "string", "pattern": "^(#[A-Za-z][A-Za-z0-9_-]*|\\[(id|name|data-[a-z-]+|aria-label)=\"[^\"]{1,80}\"\\]|\\[id\\$=\"_[A-Za-z0-9_-]{3,80}\"\\])$", "description": "IR rev v1.3.6 adds [id$=\"_suffix\"] for ids whose middle part changes per page load (WebSquare wq_uuid_N, e.g. the processing indicator)."}}},
+         "properties": {"kind": {"const": "css"}, "value": {"type": "string", "pattern": "^(#[A-Za-z][A-Za-z0-9_-]*(\\[aria-hidden=\"false\"\\])?|\\[(id|name|data-[a-z-]+|aria-label)=\"[^\"]{1,80}\"\\]|\\[id\\$=\"_[A-Za-z0-9_-]{3,80}\"\\])$", "description": "IR rev v1.3.6 adds [id$=\"_suffix\"] for ids whose middle part changes per page load (WebSquare wq_uuid_N, e.g. the processing indicator). IR rev v1.3.12 adds #id[aria-hidden=\"false\"] for a box the page marks as shown (e.g. the empty-result notice, which flashes without the mark while the page is being built)."}}},
         {"type": "object", "required": ["kind", "value"], "additionalProperties": false,
          "properties": {"kind": {"const": "label"}, "value": {"type": "string", "maxLength": 80}}}
       ]

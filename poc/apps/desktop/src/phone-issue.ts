@@ -46,7 +46,7 @@ export function certPhoneInputs(def: NonNullable<ReturnType<typeof certDocByCode
   const choices = certChoices(def);
   for (const [k, v] of Object.entries(given)) {
     if (typeof v !== 'string') return null;
-    const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? choices[k as (typeof CERT_PICK_KEYS)[number]] : undefined;
+    const pick = (CERT_PICK_KEYS as readonly string[]).includes(k) ? (choices[k as (typeof CERT_PICK_KEYS)[number]] ?? def.extraValues?.[k]) : undefined;
     const period = Object.hasOwn(base, k) ? CERT_PERIOD_VALUE[k] : undefined;
     if (pick ? !pick.includes(v) : period ? !period.test(v) : base[k] !== v) return null;
   }
@@ -75,6 +75,7 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
     if (UUID4.test(r.result.docId)) ev.result.docId = r.result.docId;
   }
   if (phase === 'stopped' && r.inDoubt) ev.code = 'in_doubt';
+  else if (phase === 'stopped' && r.certEnd) ev.code = 'not_issued';
   else if (phase === 'stopped' && r.endCode === 'package.app_old' && !r.result) ev.code = 'app_old';
   else if (phase === 'stopped' && r.endCode && !r.result) ev.code = r.endCode;
   else if (phase === 'stopped' && (r.redo || r.handoffEnd || r.discarded) && !r.result) ev.code = 'not_issued';

@@ -27,23 +27,19 @@ async function refreshRun(end: Record<string, unknown>) {
 }
 
 describe('3개월마다 새로 발급(ADR-077)', () => {
-  it('발급했지만 PDF를 못 받은 실행은 PDF 없음으로 끝나고, 3개월 동안 다시 발급하지 않는다(ADR-062)', async () => {
-    for (const code of ['save_pdf.failed', 'post_commit.error', 'pick.no_match']) {
-      const r = await refreshRun({ status: 'completed_with_issues', code, approvalNo: '123-2026-1-500-000001' });
-      assert.equal(r.result?.noFile, true, code);
-      const list = settleRefresh(LIST, 'H-03', refreshEndOf(r)!, TODAY);
-      assert.equal(nextToRun(certRows(list, OLD, TODAY)), null, code);
-      assert.equal(nextToRun(certRows(list, OLD, '2026-12-17')), null, code);
-      assert.equal(certRows(list, OLD, TODAY)[0]!.dueOn, '2027-03-16', code);
+  it('신청은 나갔는데 PDF를 못 받은 실행은 발급이 아니고, 석 달 동안 또 신청하지 않으며 까닭을 남긴다(ADR-062, ADR-104)', async () => {
+    for (const [end, failure] of [
+      [{ status: 'completed_with_issues', code: 'save_pdf.failed', approvalNo: '1' }, '증명서를 받지 못했어요.'],
+      [{ status: 'completed_with_issues', code: 'cert.result_page_moved', approvalNo: '1' }, '증명서를 받지 못했어요.'],
+      [{ status: 'in_doubt', code: 'verify.unknown' }, '증명서를 받지 못했어요.'],
+      [{ status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, '홈택스에서 발급할 수 없대요.'],
+    ] as const) {
+      const r = await refreshRun(end);
+      assert.equal(r.result, null, end.code);
+      const row = certRows(settleRefresh(LIST, 'H-03', refreshEndOf(r)!, TODAY), OLD, '2026-12-17')[0]!;
+      assert.equal(nextToRun([row]), null, end.code);
+      assert.deepEqual([row.dueOn, row.failure], ['2027-03-16', failure], end.code);
     }
-  });
-
-  it('발급됐는지 모르는 실행은 다음 날 다시 발급하지 않는다', async () => {
-    const r = await refreshRun({ status: 'in_doubt', code: 'verify.unknown' });
-    const list = settleRefresh(LIST, 'H-03', refreshEndOf(r)!, TODAY);
-    const row = certRows(list, OLD, '2026-12-17')[0]!;
-    assert.equal(nextToRun([row]), null);
-    assert.ok(row.failure, '확인할 일은 남긴다');
   });
 
   it('PDF를 받은 실행은 문서함 문서로 다음 날짜를 정하고, 발급 전에 멈춘 실행은 다음 날 다시 해 본다', async () => {

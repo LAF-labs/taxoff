@@ -1777,6 +1777,33 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(madeOf((await say(a, pc, '3')).calls), [['A상사', 500_000, true]]);
   });
 
+  it('모델이 금액 칸에 토큰 대신 사장님 말("육십", "한 장 값")을 넣어도 오류로 끝내지 않고 얼마인지 묻고, 금액을 말하면 만든다. 말하지 않은 값을 넣으면 그대로 막는다', async () => {
+    const draft = (amount: (b: Item) => string | undefined) => (b: Item) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME').at(-1), amount: amount(b), vat: null, item: '컨설팅' });
+    const card = async () => {
+      const a = closing();
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '컨설팅' }));
+      await say(a, pc, 'A상사 50만 계산서');
+      return { a, pc };
+    };
+    for (const [text, word] of [['A상사 말고 B상사로 육십', '육십'], ['A상사 말고 B상사로 육십', '육십만'], ['A상사 말고 B상사 한 장 값으로', '한 장 값']] as const) {
+      const { a, pc } = await card();
+      script((b) => [...fc('draft_discard', { draft: 'd1' }), ...draft(() => word)(b)]);
+      assert.deepEqual(madeOf((await say(a, pc, text)).calls), [['B상사', null, false]], text);
+      script(draft((b) => toks(nowLine(b), 'AMT')[0]));
+      assert.deepEqual(madeOf((await say(a, pc, '육십만원')).calls), [['B상사', 600_000, true]], text);
+    }
+    const asks = await card();
+    script(() => reply({ kind: 'ask', text: '육십은 60만 원 말씀이신가요?', ask: 'amount' }));
+    const asked = (await say(asks.a, asks.pc, 'A상사 말고 B상사로 육십')).reply;
+    assert.deepEqual([asked.ask, asked.filtered, asked.text], ['amount', 'closed', '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.']);
+    const { a, pc } = await card();
+    script(draft(() => '700000'));
+    await code(say(a, pc, 'B상사도 끊어줘'), 'chat.bad_response');
+    script(() => fc('draft_discard', { draft: 'd1' }), draft((b) => toks(nowLine(b), 'AMT')[0]));
+    assert.deepEqual(madeOf((await say(a, pc, '아니 육십만원')).calls), [['B상사', 600_000, true]]);
+  });
+
   it('못 읽는 금액으로 수정세금계산서를 말하면("반만 취소") 카드를 띄우지 않고 얼마인지 묻는다', async () => {
     const a = closing();
     script((b) => fc('invoice_amend', { invoice: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: toks(userText(b), 'NAME')[0] }));

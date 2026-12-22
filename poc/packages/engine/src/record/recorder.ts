@@ -138,6 +138,7 @@ export class RunRecorder {
   private readonly lastRoot = new Map<string, string>();
   private readonly cleanups: Array<() => Promise<void> | void> = [];
   private readonly opening = new Set<Promise<void>>();
+  private readonly placed = new Set<string>();
   private readonly secretSpans: Array<[number, number]> = [];
   private secretSince: number | null = null;
   private closed = false;
@@ -191,6 +192,7 @@ export class RunRecorder {
     if (this.closed) return;
     await Promise.all([...this.pages.keys()].map((p) => this.flush(p)));
     await Promise.all(this.opening);
+    for (const [page, id] of this.pages) if (!page.isClosed()) this.place(page, id);
     this.closed = true;
     await Promise.all([...this.pages.keys()].filter((p) => !p.isClosed()).map((p) => p.evaluate(STOP_EXPR).catch(() => {})));
     this.write({ k: 'end', t: this.t(), status, code });
@@ -219,7 +221,10 @@ export class RunRecorder {
       }, () => {});
     };
     const onDialog = (d: Dialog) => this.write({ k: 'dialog', t: this.t(), p: id, type: d.type(), msg: this.scrub(d.message()) });
-    const onClose = () => this.write({ k: 'close', t: this.t(), p: id });
+    const onClose = () => {
+      this.place(page, id);
+      this.write({ k: 'close', t: this.t(), p: id });
+    };
     page.on('framenavigated', onNav);
     page.on('domcontentloaded', onLoad);
     page.on('request', onReq);
@@ -275,6 +280,11 @@ export class RunRecorder {
     }
   }
 
+  /** 화면도 이동도 남기지 못한 창(열리고 곧 닫힌 원본 뷰어)의 주소를 남긴다. 주소가 없으면 재생이 그 창을 열 수 없다. */
+  private place(page: Page, id: string): void {
+    if (!this.placed.has(id) && /^https?:/.test(page.url())) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(page.url()) });
+  }
+
   private inSecret(at: number): boolean {
     return (this.secretSince !== null && at >= this.secretSince) || this.secretSpans.some(([from, to]) => at >= from && at <= to);
   }
@@ -302,6 +312,7 @@ export class RunRecorder {
 
   private write(e: RecEvent): void {
     if (this.closed && e.k !== 'end') return;
+    if (e.k === 'snap' || e.k === 'nav') this.placed.add(e.p);
     fs.writeSync(this.fd, `${JSON.stringify(scrubEvent(e))}\n`);
   }
 }

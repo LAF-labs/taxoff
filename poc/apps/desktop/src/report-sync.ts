@@ -190,15 +190,15 @@ export class ReportSync {
     return this.#start(why, why === 'human' || first, null, consent);
   }
 
-  settle(read: PlanStep[]): Promise<ReportSyncResult> {
-    return this.#start('run', true, read, false);
+  settle(read: PlanStep[], login: 'open' | 'cert' | 'human' = 'open'): Promise<ReportSyncResult> {
+    return this.#start(login === 'human' ? 'human' : 'run', true, read, false, login === 'cert');
   }
 
-  #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean): Promise<ReportSyncResult> {
+  #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean, signIn = false): Promise<ReportSyncResult> {
     if (this.#running) return Promise.resolve('busy');
     this.#yield = false;
     this.#why = why;
-    const p = this.#run(why, always, read, consent).finally(() => {
+    const p = this.#run(why, always, read, consent, signIn).finally(() => {
       if (this.#running === p) {
         this.#running = null;
         this.#runId = null;
@@ -209,7 +209,7 @@ export class ReportSync {
     return p;
   }
 
-  async #run(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean): Promise<ReportSyncResult> {
+  async #run(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean, signIn: boolean): Promise<ReportSyncResult> {
     const o = this.#o;
     const t0 = (o.now ?? Date.now)();
     const out = (result: ReportSyncResult, extra: Record<string, string | number> = {}) => {
@@ -224,7 +224,7 @@ export class ReportSync {
       if (login === 'not_ready') return out('failed', { code: 'not_ready' });
       if (why === 'run') {
         if (login === 'setup') return out(login);
-        if (!(await o.live())) return out('not_live');
+        if (!(await o.live()) && !(signIn && login === 'ready')) return out('not_live');
       } else {
         if (login === 'setup' || login === 'no_password' || login === 'cert_expired') return out(login);
         if (login === 'simple_auth' && why !== 'human') return out('simple_auth');
@@ -286,7 +286,7 @@ export class ReportSync {
       });
       this.#runId = runId;
       this.#report(at(0));
-      await o.rpc('run.startReport', { runId, plan: plan.steps, trigger: why });
+      await o.rpc('run.startReport', { runId, plan: plan.steps, trigger: read ? 'run' : why });
       if (this.#yield) void o.rpc('run.stop', { runId }).catch(() => {});
       const e = await ended;
       if (handedOff) return out(HANDOFF_RESULT[handedOff] ?? 'failed', { steps: plan.steps.length, code: handedOff.slice(0, 60) });

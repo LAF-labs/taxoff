@@ -6,7 +6,7 @@ import { compileRe2 } from './re2.ts';
 import { normalizeFor } from './readback.ts';
 import { readRef, scalar, type RunScope } from './scope.ts';
 import type { Handler } from './steps.ts';
-import type { FailSignal, Lookup, PlaybookIR, Policy, SelectorDict, Step, StepOf, Strings } from './types.ts';
+import type { FailSignal, Lookup, PlaybookIR, Policy, RowPattern, RowStateRule, SelectorDict, Step, StepOf, Strings } from './types.ts';
 import { flatten } from './cfg.ts';
 
 /** 조회 행: 열 이름(fieldKey·approvalNo) → 화면 문구. */
@@ -17,13 +17,16 @@ export interface LookupRequest {
   playbook: string;
   match: Readonly<Record<string, string>>;
   window: Lookup['window'];
-  purpose: 'baseline' | 'verify' | 'reverify';
+  purpose: 'prior' | 'baseline' | 'verify' | 'reverify';
 }
 
-export type LookupResult = { ok: true; rows: readonly LookupRow[] } | { ok: false; code: string };
+/** more: 목록이 한 화면을 넘어 최근 것만 읽었다(뒤에 더 있다). */
+export type LookupResult = { ok: true; rows: readonly LookupRow[]; more?: boolean } | { ok: false; code: string };
 
 export interface LookupPort {
   run(req: LookupRequest, signal?: AbortSignal): Promise<LookupResult>;
+  /** 목록 확인(purpose prior, verify)이 끝났다: 되풀이해 쓰던 조회 창을 닫는다. */
+  release?(): Promise<void>;
 }
 
 /** 승인번호 열(B 집합의 원소, bind의 원천). */
@@ -39,6 +42,9 @@ export const VERIFY_INTERVALS = Object.freeze({ firstMs: 10_000, capMs: 40_000 }
  */
 export const POST_EFFECT_SPACING = 3;
 
+/** 신청 전에 읽은 목록을 승인 카드의 기준선으로 다시 쓰는 시간. 넘으면 기준선을 새로 읽는다. */
+export const SNAPSHOT_REUSE_MS = 5 * 60_000;
+
 export interface VerifyJudgement {
   result: VerifyResult;
   ref?: string;
@@ -50,7 +56,17 @@ export class VerifyBook {
   private readonly sameDays = new Map<string, ReadonlySet<string>>();
   private readonly dispatches = new Map<string, { at: number; failBefore: ReadonlySet<string> }>();
   private readonly refs = new Map<string, string>();
+  private readonly snapshots = new Map<string, { at: number; rows: readonly LookupRow[] }>();
 
+  /** 신청 전에 읽은 목록. 다음 기준선 하나가 가져다 쓴다. */
+  setSnapshot(verifyId: string, at: number, rows: readonly LookupRow[]): void {
+    this.snapshots.set(verifyId, { at, rows });
+  }
+  takeSnapshot(verifyId: string, now: number): readonly LookupRow[] | null {
+    const s = this.snapshots.get(verifyId);
+    this.snapshots.delete(verifyId);
+    return s && now - s.at <= SNAPSHOT_REUSE_MS ? s.rows : null;
+  }
   setBaseline(verifyId: string, ids: ReadonlySet<string>): void {
     this.baselines.set(verifyId, ids);
   }
@@ -111,9 +127,11 @@ export async function failSignalKeys(page: PageReader, signals: readonly FailSig
   return out;
 }
 
-const SPACELESS_KEYS: ReadonlySet<string> = new Set(['certDoc']);
-const matchKey = (dict: SelectorDict, k: string, v: string) => (SPACELESS_KEYS.has(k) ? normalizeFor(dict, k, v).replace(/\s/g, '') : normalizeFor(dict, k, v));
-const searchTerm = (k: string, v: string) => (SPACELESS_KEYS.has(k) ? v.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), '') : v);
+const NAME_KEYS: ReadonlySet<string> = new Set(['certDoc']);
+const NOT_LETTER = /[^\p{L}\p{N}]+/gu;
+const matchKey = (dict: SelectorDict, k: string, v: string) => normalizeFor(dict, k, v).replace(NOT_LETTER, '');
+const searchOf = (want: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(want).map(([k, v]) => [k, NAME_KEYS.has(k) ? v.normalize('NFKC').split(NOT_LETTER).reduce((a, b) => (b.length > a.length ? b : a), '') : v]));
 
 /** match 참조를 해석한다. 하나라도 없으면 null(조회하지 않는다, fail-closed). */
 export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<string, string> | null {
@@ -126,12 +144,20 @@ export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<st
   return out;
 }
 
+const QUALIFIER = /\([^()]*\)\s*$/;
+/** 서류 이름은 글자만 비교한다. 한쪽에만 끝 괄호가 있으면(양식 「납세증명서」, 목록 「납세증명서(국세완납증명)」) 괄호를 떼고 비교하고, 둘 다 있으면 괄호 안까지 같아야 한다. */
+const sameName = (dict: SelectorDict, k: string, a: string, b: string): boolean => {
+  const [x, y] = [a.normalize('NFKC'), b.normalize('NFKC')];
+  if (matchKey(dict, k, x) === matchKey(dict, k, y)) return true;
+  return QUALIFIER.test(x) !== QUALIFIER.test(y) && matchKey(dict, k, x.replace(QUALIFIER, '')) === matchKey(dict, k, y.replace(QUALIFIER, ''));
+};
+const sameValue = (dict: SelectorDict, k: string, a: string, b: string): boolean => (NAME_KEYS.has(k) ? sameName(dict, k, a, b) : normalizeFor(dict, k, a) === normalizeFor(dict, k, b));
+
 /** match에 맞는 행을 승인번호별로(fieldKey 정규화 규칙으로 비교, 승인번호 없는 행은 뺀다). */
 export function matchingRows(dict: SelectorDict, rows: readonly LookupRow[], want: Readonly<Record<string, string>>): Map<string, LookupRow[]> {
-  const keys = Object.entries(want).map(([k, v]) => [k, matchKey(dict, k, v)] as const);
   const out = new Map<string, LookupRow[]>();
   for (const r of rows) {
-    if (!keys.every(([k, v]) => matchKey(dict, k, r[k] ?? '') === v)) continue;
+    if (!Object.entries(want).every(([k, v]) => sameValue(dict, k, r[k] ?? '', v))) continue;
     const id = normalizeName(r[VERIFY_ID_COLUMN] ?? '');
     if (id) out.set(id, [...(out.get(id) ?? []), r]);
   }
@@ -167,18 +193,31 @@ export function rowVerdictOf(strings: Strings, rv: NonNullable<Lookup['rowVerdic
   return texts.some((t) => sent.test(t)) ? 'sent' : 'unknown';
 }
 
-type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; sameDay: Set<string> } | { ok: false; code: string };
+export type RowState = 'refused' | 'spent' | 'done' | 'closed' | 'processing';
+
+/** 신청 행 하나의 상태(rowState). 패턴이 없거나 컴파일되지 않으면 그 상태가 아니다(V-01이 로드 때 막는다). */
+export function rowStateOf(strings: Strings, rule: RowStateRule, row: LookupRow): RowState {
+  const hit = (p: RowPattern): boolean => {
+    try {
+      return compileRe2(strings[p.patternRef]!).test((row[p.column] ?? '').normalize('NFKC').replace(/\s+/g, ''));
+    } catch {
+      return false;
+    }
+  };
+  return (['refused', 'spent', 'done', 'closed'] as const).find((k) => hit(rule[k])) ?? 'processing';
+}
+
+type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; sameDay: Set<string>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
 
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 
-async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal): Promise<Ids> {
-  const want = resolveMatch(d.scope, s.lookup.match);
+async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal, match: Lookup['match'] = s.lookup.match): Promise<Ids> {
+  const want = resolveMatch(d.scope, match);
   if (!want) return { ok: false, code: 'step.ref_unresolved' };
-  const search = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, searchTerm(k, v)]));
-  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: search, window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
+  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
-  return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)) };
+  return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)), raw: r.rows, more: r.more === true };
 }
 
 const AMOUNT_KEYS: ReadonlySet<string> = new Set(['supplyAmount', 'taxAmount']);
@@ -193,12 +232,57 @@ const stopsPolling = (code: string) => FORCED_STOPS.get(code) === 'abort';
 export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gate'>, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; code: string }> {
   const v = verifyOfIrreversible(ir, g.authorizes[0] ?? '');
   if (!v || v.lookup.baseline !== 'pre_gate_snapshot') return { ok: true };
+  const seen = d.book.takeSnapshot(v.id, d.clock.now());
+  const want = seen ? resolveMatch(d.scope, v.lookup.match) : null;
+  if (seen && want) {
+    d.book.setBaseline(v.id, matchingIds(d.dict, seen, want));
+    d.book.setSameDay(v.id, matchingIds(d.dict, seen, withoutAmounts(want)));
+    return { ok: true };
+  }
   const r = await lookupIds(d, v, 'baseline', signal);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: stopsPolling(r.code) || r.code === LOOKUP_POPUP_EXPOSE_FAILED ? r.code : 'verify.baseline_missing' };
   d.book.setBaseline(v.id, r.ids);
   d.book.setSameDay(v.id, r.sameDay);
   return { ok: true };
+}
+
+/** 신청 목록에서 읽은 신청 하나(목록 순서, 최근이 먼저). */
+export interface PriorRow {
+  ref: string;
+  /** 같은 서류로 읽혔는가. 목록이 서류 이름을 다르게 적으면 false다. */
+  named: boolean;
+  receivedAt: string;
+  state: RowState;
+  row: LookupRow;
+}
+
+/** more: 한 화면을 넘어 마지막 행보다 앞선 신청은 읽지 않았다. */
+export type PriorRead = { ok: true; rows: PriorRow[]; more: boolean } | { ok: false; code: string };
+
+/** prior 스텝의 읽기: verify `of`의 조회로 목록을 읽어 모든 신청을 상태와 함께 준다. 읽은 목록은 다음 기준선이 쓴다. */
+export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'>, signal?: AbortSignal): Promise<PriorRead> {
+  const v = flatten(ir.steps).info.get(s.of)?.step;
+  if (v?.type !== 'verify' || !v.lookup.rowState) return { ok: false, code: 'step.ref_unresolved' };
+  const rule = v.lookup.rowState;
+  const r = await lookupIds(d, v, 'prior', signal, s.match);
+  if (signal?.aborted) return { ok: false, code: 'run.stopped' };
+  if (!r.ok) return { ok: false, code: r.code };
+  d.book.setSnapshot(v.id, d.clock.now(), r.raw);
+  const seen = new Set<string>();
+  const rows = r.raw.flatMap((row): PriorRow[] => {
+    const ref = normalizeName(row[VERIFY_ID_COLUMN] ?? '');
+    if (!ref || seen.has(ref)) return [];
+    seen.add(ref);
+    return [{ ref, named: r.rows.has(ref), receivedAt: normalizeName(row[rule.receivedAt] ?? ''), state: rowStateOf(d.strings, rule, row), row }];
+  });
+  return { ok: true, more: r.more, rows };
+}
+
+/** prior가 고른 신청을 verify가 묶는 이름으로 $vars에 적는다. */
+export function bindPrior(d: Pick<VerifyDeps, 'scope'>, ir: PlaybookIR, s: StepOf<'prior'>, p: PriorRow): void {
+  const v = flatten(ir.steps).info.get(s.of)?.step;
+  if (v?.type === 'verify') bindRow(d, v, p.ref, [p.row]);
 }
 
 /** 비가역 스텝 X의 verify 스텝. */
@@ -210,14 +294,56 @@ export function verifyOfIrreversible(ir: PlaybookIR, x: string): StepOf<'verify'
   return v?.type === 'verify' ? v : null;
 }
 
+/** 발급 확인 조회 한 번의 결과(verify.pass 기록). fresh는 기준선에 없던 맞는 건 수다. */
+export interface VerifyPass {
+  n: number;
+  ok: boolean;
+  fresh: number;
+  elapsedMs: number;
+  code?: string;
+}
+
+export interface VerifyOptions {
+  confirmDeclined?: boolean;
+  handedBackAt?: number;
+  signal?: AbortSignal;
+  onPass?: (p: VerifyPass) => void;
+}
+
+const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => {
+  if (!signal) return clock.sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((done) => {
+    const end = () => {
+      signal.removeEventListener('abort', end);
+      done();
+    };
+    signal.addEventListener('abort', end, { once: true });
+    void clock.sleep(ms).then(end, end);
+  });
+};
+
+function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string, rows: readonly LookupRow[]): void {
+  for (const [column, name] of Object.entries(s.lookup.bind ?? {})) {
+    if (column === VERIFY_ID_COLUMN) d.scope.vars.set(name, ref);
+    else if (rows[0]?.[column] !== undefined) d.scope.vars.set(name, normalizeName(rows[0][column]));
+  }
+}
+
 /**
- * D02 §4.4 판정. committed면 bind로 $vars에 묶고 book에 verify_ref를 적는다.
+ * D02 §4.4 판정. committed면 bind로 $vars에 묶고(승인번호, 그 행의 다른 열) book에 verify_ref를 적는다.
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
  * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
  * 이때 금액만 다른 같은 거래처·작성일자의 새 건이 있으면 사람이 고쳐 발급했을 수 있어 unknown이다(매출 목록 판정 saleListVerdict와 같은 규칙).
+ * rowState가 있으면 새 건이 아직 처리 중일 때 더 지켜본다. 상한이나 멈춤까지 처리 중이면 그 행 그대로 committed다(신청은 접수됐다).
+ * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
-export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confirmDeclined?: boolean; handedBackAt?: number } = {}): Promise<VerifyJudgement> {
+export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions = {}): Promise<VerifyJudgement> {
+  return judge(d, s, o).finally(() => d.lookup.release?.());
+}
+
+async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Promise<VerifyJudgement> {
   const pol = d.policy();
   const minElapsedMs = Math.max(s.lookup.notCommittedPolicy.minElapsedMs, pol.minElapsedMs);
   const lookups = Math.max(s.lookup.notCommittedPolicy.lookups, pol.lookups);
@@ -228,19 +354,29 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
   const dispatch = d.book.dispatch(s.id);
   const t0 = dispatch?.at ?? d.clock.now();
   const postEffect = s.lookup.baseline === 'none';
+  const stopped = () => o.signal?.aborted === true;
   let wait = postEffect ? Math.min(iv.firstMs * POST_EFFECT_SPACING, Math.floor(maxMs / 3)) : iv.firstMs;
   let zeros = 0;
   let fails = 0;
-  if (postEffect) await d.clock.sleep(Math.min(wait, maxMs));
-  while (d.clock.now() - t0 < maxMs) {
-    const r = await lookupIds(d, s, 'verify');
+  let n = 0;
+  let open: { ref: string; rows: readonly LookupRow[] } | null = null;
+  const commit = (ref: string, rows: readonly LookupRow[]): VerifyJudgement => {
+    bindRow(d, s, ref, rows);
+    d.book.setRef(s.id, ref);
+    return { result: 'committed', ref };
+  };
+  if (postEffect) await pause(d.clock, Math.min(wait, maxMs), o.signal);
+  while (!stopped() && d.clock.now() - t0 < maxMs) {
+    const r = await lookupIds(d, s, 'verify', o.signal);
+    if (stopped()) break;
+    const fresh = r.ok ? [...r.ids].filter((x) => !b0.has(x)) : [];
+    o.onPass?.({ n: ++n, ok: r.ok, fresh: fresh.length, elapsedMs: d.clock.now() - t0, ...(r.ok ? {} : { code: r.code }) });
     if (!r.ok) {
       if (stopsPolling(r.code) || r.code === 'step.ref_unresolved') break;
       zeros = 0;
       if (++fails >= VERIFY_FAILS_IN_A_ROW) break;
     } else {
       fails = 0;
-      const fresh = [...r.ids].filter((n) => !b0.has(n));
       const rv = s.lookup.rowVerdict;
       const verdict = fresh.length === 1 && rv ? rowVerdictOf(d.strings, rv, r.rows.get(fresh[0]!) ?? []) : null;
       if (verdict === 'not_sent') return { result: 'not_committed' };
@@ -248,11 +384,11 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
         zeros = 0;
       } else if (fresh.length === 1) {
         const ref = fresh[0]!;
-        const bind = s.lookup.bind?.approvalNo;
-        if (bind) d.scope.vars.set(bind, ref);
-        d.book.setRef(s.id, ref);
-        return { result: 'committed', ref };
-      } else if (fresh.length > 1) break;
+        const rows = r.rows.get(ref) ?? [];
+        if (!s.lookup.rowState || !rows[0] || rowStateOf(d.strings, s.lookup.rowState, rows[0]) !== 'processing') return commit(ref, rows);
+        open = { ref, rows };
+        zeros = 0;
+      } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
       if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.sameDay].every((n) => d.book.sameDay(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
       if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
@@ -262,10 +398,10 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
         if ([...now].some((k) => !dispatch.failBefore.has(k))) return { result: 'not_committed' };
       }
     }
-    await d.clock.sleep(wait);
+    await pause(d.clock, wait, o.signal);
     if (!postEffect) wait = Math.min(wait * 2, iv.capMs);
   }
-  return { result: 'unknown' };
+  return open ? commit(open.ref, open.rows) : { result: 'unknown' };
 }
 
 export interface ReverifyDeps {
@@ -292,7 +428,7 @@ export type ReverifyJudgement = { result: 'committed'; ref: string } | { result:
 export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: Readonly<Record<string, string>>, exclude: ReadonlySet<string>): Promise<ReverifyJudgement> {
   for (let i = 0; i < d.lookups && d.clock.now() < d.deadline; i++) {
     if (i) await d.clock.sleep(d.intervalMs);
-    const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: want, window: s.lookup.window, purpose: 'reverify' }).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
+    const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose: 'reverify' }).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
     if (!r.ok) return { result: 'failed', code: r.code };
     const rows = matchingRows(d.dict, r.rows, want);
     const fresh = [...rows.keys()].filter((n) => !exclude.has(n));
@@ -313,4 +449,35 @@ export function verifyHandler(d: VerifyDeps): Handler<'verify'> {
     const j = await judgeVerify(d, s).catch((): VerifyJudgement => ({ result: 'unknown' }));
     return { t: 'jump', to: s.on[j.result] };
   };
+}
+
+/** prior가 읽은 목록에서 고른 것: 앞서 낸 신청의 행, 실행을 끝낼 코드, 없으면 null(새로 신청한다). */
+/** again: 정하기 전에 목록을 한 번 더 읽는다. */
+export type PriorChoice = PriorRow | { code: string } | { again: true } | null;
+
+export interface PriorOptions {
+  choose: (r: Extract<PriorRead, { ok: true }>) => PriorChoice;
+  signal?: AbortSignal;
+  onRead?: (r: { rows: number; named: number; more: boolean; result: string }) => void;
+}
+
+/** 신청 전 목록 확인. 고른 신청이 아직 처리 중이면 발급 확인과 같은 간격과 상한으로 지켜본 뒤 그 행으로 간다. */
+export function priorHandler(d: VerifyDeps, ir: PlaybookIR, o: PriorOptions): Handler<'prior'> {
+  const follow = async (s: StepOf<'prior'>) => {
+    const t0 = d.clock.now();
+    for (;;) {
+      const r = await readPrior(d, ir, s, o.signal);
+      if (!r.ok) return { t: 'fail' as const, code: r.code };
+      const x = o.choose(r);
+      o.onRead?.({ rows: r.rows.length, named: r.rows.filter((q) => q.named).length, more: r.more, result: x === null ? 'none' : 'again' in x ? 'again' : 'code' in x ? x.code : x.state });
+      if (x === null) return { t: 'jump' as const, to: s.on.none };
+      if ('code' in x) return { t: 'fail' as const, code: x.code };
+      if (!('again' in x) && (x.state !== 'processing' || d.clock.now() - t0 >= (d.policy().maxMs ?? 300_000))) {
+        bindPrior(d, ir, s, x);
+        return { t: 'jump' as const, to: s.on.found };
+      }
+      await pause(d.clock, (d.intervals ?? VERIFY_INTERVALS).firstMs, o.signal);
+    }
+  };
+  return (s) => follow(s).finally(() => d.lookup.release?.());
 }

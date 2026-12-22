@@ -14,6 +14,7 @@ export interface QaCert {
   needsPerson?: string;
   note?: string;
   endCode?: string;
+  certEnd?: 'refused' | 'missing';
   pdf?: boolean;
   inDoubt?: boolean;
 }

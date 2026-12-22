@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
-import { connectRunBrowser, IrLookupPort, LOOKUP_STEP_TYPES, lookupComplete, RateGuard, ratePolicyFrom, RunEnforcer, SIGNAL_DICT, type RunBrowser } from '@sax/engine';
+import { connectRunBrowser, IrLookupPort, LOOKUP_STEP_TYPES, lookupComplete, newestComplete, RateGuard, ratePolicyFrom, RunEnforcer, SIGNAL_DICT, type RunBrowser } from '@sax/engine';
 import {
   clampPolicy, FIXTURE_PORTAL, fixtureOriginGrant, lookupViolations, newScope, takeBaseline, VerifyBook,
   type LoadedPackage, type LookupRequest, type PackageFiles, type Policy, type Step, type StepOf, type VerifyDeps,
@@ -117,15 +117,23 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
   }
   const tabs = () => run.page.context().pages().length;
 
-  it('발급 목록: 패키지 IR(검색어·기간·조회 클릭)로 연 표를 머리글 문구(strings lookup.column.*)로 열 이름에 맞춰 읽는다. 팝업은 닫고 원래 탭은 그대로', async () => {
+  it('발급 목록: 패키지 IR(검색어·기간·조회 클릭)로 연 표를 머리글 문구(strings lookup.column.*)로 열 이름에 맞춰 읽는다. 발급 확인이 되풀이되는 동안 조회 창 하나를 다시 쓰고 끝나면 닫는다. 원래 탭은 그대로', async () => {
     page.rows = [INV, { ...INV, approvalNo: '20261106-41000012-00000124', supplyAmount: '5000' }, { ...INV, approvalNo: 'x', counterpartBizNo: '9999999999' }];
     const before = tabs();
     const url = run.page.url();
-    const r = await setup().port.run(REQ());
+    const { port } = setup();
+    const r = await port.run(REQ());
     assert.ok(r.ok, JSON.stringify(r));
     assert.deepEqual(r.rows.map((x) => x.approvalNo), ['20261106-41000012-00000123', '20261106-41000012-00000124'], '검색어(상대방 사업자번호)로 걸렀다');
+    const popup = run.page.context().pages().at(-1);
+    page.rows = [INV];
+    const again = await port.run(REQ());
+    assert.ok(again.ok && again.rows.length === 1, '다시 읽는다');
+    assert.equal(tabs(), before + 1);
+    assert.equal(run.page.context().pages().at(-1), popup, '같은 창');
+    await port.release();
     assert.deepEqual(r.rows[0], { counterpartBizNo: '2148651233', issueDate: '2026-11-06', supplyAmount: '1000000', taxAmount: '100000', approvalNo: '20261106-41000012-00000123' });
-    assert.equal(tabs(), before, '팝업을 닫았다');
+    assert.equal(tabs(), before, '조회 창을 닫았다');
     assert.equal(run.page.url(), url, '원래 탭은 이동하지 않았다');
   });
 
@@ -169,7 +177,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
     const deps = (port: IrLookupPort): VerifyDeps => {
       const scope = newScope();
       for (const [k, v] of Object.entries(REQ().match)) scope.readback.set(k, v);
-      return { lookup: port, book: new VerifyBook(), scope, dict: h01().selectors, strings: h01().strings } as unknown as VerifyDeps;
+      return { lookup: port, book: new VerifyBook(), scope, clock: new FakeClock(), dict: h01().selectors, strings: h01().strings } as unknown as VerifyDeps;
     };
     it('기준선 조회가 실패하면(셀렉터·건수·열) takeBaseline은 verify.baseline_missing: 조율기는 게이트를 열지 않고 핸드오프한다', async () => {
       assert.ok(gate);
@@ -235,6 +243,18 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
 });
 
 describe('제품 조회 패키지 원본(게시할 판): IrLookupPort 관례', () => {
+  it('hometax.cert.issued_list: 이름으로 찾지 않고 홈택스가 처음 보여 주는 최근 신청 목록을 읽는다. 행 수 = min(건수, 한 화면)이고 최근 것부터여야 다 왔다', () => {
+    const f = loadPkg('hometax.cert.issued_list');
+    assert.deepEqual(f.playbook.steps.map((s) => s.type), ['goto', 'wait', 'wait', 'wait', 'extract', 'extract', 'end'], '입력·클릭 없음');
+    assert.deepEqual(lookupViolations(f), []);
+    const at = (n: number) => Array.from({ length: n }, (_, i) => `2026-12-22 ${String(20 - i).padStart(2, '0')}:00:00`);
+    const full = (count: string, rows: string[]) => newestComplete(f.strings, count, rows);
+    assert.ok(full('0', []) && full('3', at(3)) && full('총 25건', at(10)));
+    assert.ok(!full('3', at(2)) && !full('25', at(9)) && !full('5', at(10)), '행이 모자라거나 남는다');
+    assert.ok(!full('3', at(3).reverse()), '오래된 것부터');
+    assert.ok(!full('1', ['']) && !full('1', ['2026-12-22']), '접수일시를 못 읽음');
+    assert.ok(!newestComplete(f.strings, undefined, []), '건수를 못 읽음');
+  });
   it(`${LOOKUP}: 첫 스텝 goto, [조회] 뒤 wait idle → rows extract(건수 문구 없는 'idle' 완결), data-col_id 열, 승인번호 열`, () => {
     const f = loadPkg(LOOKUP);
     assert.equal(f.manifest.version, '1.3.0');

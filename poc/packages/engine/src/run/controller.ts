@@ -164,6 +164,8 @@ export interface RunControllerInput {
   verifyStep?: (v: StepOf<'verify'>, o?: { confirmDeclined?: boolean }) => Promise<VerifyJudgement>;
   commit?: CommitPort;
   pdf?: PdfPort;
+  /** [중지]가 PDF를 기다리던 것도 그만두게 한다. */
+  pdfStop?: AbortSignal;
   verifyBook?: VerifyBook;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
   onState?: (e: RunStateEvent) => void;
@@ -737,8 +739,9 @@ export class RunController {
   };
 
   private readonly savePdfStep: Handler<'save_pdf'> = async (s) => {
-    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p) }, s);
+    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.pdfStop ? { stop: this.i.pdfStop } : {}) }, s);
     if (r.ok) return NEXT;
+    if (r.code === 'run.stopped') return fail(r.code);
     if (this.i.ledgerStates().includes('committed')) {
       this.fire({ t: 'post_commit_failed' }, s.id, r.code);
       return fail('run.state_stop');
