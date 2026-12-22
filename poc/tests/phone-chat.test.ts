@@ -549,9 +549,22 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(open.show, [{ type: 'screen', screen: 'issue' }]);
   });
 
+  it('수정비나 고쳐 준 일처럼 품목에 고치는 말이 들어 있어도 끊어 달라면 새 카드를 만들거나 금액을 묻고, 계산서를 고칠 말이면 끊은 계산서를 띄운다', async () => {
+    const copy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
+    const draft: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: /\[AMT_1\]/.exec(r.text.split('사용자: ').at(-1)!)?.[0] ?? null, vat: null, item: null }));
+    const shown = async (text: string) => reply(await rig({ copy, script: draft }).chat.send(text)).show.map((x) => x.type).join();
+    for (const work of ['디자인 수정비', '취소 수수료', '반품 배송비', '도면 수정한 거', '간판 바꿔 단 거', '에어컨 고쳐서']) {
+      assert.equal(await shown(`한빛전자 ${work} 30만원 계산서 끊어줘`), 'card', work);
+      assert.notEqual(await shown(`한빛전자 ${work} 계산서 끊어줘`), 'amend', work);
+    }
+    assert.equal(await shown('한빛전자 디자인 수정비 30만원 계산서'), 'card');
+    for (const text of ['한빛전자 300만원 마이너스로 끊어줘', '한빛전자 수정세금계산서 끊어줘', '한빛전자 두 번 끊었어', '한빛전자 취소하고 30만원으로 다시 끊어줘', '한빛전자 계산서 금액 고쳐서 다시 끊어줘']) assert.equal(await shown(text), 'amend', text);
+  });
+
   it('취소했는지 묻는 말에는 고치는 카드 대신 발급 기록으로 답하고, 거래처를 말한 취소할 말에 모델이 거래처를 또 물으면 그 계산서를 띄운다', async () => {
     const amend: Script = (r, n) => (r.replay.length ? say(n, 'answer', '찾았어요.', ['r1']) : call(n, 'invoice_amend', { invoice: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: '[NAME_1]' }));
     assert.deepEqual(reply(await rig({ script: amend }).chat.send('한빛전자 계산서 취소했어?')).show.map((x) => x.type), ['table']);
+    assert.deepEqual(reply(await rig({ script: (r, n) => (r.replay.length ? say(n, 'answer', '찾았어요.', ['r1']) : call(n, 'open_screen', { screen: 'issue' })) }).chat.send('한빛전자 계산서 취소했어?')).show.map((x) => x.type), ['table']);
     const copy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
     assert.deepEqual(reply(await rig({ copy, script: (_r, n) => say(n, 'ask', '어느 거래처로 할까요?', [], 'counterparty') }).chat.send('한빛전자 두 번 끊었어')).show.map((x) => x.type), ['amend']);
   });
@@ -608,6 +621,8 @@ describe('폰 대화: 도구와 카드', () => {
     const u = rig({ copy: null, script: (_r, n) => call(n, 'draft_discard', { draft: `d${n}` }) });
     const e = await u.chat.send('카드 취소');
     assert.deepEqual([e.kind, e.kind === 'unavailable' && e.code], ['unavailable', 'chat.turn_limit']);
+    const minus = rig({ script: (_r, n) => call(n, 'draft_discard', { draft: `d${n}` }) });
+    assert.equal(reply(await minus.chat.send('12월 6일 300만원 마이너스로 끊어줘')).ask?.kind, 'counterparty');
   });
 
   it('답 검사는 PC와 같다: 슬롯·토큰 밖 숫자는 문장만 버리고 표는 보인다, 세무 판단·식별자는 고정 문구, 모르는 토큰·ref는 chat.bad_response', async () => {
