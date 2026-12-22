@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { KEYPAD_MARK, keypadKeyOf } from '@sax/vault/keypad';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
 import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
 import { DRAIN_EXPR, PAGE_RECORDER, STOP_EXPR } from './page-script.ts';
@@ -329,19 +330,13 @@ export function recordingPrivacyFindings(text: string): string[] {
 }
 
 
-const KEYPAD_MARK = /transkey|keypad|keyboard|nppfs|kpd|vkey|virtualkey|secukey|xecure|touchen|mtk_|ksh_/i;
-/** 키패드 키 이름: 한 글자, 또는 '숫자1'·'대문자A'처럼 한글 몇 자 뒤 한 글자. 그 한 글자를 돌려준다. */
-const keyOf = (label: string): string | null => {
-  const t = label.replace(/\s+/g, '');
-  return t.length === 1 ? t : (/^[\u3131-\u318e\uac00-\ud7a3]{1,4}([^\u3131-\u318e\uac00-\ud7a3])$/.exec(t)?.[1] ?? null);
-};
-const keyLike = (label: string): boolean => keyOf(label) !== null;
-/** 이만큼 넘게 한 글자 단추를 3초 안쪽 사이로 잇달아 누르면(쪽 번호처럼 1씩 늘어나는 숫자가 아니면) 키패드 입력으로 본다. */
+const keyLike = (label: string): boolean => keypadKeyOf(label) !== null;
+/** 이만큼 이상 키패드 키 이름 단추를 3초 안쪽 사이로 잇달아 누르면(쪽 번호처럼 1씩 늘어나는 숫자가 아니면) 키패드 입력으로 본다. */
 const KEY_RUN = 4;
 
 /**
  * 녹화에 남기면 안 되는 동작(누른 차례가 곧 비밀번호다). 비밀번호 칸과 보안 키패드 이름표가 붙은 곳의 동작은 언제나,
- * guarded(비밀을 넣는 스텝 동안, 또는 이 실행이 보지 못한 때)에는 칸 입력과, 이름이 없거나 키 이름(keyOf)인 단추의 누름.
+ * guarded(비밀을 넣는 스텝 동안, 또는 이 실행이 보지 못한 때)에는 칸 입력과, 이름이 없거나 키패드 키 이름(keypadKeyOf)인 단추의 누름.
  */
 export function secretAct(a: Pick<Anchor, 'id' | 'path' | 'type' | 'label'> & { a: string }, guarded: boolean): boolean {
   if (a.type === 'password' || KEYPAD_MARK.test(`${a.id} ${a.path}`)) return true;
@@ -351,7 +346,7 @@ export function secretAct(a: Pick<Anchor, 'id' | 'path' | 'type' | 'label'> & { 
 
 /**
  * 키패드·비밀번호 입력이 남은 녹화인지 본다. 찾은 것의 이름만 내고 누른 글은 옮기지 않는다.
- * secretAct에 걸리는 동작(실행 시작 전 동작과 비밀을 넣는 스텝 동안의 동작은 guarded로 본다)과, 한 창에서 한 글자 단추를 잇달아 누른 것.
+ * secretAct에 걸리는 동작(실행 시작 전 동작과 비밀을 넣는 스텝 동안의 동작은 guarded로 본다)과, 한 창에서 키패드 키 이름 단추를 잇달아 누른 것.
  */
 export function secretActFindings(text: string): string[] {
   const steps: Array<{ t: number; start: boolean }> = [];
@@ -380,7 +375,7 @@ export function secretActFindings(text: string): string[] {
       run.delete(a.p);
       continue;
     }
-    const key = keyOf(a.label)!;
+    const key = keypadKeyOf(a.label)!;
     const labels = prev && a.t - prev.t <= 3_000 ? [...prev.labels, key] : [key];
     run.set(a.p, { labels, t: a.t });
     if (labels.length >= KEY_RUN && !labels.every((k, i) => i === 0 || Number(k) === Number(labels[i - 1]) + 1)) return ['키패드·비밀번호 입력'];

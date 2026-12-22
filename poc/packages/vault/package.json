@@ -9,6 +9,11 @@
       "development": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./keypad": {
+      "types": "./src/secret/keypad.ts",
+      "development": "./src/secret/keypad.ts",
+      "default": "./dist/secret/keypad.js"
+    },
     "./entry": {
       "default": "./dist/entry.js"
     },

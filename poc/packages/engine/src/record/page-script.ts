@@ -1,35 +1,40 @@
+import { KEYPAD_LABEL_JS, KEYPAD_MARK } from '@sax/vault/keypad';
+
 /**
  * 화면 동작을 받는 리스너와 요소를 가리키는 말(가장 가까운 id 있는 조상과 거기서 내려가는 태그·순번 길).
  * 녹화(실홈택스)와 재생(가짜)이 같은 코드로 받아야 같은 요소로 맞춰진다.
  * Playwright의 trial 클릭은 mousedown 없이 click만 창 캡처 단계에 보이고 페이지 처리기 전에 막히므로 동작으로 치지 않는다.
  * 비밀번호 칸과 화면 키패드 안의 동작은 받지 않는다(누른 키 순서가 곧 비밀번호다). 키패드는 가까운 조상의 보안 키패드 이름표(id·class·name)나,
- * 누른 단추가 한 글자(앞에 '숫자' 같은 한글 몇 자는 빼고)이고 가까운 조상 안에 서로 다른 한 글자 단추가 10개 넘게 있으며 그중에 0이 있거나 영문자가 10개 이상인 것으로 안다
- * (쪽 번호·달력 날짜에는 한 글자 0이 없다).
+ * 누른 단추가 키 이름(금고 keypadKeyOf: 한 글자, 「느낌표」 같은 이름 붙은 기호, 「왼쪽 쉬프트」 같은 판 바꾸기)이고 가까운 조상 안에 서로 다른 키가
+ * 10개 이상 있으며 그중에 0, 영문자 10개 이상, 또는 키패드에만 있는 이름(keypadOnlyName)이 있는 것으로 안다(쪽 번호·달력에는 한 글자 0도 그런 이름도 없다).
  */
 export const ACTION_SOURCE = String.raw`
 function __saxActionable(el) {
   return el.closest('a,button,input,select,textarea,label,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[onclick]') || el;
 }
-const __saxKeypadMark = /transkey|keypad|keyboard|nppfs|kpd|vkey|virtualkey|secukey|xecure|touchen|mtk_|ksh_/i;
-function __saxKey(el) {
-  const t = (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || (el.tagName === 'INPUT' ? el.value || '' : el.textContent) || '').replace(/\s+/g, '');
-  const m = /^[\u3131-\u318e\uac00-\ud7a3]{0,4}([^\u3131-\u318e\uac00-\ud7a3])$/.exec(t);
-  return m ? m[1] : t;
+const __saxKeypadMark = ${KEYPAD_MARK};
+${KEYPAD_LABEL_JS}
+function __saxKeyLabel(el) {
+  return el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || (el.tagName === 'INPUT' ? el.value || '' : el.textContent) || '';
 }
 function __saxSecret(el) {
   for (let c = el, d = 0; c && c.nodeType === 1 && c !== document.body && d < 8; c = c.parentElement, d++) {
     if ((c.getAttribute('type') || '').toLowerCase() === 'password') return true;
     if (__saxKeypadMark.test((c.id || '') + ' ' + (typeof c.className === 'string' ? c.className : '') + ' ' + (c.getAttribute('name') || ''))) return true;
   }
-  if (__saxKey(el).length !== 1) return false;
+  if (__saxKeypadKeyOf(__saxKeyLabel(el)) === null) return false;
   for (let box = el.parentElement, d = 0; box && box !== document.body && d < 4; box = box.parentElement, d++) {
     const keys = new Set();
-    for (const k of box.querySelectorAll('a,button,input,img,[role=button],[onclick]')) {
-      const t = __saxKey(k).toLowerCase();
-      if (t.length === 1) keys.add(t);
+    let named = 0;
+    for (const k of box.querySelectorAll('a,button,input,img,[aria-label],[role=button],[onclick]')) {
+      const label = __saxKeyLabel(k);
+      const key = __saxKeypadKeyOf(label);
+      if (key === null) continue;
+      keys.add(key.toLowerCase());
+      if (__saxKeypadOnlyName(label)) named++;
     }
     if (keys.size < 10) continue;
-    return keys.has('0') || [...keys].filter((t) => t >= 'a' && t <= 'z').length >= 10;
+    return keys.has('0') || [...keys].filter((t) => t.length === 1 && t >= 'a' && t <= 'z').length >= 10 || named > 0;
   }
   return false;
 }
