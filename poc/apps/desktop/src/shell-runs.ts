@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
+import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -25,6 +25,7 @@ export const verifyNow = (attempt?: number) => (attempt && attempt > 1 ? `발급
 
 const PHASES = ['login', 'form', 'input', 'readback', 'gate', 'sign', 'verify', 'mail'] as const;
 type Phase = (typeof PHASES)[number];
+const GOV24_AUTH = '간편인증';
 export const STEP_LABELS: Readonly<Record<RunView['doc'], readonly string[]>> = {
   'H-01': ['홈택스 로그인', '세금계산서 화면 열기', '내용 넣기', '넣은 내용 확인', '사장님 승인', '인증서로 서명', '발급됐는지 확인'],
   cert: ['홈택스 로그인', '신청 화면 열기', '신청 내용 넣기', '넣은 내용 확인', '사장님 승인', '발급 신청', '발급됐는지 확인'],
@@ -242,8 +243,18 @@ const BLOCK_CODES = new Set(['portal.blocked', 'policy.cooldown']);
 const IN_DOUBT_NOTE = new Set(['verify.unknown', 'engine.exit']);
 export const CERT_NOTE: Record<string, string> = {
   'package.not_loaded': '이 증명서는 아직 준비 중이라 시작하지 않았어요. 준비되면 업데이트 없이 발급할 수 있어요. 아무것도 발급하지 않았어요.',
-  'save_pdf.failed': '발급은 완료되었어요. 증명서 PDF는 받지 못했어요.',
+  'run.stopped_after_apply': '멈췄어요. 증명서는 받지 않았어요.',
 };
+export const CERT_MISSING_NOTE = '증명서를 받지 못했어요.';
+export const CERT_REFUSED_NOTE = '홈택스에서 발급할 수 없대요.';
+export const CERT_NO_REASON = '이유는 홈택스가 알려 주지 않았어요.';
+const CERT_FETCH_NOW = '홈택스에서 증명서 받는 중';
+export const CERT_REFUSED: Readonly<Record<string, string>> = {
+  'cert.not_issued': CERT_NO_REASON,
+  'portal.personal_login_required': '개인사업자는 대표자 개인 인증서로 받아야 해요.',
+};
+/** 홈택스 신청 목록을 읽고 원본 없이 끝난 코드 */
+export const CERT_LOOKED: ReadonlySet<string> = new Set([EARLIER_UNCONFIRMED, 'cert.not_ready', 'cert.not_applied', 'cert.result_page_moved']);
 /** 수정세금계산서 시작 거절(엔진 startAmend가 막는 조건 amend.<막는 것>, ADR-058). 문장은 카드와 같은 chat-core 문장이다. */
 for (const [k, t] of Object.entries(AMEND_TEXT)) {
   if (t && !['increase_is_new', 'deadline', 'vat_filed'].includes(k) && !NOTE[`amend.${k}`]) NOTE[`amend.${k}`] = `${t} 아무것도 발급하지 않았어요.`;
@@ -351,6 +362,7 @@ interface ShellRunsSource {
   saleScale?(): { count: number; max: number } | null;
   vatDefault?(): Vat;
   soleProprietor?(): boolean;
+  playbookReady?(id: string): boolean;
   simpleIdentity?(): Promise<SimpleIdentity | null>;
   rememberIdentity?(d: SimpleIdentity): Promise<unknown>;
 }
@@ -708,7 +720,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   certOffered(code: CertCode): boolean {
     const def = certDocByCode(code);
-    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true);
+    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true) && this.src.playbookReady?.(def.playbookId) !== false;
   }
 
   createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): RunView {
@@ -734,7 +746,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       item: '',
       itemGuessed: false,
       writeDate: dayOffset(0),
-      auth: this.src.auth(),
+      auth: this.authOf({ cert }),
       steps: stepsOf({ doc: 'cert', cert }),
       turn: null,
       confirmed: false,
@@ -1179,7 +1191,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('update', r);
       if (noChrome) throw new Error('chrome.not_installed');
     }
-    r.auth = this.src.auth();
+    r.auth = this.authOf(r);
     r.starting = undefined;
     this.to(r, 'preparing');
     this.step(r, 'login', 'now', LOGIN_NOW);
@@ -1205,9 +1217,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
+  private authOf(r: Pick<RunView, 'cert'>): string {
+    return r.cert?.portal === 'gov24' ? GOV24_AUTH : this.src.auth();
+  }
+
   syncAuth(): void {
-    const auth = this.src.auth();
     for (const r of this.runs.values()) {
+      const auth = this.authOf(r);
       if (r.status !== 'draft' || r.auth === auth) continue;
       r.auth = auth;
       this.emit('update', r);
@@ -1237,6 +1253,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const next = this.runs.get(this.nextOf.get(id) ?? '');
     if (next && (next.status === 'draft' || this.isActive(next.id))) return next;
     const r = this.runs.get(id);
+    if (r?.certEnd && !(r.certEnd.kind === 'missing' && r.certEnd.again)) throw new Error('not_redoable');
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));
     if (!r || !r.redo || !(r.status === 'attention' || r.status === 'stopped')) throw new Error('not_redoable');
     if (r.amend) return this.markRestarted(r, this.amendAgain(r.amend));
@@ -1359,8 +1376,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       return r;
     }
     if (!['preparing', 'turn', 'waiting'].includes(r.status)) {
-      if (r.status === 'issuing') throw new Error('already_issuing');
-      return r;
+      if (r.status === 'issuing' && !r.stopsNow) throw new Error('already_issuing');
+      if (r.status !== 'issuing') return r;
     }
     if (this.starting.has(id)) {
       this.stopEarly.add(id);
@@ -1385,6 +1402,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.to(r, 'preparing');
     r.confirmed = false;
     r.approvedPending = false;
+    r.stopsNow = undefined;
+    r.fetching = undefined;
     for (const p of ['gate', 'sign', 'verify', 'mail'] as const) this.step(r, p, 'todo');
   }
 
@@ -1428,7 +1447,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const app = d ? (SIMPLE_APP_LABEL[d.provider] ?? '인증 앱') : '인증 앱';
     r.handoff = { ...r.handoff!, code: SIMPLE_SENT };
     r.simpleAuth = { provider: d?.provider ?? '', deadline: this.clock() + SIMPLE_AUTH_MS };
-    r.turn = { text: `${app}에서 승인해 주세요`, note: '5분 안에 승인하면 바로 이어서 발급해요.' };
+    r.turn = { text: `${app}에서 승인해 주세요`, note: '5분 안에 승인하고 [승인했어요]를 눌러 주세요.' };
     this.emit('update', r);
     return r;
   }
@@ -1513,7 +1532,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
       if (e.state === 'now' && e.phase === 'verify' && r.status === 'turn' && r.handoff) this.checkIssued(r);
       const n = e.phase === 'sign' && e.state === 'now' ? (r.cert ? undefined : (signFor(r.auth)?.now ?? SIGN_NOW_DEFAULT)) : e.phase === 'login' && e.state === 'now' ? LOGIN_NOW : e.code ? NOTE[e.code] : undefined;
-      this.step(r, e.phase, e.state === 'attention' ? 'attention' : e.state, n);
+      if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? CERT_FETCH_NOW : undefined);
+      else this.step(r, e.phase, e.state === 'attention' ? 'attention' : e.state, n);
+      if (r.cert && (e.phase === 'verify' || e.phase === 'mail') && e.state === 'now') {
+        r.stopsNow = true;
+        r.fetching = e.phase === 'mail';
+      }
       if (e.phase === 'verify' && Number.isSafeInteger(e.attempt) && e.attempt! > 0) {
         r.verifyAttempt = e.attempt;
         if (!r.cert && r.steps[i6()]?.state === 'now') r.steps[i6()]!.note = verifyNow(e.attempt);
@@ -1660,27 +1684,33 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     void this.host.control('run.end', { runId: r.id }).catch(() => {});
     const past = maybeIssued(r);
+    const looked = r.stopsNow === true;
+    r.stopsNow = undefined;
+    r.fetching = undefined;
     const lastTurn = r.turn;
     r.turn = null;
     r.handoff = null;
     r.approvedPending = false;
-    if (typeof e.portalNotice === 'string' && e.portalNotice.trim()) r.notices = [...(r.notices ?? []), portalNoticeText(e.portalNotice)];
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
+    r.certEnd = r.cert && !e.documentId ? this.certEndOf(r.cert.portal, e.status, code, looked) : undefined;
+    if (r.certEnd?.kind !== 'refused' && typeof e.portalNotice === 'string' && e.portalNotice.trim()) r.notices = [...(r.notices ?? []), portalNoticeText(e.portalNotice)];
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
     if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
-    if ((e.status === 'success' || e.status === 'completed_with_issues') && (e.approvalNo || r.cert)) {
+    if (r.certEnd) {
+      this.certEnded(r, code);
+    } else if ((e.status === 'success' || e.status === 'completed_with_issues') && (e.approvalNo || r.cert)) {
       const doc = issuedDoc(r);
       this.to(r, 'done');
       r.steps = r.steps.map((s) => (s.state === 'now' ? { ...s, state: 'done', note: undefined } : s));
-      const noFile = r.cert ? !e.documentId : e.code === 'save_pdf.failed';
+      const noFile = !r.cert && e.code === 'save_pdf.failed';
       r.result = { approvalNo: e.approvalNo ?? '', mailTo: r.email.value, docId: doc.id, doneAt: doneAtOf(r), mailConfirmed: e.mailConfirmed === true, noFile };
       if (e.code === 'portal.blocked_after_commit') r.warnings = [...r.warnings, NOTE['portal.blocked_after_commit']!];
       if (noFile) r.warnings = [...r.warnings, note('save_pdf.failed', r)];
       this.emit('doc', doc);
     } else if (e.status === 'stopped' || e.status === 'expired') {
       this.to(r, 'stopped');
-      r.stoppedNote = note(code, r);
+      r.stoppedNote = note(r.cert && looked ? 'run.stopped_after_apply' : code, r);
       if (TIMED_OUT.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
       if (r.rehearsal && code === 'rehearsal.handoff') {
         const at = r.steps.findLast((s) => s.state === 'attention' || s.state === 'now');
@@ -1694,7 +1724,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
-      r.redo = !r.inDoubt && !past && !settled;
+      r.redo = !r.inDoubt && (!past || r.cert?.portal === 'hometax') && !settled;
       if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
@@ -1714,6 +1744,26 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.autoRetryAfter(r, code);
   }
 
+  /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */
+  private certEndOf(portal: CertPortal, status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
+    const reason = CERT_REFUSED[code ?? ''];
+    if (reason) return { kind: 'refused', reason };
+    if (status === 'stopped' || status === 'expired') return undefined;
+    const issued = status === 'success' || status === 'completed_with_issues';
+    const listed = portal === 'hometax';
+    return issued || (listed && (looked || status === 'in_doubt' || CERT_LOOKED.has(code ?? ''))) ? { kind: 'missing', again: listed } : undefined;
+  }
+
+  private certEnded(r: RunView, code: string | undefined): void {
+    this.to(r, 'attention');
+    r.redo = false;
+    r.endCode = code;
+    const end = r.certEnd!;
+    r.stoppedNote = end.kind === 'missing' ? CERT_MISSING_NOTE : end.reason === CERT_NO_REASON ? CERT_REFUSED_NOTE : `${CERT_REFUSED_NOTE} ${end.reason}`;
+    const at = r.steps.findLastIndex((s) => s.state === 'done' || s.state === 'now');
+    if (at >= 0) r.steps[at] = { ...r.steps[at]!, state: 'attention', note: undefined };
+  }
+
   private settled(r: RunView, e: Extract<EngineEvent, { type: 'settled' }>): void {
     if (!r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
     r.inDoubt = false;
@@ -1723,6 +1773,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.to(r, 'stopped');
       r.stoppedNote = '발급되지 않았어요.';
       r.redo = true;
+      return void this.emit('update', r);
+    }
+    if (r.cert) {
+      r.certEnd = { kind: 'missing', again: r.cert.portal === 'hometax' };
+      this.certEnded(r, undefined);
       return void this.emit('update', r);
     }
     this.to(r, 'done');

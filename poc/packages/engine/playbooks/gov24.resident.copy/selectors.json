@@ -117,6 +117,11 @@
     {
      "kind": "css",
      "value": "#I_404E8A61_0"
+    },
+    {
+     "kind": "role",
+     "role": "radio",
+     "name": "전체 발급"
     }
    ],
    "role": "radio",
@@ -136,6 +141,11 @@
     {
      "kind": "css",
      "value": "#I_90424F3E_0"
+    },
+    {
+     "kind": "role",
+     "role": "radio",
+     "name": "온라인발급(본인출력)"
     }
    ],
    "role": "radio",

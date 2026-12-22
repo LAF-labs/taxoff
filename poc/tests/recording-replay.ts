@@ -26,6 +26,19 @@ function committedOf(rec: Recording, f: PackageFiles): boolean {
 }
 
 /**
+ * 지금 패키지가 가야 할 끝. 고친 문제를 담은 녹화는 녹화 때의 끝이 틀린 끝이므로 옆에 <녹화 이름>.expect.json({"status","code"})을 둔다.
+ */
+function expectedEnd(file: string, rec: Recording): { status: string; code: string | null } | null {
+  const side = file.replace(/\.jsonl$/, '.expect.json');
+  if (fs.existsSync(side)) {
+    const e = JSON.parse(fs.readFileSync(side, 'utf8')) as { status: string; code: string | null };
+    return { status: e.status, code: e.code };
+  }
+  const end = rec.events.find((e) => e.k === 'end');
+  return end ? { status: end.status, code: end.code } : null;
+}
+
+/**
  * recordings 폴더의 녹화(hometax/<패키지 id>/*.jsonl)를 packagesDir의 패키지로 재생한다. only가 있으면 그 패키지 녹화만.
  * 재생은 로그인 뒤(s10)부터다. 개인 값이 남았거나, 녹화에 없는 동작·창·요청이 있거나, 녹화의 단추를 다 누르지 않았거나, 끝이 다르면 ok가 아니다.
  */
@@ -49,7 +62,7 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
       const problems = recordingPrivacyFindings(text).map((p) => `개인 값 ${p}`);
       const pkg = fs.existsSync(path.join(o.packagesDir, flow, 'manifest.json')) ? readPackage(o.packagesDir, flow) : null;
       const start = rec.events.find((e) => e.k === 'step' && e.name === 'step.started' && e.stepId === LOGIN_END_STEP);
-      const end = rec.events.find((e) => e.k === 'end');
+      const end = expectedEnd(file, rec);
       if (!pkg) problems.push(`패키지 없음 ${flow}`);
       if (!start || !('t' in start)) problems.push(`로그인 뒤 첫 스텝(${LOGIN_END_STEP})이 녹화에 없다`);
       if (!end) problems.push('끝나지 않은 녹화');

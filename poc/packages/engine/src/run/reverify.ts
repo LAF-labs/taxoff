@@ -32,7 +32,7 @@ export type ReverifyCounts = { checked: number; committed: number; unknown: numb
 export type ReverifyResult = ({ ok: true } & ReverifyCounts) | ({ ok: false; code: string } & ReverifyCounts);
 
 /** 실행이 끝난 뒤 in_doubt 행을 정리한 결과. settle은 원장에 적고 저널·실행 알림까지 남긴 뒤 true, 이미 정리된 행이면 false다. */
-export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' };
+export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' | 'verify' };
 export type Settle = (row: LedgerRow, s: Settlement) => boolean;
 
 interface ReverifyInput {

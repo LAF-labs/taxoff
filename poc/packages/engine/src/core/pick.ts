@@ -65,7 +65,7 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
     rows = await readRows();
     if (rows.length > 0) break;
     if (env.stopRequested?.()) return { ok: false, code: 'run.stopped' };
-    if (env.clock.now() >= deadline) return { ok: false, code: 'step.timeout' };
+    if (env.clock.now() >= deadline) return button ? none('step.timeout') : { ok: false, code: 'step.timeout' };
     await env.clock.sleep(Math.min(env.pollMs, Math.max(0, deadline - env.clock.now())));
   }
   const v = o.by && isRef(o.by) ? readRef(env.scope, o.by) : undefined;

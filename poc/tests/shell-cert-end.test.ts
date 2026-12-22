@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { describe, it } from 'node:test';
+import type { CertCode } from '@sax/chat-core';
+import { eventOf } from '../apps/desktop/src/phone-issue.ts';
+import type { RunView } from '../apps/desktop/src/shell-model.ts';
+import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
+import { FakeEl, shownText, type FakeNode } from './fake-dom.ts';
+
+const V = await import('../apps/desktop/static/shell/shell-views.js');
+
+class FakeHost extends EventEmitter {
+  readonly calls: string[] = [];
+  async control(): Promise<unknown> {
+    return {};
+  }
+  async rpc(method: string): Promise<unknown> {
+    this.calls.push(method);
+    return method === 'run.stop' ? { stopped: true } : {};
+  }
+}
+
+const act = new Proxy({ stepsOpen: null, supplier: () => '가나다컴퍼니' } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) });
+const buttons = (n: FakeNode): string[] => (n instanceof FakeEl ? [...(n.tagName === 'button' ? [n.textContent] : []), ...n.children.flatMap(buttons)] : []);
+const card = (r: RunView) => {
+  const el = V.taskCard(structuredClone(r), act) as FakeNode;
+  return { text: shownText(el), buttons: buttons(el) };
+};
+const LINE = '사용 용도 대출, 제출처 금융기관';
+
+async function started(code: CertCode = 'H-09') {
+  const host = new FakeHost();
+  const docs: unknown[] = [];
+  const runs = new ShellRuns(host as never, { counterparties: () => [], auth: () => '공동인증서' } as never);
+  runs.on('doc', (d) => docs.push(d));
+  const id = runs.createCertDraft(code, { purpose: '대출', submitTo: '금융기관' }).id;
+  await runs.prepare(id);
+  const phase = (p: string, state = 'now') => host.emit('run', { runId: id, type: 'phase', phase: p, state });
+  const end = (e: Record<string, unknown>) => {
+    host.emit('run', { runId: id, type: 'end', ...e });
+    return runs.get(id)!;
+  };
+  const signing = () => {
+    for (const p of ['login', 'form', 'input', 'readback', 'gate']) phase(p, 'done');
+    runs.get(id)!.status = 'waiting';
+    phase('sign');
+  };
+  const issuing = () => {
+    signing();
+    phase('sign', 'done');
+    phase('verify');
+  };
+  return { host, runs, id, docs, phase, end, signing, issuing, run: () => runs.get(id)! };
+}
+
+describe('증명서 실행의 끝(ADR-104)', () => {
+  it('확인 중과 받는 중 카드에 [중지]가 있고, 누르면 바로 멈춘다', async () => {
+    const t = await started();
+    t.signing();
+    await assert.rejects(t.runs.stop(t.id), /already_issuing/, '신청하기를 누르는 동안은 멈추지 않는다');
+    t.phase('sign', 'done');
+    t.phase('verify');
+    assert.deepEqual(card(t.run()).text.slice(0, 5), ['표준재무제표증명', '확인 중', LINE, '발급 목록 확인 중, 1~2분 걸려요', '5/5']);
+    assert.deepEqual(card(t.run()).buttons, ['중지']);
+    t.phase('verify', 'done');
+    t.phase('mail');
+    const c = card(t.run());
+    assert.ok(c.text.includes('받는 중') && c.text.includes('홈택스에서 증명서 받는 중'), c.text.join('|'));
+    assert.deepEqual(c.buttons, ['중지']);
+    await t.runs.stop(t.id);
+    assert.ok(t.host.calls.includes('run.stop'));
+    t.phase('mail', 'done');
+    const r = t.end({ status: 'stopped', code: 'run.stopped_after_apply', approvalNo: '1-2026-1' });
+    assert.deepEqual([r.status, r.stoppedNote, r.certEnd, r.stopsNow, r.fetching], ['stopped', '멈췄어요. 증명서는 받지 않았어요.', undefined, undefined, undefined]);
+    assert.deepEqual(t.docs, []);
+  });
+
+  it('앞서 낸 신청을 찾아 기다리거나 받다가 멈춰도 같은 글이다', async () => {
+    const t = await started();
+    t.phase('form');
+    t.phase('verify');
+    assert.equal(t.run().status, 'preparing');
+    assert.ok(card(t.run()).text.includes('확인 중'));
+    assert.deepEqual(card(t.run()).buttons, ['중지']);
+    assert.equal(t.end({ status: 'stopped', code: 'run.stopped' }).stoppedNote, '멈췄어요. 증명서는 받지 않았어요.');
+  });
+
+  it('PDF를 받아야 발급 완료다. 거절은 이유를, 못 받은 것은 [다시 발급]을 보인다', async () => {
+    const refused = (reason: string) => ['홈택스에서 발급할 수 없대요.', reason];
+    const cases: Array<[Record<string, unknown>, string[], string[]]> = [
+      [{ status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, refused('이유는 홈택스가 알려 주지 않았어요.'), []],
+      [{ status: 'failed', code: 'cert.not_issued', approvalNo: '1', portalNotice: '다른 안내' }, refused('이유는 홈택스가 알려 주지 않았어요.'), []],
+      [{ status: 'failed', code: 'portal.personal_login_required', portalNotice: '개인사업자는 이용 불가' }, refused('개인사업자는 대표자 개인 인증서로 받아야 해요.'), []],
+      ...['cert.result_page_moved', 'save_pdf.failed', 'cert.not_ready', 'post_commit.error'].map((code): [Record<string, unknown>, string[], string[]] => [{ status: 'completed_with_issues', code, approvalNo: '1' }, ['증명서를 받지 못했어요.'], ['다시 발급']]),
+      ...['cert.not_ready', 'cert.earlier_unconfirmed', 'cert.not_applied'].map((code): [Record<string, unknown>, string[], string[]] => [{ status: 'failed', code }, ['증명서를 받지 못했어요.'], ['다시 발급']]),
+      [{ status: 'in_doubt', code: 'verify.unknown' }, ['증명서를 받지 못했어요.'], ['다시 발급']],
+    ];
+    for (const [e, text, btns] of cases) {
+      const t = await started();
+      t.issuing();
+      const r = t.end(e);
+      const c = card(r);
+      assert.deepEqual([c.text, c.buttons], [['표준재무제표증명', LINE, ...text, ...btns], btns], JSON.stringify(e));
+      assert.equal(r.result, null);
+      assert.deepEqual(t.docs, [], '문서함에 넣지 않는다');
+      assert.equal(eventOf(r, 'r', 'c', 0).code, 'not_issued');
+      if (btns.length) assert.equal(t.runs.redraft(t.id).cert!.code, 'H-09');
+      else assert.throws(() => t.runs.redraft(t.id), /not_redoable/);
+    }
+    const t = await started();
+    t.issuing();
+    const r = t.end({ status: 'success', approvalNo: '1', documentId: 'doc-1' });
+    assert.deepEqual([r.status, r.result!.noFile, r.certEnd, t.docs.length], ['done', false, undefined, 1]);
+    assert.ok(card(r).text.includes('표준재무제표증명 발급 완료'));
+  });
+
+  it('신청 전에 멈춘 실행은 여느 실행처럼 [다시 준비]로 끝난다', async () => {
+    const t = await started();
+    t.phase('form');
+    const r = t.end({ status: 'failed', code: 'step.selector_miss' });
+    assert.deepEqual([r.certEnd, r.redo], [undefined, true]);
+    assert.deepEqual(card(r).buttons, ['다시 준비']);
+  });
+
+  it('홈택스가 신청을 받지 않아 엔진이 양식부터 다시 채우면 새 승인 카드를 띄운다(발급 중에 갇히지 않는다)', async () => {
+    const t = await started();
+    const gate = () => t.host.emit('gate', { runId: t.id, reqId: 'q', gateStepId: 's20', docType: 'cert', fields: [], exp: Date.now() + 60_000 });
+    t.issuing();
+    t.phase('verify', 'done');
+    t.phase('form');
+    assert.deepEqual([t.run().status, t.run().stopsNow, t.run().steps[6]!.state], ['preparing', undefined, 'todo']);
+    gate();
+    assert.equal(t.run().status, 'waiting');
+  });
+
+  it('엔진이 확인 중에 꺼지면 받지 못함으로 끝난다', async () => {
+    const t = await started();
+    t.issuing();
+    t.host.emit('exit', 'engine');
+    assert.deepEqual(t.run().certEnd, { kind: 'missing', again: true });
+  });
+
+  it('신청 목록을 먼저 읽지 않는 정부24는 받지 못해도 [다시 발급]이 없고, 결과를 모르면 확인 필요로 남는다', async () => {
+    const a = await started('G-02');
+    a.issuing();
+    const r = a.end({ status: 'completed_with_issues', code: 'save_pdf.failed', approvalNo: '1' });
+    assert.deepEqual(r.certEnd, { kind: 'missing', again: false });
+    assert.deepEqual(card(r).buttons, []);
+    const b = await started('G-02');
+    b.issuing();
+    assert.deepEqual([b.end({ status: 'in_doubt', code: 'verify.unknown' }).inDoubt, b.run().certEnd], [true, undefined]);
+  });
+});

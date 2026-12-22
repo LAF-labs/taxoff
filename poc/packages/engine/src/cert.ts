@@ -13,6 +13,8 @@ export interface CertStartParams {
   playbookId: string;
   inputs?: Record<string, unknown>;
   rehearsal?: boolean;
+  /** 앞서 낸 신청만 찾아 받는다. 목록에 없으면 새로 신청하지 않고 cert.not_applied로 끝난다. */
+  checkOnly?: boolean;
 }
 
 /** 빠진 필수 칸은 H-01과 같은 input.missing(데스크톱 문구 있음). 선언 밖 값·키는 데스크톱이 카드 선택지만 보내면 생기지 않는 오류다. */

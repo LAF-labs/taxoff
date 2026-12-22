@@ -154,6 +154,7 @@ export type Reply =
 
 /** 정부24에서 발급하는 서류(앱이 정부24 안내로 잇는다). 홈택스 증명서는 cert-docs.ts다. */
 export const G24_DOCS = [
+  { doc: '주민등록표 초본', match: /초본/ },
   { doc: '지방세 납세증명서', match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/ },
   { doc: '지방세 세목별 과세증명서', match: /세목별/ },
   { doc: '건강보험 자격득실확인서', match: /자격\s*득실/ },
@@ -397,6 +398,8 @@ export interface RunViewBase {
   confirmed: boolean;
   result: { approvalNo: string; mailTo: string; docId: string; doneAt: string; mailConfirmed: boolean; noFile?: boolean } | null;
   stoppedNote?: string;
+  /** PDF 없이 끝난 증명서(ADR-104). refused: 홈택스가 발급하지 않았다. reason은 카드에만 쓴다. missing: 받지 못했다. again이면 다시 해도 두 번 신청하지 않는다. */
+  certEnd?: { kind: 'refused'; reason: string } | { kind: 'missing'; again: boolean };
   warnings: string[];
   action?: string;
   /** 사장님이 알아야 할 문제(주의 면). 진행 알림은 여기에 넣지 않고 info에 넣는다. */
@@ -419,6 +422,10 @@ export interface RunViewBase {
   inDoubt?: boolean;
   check?: IssueCheckState;
   verifyAttempt?: number;
+  /** 신청을 보낸 뒤지만 [중지]하면 바로 멈춘다(증명서를 확인하거나 받는 중). */
+  stopsNow?: boolean;
+  /** 증명서 PDF를 받는 중 */
+  fetching?: boolean;
   /** 지금 단계(steps의 now)가 시작된 시각(ms) */
   stepAt?: number;
   regate?: { reason: 'paused' | 'date_changed' | 'value_changed'; note: string };
