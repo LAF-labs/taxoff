@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
+import { CHAT_CALL_UNTIL_MS } from '@sax/chat-core';
+import { CHAT_WAIT_MS } from '@sax/net';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { BundleCatalog, CHAT_AGENT, CHAT_AGENT_TOOLS, CHAT_DIGEST, CHAT_PHONE, CHAT_PHONE_TOOLS, CHAT_REPLY, OpenAIDecisionsAdapter, canonicalJson, readReleasedToolsets, toolsetDigest, type Egress } from '../packages/model/src/index.ts';
 import { FORBIDDEN_COLUMN, LIMITS_MIGRATIONS_DIR, Logger, createServer, listen, looksSensitive, migrate, openSqlite, schemaColumns, sha256hex, sqlLimits, type Sql } from '../services/shared/src/index.ts';
@@ -852,6 +854,53 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
     assert.equal('parallel_tool_calls' in sent[0]!, false, '도구가 있으면 parallel_tool_calls 없음');
     assert.equal((sent[0]!.provider as { require_parameters: boolean }).require_parameters, true, 'require_parameters는 그대로');
     assert.equal(sent[1]!.parallel_tool_calls, false, '도구가 없으면 지금처럼 false');
+  });
+
+  it('대화 답은 조각으로 받는다: 모델이 일하는 동안은 끊지 않고, 살아 있다는 주석만 오면 끊는다. 이미 받아들여진 호출은 다시 부르지 않게 fatal이다', async () => {
+    type Step = [waitMs: number, text: string];
+    let steps: Step[] = [];
+    let asked: Record<string, unknown> = {};
+    const upstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c)).on('end', async () => {
+        asked = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }).flushHeaders();
+        for (const [ms, text] of steps) {
+          await new Promise((r) => setTimeout(r, ms));
+          for (const b of Buffer.from(text)) res.write(Buffer.from([b]));
+        }
+        res.end();
+      });
+    });
+    const events: string[] = [];
+    const p = new OpenRouterProvider({ apiKey: 'k', routing: parseOpenRouterRouting(ROUTING_ENV), baseUrl: await listen(upstream), onEvent: (e) => events.push(e) });
+    const ev = (o: object) => `event: x\r\ndata: ${JSON.stringify(o)}\r\n\r\n`;
+    const thinking = ev({ type: 'response.reasoning_text.delta', delta: '생각' });
+    const whole = { type: 'response.completed', response: { model: 'm', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '만들었어요' }] }], usage: { input_tokens: 5, output_tokens: 7, cost: 0.002 } } };
+    const run = (s: Step[]) => ((steps = s), p.respond({ ...SPEC, silentMs: 400 }));
+    try {
+      const long = await run([...Array.from({ length: 6 }, (): Step => [150, thinking]), [150, ev(whole) + 'data: [DONE]\n\n']]);
+      assert.deepEqual([asked.stream, long.status, long.output, long.usage.costUsd], [true, 'completed', whole.response.output, 0.002]);
+      assert.equal((await run([[0, ev({ type: 'response.incomplete', response: { ...whole.response, status: 'incomplete' } })]])).status, 'incomplete');
+      const fails = async (s: Step[], retryable: boolean) => assert.rejects(run(s), (e: ProviderError) => e instanceof ProviderError && e.retryable === retryable);
+      const failed = ev({ type: 'response.failed', response: { status: 'failed', output: [], error: { code: 'server_error' } } });
+      assert.equal(events.includes('upstream_silent'), false);
+      await fails(Array.from({ length: 8 }, (): Step => [150, ': OPENROUTER PROCESSING\n\n']), false);
+      assert.equal(events.includes('upstream_silent'), true);
+      await fails([[0, failed]], true);
+      await fails([[0, thinking + failed]], false);
+      await fails([[0, thinking]], false);
+      await p.respond(SPEC).catch(() => undefined);
+      assert.equal('stream' in asked, false, '대화가 아닌 호출은 그대로 한 번에 받는다');
+    } finally {
+      upstream.closeAllConnections();
+      upstream.close();
+    }
+  });
+
+  it('대화가 기다리는 시간: 앱은 게이트웨이보다 늦게 떠나고, 한 턴은 1분을 넘지 않는다', () => {
+    assert.ok(GATEWAY.chatSilentMs < GATEWAY.chatRespondMs && GATEWAY.chatRespondMs < CHAT_WAIT_MS);
+    assert.ok(CHAT_CALL_UNTIL_MS + GATEWAY.chatRespondMs <= 60_000);
   });
 
   it('L1 판정은 OpenAI 직결, 응답은 OpenRouter(openai+openrouter): 키·라우팅 중 하나라도 없으면 기동 거부', async () => {

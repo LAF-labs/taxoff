@@ -44,7 +44,7 @@ export interface ChatResponder {
   respond(text: string): Promise<{ reply: ChatReply } | { error: ChatErrorCode }>;
 }
 
-export function engineChatResponder(rpc: (m: string, p: Record<string, unknown>) => Promise<unknown>, timeoutMs = 12_000): ChatResponder {
+export function engineChatResponder(rpc: (m: string, p: Record<string, unknown>) => Promise<unknown>, timeoutMs = 32_000): ChatResponder {
   return {
     async respond(text) {
       let timer: ReturnType<typeof setTimeout> | undefined;
