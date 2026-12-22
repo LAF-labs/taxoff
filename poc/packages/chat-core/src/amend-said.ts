@@ -67,3 +67,98 @@ export function amendAmountSaid(lines: readonly string[], token: string | null):
   const settled = lines.slice(Math.max(0, at - EARLIER)).every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
   return { ...(settled ? read(lines[at]!, token) : UNCLEAR), now: at === lines.length - 1 };
 }
+
+/**
+ * 사장님 말에서 이 금액이 새로 끊을 금액 전부인가(order), 이미 있는 금액을 바꾸라는 말인가(change),
+ * 끊으라는 말이지만 그 안의 깎거나 더할 만큼인가(part). diff는 change가 "…으로 고쳐 줘"가 아니라 줄이고 늘릴 만큼이라는 뜻이다.
+ */
+export interface AmountRole {
+  role: 'order' | 'change' | 'part';
+  diff: boolean;
+  /** 읽은 금액. 모델이 넘긴 금액이 없으면 그 말의 하나뿐인 금액이다. */
+  token: string | null;
+}
+
+const ORDER = /끊어(?! ?준|졌)|끊자|끊을|발급(?! ?(?:한|했|된|됐))|발행(?! ?(?:한|했|된|됐))|만들어(?!진|졌)|청구해|보내 ?(?:줘|주)|써 ?(?:줘|주)|처럼|똑같이|새로|한 ?장|계산서 ?(?:하나 ?|좀 ?)?(?:해|부탁)/gu;
+const AGAIN = /(?:수정|정정|재|다시) ?$/u;
+const CHANGE = /깎|줄[여이일었]|낮[춰추]|내려(?! ?받)|내리|빼(?! ?먹)|뺀|뺐|뺄|할인(?! ?없)|에누리|디씨|차감|감액|더해|더하|올[려리]|늘[려리]|인상|추가[해하]|환불|반품/u;
+const RECEIVE = /(?:더|덜) ?받/u;
+const RECEIVED = /(?:더|덜) ?받(?:은|을|았|기로)/u;
+const OTHER_FIELD = /품목|비고|메일|작성일|날짜|수량/u;
+const LESS_BEFORE = /(?:할인|에누리|디씨|dc|마이너스)(?:액|은|을)? ?$|-$/iu;
+const TO = /^원? ?(?:으로|로)(?= |$|[가-힣])/u;
+const FIX = /^원? ?(?:으로|로) ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경|줄여|낮춰|내려|올려|깎아|인상)/u;
+const NEAR = 25;
+
+/** 끊으라는 말마다 잘라 금액이 어느 말에 딸렸는지 본다("A상사 10만원 끊어주고 B상사 5만원 깎아줘"). */
+function clauses(line: string): Array<{ text: string; order: boolean }> {
+  const out: Array<{ text: string; order: boolean }> = [];
+  let from = 0;
+  for (const m of line.matchAll(ORDER)) {
+    if (AGAIN.test(line.slice(Math.max(0, m.index - 4), m.index))) continue;
+    const to = m.index + m[0].length;
+    out.push({ text: line.slice(from, to), order: true });
+    from = to;
+  }
+  out.push({ text: line.slice(from), order: false });
+  return out;
+}
+
+function roleIn(line: string, token: string): AmountRole {
+  const { text, order } = clauses(line).find((c) => c.text.includes(token))!;
+  const said = [...text.matchAll(/\[AMT_\d+\]/g)].map((m, i, all) => {
+    const end = m.index + m[0].length;
+    return { token: m[0], before: text.slice(i ? all[i - 1]!.index + all[i - 1]![0].length : 0, m.index), after: text.slice(end, Math.min(all[i + 1]?.index ?? text.length, end + NEAR)) };
+  });
+  const isDiff = (m: (typeof said)[number]): boolean => {
+    if (TO.test(m.after)) return false;
+    if (LESS_BEFORE.test(m.before)) return true;
+    const at = CHANGE.exec(m.after) ?? (order && RECEIVED.test(m.after) ? null : RECEIVE.exec(m.after));
+    return at !== null && !OTHER_FIELD.test(m.after.slice(0, at.index));
+  };
+  const diff = said.some(isDiff);
+  const own = said.find((m) => m.token === token)!;
+  if (order) return { role: diff && !TO.test(own.after) ? 'part' : 'order', diff, token };
+  return { role: diff || said.some((m) => FIX.test(m.after)) ? 'change' : 'order', diff: diff && !TO.test(own.after), token };
+}
+
+const spokenLine = (line: string): string => plain(line).replace(/(?:부가세|세금|vat)[는를은]? ?(?:포함|별도|빼고)(?:해서|한|된)?(?=(?:으로|로)?(?: |$))/giu, ' ').replace(/ +/g, ' ').trim();
+
+/**
+ * lines는 사장님이 한 말들(가린 글, 끝이 지금 한 말), tokens는 모델이 넘긴 금액들이다. 새 계산서나 아직 안 끊은 카드에 금액을 넣기 전에 본다.
+ * 지금 말이 거래처나 날짜만 고른 답이면 그 앞의 말을 본다.
+ */
+export function amountRole(lines: readonly string[], tokens: ReadonlyArray<string | null>): AmountRole {
+  const said = lines.map(spokenLine);
+  const given = tokens.filter((t): t is string => t !== null && said.some((line) => line.includes(t)));
+  const at = said.findLastIndex((_, i) => !isNeutral(lines[i]!));
+  const only = at < 0 ? [] : [...new Set(said[at]!.match(/\[AMT_\d+\]/g) ?? [])];
+  const read = given.length
+    ? given.map((t) => ({ i: said.findLastIndex((line) => line.includes(t)), t }))
+    : only.map((t) => ({ i: at, t }));
+  const roles = read.map(({ i, t }) => {
+    const r = roleIn(said[i]!, t);
+    return r.role === 'change' && i < at && asksOrder(lines[at]!) ? { ...r, role: 'part' as const } : r;
+  });
+  const hit = roles.find((r) => r.role === 'change') ?? roles.find((r) => r.role === 'part');
+  if (!hit) return { role: 'order', diff: false, token: null };
+  return given.length || only.length === 1 ? hit : { ...hit, token: null };
+}
+
+/**
+ * 새 계산서를 만들라는 도구 앞에서 할 일. draft는 그대로, ask는 금액을 되묻기, amend는 이미 끊은 계산서를 고치는 카드다.
+ * drafting은 고칠 새 계산서 카드가 열려 있거나 그 빈 칸을 앱이 막 물은 때다. 그때 "290만원으로 고쳐 줘"는 새 계산서의 금액이다.
+ */
+export function newInvoiceFor(role: AmountRole, drafting: boolean): 'draft' | 'ask' | 'amend' {
+  if (role.role === 'order' || (drafting && !role.diff)) return 'draft';
+  return drafting || role.role === 'part' ? 'ask' : 'amend';
+}
+
+/** 앱이 새 계산서의 빈 칸을 물었고 최근에 끊어 달라고 한 말이 있는가 */
+export const fillingOrder = (lines: readonly string[], asked: string | null): boolean => asked !== null && asked !== 'counterparty' && lines.slice(-4, -1).some(asksOrder);
+
+/** 새로 끊어 달라는 말인가. "수정 발급", "다시 끊어"는 아니다. */
+export const asksOrder = (line: string): boolean => clauses(spokenLine(line)).some((c) => c.order);
+
+/** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
+export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)/u.test(line) && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
