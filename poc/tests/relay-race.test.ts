@@ -78,7 +78,9 @@ describe('relay 경쟁: expose 중 originLeft', () => {
     assert.deepEqual(attachedTo(), ['RUN'], '거부된 팝업의 attachedToTarget이 엔진에 가지 않는다');
     assert.ok(!conn.sent.some((m) => m.method === 'Target.attachToTarget' && m.params.targetId === 'POP'), '부착 시도 자체가 없다');
     assert.equal(relay.targets.get('POP')!.exposed, false);
-    assert.ok(log.lines.some((l) => l.includes('vault.origin_left')));
+    const left = log.lines.find((l) => l.includes('vault.origin_left'))!;
+    assert.match(left, /"via":"started"/);
+    assert.match(left, /"scheme":"https","host":"evil\.example"/, '기록은 scheme과 host만');
   });
 
   it('attachEngine()의 Target.attachToTarget·getTargetInfo await 사이에 거부 → 새 세션을 분리하고 알리지 않는다', async () => {

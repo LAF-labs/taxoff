@@ -405,12 +405,12 @@ export class Relay {
     void this.revokeTarget(t, 'vault.popup_hidden');
   }
 
-  private async revokeTarget(t: TargetState, code: 'vault.popup_hidden' | 'vault.origin_left' | 'vault.hooked_tab_refused'): Promise<void> {
+  private async revokeTarget(t: TargetState, code: 'vault.popup_hidden' | 'vault.origin_left' | 'vault.hooked_tab_refused', why: Record<string, string | boolean> = {}): Promise<void> {
     const first = !t.revoked;
     t.revoked = true;
     t.pendingPopup = false;
     t.exposed = false;
-    if (first) this.log.event(code, { target: t.targetId.slice(0, 8) });
+    if (first) this.log.event(code, { target: t.targetId.slice(0, 8), ...why });
     const sid = t.engineSession;
     if (sid) await this.conn.send('Target.detachFromTarget', { sessionId: sid }).catch(() => {});
   }
@@ -468,7 +468,7 @@ export class Relay {
         t.navigatingTo = undefined;
         if (this.hookedOnHumanOnlyPortal(t, t.url)) return void this.revokeTarget(t, 'vault.hooked_tab_refused');
         if (t.pendingPopup) void this.confirmPopup(t, t.url);
-        else if ((t.exposed || t.exposing) && !urlAllowed(t.url, this.policy.allowedHosts)) void this.originLeft(t);
+        else if ((t.exposed || t.exposing) && !urlAllowed(t.url, this.policy.allowedHosts)) void this.originLeft(t, 'committed', t.url);
       }
       if (t.win && (frame.id === t.win.frameId || !frame.parentId)) this.endWindow(t, 'commit');
     } else if (msg.method === 'Page.frameStartedNavigating') {
@@ -478,7 +478,7 @@ export class Relay {
         t.navigatingTo = url;
         if (this.hookedOnHumanOnlyPortal(t, url)) void this.revokeTarget(t, 'vault.hooked_tab_refused');
         else if (offsite && t.pendingPopup) this.revokePopup(t);
-        else if (offsite && (t.exposed || t.exposing)) void this.originLeft(t);
+        else if (offsite && (t.exposed || t.exposing)) void this.originLeft(t, 'started', url);
       }
     } else if (msg.method === 'Page.navigatedWithinDocument') {
       if (this.isMainFrame(t, p.frameId)) t.url = String(p.url ?? '');
@@ -495,8 +495,9 @@ export class Relay {
     return !!t.engineHooked && humanOnlyPortal(url, this.policy.humanOnlyPages);
   }
 
-  private async originLeft(t: TargetState): Promise<void> {
-    await this.revokeTarget(t, 'vault.origin_left');
+  /** 노출 탭이 허용 밖 주소로 가면 놓는다. 어느 사건이 어디로 가서 놓았는지 남긴다(urlShape). */
+  private async originLeft(t: TargetState, via: 'started' | 'committed' | 'engine_committed', url: string): Promise<void> {
+    await this.revokeTarget(t, 'vault.origin_left', { via, ...urlShape(url) });
   }
 
   private enqueue(produce: () => Promise<CdpMessage | null>, method?: string): void {
@@ -579,7 +580,7 @@ export class Relay {
       case 'Page.frameNavigated': {
         const frame = p.frame as Json;
         if (!frame.parentId && !urlAllowed(String(frame.url ?? ''), this.policy.allowedHosts)) {
-          void this.originLeft(t);
+          void this.originLeft(t, 'engine_committed', String(frame.url ?? ''));
           return null;
         }
         return msg;
@@ -894,6 +895,21 @@ export class Relay {
   exposedPopups(): TargetState[] {
     return [...this.targets.values()].filter((t) => t.type === 'page' && t.exposed && !t.revoked && !!t.openerId);
   }
+}
+
+/** 기록용 주소 모양: scheme과 http(s) host만. about:은 경로(blank 등)와 #이 붙었는지만. 경로·질의·data: 본문은 남기지 않는다. */
+export function urlShape(url: string): Record<string, string | boolean> {
+  if (url === '') return { scheme: '' };
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { scheme: 'unparsed' };
+  }
+  const scheme = u.protocol.replace(/:$/, '').slice(0, 30);
+  if (scheme === 'http' || scheme === 'https') return { scheme, host: u.host.slice(0, 80) };
+  if (scheme === 'about') return { scheme, page: u.pathname.slice(0, 20), hash: u.hash !== '' };
+  return { scheme };
 }
 
 function sleep(ms: number): Promise<void> {

@@ -37,6 +37,7 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
+  tab_lost: 'source.unavailable',
   cancelled: 'source.cancelled',
 };
 
