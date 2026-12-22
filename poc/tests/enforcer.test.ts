@@ -160,6 +160,22 @@ describe('RunEnforcer', () => {
     assert.equal(guard.navigationWaitMs(), 0);
   });
 
+  it('부탁한 쪽이 그만두면 커밋 뒤에도 안정 대기와 네비게이션 자리 기다리기를 멈추고, 그 네비게이션은 세지 않는다', async () => {
+    const { e, guard } = make({ guard: guardOf({ patch: (r) => ({ ...r, limits: { ...r.limits, navigationsPerMin: 1 } }) }) });
+    await e.beforeAction('navigate');
+    assert.equal(code(e.markCommitted()), 'ok');
+    const stop = new AbortController();
+    const sleep = clock.sleep.bind(clock);
+    clock.sleep = (ms) => sleep(ms).then(() => void (clock.t >= 300 && stop.abort()));
+    assert.equal(code(await e.beforeAction('navigate', stop.signal)), 'run.stopped');
+    assert.ok(clock.t < 1_000, `${clock.t}`);
+    const t0 = clock.t;
+    assert.equal(code(await e.settled(stop.signal)), 'run.stopped');
+    assert.equal(clock.t, t0);
+    clock.t = 60_000;
+    assert.equal(guard.navigationWaitMs(), 0, '그만둔 네비게이션은 세지 않았다');
+  });
+
   it('[중지]: 커밋 전에는 run.stopped(자는 중에도), 커밋 뒤에는 보지 않는다', async () => {
     let stop = false;
     const { e } = make({ stop: () => stop });

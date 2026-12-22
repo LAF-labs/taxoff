@@ -99,11 +99,29 @@ const MONTH_BEFORE = /(?<![\p{L}\d.,])(?:0?[1-9]|1[0-2])\. ?$/u;
 const GLUED_MAX = 24;
 /** 금액과 함께 여섯 자리나 여덟 자리로 쓴 날짜("251205 300만원", "20261205 300만원") */
 const DAY_NUMBER = /(?<!\d)(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?= [\d일이삼사오육칠팔구십백천만억]|$|일(?:자|에| |$))/gu;
-const DAY_FIGURE = /^(?:20\d|2)\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+const DAY_FIGURE = /^(?:19|20)?\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+/** 계산서를 끊을 수 있는 해(2020년대)의 날짜. 그보다 이른 날짜는 생년월일일 수 있다 */
+const ISSUE_DAY = /^(?:202|2\d{5}$)/;
 /** 금액이라고 분명히 쓴 글(단위, 쉼표, 끝의 000) */
 const CLEAR_AMOUNT = /[십백천만억조원,]|000$/u;
-/** 같은 글을 다시 가릴 때 이미 토큰이 된 금액 */
-const MASKED_AMOUNT = /\[AMT_\d+\]/;
+const [WHO, MONEY, HIDDEN, UNREAD] = ['\uE000', '\uE001', '\uE002', '\uE003'];
+const JOSA = '(?:원|에게?|한테|께|으?로|[은는이가을를도만]|이?랑|하고|짜리)?';
+const DAY_LABEL = '(?<![가-힣])(?:작성일자?|발급일자?|발행일자?|거래일자?|날짜|일자|(?:세금)?계산서)[은는이가을를로]?:?';
+const DAY_BEFORE = new RegExp(`(?:^|^사용자:|[${WHO}${MONEY}]${JOSA}|${DAY_LABEL})$`, 'u');
+const DAY_AFTER = new RegExp(`^(?:일자?| 자|자)?(?:에|으?로|부터|까지|[은는]|거|꺼|분)?(?:$|[ ),.!?])(?![ /.,-]*[\\d${HIDDEN}${UNREAD}])`, 'u');
+/** "300만원에서 251205로", "300만원 말고 251205로"처럼 앞 금액을 대신하는 수는 금액이다 */
+const INSTEAD_BEFORE = new RegExp(`${MONEY}(?:에서| ?말고| ?아니고| ?아니라| ?대신)$`, 'u');
+const CHANGED_BEFORE = new RegExp(`${MONEY}[을를]?$`, 'u');
+const CHANGED_AFTER = /^으?로 ?(?:바꿔|바꾸|고쳐|고치|수정|변경|정정)/u;
+const MONEY_LABEL = /(?:금액|공급가액?|합계|총액?|총합|단가|세액|부가세|대금|잔금|가격|보증금|월세|요금|[가-힣](?:비|료|값))[은는이가을를도만]?:?$/u;
+/** 이 말이 이번 말이나 바로 앞 말에 있으면 맨숫자를 날짜로 두지 않는다 */
+const PRIVATE_LABEL = /주민|생년|생일|출생|계좌|통장|입금처|비밀|비번|패스워드|암호|(?<![a-z])(?:pin|pw)(?![a-z])|핀 ?번호|전화|휴대|핸드폰|연락처|팩스|인증|사업자|법인|여권|면허|번호|앞자리|뒷자리|끝자리/iu;
+/** 가리는 수에 붙은 다른 숫자 묶음("110 251205", "251205 1234")은 함께 가린다 */
+const DIGITS_BEFORE = /(?<![\d.,])(?:\d{2,}[ -]+)+$/u;
+const DIGITS_AFTER = /^(?:[ -]+\d{2,}(?![\d.,]|[^\d\s]))+/u;
+const GLUED_DAY = /(?<!\d)(?:19|20)?\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)(?:[-/,.]\d[\d*]*)*/gu;
+const OWNER_LINE = /^사용자: .*$/gmu;
+const TAX_ONLY = new RegExp(`(?:세액|부가세|vat)[은는이가]? ?${MONEY}+`, 'giu');
 const COUNT_LABEL = /(?:수량|개수|갯수|번호|규격|호수)[은는이가을를]? ?$/u;
 /** 바로 뒤에 붙여 쓴 금액의 첫 글자가 앞말에 속하지 않는 말끝("금액은삼백만원", "총백만원") */
 const CLEAR_END = /(?:[은는을를에로께님총]|한테|금액|합계|보증금|월세|단가|공급가|대금|잔금)$/u;
@@ -124,7 +142,7 @@ interface Word {
 }
 
 /** 금액으로 가린 구간을 앞뒤에 붙거나 한 칸 띄운 수까지 넓힌다. 한 금액으로 읽히면 한 구간으로 잇고, 두 금액이면 나눠 두고, 알 수 없으면 읽을 수 없는 한 구간으로 둔다 */
-export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
+export function wholeAmounts(t: string, spans: readonly Span[], isListed: (start: number, token?: string) => boolean = () => true): Span[] {
   const money = spans.filter((s) => s.kind === 'AMT');
   if (!money.length) return [...spans];
   const seeded = (a: number, b: number) => money.some((s) => s.start < b && s.end > a);
@@ -157,14 +175,52 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
     if (rest && valueOf(t.slice(s.start, s.end) + rest) !== null) s.end += rest.length + 1;
   }
   const joined = all.filter((s, i) => !all.slice(0, i).some((o) => s.start < o.end));
-  const said = (s: Word) => t.slice(s.start, s.end);
-  const lineOf = (s: Word) => ({ start: t.lastIndexOf('\n', s.start) + 1, end: `${t}\n`.indexOf('\n', s.end) });
-  const besideAmount = (s: Word) => {
-    const line = lineOf(s);
-    return MASKED_AMOUNT.test(t.slice(line.start, line.end)) || joined.some((o) => o !== s && o.start >= line.start && o.end <= line.end && CLEAR_AMOUNT.test(said(o)));
-  };
-  const named = joined.filter((s) => !DAY_FIGURE.test(said(s)) || !besideAmount(s));
-  return [...spans.filter((s) => s.kind !== 'AMT'), ...named];
+  return [...spans.filter((s) => s.kind !== 'AMT'), ...datesOut(t, spans.filter((s) => s.kind !== 'AMT'), joined, isListed)];
+}
+
+/**
+ * 분명한 금액과 한 줄에 있는 날짜 모양 수를 가른다. 앞에 아무 말이 없거나 장부 거래처, 금액, 날짜를 부르는 말이 오고, 이번 말과 바로 앞 말에 생년월일이나 계좌 같은 말이 없을 때만 날짜로 보고 그대로 둔다.
+ * "공급가 251205"처럼 금액을 부르는 말이 앞에 오거나, 다른 금액이 이 수의 세액이나 합계로 맞아떨어지면 금액이다. 나머지("생년월일 251205", "신한 110 251205")는 무슨 수인지 모르므로 금액으로 쓸 수 없는 토큰으로 가린다.
+ */
+function datesOut(t: string, others: readonly Span[], amounts: readonly Span[], isListed: (start: number, token?: string) => boolean): Span[] {
+  const said = (s: Span) => t.slice(s.start, s.end);
+  const days = amounts.filter((s) => DAY_FIGURE.test(said(s)));
+  if (!days.length) return [...amounts];
+  const chars = t.split('');
+  const put = (a: number, b: number, mark: string) => chars.fill(mark, a, b);
+  for (const m of t.matchAll(/\[([A-Z]+)_\d+\]/g)) put(m.index, m.index + m[0].length, m[1] === 'NAME' && isListed(m.index, m[0]) ? WHO : m[1] === 'AMT' ? MONEY : HIDDEN);
+  for (const s of others) put(s.start, s.end, s.kind === 'NAME' && isListed(s.start) ? WHO : HIDDEN);
+  for (const s of amounts) if (!DAY_FIGURE.test(said(s)) && CLEAR_AMOUNT.test(said(s))) put(s.start, s.end, readAmount(said(s)) === null ? UNREAD : MONEY);
+  const text = chars.join('');
+  const values = amounts.map((s) => (days.includes(s) ? null : readAmount(said(s))));
+  return amounts.flatMap((s): Span[] => {
+    if (!days.includes(s)) return [s];
+    const from = t.lastIndexOf('\n', s.start) + 1;
+    const line = text.slice(from, `${t}\n`.indexOf('\n', s.end)).replace(TAX_ONLY, ' ');
+    if (!line.includes(MONEY) && !line.includes(UNREAD)) return [s];
+    const before = text.slice(from, s.start).replace(/[ ,(]+$/, '');
+    const after = text.slice(s.end);
+    const n = Number(said(s));
+    if (values.some((v) => v !== null && (Math.abs(v - n / 10) <= 1 || Math.abs(v - n * 1.1) <= 1))) return [s];
+    if (MONEY_LABEL.test(before) || INSTEAD_BEFORE.test(before) || (CHANGED_BEFORE.test(before) && CHANGED_AFTER.test(after))) return [s];
+    const isDay = ISSUE_DAY.test(said(s)) && DAY_BEFORE.test(before) && DAY_AFTER.test(after) && !saidPrivate(t, from);
+    return isDay ? [] : [{ start: s.start - (DIGITS_BEFORE.exec(text.slice(from, s.start))?.[0].length ?? 0), end: s.end + (DIGITS_AFTER.exec(after)?.[0].length ?? 0), kind: 'ACCT' }];
+  });
+}
+
+/** 이 줄이나 사장님의 바로 앞 말에 생년월일이나 계좌 같은 말이 있는가 */
+function saidPrivate(t: string, from: number): boolean {
+  const before = [...t.slice(0, from).matchAll(OWNER_LINE)].at(-1)?.[0] ?? '';
+  return PRIVATE_LABEL.test(before) || PRIVATE_LABEL.test(t.slice(from, `${t}\n`.indexOf('\n', from)));
+}
+
+/** 생년월일이나 계좌 같은 말과 함께 쓴 날짜 모양 수("주민번호/251205", "251205-3 주민번호야"). 대화에서만 쓴다 */
+export function privateDays(t: string): Span[] {
+  const context = /^사용자: /mu.test(t);
+  return [...t.matchAll(GLUED_DAY)].flatMap((m): Span[] => {
+    const from = t.lastIndexOf('\n', m.index) + 1;
+    return (!context || t.startsWith('사용자: ', from)) && saidPrivate(t, from) ? [{ start: m.index, end: m.index + m[0].length, kind: 'ACCT' }] : [];
+  });
 }
 
 function wordsOf(run: string, at: number): Word[] {

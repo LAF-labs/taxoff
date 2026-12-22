@@ -1,4 +1,4 @@
-import { AMOUNT_RE, detokenize, normalizeForRedaction, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
+import { AMOUNT_RE, detokenize, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
 import { certDocOf } from './cert-docs.ts';
 import { slotPattern } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
@@ -63,9 +63,9 @@ export function chatInput(text: string, recs: ReadonlyArray<Pick<ChatRecord, 'na
 }
 
 /** 대화 경로 추가 마스킹 구간: 장부 이름 변형(NAME), 장부 이메일 조각(EMAIL), 구분자가 다른 사업자번호(BIZNO), 단위 없는·통화 글자가 붙은·끊어 쓴·띄어 쓴 금액(AMT). 앞이 이긴다. */
-export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, emails: readonly RegExp[] = []): Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' }> {
-  const out: Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' }> = [];
-  const push = (m: RegExpMatchArray, kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL') => out.push({ start: m.index!, end: m.index! + m[0].length, kind });
+export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, emails: readonly RegExp[] = []): Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT' }> {
+  const out: Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT' }> = [];
+  const push = (m: RegExpMatchArray, kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT') => out.push({ start: m.index!, end: m.index! + m[0].length, kind });
   for (const x of names) for (const m of t.matchAll(x.re)) push(m, 'NAME');
   for (const re of emails) for (const m of t.matchAll(re)) push(m, 'EMAIL');
   for (const m of t.matchAll(BIZNO_SLASH)) push(m, 'BIZNO');
@@ -76,7 +76,7 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
   for (const m of t.matchAll(KO_JO_AMOUNT)) if (JO_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
   for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
   for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
-  return out;
+  return [...out, ...privateDays(t).map(({ start, end }) => ({ start, end, kind: 'ACCT' as const }))];
 }
 
 const KO_AMOUNT = new RegExp(`(?<![가-힣])(?=[${SINO}]*[백천만억])[${SINO}]{2,}${NUM_TAIL}`, 'gu');

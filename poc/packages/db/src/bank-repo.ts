@@ -705,7 +705,7 @@ export class BankRepo {
   }
 
   releasedTxns(profileId: string): Set<string> {
-    return new Set(this.db.prepare('SELECT DISTINCT txn_id FROM receivable_allocs WHERE profile_id = ? AND txn_id IS NOT NULL AND removed_at IS NOT NULL AND removed_by IS NULL').pluck().all(profileId) as string[]);
+    return new Set(this.db.prepare(`SELECT DISTINCT a.txn_id FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.txn_id IS NOT NULL AND a.removed_at IS NOT NULL AND a.removed_by IS NULL`).pluck().all(profileId) as string[]);
   }
 
   removeAlloc(id: string, by: 'user' | 'undo' | null, at: string): Alloc {

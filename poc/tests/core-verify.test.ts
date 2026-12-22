@@ -256,6 +256,22 @@ describe('verify 행 열 묶기·조회 기록·멈춤(2026-12-22 표준재무�
     assert.ok(passes[1]!.elapsedMs > passes[0]!.elapsedMs);
     assert.equal(h.lookup.reqs.filter((r) => r.purpose === 'verify').length, 2);
   });
+
+  it('조회가 도는 중에 signal이 멈추면 그 조회와 창 닫기가 끝나기를 기다리지 않고 바로 끝난다(발급 확인, 기준선)', async () => {
+    const never = () => new Promise<never>(() => {});
+    for (const [want, go] of [
+      [{ result: 'unknown' }, (d: VerifyDeps, signal: AbortSignal) => judgeVerify(d, S30, { signal })],
+      [{ ok: false, code: 'run.stopped' }, (d: VerifyDeps, signal: AbortSignal) => takeBaseline(d, IR, S20, signal)],
+    ] as const) {
+      const h = mk([rows()]);
+      await takeBaseline(h.d, IR, S20);
+      const stop = new AbortController();
+      let released = 0;
+      const lookup = { run: () => (setImmediate(() => stop.abort()), never()), release: () => (released++, never()) };
+      assert.deepEqual(await Promise.race([go({ ...h.d, lookup }, stop.signal), new Promise((ok) => setTimeout(ok, 2_000, '기다리는 중'))]), want);
+      assert.equal(released, 'result' in want ? 1 : 0, '되풀이해 쓰던 창은 닫으라고 한다');
+    }
+  });
 });
 
 describe('verify baseline:none·rowVerdict(D02 §4.4, 스키마 v1.3.4, 골든 s33 메일 발송 확인)', () => {

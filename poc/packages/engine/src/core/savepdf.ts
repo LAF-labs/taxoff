@@ -1,3 +1,4 @@
+import { untilStop } from './stop.ts';
 import type { SavePdfStep } from './types.ts';
 
 /** 금고 staging 파일 id(32 hex 무작위, 금고 #164). 이 모양이 아니면 받지 않는다(경로 주입 방어). */
@@ -62,7 +63,7 @@ export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfRe
   }
   const stage = s.strategy === 'original' ? 'original' : 'print';
   const file = (stage === 'original' ? d.pdf.original({ runId: d.runId, stepId: s.id }) : d.pdf.print({ runId: d.runId, stepId: s.id })).catch((): PdfFileResult => ({ ok: false, reason: 'port_error' }));
-  const p = await untilStop(file, d.stop);
+  const p = await untilStop<PdfFileResult | null>(file, d.stop, null);
   if (!p) return { ok: false, code: 'run.stopped' };
   if (!p.ok) return failed(d, s, stage, p.reason);
   if (!STAGED_FILE_ID.test(p.fileId)) return failed(d, s, stage, 'bad_file_id');
@@ -75,16 +76,6 @@ export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfRe
   d.artifacts.set(PDF_ARTIFACT, st.documentId);
   d.journal('artifact.saved', { stepId: s.id, docType: s.docType, strategy: s.strategy });
   return { ok: true };
-}
-
-function untilStop(file: Promise<PdfFileResult>, stop: AbortSignal | undefined): Promise<PdfFileResult | null> {
-  if (!stop) return file;
-  return new Promise((resolve) => {
-    const on = () => resolve(null);
-    if (stop.aborted) return on();
-    stop.addEventListener('abort', on, { once: true });
-    void file.then((r) => (stop.removeEventListener('abort', on), resolve(r)));
-  });
 }
 
 function failed(d: SavePdfDeps, s: SavePdfStep, stage: 'print' | 'original' | 'store', reason: string): SavePdfResult {

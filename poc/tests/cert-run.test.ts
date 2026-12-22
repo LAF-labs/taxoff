@@ -253,7 +253,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       fx.knobs.lookupDownOnApply = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       assert.equal((await endOf(runId)).status, 'in_doubt');
-      db.prepare('UPDATE irreversible_log SET armed_at = ? WHERE run_id = ?').run(new Date(Date.now() - 90_000).toISOString(), runId);
+      db.prepare('UPDATE irreversible_log SET portal_at = ?, armed_at = ? WHERE run_id = ?').run(...Array(2).fill(new Date(Date.now() - 90_000).toISOString()), runId);
       kept.push(...fx.records.splice(0));
       const before = now();
       const blocked = start(runs, 'H-08', inputs);
@@ -286,7 +286,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     try {
       assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
       assert.equal((await endOf(runId)).status, 'success');
-      db.prepare('UPDATE irreversible_log SET armed_at = ? WHERE run_id = ?').run(new Date(Date.now() - 90_000).toISOString(), runId);
+      db.prepare('UPDATE irreversible_log SET portal_at = ?, armed_at = ? WHERE run_id = ?').run(...Array(2).fill(new Date(Date.now() - 90_000).toISOString()), runId);
       kept.push(...fx.records.splice(0));
       const before = now();
       const again = start(runs, 'H-08', inputs);
@@ -400,7 +400,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const end = await endOf(runId);
       assert.ok(Date.now() - t0 < 3_000, `${Date.now() - t0}ms`);
       assert.deepEqual([end.status, end.code, end.documentId], ['stopped', 'run.stopped_after_apply', undefined]);
-      assert.equal(listTabs(), 0);
+      await next(() => (listTabs() === 0 ? true : undefined), 5_000);
       const rec = fx.records.at(-1)!;
       assert.deepEqual(row(runId), { state: 'committed', reason: null, verify_ref: rec.receiptNo });
 

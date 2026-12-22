@@ -56,6 +56,8 @@ export interface CertKnobs {
   hold: boolean;
   /** 창을 연 쪽이 없는 탭(실행 탭)의 처리결과 조회를 홈택스 스크립트가 곧바로 다른 메뉴(발급 목록조회)로 옮긴다(실화면 2026-12-22 납부내역증명). 조회 팝업은 그대로. */
   moveResult: boolean;
+  /** 양식 제목이 앱이 아는 것과 다르다. 앱은 채우지 않고 사장님에게 창을 맡긴다. */
+  formChanged: boolean;
   /** 홈택스 시계가 이 PC 시계보다 이만큼 빠르다(접수일시와 응답의 Date 머리글). */
   clockMs: number;
   supplier: { bizNo: string; name: string };
@@ -99,7 +101,7 @@ const ALERT = '<div id="mf_wfHeader_info7" class="w2window w2popup_window"><h2>�
 
 function certForm(doc: Doc, k: CertKnobs): string {
   if (k.personal) return page(ALERT);
-  const title = FORM_TITLE[doc];
+  const title = k.formChanged ? '민원 신청' : FORM_TITLE[doc];
   const docName = CERT_DOC_NAME[doc];
   const layer = '<div id="mf_txppWframe_UTECAAA0A016" class="w2window w2popup_window" hidden><p>' + esc(CERT_DOC_NAME[doc]) + '작성이 완료되었어요. 신청하시겠습니까?</p>'
     + '<button type="button" id="mf_txppWframe_UTECAAA0A016_wframe_btn_cncl" onclick="this.parentElement.hidden = true">취소</button>'
@@ -244,6 +246,11 @@ export function certPaperText(r: CertRecord, supplier: { bizNo: string; name: st
   const shown = r.values.rrn === '0' || r.values.rrn === 'Y';
   const day = (y: string, half: string, end: boolean) => (half === '1기' ? (end ? `${y}년 06월 30일` : `${y}년 01월 01일`) : end ? `${y}년 12월 31일` : `${y}년 07월 01일`);
   const v = r.values;
+  if (r.doc === 'H-04') {
+    const use = v.purpose ? optionAt(H04_PURPOSES, v.purpose) : '';
+    const boxes = ['대금수령', '해외이주', '기타'].map((x) => `[${x === use || (x === '기타' && !['', '대금수령', '해외이주'].includes(use)) ? '√' : ' '}] ${x}`).join(' ');
+    return `납세증명서 성명(상호) ${supplier.name} 납세자 주민등록번호(사업자등록번호) ${fmtBiz(supplier.bizNo)} 증명서의 사용목적 ${boxes} 유효기간 접수번호 ${r.receiptNo} 가나세무서장`;
+  }
   const body = r.doc === 'H-09' && v.fiscalYear ? `사업연도 ${v.fiscalYear}년 01월 01일 ~ ${v.fiscalYear}년 12월 31일`
     : r.doc === 'H-08' && v.startYear ? `과세기간 ${day(optionAt(YEARS, v.startYear), optionAt(['1기', '2기'], v.startHalf), false)} 부터 ${day(optionAt(YEARS, v.endYear), optionAt(['1기', '2기'], v.endHalf), true)} 까지` : '';
   return `${r.docName} 상호 ${supplier.name} 사업자등록번호 ${fmtBiz(supplier.bizNo)} 주민(법인)등록번호 990101-${shown ? '1234567' : '*******'} ${body} 접수번호 ${r.receiptNo} 국세청장`;
@@ -257,7 +264,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
   let lists = 0;
   let listsAtApply = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, lookupDownOnApply: false, listSpaced: false, refuse: false, hold: false, moveResult: false, clockMs: 0, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, lookupDownOnApply: false, listSpaced: false, refuse: false, hold: false, moveResult: false, formChanged: false, clockMs: 0, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     res.setHeader('date', new Date(Date.now() + knobs.clockMs).toUTCString());
