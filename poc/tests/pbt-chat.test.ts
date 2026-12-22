@@ -17,7 +17,7 @@ describe('작성일로 말한 다른 날짜', () => {
   it('작성일은 하나로 읽히고 발급할 수 있는 날일 때만 앱이 정한다', () => {
     const today = '2026-12-22';
     for (const line of ['[NAME_1] 12/5 [AMT_1]', '[NAME_1] 261205 [AMT_1]', '261205 [NAME_1] [AMT_1]', '[NAME_1]에 12월 5일자로 [AMT_1] 끊어줘', '[NAME_1] 디자인 12/5로 끊어줘', '[NAME_1] [AMT_1] 작성일 12/5', '[NAME_1] (12/5) [AMT_1]', '[NAME_1] 26.12.5 [AMT_1]']) assert.equal(core.saidWriteDate(line, today), '2026-12-05', line);
-    for (const line of ['[NAME_1] 251205 [AMT_1]', '[NAME_1] 12/30 [AMT_1]', '[NAME_1] 1/5 [AMT_1]', '[NAME_1] 12/1~12/5 [AMT_1]', '[NAME_1] 12/1 [AMT_1] [NAME_2] 12/5 [AMT_2]', '[NAME_1] 12/5 [AMT_1] [NAME_2] [AMT_2]', '[NAME_1] [AMT_1] 12/5까지 입금', '[NAME_1] 12/5 거처럼 [AMT_1]', '[NAME_1] 5일자로 [AMT_1]', '[NAME_1] 디자인 [ACCT_1] [AMT_1]', '[NAME_1] 2/30 [AMT_1]']) assert.equal(core.saidWriteDate(line, today), null, line);
+    for (const line of ['[NAME_1] 251205 [AMT_1]', '[NAME_1] 12월 5일 [AMT_1] 입금됐어 계산서 끊어줘', '[NAME_1] [AMT_1] 계산서 끊어줘 입금 날짜는 12월 5일', '[NAME_1] 12월 5일자 견적서대로 [AMT_1] 끊어줘', '[NAME_1] 12월 5일 계산서는 취소하고 [AMT_1] 새로 끊어줘', '[NAME_1] 12.5 [AMT_1]', '[NAME_1] 10-12 [AMT_1]', '[NAME_1] 12/30 [AMT_1]', '[NAME_1] 1/5 [AMT_1]', '[NAME_1] 12/1~12/5 [AMT_1]', '[NAME_1] 12/1 [AMT_1] [NAME_2] 12/5 [AMT_2]', '[NAME_1] 12/5 [AMT_1] [NAME_2] [AMT_2]', '[NAME_1] [AMT_1] 12/5까지 입금', '[NAME_1] 12/5 거처럼 [AMT_1]', '[NAME_1] 5일자로 [AMT_1]', '[NAME_1] 디자인 [ACCT_1] [AMT_1]', '[NAME_1] 2/30 [AMT_1]']) assert.equal(core.saidWriteDate(line, today), null, line);
     assert.equal(core.saidWriteDate('[NAME_1] 12/28 [AMT_1]', '2027-01-05'), '2026-12-28');
   });
 });

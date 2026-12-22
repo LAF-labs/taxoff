@@ -534,7 +534,9 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     for (const text of ['A상사 디자인 261205 300만원', 'A상사 251205 300만원', 'A상사 1/5 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
     assert.deepEqual(await run('A상사 디자인 261205 300만원', {}, '오늘 날짜로 준비했어요.'), [null, '오늘 날짜로 준비했어요.']);
     assert.deepEqual(await run('A상사 디자인 261205 300만원', wrongMonth, '준비했어요.'), [{ monthOffset: -1, day: '5' }, '준비했어요. 작성일은 11월 5일이에요.']);
-    assert.deepEqual(await run('A상사 디자인 300만원', {}, '준비했어요.'), [null, '준비했어요.']);
+    for (const text of ['A상사 디자인 300만원', 'A상사 볼펜 1205 300만원']) for (const day of [{}, { date_month_offset: 0, date_day: '5' }]) assert.deepEqual(await run(text, day, '준비했어요.'), [null, '준비했어요.'], text);
+    assert.deepEqual(await run('A상사 1205 300만원', { date_month_offset: 0, date_day: '5' }, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.']);
+    assert.deepEqual(await run('A상사 지난달 납품분 300만원', { date_month_offset: -1, date_day: 'last' }, '준비했어요.'), [{ monthOffset: -1, day: 'last' }, '준비했어요.']);
   });
 
   it('같은 턴에 같은 거래처·금액으로 카드를 또 만들면 새 카드 대신 그 카드를 고친다(chat-eval issue-korean-amount)', async () => {

@@ -65,6 +65,9 @@ const AS_DATE = '(?=자|로|으로|에|날| ?(?:거|꺼|날짜|계산서|세금)
 const DAY_ONLY = new RegExp(`(?<![\\d./,-]|월 ?|\\d )(3[01]|[12]\\d|0?[1-9]) ?일${AS_DATE}`, 'gu');
 const MONTH_ONLY = /(?<!\d)(1[0-2]|0?[1-9])월(?=자|로| ?날짜)/gu;
 const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초|로|날짜))${AS_DATE}|(?:지난|저번|다음) ?달(?=로| ?날짜)|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
+/** 거래처나 금액 바로 옆의 "1205". 날짜로 정하지는 않고 작성일을 알릴 까닭으로만 본다. "볼펜 1205"는 품목이다 */
+const FOUR_DIGITS = /(?:^|\[(?:NAME|AMT)_\d+\](?:에게?|한테|께|[은는이가을를])? ?)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:일?자로?|에|으?로)?(?= ?\[(?:NAME|AMT)_|$)/gu;
+const DAY_TALK = /(?:지지난|저저번|지난|저번|이번|요번|전) ?(?:달|주|분기|해)(?! ?(?:처럼|같이|이?랑|하고|과|와))|전월|월말|월초|말일|말경|중순|초순|(?<!\d)\d{1,2} ?월|[일이삼사오육칠팔구십시유]월|\d ?일|어제|그제|그저께|오늘|[월화수목금토일]요일|날짜|일자|작성일/u;
 const TODAY_WORD = /오늘 ?(?:날짜|일자|자|로)/u;
 
 interface SaidDay {
@@ -95,19 +98,26 @@ export function saidOtherDay(text: string, date: string, today: string = date): 
   if (date === today && TODAY_WORD.test(text)) return false;
   const [y, m, d] = date.split('-').map(Number);
   const days = saidDays(text);
-  if (!days.length) return date === today && DAY_WORDS.test(text);
+  if (!days.length) return date === today && (DAY_WORDS.test(text) || [...text.matchAll(FOUR_DIGITS)].some((x) => Number(x[1]) !== m || Number(x[2]) !== d));
   return !days.some((x) => (x.y === null || x.y === y) && (x.m === null || x.m === m) && (x.d === null || x.d === d));
 }
 
-const DAY_LABEL = '(?<![가-힣])(?:작성일자?|발급일자?|발행일자?|거래일자?|날짜|일자)[은는을를]? ?:? ?';
-const ISSUE_WORD = '(?:전자)?(?:세금|계산서|끊|발급|발행|작성)';
-const LEADS_DAY = new RegExp(`(?:^|\\[(?:NAME|AMT)_\\d+\\](?:에게?|한테|께|으?로|[은는이가을를])?|${DAY_LABEL}) ?\\(?$`, 'u');
-const LABELS_DAY = new RegExp(`${DAY_LABEL}$`, 'u');
-const FOLLOWS_DAY = new RegExp(`^\\)?(?:일?자로?|에|으?로| ?날짜로?)?(?:$| ?\\[(?:NAME|AMT)_| ?${ISSUE_WORD})`, 'u');
-const ENDS_AS_DAY = new RegExp(`^(?:일?자로?(?![가-힣])| ?날짜로|으?로 ?${ISSUE_WORD})`, 'u');
+/** 사장님 말에 작성일로 볼 만한 말이 있는가. 없으면 모델이 준 날짜는 "볼펜 1205" 같은 품목에서 지어낸 것이라 쓰지 않는다 */
+export const saidAnyDay = (text: string): boolean => saidDays(text).length > 0 || DAY_WORDS.test(text) || DAY_TALK.test(text);
+
+/** 이 말이 있으면 말한 날짜는 돈이 오가거나 물건이 간 날, 다른 계산서의 날일 수 있다 */
+const OTHER_DAY = /입금|취소|납품|배송|받[았은을]|보냈|들어[왔온오]|줬|결제|계약|견적|주문|명세|처럼|같은|똑같/u;
+const ORDER = '(?:(?:전자 ?)?(?:세금 ?)?계산서(?:를|로|도)? ?)?(?:(?:끊어|발급해|발행해|작성해|만들어) ?(?:줘요?|주세요|주십시오)|발급|발행)?[.!~ ]*$';
+/** 날짜가 발급하라는 말에 바로 붙었다("12/5로 끊어줘", "12월 5일자로 300만원 끊어줘") */
+const ORDERS_ON_DAY = /^(?:일?자로|으?로| ?날짜로) ?(?:\[AMT_\d+\](?:으?로|원)? ?)?(?:(?:전자 ?)?(?:세금 ?)?계산서(?:를)? ?)?(?:끊어|발급해|발행해|작성해|만들어) ?(?:줘|주)/u;
+const DAY_SLOT = '\uE000';
+/** 말 전체가 거래처, 금액, 날짜, 작성일이라는 말, 발급하라는 말뿐이다 */
+const ONLY_ORDER = new RegExp(`^(?:\\[(?:NAME|AMT)_\\d+\\](?:에게?|한테|께|으?로|[은는이가을를])? ?|작성일(?:자)?[은는을를]? ?:? ?|날짜[은는을를]? ?:? ?|\\(?${DAY_SLOT}\\)?(?:일?자로?|에|으?로| ?날짜로?)? ?)+${ORDER}`, 'u');
+/** "7.5", "10-12"처럼 규격일 수도 있는 글 */
+const MAYBE_SIZE = /^\d{1,2} ?[-.] ?\d{1,2}$/;
 
 /**
- * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 그 날짜가 작성일 자리에 있고, 지금 발급할 수 있는 날일 때만 낸다.
+ * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 말 전체가 발급하라는 말뿐이거나 날짜가 발급하라는 말에 바로 붙었고, 지금 발급할 수 있는 날일 때만 낸다.
  * 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 날이다. 조금이라도 다르게 읽히면 null이다.
  */
 export function saidWriteDate(masked: string, today: string): string | null {
@@ -117,7 +127,8 @@ export function saidWriteDate(masked: string, today: string): string | null {
   if (new Set(masked.match(/\[NAME_\d+\]/g) ?? []).size > 1) return null;
   const before = masked.slice(0, day.start);
   const after = masked.slice(day.end);
-  if (!(LEADS_DAY.test(before) && FOLLOWS_DAY.test(after)) && !LABELS_DAY.test(before) && !ENDS_AS_DAY.test(after)) return null;
+  if (OTHER_DAY.test(masked) || MAYBE_SIZE.test(masked.slice(day.start, day.end))) return null;
+  if (!ORDERS_ON_DAY.test(after) && !ONLY_ORDER.test(`${before}${DAY_SLOT}${after}`)) return null;
   const ty = Number(today.slice(0, 4));
   const inYear = (y: number) => `${y}-${pad(day.m!)}-${pad(day.d!)}`;
   const date = inYear(day.y ?? (inYear(ty) > today ? ty - 1 : ty));
