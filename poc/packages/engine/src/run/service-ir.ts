@@ -30,7 +30,7 @@ import type { RunStateName, VerifyResult } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorOptions, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, pause, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorOptions, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -659,16 +659,36 @@ export class IrRun {
       const r = i.ledger.get(i.intentId, x);
       return r ? [r.state] : [];
     });
-    const sole = kind === 'invoice' && !i.ir.bulk && commitSteps.length === 1 ? commitSteps[0]! : null;
+    const sole = kind !== 'report' && !i.ir.bulk && commitSteps.length === 1 ? commitSteps[0]! : null;
     const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
     let approved = false;
     let approvedList: ReadonlySet<string> | undefined;
     let elsewhere = false;
     let handedBackAt: number | null = null;
+    let clicked = false;
+    const byInput = () => (kind === 'cert' && !scope.readback.has('certDoc') ? { match: { certDoc: '$inputs.certDoc' } } : {});
+    const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
+    const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
+    let unknownRow = false;
+    const claimListed = (): ActResult => {
+      const added = book.listedSince(soleVerify!.id);
+      if (!added.length) return { ok: true };
+      unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
+      book.setBaseline(soleVerify!.id, book.firstListed(soleVerify!.id)!);
+      return { ok: false, code: commit.handedOver(sole!) ? LISTED_SINCE : 'verify.baseline_missing' };
+    };
+    const readList = async (signal: AbortSignal): Promise<ActResult> => {
+      const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
+      return r.ok ? claimListed() : r;
+    };
     const issuedByHand = async (v: StepOf<'verify'>): Promise<VerifyResult> => {
       i.phase('verify', 'now');
+      if (unknownRow) return 'unknown';
       this.checking = true;
-      const { result } = await judgeVerify(verifyDeps, v, handedBackAt === null ? {} : { handedBackAt }).finally(() => (this.checking = false));
+      const { result } = await judgeVerify(verifyDeps, v, {
+        ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
+        ...(kind === 'cert' ? { signal: this.stopAbort.signal, ...byInput() } : {}),
+      }).finally(() => (this.checking = false));
       if (result === 'not_committed') {
         approved = false;
         i.phase('verify', 'done');
@@ -741,6 +761,13 @@ export class IrRun {
         i.baselineFinished?.();
         const listed = soleVerify ? book.baseline(soleVerify.id) : undefined;
         if (!sole || !soleVerify || !listed) return result;
+        if (kind === 'cert') {
+          const same = claimListed();
+          const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
+          if (!same.ok || wait <= 0) return same;
+          await pause(clock, wait, signal);
+          return readList(signal);
+        }
         if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
           book.setBaseline(soleVerify.id, approvedList);
           return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
@@ -756,6 +783,7 @@ export class IrRun {
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readList(this.stopAbort.signal) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {
@@ -788,7 +816,7 @@ export class IrRun {
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, {
           ...o,
-          ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal }),
+          ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal, ...byInput() }),
           onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
         });
         this.verified = true;
@@ -832,6 +860,7 @@ export class IrRun {
           continue;
         }
         if (sole && soleVerify && approved && out.state === 'HandedOff') {
+          if (ledgerStates().length) clicked = true;
           book.forgetDispatch(soleVerify.id);
           commit.handedOver(sole);
         }
@@ -858,6 +887,10 @@ export class IrRun {
             }
           }
         }
+        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && (phase !== 'login' || !!book.firstListed(soleVerify.id));
+        if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
+        const first = guarded ? book.firstListed(soleVerify.id) : undefined;
+        if (first) book.setBaseline(soleVerify!.id, first);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
@@ -877,6 +910,11 @@ export class IrRun {
           break;
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
+        if (cmd === 'resume' && first) await readList(this.stopAbort.signal);
+        else if (cmd === 'resume' && guarded) {
+          unknownRow = true;
+          commit.handedOver(sole!);
+        }
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
       if (soleVerify && out.state !== 'InDoubt' && ledgerStates().includes('in_doubt') && !this.halted && !page.isClosed()) {

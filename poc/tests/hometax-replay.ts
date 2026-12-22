@@ -21,7 +21,7 @@ interface ReplayPage {
   /** 지금 열린 주소(pathKey). */
   at: string;
   claimed: boolean;
-  /** 엔진이 연 조회 창. 조회 방법은 패키지 판마다 다르므로 창 수와 창 안에서 누른 것은 견주지 않는다. */
+  /** 엔진이 연 조회 창. 조회 방법과 횟수는 엔진 판마다 다르므로 창 수와 창 안에서 누른 것은 견주지 않는다. */
   lookup: boolean;
 }
 
@@ -71,7 +71,7 @@ function stepAt(steps: Array<{ t: number; type: string; open: boolean }>, t: num
   return cur;
 }
 
-/** 엔진이 조회 창만 보고 실행 탭은 누르지 않는 스텝. */
+/** 엔진이 조회 창만 보고 실행 탭은 누르지 않는 스텝. submit은 단추를 누르기 전까지만 그렇다(신청 직전 목록 읽기). */
 const looking = (s: { type: string } | null): boolean => s !== null && (s.type === 'prior' || s.type === 'gate' || s.type === 'verify');
 
 /** 엔진이 누르지 않은 클릭은 뺀다: 페이지 스크립트가 낸 클릭(trusted 아님)과, 조회 창만 보는 스텝에 사람이 실행 탭을 누른 것. */
@@ -99,7 +99,8 @@ function timeline(rec: Recording, from: number): Map<string, ReplayPage> {
     } else if (e.k === 'dialog') pg.items.push({ t: e.t, k: 'dialog', type: e.type, msg: e.msg });
     else if (e.k === 'page' && e.opener) {
       const opener = pages.get(e.opener);
-      const engine = looking(stepAt(steps, e.t));
+      const s = stepAt(steps, e.t);
+      const engine = looking(s) || (s?.type === 'submit' && !opener?.items.some((i) => i.k === 'act' && i.t >= s.t && !isFieldAct(i.act)));
       pages.get(e.p)!.lookup = engine;
       opener?.items.push({ t: e.t, k: 'open', child: e.p, engine });
     }
@@ -249,6 +250,8 @@ export async function startReplay(rec: Recording, o: { from: number; maxDelayMs?
   const maxDelay = o.maxDelayMs ?? 1_000;
   const violations: string[] = [];
   const root = [...pages.values()].find((p) => p.opener === null)?.id ?? null;
+  const submitAt = Math.min(...rec.events.flatMap((e) => (e.k === 'step' && e.name === 'step.started' && e.type === 'submit' ? [e.t] : [])));
+  const apply = root ? pages.get(root)!.items.find((i): i is Extract<Item, { k: 'act' }> => i.k === 'act' && i.t >= submitAt && !isFieldAct(i.act)) : undefined;
   let holds = 0;
   const held = new Map<string, http.ServerResponse | 'free'>();
   const endHold = (res: http.ServerResponse) => {
@@ -297,18 +300,33 @@ export async function startReplay(rec: Recording, o: { from: number; maxDelayMs?
   const skippedButtons = (pg: ReplayPage, from: number, to: number): string[] =>
     pg.items.slice(from, to).flatMap((i) => (i.k === 'act' && !i.used && !isFieldAct(i.act) ? [describe(i.act)] : []));
 
+  const shows = (pg: ReplayPage, key: string) => pg.items.some((i) => (i.k === 'nav' || i.k === 'state') && pathKey(i.url) === key);
+
+  /** 조회 창은 재생 실행이 신청을 눌렀는지에 맞는 것을 준다. 녹화보다 여러 번 읽으면 그 가운데 마지막 창을 처음부터 다시 준다. */
+  const claimLookup = (key: string): ReplayPage | undefined => {
+    const applied = apply?.used === true;
+    const same = [...pages.values()].filter((x) => x.lookup && x.opener === root && shows(x, key) && (!!apply && x.items[0]!.t >= apply.t) === applied);
+    const next = same.find((x) => !x.claimed);
+    if (next) next.claimed = true;
+    if (next || !same.length) return next;
+    const last = same.at(-1)!;
+    const again: ReplayPage = { ...last, id: `${last.id.split('~')[0]}~${pages.size}`, items: last.items.map((i) => (i.k === 'act' ? { ...i, used: false } : i)), cursor: 0, at: '' };
+    pages.set(again.id, again);
+    return again;
+  };
+
   const hello = (b: { name: string | null; opener: string | null; url: string }) => {
     const key = pathKey(b.url);
     let pg: ReplayPage | undefined;
-    const claim = (opener: string | null, lookup?: boolean) => {
-      const p = [...pages.values()].find((x) => !x.claimed && x.opener === opener && (lookup === undefined || x.lookup === lookup) && x.items.some((i) => (i.k === 'nav' || i.k === 'state') && pathKey(i.url) === key));
+    const claim = (opener: string | null) => {
+      const p = [...pages.values()].find((x) => !x.claimed && !x.lookup && x.opener === opener && shows(x, key));
       if (p) p.claimed = true;
-      return p;
+      return p ?? (opener === root ? claimLookup(key) : undefined);
     };
     if (b.name) {
       pg = pages.get(b.name.split(':')[2]!);
-      if (pg?.lookup && !pg.items.some((i, n) => n >= pg!.cursor && i.k === 'nav' && pathKey(i.url) === key)) pg = claim(pg.opener, true);
-    } else pg = b.opener === '' ? claim(root, true) : claim(b.opener ? b.opener.split(':')[2]! : null);
+      if (pg?.lookup && !pg.items.some((i, n) => n >= pg!.cursor && i.k === 'nav' && pathKey(i.url) === key)) pg = claimLookup(key);
+    } else pg = b.opener === '' ? claimLookup(key) : claim(b.opener ? b.opener.split(':')[2]! : null);
     if (!pg) {
       violations.push(`녹화에 없는 창·주소: ${key}`);
       return { ok: false, code: 'replay.unrecorded_page' };

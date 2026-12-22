@@ -77,7 +77,7 @@ describe('녹화 재생 가짜 홈택스(ADR-099): 가짜 민원증명 실행을
       assert.equal(replay.violations.length, 1, replay.violations.join('\n'));
       assert.match(replay.violations[0]!, /녹화에 없는 동작 click input\[button\]#mf_txppWframe_UTECAAP0A024_wframe_btn_no 「아니요」 \(녹화의 다음 동작: click input\[button\]#mf_txppWframe_UTECAAP0A024_wframe_btn_yes 「예」\)/);
       assert.deepEqual(replay.unreached(), ['p0: click input[button]#mf_txppWframe_UTECAAP0A024_wframe_btn_yes 「예」']);
-      assert.deepEqual(replay.unopened(), ['p3 /serp/clipreport.do'], '「예」를 안 눌렀으니 원본 뷰어도 안 열렸다');
+      assert.deepEqual(replay.unopened().map((w) => w.replace(/^p\d+ /, '')), ['/serp/clipreport.do'], '「예」를 안 눌렀으니 원본 뷰어도 안 열렸다');
       assert.notEqual(end.status, 'success', '뷰어가 없으니 원본 PDF도 없다');
     } finally {
       await replay.close();

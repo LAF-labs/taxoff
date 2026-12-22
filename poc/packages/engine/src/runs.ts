@@ -972,7 +972,7 @@ export class RunService extends EventEmitter {
           }),
         };
       },
-      manualRow: (stepId) => !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
+      manualRow: (stepId) => a.cert ? this.certHistory(a, profile, playbookId).row({ stepId, reqId: '', actionHash: sha256hex(jcs({ playbookId, stepId, inputsHash: a.inputsHash })) }) : !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
       journal: (type, payload) => {
         this.journal.append(a.runId, type, payload);
         rec?.journal(type);

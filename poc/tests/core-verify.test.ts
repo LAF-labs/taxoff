@@ -433,18 +433,12 @@ describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-104
     assert.deepEqual(await certMk([rows()]).go(() => null, ac.signal), { t: 'fail', code: 'run.stopped' });
   });
 
-  it('읽은 목록을 다음 기준선이 한 번 쓴다(5분 안). 조회를 다시 하지 않는다', async () => {
-    const h = certMk([rows(app('1'), app('2', { certDoc: '사업자등록증명' }))]);
+  it('승인 카드의 목록은 늘 새로 읽고, 신청 전에 처음 읽은 목록에 없던 신청을 서류 이름과 상관없이 알려 준다', async () => {
+    const h = certMk([rows(app('1')), rows(app('3', { certDoc: '사업자등록증명' }), app('2'), app('1'))]);
     await h.go(() => null);
-    const gate = at<StepOf<'gate'>>('s20');
-    assert.deepEqual(await takeBaseline(h.d, CERT.playbook, gate), { ok: true });
-    assert.deepEqual([[...h.book.baseline('s30')!], h.lookup.reqs.length], [['1'], 1]);
-    await takeBaseline(h.d, CERT.playbook, gate);
-    assert.equal(h.lookup.reqs.length, 2, '두 번째 기준선은 새로 읽는다');
-    await h.go(() => null);
-    h.clock.t += 6 * 60_000;
-    await takeBaseline(h.d, CERT.playbook, gate);
-    assert.equal(h.lookup.reqs.length, 4, '오래된 목록은 쓰지 않는다');
+    assert.deepEqual(h.book.listedSince('s30'), []);
+    assert.deepEqual(await takeBaseline(h.d, CERT.playbook, at<StepOf<'gate'>>('s20')), { ok: true });
+    assert.deepEqual([[...h.book.baseline('s30')!], [...h.book.firstListed('s30')!], h.book.listedSince('s30')], [['2', '1'], ['1'], ['3', '2']]);
   });
 
   it('발급 확인: 새 신청이 처리 중이면 더 지켜보고, 거절이면 첫 조회에서 끝난다. 상한이나 [중지] 때 처리 중이면 그 행으로 committed(신청은 접수됐다)', async () => {
