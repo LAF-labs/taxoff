@@ -558,6 +558,8 @@ describe('폰 대화: 도구와 카드', () => {
       assert.notEqual(await shown(`한빛전자 ${work} 계산서 끊어줘`), 'amend', work);
     }
     assert.equal(await shown('한빛전자 디자인 수정비 30만원 계산서'), 'card');
+    for (const text of ['300만원 취소분 계산서 끊어줘', '300만원 취소 끊어줘', '300만원짜리 취소해서 290만원으로 끊어줘', '300만원 반품 처리 계산서 끊어줘', '330만원 반품됐어 계산서 끊어줘', '환불해줬어 300만원 계산서 끊어줘']) assert.equal(await shown(`한빛전자 ${text}`), 'amend', text);
+    for (const text of ['계약 취소 위약금 30만원 계산서 끊어줘', '반품 처리 30만원 계산서 끊어줘', '디자인 수정비 300만원 계산서 끊어줘', '취소 수수료 300만원 새로 끊어줘']) assert.equal(await shown(`한빛전자 ${text}`), 'card', text);
     for (const text of ['한빛전자 300만원 마이너스로 끊어줘', '한빛전자 수정세금계산서 끊어줘', '한빛전자 두 번 끊었어', '한빛전자 취소하고 30만원으로 다시 끊어줘', '한빛전자 계산서 금액 고쳐서 다시 끊어줘']) assert.equal(await shown(text), 'amend', text);
   });
 
@@ -621,6 +623,8 @@ describe('폰 대화: 도구와 카드', () => {
     const u = rig({ copy: null, script: (_r, n) => call(n, 'draft_discard', { draft: `d${n}` }) });
     const e = await u.chat.send('카드 취소');
     assert.deepEqual([e.kind, e.kind === 'unavailable' && e.code], ['unavailable', 'chat.turn_limit']);
+    const blank: Script = (_r, n) => (n === 2 ? call(n, 'cert_draft', { doc: 'x', purpose: null }) : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: null, vat: null, item: null }));
+    assert.equal(reply(await rig({ script: blank }).chat.send('한빛전자 계산서 끊어줘')).ask?.kind, 'amount');
     const minus = rig({ script: (_r, n) => call(n, 'draft_discard', { draft: `d${n}` }) });
     assert.equal(reply(await minus.chat.send('12월 6일 300만원 마이너스로 끊어줘')).ask?.kind, 'counterparty');
   });
@@ -629,6 +633,12 @@ describe('폰 대화: 도구와 카드', () => {
     const t = rig({ script: (_r, n) => say(n, 'answer', '합계는 1,705,000원이에요.', ['r1']) });
     const a = reply(await t.chat.send('한빛전자 발급 합계'));
     assert.deepEqual([a.text, a.filtered, a.show.length], [PHONE_NUMBER_TEXT, 'number', 1]);
+    for (const loose of ['NAME_1로 끊은 기록이에요.', '{NAME_1}로 끊은 기록이에요.', '[NAME_1로 끊은 기록이에요.']) {
+      t.setScript((_r, n) => say(n, 'answer', loose));
+      assert.equal(reply(await t.chat.send('한빛전자 기록')).text, '한빛전자로 끊은 기록이에요.', loose);
+    }
+    t.setScript((_r, n) => say(n, 'answer', 'NAME_99로 끊은 기록이에요.'));
+    assert.equal((await t.chat.send('한빛전자 기록')).kind, 'unavailable');
     t.setScript((_r, n) => say(n, 'answer', '부가세를 줄이려면 공제를 받으세요.'));
     assert.equal(reply(await t.chat.send('세금 줄이는 법')).filtered, 'advice');
     t.setScript((_r, n) => say(n, 'answer', '비밀번호를 입력하세요.'));

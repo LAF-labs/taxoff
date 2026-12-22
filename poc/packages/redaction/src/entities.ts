@@ -1,19 +1,6 @@
 
-export type EntityKind =
-  | 'APPROVAL'
-  | 'CARD'
-  | 'RRN'
-  | 'CORPNO'
-  | 'DLN'
-  | 'BIZNO'
-  | 'NHIS'
-  | 'PHONE'
-  | 'EMAIL'
-  | 'PASSPORT'
-  | 'ACCT'
-  | 'ADDR'
-  | 'AMT'
-  | 'NAME';
+export const ENTITY_KINDS = ['APPROVAL', 'CARD', 'RRN', 'CORPNO', 'DLN', 'BIZNO', 'NHIS', 'PHONE', 'EMAIL', 'PASSPORT', 'ACCT', 'ADDR', 'AMT', 'NAME'] as const;
+export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 const S = '[-. ]?';
 const S_WIDE = '(?: ?- ?|[. ])?';

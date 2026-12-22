@@ -301,6 +301,16 @@ export function unsaidAmount(v: unknown, lines: readonly string[], app: string |
   return !/^\[AMT_\d+\]$/.test(t) || !seen.includes(t) || (!lines.some((line) => line.includes(t)) && !meansPastMoney(lines, app));
 }
 
+/**
+ * 취소, 반품, 환불, 해제한 일의 금액일 수 있는 토큰. 모델이 카드에 넣은 금액(없으면 말한 금액 모두)과 "[AMT_1]짜리 취소해서"처럼 그 말 바로 앞의 금액이다.
+ * 이미 끊은 계산서의 금액과 같으면 새 계산서가 아니라 그 계산서를 취소할 말이다. "취소 수수료 30만원"처럼 금액이 다르면 새로 끊을 일이다.
+ */
+export function takenBack(line: string, given: string | null): string[] {
+  if (!/취소|반품|환불|해제/u.test(line) || saidNew(line)) return [];
+  const all = line.match(/\[AMT_\d+\]/g) ?? [];
+  return [...new Set([...(given === null ? all : all.filter((t) => t === given)), ...[...line.matchAll(/(\[AMT_\d+\])원?(?:짜리|어치)?(?:를|을)? ?(?=취소|반품|환불|해제)/gu)].map((m) => m[1]!)])];
+}
+
 const LOOKS_UP_END = /(?:보여|알려|확인해?|조회해?|찾아) ?(?:줘|주세요|줄래요?|봐|볼래)?[\s.?!~]*$/u;
 /** 계산서를 이미 취소했거나 고쳤는지 묻거나 찾아 달라는 말인가. 고치는 카드를 띄울 말이 아니다 */
 export const asksAboutIssued = (line: string): boolean =>

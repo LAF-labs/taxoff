@@ -32,7 +32,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { asksAboutIssued, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
+import { asksAboutIssued, takenBack, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -779,8 +779,10 @@ export class PhoneChat {
   /** 모델이 답 없이 도구만 부르다 상한에 닿은 턴의 답. 이미 만든 카드와 찾은 표를 버리지 않고, 빈 칸이 남았으면 그것을 묻는다 */
   private settle(turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> | null {
     if (turn.choices) return this.askWhich(turn, turn.choices.text);
-    const last = [...turn.done.values()].at(-1);
-    const ask = last?.status === 'unknown_counterparty' ? 'counterparty' : (last?.needs?.[0] ?? null);
+    const askOf = (o: ToolOutput | undefined): AgentAsk | null => (o?.status === 'unknown_counterparty' ? 'counterparty' : (o?.needs?.[0] ?? null));
+    const outs = [...turn.done.values()];
+    const carded = turn.created.length || turn.amends.length || turn.certs.length || turn.made.length || turn.personal.length;
+    const ask = askOf(outs.at(-1)) ?? (carded ? null : (outs.map(askOf).find((x) => x) ?? null));
     const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
     if (ask) return { kind: 'ask', text: PHONE_ASK_TEXT[ask], show, ask, filtered: null };
     const text =
@@ -941,11 +943,24 @@ export class PhoneChat {
     const said = amountToken(a.amount);
     const role = amountRole(turn.said, [said]);
     const open = st.drafts.find((d) => d.counterpartyId === p.counterpartyId && d.state === 'open')?.ref ?? null;
-    const to = open === null && (answersChange(turn.said) || turn.corrects) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
+    const to = open === null && (answersChange(turn.said) || turn.corrects || this.takesBackIssued(s, copy, turn, p.counterpartyId, said)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     if (to === 'draft') return open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(turn.said, said, s.asked === 'amount', cardAmount(open))) || leftOut) ? out('needs_input', open, ['amount']) : open !== null && !asksNew(turn.user) ? { ...p, item: ownItem(a.item) } : p;
     if (to === 'ask') return out('needs_input', open, ['amount']);
     const token = role.token ?? said ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
     return this.amendNamed(s, turn, p.counterpartyId, token);
+  }
+
+  /** 취소하거나 돌려받은 일의 금액이 그 거래처에 이미 끊은 계산서의 금액과 같은가. 새 카드를 만들면 같은 금액이 한 장 더 나간다 */
+  private takesBackIssued(s: Session, copy: PhoneCopy | null, turn: Turn, counterpartyId: string, given: string | null): boolean {
+    const line = ONLY_NAME.test(turn.user) ? (turn.said.at(-2) ?? '') : turn.user;
+    const amounts = takenBack(line, given).map((t) => parseKrw(s.red.map.valueOf(t) ?? ''));
+    if (!copy?.issued || !amounts.length) return false;
+    const name = copy.counterparties.find((c) => c.id === counterpartyId)?.name;
+    const rows = copy.issued.filter((x) => x.counterpartyId === counterpartyId || (x.counterpartyId === null && x.counterparty === name));
+    return amendSourcesOf(copy, rows).some((x) => {
+      const now = amendCurrent(x);
+      return !x.cancelled && !x.replaced && now.total > 0 && amounts.some((n) => n === now.supply || n === now.total);
+    });
   }
 
   private amendNamed(s: Session, turn: Turn, counterpartyId: string, token: string | null): Extract<DomainCall, { tool: 'invoice_amend' }> {
