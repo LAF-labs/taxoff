@@ -441,8 +441,16 @@ ${REPORT_CLIENT}
         openCert();
       };
       // 보안카드 인증 항목은 실화면에 있지만 앱은 고르지 않는다(대표 결정 2026-11-19 지원 안 함). 가짜는 누를 곳만 둔다.
-      // 사업자 간편인증 갈래는 캡처 전이다(가정): C04 뒤 아무 창도 띄우지 않는다.
-      $(Q + 'group111').querySelector('button').onclick = async () => { w.remove(); await act('ATEETBAA002C04', 'UTEETBAA01', {}); };
+      // 사업자 간편인증 갈래는 캡처 전이다(가정): C04 뒤 아무 창도 띄우지 않고, 폰에서 승인하면(시험: fx.cert('confirm')) 발급한다.
+      $(Q + 'group111').querySelector('button').onclick = async () => {
+        w.remove();
+        await act('ATEETBAA002C04', 'UTEETBAA01', {});
+        const t = setInterval(async () => {
+          if ((await fetch('/_fx/cert').then((r) => r.json())).action !== 'confirm') return;
+          clearInterval(t);
+          await finishSigned('FAKE-SIMPLE');
+        }, 150);
+      };
     }
 
     function openCert() {
