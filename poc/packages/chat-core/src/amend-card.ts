@@ -194,6 +194,9 @@ export function amendCardToday(card: AmendCard, today: string): AmendCard {
   return withView({ originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: card.said, today });
 }
 
+/** 같은 계산서를 고치는 카드인가를 가르는 값(당초분 승인번호들) */
+export const amendKey = (card: AmendCard): string => card.originals.map((x) => x.approvalNo).join();
+
 /** 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다. */
 export function amendCardSay(card: AmendCard, said: AmendSaid, today: string = card.today): AmendCard {
   const { issueDate, item } = card.said;

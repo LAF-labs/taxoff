@@ -30,7 +30,7 @@ import type { RunStateName, VerifyResult } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, takeBaseline, VerifyBook, verifyOfIrreversible, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorOptions, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -104,6 +104,8 @@ export interface IrRunInput {
   profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: string | null };
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
+  /** 신청 목록에서 앞서 낸 같은 신청을 고른다(prior 스텝). 없으면 늘 새로 신청한다. */
+  prior?: PriorOptions['choose'];
   inputs: Record<string, unknown>;
   /** report_sync가 읽은 구간을 넘길 곳(ADR-068 결정 6). 없으면 report_sync 스텝이 없는 실행이다. */
   reportSink?: ReportSink;
@@ -204,7 +206,8 @@ export const PHASE_OF: Readonly<Record<string, string>> = {
 
 /**
  * 민원증명 IR 스텝 → 진행 표시 단계(H-01과 같은 단계 이름). 스텝 id가 서류마다 달라(H-04 s10 goto·s11 checkpoint, H-09 메뉴 클릭) 종류와 순서로 정한다.
- * 양식 진입(s10)부터 첫 end까지: 입력 칸 전 = form, select·fill = input, 그 뒤 게이트 전 = readback, gate, submit = sign, 그 뒤(verify·출력·PDF) = verify.
+ * 양식 진입(s10)부터 첫 end까지: 입력 칸 전(신청 목록 읽기 포함) = form, select·fill = input, 그 뒤 게이트 전 = readback, gate, submit = sign, 그 뒤 = verify,
+ * verify 다음의 첫 goto부터(출력·PDF) = mail. 신청 목록에서 처리 중인 앞 신청을 기다리는 동안도 verify다.
  * 로그인 구간(s0~s6)과 캡차(s90~)는 단계를 내지 않는다(H-01 IR과 같음).
  */
 export function certPhases(ir: PlaybookIR): Record<string, string> {
@@ -212,6 +215,8 @@ export function certPhases(ir: PlaybookIR): Record<string, string> {
   let started = false;
   let input = false;
   let committed = false;
+  let verified = false;
+  let fetching = false;
   for (const s of ir.steps) {
     if (s.id === 's10') started = true;
     if (!started) continue;
@@ -221,8 +226,11 @@ export function certPhases(ir: PlaybookIR): Record<string, string> {
     else if (s.type === 'submit') {
       p = 'sign';
       committed = true;
-    } else if (committed) p = 'verify';
-    else if (s.type === 'select' || s.type === 'fill') {
+    } else if (committed) {
+      if (s.type === 'verify') verified = true;
+      else if (verified && s.type === 'goto') fetching = true;
+      p = fetching ? 'mail' : 'verify';
+    } else if (s.type === 'select' || s.type === 'fill') {
       p = 'input';
       input = true;
     } else p = input ? 'readback' : 'form';
@@ -621,9 +629,25 @@ export class IrRun {
         ...(i.secretEvent ? { event: i.secretEvent } : {}),
       })
       : null;
-    const handlers: Handlers = { ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }) };
-    let phase: string | null = null;
+    const handlers: Handlers = {
+      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
+      prior: priorHandler(verifyDeps, ir, {
+        choose: (r) => i.prior?.(r) ?? null, signal: this.stopAbort.signal,
+        onRead: (r) => {
+          i.journal('prior.read', r);
+          if (r.result === 'processing') enter('verify');
+        },
+      }),
+    };
     const kind = i.kind ?? 'invoice';
+    let phase: string | null = null;
+    const enter = (p: string) => {
+      if (p === phase) return;
+      const before = phase ?? (kind === 'cert' ? 'login' : null);
+      if (before) i.phase(before, 'done');
+      phase = p;
+      i.phase(p, 'now');
+    };
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
     const commitSteps = primaryCommitSteps(ir.steps);
@@ -673,12 +697,7 @@ export class IrRun {
         if (!layersDone) await closeLayers();
         if (this.recheck()) return { ok: true };
         const p = phaseOf[s.id];
-        if (p && p !== phase) {
-          const before = phase ?? (kind === 'cert' ? 'login' : null);
-          if (before) i.phase(before, 'done');
-          phase = p;
-          i.phase(p, 'now');
-        }
+        if (p) enter(p);
         if (s.id === ir.steps[0]?.id) return { ok: true };
         const quiet = (s.type === 'goto' && raw.willSkipGoto(s.url)) || (s.type === 'press' && s.key === 'Tab');
         return enforcer.beforeStep(quiet ? 'wait' : s.type);
@@ -762,7 +781,11 @@ export class IrRun {
       ...(i.secretTtlMs !== undefined ? { secretTtlMs: i.secretTtlMs } : {}),
       reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => (await portalLogin(reader, dict, files.strings)) !== 'out' },
       verifyStep: async (v, o) => {
-        const j = await judgeVerify(verifyDeps, v, o);
+        const j = await judgeVerify(verifyDeps, v, {
+          ...o,
+          ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal }),
+          onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
+        });
         this.verified = true;
         if (kind === 'invoice' && v.id === 's33') this.mail = j.result === 'committed';
         return j;
@@ -770,6 +793,7 @@ export class IrRun {
       ...(sole && soleVerify ? { inDoubtStep: () => sole, verify: () => issuedByHand(soleVerify) } : {}),
       commit,
       ...(i.ir.pdf ? { pdf: i.ir.pdf } : {}),
+      ...(kind === 'invoice' ? {} : { pdfStop: this.stopAbort.signal }),
       verifyBook: book,
       journal: (type, payload) => {
         if (type !== 'run.started') i.journal(type, payload);

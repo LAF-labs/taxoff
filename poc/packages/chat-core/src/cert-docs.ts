@@ -38,6 +38,8 @@ export interface CertDocDef {
   portal: CertPortal;
   picks: { purposes: readonly string[]; submitTo: readonly string[]; defaults: { purpose: string; submitTo: string } } | null;
   extra?: (today: string, said: string) => Record<string, string>;
+  /** extra가 사장님 말에서 고르는 칸의 값들. 폰이 보낸 값은 이 안에 있어야 받는다 */
+  extraValues?: Readonly<Record<string, readonly string[]>>;
   quick?: boolean;
   noRrn?: true;
   personalLogin?: true;
@@ -126,6 +128,16 @@ function vatPeriod(today: string, said: string): Record<string, string> {
   return { periodStartYear: start![0]!, periodStartHalf: start![1]!, periodEndYear: end![0]!, periodEndHalf: end![1]! };
 }
 
+export const LOCALTAX_PURPOSE = '제출용';
+const LOCALTAX_PURPOSES: ReadonlyArray<[RegExp, string]> = [
+  [/입찰|계약/, '입찰, 계약용'],
+  [/대출/, '대출용'],
+  [/은행|금융/, '금융기관 제출용'],
+  [/관공서|구청|시청|주민센터|관청/, '관공서 제출용'],
+  [/수금|대금|거래처/, '대금 수령용'],
+  [/해외\s*이주|이민|비자|여권/, '해외이주용'],
+];
+
 export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'H-03', playbookId: 'hometax.cert.biz_registration', name: '사업자등록증명', label: '사업자등록증명', docType: 'biz_registration_cert',
@@ -166,6 +178,7 @@ export const CERT_DOCS: readonly CertDocDef[] = [
   {
     code: 'G-03', playbookId: 'gov24.localtax.cert', name: '지방세 납세증명서', label: '지방세 납세증명서', docType: 'localtax_cert',
     match: /지방세\s*(?:납세|완납|납부\s*(?:증명|확인))/, paper: { title: /지방세납세증명/ }, portal: 'gov24', picks: null, noRrn: true, soleOnly: true,
+    extraValues: { purpose: [LOCALTAX_PURPOSE, ...LOCALTAX_PURPOSES.map(([, v]) => v)] },
     extra: (_today, said) => ({ purpose: LOCALTAX_PURPOSES.find(([re]) => re.test(said))?.[1] ?? LOCALTAX_PURPOSE }),
   },
 ];
@@ -180,16 +193,6 @@ const PURPOSE_WORDS: ReadonlyArray<[RegExp, readonly string[], readonly string[]
   [/비자|여권/, ['여권또는비자신청용'], ['외교부/재외공관/재외동포청']],
   [/건강보험|국민연금|공단/, ['건강보험·국민연금공단제출용'], ['관공서', '공공기관']],
   [/해외\s*이주|이민/, ['해외이주'], ['기타']],
-];
-
-export const LOCALTAX_PURPOSE = '제출용';
-const LOCALTAX_PURPOSES: ReadonlyArray<[RegExp, string]> = [
-  [/입찰|계약/, '입찰, 계약용'],
-  [/대출/, '대출용'],
-  [/은행|금융/, '금융기관 제출용'],
-  [/관공서|구청|시청|주민센터|관청/, '관공서 제출용'],
-  [/수금|대금|거래처/, '대금 수령용'],
-  [/해외\s*이주|이민|비자|여권/, '해외이주용'],
 ];
 
 export const CERT_DOCS_SHOWN: readonly CertDocDef[] = CERT_DOCS.filter((d) => d.quick);

@@ -282,6 +282,27 @@ export function sourceRowsToInput(provider: string, rows: SourceRow[]): Array<Re
   });
 }
 
+/**
+ * 받은 줄에서 무엇이 빠졌는지 세기만 한 값. 금액, 날짜, 이름은 담지 않는다.
+ * 은행이 새 줄부터 주든 옛 줄부터 주든 같은 시각 줄의 차례를 알 수 없어, 두 차례로 세어 잔액이 덜 끊기는 쪽을 쓴다.
+ */
+export function sourceRowCounts(rows: SourceRow[]): { read: number; no_amount: number; no_date: number; no_balance: number; balance_breaks: number } {
+  const moved = (r: SourceRow) => r.deposit > 0 || r.withdrawal > 0;
+  const dated = (r: SourceRow) => /^\d{4}-\d{2}-\d{2}/.test(String(r.occurredAt));
+  const breaks = (list: SourceRow[]) => {
+    const l = [...list].sort((a, b) => (a.occurredAt < b.occurredAt ? -1 : a.occurredAt > b.occurredAt ? 1 : 0));
+    return l.filter((r, i) => i > 0 && Number.isSafeInteger(r.balance) && Number.isSafeInteger(l[i - 1]!.balance) && l[i - 1]!.balance! + r.deposit - r.withdrawal !== r.balance).length;
+  };
+  const kept = rows.filter(dated);
+  return {
+    read: rows.length,
+    no_amount: kept.filter((r) => !moved(r)).length,
+    no_date: rows.length - kept.length,
+    no_balance: rows.filter((r) => !Number.isSafeInteger(r.balance)).length,
+    balance_breaks: Math.min(breaks(kept), breaks([...kept].reverse())),
+  };
+}
+
 export class BankService {
   private readonly db: Db;
   private readonly cipher: ColumnCipher;
@@ -680,7 +701,9 @@ export class BankService {
       visited = true;
       const got = await src.fetch({ id: a.id, profileId: pid, bank: a.bank, number, last4: a.last4 }, job.range, { onProgress, signal: job.abort.signal, unattended, firstOpen, ...(run ? { run } : {}) });
       if (job.abort.signal.aborted) throw new SourceError('source.cancelled');
-      const rows = sourceRowsToInput(src.provider, Array.isArray(got?.rows) ? got.rows : []);
+      const given = Array.isArray(got?.rows) ? got.rows : [];
+      this.opts.log?.('bank.import_counts', { provider: src.provider, ...sourceRowCounts(given) });
+      const rows = sourceRowsToInput(src.provider, given);
       const result = await this.serial(() => this.importAuto(pid, accountId, src.provider, rows, got?.range ?? job.range, job.range));
       job.result = { rows: rows.length, ...(result as Omit<NonNullable<RefreshJob['result']>, 'rows'>) };
       finish('done', null);

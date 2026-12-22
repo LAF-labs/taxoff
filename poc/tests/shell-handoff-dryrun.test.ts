@@ -173,6 +173,26 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
     }
   });
 
+  it('서명을 마친 뒤 [중지]: 발급목록 확인을 끝까지 해서 그 승인번호로 발급 완료가 된다', { timeout: 120_000 }, async () => {
+    const x = await rig({ loggedIn: true });
+    try {
+      x.fx.state.signDelayMs = 60_000;
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'turn' && r().handoff?.kind === 'sign', 40_000), `서명 차례가 오지 않음: ${r().status}`);
+      const approvalNo = '20261101-41000012-77000010';
+      x.fx.inner.issued.push({ approvalNo, supplierBizNo: '1234567891', counterpartBizNo: x.cp.bizNo, counterpartName: x.cp.name, counterpartEmail: x.cp.email, itemName: x.cp.item, supplyAmount: String(r().supply), taxAmount: String(r().tax), issueDate: r().writeDate });
+      await x.shell.stop(d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(r().result?.approvalNo, approvalNo);
+    } finally {
+      await x.close();
+    }
+  });
+
   it('승인 뒤 발급 잠금을 잃고 [이어서]: 카드가 새 승인을 기다리고, 승인하면 한 번만 발급한다', { timeout: 120_000 }, async () => {
     let lost = 1;
     const issueLock = { acquire: async () => ({ ok: true }), renew: async () => (lost-- > 0 ? { ok: false, code: 'issue.lock_lost' } : { ok: true }), release: () => {}, close: () => {} };

@@ -134,6 +134,7 @@ function beforeApproval(r: RunView): boolean {
 function runState(r: RunView): RunState {
   if (r.status === 'done') return 'saving';
   if (r.inDoubt) return r.status === 'attention' ? 'unsure' : 'checking';
+  if (r.stopsNow) return 'checking';
   if (r.status === 'attention') return 'attention';
   if (pastGate(r)) return r.verifyAttempt ? 'checking' : 'issuing';
   return r.status === 'waiting' ? 'approval' : r.status === 'turn' ? 'turn' : 'preparing';
@@ -142,7 +143,7 @@ function runState(r: RunView): RunState {
 function stopWay(r: RunView): StopWay {
   if (r.status === 'done') return r.settling ? 'after_check' : 'ended';
   if (r.status === 'attention' || r.status === 'stopped') return 'ended';
-  return pastGate(r) ? 'after_check' : 'now';
+  return pastGate(r) && !r.stopsNow ? 'after_check' : 'now';
 }
 
 const isCardRun = (r: RunView) => !r.cert && !r.amend && (r.status === 'draft' || beforeApproval(r));
@@ -202,7 +203,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     });
   const redo = w.runs
     .list()
-    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? true : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
     .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };

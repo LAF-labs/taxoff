@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.income_youth_housing",
- "version": "1.0.4",
+ "version": "1.0.5",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -406,6 +406,22 @@
   },
   {
    "id": "s10",
+   "type": "prior",
+   "of": "s30",
+   "match": {
+    "certDoc": "$inputs.certDoc"
+   },
+   "on": {
+    "found": "s30r",
+    "none": "s10g"
+   },
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s10g",
    "type": "goto",
    "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=43&tm2lIdx=4315010000&tm3lIdx=4315011300"
   },
@@ -416,7 +432,7 @@
    "expect": {
     "any": [
      {
-      "exists": "hometax.cert.form.root"
+      "exists": "hometax.cert.form.applicantBizNo"
      },
      {
       "exists": "hometax.cert.alert"
@@ -618,7 +634,27 @@
      "lookups": 2
     },
     "bind": {
-     "approvalNo": "issueNo"
+     "approvalNo": "issueNo",
+     "action": "issueAction"
+    },
+    "rowState": {
+     "receivedAt": "receivedAt",
+     "refused": {
+      "column": "action",
+      "patternRef": "cert.result.refused"
+     },
+     "spent": {
+      "column": "issued",
+      "patternRef": "cert.result.spent"
+     },
+     "done": {
+      "column": "action",
+      "patternRef": "cert.result.print"
+     },
+     "closed": {
+      "column": "status",
+      "patternRef": "cert.result.closed"
+     }
     }
    },
    "failSignals": [
@@ -628,9 +664,41 @@
     }
    ],
    "on": {
-    "committed": "s31",
+    "committed": "s30r",
     "not_committed": "s10a",
     "unknown": "handoff"
+   }
+  },
+  {
+   "id": "s30r",
+   "type": "assert",
+   "cond": {
+    "not": {
+     "varMatches": {
+      "name": "issueAction",
+      "patternRef": "cert.result.refused"
+     }
+    }
+   },
+   "code": "cert.not_issued",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s30p",
+   "type": "assert",
+   "cond": {
+    "varMatches": {
+     "name": "issueAction",
+     "patternRef": "cert.result.print"
+    }
+   },
+   "code": "cert.not_ready",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
    }
   },
   {
@@ -641,9 +709,49 @@
   {
    "id": "s31a",
    "type": "wait",
-   "for": "selector",
-   "value": "hometax.cert.result.rows",
-   "timeoutMs": 30000
+   "for": "cond",
+   "until": {
+    "any": [
+     {
+      "exists": "hometax.cert.result.firstRow"
+     },
+     {
+      "all": [
+       {
+        "textMatches": {
+         "target": "hometax.cert.result.screen",
+         "patternRef": "cert.result.anyScreen"
+        }
+       },
+       {
+        "not": {
+         "textMatches": {
+          "target": "hometax.cert.result.screen",
+          "patternRef": "cert.result.screen"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "timeoutMs": 30000,
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s31m",
+   "type": "assert",
+   "cond": {
+    "exists": "hometax.cert.result.firstRow"
+   },
+   "code": "cert.result_page_moved",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   },
   {
    "id": "s31b",
@@ -711,6 +819,6 @@
    "hometax.layer.btnClose",
    "hometax.layer.btnCloseAlt"
   ],
-  "until": "s12"
+  "until": "s10a"
  }
 }

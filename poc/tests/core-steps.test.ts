@@ -197,6 +197,24 @@ describe('wait·assert·extract·branch·end(D02 §4·§4.1)', () => {
     assert.deepEqual(await run1({ id: 's7', type: 'wait', for: 'text', value: 'pat.done', timeoutMs: 300 }, env), { t: 'fail', code: 'step.timeout' });
     assert.deepEqual(await run1({ id: 's7', type: 'wait', for: 'text', value: 'pat.bad' }, env), { t: 'fail', code: 'step.cond_unsupported' }, 'RE2로 컴파일되지 않으면 평가 불가');
   });
+  it('wait cond(IR rev v1.3.12): until이 참이 될 때까지 기다리고, 시간 안에 안 되면 step.timeout, 멈춤 요청이면 바로 run.stopped', async () => {
+    const { env, scope, clock } = setup();
+    const at = clock.now();
+    const later = (ms: number) => () => (clock.now() - at >= ms ? scope.vars.set('moved', '발급 목록조회') : undefined);
+    const sleep = clock.sleep.bind(clock);
+    let tick = later(400);
+    clock.sleep = async (ms: number) => (await sleep(ms), tick());
+    assert.deepEqual(await run1({ id: 's31a', type: 'wait', for: 'cond', until: { any: [{ exists: 'f.none' }, { varSet: 'moved' }] }, timeoutMs: 1000 }, env), { t: 'next' });
+    assert.deepEqual(clock.sleeps, [100, 100, 100, 100], 'pollMs마다 본다');
+    scope.vars.delete('moved');
+    tick = () => undefined;
+    assert.deepEqual(await run1({ id: 's31a', type: 'wait', for: 'cond', until: { varSet: 'moved' }, timeoutMs: 250 }, env), { t: 'fail', code: 'step.timeout' });
+    const stopping = stepEnv({ ...env, stopRequested: () => true });
+    const sleeps = clock.sleeps.length;
+    assert.deepEqual(await run1({ id: 's31a', type: 'wait', for: 'cond', until: { varSet: 'moved' }, timeoutMs: 1000 }, stopping), { t: 'fail', code: 'run.stopped' });
+    assert.equal(clock.sleeps.length, sleeps);
+    assert.deepEqual(await run1({ id: 's31a', type: 'wait', for: 'cond', until: { textMatches: { target: 'f.lookup', patternRef: 'pat.bad' } } }, env), { t: 'fail', code: 'step.cond_unsupported' });
+  });
   it('wait selector: 늦게 나타나는 요소를 기다리고, 끝내 없으면 step.timeout', async () => {
     const { env } = setup({ els: els().map((x) => (x.id === 'result' ? { ...x, appearAt: 500 } : x)) });
     assert.deepEqual(await run1({ id: 's7', type: 'wait', for: 'selector', value: 'f.result', timeoutMs: 300 }, env), { t: 'fail', code: 'step.timeout' });

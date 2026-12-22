@@ -79,6 +79,7 @@ async function start(): Promise<Env> {
     model: gateway,
     store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY(s.clock.now() - 60_000),
+    openAmends: async () => [],
     now: s.clock.now,
     newId: () => `01KB${String(++id).padStart(22, '0')}`,
     randomHex: () => randomBytes(16).toString('hex'),
@@ -147,7 +148,7 @@ describe('폰 대화 끝에서 끝: 폰 코어 → 게이트웨이(chat 범위) 
     const held = new PhoneGateway({ origin: GW, fetch: (url, init) => fetch(url.replace(GW, `http://127.0.0.1:${(e.server.address() as { port: number }).port}`), init), authHeaders: async (method, url) => e.phone.headers(method, GW, url.slice(GW.length), token) });
     await assert.rejects(held.runToken(`chat_${randomBytes(16).toString('hex')}`), { code: 'chat.device_suspended' });
     const before = e.provider.specs.length;
-    const r = await new PhoneChat({ model: held, store: { load: async () => null, save: async () => undefined }, archive: { load: async () => null, save: async () => undefined }, copy: () => null, now: e.s.clock.now, newId: () => '01KB0000000000000000000099', randomHex: () => randomBytes(16).toString('hex') }).send('안녕');
+    const r = await new PhoneChat({ model: held, store: { load: async () => null, save: async () => undefined }, archive: { load: async () => null, save: async () => undefined }, openAmends: async () => [], copy: () => null, now: e.s.clock.now, newId: () => '01KB0000000000000000000099', randomHex: () => randomBytes(16).toString('hex') }).send('안녕');
     assert.deepEqual([r.kind, r.kind === 'unavailable' && r.code], ['unavailable', 'chat.device_suspended']);
     assert.equal(e.provider.specs.length, before, '정지 뒤에는 공급사를 부르지 않는다');
   });

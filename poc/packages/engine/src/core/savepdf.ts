@@ -34,6 +34,8 @@ export interface SavePdfDeps {
   runId: string;
   artifacts: Map<string, string>;
   journal(type: string, payload: Record<string, string | number | boolean>): void;
+  /** [중지]. 파일을 기다리던 것을 그만두고 보관하지 않는다. 보관을 시작했으면 끝까지 한다. */
+  stop?: AbortSignal;
 }
 
 /** $artifacts.X 키. 사후조건 {artifact: "pdf"}·send_email.attach "$artifacts.pdf"(D02 §8). */
@@ -45,7 +47,7 @@ export const PDF_ARTIFACT = 'pdf';
  */
 export const SAVE_PDF_STRATEGIES: ReadonlySet<SavePdfStep['strategy']> = new Set(['print', 'page_pdf', 'original']);
 
-export type SavePdfResult = { ok: true } | { ok: false; code: 'save_pdf.unsupported' | 'save_pdf.failed' };
+export type SavePdfResult = { ok: true } | { ok: false; code: 'save_pdf.unsupported' | 'save_pdf.failed' | 'run.stopped' };
 
 /** save_pdf 한 번. 실패해도 예외를 내지 않는다(사유는 저널, 결과는 코드). */
 export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfResult> {
@@ -54,7 +56,9 @@ export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfRe
     return { ok: false, code: 'save_pdf.unsupported' };
   }
   const stage = s.strategy === 'original' ? 'original' : 'print';
-  const p = await (stage === 'original' ? d.pdf.original({ runId: d.runId, stepId: s.id }) : d.pdf.print({ runId: d.runId, stepId: s.id })).catch((): PdfFileResult => ({ ok: false, reason: 'port_error' }));
+  const file = (stage === 'original' ? d.pdf.original({ runId: d.runId, stepId: s.id }) : d.pdf.print({ runId: d.runId, stepId: s.id })).catch((): PdfFileResult => ({ ok: false, reason: 'port_error' }));
+  const p = await untilStop(file, d.stop);
+  if (!p) return { ok: false, code: 'run.stopped' };
   if (!p.ok) return failed(d, s, stage, p.reason);
   if (!STAGED_FILE_ID.test(p.fileId)) return failed(d, s, stage, 'bad_file_id');
   const st = await d.pdf
@@ -64,6 +68,16 @@ export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfRe
   d.artifacts.set(PDF_ARTIFACT, st.documentId);
   d.journal('artifact.saved', { stepId: s.id, docType: s.docType, strategy: s.strategy });
   return { ok: true };
+}
+
+function untilStop(file: Promise<PdfFileResult>, stop: AbortSignal | undefined): Promise<PdfFileResult | null> {
+  if (!stop) return file;
+  return new Promise((resolve) => {
+    const on = () => resolve(null);
+    if (stop.aborted) return on();
+    stop.addEventListener('abort', on, { once: true });
+    void file.then((r) => (stop.removeEventListener('abort', on), resolve(r)));
+  });
 }
 
 function failed(d: SavePdfDeps, s: SavePdfStep, stage: 'print' | 'original' | 'store', reason: string): SavePdfResult {

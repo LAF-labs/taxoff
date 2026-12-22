@@ -1,6 +1,6 @@
 {
  "id": "hometax.cert.suspension",
- "version": "1.0.4",
+ "version": "1.0.5",
  "kind": "playbook",
  "portal": "hometax",
  "title": "cert.title",
@@ -19,7 +19,7 @@
  "lookupsUsed": [
   {
    "id": "hometax.cert.issued_list",
-   "version": "1.0.1",
+   "version": "1.0.2",
    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
   }
  ],

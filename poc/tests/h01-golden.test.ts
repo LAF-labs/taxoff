@@ -24,7 +24,7 @@ const IR_ONLY_STEPS = new Set(['s19', 's19f', 's32', 's32b']);
 const H01_ONLY_STEPS = new Set(['s36', 's37']);
 const JOURNAL_IGNORE: Record<Engine, ReadonlySet<string>> = {
   h01: new Set([]),
-  ir: new Set(['run.state', 'decide.result', 'verify.result', 'artifact.saved', 'gate.tokens_discarded', 'gate.presence']),
+  ir: new Set(['run.state', 'decide.result', 'verify.result', 'verify.pass', 'artifact.saved', 'gate.tokens_discarded', 'gate.presence']),
 };
 
 interface Obs {
