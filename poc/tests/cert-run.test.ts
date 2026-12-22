@@ -426,7 +426,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       throw e;
     } finally {
       fx.knobs.lookupDown = false;
-      fx.records.unshift(...kept);
+      fx.records.unshift(...kept.slice(0, -1));
     }
   });
 

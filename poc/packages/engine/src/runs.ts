@@ -1118,7 +1118,7 @@ export class RunService extends EventEmitter {
     const cpBizNoHmac = this.hmac('cert', profile.bizNo!.replace(/\D/g, ''));
     let reads = 0;
     return (r) => {
-      const pc = this.rate.clock().now;
+      const pc = Date.now();
       const now = r.portalAt ?? pc;
       const ahead = now - pc;
       const today = Math.min(Date.parse(`${kstDay(now)}T00:00:00+09:00`), now - SAME_DAY_GRACE_MS);
