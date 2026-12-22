@@ -26,7 +26,7 @@ export interface SourceRow {
 
 export type SourceProgress =
   | { state: 'requested'; jobs?: number }
-  | { state: 'waiting' | 'running'; done?: number; jobs?: number }
+  | { state: 'waiting' | 'running'; done?: number; jobs?: number; /** 은행이 계좌와 비밀번호를 받아들였다 */ signedIn?: true }
   | { state: 'done'; rows: number }
   | { state: 'failed'; code: string };
 
