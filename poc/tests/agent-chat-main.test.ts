@@ -263,7 +263,7 @@ describe('AgentChat 11턴', () => {
       await say(
         a,
         'A상사에 세금계산서 끊어줘 110만원',
-        () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 1_100_000 }, vat: null, item: '컨설팅' }),
+        () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 1_100_000 }, vat: null, item: '컨설팅', sameMonthOk: true }),
         (p) => reply({ kind: 'did', text: '[NAME_1]으로 보낼 카드를 만들었어요.', values: { '[NAME_1]': cp('cpA') }, show: [outputs(p)[0]!.ref!] }),
       ),
     );
@@ -289,7 +289,7 @@ describe('AgentChat 11턴', () => {
     await say(
       a,
       'A상쓰에 50만 세계 ㄱㄱ',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null }),
+      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null, sameMonthOk: true }),
       (p) => {
         assert.deepEqual(outputs(p), [{ ref: null, status: 'needs_input', fields: null, needs: ['amount'] }]);
         return reply({ kind: 'ask', text: '금액을 알려 주세요.', ask: 'amount' });
@@ -361,7 +361,7 @@ describe('AgentChat 11턴', () => {
       await say(
         a,
         '같은 금액으로 또 끊어줘',
-        () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: `{${hist}.first.supply}` }, vat: 'separate', item: '컨설팅' }),
+        () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: `{${hist}.first.supply}` }, vat: 'separate', item: '컨설팅', sameMonthOk: true }),
         (p) => reply({ kind: 'did', text: '같은 금액으로 만들었어요.', show: [outputs(p)[0]!.ref!] }),
       ),
     );
@@ -613,6 +613,21 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(local, [['again', 'cpA'], ['again', 'cpB'], ['again', 'cpC']]);
     assert.deepEqual(strays, []);
   });
+
+  it('이번 달에 이미 발급한 곳은 사장님이 금액을 말하거나 "또"라고 하지 않은 invoice_draft로도 만들지 않는다', async () => {
+    const a = chat();
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' }, cpC: 'this_month' };
+    const run = async (counterpartyId: string, sameMonthOk: boolean) => {
+      let o: ToolOutput | undefined;
+      agent(await say(a, '저번달처럼 끊어 줘', () => tools({ tool: 'invoice_draft', counterpartyId, amount: { value: 300_000 }, vat: null, item: '디자인', sameMonthOk }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return o!.status;
+    };
+    assert.equal(await run('cpC', false), 'issued_this_month');
+    assert.equal(await run('cpC', true), 'card_shown');
+    assert.equal(await run('cpA', false), 'card_shown');
+    assert.deepEqual(drafts.creates.map((c) => c[0]), ['cpC', 'cpA']);
+    assert.deepEqual(local, [['again', 'cpC'], ['again', 'cpA']]);
+  });
 });
 
 describe('다시 하기(task_retry)', () => {
@@ -765,7 +780,7 @@ describe('AgentChat 초안 도구', () => {
     await say(
       a,
       'B상사에 30만원 디자인',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpB', amount: { value: 300_000 }, vat: null, item: '디자인' }),
+      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpB', amount: { value: 300_000 }, vat: null, item: '디자인', sameMonthOk: true }),
       () => reply({ kind: 'did' }),
     );
     drafts.cards[0]!.status = 'preparing';
@@ -804,7 +819,7 @@ describe('AgentChat 초안 도구', () => {
     await say(
       a,
       'B상사에 30만원',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpB', amount: { value: 300_000 }, vat: null, item: null }),
+      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpB', amount: { value: 300_000 }, vat: null, item: null, sameMonthOk: true }),
       (p) => (assert.deepEqual(outputs(p), [{ ref: null, status: 'needs_input', fields: null, needs: ['item'] }]), reply({ kind: 'ask', ask: 'item' })),
     );
     assert.deepEqual(drafts.creates, []);
@@ -812,7 +827,7 @@ describe('AgentChat 초안 도구', () => {
     const r = await say(
       a,
       'C테크에 끊어줘',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpC', amount: null, vat: null, item: null }),
+      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpC', amount: null, vat: null, item: null, sameMonthOk: true }),
       (p) => (assert.deepEqual(outputs(p), [{ ref: null, status: 'setup_missing', fields: null, needs: null }]), reply({ kind: 'cannot' })),
     );
     assert.equal(r.kind === 'agent' && r.setup, true, '등록이 빠졌던 턴은 화면이 등록 버튼을 둔다');
@@ -827,9 +842,9 @@ describe('AgentChat 초안 도구', () => {
       '그 합계로 끊어줘',
       () =>
         tools(
-          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r1.last.total}' }, vat: null, item: null },
-          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r1.first.date}' }, vat: null, item: null },
-          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r9.first.total}' }, vat: null, item: null },
+          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r1.last.total}' }, vat: null, item: null, sameMonthOk: true },
+          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r1.first.date}' }, vat: null, item: null, sameMonthOk: true },
+          { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: '{r9.first.total}' }, vat: null, item: null, sameMonthOk: true },
         ),
       (p) => (assert.deepEqual(outputs(p).map((o) => o.status), ['card_shown', 'needs_input', 'needs_input']), reply({ kind: 'did' })),
     );
@@ -842,7 +857,7 @@ describe('AgentChat 초안 도구', () => {
     await say(
       a,
       '여러 가지',
-      () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'month', counterpartyId: null }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null }, { tool: 'receivables', counterpartyId: null }),
+      () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'month', counterpartyId: null }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null, sameMonthOk: true }, { tool: 'receivables', counterpartyId: null }),
       (p) => tools({ tool: 'draft_edit', draft: outputs(p)[1]!.ref!, amount: { value: 20_000 }, vat: null, item: '교육' }, { tool: 'draft_discard', draft: outputs(p)[1]!.ref! }),
       () => reply({ kind: 'did' }),
     );
@@ -953,7 +968,7 @@ describe('AgentChat 진행 표시·오류', () => {
       a,
       '보고 만들어',
       () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }, { tool: 'invoice_history', counterpartyId: null }),
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null }),
+      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null, sameMonthOk: true }),
       () => reply({ kind: 'did' }),
     );
     assert.deepEqual(phases, ['thinking', 'reading', 'drafting']);

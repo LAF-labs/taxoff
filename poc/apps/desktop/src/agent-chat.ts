@@ -669,6 +669,7 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        if (!call.sameMonthOk && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
         const ex = this.extra(s, call);
         if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);

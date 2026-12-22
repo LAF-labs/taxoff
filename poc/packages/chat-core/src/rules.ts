@@ -36,7 +36,8 @@ const JO_AMOUNT = (m: string, after: string) => {
   const rest = m.replace(/ /g, '').replace(/^.*?조/u, '');
   return rest ? /[십백천억]/u.test(rest) : m !== '구조' && /^ ?원/u.test(after);
 };
-const NOT_AMOUNT = (m: string, after: string) => (m === '이만' && /^\s?(?:끝|줄|하|할|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after)) || (m === '일만' && !/^\s?원/u.test(after));
+const WORK_ONLY = /(?<![가-힣])(?:할|한|그|이|저|요|고|남은|급한|하는|하던|그런|이런|저런|다른|무슨|내|제|딴|밀린|쌓인) $/u;
+const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만' && /^\s?(?:끝|줄|하|할|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after)) || (m === '일만' && WORK_ONLY.test(before)) || m === '이일만';
 
 /**
  * 대화 입력을 가리기 전에 고르게 편다. 공백 덩어리는 한 칸으로(사전 이름의 공백 변형은 한 칸까지만 잡는다).
@@ -63,8 +64,8 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
   for (const m of t.matchAll(BARE_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(SPLIT_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(KO_JO_AMOUNT)) if (JO_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
-  for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length))) push(m, 'AMT');
-  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
+  for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
+  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
   return out;
 }
 
@@ -98,7 +99,7 @@ const LEDGER_FIGURES: readonly RegExp[] = [
  */
 export function ledgerFigures(raw: string): string[] {
   const t = normalizeForRedaction(raw).normalize('NFKC');
-  const words = [...t.matchAll(KO_AMOUNT)].filter((m) => !NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length)));
+  const words = [...t.matchAll(KO_AMOUNT)].filter((m) => !NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length), t.slice(0, m.index)));
   return [...words, ...LEDGER_FIGURES.flatMap((re) => [...t.matchAll(new RegExp(re.source, re.flags))])].map((m) => m[0].trim());
 }
 

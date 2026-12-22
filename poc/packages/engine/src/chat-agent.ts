@@ -321,7 +321,7 @@ export type DomainCall =
   | { tool: 'payables'; counterpartyId: string | null }
   | { tool: 'cash_flow'; monthOffset: number }
   | { tool: 'vat_summary' }
-  | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
+  | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; sameMonthOk: boolean } & DraftExtra)
   | { tool: 'invoice_again'; counterpartyId: string }
   | ({ tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
   | { tool: 'draft_discard'; draft: string }
@@ -552,7 +552,6 @@ interface Turn {
   repeated?: true;
   unknownName?: string;
   choices?: { choices: string[]; text: string };
-  thisMonth?: Set<string>;
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -804,7 +803,6 @@ export class ChatAgent {
         const { output: o, card } = given.get(c.callId)!;
         if (o.ref !== null && o.ref[0] !== REF_KIND[c.tool]) throw new ChatError('chat.bad_tool_output');
         c.answer = o;
-        if (o.status === 'issued_this_month' && c.call?.tool === 'invoice_again') (turn.thisMonth ??= new Set()).add(c.call.counterpartyId);
         if (!o.ref) continue;
         if (o.status === 'discarded') turn.cardResults.delete(o.ref);
         if (o.status === 'card_shown' || o.status === 'card_updated') {
@@ -905,6 +903,7 @@ export class ChatAgent {
         }
         f.p.vat = p.vat ?? f.p.vat;
         f.p.item = p.item ?? f.p.item;
+        f.p.sameMonthOk ||= p.sameMonthOk;
         if (p.date) f.p.date = p.date;
         dupOf.set(c.callId, f.callId);
       }
@@ -1039,8 +1038,9 @@ export class ChatAgent {
     const a = c.arguments as Record<string, unknown>;
     const recs = ledgerRecords(this.db);
     const several = new Set<unknown>();
+    const ownerWords = () => [...s.transcript.map((t) => t.user), turn.user].join('\n');
     const cp = (v: unknown): string | null => {
-      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n') }, v, recs);
+      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: ownerWords() }, v, recs);
       if (p && 'choices' in p) {
         turn.choices ??= p;
         several.add(v);
@@ -1157,8 +1157,8 @@ export class ChatAgent {
         if (id && badItem(a.item)) return itemAsk(null);
         if (!id) return unknown(a.counterparty);
         const money = amount(a.amount);
-        if (turn.thisMonth?.has(id) && !(money && 'value' in money) && !saidAgain(turn.user)) return engineAnswer('issued_this_month');
-        return { tool: 'invoice_draft', counterpartyId: id, amount: money, vat: vat(a.vat), item: item(a.item), ...extra() };
+        const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && /^\[AMT_\d+\]$/.test(v.trim()) && ownerWords().includes(v.trim()));
+        return { tool: 'invoice_draft', counterpartyId: id, amount: money, vat: vat(a.vat), item: item(a.item), sameMonthOk: typed || saidAgain(turn.user), ...extra() };
       },
       invoice_again: () => {
         const taxKind = this.biz()?.taxKind ?? null;
