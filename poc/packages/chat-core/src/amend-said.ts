@@ -280,6 +280,8 @@ export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_F
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
 const CORRECTS = /수정(?! ?(?:테이프|액|펜))|정정|취소|마이너스|반품(?! ?비)|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
 export const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
+/** 이미 끊은 계산서를 두고 한 말인가. "두 번 끊어줘", "다시 끊어줘"는 새로 끊어 달라는 말일 수 있어 아니다. */
+export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && (fixesIssued(line) || CORRECTS.test(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, '')));
 
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,

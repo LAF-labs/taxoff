@@ -489,6 +489,25 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(await run('A상사 디자인 300만원이랑 B상사 계산서 끊어줘', 'ask', 'B상사는 얼마로 할까요?'), ['B상사는 얼마로 할까요?', 'amount']);
   });
 
+  it('이미 끊은 계산서를 취소하거나 두 번 끊었다는 말에 모델이 금액을 묻거나 새로 쓰는 화면을 붙이면 끊은 계산서를 띄운다. 거래처를 모르면 묻는다', async () => {
+    const copy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-10-15', supply: 550000, tax: 55000, total: 605000, approvalNo: '20261015-41000000-00000001' }, { counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000002' }] };
+    const go = async (text: string, script: Script) => {
+      const r = reply(await rig({ copy, script }).chat.send(text));
+      return [r.text, r.ask?.kind ?? null, r.show.map((x) => x.type).join()];
+    };
+    const amount: Script = (_r, n) => say(n, 'ask', '얼마로 할까요?', [], 'amount');
+    const screen: Script = (r, n) => (r.replay.length ? say(n, 'did', '아래 단추로 바로 열 수 있어요.') : call(n, 'open_screen', { screen: 'issue' }));
+    const minus: Script = (_r, n) => say(n, 'answer', '마이너스 카드를 만들어 드릴까요?');
+    for (const script of [amount, screen, minus]) {
+      for (const text of ['한빛전자 11월 3일 300만원짜리 두 번 끊었어', '한빛전자 11월 3일 300만원 마이너스로 끊어줘']) assert.deepEqual(await go(text, script), ['고칠 계산서를 띄워 뒀어요.', null, 'amend'], text);
+      assert.deepEqual(await go('11월 3일 300만원 마이너스로 끊어줘', script), ['어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.', 'counterparty', '']);
+    }
+    for (const text of ['한빛전자 두 번 끊어줘', '한빛전자 다시 끊어줘', '한빛전자 새로 끊어줘']) assert.deepEqual(await go(text, amount), ['얼마로 할까요?', 'amount', ''], text);
+    const t = rig({ copy, script: (r, n) => (n === 1 ? say(n, 'ask', '얼마로 할까요?', [], 'amount') : r.replay.length ? say(n, 'did', '띄웠어요.') : call(n, 'invoice_draft', { counterparty: /\[NAME_\d+\]/.exec(r.text.split('사용자: ').at(-1)!)![0], amount: /\[AMT_\d+\]/.exec(r.text)![0], vat: null, item: null })) });
+    await t.chat.send('11월 3일 300만원 마이너스로 끊어줘');
+    assert.deepEqual(reply(await t.chat.send('한빛전자')).show.map((x) => x.type), ['amend']);
+  });
+
   it('카드에 못 쓰는 날짜를 말하면 모델에 앱이 정한 대로 알린다. 날짜가 없거나 이미 발급한 것을 날짜로 고른 말에는 알리지 않는다', async () => {
     const told = async (text: string) => {
       const t = rig({ script: (_r, n) => say(n, 'answer', '네.') });
