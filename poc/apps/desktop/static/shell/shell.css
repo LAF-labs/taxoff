@@ -62,22 +62,22 @@ body.browser-big .frame { grid-template-columns: var(--l-rail) minmax(320px, 1fr
 .bp-bar { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 12px; box-sizing: border-box; flex: none; }
 .bp-tab { flex: 0 1 auto; min-width: 0; max-width: 60%; margin: 0; height: 32px; padding: 0 12px; box-sizing: border-box; border-radius: var(--radius-md); background: var(--surface-tint); display: flex; align-items: center; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; }
 .bp-tab > span { overflow: hidden; text-overflow: ellipsis; }
-/* 탭 줄(12-21): 탭은 160까지 넓고, 많아지면 88까지 줄고, 그래도 넘치면 탭 띠만 옆으로 스크롤된다(휠도). 스크롤바는 숨기고 넘친 쪽 끝을 흐리게. [+]는 띠 밖이라 늘 보인다 */
+/* 탭 줄(12-21): 탭은 이름만큼 200까지 넓고, 많아지면 88까지 줄고, 그래도 넘치면 탭 띠만 옆으로 스크롤된다(휠도). 스크롤바는 숨기고 넘친 쪽 끝을 흐리게. [+]는 띠 밖이라 늘 보인다 */
 .bp-tabs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .bp-tabs-strip { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .bp-tabs-strip::-webkit-scrollbar { display: none; }
 .bp-tabs-strip.is-over:not(.at-start):not(.at-end) { mask-image: linear-gradient(to right, transparent, var(--ink) 24px, var(--ink) calc(100% - 24px), transparent); }
 .bp-tabs-strip.is-over.at-start:not(.at-end) { mask-image: linear-gradient(to right, var(--ink) calc(100% - 24px), transparent); }
 .bp-tabs-strip.is-over.at-end:not(.at-start) { mask-image: linear-gradient(to right, transparent, var(--ink) 24px); }
+.bp-tabs .bp-tabs-strip.is-over:hover { mask-image: none; }
 .bp-tabs > .bp-icon { flex: none; }
-.bp-tabs .bp-tab { flex: 0 1 160px; min-width: 88px; max-width: 200px; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
+.bp-tabs .bp-tab { flex: 0 1 auto; min-width: 88px; max-width: 200px; padding: 0 4px 0 0; gap: 2px; overflow: clip; background: none; color: var(--ink-2); font-weight: 500; border: 0; font-family: inherit; cursor: pointer; }
 .bp-tabs .bp-tab:hover { background: var(--surface-tint); }
 .bp-tabs .bp-tab[aria-current] { background: var(--surface-tint); color: var(--ink); font-weight: 600; cursor: default; }
-.bp-tabs div.bp-tab { padding: 0 4px 0 0; gap: 2px; }
 .bp-tab-dot { flex: none; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
 .bp-tab-go { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 0 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: inherit; display: flex; align-items: center; }
 .bp-tab-go > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bp-tab-x { flex: none; width: 20px; height: 20px; border: 0; border-radius: var(--radius-full); background: none; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; visibility: hidden; }
+.bp-tab-x { flex: none; position: sticky; right: 4px; width: 20px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--surface-tint); color: var(--ink-3); display: grid; place-items: center; cursor: pointer; visibility: hidden; }
 .bp-tab-x svg { width: 12px; height: 12px; }
 .bp-tab-x:hover { background: var(--line); color: var(--ink); }
 .bp-tab:hover .bp-tab-x, .bp-tab[aria-current] .bp-tab-x, .bp-tab-x:focus-visible { visibility: visible; }

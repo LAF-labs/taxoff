@@ -135,8 +135,7 @@ export class WebBrowser {
     const i = this.tabs.indexOf(t);
     this.drop(t);
     this.tabs.splice(i, 1);
-    if (!this.tabs.length) this.blank();
-    if (this.active === t.id) this.active = this.tabs[Math.min(i, this.tabs.length - 1)]!.id;
+    if (this.active === t.id) this.active = this.tabs[Math.min(i, this.tabs.length - 1)]?.id ?? '';
     this.place();
     return this.emit();
   }
