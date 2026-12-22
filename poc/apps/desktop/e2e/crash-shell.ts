@@ -174,12 +174,6 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
       says: await js(`[...document.querySelectorAll('.sx-thread > *')].map((e) => e.innerText.trim()).filter(Boolean).slice(-6)`),
     };
   },
-  async clock(a: { ahead: number }) {
-    writeFileSync(CLOCK!, String(a.ahead));
-    await sleep(150);
-    await syncRenderer();
-    return new Date().toISOString();
-  },
   async js(a: { code: string }) {
     return js(a.code);
   },

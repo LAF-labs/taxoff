@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -64,6 +64,7 @@ class World {
     await this.start();
   }
 
+  now = () => Date.now() + Number(readFileSync(this.clock!, 'utf8'));
   state = () => this.app.cmd<AppState>('state');
   hometax = () => this.fake.ctl('/state');
   shot = (name: string) => this.app.cmd('shot', { file: path.join(this.home, `${name}.png`) });
@@ -249,10 +250,11 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
     run: async (w) => {
       await w.begin();
       await w.toBar();
-      await w.app.cmd('clock', { ahead: Date.parse('2027-01-01T00:00:20+09:00') - Date.now() });
-      await sleep(65_000);
-      await w.approve().catch(() => {});
-      await w.settle((r) => r?.status === 'done' || r?.status === 'stopped' || r?.status === 'attention', 240_000);
+      const left = Date.parse('2027-01-01T00:00:00+09:00') - w.now();
+      if (left <= 0) throw new Error('자정 전에 승인 막대가 뜨지 않음');
+      await sleep(left + 80_000);
+      await w.approve();
+      await w.settle((r) => r?.status === 'done', 240_000);
     },
   },
 };
