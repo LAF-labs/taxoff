@@ -497,7 +497,7 @@ export class Relay {
 
   /** 노출 탭이 허용 밖 주소로 가면 놓는다. 어느 사건이 어디로 가서 놓았는지 남긴다(urlShape). */
   private async originLeft(t: TargetState, via: 'started' | 'committed' | 'engine_committed', url: string): Promise<void> {
-    await this.revokeTarget(t, 'vault.origin_left', { via, ...urlShape(url) });
+    await this.revokeTarget(t, 'vault.origin_left', { via, ...urlShape(url), hosts: String(this.policy.allowedHosts.length), allowed: urlAllowed(url, this.policy.allowedHosts), exposing: !!t.exposing });
   }
 
   private enqueue(produce: () => Promise<CdpMessage | null>, method?: string): void {
