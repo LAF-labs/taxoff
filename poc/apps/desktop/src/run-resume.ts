@@ -25,7 +25,7 @@ interface ResumeApproved {
   item?: ResumeItem;
 }
 
-/** 신청이 나갔을 수 있는데 아직 PDF를 못 받은 홈택스 증명서. 다시 켜면 새로 신청하지 않고 찾아 받는다(ADR-103). */
+/** 신청이 나갔을 수 있는데 아직 PDF를 못 받은 홈택스 증명서. 다시 켜면 새로 신청하지 않고 찾아 받는다(ADR-104). */
 export interface ResumeCert {
   from: string;
   code: CertCode;

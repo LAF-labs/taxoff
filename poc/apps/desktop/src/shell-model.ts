@@ -379,7 +379,7 @@ export interface RunViewBase {
   rehearsal?: boolean;
   batch?: { id: string; index: number; count: number; approved?: boolean; halted?: boolean; skipped?: boolean };
   resumedFrom?: string;
-  /** 새로 신청하지 않고 앞서 낸 신청의 증명서만 찾아 받는 실행(ADR-103). restart는 앱을 다시 켠 뒤의 것이고, 다시 켜도 또 하지 않는다. */
+  /** 새로 신청하지 않고 앞서 낸 신청의 증명서만 찾아 받는 실행(ADR-104). restart는 앱을 다시 켠 뒤의 것이고, 다시 켜도 또 하지 않는다. */
   checkOnly?: 'session' | 'restart';
   certRetryOf?: string;
   /** 승인 전 일시 오류로 멈춘 앞 시도를 앱이 스스로 한 번 다시 한 실행(앞 시도의 id). 여기서 또 멈추면 다시 하지 않는다. */

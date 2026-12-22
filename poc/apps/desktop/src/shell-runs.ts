@@ -1263,7 +1263,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   /**
-   * 신청은 됐는데 증명서를 못 받고 끝났으면 앱이 한 번 더 찾아 받는다(ADR-103). 새로 신청하지 않는다.
+   * 신청은 됐는데 증명서를 못 받고 끝났으면 앱이 한 번 더 찾아 받는다(ADR-104). 새로 신청하지 않는다.
    * 목록에서 본 신청이면 바로, 아직 처리 중이거나 목록을 못 봤으면 나중에 한다. 그 실행도 못 받으면 [다시 발급]만 남는다.
    */
   private fetchAfter(r: RunView, status: string, code: string | undefined): void {
