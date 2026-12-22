@@ -248,6 +248,11 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     const [fix] = await amended(which, '한빛전자 29만원으로 바꿔 줘');
     assert.deepEqual([fix!.card.said.supply, (await which.chat.drafts()).length], [290000, 0]);
     assert.equal(reply(await which.chat.send('한빛전자 지워줘')).ask?.kind, 'which_card');
+    const later = rig({ copy: { ...COPY, issued }, script: (_r, n) => say(n, 'ask', '얼마로 고칠까요?', [], 'amount') });
+    await later.chat.send('한빛전자 금액 고쳐줘');
+    later.setScript((_r, n) => say(n, 'answer', '열린 카드가 없어요.'));
+    const [fixed] = await amended(later, '29만원으로 해줘');
+    assert.deepEqual([fixed!.card.said.supply, (await later.chat.drafts()).length], [290000, 0]);
   });
 
   it('열린 카드의 부가세는 사장님이 부가세를 말했을 때만 바꾸고, 모델이 길이 상한에 닿으면 얼마인지 묻는다', async () => {
