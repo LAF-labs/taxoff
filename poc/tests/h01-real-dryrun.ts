@@ -9,6 +9,7 @@ import { ColumnCipher, FileCipher, Ledger, openDatabase, type Db as Database, ty
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
+import { clearOfMidnight } from './day-end.ts';
 import { startHarness } from './harness.ts';
 import { kstToday, startHometaxFake, type FakeInvoice, type FakeKnobs, type HometaxFake } from './hometax-fake.ts';
 import type { FakeReportData } from './hometax-fake-report.ts';
@@ -146,6 +147,7 @@ const INPUTS = new ColumnCipher(new Uint8Array(32));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
+  if (sc.later) await clearOfMidnight(90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
   const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, ...(original ? { invoices: [original] } : {}), ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
