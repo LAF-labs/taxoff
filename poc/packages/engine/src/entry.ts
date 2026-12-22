@@ -157,7 +157,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   const paths = appPaths(msg.root ?? defaultAppRoot());
   log = new FileEventLog(paths.logs, 'engine');
   const vault = new VaultClient(wrapPort(vaultPort, 'electron'));
-  const slot = new RunBrowserSlot(() => connectRunBrowser(vault), () => vault.rpc('browser.shutdown'));
+  const slot = new RunBrowserSlot(() => connectRunBrowser(vault, { driving: () => bankReading > 0 || !!runs?.driving, onFrozen: () => log.event('run.tab_frozen', {}) }), () => vault.rpc('browser.shutdown'));
   browser = slot;
   const catalog = BundleCatalog.load();
   const key = await vault.rpc<Uint8Array>('getDbKeyOnce');

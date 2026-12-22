@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright-core';
 import type { CdpSessionLike } from './commitguard/cdp.ts';
-import { CdpTap } from './driver/cdp-tap.ts';
+import { CdpTap, type FrozenWatch } from './driver/cdp-tap.ts';
 import { setLookupPopupFailureSource, watchMoves } from './driver/lookup.ts';
 import { RunEnd } from './run-end.ts';
 import type { VaultClient } from './vault-client.ts';
@@ -16,7 +16,7 @@ export interface RunBrowser {
 export const CHROME_NOT_INSTALLED_CODE = 'chrome.not_installed';
 
 /** 금고가 띄운 Chrome에 금고 중계(MessagePort)로 Playwright를 붙인다(S6b). 죽은 탭은 닫아서, 탭이 닫힌 것과 똑같이 실행을 끝내고 다음에 새로 연다. */
-export async function connectRunBrowser(vault: VaultClient): Promise<RunBrowser> {
+export async function connectRunBrowser(vault: VaultClient, watch: FrozenWatch = {}): Promise<RunBrowser> {
   const playwright = import('playwright-core');
   // webdriver: 표식이 드러났는지(기대 false, ADR-010).
   const { targetId } = await vault.rpc<{ targetId: string; webdriver: boolean }>('browser.launch').catch((e: unknown) => {
@@ -40,6 +40,7 @@ export async function connectRunBrowser(vault: VaultClient): Promise<RunBrowser>
     const closeDead = (p: Page) => void p.on('crash', () => void p.close().catch(() => {}));
     closeDead(page);
     ctx.on('page', closeDead);
+    browser.once('disconnected', tap.closeFrozen(watch));
     watchMoves(page);
     setLookupPopupFailureSource(page, (fail) => vault.on('vault.popup_expose_failed', ({ openerId, probe }) => {
       if (openerId === targetId && typeof probe === 'string') fail(probe);

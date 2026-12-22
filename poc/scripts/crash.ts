@@ -105,9 +105,10 @@ class World {
     this.elsewhere++;
   }
 
-  async tabDies(): Promise<Run> {
-    await this.app.cmd('killTab');
-    await until('죽은 탭 알아챔', async () => !['running', 'waiting'].includes((await this.last())!.status), 30_000);
+  async tabDies(o: { how?: 'killTab' | 'freezeTab'; down?: boolean } = {}): Promise<Run> {
+    await this.app.cmd(o.how ?? 'killTab');
+    if (o.down) await this.fake.ctl('/hometax?up=0');
+    await until('실행 끝남', async () => !['preparing', 'turn', 'waiting', 'issuing'].includes((await this.last())!.status), o.how === 'freezeTab' ? 240_000 : 30_000);
     return (await this.last())!;
   }
 
@@ -227,22 +228,21 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
       await w.settle((r) => r?.status === 'done', 180_000);
     },
   }])),
-  'tab-accepted': {
-    run: async (w) => {
+  ...Object.fromEntries((['tab-accepted', 'tab-frozen'] as const).map((name) => [name, {
+    run: async (w: World) => {
       await accepted(w);
-      const r = await w.tabDies();
+      const r = await w.tabDies({ how: name === 'tab-frozen' ? 'freezeTab' : 'killTab' });
       await w.closedToNew(r.id);
       await w.fake.ctl('/unhold');
       await w.settle((x) => x?.status === 'done');
     },
-  },
+  }])),
   'tab-down': {
     run: async (w) => {
       await accepted(w);
-      const r = await w.tabDies();
-      await w.fake.ctl('/hometax?up=0');
-      await w.fake.ctl('/unhold');
+      const r = await w.tabDies({ down: true });
       await w.closedToNew(r.id);
+      await w.fake.ctl('/unhold');
       await w.settle((x) => x?.check?.over === true);
       await w.closedToNew(r.id);
       await w.fake.ctl('/hometax?up=1');
