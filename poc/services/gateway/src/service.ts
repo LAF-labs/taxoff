@@ -178,8 +178,8 @@ interface ChatBound {
   gone?: AbortSignal;
 }
 
-function chatBound(origin: CallOrigin | undefined): ChatBound {
-  const left = Math.max(0, Math.floor(GATEWAY.chatDeadlineMs - (performance.now() - (origin?.t0 ?? performance.now()))));
+function chatBound(origin: CallOrigin | undefined, totalMs: number): ChatBound {
+  const left = Math.max(0, Math.floor(totalMs - (performance.now() - (origin?.t0 ?? performance.now()))));
   const deadline = AbortSignal.timeout(left);
   return { signal: origin?.signal ? AbortSignal.any([deadline, origin.signal]) : deadline, endAt: performance.now() + left, gone: origin?.signal };
 }
@@ -422,7 +422,7 @@ export class GatewayService {
     }
     await this.consume(rt.sh, rt.k, 'l1', 1);
     const started = this.now();
-    const bound = rt.k === 'chat' ? chatBound(origin) : undefined;
+    const bound = rt.k === 'chat' ? chatBound(origin, GATEWAY.chatDecideMs) : undefined;
     const spent: { usage: ProviderUsage | null } = { usage: null };
     let res;
     try {
@@ -511,14 +511,14 @@ export class GatewayService {
     await this.consume(rt.sh, rt.k, agent ? 'agent' : replay.length ? 'l2_turn' : 'l2_new', t!.maxTurns);
     const input: unknown[] = [...b.messages, ...replay.map((r) => ('item' in r ? r.item : { type: 'function_call_output', call_id: r.call_id, output: r.output }))];
     const started = this.now();
-    const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin) : undefined;
+    const bound = CHAT_SCOPE_TOOLSETS.has(t!.id) ? chatBound(origin, t!.id === CHAT_REPLY.id ? GATEWAY.chatReplyMs : GATEWAY.chatRespondMs) : undefined;
     const model = decision ? (this.d.models.decision ?? DEFAULT_DECISION_MODEL) : t!.id === COMPUTER_USE.id ? (this.d.models.vision ?? this.d.models.agent ?? DEFAULT_AGENT_MODEL) : agent ? (this.d.models.agent ?? DEFAULT_AGENT_MODEL) : this.d.models.respond;
     const fallback = t!.id === BROWSER_AGENT.id && this.d.models.agentFallback !== model ? this.d.models.agentFallback : undefined;
     const call = (model: string, timeoutMs: number | undefined, spent: { usage: ProviderUsage | null }) =>
       this.withRetry(
         () =>
           this.d.provider.respond({
-            ...(bound ? { signal: bound.signal } : {}),
+            ...(bound ? { signal: bound.signal, silentMs: GATEWAY.chatSilentMs } : {}),
             ...(timeoutMs ? { timeoutMs } : {}),
             model,
             ...(decision ? { decision } : {}),

@@ -894,6 +894,16 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.equal(repo.count(), 0);
   });
 
+  it('한 턴이 길어지면 모델을 더 부르지 않고 이미 찾은 표로 답한다', async () => {
+    clock = DEC19;
+    let calls = 0;
+    const slow = () => ((calls++, (clock += 20_000)), fc('receivables', { counterparty: null }));
+    script(slow, () => ((calls++, (clock += 20_000)), fc('invoice_history', { counterparty: null })), slow, slow);
+    const got = await say(agent(), new FakePc(), '받을 돈이랑 발급 기록 보여줘');
+    assert.equal(calls, 2);
+    assert.ok(got.reply.show.length > 0);
+  });
+
   it('기한은 엔진이 사업자 갈래로 답하고, 설정은 짝이 맞는 값만, 받을 날은 오늘부터 앞날만 main에 넘긴다', async () => {
     clock = DEC19;
     const a = agent();
@@ -1974,6 +1984,10 @@ describe('PR #296 r3 판정 반영', () => {
     try {
       for (const text of ['배송비 10만원 넣어줘', '10만원 깎아줘']) assert.deepEqual((({ kind, ask, text: t }) => [kind, ask, t.slice(0, 7)])((await say(closing(), pc(), text)).reply), ['ask', 'amount', '얼마로 할까요'], text);
       for (const text of ['A상사에서 10만원 들어왔어?', 'B상사 10만원 끊어줘', '품목 바꿔줘']) await assert.rejects(say(closing(), pc(), text), (e: { code?: string }) => e.code === 'chat.unavailable', text);
+      mock.opts = { respondStatus: 'incomplete', respondOutput: fc('invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null }) };
+      const fresh = new FakePc();
+      await assert.rejects(say(closing(), fresh, 'A상사 10만원 끊어줘'), (e: { code?: string }) => e.code === 'chat.unavailable', '다 오지 않은 답의 카드는 만들지 않는다');
+      assert.equal(fresh.drafts.length, 0);
     } finally {
       mock.opts = opts;
     }
