@@ -1775,7 +1775,7 @@ async function boardGo(t) {
     showReply(r, () => void boardGo(t));
   } else if (t.to === 'againAll') {
     if (state.view !== 'chat') await go('chat');
-    await bulk.again().catch((e) => toast(human(e)));
+    await bulk.again().then((b) => b || toast('발급할 건이 없어요'), (e) => toast(human(e)));
   } else if (t.to === 'view') {
     bankUi.show({ filter: t.filter, tab: t.tab });
     await go(t.view);
@@ -2147,30 +2147,6 @@ async function deleteDoc(id) {
   renderRail();
 }
 
-const closeCpAsk = () => ((state.cpAsk = null), render());
-async function deleteCp(id) {
-  closeCpAsk();
-  try {
-    state.cps = (await call('counterparty.delete', { id })).counterparties;
-  } catch (e) {
-    return toast(human(e));
-  }
-  if (state.cpSel === id) state.cpSel = null;
-  toast('지웠어요');
-  render();
-}
-function cpAskModal() {
-  const c = state.cpAsk;
-  return modal({
-    id: 'cp-delete',
-    title: `${josa(c.name, '을')} 삭제할까요?`,
-    body: ['지난 계산서와 받을 돈은 남아요.'],
-    acts: actions(btn('삭제', () => deleteCp(c.id), 'sx-btn-primary sx-btn-lg', { 'data-act': 'cp-delete-yes' }), btn('취소', closeCpAsk, 'sx-btn-lg', { 'data-act': 'cp-delete-no' })),
-    onClose: closeCpAsk,
-    attrs: { 'data-cp-delete': c.id },
-  });
-}
-
 function docAskModal() {
   const ask = state.docAsk;
   return modal({
@@ -2397,7 +2373,7 @@ function cpCard(c, due) {
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
     sales.yearCount ? detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급한 ${sales.yearCount}장 합계`, !!stCls) : detailHead(null, c.name, stCls ? st : null, !!stCls),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' }), btn('삭제', () => ((state.cpAsk = c), render()), 'sx-btn-quiet', { 'data-act': 'cp-delete' })),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
@@ -3571,7 +3547,6 @@ function openSimple() {
 const LAYERS = [
   { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
   { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
-  { id: 'cp-delete', open: () => (state.view === 'cps' && state.cpAsk ? cpAskModal() : null), show: mountLayer('[data-act=cp-delete-no]'), dismiss: () => closeCpAsk() },
   { id: 'doc-delete', open: () => (state.view === 'docs' && state.docAsk ? docAskModal() : null), show: mountLayer('[data-act=doc-delete-no]'), dismiss: () => closeDocAsk() },
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },

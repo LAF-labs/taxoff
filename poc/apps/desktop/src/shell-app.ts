@@ -631,9 +631,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
   const againDue = async () => {
+    const issued = await issuedInvoices();
     const shown = new Set(againCps(boardShown));
     const open = new Set(runs.list().flatMap((r) => (!r.cert && ACTIVE_RUN.has(r.status) ? [r.counterparty.id] : [])));
-    return lastMonthIssued(await issuedInvoices(), kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
+    return lastMonthIssued(issued, kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
   };
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
@@ -3172,10 +3173,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         throw new Error(parsed.code);
       }
       const rows = parsed.rows;
-      if (p.again === true) {
-        const due = new Set((await againDue()).map((x) => x.cpId));
-        if (rows.some((r) => !r.cpId || !due.has(r.cpId))) throw new Error('bulk.again_changed');
-      }
       const status = await bizStatus(rows.map((r) => r.bizNo));
       const blocked = rows.filter((r) => status[r.bizNo] === '03' || status[r.bizNo] === '');
       if (blocked.length) {
@@ -3184,11 +3181,16 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      const parties = [];
+      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      if (p.again === true) {
+        const due = new Set((await againDue()).map((x) => x.cpId));
+        if (rows.some((r) => !r.cpId || !due.has(r.cpId))) throw new Error('bulk.again_changed');
+      }
       if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
-      for (const row of rows) {
-        const cp = await bulkCounterparty(row);
-        const d = runs.createDraft(cp, row.supply, 'separate', row.item, { writeDate: row.date });
+      for (const [i, row] of rows.entries()) {
+        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();
@@ -3325,13 +3327,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'counterparty.setEmail': async (p) => {
       await cpBook.setEmail(String(p.id), String(p.email));
       await refresh();
-      return { counterparties: cps };
-    },
-    'counterparty.delete': async (p) => {
-      needGesture(3_000);
-      await cpBook.remove(String(p.id));
-      await refresh();
-      pushBoard();
       return { counterparties: cps };
     },
     'counterparty.readCert': () => {
