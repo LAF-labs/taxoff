@@ -165,7 +165,9 @@ function payerVariants(raw: string | null): string[] {
   return [...new Set([...names, ...cut])];
 }
 
-const NAME_TAIL = /^(?:\d+|[년월]분?|대표자?|본사|본점|님|드림|대금|물품대|자재비|결제|입금|송금|이체|정산|외상|잔금|선금|중도금|계약금|부가세|세금계산서|계산서)+$/;
+const TAIL_WORDS = ['년분?', '월분?', '차', '회분?', '대표자?', '사장님?', '경리부?', '본사', '본점', '님', '드림', '주식?', '대금', '요금', '결제', '입금', '송금', '이체', '정산', '외상', '거래', '잔금', '잔액', '선금', '선급금', '중도금', '계약금', '착수금', '기성금', '미수금', '보증금', '수수료', '월세', '식대', '세금', '부가세', 'vat', '포함', '세금계산서', '계산서', '감사', '감사합니다', '입니다'];
+const TAIL_COSTS = ['물품', '공사', '납품', '거래', '외상', '자재', '용역', '운송', '운반', '배송', '물류', '택배', '인쇄', '광고', '컨설팅', '관리', '임대', '임차', '수리', '제작', '설치', '디자인', '전기', '통신', '수도', '가스', '이용', '사용', '서비스'];
+const NAME_TAIL = new RegExp(`^(?:\\d+|${TAIL_WORDS.join('|')}|(?:${TAIL_COSTS.join('|')})(?:대금|대|비용|비|요금|료))+$`);
 
 export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<string, NameSignal> {
   const names = payerVariants(txn.payer)
@@ -189,7 +191,7 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
         if (prefixOf(c.nameNorm) || [...c.aliasSet].some(prefixOf) || [...c.holderSet].some(prefixOf)) put(key, 'prefix');
       }
       const tail = c.nameRead.length >= 2 && pr.length > c.nameRead.length && pr.startsWith(c.nameRead) ? pr.slice(c.nameRead.length) : '';
-      if (tail && (NAME_TAIL.test(tail) || readLatin(c.repNorm).startsWith(tail))) put(key, 'prefix');
+      if (tail && (NAME_TAIL.test(tail) || readLatin(c.repNorm).startsWith(tail.replace(/^대표자?/, '')))) put(key, 'prefix');
       else if (tail && c.nameRead.length >= 3) put(key, 'longer');
     }
   }

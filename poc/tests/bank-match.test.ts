@@ -10,6 +10,7 @@ import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
 import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BankHost } from '../apps/desktop/src/bank-host.ts';
+import { isPayout } from '../packages/engine/src/bank/cashflow.ts';
 
 const sheet = (rows: Cell[][], name = 'Sheet1'): SheetOutput => ({
   format: 'xlsx', encoding: null, sheets: [{ name, hidden: false, rows, hiddenRows: 0 }],
@@ -225,11 +226,17 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
       const m = runMatch({ counterparties: cps, receivables: rs, txns: [{ ...tx('t', '2026-11-10', 1_234_500, payer), ...more }], rejects: new Set() });
       return [m.auto.length, m.arrived.size, (m.candidates.get('t') ?? []).length];
     };
-    for (const payer of ['한빛상사물류', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
-    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
+    for (const payer of ['한빛상사물류', '한빛상사건설', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
+    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '한빛상사 12월', '한빛상사 물품대금', '한빛상사공사대금', '한빛상사 부가세', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
     assert.deepEqual(go('나래기획', { listedAs: ['B'] }), [0, 0, 0]);
     assert.deepEqual(go('나래기획', { leansTo: ['B'] }), [0, 0, 1]);
     assert.deepEqual(go('김민수', {}, [cp('A', { name: '한빛상사', rep: '김민수' }), cp('B', { name: '두빛상사', rep: '김민수' })], [r, { ...r, id: 'r2', cpKey: 'B' }]), [0, 0, 2]);
+  });
+
+  it('세금 환급금과 플랫폼 정산금은 입금자 글 전체가 그 이름일 때만이다. 이름이 섞인 가게와 부가세를 적은 손님은 보통 입금이다', () => {
+    const payout = (payer: string) => isPayout({ direction: 'in', payer });
+    for (const p of ['국세환급금', '강남세무서', '부가세환급', '(주)우아한형제들', '쿠팡 정산대금', '네이버']) assert.equal(payout(p), true, p);
+    for (const p of ['박영희 부가세', '국세 상사', '세무서 앞 식당', '네이버 부동산', '옥션 마트', '쿠팡 풀필먼트']) assert.equal(payout(p), false, p);
   });
 
   it('낼 돈(출금): 규칙은 같고 근거 문구가 "받는 분"이다. 수수료 맞춤은 없다(이체 수수료는 따로 찍힌다)', () => {

@@ -17,20 +17,22 @@ const BANK_PREFIXES = ['kb', 'nh', 'ibk', 'nhn', 'kg', '국민', '농협', '신�
 const REMARKS = ['가맹점', '가맹', '매출', '매입', '판매', '대금', '정산', '승인', '이용', '청구', '할부', '선결제', '결제', '납부', '입금', '출금', '지급', '이체', '대체', '자동', '즉시', '신용', '체크', '법인', '개인', '카드', '포인트', '당행', '타행', '펌', '뱅킹', '인터넷', '모바일', '스마트뱅킹', '폰', '오픈', '전자', '금융', '월분', '년분', '월', 'cms', 'fbs', 'fb'];
 const TAX_REMARKS = [...REMARKS, '국세', '지방세', '청', '공단', '료', '보험', '연금', '국민', '사회', '통합', '부가가치세', '부가세', '법인세', '소득세', '원천', '종합', '지방', '근로', '사업', '고지', '예정', '확정', '중간', '예납', '기한', '신고', '분납', '가산금', '징수', '지역', '직장', '수납', '세금', '서'];
 /** 통장 글에 그 이름이 따로 떨어져 있거나, 붙어 있어도 이름 말고는 은행 적요 낱말뿐인가. 다른 글이 붙은 낱말(우리카드제작, 국세상사)은 이름이 비슷한 거래처다 */
-const nameMatcher = (names: string[], remarks: string[], before: string) => {
+const nameMatcher = (names: string[], remarks: string[], before: string, whole = false) => {
   const alt = names.map((n) => payerWords(n).join('')).join('|');
   const re = new RegExp(`^(?:${remarks.join('|')})*(?:${before})?(?:${alt})(?:${remarks.join('|')})*$`);
   return (raw: string | null | undefined): boolean => {
     const words = payerWords(raw);
+    if (whole) return re.test(words.join(''));
     return words.some((_, i) => [1, 2, 3].some((n) => i + n <= words.length && re.test(words.slice(i, i + n).join(''))));
   };
 };
 const isCardCompany = nameMatcher(CARD_COMPANIES, REMARKS, BANK_PREFIXES.join('|'));
 const isCardSales = nameMatcher([...CARD_COMPANIES, ...PG_COMPANIES], REMARKS, BANK_PREFIXES.join('|'));
-const isRefund = nameMatcher(TAX_WORDS, [...TAX_REMARKS, '환급금', '환급', '과오납', '반환', '금'], '[가-힣]+(?=세무서|지방세)');
+const VAT_LIKE = ['부가세', '종합소득세', '원천세'];
+const isRefund = nameMatcher([...TAX_WORDS.filter((x) => !VAT_LIKE.includes(x)), ...[...VAT_LIKE, '부가가치세', '소득세', '법인세'].map((x) => `${x}환급`)], [...TAX_REMARKS, '환급금', '환급', '과오납', '반환', '금'], '[가-힣]+(?=세무서|지방세)', true);
 const PLATFORMS = ['우아한형제들', '배달의민족', '배민', '위대한상상', '요기요', '쿠팡', '쿠팡이츠', '네이버', '지마켓', '옥션', '11번가', '십일번가', '티몬', '위메프', '인터파크', '카카오모빌리티', '카카오스타일', '야놀자', '여기어때', '에어비앤비', '무신사', '버킷플레이스', '컬리', '크몽'];
-const isPlatform = nameMatcher(PLATFORMS, REMARKS, '');
-export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer' | 'label'>): boolean => t.direction === 'in' && [t.payer, t.label].some((x) => isRefund(x) || isPlatform(x));
+const isPlatform = nameMatcher(PLATFORMS, REMARKS, '', true);
+export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer'>): boolean => t.direction === 'in' && (isRefund(t.payer) || isPlatform(t.payer));
 const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
 const INTEREST_N = norm(INTEREST_WORDS);
 const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
