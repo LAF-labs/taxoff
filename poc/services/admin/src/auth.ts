@@ -7,6 +7,7 @@ export const ADMIN = {
   maxMs: 12 * MS.H,
   triesPer: 10,
   triesMs: 15 * 60_000,
+  inviteMs: 24 * MS.H,
 } as const;
 
 export const COOKIE = '__Secure-sax_admin';
@@ -75,7 +76,8 @@ export class AdminAuth {
     await this.tryOnce('ip', ip, 'ip');
     const hash = sha256hex(token);
     const inv = this.invites.find((i) => safeEqual(i.hash, hash) && i.exp > this.now());
-    if (!inv || (await this.db.one('SELECT 1 FROM admin_users WHERE invite_hash = $1', [hash]))) return fail('account.unauthorized');
+    const u = inv && (await this.db.one<{ invite_hash: string; set_at: number }>('SELECT invite_hash, set_at FROM admin_users WHERE name = $1', [inv.name]));
+    if (!inv || inv.exp > this.now() + ADMIN.inviteMs || (u && (u.invite_hash === hash || Number(u.set_at) >= inv.exp - ADMIN.inviteMs))) return fail('account.unauthorized');
     return inv;
   }
 

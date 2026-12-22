@@ -187,6 +187,54 @@ describe('백오피스 API(ADR-102)', () => {
     assert.deepEqual(await a.account.svc.entitlement(t.id), { state: 'trial', until: Date.parse(`${until(200)}T00:00:00+09:00`) + D - 1 });
   });
 
+  it('답을 못 받은 결제가 있으면 그 답부터 받고 프로모션을 준다. 첫 결제도 같다', async () => {
+    const late = Date.now() - 60 * 60_000;
+    for (const [status, answer] of [['active', 'paid'], ['pending', 'none']] as const) {
+      const m = await member();
+      const period = Date.now() - 2 * 60 * 60_000;
+      const order = `${m.id}-${period.toString(36)}-0-abcd1234`;
+      await a.account.db.run('UPDATE accounts SET created_at = $2 WHERE id = $1', [m.id, Date.now() - 60 * D]);
+      await a.account.db.run("INSERT INTO subscriptions (account_id, plan, status, period, renew_at, pg_customer_ref, billing_key_sealed, next_charge_at) VALUES ($1, 'standard', $2, 'month', $3, $4, $5, $6)", [m.id, status, period, `cus_${m.id}`, randomBytes(40), late]);
+      const wait = async (at: number) => a.account.db.run("INSERT INTO payments (order_id, account_id, mode, amount, at, status) VALUES ($1, $2, 'test', 19900, $3, 'charging') ON CONFLICT (order_id) DO UPDATE SET at = $3", [order, m.id, at]);
+      await wait(Date.now());
+      assert.equal((await post(`/member/${m.id}/promo`, { until: until(90) })).json.error, 'account.charge_running');
+      await wait(late);
+      pg.nextLookup.push(answer === 'paid' ? { state: 'paid', paymentKey: `pay_${m.id}` } : { state: 'none' });
+      assert.equal((await post(`/member/${m.id}/promo`, { until: until(90) })).status, 200);
+      const end = Date.parse(`${until(90)}T00:00:00+09:00`) + D;
+      assert.deepEqual({ ...(await one('SELECT status, renew_at FROM subscriptions WHERE account_id = $1', [m.id])) }, { status: 'active', renew_at: end });
+      assert.equal((await one<{ status: string }>('SELECT status FROM payments WHERE order_id = $1', [order]))!.status, answer === 'paid' ? 'paid' : 'failed');
+    }
+  });
+
+  it('이미 쓰던 사장님을 번호로 추가해도, 그 PC에서 번호를 확인하면 쓰던 계정에 이름과 프로모션이 붙는다', async () => {
+    const tag = hex();
+    const old = randomUUID();
+    const dev = randomUUID();
+    await a.account.db.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, 'name-only', $2)", [old, Date.now() - 60 * D]);
+    await a.account.db.run("INSERT INTO devices (device_id, account_id, role, platform, name, sx, vx, registered_at, state) VALUES ($1, $2, 'desktop', 'windows', '사무실 PC', 'x', 'v', $3, 'active')", [dev, old, Date.now()]);
+    await a.account.db.run('INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at, tag_hash) VALUES ($1, $2, $3, $4, $5)', [dev, old, 'sp', Date.now(), tag]);
+    const m = await member({ name: '옛날상회', until: until(90) });
+    const before = (await post('/members', { q: '', state: null, offset: 0 })).json.total as number;
+    const pass = async (t: string | null) => {
+      const id = hex();
+      await a.account.db.run('INSERT INTO pass_checks (id_hash, txn, ci_hmac, tag_hash, verified_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)', [sha256hex(id), hex(), a.account.svc.phoneIdOf(m.phone)!.slice(6), t, Date.now(), Date.now() + D]);
+      return a.account.svc.redeemPass(id);
+    };
+    const r = await pass(tag);
+    assert.deepEqual([r.accountId, r.created], [old, false]);
+    assert.equal((await pass(null)).accountId, old, '다음부터는 번호만으로도 같은 계정');
+    const found = (await post('/members', { q: m.phone, state: null, offset: 0 })).json.rows as Array<{ id: string; name: string; state: string }>;
+    assert.deepEqual(found.map((x) => [x.id, x.name, x.state]), [[old, '옛날상회', 'promo']]);
+    assert.equal((await post('/members', { q: '', state: null, offset: 0 })).json.total, before - 1);
+    assert.equal((await post(`/member/${m.id}`)).status, 404);
+    assert.ok(await one('SELECT 1 FROM accounts WHERE id = $1', [m.id]), '행은 남는다');
+
+    const fresh = await member({ until: until(30) });
+    m.phone = fresh.phone;
+    assert.equal((await pass(hex())).accountId, fresh.id, '옛 계정이 없으면 추가한 계정으로 들어온다');
+  });
+
   it('삭제는 막고 숨기기만 하고 되돌릴 수 있다', async () => {
     const m = await paying();
     await a.account.db.run("INSERT INTO sessions (token_hash, account_id, auth_method, created_at, auth_at, expires_at) VALUES ($1, $2, 'pass', $3, $3, $4)", [hex(), m.id, Date.now(), Date.now() + D]);

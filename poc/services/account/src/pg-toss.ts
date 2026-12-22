@@ -1,12 +1,13 @@
-import type { BillingKeyGateway, ChargeResult, PaymentEvent, PaymentGateway, PLAN } from './adapters.ts';
+import type { BillingKeyGateway, ChargeResult, LookupResult, PaymentEvent, PaymentGateway, PLAN } from './adapters.ts';
 
 export const TOSS_API = 'https://api.tosspayments.com';
 export const TOSS_SDK = 'https://js.tosspayments.com/v2/standard';
 const ISSUE_PATH = '/v1/billing/authorizations/issue';
 const chargePath = (billingKey: string) => `/v1/billing/${encodeURIComponent(billingKey)}`;
+const orderPath = (orderId: string) => `/v1/payments/orders/${encodeURIComponent(orderId)}`;
 const cancelPath = (paymentKey: string) => `/v1/payments/${encodeURIComponent(paymentKey)}/cancel`;
 
-/** 송신 대상이 허용 목록(빌링키 발급·청구·결제 취소 세 경로)인가 */
+/** 송신 대상이 허용 목록(빌링키 발급·청구·주문 조회·결제 취소 네 경로)인가 */
 export function tossEndpointAllowed(url: string): boolean {
   let u: URL;
   try {
@@ -15,7 +16,7 @@ export function tossEndpointAllowed(url: string): boolean {
     return false;
   }
   if (u.origin !== TOSS_API || u.search || u.hash) return false;
-  return u.pathname === ISSUE_PATH || /^\/v1\/billing\/[A-Za-z0-9%_=-]{1,200}$/.test(u.pathname) || /^\/v1\/payments\/[A-Za-z0-9%_=-]{1,200}\/cancel$/.test(u.pathname);
+  return u.pathname === ISSUE_PATH || /^\/v1\/billing\/[A-Za-z0-9%_=-]{1,200}$/.test(u.pathname) || /^\/v1\/payments\/[A-Za-z0-9%_=-]{1,200}\/cancel$/.test(u.pathname) || /^\/v1\/payments\/orders\/[A-Za-z0-9_-]{6,64}$/.test(u.pathname);
 }
 
 const UNCERTAIN_CODES = new Set(['IDEMPOTENT_REQUEST_PROCESSING', 'FAILED_INTERNAL_SYSTEM_PROCESSING', 'PROVIDER_ERROR', 'FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING', 'UNKNOWN_PAYMENT_ERROR']);
@@ -56,6 +57,7 @@ export class TossPaymentGateway implements PaymentGateway {
       cardPage: (o) => cardPageHtml(this.c.clientKey, o),
       issueBillingKey: (o) => this.issue(o),
       charge: (o) => this.chargeOnce(o),
+      lookup: (o) => this.lookupOrder(o),
       refund: (o) => this.cancelPayment(o),
     };
   }
@@ -74,13 +76,13 @@ export class TossPaymentGateway implements PaymentGateway {
     return `Basic ${Buffer.from(`${this.c.secretKey}:`).toString('base64')}`;
   }
 
-  private async post(path: string, body: object, idempotencyKey?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
+  private async call(path: string, body: object | null, idempotencyKey?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
     const url = TOSS_API + path;
     if (!tossEndpointAllowed(url)) throw new Error('pg.not_allowed');
-    const headers: Record<string, string> = { authorization: this.auth(), 'content-type': 'application/json' };
+    const headers: Record<string, string> = { authorization: this.auth(), ...(body ? { 'content-type': 'application/json' } : {}) };
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     try {
-      const res = await this.c.fetchFn(url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(this.c.timeoutMs) });
+      const res = await this.c.fetchFn(url, { method: body ? 'POST' : 'GET', headers, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(this.c.timeoutMs) });
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       return { status: res.status, json: json && typeof json === 'object' ? json : {} };
     } catch {
@@ -89,14 +91,14 @@ export class TossPaymentGateway implements PaymentGateway {
   }
 
   private async issue(o: { authKey: string; customerKey: string }): Promise<{ billingKey: string } | null> {
-    const r = await this.post(ISSUE_PATH, { authKey: o.authKey, customerKey: o.customerKey });
+    const r = await this.call(ISSUE_PATH, { authKey: o.authKey, customerKey: o.customerKey });
     if (r?.status === 200 && typeof r.json.billingKey === 'string' && r.json.customerKey === o.customerKey) return { billingKey: r.json.billingKey };
     this.c.onEvent?.(`account.pg_issue_failed.${r ? code(r.json) : 'network'}`);
     return null;
   }
 
   private async chargeOnce(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult> {
-    const r = await this.post(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.orderId);
+    const r = await this.call(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.orderId);
     if (!r) return { ok: false, uncertain: true, code: 'network' };
     if (r.status === 200 && r.json.status === 'DONE' && r.json.orderId === o.orderId && r.json.totalAmount === o.amountKrw) return typeof r.json.paymentKey === 'string' ? { ok: true, paymentKey: r.json.paymentKey } : { ok: true };
     const c = code(r.json);
@@ -106,8 +108,20 @@ export class TossPaymentGateway implements PaymentGateway {
     return { ok: false, uncertain: false, code: c };
   }
 
+  private async lookupOrder(o: { orderId: string; amountKrw: number }): Promise<LookupResult> {
+    const r = await this.call(orderPath(o.orderId), null);
+    if (!r) return { state: 'uncertain', code: 'network' };
+    const { status, orderId, totalAmount, paymentKey } = r.json;
+    if (r.status === 200 && orderId === o.orderId) {
+      if ((status === 'DONE' || status === 'PARTIAL_CANCELED') && totalAmount === o.amountKrw && typeof paymentKey === 'string') return { state: 'paid', paymentKey };
+      if (status === 'ABORTED' || status === 'EXPIRED' || status === 'CANCELED') return { state: 'none' };
+    }
+    const c = code(r.json);
+    return r.status === 404 && c === 'NOT_FOUND_PAYMENT' ? { state: 'none' } : { state: 'uncertain', code: c };
+  }
+
   private async cancelPayment(o: { paymentKey: string; amountKrw: number; reason: string; idempotencyKey: string }): Promise<{ ok: true } | { ok: false; uncertain: boolean; code: string }> {
-    const r = await this.post(cancelPath(o.paymentKey), { cancelReason: o.reason, cancelAmount: o.amountKrw }, o.idempotencyKey);
+    const r = await this.call(cancelPath(o.paymentKey), { cancelReason: o.reason, cancelAmount: o.amountKrw }, o.idempotencyKey);
     if (!r) return { ok: false, uncertain: true, code: 'network' };
     if (r.status === 200 && (r.json.status === 'CANCELED' || r.json.status === 'PARTIAL_CANCELED')) return { ok: true };
     const c = code(r.json);
