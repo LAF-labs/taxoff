@@ -760,7 +760,8 @@ export class AgentChat {
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
         const r = await (call.doc ? this.ports.setting(call.setting, call.value, call.doc) : this.ports.setting(call.setting, call.value));
-        if (r === 'no_phone') this.go(s, { screen: 'devices' });
+        if (r === 'no_phone' && this.ports.canPair?.()) s.chatCards.push({ type: 'phone' });
+        else if (r === 'no_phone') this.go(s, { screen: 'devices' });
         return out(r ?? 'setting_saved');
       }
       case 'report_sync': {

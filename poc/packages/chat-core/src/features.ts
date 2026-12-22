@@ -21,7 +21,7 @@ export const APP_FEATURES = [
   { id: 'devices', where: 'pc', name: '기기', can: '폰 연결, 연결된 폰과 PC 보기와 끊기, 폰으로 발급 승인 켜고 끄기', chat: '폰으로 발급 승인 켜기는 setting_set phone_approve, 새 폰 연결은 card phone_pair' },
   { id: 'billing', where: 'pc', name: '계정과 구독', can: '구독, 결제 카드 바꾸기, 결제 7일 안 환불, 해지, 이번 주 남은 대화, 로그아웃, 탈퇴' },
   { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록과 비고. 홈택스 거래처 관리의 거래처는 홈택스 자료를 받을 때 같이 들어온다', chat: '거래처 추가는 card counterparty_add, 이메일 바꾸기는 card email, 휴폐업과 이메일과 비고 보기는 counterparty_info' },
-  { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 보기, 증명서 발급, 서류 업로드, 세 달마다 새로 발급 켜기', chat: '받아 둔 서류 보기, 인쇄, 저장, 지우기는 card document, 새로 떼기는 cert_draft' },
+  { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 보기, 증명서 발급, 서류 업로드, 세 달마다 새로 발급 켜기', chat: '받아 둔 서류 보기, 인쇄, 저장, 지우기는 card document, 새로 발급은 cert_draft' },
   { id: 'receivables', where: 'pc', name: '받을 돈', can: '못 받은 돈과 낼 돈 보기, 통장 입금과 맞추기, 받을 날 적기, 계좌 관리, 위 작은 시각을 눌러 통장 바로 받기(5분에 한 번)', chat: '돈이 들어왔다는 말은 card deposit_match' },
   { id: 'security_program', where: 'pc', name: '보안 프로그램 설치 안내', can: '홈택스 발급에 필요한 보안 프로그램 설치' },
   { id: 'report', where: 'pc', name: '리포트', can: '달마다 매출과 매입, 통장 돈, 거래처와 품목 순위 보기, 홈택스 자료 받기, PDF 저장', chat: 'PDF는 card report_pdf, 홈택스 자료 받기는 report_sync' },

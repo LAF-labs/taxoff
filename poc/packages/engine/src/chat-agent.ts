@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, parseKrw, pickCounterparty, routeAck, saidAgain, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -83,6 +83,7 @@ export const CHAT_AGENT_DATE_TEXT = {
   date_closed: '그날이 든 기간의 부가세 신고 기한이 지나서 그 날짜로는 발급할 수 없어요. 세금계산서는 다음 달 10일까지 발급하고, 늦어도 1기는 7월 25일, 2기는 다음 해 1월 25일까지만 늦게 발급할 수 있어요. 언제로 할까요?',
 } as const;
 export const CHAT_AGENT_AMOUNT_TOO_LARGE_TEXT = '세금계산서 한 장에는 1조 원까지만 적을 수 있어요. 얼마로 할까요?';
+export const CHAT_AGENT_THIS_MONTH_TEXT = '이번 달에 이미 발급한 곳이에요. 또 발급하려면 금액을 말씀해 주세요.';
 const REFUSAL_ASK: Partial<Record<ToolStatus, { ask: AgentAsk; text: string }>> = {
   date_invalid: { ask: 'date', text: CHAT_AGENT_DATE_TEXT.date_invalid },
   date_future: { ask: 'date', text: CHAT_AGENT_DATE_TEXT.date_future },
@@ -156,7 +157,7 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   task_unsure: sayAs('task_unsure'),
   already_running: sayAs('already_running'),
   already_unsure: sayAs('already_unsure'),
-  no_phone: '연결한 폰이 없다. 폰부터 연결해야 한다고 말한다. [이동] 단추를 붙였다.',
+  no_phone: '연결한 폰이 없다. 폰부터 연결해야 한다고 말한다. 연결하는 카드나 [이동] 단추는 앱이 붙였다.',
   refresh_manual: '켰다. 앱이 홈택스에 저절로 로그인할 수 없어(인증서 비밀번호를 저장하지 않았거나 간편인증) 때가 되면 문서함에 [다시 발급]이 뜬다고 말한다.',
   sync_started: '홈택스 자료 받기를 시작했다. 몇 분 걸리고 끝나면 리포트와 매출 답에 들어간다고 말한다. [이동] 단추를 붙였다.',
   sync_simple: '시작했다. 간편인증이라 폰 인증 앱에서 승인하고 리포트 화면에서 [인증 완료]를 눌러야 받는다고 말한다. [이동] 단추를 붙였다.',
@@ -166,7 +167,7 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   locking: '답을 보인 뒤 이 PC를 잠근다. 잠근다고 한 문장으로만 말한다.',
   card_open: '이 거래처 카드가 이미 열려 있어 새로 만들지 않았다고 말한다.',
   no_last_month: '지난달 이 거래처에 발급한 세금계산서가 없어 카드를 만들지 않았다. reply kind ask, ask amount로 금액을 묻는다.',
-  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 또 끊으려면 금액을 말해 달라고 한다. 사장님이 지난번과 같은 금액으로 또 끊어 달라고 했으면 invoice_history의 공급가로 invoice_draft를 부른다.',
+  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 또 끊으려면 금액을 말해 달라고 한다. 사장님이 "또", "한 장 더"처럼 하나 더 끊어 달라고 했으면 invoice_history의 공급가로 invoice_draft를 부른다.',
   task_retried: '같은 값으로 새 카드를 띄웠다. 앱이 다시 준비하고, 세금계산서면 다 되면 [승인]만 누르면 된다고 말한다.',
   not_redoable: '발급됐는지 모르거나 이미 끝나 같은 값으로 다시 할 수 없다. 왜 멈췄는지는 그 카드에 있다고 말한다.',
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
@@ -551,6 +552,7 @@ interface Turn {
   repeated?: true;
   unknownName?: string;
   choices?: { choices: string[]; text: string };
+  thisMonth?: Set<string>;
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -802,6 +804,7 @@ export class ChatAgent {
         const { output: o, card } = given.get(c.callId)!;
         if (o.ref !== null && o.ref[0] !== REF_KIND[c.tool]) throw new ChatError('chat.bad_tool_output');
         c.answer = o;
+        if (o.status === 'issued_this_month' && c.call?.tool === 'invoice_again') (turn.thisMonth ??= new Set()).add(c.call.counterpartyId);
         if (!o.ref) continue;
         if (o.status === 'discarded') turn.cardResults.delete(o.ref);
         if (o.status === 'card_shown' || o.status === 'card_updated') {
@@ -953,6 +956,7 @@ export class ChatAgent {
       const say = round.map((r) => r.args.say).find((x): x is string => typeof x === 'string' && x.trim().length > 0);
       return this.checkReply(s, turn, { kind: 'did', text: say ?? CHAT_AGENT_DONE_TEXT.opened!, show: [], ask: null }, true);
     }
+    if (round.length && round.every((r) => r.o.status === 'issued_this_month') && !saidAgain(turn.user)) return { kind: 'ask', text: CHAT_AGENT_THIS_MONTH_TEXT, show: [], ask: 'amount', filtered: 'closed' };
     if (!round.length || !round.every((r) => CARD_CLOSE.has(r.o.status))) return null;
     const show = [...new Set(turn.made)].filter((r) => r.startsWith('d')).slice(-AGENT_SHOW_MAX);
     const refused = round.map((r) => REFUSAL_ASK[r.o.status]).find((x) => x);
@@ -1036,7 +1040,7 @@ export class ChatAgent {
     const recs = ledgerRecords(this.db);
     const several = new Set<unknown>();
     const cp = (v: unknown): string | null => {
-      const p = pickCounterparty(s.red, turn, v, recs);
+      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n') }, v, recs);
       if (p && 'choices' in p) {
         turn.choices ??= p;
         several.add(v);
@@ -1151,7 +1155,10 @@ export class ChatAgent {
         if (noTaxInvoice(taxKind)) return engineAnswer(taxKind === 'exempt' ? 'exempt_business' : 'simple_taxpayer');
         const id = cp(a.counterparty);
         if (id && badItem(a.item)) return itemAsk(null);
-        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), ...extra() } : unknown(a.counterparty);
+        if (!id) return unknown(a.counterparty);
+        const money = amount(a.amount);
+        if (turn.thisMonth?.has(id) && !(money && 'value' in money) && !saidAgain(turn.user)) return engineAnswer('issued_this_month');
+        return { tool: 'invoice_draft', counterpartyId: id, amount: money, vat: vat(a.vat), item: item(a.item), ...extra() };
       },
       invoice_again: () => {
         const taxKind = this.biz()?.taxKind ?? null;

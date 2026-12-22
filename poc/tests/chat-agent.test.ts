@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { draftDate, kstDate, parseQuantity, type ChatBoard } from '@sax/chat-core';
+import { draftDate, kstDate, ledgerFigures, parseQuantity, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
@@ -631,6 +631,39 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual(pc.calls.slice(before).map((c) => c.tool === 'invoice_draft' && c.counterpartyId), [cpId['A상사'], cpId['B상사'], cpId['A상사']], 'copies만큼 같은 카드를 더 만들고, 다른 거래처 카드와 같이 불러도 빠뜨리지 않는다');
     assert.equal(r4.show.length, 3);
     assert.match(r4.text, /세금계산서 3장 차례로 준비할게요\./);
+  });
+
+  it('이번 달에 이미 발급한 곳(같은 계산서 두 번 발급 막기): "지난달처럼"은 앱이 금액을 묻고 닫고, 같은 차례에 지난 금액으로 카드를 만들지 않는다. "한 장 더"라고 했을 때만 만든다', async () => {
+    const egress = new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
+    const a = new ChatAgent(db, { model: gatewayChatAgentModel(egress), now: () => clock, closeOnCards: true });
+    const drafts: DomainCall[] = [];
+    const run = async (text: string): Promise<StepResult> => {
+      let r = await a.step({ start: { text, frame: { cards: [] }, profileId } });
+      while (r.kind === 'tools') {
+        drafts.push(...r.calls.filter((c) => c.tool === 'invoice_draft'));
+        r = await a.step({ continue: { outputs: r.calls.map((c, i) => ({ callId: c.callId, output: c.tool === 'invoice_again' ? { ref: null, status: 'issued_this_month', fields: null, needs: null } : c.tool === 'invoice_history' ? { ref: `r${700 + i}`, status: 'ok', fields: [...FIELDS], needs: null } : { ref: `d${700 + i}`, status: 'card_shown', fields: null, needs: null } })) } });
+      }
+      return r;
+    };
+    const cpA = (b: Item) => toks(nowLine(b), 'NAME')[0];
+    const asked = responds().length;
+    script((b) => fc('invoice_again', { counterparty: cpA(b) }));
+    const r = await run('A상사 지난달처럼 끊어줘');
+    assert.ok(r.kind === 'reply');
+    assert.deepEqual([r.reply.kind, r.reply.ask, r.reply.text, r.reply.filtered, responds().length - asked], ['ask', 'amount', CHAT_AGENT_THIS_MONTH_TEXT, 'closed', 1]);
+
+    let seen: string[] = [];
+    const chain = [
+      (b: Item) => [...fc('invoice_again', { counterparty: cpA(b) }), ...fc('invoice_history', { counterparty: cpA(b) })],
+      (b: Item) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME').find((t) => nowLine(b).includes(t)), amount: `{${outputs(b).at(-1)!.ref}.first.supply}`, vat: null, item: null }),
+      (b: Item) => ((seen = outputs(b).map((o) => o.status)), reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' })),
+    ];
+    script(...chain);
+    await run('A상사 저번달처럼');
+    assert.deepEqual([drafts.length, seen.at(-1)], [0, 'issued_this_month']);
+    script(...chain.slice(0, 2), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+    await run('A상사 지난번이랑 같은 금액으로 한 장 더 끊어줘');
+    assert.deepEqual(drafts.map((c) => c.tool === 'invoice_draft' && [c.counterpartyId, c.amount]), [[cpId['A상사'], { slot: `{r701.first.supply}` }]]);
   });
 
   it('작성일자·수량×단가(ADR-049): 달·날과 수량·단가를 그대로 main에 넘기고, 닫는 문장에 작성일과 단가×수량을 쓴다', async () => {
@@ -1324,17 +1357,17 @@ describe('PR #296 r2 판정 반영', () => {
     });
   }
 
-  it('지나친 가림을 줄인다: "이만 끝낼게", "천만에요"는 그대로 나가고 "이만 원", "천만에 끊어줘"는 가린다', async () => {
+  it('지나친 가림을 줄인다: "이만 끝낼게", "천만에요", "할 일만"은 그대로 나가고 "이만 원", "천만에 끊어줘", "일만 원"은 가린다. 답 숫자 검사도 같다', async () => {
     const a = agent();
     const pc = new FakePc();
-    for (const t of ['이만 끝낼게', '천만에요', 'A상사에 이만 원', 'A상사에 천만에 끊어줘']) {
+    for (const t of ['이만 끝낼게', '천만에요', '할 일만 적어 둬', 'A상사에 이만 원', 'A상사에 천만에 끊어줘', 'A상사에 일만 원']) {
       script(() => reply({ text: '알겠어요.' }));
       await say(a, pc, t);
     }
     const lines = responds().map((b) => nowLine(b.body!));
-    assert.equal(lines[0], '사용자: 이만 끝낼게');
-    assert.equal(lines[1], '사용자: 천만에요');
-    assert.ok(!lines[2]!.includes('이만') && !lines[3]!.includes('천만'), lines.join(' / '));
+    assert.deepEqual(lines.slice(0, 3), ['사용자: 이만 끝낼게', '사용자: 천만에요', '사용자: 할 일만 적어 둬']);
+    assert.ok(!lines[3]!.includes('이만') && !lines[4]!.includes('천만') && !lines[5]!.includes('일만'), lines.join(' / '));
+    assert.deepEqual(['할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, true, true]);
   });
 
   it('답 숫자 규칙: 한 글자 수 + 단위(만 원·천 원·십 원), 띄어 쓴 수(백 만 원·오 십 만), 달 이름(구월·팔월·일월·삼월·오월·십이월)', () => {

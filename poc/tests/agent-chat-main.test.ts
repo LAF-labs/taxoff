@@ -439,7 +439,7 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.deepEqual(strays, []);
   });
 
-  it('바로 하는 일: 설정 결과, 홈택스 자료 받기, 잠그기, 브라우저 site가 [이동] 단추와 status로 온다', async () => {
+  it('바로 하는 일: 설정 결과(폰이 없으면 폰 연결 카드), 홈택스 자료 받기, 잠그기, 브라우저 site가 [이동] 단추와 status로 온다', async () => {
     const a = chat();
     const run = async (call: DomainCall) => {
       let st = '';
@@ -447,7 +447,7 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
       return [st, r.show.map((x) => (x.type === 'screen' ? [x.screen, x.site ?? null, x.query ?? null] : x.type))];
     };
     settingResult = 'no_phone';
-    assert.deepEqual(await run({ tool: 'setting_set', setting: 'phone_approve', value: 'on' }), ['no_phone', [['devices', null, null]]]);
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'phone_approve', value: 'on' }), ['no_phone', ['phone']]);
     settingResult = 'refresh_manual';
     assert.deepEqual(await run({ tool: 'setting_set', setting: 'doc_refresh', value: 'on', doc: 'H-04' }), ['refresh_manual', []]);
     settingResult = undefined;

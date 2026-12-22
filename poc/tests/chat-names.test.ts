@@ -178,16 +178,19 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     assert.deepEqual([seen, r.reply.choices], [{ ref: null, status: 'unknown_counterparty', fields: null, needs: null, hint: CHAT_AGENT_HINT.unknown_counterparty }, undefined]);
   });
 
-  it('법인 표기는 영농조합법인 같은 것도 떼고, 하나뿐인 지점 낱말은 바로 그곳이다. 많이 맞으면 상호를 더 묻고 더 말한 낱말로 찾는다. 같은 상호 두 곳의 오타는 그 두 곳을 고르게 한다', async () => {
+  it('법인 표기는 영농조합법인 같은 것도 떼고, 하나뿐인 지점 낱말은 바로 그곳이다. 고를 곳에 지점 낱말로만 답해도 앞 말의 상호와 이어 그곳이다. 많이 맞으면 상호를 더 묻고 더 말한 낱말로 찾는다. 같은 상호 두 곳의 오타는 그 두 곳을 고르게 한다', async () => {
     const made = () => reply({ kind: 'did', text: '카드를 만들었어요.' });
     const draftBy = (cp: (b: Item) => string | undefined) => (b: Item) => fc('invoice_draft', { counterparty: cp(b), amount: tok(userText(b), 'AMT') });
     for (const [text, cp, key] of [['푸른들 30만원 끊어줘', (b: Item) => tok(nowLine(b), 'NAME'), '푸른들'], ['강남점 7만원 끊어줘', () => '강남점', '강남점'], ['이마트24 5만원 끊어줘', () => '이마트24', '이마트']] as const) {
       script(draftBy(cp), made);
       assert.deepEqual(drafted((await say(agent(), text)).calls), [id[key]], text);
     }
+    const cafe = agent();
     script(draftBy(() => '스마일카페'));
-    let r = await say(agent(), '스마일카페 7만원 끊어줘');
+    let r = await say(cafe, '스마일카페 7만원 끊어줘');
     assert.deepEqual([r.reply.text, new Set(r.reply.choices)], ['혹시 이 중에 있나요?', new Set([id.강남점, id.홍대점])]);
+    script(draftBy(() => '스마일카페 강남점'), made);
+    assert.deepEqual(drafted((await say(cafe, '강남점')).calls), [id.강남점]);
 
     const a = agent();
     const asked = responds().length;
