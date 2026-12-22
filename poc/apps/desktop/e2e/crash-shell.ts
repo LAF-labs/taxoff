@@ -165,6 +165,9 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
   async killTab() {
     webContents.getAllWebContents().find((w) => /hometax/.test(w.getURL()))!.forcefullyCrashRenderer();
   },
+  async freezeTab() {
+    void webContents.getAllWebContents().find((w) => /hometax/.test(w.getURL()))!.executeJavaScript('for (;;);').catch(() => {});
+  },
   async stop(a: { id: string }) {
     await S.runs.stop(a.id);
   },

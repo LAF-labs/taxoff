@@ -200,4 +200,23 @@ describe('RunBrowserSlot + 실제 금고: 동시 열기, Chrome이 내려간 뒤
       await h.close();
     }
   });
+
+  it('사람에게 맡긴 동안 멈춘 탭은 닫지 않고, 앱이 돌려받은 뒤에도 답이 없으면 닫아서 하던 일을 끝낸다', async () => {
+    const h = await startHarness();
+    const frozenMs = 5_000;
+    let driving = false;
+    let frozen = 0;
+    const run = await connectRunBrowser(h.client, { frozenMs, driving: () => driving, onFrozen: () => frozen++ });
+    try {
+      const ended = assert.rejects(run.page.evaluate(() => { for (;;); }));
+      await new Promise((r) => setTimeout(r, frozenMs * 1.5));
+      assert.deepEqual([run.page.isClosed(), frozen], [false, 0]);
+      driving = true;
+      await ended;
+      assert.deepEqual([run.page.isClosed(), frozen], [true, 1]);
+    } finally {
+      await run.browser.close();
+      await h.close();
+    }
+  });
 });

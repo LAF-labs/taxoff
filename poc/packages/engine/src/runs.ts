@@ -1656,6 +1656,11 @@ export class RunService extends EventEmitter {
     return this.active?.runId ?? null;
   }
 
+  /** 앱이 홈택스 창을 쓰는 중인가. 사람에게 맡긴 동안은 아니다. */
+  get driving(): boolean {
+    return this.reverifying || this.prewarming !== null || (this.active !== null && !this.active.ir?.waiting);
+  }
+
   /**
    * 쉬는 동안 발급 화면을 미리 열어 둔다. 플레이북의 form 체크포인트 URL로 한 번 이동할 뿐이고, 입력·클릭은 하지 않는다.
    * 실행 중이거나, 열린 포털 페이지가 없거나, 쿨다운·분당 네비게이션 상한에 걸리면 하지 않는다. 이동은 분당 네비게이션에 센다.
