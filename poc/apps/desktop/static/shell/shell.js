@@ -2265,7 +2265,7 @@ const CP_SORTS = [
 function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
-  const closed = (c) => cpState(c.status)[1] === 'is-attention';
+  const closed = (c) => /0[23]$/.test(c.status ?? '');
   const yearTotal = (c) => state.cpSales.get(c.id)?.yearTotal ?? 0;
   const due = owedByCp(state.cpUnpaid ?? []);
   const late = (c) => !!due.get(c.id)?.late;
