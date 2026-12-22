@@ -1,6 +1,5 @@
 import { AMOUNT_RE, detokenize, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
 import { certDocOf } from './cert-docs.ts';
-import { slotPattern } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
@@ -412,13 +411,6 @@ export function unreadAmount(red: Redactor, user: string, bare = true): boolean 
 /** 모델이 금액 칸에 토큰 대신 사장님 말을 그대로 넣었거나("육십") 부호를 붙였는가("-10만원"). 앱이 못 읽은 말이라 오류로 끝내지 않고 얼마인지 묻는다 */
 export const ownAmountWord = (v: unknown, said: readonly string[]): boolean =>
   typeof v === 'string' && v.trim() !== '' && (/^[-+−]\s*\[AMT_\d+\]$/u.test(v.trim()) || (!/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()))));
-
-/** 사장님이 금액을 말했는데 모델이 그것으로 셈한 값("650000", "{r1.last.total+50000}")이나 말한 적 없는 토큰을 넣었는가. 셈한 금액은 받지 않고 얼마인지 묻는다. seen은 모델이 본 글이다. 말한 금액이 없으면 지어낸 값이라 오류다 */
-export function workedOutAmount(v: unknown, user: string, seen: string): boolean {
-  const t = String(v ?? '').trim();
-  if (!/\[AMT_\d+\]/.test(user) || !/\d/.test(t) || slotPattern.test(t)) return false;
-  return /^\[[A-Z]+_\d+\]$/.test(t) ? t.startsWith('[AMT_') && !seen.includes(t) : true;
-}
 
 const ONES = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
 const TENS = ['열', '스물', '서른', '마흔', '쉰'];

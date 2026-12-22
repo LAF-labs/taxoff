@@ -367,9 +367,13 @@ export class OpenRouterProvider implements ModelProvider {
     if (s.decision) return this.decisions(s, agentField);
     const body = s.unpinned ? (agentField ? { ...openAIResponsesBody(s), provider: agentField } : openAIResponsesBody(s)) : { ...openAIResponsesBody(s), provider: openRouterProviderField(this.routing), ...(s.silentMs ? { stream: true } : {}) };
     const silent = new AbortController();
-    const quiet = s.silentMs ? setTimeout(() => (this.o.onEvent('upstream_silent'), silent.abort()), s.silentMs) : undefined;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const alive = (): void => {
+      clearTimeout(quiet);
+      if (s.silentMs) quiet = setTimeout(() => (this.o.onEvent('upstream_silent'), silent.abort()), s.silentMs);
+    };
     try {
-      return await this.answer(s, body, agentField, AbortSignal.any([limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal), silent.signal]), () => quiet?.refresh());
+      return await this.answer(s, body, agentField, AbortSignal.any([limitedBy(s.timeoutMs ?? this.o.timeoutMs, s.signal), silent.signal]), alive);
     } finally {
       clearTimeout(quiet);
     }

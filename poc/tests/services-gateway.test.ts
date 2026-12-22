@@ -855,7 +855,7 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
     assert.equal(sent[1]!.parallel_tool_calls, false, '도구가 없으면 지금처럼 false');
   });
 
-  it('대화 답은 조각으로 받는다: 모델이 일하는 동안은 끊지 않고, 살아 있다는 주석만 오면 끊는다. 이미 받아들여진 호출은 다시 부르지 않게 fatal이다', async () => {
+  it('대화 답은 조각으로 받는다: 모델이 일하는 동안은 끊지 않고, 말을 시작한 모델이 조용해지면 끊는다. 첫 조각이 늦는 것은 전체 시간까지 기다린다. 이미 받아들여진 호출은 다시 부르지 않게 fatal이다', async () => {
     type Step = [waitMs: number, text: string];
     let steps: Step[] = [];
     let asked: Record<string, unknown> = {};
@@ -878,7 +878,7 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
     const ev = (o: object) => `event: x\r\ndata: ${JSON.stringify(o)}\r\n\r\n`;
     const thinking = ev({ type: 'response.reasoning_text.delta', delta: '생각' });
     const whole = { type: 'response.completed', response: { model: 'm', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '만들었어요' }] }], usage: { input_tokens: 5, output_tokens: 7, cost: 0.002 } } };
-    const run = (s: Step[]) => ((steps = s), p.respond({ ...SPEC, silentMs: 400 }));
+    const run = (s: Step[]) => ((steps = s), p.respond({ ...SPEC, silentMs: 400, timeoutMs: 2_000 }));
     try {
       const long = await run([...Array.from({ length: 6 }, (): Step => [150, thinking]), [150, ev(whole) + 'data: [DONE]\n\n']]);
       assert.deepEqual([asked.stream, long.status, long.output, long.usage.costUsd], [true, 'completed', whole.response.output, 0.002]);
@@ -886,7 +886,10 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
       const fails = async (s: Step[], retryable: boolean) => assert.rejects(run(s), (e: ProviderError) => e instanceof ProviderError && e.retryable === retryable);
       const failed = ev({ type: 'response.failed', response: { status: 'failed', output: [], error: { code: 'server_error' } } });
       assert.equal(events.includes('upstream_silent'), false);
-      await fails(Array.from({ length: 8 }, (): Step => [150, ': OPENROUTER PROCESSING\n\n']), false);
+      const waiting = Array.from({ length: 6 }, (): Step => [150, ': OPENROUTER PROCESSING\n\n']);
+      assert.equal((await run([...waiting, [0, ev(whole)]])).status, 'completed');
+      assert.equal(events.includes('upstream_silent'), false);
+      await fails([[0, thinking], ...waiting, [0, ev(whole)]], false);
       assert.equal(events.includes('upstream_silent'), true);
       await fails([[0, failed]], true);
       for (const usage of [{ input_tokens: 5, output_tokens: 0, cost: 0.001 }, { input_tokens: 5, output_tokens: 3 }]) await fails([[0, ev({ type: 'response.failed', response: { status: 'failed', output: [], usage } })]], false);

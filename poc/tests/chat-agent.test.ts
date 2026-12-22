@@ -295,13 +295,28 @@ describe('chat.step 역치환', () => {
     assert.equal(r.kind === 'reply' && r.reply.unknownName, null);
   });
 
-  it('금액 토큰은 원 단위 정수로, 슬롯은 그대로, 모르는 슬롯·지어낸 금액은 chat.bad_response', async () => {
+  it('금액 토큰은 원 단위 정수로, 슬롯은 그대로, 모르는 슬롯·지어낸 금액은 버리고 빈 금액으로 넘긴다(얼마인지 묻는다)', async () => {
     for (const [s, n] of [['110만원', 1_100_000], ['1,100,000원', 1_100_000], ['50만', 500_000], ['3백만', 3_000_000], ['1억 2천', 120_000_000], ['1억 2천만원', 120_000_000], ['1.5억', 150_000_000], ['삼백삼십만원', 3_300_000], ['50만 3천원', 503_000], ['만원', 10_000]] as const) assert.equal(parseKrw(s), n, s);
     for (const s of ['', '원', '1만 2억', '3건', '1.2.3만']) assert.equal(parseKrw(s), null, s);
-    const a = agent();
     for (const amount of ['{r1.first.supply}', '1100000', '[AMT_9]']) {
-      script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: null }));
-      await code(a.step({ start: { text: 'A상사에 끊어줘', frame: { cards: [] }, profileId } }), 'chat.bad_response');
+      script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: null }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+      const r = await say(agent(), new FakePc(), 'A상사에 끊어줘');
+      assert.deepEqual([r.calls.map((c) => c.tool === 'invoice_draft' && c.amount), r.reply.ask], [[null], 'amount'], amount);
+    }
+  });
+
+  it('사장님이 "지난번처럼", "같은 금액으로"라고 하지 않으면 모델이 넘긴 지난 금액으로 카드를 만들지 않는다. 취소했는지 묻는 말에는 고치는 카드를 띄우지 않는다', async () => {
+    const cpOf = (b: Item) => toks(userText(b), 'NAME').at(-1);
+    const run = async (text: string, again: boolean) => {
+      script((b) => fc('invoice_history', { counterparty: cpOf(b) }), (b) => (again ? fc('invoice_again', { counterparty: cpOf(b) }) : fc('invoice_draft', { counterparty: cpOf(b), amount: `{${lastOutput(b)!.ref}.first.supply}`, vat: null, item: '컨설팅' })), () => reply({ kind: 'did', text: '했어요.' }));
+      return (await say(agent(), new FakePc(), text)).calls.filter((c) => c.tool !== 'invoice_history').map((c) => (c.tool === 'invoice_draft' ? c.amount !== null : c.tool));
+    };
+    for (const text of ['A상사 두 번 끊어줘', 'A상사 계산서 끊어줘', 'A상사 또 끊어줘']) assert.deepEqual([await run(text, false), await run(text, true)], [[false], []], text);
+    for (const text of ['A상사 지난번처럼 끊어줘', 'A상사 같은 금액으로 끊어줘']) assert.deepEqual([await run(text, false), await run(text, true)], [[true], ['invoice_again']], text);
+    const amend = (b: Item) => fc('invoice_amend', { invoice: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: cpOf(b) });
+    for (const [text, tool] of [['A상사 계산서 취소했어?', 'invoice_history'], ['A상사 계산서 취소해줄래?', 'invoice_amend']] as const) {
+      script(amend, () => reply({ text: '찾았어요.' }));
+      assert.deepEqual((await say(agent(), new FakePc(), text)).calls.map((c) => c.tool), [tool], text);
     }
   });
 
@@ -442,8 +457,8 @@ describe('chat.step 답 검사', () => {
     const r3 = (await say(a, pc, '몇 건이야')).reply;
     assert.deepEqual([r3.text, r3.show, r3.filtered], [CHAT_AGENT_UNCHECKED_TEXT, [], 'unchecked']);
     for (const amount of [`{${ref}.count}`, `{${ref}.first.date}`]) {
-      script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: null }));
-      await code(a.step({ start: { text: 'A상사에 같은 금액으로', frame: pc.frame(), profileId } }), 'chat.bad_response');
+      script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: null }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+      assert.deepEqual((await say(agent(), new FakePc(), 'A상사에 같은 금액으로')).calls.map((c) => c.tool === 'invoice_draft' && c.amount), [null]);
     }
     script(() => fc('invoice_draft', { counterparty: '[NAME_1]', amount: `{${ref}.sum.supply}`, vat: 'separate', item: '컨설팅' }), () => reply({ kind: 'did', text: '만들었어요.' }));
     const r4 = await say(a, pc, 'A상사에 지난달 합계만큼');
@@ -1843,7 +1858,7 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(madeOf((await say(a, pc, '3')).calls), [['A상사', 500_000, true]]);
   });
 
-  it('모델이 금액 칸에 토큰 대신 사장님 말("육십", "한 장 값")을 넣어도 오류로 끝내지 않고 얼마인지 묻고, 금액을 말하면 만든다. 말하지 않은 값을 넣으면 그대로 막는다', async () => {
+  it('모델이 금액 칸에 토큰 대신 사장님 말("육십", "한 장 값")을 넣어도 오류로 끝내지 않고 얼마인지 묻고, 금액을 말하면 만든다. 말하지 않은 값을 넣어도 묻는다', async () => {
     const draft = (amount: (b: Item) => string | undefined) => (b: Item) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME').at(-1), amount: amount(b), vat: null, item: '컨설팅' });
     const card = async () => {
       const a = closing();
@@ -1865,7 +1880,7 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual([asked.ask, asked.filtered, asked.text], ['amount', 'closed', '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.']);
     const { a, pc } = await card();
     script(draft(() => '700000'));
-    await code(say(a, pc, 'B상사도 끊어줘'), 'chat.bad_response');
+    assert.deepEqual(madeOf((await say(a, pc, 'B상사도 끊어줘')).calls), [['B상사', null, false]]);
     script(() => fc('draft_discard', { draft: 'd1' }), draft((b) => toks(nowLine(b), 'AMT')[0]));
     assert.deepEqual(madeOf((await say(a, pc, '아니 육십만원')).calls), [['B상사', 600_000, true]]);
   });

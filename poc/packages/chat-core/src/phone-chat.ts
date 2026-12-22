@@ -5,7 +5,7 @@ import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledg
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { choiceLabel, choicesNote } from './names.ts';
-import { chatInput, hearAnswer, issueIntent, leftOverText, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, saidCounterparties, unreadAmount, workedOutAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
+import { chatInput, hearAnswer, issueIntent, leftOverText, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, saidCounterparties, unreadAmount, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
@@ -15,7 +15,6 @@ import {
   CHAT_PHONE_MAX_TURNS,
   PHONE_REPLY_KINDS,
   SLOT_FIELDS,
-  SLOT_MONEY_PATHS,
   slotAnywhere,
   slotPattern,
   type AgentAsk,
@@ -33,7 +32,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
+import { asksAboutIssued, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -70,6 +69,8 @@ const SAYS_DAY_EDIT = /(?:날짜|일자|작성일)[^.?!]{0,20}(?:바꿀|바꾸�
 const ASKS_AMOUNT_OF = /(\S+?)(?:에는|은|는) (?:금액을 |공급가를? )?얼마/u;
 /** 묻는 말이거나 돈이 오간 이야기. 새 계산서를 끊어 달라는 말이 아니다 */
 const ASKS_OR_PAID = /\?|입금|송금|들어[왔온]|받[았은]|보[냈낸]/u;
+/** 새로 쓰는 화면을 열어 달라는 말 */
+const SAYS_SCREEN = /화면|열어|단추|버튼|직접/u;
 /** 거래처만 말한 줄 */
 const ONLY_NAME = /^\s*\[NAME_\d+\](?: ?(?:이요|요|이야|야|거|꺼))?[\s.!]*$/u;
 const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
@@ -586,7 +587,8 @@ export class PhoneChat {
     let reply: CheckedReply<PhoneReplyKind, AgentAsk>;
     try {
       turn.message = this.compose(st, s, copy, now, turn, facts, cards);
-      reply = await this.advance(st, s, copy, now, turn);
+      const named = turn.corrects && s.asked === 'counterparty' && ONLY_NAME.test(user) ? this.wrongIssue(st, s, copy, now, turn, { kind: 'did', text: '', show: [], ask: null, filtered: null }) : null;
+      reply = named ?? (await this.advance(st, s, copy, now, turn));
       if (intentMissed(turn, reply) && this.ports.now() - now < CHAT_CALL_UNTIL_MS) {
         turn.retry = true;
         turn.replay.length = 0;
@@ -734,7 +736,7 @@ export class PhoneChat {
         const fixed = this.fixNamed(st, s, copy, now, turn, reply.ask === 'which_card');
         if (fixed) return fixed;
         if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
-        return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : this.besideCard(st, s, copy, turn, reply);
+        return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : this.askLeft(s, copy, turn, this.besideCard(st, s, copy, turn, reply));
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
@@ -767,6 +769,8 @@ export class PhoneChat {
     if (!reply) throw new PhoneChatError('chat.turn_limit');
     const wrong = this.wrongIssue(st, s, copy, now, turn, reply);
     if (wrong) return wrong;
+    const asked = this.askLeft(s, copy, turn, reply);
+    if (asked !== reply) return asked;
     const made = this.madeFor(st, turn);
     const left = made.size && reply.ask === null ? leftOverText(s.red, turn.user, copyRecords(copy), made) : null;
     return left ? { ...reply, text: `${reply.text} ${left}`, filtered: null } : reply;
@@ -842,7 +846,6 @@ export class PhoneChat {
       const t = String(v).trim();
       const slot = slotPattern.exec(t);
       if (slot) {
-        if (!this.results.has(slot[1]!) || !SLOT_MONEY_PATHS.includes(slot[2]!)) throw bad();
         return { slot: t };
       }
       const raw = /^\[AMT_\d+\]$/.test(t) && turn.message.includes(t) ? s.red.map.valueOf(t) : undefined;
@@ -861,7 +864,8 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
-    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || workedOutAmount(a.amount, turn.user, turn.message) || this.goodsSaid(turn, a.amount);
+    const unsaid = unsaidAmount(a.amount, turn.said, st.phone.findLast((m) => m.from === 'app')?.text ?? null, turn.message, (ref) => this.results.has(ref));
+    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || (unsaid && (c.name !== 'invoice_amend' || /\[AMT_\d+\]/.test(turn.user))) || this.goodsSaid(turn, a.amount);
     const cardAmount = (ref: string | undefined): CardAmount => ({ now: st.drafts.find((d) => d.ref === ref)?.amount ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? '') });
     const cards = this.openCards(st, copy);
     const leftOut = (a.amount ?? null) === null && cards.length === 1 && leavesOutAmount(turn.said, s.asked === 'amount', cardAmount(cards[0]!.ref));
@@ -906,9 +910,10 @@ export class PhoneChat {
         const d = draft(a.draft);
         return d ? { tool: 'draft_discard', draft: d } : out('no_such_draft');
       },
-      open_screen: () => (turn.corrects && a.screen === 'issue' ? this.amendSaid(s, copy, turn) : { tool: 'open_screen', screen: a.screen as PhoneScreen }),
+      open_screen: () => (turn.corrects && a.screen === 'issue' ? this.amendSaid(s, copy, turn) : a.screen === 'issue' && turn.intent.issue && !turn.intent.amount && !SAYS_SCREEN.test(turn.user) ? this.orderSaid(s, copy, turn) : { tool: 'open_screen', screen: a.screen as PhoneScreen }),
       cert_draft: () => ({ tool: 'cert_draft', doc: item(a.doc) ?? '', purpose: a.purpose === null ? null : item(a.purpose) }),
       invoice_amend: () => {
+        if (asksAboutIssued(turn.user)) return parse.invoice_history();
         const ref = a.invoice === null || a.invoice === undefined ? null : String(a.invoice).trim();
         if (ref !== null && !/^r[1-9]\d{0,5}$/.test(ref)) throw bad();
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);
@@ -918,7 +923,7 @@ export class PhoneChat {
         const mo = a.date_month_offset;
         const day = a.date_day;
         const date = (mo === null || mo === undefined) && (day === null || day === undefined) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
-        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), item: ownItem(a.item ?? null), date: picksByDate(turn.user) ? null : date, issued: saidInvoiceDay(turn.user, kstDate(this.ports.now())) };
+        return { tool: 'invoice_amend', invoice: ref && this.results.has(ref) ? ref : null, counterpartyId: id, amount: unsaid ? null : amount(a.amount ?? null), heard: amendAmountSaid(turn.said, amountToken(a.amount)), item: ownItem(a.item ?? null), date: picksByDate(turn.user) ? null : date, issued: saidInvoiceDay(turn.user, kstDate(this.ports.now())) };
       },
     };
     if (!Object.hasOwn(parse, c.name)) throw bad();
@@ -947,15 +952,27 @@ export class PhoneChat {
     return id === undefined && /\[NAME_\d+\]/.test(turn.user) ? out('unknown_counterparty') : out('needs_input', null, ['counterparty']);
   }
 
-  /** 이미 끊은 계산서를 취소하거나 고칠 말인데 모델의 답이 새 계산서 쪽이면(금액을 묻거나, 없는 단추나 마이너스 카드를 권하거나, 거래처를 묻지 않고 끝내면) 끊은 계산서를 띄우거나 거래처를 묻는다 */
+  /** 금액 없이 끊어 달라는 말에서 비어 있는 칸 하나. 거래처를 알면 금액, 모르면 거래처다 */
+  private orderSaid(s: Session, copy: PhoneCopy | null, turn: Turn): ToolOutput {
+    const known = saidCounterparties(s.red, turn.user, copyRecords(copy)).flat().some((id) => !s.denied.has(id));
+    return !known && /\[NAME_\d+\]/.test(turn.user) ? out('unknown_counterparty') : out('needs_input', null, [known ? 'amount' : 'counterparty']);
+  }
+
+  /** 금액 없이 끊어 달라는 말에 모델이 묻지 않고 찾은 표만 보이면 비어 있는 칸을 묻는다 */
+  private askLeft(s: Session, copy: PhoneCopy | null, turn: Turn, reply: CheckedReply<PhoneReplyKind, AgentAsk>): CheckedReply<PhoneReplyKind, AgentAsk> {
+    if (!turn.intent.issue || turn.intent.amount || turn.corrects || turn.frameRefs.size || !turn.made.length || turn.created.length || turn.amends.length || turn.certs.length || turn.screens.length || reply.ask !== null || (reply.kind !== 'did' && reply.kind !== 'answer')) return reply;
+    const ask = this.orderSaid(s, copy, turn).needs?.[0];
+    return ask ? { kind: 'ask', text: PHONE_ASK_TEXT[ask], show: reply.show, ask, filtered: null } : reply;
+  }
+
+  /** 이미 끊은 계산서를 취소하거나 고칠 말인데 그 계산서를 띄우지 않고 끝내면 앱이 띄운다. 거래처를 모르면 묻는다 */
   private wrongIssue(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn, reply: CheckedReply<PhoneReplyKind, AgentAsk>): CheckedReply<PhoneReplyKind, AgentAsk> | null {
-    if (!turn.corrects || turn.created.length || turn.certs.length || reply.ask === 'counterparty') return null;
+    if (!turn.corrects || turn.created.length || turn.certs.length || turn.choices) return null;
     const said = this.amendSaid(s, copy, turn);
     const noName = 'status' in said && said.status === 'needs_input';
-    const astray = reply.ask === 'amount' || /마이너스/u.test(reply.text) || (/단추/u.test(reply.text) && !turn.screens.length) || (noName && turn.intent.issue);
-    if (!astray) return null;
-    if (turn.amends.length) return { kind: 'did', text: PHONE_AMEND_TEXT, show: [], ask: null, filtered: null };
-    if (noName) return { kind: 'ask', text: PHONE_ASK_TEXT.counterparty, show: reply.show, ask: 'counterparty', filtered: null };
+    const astray = reply.ask === 'amount' || /마이너스/u.test(reply.text) || (/단추/u.test(reply.text) && !turn.screens.length);
+    if (turn.amends.length) return !astray && reply.ask !== 'counterparty' ? null : { kind: 'did', text: PHONE_AMEND_TEXT, show: [], ask: null, filtered: null };
+    if (noName) return reply.ask === 'counterparty' || !(astray || turn.intent.issue) ? null : { kind: 'ask', text: PHONE_ASK_TEXT.counterparty, show: reply.show, ask: 'counterparty', filtered: null };
     return !('status' in said) && this.exec(st, copy, now, said, turn).status === 'amend_card_shown' ? { kind: 'did', text: PHONE_AMEND_TEXT, show: [], ask: null, filtered: null } : null;
   }
 
@@ -1228,7 +1245,7 @@ export class PhoneChat {
     for (const ref of turn.created) card(ref);
     for (const a of await this.amendCards(turn, today)) show.push({ type: 'amend', ...a });
     for (const cert of turn.certs) show.push({ type: 'cert', cert });
-    for (const screen of turn.screens) show.push({ type: 'screen', screen });
+    for (const screen of turn.screens) if (screen !== 'issue' || !(turn.amends.length || turn.created.length || reply.ask)) show.push({ type: 'screen', screen });
     const userMsg = this.push(st, { from: 'user', text: said, ctx: capture(s.red, turn.user) ?? undefined, ...(turn.reaction ? { reaction: turn.reaction } : {}), ...(turn.replied ? { replyTo: turn.replied.id } : {}) });
     const app = this.push(st, { from: 'app', text, kind: reply.kind, ctx: capture(s.red, ctxText) ?? { t: PHONE_NUMBER_TEXT, e: {} } });
     s.asked = reply.ask;

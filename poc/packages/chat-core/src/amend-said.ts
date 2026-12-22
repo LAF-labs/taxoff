@@ -1,4 +1,5 @@
 import { PICKED } from './rules.ts';
+import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
 import type { Vat } from './tables.ts';
 
 /**
@@ -280,8 +281,30 @@ export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_F
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
 const CORRECTS = /수정(?! ?(?:테이프|액|펜))|정정|취소|마이너스|반품(?! ?비)|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
 export const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
+/** 앞의 금액을 가리키는 말. 알림함의 발급 제안도 지난달 금액이다 */
+const PAST_MONEY = /같은|똑같|동일|지난|저번|전번|전달|전에|이전|작년|그때|아까|그대로|처럼|만큼|하던|최근|마지막|평소|매달|매번|항상|원래|합계|미수|못 ?받은|남은|알림함|제안|그 ?(?:금액|걸|거|돈)/u;
+
+/** 사장님이 앞의 금액을 쓰라고 했는가("지난번처럼", "같은 금액으로"). "응"처럼 이어서 답한 말이면 앞의 몇 마디와 앱이 방금 한 말도 본다. 아니면 앱이 지난 금액을 스스로 넣지 않는다 */
+export const meansPastMoney = (lines: readonly string[], app: string | null): boolean =>
+  PAST_MONEY.test(lines.at(-1)!) || (!asksOrder(lines.at(-1)!) && (lines.slice(-4, -1).some((line) => PAST_MONEY.test(line)) || PAST_MONEY.test(app ?? '')));
+
+/** 모델이 넣은 금액이 사장님이 말한 것도 가리킨 것도 아닌가: 가리키지 않은 지난 금액, 셈한 값, 말한 적 없는 토큰. 카드에 넣지도 오류로 끝내지도 않고 얼마인지 묻는다. seen은 모델이 본 글이다 */
+export function unsaidAmount(v: unknown, lines: readonly string[], app: string | null, seen: string, hasRef: (ref: string) => boolean): boolean {
+  if (v === null || v === undefined) return false;
+  const t = String(v).trim();
+  const slot = slotPattern.exec(t);
+  if (slot) return !hasRef(slot[1]!) || !SLOT_MONEY_PATHS.includes(slot[2]!) || !meansPastMoney(lines, app);
+  return !/^\[AMT_\d+\]$/.test(t) || !seen.includes(t) || (!lines.some((line) => line.includes(t)) && !meansPastMoney(lines, app));
+}
+
+const LOOKS_UP_END = /(?:보여|알려|확인해?|조회해?|찾아) ?(?:줘|주세요|줄래요?|봐|볼래)?[\s.?!~]*$/u;
+/** 계산서를 이미 취소했거나 고쳤는지 묻거나 찾아 달라는 말인가. 고치는 카드를 띄울 말이 아니다 */
+export const asksAboutIssued = (line: string): boolean =>
+  CORRECTS.test(line) && !asksOrder(line) && !/(?:줘|주세요|줄래요?|주실래요|줄 ?수 ?있\S*)[\s.?!~]*$/u.test(line.replace(LOOKS_UP_END, ''))
+  && (LOOKS_UP_END.test(line) || /언제|몇 ?[건장번]/u.test(line) || /(?:[어나지죠니냐까]|[어나지]요|는지)\s*\?/u.test(line) || /[했됐었았](?:나|니|냐)요?[\s.]*$/u.test(line));
+
 /** 이미 끊은 계산서를 두고 한 말인가. "두 번 끊어줘", "다시 끊어줘"는 새로 끊어 달라는 말일 수 있어 아니다. */
-export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && (fixesIssued(line) || CORRECTS.test(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, '')));
+export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && !asksAboutIssued(line) && (fixesIssued(line) || CORRECTS.test(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, '')));
 
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
