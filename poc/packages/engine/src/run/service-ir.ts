@@ -116,6 +116,8 @@ export interface IrRunInput {
   inputs: Record<string, unknown>;
   /** report_sync가 읽은 구간을 넘길 곳(ADR-068 결정 6). 없으면 report_sync 스텝이 없는 실행이다. */
   reportSink?: ReportSink;
+  /** 지금 로그인된 사업자 번호를 읽는다(월 리포트 받기). 없으면 보지 않는다. */
+  loggedInBizNo?: (page: Page, policy: RunEnforcer) => Promise<string | null>;
   db: Db;
   heal?: boolean;
   vision?: boolean;
@@ -649,7 +651,7 @@ export class IrRun {
       })
       : null;
     const handlers: Handlers = {
-      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId, i.profile.bizNo.replace(/\D/g, '')) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
+      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId, i.loggedInBizNo && { bizNo: i.profile.bizNo.replace(/\D/g, ''), read: () => i.loggedInBizNo!(page, enforcer) }) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
       prior: priorHandler(verifyDeps, ir, {
         choose: (r) => {
           const x = i.prior?.(r) ?? null;

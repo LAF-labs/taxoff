@@ -59,9 +59,8 @@ function halves(from: string, to: string): [{ from: string; to: string }, { from
   return [{ from, to: iso(mid) }, { from: iso(mid + DAY_MS), to }];
 }
 
-/** bizNo: 받는 사업자. 빈칸이면(사업자번호 찾기) 누구로 로그인됐는지 보지 않는다. */
-export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, bizNo: string): Handlers {
-  const read = (stepId: string, x: ReportPlanItem) => port.read({ runId, stepId, kind: x.kind, from: x.from, to: x.to }).catch(() => ({ ok: false as const, reason: 'port_error' }));
+/** login: 받는 사업자와, 지금 로그인된 사업자 번호를 읽는 길(읽지 못하면 null). 없으면(사업자번호 찾기) 보지 않는다. */
+export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, login?: { bizNo: string; read(): Promise<string | null> }): Handlers {
   const sync: Handler<'report_sync'> = async (s, env) => {
     const plan = readRef(env.scope, s.plan);
     if (!isReportPlan(plan)) return { t: 'fail', code: 'report.bad_plan' } satisfies Outcome;
@@ -70,11 +69,9 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
     let stopAll: string | null = null;
     let got = false;
     let mine = false;
-    if (bizNo && !env.stopRequested?.()) {
-      const day = plan[0]!.to;
-      const r = await read(s.id, { kind: 'my_biz', from: day, to: day });
-      const shown = r.ok ? r.rows[0]?.bizNo : undefined;
-      mine = shown === bizNo;
+    if (login && !env.stopRequested?.()) {
+      const shown = await login.read().catch(() => null);
+      mine = shown === login.bizNo;
       if (shown && !mine) stopAll = 'report.not_mine';
       env.journal?.('report.login', { stepId: s.id, result: mine ? 'mine' : shown ? 'other_business' : 'unreadable' });
     }
@@ -100,7 +97,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
         let code: string | null = stopAll;
         let rows: Array<Record<string, unknown>> = [];
         if (!code) {
-          const r = await read(s.id, part);
+          const r = await port.read({ runId, stepId: s.id, kind: part.kind, from: part.from, to: part.to }).catch(() => ({ ok: false as const, reason: 'port_error' }));
           if (r.ok) rows = r.rows;
           else {
             const reason = REASON.test(r.reason) ? r.reason : 'read_failed';

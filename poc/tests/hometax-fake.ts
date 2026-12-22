@@ -59,6 +59,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   /** 인증서 창 [하드디스크/이동식] 드라이브 메뉴. 첫 항목에 인증서가 있다. 맥은 HardDisk, 한국어 Windows는 "로컬 디스크 (C:)"(1214b 실기기). */
   drives: string[];
   maintenance: boolean;
+  /** 건별발급 화면에서 다른 메뉴를 누르면 떠날지 묻는다(취소하면 그대로 있다). 실화면이 묻는지는 모른다. */
+  leaveAsk: boolean;
   /** 일괄발급: 이 줄(1부터)의 공급받는자가 폐업이라 [일괄발급] 때 줄 확인창이 뜬다(취소하면 그 줄이 빠진다). */
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
@@ -188,7 +190,7 @@ const CLIENT = String.raw`
       '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
       '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
       '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
-      ' <nav style="display:none"><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
+      ' <nav style="display:none"' + (C.leaveAsk && C.screen === 'issue' ? ' onclick="return confirm(this.title)" title="작성 중인 내용이 없어집니다. 이동하시겠습니까?"' : '') + '><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
       ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
       ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
@@ -882,7 +884,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
     renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
-    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
+    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, leaveAsk: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
   };
@@ -937,7 +939,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, leaveAsk: knobs.leaveAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
