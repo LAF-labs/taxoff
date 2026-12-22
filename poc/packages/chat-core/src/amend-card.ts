@@ -54,13 +54,6 @@ export interface AmendSource extends AmendOriginal {
   counterpartyId: string;
 }
 
-/** 이 가운데 하나를 공급가액이나 합계로 이미 끊었고 취소하지 않았는가 */
-export const issuedAt = (sources: readonly AmendSource[], amounts: readonly number[]): boolean =>
-  sources.some((x) => {
-    const now = amendCurrent(x);
-    return !x.cancelled && !x.replaced && now.total > 0 && amounts.some((n) => n === now.supply || n === now.total);
-  });
-
 export interface AmendCard {
   originals: AmendSource[];
   pick: number | null;

@@ -15,6 +15,7 @@ export * from './amend.ts';
 export * from './amend-card.ts';
 export * from './amend-said.ts';
 export * from './cancel-said.ts';
+export * from './cancel-ask.ts';
 export * from './turn-said.ts';
 export * from './contacts.ts';
 export * from './cert-docs.ts';

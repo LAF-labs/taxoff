@@ -64,8 +64,8 @@ function read(line: string, token: string): { means: AmendAmountMeans; vat: Vat 
 export const amountToken = (v: unknown): string | null => (/^\s*(\[AMT_\d+\])\s*$/u.exec(String(v ?? ''))?.[1] ?? null);
 
 /** 취소할 계산서의 금액을 모델이 "-[AMT_1]"로 쓴 것. 고친 뒤의 금액이 아니므로 비워 두고 사장님이 카드에서 고른다 */
-export const minusBlank = <T extends Record<string, unknown>>(tool: string, args: T): T =>
-  tool === 'invoice_amend' && /^\s*[-−]\s*\[AMT_\d+\]\s*$/u.test(String(args.amount ?? '')) ? { ...args, amount: null } : args;
+export const minusAmount = (v: unknown): boolean => /^\s*[-−]\s*\[AMT_\d+\]\s*$/u.test(String(v ?? ''));
+export const minusBlank = <T extends Record<string, unknown>>(args: T): T => (minusAmount(args.amount) ? { ...args, amount: null } : args);
 
 /**
  * 사장님이 한 말들(가린 글, 오래된 것부터, 끝이 지금 한 말)에서 그 금액이 무슨 뜻인지 읽는다. PC와 폰 대화가 같이 쓴다.
@@ -286,7 +286,7 @@ export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_F
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
 const CORRECTS = /수정(?! ?(?:테이프|액|펜|비|료|작업|건))|정정|취소(?! ?(?:수수료|료|위약금))|마이너스|반품(?! ?(?:비|배송|택배|운송))|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린|단))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
 /** 끊어 달라는 말에서는 고치는 말이 계산서에 붙었을 때만 본다. "디자인 수정한 거", "도면 수정 30만원 계산서"는 새로 끊을 일이다 */
-const orders = (line: string): boolean => asksOrder(line) || /계산서[\s.!]*$/u.test(line);
+const orders = (line: string): boolean => asksOrder(line) || /계산서(?:[\s.!]*$|로 ?(?:좀 ?)?(?:해|부탁))/u.test(line);
 export const correctsIssued = (line: string): boolean => fixesIssued(line) || (orders(line) ? saysCorrection(line) || /두 ?번|다시 ?(?:끊|발급|발행)/u.test(line) : CORRECTS.test(aboutBills(line)));
 /** 앞의 금액을 가리키는 말. 알림함의 발급 제안도 지난달 금액이다 */
 const PAST_MONEY = /같은|똑같|동일|지난|저번|전번|전달|전에|이전|작년|그때|아까|그대로|처럼|만큼|하던|최근|마지막|평소|매달|매번|항상|원래|합계|미수|못 ?받은|남은|알림함|제안|그 ?(?:금액|걸|거|돈)/u;

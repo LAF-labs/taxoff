@@ -163,6 +163,8 @@ export function calcParts(expr: string): { unit: 'money' | 'count'; parts: Array
 
 export type AgentReplyKind = (typeof AGENT_REPLY_KINDS)[number];
 export type AgentAsk = (typeof AGENT_ASKS)[number];
+/** 답에 붙는 물음. cancel_or_new는 앱만 묻고 모델의 답 양식에는 없다 */
+export type ReplyAsk = AgentAsk | 'cancel_or_new';
 /** 답과 같이 보일 ref 상한 */
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */
