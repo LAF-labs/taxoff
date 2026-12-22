@@ -99,6 +99,7 @@ const BY = new RegExp(
 );
 /** 새로 끊으라는 말이 없을 때만 줄이거나 늘린 만큼으로 읽는 말("10만원 더", "10만원 추가요"). */
 const BY_ALONE = /^원? ?(?:만|을|정도|씩)? ?(?:(?:더|덜)(?=$|요| |받|해|넣|붙|얹|나왔|줘)|추가(?=$|요|로|해|하| ?[해하])|취소(?=$|요|해|하| ?[해하])|차이(?=$|요| ?나(?= |$|네|요|서))|틀[렸려]|모자라|부족|넘게|돌려 ?[줬줘])|^원?도 ?(?:넣|추가|포함|해)/u;
+const OTHER_FIELD = /품목|비고|메일|작성일|날짜|수량|번호|주소|상호/u;
 const LESS_RECEIVED = /^원? ?(?:만|을)? ?(?:더|덜) ?받고/u;
 const LESS_BEFORE = /(?:할인|에누리|디씨|dc|네고|마이너스|플러스)(?:액|은|을)? ?$|[-+]$/iu;
 const TO = /^원? ?(?:으로|로)(?= |$|[가-힣])/u;
@@ -219,21 +220,37 @@ export const fillingOrder = (lines: readonly string[], asked: string | null): bo
 /** 새로 끊어 달라는 말인가. "수정 발급", "다시 끊어"는 아니다. */
 export const asksOrder = (line: string): boolean => clauses(spokenLine(line)).some((c) => c.order);
 
+const ANSWERS = 10;
+const NEW_ONE = /새 ?(?:계산서|거|것|걸)|신규|따로|(?:고치는|수정하는|수정) ?(?:거|건|게)? ?(?:아니|말고)/u;
+const FIX_PLAIN = /(?:계산서|금액).*(?:고쳐|바꿔|수정|정정|틀[렸려]|잘못)|금액.*(?:올려|내려)|(?:깎아|줄여|빼) ?(?:줘|주)|(?:할인|네고)(?:해|했)/u;
+/** 이미 끊은 계산서가 있는 줄 알고 한 장 더 달라는 말 */
+export const saidNew = (line: string): boolean => /새로|(?:^| )또 |(?:하나|한 ?[번건개장]) ?더/u.test(line) || NEW_ONE.test(line);
+const DONE = /고마|감사|됐어|됐습|수고|완료/u;
+export const asksNew = (line: string): boolean => asksOrder(line) || saidNew(line);
+const changes = (line: string): boolean => (HAS_AMOUNT.test(line) ? amountRole([line], []).diff : !OTHER_FIELD.test(line) && FIX_PLAIN.test(line)) && !asksNew(line);
+
 /**
- * "10만원 더"처럼 있는 금액을 바꾸라는 말 뒤에 금액만 답했는가. 그 금액은 고친 뒤의 금액이지 새로 끊을 금액이 아니다.
- * 여러 번 답해도 그대로고, 새로 끊어 달라고 하거나 다른 거래처를 부르면 끝난다. 금액 없이 끊어 달라고 한 말에 답하던 중이었어도 아니다.
+ * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
+ * 금액 없이 끊어 달라고 한 말에 답하던 중이었으면 아니다. 고맙다고 한 뒤 거래처를 다시 부르면 새 이야기다.
  */
-export function answersChange(lines: readonly string[]): boolean {
-  const from = lines.findLastIndex((line) => asksNew(line) || (HAS_AMOUNT.test(line) && amountRole([line], []).diff));
-  if (from < lines.length - 1 - ANSWERS || from < 0 || asksNew(lines[from]!) || !lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line))) return false;
+export function followsChange(lines: readonly string[]): boolean {
+  const now = lines.length - 1;
+  const from = lines.findLastIndex((line, i) => i < now && (asksNew(line) || changes(line)));
+  if (from < 0 || from < now - ANSWERS || asksNew(lines[from]!)) return false;
   const names = lines.slice(from).map((line) => line.match(/\[NAME_\d+\]/g) ?? []);
   const first: string[] = names.find((n) => n.length) ?? [];
   if (names.flat().some((x) => !first.includes(x))) return false;
+  if (names.at(-1)!.length && lines.slice(from + 1, now).some((line) => !HAS_AMOUNT.test(line) && DONE.test(line))) return false;
   const order = lines.slice(0, from).findLastIndex(asksOrder);
   return order < from - EARLIER || order < 0 || /처럼|같이/u.test(lines[order]!) || lines.slice(order, from).some((line) => HAS_AMOUNT.test(line));
 }
-const ANSWERS = 10;
-export const asksNew = (line: string): boolean => asksOrder(line) || /(?:^| )또 |(?:하나|한 ?[번건개]) ?더/u.test(line);
+
+/** 바꾸라는 말 뒤에 금액만 답했는가. 그 금액은 고친 뒤의 금액이지 새로 끊을 금액이 아니다. 여러 번 답해도 그대로고, 새로 끊어 달라고 하면 아니다. */
+export function answersChange(lines: readonly string[]): boolean {
+  if (!followsChange(lines) || asksNew(lines.at(-1)!)) return false;
+  const from = lines.findLastIndex((line, i) => i < lines.length - 1 && changes(line));
+  return !changes(lines.at(-1)!) && lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line));
+}
 
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
