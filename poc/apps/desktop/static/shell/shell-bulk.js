@@ -161,6 +161,20 @@ export function createBulk(ctx) {
       ctx.toast('양식을 저장하지 못했어요');
     }
   }
+  async function again() {
+    const r = await ctx.call('board.againAll', {});
+    for (const [id, b] of st.batches) {
+      if (!b.again || b.started || b.starting) continue;
+      withdraw(b);
+      b.cardEl.remove();
+      st.batches.delete(id);
+    }
+    if (!r.rows.length) return null;
+    showRows(r);
+    const batch = [...st.batches.values()].at(-1);
+    batch.again = true;
+    return batch;
+  }
   const templateBtn = () => h('div', { class: 'sx-actions' }, btn('양식 받기', () => void saveTemplate(), '', { 'data-act': 'bulk-template' }));
 
   function showRows(r) {
@@ -328,9 +342,15 @@ export function createBulk(ctx) {
     b.starting = true;
     let r;
     try {
-      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)) });
+      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
     } catch (e) {
       withdraw(b);
+      if (ctx.errText(e) === 'bulk.again_changed') {
+        b.starting = false;
+        const next = await again();
+        if (next) askApproval(next);
+        return ctx.toast(next ? '값이 바뀌어 승인 카드를 다시 띄웠어요' : '발급할 건이 없어요');
+      }
       ctx.toast(ISSUE_ERR[ctx.errText(e)] ?? '발급을 시작하지 못했어요. 아무것도 발급하지 않았어요.');
       return;
     } finally {
@@ -522,6 +542,7 @@ export function createBulk(ctx) {
   }
 
   return {
+    again,
     onPaste,
     wireDrop,
     pending,

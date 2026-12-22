@@ -808,6 +808,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     return svg('svg', { viewBox: '0 0 120 120', class: 'rp-ring', role: 'img', 'aria-label': label }, svg('circle', { cx: '60', cy: '60', r: '44', class: 'rp-ring-bg' }), ...arcs);
   }
 
+  const shareText = (share, whole = Math.round(share * 100)) => (share > 0 && share < 0.01 ? '1% 미만' : `${share < 1 ? Math.min(whole, 99) : whole}%`);
   function wholePercents(values) {
     const sum = values.reduce((a, v) => a + v, 0);
     const exact = values.map((v) => (v / sum) * 100);
@@ -834,14 +835,15 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     ].filter(([, v]) => v > 0);
     if (!parts.length) return null;
     const shares = wholePercents(parts.map(([, v]) => v));
+    const total = parts.reduce((a, [, v]) => a + v, 0);
     return cardWith(
       title,
       null,
       h(
         'div',
         { class: 'rp-mix' },
-        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label], i) => `${label} ${shares[i]}%`).join(', ')}`, parts.map(([, , c]) => c)),
-        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c], i) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${shares[i]}%`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
+        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label, v], i) => `${label} ${shareText(v / total, shares[i])}`).join(', ')}`, parts.map(([, , c]) => c)),
+        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c], i) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${shareText(v / total, shares[i])}`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
       ),
       restN > 0 ? h('div', { class: 'sx-actions' }, btn('거래처 전체 보기', () => open({ kind: 'all', what: 'partners', side, q: '' }), 'sx-btn-quiet', { 'data-act': `report-${tone}-partners-all` })) : null,
     );
@@ -871,7 +873,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
         { class: 'rp-rank', 'data-key': x.key ?? '' },
         h('span', { class: 'name' }, name),
         h('span', { class: 'v' }, won(x.amount)),
-        h('span', { class: 'p' }, pct(x.share)),
+        h('span', { class: 'p' }, shareText(x.share)),
         h('div', { class: 'rp-meter' }, sized(h('i', { class: `is-${tone}` }), 'width', pct(x.share))),
       );
     const rows = r.top.slice(0, 5).map((x) => row(x, label(x)));

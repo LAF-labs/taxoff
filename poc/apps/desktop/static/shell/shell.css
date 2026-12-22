@@ -1647,9 +1647,9 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-dot.is-wait, .rp-stack > .is-wait { background: var(--line-strong); }
 .rp-dot.is-late, .rp-stack > .is-late { background: var(--late); }
 .rp-ranks { display: flex; flex-direction: column; gap: 14px; }
-.rp-rank { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 6px 12px; align-items: center; }
+.rp-rank { display: grid; grid-template-columns: minmax(0, 1fr) auto 56px; gap: 6px 12px; align-items: center; }
 .rp-rank > .v { font-variant-numeric: tabular-nums; }
-.rp-rank > .p { text-align: right; font-variant-numeric: tabular-nums; }
+.rp-rank > .p { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-rank > .rp-meter { grid-column: 1 / -1; }
 .rp-stack { display: flex; gap: 3px; height: 12px; border-radius: 6px; overflow: hidden; }
 .rp-stack > * { display: block; height: 100%; min-width: 0; padding: 0; border: 0; }

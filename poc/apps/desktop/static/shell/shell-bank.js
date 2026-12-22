@@ -660,8 +660,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       });
       return boxed ? h('div', { class: on === g.key ? 'bank-crow is-on' : 'bank-crow', role: 'listitem' }, noBox(), r) : r;
     };
-    const late = list.filter((g) => g.items.some((v) => v.overdue));
-    const rest = lateOnly ? [] : list.filter((g) => g.bucket === 'owed' && !g.items.some((v) => v.overdue));
+    const part = (test) => groups(list.filter((g) => g.bucket === 'owed').flatMap((g) => g.items.filter(test)));
+    const late = part((v) => v.overdue);
+    const rest = lateOnly ? [] : part((v) => !v.overdue);
     const unknown = lateOnly ? [] : list.filter((g) => g.bucket === 'unknown');
     const parts = [
       ['기한 지남', late],

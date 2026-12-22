@@ -1,5 +1,6 @@
-import { isIsoDay } from '@sax/chat-core';
+import { isIsoDay, splitVat } from '@sax/chat-core';
 import { isValidBizNo } from '@sax/db';
+import { againDraft, type IssuedInvoice } from './board.ts';
 import { INVOICE_ROLES, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
 
 /** 여러 건 발급(ADR-059 결정 2): 입력창에 붙인 파일이나 붙여 넣은 표를 읽어 묶음 카드의 행으로 바꾼다. 발급은 하지 않는다. */
@@ -28,7 +29,7 @@ export interface BulkRow {
 export type BizStatusCode = '01' | '02' | '03' | '';
 
 export type BulkRead =
-  | { kind: 'rows'; source: 'file' | 'text'; rows: BulkRow[]; assumed: 'supply' | 'total' | null; status?: Record<string, BizStatusCode> }
+  | { kind: 'rows'; source: 'file' | 'text' | 'again'; rows: BulkRow[]; assumed: 'supply' | 'total' | null; status?: Record<string, BizStatusCode> }
   /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. */
   | { kind: 'pick'; sheet: string; headers: string[]; sample: string[][] }
   | { kind: 'none'; reason: 'header_not_found' | 'no_rows' | 'not_sheet' | 'too_big' };
@@ -57,6 +58,14 @@ export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', sheet?: 
 export interface BulkPorts {
   readSheet: (bytes: Uint8Array) => Promise<SheetOutput>;
   today: () => string;
+}
+
+export function againRows(due: readonly IssuedInvoice[], cps: ReadonlyArray<{ id: string; bizNo: string }>, today: string): BulkRow[] {
+  return due.map((x, i) => {
+    const { amount, vat, item } = againDraft(x);
+    const v = splitVat(amount, vat);
+    return { key: `again-${i}`, line: i + 1, name: x.who, bizNo: cps.find((c) => c.id === x.cpId)?.bizNo || null, date: today, item: item ?? '', supply: v.supply, vat: v.tax, taxable: true, fileIssues: [] };
+  });
 }
 
 export async function readBulkFile(data: string, ports: BulkPorts, mapping: InvoiceMapping | null = null, looseAmount: 'supply' | 'total' = 'supply'): Promise<BulkRead> {
