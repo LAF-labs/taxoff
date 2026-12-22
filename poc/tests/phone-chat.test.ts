@@ -447,6 +447,16 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual([opened.text, opened.show.map((x) => x.type)], ['아래 단추로 바로 열 수 있어요.', ['screen']]);
   });
 
+  it('다른 날짜로 끊어 달라는 말에 고정 문장으로 답할 때는 오늘 날짜로 만들었다고 말한다', async () => {
+    const plain = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+    const today = `작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 ${plain}`;
+    for (const [text, want] of [['A상사 261205 디자인 300만원', today], ['A상사 12/5 디자인 300만원', today], ['A상사 디자인 251205 300만원', today], ['A상사 12월 5일자로 디자인 300만원', today], ['A상사 디자인 300만원', plain]] as const) {
+      const t = rig({ script: (r, n) => (n < 3 ? call(n, 'invoice_draft', { counterparty: /\[NAME_\d+\]/.exec(r.text.split('사용자: ').at(-1)!)![0], amount: /\[AMT_\d+\]/.exec(r.text.split('사용자: ').at(-1)!)![0], vat: null, item: '디자인' }) : call(n, 'sales_summary', { month_offset: -(n % 10) })) });
+      const got = reply(await t.chat.send(text));
+      assert.deepEqual([got.text, got.show.filter((x) => x.type === 'card').length], [want, 1], text);
+    }
+  });
+
   it('같은 턴에 같은 도구를 같은 인자로 또 부르면 실행하지 않고 첫 결과로 답한다(카드가 두 장 생기지 않는다)', async () => {
     const args = { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null };
     const t = rig({ script: (r, n) => (r.replay.length >= 4 ? say(n, 'did', '카드를 만들었어요.') : call(n, 'invoice_draft', args)) });

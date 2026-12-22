@@ -5,6 +5,14 @@ import * as core from '@sax/chat-core';
 
 const realDay = (y: number, m: number, d: number) => m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
 
+describe('작성일로 말한 다른 날짜', () => {
+  it('오늘이 아닌 날짜를 말했는지 읽는다. 금액, 기간, 오늘은 아니다', () => {
+    const today = '2026-12-22';
+    for (const line of ['12/5 300만원', '12.5 300만원', '12월 5일자로', '26.12.5', '261205 300만원', '20251222 300만원', '5일자로 끊어줘', '5일 300만원', '지난달 말일로', '어제 날짜로', '십이월 오일']) assert.ok(core.saidOtherDay(line, today), line);
+    for (const line of ['300만원', '12/22 300만원', '12월 22일자로', '261222', '22일자로', '오늘 날짜로', '12.5만원', '10-20만원', '3일치 30만원', '지난달처럼 끊어줘', '11월분 관리비', '1,205,000원', '251205원']) assert.ok(!core.saidOtherDay(line, today), line);
+  });
+});
+
 describe('속성: 대화 날짜', () => {
   it('달력에 없는 날짜를 말하면 없는 날짜로 보고, 있는 날짜는 그렇게 보지 않는다(#107)', () => {
     fc.assert(

@@ -58,6 +58,23 @@ export function saidNoSuchDate(text: string, today: string): boolean {
   return false;
 }
 
+const MONTH_DAY = /(?<![\d./,-])(?:(\d{4}|\d{2}) ?[-./년] ?)?(1[0-2]|0?[1-9]) ?(?:월 ?|[-./] ?)(3[01]|[12]\d|0?[1-9])(?![\d./,-]*\d|[십백천만억원%개]| ?[만억원%개])/gu;
+const DAY_DIGITS = /(?<!\d)((?:20)?2\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d| ?[원만억])/gu;
+const AS_DATE = '(?=자|로|으로|에|날| ?(?:거|꺼|날짜|계산서|세금)| ?(?:\\[AMT_|\\d)|$)';
+const DAY_ONLY = new RegExp(`(?<![\\d./,-]|월 ?|\\d )(3[01]|[12]\\d|0?[1-9]) ?일${AS_DATE}`, 'gu');
+const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초))${AS_DATE}|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
+
+/** 사장님 말에 오늘이 아닌 날짜가 있는가("12/5", "12월 5일", "251205", "5일자", "어제 날짜"). 작성일을 못 정하는 폰이 오늘 날짜로 만들었다고 알릴 때 쓴다. */
+export function saidOtherDay(text: string, today: string): boolean {
+  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number];
+  const other = (y: string | undefined, m: number, d: number) => (y !== undefined && Number(y) % 100 !== ty % 100) || m !== tm || d !== td;
+  return (
+    DAY_WORDS.test(text) ||
+    [MONTH_DAY, DAY_DIGITS].some((re) => [...text.matchAll(re)].some((m) => other(m[1], Number(m[2]), Number(m[3])))) ||
+    [...text.matchAll(DAY_ONLY)].some((m) => Number(m[1]) !== td)
+  );
+}
+
 /**
  * 작성일자 규칙(ADR-049 결정 2). ok: 받는다. late: 받되 기한 경과 한 줄(국세청 안내 기준, 막지 않음, 2026-11-17 결정).
  * future: 받지 않는다. past_period: 그 날이 든 과세기간의 확정신고기한(1기 7월 25일, 2기 다음 해 1월 25일)이 지났다. 실화면 확인 전까지 받지 않는다.

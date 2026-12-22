@@ -28,7 +28,7 @@ import {
 } from './tables.ts';
 import { type PhoneScreen } from './features.ts';
 import { estimateTokens } from './tokens.ts';
-import { draftDate } from './draft-extra.ts';
+import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
@@ -59,6 +59,8 @@ const NAME_MAX = 40;
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
 export const PHONE_CARD_TEXT = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+/** 다른 날짜를 말한 발급에 오늘 날짜로 카드를 만들었을 때 */
+export const PHONE_TODAY_CARD_TEXT = '작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
 export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
 export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
 export const PHONE_UNCHECKED_TEXT = '제가 장부에서 확인하지 못했어요.';
@@ -710,12 +712,12 @@ export class PhoneChat {
         const reply = this.checkReply(st, s, turn, r.output);
         const fixed = reply.ask === 'which_card' ? this.fixNamed(st, s, copy, now, turn) : null;
         if (fixed) return fixed;
-        if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
+        if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(s, now, turn) ?? reply;
         return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : reply;
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
-        const settled = this.settle(turn);
+        const settled = this.settle(s, now, turn);
         if (settled) return settled;
         throw new PhoneChatError('chat.turn_limit');
       }
@@ -742,18 +744,25 @@ export class PhoneChat {
   }
 
   /** 모델이 답 없이 도구만 부르다 상한에 닿은 턴의 답. 이미 만든 카드와 찾은 표를 버리지 않고, 빈 칸이 남았으면 그것을 묻는다 */
-  private settle(turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> | null {
+  private settle(s: Session, now: number, turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> | null {
     if (turn.choices) return this.askWhich(turn, turn.choices.text);
     const last = [...turn.done.values()].at(-1);
     const ask = last?.status === 'unknown_counterparty' ? 'counterparty' : (last?.needs?.[0] ?? null);
     const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
     if (ask) return { kind: 'ask', text: PHONE_ASK_TEXT[ask], show, ask, filtered: null };
     const text =
-      turn.created.length || turn.certs.length || turn.amends.length ? PHONE_CARD_TEXT
+      turn.created.length && this.askedOtherDay(s, now, turn) ? PHONE_TODAY_CARD_TEXT
+      : turn.created.length || turn.certs.length || turn.amends.length ? PHONE_CARD_TEXT
       : show.length ? PHONE_NUMBER_TEXT
       : turn.screens.length ? PHONE_SCREEN_TEXT
       : [...new Set(turn.personal)].join(' ');
     return text ? { kind: 'did', text, show, ask: null, filtered: 'number' } : null;
+  }
+
+  /** 이번 카드를 부탁한 말에 오늘이 아닌 날짜가 있는가. 되물은 칸에 답한 턴이면 앞의 말도 본다. 무슨 수인지 몰라 가린 날짜 모양 수도 날짜로 본다 */
+  private askedOtherDay(s: Session, now: number, turn: Turn): boolean {
+    const lines = turn.said.slice(s.asked === null || s.asked === 'date' ? -1 : -4);
+    return lines.some((line) => saidOtherDay(line.replace(/\[ACCT_\d+\]/g, (tok) => /^\d{6}(?:\d{2})?$/.exec(s.red.map.valueOf(tok) ?? '')?.[0] ?? tok), kstDate(now)));
   }
 
   private askWhich(turn: Turn, text: string): CheckedReply<PhoneReplyKind, AgentAsk> {
