@@ -672,7 +672,8 @@ export class IrRun {
         if (this.recheck()) return { ok: true };
         const p = phaseOf[s.id];
         if (p && p !== phase) {
-          if (phase) i.phase(phase, 'done');
+          const before = phase ?? (kind === 'cert' ? 'login' : null);
+          if (before) i.phase(before, 'done');
           phase = p;
           i.phase(p, 'now');
         }
@@ -793,7 +794,7 @@ export class IrRun {
           commit.handedOver(sole);
         }
         const left = Math.min(capMs, lifeLeft());
-        const phase = PHASE_OF[out.at ?? ''] ?? 'login';
+        const phase = phaseOf[out.at ?? ''] ?? 'login';
         this.waitingState = out.state;
         this.waitingCode = out.code ?? null;
         const at = stoppedAtOf(ir, out.at ?? null);
