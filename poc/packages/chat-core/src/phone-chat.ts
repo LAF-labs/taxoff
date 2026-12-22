@@ -32,8 +32,9 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { asksAboutIssued, takenBack, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
-import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
+import { cancelAmounts, cancelsIssued, ONLY_NAME, takesLast, type OwnerTalk } from './cancel-said.ts';
+import { minusBlank, asksAboutIssued, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, saysWrongIssue, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
+import { issuedAt, amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
 /** 한 번 부를 때의 입력 상한(추정 토큰, 머리말·도구 정의 포함). 주간 한도(한 주 1,000원, ADR-067) 안에서 대화 횟수를 지키는 값이다. */
@@ -72,7 +73,6 @@ const ASKS_OR_PAID = /\?|입금|송금|들어[왔온]|받[았은]|보[냈낸]/u;
 /** 새로 쓰는 화면을 열어 달라는 말 */
 const SAYS_SCREEN = /화면|열어|단추|버튼|직접/u;
 /** 거래처만 말한 줄 */
-const ONLY_NAME = /^\s*\[NAME_\d+\](?: ?(?:이요|요|이야|야|거|꺼))?[\s.!]*$/u;
 const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
 const PHONE_CORRECT_HINT = '앱 판단: 새 발급이 아니라 이미 끊은 계산서 이야기. 취소하거나 고칠 일이면 거래처를 알 때 invoice_amend를 부르고 모를 때 ask counterparty로 묻는다. 새로 쓰는 화면을 열거나 금액을 묻지 않는다';
 export const PHONE_AMEND_TEXT = '고칠 계산서를 띄워 뒀어요.';
@@ -251,6 +251,8 @@ interface Session extends CounterpartyAsk {
   token: string | null;
   lastAt: number;
   facts: Map<string, string>;
+  /** 세금계산서 카드로 답한 마지막 말 */
+  carded: string | null;
 }
 
 interface ToolOutput {
@@ -275,6 +277,7 @@ interface Turn {
   user: RedactedText;
   /** 남은 앞 대화의 사장님 말과 이번 말(가린 글, 한 줄씩) */
   said: string[];
+  talk: OwnerTalk;
   message: RedactedText;
   replay: ReplayItem[];
   done: Map<string, ToolOutput>;
@@ -462,7 +465,7 @@ export class PhoneChat {
     if (s && now - s.lastAt > CHAT_SCOPE_IDLE_MS) this.renew(s);
     if (!s) {
       const id = `chat_${this.ports.randomHex()}`;
-      s = { id, red: new Redactor({ chatSessionId: id }), scope: id, token: null, lastAt: now, facts: new Map(), asked: null, choices: [], denied: new Set() };
+      s = { id, red: new Redactor({ chatSessionId: id }), scope: id, token: null, lastAt: now, facts: new Map(), carded: null, asked: null, choices: [], denied: new Set() };
       this.session = s;
     }
     s.lastAt = now;
@@ -548,12 +551,15 @@ export class PhoneChat {
     const s = this.open(now);
     let user: RedactedText;
     let said: string[];
+    let cardAt: number;
     try {
       const recs = copyRecords(copy);
       const input = chatInput(text, recs);
       registerChatRecords(s.red, input, recs);
       user = hearAnswer(s.red, s, input, (id) => copy?.counterparties.find((c) => c.id === id), recs);
-      said = [...this.window(st).filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), user];
+      const past = this.window(st).filter((m) => m.from === 'user');
+      said = [...past.map((m) => this.line(s, recs, m)), user];
+      cardAt = past.findIndex((m) => m.id === s.carded);
     } catch {
       return this.unavailable('chat.unavailable');
     }
@@ -580,7 +586,8 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, said, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), corrects: !cards.length && (saysWrongIssue(user) || ((s.asked === 'counterparty' || ONLY_NAME.test(user)) && saysWrongIssue(said.at(-2) ?? ''))), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const talk: OwnerTalk = { lines: said, cardAt, asked: s.asked !== null };
+    const turn: Turn = { user, said, talk, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), corrects: !cards.length && (cancelsIssued(talk, null, 'other') || saysWrongIssue(user) || ((s.asked === 'counterparty' || ONLY_NAME.test(user)) && !asksOrder(user) && saysWrongIssue(said.at(-2) ?? ''))), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
     const drafts = st.drafts.map((d) => ({ ...d }));
@@ -822,7 +829,7 @@ export class PhoneChat {
   }
 
   private parseCall(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, c: PhoneToolCall): DomainCall | ToolOutput {
-    const a = braceTokens(c.arguments);
+    const a = minusBlank(c.name, braceTokens(c.arguments));
     const bad = () => new PhoneChatError('chat.bad_response');
     const recs = copyRecords(copy);
     const cp = (v: unknown): string | null => {
@@ -920,6 +927,8 @@ export class PhoneChat {
         if (a.screen !== 'issue') return { tool: 'open_screen', screen: a.screen as PhoneScreen };
         if (asksAboutIssued(turn.user)) return { tool: 'invoice_history', counterpartyId: saidOne() };
         if (turn.corrects) return this.amendSaid(s, copy, turn);
+        const back = saidOne();
+        if (back === null ? cancelAmounts(turn.talk, null, null).length : this.takesBack(s, copy, turn, back, null, null)) return this.amendSaid(s, copy, turn);
         return turn.intent.issue && !turn.intent.amount && !SAYS_SCREEN.test(turn.user) ? this.orderSaid(s, copy, turn) : { tool: 'open_screen', screen: 'issue' };
       },
       cert_draft: () => ({ tool: 'cert_draft', doc: item(a.doc) ?? '', purpose: a.purpose === null ? null : item(a.purpose) }),
@@ -943,24 +952,21 @@ export class PhoneChat {
     const said = amountToken(a.amount);
     const role = amountRole(turn.said, [said]);
     const open = st.drafts.find((d) => d.counterpartyId === p.counterpartyId && d.state === 'open')?.ref ?? null;
-    const to = open === null && (answersChange(turn.said) || turn.corrects || this.takesBackIssued(s, copy, turn, p.counterpartyId, said)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
+    const who = String(a.counterparty ?? '').trim();
+    const cancels = cancelsIssued(turn.talk, who, open !== null ? 'own' : st.drafts.some((d) => d.state === 'open') ? 'other' : null);
+    const to = cancels || (open === null && (answersChange(turn.said) || turn.corrects || (p.amount !== null && 'slot' in p.amount && takesLast(turn.talk, who)) || this.takesBack(s, copy, turn, p.counterpartyId, who, said))) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     if (to === 'draft') return open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(turn.said, said, s.asked === 'amount', cardAmount(open))) || leftOut) ? out('needs_input', open, ['amount']) : open !== null && !asksNew(turn.user) ? { ...p, item: ownItem(a.item) } : p;
     if (to === 'ask') return out('needs_input', open, ['amount']);
     const token = role.token ?? said ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
     return this.amendNamed(s, turn, p.counterpartyId, token);
   }
 
-  /** 취소하거나 돌려받은 일의 금액이 그 거래처에 이미 끊은 계산서의 금액과 같은가. 새 카드를 만들면 같은 금액이 한 장 더 나간다 */
-  private takesBackIssued(s: Session, copy: PhoneCopy | null, turn: Turn, counterpartyId: string, given: string | null): boolean {
-    const line = ONLY_NAME.test(turn.user) ? (turn.said.at(-2) ?? '') : turn.user;
-    const amounts = takenBack(line, given).map((t) => parseKrw(s.red.map.valueOf(t) ?? ''));
+  /** 취소하거나 돌려받은 일의 금액으로 그 거래처에 이미 끊은 계산서가 있는가 */
+  private takesBack(s: Session, copy: PhoneCopy | null, turn: Turn, counterpartyId: string, who: string | null, given: string | null): boolean {
+    const amounts = cancelAmounts(turn.talk, who, given).flatMap((t) => parseKrw(s.red.map.valueOf(t) ?? '') ?? []);
     if (!copy?.issued || !amounts.length) return false;
     const name = copy.counterparties.find((c) => c.id === counterpartyId)?.name;
-    const rows = copy.issued.filter((x) => x.counterpartyId === counterpartyId || (x.counterpartyId === null && x.counterparty === name));
-    return amendSourcesOf(copy, rows).some((x) => {
-      const now = amendCurrent(x);
-      return !x.cancelled && !x.replaced && now.total > 0 && amounts.some((n) => n === now.supply || n === now.total);
-    });
+    return issuedAt(amendSourcesOf(copy, copy.issued.filter((x) => x.counterpartyId === counterpartyId || (x.counterpartyId === null && x.counterparty === name))), amounts);
   }
 
   private amendNamed(s: Session, turn: Turn, counterpartyId: string, token: string | null): Extract<DomainCall, { tool: 'invoice_amend' }> {
@@ -1272,6 +1278,7 @@ export class PhoneChat {
     for (const screen of turn.screens) if (screen !== 'issue' || !(turn.amends.length || turn.created.length || reply.ask)) show.push({ type: 'screen', screen });
     const userMsg = this.push(st, { from: 'user', text: said, ctx: capture(s.red, turn.user) ?? undefined, ...(turn.reaction ? { reaction: turn.reaction } : {}), ...(turn.replied ? { replyTo: turn.replied.id } : {}) });
     const app = this.push(st, { from: 'app', text, kind: reply.kind, ctx: capture(s.red, ctxText) ?? { t: PHONE_NUMBER_TEXT, e: {} } });
+    if (turn.created.length || turn.amends.length) s.carded = userMsg.id;
     s.asked = reply.ask;
     s.choices = [...(choices ?? [])];
     await this.save(st);
