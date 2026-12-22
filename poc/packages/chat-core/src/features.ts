@@ -15,10 +15,10 @@ export interface AppFeature {
 }
 
 export const APP_FEATURES = [
-  { id: 'issue_auth', where: 'pc', name: '발급 설정', can: '공동인증서나 간편인증 고르기, 인증서 고르기, 저장한 인증서 비밀번호 지우기, 세금계산서 부가세 별도나 포함 기본값', chat: '인증서나 간편인증 바꾸기는 card auth, 인증서 비밀번호 넣기는 card cert_password, 부가세 기본값은 setting_set' },
+  { id: 'issue_auth', where: 'pc', name: '발급 설정', can: '공동인증서나 간편인증 고르기, 인증서 고르기, 저장한 인증서 비밀번호 지우기, 세금계산서 부가세 별도나 포함 기본값', chat: '인증서나 간편인증 바꾸기는 card auth, 바뀐 인증서 비밀번호 넣기는 card cert_password, 부가세 기본값은 setting_set' },
   { id: 'business', where: 'pc', name: '내 사업장', can: '상호, 사업자번호, 대표자, 주소, 업태, 종목, 이메일 보기와 고치기, 사업자등록증 파일로 채우기', chat: '이메일 바꾸기는 card my_email' },
   { id: 'bank', where: 'pc', name: '계좌 관리(받을 돈 안)', can: '계좌 보기, 거래내역 파일 올리기, 계좌 지우기. 연결한 계좌는 하루 한 번(PC가 잠겨 있어도) 저절로 받는다', chat: '새 연결과 거래내역 가져오기는 bank_fetch' },
-  { id: 'devices', where: 'pc', name: '기기', can: '폰 연결, 연결된 폰과 PC 보기와 끊기, 폰으로 발급 승인 켜고 끄기', chat: '폰 연결은 card phone_pair, 폰 승인 켜기는 setting_set' },
+  { id: 'devices', where: 'pc', name: '기기', can: '폰 연결, 연결된 폰과 PC 보기와 끊기, 폰으로 발급 승인 켜고 끄기', chat: '폰으로 발급 승인 켜기는 setting_set phone_approve, 새 폰 연결은 card phone_pair' },
   { id: 'billing', where: 'pc', name: '계정과 구독', can: '구독, 결제 카드 바꾸기, 결제 7일 안 환불, 해지, 이번 주 남은 대화, 로그아웃, 탈퇴' },
   { id: 'counterparties', where: 'pc', name: '거래처', can: '거래처 추가와 고치기, 휴폐업과 오래 안 준 곳 보기, 거래처마다 발급 기록과 비고. 홈택스 거래처 관리의 거래처는 홈택스 자료를 받을 때 같이 들어온다', chat: '거래처 추가는 card counterparty_add, 이메일 바꾸기는 card email, 휴폐업과 이메일과 비고 보기는 counterparty_info' },
   { id: 'docs', where: 'pc', name: '문서함', can: '발급한 증명서와 세금계산서 보기, 증명서 발급, 서류 업로드, 세 달마다 새로 발급 켜기', chat: '받아 둔 서류 보기, 인쇄, 저장, 지우기는 card document, 새로 떼기는 cert_draft' },

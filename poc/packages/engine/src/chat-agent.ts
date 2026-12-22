@@ -166,7 +166,7 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   locking: '답을 보인 뒤 이 PC를 잠근다. 잠근다고 한 문장으로만 말한다.',
   card_open: '이 거래처 카드가 이미 열려 있어 새로 만들지 않았다고 말한다.',
   no_last_month: '지난달 이 거래처에 발급한 세금계산서가 없어 카드를 만들지 않았다. reply kind ask, ask amount로 금액을 묻는다.',
-  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 사장님이 지난번과 같은 금액으로 한 장 더 끊어 달라고 했으면 invoice_history로 지난 발급을 보고 그 공급가로 invoice_draft를 부른다. 아니면 이번 달에 이미 끊었다고 말한다.',
+  issued_this_month: '이번 달에 이 거래처로 이미 발급해 지난달처럼 또 만들지 않았다. 또 끊으려면 금액을 말해 달라고 한다. 사장님이 지난번과 같은 금액으로 또 끊어 달라고 했으면 invoice_history의 공급가로 invoice_draft를 부른다.',
   task_retried: '같은 값으로 새 카드를 띄웠다. 앱이 다시 준비하고, 세금계산서면 다 되면 [승인]만 누르면 된다고 말한다.',
   not_redoable: '발급됐는지 모르거나 이미 끝나 같은 값으로 다시 할 수 없다. 왜 멈췄는지는 그 카드에 있다고 말한다.',
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { ChatAgent, gatewayChatAgentModel, type DomainCall, type DraftResultCard, type StepParams, type StepResult } from '@sax/engine';
-import { BOARD_DONE_MAX, nameCore } from '@sax/chat-core';
+import { BOARD_DONE_MAX, certDocOf, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -270,6 +270,12 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
         },
         discard: (runId) => {
           drafts.find((x) => x.runId === runId)!.status = 'discarded';
+        },
+        cert: (doc) => {
+          const def = certDocOf(doc);
+          if (!def) return { none: true as const };
+          if (def.personalLogin) return { personalLogin: true as const };
+          return { runId: `cert${++seq}` };
         },
         amend: (originals) => {
           const runId = `amend${++seq}`;
