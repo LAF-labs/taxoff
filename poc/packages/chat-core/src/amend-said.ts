@@ -20,6 +20,7 @@ export interface AmendAmountSaid {
  * 금액을 말한 줄이 아래 문형 하나에 남김없이 맞고 바로 앞뒤 말도 아는 말뿐일 때만 뜻을 정한다. 모르는 낱말이 하나라도 있으면
  * ("배송비를", "마이너스", "할인 전") unclear다. 못 알아들은 말이 있다고 낱말을 늘리지 말고, 늘릴 때는 어느 자리에 와도 금액의 뜻이 그대로인지 본다.
  * 문형에서 #은 읽을 금액, $는 같이 말한 다른 금액, @는 "부가세 포함으로"의 "으로"다.
+ * 되풀이하는 낱말은 한 글을 두 가지로 자를 수 없게 쓴다("6월 3일"이 한 낱말이면서 두 낱말이면 긴 줄에서 앱이 멈춘다).
  */
 const any = (...of: readonly string[]): string => `(?:${of.join('|')})`;
 const words = (...of: readonly string[]): string => `(?:${any(...of)}(?=[\\s.,!~\\[#$]|$)|[\\s.,!~])*`;
@@ -27,16 +28,16 @@ const words = (...of: readonly string[]): string => `(?:${any(...of)}(?=[\\s.,!~
 const PAST = '(?:어|어요|다|네|네요|습니다|음)';
 const ASK = any('줘(?:요|라)?', '줧', '주세요', '주십시오', '주라', '줄래(?:요)?', '달래(?:요)?', '달라고\\s?(?:해|했어)(?:요)?', '야\\s?(?:해|돼|겠어)(?:요)?', `주기로\\s?했${PAST}`);
 const BILL = '(?:세금\\s?)?계산서';
-const DAY = any('오늘', '어제', '그제', '(?:이번|지난|저번)\\s?(?:달|주)', '\\d{1,2}월(?:\\s?\\d{1,2}일)?', '\\d{1,2}일');
+const DAY = any('오늘', '어제', '그제', '(?:이번|지난|저번)\\s?(?:달|주)', '\\d{1,2}월(?:\\s?\\d{1,2}일|(?!\\s?\\d{1,2}일))', '\\d{1,2}일');
 const ISSUED = any('발급한', '발행한', '끊은');
 const ISSUED_ONE = `${ISSUED}\\s?${any('거', '것', '건', BILL)}`;
 const CORRECT = `(?:다시\\s?)?${any('고쳐', '바꿔', '수정(?:해|\\s?발급해|\\s?발행해)?', '정정(?:해|\\s?발급해|\\s?발행해)?')}`;
 
 const FILLER = ['아', '어', '음', '네', '예', '응', '저기', '그럼', '그냥', '좀', '요', '부탁해(?:요)?', '부탁드려요', '부탁드립니다', '[ㅋㅎㅠㅜ^]+'];
-const WHICH = ['(?:아까\\s?)?(?:그거|그건|이거|이건)(?:\\s?맞는데)?', `\\[NAME_\\d+\\]\\s?(?:에서|에게|한테|에|가|이|은|는|거|건)?`, `${any('이번', '그', '이', '저')}?\\s?${BILL}(?:에서|를|을|에|는|은)?`, `${ISSUED_ONE}(?:에서|를|을|은|는)?`, `${DAY}(?:에|자|날)?`];
+const WHICH = ['(?:아까\\s?)?(?:그거|그건|이거|이건)(?:\\s?맞는데)?', `\\[NAME_\\d+\\](?:에서|에게|한테|에|가|이|은|는|\\s?거|\\s?건)?`, `(?:${any('이번', '그', '이', '저')}\\s?)?${BILL}(?:에서|를|을|가|에|는|은)?`, `${ISSUED_ONE}(?:에서|를|을|은|는)?`, `${DAY}(?:에|자|날)?`];
 const WRONG = [
-  `금액[이은]?\\s?${any(`틀렸${PAST}`, `틀리게\\s?나갔${PAST}`, `잘못\\s?(?:됐|나갔|적었|썼)${PAST}`, `바뀌었${PAST}`, '바뀐\\s?거야')}`,
-  `(?:${BILL}[가를]?\\s?)?(?:금액[이을]?\\s?)?잘못\\s?(?:끊었|적었|썼|나갔|발급했|들어갔)${PAST}`,
+  `금액[이은]?\\s?${any(`틀렸${PAST}`, `틀리게\\s?나갔${PAST}`, `잘못\\s?됐${PAST}`, `바뀌었${PAST}`, '바뀐\\s?거야')}`,
+  `(?:금액[이은을]?\\s?)?잘못\\s?(?:끊었|적었|썼|나갔|발급했|들어갔)${PAST}`,
 ];
 const before = words(...FILLER, ...WHICH, ...WRONG, '@');
 const filler = words(...FILLER);
@@ -73,13 +74,18 @@ const MORE_SAID = [
   `${AMOUNT}${any('올리', '늘리', '더하', '추가하', '인상하', '증액하', '더\\s?받')}${AGREED}${after}`,
 ];
 
-const whole = (of: readonly string[]): RegExp => new RegExp(`^${any(...of)}$`, 'u');
+/** 붙여 넣은 긴 글은 문형에 대보지 않는다. */
+const LINE_MAX = 200;
+const whole = (of: readonly string[]): { test(said: string): boolean } => {
+  const re = new RegExp(`^${any(...of)}$`, 'u');
+  return { test: (said) => said.length <= LINE_MAX && re.test(said) };
+};
 const NEW = whole(NEW_SAID);
 const LESS = whole(LESS_SAID);
 const MORE = whole(MORE_SAID);
 /** 고칠 계산서를 고르거나 고쳐 달라고만 한 말. 뒤따르는 금액의 뜻을 바꾸지 않는다. */
 const NEUTRAL = whole([
-  words(...FILLER, ...WHICH, ...WRONG, `(?:금액[을만]?\\s?)?${CORRECT}\\s?${ASK}`, `(?:작성일|날짜)(?:은|는|를|을)?\\s?${DAY}(?:로|으로)?(?:\\s?(?:해|바꿔|고쳐)\\s?${ASK})?`, `${any('첫', '두', '세', '네', '다섯', '\\d')}\\s?번째(?:\\s?거)?`),
+  words(...FILLER, ...WHICH, ...WRONG, `(?:금액[을만]?\\s?)?${CORRECT}\\s?${ASK}`, `(?:작성일|날짜)(?:은|는|를|을)?\\s?${DAY}(?:로|으로)?(?:\\s?해\\s?${ASK})?`, `${any('첫', '두', '세', '네', '다섯', '\\d')}\\s?번째(?:\\s?거)?`),
 ]);
 const CANCELLED = whole([`${words(...FILLER, ...WHICH)}취소(?:해\\s?${ASK})?${filler}`]);
 const NAMES_ONE = new RegExp(`\\[NAME_\\d+\\]|${BILL}`, 'u');

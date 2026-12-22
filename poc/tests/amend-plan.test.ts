@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AMEND_GROUPS, AMEND_LABEL, amendEditAmount, amendNotice, amendPlan, amendStart, amendTitle, type AmendOriginal } from '@sax/chat-core';
+import { AMEND_GROUPS, AMEND_LABEL, amendAmountSaid, amendEditAmount, amendNotice, amendPlan, amendStart, amendTitle, type AmendOriginal } from '@sax/chat-core';
 
 const TODAY = '2026-11-24';
 const ORIG: AmendOriginal = {
@@ -152,5 +152,15 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     assert.deepEqual(amendStart(ORIG, 'amount_changed', TODAY, { supply: -5 }).supply, 3_300_000, '음수로 말한 금액은 채우지 않는다');
     assert.deepEqual([amendEditAmount(w, 'total', 1).supply, amendEditAmount(w, 'total', 1).tax], [1, 0]);
     assert.equal(amendEditAmount(w, 'supply', 1.5), w, '원 아래는 받지 않는다');
+  });
+
+  it('같은 말을 되풀이해 붙여 넣은 줄도 바로 읽고 금액은 비워 둔다', () => {
+    for (const unit of ['6월 3일 ', '[NAME_1] 6월 3일 계산서 ', '[NAME_1] 이 계산서 ']) for (const long of [180, 5_000]) {
+      const line = `${unit.repeat(Math.floor(long / unit.length))}[AMT_1] 배송비`;
+      const from = performance.now();
+      assert.equal(amendAmountSaid([line], '[AMT_1]').means, 'unclear');
+      assert.equal(amendAmountSaid([line, '[AMT_2]으로 고쳐줘'], '[AMT_2]').means, 'unclear');
+      assert.ok(performance.now() - from < 1_000, `${unit}${long}`);
+    }
   });
 });
