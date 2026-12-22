@@ -148,7 +148,7 @@ export interface RunControllerInput {
    * 카드를 읽는 동안 조회가 끝나므로 카드가 그만큼 일찍 뜬다. 실패하면 승인을 거두고 그 코드로 끝낸다(발급 요청은 나가지 않았다).
    */
   baseline?: (g: StepOf<'gate'>, signal: AbortSignal) => Promise<ActResult>;
-  baselineFreshMs?: number;
+  baselineAfterApproval?: boolean;
   baselineDiagnosticFailed?: (stepId: string) => void;
   beforeCommit?: (x: string) => Promise<ActResult>;
   wmaxMs: (x: string) => number;
@@ -1236,7 +1236,6 @@ export class RunController {
     return new Promise<GateOutcome>((resolve) => {
       const baseline = this.i.baseline;
       let ready = !baseline;
-      let readAt = 0;
       let approval: Extract<GateWait, { kind: 'answer' }> | null = null;
       let cancel = () => {};
       const finish = (w: GateOutcome) => {
@@ -1251,7 +1250,7 @@ export class RunController {
           approval = w;
           this.i.journal('gate.approved', { stepId: g.id, actionHash: w.a.actionHash, by: w.a.by });
           if (!ready) return true;
-          if (baseline && this.i.clock.now() - readAt > (this.i.baselineFreshMs ?? Infinity)) {
+          if (baseline && this.i.baselineAfterApproval) {
             ready = false;
             read();
           } else finish(w);
@@ -1265,13 +1264,12 @@ export class RunController {
       cancel = this.timers.after(ms, () => finish(approval ? { kind: 'baseline_failed', code: 'verify.baseline_missing' } : { kind: 'timeout' }));
       const read = (): void => void Promise.resolve().then(async () => {
         if (this.gateWake !== wake) return;
+        const usable = !this.i.baselineAfterApproval || !!approval;
         const result = await baseline!(g, signal);
         if (!result.ok) finish({ kind: 'baseline_failed', code: result.code });
-        else if (approval) finish(approval);
-        else {
-          ready = true;
-          readAt = this.i.clock.now();
-        }
+        else if (!approval) ready = true;
+        else if (usable) finish(approval);
+        else read();
       }).catch((e: unknown) => {
         finish({ kind: 'baseline_failed', code: 'verify.baseline_missing' });
         try {

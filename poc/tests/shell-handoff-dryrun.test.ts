@@ -272,7 +272,7 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
   });
 
   it('승인 카드가 떠 있는 동안 같은 건을 직접 발급하고 승인: 발급하지 않고 "이미 발급됨"으로 다시 묻는다', { timeout: 120_000 }, async () => {
-    const x = await rig({ loggedIn: true, deps: { issuedFreshMs: 0 } });
+    const x = await rig({ loggedIn: true });
     try {
       const d = x.shell.createDraft(x.cp, 100_000, null);
       await x.shell.prepare(d.id);

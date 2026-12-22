@@ -188,7 +188,6 @@ export interface RunServiceDeps {
   postGate: (m: GatePortMessage) => void;
   issueLock?: IssueLockPort;
   issueLockWaitMs?: number;
-  issuedFreshMs?: number;
   issueLockRetryMs?: number;
   gateWaitMs?: number;
   policy?: RatePolicy;
@@ -1018,7 +1017,6 @@ export class RunService extends EventEmitter {
       ...(this.d.gateWaitMs !== undefined ? { gateWaitMs: this.d.gateWaitMs } : {}),
       ...(this.d.issueLock && !a.rehearsal ? { issueLock: this.d.issueLock } : {}),
       ...(this.d.issueLockWaitMs !== undefined ? { issueLockWaitMs: this.d.issueLockWaitMs } : {}),
-      ...(this.d.issuedFreshMs !== undefined ? { issuedFreshMs: this.d.issuedFreshMs } : {}),
       ...(this.d.issueLockRetryMs !== undefined ? { issueLockRetryMs: this.d.issueLockRetryMs } : {}),
       ...(this.d.trace || rec
         ? {
