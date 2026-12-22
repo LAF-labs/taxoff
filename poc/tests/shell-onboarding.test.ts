@@ -122,7 +122,7 @@ describe('온보딩: 한 번에 하나씩', () => {
       { step: 'welcome', choice: 'upload' },
     ]);
     assert.equal(flow.state.biz?.email, '', '등록증의 틀린 이메일은 비워 둔다');
-    const long = `${'a'.repeat(300)}@ganada.example`;
+    const long = `${'a'.repeat(64)}@${['b', 'c', 'd', 'e'].map((x) => x.repeat(60)).join('.')}.example`;
     await flow.answer({ step: 'biz-confirm', choice: 'edit', fields: { email: long } });
     assert.equal(flow.state.biz?.email, long);
     const before = flow.state;
