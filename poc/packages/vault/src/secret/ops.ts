@@ -5,7 +5,7 @@ import { scanDir } from '../leak/scanner.ts';
 import { isBankKind, isSlotScope, isTypistKind, profileOf, type BankKind, type ProfileScope, type SecretKind, type SlotScope, type FillReason, type FillRequest, type OneShotBind, type RunTrigger, type VaultEventName } from '../protocol.ts';
 import { hostAllowed, type RelayPolicy } from '../relay/policy.ts';
 import type { Relay, TargetState } from '../relay/relay.ts';
-import { findClose, findKey, imageKeys, KEYPAD_IMAGE_FN, KEYPAD_KEYS_FN, layerKeys, layoutSig, type KeypadImage, type KeypadKey, type KeypadWord } from './keypad.ts';
+import { findClose, findKey, imageKeys, KEYPAD_IMAGE_FN, KEYPAD_KEYS_FN, KEYPAD_SHOWN_FN, layerKeys, layoutSig, type KeypadImage, type KeypadKey, type KeypadWord } from './keypad.ts';
 import { KNOWN_VALUE_MIN_LEN, knownValuePrefixVariants, knownValueVariants } from '../relay/sanitize.ts';
 
 type Json = Record<string, unknown>;
@@ -94,13 +94,27 @@ const PROBE_FN = `function () {
   return { type, active: a === this, connected: this.isConnected, readOnly: this.readOnly === true, len: typeof this.value === 'string' ? this.value.length : 0 };
 }`;
 
-const FIELD_CENTER_FN = `function () {
+interface FieldSpot {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 그 자리를 누르면 이 칸(또는 칸을 감싼 상자)이 받는가. 안내 창 같은 다른 층이 덮고 있으면 false */
+  hit: boolean;
+  /** 페이지를 연 뒤 지난 ms, 화면이 보이는 상태인지, 화면 크기. 키패드가 안 열린 까닭을 로그로 가르는 값이다 */
+  page: { since_load: number; visible: boolean; focused: boolean; view: string };
+}
+const FIELD_SPOT_FN = `function () {
   this.scrollIntoView({ block: 'center' });
+  const doc = this.ownerDocument, v = doc.defaultView;
   const r = this.getBoundingClientRect();
-  let x = r.left + r.width / 2, y = r.top + r.height / 2, w = this.ownerDocument.defaultView;
+  let x = r.left + r.width / 2, y = r.top + r.height / 2, w = v;
+  const top = doc.elementFromPoint(x, y), hit = !!top && (this.parentElement || this).contains(top);
   while (w && w.frameElement) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top; w = w.parent; }
-  return r.width > 0 ? { x, y } : null;
+  return { x, y, w: Math.round(r.width), h: Math.round(r.height), hit, page: { since_load: Math.round(v.performance.now()), visible: doc.visibilityState === 'visible', focused: doc.hasFocus(), view: v.innerWidth + 'x' + v.innerHeight } };
 }`;
+/** 닫힌 키패드를 열려고 칸을 살펴 누르는 차례의 상한. 차례마다 KEYPAD_WAIT_TRIES × KEYPAD_WAIT_MS까지 기다린다 */
+const KEYPAD_OPEN_ROUNDS = 4;
 const KEYPAD_WAIT_TRIES = 20;
 const KEYPAD_WAIT_MS = 150;
 const KEYPAD_SETTLE_MS = 80;
@@ -484,61 +498,112 @@ export class SecretOps {
     return hides;
   }
 
-  /** 닫힌 키패드를 칸을 눌러 연다. 키패드는 칸이 초점을 새로 받을 때 열리므로, 이미 초점이 있으면 먼저 뗀다 */
-  private async openKeypad(t: TargetState, objectId: string): Promise<boolean> {
-    await this.relay.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){this.blur()}' }, t.vaultSession);
-    const box = await this.relay.send<{ result: { value?: { x: number; y: number } } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_CENTER_FN, returnByValue: true }, t.vaultSession);
-    if (!box.result.value) return false;
-    await this.tap(t, box.result.value);
-    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
-      await sleep(KEYPAD_WAIT_MS);
-      if ((await this.keypadKeys(t, objectId)).length) return true;
-    }
-    return false;
+  private async fieldSpot(t: TargetState, objectId: string): Promise<FieldSpot | null> {
+    const r = await this.relay.send<{ result: { value?: FieldSpot } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: FIELD_SPOT_FN, returnByValue: true }, t.vaultSession);
+    return r.result.value ?? null;
   }
 
+  /**
+   * 칸이 멈추고 누르면 칸이 받을 때까지 기다린 자리. 우리 기업 빠른조회 창은 뜬 뒤 0.2초쯤 미끄러져 올라오며 칸을 50px 가까이 옮긴다(2026-12-22 실화면):
+   * 기억한 값은 창이 뜨자마자 넣으므로, 그동안 잰 자리를 누르면 칸 밖이 눌려 키패드가 열리지 않는다.
+   */
+  private async stillSpot(t: TargetState, objectId: string): Promise<FieldSpot | null> {
+    let at = await this.fieldSpot(t, objectId);
+    for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+      await sleep(KEYPAD_WAIT_MS);
+      const again = await this.fieldSpot(t, objectId);
+      const still = !!at && !!again && again.w > 0 && again.hit && again.x === at.x && again.y === at.y;
+      at = again;
+      if (still) break;
+    }
+    return at;
+  }
+
+  private async keypadShown(t: TargetState, objectId: string): Promise<boolean> {
+    const r = await this.relay.send<{ result: { value?: boolean } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: KEYPAD_SHOWN_FN, returnByValue: true }, t.vaultSession);
+    return r.result.value === true;
+  }
+
+  /**
+   * 닫힌 키패드를 칸을 눌러 연다. 키패드는 칸이 초점을 새로 받을 때 열리므로, 이미 초점이 있으면 먼저 뗀다.
+   * 키패드가 안 떠 있을 때만 다시 누르고, 다른 층이 칸을 덮고 있으면 걷힐 때까지 누르지 않는다. 키패드가 떠 있는데 단추를 못 읽으면 누르지 않고 false다.
+   */
+  private async openKeypad(t: TargetState, objectId: string): Promise<boolean> {
+    let taps = 0;
+    let at: FieldSpot | null = null;
+    const done = (opened: boolean, shown = opened): boolean => {
+      this.log.event('vault.keypad_open', { opened, shown, taps, ...(at ? { field: `${at.w}x${at.h}`, hit: at.hit, ...at.page } : { field: 'none' }) });
+      return opened;
+    };
+    for (let round = 0; round < KEYPAD_OPEN_ROUNDS; round++) {
+      at = await this.stillSpot(t, objectId);
+      if (!at?.hit) continue;
+      await this.relay.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){this.blur()}' }, t.vaultSession);
+      await this.tap(t, at);
+      taps++;
+      for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+        await sleep(KEYPAD_WAIT_MS);
+        if ((await this.keypadKeys(t, objectId)).length) return done(true);
+      }
+      if (await this.keypadShown(t, objectId)) return done(false, true);
+    }
+    return done(false);
+  }
+
+  /**
+   * 넣는 동안 페이지가 초점을 가진 것으로 둔다: 앱 창이 숨었거나(잠긴 채 하루 한 번 받기) 초점이 다른 곳에 있으면, 누름이 늦어지고 칸의 focus 이벤트가 안 나와 키패드가 안 열린다.
+   */
   private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
-    const failed = (step: string, keys: readonly KeypadKey[] = [], why?: string): { ok: false } => {
-      this.log.event('vault.keypad_failed', { step, keys: keys.length, ...(why ? { why } : {}) });
+    const focus = (enabled: boolean) => this.relay.send('Emulation.setFocusEmulationEnabled', { enabled }, t.vaultSession);
+    try {
+      await focus(true);
+      return await this.tapKeypad(t, objectId, text);
+    } catch (e) {
+      this.log.event('vault.keypad_failed', { step: 'error', keys: 0, why: String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80) });
+      return { ok: false };
+    } finally {
+      await focus(false).catch(() => {});
+    }
+  }
+
+  private async tapKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
+    const failed = (step: string, keys: readonly KeypadKey[] = []): { ok: false } => {
+      this.log.event('vault.keypad_failed', { step, keys: keys.length });
       return { ok: false };
     };
-    try {
-      let typed = (await this.probe(t, objectId))?.len ?? 0;
-      for (const ch of text) {
-        let keys = await this.settledKeys(t, objectId);
-        if (!keys.length) {
-          if (!(await this.openKeypad(t, objectId))) return failed('keypad_closed');
-          keys = await this.settledKeys(t, objectId);
-        }
-        let k = findKey(keys, ch);
-        const tried = new Set<string>();
-        while (!k) {
-          const layer = layerKeys(keys).find((x) => !tried.has(x.label));
-          if (!layer) return failed('no_key', keys);
-          tried.add(layer.label);
-          const before = layoutSig(keys);
-          await this.tap(t, layer);
-          for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
-            await sleep(KEYPAD_WAIT_MS);
-            keys = await this.keypadKeys(t, objectId);
-            if (layoutSig(keys) !== before) break;
-          }
-          keys = await this.settledKeys(t, objectId);
-          k = findKey(keys, ch);
-        }
-        await this.tap(t, k);
-        const len = await this.lengthAfterTap(t, objectId, typed);
-        const enteredExactlyOneChar = len === typed + 1;
-        if (!enteredExactlyOneChar) return failed(len === typed ? 'tap_ignored' : 'tap_miscount', keys);
-        typed = len;
+    let typed = (await this.probe(t, objectId))?.len ?? 0;
+    for (const ch of text) {
+      let keys = await this.settledKeys(t, objectId);
+      if (!keys.length) {
+        if (!(await this.openKeypad(t, objectId))) return failed('keypad_closed');
+        keys = await this.settledKeys(t, objectId);
       }
-      const p = await this.probe(t, objectId);
-      const close = findClose(await this.keypadKeys(t, objectId));
-      if (close && (await this.doneOnlyHides(t, objectId))) await this.tap(t, close);
-      return p && p.len === [...text].length ? { ok: true } : failed('length');
-    } catch (e) {
-      return failed('error', [], String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80));
+      let k = findKey(keys, ch);
+      const tried = new Set<string>();
+      while (!k) {
+        const layer = layerKeys(keys).find((x) => !tried.has(x.label));
+        if (!layer) return failed('no_key', keys);
+        tried.add(layer.label);
+        const before = layoutSig(keys);
+        await this.tap(t, layer);
+        for (let i = 0; i < KEYPAD_WAIT_TRIES; i++) {
+          await sleep(KEYPAD_WAIT_MS);
+          keys = await this.keypadKeys(t, objectId);
+          if (layoutSig(keys) !== before) break;
+        }
+        keys = await this.settledKeys(t, objectId);
+        k = findKey(keys, ch);
+      }
+      await this.tap(t, k);
+      const len = await this.lengthAfterTap(t, objectId, typed);
+      const enteredExactlyOneChar = len === typed + 1;
+      if (!enteredExactlyOneChar) return failed(len === typed ? 'tap_ignored' : 'tap_miscount', keys);
+      typed = len;
     }
+    const p = await this.probe(t, objectId);
+    const close = findClose(await this.keypadKeys(t, objectId));
+    if (close && (await this.doneOnlyHides(t, objectId))) await this.tap(t, close);
+    return p && p.len === [...text].length ? { ok: true } : failed('length');
   }
 
   private selfScan(text: string): void {
