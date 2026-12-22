@@ -8,7 +8,7 @@ export const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자�
 /** 사장님이 흔히 부르는 상호: 법인 표기를 빼고 공백을 하나로 줄인 이름("주식회사 케이리뷰" → "케이리뷰"). */
 export const nameCore = (name: string): string => normalizeForRedaction(name).replace(LEGAL_FORMS, ' ').replace(/\s+/g, ' ').trim();
 
-const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
+export const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
 
 /** 이름으로 고르게 띄우는 거래처 수의 끝. 이보다 많이 맞으면 상호를 더 묻는다. */
 export const CP_CHOICES_MAX = 8;

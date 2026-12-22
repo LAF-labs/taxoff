@@ -1,5 +1,5 @@
 import { AMOUNT_RE, detokenize, normalizeForRedaction, type Redactor } from '@sax/redaction';
-import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameWord } from './names.ts';
+import { CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
 const SMALL: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
@@ -42,12 +42,14 @@ const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만'
 /**
  * 대화 입력을 가리기 전에 고르게 편다. 공백 덩어리는 한 칸으로(사전 이름의 공백 변형은 한 칸까지만 잡는다).
  * 띄어 쓴 금액 자리(550 000원, 1 100 000, 55 0000)는 붙인다. 기본 금액 규칙이 뒤 조각("000원")만 가리고 앞 수를 남기지 않게 한다.
+ * "하나 더"는 "한 개 더"로 쓴다. "하나"라는 거래처가 있으면 그 이름으로 가려져 두 곳에 발급하자는 말로 읽힌다.
  */
 export function chatInput(text: string): string {
   return normalizeForRedaction(text)
     .replace(/\s+/g, ' ')
     .trim()
     .replace(SPACED_UNIT_HEAD, '$1')
+    .replace(/(?<![가-힣])하나(?=\s?더(?:요|만)?(?![가-힣]))/gu, '한 개')
     .replace(/(?<![\d.,] ?)\d{1,3}(?: \d{3})+(?! ?\d)/gu, (v) => v.replace(/ /g, ','))
     .replace(/(?<![\d.,] ?)\d{1,4} \d{4}(?! ?\d)/gu, (v) => v.replace(/ /g, ''));
 }
@@ -73,7 +75,7 @@ const KO_AMOUNT = new RegExp(`(?<![가-힣])(?=[${SINO}]*[백천만억])[${SINO}
 const NUMBER_SHAPES: RegExp[] = [
   new RegExp(`(?<![가-힣])(?=[${SINO}]*[십백천만억])[${SINO}]{2,}${NUM_TAIL}`, 'u'),
   new RegExp(`(?<![가-힣])(?:시월|유월|십일월|십이월|[일삼사오육칠팔구]월)${NUM_TAIL}`, 'u'),
-  /(?<![가-힣])(?:한(?!\s*건씩)|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\s*건(?!물|강|설|축|너|전)/u,
+  /(?<![가-힣]|기로 )(?:한(?!\s*건씩)|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\s*건(?!물|강|설|축|너|전)/u,
   /[〇一二三四五六七八九十百千万萬億兆]/u,
 ];
 
@@ -88,7 +90,7 @@ const MORE_TO_MAKE = '(?!\\s?더\\s?(?:끊|발급|만들|하|해|드릴))';
 const LEDGER_FIGURES: readonly RegExp[] = [
   AMOUNT_RE,
   new RegExp(`(?<![\\d.,])\\d+\\s?(?:건|장)${MORE_TO_MAKE}`, 'gu'),
-  new RegExp(`(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\\s?(?:건|장)(?!물|강|설|축|너|전|소|부|난|면|기|단)${MORE_TO_MAKE}`, 'gu'),
+  new RegExp(`(?<![가-힣]|기로 )(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\\s?(?:건|장)(?!물|강|설|축|너|전|소|부|난|면|기|단)${MORE_TO_MAKE}`, 'gu'),
   /(?<![\d.,])\d{4,}(?![\d.,]|\s?년|\s?%|\s?퍼센트)/gu,
   /[〇一二三四五六七八九十百千万萬億兆]{2,}/gu,
 ];
@@ -103,10 +105,23 @@ export function ledgerFigures(raw: string): string[] {
   return [...words, ...LEDGER_FIGURES.flatMap((re) => [...t.matchAll(new RegExp(re.source, re.flags))])].map((m) => m[0].trim());
 }
 
-const AGAIN_WORD = /(?<![가-힣])또(?!한|는)|(?:한\s?장|한\s?건|하나|한\s?번)\s?더/u;
+const AGAIN_WORD = /(?<![가-힣])또(?!한|는)|(?:한\s?장|한\s?건|한\s?개|하나|한\s?번)\s?더/u;
 
 /** 사장님이 이번 달에 이미 끊은 곳에 하나 더 끊어 달라고 분명히 말했는가("또 끊어 줘", "한 장 더"). "지난달처럼"만으로는 아니다(같은 계산서 두 번 발급 막기). */
 export const saidAgain = (user: string): boolean => AGAIN_WORD.test(normalizeForRedaction(user));
+
+const SHOW_DOC_RE = /보여|보자|인쇄|출력|프린트|열어|usb/iu;
+const ISSUE_DOC_RE = /[떼뗄]|발급|새로|다시\s?받/u;
+
+/** 사장님이 받아 둔 서류를 보거나 인쇄하자는 말이고 새로 떼자는 말은 없는가("납세증명서 인쇄 좀"). 그러면 발급 카드가 아니라 문서함 서류 카드다 */
+export const saidShowDoc = (user: string): boolean => SHOW_DOC_RE.test(user) && !ISSUE_DOC_RE.test(user);
+
+/** 사장님이 세무사에게 보낼 자료를 묶어 달라는 말인가. 리포트나 PDF를 대면 그것만 달라는 말이다 */
+export const saidBundle = (user: string): boolean => /세무사|세무소|회계사|기장/u.test(user) && /묶|꾸러미|자료|한꺼번에/u.test(user) && !/리포트|pdf/iu.test(user);
+
+const BEFORE_WORD = { month: /(?:저번|지난|전)\s?달|전월/u, quarter: /(?:저번|지난|전)\s?분기/u, year: /작년|지난\s?해|전년/u } as const;
+/** 사장님이 이번 기간을 바로 앞 기간과 견주어 달라고 했는가("저번달보다 많나 적나") */
+export const saidTrend = (user: string, period: keyof typeof BEFORE_WORD): boolean => BEFORE_WORD[period].test(user) && /보다|많|적[나은어냐]|늘었|늘어|줄었|줄어|올랐|떨어|비교|대비|차이/u.test(user);
 
 const KO_NUM_RUN = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])*${NUM_TAIL}`, 'gu');
 function koNumberRun(t: string): boolean {
@@ -250,29 +265,77 @@ export type CounterpartyPick = { id: string } | { choices: string[]; text: strin
  * 그래도 여러 곳이면 choices로 돌려 사장님이 고르게 한다. 같은 이름이 없으면 그 이름을 품은 상호의 거래처를 choices로 돌린다(하나여도 고르게 한다).
  * 토큰이 아닌 글은 낱말마다 사장님 말(said가 있으면 앞 대화의 사장님 말까지)에 그대로 있을 때만 이름으로 본다. 고를 곳을 보인 뒤 "강남점"이라고만 답해도
  * 앞 턴의 "스마일카페"와 이어 그 곳을 찾는다.
+ * 사장님이 그 이름을 마지막으로 말한 문장에서 이름 뒤에 다른 말이 붙어 있으면("한빛인쇄에") 품목인지 긴 상호인지 알 수 없어 그 거래처인지 묻는다.
+ * "아니", "말고"라고 했거나 앞에 다른 말이 붙은 이름("신한빛에")은 못 찾은 것으로 둔다.
  */
 export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   const nameToken = /^\[NAME_\d+\]$/.test(t);
   if (nameToken && !turn.message.includes(t)) return null;
-  if (gluedName(turn.user, t, /\s/.test(red.map.valueOf(t) ?? ''))) return null;
+  const line = (turn.said ?? turn.user).split('\n').findLast((l) => l.includes(t)) ?? turn.user;
+  const glued = gluedName(line, t, /\s/.test(red.map.valueOf(t) ?? ''));
+  if (glued && (refused(line) || !new RegExp(`(?<![\\p{L}\\p{N}\\]])${t.replace(/[[\]]/g, '\\$&')}`, 'u').test(line))) return null;
+  const one = (id: string): CounterpartyPick => (glued ? { choices: [id.slice(3)], text: counterpartyChoiceText(null, 1) } : { id: id.slice(3) });
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
-  if (bound.startsWith('cp:') && !recs.some((r) => r.recordId === bound && r.deleted)) return { id: bound.slice(3) };
+  if (bound.startsWith('cp:') && !recs.some((r) => r.recordId === bound && r.deleted)) return one(bound);
   const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => (turn.said ?? turn.user).includes(w)) ? t : '';
   const said = TYPO_OF.get(red)?.get(spoken) ?? spoken;
   const named = counterpartiesNamed(said, recs);
   const typed = new Set([...turn.user.matchAll(/\[BIZNO_\d+\]/g)].map(([tok]) => red.map.recordOf(tok)));
   const picked = named.length > 1 ? named.filter((id) => typed.has(id)) : named;
-  if (picked.length === 1) return { id: picked[0]!.slice(3) };
+  if (picked.length === 1) return one(picked[0]!);
   const like = named.length ? [] : counterpartiesLike(said, recs);
-  if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return { id: like[0]!.slice(3) };
+  if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return one(like[0]!);
   if (like.length > CP_CHOICES_MAX) return { choices: [], text: counterpartyChoiceText(null, like.length) };
   const choices = (named.length ? named : like).map((id) => id.slice(3));
   if (!choices.length) return null;
-  const nameTok = named.length && nameToken ? (said === spoken ? t : red.map.token('NAME', said)) : null;
+  const nameTok = named.length && nameToken && !glued ? (said === spoken ? t : red.map.token('NAME', said)) : null;
   return { choices, text: counterpartyChoiceText(nameTok, choices.length) };
+}
+
+function nameHeads(word: string): string[] {
+  const w = word.replace(/[^\p{L}\p{N}\]}]+$/u, '');
+  if (/[[\]{}]/.test(w)) return [];
+  const cuts = Array.from({ length: Math.max(0, w.length - 1) }, (_, i) => w.length - i);
+  return cuts.filter((cut) => NAME_TAIL.exec(w.slice(cut))?.[0] === w.slice(cut)).map((cut) => w.slice(0, cut));
+}
+
+/** 사장님 말에서 상호 일부로 보이는 낱말과 그 글자가 든 거래처들("김앤리는" → 김앤리컨설팅). 온전한 이름이거나 없으면 null */
+export function partlyNamed(user: string, recs: readonly ChatRecord[]): { word: string; ids: string[] } | null {
+  for (const word of user.split(/\s+/)) {
+    for (const head of nameHeads(word)) {
+      if (counterpartiesNamed(head, recs).length) return null;
+      const ids = counterpartiesLike(head, recs);
+      if (ids.length) return { word: head, ids };
+    }
+  }
+  return null;
+}
+
+/** 모델이 낱말을 거래처 이름으로 다뤘는가: 없는 이름이라고 했거나, 거래처를 되물었거나, 그곳에 끊을지 물었다. "카페는 의무 업종이에요"처럼 뜻으로 답한 말은 아니다 */
+export function takenAsName(word: string, reply: { kind: string; text: string; ask?: string | null }): boolean {
+  const w = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`${w}[^.?!]*(?:거래처\\s?(?:목록)?(?:에|에는|에서|에서는|로는)?\\s?(?:없|못\\s?찾|안\\s?보)|없는\\s?(?:이름|거래처)|못\\s?찾|찾지\\s?못)`, 'u').test(reply.text)) return true;
+  if (reply.kind !== 'ask') return false;
+  return reply.ask === 'counterparty' || new RegExp(`${w}(?:으로|로|에|에게|한테)\\s?(?:(?:세금)?계산서|얼마|발급|끊)`, 'u').test(reply.text);
+}
+
+/** 앱이 보인 거래처나 카드를 마다하는 말인가 */
+export const refused = (text: string): boolean => /말고|아니/u.test(text);
+const YES = /^(?:응+|어|엉|네+|넵|넹|예|그래요?|그렇지|맞(?:아|어|네|다|습니다)?요?|ㅇㅇ|오케이|ok)(?![가-힣a-z])/iu;
+
+/** 고를 거래처를 보인 뒤 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
+export function choiceSaid<T extends { name: string }>(text: string, choices: readonly T[]): T | null {
+  if (refused(text)) return null;
+  if (choices.length === 1 && YES.test(normalizeForRedaction(text).trim())) return choices[0]!;
+  const hit = new Set<T>();
+  for (const word of normalizeForRedaction(text).split(/\s+/)) {
+    const like = nameHeads(word).map((head) => choices.filter((c) => nameKey(c.name).includes(nameKey(head)))).find((x) => x.length);
+    if (like?.length === 1) hit.add(like[0]!);
+  }
+  return hit.size === 1 ? [...hit][0]! : null;
 }
 
 const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
@@ -290,10 +353,14 @@ export function gluedName(user: string, tok: string, spaced = false): boolean {
   for (; at >= 0; at = user.indexOf(tok, at + 1)) {
     const before = user.slice(0, at);
     const after = user.slice(at + tok.length);
-    if (!/[\p{L}\p{N}]$/u.test(before) && NAME_TAIL.test(after) && !(spaced && trailingSyllable(after))) return false;
+    if (/(?:[\p{L}\p{N}]|\[NAME_\d+\])$/u.test(before) || after.startsWith('[NAME_')) continue;
+    if (NAME_TAIL.test(after) && !(spaced && trailingSyllable(after))) return false;
+    if (GLUED_ON.test(after)) return false;
   }
   return true;
 }
+
+const GLUED_ON = /^(?:(?:에서|에|한테|에게|께)?는|를|한테(?!크)|에게|께서|(?:세금)?계산서(?!비스)|얼마)/u;
 
 const ONE_SYLLABLE_WORDS = new Set([...'좀또꼭더다잘딱막쫌왜총약각첫새앞뒤몇한두세네전분씨및등']);
 function trailingSyllable(after: string): boolean {

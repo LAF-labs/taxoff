@@ -6,7 +6,7 @@ import { bigWon } from '@sax/remote';
 import type { BoardItem } from './board.ts';
 import type { ParamsOf } from './ipc.ts';
 import type { DepositMatch, DepositPaid, InvoiceBook } from './agent-chat.ts';
-import type { OutsideSale, ReceivableView, TxnView, VatDue } from '@sax/engine';
+import type { OutsideSale, ReceivableView, ReportResult, ReportWindow, TxnView, VatDue } from '@sax/engine';
 
 export type EngineRpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 export type PickKind = 'statement' | 'invoices';
@@ -227,6 +227,10 @@ export class BankHost {
   /** 다음에 낼 부가세 신고(리포트와 같은 장부, ADR-072) */
   vat(): Promise<VatDue> {
     return this.call<VatDue>('db.query.bank.vat');
+  }
+
+  report(month: string, months: ReportWindow): Promise<ReportResult> {
+    return this.call<ReportResult>('db.query.bank.report', { month, months });
   }
 
   async cashFlowBrief(month?: string): Promise<CashFlowBrief | null> {
