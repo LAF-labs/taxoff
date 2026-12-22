@@ -2133,6 +2133,15 @@ describe('PR #296 r3 판정 반영', () => {
       await as('simple', async () => {
         const fix = await said('A상사 10만원 깎아줘', draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
         assert.deepEqual(fix.calls.map((c) => c.tool), ['invoice_amend']);
+        for (const text of ['A상사 수정세금계산서 끊어줘', 'A상사 환불했어 마이너스로 끊어줘', 'A상사 10만원 빼고 수정해서 끊어줘', 'A상사 반품됐어 계산서 취소 발급해줘', 'A상사 지난달 계산서 취소해줘', 'A상사 지난달 계산서 50만원으로 바꿔서 끊어줘', 'A상사 계산서 두 번 나갔어', 'A상사 계산서 다시 끊어줘 10만원 더해서']) {
+          assert.deepEqual((await said(text, draft, () => reply({ kind: 'did', text: '띄웠어요.' }))).calls.map((c) => c.tool), ['invoice_amend'], text);
+          assert.deepEqual((await said(text, () => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }))).reply.ask, 'counterparty', text);
+        }
+        const a = agent();
+        const pc = new FakePc();
+        script(() => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }), draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
+        await say(a, pc, '수정세금계산서 끊어줘');
+        assert.deepEqual((await say(a, pc, 'A상사')).calls.map((c) => c.tool), ['invoice_amend']);
         const both = await said('이번 달 매출 보여주고 A상사 100만원 계산서 끊어줘', (b) => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...draft(b)], () => reply({ text: '매출이에요.' }));
         assert.equal(both.reply.text, '매출이에요.');
       });
@@ -2155,7 +2164,8 @@ describe('PR #296 r3 판정 반영', () => {
       await as('exempt', async () => {
         const vat = await said('이번 부가세 얼마야?', () => fc('vat_summary', {}));
         assert.deepEqual([vat.reply.text, vat.calls], [NO_VAT, []]);
-        for (const text of ['세금 얼마 내야 돼?', '나 이번에 세금 얼마나 나와?', '세금은 언제 내?']) assert.equal((await said(text, advice)).reply.text, NO_VAT, text);
+        for (const text of ['세금 얼마 내야 돼?', '나 이번에 세금 얼마나 나와?', '세금은 언제 내?']) assert.equal((await said(text, advice)).reply.text, `${NO_VAT} 종합소득세 신고는 2027년 5월 31일까지예요.`, text);
+        assert.equal((await said('부가세 얼마 내야 돼?', advice)).reply.text, NO_VAT);
         for (const text of ['종합소득세 얼마 내야 돼?', '세금 얼마나 줄일 수 있어?', '세금 얼마 안 내는 법', '이거 비용처리 돼?']) assert.equal((await said(text, advice)).reply.text, CHAT_ADVICE_TEXT, text);
         let out: unknown;
         await said('이번 달 매출이랑 부가세 알려줘', () => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...fc('vat_summary', {})], (b) => ((out = lastOutput(b)), reply({ text: '매출이에요.' })));

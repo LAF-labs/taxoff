@@ -189,6 +189,9 @@ const NO_VAT_TEXT = '면세사업자는 부가세 신고가 없어요.';
 const ASKS_TAX = /^(?:(?:저|나|저희|우리|전|난|내가|제가|이번|이번 ?[달해]|이번에|올해|내년|지금|그럼|그러면|근데|면세사업자인데|면세인데)(?:는|은|엔|에는?)? ?)*(?:세금|부가세)(?:은|을|이|는|를|가)? ?(?:얼마|언제)[가-힣 ]{0,14}[?!.~ ]*$/u;
 /** 세금계산서를 끊을 수 있는지만 묻는 말("세금계산서 돼?", "세금계산서도 끊을 수 있어?") */
 const ASKS_CAN_ISSUE = /^(?:(?:저|나|우리|여기|여기서|이거|이걸로|앱|앱에서|혹시|그럼)(?:도|는)? ?)*(?:전자 ?)?세금계산서(?:도|는|를)? ?(?:(?:발급|발행)(?:도|이|은)? ?|(?:발급|발행)?할 ?|끊을 ?|끊어도 ?)?(?:돼|되|가능|수 ?있)[가-힣 ]{0,6}[?!.~ ]*$/u;
+/** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
+const CORRECTS = /수정|정정|취소|마이너스|반품(?! ?비)|환불|해제|고[쳐치]|바[꿔꾸]|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
+const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
 const LESS_TAX = /줄|아끼|덜|안 ?내|돌려/u;
 const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } = {
   sales_summary: { partial: `일부 홈택스 목록이 모자란다. ${PARTIAL_HINT}` },
@@ -811,15 +814,15 @@ export class ChatAgent {
     return biz !== null && (biz.kind === 'exempt' || biz.kind === 'exempt_corporate' || biz.taxKind === 'exempt');
   }
 
-  /** 면세사업자의 신고: 부가세는 없고, 개인이면 사업장현황신고 */
-  private exemptFilings() {
+  /** 면세사업자의 신고: 부가세는 없고, 개인이면 사업장현황신고. 세금을 통틀어 물었으면(all) 소득세나 법인세 신고도 */
+  private exemptFilings(all: boolean) {
     const biz = this.biz();
-    return biz === null || biz.kind === 'other' ? [] : taxDeadlines(kstDate(this.now()), biz.kind, false).filter((d) => d.kind === 'biz_status');
+    return biz === null || biz.kind === 'other' ? [] : taxDeadlines(kstDate(this.now()), biz.kind, false).filter((d) => all || d.kind === 'biz_status');
   }
 
-  private noVatReply(): AgentReply {
+  private noVatReply(user: string): AgentReply {
     const today = kstDate(this.now());
-    const filings = this.exemptFilings().map((d) => ` ${TAX_DEADLINE_NAME[d.kind]}는 ${koDate(d.date, today)}까지예요.`);
+    const filings = this.exemptFilings(/세금(?!계산서)/u.test(user)).map((d) => ` ${TAX_DEADLINE_NAME[d.kind]}는 ${koDate(d.date, today)}까지예요.`);
     return { kind: 'answer', text: `${NO_VAT_TEXT}${filings.join('')}`, show: [], ask: null, filtered: 'closed' };
   }
 
@@ -834,10 +837,10 @@ export class ChatAgent {
   /** 모델이 도구 없이 답한 말이 사업자 유형과 어긋날 때: 낼 수 없는 세금계산서를 된다고 하거나 빈칸을 묻거나 까닭 없이 거절했을 때, 면세사업자의 세금 물음을 세무사에게 넘겼을 때 */
   private byTaxKind(s: Session, turn: Turn, r: AgentReply): StepResult | null {
     if (turn.done.size) return null;
-    if (r.kind === 'tax_advice' && this.isExempt() && ASKS_TAX.test(turn.user.trim()) && !LESS_TAX.test(turn.user)) return this.finish(s, this.noVatReply());
+    if (r.kind === 'tax_advice' && this.isExempt() && ASKS_TAX.test(turn.user.trim()) && !LESS_TAX.test(turn.user)) return this.finish(s, this.noVatReply(turn.user));
     const why = this.noInvoice();
     if (why && ASKS_CAN_ISSUE.test(turn.user.trim())) return this.refuseInvoice(s, turn, why);
-    if (!why || !asksOrder(turn.user) || fixesIssued(turn.user)) return null;
+    if (!why || !asksOrder(turn.user) || correctsIssued(turn.user)) return null;
     const asksBlank = r.kind === 'ask' && r.ask !== null && r.ask !== 'which_card';
     return asksBlank || (r.kind === 'cannot' && /계산서/u.test(turn.user)) ? this.refuseInvoice(s, turn, why) : null;
   }
@@ -1040,7 +1043,7 @@ export class ChatAgent {
       const parsed = tc.map((c) => ({ c, p: turn.done.has(key(c)) ? repeatedOf(turn.done.get(key(c))!) : this.parseCall(s, turn, c) }));
       for (const c of turn.commits.splice(0)) c.run();
       const alone = !turn.done.size && parsed.length && parsed.every(({ p }) => 'status' in p && isNoInvoice(p.status) && p.status === (parsed[0]!.p as ToolOutput).status);
-      if (alone && parsed.every(({ c }) => c.name === 'vat_summary')) return this.finish(s, this.noVatReply());
+      if (alone && parsed.every(({ c }) => c.name === 'vat_summary')) return this.finish(s, this.noVatReply(turn.user));
       if (alone && parsed.every(({ c }) => c.name !== 'vat_summary')) return this.refuseInvoice(s, turn, (parsed[0]!.p as ToolOutput).status as NoInvoice);
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
       const dupOf = new Map<string, string>();
@@ -1365,6 +1368,7 @@ export class ChatAgent {
     const spoken = [...s.transcript.map((t) => t.user), turn.user];
     const barred = this.noInvoice();
     const amends = answersChange(spoken);
+    const corrects = correctsIssued(turn.user) || (!asksOrder(turn.user) && spoken.slice(-4, -1).some(correctsIssued));
     const unread = this.unread(s, turn) || [a.amount, a.unit_price].some((v) => ownAmountWord(v, spoken) || workedOutAmount(v, turn.user, turn.message)) || goodsUnread(a, (v) => this.goodsOf(s, turn, v));
     const strayGoods = s.asked !== 'amount' && counts(this.goodsOf(s, turn, a.unit_price)) && !swapsGoods(turn.user);
     const cardAmount = (ref: string): CardAmount => ({ now: turn.frameAmounts.get(ref) ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? '') });
@@ -1418,11 +1422,11 @@ export class ChatAgent {
       cash_flow: () => ({ tool: 'cash_flow', monthOffset: Number(a.month_offset) }),
       vat_summary: () => {
         if (!this.isExempt()) return { tool: 'vat_summary' };
-        const filings = this.exemptFilings().map((d) => deadlineText(d, kstDate(this.now())));
+        const filings = this.exemptFilings(/세금(?!계산서)/u.test(turn.user)).map((d) => deadlineText(d, kstDate(this.now())));
         return { ...engineAnswer('exempt_business'), ...(filings.length ? { deadlines: filings } : {}) };
       },
       invoice_draft: () => {
-        if (barred && !amends && !fixesIssued(turn.user)) return engineAnswer(barred);
+        if (barred && !amends && !corrects) return engineAnswer(barred);
         const id = cp(a.counterparty);
         if (id && badItem(a.item)) return itemAsk(null);
         if (!id) return unknown(a.counterparty);
@@ -1434,7 +1438,7 @@ export class ChatAgent {
         return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}), ...(asked.sameMonthOk ? { sameMonthOk: true, restored: false } : { restored: true }) };
       },
       invoice_again: () => {
-        if (barred && !amends && !fixesIssued(turn.user)) return engineAnswer(barred);
+        if (barred && !amends && !corrects) return engineAnswer(barred);
         const id = cp(a.counterparty);
         if (!id) return unknown(a.counterparty);
         const own = turn.user.match(/\[AMT_\d+\]/g) ?? [];
@@ -1599,7 +1603,7 @@ export class ChatAgent {
       const [said, unit] = tool === 'invoice_draft' ? [a.amount, a.unit_price].map(amountToken) as [string | null, string | null] : [null, null];
       const role = amountRole(spoken, tool === 'invoice_draft' ? [said, unit] : []);
       const open = [...turn.frameRefs].find(([, id]) => id === p.counterpartyId)?.[0] ?? null;
-      const to = open === null && amends ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
+      const to = open === null && (amends || (barred && corrects)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
       if (barred && to !== 'amend') return engineAnswer(barred);
       if (to === 'ask' || (to === 'draft' && open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(spoken, said, s.asked === 'amount', cardAmount(open))) || (unit && saysChange(spoken, unit)) || strayGoods || leftOut))) return amountAsk(open);
       if (p.tool === 'invoice_draft' && open !== null && !asksNew(turn.user)) p.item = ownItem(a.item);
