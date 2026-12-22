@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendAmountSaid, amountRole, amountToken, fillingOrder, newInvoiceFor, picksByDate, type AmendAmountSaid } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, newInvoiceFor, picksByDate, type AmendAmountSaid } from './amend-said.ts';
 import { amendCardNew, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -804,7 +804,7 @@ export class PhoneChat {
     if ('status' in p || p.tool !== 'invoice_draft') return p;
     const role = amountRole(spoken, [amountToken(a.amount)]);
     const open = st.drafts.find((d) => d.counterpartyId === p.counterpartyId && d.state === 'open')?.ref ?? null;
-    const to = newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(spoken, s.asked));
+    const to = newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')));
     if (to === 'draft') return p;
     if (to === 'ask') return out('needs_input', open, ['amount']);
     const value = role.token ? parseKrw(s.red.map.valueOf(role.token) ?? '') : null;
