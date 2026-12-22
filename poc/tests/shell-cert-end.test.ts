@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import type { CertCode } from '@sax/chat-core';
 import { eventOf } from '../apps/desktop/src/phone-issue.ts';
 import type { RunView } from '../apps/desktop/src/shell-model.ts';
+import { pendingWork } from '../apps/desktop/src/run-resume.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import { FakeEl, shownText, type FakeNode } from './fake-dom.ts';
 
@@ -11,11 +12,13 @@ const V = await import('../apps/desktop/static/shell/shell-views.js');
 
 class FakeHost extends EventEmitter {
   readonly calls: string[] = [];
+  readonly starts: Array<Record<string, unknown>> = [];
   async control(): Promise<unknown> {
     return {};
   }
-  async rpc(method: string): Promise<unknown> {
+  async rpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     this.calls.push(method);
+    if (method === 'run.startCert') this.starts.push(params);
     return method === 'run.stop' ? { stopped: true } : {};
   }
 }
@@ -26,12 +29,13 @@ const card = (r: RunView) => {
   const el = V.taskCard(structuredClone(r), act) as FakeNode;
   return { text: shownText(el), buttons: buttons(el) };
 };
+const tick = () => new Promise<void>((r) => setImmediate(() => setImmediate(r)));
 const LINE = '사용 용도 대출, 제출처 금융기관';
 
-async function started(code: CertCode = 'H-09') {
+async function started(code: CertCode = 'H-09', src: Record<string, unknown> = {}) {
   const host = new FakeHost();
   const docs: unknown[] = [];
-  const runs = new ShellRuns(host as never, { counterparties: () => [], auth: () => '공동인증서' } as never);
+  const runs = new ShellRuns(host as never, { counterparties: () => [], auth: () => '공동인증서', ...src } as never);
   runs.on('doc', (d) => docs.push(d));
   const id = runs.createCertDraft(code, { purpose: '대출', submitTo: '금융기관' }).id;
   await runs.prepare(id);
@@ -91,7 +95,7 @@ describe('증명서 실행의 끝(ADR-104)', () => {
       [{ status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, refused('이유는 홈택스가 알려 주지 않았어요.'), []],
       [{ status: 'failed', code: 'cert.not_issued', approvalNo: '1', portalNotice: '다른 안내' }, refused('이유는 홈택스가 알려 주지 않았어요.'), []],
       [{ status: 'failed', code: 'portal.personal_login_required', portalNotice: '개인사업자는 이용 불가' }, refused('개인사업자는 대표자 개인 인증서로 받아야 해요.'), []],
-      ...['cert.result_page_moved', 'save_pdf.failed', 'cert.not_ready', 'post_commit.error'].map((code): [Record<string, unknown>, string[], string[]] => [{ status: 'completed_with_issues', code, approvalNo: '1' }, ['증명서를 받지 못했어요.'], ['다시 발급']]),
+      [{ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' }, ['증명서를 받지 못했어요.'], ['다시 발급']],
       ...['cert.not_ready', 'cert.earlier_unconfirmed', 'cert.not_applied'].map((code): [Record<string, unknown>, string[], string[]] => [{ status: 'failed', code }, ['증명서를 받지 못했어요.'], ['다시 발급']]),
       [{ status: 'in_doubt', code: 'verify.unknown' }, ['증명서를 받지 못했어요.'], ['다시 발급']],
     ];
@@ -112,6 +116,123 @@ describe('증명서 실행의 끝(ADR-104)', () => {
     const r = t.end({ status: 'success', approvalNo: '1', documentId: 'doc-1' });
     assert.deepEqual([r.status, r.result!.noFile, r.certEnd, t.docs.length], ['done', false, undefined, 1]);
     assert.ok(card(r).text.includes('표준재무제표증명 발급 완료'));
+  });
+
+  it('목록에서 본 신청의 증명서를 못 받으면 앱이 바로 한 번만 더 찾아 받는다. 새로 신청하지 않고, 또 못 받으면 [다시 발급]만 남는다', async () => {
+    for (const code of ['cert.result_page_moved', 'save_pdf.failed', 'step.timeout']) {
+      const t = await started();
+      t.issuing();
+      const r = t.end({ status: 'completed_with_issues', code, approvalNo: '1' });
+      assert.deepEqual(card(r).text, ['표준재무제표증명', '새로 다시 시작했어요'], code);
+      await tick();
+      const next = t.runs.list().find((x) => x.resumedFrom === t.id)!;
+      assert.deepEqual([next.checkOnly, next.status, next.cert!.inputs], ['session', 'preparing', r.cert!.inputs]);
+      assert.deepEqual(t.host.starts.map((s) => [s.runId, s.checkOnly]), [[t.id, undefined], [next.id, true]]);
+      t.host.emit('run', { runId: next.id, type: 'end', status: 'failed', code: 'login.failed' });
+      await tick();
+      const c = card(t.runs.get(next.id)!);
+      assert.deepEqual([c.text.slice(-2), c.buttons, t.host.starts.length], [['증명서를 받지 못했어요.', '다시 발급'], ['다시 발급'], 2], code);
+      const user = t.runs.redraft(next.id);
+      assert.equal(user.checkOnly, undefined, '[다시 발급]은 여느 발급이다');
+    }
+    const t = await started();
+    t.issuing();
+    t.end({ status: 'completed_with_issues', code: 'save_pdf.failed', approvalNo: '1' });
+    await tick();
+    const next = t.runs.list().find((x) => x.resumedFrom === t.id)!;
+    t.host.emit('run', { runId: next.id, type: 'end', status: 'success', approvalNo: '1', documentId: 'doc-1' });
+    assert.deepEqual([t.runs.get(next.id)!.status, t.docs.length], ['done', 1]);
+  });
+
+  it('처리 중이거나 목록을 못 봤으면 10분 뒤에 한 번 찾아 받는다. 폰 승인이 있어야 하거나 사장님이 먼저 눌렀으면 하지 않는다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [end, alone, starts] of [
+      [{ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' }, ['ready'], 2],
+      [{ status: 'in_doubt', code: 'verify.unknown' }, ['wait', 'ready'], 2],
+      [{ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' }, ['person'], 1],
+      [{ status: 'failed', code: 'cert.not_applied' }, ['ready'], 1],
+      [{ status: 'failed', code: 'portal.blocked' }, ['ready'], 1],
+    ] as const) {
+      const answers = [...alone];
+      const t = await started('H-09', { certAlone: async () => answers.shift() ?? 'ready' });
+      t.issuing();
+      t.end(end);
+      c.mock.timers.tick(9 * 60_000);
+      await tick();
+      assert.equal(t.host.starts.length, 1, '10분 전에는 하지 않는다');
+      for (let i = 0; i < 4; i++) {
+        c.mock.timers.tick(61_000);
+        await tick();
+      }
+      assert.deepEqual([t.host.starts.length, t.host.starts[1]?.checkOnly], [starts, starts === 2 ? true : undefined], JSON.stringify([end, alone]));
+    }
+    const t = await started();
+    t.issuing();
+    t.end({ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' });
+    const mine = t.runs.redraft(t.id);
+    await t.runs.prepare(mine.id);
+    t.host.emit('run', { runId: mine.id, type: 'end', status: 'stopped', code: 'run.stopped' });
+    c.mock.timers.tick(11 * 60_000);
+    await tick();
+    assert.equal(t.host.starts.length, 2);
+  });
+
+  it('잠겨 있거나 다른 일을 하는 채로 12시간이 지나면 더 찾지 않는다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    let asked = 0;
+    let alone: 'ready' | 'wait' = 'wait';
+    const t = await started('H-09', { certAlone: async () => (asked++, alone) });
+    t.issuing();
+    t.end({ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' });
+    for (let i = 0; i < 12 * 60; i++) {
+      c.mock.timers.tick(60_000);
+      await tick();
+    }
+    const last = asked;
+    assert.ok(last > 600, String(last));
+    alone = 'ready';
+    for (let i = 0; i < 30; i++) {
+      c.mock.timers.tick(60_000);
+      await tick();
+    }
+    assert.ok(asked <= last + 1, String(asked));
+    assert.deepEqual([t.host.starts.length, t.run().certEnd], [1, { kind: 'missing', again: true }]);
+  });
+
+  it('앱을 다시 켜면 받지 못한 증명서의 카드를 이름과 함께 놓고, 새로 신청하지 않고 한 번만 찾아 받는다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    const t = await started('H-09', { certAlone: async () => 'ready' });
+    const kept = () => pendingWork(t.runs.list(), () => false, () => undefined, (r) => t.runs.followed(r.id)).certs;
+    assert.deepEqual(kept(), [], '신청 전');
+    t.issuing();
+    assert.deepEqual(kept().map((x) => [x.from, x.code]), [[t.id, 'H-09']]);
+    t.end({ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' });
+    const certs = kept();
+    assert.equal(certs.length, 1);
+
+    const host = new FakeHost();
+    const runs = new ShellRuns(host as never, { counterparties: () => [], auth: () => '공동인증서', certAlone: async () => 'ready' } as never);
+    runs.restoreCerts(certs);
+    const first = runs.list()[0]!;
+    assert.deepEqual(card(first).text, ['표준재무제표증명', LINE, '증명서를 받지 못했어요.', '다시 발급']);
+    const again = () => pendingWork(runs.list(), () => false, () => undefined, (r) => runs.followed(r.id)).certs;
+    c.mock.timers.tick(6_000);
+    await tick();
+    assert.deepEqual(host.starts.map((s) => s.checkOnly), [true]);
+    const run = runs.list().find((r) => r.resumedFrom === first.id)!;
+    host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'cert.not_ready' });
+    c.mock.timers.tick(60 * 60_000);
+    await tick();
+    assert.deepEqual([runs.get(run.id)!.certEnd, host.starts.length, again()], [{ kind: 'missing', again: true }, 1, []]);
+  });
+
+  it('[중지]한 증명서, 거절된 증명서, 받을 신청이 없던 증명서는 다시 켠 뒤에 찾지 않는다', async () => {
+    for (const e of [{ status: 'stopped', code: 'run.stopped_after_apply' }, { status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, { status: 'failed', code: 'cert.not_applied' }, { status: 'success', approvalNo: '1', documentId: 'd' }]) {
+      const t = await started();
+      t.issuing();
+      t.end(e);
+      assert.deepEqual(pendingWork(t.runs.list(), () => false, () => undefined).certs, [], JSON.stringify(e));
+    }
   });
 
   it('신청 전에 멈춘 실행은 여느 실행처럼 [다시 준비]로 끝난다', async () => {

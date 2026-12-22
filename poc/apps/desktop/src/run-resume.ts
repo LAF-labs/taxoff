@@ -1,4 +1,4 @@
-import { isIsoDay, type AmendCard, type Vat } from '@sax/chat-core';
+import { certDocByCode, isIsoDay, type AmendCard, type CertCode, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { issueUnsure, type IssueCheckState } from './issue-check.ts';
 import type { PhoneRun } from './phone-issue.ts';
@@ -39,9 +39,17 @@ export interface UnsureRun extends ResumeApproved {
   approvalNo: string | null;
 }
 
+/** 신청이 나갔을 수 있는데 아직 PDF를 못 받은 홈택스 증명서. 다시 켜면 새로 신청하지 않고 찾아 받는다(ADR-104). */
+export interface ResumeCert {
+  from: string;
+  code: CertCode;
+  inputs: Record<string, string>;
+}
+
 export interface ResumeWork {
   items: ResumeItem[];
   approved: ResumeApproved[];
+  certs: ResumeCert[];
   phone?: PhoneRun[];
 }
 
@@ -52,7 +60,12 @@ interface ResumePort {
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
 
-export function pendingWork(list: RunView[], batchWaiting: (r: RunView) => boolean, book: (counterpartyId: string) => Pick<Counterparty, 'email' | 'remark'> | undefined): ResumeWork {
+export function pendingWork(
+  list: RunView[],
+  batchWaiting: (r: RunView) => boolean,
+  book: (counterpartyId: string) => Pick<Counterparty, 'email' | 'remark'> | undefined,
+  followed: (r: RunView) => boolean = () => false,
+): ResumeWork {
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
   const next = mine.some(running) ? undefined : mine.find((r) => r.status === 'draft' && r.starting && !r.batch);
   const itemOf = (r: RunView): ResumeItem => ({
@@ -73,10 +86,14 @@ export function pendingWork(list: RunView[], batchWaiting: (r: RunView) => boole
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
     .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: itemOf(r), writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
-  return { items, approved };
+  const certs = list
+    .filter((r) => r.cert?.portal === 'hometax' && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
+    .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
+    .map((r) => ({ from: r.id, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
+  return { items, approved, certs };
 }
 
-export function resumePlan(work: ResumeWork, past: readonly Pick<PastRun, 'runId' | 'kind' | 'approvalNo'>[]): { items: ResumeItem[]; unsure: UnsureRun[] } {
+export function resumePlan(work: Pick<ResumeWork, 'items' | 'approved'>, past: readonly Pick<PastRun, 'runId' | 'kind' | 'approvalNo'>[]): { items: ResumeItem[]; unsure: UnsureRun[] } {
   const row = new Map(past.map((p) => [p.runId, p]));
   const sent = (id: string) => row.get(id)?.kind === 'issued' || row.get(id)?.kind === 'unsure';
   const unsent = (a: ResumeApproved) => a.handed === false && row.has(a.from) && !sent(a.from);
@@ -128,6 +145,11 @@ const phoneOk = (x: unknown): x is PhoneRun => {
   return !!o && [o.id, o.pairId, o.cmdId, o.runId].every((v) => typeof v === 'string') && (o.end === undefined || (o.end?.runId === o.runId && Number.isSafeInteger(o.end?.at)));
 };
 
+const certOk = (x: unknown): x is ResumeCert => {
+  const o = x as Partial<ResumeCert> | null;
+  return !!o && typeof o.from === 'string' && typeof o.code === 'string' && certDocByCode(o.code)?.portal === 'hometax' && !!o.inputs && typeof o.inputs === 'object' && Object.values(o.inputs).every((v) => typeof v === 'string');
+};
+
 export class RunResumeStore {
   private readonly port: ResumePort;
   private last = '';
@@ -137,7 +159,7 @@ export class RunResumeStore {
   }
 
   save(work: ResumeWork, now: number): Promise<void> {
-    const same = work.items.length || work.approved.length || work.phone?.length ? JSON.stringify(work) : '';
+    const same = work.items.length || work.approved.length || work.certs.length || work.phone?.length ? JSON.stringify(work) : '';
     if (same === this.last) return this.chain;
     this.last = same;
     const body = same ? JSON.stringify({ v: 2, at: now, ...work }) : '';
@@ -157,9 +179,9 @@ export class RunResumeStore {
     await this.chain;
     const raw = await this.port.take().catch(() => null);
     this.last = '';
-    const empty = { items: [], approved: [] };
+    const empty: ResumeWork = { items: [], approved: [], certs: [] };
     if (typeof raw !== 'string') return empty;
-    let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown; phone?: unknown };
+    let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown; certs?: unknown; phone?: unknown };
     try {
       f = JSON.parse(raw) as typeof f;
     } catch {
@@ -172,6 +194,7 @@ export class RunResumeStore {
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),
       approved: (Array.isArray(f.approved) ? f.approved.filter(approvedOk) : []).map((a) => ({ ...a, at: a.at ?? at, ...(a.item ? { item: aged(a.item) } : {}) })),
+      certs: Array.isArray(f.certs) ? f.certs.filter(certOk) : [],
       ...(phone.length ? { phone } : {}),
     };
   }
