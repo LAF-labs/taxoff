@@ -1442,14 +1442,14 @@ export class ChatAgent {
     const p = parse[tool]();
     if (!('status' in p) && p.tool === 'cert_draft' && saidShowDoc(turn.user)) return { tool: 'card', kind: 'document', doc: p.doc, monthOffset: 0 };
     if (!('status' in p) && (p.tool === 'invoice_draft' || p.tool === 'invoice_again')) {
-      if (p.tool === 'invoice_draft' && !saidAgain(turn.user) && answersChange(spoken)) p.sameMonthOk = false;
       const role = amountRole(spoken, tool === 'invoice_draft' ? [a.amount, a.unit_price].map(amountToken) : []);
       const open = [...turn.frameRefs].find(([, id]) => id === p.counterpartyId)?.[0] ?? null;
-      const to = newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
+      const to = open === null && answersChange(spoken) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
       if (to === 'ask') return amountAsk(open);
       if (to === 'amend') {
-        const value = role.token ? parseKrw(s.red.map.valueOf(role.token) ?? '') : null;
-        return { tool: 'invoice_amend', invoice: null, counterpartyId: p.counterpartyId, amount: value === null ? null : { value }, heard: amendAmountSaid(spoken, role.token), vat: null, item: null, date: null };
+        const token = role.token ?? amountToken(a.amount) ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
+        const value = token ? parseKrw(s.red.map.valueOf(token) ?? '') : null;
+        return { tool: 'invoice_amend', invoice: null, counterpartyId: p.counterpartyId, amount: value === null ? null : { value }, heard: amendAmountSaid(spoken, token), vat: null, item: null, date: null };
       }
     }
     const same = !('status' in p) && p.tool === 'invoice_draft' ? turn.cards.get(cardKey(p)) : undefined;
