@@ -594,7 +594,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       ? cardWith(
           title,
           null,
-          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, amountText(total)), h('span', {}, trendText(d, total, change))),
+          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, trendText(d, total, change))),
           kv([prevRow(d, prev, comparable), average(d, total, key)]),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), kv([[prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]]));
@@ -613,8 +613,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       h('span', { class: 'rp-title-i' }, `부가세 ${v.half}기${v.final === false ? ' 예정' : ''}`, info),
       h('span', { class: 'rp-due' }, md(v.deadline), left >= 0 ? h('span', { class: `rp-dday${left <= 14 ? ' is-near' : ''}` }, left ? `D-${left}` : 'D-DAY') : null),
       ...(due === null
-        ? [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong is-unknown' }, VAT_UNKNOWN), h('span', {}, vatWhy(v)))]
-        : [h('span', { class: 'rp-strong' }, due >= 0 ? `${won(due)} 낼 것 같아요` : `${won(-due)} 돌려받을 것 같아요`), h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill)]),
+        ? [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure is-unknown' }, VAT_UNKNOWN), h('span', { class: 'rp-trend' }, vatWhy(v)))]
+        : [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, won(Math.abs(due))), h('span', { class: 'rp-trend' }, due >= 0 ? '낼 것 같아요' : '돌려받을 것 같아요')), h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill)]),
       due === null && !v.nextArrival && !s.sync ? h('div', { class: 'sx-actions' }, btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-vat-sync', disabled: s.syncing ? true : null })) : null,
       kv([vatRow('매출 부가세', v.saleComplete, v.saleAll), vatRow('매입 부가세', v.purchaseComplete, v.purchaseAll)]),
     );
@@ -972,46 +972,33 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     );
   }
 
-  const STEPS = [
-    ['docs', '홈택스에서 가져와요', '지난 12개월 세금계산서, 카드, 현금영수증', 'sale'],
-    ['report', '달마다 정리해요', '매출과 매입, 거래처, 부가세', 'buy'],
-    ['eye', '조회만 해요', '신고나 발급은 하지 않아요', null],
-  ];
-
-  function previewArt(filling) {
-    const sale = [84, 100, 92, 112, 130, 148];
-    const buy = [46, 58, 52, 68, 70, 66];
-    const months = ['6월', '7월', '8월', '9월', '10월', '11월'];
-    const col = (i) => {
-      const empty = filling && i >= 4;
-      return h(
-        'div',
-        { class: `rp-col${i === 5 && !empty ? ' is-on' : ''}` },
-        h('div', { class: 'rp-bars' }, sized(h('i', { class: empty ? 'is-empty' : 'is-sale' }), 'height', `${empty ? 24 : sale[i]}px`), sized(h('i', { class: empty ? 'is-empty' : 'is-buy' }), 'height', `${empty ? 24 : buy[i]}px`)),
-        h('span', { class: 'm' }, months[i]),
-      );
+  const line = (amount) => ({ amount, partial: false });
+  /** 첫 화면 뒤에 흐리게 까는 예시 리포트. 숫자는 지어낸 것이라 "예시" 표시와 함께만 그린다 */
+  function exampleReport(today) {
+    const month = today.slice(0, 7);
+    const sales = [18_200_000, 21_600_000, 19_800_000, 24_300_000, 27_900_000, 31_500_000];
+    const purchase = [9_800_000, 12_300_000, 11_100_000, 13_900_000, 14_600_000, 14_200_000];
+    const top = (rows) => ({ top: rows.map(([name, amount]) => ({ key: name, name, amount, count: 1 })), rest: null });
+    return {
+      today, month, months: 1, from: `${month}-01`, to: today,
+      sales: { total: line(sales[5]), invoices: line(25_200_000), cardSales: line(6_300_000), cashReceipts: line(0), cashSales: line(0) },
+      purchase: { total: line(purchase[5]), invoices: line(11_900_000), card: line(2_300_000), cashReceipts: line(0), receipts: line(0), payroll: line(0) },
+      prev: { sales: line(sales[4]), purchase: line(purchase[4]), comparable: { sales: true, purchase: true }, sameDays: null },
+      change: { sales: { diff: 3_600_000, pct: 13 }, purchase: { diff: -400_000, pct: -3 }, lastYearSales: null },
+      vat: { half: monthNo(month) <= 6 ? 1 : 2, regime: 'general', from: `${month}-01`, periodTo: today, deadline: shift(month, 1) + '-25', due: 1_570_000, saleAll: 2_860_000, purchaseAll: 1_290_000, saleComplete: true, purchaseComplete: true, waiting: [], nextArrival: null },
+      series: sales.map((v, i) => ({ month: shift(month, i - 5), inWindow: i === 5, sales: { total: line(v) }, purchase: { total: line(purchase[i]) }, lastYear: null })),
+      partners: { sale: top([['가나상사', 11_000_000], ['다라식품', 8_400_000], ['마바마트', 5_800_000]]), purchase: top([['사아유통', 5_900_000], ['자차포장', 3_600_000], ['카타물류', 2_400_000]]) },
     };
-    return h(
-      'div',
-      { class: 'rp-preview', 'aria-hidden': 'true' },
-      h('section', { class: 'sx-card rp-card' }, h('div', { class: 'sx-card-hd' }, h('span', { class: 'sx-card-title' }, '달마다'), h('span', { class: 'rp-legend' }, h('span', {}, h('i', { class: 'is-sale' }), '매출'), h('span', {}, h('i', { class: 'is-buy' }), '매입'))), h('div', { class: 'rp-chart' }, ...months.map((_, i) => col(i)))),
-      h(
-        'div',
-        { class: 'rp-grid2' },
-        h('section', { class: 'sx-card rp-card' }, h('span', { class: 'sx-card-title' }, '많이 판 품목'), ...[86, 62, 38].map((w, i) => h('div', { class: 'rp-ghost' }, sized(h('i'), 'width', `${[54, 40, 48][i]}%`), h('div', { class: 'rp-meter' }, sized(h('i', { class: 'is-sale' }), 'width', `${filling ? 0 : w}%`))))),
-        h('section', { class: 'sx-card rp-card' }, h('span', { class: 'sx-card-title' }, '부가세'), h('div', { class: 'rp-mix' }, ring([['a', filling ? 20 : 35], ['b', filling ? 80 : 65]], 'buy', ''), h('div', { class: 'rp-ghost' }, sized(h('i'), 'width', '80%'), sized(h('i'), 'width', '56%'), sized(h('i'), 'width', '68%')))),
-      ),
-    );
   }
 
   const KIND_ORDER = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'];
 
-  function firstPage() {
+  function firstPage(d) {
     const p = s.sync?.kinds?.some((k) => SYNC_KIND[k.kind]) ? s.sync : null;
-    const left = p
+    const box = p
       ? h(
           'div',
-          { class: 'rp-first-l', 'data-report-first': 'receiving', role: 'status' },
+          { class: 'rp-first-box', 'data-report-first': 'receiving', role: 'status' },
           h('h2', { class: 'rp-hero' }, '리포트를 만들고 있어요'),
           h('div', { class: 'rp-progress' }, syncBar(p), h('div', { class: 'rp-two' }, h('span', { class: 'rp-strong' }, `${Math.round((p.done / p.total) * 100)}%`), h('span', {}, syncCount(p)))),
           h(
@@ -1022,29 +1009,32 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
               return h('li', { class: `is-${st}` }, st === 'done' ? icon('doneCircle') : h('i'), h('span', {}, SYNC_KIND[k.kind]), h('span', {}, st === 'done' ? '받음' : st === 'now' ? `${syncItem(p.next).replace(`${SYNC_KIND[k.kind]} `, '')} 받는 중` : '다음'));
             }),
           ),
-          h('div', { class: 'rp-first-act' }, btn('멈추기', stopSync, 'sx-btn-quiet', { 'data-act': 'report-stop' })),
+          btn('멈추기', stopSync, 'sx-btn-lg', { 'data-act': 'report-stop' }),
         )
       : h(
           'div',
-          { class: 'rp-first-l', 'data-report-first': s.needPassword ? 'password' : 'fetch' },
+          { class: 'rp-first-box', 'data-report-first': s.needPassword ? 'password' : 'fetch' },
           h('h2', { class: 'rp-hero' }, '가게 돈 흐름을', h('br'), '한 장으로 보여 드려요'),
+          h('p', { class: 'rp-first-sub' }, '홈택스를 연결하면 우리 가게 숫자로 채워져요'),
+          s.needPassword
+            ? btn('비밀번호 저장하기', () => openCert('missing'), 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-password' })
+            : btn('홈택스 자료 받기', syncNow, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-sync', disabled: s.syncing ? true : null }),
           h(
-            'ol',
-            { class: 'rp-steps' },
-            ...(s.needPassword ? [['lock', '인증서 비밀번호 저장', '앱이 대신 홈택스에 들어가요. 이 PC 금고에만 둬요', 'turn'], ...STEPS.slice(0, 2)] : STEPS).map(([ic, title, sub, tone]) =>
-              h('li', {}, h('span', { class: `rp-step-ic${tone ? ` is-${tone}` : ''}` }, icon(ic)), h('span', {}, h('b', {}, title), h('br'), sub)),
-            ),
-          ),
-          h(
-            'div',
-            { class: 'rp-first-act is-col' },
-            s.needPassword
-              ? btn('비밀번호 저장하기', () => openCert('missing'), 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-password' })
-              : btn('홈택스 자료 받기', syncNow, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-sync', disabled: s.syncing ? true : null }),
-            s.needPassword ? null : h('span', {}, s.simpleAuth ? '처음 한 번 몇 분 걸려요. 받을 때마다 휴대폰에서 승인해요' : '처음 한 번 몇 분 걸리고, 다음부터는 앱이 알아서 받아요'),
+            'p',
+            { class: 'rp-first-note' },
+            ...(s.needPassword
+              ? [icon('lock'), '인증서 비밀번호는 이 PC 금고에만 둬요']
+              : [s.simpleAuth ? '처음 한 번 몇 분 걸려요. 받을 때마다 휴대폰에서 승인해요' : '처음 한 번 몇 분 걸리고, 다음부터는 앱이 알아서 받아요']),
           ),
         );
-    return h('div', { class: 'rp-first' }, left, previewArt(!!p));
+    const ex = exampleReport(d.today);
+    return h(
+      'div',
+      { class: 'rp-first' },
+      h('div', { class: 'rp-example', 'aria-hidden': 'true', inert: true }, h('div', { class: 'rs-col' }, summary(ex), chart(ex), mix(ex))),
+      h('span', { class: 'rp-example-tag' }, '예시 화면'),
+      box,
+    );
   }
 
   /** 불러오는 동안: 요약 세 칸과 차트 자리를 같은 크기의 회색 뼈대로 */
@@ -1060,7 +1050,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   function view() {
     const d = s.data;
-    if (d && neverFetched(d)) return h('section', { class: 'rail-screen report-screen is-first', 'data-view': 'report', 'data-screen': 'ADR-068' }, firstPage());
+    if (d && neverFetched(d)) return h('section', { class: 'rail-screen report-screen is-first', 'data-view': 'report', 'data-screen': 'ADR-068' }, firstPage(d));
     const fix = s.failed === 'profile_not_found' ? setupTodo('biz') : null;
     const body = s.failed && !d
       ? [h('div', { class: 'sx-note is-attention', role: 'alert' }, icon('warn'), h('div', {}, fix ? '내 사업장을 먼저 등록해 주세요' : '리포트를 불러오지 못했어요'), fix ? btn(fix.label, fix.run, '', { 'data-act': 'report-setup' }) : btn('다시 시도', load, '', { 'data-act': 'report-retry' }))]
