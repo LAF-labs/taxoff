@@ -75,6 +75,8 @@ export interface Counterparty {
   remark: string | null;
   /** 장부에 넣은 차례(SQLite rowid). 클수록 나중에 넣었다. */
   addedSeq: number;
+  /** 사장님이 삭제한 때(ADR-103). 목록과 찾기에서는 숨고, 지난 계산서와 받을 돈은 이 줄에서 이름을 읽는다. */
+  deletedAt: string | null;
 }
 
 /** 거래처 저장 품목(08 §144 "자주 쓰는 품목을 저장한다"). 세금계산서 요청 때 고르는 후보일 뿐 발급 값이 아니다 */
@@ -141,6 +143,7 @@ const toCounterparty = (r: Row): Counterparty => ({
   phone: (r.phone as string) ?? null,
   remark: (r.remark as string) ?? null,
   addedSeq: Number(r.seq ?? 0),
+  deletedAt: (r.deleted_at as string) ?? null,
 });
 
 export const REMARK_MAX_BYTES = 150;
@@ -341,13 +344,25 @@ export class CounterpartyRepo {
       const like = `%${q.trim()}%`;
       const digits = normalizeBizNo(q);
       return this.db
-        .prepare(`SELECT rowid AS seq, * FROM counterparties WHERE name LIKE ? OR (? <> '' AND biz_no LIKE ?) ORDER BY use_count DESC, name`)
+        .prepare(`SELECT rowid AS seq, * FROM counterparties WHERE deleted_at IS NULL AND (name LIKE ? OR (? <> '' AND biz_no LIKE ?)) ORDER BY use_count DESC, name`)
         .all(like, digits, `%${digits}%`)
         .map((r) => toCounterparty(r as Row));
     }
+    return this.listAll().filter((c) => c.deletedAt === null);
+  }
+
+  /** 삭제한 거래처까지 모두. 지난 기록에 남은 이름과 번호를 다룰 때만 쓴다 */
+  listAll(): Counterparty[] {
     return this.db.prepare('SELECT rowid AS seq, * FROM counterparties ORDER BY use_count DESC, name').all().map((r) => toCounterparty(r as Row));
   }
 
+  /** 거래처 목록에 있는 것만. 삭제했으면 null이다 */
+  listed(id: string): Counterparty | null {
+    const c = this.get(id);
+    return c?.deletedAt === null ? c : null;
+  }
+
+  /** 삭제한 거래처도 준다(지난 계산서와 받을 돈이 가리킨다) */
   get(id: string): Counterparty | null {
     const r = this.db.prepare('SELECT rowid AS seq, * FROM counterparties WHERE id = ?').get(id);
     return r ? toCounterparty(r as Row) : null;
@@ -363,6 +378,7 @@ export class CounterpartyRepo {
     return (this.db.prepare('SELECT biz_no FROM profiles WHERE biz_no IS NOT NULL').pluck().all() as string[]).some((b) => normalizeBizNo(b) === want);
   }
 
+  /** 삭제한 번호를 다시 넣으면 같은 거래처를 새 값으로 되살려 지난 계산서와 받을 돈이 이어진다(ADR-103) */
   create(input: CounterpartyInput): Counterparty {
     const bizNo = normalizeBizNo(input.bizNo);
     if (!isValidBizNo(bizNo)) throw new ValidationError('invalid_biz_no');
@@ -370,13 +386,14 @@ export class CounterpartyRepo {
     if (!name) throw new ValidationError('name_required');
     checkEmail(input.email);
     if (this.isOwnBizNo(bizNo)) throw new ValidationError('own_biz_no');
-    if (this.byBizNo(bizNo)) throw new ValidationError('duplicate_biz_no');
-    const id = randomUUID();
+    const old = this.byBizNo(bizNo);
+    if (old && old.deletedAt === null) throw new ValidationError('duplicate_biz_no');
+    const id = old?.id ?? randomUUID();
     // 폰 표시와 전화번호는 따로 적는다. 열이 없는 옛 판 DB에도 PC 추가는 그대로 들어간다.
     this.db.transaction(() => {
-      this.db
-        .prepare(`INSERT INTO counterparties (id, biz_no, name, rep_name, address, email, source) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, bizNo, name, lineOrNull(input.repName), input.address ?? null, input.email ?? null, input.source ?? 'manual');
+      const values = [name, lineOrNull(input.repName), input.address ?? null, input.email ?? null, input.source ?? 'manual'];
+      if (old) this.db.prepare(`UPDATE counterparties SET name = ?, rep_name = ?, address = ?, email = ?, source = ?, verified_at = NULL, verified_status = NULL, phone_added_at = NULL, deleted_at = NULL, rowid = (SELECT MAX(rowid) + 1 FROM counterparties) WHERE id = ?`).run(...values, id);
+      else this.db.prepare(`INSERT INTO counterparties (name, rep_name, address, email, source, id, biz_no) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(...values, id, bizNo);
       if (input.phone) this.db.prepare('UPDATE counterparties SET phone = ? WHERE id = ?').run(input.phone, id);
       if (input.remark?.trim()) this.db.prepare('UPDATE counterparties SET remark = ? WHERE id = ?').run(cleanRemark(input.remark), id);
       if (input.phoneAdded === true) this.db.prepare('UPDATE counterparties SET phone_added_at = ? WHERE id = ?').run(now(), id);
@@ -385,7 +402,7 @@ export class CounterpartyRepo {
   }
 
   update(id: string, patch: Partial<Omit<CounterpartyInput, 'bizNo'>>): Counterparty {
-    const cur = this.get(id);
+    const cur = this.listed(id);
     if (!cur) throw new ValidationError('not_found');
     checkEmail(patch.email);
     const next = { ...cur, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
@@ -429,7 +446,7 @@ export class CounterpartyRepo {
   }
 
   getItems(id: string): CounterpartyItem[] {
-    const r = this.db.prepare('SELECT saved_items_json FROM counterparties WHERE id = ?').get(id) as { saved_items_json: string | null } | undefined;
+    const r = this.db.prepare('SELECT saved_items_json FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(id) as { saved_items_json: string | null } | undefined;
     if (!r) throw new ValidationError('not_found');
     if (!r.saved_items_json) return [];
     try {
@@ -442,7 +459,7 @@ export class CounterpartyRepo {
   setItems(id: string, items: unknown): CounterpartyItem[] {
     const list = normalizeCounterpartyItems(items);
     const json = list.length ? JSON.stringify(list) : null;
-    if (this.db.prepare('UPDATE counterparties SET saved_items_json = ? WHERE id = ?').run(json, id).changes === 0) throw new ValidationError('not_found');
+    if (this.db.prepare('UPDATE counterparties SET saved_items_json = ? WHERE id = ? AND deleted_at IS NULL').run(json, id).changes === 0) throw new ValidationError('not_found');
     return list;
   }
 
@@ -450,7 +467,19 @@ export class CounterpartyRepo {
     this.db.prepare('UPDATE counterparties SET use_count = use_count + 1, last_used_at = ? WHERE id = ?').run(now(), id);
   }
 
+  /** 이 번호로 계산서를 냈으면 삭제한 거래처도 목록으로 돌아온다 */
+  restore(bizNos: readonly string[]): void {
+    const put = this.db.prepare('UPDATE counterparties SET deleted_at = NULL WHERE biz_no = ? AND deleted_at IS NOT NULL');
+    for (const b of bizNos) put.run(normalizeBizNo(b));
+  }
+
+  /** 목록에서 숨긴다(ADR-103). 저장한 계좌, 입금자 이름, 품목, 비고, 전화번호는 실제로 지우고, 지난 기록이 쓰는 이름, 번호, 결제 조건은 둔다 */
   delete(id: string): boolean {
-    return this.db.prepare('DELETE FROM counterparties WHERE id = ?').run(id).changes > 0;
+    return this.db.transaction(() => {
+      if (this.db.prepare('UPDATE counterparties SET deleted_at = ?, saved_items_json = NULL, remark = NULL, phone = NULL WHERE id = ? AND deleted_at IS NULL').run(now(), id).changes === 0) return false;
+      this.db.prepare('DELETE FROM cp_bank_accounts WHERE counterparty_id = ?').run(id);
+      this.db.prepare('DELETE FROM cp_payer_aliases WHERE counterparty_id = ?').run(id);
+      return true;
+    })();
   }
 }

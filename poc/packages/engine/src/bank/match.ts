@@ -2,7 +2,7 @@ import { normalizePayerName } from '@sax/db';
 
 export type Strength = 3 | 2 | 1;
 export type NameSignal = 'cp_account' | 'alias' | 'holder' | 'assigned' | 'name' | 'rep' | 'prefix';
-export type AmountFit = 'exact' | 'fee' | 'sum' | 'partial' | 'over';
+export type AmountFit = 'exact' | 'fee' | 'sum' | 'lump' | 'partial' | 'over';
 
 const STRENGTH: Record<NameSignal, Strength> = { cp_account: 3, alias: 3, holder: 3, assigned: 3, name: 2, rep: 2, prefix: 1 };
 
@@ -186,7 +186,18 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
 }
 
 function sumRuns(list: MatchReceivable[], amount: number): MatchReceivable[][] {
-  if (list.length < 2 || list.length > SUM_MAX_RECEIVABLES) return [];
+  if (list.length < 2) return [];
+  return list.length > SUM_MAX_RECEIVABLES ? lumpOf(list, amount) : runsOf(list, amount);
+}
+
+function lumpOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
+  const months = [...new Set(list.map((r) => r.writtenOn.slice(0, 7)))].map((m) => list.filter((r) => r.writtenOn.startsWith(m))).filter((m) => m.length > 1 && m.reduce((n, r) => n + r.remaining, 0) === amount);
+  if (months.length) return months.length === 1 ? months : [];
+  const runs = runsOf(list, amount);
+  return runs.length === 1 ? runs : [];
+}
+
+function runsOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
   const out: MatchReceivable[][] = [];
   for (let i = 0; i < list.length; i++) {
     let s = 0;
@@ -235,7 +246,7 @@ function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejecte
   return receivables.filter((r) => r.remaining > 0 && fits(r) && !rejected.has(r.id));
 }
 
-const FIT_RANK: Record<AmountFit, number> = { exact: 5, fee: 4, sum: 3, partial: 2, over: 1 };
+const FIT_RANK: Record<AmountFit, number> = { exact: 6, fee: 5, sum: 4, lump: 3, partial: 2, over: 1 };
 
 /** 줄 하나의 후보(사람이 뗀 짝 제외). 앞이 가장 그럴듯함 */
 function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<string, NameSignal>, rejected: ReadonlySet<string>, tol = FEE_TOLERANCE, side: Side = 'in'): Candidate[] {
@@ -261,15 +272,16 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
       else out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: '금액이 같은 건이 여러 개예요. 작성일이 이른 건부터 보여 드려요' });
     }
     if (st < 1) continue;
+    const runs = sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt);
     if (!exact.length)
       for (const r of list) {
         const gap = r.remaining - amt;
         if (gap > 0 && gap <= tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
         else if (gap > tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
-        else if (gap < 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
+        else if (gap < 0 && !runs.length) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
       }
-    for (const run of sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt))
-      out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
+    for (const run of runs)
+      out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: list.length > SUM_MAX_RECEIVABLES ? 'lump' : 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
   }
   const byId = new Map(open.map((r) => [r.id, r]));
   const first = (c: Candidate) => byId.get(c.receivableIds[0]!)!.writtenOn;
@@ -283,7 +295,7 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
  * 이름이 다른 거래처를 가리키거나, 합이 같은 묶음이 있거나, 뒤 입금으로 줄어든 남은 돈이면 닫지 않는다.
  */
 function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>, cps: Map<string, CpIndex>, recv: readonly MatchReceivable[], rejected: ReadonlySet<string>): { receivableId: string; signal: NameSignal | 'amount' } | null {
-  if (all.some((c) => c.fit === 'sum')) return null;
+  if (all.some((c) => c.fit === 'sum' || c.fit === 'lump')) return null;
   const settle = (id: string, signal: NameSignal | 'amount') => {
     const paidThrough = recv.find((r) => r.id === id)?.paidThrough;
     return paidThrough && paidThrough > txn.day ? null : { receivableId: id, signal };
