@@ -1,4 +1,4 @@
-import { normalizePayerName } from '@sax/db';
+import { compactPayerName, normalizePayerName } from '@sax/db';
 import { settledThrough } from './hometax-sync.ts';
 import { addDays } from './match.ts';
 
@@ -9,12 +9,20 @@ export const HUMAN_CATEGORIES = ['own_transfer', 'tax', 'card_payment', 'payroll
 export type HumanCategory = (typeof HUMAN_CATEGORIES)[number];
 
 const CARD_COMPANIES = ['삼성카드', '신한카드', '현대카드', '국민카드', 'KB카드', '롯데카드', '하나카드', '우리카드', '비씨카드', 'BC카드', '농협카드', 'NH카드', '씨티카드', '카카오뱅크카드', '토스카드'];
-const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코', 'tosspayments', 'inicis', 'nicepay', 'kakaopay', 'naverpay', 'naverfinancial', 'hectofinancial', 'payletter', 'coupangpay', 'nhnpayco'];
+const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니시스', '나이스페이먼츠', 'NHN KCP', '한국사이버결제', '카카오페이', '네이버파이낸셜', '네이버페이', '헥토파이낸셜', 'KSNET', '스마트로', 'KIS정보통신', '페이레터', '키움페이', '쿠팡페이', 'NHN페이코', 'tosspayments', 'inicis', 'kginicis', 'nicepay', 'nicepayments', 'kakaopay', 'naverpay', 'naverfinancial', 'hectofinancial', 'payletter', 'coupangpay', 'nhnpayco'];
 const TAX_WORDS = ['국세', '지방세', '국민연금', '건강보험', '고용보험', '산재보험', '근로복지공단', '국민건강보험', '위택스', '세무서', '부가세', '종합소득세', '원천세'];
 const INTEREST_WORDS = ['이자', '결산이자', '예금이자'];
 const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boolean);
-const CARD_N = norm(CARD_COMPANIES);
-const CARD_SALES_N = norm([...CARD_COMPANIES, ...PG_COMPANIES]);
+const CARD_PREFIXES = ['kb', 'nh', 'ibk', 'nhn', 'kg', '국민', '농협', '신한', '우리', '하나', '기업', '수협', '신협', '씨티', '부산', '대구', '경남', '광주', '전북', '제주'];
+const CARD_REMARKS = ['가맹점', '가맹', '매출', '매입', '판매', '대금', '정산', '승인', '이용', '청구', '할부', '선결제', '결제', '납부', '입금', '출금', '지급', '이체', '대체', '자동', '즉시', '신용', '체크', '법인', '개인', '카드', '포인트', '당행', '타행', '펌', '뱅킹', '인터넷', '모바일', '스마트뱅킹', '폰', '오픈', '전자금융', 'cms', 'fbs', 'fb'];
+/** 회사 이름 앞뒤에 은행 적요 낱말과 숫자만 있을 때만 그 회사다. 다른 글이 붙으면(우리카드제작, 페이레터스) 이름이 비슷한 거래처다 */
+const cardNameRe = (companies: string[]) => {
+  const names = companies.map(compactPayerName).join('|');
+  const extra = `\\d|(?<=[\\d월일])[년월일차회건분]|${CARD_REMARKS.join('|')}`;
+  return new RegExp(`^(?:${extra})*(?:${CARD_PREFIXES.join('|')})?(?:${names})(?:${extra})*$`);
+};
+const CARD_RE = cardNameRe(CARD_COMPANIES);
+const CARD_SALES_RE = cardNameRe([...CARD_COMPANIES, ...PG_COMPANIES]);
 const TAX_N = norm(TAX_WORDS);
 const INTEREST_N = norm(INTEREST_WORDS);
 const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
@@ -195,8 +203,9 @@ const isInterest = (name: string) => INTEREST_N.some((w) => (w.length >= 4 ? nam
 
 function dictionaryOf(t: CfTxn): 'tax' | 'card_payment' | 'card_sales' | 'interest' | null {
   const names = namesOf(t);
-  if (t.direction === 'out') return names.some((n) => has(n, TAX_N)) ? 'tax' : names.some((n) => has(n, CARD_N)) ? 'card_payment' : null;
-  return names.some((n) => has(n, CARD_SALES_N)) ? 'card_sales' : names.some(isInterest) ? 'interest' : null;
+  const isCard = (re: RegExp) => [t.payer, t.label].some((x) => re.test(compactPayerName(x)));
+  if (t.direction === 'out') return names.some((n) => has(n, TAX_N)) ? 'tax' : isCard(CARD_RE) ? 'card_payment' : null;
+  return isCard(CARD_SALES_RE) ? 'card_sales' : names.some(isInterest) ? 'interest' : null;
 }
 
 /** 줄 하나의 나머지(붙지 않은 금액) 갈래(§3.3). 사람 → 내 계좌 사이 → 사전 → 급여 후보 → 기타 */
