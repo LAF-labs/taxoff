@@ -732,8 +732,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   let day = kstToday(Date.now());
   const boardDayTimer = setInterval(() => {
+    if (kstToday(Date.now()) !== boardDay) pushBoard();
     const today = kstToday(Date.now());
-    if (today !== boardDay) pushBoard();
     if (today === day) return;
     day = today;
     runs.syncDay();
