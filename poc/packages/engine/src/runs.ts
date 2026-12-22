@@ -815,7 +815,7 @@ export class RunService extends EventEmitter {
       const r = this.ledger.get(a.intentId, x);
       return r ? [r] : [];
     });
-    const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched');
+    const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched' || r.state === 'observed_manual');
     for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
     const committed = rows.find((r) => r.state === 'committed');
     if (unresolved.length) result = { status: 'in_doubt', code: result.code ?? 'engine.error' };

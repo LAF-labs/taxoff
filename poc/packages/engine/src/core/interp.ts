@@ -69,6 +69,7 @@ export const FORCED_STOPS: ReadonlyMap<string, 'handoff' | 'abort'> = new Map([
   ['save_pdf.unsupported', 'abort'],
   ['portal.logged_out_by_other_session', 'handoff'],
   ['verify.baseline_missing', 'handoff'],
+  ['verify.listed_since', 'handoff'],
   ['gate.token_invalid', 'abort'],
   ['ledger.arm_failed', 'abort'],
   ['issue.locked_elsewhere', 'handoff'],
