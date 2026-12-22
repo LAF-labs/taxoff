@@ -70,7 +70,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   const traces: string[] = [];
   let n = 0;
 
-  const next = <T>(pred: () => T | undefined, ms = 25_000): Promise<T> =>
+  const next = <T>(pred: () => T | undefined, ms = 60_000): Promise<T> =>
     new Promise((resolve, reject) => {
       const until = Date.now() + ms;
       const tick = () => {

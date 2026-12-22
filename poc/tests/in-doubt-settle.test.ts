@@ -16,7 +16,7 @@ const TODAY = dayOffset(0);
 const NO = `${TODAY.replaceAll('-', '')}1000007700000077`;
 const MINE: SaleListRow = { approvalNo: NO, writtenOn: TODAY, buyerBizNo: '2148651233', supply: 1_000, tax: 100 };
 
-function settleTomorrow(o: { pressed?: boolean; baseline: string[] | null; list: SaleListRow[] }): [string, string | null] {
+function settleTomorrow(o: { pressed?: boolean; baseline: string[] | null; list: SaleListRow[]; mine?: boolean }): [string, string | null] {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-settle-'));
   dirs.push(dir);
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
@@ -37,7 +37,7 @@ function settleTomorrow(o: { pressed?: boolean; baseline: string[] | null; list:
     inputsOf: () => ({ counterpartyId: 'cp', supply: 1_000, tax: 100, issueDate: TODAY, startedAt: new Date().toISOString() }) as never,
     bizNoOf: () => '2148651233', bizNoHmac: () => h,
     settle: (r, s) => (ledger.resolve(r.intentId, r.stepId, s.state, s.reason, s.state === 'committed' ? s.ref : null), true),
-    list: { from: TODAY, to: dayOffset(1), rows: o.list },
+    list: { from: TODAY, to: dayOffset(1), rows: o.list, mine: o.mine ?? true },
   });
   const got = ledger.get('i1', 's21')!;
   db.close();
@@ -50,6 +50,10 @@ describe('발급한 다음 날 받은 매출 목록으로 정리(ADR-027 결정 
       assert.deepEqual(settleTomorrow({ pressed, baseline: [], list: [MINE] }), ['committed', NO.replace(/^(.{8})(.{8})/, '$1-$2-')]);
       assert.deepEqual(settleTomorrow({ pressed, baseline: [], list: [] }), ['not_committed', null]);
     }
+  });
+
+  it('누구의 목록인지 확인하지 못했으면 비어 있어도 발급 안 됨으로 적지 않는다', () => {
+    for (const pressed of [true, false]) assert.deepEqual(settleTomorrow({ pressed, baseline: [], list: [], mine: false }), ['in_doubt', null]);
   });
 
   it('창만 맡긴 줄은 거래처, 날짜, 금액 가운데 한 곳만 다른 새 건이 있어도 발급 안 됨으로 적지 않는다. 맡기기 전부터 있던 건과 두 곳이 다른 건은 상관없다', () => {
