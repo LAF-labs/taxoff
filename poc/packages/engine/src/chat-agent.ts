@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, TAX_DEADLINE_NAME, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -174,7 +174,22 @@ export const CHAT_AGENT_HINT: { [S in ToolStatus]?: string } = {
   not_redoable: '발급됐는지 모르거나 이미 끝나 같은 값으로 다시 할 수 없다. 왜 멈췄는지는 그 카드에 있다고 말한다.',
   bank_unsupported: '그 은행은 앱이 아직 못 가져온다. 받을 돈 > 계좌 관리에서 거래내역 파일을 올리면 된다고 말한다.',
 };
-const NO_INVOICE = (who: string) => `"${who}는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요."라고만 답한다.`;
+const NO_INVOICE_TEXT = {
+  simple_taxpayer: '간이과세자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
+  exempt_business: '면세사업자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.',
+} as const;
+type NoInvoice = keyof typeof NO_INVOICE_TEXT;
+const isNoInvoice = (s: ToolStatus): s is NoInvoice => Object.hasOwn(NO_INVOICE_TEXT, s);
+const NO_INVOICE_HINT = Object.fromEntries(Object.entries(NO_INVOICE_TEXT).map(([k, text]) => [k, `"${text}"라고만 답한다.`]));
+/** 면세사업자가 끊는 것은 부가세 없는 계산서이고, 앱은 아직 발급하지 않아 홈택스로 안내한다 */
+const NO_INVOICE_SITE_TEXT = `${NO_INVOICE_TEXT.exempt_business} 계산서는 홈택스에서 발급할 수 있어요. ${CHAT_AGENT_DONE_TEXT.opened}`;
+const NO_INVOICE_KEY = 'no-invoice';
+const NO_VAT_TEXT = '면세사업자는 부가세 신고가 없어요.';
+/** 세금을 통틀어 얼마나 언제 내는지 묻는 말. 소득세처럼 세금 이름을 대거나 줄이는 법을 물으면 아니다 */
+const ASKS_TAX = /^(?:(?:저|나|저희|우리|전|난|내가|제가|이번|이번 ?[달해]|이번에|올해|내년|지금|그럼|그러면|근데|면세사업자인데|면세인데)(?:는|은|엔|에는?)? ?)*(?:세금|부가세)(?:은|을|이|는|를|가)? ?(?:얼마|언제)[가-힣 ]{0,14}[?!.~ ]*$/u;
+/** 세금계산서를 끊을 수 있는지만 묻는 말("세금계산서 돼?", "세금계산서도 끊을 수 있어?") */
+const ASKS_CAN_ISSUE = /^(?:(?:저|나|우리|여기|여기서|이거|이걸로|앱|앱에서|혹시|그럼)(?:도|는)? ?)*(?:전자 ?)?세금계산서(?:도|는|를)? ?(?:(?:발급|발행)(?:도|이|은)? ?|(?:발급|발행)?할 ?|끊을 ?|끊어도 ?)?(?:돼|되|가능|수 ?있)[가-힣 ]{0,6}[?!.~ ]*$/u;
+const LESS_TAX = /줄|아끼|덜|안 ?내|돌려/u;
 const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } = {
   sales_summary: { partial: `일부 홈택스 목록이 모자란다. ${PARTIAL_HINT}` },
   purchase_summary: { partial: `일부 홈택스 목록이 모자란다. ${PARTIAL_HINT}` },
@@ -185,10 +200,10 @@ const TOOL_HINT: { [T in ChatAgentToolName]?: { [S in ToolStatus]?: string } } =
     not_received: '홈택스에서 세금계산서를 아직 못 받았다고 하고 기한만 말한다.',
     refund: '낼 부가세가 아니라 돌려받을 부가세다.',
     simple_taxpayer: '간이과세자라 기한까지 신고하고 세액은 업종별 비율로 계산해 어림하지 않는다고 말한다.',
-    exempt_business: '면세사업자라 부가세 신고가 없다고 말한다. "사업자:"가 개인 면세사업자면 대신 한 해 한 번 사업장현황신고를 한다고 말한다(날짜를 숫자로 쓰지 않는다).',
+    exempt_business: '면세사업자라 부가세 신고가 없다고 말한다. 부가세 기한은 말하지 않는다. deadlines 칸이 있으면 그 줄을 그대로 말한다.',
   },
-  invoice_draft: { simple_taxpayer: NO_INVOICE('간이과세자'), exempt_business: NO_INVOICE('면세사업자') },
-  invoice_again: { simple_taxpayer: NO_INVOICE('간이과세자'), exempt_business: NO_INVOICE('면세사업자') },
+  invoice_draft: NO_INVOICE_HINT,
+  invoice_again: NO_INVOICE_HINT,
   setting_set: { no_script: '석 달마다 새로 떼기는 홈택스에서 떼는 증명서만 된다. 어느 서류인지 한 번 되묻는다.' },
   card: { no_document: '문서함에 그 서류가 없다. 없다고 말하고, 앱이 뗄 수 있는 서류면 떼어 드릴지 묻는다.' },
 };
@@ -776,12 +791,59 @@ export class ChatAgent {
     return { kind, label: biz.taxKind === 'simple_invoice' && kind === 'simple' ? '간이과세자(세금계산서 발급사업자)' : BIZ_LABEL[kind], taxKind: biz.taxKind, simpleInterim };
   }
 
+  /** 이 사업자가 세금계산서를 낼 수 없는 까닭. 발급을 막는 엔진(runs)과 같은 noTaxInvoice로 본다. 낼 수 있거나 아직 모르면 null */
+  private noInvoice(): NoInvoice | null {
+    const k = this.biz()?.taxKind ?? null;
+    return noTaxInvoice(k) ? (k === 'exempt' ? 'exempt_business' : 'simple_taxpayer') : null;
+  }
+
+  private isExempt(): boolean {
+    const biz = this.biz();
+    return biz !== null && (biz.kind === 'exempt' || biz.kind === 'exempt_corporate' || biz.taxKind === 'exempt');
+  }
+
+  /** 면세사업자의 신고: 부가세는 없고, 개인이면 사업장현황신고 */
+  private exemptFilings() {
+    const biz = this.biz();
+    return biz === null || biz.kind === 'other' ? [] : taxDeadlines(kstDate(this.now()), biz.kind, false).filter((d) => d.kind === 'biz_status');
+  }
+
+  private noVatReply(): AgentReply {
+    const today = kstDate(this.now());
+    const filings = this.exemptFilings().map((d) => ` ${TAX_DEADLINE_NAME[d.kind]}는 ${koDate(d.date, today)}까지예요.`);
+    return { kind: 'answer', text: `${NO_VAT_TEXT}${filings.join('')}`, show: [], ask: null, filtered: 'closed' };
+  }
+
+  /** 세금계산서를 낼 수 없는 사업자의 발급 거절. 면세사업자에게는 홈택스를 여는 [이동]을 붙인다 */
+  private refuseInvoice(s: Session, turn: Turn, why: NoInvoice): StepResult {
+    if (why === 'simple_taxpayer') return this.finish(s, { kind: 'answer', text: NO_INVOICE_TEXT[why], show: [], ask: null, filtered: 'closed' });
+    const call = { tool: 'open_site' as const, site: 'hometax' as const, query: null };
+    turn.pending = [{ callId: NO_INVOICE_KEY, tool: 'open_site', key: NO_INVOICE_KEY, call, args: {}, answer: null, extra: true }];
+    return { kind: 'tools', calls: [{ callId: NO_INVOICE_KEY, ...call }] };
+  }
+
+  /** 모델이 도구 없이 답한 말이 사업자 유형과 어긋날 때: 낼 수 없는 세금계산서를 된다고 하거나 빈칸을 묻거나 까닭 없이 거절했을 때, 면세사업자의 세금 물음을 세무사에게 넘겼을 때 */
+  private byTaxKind(s: Session, turn: Turn, r: AgentReply): StepResult | null {
+    if (turn.done.size) return null;
+    if (r.kind === 'tax_advice' && this.isExempt() && ASKS_TAX.test(turn.user.trim()) && !LESS_TAX.test(turn.user)) return this.finish(s, this.noVatReply());
+    const why = this.noInvoice();
+    if (why && ASKS_CAN_ISSUE.test(turn.user.trim())) return this.refuseInvoice(s, turn, why);
+    if (!why || !asksOrder(turn.user) || fixesIssued(turn.user)) return null;
+    const asksBlank = r.kind === 'ask' && r.ask !== null && r.ask !== 'which_card';
+    return asksBlank || (r.kind === 'cannot' && /계산서/u.test(turn.user)) ? this.refuseInvoice(s, turn, why) : null;
+  }
+
+  private cannotText(): Record<CannotReason, string> {
+    return this.noInvoice() ? { ...CHAT_AGENT_CANNOT_TEXT, other: CHAT_AGENT_CANNOT_TEXT.other.replace('세금계산서, ', '') } : CHAT_AGENT_CANNOT_TEXT;
+  }
+
   private boardLines(s: Session, board: ChatBoard | undefined, cards: Array<ScreenFrame['cards'][number] & { cp: { name: string } }>, tasks: Map<string, string>): string {
     const today = kstDate(this.now());
     const biz = this.biz();
     const name = (id: string) => s.red.apply(new CounterpartyRepo(this.db).get(id)!.name, { frame: 'none' }).redacted;
     const doc = (code: string) => certDocByCode(code)!.label;
-    const lines = [`사업자: ${biz === null ? '아직 없음' : biz.label}`];
+    const facts = [this.noInvoice() && '세금계산서 발급 못 함', this.isExempt() && '부가세 신고 없음'].filter(Boolean);
+    const lines = [`사업자: ${biz === null ? '아직 없음' : `${biz.label}${facts.length ? `(${facts.join(', ')})` : ''}`}`];
     const due = biz === null || biz.kind === 'other' ? null : taxDeadlines(today, biz.kind, board?.payroll === true, biz.simpleInterim).slice(0, BOARD_DEADLINES);
     lines.push(`기한: ${due?.length ? due.map((d) => deadlineText(d, today)).join(', ') : '확인 못 함'}`);
     if (!board) return lines.join('\n');
@@ -885,7 +947,9 @@ export class ChatAgent {
       for (const c of turn.pending!) if (c.dupOf) c.answer = given.get(c.dupOf)!.output;
       const round = turn.pending!.map((c) => ({ o: c.answer!, args: c.args, call: c.call }));
       const seen = new Set(s.refs);
+      const refused = turn.pending![0]?.key === NO_INVOICE_KEY;
       this.answer(s, turn);
+      if (refused) return this.finish(s, { kind: 'answer', text: NO_INVOICE_SITE_TEXT, show: [], ask: null, filtered: 'closed' });
       const next = this.opts.closeOnCards ? this.afterDrop(s, turn, round) : null;
       if (next) return next === 'more' ? this.advance(s) : next;
       const closed = this.closeOnInfo(turn, round) ?? (this.opts.closeOnCards ? this.closeOnCards(s, turn, round, seen) : null);
@@ -925,7 +989,7 @@ export class ChatAgent {
         s.scope.drop();
         throw new ChatError(thrownErrorOf(e));
       }
-      if (r.status === 'refusal') return this.finish(s, { kind: 'cannot', text: CHAT_AGENT_CANNOT_TEXT.other, show: [], ask: null, filtered: 'refusal' });
+      if (r.status === 'refusal') return this.finish(s, { kind: 'cannot', text: this.cannotText().other, show: [], ask: null, filtered: 'refusal' });
       if (r.status !== 'completed') {
         if (r.reason === SCOPE_SPENT && !turn.replay.length && !renewed) {
           renewed = true;
@@ -939,14 +1003,14 @@ export class ChatAgent {
       turn.replay.push(...r.replay);
       if (!r.toolCalls.length) {
         const checked = this.checkReply(s, turn, r.output);
-        return this.fixNamed(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
+        return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
       }
       const tc = r.toolCalls.map((c) => ({ ...c, arguments: goodsArgs(c.name, totalArgs(c.name, braceTokens(c.arguments), turn.user), (v) => this.goodsOf(s, turn, v)) }));
       const said = tc.find((c) => c.name === 'reply');
       if (said) {
         const a = said.arguments as Record<string, unknown>;
         const checked = this.checkReply(s, turn, { kind: a.kind, text: a.text, show: [], ask: a.kind === 'ask' ? (a.ask ?? null) : null, reason: a.kind === 'cannot' ? (a.reason ?? null) : null });
-        const fix = tc.length > 1 ? null : this.fixNamed(s, turn, checked, said.callId);
+        const fix = tc.length > 1 ? null : (this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, said.callId));
         if (fix) return fix;
         if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, this.settled(s, turn, checked));
         turn.rechecked = true;
@@ -965,6 +1029,9 @@ export class ChatAgent {
       if (repeat) turn.repeated = true;
       const parsed = tc.map((c) => ({ c, p: turn.done.has(key(c)) ? repeatedOf(turn.done.get(key(c))!) : this.parseCall(s, turn, c) }));
       for (const c of turn.commits.splice(0)) c.run();
+      const alone = !turn.done.size && parsed.length && parsed.every(({ p }) => 'status' in p && isNoInvoice(p.status) && p.status === (parsed[0]!.p as ToolOutput).status);
+      if (alone && parsed.every(({ c }) => c.name === 'vat_summary')) return this.finish(s, this.noVatReply());
+      if (alone && parsed.every(({ c }) => c.name !== 'vat_summary')) return this.refuseInvoice(s, turn, (parsed[0]!.p as ToolOutput).status as NoInvoice);
       const first = new Map<string, { callId: string; p: Extract<DomainCall, { tool: 'invoice_draft' }> }>();
       const dupOf = new Map<string, string>();
       const once = new Map<string, string>();
@@ -1286,6 +1353,8 @@ export class ChatAgent {
       return toks.length === 1 ? parseKrw(s.red.map.valueOf(toks[0]!) ?? '') : null;
     };
     const spoken = [...s.transcript.map((t) => t.user), turn.user];
+    const barred = this.noInvoice();
+    const amends = answersChange(spoken);
     const unread = this.unread(s, turn) || [a.amount, a.unit_price].some((v) => ownAmountWord(v, spoken) || workedOutAmount(v, turn.user, turn.message)) || goodsUnread(a, (v) => this.goodsOf(s, turn, v));
     const strayGoods = s.asked !== 'amount' && this.goodsOf(s, turn, a.unit_price) !== null && !swapsGoods(turn.user);
     const cardAmount = (ref: string): CardAmount => ({ now: turn.frameAmounts.get(ref) ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? '') });
@@ -1331,10 +1400,13 @@ export class ChatAgent {
         return a.counterparty !== null && !id ? unknown(a.counterparty) : { tool: 'payables', counterpartyId: id };
       },
       cash_flow: () => ({ tool: 'cash_flow', monthOffset: Number(a.month_offset) }),
-      vat_summary: () => ({ tool: 'vat_summary' }),
+      vat_summary: () => {
+        if (!this.isExempt()) return { tool: 'vat_summary' };
+        const filings = this.exemptFilings().map((d) => deadlineText(d, kstDate(this.now())));
+        return { ...engineAnswer('exempt_business'), ...(filings.length ? { deadlines: filings } : {}) };
+      },
       invoice_draft: () => {
-        const taxKind = this.biz()?.taxKind ?? null;
-        if (noTaxInvoice(taxKind)) return engineAnswer(taxKind === 'exempt' ? 'exempt_business' : 'simple_taxpayer');
+        if (barred && !amends && !fixesIssued(turn.user)) return engineAnswer(barred);
         const id = cp(a.counterparty);
         if (id && badItem(a.item)) return itemAsk(null);
         if (!id) return unknown(a.counterparty);
@@ -1346,8 +1418,7 @@ export class ChatAgent {
         return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}), ...(asked.sameMonthOk ? { sameMonthOk: true, restored: false } : { restored: true }) };
       },
       invoice_again: () => {
-        const taxKind = this.biz()?.taxKind ?? null;
-        if (noTaxInvoice(taxKind)) return engineAnswer(taxKind === 'exempt' ? 'exempt_business' : 'simple_taxpayer');
+        if (barred && !amends && !fixesIssued(turn.user)) return engineAnswer(barred);
         const id = cp(a.counterparty);
         if (!id) return unknown(a.counterparty);
         const own = turn.user.match(/\[AMT_\d+\]/g) ?? [];
@@ -1508,7 +1579,8 @@ export class ChatAgent {
       const [said, unit] = tool === 'invoice_draft' ? [a.amount, a.unit_price].map(amountToken) as [string | null, string | null] : [null, null];
       const role = amountRole(spoken, tool === 'invoice_draft' ? [said, unit] : []);
       const open = [...turn.frameRefs].find(([, id]) => id === p.counterpartyId)?.[0] ?? null;
-      const to = open === null && answersChange(spoken) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
+      const to = open === null && amends ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
+      if (barred && to !== 'amend') return engineAnswer(barred);
       if (to === 'ask' || (to === 'draft' && open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(spoken, said, s.asked === 'amount', cardAmount(open))) || (unit && saysChange(spoken, unit)) || strayGoods || leftOut))) return amountAsk(open);
       if (p.tool === 'invoice_draft' && open !== null && !asksNew(turn.user)) p.item = ownItem(a.item);
       if (to === 'amend') {
@@ -1539,7 +1611,7 @@ export class ChatAgent {
         ledger: turn.done.size > 0 || turn.frameRefs.size > 0 || s.refs.size > 0,
         ledgerAsked: turn.ledgerAsked,
         uncheckedText: CHAT_AGENT_UNCHECKED_TEXT,
-        cannotText: CHAT_AGENT_CANNOT_TEXT,
+        cannotText: this.cannotText(),
         userText: turn.user,
         askText: (a) => CHAT_AGENT_ASK_TEXT[a],
         badSlot: (k, a, refs) => {
