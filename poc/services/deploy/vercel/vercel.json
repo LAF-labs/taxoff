@@ -145,6 +145,10 @@
       "destination": "/pricing/index.html"
     },
     {
+      "source": "/signup",
+      "destination": "/signup/index.html"
+    },
+    {
       "source": "/terms",
       "destination": "/terms/index.html"
     },
@@ -231,7 +235,7 @@
       ]
     },
     {
-      "source": "/(download|guide|terms|privacy)(.*)",
+      "source": "/(download|guide|pricing|signup|terms|privacy)(.*)",
       "headers": [
         {
           "key": "Referrer-Policy",

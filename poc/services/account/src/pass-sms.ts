@@ -46,22 +46,24 @@ export class SmsPassProvider implements PassProvider {
 
   async result(form: Record<string, string>, o: PassPageOpts): Promise<{ txn: string; ci: string } | PassPage | null> {
     if (form.txn !== o.txn) return null;
-    if (form.step === 'send') return this.send(o, form.phone ?? '');
+    if (form.step === 'send') {
+      const r = await this.sendCode(o.txn, form.phone ?? '');
+      return 'warn' in r ? this.phonePage(o, r.shown, r.warn) : this.codePage(o, r.phone, r.st, r.exp, '');
+    }
     if (form.step !== 'verify') return null;
-    const phone = form.phone ?? '';
-    const [code, st, exp] = [form.code ?? '', form.st ?? '', form.exp ?? ''];
-    if (!PHONE.test(phone) || !ST.test(st) || !EXP.test(exp)) return null;
-    if (Number(exp) <= this.now() || !(await this.limiter.hit(`sms:try:${st}`, SMS.triesPerCode, SMS.codeTtlMs)).ok) return this.phonePage(o, shown(phone), '인증번호를 다시 받아 주세요');
-    if (!CODE.test(code) || !safeEqual(st, this.seal(o.txn, phone, code, exp))) return this.codePage(o, phone, st, exp, '인증번호가 달라요');
-    return { txn: o.txn, ci: `phone:${phone}` };
+    const r = await this.checkCode(o.txn, { phone: form.phone ?? '', code: form.code ?? '', st: form.st ?? '', exp: form.exp ?? '' });
+    if (!r) return null;
+    if ('ci' in r) return { txn: o.txn, ci: r.ci };
+    return r.again ? this.phonePage(o, shown(form.phone!), r.warn) : this.codePage(o, form.phone!, form.st!, form.exp!, r.warn);
   }
 
-  private async send(o: PassPageOpts, typed: string): Promise<PassPage> {
+  /** 맞는 번호면 6자리를 보내고 확인에 쓸 봉인(st)과 만료를 준다. 아니면 다시 넣을 번호와 안내 글. */
+  async sendCode(txn: string, typed: string): Promise<{ phone: string; st: string; exp: string } | { shown: string; warn: string }> {
     const phone = phoneDigits(typed);
-    if (!phone) return this.phonePage(o, typed.slice(0, 13), '휴대폰 번호를 확인해 주세요');
+    if (!phone) return { shown: typed.slice(0, 13), warn: '휴대폰 번호를 확인해 주세요' };
     const p = hmacHex(this.key, 'SAX-pass-sms-limit-v1', '\u0000', phone).slice(0, 32);
     const hits = [
-      [`sms:txn:${o.txn}`, SMS.sendsPerTxn, PASS.ttlMs],
+      [`sms:txn:${txn}`, SMS.sendsPerTxn, PASS.ttlMs],
       [`sms:ph:${p}`, SMS.sendsPerPhoneHour, MS.H],
       [`sms:pd:${p}`, SMS.sendsPerPhoneDay, MS.D],
       ['sms:all', SMS.sendsPerDay, MS.D],
@@ -69,7 +71,7 @@ export class SmsPassProvider implements PassProvider {
     for (const [key, n, ms] of hits) {
       if (!(await this.limiter.hit(key, n, ms)).ok) {
         this.onEvent(key === 'sms:all' ? 'account.sms_daily_cap' : 'account.sms_rate_limited');
-        return this.phonePage(o, shown(phone), '잠시 뒤 다시 받아 주세요');
+        return { shown: shown(phone), warn: '잠시 뒤 다시 받아 주세요' };
       }
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
@@ -78,10 +80,18 @@ export class SmsPassProvider implements PassProvider {
       await this.sms.send(phone, `[택스오프] 인증번호 ${code}`);
     } catch {
       this.onEvent('account.sms_send_failed');
-      return this.phonePage(o, shown(phone), '잠시 뒤 다시 받아 주세요');
+      return { shown: shown(phone), warn: '잠시 뒤 다시 받아 주세요' };
     }
     this.onEvent('account.sms_sent');
-    return this.codePage(o, phone, this.seal(o.txn, phone, code, exp), exp, '');
+    return { phone, st: this.seal(txn, phone, code, exp), exp };
+  }
+
+  /** 받은 6자리를 맞춘다. 맞으면 CI, 틀리면 안내 글(again이면 번호부터 다시), 모양이 틀리면 null. */
+  async checkCode(txn: string, f: { phone: string; code: string; st: string; exp: string }): Promise<{ ci: string } | { warn: string; again: boolean } | null> {
+    if (!PHONE.test(f.phone) || !ST.test(f.st) || !EXP.test(f.exp)) return null;
+    if (Number(f.exp) <= this.now() || !(await this.limiter.hit(`sms:try:${f.st}`, SMS.triesPerCode, SMS.codeTtlMs)).ok) return { warn: '인증번호를 다시 받아 주세요', again: true };
+    if (!CODE.test(f.code) || !safeEqual(f.st, this.seal(txn, f.phone, f.code, f.exp))) return { warn: '인증번호가 달라요', again: false };
+    return { ci: `phone:${f.phone}` };
   }
 
   private seal(txn: string, phone: string, code: string, exp: string): string {
