@@ -59,7 +59,7 @@ interface QuickMiss {
   namePattern: string;
   listing: Array<{ n: number; name: string; id: string | null }>;
 }
-type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[]; unconfirmed?: boolean };
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[]; unconfirmed?: boolean; signedIn?: boolean };
 
 /** 화면이 바뀌어 고정 선택자로 못 찾을 때 위치 찾기 모델을 부르는 횟수: 칸·단추마다, 그리고 한 번 받기 전체 */
 export const BANK_WEB_LOCATE_PER_SLOT = 2;
@@ -216,6 +216,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         const c = res.unconfirmed ? 'source.login_unclear' : (VAULT_CODES[String(res.reason)] ?? 'source.site_changed');
         const canRetryRightAfterFix = c !== 'source.site_changed' && c !== 'source.too_many_rows';
         if (canRetryRightAfterFix) last.delete(account.id);
+        if (res.signedIn) opts.onProgress?.({ state: 'running', signedIn: true });
         opts.onProgress?.({ state: 'failed', code: c });
         throw new SourceError(c);
       }
