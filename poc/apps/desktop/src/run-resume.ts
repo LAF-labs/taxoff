@@ -1,5 +1,6 @@
 import { isIsoDay, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
+import type { PastRun } from './run-history.ts';
 import { draftExtraOf, pastGate, type RunView } from './shell-model.ts';
 
 const RESUME_MAX_MS = 6 * 3_600_000;
@@ -19,9 +20,10 @@ interface ResumeApproved {
   from: string;
   name: string;
   total: number;
+  item?: ResumeItem;
 }
 
-interface ResumeWork {
+export interface ResumeWork {
   items: ResumeItem[];
   approved: ResumeApproved[];
 }
@@ -34,20 +36,31 @@ interface ResumePort {
 const live = (r: RunView) => r.status === 'preparing' || r.status === 'waiting' || (r.status === 'turn' && r.handoff?.afterGate !== true);
 
 export function pendingWork(list: RunView[], queued: (r: RunView) => boolean, bookEmail: (counterpartyId: string) => string | undefined): ResumeWork {
-  const items = list
-    .filter((r) => !r.rehearsal && ((live(r) && !pastGate(r)) || (r.status === 'draft' && queued(r))))
-    .map((r) => ({
-      from: r.id,
-      counterpartyId: r.counterparty.id,
-      amount: r.amount,
-      vat: r.vatGuessed ? null : r.vat,
-      item: r.itemGuessed ? null : r.item,
-      ...draftExtraOf(r),
-      ...(r.email.value !== (bookEmail(r.counterparty.id) ?? '') ? { email: r.email.value } : {}),
-      ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
-    }));
-  const approved = list.filter((r) => !r.rehearsal && pastGate(r)).map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total }));
+  const plain = (r: RunView) => !r.cert && !r.amend;
+  const itemOf = (r: RunView): ResumeItem => ({
+    from: r.id,
+    counterpartyId: r.counterparty.id,
+    amount: r.amount,
+    vat: r.vatGuessed ? null : r.vat,
+    item: r.itemGuessed ? null : r.item,
+    ...draftExtraOf(r),
+    ...(r.email.value !== (bookEmail(r.counterparty.id) ?? '') ? { email: r.email.value } : {}),
+    ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
+  });
+  const mine = list.filter((r) => !r.rehearsal && !r.cert);
+  const items = mine.filter((r) => plain(r) && ((live(r) && !pastGate(r)) || (r.status === 'draft' && queued(r)))).map(itemOf);
+  const approved = mine.filter(pastGate).map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, ...(plain(r) ? { item: itemOf(r) } : {}) }));
   return { items, approved };
+}
+
+export function resumePlan(work: ResumeWork, past: readonly Pick<PastRun, 'runId' | 'kind'>[]): { items: ResumeItem[]; unsure: ResumeApproved[] } {
+  const kind = new Map(past.map((p) => [p.runId, p.kind]));
+  const sent = (id: string) => kind.get(id) === 'issued' || kind.get(id) === 'unsure';
+  const unsent = (id: string) => kind.has(id) && !sent(id);
+  return {
+    items: [...work.items.filter((it) => !sent(it.from)), ...work.approved.flatMap((a) => (a.item && unsent(a.from) ? [a.item] : []))],
+    unsure: work.approved.filter((a) => !unsent(a.from) && kind.get(a.from) !== 'issued'),
+  };
 }
 
 const itemOk = (x: unknown): x is ResumeItem => {
@@ -70,7 +83,7 @@ const itemOk = (x: unknown): x is ResumeItem => {
 };
 const approvedOk = (x: unknown): x is ResumeApproved => {
   const o = x as Partial<ResumeApproved> | null;
-  return !!o && typeof o.from === 'string' && typeof o.name === 'string' && Number.isSafeInteger(o.total);
+  return !!o && typeof o.from === 'string' && typeof o.name === 'string' && Number.isSafeInteger(o.total) && (o.item === undefined || itemOk(o.item));
 };
 
 export class RunResumeStore {
