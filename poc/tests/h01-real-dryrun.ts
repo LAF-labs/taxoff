@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -114,7 +114,7 @@ export interface Scenario {
   /** 대량 발급(ADR-059, ADR-063): 홈택스 일괄발급 화면으로 startBulk 한 묶음을 돈다. */
   bulk?: { rows: BulkStartRow[] };
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 가짜 홈택스 조회 화면 자료와 받기 계획. 받는 곳이 받은 구간은 report.items에 모인다. */
-  report?: { data: Partial<FakeReportData>; plan: Array<{ kind: string; from: string; to: string }>; items?: ReportSinkItem[] };
+  report?: { data: Partial<FakeReportData>; plan: Array<{ kind: string; from: string; to: string }>; items?: ReportSinkItem[]; prior?: (x: { db: Database; fx: HometaxFake; cp: string; bizNoHmac: string }) => void };
   /** 처음 설정의 사업자번호 찾기: report와 같은 읽기 전용 패키지로 startFind를 돈다. */
   find?: { certName: string };
 }
@@ -154,7 +154,7 @@ export const defaultHuman = (fx: HometaxFake) => {
   if (fx.state.stage === 'cert' && Date.now() - fx.state.certAt > 1500) fx.cert('confirm');
 };
 
-const INPUTS = new ColumnCipher(new Uint8Array(32));
+export const INPUTS = new ColumnCipher(new Uint8Array(32));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -216,7 +216,10 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       recordRunInputs(db, INPUTS, 'r1', runs.amendSheetOf('r1')!);
     } else if (sc.bulk) runs.startBulk({ runId: 'r1', rows: sc.bulk.rows });
     else if (sc.find) runs.startFind({ runId: 'r1', certName: sc.find.certName });
-    else if (sc.report) runs.startReport({ runId: 'r1', plan: sc.report.plan });
+    else if (sc.report) {
+      sc.report.prior?.({ db, fx, cp, bizNoHmac: createHmac('sha256', ledgerKey).update(`SAX-ledger-bizno\0${sc.bizNo ?? '2148651233'}`).digest('hex') });
+      runs.startReport({ runId: 'r1', plan: sc.report.plan });
+    }
     else if (ladder) ladder.request({ issueKey, runId: 'r1', ...draft });
     else {
       runs.start({ runId: 'r1', ...draft } as never);

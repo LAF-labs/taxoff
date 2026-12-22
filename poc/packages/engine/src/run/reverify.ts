@@ -241,7 +241,8 @@ interface SaleListPorts {
 interface SaleListSettleInput extends SaleListPorts {
   settle: Settle;
   log: EventLog;
-  list: { from: string; to: string; rows: readonly SaleListRow[] };
+  /** mine: 이 사업자의 목록인 것을 확인했다. 아니면 목록에 없는 것이 발급 안 됨의 근거가 아니다. */
+  list: { from: string; to: string; rows: readonly SaleListRow[]; mine: boolean };
 }
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
@@ -302,7 +303,7 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
   const taken = new Set([...i.ledger.committedRefs()].map(refOf));
   const covers = (d: string) => i.list.from <= d && d <= i.list.to;
   for (const c of saleListCandidates(i)) {
-    const settled = c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
+    const settled = i.list.mine && c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
     const v = saleListVerdict(i.list.rows, c, taken, settled);
     n.checked++;
     if (!v || (c.blind && v.state === 'committed') || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;

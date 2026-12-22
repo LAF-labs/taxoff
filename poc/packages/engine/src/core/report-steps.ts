@@ -18,8 +18,11 @@ export const REPORT_PLAN_MAX = 80;
 export interface ReportPort {
   read(r: { runId: string; stepId: string; kind: ReportKind; from: string; to: string }): Promise<{ ok: true; rows: Array<Record<string, unknown>> } | { ok: false; reason: string }>;
 }
-/** 받은 구간 하나. code가 있으면 그 구간은 못 받았다(rows 없음). 받는 곳은 code 있는 구간을 덮음으로 치지 않는다(다음 받기에 다시 받는다). */
-export type ReportSinkItem = ReportPlanItem & ({ rows: Array<Record<string, unknown>>; code?: undefined } | { code: string; rows?: undefined });
+/**
+ * 받은 구간 하나. code가 있으면 그 구간은 못 받았다(rows 없음). 받는 곳은 code 있는 구간을 덮음으로 치지 않는다(다음 받기에 다시 받는다).
+ * mine: 이 사업자로 로그인된 것을 확인하고 읽었다. 없으면 빈 목록이 누구 것인지 알 수 없다.
+ */
+export type ReportSinkItem = ReportPlanItem & ({ rows: Array<Record<string, unknown>>; mine?: true; code?: undefined } | { code: string; rows?: undefined });
 /**
  * 받는 곳. put은 구간마다, done은 구간을 다 돈 뒤(멈춘 실행도) 한 번 부른다. 사업용 카드처럼 한 실행에서 받은 구간을 모아 한 번에 넣는 받는 곳이 done에서 넣는다.
  */
@@ -56,7 +59,9 @@ function halves(from: string, to: string): [{ from: string; to: string }, { from
   return [{ from, to: iso(mid) }, { from: iso(mid + DAY_MS), to }];
 }
 
-export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string): Handlers {
+/** bizNo: 받는 사업자. 빈칸이면(사업자번호 찾기) 누구로 로그인됐는지 보지 않는다. */
+export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, bizNo: string): Handlers {
+  const read = (stepId: string, x: ReportPlanItem) => port.read({ runId, stepId, kind: x.kind, from: x.from, to: x.to }).catch(() => ({ ok: false as const, reason: 'port_error' }));
   const sync: Handler<'report_sync'> = async (s, env) => {
     const plan = readRef(env.scope, s.plan);
     if (!isReportPlan(plan)) return { t: 'fail', code: 'report.bad_plan' } satisfies Outcome;
@@ -64,6 +69,15 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
     let failed = 0;
     let stopAll: string | null = null;
     let got = false;
+    let mine = false;
+    if (bizNo && !env.stopRequested?.()) {
+      const day = plan[0]!.to;
+      const r = await read(s.id, { kind: 'my_biz', from: day, to: day });
+      const shown = r.ok ? r.rows[0]?.bizNo : undefined;
+      mine = shown === bizNo;
+      if (shown && !mine) stopAll = 'report.not_mine';
+      env.journal?.('report.login', { stepId: s.id, result: mine ? 'mine' : shown ? 'other_business' : 'unreadable' });
+    }
     const done = async (): Promise<boolean> => {
       try {
         await sink.done?.(runId);
@@ -76,7 +90,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
     for (const item of plan) {
       const parts: ReportPlanItem[] = [item];
       let itemCode: string | null = null;
-      let read = 0;
+      let count = 0;
       while (parts.length) {
         if (env.stopRequested?.()) {
           await done();
@@ -86,7 +100,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
         let code: string | null = stopAll;
         let rows: Array<Record<string, unknown>> = [];
         if (!code) {
-          const r = await port.read({ runId, stepId: s.id, kind: part.kind, from: part.from, to: part.to }).catch(() => ({ ok: false as const, reason: 'port_error' }));
+          const r = await read(s.id, part);
           if (r.ok) rows = r.rows;
           else {
             const reason = REASON.test(r.reason) ? r.reason : 'read_failed';
@@ -101,7 +115,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
           }
         }
         try {
-          await sink.put(runId, code ? { ...part, code } : { ...part, rows });
+          await sink.put(runId, code ? { ...part, code } : { ...part, rows, ...(mine ? { mine } : {}) });
         } catch {
           env.journal?.('report.sink_failed', { stepId: s.id, kind: item.kind });
           await done();
@@ -109,10 +123,10 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
         }
         itemCode ??= code;
         if (!code) got = true;
-        read += rows.length;
+        count += rows.length;
       }
       // 줄 값은 일지에 남기지 않는다(종류, 기간, 줄 수, 코드만). 나눠 받은 구간도 계획의 한 구간으로 한 번 센다
-      env.journal?.(itemCode ? 'report.read_failed' : 'report.read_ok', { stepId: s.id, kind: item.kind, from: item.from, to: item.to, ...(itemCode ? { code: itemCode } : { rows: read }) });
+      env.journal?.(itemCode ? 'report.read_failed' : 'report.read_ok', { stepId: s.id, kind: item.kind, from: item.from, to: item.to, ...(itemCode ? { code: itemCode } : { rows: count }) });
       if (itemCode) failed++;
       else ok++;
     }

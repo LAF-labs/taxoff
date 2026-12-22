@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { loadReal, realDryRun, type Outcome } from './h01-real-dryrun.ts';
+import { Ledger, RunRepo } from '@sax/db';
+import { recordRunInputs, type ReportSinkItem } from '@sax/engine';
+import { dayOffset } from '../apps/desktop/src/shell-model.ts';
+import { reportHandlers } from '../packages/engine/src/core/report-steps.ts';
+import { INPUTS, loadReal, realDryRun, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday } from './hometax-fake.ts';
 
 const today = kstToday();
@@ -38,6 +42,40 @@ describe('월 리포트 홈택스 자동 받기: hometax.report.sync 건조 실�
     assert.equal(o.end?.status, 'success', show(o));
     const items = report.items as Array<{ kind: string; rows?: unknown[]; code?: string }>;
     assert.deepEqual(items.map((x) => [x.kind, x.rows?.length ?? x.code]), [['cash_receipt_out', 'report.portal_alert'], ['business_card', 1]]);
+  });
+
+  for (const [who, bizNo, state, status, code] of [
+    ['이 사업자로 로그인돼 있으면 받고, 목록에 없는 어제 발급을 발급 안 됨으로 정리한다', '1234567891', 'not_committed', 'success', undefined],
+    ['다른 사업자로 로그인돼 있으면 아무 구간도 읽지 않고, 어제 발급은 모름으로 둔다', '2208139938', 'in_doubt', 'failed', 'report.not_mine'],
+  ] as const) {
+    it(who, async () => {
+      const h = 'h'.repeat(64);
+      const yesterday = dayOffset(-1);
+      const report: NonNullable<Scenario['report']> = {
+        data,
+        plan: [{ kind: 'sale_invoice', from: yesterday, to: today }, { kind: 'cash_receipt_out', from: `${M}-01`, to: end(M) }],
+        prior: ({ db, fx, cp, bizNoHmac }) => {
+          fx.supplier.bizNo = bizNo;
+          new RunRepo(db).create({ id: 'old', playbookId: 'hometax.invoice.issue', playbookVersion: '1.0.0', packageDigest: h, profileId: 'p', trigger: 'local', inputsHash: h });
+          recordRunInputs(db, INPUTS, 'old', { counterpartyId: cp, supply: 1_000, tax: 100, issueDate: yesterday, item: null });
+          new Ledger(db).handedOver({ intentId: 'i-old', stepId: 's21', runId: 'old', businessKey: 'bk', playbookId: 'hometax.invoice.issue', inputsHash: h, packageDigest: h, actionHash: h, deviceId: 'dev', cpBizNoHmac: bizNoHmac, recipientEmailHmac: null, baselineRefs: [] }, Date.now() - 86_400_000);
+        },
+      };
+      let left = '';
+      const o = await realDryRun({ loggedIn: true, report, maxMs: 90_000, afterRun: (db) => void (left = new Ledger(db).get('i-old', 's21')!.state) });
+      assert.deepEqual([o.end?.status, o.end?.code, left], [status, code, state], show(o));
+      assert.deepEqual(report.items?.map((x) => [x.kind, x.rows?.length ?? x.code]), code ? [['sale_invoice', code], ['cash_receipt_out', code]] : [['sale_invoice', 0], ['cash_receipt_out', 12]]);
+      assert.deepEqual(writes(o), []);
+    });
+  }
+
+  it('누구로 로그인됐는지 읽지 못하면 받되, 이 사업자의 목록이라고 넘기지 않는다', async () => {
+    const got: ReportSinkItem[] = [];
+    const asked: string[] = [];
+    const { report_sync } = reportHandlers({ read: async (r) => (asked.push(r.kind), r.kind === 'my_biz' ? { ok: false, reason: 'screen_lost' } : { ok: true, rows: [] }) }, { put: (_r, x) => void got.push(x) }, 'r1', '1234567891');
+    const plan = [{ kind: 'sale_invoice', from: today, to: today }];
+    const out = await report_sync!({ id: 's10', type: 'report_sync', plan: '$inputs.plan' } as never, { scope: { inputs: { plan } } } as never);
+    assert.deepEqual([out, asked, got], [{ t: 'next' }, ['my_biz', 'sale_invoice'], [{ ...plan[0], rows: [] }]]);
   });
 
   it('처음 설정의 사업자번호 찾기: 같은 패키지로 로그인한 뒤 발급 화면의 공급자 칸을 읽어 found로 주고, 장부에는 넣지 않는다', async () => {
