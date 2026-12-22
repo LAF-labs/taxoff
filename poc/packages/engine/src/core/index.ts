@@ -16,6 +16,7 @@ export * from './token.ts';
 export * from './machine.ts';
 export * from './runtime.ts';
 export * from './page.ts';
+export * from './stop.ts';
 export * from './resolve.ts';
 export * from './scope.ts';
 export * from './conds.ts';
