@@ -2127,6 +2127,8 @@ describe('PR #296 r3 판정 반영', () => {
         ['계산서 끊어줘', draft],
         ['세금계산서 돼?', () => reply({ text: '네, 거래처와 금액을 말씀해 주세요.' })],
         ['세금계산서도 끊을 수 있어?', () => reply({ kind: 'cannot', text: '', reason: 'other' })],
+        ['A상사 에어컨 고쳐준 거 20만원 계산서 발급해줘', draft],
+        ['A상사 수정테이프 20만원 계산서 끊어줘', draft],
         ['A상사 지난달처럼 끊어줘', (b) => fc('invoice_again', { counterparty: toks(nowLine(b), 'NAME')[0] })],
         ['계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' })],
         ['A상사 계산서 끊어줘', () => fc('reply', { kind: 'ask', text: '얼마로 할까요?', ask: 'amount', reason: null })],
