@@ -1593,7 +1593,7 @@ export class RunService extends EventEmitter {
       }
       return await reverifyInDoubt({
         page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
-        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, again,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, bizNo: profile.bizNo ?? '', log: this.d.log, now: this.rate.clock().now, again,
         endedAt: (runId) => this.runs.finishedAt(runId),
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
@@ -1629,19 +1629,22 @@ export class RunService extends EventEmitter {
     return {
       put: async (runId, item) => {
         await sink.put(runId, item);
-        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows);
+        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows, !!item.mine);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };
   }
 
-  private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>): void {
+  private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>, mine: boolean): void {
+    const me = this.d.data.profiles.byKind('business')?.bizNo;
+    const suppliers = rows.flatMap((r) => (typeof r.supplierBizNo === 'string' && r.supplierBizNo ? [r.supplierBizNo] : []));
+    if (suppliers.some((x) => x !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
         ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
         : [],
     );
-    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list } });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
   }
 
   get activeRunId(): string | null {

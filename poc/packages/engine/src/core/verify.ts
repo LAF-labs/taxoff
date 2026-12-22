@@ -57,7 +57,7 @@ export class VerifyBook {
   private readonly refs = new Map<string, string>();
   private readonly lists = new Map<string, { first: ReadonlySet<string>; last: ReadonlySet<string> }>();
 
-  /** 이 실행이 읽은 목록: 신청은 전체(서류 이름과 상관없이), 계산서는 부탁한 건과 한 곳까지만 다른 것(nearIds). 처음 읽은 것과 마지막에 읽은 것만 둔다. */
+  /** 이 실행이 읽은 목록: 신청은 전체(서류 이름과 상관없이), 계산서는 부탁한 건을 고쳐서 발급했을 수 있는 것까지(nearIds). 처음 읽은 것과 마지막에 읽은 것만 둔다. */
   setListed(verifyId: string, ids: ReadonlySet<string>): void {
     this.lists.set(verifyId, { first: this.lists.get(verifyId)?.first ?? ids, last: ids });
   }
@@ -184,9 +184,9 @@ export function matchingIds(dict: SelectorDict, rows: readonly LookupRow[], want
   return new Set(matchingRows(dict, rows, want).keys());
 }
 
-const EDITABLE: ReadonlyArray<ReadonlySet<string>> = [new Set(['counterpartBizNo']), new Set(['issueDate']), new Set(['supplyAmount', 'taxAmount'])];
+const EDITABLE: ReadonlyArray<ReadonlySet<string>> = [new Set(['counterpartBizNo']), new Set(['issueDate', 'supplyAmount', 'taxAmount'])];
 
-/** 계산서에서 거래처, 작성일자, 금액 가운데 하나까지만 다른 행의 승인번호. 사람이 한 곳을 고쳐서, 또는 한 곳이 틀린 채로 발급한 것일 수 있다. */
+/** 이 계산서를 사람이 고쳐서 발급한 것일 수 있는 행의 승인번호: 거래처가 같은 행, 그리고 거래처만 다르고 작성일자와 금액이 같은 행. */
 export function nearIds(dict: SelectorDict, rows: readonly LookupRow[], want: Readonly<Record<string, string>>): Set<string> {
   const groups = EDITABLE.filter((g) => Object.keys(want).some((k) => g.has(k)));
   return new Set((groups.length ? groups : [new Set<string>()]).flatMap((g) => [...matchingIds(dict, rows, Object.fromEntries(Object.entries(want).filter(([k]) => !g.has(k))))]));
@@ -326,6 +326,8 @@ export interface VerifyOptions {
   confirmDeclined?: boolean;
   handedBackAt?: number;
   match?: Lookup['match'];
+  /** 지금 읽은 목록이 발급했을 수 있는 때를 모두 보여 주는가. 아니면 목록에 없는 것이 커밋 없음의 근거가 아니다. */
+  covers?: () => boolean;
   signal?: AbortSignal;
   onPass?: (p: VerifyPass) => void;
 }
@@ -344,7 +346,8 @@ function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string,
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
  * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
- * 이때 한 곳만 다른 새 건(nearIds)이 있으면 사람이 고쳐 발급했을 수 있어 unknown이다(매출 목록 판정 saleListVerdict와 같은 규칙).
+ * 이때 고쳐서 발급했을 수 있는 새 건(nearIds)이 있으면 unknown이다.
+ * covers가 false면 새 건이 없어도 커밋 없음이 아니라 unknown이다(발급목록은 오늘 것만 보여서, 날이 바뀌면 어제 발급한 건이 없다).
  * rowState가 있으면 새 건이 아직 처리 중일 때 더 지켜본다. 상한이나 멈춤까지 처리 중이면 그 행 그대로 committed다(신청은 접수됐다).
  * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
@@ -399,8 +402,9 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
         zeros = 0;
       } else if (fresh.length > 1) return { result: 'unknown' };
       else zeros++;
-      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: [...r.near].every((n) => d.book.near(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
-      if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
+      const covered = o.covers?.() !== false;
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: covered && [...r.near].every((n) => d.book.near(s.id)?.has(n)) ? 'not_committed' : 'unknown' };
+      if (covered && dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
         const now = await failSignalKeys(d.page, s.failSignals ?? []).catch(() => new Set<string>());
@@ -423,7 +427,7 @@ export interface ReverifyDeps {
   deadline: number;
 }
 
-/** absent: 정한 횟수를 모두 읽었고 그때마다 한 곳까지만 다른 새 건(nearIds)도 하나도 없었다. */
+/** absent: 정한 횟수를 모두 읽었고 그때마다 고쳐서 발급했을 수 있는 새 건(nearIds)도 하나도 없었다. */
 export type ReverifyJudgement = { result: 'committed'; ref: string } | { result: 'absent' } | { result: 'unknown' } | { result: 'failed'; code: string };
 
 /**

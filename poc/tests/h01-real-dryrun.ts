@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,8 +100,9 @@ export interface Scenario {
   ladder?: LadderScenario;
   page?: (real: () => Promise<import('playwright-core').Page>) => () => Promise<import('playwright-core').Page>;
   handoffCapMs?: number;
-  /** 로그인과 서명이 아닌 사람 차례마다 한 번 부른다. 사장님이 홈택스 창에서 한 일과 앱에서 누른 단추를 흉내 낸다. */
-  onTurn?: (x: { fx: HometaxFake; runs: RunService; n: number; db: Database; restart: () => RunService }) => void | Promise<void>;
+  /** 로그인과 서명이 아닌(allTurns면 모든) 사람 차례마다 한 번 부른다. 사장님이 홈택스 창에서 한 일과 앱에서 누른 단추를 흉내 낸다. */
+  onTurn?: (x: { fx: HometaxFake; runs: RunService; n: number; db: Database; restart: () => RunService; page: import('playwright-core').Page; phase: string }) => void | Promise<void>;
+  allTurns?: boolean;
   /** 실행이 끝난 뒤 브라우저를 닫기 전에 부른다. restart는 같은 원장으로 앱을 다시 켠 것이다. */
   later?: (x: { fx: HometaxFake; db: Database; restart: () => RunService }) => void | Promise<void>;
   locate?: IrPackage['locate'];
@@ -113,7 +114,7 @@ export interface Scenario {
   /** 대량 발급(ADR-059, ADR-063): 홈택스 일괄발급 화면으로 startBulk 한 묶음을 돈다. */
   bulk?: { rows: BulkStartRow[] };
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 가짜 홈택스 조회 화면 자료와 받기 계획. 받는 곳이 받은 구간은 report.items에 모인다. */
-  report?: { data: Partial<FakeReportData>; plan: Array<{ kind: string; from: string; to: string }>; items?: ReportSinkItem[] };
+  report?: { data: Partial<FakeReportData>; plan: Array<{ kind: string; from: string; to: string }>; items?: ReportSinkItem[]; prior?: (x: { db: Database; fx: HometaxFake; cp: string; bizNoHmac: string }) => void };
   /** 처음 설정의 사업자번호 찾기: report와 같은 읽기 전용 패키지로 startFind를 돈다. */
   find?: { certName: string };
 }
@@ -153,12 +154,12 @@ export const defaultHuman = (fx: HometaxFake) => {
   if (fx.state.stage === 'cert' && Date.now() - fx.state.certAt > 1500) fx.cert('confirm');
 };
 
-const INPUTS = new ColumnCipher(new Uint8Array(32));
+export const INPUTS = new ColumnCipher(new Uint8Array(32));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
-  if (sc.later) await clearOfMidnight(90_000);
+  if (sc.later || sc.onTurn) await clearOfMidnight(sc.maxMs ?? 90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
   const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
@@ -174,6 +175,8 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const base = fixturePortal(fx.origin);
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
     const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
+    const issue = sc.amend ? loadReal(fx.origin, teetHost) : null;
+    const issueIr: IrPackage = issue ? { ...ir, pkg: issue.pkg, lookupPackages: issue.lookups, fixtureGrant: fixtureOriginGrant(issue.pkg) } : ir;
     sc.beforeRun?.(db);
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김대표', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod ?? 'cert' } as never);
@@ -185,7 +188,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const ledgerKey = new Uint8Array(randomBytes(32));
     const restart = () => new RunService({
       db, data, ledgerKey, portal, log: new FileEventLog(null, 'engine'), page: sc.page ? sc.page(realPage) : realPage,
-      postGate: (m: GatePortMessage) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir }), ...(sc.amend ? { amendSource: () => ({ ok: true, ir }) } : {}), ...(sc.bulk ? { bulkSource: () => ({ ok: true, ir }) } : {}), ...(sc.report ? { reportSource: () => ({ ok: true, ir }), reportSink: { put: (_r: string, x: ReportSinkItem) => void (sc.report!.items ??= []).push(x) } } : {}), ...(sc.handoffCapMs !== undefined ? { handoffCapMs: sc.handoffCapMs } : {}),
+      postGate: (m: GatePortMessage) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir: issueIr }), ...(sc.amend ? { amendSource: () => ({ ok: true, ir }) } : {}), ...(sc.bulk ? { bulkSource: () => ({ ok: true, ir }) } : {}), ...(sc.report ? { reportSource: () => ({ ok: true, ir }), reportSink: { put: (_r: string, x: ReportSinkItem) => void (sc.report!.items ??= []).push(x) } } : {}), ...(sc.handoffCapMs !== undefined ? { handoffCapMs: sc.handoffCapMs } : {}),
       trace: (_r: string, t: { name: string; stepId: string; code?: string }) => {
         if (t.name === 'step.finished') steps.push(t.code ? `${t.stepId}!${t.code}` : t.stepId);
       },
@@ -215,7 +218,10 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       recordRunInputs(db, INPUTS, 'r1', runs.amendSheetOf('r1')!);
     } else if (sc.bulk) runs.startBulk({ runId: 'r1', rows: sc.bulk.rows });
     else if (sc.find) runs.startFind({ runId: 'r1', certName: sc.find.certName });
-    else if (sc.report) runs.startReport({ runId: 'r1', plan: sc.report.plan });
+    else if (sc.report) {
+      sc.report.prior?.({ db, fx, cp, bizNoHmac: createHmac('sha256', ledgerKey).update(`SAX-ledger-bizno\0${sc.bizNo ?? '2148651233'}`).digest('hex') });
+      runs.startReport({ runId: 'r1', plan: sc.report.plan });
+    }
     else if (ladder) ladder.request({ issueKey, runId: 'r1', ...draft });
     else {
       runs.start({ runId: 'r1', ...draft } as never);
@@ -248,9 +254,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
           runs.resume('r1');
         }
       }
-      if (turn && sc.onTurn && turn.phase !== 'login' && turn.phase !== 'sign') {
+      if (turn && sc.onTurn && (sc.allTurns || (turn.phase !== 'login' && turn.phase !== 'sign'))) {
         answered = turns.length;
-        await sc.onTurn({ fx, runs, n: ++formTurns, db, restart });
+        await sc.onTurn({ fx, runs, n: ++formTurns, db, restart, page: rb.page, phase: turn.phase });
       }
       const g = gm.find((m) => m.t === 'gate.request');
       if (g && !approved && sc.approve !== false && g.t === 'gate.request') {

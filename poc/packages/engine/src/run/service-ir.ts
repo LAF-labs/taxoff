@@ -2,7 +2,7 @@ import type { Db, GateRepo, Ledger, LedgerState } from '@sax/db';
 import type { RunToken } from '@sax/model';
 import { Redactor } from '@sax/redaction';
 import { registerLedgerRecords } from '../ledger-records.ts';
-import type { Page } from 'playwright-core';
+import type { Page, Request } from 'playwright-core';
 import type { SimpleAuthIdentity } from '@sax/platform';
 import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
 import { isFixtureGrant, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
@@ -12,6 +12,7 @@ import type { CertPaperPort, FiledBy, PaperVerdict } from './cert-paper.ts';
 import { bulkHandlers, type BulkPort } from '../core/bulk-steps.ts';
 import { reportHandlers, type ReportPort, type ReportSink } from '../core/report-steps.ts';
 import { compileRe2 } from '../core/re2.ts';
+import { EndpointClassifier } from '../commitguard/endpoints.ts';
 import { newScope } from '../core/scope.ts';
 import { resolveTarget } from '../core/resolve.ts';
 import { BASIC_HANDLERS, stepEnv, type Handlers, type Outcome } from '../core/steps.ts';
@@ -47,7 +48,7 @@ import { wireRun, type RunWiring } from '../driver/wire.ts';
 import { RunEnforcer } from '../enforcer.ts';
 import type { GateField, GatePortMessage, GateRequest } from '../gate.ts';
 import type { Judge } from '../l0/judge.ts';
-import type { RateGuard } from '../policy.ts';
+import { kstDay, type RateGuard } from '../policy.ts';
 import type { LookupDef, PortalConfig } from '../portal.ts';
 import type { RunStatus } from '../run-end.ts';
 import { SIGNAL_DICT, type SignalDict } from '../signals.ts';
@@ -491,6 +492,7 @@ export class IrRun {
     const page = i.page;
     const reader = new PlaywrightPageReader(page);
     const portalClock = new PortalClock(page.context(), domains, clock);
+    const portalAhead = () => (portalClock.now() ?? clock.now()) - clock.now();
 
     const enforcer = new RunEnforcer({
       guard: i.rate, clock, mono: () => performance.now(), dict: i.signals ?? SIGNAL_DICT[i.portal.kind], profileId: i.profile.id,
@@ -608,7 +610,7 @@ export class IrRun {
       pageUrl: () => page.url(),
       verifyRef: (v) => book.ref(v) ?? null,
       baseline: (v) => book.baseline(v),
-      portalNow: () => portalClock.now(),
+      portalAt: (at) => (portalClock.now() === null ? null : at + portalAhead()),
       filedBy: () => filed,
       guard: {
         arm: async () => ((await sendOnce(true)) ? { ok: true } : { ok: false, code: 'commit_guard.arm_refused' }),
@@ -647,7 +649,7 @@ export class IrRun {
       })
       : null;
     const handlers: Handlers = {
-      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
+      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId, i.profile.bizNo.replace(/\D/g, '')) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
       prior: priorHandler(verifyDeps, ir, {
         choose: (r) => {
           const x = i.prior?.(r) ?? null;
@@ -689,6 +691,16 @@ export class IrRun {
     let formOpened = false;
     let formTurn = false;
     let blind = false;
+    let handed: { at: number; day: string } | null = null;
+    let usedAtLogin = false;
+    const commitPaths = new EndpointClassifier(dict.commitEndpoints.map(({ match: { method, host, pathPattern }, ...e }) => ({ ...e, match: { method, pathPattern, ...(host ? { host } : {}) } })), [], domains);
+    const portalDay = (at: number) => kstDay(at + portalAhead());
+    const portalTurn = (at = clock.now()) => ({ at, day: portalDay(at) });
+    const covers = () => {
+      const pressed = soleVerify ? book.dispatch(soleVerify.id) : undefined;
+      const since = handed?.day ?? (pressed ? portalDay(pressed.at) : null);
+      return kind === 'cert' || since === null || since === portalDay(clock.now());
+    };
     const byInput = () => (soleVerify && !(kind === 'cert' ? scope.readback.has('certDoc') : approved) ? { match: matchOnInputs(soleVerify.lookup.match) } : {});
     const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
     const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
@@ -699,14 +711,19 @@ export class IrRun {
     const handOver = (): boolean => {
       filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
       formRow = false;
-      return commit.handedOver(sole!, blind);
+      return commit.handedOver(sole!, { blind, ...(kind === 'cert' || !handed ? {} : { at: handed.at }) });
+    };
+    const closeUnknown = (): boolean => {
+      unknownRow = true;
+      return handOver();
     };
     const nothingByHand = () => {
       if (formRow) {
         formRow = false;
         commit.ledgerEffect('ledger.not_committed{window}', sole);
       }
-      formOpened = formTurn = false;
+      formOpened = formTurn = usedAtLogin = blind = false;
+      handed = null;
     };
     const pdfCheck = async (f: { stepId: string; fileId: string; docType: string }): ReturnType<NonNullable<SavePdfDeps['check']>> => {
       if (filed === 'app') return { ok: true };
@@ -739,11 +756,15 @@ export class IrRun {
       const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
       return r.ok && claim ? claimListed() : r;
     };
-    const noneListed = () => book.firstListed(soleVerify!.id)?.size === 0 && !book.listedSince(soleVerify!.id).length;
+    const byOthers = (ids: ReadonlySet<string>): string[] => i.issuedElsewhere?.(ids) ?? [...ids];
+    const noneListed = () => {
+      const first = book.firstListed(soleVerify!.id);
+      return !!first && !byOthers(first).length && !book.listedSince(soleVerify!.id).length;
+    };
     const emptyList = async (signal?: AbortSignal): Promise<VerifyResult> => {
       await pause(clock, Math.max(0, (handedBackAt ?? clock.now()) + settleMs - clock.now()), signal);
       const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
-      return r.ok && noneListed() ? 'not_committed' : 'unknown';
+      return r.ok && noneListed() && covers() ? 'not_committed' : 'unknown';
     };
     const issuedByHand = async (v: StepOf<'verify'>, evenIfStopped = false): Promise<VerifyResult> => {
       i.phase('verify', 'now');
@@ -754,10 +775,12 @@ export class IrRun {
         ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
         ...(signal ? { signal } : {}),
         ...byInput(),
+        covers,
       }).then((j) => j.result);
       const result = await look.finally(() => (this.checking = false));
       if (result === 'not_committed') {
-        approved = blind = false;
+        approved = blind = usedAtLogin = false;
+        handed = null;
         i.phase('verify', 'done');
       }
       return result;
@@ -827,6 +850,7 @@ export class IrRun {
         if (!result.ok) return result;
         i.baselineFinished?.();
         if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
+        if (handed && !covers()) return { ok: false, code: closeUnknown() ? LISTED_SINCE : 'verify.baseline_missing' };
         if (kind === 'cert' || formOpened) {
           const claim = kind === 'cert' || formTurn;
           const same = claim ? claimListed() : result;
@@ -894,6 +918,7 @@ export class IrRun {
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, {
           ...o,
+          covers,
           ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal, ...byInput() }),
           onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
         });
@@ -944,6 +969,7 @@ export class IrRun {
         }
         if (sole && soleVerify && approved && out.state === 'HandedOff') {
           if (ledgerStates().length) clicked = true;
+          handed ??= portalTurn(book.dispatch(soleVerify.id)?.at);
           blind = !book.baseline(soleVerify.id) && !ledgerStates().some((x) => x !== 'not_committed');
           book.forgetDispatch(soleVerify.id);
           handOver();
@@ -976,16 +1002,26 @@ export class IrRun {
         const lockTurn = out.code === ISSUE_LOCKED_ELSEWHERE || out.code === ISSUE_LOCK_UNAVAILABLE;
         if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
         const first = guarded && sinceFirst();
+        const turn = portalTurn();
         if (guarded && !atLogin) {
+          handed ??= turn;
           formOpened = true;
           formTurn ||= !lockTurn;
-          blind = !first;
-          if (kind !== 'cert' && !formRow && !ledgerStates().some((x) => x !== 'not_committed')) formRow = commit.handedOver(sole!, blind);
+          blind ||= !first;
+          if (kind !== 'cert' && !formRow && !ledgerStates().some((x) => x !== 'not_committed')) formRow = commit.handedOver(sole!, { blind, at: handed.at });
         }
         if (kind !== 'report' && !atLogin) await sendOnce(true);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
         enforcer.pauseClock();
-        const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
+        const onRequest = (r: Request) => {
+          if (atLogin && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') usedAtLogin = true;
+        };
+        page.context().on('request', onRequest);
+        const cmd = await (left > 0 ? this.waitCommand(left) : Promise.resolve('cap' as const)).finally(() => page.context().off('request', onRequest));
+        if (atLogin && usedAtLogin) {
+          handed ??= turn;
+          blind ||= !first;
+        }
         enforcer.resumeClock();
         this.waitingState = null;
         this.waitingCode = null;
@@ -1004,10 +1040,7 @@ export class IrRun {
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
         if (cmd === 'resume' && guarded && !lockTurn) {
           const now = await readList(this.stopAbort.signal);
-          if (blind && !(now.ok && noneListed())) {
-            unknownRow = true;
-            handOver();
-          }
+          if ((blind && !(now.ok && noneListed())) || !covers()) closeUnknown();
           blind = false;
         } else if (cmd === 'manual' && sole) {
           seenInList = false;
@@ -1019,7 +1052,7 @@ export class IrRun {
       const byHand = !!i.paper && (filed as FiledBy) === 'hand';
       formRow = false;
       const row = sole && kind !== 'cert' ? i.ledger.get(i.intentId, sole) : null;
-      const onlyWindow = row?.state === 'in_doubt' ? row.reason === 'window' : formOpened && !ledgerStates().some((x) => x !== 'not_committed');
+      const onlyWindow = row?.state === 'in_doubt' ? row.reason === 'window' : (formOpened || usedAtLogin) && !ledgerStates().some((x) => x !== 'not_committed');
       const canLook = out.state !== 'InDoubt' && !this.halted && !page.isClosed();
       if (soleVerify && (onlyWindow || (canLook && ledgerStates().includes('in_doubt')))) {
         if (onlyWindow && !approved) sinceFirst();
