@@ -452,6 +452,32 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.equal(v3.balances[0]!.a, null);
   });
 
+  it('내 다른 계좌로 보낸 돈: report.v7 폰 사본의 달 값 합이 PC 통장 카드와 같고, 받은 돈이 많은 달은 음수, 0인 달과 report.v6 폰에는 칸이 없다', async () => {
+    const input = {
+      ...base({
+        txns: [
+          tx('1', '2026-09-10', 'in', 100_000, '모름'),
+          tx('2', '2026-10-10', 'in', 300_000, '내 계좌', { counterOwn: true }),
+          tx('3', '2026-11-03', 'out', 1_000_000, '내 계좌', { counterOwn: true }),
+          tx('4', '2026-11-04', 'in', 200_000, '내 계좌', { counterOwn: true }),
+        ],
+      }),
+      hometaxLastAt: '2026-11-15T22:00:00Z',
+    };
+    const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
+    const { decodeEnvelope, encodeEnvelope, makeEnvelope, ulid } = await import('@sax/remote');
+    const byWindow = new Map(([1, 3, 6, 12] as const).map((w) => [w, analyzeReport(input, '2026-11', w)] as const));
+    const v7 = copyReport(byWindow, null, true, true, null, true, true, true, true)!;
+    assert.deepEqual(v7.months.slice(-3).map((m) => m.bank?.own), [undefined, -300_000, 800_000]);
+    assert.equal(v7.months.reduce((s, m) => s + (m.bank?.own ?? 0), 0), byWindow.get(12)!.bank.ownOut);
+    assert.deepEqual([v7.months.at(-1)!.bank!.in, v7.months.at(-1)!.bank!.out], [0, 0], '들어온 돈과 나간 돈에는 들지 않는다');
+    const env = makeEnvelope('phone.copy', { asOf: 1, counterparties: [], report: v7 }, { pairId: ulid(), from: 'desktop', seq: 1 });
+    assert.deepEqual(decodeEnvelope(encodeEnvelope(env))?.body, env.body);
+    const v6 = copyReport(byWindow, null, true, true, null, true, true, true)!;
+    assert.ok(v6.months.every((m) => !m.bank || !('own' in m.bank)));
+    assert.deepEqual(v6.months.map((m) => m.bank?.in), v7.months.map((m) => m.bank?.in));
+  });
+
   it('기간 합은 달마다 합과 같고, 거래처와 품목은 금액 큰 순, 앱 발급과 앱 밖 발급을 나눈다, 받을 돈에서 뺀 건은 매출에 들고 남은 돈에는 없다(F8)', async () => {
     const input = {
       ...base({

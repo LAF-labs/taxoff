@@ -2349,6 +2349,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             reportV4: want.reportV4,
             reportV5: want.reportV5,
             reportV6: want.reportV6,
+            reportV7: want.reportV7,
             moneyV2: want.moneyV2,
             biz: () => {
               const b = profiles().business;
