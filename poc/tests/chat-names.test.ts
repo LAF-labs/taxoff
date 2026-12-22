@@ -313,8 +313,8 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     };
     const only = (amount: string) => ({ amount });
     assert.deepEqual(await draft('다온상사 3만원짜리 볼펜 5색 끊어줘', only), [[30_000, undefined, undefined]]);
-    for (const text of ['다온상사 3만원짜리 볼펜 5색 10자루 끊어줘', '다온상사 3만원짜리 10인치 패널 10개', '다온상사 3만원짜리 A4 용지 10박스', '다온상사 3만원짜리 생수 2L 10병']) assert.deepEqual(await draft(text, only), [[undefined, '10', 30_000]], text);
-    for (const text of ['다온상사 3만원짜리 쌀 20kg 3포', '다온상사 3만원짜리 볼펜 2박스 10자루', '다온상사 3만원짜리 볼펜 5가지']) assert.ok((await draft(text, only)).every((c) => c && c[0] === undefined && c[2] === undefined), text);
+    for (const text of ['다온상사 3만원짜리 볼펜 5색 10자루 끊어줘', '다온상사 3만원짜리 10인치 패널 10개', '다온상사 3만원짜리 A4 용지 10박스', '다온상사 3만원짜리 커피 10봉', '다온상사 3만원짜리 생수 2L 10병']) assert.deepEqual(await draft(text, only), [[undefined, '10', 30_000]], text);
+    for (const text of ['다온상사 3만원짜리 쌀 20kg 3포', '다온상사 3만원짜리 볼펜 2박스 10자루', '다온상사 3만원짜리 볼펜 5가지', '다온상사 1만원짜리 커피 1kg 5봉', '다온상사 1만원짜리 커피 5뭉치', '다온상사 1만원짜리 커피 다섯 뭉치']) assert.ok((await draft(text, only)).every((c) => c && c[0] === undefined && c[2] === undefined), text);
     for (const args of [(amount: string) => ({ amount, quantity: '4' }), (unit: string) => ({ amount: null, unit_price: unit, quantity: '4' }), (amount: string) => ({ amount, unit_price: '50000', quantity: '4' })]) assert.deepEqual(await draft('다온상사 의자 4개 총 20만원', args), [[200_000, undefined, undefined]]);
   });
 

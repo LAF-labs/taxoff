@@ -416,7 +416,7 @@ export function workedOutAmount(v: unknown, user: string, seen: string): boolean
 const ONES = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
 const TENS = ['열', '스물', '서른', '마흔', '쉰'];
 const COUNT = `\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}|[일이삼사오육칠팔구]?[십백천][일이삼사오육칠팔구십백]{0,5}`;
-const COUNTER = '개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|팩|캔|묶음|다스|권|부|매|판|줄|단|톤|평|마리|인분|명|시간|회|킬로|미터|kg|ea|box|set|m(?![a-z])|장|건|번';
+const COUNTER = '개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|봉|쌍|송이|그루|컵|잔|접시|가마|근|갑|보루|필|코|팩|캔|묶음|다스|권|부|매|판|줄|단|톤|평|마리|인분|명|시간|회|킬로|미터|kg|ea|box|set|m(?![a-z])|장|건|번';
 const COUNTED = `(?<![\\d.,가-힣A-Za-z])(${COUNT}) ?(${COUNTER})(?!씩|월|째|호)`;
 const PRICED = '^ ?짜리[가-힣]*';
 const COUNT_AFTER = new RegExp(`${PRICED}[ ,]*((?:[^\\s\\d[\\]]+ ){0,3}?)${COUNTED}`, 'iu');
@@ -426,6 +426,8 @@ const NOT_COUNT = /\d+ ?(?:월|일|년|시(?!간)|분기|차|호|층|번|주|%|�
 
 /** 물건 이름에 든 수("5색", "10인치", "2L", "A4"). 센 수가 아니다 */
 const ITEM_SPEC = /(?<![\d.])\d+(?:\.\d+)? ?(?:색상?|인치|(?:구|호|층|인용|인승|년형|년식|등급|단계)(?![가-힣])|(?:cm|mm|ml|cc|l|g|gb|tb|mb|mah|w|v|hz|inch|oz)(?![A-Za-z]))|(?<![A-Za-z\d])(?!x\d)[A-Za-z]+-?\d+(?!\d)/giu;
+/** 세는 말을 모르는 우리말 수("다섯 뭉치") */
+const WORD_COUNT = /(?<![가-힣])(?:두|세|(?<!^\s*)네|다섯|여섯|일곱|여덟|아홉|열|스무) (?=[가-힣])/u;
 const ANY_COUNT = new RegExp(COUNTED, 'giu');
 const TOTAL_BEFORE = /(?<![가-힣])(?:총액?|총합|합계|도합|합쳐서?|합해서?|(?:다|전부|모두) ?(?:해서|합쳐서?|합해서?))[은는이가]? ?$/u;
 
@@ -472,10 +474,11 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   const priced = own.match(/\[AMT_\d+\] ?짜리/g)!.length;
   if (said === undefined) {
     const left = own.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
-    return /\d/.test(left) ? { count: null, invoices } : null;
+    return /\d/.test(left) || WORD_COUNT.test(left) ? { count: null, invoices } : null;
   }
   const counts = [...`${before}\n${after}`.matchAll(ANY_COUNT)].filter((m) => !/^[장건번]$/u.test(m[2]!));
-  if (priced > 1 || counts.length > 1 || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
+  const other = own.replace(`${said}`, ' ').replace(/\[[A-Z]+_\d+\]/g, ' ').replace(/(?<!\d)1 ?[장건번]/gu, ' ').replace(NOT_COUNT, ' ');
+  if (priced > 1 || counts.length > 1 || /\d/.test(other) || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
   const count = countOf(said);
   return count === 1 ? null : { count, invoices };
 }

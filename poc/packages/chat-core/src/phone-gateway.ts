@@ -48,7 +48,7 @@ export interface PhoneToolCall {
 export type PhoneRespondResult =
   | { status: 'completed'; output: unknown; toolCalls: PhoneToolCall[]; replay: TaggedItem[] }
   | { status: 'refusal' }
-  | { status: 'error'; code: PhoneChatErrorCode; tokenInvalid?: boolean };
+  | { status: 'error'; code: PhoneChatErrorCode; tokenInvalid?: boolean; cutOff?: true };
 
 /** 이번 주 대화 사용량: 퍼센트(0~100)와 다음 초기화 시각(ms, 한국 시간 월요일 0시) */
 export interface PhoneUsage {
@@ -169,7 +169,7 @@ export function parseRespond(v: unknown): PhoneRespondResult {
     } else if (item.type !== 'reasoning') return bad;
   }
   if (refused) return { status: 'refusal' };
-  if (v.status !== 'completed') return { status: 'error', code: 'chat.unavailable' };
+  if (v.status !== 'completed') return { status: 'error', code: 'chat.unavailable', cutOff: true };
   return { status: 'completed', output, toolCalls, replay };
 }
 
