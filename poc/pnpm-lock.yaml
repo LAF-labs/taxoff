@@ -446,18 +446,6 @@ importers:
         specifier: workspace:*
         version: link:../shared
 
-  services/admin:
-    dependencies:
-      '@sax/svc-account':
-        specifier: workspace:*
-        version: link:../account
-      '@sax/svc-gateway':
-        specifier: workspace:*
-        version: link:../gateway
-      '@sax/svc-shared':
-        specifier: workspace:*
-        version: link:../shared
-
   services/cloud:
     dependencies:
       '@sax/svc-account':

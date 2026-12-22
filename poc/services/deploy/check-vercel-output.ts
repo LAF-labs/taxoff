@@ -198,11 +198,6 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
         { method: 'GET', path: '/api/cron', headers: cron, status: 200 },
         { method: 'GET', path: '/api/cron', status: 401 },
       ]],
-      admin: ['admin', {}, [
-        { method: 'POST', public: '/admin/api/home', body: {}, headers: { origin: env.ACCOUNT__ACCOUNT_PUBLIC_ORIGIN! }, status: 401 },
-        { method: 'POST', public: '/admin/api/members', body: {}, status: 401 },
-        { method: 'GET', path: '/api/admin?__p=/v1/me', status: 404 },
-      ]],
       'registry(구성 없음)': ['registry', {}, [
         { method: 'GET', path: '/api/registry?__p=/registry/log/head.json', status: 503 },
         { method: 'GET', public: '/registry/log/head.json', status: 503 },
@@ -244,7 +239,7 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
       }
       out.push({ name, error: bad ?? runFunction(m.dir, m.handler, { ...env, ...extra }, resolved) });
     }
-    for (const func of ['sax', 'internal', 'cron', 'admin']) {
+    for (const func of ['sax', 'internal', 'cron']) {
       const cfgFile = path.join(fnRoot, `${func}.func`, '.vc-config.json');
       if (!fs.existsSync(cfgFile)) continue;
       const runtime = String((JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { runtime?: string }).runtime ?? '');

@@ -18,11 +18,6 @@ function phoneDigits(s: string): string | null {
   return PHONE.test(d) ? d : null;
 }
 
-export const phoneCi = (typed: string): string | null => {
-  const d = phoneDigits(typed);
-  return d && `phone:${d}`;
-};
-
 const shown = (d: string) => (d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`);
 
 /**
@@ -96,7 +91,7 @@ export class SmsPassProvider implements PassProvider {
     if (!PHONE.test(f.phone) || !ST.test(f.st) || !EXP.test(f.exp)) return null;
     if (Number(f.exp) <= this.now() || !(await this.limiter.hit(`sms:try:${f.st}`, SMS.triesPerCode, SMS.codeTtlMs)).ok) return { warn: '인증번호를 다시 받아 주세요', again: true };
     if (!CODE.test(f.code) || !safeEqual(f.st, this.seal(txn, f.phone, f.code, f.exp))) return { warn: '인증번호가 달라요', again: false };
-    return { ci: phoneCi(f.phone)! };
+    return { ci: `phone:${f.phone}` };
   }
 
   private seal(txn: string, phone: string, code: string, exp: string): string {
