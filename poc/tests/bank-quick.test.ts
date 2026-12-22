@@ -11,6 +11,8 @@ import { RawEngine } from './raw-engine.ts';
 
 interface Bank {
   login: string | null;
+  /** 안내 없이 거절해 1단계 화면이 그대로 남는다. 달력 칸이 같이 보인다 */
+  silent?: boolean;
   fromId: string;
   /** 13자리가 아닌 계좌처럼 은행 스크립트가 외화로 본다 */
   foreign?: boolean;
@@ -27,8 +29,8 @@ const html = (b: Bank) => `<!doctype html><meta charset=utf-8><button id=open on
 const B = ${JSON.stringify(b)}, p = document.getElementById('p');
 window.UI = { Alert() {}, Confirm() {} };
 const post = (q) => new Promise((ok) => { const x = new XMLHttpRequest(); x.open('POST', '/nbi/jcc?withyou=BICOM0117&q=' + q); x.onload = () => ok(JSON.parse(x.responseText)); x.send(); });
-window.c056154 = { showSpeedDialog() { p.innerHTML = '<form id=c049624Frm onsubmit="return false"><input type=hidden name=div value=' + (B.foreign ? 'B' : 'A') + '><input id=c049624accNo title=계좌번호><div id=curcd3><button type=button value=KRW>KRW</button><input type=hidden name=curcd3></div><input type=password id=c049624Pwd><input id=c049624Psnbizpeno7 name=own></form>'; const f = document.getElementById('c049624Frm'); f.querySelector('button').onclick = () => { f.curcd3.value = 'KRW'; }; } };
-window.c049624 = { doSubmit: () => { const f = document.getElementById('c049624Frm'); if (f.div.value === 'B' && !f.curcd3.value) return UI.Alert('통화코드를 선택하세요'); return post('login&own=' + f.own.value).then(() => { if (B.login) return UI.Alert(B.login); p.innerHTML = '<form id=c055998Frm><input id=' + B.fromId + ' title="조회기간 시작일"><input id=edDt></form>' + ['dataTable', 'dataTableAll'].map((id) => '<table id=' + id + '><thead><tr>' + ['No.', '거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후 잔액(원)', '취급점'].map((x) => '<th>' + x).join('') + '</thead><tbody></tbody></table>').join(''); }); } };
+window.c056154 = { showSpeedDialog() { p.innerHTML = '<form id=c049624Frm onsubmit="return false"><input type=hidden name=div value=' + (B.foreign ? 'B' : 'A') + '><input id=c049624accNo title=계좌번호><div id=curcd3><button type=button value=KRW>KRW</button><input type=hidden name=curcd3></div><input type=password id=c049624Pwd><input id=c049624Psnbizpeno7 name=own><button type=button id=btnLogin onclick="c049624.doSubmit()">조회</button></form>' + (B.silent ? '<input id=calA title=시작일><input id=calB title=종료일>' : ''); const f = document.getElementById('c049624Frm'); f.querySelector('button').onclick = () => { f.curcd3.value = 'KRW'; }; } };
+window.c049624 = { doSubmit: () => { const f = document.getElementById('c049624Frm'); if (f.div.value === 'B' && !f.curcd3.value) return UI.Alert('통화코드를 선택하세요'); return post('login&own=' + f.own.value).then(() => { if (B.login) return UI.Alert(B.login); if (B.silent) return; p.innerHTML = '<form id=c055998Frm><input id=' + B.fromId + ' title="조회기간 시작일"><input id=edDt></form>' + ['dataTable', 'dataTableAll'].map((id) => '<table id=' + id + '><thead><tr>' + ['No.', '거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후 잔액(원)', '취급점'].map((x) => '<th>' + x).join('') + '</thead><tbody></tbody></table>').join(''); }); } };
 window.c055998 = { totCnt: 0, doSubmit: () => { const a = document.getElementById(B.fromId).value, z = document.getElementById('edDt').value; return post('rows&from=' + a + '&to=' + z).then((r) => {
   if (B.queryAlert) return UI.Alert(B.queryAlert);
   const put = (id, rows) => { document.getElementById(id).tBodies[0].innerHTML = rows; }, line = (m) => '<tr><td colspan=8>' + m + '</td></tr>';
@@ -204,6 +206,32 @@ describe('우리 기업 빠른조회에서 비밀번호를 넣고 [조회]를 �
     bank.rows = [{ day: '2026.12.20', n: 2 }];
     assert.equal(await codeOf(fetchWith(null)), 'ok');
     assert.equal(calls.asked, 1);
+  });
+
+  for (const query of ['#btnLogin', '#nope']) {
+    it(`안내 없이 거절돼 1단계 화면이 남으면 모델이 칸을 잘못 골라도(${query}) 한 번만 보내고 지운다`, async () => {
+      stored = true;
+      bank.silent = true;
+      const pickWrong = { propose: async (q: unknown) => [{ kind: 'css', value: /종료일/.test(JSON.stringify(q)) ? '#calB' : /시작일/.test(JSON.stringify(q)) ? '#calA' : query }] } as unknown as LocateModel;
+      assert.equal(await codeOf(fetchWith(pickWrong)), 'source.login_unclear');
+      assert.deepEqual([calls.login, calls.ok, stored], [1, 0, false]);
+      for (const hints of [{ from: { id: 'calA' }, to: { id: 'calB' } }, { from: { id: 'calA' }, to: { id: 'calB' }, query: { id: 'btnLogin' } }]) {
+        stored = true;
+        calls.login = 0;
+        const runId = `q${++run}`;
+        const r = await read(hints, runId);
+        await reader.runEnded(runId);
+        assert.deepEqual([r.ok, calls.login, calls.ok, stored], [false, 1, 0, false]);
+      }
+    });
+  }
+
+  it('모델이 찾아 준 기간 화면은 첫 기간 조회의 답을 봐야 기억한다', async () => {
+    bank.fromId = 'startDay';
+    bank.queryAlert = '처리할 수 없습니다.';
+    const found = { propose: async () => [{ kind: 'css', value: '#startDay' }] } as unknown as LocateModel;
+    assert.equal(await codeOf(fetchWith(found)), 'source.login_unclear');
+    assert.deepEqual([calls.login, calls.ok, stored], [1, 0, false]);
   });
 
   it('은행이 센 줄 수와 읽은 줄 수가 다르면 일부만 주지 않는다', async () => {
