@@ -252,6 +252,19 @@ export function normalizePayTerms(v: unknown): PayTerms | null {
   throw new ValidationError('bad_pay_terms');
 }
 
+export interface SaleAdjust {
+  runId: string;
+  receivableId: string;
+  cpBizNo: string | null;
+  day: string;
+  approvalNo: string | null;
+  supply: number;
+  tax: number;
+  total: number;
+  supplyLeft: number | null;
+  taxLeft: number | null;
+}
+
 export function wroteSaleInvoice(db: Db, profileId: string, from: string, to: string): boolean {
   return db.prepare("SELECT 1 FROM receivables WHERE profile_id = ? AND kind = 'sale' AND written_on BETWEEN ? AND ? LIMIT 1").get(profileId, from, to) !== undefined;
 }
@@ -563,16 +576,15 @@ export class BankRepo {
         if (prev.kind !== (input.kind ?? 'sale')) throw new ValidationError('kind_mismatch');
         const ledger = input.from === 'ledger';
         const keepLedger = prev.fromLedger && !ledger;
-        const pick = <T>(a: T | null, b: T | null) => (keepLedger ? (a ?? b) : (b ?? a));
         // 홈택스 목록이 당초분을 처음 금액으로 다시 실어 와도, 이미 적용한 수정분(음수)은 다시 더한다(ADR-068 결정 10).
         const adj = keepLedger ? { supply: 0, tax: 0, total: 0 } : this.adjustSum(prev.id);
-        const plus = (v: number | null, d: number) => (v === null ? null : v + d);
+        const amount = (cur: number | null, listed: number | null, d: number) => (keepLedger ? (cur ?? listed) : listed === null ? cur : listed + d);
         this.db
           .prepare(`UPDATE receivables SET approval_no = coalesce(approval_no, ?), run_id = coalesce(run_id, ?), counterparty_id = coalesce(counterparty_id, ?), cp_biz_no = coalesce(cp_biz_no, ?),
             cp_name = coalesce(cp_name, ?), cp_rep = coalesce(cp_rep, ?), item = coalesce(item, ?), written_on = ?, supply = ?, tax = ?, total = ?,
             from_ledger = max(from_ledger, ?), from_hometax = max(from_hometax, ?), receipt = coalesce(?, receipt), updated_at = ? WHERE id = ?`)
           .run(input.approvalNo, input.runId ?? null, input.counterpartyId, input.cpBizNo, input.cpName, input.cpRep, input.item,
-            keepLedger ? prev.writtenOn : input.writtenOn, plus(pick(prev.supply, input.supply), adj.supply), plus(pick(prev.tax, input.tax), adj.tax), keepLedger ? prev.total : input.total < 0 ? input.total : Math.max(0, input.total + adj.total),
+            keepLedger ? prev.writtenOn : input.writtenOn, amount(prev.supply, input.supply, adj.supply), amount(prev.tax, input.tax, adj.tax), keepLedger ? prev.total : input.total < 0 ? input.total : Math.max(0, input.total + adj.total),
             ledger ? 1 : 0, ledger ? 0 : 1, input.receipt ?? null, at, prev.id);
         return { receivable: this.receivable(prev.id)!, created: false };
       }
@@ -586,7 +598,15 @@ export class BankRepo {
     })();
   }
 
-  private adjustSum(receivableId: string): { supply: number; tax: number; total: number } {
+  saleAdjusts(profileId: string): SaleAdjust[] {
+    return this.db
+      .prepare(`SELECT a.run_id AS runId, a.receivable_id AS receivableId, r.cp_biz_no AS cpBizNo, CASE WHEN m.what IN ('wrong_entry','local_lc') THEN r.written_on ELSE a.written_on END AS day,
+          CASE WHEN m.what IN ('wrong_entry','local_lc') THEN NULL ELSE m.approval_no END AS approvalNo, a.supply, a.tax, a.total, r.supply AS supplyLeft, r.tax AS taxLeft
+        FROM receivable_adjusts a JOIN receivables r ON r.id = a.receivable_id LEFT JOIN invoice_amends m ON m.run_id = a.run_id WHERE a.profile_id = ? AND r.kind = 'sale' ORDER BY a.created_at, a.run_id`)
+      .all(profileId) as SaleAdjust[];
+  }
+
+  adjustSum(receivableId: string): { supply: number; tax: number; total: number } {
     const r = this.db.prepare('SELECT coalesce(sum(supply), 0) AS supply, coalesce(sum(tax), 0) AS tax, coalesce(sum(total), 0) AS total FROM receivable_adjusts WHERE receivable_id = ?').get(receivableId) as { supply: number; tax: number; total: number };
     return r;
   }

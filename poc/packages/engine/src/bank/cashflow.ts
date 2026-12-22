@@ -340,10 +340,13 @@ export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: NonNullabl
   };
 }
 
-export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'writtenOn' | 'settledOn'>>): number | null {
+/** 붙인 음수분은 받은 돈이 아니다. 당초분은 붙인 만큼, 음수 줄은 붙인 만큼(음수)을 받은 돈에서 뺀다(둘을 더하면 0) */
+export const creditOf = (v: Pick<CfInvoice, 'total' | 'credited'>) => (v.total < 0 ? -(v.credited ?? 0) : (v.credited ?? 0));
+
+export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'credited' | 'writtenOn' | 'settledOn'>>): number | null {
   const paid = xs.filter((v) => v.total > 0);
-  const w = paid.reduce((s, v) => s + v.total, 0);
-  return w ? Math.round(paid.reduce((s, v) => s + v.total * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
+  const w = paid.reduce((s, v) => s + v.total - creditOf(v), 0);
+  return w ? Math.round(paid.reduce((s, v) => s + (v.total - creditOf(v)) * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
 }
 
 /** [from, to] 안에서 from부터 빈틈없이 덮인 마지막 날. from도 덮이지 않았으면 null */
@@ -476,8 +479,8 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const needTo = addDays(monthEnd, 60) < today ? addDays(monthEnd, 60) : today;
   const recvCovered = accounts.length > 0 && accounts.every((a) => covers(a, from, needTo, today));
   const issued = live.filter((v) => v.kind === 'sale' && inMonth(v.writtenOn));
-  const issuedTotal = issued.reduce((s, v) => s + v.total, 0);
-  const collectionRate = recvCovered && issuedTotal > 0 ? Math.round(Math.min(1, issued.filter((v) => v.total > 0).reduce((s, v) => s + (v.total - v.remaining - (v.credited ?? 0)), 0) / issuedTotal) * 1000) / 1000 : null;
+  const issuedTotal = issued.reduce((s, v) => s + v.total - creditOf(v), 0);
+  const collectionRate = recvCovered && issuedTotal > 0 ? Math.round(Math.min(1, issued.filter((v) => v.total > 0).reduce((s, v) => s + (v.total - v.remaining - creditOf(v)), 0) / issuedTotal) * 1000) / 1000 : null;
 
   return {
     month: ym, from, to, complete: accounts.length > 0 && missing.length === 0, missing, hasAccounts: accounts.length > 0,
