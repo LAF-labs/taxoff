@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from '../apps/desktop/src/harden.ts';
+// @ts-expect-error 설정은 .mjs(타입 없음)
+import { DEV_ONLY_RE } from '../scripts/packaged-files.mjs';
 
 const SRC = path.join(import.meta.dirname, '../apps/desktop/src');
-const DEV_ONLY_RE = /(^|[-/])(demo|e2e|measure|fixture|smoke|synthetic|mock)([-.]|$)|poc\d+-measure/;
 const STAND_INS: string[] = [];
 
 function reach(entry: string): string[] {

@@ -143,6 +143,7 @@ export interface IrRunInput {
   portalNotice?: (n: { stepId: string; key: string; text: string; ok: boolean }) => void;
   secretTtlMs?: number;
   lookupSnap?: (popup: Page, at: { stepId: string; code: string }) => Promise<void>;
+  lookupClose?: (popup: Page) => Promise<void>;
 }
 
 /** 되읽은 값 가운데 모델로 가기 전에 가릴 이름(장부에 없는 홈택스 표기도 가린다, D06 §4). */
@@ -563,6 +564,7 @@ export class IrRun {
           page, packages: i.ir.lookupPackages, policy: enforcer, clock, fixtureGrant: i.ir.fixtureGrant ?? null,
           events: { security: (code, key) => i.journal('security.event', { code, key }), journal: i.journal },
           ...(i.lookupSnap ? { onFail: i.lookupSnap } : {}),
+          ...(i.lookupClose ? { beforeClose: i.lookupClose } : {}),
         })
         : new PopupLookupPort({ page, origin: i.portal.origin, defs: i.ir.lookupDefs ?? new Map(), policy: enforcer, domains }),
       book, page: reader, clock, dict, strings: files.strings, scope,

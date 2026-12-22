@@ -696,6 +696,10 @@ export class BankRepo {
     );
   }
 
+  assignedAlone(txnId: string): boolean {
+    return this.db.prepare("SELECT action FROM receivable_events WHERE txn_id = ? AND action IN ('assign_alone', 'assign_fits', 'attach') ORDER BY seq DESC LIMIT 1").pluck().get(txnId) === 'assign_alone';
+  }
+
   event(profileId: string, seq: number): ReceivableEvent | null {
     const r = this.db.prepare('SELECT * FROM receivable_events WHERE profile_id = ? AND seq = ?').get(profileId, seq) as Row | undefined;
     return r ? toEvent(r) : null;

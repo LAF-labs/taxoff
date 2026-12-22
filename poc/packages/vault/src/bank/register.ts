@@ -200,6 +200,7 @@ export class BankRegistrar {
     if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, LOGIN_ID_SCRIPT, { id: loginId }))?.ok) return { ok: false, reason: 'site_changed' };
     const loginScope = `business-b${WOORI_BIZ.bank}` as SlotScope;
     const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ_REGISTER.loginPwField, kind: 'bank_login_password', scope: loginScope, waitMs: askWaitMs });
+    if (!pw.ok && !this.o.exposed(targetId)) return { ok: false, reason: 'tab_lost' };
     if (!pw.ok) return { ok: false, reason: pw.reason };
     let r: RegisterResult = { ok: false, reason: 'site_changed' };
     try {
@@ -268,6 +269,7 @@ export class BankRegistrar {
     }
     if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, REG_ACCOUNT_SCRIPT, { account }))?.ok) return { ok: false, reason: 'site_changed' };
     const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ_REGISTER.accountPwField, kind: 'bank_account_password', scope, waitMs: askWaitMs });
+    if (!pw.ok && !this.o.exposed(targetId)) return { ok: false, reason: 'tab_lost' };
     if (!pw.ok) return { ok: false, reason: pw.reason };
     if (!(await this.evalOrNullWhileNavigating(sid, REG_SUBMIT_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
     const d = await this.until<{ ok: boolean; alerts: string[]; toasts: string[] }>(sid, REG_DONE_SCRIPT, {}, (v) => v.toasts.some((x) => REGISTERED.test(x)) || v.alerts.length > 0);

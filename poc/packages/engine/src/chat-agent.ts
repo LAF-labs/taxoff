@@ -513,7 +513,7 @@ const ASKS: ReadonlySet<AgentAsk> = new Set(AGENT_ASKS);
 const VAT_LABEL = { separate: '별도', included: '포함' } as const;
 const BIZ_LABEL: Record<BizKind | 'other', string> = { individual: '개인 사업자(과세)', corporate: '법인', exempt: '개인 면세사업자', exempt_corporate: '면세 법인', simple: '간이과세자', other: '사업자' };
 const CERT_STATE_TEXT: Record<ChatBoard['running'][number]['state'], string> = { ...RUN_STATE_TEXT, preparing: '발급 중', unsure: '멈춤, 발급됐는지 모름' };
-const STOP_TEXT: Record<StopWay, string> = { now: '바로 멈출 수 있음', after_check: '발급 요청을 이미 보내 확인이 끝나야 멈춤', ended: '이미 멈춤' };
+const STOP_TEXT: Record<StopWay, string> = { now: '바로 멈출 수 있음', after_check: '지금은 못 멈춤(발급 요청을 이미 보내 확인이 끝나야 멈춤)', ended: '이미 멈춤' };
 
 
 interface Session {

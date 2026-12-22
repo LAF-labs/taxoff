@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { DEV_ONLY_RE, reachable } from './packaged-files.mjs';
 import { readiness as judgeReadiness, readWinReport } from './release-readiness.mjs';
 
 const POC = path.resolve(import.meta.dirname, '..');
@@ -16,8 +17,6 @@ const OUT = path.resolve(args.out ?? path.join(POC, `.tmp/package-${TARGET.name}
 const STAGE = path.join(OUT, 'stage');
 const DIST = path.join(OUT, 'dist');
 const MAC_APP_DIR = `mac-${TARGET.arch}`;
-
-const DEV_ONLY_RE = /(^|[-/])(demo|e2e|measure|fixture|smoke|synthetic|mock)([-.]|$)|poc\d+-measure/;
 
 const quoteWin = (a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
 const run = (cmd, argv, cwd = POC) => {
@@ -37,20 +36,6 @@ const rel = (p) => path.relative(POC, p);
 
 function semverOk(v) {
   return /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v);
-}
-
-function reachable(distDir, entry) {
-  const seen = new Set();
-  const stack = [path.join(distDir, path.relative('dist', entry))];
-  const RE = /(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]\s*\)|import\s+['"](\.[^'"]+)['"]/g;
-  while (stack.length) {
-    const f = stack.pop();
-    if (seen.has(f) || !fs.existsSync(f)) continue;
-    seen.add(f);
-    const src = fs.readFileSync(f, 'utf8');
-    for (const m of src.matchAll(RE)) stack.push(path.resolve(path.dirname(f), m[1] ?? m[2] ?? m[3]));
-  }
-  return seen;
 }
 
 function walk(dir, out = []) {

@@ -4,6 +4,7 @@
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
 import { atText, bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
 import { field, fieldError, selectInput, textInput, vaultSecret } from './fields.js';
+import { findIn } from './shell-lists.js';
 import { actions, listModal, modal, pickModal } from './shell-ui.js';
 import { simpleApp, simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 
@@ -1075,7 +1076,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const r = m.data?.[m.what]?.[m.side];
     const sideLabel = m.side === 'sale' ? '매출' : '매입';
     const q = m.q.trim();
-    const list = r ? r.top.filter((x) => !q || (x.name ?? '').includes(q)) : [];
+    const list = r ? findIn(r.top, q, (x) => [x.name]) : [];
     const partner = m.what === 'partners';
     const title = `${period(d)} ${sideLabel} ${partner ? '거래처' : '품목'} ${r ? `${num(r.top.length)}${partner ? '곳' : '개'}` : ''}`.trim();
     const search = textInput({ value: m.q, max: 40, compact: true, placeholder: partner ? '거래처 찾기' : '품목 찾기', 'aria-label': partner ? '거래처 찾기' : '품목 찾기', 'data-act': 'report-search' });

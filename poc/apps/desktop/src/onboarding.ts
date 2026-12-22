@@ -1,5 +1,5 @@
 
-import { isValidBizNo, type TaxKind } from '@sax/db';
+import { EMAIL_SHAPE, isValidBizNo, type TaxKind } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-find', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
@@ -122,7 +122,6 @@ export interface BizFields {
 }
 export const BIZ_FIELD_KEYS = ['name', 'bizNo', 'rep', 'bizType', 'bizItem', 'address', 'email'] as const satisfies ReadonlyArray<keyof BizFields>;
 export const BIZ_FIELD_MAX: Record<(typeof BIZ_FIELD_KEYS)[number], number> = { name: 100, bizNo: 20, rep: 100, bizType: 100, bizItem: 100, address: 200, email: 320 };
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const emailOk = (s: string) => s === '' || EMAIL_SHAPE.test(s);
 export const BIZ_NAME_NOTICE = '상호가 비어 있어요. [고칠게요]에서 상호를 넣어 주세요.';
 export const BIZ_NOT_FOUND_NOTICE = '이 인증서로는 사업자번호를 찾지 못했어요.';

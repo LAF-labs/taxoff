@@ -1016,6 +1016,7 @@ export class RunService extends EventEmitter {
         if (a.warm && e.state === 'open') return this.stopSoon(a, 'warm.secret_needed');
         this.ev({ runId: a.runId, type: 'secret', ...e });
       },
+      ...(rec ? { lookupClose: (p: Page) => rec.flush(p) } : {}),
       ...(a.rehearsal && this.d.rehearsalSnapDir ? { lookupSnap: (p: Page, at: { stepId: string; code: string }) => rehearsalSnap(p, this.d.rehearsalSnapDir!, `${a.runId}-lookup`, { phase: 'lookup', code: `${at.stepId}:${at.code}` }) } : {}),
       portalNotice: (n) => {
         if (inputs && n.ok && n.key === BIZNO_OK_KEY) this.fromPortal(a.runId, 'counterparty.verified', () => (this.d.data.counterparties.setVerification(inputs.counterpart.id, BIZNO_OK_STATUS), ['verifiedStatus']));
