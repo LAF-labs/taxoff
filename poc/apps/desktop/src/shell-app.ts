@@ -62,7 +62,7 @@ import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode,
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
-import { pendingWork, RunResumeStore } from './run-resume.ts';
+import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
@@ -143,6 +143,7 @@ const FILES: Record<string, string> = {
   '/shell.js': 'text/javascript',
   '/shell-views.js': 'text/javascript',
   '/shell-lists.js': 'text/javascript',
+  '/mark.svg': 'image/svg+xml',
   '/issuer-hometax.svg': 'image/svg+xml',
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
@@ -630,10 +631,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const pid = await businessProfileId();
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
-  const againDue = async () => {
+  const againDue = (issued: Awaited<ReturnType<typeof issuedInvoices>>) => {
     const shown = new Set(againCps(boardShown));
     const open = new Set(runs.list().flatMap((r) => (!r.cert && ACTIVE_RUN.has(r.status) ? [r.counterparty.id] : [])));
-    return lastMonthIssued(await issuedInvoices(), kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
+    return lastMonthIssued(issued, kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
   };
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
@@ -1401,11 +1402,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (restored) return;
     restored = true;
     const work = await resumeStore.take(Date.now());
-    const items = work.items.filter((it) => !runs.get(it.from));
-    const approved = work.approved.filter((a) => !runs.get(a.from));
+    const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
     void saveResume();
-    for (const a of approved) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
-    if (approved.length) log.event('main.resume_approved_notice', { count: approved.length });
+    const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
+    for (const a of unsure) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
+    if (unsure.length) log.event('main.resume_approved_notice', { count: unsure.length });
     if (!items.length) return;
     const first = runs.restore(items);
     pushBoard();
@@ -3017,7 +3018,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'board.againAll': async () => {
       const today = kstToday(Date.now());
-      const rows = againRows((await againDue()).slice(0, EACH_MAX), cps, today);
+      const rows = againRows(againDue(await issuedInvoices()).slice(0, EACH_MAX), cps, today);
       return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)) };
     },
     'board.dismiss': async (p) => {
@@ -3172,10 +3173,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         throw new Error(parsed.code);
       }
       const rows = parsed.rows;
-      if (p.again === true) {
-        const due = new Set((await againDue()).map((x) => x.cpId));
-        if (rows.some((r) => !r.cpId || !due.has(r.cpId))) throw new Error('bulk.again_changed');
-      }
       const status = await bizStatus(rows.map((r) => r.bizNo));
       const blocked = rows.filter((r) => status[r.bizNo] === '03' || status[r.bizNo] === '');
       if (blocked.length) {
@@ -3184,11 +3181,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      const parties: Counterparty[] = [];
+      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      if (p.again === true) {
+        const issued = await issuedInvoices();
+        const due = new Set(againDue(issued).map((x) => x.cpId));
+        if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
+      }
       if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
-      for (const row of rows) {
-        const cp = await bulkCounterparty(row);
-        const d = runs.createDraft(cp, row.supply, 'separate', row.item, { writeDate: row.date });
+      for (const [i, row] of rows.entries()) {
+        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();
@@ -3325,13 +3328,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'counterparty.setEmail': async (p) => {
       await cpBook.setEmail(String(p.id), String(p.email));
       await refresh();
-      return { counterparties: cps };
-    },
-    'counterparty.delete': async (p) => {
-      needGesture(3_000);
-      await cpBook.remove(String(p.id));
-      await refresh();
-      pushBoard();
       return { counterparties: cps };
     },
     'counterparty.readCert': () => {

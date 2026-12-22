@@ -3,7 +3,7 @@ import path from 'node:path';
 import { KEYPAD_MARK, keypadKeyOf } from '@sax/vault/keypad';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
 import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
-import { DRAIN_EXPR, PAGE_RECORDER, STOP_EXPR } from './page-script.ts';
+import { drainExpr, pageRecorder, STOP_EXPR } from './page-script.ts';
 import { privacyFindings, RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
 
 type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
@@ -160,8 +160,6 @@ export class RunRecorder {
 
   async attach(page: Page): Promise<void> {
     const ctx: BrowserContext = page.context();
-    const init = await ctx.addInitScript({ content: PAGE_RECORDER }).catch(() => null);
-    if (init) this.cleanups.push(() => init[Symbol.asyncDispose]());
     const onPage = (p: Page) => this.track(p);
     ctx.on('page', onPage);
     this.cleanups.push(() => void ctx.off('page', onPage));
@@ -256,13 +254,13 @@ export class RunRecorder {
   }
 
   private async drainPage(page: Page): Promise<void> {
-    let d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+    const p = this.pages.get(page)!;
+    let d = (await page.evaluate(drainExpr(p)).catch(() => null)) as Drained | 'missing' | null;
     if (d === 'missing') {
-      await page.evaluate(PAGE_RECORDER).catch(() => {});
-      d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+      await page.evaluate(pageRecorder(p)).catch(() => {});
+      d = (await page.evaluate(drainExpr(p)).catch(() => null)) as Drained | 'missing' | null;
     }
     if (!d || d === 'missing') return;
-    const p = this.pages.get(page)!;
     for (const e of d.q) {
       const t = e.at - this.t0;
       if (!('snap' in e)) {

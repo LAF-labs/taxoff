@@ -222,7 +222,7 @@ interface BankServiceOptions {
   runLease?: (o: { unattended: boolean }) => Promise<{ runId: string; release(): void } | null>;
 }
 
-/** 다른 실행이 돌고 있어 받지 못했으면 이만큼 뒤 한 번 더 받는다 */
+/** 사람 없이 도는 받기가 다른 실행 때문에 받지 못했으면 이만큼 뒤 한 번 더 받는다. 사람이 누른 받기는 main이 차례를 기다려 주므로 다시 받지 않는다 */
 export const BANK_BUSY_RETRY_MS = 10 * 60_000;
 /** 금고 실행으로 받는 원천의 자동 받기는 하루 한 번이다(ADR-095 결정 7). 마지막으로 원천에 간 뒤(사람이 누른 받기, 실패한 받기도, link_checked_at) 이만큼 지나야 다시 받는다 */
 export const RUN_SOURCE_AUTO_GAP_MS = 20 * 60 * 60_000;
@@ -690,7 +690,7 @@ export class BankService {
     } finally {
       lease?.release();
     }
-    if (job.code === 'source.bank_busy' && src.needsRun && !retried) {
+    if (job.code === 'source.bank_busy' && src.needsRun && unattended && !retried) {
       job.retryAt = new Date(this.now().getTime() + BANK_BUSY_RETRY_MS).toISOString();
       setTimeout(() => {
         if (this.jobs.get(accountId) !== job) return;

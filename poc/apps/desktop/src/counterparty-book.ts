@@ -51,10 +51,6 @@ export class CounterpartyBook {
     }
   }
 
-  async remove(id: string): Promise<void> {
-    await this.rpc('counterparty.delete', { id });
-  }
-
   async setEmail(id: string, email: string): Promise<DbCounterparty> {
     return (await this.rpc('counterparty.update', { id, patch: { email: text(email, CP_FIELD_MAX.email) || null } })) as DbCounterparty;
   }

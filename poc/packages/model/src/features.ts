@@ -14,7 +14,7 @@ export const FEATURE_SECTION_HEAD = HEAD.agent;
 
 export function featureSection(where: AppFeature['where'], use: FeatureUse = 'agent'): string {
   const chatOnly = use === 'agent' ? '대화창에서 하는 일이라 열 화면이 없다. open_screen을 붙이지 않는다' : '대화창에서 하는 일이라 열 화면이 없다';
-  const lines = APP_FEATURES.filter((f) => f.where === where).map((f) => ('screen' in f ? `- ${f.name}(${chatOnly}): ${f.can}.` : `- ${f.id} ${f.name}: ${f.can}.`));
+  const lines = APP_FEATURES.filter((f) => f.where === where).map((f) => ('screen' in f ? `- ${f.name}(${chatOnly}): ${f.can}.` : `- ${f.id} ${f.name}: ${f.can}.${use === 'agent' && 'chat' in f ? ` 대화에서는 화면 대신 ${f.chat}.` : ''}`));
   if (where === 'pc') {
     const phone = APP_FEATURES.filter((f) => f.where === 'phone').map((f) => f.can).join(', ');
     lines.push(use === 'agent'

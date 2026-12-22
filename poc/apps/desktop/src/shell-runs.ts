@@ -5,7 +5,7 @@ import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-g
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { ResumeItem } from './run-resume.ts';
@@ -72,9 +72,10 @@ const HANDOFF_BY_CODE: Record<string, { text: string; note: string }> = {
 };
 const RESUME_ONLY: ReadonlySet<string> = new Set(['issue.locked_elsewhere', 'issue.lock_unavailable', 'issue.lock_lost', 'commit.precheck_failed']);
 export function handoffTurn(phase: Phase, code: string | undefined, auth?: string, labels: readonly string[] = STEP_LABELS['H-01']): { kind: 'login' | 'sign' | 'other'; text: string; note: string } {
-  if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
   const byCode = code ? HANDOFF_BY_CODE[code] : undefined;
-  if (byCode) return { kind: phase === 'login' || RESUME_ONLY.has(code!) ? 'login' : 'other', ...byCode };
+  if (byCode && RESUME_ONLY.has(code!)) return { kind: 'login', ...byCode };
+  if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
+  if (byCode) return { kind: phase === 'login' ? 'login' : 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
   return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }
@@ -99,6 +100,8 @@ const SCREEN_UNKNOWN_REDO = '홈택스 화면을 알아보지 못했어요. [다
 
 const BAD_PACKAGE = '홈택스 작업 정보가 올바르지 않아 시작하지 않았어요. 앱 업데이트 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.';
 const ALREADY_ISSUED = 'cert.already_issued_today';
+const EARLIER_UNCONFIRMED = 'cert.earlier_unconfirmed';
+const UNCONFIRMED_NOTE = '발급 요청은 보냈지만 발급목록에서 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.';
 export const NOTE: Record<string, string> = {
   policy_downgrade: '앱이 홈택스 자동 실행을 멈춰서 이 건도 여기서 멈췄어요. 이어서 하려면 새로 승인해야 해요.',
   'run.paused': '이 건을 멈췄어요. 이어서 하려면 새로 승인해야 해요.',
@@ -157,7 +160,8 @@ export const NOTE: Record<string, string> = {
   'commit.precheck_failed': '다른 PC와 겹치는지 다시 확인하지 못해 발급 버튼을 누르지 않았어요. 아무것도 발급하지 않았어요.',
   'verify.not_committed': "직전 시도는 '발급 안 됨'으로 판정되었어요. 홈택스 발급목록을 직접 확인한 뒤 다시 준비해 주세요.",
   'verify.not_committed_repeat': '두 번 눌러도 홈택스에서 발급/신청이 되지 않아 더 반복하지 않고 멈췄어요. 홈택스 목록에 새 건이 없는지 확인한 뒤 다시 준비해 주세요.',
-  'verify.unknown': '발급 요청은 보냈지만 발급목록에서 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.',
+  'verify.unknown': UNCONFIRMED_NOTE,
+  [EARLIER_UNCONFIRMED]: UNCONFIRMED_NOTE,
   in_doubt: '발급 단계에서 멈춰 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.',
   'rehearsal.gate_reached': '예행을 마쳤어요. 승인 직전까지 갔고 발급하지 않았어요.',
   'rehearsal.handoff': '예행은 사람이 할 일이 생기면 기다리지 않고 멈춰요. 발급하지 않았어요.',
@@ -527,8 +531,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.paused.clear();
     for (const r of this.runs.values()) {
       if (!['preparing', 'turn', 'waiting', 'issuing'].includes(r.status)) continue;
-      const unsure = r.status === 'issuing' || r.approvedPending === true || r.handoff?.afterGate === true;
-      this.end(r, unsure ? { status: 'in_doubt', code: 'engine.exit' } : { status: 'failed', code: 'engine.exit_before_approval' });
+      this.end(r, maybeIssued(r) ? { status: 'in_doubt', code: 'engine.exit' } : { status: 'failed', code: 'engine.exit_before_approval' });
     }
   }
 
@@ -839,7 +842,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   replaceable(id: string): boolean {
     const r = this.runs.get(id);
     if (!r || !['preparing', 'turn', 'waiting'].includes(r.status) || r.cert || r.batch || r.rehearsal) return false;
-    return !(r.approvedPending === true || r.handoff?.afterGate === true || this.stopEarly.has(id));
+    return !maybeIssued(r) && !this.stopEarly.has(id);
   }
 
   anyActive(): boolean {
@@ -1436,6 +1439,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         r.verifyAttempt = e.attempt;
         if (!r.cert && r.steps[i6()]?.state === 'now') r.steps[i6()]!.note = verifyNow(e.attempt);
       }
+      if (e.phase === 'verify' && e.state === 'done') r.handUnchecked = false;
       if (['sign', 'verify', 'mail'].includes(e.phase) && r.status === 'waiting') {
         this.to(r, 'issuing');
         r.approvedPending = false;
@@ -1461,6 +1465,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const t = handoffTurn(e.phase, code, r.auth, STEP_LABELS[r.doc]);
       this.to(r, 'turn');
       if (!afterGate) r.approvedPending = false;
+      else if (!r.cert) r.handUnchecked = true;
       r.handoff = { phase: e.phase, afterGate, kind: t.kind, ...(code ? { code } : {}) };
       r.turn = { text: portalText(r, t.text), note: portalText(r, t.note) };
       if (simpleOnly) {
@@ -1577,7 +1582,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.attest = null;
     }
     void this.host.control('run.end', { runId: r.id }).catch(() => {});
-    const past = pastGate(r);
+    const past = maybeIssued(r);
     const lastTurn = r.turn;
     r.turn = null;
     r.handoff = null;
@@ -1608,7 +1613,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     } else {
       this.to(r, 'attention');
       r.stoppedNote = note(code, r);
-      const settled = code === ALREADY_ISSUED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
+      const settled = code === ALREADY_ISSUED || code === EARLIER_UNCONFIRMED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
       if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
       r.redo = !r.inDoubt && !past && !settled;
