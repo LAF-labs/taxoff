@@ -6,6 +6,8 @@ import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } f
 export const BANK_WEB_PROVIDER = 'bank_web';
 /** [새로고침]은 마지막으로 받은 지 이만큼 지나야 다시 받는다(대표 결정 2026-12-21) */
 export const BANK_WEB_MIN_GAP_MS = 5 * 60_000;
+/** 사람이 누른 받기는 앱의 다른 실행(홈택스 로그인, 리포트 받기)이 끝나기를 이만큼까지 기다렸다가 스스로 시작한다. 사람 없이 도는 받기는 기다리지 않는다 */
+export const BANK_WEB_HUMAN_TURN_MS = 10 * 60_000;
 /** 금고가 받기를 끝내는 상한. 처음 받기에는 사장님이 앱 입력 창에 계좌 비밀번호를 넣는 시간(5분)이 들어간다. */
 export const BANK_WEB_READ_MS = 12 * 60_000;
 
