@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOGIN_END_STEP, type PackageFiles, type Step } from '@sax/engine/core';
-import { parseRecording, privacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
+import { parseRecording, recordingPrivacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
 import { readPackage } from './cert-fixture-package.ts';
 import { startReplay } from './hometax-replay.ts';
 import { startCertRunner, type CertRunner } from './replay-run.ts';
@@ -46,7 +46,7 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
       }
       const flow = rec.head.flow;
       if (o.only && !o.only.includes(flow)) continue;
-      const problems = privacyFindings(text).map((p) => `개인 값 ${p}`);
+      const problems = recordingPrivacyFindings(text).map((p) => `개인 값 ${p}`);
       const pkg = fs.existsSync(path.join(o.packagesDir, flow, 'manifest.json')) ? readPackage(o.packagesDir, flow) : null;
       const start = rec.events.find((e) => e.k === 'step' && e.name === 'step.started' && e.stepId === LOGIN_END_STEP);
       const end = rec.events.find((e) => e.k === 'end');

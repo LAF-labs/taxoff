@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { parseRecording, privacyFindings, rescrubRecording } from '@sax/engine/record';
+import { parseRecording, recordingPrivacyFindings, rescrubRecording } from '@sax/engine/record';
 
 const HELP = `node --conditions=development scripts/recording-check.ts [--scrub] <녹화.jsonl>...
 
@@ -19,7 +19,7 @@ let bad = 0;
 for (const f of files) {
   try {
     let text = fs.readFileSync(f, 'utf8');
-    const scrubbed = scrub && privacyFindings(text).length > 0;
+    const scrubbed = scrub && recordingPrivacyFindings(text).length > 0;
     if (scrubbed) {
       text = rescrubRecording(text);
       fs.writeFileSync(f, text);
@@ -28,7 +28,7 @@ for (const f of files) {
     const end = r.events.find((e) => e.k === 'end');
     const pressed = r.events.flatMap((e) => (e.k === 'act' && e.a === 'click' && /^(button|a)$|^input$/.test(e.tag) && !/^(radio|checkbox|text)$/.test(e.type) ? [e.label || e.id] : []));
     const pages = r.events.filter((e) => e.k === 'page').length;
-    const found = privacyFindings(text);
+    const found = recordingPrivacyFindings(text);
     if (found.length) bad++;
     console.log(JSON.stringify({ file: f, flow: r.head.flow, version: r.head.version, app: r.head.app, end: end ? `${end.status}${end.code ? ` ${end.code}` : ''}` : '끝 없음', pages, pressed, privacy: found, ...(scrubbed ? { scrubbed: true } : {}) }));
     if (!end) bad++;

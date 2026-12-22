@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { Page } from 'playwright-core';
-import { expand, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingText, rescrubRecording, RunRecorder, type DomNode } from '@sax/engine/record';
+import { expand, NodePool, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingPrivacyFindings, recordingText, rescrubRecording, RunRecorder, type DomNode, type PooledNode } from '@sax/engine/record';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -61,7 +61,7 @@ describe('녹화기 개인 값 지우기(ADR-099)', () => {
       click('010-1111-2222로 보내기');
       await rec.close('success', null);
       const text = await fs.readFile(rec.path, 'utf8');
-      assert.deepEqual(privacyFindings(text), []);
+      assert.deepEqual(recordingPrivacyFindings(text), []);
       const r = parseRecording(text);
       const snap = r.events.find((e) => e.k === 'snap');
       assert.ok(snap && snap.k === 'snap');
@@ -85,14 +85,28 @@ describe('녹화기 개인 값 지우기(ADR-099)', () => {
         { k: 'end', t: 3, status: 'success', code: null },
       ],
     });
-    assert.deepEqual(privacyFindings(old), ['메일 주소 dir…']);
+    assert.deepEqual(recordingPrivacyFindings(old), ['메일 주소 dir…']);
     const fresh = rescrubRecording(old);
-    assert.deepEqual(privacyFindings(fresh), []);
+    assert.deepEqual(recordingPrivacyFindings(fresh), []);
     const r = parseRecording(fresh);
     assert.deepEqual(r.events.map((e) => e.k), ['page', 'snap', 'act', 'end']);
     const snap = r.events[1]!;
     assert.ok(snap.k === 'snap');
     assert.deepEqual(expand(r.pool, snap.root), ['body', 0, '', `이메일 ${RECORD_PLACEHOLDER.email}`]);
     assert.equal(rescrubRecording(fresh), fresh);
+  });
+
+  it('노드 해시·패키지 다이제스트 안의 숫자가 휴대폰 번호 모양이어도 개인 값이 아니다', () => {
+    const pool = new Map<string, PooledNode>();
+    const root = new NodePool().intern(['div', { class: 'row-11820' }, '', '합계'], (h, n) => void pool.set(h, n));
+    assert.match(root, /0104333676/);
+    const text = recordingText({
+      head: { k: 'head', v: 1, runId: 'run-hash', flow: 'hometax.cert.biz_registration', version: '1.1.5', parts: { login: 'ab01012345678cde', own: root }, started: '2026-12-22T00:00:00.000Z', app: null, inputs: {} },
+      pool,
+      events: [{ k: 'snap', t: 1, p: 'p0', url: 'https://hometax.go.kr/', title: '', root }, { k: 'end', t: 2, status: 'success', code: null }],
+    });
+    assert.deepEqual(privacyFindings(text), ['휴대폰 번호 010…']);
+    assert.deepEqual(recordingPrivacyFindings(text), []);
+    assert.equal(rescrubRecording(text), text);
   });
 });

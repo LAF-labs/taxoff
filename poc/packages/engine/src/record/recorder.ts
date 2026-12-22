@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
 import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
 import { DRAIN_EXPR, PAGE_RECORDER } from './page-script.ts';
-import { RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
+import { privacyFindings, RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
 
 type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
 
@@ -58,7 +58,8 @@ function mapDom(n: DomNode, text: (s: string) => string, attr: (k: string, v: st
 const scrubStrings = (v: unknown): unknown =>
   typeof v === 'string' ? scrubPrivacy(v) : Array.isArray(v) ? v.map(scrubStrings) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubStrings(x)])) : v;
 
-const scrubEvent = (e: RecEvent): RecEvent => (e.k === 'node' ? e : e.k === 'snap' ? { ...(scrubStrings(e) as typeof e), root: e.root } : (scrubStrings(e) as RecEvent));
+const scrubEvent = (e: RecEvent): RecEvent =>
+  e.k === 'node' ? e : e.k === 'snap' ? { ...(scrubStrings(e) as typeof e), root: e.root } : e.k === 'head' ? { ...(scrubStrings(e) as typeof e), parts: e.parts } : (scrubStrings(e) as RecEvent);
 
 const QUERY_KEEP = new Set(['w2xPath', 'tmIdx', 'tm2lIdx', 'tm3lIdx', 'actionId', 'screenId', 'popupYn', 'realScreenId', 'menuCd', 'ClipID']);
 const ACTION_RE = /["']?actionId["']?\s*[:=]\s*["']?([A-Za-z0-9_]{4,40})/;
@@ -277,6 +278,27 @@ export class RunRecorder {
     if (this.closed && e.k !== 'end') return;
     fs.writeSync(this.fd, `${JSON.stringify(scrubEvent(e))}\n`);
   }
+}
+
+const withoutHashes = (line: string): string => {
+  let e: Record<string, unknown>;
+  try {
+    e = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return line;
+  }
+  if (e.k === 'head') return JSON.stringify({ ...e, parts: null });
+  if (e.k === 'snap') return JSON.stringify({ ...e, root: '' });
+  if (e.k === 'node' && Array.isArray(e.n)) return JSON.stringify((e.n as PooledNode).filter((c, i) => i < 3 || typeof c === 'string'));
+  return line;
+};
+
+/**
+ * 녹화 파일에 남은 개인·사업자 값(privacyFindings). 노드 해시(node.h, 자식 #, snap.root)와 패키지 부분 다이제스트(head.parts)는
+ * 화면 글이 아니라 내용 주소라 지우기가 바꾸지 않으므로 보지 않는다. 16자리 hex 안의 숫자가 휴대폰 번호 모양일 수 있다.
+ */
+export function recordingPrivacyFindings(text: string): string[] {
+  return privacyFindings(text.split('\n').map(withoutHashes).join('\n'));
 }
 
 /** 이미 남긴 녹화를 지금 녹화기의 개인 값 지우기로 다시 쓴다(privacyFindings가 찾는 값을 자리값으로). */

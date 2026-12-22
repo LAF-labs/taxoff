@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { parseRecording, privacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
+import { parseRecording, recordingPrivacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
 import { startCertFixture, type CertFixture } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, PLAYBOOKS_DIR } from './cert-fixture-package.ts';
 import { isFieldAct, startReplay } from './hometax-replay.ts';
@@ -45,7 +45,7 @@ describe('녹화 재생 가짜 홈택스(ADR-099): 가짜 민원증명 실행을
     assert.deepEqual(buttons, ['p1 선택됨', 'p1 조회', 'p0 신청하기', 'p0 신청하기', 'p2 선택됨', 'p2 조회', 'p0 출력', 'p0 예'], '신청 전·후 발급 확인 조회, 신청과 신청 확인 창의 신청하기, 출력, 예를 한 번씩');
     for (const v of [OWNER.name, OWNER.bizNo, '220-81-39938']) assert.ok(!text.includes(v), `녹화에 사장님 값 ${v}가 없다`);
     assert.ok(text.includes(RECORD_PLACEHOLDER.name) && text.includes('123-45-67891'), '그 자리에 자리값');
-    assert.deepEqual(privacyFindings(text), []);
+    assert.deepEqual(recordingPrivacyFindings(text), []);
   });
 
   it('재생: 같은 패키지는 녹화대로 끝까지 간다(어긋남 없음, 녹화의 단추를 모두 누르고 창을 모두 염)', async () => {
