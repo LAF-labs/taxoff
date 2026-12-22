@@ -113,11 +113,9 @@ export interface RunRecorderInput {
   now?: () => number;
 }
 
+type DrainedItem = ({ k: string; at: number; trusted: boolean } & Anchor) | { k: 'snap'; at: number; snap: DomNode; url: string; title: string };
 interface Drained {
-  q: Array<{ k: string; at: number; trusted: boolean } & Anchor>;
-  snap: DomNode | null;
-  url: string;
-  title: string;
+  q: DrainedItem[];
 }
 
 /**
@@ -171,12 +169,16 @@ export class RunRecorder {
     this.write({ k: 'journal', t: this.t(), type });
   }
 
+  /** 이 창에서 지금까지 일어난 일을 다 남긴다. 엔진이 창을 닫기 전에 부른다(닫힌 창은 더 읽을 수 없다). */
+  async flush(page: Page): Promise<void> {
+    if (this.closed || !this.pages.has(page)) return;
+    await this.polling.get(page);
+    await this.poll(page);
+  }
+
   async close(status: string, code: string | null): Promise<void> {
     if (this.closed) return;
-    await Promise.all([...this.pages.keys()].map(async (p) => {
-      await this.polling.get(p);
-      await this.poll(p);
-    }));
+    await Promise.all([...this.pages.keys()].map((p) => this.flush(p)));
     this.closed = true;
     this.write({ k: 'end', t: this.t(), status, code });
     for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
@@ -243,13 +245,16 @@ export class RunRecorder {
     }
     if (!d || d === 'missing') return;
     const p = this.pages.get(page)!;
-    for (const e of d.q) this.write({ k: 'act', t: e.at - this.t0, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
-    if (d.snap) {
-      const root = this.pool.intern(this.scrubNode(d.snap), (h, n) => this.write({ k: 'node', h, n }));
-      if (this.lastRoot.get(p) !== root) {
-        this.lastRoot.set(p, root);
-        this.write({ k: 'snap', t: this.t(), p, url: scrubUrl(d.url), title: this.scrub(d.title), root });
+    for (const e of d.q) {
+      const t = e.at - this.t0;
+      if (!('snap' in e)) {
+        this.write({ k: 'act', t, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
+        continue;
       }
+      const root = this.pool.intern(this.scrubNode(e.snap), (h, n) => this.write({ k: 'node', h, n }));
+      if (this.lastRoot.get(p) === root) continue;
+      this.lastRoot.set(p, root);
+      this.write({ k: 'snap', t, p, url: scrubUrl(e.url), title: this.scrub(e.title), root });
     }
   }
 
