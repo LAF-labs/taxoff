@@ -286,7 +286,7 @@ describe('AgentChat 11턴', () => {
       a,
       '아 부가세 별도로',
       (p) => {
-        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true, state: 'draft' }]);
+        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, won: 1_100_000, vat: null, item: true, state: 'draft' }]);
         return tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: null, vat: 'separate', item: null });
       },
       (p) => {

@@ -55,11 +55,11 @@ const script = (...steps: Array<(body: Item) => Item[]>) => {
 
 class FakePc {
   n = 0;
-  drafts: Array<{ ref: string; cp: string; amount: boolean; vat: 'separate' | 'included' | null; item: boolean; open: boolean }> = [];
+  drafts: Array<{ ref: string; cp: string; amount: boolean; vat: 'separate' | 'included' | null; item: boolean; won?: number | null; open: boolean }> = [];
   calls: DomainCall[] = [];
   amendRef: string | null = null;
   frame(): ScreenFrame {
-    return { cards: this.drafts.filter((d) => d.open).map((d) => ({ ref: d.ref, counterpartyId: d.cp, amount: d.amount, vat: d.vat, item: d.item })) };
+    return { cards: this.drafts.filter((d) => d.open).map((d) => ({ ref: d.ref, counterpartyId: d.cp, amount: d.amount, won: d.won ?? null, vat: d.vat, item: d.item })) };
   }
   exec(c: DomainCall): ToolOutput {
     this.calls.push(c);
@@ -1881,15 +1881,22 @@ describe('PR #296 r3 판정 반영', () => {
   });
 
   it('열린 카드에 "배송비 10만원 더해서 310만원으로"는 310만원이고 품목은 그대로다. 금액을 빼고 넘기거나 틀린 답이면 얼마인지 묻는다', async () => {
-    const edit = async (text: string, args: (b: Item) => Item) => {
-      const pc = Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, vat: null, item: true, open: true }] });
+    const edit = async (text: string, args: (b: Item) => Item, won: number | null = 3_000_000) => {
+      const pc = Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, won, vat: null, item: true, open: true }] });
       script((b) => fc('draft_edit', { draft: 'd1', amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, ...args(b) }));
       const { calls, reply: r } = await say(closing(), pc, text);
+      assert.doesNotMatch(JSON.stringify(responds().map((x) => x.body)), /3,?000,?000/);
       return [calls.map((c) => c.tool === 'draft_edit' && [c.amount && 'value' in c.amount ? c.amount.value : null, c.item]), r.ask];
     };
     const last = (b: Item) => toks(nowLine(b), 'AMT').at(-1)!;
     for (const text of ['배송비 10만원 더해서 310만원으로 해줘', 'A상사 배송비 10만원 넣어서 310만원으로 바꿔줘']) assert.deepEqual(await edit(text, (b) => ({ amount: last(b), item: '배송비' })), [[[3_100_000, null]], null], text);
     for (const text of ['개당 10만원 더해서 310만원으로 해줘', '볼펜은 10만원 빼서 40만원으로 해줘']) assert.deepEqual(await edit(text, (b) => ({ amount: last(b) })), [[], 'amount'], text);
+    for (const text of ['배송비 1만원 깎아서 4만원으로', '의자값 1만원 깎아서 4만원으로', '설치비 5만원 깎아서 10만원으로 해줘', '하나에 1만원 깎아서 4만원으로', '1만원 깎아서 4만원으로', '부가세 1만원 빼서 299만원으로', '배송비 10만원 더해서 320만원으로']) {
+      for (const args of [(b: Item) => ({ amount: last(b) }), (b: Item) => ({ unit_price: last(b), quantity: '1' }), () => ({ item: '의자' })]) assert.deepEqual(await edit(text, args), [[], 'amount'], text);
+    }
+    assert.deepEqual(await edit('배송비 10만원 더해서 310만원으로 해줘', (b) => ({ amount: last(b) }), null), [[], 'amount']);
+    assert.deepEqual(await edit('10만원 깎아서 290만원으로', (b) => ({ amount: last(b) })), [[[2_900_000, null]], null]);
+    assert.deepEqual(await edit('300만원 말고 290만원 넣어줘', (b) => ({ amount: last(b) })), [[[2_900_000, null]], null]);
     assert.deepEqual(await edit('배송비 10만원 넣어줘', () => ({ item: '배송비' })), [[], 'amount']);
     assert.deepEqual(await edit('10만원 깎아줘', () => ({ amount: '{r9.last.total}' })), [[], 'amount']);
     assert.deepEqual(await edit('품목은 배송비로 바꿔줘', () => ({ item: '배송비' })), [[[null, '배송비']], null]);
