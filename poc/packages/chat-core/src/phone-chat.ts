@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { asksForAmount, vatSaid } from './turn-said.ts';
+import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
 import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
@@ -825,7 +825,11 @@ export class PhoneChat {
         if (pcOnly()) return out('not_on_phone');
         const id = cp(a.counterparty);
         if (id && badItem(a.item)) return itemAsk(null);
-        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: vat(a.vat), item: item(a.item) } : unknown(a.counterparty);
+        const about = turn.said.slice(s.asked === null ? -1 : -4).filter((line) => {
+          const ids = saidCounterparties(s.red, line, recs).flat();
+          return !ids.length || (id !== null && ids.includes(id));
+        });
+        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: newCardVatSaid(about, s.asked) ? vat(a.vat) : null, item: item(a.item) } : unknown(a.counterparty);
       },
       draft_edit: () => {
         if (pcOnly()) return out('not_on_phone');
@@ -893,7 +897,7 @@ export class PhoneChat {
     const tok = amountToken(v);
     const line = tok ? turn.said.findLast((x) => x.includes(tok)) : undefined;
     const goods = line === undefined ? null : pricedGoods(line, tok!);
-    return !!goods && !goods.invoices;
+    return !!goods && (goods.count !== null || goods.unclear) && !goods.invoices;
   }
 
   private typedName(s: Session, turn: Turn, v: unknown): string | null {

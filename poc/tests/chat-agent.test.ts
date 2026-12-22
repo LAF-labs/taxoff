@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { draftDate, kstDate, ledgerFigures, parseQuantity, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
+import { draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
@@ -523,7 +523,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     const pc = new FakePc();
     const draft = (vat: string | null) => (body: Item) => fc('invoice_draft', { counterparty: toks(nowLine(body), 'NAME')[0], amount: toks(nowLine(body), 'AMT')[0], vat, item: '디자인' });
     script(draft(null), draft('separate'), () => reply({ text: '카드를 만들었어요.', kind: 'did' }));
-    const { reply: rep } = await say(a, pc, 'A상사 110만원 디자인 세금계산서 끊어줘');
+    const { reply: rep } = await say(a, pc, 'A상사 110만원 디자인 부가세 별도 세금계산서 끊어줘');
     assert.deepEqual(pc.calls.map((c) => c.tool), ['invoice_draft', 'draft_edit']);
     const edit = pc.calls[1] as Extract<DomainCall, { tool: 'draft_edit' }>;
     assert.equal(edit.vat, 'separate');
@@ -535,7 +535,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     const pc = new FakePc();
     const args = (b: Item, vat: string | null) => ({ counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat, item: '디자인' });
     script((b) => [...fc('invoice_draft', args(b, null)), ...fc('invoice_draft', args(b, 'included'))], () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
-    const { reply: rep } = await say(a, pc, 'A상사 110만원 디자인 끊어줘');
+    const { reply: rep } = await say(a, pc, 'A상사 부가세 포함 110만원 디자인 끊어줘');
     assert.deepEqual(pc.calls.map((c) => c.tool), ['invoice_draft']);
     assert.equal((pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).vat, 'included');
     assert.equal(pc.drafts.length, 1);
@@ -1893,6 +1893,17 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(await edit('배송비 10만원 넣어줘', () => ({ item: '배송비' })), [[], 'amount']);
     assert.deepEqual(await edit('10만원 깎아줘', () => ({ amount: '{r9.last.total}' })), [[], 'amount']);
     assert.deepEqual(await edit('품목은 배송비로 바꿔줘', () => ({ item: '배송비' })), [[[null, '배송비']], null]);
+  });
+
+  it('새 카드의 부가세는 사장님이 말했거나 기억에 적어 둔 것만 쓰고, 모델만 넘긴 것은 쓰지 않는다', async () => {
+    const vats = async (text: string) => {
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: 'included', item: '디자인' }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      return (await say(closing(), new FakePc(), text)).calls.map((c) => c.tool === 'invoice_draft' && c.vat);
+    };
+    assert.deepEqual(await vats('A상사 디자인 110만원 끊어줘'), [null]);
+    assert.deepEqual(await vats('A상사 디자인 부가세 포함 110만원 끊어줘'), ['included']);
+    const mine = (t: string) => t === '[NAME_1]';
+    assert.deepEqual(['[NAME_1] 부가세 포함\n[NAME_2] 부가세 별도', '[NAME_2] 부가세 포함', '계산서는 부가세 포함\n[NAME_1] 부가세 별도', '계산서는 부가세 포함', '[NAME_1] 부가세 포함\n[NAME_1] 부가세 별도', '[NAME_1] 배송비 포함'].map((m) => rememberedVat(m, mine)), ['included', null, 'separate', 'included', null, null]);
   });
 
   it('열린 카드의 부가세는 사장님이 부가세를 말했을 때만 바꾼다. 모델이 금액을 빼고 넘기면 말한 새 금액으로 채운다', async () => {

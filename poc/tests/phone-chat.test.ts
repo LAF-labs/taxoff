@@ -245,7 +245,7 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     await t.chat.send('한빛전자 300만원 끊어줘');
     t.setScript((r, n) => (r.replay.length ? say(n, 'did', '바꿨어요.') : call(n, 'draft_edit', { draft: r.text.match(/카드 (d\d+)/)![1], amount: null, vat: 'included', item: null })));
     await t.chat.send('그냥 290만원');
-    assert.deepEqual(await cards(), [[2900000, 'separate']]);
+    assert.deepEqual(await cards(), [[2900000, null]]);
     await t.chat.send('부가세 포함으로 바꿔줘');
     assert.deepEqual(await cards(), [[2900000, 'included']]);
     t.setScript(() => ({ status: 'error', code: 'chat.unavailable', cutOff: true }));

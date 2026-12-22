@@ -416,18 +416,21 @@ export function workedOutAmount(v: unknown, user: string, seen: string): boolean
 const ONES = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉'];
 const TENS = ['열', '스물', '서른', '마흔', '쉰'];
 const COUNT = `\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}|[일이삼사오육칠팔구]?[십백천][일이삼사오육칠팔구십백]{0,5}`;
-const COUNTER = '개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|봉|쌍|송이|그루|컵|잔|접시|가마|근|갑|보루|필|코|팩|캔|묶음|다스|권|부|매|판|줄|단|톤|평|마리|인분|명|시간|회|킬로|미터|kg|ea|box|set|m(?![a-z])|장|건|번';
-const COUNTED = `(?<![\\d.,가-힣A-Za-z])(${COUNT}) ?(${COUNTER})(?!씩|월|째|호)`;
-const PRICED = '^ ?짜리[가-힣]*';
-const COUNT_AFTER = new RegExp(`${PRICED}[ ,]*((?:[^\\s\\d[\\]]+ ){0,3}?)${COUNTED}`, 'iu');
-const COUNT_BEFORE = new RegExp(`${COUNTED}(?:[^\\s\\d[\\]]*[ ,]+)(?:[^\\s\\d[\\]]+[ ,]+){0,2}$`, 'iu');
+const COUNTER = '개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|봉|팩|캔|권|장|건|번';
+const COUNTED = `(?<![\\d.,가-힣A-Za-z])(${COUNT}) ?(${COUNTER})(?!씩|월|째|호|입|들이|당)`;
+const PRICED_AFTER = /^ ?(짜리|씩)[가-힣]*/u;
+const EACH_BEFORE = /(?:(?:개|박스|상자|세트|병|통|포|롤|대|벌|켤레|자루|봉지|봉|팩|캔|권)당|(?<![가-힣])각각?|단가[는가를]?|(?<![가-힣])(?:한|1) ?개(?:에|당)?) ?$/u;
+const COUNT_AFTER = new RegExp(`^[ ,]*((?:[^\\s\\d[\\]]+ ){0,3}?)${COUNTED}`, 'iu');
+const COUNT_BEFORE = new RegExp(`${COUNTED}(?:[을를요]|이요)?[ ,]+(?:(?:전부|모두|다) )?$`, 'iu');
 const INVOICE_COUNT = /계산서[를은]? ?(?!1 ?개|한 ?개)(?:\d+|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?개|따로|각각|나눠/u;
-const NOT_COUNT = /\d+ ?(?:월|일|년|시(?!간)|분기|차|호|층|번|주|%|프로)|\d+[/.-]\d[\d/.-]*|(?!x\d)[A-Za-z]+-?\d+|\d+[A-Za-z]+/gu;
+/** 물건의 크기. 곱하지 않는다 */
+const SIZE = /\d+(?:\.\d+)? ?(?:평|톤|킬로|미터|제곱미터|㎡|kg|m)(?![a-z])/iu;
+const NOT_COUNT = /\d+ ?(?:월|일(?:자로?|로|에)?|년|시(?!간)|분기|차|호|층|번|주|%|프로)|\d+[/.-]\d[\d/.-]*(?! ?(?:개|박스|세트|병|자루))|(?!x\d)[A-Za-z]+-?\d+|\d+[A-Za-z]+/gu;
 
 /** 물건 이름에 든 수("5색", "10인치", "2L", "A4"). 센 수가 아니다 */
 const ITEM_SPEC = /(?<![\d.])\d+(?:\.\d+)? ?(?:색상?|인치|(?:구|호|층|인용|인승|년형|년식|등급|단계)(?![가-힣])|(?:cm|mm|ml|cc|l|g|gb|tb|mb|mah|w|v|hz|inch|oz)(?![A-Za-z]))|(?<![A-Za-z\d])(?!x\d)[A-Za-z]+-?\d+(?!\d)/giu;
 /** 세는 말을 모르는 우리말 수("다섯 뭉치") */
-const WORD_COUNT = /(?<![가-힣])(?:두|세|(?<!^\s*)네|다섯|여섯|일곱|여덟|아홉|열|스무) (?=[가-힣])/u;
+const WORD_COUNT = new RegExp(`(?<![가-힣])(?:(?:두|세|(?<!^\\s*)네|다섯|여섯|일곱|여덟|아홉|열|스무) (?=[가-힣])|(?:한두|두세|두서너|서너|너댓|네댓|네다섯|대여섯|두어|여러|몇|수십) ?(?:${COUNTER}))`, 'u');
 const ANY_COUNT = new RegExp(COUNTED, 'giu');
 const TOTAL_BEFORE = /(?<![가-힣])(?:총액?|총합|합계|도합|합쳐서?|합해서?|(?:다|전부|모두) ?(?:해서|합쳐서?|합해서?))[은는이가]? ?$/u;
 
@@ -439,11 +442,23 @@ export function saidTotal(line: string, token: string): boolean {
   return !invoices && TOTAL_BEFORE.test(line.slice(0, at)) && !/^ ?(?:짜리|씩)/u.test(line.slice(at + token.length));
 }
 
-/** 물건 값과 수. count가 null이면 수를 말했는데 하나로 읽지 못한 것이고, invoices면 물건이 아니라 계산서를 센 말일 수 있다 */
+/** 물건 값과 수. count는 셀 수 있게 말한 수(하나면 null), unclear면 수를 말했는데 곱할지 알 수 없는 것, invoices면 물건이 아니라 계산서를 센 말일 수 있는 것, each면 "개당", "씩"처럼 하나의 값이라고 못박은 것, spare는 함께 말했지만 물건을 센 것이 아닌 수(24평, 2층, 12월)다 */
 export interface PricedGoods {
   count: number | null;
+  unclear: boolean;
   invoices: boolean;
+  each: boolean;
+  spare: string[];
 }
+
+/** 수 뒤에 와도 물건 수의 뜻이 바뀌지 않는 말. 그 밖의 말("방 3개 도배", "12자루 세트", "3개에")이 오면 곱하지 않는다 */
+const ORDER_WORD = /^(?:(?:전자)?(?:세금)?계산서|새로|다시|또|좀|하나|한|[장건번](?:만|으로)?$|그냥|빨리|지금|오늘|어제|날짜|일자|작성일|부가세|vat|별도|포함|공급가|끊|발급|발행|해|하자|할|만들|작성|보내|부탁|줘|주세|바꿔|바꾸|고쳐|변경|수정|고마|감사|지난|저번|이번|[거걸건]|입니다|이에요|예요)/iu;
+const ITEM_NOTE = /(?:품목|비고|메모)[은는이가에]? .*$/u;
+/** 바로 앞에 오면 물건이 아니라 일의 범위를 센 말("도배 방 3개") */
+const PLACE_BEFORE = /(?:방|칸|층|집|곳|실|창문|묶음) $/u;
+const orderOnly = (tail: string): boolean =>
+  tail.replace(ITEM_NOTE, ' ').replace(/(?<!\d)1 ?[장건번]/gu, ' ').replace(NOT_COUNT, ' ').replace(/^(?:으로|로|을|를|만|요|이요|이에요|예요|은|는|값으로|값)(?= |$|[.,!~])/u, ' ')
+    .split(/[\s.,!~]+/u).every((w) => !w || ORDER_WORD.test(w));
 
 function countOf(said: string): number | null {
   const n = Number(said.replace(/,/g, ''));
@@ -455,32 +470,48 @@ function countOf(said: string): number | null {
 }
 
 /**
- * 이 금액 토큰이 "짜리"라고 한 물건 하나의 값이고 물건 수를 함께 말했으면 그 수("5만원짜리 의자 4개", "의자 4개 5만원짜리로" → 4). 수를 말하지 않았거나 하나면 null이다.
+ * 이 금액 토큰이 물건 하나의 값("5만원짜리", "개당 5만원", "5만원씩")이면 함께 말한 물건 수를 읽는다("5만원짜리 의자 4개", "의자 4개 5만원짜리로" → 4). 아니면 null이다.
+ * 개·자루·박스처럼 물건을 세는 말이 붙은 수가 하나뿐일 때만 count를 낸다. 넓이, 무게, 횟수, 사람과 모르는 말은 곱하지 않는다.
  * 장·건·번으로 세거나 계산서를 센 말("5만원짜리 4장", "5만원짜리 계산서 4개")은 invoices다.
  */
 export function pricedGoods(line: string, token: string): PricedGoods | null {
   const at = line.lastIndexOf(token);
-  if (at < 0 || !new RegExp(PRICED, 'u').test(line.slice(at + token.length))) return null;
-  const several = new Set(line.match(/\[NAME_\d+\]/g)).size > 1;
+  if (at < 0) return null;
+  const said = line.split(PICKED)[0]!;
+  const head = said.slice(0, at);
+  const rest = said.slice(at + token.length);
+  const mark = PRICED_AFTER.exec(rest);
+  const lead = EACH_BEFORE.exec(head)?.[0] ?? '';
+  const each = lead !== '' || mark?.[1] === '씩';
+  if (!mark && !each) return null;
+  const several = new Set(said.match(/\[NAME_\d+\]/g)).size > 1;
+  if (several && mark?.[1] !== '짜리') return null;
   const flat = (t: string) => t.replace(/\[(?:NAME|BIZNO)_\d+\][가-힣]*/g, ' ').replace(ITEM_SPEC, ' ').replace(/ +/g, ' ');
-  const before = flat(several ? line.slice(Math.max(0, line.slice(0, at).lastIndexOf('[NAME_')), at) : line.slice(0, at)).replace(/(?<=\S)$/, ' ');
-  const rest = line.slice(at + token.length);
-  const next = several ? rest.indexOf('[NAME_') : -1;
-  const after = flat(next < 0 ? rest : rest.slice(0, next));
-  const own = `${before}${token}${after}`;
+  const from = head.slice(0, head.length - lead.length);
+  const before = `${flat(several ? from.slice(Math.max(0, from.lastIndexOf('[NAME_'))) : from).trimEnd()} `;
+  const tail = rest.slice(mark?.[0].length ?? 0).replace(/^원?(?:으로|로|에|이고|이요|요|이에요|예요)?(?=[ ,.!]|$)/u, '');
+  const next = several ? tail.indexOf('[NAME_') : -1;
+  const after = flat(next < 0 ? tail : tail.slice(0, next));
+  const own = `${before}\n${after}`;
   const hit = COUNT_AFTER.exec(after);
-  const [words, said, counter] = hit ? [hit[1]!, hit[2]!, hit[3]!] : ['', ...(COUNT_BEFORE.exec(before)?.slice(1) ?? [])];
+  const back = hit ? null : COUNT_BEFORE.exec(before);
+  const [n, counter] = hit ? [hit[2]!, hit[3]!] : [back?.[1], back?.[2]];
   const invoices = INVOICE_COUNT.test(own) || (counter !== undefined && /^[장건번]$/u.test(counter));
-  const priced = own.match(/\[AMT_\d+\] ?짜리/g)!.length;
-  if (said === undefined) {
-    const left = own.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
-    return /\d/.test(left) || WORD_COUNT.test(left) ? { count: null, invoices } : null;
+  const numbers = (t: string) => t.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
+  const sized = SIZE.test(own);
+  const told = { count: null, unclear: false, invoices, each, spare: said.replace(/\[[A-Z]+_\d+\]/g, ' ').match(/\d+/g) ?? [] };
+  if (n === undefined) {
+    const left = numbers(own.replace(new RegExp(SIZE.source, 'giu'), ' '));
+    return { ...told, unclear: /\d/.test(left) || WORD_COUNT.test(left) || /\[ADDR_\d+\][가-힣]/u.test(own) };
   }
-  const counts = [...`${before}\n${after}`.matchAll(ANY_COUNT)].filter((m) => !/^[장건번]$/u.test(m[2]!));
-  const other = own.replace(`${said}`, ' ').replace(/\[[A-Z]+_\d+\]/g, ' ').replace(/(?<!\d)1 ?[장건번]/gu, ' ').replace(NOT_COUNT, ' ');
-  if (priced > 1 || counts.length > 1 || /\d/.test(other) || /(?:랑|하고|그리고|및) /u.test(words)) return { count: null, invoices };
-  const count = countOf(said);
-  return count === 1 ? null : { count, invoices };
+  const others = numbers(own.replace(hit ? hit[0].slice(hit[1]!.length) : back![0], ' ').replace(/(?<!\d)1 ?[장건번]/gu, ' '));
+  const words = hit?.[1] ?? before.slice(0, back!.index);
+  const plain =
+    !sized && !/\d/.test(others) && !own.replace(/ /g, '').includes('[AMT_') && !/(?:랑|하고|그리고|및) /u.test(words) && !PLACE_BEFORE.test(words) &&
+    orderOnly(hit ? after.slice(hit[0].length) : after);
+  if (!plain) return { ...told, unclear: true };
+  const count = countOf(n);
+  return { ...told, count: count === 1 ? null : count, unclear: count === null };
 }
 
 const ITEM_COUNT_END = new RegExp(`(?:^|[ ,]+|(?=[(]))[(]?${COUNTED}[)]?$`, 'iu');
