@@ -223,7 +223,7 @@ interface BankServiceOptions {
 
 /** 다른 실행이 돌고 있어 받지 못했으면 이만큼 뒤 한 번 더 받는다 */
 export const BANK_BUSY_RETRY_MS = 10 * 60_000;
-/** 금고 실행으로 받는 원천의 자동 받기는 하루 한 번이다(ADR-095 결정 7). 마지막 자동 받기 뒤 이만큼 지나야 다시 받는다 */
+/** 금고 실행으로 받는 원천의 자동 받기는 하루 한 번이다(ADR-095 결정 7). 마지막으로 원천에 간 뒤(사람이 누른 받기, 실패한 받기도, link_checked_at) 이만큼 지나야 다시 받는다 */
 export const RUN_SOURCE_AUTO_GAP_MS = 20 * 60 * 60_000;
 
 /** 자료를 바꾸지 않는 명령. 나머지는 끝나면 변경 알림을 낸다 */
@@ -619,10 +619,7 @@ export class BankService {
       if (a.linkState === 'auto_error' && p.firstOpen !== true) continue;
       const src = this.sources.get(a.linkProvider)!;
       if (p.locked === true && !src.runsWhileLocked) continue;
-      if (src.needsRun) {
-        const lastAuto = this.db.prepare(`SELECT max(created_at) FROM bank_imports WHERE account_id = ? AND source = 'auto'`).pluck().get(a.id) as string | null;
-        if (lastAuto && this.now().getTime() - Date.parse(lastAuto) < RUN_SOURCE_AUTO_GAP_MS) continue;
-      }
+      if (src.needsRun && a.linkCheckedAt && this.now().getTime() - Date.parse(a.linkCheckedAt) < RUN_SOURCE_AUTO_GAP_MS) continue;
       this.refresh({ profileId: pid, accountId: a.id, unattended: true, firstOpen: p.firstOpen === true });
       started++;
     }
@@ -659,6 +656,7 @@ export class BankService {
       job.finishedAt = this.at();
     };
     let lease: { runId: string; release(): void } | null = null;
+    let visited = false;
     try {
       const a = this.repo.account(accountId);
       const number = a ? this.repo.revealAccount(accountId) : null;
@@ -676,6 +674,7 @@ export class BankService {
           if (pr.jobs !== undefined) job.jobs = pr.jobs;
         }
       };
+      visited = true;
       const got = await src.fetch({ id: a.id, profileId: pid, bank: a.bank, number, last4: a.last4 }, job.range, { onProgress, signal: job.abort.signal, unattended, firstOpen, ...(run ? { run } : {}) });
       if (job.abort.signal.aborted) throw new SourceError('source.cancelled');
       const rows = sourceRowsToInput(src.provider, Array.isArray(got?.rows) ? got.rows : []);
@@ -703,8 +702,9 @@ export class BankService {
     }
     await this.serial(() => {
       const a = this.repo.account(accountId);
-      if (!a || a.linkState === 'file_only' || (job.code !== null && !SOURCE_NEEDS_USER.has(job.code))) return;
-      this.repo.setLink(accountId, job.code ? { state: 'auto_error', provider: src.provider, error: job.code } : { state: 'auto_connected', provider: src.provider }, this.at());
+      if (!a || a.linkState === 'file_only') return;
+      if (job.code === null || SOURCE_NEEDS_USER.has(job.code)) this.repo.setLink(accountId, job.code ? { state: 'auto_error', provider: src.provider, error: job.code } : { state: 'auto_connected', provider: src.provider }, this.at());
+      else if (visited) this.repo.setLink(accountId, { state: a.linkState, provider: a.linkProvider, error: a.linkError }, this.at());
     }).catch(() => {});
     this.opts.log?.('bank.refresh_end', { unattended, provider: src.provider, code: job.code ?? 'ok', rows: job.result?.rows ?? 0, newCount: job.result?.newCount ?? 0 });
   }

@@ -5,8 +5,8 @@ import { AGENT_SHOW_MAX, CHAT_REPLY_MAX_CHARS, calcAnywhere, calcParts, slotAnyw
 /** D04 §3 고정 문구(세무 판단 거절). 데스크톱·폰 화면 문구와 같다. */
 export const CHAT_ADVICE_TEXT = '세무 판단은 하지 않아요. 세무 대리인과 상담해 주세요.';
 
-/** 비밀번호를 보여 달라는 말에 할 수 없다고 답할 때(cannot secret). 비밀번호는 어디에도 보여 주지 않는다. */
-export const CHAT_SECRET_HELP_TEXT = '비밀번호는 보여 드릴 수 없어요. 공동인증서 비밀번호를 잊으셨다면 인증서를 받은 은행이나 기관에서 인증서를 다시 발급받아 주세요.';
+/** 비밀 값(비밀번호, 주민번호)을 보여 달라거나 기억해 달라는 말에 할 수 없다고 답할 때(cannot secret). 어디에도 보여 주지 않는다. */
+export const CHAT_SECRET_HELP_TEXT = '비밀번호나 주민번호 같은 값은 기억하지 않고, 보여 드리지도 않아요.';
 
 const SECRET_LABEL = '(?:^|[^a-z])(?:비밀\\s?번호|비번|패스워드|암호|password|passwd|pw|pin)';
 const SECRET_SAID = new RegExp(`${SECRET_LABEL}\\s*(?:(?:는|은|이|가|을|를|:|=)\\s*["'“”‘’]*[!-~]{4,}|\\s["'“”‘’]*(?=[!-~]*\\d)[!-~]{4,})`, 'i');

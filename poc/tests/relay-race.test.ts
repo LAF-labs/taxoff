@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { FileEventLog } from '@sax/platform';
-import { Relay } from '@sax/vault';
+import { Relay, urlShape } from '@sax/vault';
 import { testPolicy } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -78,7 +78,15 @@ describe('relay 경쟁: expose 중 originLeft', () => {
     assert.deepEqual(attachedTo(), ['RUN'], '거부된 팝업의 attachedToTarget이 엔진에 가지 않는다');
     assert.ok(!conn.sent.some((m) => m.method === 'Target.attachToTarget' && m.params.targetId === 'POP'), '부착 시도 자체가 없다');
     assert.equal(relay.targets.get('POP')!.exposed, false);
-    assert.ok(log.lines.some((l) => l.includes('vault.origin_left')));
+    const left = log.lines.find((l) => l.includes('vault.origin_left'))!;
+    assert.match(left, /"via":"started"/);
+    assert.match(left, /"scheme":"https","host":"evil\.example"/, '기록은 scheme과 host만');
+  });
+
+  it('기록용 주소 모양은 4자리 넘는 숫자를 가린다(지어낸 scheme, host, about: 쪽)', () => {
+    assert.deepEqual(urlShape('x1234567890://a'), { scheme: 'x#' });
+    assert.deepEqual(urlShape('https://a01012345678.example:8443/p?q=1'), { scheme: 'https', host: 'a#.example:#' });
+    assert.deepEqual(urlShape('about:blank12345#x'), { scheme: 'about', page: 'blank#', hash: true });
   });
 
   it('attachEngine()의 Target.attachToTarget·getTargetInfo await 사이에 거부 → 새 세션을 분리하고 알리지 않는다', async () => {

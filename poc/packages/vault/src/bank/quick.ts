@@ -383,6 +383,7 @@ export class BankQuickReader {
     }
     if (!(await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, FILL_SCRIPT, { account, owner, h }))?.ok) return { ok: false, reason: 'site_changed' };
     const pw = await this.o.secret({ runId, targetId, selector: step1.pw, scope, waitMs: this.o.askWaitMs ?? QUICK_ASK_WAIT_MS, storedOnly });
+    if (!pw.ok && !this.o.exposed(targetId)) return { ok: false, reason: 'tab_lost' };
     if (!pw.ok) return { ok: false, reason: pw.reason };
     if (!(await this.evalOrNullWhileNavigating(sid, SUBMIT1_SCRIPT, { h }))?.ok) return this.missing(sid, ['submit1']);
     let alerts: string[] = [];

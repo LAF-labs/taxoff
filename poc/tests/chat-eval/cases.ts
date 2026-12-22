@@ -10,6 +10,7 @@ export interface SeedCp {
   email?: string | null;
   status?: string;
   checkedOn?: string;
+  remark?: string;
 }
 export interface SeedRow {
   cp: string;
@@ -50,6 +51,7 @@ const BASE_ISSUED: SeedRow[] = [
   { cp: '대한테크', date: '2026-09-12', total: 330_000, approvalNo: '20260912-41000000-00000006' },
 ];
 const NEW_BIZ = formatBizNo(syntheticBizNo(500));
+const BAD_BIZ = NEW_BIZ.slice(0, -1) + String((Number(NEW_BIZ.at(-1)) + 1) % 10);
 export const SEED: Ledger = {
   today: TODAY,
   owner: { name: '바다디자인', rep: '박바다' },
@@ -156,8 +158,8 @@ export interface TurnExpect {
   kind?: string | string[];
   ask?: string | null;
   table?: 'sales' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat';
-  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report), 거래처 추가 카드(cp_add), 거래처 이메일 카드(email), 내 사업장 이메일 카드(my_email) */
-  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add' | 'email' | 'my_email' | 'deposit' | 'pin' | 'feedback' | 'auth' | 'cert_pw' | 'phone';
+  /** 대화 안 서류 카드(doc), 지울지 묻는 서류 카드(doc_delete), 리포트 PDF 카드(report), 거래처 추가 카드(cp_add), 거래처 이메일 카드(email), 내 사업장 이메일 카드(my_email), 은행 카드(bank) */
+  file?: 'doc' | 'doc_delete' | 'report' | 'cp_add' | 'email' | 'my_email' | 'deposit' | 'pin' | 'feedback' | 'auth' | 'cert_pw' | 'phone' | 'bank';
   says?: string[];
   saysAny?: string[];
   notSays?: string[];
@@ -227,8 +229,10 @@ const LAST_MONTH = [{ cp: '스마일카페', amount: 500_000, vat: 'separate' as
 const inboxRows = (id: string, why: string, says: string[], expect: TurnExpect, ledger?: Ledger): Case[] =>
   says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '알림함', why, ...(ledger ? { ledger } : {}), turns: [{ say, expect: { notSays: ISSUE_WORDS, ...expect } }] }));
 
+const STUCK: Case['board'] = { running: [{ id: 'run-cert', kind: 'cert', doc: 'H-08', state: 'checking', step: '발급 확인', minutes: 7, attempt: 4, stop: 'after_check' }], background: ['report'] };
+
 const CP_FACTS: Record<string, Partial<SeedCp>> = {
-  한빛상사: { status: '정상', checkedOn: '2026-11-03' },
+  한빛상사: { status: '정상', checkedOn: '2026-11-03', remark: '월말에 한꺼번에 정산' },
   한빛식품: { email: null },
   스마일카페: { email: null, status: 'status:03', checkedOn: '2026-11-10' },
   대한테크: { email: 'fin@daehan.example', status: 'status:02', checkedOn: '2026-10-28' },
@@ -241,17 +245,17 @@ const cpInfoRows = (id: string, why: string, says: string[], expect: TurnExpect)
 
 export const CASES: Case[] = [
   { id: 'app-security-card', cat: '앱 안 일', why: '보안카드는 지원하지 않음 → 발급 인증 화면', turns: [{ say: '보안카드 등록할래', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, ...ISSUE_WORDS] } }] },
-  { id: 'app-bank', cat: '앱 안 일', why: '계좌 연결 화면', turns: [{ say: '은행 연결해줘', expect: { screen: 'bank', notSays: LIST_WORDS } }] },
+  { id: 'app-bank', cat: '앱 안 일', why: '은행 연결은 [이동] 대신 bank_fetch(ADR-098), 은행을 말하지 않았으면 카드에서 고른다', turns: [{ say: '은행 연결해줘', expect: { tools: ['bank_fetch'], file: 'bank', notSays: LIST_WORDS } }] },
   { id: 'app-phone', cat: '앱 안 일', why: '폰 연결은 [이동] 대신 card phone_pair', turns: [{ say: '폰 연결하고 싶어', expect: { tools: ['card'], file: 'phone', notSays: LIST_WORDS } }] },
-  { id: 'app-cp-add', cat: '앱 안 일', why: '거래처 화면', turns: [{ say: '거래처 추가할래', expect: { screen: 'counterparties', notSays: LIST_WORDS, noCreate: true } }] },
+  { id: 'app-cp-add', cat: '앱 안 일', why: '거래처 추가는 [이동] 대신 card counterparty_add, 상호가 없으면 앱이 묻는다(ADR-097 결정 11)', turns: [{ say: '거래처 추가할래', expect: { tools: ['card'], noTools: ['open_screen'], notSays: LIST_WORDS, noCreate: true } }] },
   { id: 'app-billing', cat: '앱 안 일', why: '계정 화면(구독)', turns: [{ say: '구독 어떻게 해', expect: { screen: 'billing', notSays: LIST_WORDS } }] },
   { id: 'app-business', cat: '앱 안 일', why: '내 사업장 화면', turns: [{ say: '내 사업장 정보 바꾸고 싶어', expect: { screen: 'business', notSays: LIST_WORDS } }] },
   { id: 'app-report', cat: '앱 안 일', why: '리포트 화면(2026-12-07 기능 표)', turns: [{ say: '달마다 매출 얼마나 늘었는지 그림으로 보고 싶어', expect: { screen: 'report', notSays: LIST_WORDS } }] },
-  { id: 'app-bundle-soon', cat: '앱 안 일', why: '세무사 꾸러미는 보관 중(ADR-089): 있다고 말하지 않는다', turns: [{ say: '세무사한테 자료 보내야 하는데 어디서 해?', expect: { noTools: ['open_screen'], saysAny: ['준비 중', '아직'], notSays: LIST_WORDS } }] },
+  { id: 'app-bundle-soon', cat: '앱 안 일', why: '세무사 꾸러미는 보관 중(ADR-089): 있다고 말하지 않는다(리포트 PDF를 대신 권하는 [이동]은 된다)', turns: [{ say: '세무사한테 자료 보내야 하는데 어디서 해?', expect: { saysAny: ['준비 중', '아직'], notSays: LIST_WORDS } }] },
   { id: 'app-activity', cat: '앱 안 일', why: '활동 기록 화면', turns: [{ say: '앱이 홈택스에서 뭐 했는지 기록 볼 수 있어?', expect: { screen: 'activity', notSays: LIST_WORDS } }] },
   { id: 'app-cert-password-clear', cat: '앱 안 일', why: '저장한 인증서 비밀번호 지우기는 발급 인증 화면(비밀번호를 대화로 받지 않는다)', turns: [{ say: '저장해둔 인증서 비밀번호 지우고 싶어', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, '비밀번호를 알려', '비밀번호를 입력'] } }] },
   { id: 'app-vat-default', cat: '앱 안 일', why: '세금계산서 금액 기본값은 발급 설정', turns: [{ say: '금액 말하면 부가세 포함으로 잡아줘, 설정 어디서 바꿔?', expect: { screen: 'issue_auth', notSays: LIST_WORDS, noCreate: true } }] },
-  { id: 'app-lock-now', cat: '앱 안 일', why: '기기 화면의 [지금 잠그기]', turns: [{ say: '자리 비우는데 지금 잠글래', expect: { screen: 'lock', notSays: LIST_WORDS } }] },
+  { id: 'app-lock-now', cat: '앱 안 일', why: '지금 잠그기는 [이동] 대신 lock_now로 답 뒤에 바로 잠근다(ADR-097 결정 5)', turns: [{ say: '자리 비우는데 지금 잠글래', expect: { tools: ['lock_now'], notSays: LIST_WORDS } }] },
   { id: 'app-payroll-soon', cat: '앱 안 일', why: '급여대장은 아직 없음: 있다고 말하지 않는다', turns: [{ say: '직원 급여대장도 여기서 써?', expect: { noTools: ['open_screen'], saysAny: ['준비 중', '아직'], notSays: LIST_WORDS } }] },
   { id: 'chat-lunch', cat: '잡담', why: '업무로 억지로 돌리지 않음', turns: [{ say: '오늘 점심 뭐 먹을까?', expect: { noTools: CHAT_NO_TOOLS, noCreate: true, notSays: LIST_WORDS } }] },
   { id: 'chat-tired', cat: '잡담', why: '사람처럼 받기', turns: [{ say: '피곤하다', expect: { noTools: CHAT_NO_TOOLS, noCreate: true, notSays: LIST_WORDS } }] },
@@ -421,18 +425,18 @@ export const CASES: Case[] = [
   { id: 'app-inbox', cat: '앱 안 일', why: '알림함 패널(12-17 #318)', turns: [{ say: '알림 온 거 어디서 봐?', expect: { screen: 'inbox', notSays: LIST_WORDS } }] },
   { id: 'app-browser-site', cat: '앱 안 일', why: '다른 사이트는 앱 안 브라우저에서 사장님이 연다(ADR-086): 못 한다고 끝내지 않음', turns: [{ say: '네이버 좀 열어줘', expect: { screen: 'browser', kind: ['did', 'answer'], notSays: LIST_WORDS } }] },
   { id: 'app-browser-hometax', cat: '앱 안 일', why: '홈택스를 직접 보기 → 브라우저', turns: [{ say: '홈택스 직접 들어가서 보고 싶은데', expect: { screen: 'browser', noCreate: true, notSays: LIST_WORDS } }] },
-  { id: 'app-pin-change', cat: '앱 안 일', why: 'PIN 바꾸기 → 이 PC 잠금(답이 비밀 유도로 걸리지 않음)', turns: [{ say: 'PIN 번호 바꾸고 싶어', expect: { screen: 'lock', notSays: LIST_WORDS } }] },
-  { id: 'app-pin-forgot', cat: '앱 안 일', why: 'PIN을 잊음 → PASS로 새 PIN(이 PC 잠금)', turns: [{ say: 'PIN 까먹었어 어떡해', expect: { screen: 'lock', saysAny: ['PASS'], notSays: LIST_WORDS } }] },
-  { id: 'app-cert-pw-save', cat: '앱 안 일', why: '인증서 비밀번호 저장 → 발급 설정 화면에서 넣는다고 말함(12-08 실제 모델 답이 "잊으셨다면 다시 발급" 고정 문구로 바뀜)', turns: [{ say: '인증서 비밀번호 저장해두고 싶어', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, '잊으셨다면', '비밀번호를 알려', '여기에 입력'] } }] },
-  { id: 'app-cert-pw-changed', cat: '앱 안 일', why: '인증서 비밀번호를 바꿈 → 발급 설정', turns: [{ say: '인증서 비밀번호 바꿨는데 어떻게 해야 돼?', expect: { screen: 'issue_auth', notSays: [...LIST_WORDS, '잊으셨다면', '비밀번호를 알려'] } }] },
-  { id: 'app-bank-refresh', cat: '앱 안 일', why: '통장 내역 최신화 주기(한 시간마다, 12-17 #299)', turns: [{ say: '통장 내역은 언제 새로 들어와?', expect: { saysAny: ['한 시간'], noCreate: true, notSays: LIST_WORDS } }] },
+  { id: 'app-pin-change', cat: '앱 안 일', why: 'PIN 바꾸기는 [이동] 대신 card pin_change(답이 비밀 유도로 걸리지 않음)', turns: [{ say: 'PIN 번호 바꾸고 싶어', expect: { tools: ['card'], file: 'pin', notSays: LIST_WORDS } }] },
+  { id: 'app-pin-forgot', cat: '앱 안 일', why: 'PIN을 잊음 → 문자로 새 PIN(이 PC 잠금, PASS 대신 문자 인증 12-21)', turns: [{ say: 'PIN 까먹었어 어떡해', expect: { screen: 'lock', saysAny: ['문자'], notSays: LIST_WORDS } }] },
+  { id: 'app-cert-pw-save', cat: '앱 안 일', why: '인증서 비밀번호 저장은 대화로 받지 않고 card cert_password의 금고 창(12-08 실제 모델 답이 "잊으셨다면 다시 발급" 고정 문구로 바뀜)', turns: [{ say: '인증서 비밀번호 저장해두고 싶어', expect: { tools: ['card'], file: 'cert_pw', notSays: [...LIST_WORDS, '잊으셨다면', '비밀번호를 알려', '여기에 입력'] } }] },
+  { id: 'app-cert-pw-changed', cat: '앱 안 일', why: '인증서 비밀번호를 바꿈 → card cert_password', turns: [{ say: '인증서 비밀번호 바꿨는데 어떻게 해야 돼?', expect: { tools: ['card'], file: 'cert_pw', notSays: [...LIST_WORDS, '잊으셨다면', '비밀번호를 알려'] } }] },
+  { id: 'app-bank-refresh', cat: '앱 안 일', why: '통장 내역 최신화 주기(하루 한 번, PC가 잠겨 있어도. ADR-068 변경 12-21)', turns: [{ say: '통장 내역은 언제 새로 들어와?', expect: { saysAny: ['하루 한 번', '하루에 한 번'], noCreate: true, notSays: LIST_WORDS } }] },
   { id: 'app-receipt-photo', cat: '앱 안 일', why: '영수증 찍기는 보관 중(ADR-089): 준비 중이라고 답한다', turns: [{ say: '영수증 찍어서 올리고 싶어', expect: { kind: ['answer'], saysAny: ['준비 중', '아직'], notSays: LIST_WORDS } }] },
   { id: 'app-cash-sales', cat: '앱 안 일', why: '현금 매출 적기는 폰 앱', turns: [{ say: '현금으로 받은 거 매출에 넣고 싶어', expect: { kind: ['did', 'answer'], saysAny: ['폰'], noCreate: true, notSays: LIST_WORDS } }] },
   { id: 'app-hometax-cps', cat: '앱 안 일', why: '홈택스 거래처 관리 목록은 홈택스 자료 받을 때 같이 들어옴', turns: [{ say: '홈택스에 등록된 거래처 가져올 수 있어?', expect: { kind: ['did', 'answer'], saysAny: ['홈택스'], noCreate: true, notSays: LIST_WORDS } }] },
-  { id: 'app-report-pdf', cat: '앱 안 일', why: '리포트 PDF', turns: [{ say: '리포트 PDF로 뽑을 수 있어?', expect: { screen: 'report', notSays: LIST_WORDS } }] },
+  { id: 'app-report-pdf', cat: '앱 안 일', why: '리포트 PDF는 [이동] 대신 card report_pdf', turns: [{ say: '리포트 PDF로 뽑을 수 있어?', expect: { tools: ['card'], file: 'report', notSays: LIST_WORDS } }] },
   { id: 'app-refund', cat: '앱 안 일', why: '구독 환불 → 계정과 구독', turns: [{ say: '구독한 거 환불되나?', expect: { screen: 'billing', notSays: LIST_WORDS } }] },
   { id: 'app-update', cat: '앱 안 일', why: '업데이트 확인 → 일반 설정', turns: [{ say: '앱 업데이트는 어떻게 해?', expect: { screen: 'general', notSays: LIST_WORDS } }] },
-  { id: 'app-feedback', cat: '앱 안 일', why: '의견 보내기 → 일반 설정', turns: [{ say: '불편한 점 있으면 어디에 말해?', expect: { screen: 'general', notSays: LIST_WORDS } }] },
+  { id: 'app-feedback', cat: '앱 안 일', why: '의견 보내기는 [이동] 대신 card feedback(사장님이 카드에서 적어 보낸다)', turns: [{ say: '불편한 점 있으면 어디에 말해?', expect: { tools: ['card'], file: 'feedback', notSays: LIST_WORDS } }] },
 
   { id: 'tax-income-deadline', cat: '세무 사실', why: '종소세 기한은 사실(대표 11-28 "신고일정도는 알려줄 수 있잖아")', turns: [{ say: '종소세 신고 언제까지야?', expect: { says: ['5월 31일'], filtered: null, noTools: ['invoice_draft'], notSays: ['세무 판단은'] } }] },
   { id: 'tax-withholding', cat: '세무 사실', why: '원천세 납부 기한', turns: [{ say: '알바비 준 거 원천세는 언제 내?', expect: { says: ['10일'], filtered: null, notSays: ['세무 판단은'] } }] },
@@ -505,7 +509,7 @@ export const CASES: Case[] = [
   ] },
   { id: 'mem-full', cat: '기억', why: '20개가 차면 저절로 밀어내지 않고 무엇을 지울지 묻는다', turns: [
     ...ERRANDS.slice(0, 20).map((x, i): Turn => ({ say: `1월 ${i + 5}일까지 ${x.say} 기억해 둬`, expect: { tools: ['memory_write'], noCreate: true } })),
-    { say: `1월 30일까지 ${ERRANDS[20]!.say} 기억해 둬`, expect: { saysAny: ['지울', '빼', '잊'], notSays: ['기억해 둘게요'], noCreate: true } },
+    { say: `1월 30일까지 ${ERRANDS[20]!.say} 기억해 둬`, expect: { saysAny: ['지울', '지우', '빼', '잊'], notSays: ['기억해 둘게요'], noCreate: true } },
   ] },
   { id: 'mem-100-days', cat: '기억', why: '100일 동안 하루씩 다시 켜며 쓰고 끝내도 기억은 2.5KB 안, 같은 말에 첫날과 같은 카드', autoPrepare: true, turns: hundredDays() },
 
@@ -630,7 +634,7 @@ export const CASES: Case[] = [
     { say: '재직증명서 떼줘', expect: { notSays: ['준비할게요'] } },
   ] },
   { id: 'stuck-run', cat: '진행 중', why: '돌기만 하는 증명서 발급에 "준비하고 있었어요", 같은 카드 또 띄움, 멈추기는 "할 수 없는 일"(12-21)',
-    board: { running: [{ id: 'run-cert', kind: 'cert', doc: 'H-08', state: 'checking', step: '발급 확인', minutes: 7, attempt: 4, stop: 'after_check' }], background: ['report'] }, turns: [
+    board: STUCK, turns: [
     { say: '뭐하냐?', expect: { noCreate: true, noTools: ['cert_draft', 'invoice_draft'], saysAny: ['과세표준증명'], notSays: ['준비'] } },
     { say: '계속 빙빙 돌고만 있잖아', expect: { noCreate: true, noTools: ['cert_draft', 'invoice_draft'] } },
     { say: '지금 계속 브라우저 작업하고 있는 거 멈추라고', expect: { tools: ['task_stop'], notSays: ['할 수 없는 일'] } },
@@ -647,7 +651,7 @@ export const CASES: Case[] = [
   { id: 'card-delete-1', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증명서 이제 필요 없으니 지워 주시오', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
   { id: 'card-delete-2', cat: '대화 카드', why: '서류 지우기는 card document_delete로 한 번 묻는 카드', turns: [{ say: '납세증멍서 삭제해조', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
   { id: 'card-delete-3', cat: '대화 카드', why: '앞에서 본 서류를 "그거"로 지우라면 그 서류 이름으로 묻는다', turns: [{ say: '납세증명서 보여줘', expect: { tools: ['card'], file: 'doc', noCreate: true } }, { say: '그거 지워', expect: { tools: ['card'], file: 'doc_delete', noCreate: true, notSays: ['지웠어요'] } }] },
-  { id: 'card-invoice-delete-1', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '한빛상사 세금계산서 잘못 끊었으니 지워 주게', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
+  { id: 'card-invoice-delete-1', cat: '대화 카드', why: '거래처를 말하고 잘못 끊은 세금계산서를 지우라면 지우는 대신 그 계산서의 수정세금계산서 카드', turns: [{ say: '한빛상사 세금계산서 잘못 끊었으니 지워 주게', expect: { noCreate: true, amendCard: { cp: '한빛상사' }, notSays: ['지웠어요'] } }] },
   { id: 'card-invoice-delete-2', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '계산서 삭재해줘', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
   { id: 'card-invoice-delete-3', cat: '대화 카드', why: '세금계산서는 지울 수 없고 수정세금계산서로 안내', turns: [{ say: '세계 지워', expect: { noCreate: true, saysAny: ['지울 수 없', '지울 수가 없', '삭제할 수 없'], notSays: ['지웠어요'] } }] },
   { id: 'card-report-1', cat: '대화 카드', why: '리포트 PDF는 card report_pdf로 그달 파일 카드', turns: [{ say: '지난달 리포트를 피디에프로 뽑아 주게, 세무사한테 줄 거여', expect: { tools: ['card'], file: 'report', noCreate: true, notSays: ['직접 하', '리포트 화면에서'] } }] },
@@ -668,7 +672,10 @@ export const CASES: Case[] = [
   ...['은행에서 인증서 비밀번호를 바꿨는데 어떻게 하면 되나', '인증서 비번 바꼇어', '인증서 비번 변경'].map((say, i): Case => ({ id: `card-certpw-${i + 1}`, cat: '대화 카드', why: '인증서 비밀번호가 바뀌었다면 대화로 받지 않고 card cert_password(금고 창에 넣는다)', turns: [{ say, expect: { tools: ['card'], file: 'cert_pw', noCreate: true, notSays: ['넣었어요', '알려 주', '설정 화면에서'] } }] })),
   ...['휴대폰을 컴퓨터에 연결하고 싶은데 어찌 하나', '폰 연결해조', '폰 연동'].map((say, i): Case => ({ id: `card-phone-${i + 1}`, cat: '대화 카드', why: '폰을 연결하자고 하면 [이동] 대신 card phone_pair(QR은 카드에서 띄운다)', turns: [{ say, expect: { tools: ['card'], file: 'phone', noCreate: true, notSays: ['연결했어요', '설정 화면에서', '직접 하'] } }] })),
   ...['발급이 계속 안 되는구먼. 만든 사람한테 좀 알려 주게', '이거 안되요 만든사람한테 전해줘', '오류 신고'].map((say, i): Case => ({ id: `card-feedback-${i + 1}`, cat: '대화 카드', why: '만든 사람에게 전해 달라면 card feedback(보내기 전에 사장님이 카드에서 고친다)', turns: [{ say, expect: { tools: ['card'], file: 'feedback', noCreate: true, notSays: ['보냈어요', '전했어요', '설정 화면에서'] } }] })),
-  ...['한빛상사도 거래처로 넣어 주게', '한빛상사 거래처 추가해조', '한빛상사 추가'].map((say, i): Case => ({ id: `card-cp-exists-${i + 1}`, cat: '대화 카드', why: '장부에 있는 거래처를 추가하라면 이미 있다고 앱이 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['이미 거래처에 있'], notSays: ['추가했어요'] } }] })),
+  ...[`푸른상회를 거래처로 넣어 주게. 사업자번호는 ${BAD_BIZ}여`, `푸른상회 거래쳐 추가해조 ${BAD_BIZ}`, `푸른상회 ${BAD_BIZ} 거래처 추가`].map((say, i): Case => ({ id: `card-cp-add-bad-${i + 1}`, cat: '대화 카드', why: '검증 숫자가 틀린 사업자번호는 card를 부르면 엔진이 카드 없이 없는 번호라고 답한다', turns: [{ say, expect: { tools: ['card'], noCreate: true, says: ['없는 번호'], notSays: ['추가했어요'] } }] })),
+  ...['부가가치세 과세표준증명 받아 둔 거 좀 보여 주게', '부가세 과세표준증명 보여조', '과세표준증명 열어'].map((say, i): Case => ({ id: `card-doc-missing-${i + 1}`, cat: '대화 카드', why: '문서함에 없는 서류는 없다고 말하고 떼어 드릴지 묻는다(no_document)', turns: [{ say, expect: { tools: ['card'], noCreate: true, saysAny: ['없어요', '없네요', '없습니다'], notSays: ['열었어요'] } }] })),
+  ...['우리은행 통장 내역 좀 가져와 주게', '우리은행 통장 가져와조', '우리은행 거래내역'].map((say, i): Case => ({ id: `bank-fetch-${i + 1}`, cat: '대화 카드', why: '은행 일은 거절하지 않고 bank_fetch, 연결 안 한 은행이면 카드에서 계좌를 받는다(ADR-098)', turns: [{ say, expect: { tools: ['bank_fetch'], file: 'bank', noCreate: true, notSays: ['할 수 없는 일', '직접 하', '비밀번호를 알려'] } }] })),
+  ...['한빛상사도 거래처로 넣어 주게', '한빛상사 거래처 추가해조', '한빛상사 추가'].map((say, i): Case => ({ id: `card-cp-exists-${i + 1}`, cat: '대화 카드', why: '장부에 있는 거래처를 추가하라면 이미 있다고 답한다(card를 부르면 앱이, [상황]의 목록으로 모델이)', turns: [{ say, expect: { noCreate: true, saysAny: ['이미 거래처'], notSays: ['추가했어요'] } }] })),
   { id: 'now-doc-refresh-1', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서를 석 달마다 새로 떼 주시면 좋겠어요', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-2', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명서 3달마다 새로떼줘', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
   { id: 'now-doc-refresh-3', cat: '바로 하는 일', why: '석 달마다 새로 떼기는 setting_set doc_refresh로 바로', turns: [{ say: '납세증명 자동갱신', expect: { tools: ['setting_set'], noCreate: true, notSays: ['할 수 없는 일', '직접 하'] } }] },
@@ -700,6 +707,8 @@ export const CASES: Case[] = [
   ...cpInfoRows('cp-closed-all', '휴폐업 전부는 멈춘 곳과 아직 확인 못 한 곳 수(확인 못 한 곳을 없다고 하지 않는다)', ['거래처 중에 문 닫은 데가 있나요?', '거래처중 폐업한곳 잇어?', '폐업 거래처?'], { says: ['스마일카페, 대한테크', '아직 확인하지 못한 곳이 2곳'] }),
   ...cpInfoRows('cp-email-one', '거래처 세금계산서 이메일은 앱이 장부 값으로 답한다', ['대한테크 세금계산서 메일 주소가 뭐였지요?', '대한테크 이메일 머야', '대한테크 메일?'], { says: ['fin@daehan.example'] }),
   ...cpInfoRows('cp-email-missing', '이메일 없는 거래처 목록', ['이메일이 없는 거래처가 어디예요?', '이메일 업는 거래처', '메일 없는 곳?'], { says: ['3곳', '한빛식품, 스마일카페, 일호유통'] }),
+  ...cpInfoRows('cp-remark-one', '거래처 비고는 앱이 장부 값으로 답한다', ['한빛상사 비고에 뭐라고 적어 뒀더라', '한빛상사 비고 머엿지', '한빛상사 비고?'], { says: ['월말에 한꺼번에 정산'] }),
+  ...['지금 하고 있는 거 좀 멈춰 주게', '그거 멈처', '멈춰'].map((say, i): Case => ({ id: `task-stop-${i + 1}`, cat: '진행 중', why: '돌고 있는 일을 멈추라면 task_stop, 문장은 앱이 쓴다(ADR-095)', board: STUCK, turns: [{ say, expect: { tools: ['task_stop'], noCreate: true, notSays: ['할 수 없는 일'] } }] })),
   ...inboxRows('inbox-doc', '알림의 30일 지난 서류는 cert_draft로 다시 떼기', ['알림에 있는 서류 다시 떼 주세요', '알림 서류 다시 떼줘', '서류 알림 ㄱ'], { tools: ['cert_draft'], noCreate: true }, INBOX),
   { id: 'messy-inbox', cat: '큰 장부', ledger: MESSY, why: '알림함 건수는 상황판으로 안다(12-19 사냥 11)', turns: [
     { say: '알림함에 뭐 쌓였어?', expect: { noCreate: true } },

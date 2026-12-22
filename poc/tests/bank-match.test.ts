@@ -860,3 +860,112 @@ describe('거래내역 원천: 파일 | 자동 연결(가짜 원천)', () => {
     await code(call('bank.refresh', { accountId: acct }), 'source.not_linked');
   });
 });
+
+describe('은행 누리집 하루 한 번 받기(ADR-095 결정 7·10): 은행에 간 받기는 사람이 눌렀든 실패했든 센다', () => {
+  let dir: string;
+  let db: Db;
+  let pid: string;
+  let svc: BankService;
+  let acct: string;
+  let now = new Date('2026-12-22T02:18:00Z');
+  const key = new Uint8Array(randomBytes(32));
+  const cipher = new ColumnCipher(new Uint8Array(randomBytes(32)));
+  const hmac = new Uint8Array(randomBytes(32));
+  const visits: Array<{ unattended: boolean }> = [];
+  const fake = { fail: null as string | null, lease: true };
+  const source: TxnSource = {
+    kind: 'auto',
+    provider: 'bankweb',
+    needsRun: true,
+    runsWhileLocked: true,
+    async fetch(_account, range, { unattended }) {
+      visits.push({ unattended: unattended === true });
+      if (fake.fail) throw new SourceError(fake.fail);
+      return { rows: [], range };
+    },
+  };
+  const open = () => {
+    const s = new BankService(db, cipher, hmac, { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now, runLease: async () => (fake.lease ? { runId: 'bank-run', release() {} } : null) });
+    s.registerSource(source);
+    return s;
+  };
+  const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+  const settle = async (): Promise<RefreshJob> => {
+    for (let i = 0; i < 200; i++) {
+      const j = await call<RefreshJob | null>('db.query.bank.refreshStatus', { accountId: acct });
+      const a = (await call<Array<{ id: string; linkCheckedAt: string | null }>>('db.query.bank.accounts')).find((x) => x.id === acct)!;
+      if (j && (j.state === 'done' || j.state === 'failed') && a.linkCheckedAt === now.toISOString()) return j;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error('refresh did not settle');
+  };
+  const later = (ms: number) => (now = new Date(now.getTime() + ms));
+  const daily = () => call<{ started: number }>('bank.autoRefresh', { firstOpen: false, locked: false });
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-bank-daily-'));
+    db = openDatabase(path.join(dir, 'db.sqlite'), key);
+    pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(60), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    svc = open();
+    await call('bank.consent', { version: '09-v1' });
+    acct = (await call<{ id: string }>('bank.addAccount', { bank: '우리', number: '1002-000-333444' })).id;
+  });
+  after(() => {
+    svc.dispose();
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('맥 12-22 순서: [넣기]로 연결 → 사람이 연 받기가 은행에 갔다가 실패 → 20초 뒤 하루 한 번 받기는 은행에 다시 가지 않는다. 20시간 뒤에 간다', async () => {
+    await call('bank.setLink', { accountId: acct, state: 'auto_connected', provider: 'bankweb' });
+    fake.fail = 'source.unavailable';
+    later(7_000);
+    await call('bank.refresh', { accountId: acct });
+    assert.equal((await settle()).code, 'source.unavailable');
+    assert.deepEqual(visits, [{ unattended: false }]);
+    later(20_000);
+    assert.deepEqual(await daily(), { started: 0 });
+    later(19 * 60 * 60_000);
+    assert.deepEqual(await daily(), { started: 0 });
+    assert.equal(visits.length, 1);
+    later(60 * 60_000);
+    fake.fail = null;
+    assert.deepEqual(await daily(), { started: 1 });
+    assert.equal((await settle()).state, 'done');
+    assert.deepEqual(visits.at(-1), { unattended: true });
+  });
+
+  it('실행을 못 열어(source.bank_busy) 은행에 가지 않은 받기는 세지 않는다', async () => {
+    later(21 * 60 * 60_000);
+    fake.lease = false;
+    await call('bank.refresh', { accountId: acct });
+    const visited = visits.length;
+    for (let i = 0; i < 200 && (await call<RefreshJob>('db.query.bank.refreshStatus', { accountId: acct })).state !== 'failed'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await call<RefreshJob>('db.query.bank.refreshStatus', { accountId: acct })).code, 'source.bank_busy');
+    fake.lease = true;
+    later(60_000);
+    assert.deepEqual(await daily(), { started: 1 });
+    await settle();
+    assert.equal(visits.length, visited + 1);
+  });
+
+  it('계좌 비밀번호가 틀리면 자동 받기는 다시 가지 않는다. 앱을 다시 켜도, 며칠이 지나도', async () => {
+    later(21 * 60 * 60_000);
+    fake.fail = 'source.pw_wrong';
+    await call('bank.refresh', { accountId: acct });
+    assert.equal((await settle()).code, 'source.pw_wrong');
+    const visited = visits.length;
+    later(21 * 60 * 60_000);
+    assert.deepEqual(await daily(), { started: 0 });
+    svc.dispose();
+    db.close();
+    db = openDatabase(path.join(dir, 'db.sqlite'), key);
+    svc = open();
+    for (let d = 0; d < 3; d++) {
+      later(24 * 60 * 60_000);
+      assert.deepEqual(await daily(), { started: 0 });
+      assert.deepEqual(await call('bank.autoRefresh', { firstOpen: false, locked: true }), { started: 0 });
+    }
+    assert.equal(visits.length, visited);
+  });
+});
