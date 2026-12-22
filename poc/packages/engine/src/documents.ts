@@ -207,12 +207,20 @@ export class DocumentService {
     return run;
   }
 
-  private async importArtifactNow(bytes: unknown, o: { runId: string; docType: string }): Promise<DocumentView> {
+  /** 실행 중에 받았지만 부탁한 것이 아닌 증명서: 그 실행의 서류로 세지 않고, 종이에 적힌 연도 같은 말(about)을, 못 읽었으면 직접 신청한 것임을 이름에 붙여 '서류'로 둔다. */
+  importOtherCert(bytes: unknown, o: { docType: string; about: string }): Promise<DocumentView> {
+    const run = this.chain.then(() => this.importArtifactNow(bytes, { ...o, runId: null }));
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  private async importArtifactNow(bytes: unknown, o: { runId: string; docType: string } | { runId: null; docType: string; about: string }): Promise<DocumentView> {
     if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_PDF) throw new ValidationError('input_size');
     if (Buffer.from(bytes.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new ValidationError('not_pdf');
     if (!RUN_ARTIFACT_DOC_TYPES.has(o.docType)) throw new ValidationError('invalid_doc_type');
-    if (typeof o.runId !== 'string' || !o.runId || o.runId.length > 100) throw new ValidationError('bad_run');
+    if (o.runId !== null && (typeof o.runId !== 'string' || !o.runId || o.runId.length > 100)) throw new ValidationError('bad_run');
     const docType = o.docType as StoredDocType;
+    const kept: { docType: StoredDocType; displayName: string } = o.runId === null ? { docType: 'other', displayName: `${DISPLAY[docType]} ${o.about || '(직접 신청)'}`.slice(0, DOC_NAME_MAX) } : { docType, displayName: DISPLAY[docType] };
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const today = kstToday(this.now());
     const existing = this.repo.bySha256(sha256, BOX_DOC_TYPES);
@@ -231,10 +239,10 @@ export class DocumentService {
       subjectMismatch: false,
       confirmedAt: today,
     };
-    const file = await this.writeFile(bytes, docType, today);
+    const file = await this.writeFile(bytes, kept.docType, today);
     try {
       const row = this.repo.insert({
-        id: randomUUID(), profileId: business.id, docType, displayName: DISPLAY[docType], issuedAt: today, expiresAt: null, issuer,
+        id: randomUUID(), profileId: business.id, ...kept, issuedAt: today, expiresAt: null, issuer,
         path: file, bytes: bytes.length, sha256, meta: stored as unknown as Record<string, unknown>, runId: o.runId,
       });
       return this.view(row);

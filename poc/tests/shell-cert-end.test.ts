@@ -254,6 +254,24 @@ describe('증명서 실행의 끝(ADR-104)', () => {
     assert.equal(t.run().status, 'waiting');
   });
 
+  it('찾아 받은 것이 부탁한 증명서가 아니면 문서함 목록만 새로 그리고, 준비 중으로 돌아가 새 승인 카드를 띄운다', async () => {
+    const t = await started();
+    let reloads = 0;
+    t.runs.on('docs', () => reloads++);
+    t.phase('form');
+    t.phase('verify');
+    t.phase('verify', 'done');
+    t.phase('mail');
+    assert.equal(card(t.run()).text[1], '받는 중');
+    t.host.emit('run', { runId: t.id, type: 'kept' });
+    t.phase('mail', 'done');
+    t.phase('form');
+    assert.deepEqual([reloads, t.docs, t.run().status, t.run().stopsNow, t.run().fetching, t.run().steps[6]!.state], [1, [], 'preparing', undefined, undefined, 'todo']);
+    assert.ok(!card(t.run()).text.includes('받는 중'));
+    t.host.emit('gate', { runId: t.id, reqId: 'q', gateStepId: 's20', docType: 'cert', fields: [], exp: Date.now() + 60_000 });
+    assert.equal(t.run().status, 'waiting');
+  });
+
   it('엔진이 확인 중에 꺼지면 받지 못함으로 끝난다', async () => {
     const t = await started();
     t.issuing();

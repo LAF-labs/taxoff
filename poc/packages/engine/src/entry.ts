@@ -11,6 +11,7 @@ import { BundleCatalog } from '@sax/model';
 import { BizVerifier } from './bizverify.ts';
 import { portGatewayAuth } from './gateway-auth.ts';
 import { portIssueLock } from './issue-lock.ts';
+import { portPdfText } from './pdf-text.ts';
 import { connectRunBrowser, RunBrowserSlot } from './browser.ts';
 import { COMMANDS, DataService, READ_QUERIES, resetRetiredAuth } from './data-service.ts';
 import { sealVaultFiles } from './documents.ts';
@@ -176,6 +177,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   if (old.sealed || old.failed.length) log.event('engine.files_sealed', { sealed: old.sealed, failed: old.failed.length, ...(old.failed[0] ? { error: old.failed[0].code } : {}) });
   const auth = authPort ? wrapPort(authPort, 'electron') : null;
   const issueLock = auth ? portIssueLock(auth) : null;
+  const pdfText = auth ? portPdfText(auth) : null;
   const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: catalog.allowEntries() }, ...(msg.devGateway ? { testOrigins: { gateway: msg.devGateway } } : {}) } : {});
   if (egress.envTampered.length) log.event('egress.env_tampered', { keys: egress.envTampered.join(',') });
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
@@ -235,6 +237,8 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       staging: paths.staging,
       documents: data.documents,
       artifact: (bytes, o) => data!.documents.importRunArtifact(bytes, o),
+      ...(pdfText ? { text: pdfText } : {}),
+      other: (bytes, o) => data!.documents.importOtherCert(bytes, o),
     });
     const secret = { vault, targetId: () => slot.current?.targetId ?? '' };
     const packagePortals = ir ? [GOV24_PORTAL] : [];
@@ -264,6 +268,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       } : {}),
       page: async () => (await slot.open()).page, openPage: () => slot.current?.page ?? null, log, postGate: (m) => gate.postMessage(m),
       ...(issueLock ? { issueLock } : {}),
+      certPaper: pdf,
       permit: (id) => runPermit(registry?.status() ?? null, GOV24_CERT_IDS.includes(id) ? 'gov24' : 'hometax', id, portal.kind === 'hometax' ? (registry?.policy() ?? { freshness: 'none', policy: null }) : undefined),
       closeBrowser: () => slot.close(),
       currentPage: () => slot.current?.page ?? null,

@@ -7,7 +7,8 @@ import type { SimpleAuthIdentity } from '@sax/platform';
 import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
 import { isFixtureGrant, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
 import { systemClock, type ActResult, type Clock } from '../core/page.ts';
-import { PDF_ARTIFACT, type PdfPort } from '../core/savepdf.ts';
+import { OTHER_DOCUMENT, PDF_ARTIFACT, type PdfPort, type SavePdfDeps } from '../core/savepdf.ts';
+import type { CertPaperPort, FiledBy, PaperReading } from './cert-paper.ts';
 import { bulkHandlers, type BulkPort } from '../core/bulk-steps.ts';
 import { reportHandlers, type ReportPort, type ReportSink } from '../core/report-steps.ts';
 import { compileRe2 } from '../core/re2.ts';
@@ -30,7 +31,7 @@ import type { RunStateName, VerifyResult } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, pause, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorOptions, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, pause, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorChoice, type PriorOptions, type PriorRow, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -106,7 +107,9 @@ export interface IrRunInput {
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
   /** 신청 목록에서 앞서 낸 같은 신청을 고른다(prior 스텝). 없으면 늘 새로 신청한다. */
-  prior?: PriorOptions['choose'];
+  prior?: (r: Parameters<PriorOptions['choose']>[0]) => Exclude<PriorChoice, PriorRow> | (PriorRow & { filed: FiledBy });
+  /** 이 앱이 눌러 냈는지 분명하지 않은 신청의 원본을 읽는다(prior 스텝이 있는 증명서). 부탁한 것과 다르면 keep으로 따로 보관한다. */
+  paper?: { read(f: { fileId: string; docType: string }): Promise<PaperReading>; keep: CertPaperPort['keep'] };
   inputs: Record<string, unknown>;
   /** report_sync가 읽은 구간을 넘길 곳(ADR-068 결정 6). 없으면 report_sync 스텝이 없는 실행이다. */
   reportSink?: ReportSink;
@@ -174,6 +177,9 @@ export interface IrRunResult {
   stoppedAt?: StoppedAt;
   /** save_pdf가 문서함에 넣은 문서 */
   documentId?: string;
+  /** 이 앱이 신청하지 않았고, 부탁한 증명서를 아직 못 찾았다. 신청 목록부터 다시 본다. ref는 원본이 부탁한 것과 달랐던 접수번호. */
+  again?: { ref: string | null };
+  filed?: FiledBy;
 }
 
 export interface StoppedAt {
@@ -600,6 +606,7 @@ export class IrRun {
       verifyRef: (v) => book.ref(v) ?? null,
       baseline: (v) => book.baseline(v),
       portalNow: () => portalClock.now(),
+      filedBy: () => filed,
       journal: i.journal,
     });
     const sv = i.ir.secret;
@@ -636,7 +643,12 @@ export class IrRun {
     const handlers: Handlers = {
       ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
       prior: priorHandler(verifyDeps, ir, {
-        choose: (r) => i.prior?.(r) ?? null, signal: this.stopAbort.signal,
+        choose: (r) => {
+          const x = i.prior?.(r) ?? null;
+          if (x && 'filed' in x) filed = x.filed;
+          return x;
+        },
+        signal: this.stopAbort.signal,
         onRead: (r) => {
           i.journal('prior.read', r);
           if (r.result === 'processing') enter('verify');
@@ -670,12 +682,30 @@ export class IrRun {
     const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
     const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
     let unknownRow = false;
+    let filed: FiledBy = 'app';
+    let otherPaper = false;
+    const handOver = (): boolean => {
+      filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
+      return commit.handedOver(sole!);
+    };
+    const pdfCheck = async (f: { stepId: string; fileId: string; docType: string }): ReturnType<NonNullable<SavePdfDeps['check']>> => {
+      if (filed === 'app') return { ok: true };
+      const p = await this.orStop(i.paper!.read(f), { verdict: 'unknown', about: '' } as PaperReading);
+      i.journal('cert.paper', { stepId: f.stepId, filed, verdict: p.verdict });
+      if (p.verdict === 'same' || (p.verdict === 'unknown' && filed === 'unsure')) return { ok: true };
+      if (!(await i.paper!.keep(f.fileId, { docType: f.docType, about: p.about }).catch(() => false))) {
+        i.journal('save_pdf.failed', { stepId: f.stepId, stage: 'keep', reason: 'not_kept' });
+        return { ok: false, code: 'save_pdf.failed' };
+      }
+      otherPaper = true;
+      return { ok: false, code: OTHER_DOCUMENT };
+    };
     const claimListed = (): ActResult => {
       const added = book.listedSince(soleVerify!.id);
       if (!added.length) return { ok: true };
       unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
       book.setBaseline(soleVerify!.id, book.firstListed(soleVerify!.id)!);
-      return { ok: false, code: commit.handedOver(sole!) ? LISTED_SINCE : 'verify.baseline_missing' };
+      return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
     };
     const readList = async (signal: AbortSignal): Promise<ActResult> => {
       const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
@@ -826,6 +856,7 @@ export class IrRun {
       ...(sole && soleVerify ? { inDoubtStep: () => sole, verify: () => issuedByHand(soleVerify) } : {}),
       commit,
       ...(i.ir.pdf ? { pdf: i.ir.pdf } : {}),
+      ...(i.paper ? { pdfCheck } : {}),
       ...(kind === 'invoice' ? {} : { pdfStop: this.stopAbort.signal }),
       verifyBook: book,
       journal: (type, payload) => {
@@ -844,11 +875,15 @@ export class IrRun {
     const arm = commit.arm.bind(commit);
     commit.arm = (a) => {
       const r = arm(a);
-      if (r.ok) this.armed = true;
+      if (r.ok) {
+        this.armed = true;
+        filed = 'app';
+      }
       return r;
     };
 
     let out: RunOutcome;
+    let again: IrRunResult['again'];
     page.once('close', this.pageGone);
     try {
       if (page.isClosed()) this.pageGone();
@@ -862,7 +897,7 @@ export class IrRun {
         if (sole && soleVerify && approved && out.state === 'HandedOff') {
           if (ledgerStates().length) clicked = true;
           book.forgetDispatch(soleVerify.id);
-          commit.handedOver(sole);
+          handOver();
         }
         const left = Math.min(capMs, lifeLeft());
         const phase = phaseOf[out.at ?? ''] ?? 'login';
@@ -913,14 +948,24 @@ export class IrRun {
         if (cmd === 'resume' && first) await readList(this.stopAbort.signal);
         else if (cmd === 'resume' && guarded) {
           unknownRow = true;
-          commit.handedOver(sole!);
-        }
+          handOver();
+        } else if (cmd === 'manual' && sole) filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
+      const byHand = !!i.paper && (filed as FiledBy) === 'hand';
       if (soleVerify && out.state !== 'InDoubt' && ledgerStates().includes('in_doubt') && !this.halted && !page.isClosed()) {
         const r = await issuedByHand(soleVerify);
         if (r !== 'unknown') commit.ledgerEffect(`ledger.${r}`, sole);
         if (r === 'committed') out = { state: 'CompletedWithIssues', at: null, code: 'save_pdf.failed' };
+        if (r === 'committed' && byHand) again = { ref: null };
+      }
+      if (otherPaper) again = { ref: scope.vars.get('issueNo') ?? null };
+      if (byHand && (out.state === 'InDoubt' || ledgerStates().includes('in_doubt'))) {
+        commit.ledgerEffect('ledger.not_committed', sole);
+        if (out.state === 'InDoubt') {
+          out = { state: 'Failed', at: out.at, code: 'cert.earlier_unconfirmed' };
+          again = { ref: null };
+        }
       }
     } finally {
       page.off('close', this.pageGone);
@@ -937,7 +982,7 @@ export class IrRun {
     const r = this.result(out, kind === 'cert' ? scope.vars.get('issueNo') : scope.vars.get('approvalNo'), ir, kind);
     const many = scope.vars.get('approvalNos');
     const documentId = scope.artifacts.get(PDF_ARTIFACT);
-    return { ...r, ...(typeof many === 'string' && many ? { approvalNos: many.split(',') } : {}), ...(documentId ? { documentId } : {}) };
+    return { ...r, ...(typeof many === 'string' && many ? { approvalNos: many.split(',') } : {}), ...(documentId ? { documentId } : {}), ...(again ? { again } : {}), ...(i.paper ? { filed } : {}) };
   }
 
   private result(out: RunOutcome, approvalNo: string | undefined, ir: PlaybookIR, kind: 'invoice' | 'cert' | 'report'): IrRunResult {

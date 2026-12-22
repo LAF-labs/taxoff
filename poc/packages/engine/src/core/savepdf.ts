@@ -34,9 +34,14 @@ export interface SavePdfDeps {
   runId: string;
   artifacts: Map<string, string>;
   journal(type: string, payload: Record<string, string | number | boolean>): void;
+  /** 받은 파일이 이 실행의 서류인지 보관하기 전에 본다. 아니면 그 끝 코드. */
+  check?(f: { stepId: string; fileId: string; docType: string }): Promise<{ ok: true } | { ok: false; code: typeof OTHER_DOCUMENT | 'save_pdf.failed' }>;
   /** [중지]. 파일을 기다리던 것을 그만두고 보관하지 않는다. 보관을 시작했으면 끝까지 한다. */
   stop?: AbortSignal;
 }
+
+/** 받은 원본이 부탁한 증명서가 아니다. */
+export const OTHER_DOCUMENT = 'cert.other_document';
 
 /** $artifacts.X 키. 사후조건 {artifact: "pdf"}·send_email.attach "$artifacts.pdf"(D02 §8). */
 export const PDF_ARTIFACT = 'pdf';
@@ -47,7 +52,7 @@ export const PDF_ARTIFACT = 'pdf';
  */
 export const SAVE_PDF_STRATEGIES: ReadonlySet<SavePdfStep['strategy']> = new Set(['print', 'page_pdf', 'original']);
 
-export type SavePdfResult = { ok: true } | { ok: false; code: 'save_pdf.unsupported' | 'save_pdf.failed' | 'run.stopped' };
+export type SavePdfResult = { ok: true } | { ok: false; code: 'save_pdf.unsupported' | 'save_pdf.failed' | 'run.stopped' | typeof OTHER_DOCUMENT };
 
 /** save_pdf 한 번. 실패해도 예외를 내지 않는다(사유는 저널, 결과는 코드). */
 export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfResult> {
@@ -61,6 +66,8 @@ export async function savePdf(d: SavePdfDeps, s: SavePdfStep): Promise<SavePdfRe
   if (!p) return { ok: false, code: 'run.stopped' };
   if (!p.ok) return failed(d, s, stage, p.reason);
   if (!STAGED_FILE_ID.test(p.fileId)) return failed(d, s, stage, 'bad_file_id');
+  const own = (await d.check?.({ stepId: s.id, fileId: p.fileId, docType: s.docType })) ?? { ok: true as const };
+  if (!own.ok) return own;
   const st = await d.pdf
     .store({ runId: d.runId, stepId: s.id, fileId: p.fileId, docType: s.docType, ...(s.nameTemplate !== undefined ? { nameTemplate: s.nameTemplate } : {}) })
     .catch(() => ({ ok: false as const, reason: 'port_error' }));

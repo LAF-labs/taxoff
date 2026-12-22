@@ -14,7 +14,7 @@ import { ColumnCipher, FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
-import { CERT_DOC_NAME, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture } from './cert-fixture.ts';
+import { CERT_DOC_NAME, certPaperText, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture, type CertRecord } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
 import { startHarness, testPolicy, type Harness } from './harness.ts';
 
@@ -53,6 +53,9 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   let n = 0;
   let runs: RunService;
   const pdfCalls: string[] = [];
+  /** 부탁한 것과 달라 문서함에 따로 둔 증명서. */
+  const others: Array<{ docType: string; about: string }> = [];
+  const papers = { readable: true };
 
   // 실행 브라우저는 하나를 같이 쓴다. 여는 중에 다른 실행이 부르면 같은 열기를 기다린다
   // (두 번 열면 금고가 두 번째 launch를 거부해 그 실행이 engine.error로 끝난다).
@@ -75,6 +78,10 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       certSource: (id) => {
         const ir = pkgs.get(id);
         return ir ? { ok: true, ir } : { ok: false, code: 'cert.unknown_doc' };
+      },
+      certPaper: {
+        text: async () => (papers.readable ? certPaperText(fx.records.find((x) => x.receiptNo === fx.prints.at(-1))!, SUPPLIER) : null),
+        keep: async (_fileId, o) => (others.push(o), true),
       },
       ...over,
     });
@@ -301,6 +308,12 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     assert.equal(row(runId), undefined);
     assert.ok(!(traces.get(runId) ?? []).some((t) => t.startsWith('step.started:s10g')), '신청 화면으로 가지 않는다');
   };
+  /** 사장님이 홈택스에서 직접 낸 신청. */
+  const byHand = (doc: CertCode, values: Record<string, string> = {}, o: Partial<CertRecord> = {}): CertRecord => {
+    const rec = { doc, docName: CERT_DOC_NAME[doc], receiptNo: `2026-90${String(fx.records.length).padStart(4, '0')}`, receivedAt: kstStamp(), values, printed: 0, ...o };
+    fx.records.push(rec);
+    return rec;
+  };
   const now = () => ({ posts: fx.posts(), gates: gateMsgs.length });
   const patient = (maxMs: number) => svc({ portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs } } });
   const listTabs = () => page!.context().pages().filter((p) => p !== page && p.url().includes(LOOKUP_MENU)).length;
@@ -381,48 +394,170 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     }
   });
 
-  it('사장님이 직접 신청하고 [중지]한 뒤 다시 맡기면 새로 신청하지 않고 그 신청의 원본을 받는다', async () => {
-    const inputs = { ...INPUTS['H-32'], purpose: '대출용' };
-    const runId = start(runs, 'H-32', inputs);
-    let again = '';
+  it('사장님이 직접 신청하고 [중지]한 뒤 다시 맡기면, 원본이 부탁한 것과 같을 때 새로 신청하지 않고 그 신청의 원본을 받는다', async () => {
+    for (const [c, values, over] of [['H-32', {}, { purpose: '대출용' }], ['H-09', { fiscalYear: '2023' }, { purpose: '대출용', fiscalYear: '2023' }]] as const) {
+      const inputs = { ...INPUTS[c], ...over };
+      const runId = start(runs, c, inputs);
+      let again = '';
+      try {
+        await gateFor(runId);
+        runs.stop(runId);
+        await endOf(runId);
+        const rec = byHand(c, values);
+        const before = now();
+        again = start(runs, c, inputs);
+        const end = await endOf(again);
+        assert.deepEqual([end.status, end.documentId, end.approvalNo], ['success', 'doc-cert', rec.receiptNo]);
+        noApply(again, before);
+        assert.deepEqual(others, []);
+      } catch (e) {
+        await diag(runs, again || runId);
+        throw e;
+      }
+    }
+  });
+
+  const DIFFERENT = [
+    ['다른 사업연도', 'H-09', { purpose: '금융기관제출용' }, { fiscalYear: '2023' }, '2023년'],
+    ['다른 과세기간', 'H-08', { purpose: '금융기관제출용', submitTo: '거래처' }, { startYear: '03', startHalf: '01', endYear: '03', endHalf: '02' }, '2024년 1기~2024년 2기'],
+    ['주민등록번호 공개', 'H-03', { purpose: '수금용' }, { rrn: '0' }, '(주민번호 공개)'],
+  ] as const;
+  const docTypeOf = (c: CertCode) => pkgs.get(ID(c))!.pkg.files.playbook.steps.flatMap((x) => (x.type === 'save_pdf' ? [x.docType] : []))[0]!;
+
+  for (const [what, c, over, values, about] of DIFFERENT) {
+    it(`사장님이 직접 낸 것이 부탁한 것과 다르면(${what}) 문서함에 따로 두고, 승인받아 부탁한 것을 신청한다`, async () => {
+      const inputs = { ...INPUTS[c], ...over };
+      const runId = start(runs, c, inputs);
+      let last = runId;
+      try {
+        await gateFor(runId);
+        runs.stop(runId);
+        await endOf(runId);
+        const rec = byHand(c, values);
+        const { posts } = now();
+        last = start(runs, c, inputs);
+        const req = await gateFor(last);
+        assert.deepEqual(others.splice(0), [{ docType: docTypeOf(c), about }]);
+        assert.equal(events.filter((e) => e.runId === last && e.type === 'kept').length, 1);
+        assert.deepEqual([rec.printed, fx.posts()], [1, posts], '승인 전에는 신청하지 않는다');
+        assert.deepEqual(runs.answer(approval(req)), { ok: true });
+        const end = await endOf(last);
+        const mine = fx.records.at(-1)!;
+        assert.deepEqual([end.status, end.code, end.documentId, end.approvalNo], ['success', undefined, 'doc-cert', mine.receiptNo]);
+        assert.notEqual(mine, rec);
+        assert.deepEqual([fx.posts(), others], [posts + 1, []]);
+        assert.deepEqual(row(last), { state: 'committed', reason: null, verify_ref: mine.receiptNo });
+      } catch (e) {
+        await diag(runs, last);
+        throw e;
+      } finally {
+        others.length = 0;
+      }
+    });
+  }
+
+  it('승인 카드가 떠 있는 동안 사장님이 직접 신청하고 승인하면 새로 신청하지 않는다(같은 서류)', async () => {
+    const runId = start(runs, 'H-32', { ...INPUTS['H-32'], purpose: '신용카드발급용' });
     try {
-      await gateFor(runId);
-      runs.stop(runId);
-      await endOf(runId);
-      const rec = { doc: 'H-32' as const, docName: CERT_DOC_NAME['H-32'], receiptNo: '2026-900002', receivedAt: kstStamp(), values: {}, printed: 0 };
-      fx.records.push(rec);
-      const before = now();
-      again = start(runs, 'H-32', inputs);
-      const end = await endOf(again);
-      assert.deepEqual([end.status, end.documentId, end.approvalNo], ['success', 'doc-cert', rec.receiptNo]);
-      noApply(again, before);
+      const req = await gateFor(runId);
+      await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
+      const rec = byHand('H-32');
+      const posts = fx.posts();
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      const end = await endOf(runId);
+      assert.equal(fx.posts(), posts, '신청 요청이 더 나가지 않는다');
+      assert.deepEqual([end.status, end.approvalNo, row(runId)!.state], ['success', rec.receiptNo, 'committed']);
     } catch (e) {
-      await diag(runs, again || runId);
+      await diag(runs, runId);
       throw e;
     }
   });
 
-  for (const [what, code, doc] of [['같은 서류', 'H-32', 'H-32'], ['다른 서류', 'H-03', 'H-08']] as const) {
-    it(`승인 카드가 떠 있는 동안 사장님이 직접 신청하고 승인하면 새로 신청하지 않는다(${what})`, async () => {
-      const runId = start(runs, code, { ...INPUTS[code], purpose: '신용카드발급용' });
-      const rec = { doc, docName: CERT_DOC_NAME[doc], receiptNo: `2026-90000${doc === code ? 3 : 4}`, receivedAt: '', values: {}, printed: 0 };
+  for (const [what, c, doc, values, kept] of [
+    ['다른 서류', 'H-03', 'H-08', {}, []],
+    ['다른 사업연도', 'H-09', 'H-09', { fiscalYear: '2023' }, ['2023년']],
+    ['주민등록번호 공개', 'H-03', 'H-03', { rrn: '0' }, ['(주민번호 공개)']],
+    ['거절된 신청', 'H-09', 'H-09', { fiscalYear: '2023', refused: '1' }, []],
+  ] as const) {
+    it(`승인 카드가 떠 있는 동안 사장님이 부탁한 것과 다른 것을 직접 신청하면(${what}) 그 승인으로는 신청하지 않고 새 카드를 띄운다`, async () => {
+      const runId = start(runs, c, { ...INPUTS[c], purpose: '신용카드발급용' });
+      let rec: CertRecord | null = null;
       try {
         const req = await gateFor(runId);
         await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
-        fx.records.push(Object.assign(rec, { receivedAt: kstStamp() }));
+        rec = byHand(doc, values, 'refused' in values ? { refused: true } : {});
         const posts = fx.posts();
         assert.deepEqual(runs.answer(approval(req)), { ok: true });
+        const again = await gateFor(runId, 1);
+        assert.equal(fx.posts(), posts, '승인 하나로 신청하지 않는다');
+        assert.deepEqual(others.splice(0).map((x) => x.about), kept);
+        assert.deepEqual(runs.answer(approval(again)), { ok: true });
         const end = await endOf(runId);
-        assert.equal(fx.posts(), posts, '신청 요청이 더 나가지 않는다');
-        assert.deepEqual([end.status, end.approvalNo, row(runId)!.state], doc === code ? ['success', rec.receiptNo, 'committed'] : ['in_doubt', undefined, 'in_doubt']);
+        const mine = fx.records.at(-1)!;
+        assert.deepEqual([end.status, end.approvalNo, fx.posts()], ['success', mine.receiptNo, posts + 1]);
+        assert.notEqual(mine, rec);
       } catch (e) {
         await diag(runs, runId);
         throw e;
       } finally {
-        if (fx.records.includes(rec)) fx.records.splice(fx.records.indexOf(rec), 1);
+        others.length = 0;
+        if (rec) fx.records.splice(fx.records.indexOf(rec), 1);
       }
     });
   }
+
+  it('직접 낸 증명서의 원본을 읽지 못하면 부탁한 것이라고 하지 않는다. 새 카드에서 [중지]하면 신청하지 않고, 다시 맡기면 그 원본을 또 받지 않는다', async () => {
+    const inputs = { ...INPUTS['H-03'], purpose: '여권또는비자신청용' };
+    const runId = start(runs, 'H-03', inputs);
+    let last = runId;
+    papers.readable = false;
+    try {
+      await gateFor(runId);
+      runs.stop(runId);
+      await endOf(runId);
+      const rec = byHand('H-03');
+      const { posts } = now();
+      last = start(runs, 'H-03', inputs);
+      await gateFor(last);
+      assert.deepEqual(others.splice(0), [{ docType: docTypeOf('H-03'), about: '' }]);
+      runs.stop(last);
+      assert.deepEqual([(await endOf(last)).status, fx.posts()], ['stopped', posts]);
+      last = start(runs, 'H-03', inputs);
+      await gateFor(last);
+      assert.deepEqual([others, rec.printed], [[], 1]);
+      runs.stop(last);
+      await endOf(last);
+      assert.equal(fx.posts(), posts);
+    } catch (e) {
+      await diag(runs, last);
+      throw e;
+    } finally {
+      papers.readable = true;
+      others.length = 0;
+    }
+  });
+
+  it('다시 받기(checkOnly)로 찾은 것이 다른 해면 문서함에 따로 두고, 신청하지 않고 cert.not_applied로 끝난다', async () => {
+    const inputs = { ...INPUTS['H-09'], purpose: '수금용' };
+    const first = start(runs, 'H-09', inputs);
+    let last = first;
+    try {
+      await gateFor(first);
+      runs.stop(first);
+      await endOf(first);
+      byHand('H-09', { fiscalYear: '2023' });
+      const before = now();
+      last = start(runs, 'H-09', inputs, { checkOnly: true });
+      const end = await endOf(last);
+      assert.deepEqual([end.status, end.code, end.documentId], ['failed', 'cert.not_applied', undefined]);
+      assert.deepEqual([now(), others.splice(0).map((x) => x.about)], [before, ['2023년']]);
+    } catch (e) {
+      await diag(runs, last);
+      throw e;
+    } finally {
+      others.length = 0;
+    }
+  });
 
   it('결과를 못 본 신청이 다 읽은 목록에 두 번 잇달아 없으면 원장을 not_committed로 정리하고 새로 신청한다. 목록을 못 읽으면 그대로 막는다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '여권또는비자신청용' };
