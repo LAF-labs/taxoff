@@ -128,7 +128,9 @@ const pick = (h, role) => {
   if (h.name) { for (const e of document.querySelectorAll('input, button, a, [role=button]')) if (vis(e) && roleOf(e) === role && nameOf(e) === h.name) return e; }
   return null;
 };
-const el = (h, role, sel) => (h ? pick(h, role) : document.querySelector(sel));`;
+const el = (h, role, sel) => (h ? pick(h, role) : document.querySelector(sel));
+const guessed = (h) => !!(h.from || h.to || h.query);
+const loginShown = () => ['#c049624Frm', '#c049624Pwd', '[data-sax-pw="1"]'].some((q) => vis(document.querySelector(q)));`;
 
 const script = (body: string) => `((a) => { ${HOOK}\n try { ${body} } catch (e) { return { ok: false, reason: 'script_error' }; } })`;
 
@@ -246,6 +248,10 @@ export const SUBMIT1_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
   setTimeout(() => { try { if (b) b.click(); else window.c049624.doSubmit(); } finally { if (own) own.value = ''; } }, 10);
   return { ok: true };`);
 
+/**
+ * 2단계 기간 화면이 떴나. bankPanel은 은행의 고정 칸으로 찾았다는 뜻이고, 그때만 비밀번호를 받아들인 것으로 본다.
+ * 힌트가 하나라도 있으면 모델이 고른 칸이다. 1단계 화면이 아직 보이는데 그 칸을 기간 화면으로 보면 [조회]로 비밀번호를 또 보낼 수 있어 뜨지 않은 것으로 본다(2026-12-22 검수).
+ */
 export const STEP2_SCRIPT = script(`const st = hook();
   const s = el(a.h.from, 'textbox', '#c055998Frm #staDt'), e = el(a.h.to, 'textbox', '#c055998Frm #edDt');
   const q = a.h.query ? pick(a.h.query, 'button') : window.c055998 && typeof window.c055998.doSubmit === 'function';
@@ -253,10 +259,12 @@ export const STEP2_SCRIPT = script(`const st = hook();
   if (!s || s.__saxOld || !vis(s)) missing.push('from');
   if (!e || !vis(e)) missing.push('to');
   if (!q) missing.push('query');
-  return { ok: true, ready: missing.length === 0, missing, alerts: st.alerts.splice(0), left: typeof st.before === 'number' ? st.done + st.pending > st.before : null };`);
+  const login = loginShown();
+  return { ok: true, ready: missing.length === 0 && !(guessed(a.h) && login), bankPanel: missing.length === 0 && !guessed(a.h), login, missing, alerts: st.alerts.splice(0), left: typeof st.before === 'number' ? st.done + st.pending > st.before : null };`);
 
 /** 2단계: 기간을 넣고 되읽은 뒤 [조회]. 은행은 표를 다시 만들지 않고 줄만 갈아 끼우므로(실화면 스크립트 2026-12-22) 앞 조회의 줄에 표시를 달아 새 줄만 읽고, 은행이 센 줄 수(totCnt)도 비워 이번 조회의 수만 본다. */
 export const QUERY_SCRIPT = script(`const st = hook(); st.alerts.length = 0;
+  if (guessed(a.h) && loginShown()) return { ok: false };
   const put = (e, v) => { if (!e) return false; e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); return e.value === v; };
   if (!put(el(a.h.from, 'textbox', '#c055998Frm #staDt'), a.from) || !put(el(a.h.to, 'textbox', '#c055998Frm #edDt'), a.to)) return { ok: false, reason: 'period_not_set' };
   for (const r of document.querySelectorAll('table tr')) r.__saxOld = true;
@@ -333,7 +341,7 @@ const dotted = (iso: string) => iso.replace(/-/g, '.');
 
 /**
  * 빠른조회로 한 계좌의 거래내역을 받는다(ADR-095 결정 2·5·8). 계좌 비밀번호를 넣은 화면은 엔진이 읽지 못하므로(오염 상태) 화면 걷기와 표 읽기를 모두 금고가 한다.
- * 2단계 기간 화면이 뜨면 비밀번호를 받아들인 것으로 보고 기억한다: 은행 스크립트는 1단계 요청에 result=true를 받아야만 이 화면을 부르고, 기간 조회에는 비밀번호를 보내지 않는다(2026-12-22). 틀렸다고 하거나 받아들였는지 모르면 지워, 사장님이 다시 넣기 전에는 보내지 않는다.
+ * 2단계 기간 화면이 뜨면 비밀번호를 받아들인 것으로 보고 기억한다: 은행 스크립트는 1단계 요청에 result=true를 받아야만 이 화면을 부르고, 기간 조회에는 비밀번호를 보내지 않는다(2026-12-22). 힌트로 찾은 화면은 첫 기간 조회의 답을 봐야 기억한다. 틀렸다고 하거나 받아들였는지 모르면 지워, 사장님이 다시 넣기 전에는 보내지 않는다.
  * 비밀번호를 보낸 뒤 못 찾은 칸이 있어 엔진이 힌트를 들고 다시 부르면, 처음부터 다시 하지 않고 열려 있는 그 화면에서 잇는다(submitted).
  */
 export class BankQuickReader {
@@ -497,17 +505,18 @@ export class BankQuickReader {
     const failed = this.submitted ? null : await this.signIn(t, runId, targetId, account, owner, scope, storedOnly, h);
     if (failed) return failed;
     let alerts: string[] = [];
-    const step2 = await this.until<{ ok: boolean; ready: boolean; missing: string[]; alerts: string[]; left: boolean | null }>(sid, STEP2_SCRIPT, { h }, (v) => {
+    const step2 = await this.until<{ ok: boolean; ready: boolean; bankPanel: boolean; login: boolean; missing: string[]; alerts: string[]; left: boolean | null }>(sid, STEP2_SCRIPT, { h }, (v) => {
       alerts = [...alerts, ...(v.alerts ?? [])];
       return v.ready || alerts.length > 0;
     });
-    this.o.log.event('vault.bank_quick_login', { request_left: typeof step2?.left === 'boolean' ? step2.left : 'unknown', ready: step2?.ready === true, alerts: alerts.length });
+    this.o.log.event('vault.bank_quick_login', { request_left: typeof step2?.left === 'boolean' ? step2.left : 'unknown', ready: step2?.ready === true, login_shown: step2?.login ?? 'unknown', alerts: alerts.length });
     if (alerts.length) return { ok: false, reason: this.refusal('login', alerts) };
     if (!step2?.ready) {
+      if (step2?.login) return { ok: false, reason: 'site_timeout' };
       const slots = (step2?.missing ?? []).filter((m): m is QuickSlot => m in QUICK_SLOTS);
       return slots.length ? this.missing(sid, slots) : { ok: false, reason: 'site_timeout' };
     }
-    if (step2.left) await this.accept();
+    if (step2.left && step2.bankPanel) await this.accept();
     const rows: QuickRow[] = [];
     for (let s = from; s <= to; s = addDays(s, QUICK_SPAN_DAYS)) {
       const e = addDays(s, QUICK_SPAN_DAYS - 1) < to ? addDays(s, QUICK_SPAN_DAYS - 1) : to;
