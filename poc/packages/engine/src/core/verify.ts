@@ -229,17 +229,17 @@ const stopsPolling = (code: string) => FORCED_STOPS.get(code) === 'abort';
  * 게이트 진입 전 기준선(B-07). 이 게이트가 허가하는 주 비가역 X의 verify가 pre_gate_snapshot일 때만 조회한다.
  * 실패하면 게이트를 열지 않는다: 차단 신호는 그 코드, 그 밖은 verify.baseline_missing(핸드오프).
  */
-export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gate'>, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; code: string }> {
+export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gate'>, signal?: AbortSignal, match?: Lookup['match']): Promise<{ ok: true } | { ok: false; code: string }> {
   const v = verifyOfIrreversible(ir, g.authorizes[0] ?? '');
   if (!v || v.lookup.baseline !== 'pre_gate_snapshot') return { ok: true };
   const seen = d.book.takeSnapshot(v.id, d.clock.now());
-  const want = seen ? resolveMatch(d.scope, v.lookup.match) : null;
+  const want = seen ? resolveMatch(d.scope, match ?? v.lookup.match) : null;
   if (seen && want) {
     d.book.setBaseline(v.id, matchingIds(d.dict, seen, want));
     d.book.setSameDay(v.id, matchingIds(d.dict, seen, withoutAmounts(want)));
     return { ok: true };
   }
-  const r = await lookupIds(d, v, 'baseline', signal);
+  const r = await lookupIds(d, v, 'baseline', signal, match);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: stopsPolling(r.code) || r.code === LOOKUP_POPUP_EXPOSE_FAILED ? r.code : 'verify.baseline_missing' };
   d.book.setBaseline(v.id, r.ids);
@@ -306,11 +306,12 @@ export interface VerifyPass {
 export interface VerifyOptions {
   confirmDeclined?: boolean;
   handedBackAt?: number;
+  match?: Lookup['match'];
   signal?: AbortSignal;
   onPass?: (p: VerifyPass) => void;
 }
 
-const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => {
+export const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => {
   if (!signal) return clock.sleep(ms);
   if (signal.aborted) return Promise.resolve();
   return new Promise((done) => {
@@ -367,7 +368,7 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
   };
   if (postEffect) await pause(d.clock, Math.min(wait, maxMs), o.signal);
   while (!stopped() && d.clock.now() - t0 < maxMs) {
-    const r = await lookupIds(d, s, 'verify', o.signal);
+    const r = await lookupIds(d, s, 'verify', o.signal, o.match);
     if (stopped()) break;
     const fresh = r.ok ? [...r.ids].filter((x) => !b0.has(x)) : [];
     o.onPass?.({ n: ++n, ok: r.ok, fresh: fresh.length, elapsedMs: d.clock.now() - t0, ...(r.ok ? {} : { code: r.code }) });
