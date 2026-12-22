@@ -196,6 +196,7 @@ node --conditions=development services/registry/src/publish/cli.ts push --trust 
 
 - 같은 소스로 다시 하면 prepare 화면에서 바뀌지 않은 패키지는 `이미 게시됨(서명 없음)`이다.
 - assemble가 `인덱스 stable monotonic 2`를 만든다. 서명은 2번(Touch ID 2번)이다.
+- 조회 패키지를 새 판으로 올려도, 이번에 올리지 않는 패키지가 앞 판을 쓰면 앞 판도 인덱스에 남긴다. 빠지면 새로 깐 앱이 그 패키지를 받지 못한다(`loader.lookup_mismatch`). 이미 받은 앱은 받아 둔 앞 판으로 계속 돈다.
 - push는 바뀐 패키지와 인덱스만 올린다.
 - 셀렉터를 고칠 때는 판을 올린다(예 2.1.1). 같은 판에 다른 내용은 `publish.version_exists`로 거부된다.
 - 정책이 그대로면 prepare 화면에 `정책 2026.11 monotonic 1: 레지스트리에 같은 내용이 있다(서명·게시 없음 …)`가 나오고 정책 서명은 없다. 정책을 바꿀 때는 `version`을 올린 새 파일을 `--policy`로 준다(정책 서명 2번 더).
