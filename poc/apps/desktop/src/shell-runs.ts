@@ -350,6 +350,7 @@ interface ShellRunsSource {
   saleScale?(): { count: number; max: number } | null;
   vatDefault?(): Vat;
   soleProprietor?(): boolean;
+  playbookReady?(id: string): boolean;
   simpleIdentity?(): Promise<SimpleIdentity | null>;
   rememberIdentity?(d: SimpleIdentity): Promise<unknown>;
 }
@@ -703,7 +704,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   certOffered(code: CertCode): boolean {
     const def = certDocByCode(code);
-    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true);
+    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true) && this.src.playbookReady?.(def.playbookId) !== false;
   }
 
   createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): RunView {
