@@ -550,6 +550,18 @@ export const saysTotal = (line: string, token: string): boolean => {
   return at >= 0 && TOTAL_BEFORE.test(line.slice(0, at)) && !/^ ?(?:짜리|씩)/u.test(line.slice(at + token.length));
 };
 
+const GOODS_COUNTER = `${COUNTER.replace(/\|건\|번$/u, '')}|kg|g|t|m|㎡|L|ml|EA|킬로|키로|그램|톤|미터|평|리터|마리|매|부|식|판|묶음|포대|칸|줄`;
+/** 이보다 작은 금액은 물건 하나의 값일 때가 많다("볼펜 1000개 500원") */
+const SMALL_PRICE = 10_000;
+const COUNT_RIGHT_BEFORE = new RegExp(`(?<![\\d.,A-Za-z가-힣])(?:\\d{1,3}(?:,\\d{3})+|\\d+|(?:${TENS.join('|')})?(?:${ONES.join('|')})|스무|${TENS.join('|')}) ?(?:${GOODS_COUNTER})(?:[을를]|에)?,? ?(?:(?:전부|모두|다) )?$`, 'iu');
+
+/** "의자 4개 20만원 끊어줘"처럼 센 수 바로 뒤에 금액 하나만 말하고 부탁으로 끝냈는가. 하나의 값이라는 말이 없으면 그 금액이 합계다. 시간·사람·횟수를 센 말과 작은 금액은 하나의 값일 때가 많아 아니다 */
+export function countThenTotal(line: string, token: string, won: number | null): boolean {
+  const said = line.split(PICKED)[0]!;
+  const at = said.lastIndexOf(token);
+  return at >= 0 && won !== null && won >= SMALL_PRICE && said.match(/\[AMT_\d+\]/g)!.length === 1 && !saysUnitPrice(said) && COUNT_RIGHT_BEFORE.test(said.slice(0, at)) && orderOnly(said.slice(at + token.length));
+}
+
 /** 이 말이 하나의 값을 말했는가("kg당 5만원", "5만원씩", "하나에 5만원", "3만원 x 10") */
 export const saysUnitPrice = (line: string): boolean => UNIT_PRICE.test(line);
 
