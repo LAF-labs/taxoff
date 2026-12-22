@@ -9,6 +9,7 @@ import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { fixtureCertId, loadCertFixtures } from './cert-fixture-package.ts';
+import { clearOfMidnight } from './day-end.ts';
 import { startHarness, type Harness } from './harness.ts';
 
 const VIEWER_WAIT_MS = 15_000;
@@ -82,6 +83,7 @@ const next = <T>(pred: () => T | undefined, ms: number): Promise<T> =>
 
 /** 실행 브라우저(가짜 금고 + Chromium)와 장부 하나로 증명 실행을 여러 번 돌린다. */
 export async function startCertRunner(): Promise<CertRunner> {
+  await clearOfMidnight(180_000);
   const h: Harness = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-cert-runner-'));
   const db: Db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));

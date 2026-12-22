@@ -15,6 +15,7 @@ import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { CERT_DOC_NAME, certPaperText, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture, type CertRecord } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
+import { clearOfMidnight } from './day-end.ts';
 import { startHarness, testPolicy, type Harness } from './harness.ts';
 
 export const SUPPLIER = { bizNo: '1234567891', name: '가나다컴퍼니' };
@@ -108,6 +109,7 @@ export function certRuns() {
   };
 
   before(async () => {
+    await clearOfMidnight(360_000);
     fx = await startCertFixture({ supplier: SUPPLIER });
     h = await startHarness({ policy: testPolicy({ humanOnlyPages: [{ host: '127.0.0.1', pathPrefix: '/nlogin' }] }) });
     const loaded = loadCertFixtures(fx.origin);

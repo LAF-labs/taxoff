@@ -198,8 +198,7 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
       await w.approve();
       await w.fake.ctl('/held');
       await w.fake.ctl('/unhold');
-      await sleep(3_000);
-      await w.safe();
+      await w.settle((r) => r?.status === 'done' || r?.inDoubt === true);
       await w.settle((r, f) => atRest(r, f) || r?.check?.over === true);
     },
   }])),
