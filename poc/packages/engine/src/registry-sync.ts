@@ -331,6 +331,7 @@ export const PRODUCT_PACKAGES = {
 } as const;
 export const MORE_CERT_IDS: readonly string[] = INSTANT_CERTS.map((d) => d.id);
 export const GOV24_CERT_IDS: readonly string[] = GOV24_CERTS.map((d) => d.id);
+export const GOV24_SIGNED_BASELINE = 'gov24.resident.copy';
 /** 민원증명 플레이북 id(run.startCert가 받는 것). */
 export const PRODUCT_CERT_IDS: readonly string[] = [PRODUCT_PACKAGES.h03, PRODUCT_PACKAGES.h04, PRODUCT_PACKAGES.h08, PRODUCT_PACKAGES.h09, ...MORE_CERT_IDS, ...GOV24_CERT_IDS];
 /** RegistrySync packages.ids(제품). */

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOGIN_END_STEP, type PackageFiles, type Step } from '@sax/engine/core';
-import { parseRecording, privacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
+import { parseRecording, recordingPrivacyFindings, RECORD_PLACEHOLDER, type Recording } from '@sax/engine/record';
 import { readPackage } from './cert-fixture-package.ts';
 import { startReplay } from './hometax-replay.ts';
 import { startCertRunner, type CertRunner } from './replay-run.ts';
@@ -46,7 +46,7 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
       }
       const flow = rec.head.flow;
       if (o.only && !o.only.includes(flow)) continue;
-      const problems = privacyFindings(text).map((p) => `개인 값 ${p}`);
+      const problems = recordingPrivacyFindings(text).map((p) => `개인 값 ${p}`);
       const pkg = fs.existsSync(path.join(o.packagesDir, flow, 'manifest.json')) ? readPackage(o.packagesDir, flow) : null;
       const start = rec.events.find((e) => e.k === 'step' && e.name === 'step.started' && e.stepId === LOGIN_END_STEP);
       const end = rec.events.find((e) => e.k === 'end');
@@ -58,9 +58,10 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
         runner.profile({ bizNo: RECORD_PLACEHOLDER.bizNo, name: RECORD_PLACEHOLDER.name, repName: RECORD_PLACEHOLDER.repName });
         const replay = await startReplay(rec, { from: start.t });
         try {
-          const got = await runner.run({ origin: replay.origin, productId: flow, inputs: rec.head.inputs as Record<string, unknown>, replay: true, packagesDir: o.packagesDir });
+          const got = await runner.run({ origin: replay.origin, productId: flow, inputs: rec.head.inputs as Record<string, unknown>, replay: true, packagesDir: o.packagesDir }).catch((e: Error) => e);
           problems.push(...replay.violations, ...replay.unreached().map((u) => `안 누름 ${u}`), ...replay.unopened().map((u) => `안 연 창 ${u}`));
-          if (got.status !== end.status || (got.code ?? null) !== end.code) problems.push(`끝이 다름: ${got.status} ${got.code ?? ''} (녹화 ${end.status} ${end.code ?? ''})`);
+          if (got instanceof Error) problems.push(got.message);
+          else if (got.status !== end.status || (got.code ?? null) !== end.code) problems.push(`끝이 다름: ${got.status} ${got.code ?? ''}${got.stoppedAt ? ` ${got.stoppedAt.stepId}` : ''} (녹화 ${end.status} ${end.code ?? ''})`);
         } finally {
           await replay.close();
         }

@@ -7,15 +7,15 @@ const ERR = {
   'pair.sas_wrong': '6자리가 맞지 않아요. 폰에 보이는 숫자를 다시 확인해 주세요.',
   'pair.sas_shape': '6자리 숫자를 넣어 주세요.',
   'pair.sas_locked': '여러 번 틀려서 이번 연결은 멈췄어요. 새 QR로 다시 해 주세요.',
-  'pair.handshake': '폰과 이어지지 않았어요. [다시 시도]로 새 QR을 띄워 주세요.',
+  'pair.handshake': '폰과 이어지지 않았어요. 새 QR로 다시 해 주세요.',
   'policy.rate_limited': '연결 시도가 많았어요. 잠시 뒤에 다시 해 주세요.',
   'relay.room_used': '이 QR은 이미 쓰였어요. 새 QR로 다시 해 주세요.',
-  'account.device_limit': '이 계정에는 폰을 3대까지 연결할 수 있어요. 아래 목록에서 안 쓰는 폰을 끊은 뒤 다시 해 주세요.',
+  'account.device_limit': '이 계정에는 폰을 3대까지 연결할 수 있어요. 설정 > 기기에서 안 쓰는 폰을 끊은 뒤 다시 해 주세요.',
   account_required: '먼저 로그인해 주세요.',
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요.',
   gesture_required: GESTURE_TEXT,
 };
-export const pairErrText = (c) => (c ? (ERR[c] ?? (c.startsWith('net.') ? '인터넷에 연결되지 않았어요. 연결을 확인하고 다시 해 주세요.' : '잠깐 문제가 생겼어요. [다시 시도]를 눌러 주세요.')) : '');
+export const pairErrText = (c) => (c ? (ERR[c] ?? (c.startsWith('net.') ? '인터넷에 연결되지 않았어요. 연결을 확인하고 다시 해 주세요.' : '잠깐 문제가 생겼어요. 다시 해 주세요.')) : '');
 
 export const pairLeft = (expiresAt, now = Date.now()) => {
   const s = Math.max(0, Math.round((expiresAt - now) / 1000));

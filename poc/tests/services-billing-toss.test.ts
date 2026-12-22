@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
 import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
-import { MockPassProvider } from '../services/account/src/pass.ts';
+import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
+import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
+import { MemoryLimiter } from '../services/shared/src/limits.ts';
 import { passChecked } from './services-stack.ts';
 
 const ORIGIN = 'https://account.test.invalid';
@@ -22,7 +24,7 @@ interface Env {
   flush: () => Promise<void>;
 }
 
-async function start(): Promise<Env> {
+async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
   const clock = new Clock();
   const db = openSqlite();
   await migrate(db, 'account', MIGRATIONS_DIR);
@@ -37,7 +39,7 @@ async function start(): Promise<Env> {
     payments: pg,
     billingKeySealKey: randomBytes(32),
     tokens: new TokenIssuer('k1', signKey),
-    pass: { provider: new MockPassProvider(), ciKey: randomBytes(32) },
+    pass: { provider: o.pass ?? new MockPassProvider(), ciKey: randomBytes(32) },
     publicOrigin: ORIGIN,
     billingReturnUrl: 'https://app.test.invalid/billing/done',
     onEvent: (n) => void events.push(n),
@@ -428,5 +430,49 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     await assert.rejects(buildAccount({ ...base, PG_PROVIDER: 'nicepay' }), /config_provider/);
     const b = await buildAccount({ ...base, TOSS_CLIENT_KEY: CK, TOSS_SECRET_KEY: SK, BILLING_KEY_SEAL_KEY: hex() });
     await b.db.close();
+  });
+});
+
+describe('요금 페이지 구독(웹)', () => {
+  let e: Env;
+  const sent: string[] = [];
+  beforeEach(async () => {
+    e = await start({ pass: new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
+  });
+  afterEach(() => e.server.close());
+
+  it('사이트 가입: 창 키는 HttpOnly 쿠키로만, 그 쿠키 없이는 문자도 확인도 못 한다. 확인하면 가입·동의 기록·카드 등록까지 한 세션으로', async () => {
+    const ws = await e.req('POST', '/v1/pass/start-web');
+    assert.equal(ws.status, 200);
+    assert.deepEqual(Object.keys(ws.json).sort(), ['expiresInSec', 'passId', 'txn']);
+    const cookie = ws.headers.get('set-cookie')!;
+    assert.match(cookie, /^sax_pass_window=[0-9a-f]{64}; Path=\/v1\/pass\/; Max-Age=600; HttpOnly; SameSite=Strict; Secure$/);
+    const jar = { cookie: cookie.split(';')[0]! };
+    const txn = ws.json.txn as string;
+    const sendNo = await e.req('POST', '/v1/pass/web/send', { body: { txn, phone: '010-1234-5678' } });
+    assert.equal(sendNo.json.error, 'account.unauthorized');
+    assert.equal(sent.length, 0);
+    assert.deepEqual((await e.req('POST', '/v1/pass/web/send', { headers: jar, body: { txn, phone: '010-12' } })).json, { warn: '휴대폰 번호를 확인해 주세요' });
+    const got = await e.req('POST', '/v1/pass/web/send', { headers: jar, body: { txn, phone: '010-1234-5678' } });
+    assert.equal(got.json.phone, '01012345678');
+    const code = /인증번호 ([0-9]{6})/.exec(sent.at(-1)!)![1]!;
+    const f = { txn, phone: '01012345678', st: got.json.st, exp: got.json.exp };
+    assert.equal((await e.req('POST', '/v1/pass/web/verify', { body: { ...f, code } })).json.error, 'account.unauthorized');
+    assert.deepEqual((await e.req('POST', '/v1/pass/web/verify', { headers: jar, body: { ...f, code: code === '000000' ? '111111' : '000000' } })).json, { warn: '인증번호가 달라요', again: false });
+    assert.equal((await e.req('POST', '/v1/pass/redeem', { body: { passId: ws.json.passId } })).json.error, 'account.pass_pending');
+    assert.deepEqual((await e.req('POST', '/v1/pass/web/verify', { headers: jar, body: { ...f, code } })).json, {});
+    assert.equal((await e.req('POST', '/v1/pass/web/verify', { headers: jar, body: { ...f, code } })).json.error, 'account.unauthorized');
+    const v = await e.req('POST', '/v1/pass/redeem', { body: { passId: ws.json.passId } });
+    assert.equal(v.status, 200);
+    assert.equal(v.json.created, true);
+    const s = v.json.session as string;
+    for (const version of ['terms-2026-12-21', 'privacy-2026-12-21']) assert.equal((await e.req('POST', '/v1/consents', { headers: bearer(s), body: { version } })).status, 204);
+    const { ref, done } = await subscribe(e, s);
+    assert.equal(done.status, 200);
+    assert.equal(e.pg.charges.length, 0);
+    assert.equal((await st(e, ref)).status, 'active');
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2026-12-21', 'terms-2026-12-21']);
+    const again = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
+    assert.deepEqual([again.status, again.json], [400, { error: 'request.param_rejected' }]);
   });
 });

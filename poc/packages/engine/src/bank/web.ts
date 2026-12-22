@@ -37,6 +37,7 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
+  tab_lost: 'source.unavailable',
   cancelled: 'source.cancelled',
 };
 
@@ -171,7 +172,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
               const was = rejected.get(m.slot) ?? [];
               if (was.length >= BANK_WEB_LOCATE_PER_SLOT || calls >= BANK_WEB_LOCATE_MAX) continue;
               calls++;
-              const cands = await locateModel()!.propose({ stepId: `bank.quick.${m.slot}`, key: m.slot, purpose: m.role === 'button' ? 'click' : 'fill', role: m.role, namePattern: m.namePattern, describe: m.describe, listing: m.listing, rejected: was }).catch(() => null);
+              const cands = await locateModel()!.propose({ stepId: `bank.quick.${m.slot}`, key: m.slot, purpose: m.role === 'button' ? 'click' : m.role === 'column' ? 'select' : 'fill', role: m.role, namePattern: m.namePattern, describe: m.describe, listing: m.listing, rejected: was }).catch(() => null);
               const hint = cands ? hintFromCandidates(m, cands) : null;
               rejected.set(m.slot, [...was, hint ? ('id' in hint ? `#${hint.id}` : hint.name) : 'not_found']);
               if (!hint) continue;

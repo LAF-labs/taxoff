@@ -18,7 +18,7 @@ import {
 } from '@sax/svc-shared';
 import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, PASS } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
-import { passWindowCookie } from './pass.ts';
+import { PASS_WINDOW_COOKIE, passWindowCookie } from './pass.ts';
 import { plainPdf } from './pdf.ts';
 import type { AccountService, BillingCaller, Session } from './service.ts';
 
@@ -68,6 +68,10 @@ const V = {
   ),
   deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
   passRedeem: validator<{ passId: string }>(obj({ passId: S.token })),
+  passWebSend: validator<{ txn: string; phone: string }>(obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9 -]{0,13}$' } })),
+  passWebVerify: validator<{ txn: string; phone: string; code: string; st: string; exp: string }>(
+    obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9]{10,11}$' }, code: { type: 'string', pattern: '^[0-9]{0,6}$' }, st: S.hex64, exp: { type: 'string', pattern: '^[0-9]{13}$' } }),
+  ),
   passStart: validator<{ tag?: string }>(obj({ tag: S.b64key32 }, [])),
   passShare: validator<{ sp: string; tag?: string }>(obj({ sp: S.b64key32, tag: S.b64key32 }, ['sp'])),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
@@ -267,6 +271,22 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('POST', '/v1/pass/start', async (ctx) => {
     await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
     return json(200, await svc.startPass(V.passStart(ctx.body ?? {}).tag));
+  });
+  r.add('POST', '/v1/pass/start-web', async (ctx) => {
+    await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
+    const { windowKey, url, passId, expiresInSec } = await svc.startPass();
+    const secure = o.publicOrigin.startsWith('https:') ? '; Secure' : '';
+    return json(200, { passId, txn: url.slice(url.lastIndexOf('/') + 1), expiresInSec }, { 'set-cookie': `${PASS_WINDOW_COOKIE}=${windowKey}; Path=/v1/pass/; Max-Age=${expiresInSec}; HttpOnly; SameSite=Strict${secure}` });
+  });
+  r.add('POST', '/v1/pass/web/send', async (ctx) => {
+    await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
+    const b = V.passWebSend(ctx.body);
+    return json(200, await svc.passWebSend(b.txn, passWindowCookie(ctx.headers.cookie), b.phone));
+  });
+  r.add('POST', '/v1/pass/web/verify', async (ctx) => {
+    await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
+    const b = V.passWebVerify(ctx.body);
+    return json(200, await svc.passWebVerify(b.txn, passWindowCookie(ctx.headers.cookie), b));
   });
   const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
   r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16), passWindowCookie(ctx.headers.cookie))));

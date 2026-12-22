@@ -59,6 +59,8 @@ export interface IrLookupInput {
   fixtureGrant?: FixtureOriginGrant | null;
   timeoutMs?: number;
   onFail?: (popup: Page, at: { stepId: string; code: string }) => Promise<void>;
+  /** 조회 창을 닫기 직전에 부른다(녹화기가 그 창의 마지막 동작을 남긴다). */
+  beforeClose?: (popup: Page) => Promise<void>;
 }
 
 const norm = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -256,6 +258,7 @@ export class IrLookupPort implements LookupPort {
       popup.off('framenavigated', onNav);
       ctx.off('response', onResponse);
       await reader.release().catch(() => {});
+      await this.i.beforeClose?.(popup).catch(() => {});
       await popup.close().catch(() => {});
     }
   }
