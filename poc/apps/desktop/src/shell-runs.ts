@@ -24,6 +24,7 @@ export const verifyNow = (attempt?: number) => (attempt && attempt > 1 ? `발급
 
 const PHASES = ['login', 'form', 'input', 'readback', 'gate', 'sign', 'verify', 'mail'] as const;
 type Phase = (typeof PHASES)[number];
+const GOV24_AUTH = '간편인증';
 export const STEP_LABELS: Readonly<Record<RunView['doc'], readonly string[]>> = {
   'H-01': ['홈택스 로그인', '세금계산서 화면 열기', '내용 넣기', '넣은 내용 확인', '사장님 승인', '인증서로 서명', '발급됐는지 확인'],
   cert: ['홈택스 로그인', '신청 화면 열기', '신청 내용 넣기', '넣은 내용 확인', '사장님 승인', '발급 신청', '발급됐는지 확인'],
@@ -350,6 +351,7 @@ interface ShellRunsSource {
   saleScale?(): { count: number; max: number } | null;
   vatDefault?(): Vat;
   soleProprietor?(): boolean;
+  playbookReady?(id: string): boolean;
   simpleIdentity?(): Promise<SimpleIdentity | null>;
   rememberIdentity?(d: SimpleIdentity): Promise<unknown>;
 }
@@ -707,7 +709,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   certOffered(code: CertCode): boolean {
     const def = certDocByCode(code);
-    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true);
+    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true) && this.src.playbookReady?.(def.playbookId) !== false;
   }
 
   createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): RunView {
@@ -733,7 +735,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       item: '',
       itemGuessed: false,
       writeDate: dayOffset(0),
-      auth: this.src.auth(),
+      auth: this.authOf({ cert }),
       steps: stepsOf({ doc: 'cert', cert }),
       turn: null,
       confirmed: false,
@@ -1152,7 +1154,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('update', r);
       if (noChrome) throw new Error('chrome.not_installed');
     }
-    r.auth = this.src.auth();
+    r.auth = this.authOf(r);
     r.starting = undefined;
     this.to(r, 'preparing');
     this.step(r, 'login', 'now', LOGIN_NOW);
@@ -1178,9 +1180,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
+  private authOf(r: Pick<RunView, 'cert'>): string {
+    return r.cert?.portal === 'gov24' ? GOV24_AUTH : this.src.auth();
+  }
+
   syncAuth(): void {
-    const auth = this.src.auth();
     for (const r of this.runs.values()) {
+      const auth = this.authOf(r);
       if (r.status !== 'draft' || r.auth === auth) continue;
       r.auth = auth;
       this.emit('update', r);
@@ -1401,7 +1407,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const app = d ? (SIMPLE_APP_LABEL[d.provider] ?? '인증 앱') : '인증 앱';
     r.handoff = { ...r.handoff!, code: SIMPLE_SENT };
     r.simpleAuth = { provider: d?.provider ?? '', deadline: this.clock() + SIMPLE_AUTH_MS };
-    r.turn = { text: `${app}에서 승인해 주세요`, note: '5분 안에 승인하면 바로 이어서 발급해요.' };
+    r.turn = { text: `${app}에서 승인해 주세요`, note: '5분 안에 승인하고 [승인했어요]를 눌러 주세요.' };
     this.emit('update', r);
     return r;
   }

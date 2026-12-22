@@ -74,7 +74,6 @@ const SIDO = 'gov24.form.sido';
 const SIGUNGU = 'gov24.form.sigungu';
 const SCOPE = 'gov24.form.scope';
 const RECEIVE = 'gov24.form.receiveMethod';
-const ADDR_BOX = 'gov24.form.addressBox';
 const ADDR_OPEN = 'gov24.form.addressSearch';
 const ADDR_QUERY = 'gov24.address.query';
 const ADDR_GO = 'gov24.address.searchButton';
@@ -100,14 +99,14 @@ const pageEntries = (): Record<string, Entry> => ({
 });
 
 const fixed = (c: string, fieldKey: string, value: string): Entry => ({
-  candidates: [css(c)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
+  candidates: [css(c), role('radio', value)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
 });
 /** 정부24 주소 검색 창에는 id·name·aria가 없다(2026-12-21 실화면). */
 const rowsIn = (item: string, name: string, button: string, nameBefore?: string): Entry => ({
   candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: ROOT, commits: false,
   rows: { item, name, button, ...(nameBefore ? { nameBefore } : {}) },
 });
-const text = (c: string, name: string, fieldKey: string): Entry => ({ candidates: [css(c)], role: 'textbox', namePattern: lit(name), landmark: FORM, commits: false, fieldKey, inputType: 'text' });
+const text = (c: string, name: string, fieldKey: string): Entry => ({ candidates: [css(c), role('textbox', name)], role: 'textbox', namePattern: lit(name), landmark: FORM, commits: false, fieldKey, inputType: 'text' });
 
 function formEntries(doc: Gov24Doc): Record<string, Entry> {
   const f = doc.form;
@@ -133,8 +132,7 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
   return {
     ...common,
     [SERVICE]: { candidates: [role('heading', doc.serviceName)], role: 'heading', namePattern: lit(doc.serviceName), landmark: FORM, commits: false, fieldKey: 'certDoc' },
-    [ADDR_BOX]: { candidates: [css(`[data-id="${f.address}"]`)], role: 'generic', namePattern: '^$', landmark: FORM, commits: false },
-    [ADDR_OPEN]: { candidates: [role('button', '검색')], role: 'button', namePattern: '^검색$', landmark: ADDR_BOX, commits: false, navigationOnly: true },
+    [ADDR_OPEN]: { candidates: [{ ...role('button', '검색'), after: '기본주소' }], role: 'button', namePattern: '^검색$', landmark: FORM, commits: false, navigationOnly: true },
     [ADDR_QUERY]: { candidates: [role('textbox', ADDR_HINT)], role: 'textbox', namePattern: lit(ADDR_HINT), landmark: FORM, commits: false, fieldKey: '_ignore', reviewNote: SEARCH_ONLY, inputType: 'text' },
     [ADDR_GO]: rowsIn('.form-address .form-row', 'button', 'button'),
     [ADDR_ROWS]: rowsIn('ul.address-search-list > li', '.add-detail-txt', 'a.btn-address-item', '('),
@@ -186,10 +184,13 @@ function residentFill(f: ResidentForm): Step[] {
 
 function localTaxFill(f: LocalTaxForm): Step[] {
   return [
-    { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14' }, default: 's14h' },
+    { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14w' }, default: 's14h' },
     { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's14r' },
+    { id: 's14w', type: 'wait', for: 'idle', timeoutMs: 15000 },
+    { id: 's14x', type: 'branch', on: { exists: ADDR_OPEN }, cases: { true: 's14' }, default: 's14h' },
     { id: 's14', type: 'click', target: ADDR_OPEN },
-    { id: 's14a', type: 'wait', for: 'selector', value: ADDR_QUERY, timeoutMs: 15000 },
+    { id: 's14a', type: 'wait', for: 'idle', timeoutMs: 15000 },
+    { id: 's14y', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14b' }, default: 's14h' },
     { id: 's14b', type: 'fill', target: ADDR_QUERY, value: '$profile.addressSearch' },
     { id: 's14c', type: 'pick', target: ADDR_GO, timeoutMs: 15000 },
     { id: 's14d', type: 'wait', for: 'idle', timeoutMs: 15000 },
