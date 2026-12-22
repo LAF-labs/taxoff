@@ -25,6 +25,7 @@ const PDF: PdfPort = {
 class FakeVault implements SecretVault {
   calls: string[] = [];
   async rpc<T>(m: string): Promise<T> {
+    if (m === 'browser.sendOnce') return { ok: true } as T;
     this.calls.push(m);
     return { ok: false, reason: 'not_found' } as T;
   }
