@@ -400,14 +400,25 @@ function receiptsNotCounted(input: Omit<CfInput, 'month'>): CfInput['receipts'] 
     const used = new Set<number>();
     return (r: CfInput['receipts'][number]) => {
       const i = byAmount.get(r.amount)?.find((k) => !used.has(k) && Math.abs(daysBetween(rows[k]!.day, r.day)) <= 1 && (!r.merchantBizNo || !bizNo(rows[k]!) || r.merchantBizNo === bizNo(rows[k]!)));
-      if (i === undefined) return false;
-      used.add(i);
-      return true;
+      if (i !== undefined) used.add(i);
+      return i;
     };
   };
   const inCards = absorber(input.cardTxns, (c) => c.merchantBizNo);
-  const inCashReceipts = absorber((input.cashReceipts ?? []).filter((c) => c.side === 'out'), (c) => c.cpBizNo);
-  return input.receipts.filter((r) => !inCards(r) && !inCashReceipts(r));
+  const cashReceipts = input.cashReceipts ?? [];
+  const out = cashReceipts.flatMap((c, i) => (c.side === 'out' ? [i] : []));
+  const inCashReceipts = absorber(out.map((i) => cashReceipts[i]!), (c) => c.cpBizNo);
+  const pairs = paidPairs(input.cardTxns, cashReceipts, input.invoices);
+  const taken = new Set<string>();
+  const left = input.receipts.filter((r) => {
+    const card = inCards(r);
+    const cash = card === undefined ? inCashReceipts(r) : undefined;
+    const invoice = card !== undefined ? pairs.byCard.get(card) : cash !== undefined ? pairs.byReceipt.get(out[cash]!) : undefined;
+    if (invoice) taken.add(invoice);
+    return card === undefined && cash === undefined;
+  });
+  const onInvoice = invoicePairs(left.map((r) => ({ day: r.day, amount: r.amount, bizNo: r.merchantBizNo })), input.invoices, taken).paid;
+  return left.filter((_, i) => !onInvoice.has(i));
 }
 
 export function cashFlowMonths(input: Omit<CfInput, 'month'>, upTo?: string): (month: string) => CashFlowMonth {
