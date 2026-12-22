@@ -39,6 +39,8 @@ export interface BankRegisterOptions {
   secret(req: { runId: string; targetId: string; selector: string; kind: BankKind; scope: SlotScope; waitMs: number }): Promise<BankSecretResult>;
   authOk(runId: string, scope: SlotScope): Promise<void>;
   authFailed(scope: SlotScope): Promise<void>;
+  /** BankQuickOptions.sending과 같다(계좌 비밀번호) */
+  sending(scope: SlotScope, on: boolean): Promise<void>;
   /** 로그인이 끝났다: 1회용으로 받아 든 인터넷뱅킹 비밀번호를 바로 버린다(기억하지 않는다) */
   dropLoginPassword(runId: string): void;
   /** 시험용 가짜 은행 화면 주소. 비우면 실제 우리은행 */
@@ -271,22 +273,34 @@ export class BankRegistrar {
     const pw = await this.o.secret({ runId, targetId, selector: WOORI_BIZ_REGISTER.accountPwField, kind: 'bank_account_password', scope, waitMs: askWaitMs });
     if (!pw.ok && !this.o.exposed(targetId)) return { ok: false, reason: 'tab_lost' };
     if (!pw.ok) return { ok: false, reason: pw.reason };
-    if (!(await this.evalOrNullWhileNavigating(sid, REG_SUBMIT_SCRIPT, {}))?.ok) return { ok: false, reason: 'site_changed' };
+    await this.o.sending(scope, true);
+    const sent = await this.evalOrNullWhileNavigating<{ ok: boolean }>(sid, REG_SUBMIT_SCRIPT, {});
+    if (sent && !sent.ok) {
+      await this.o.sending(scope, false);
+      return { ok: false, reason: 'site_changed' };
+    }
     const d = await this.until<{ ok: boolean; alerts: string[]; toasts: string[] }>(sid, REG_DONE_SCRIPT, {}, (v) => v.toasts.some((x) => REGISTERED.test(x)) || v.alerts.length > 0);
     if (d?.toasts.some((x) => REGISTERED.test(x))) {
       await this.o.authOk(runId, scope);
       return { ok: true, already: false };
     }
-    if (!d?.alerts.length) return { ok: false, reason: 'site_timeout' };
+    if (!d?.alerts.length) {
+      await this.o.authFailed(scope);
+      return { ok: false, reason: 'site_timeout' };
+    }
     const kinds = d.alerts.map(alertKind);
     this.o.log.event('vault.bank_register_alert', { at: 'register', kind: kinds[0]! });
     if (kinds.includes('pw_locked') || kinds.includes('pw_wrong')) {
       await this.o.authFailed(scope);
       return { ok: false, reason: kinds.includes('pw_locked') ? 'pw_locked' : 'pw_wrong' };
     }
-    if (d.alerts.some((x) => NOT_MASTER.test(x))) return { ok: false, reason: 'not_master_id' };
-    const bankMayNotHaveCheckedPassword = d.alerts.some((x) => ALREADY.test(x));
-    if (bankMayNotHaveCheckedPassword) return { ok: true, already: true };
+    const notMaster = d.alerts.some((x) => NOT_MASTER.test(x));
+    const bankMayNotHaveCheckedPassword = notMaster || d.alerts.some((x) => ALREADY.test(x));
+    if (bankMayNotHaveCheckedPassword) {
+      await this.o.sending(scope, false);
+      return notMaster ? { ok: false, reason: 'not_master_id' } : { ok: true, already: true };
+    }
+    await this.o.authFailed(scope);
     return { ok: false, reason: 'site_alert' };
   }
 }

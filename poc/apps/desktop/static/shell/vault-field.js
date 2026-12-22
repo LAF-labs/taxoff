@@ -1,16 +1,20 @@
 import { fieldBox, secretInput } from './fields.js';
 
-function padInput(n) {
+function padInput(n, show) {
   let code = '';
   const dots = document.createElement('div');
-  dots.className = 'vf-dots';
+  dots.className = show ? 'vf-dots is-shown' : 'vf-dots';
   dots.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < n; i++) dots.append(document.createElement('i'));
   const keys = document.createElement('div');
   keys.className = 'vf-keys';
   keys.tabIndex = -1;
   const el = { disabled: false, setAttribute: (k, v) => root.setAttribute(k, v), removeAttribute: (k) => root.removeAttribute(k), focus: () => keys.focus() };
-  const draw = () => [...dots.children].forEach((d, i) => d.classList.toggle('is-on', i < code.length));
+  const draw = () =>
+    [...dots.children].forEach((d, i) => {
+      d.classList.toggle('is-on', i < code.length);
+      if (show) d.textContent = code[i] ?? '';
+    });
   const press = (k) => {
     if (el.disabled) return;
     if (k === 'del') code = code.slice(0, -1);
@@ -56,7 +60,7 @@ document.documentElement.style.setProperty('--edge', `${Number(q.get('edge')) ||
 const label = q.get('label') || '비밀번호';
 const store = q.get('mode') === 'store';
 const pad = Number(q.get('pad')) || 0;
-const input = pad ? padInput(pad) : secretInput({ label, 'aria-label': label });
+const input = pad ? padInput(pad, q.get('show') === '1') : secretInput({ label, 'aria-label': label });
 if (!pad) root.append(fieldBox(input));
 let port = null;
 let sending = false;

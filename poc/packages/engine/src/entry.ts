@@ -52,7 +52,7 @@ import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
 import { retireCodef } from './codef-retire.ts';
-import { BANK_WEB_COMMANDS, BANK_WEB_HUMAN_TURN_MS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
+import { BANK_WEB_COMMANDS, BANK_WEB_HUMAN_TURN_MS, bankOwner, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';
@@ -210,7 +210,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
     ...bankWebPorts,
     ownerNo: (profileId) => {
       const p = bankData.profiles.byKind('business');
-      return p && p.id === profileId && p.bizNo ? p.bizNo.replace(/\D/g, '') : null;
+      return p && p.id === profileId ? bankOwner(p) : null;
     },
     locate: (runId) => {
       const g = gatewayRunJudge(egress);

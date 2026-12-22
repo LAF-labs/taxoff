@@ -156,4 +156,29 @@ describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 �
       ['', 'unknown'],
     );
   });
+
+  it('대표 생년월일은 화면 칸 없이 앱 입력 창으로 묻고, 날짜가 아니면 invalid, 닫으면 취소로 끝난다', { timeout: 60_000 }, async () => {
+    const birth = (h.vault as unknown as { ops: { bankBirth: (r: unknown) => Promise<unknown> } }).ops;
+    const kind = 'bank_owner_birth';
+    const bankScope = 'business-b0020';
+    const ask = async (runId: string, then: () => Promise<unknown>) => {
+      await open(runId, 0);
+      const needed = h.control.once('secret.needed', (d) => d.runId === runId && d.kind === kind);
+      const r = birth.bankBirth({ runId, targetId, scope: bankScope, waitMs: 30_000, storedOnly: false });
+      await needed;
+      await then();
+      return r;
+    };
+    assert.deepEqual(await ask('r-birth-bad', () => h.provide({ runId: 'r-birth-bad', kind, scope: bankScope }, '991399')), { ok: false, reason: 'invalid' });
+    assert.deepEqual(await ask('r-birth-close', () => h.control.rpc('secret.appCancel', { runId: 'r-birth-close', kind, scope: bankScope })), { ok: false, reason: 'cancelled' });
+    assert.deepEqual(await ask('r-birth-ok', () => h.provide({ runId: 'r-birth-ok', kind, scope: bankScope }, '900101')), { ok: true, birth: '900101' });
+    assert.deepEqual(await h.vault['dispatch']('typist.authOk', { runId: 'r-birth-ok', kind, scope: bankScope }), { saved: true });
+    await h.control.rpc('run.begin', { runId: 'r-birth-again', trigger: 'local' });
+    const again = { runId: 'r-birth-again', targetId, scope: bankScope, waitMs: 1_000, storedOnly: true };
+    assert.deepEqual(await birth.bankBirth(again), { ok: true, birth: '900101' });
+    await h.vault.human.markSuspect(kind, bankScope);
+    assert.deepEqual(await birth.bankBirth(again), { ok: false, reason: 'needs_user' });
+    await h.vault.human.markSuspect(kind, bankScope, false);
+    assert.deepEqual(await birth.bankBirth(again), { ok: true, birth: '900101' });
+  });
 });

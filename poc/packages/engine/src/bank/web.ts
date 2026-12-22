@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { bizNoKind } from '@sax/db';
 import type { LocateCandidate, LocateModel } from '../core/locate.ts';
 import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
 
@@ -92,6 +93,7 @@ export interface BankWebPorts {
   open(): Promise<{ targetId: string }>;
   vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> };
   /** 빠른조회 본인 확인 칸에 넣는 사업자등록번호 */
+  /** 빠른조회 1단계 본인 확인 칸: 법인은 사업자등록번호 10자리, 개인사업자는 'birth'(대표 생년월일, 금고가 묻는다). 모르면 null */
   ownerNo(profileId: string): string | null;
   busy(): boolean;
   /** 받는 동안 실행 탭을 잡아 둔다. 그동안 홈택스 실행은 시작하지 않는다. 돌려준 함수로 놓는다 */
@@ -99,6 +101,14 @@ export interface BankWebPorts {
   /** 이 실행의 위치 찾기 모델(결정 모델 먼저, 그다음 생성 모델). 없으면 화면이 바뀐 것으로 끝낸다 */
   locate?(runId: string): LocateModel | null;
   now?(): number;
+}
+
+/** 은행 안내 "개인사업자 생년월일 6자리 입력"(우리 빠른조회 실화면 2026-12-22) */
+export function bankOwner(p: { bizNo: string | null; corpNo: string | null }): string | null {
+  const no = p.bizNo?.replace(/\D/g, '') ?? '';
+  if (!no) return null;
+  const kind = bizNoKind(no);
+  return !p.corpNo && (kind === 'individual' || kind === 'exempt') ? 'birth' : no;
 }
 
 function sameTimeAmountBalanceKey(r: QuickRow): string {

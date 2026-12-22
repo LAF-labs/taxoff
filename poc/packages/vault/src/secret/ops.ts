@@ -127,7 +127,7 @@ export interface SecretOpsOptions {
   emit?: VaultEmit;
   usedSlots?: Set<string>;
   stored?: (kind: string, scope: string) => Promise<StoredRead>;
-  storedWhileLocked?: (scope: SlotScope) => Promise<StoredRead>;
+  storedWhileLocked?: (kind: BankKind, scope: SlotScope) => Promise<StoredRead>;
   now?: () => number;
   certMemory?: {
     scopeOf(runId: string): ProfileScope | undefined;
@@ -142,6 +142,16 @@ export interface SecretOpsOptions {
 }
 
 export type StoredRead = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'vault_locked' | 'secret_missing' | 'credential_suspect' | 'corrupt' | 'kek_unavailable' };
+
+export type BankBirthResult = { ok: true; birth: string } | { ok: false; reason: 'needs_user' | 'locked' | 'no_answer' | 'cancelled' | 'denied' | 'not_found' | 'invalid' };
+
+/** 생년월일 6자리(YYMMDD)로 읽히는가. 해는 두 자리라 윤년은 2000년대로 본다(00년 2월 29일도 있다) */
+export function isBirth6(s: string): boolean {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(2000 + Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
 
 /** 실행당 종류별 1회 키. */
 export const slotKey = (runId: string, kind: string): string => `${runId}|${kind}`;
@@ -158,7 +168,7 @@ export class SecretOps {
   readonly secrets: OneShotSecrets;
   readonly runTriggers = new Map<string, RunTrigger>();
   private readonly human = new Map<string, HumanWatch>();
-  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (r: AskEnd) => void }>();
+  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (r: AskEnd) => void; got?: (text: string) => void }>();
   private readonly opening = new Set<string>();
   private readonly imageKeypads = new WeakMap<TargetState, { seen: string; keys: KeypadKey[] }>();
   readonly usedSlots: Set<string>;
@@ -573,7 +583,7 @@ export class SecretOps {
     let bank: { kind: BankKind; scope: SlotScope } | null = null;
     if (req.secret !== undefined) {
       const { kind, scope } = req.secret;
-      if (!isBankKind(kind) || !isSlotScope(kind, scope) || (runScope !== undefined && profileOf(scope) !== runScope)) return { ok: false, reason: 'denied' };
+      if (!isBankKind(kind) || kind === 'bank_owner_birth' || !isSlotScope(kind, scope) || (runScope !== undefined && profileOf(scope) !== runScope)) return { ok: false, reason: 'denied' };
       bank = { kind, scope };
     }
     const kind: SecretKind = bank?.kind ?? 'cert_password';
@@ -713,6 +723,10 @@ export class SecretOps {
     if (!bytes) return ask.done?.('failed');
     const text = new TextDecoder().decode(bytes);
     bytes.fill(0);
+    if (ask.got) {
+      this.selfScan(text);
+      return ask.got(text);
+    }
     if (!t || t.win?.phase !== 'active') {
       this.log.event('vault.secret_app_late', { kind: ask.kind });
       return ask.done?.('failed');
@@ -751,11 +765,8 @@ export class SecretOps {
     const kind: BankKind = req.kind ?? 'bank_account_password';
     const t = this.relay.exposedTarget(req.targetId);
     if (!t || t.win || this.opening.has(t.targetId)) return { ok: false, reason: 'not_found' };
-    const trigger = this.runTriggers.get(req.runId);
-    const lockedDailyRun = trigger === 'daemon';
-    const entry = lockedDailyRun ? 'stored_only' : this.certEntry(req.runId);
-    const runScope = this.opts.certMemory?.scopeOf(req.runId);
-    if (!entry || !isSlotScope(kind, req.scope) || (runScope !== undefined && profileOf(req.scope) !== runScope)) return { ok: false, reason: 'denied' };
+    const entry = this.bankEntry(req.runId, kind, req.scope);
+    if (!entry || kind === 'bank_owner_birth') return { ok: false, reason: 'denied' };
     let asked: Promise<AskEnd>;
     this.opening.add(t.targetId);
     try {
@@ -768,8 +779,7 @@ export class SecretOps {
       if (!el) return { ok: false, reason: 'not_found' };
       if (!hostAllowed(hostOf(el.frameUrl), this.policy.secretHosts[kind] ?? [])) return { ok: false, reason: 'denied' };
       if (!(await this.keypadField(t, el.objectId))) return { ok: false, reason: 'typing_failed' };
-      let r = this.opts.stored ? await this.opts.stored(kind, req.scope).catch(() => null) : null;
-      if (lockedDailyRun && r && !r.ok && r.reason === 'vault_locked') r = (await this.opts.storedWhileLocked?.(req.scope).catch(() => null)) ?? null;
+      const r = await this.bankStored(req.runId, kind, req.scope);
       if (r?.ok) {
         const text = new TextDecoder().decode(r.bytes);
         r.bytes.fill(0);
@@ -806,6 +816,57 @@ export class SecretOps {
       return { ok: false, reason: 'no_answer' };
     }
     return got === 'typed' ? { ok: true, fresh: true } : { ok: false, reason: got === 'cancelled' ? 'cancelled' : 'typing_failed' };
+  }
+
+  private bankEntry(runId: string, kind: BankKind, scope: SlotScope): ReturnType<SecretOps['certEntry']> {
+    const runScope = this.opts.certMemory?.scopeOf(runId);
+    if (!isSlotScope(kind, scope) || (runScope !== undefined && profileOf(scope) !== runScope)) return null;
+    return this.runTriggers.get(runId) === 'daemon' ? 'stored_only' : this.certEntry(runId);
+  }
+
+  private async bankStored(runId: string, kind: BankKind, scope: SlotScope): Promise<StoredRead | null> {
+    const r = this.opts.stored ? await this.opts.stored(kind, scope).catch(() => null) : null;
+    const lockedDailyRun = this.runTriggers.get(runId) === 'daemon' && r?.ok === false && r.reason === 'vault_locked';
+    return lockedDailyRun ? ((await this.opts.storedWhileLocked?.(kind, scope).catch(() => null)) ?? null) : r;
+  }
+
+  /**
+   * 개인사업자 대표 생년월일 6자리(ADR-095 결정 5). 화면 칸에 바로 넣지 않고 BankQuickReader에 준다: 계좌 비밀번호까지 넣어 엔진이 화면을 못 읽는 동안에만 넣고 보낸 뒤 비운다.
+   * 날짜가 아니면 들고 있지 않고 invalid로 답한다.
+   */
+  async bankBirth(req: { runId: string; targetId: string; scope: SlotScope; waitMs: number; storedOnly: boolean }): Promise<BankBirthResult> {
+    const kind = 'bank_owner_birth' as const;
+    const t = this.relay.exposedTarget(req.targetId);
+    if (!t || t.win || this.appAsk.has(t.targetId)) return { ok: false, reason: 'not_found' };
+    const entry = this.bankEntry(req.runId, kind, req.scope);
+    if (!entry) return { ok: false, reason: 'denied' };
+    const r = await this.bankStored(req.runId, kind, req.scope);
+    let birth: string | null = null;
+    if (r?.ok) {
+      birth = new TextDecoder().decode(r.bytes);
+      r.bytes.fill(0);
+    } else if (r?.reason === 'vault_locked') return { ok: false, reason: 'locked' };
+    else if (entry === 'stored_only' || req.storedOnly || !this.opts.askApp?.()) return { ok: false, reason: 'needs_user' };
+    if (birth === null) {
+      let timer: NodeJS.Timeout | undefined;
+      const got = await new Promise<{ text: string } | AskEnd | 'late'>((resolve) => {
+        timer = setTimeout(() => resolve('late'), req.waitMs);
+        this.appAsk.set(t.targetId, { runId: req.runId, kind, scope: req.scope, objectId: '', done: resolve, got: (text) => resolve({ text }) });
+        this.emit(['control'], 'secret.needed', { runId: req.runId, targetId: t.targetId, kind, scope: req.scope });
+        this.log.event('vault.secret_asked_app', { kind });
+      }).finally(() => clearTimeout(timer));
+      if (got === 'late') {
+        this.stopHuman(t.targetId);
+        return { ok: false, reason: 'no_answer' };
+      }
+      if (typeof got === 'string') return { ok: false, reason: got === 'cancelled' ? 'cancelled' : 'not_found' };
+      if (!isBirth6(got.text)) return { ok: false, reason: 'invalid' };
+      birth = got.text;
+      this.opts.bankHeld?.(req.runId, kind, req.scope, new TextEncoder().encode(birth));
+    }
+    this.relay.addKnownSecret(t.targetId, knownValueVariants(birth));
+    this.log.event('vault.bank_birth_ready', { remembered: r?.ok === true });
+    return { ok: true, birth };
   }
 
   async userDone(targetId: string): Promise<void> {

@@ -14,6 +14,7 @@ const FAIL = {
   site_changed: (b) => `${b} 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.`,
   cancelled: () => '입력하지 않았어요.',
   too_many_rows: () => '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
+  login_unclear: (b) => `${josa(b, '이')} 계좌를 확인해 주지 않아 멈췄어요. 거래내역 파일을 올려 주세요.`,
   unavailable: () => '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
   bank_busy: () => '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   bank_extra_step: (b) => `${b}에서 한 번 더 확인할 게 있어요. ${b} 사이트에서 한 번 로그인해 마치고 다시 해 주세요.`,
@@ -78,7 +79,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     const head = sheetHead('bank-sheet', s.title, s.sub, () => closeSheet(true));
     const slot = (pad) =>
       s.reqId && !s.waiting
-        ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? '4' : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))
+        ? h('span', { class: pad ? 'sx-field-box bk-pad' : 'sx-field-box' }, h('input', { type: 'password', readonly: true, class: 'sx-field-input is-secret', 'data-vault-slot': s.reqId, 'data-vault-pad': pad ? String(s.digits ?? 4) : null, 'aria-label': s.title, 'aria-invalid': s.err ? 'true' : null }))
         : h('span', { class: pad ? 'sx-field-box bk-pad is-wait' : 'sx-field-box is-wait', 'aria-busy': 'true' }, h('span', { class: 'pair-spin' }));
     if (s.reqId)
       queueMicrotask(() => {
@@ -134,7 +135,11 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
 
   function onSecret(ev) {
     if (ev.state === 'open') {
-      if (ev.kind === 'bank_account_password' && wantPin) {
+      if (ev.kind === 'bank_owner_birth') {
+        const again = sheet?.birth;
+        wantPin?.card?.busy(false);
+        openSheet({ kind: 'pin', birth: true, digits: 6, title: '대표님 생년월일', sub: '6자리, 예) 900101', err: again ? '생년월일을 다시 확인해 주세요.' : null, flow: wantPin?.flow ?? null });
+      } else if (ev.kind === 'bank_account_password' && wantPin) {
         const w = wantPin;
         wantPin = null;
         w.card?.busy(false);
@@ -150,6 +155,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     }
     if (ask !== ev.reqId) return false;
     ask = null;
+    if (ev.state === 'done' && sheet?.birth) return true;
     if (ev.state === 'done' && sheet?.kind === 'pin') {
       const f = sheet.flow;
       closeSheet(false);

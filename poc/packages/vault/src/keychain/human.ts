@@ -27,15 +27,15 @@ export const RETIRED_CARD = { kind: 'security_card', slot: 'securitycard', rows:
 /** 뺀 CODEF 계좌 자동조회(2026-12-21)가 인증서마다 남긴 비밀번호 사본과 그 KEK(옛 기기 결박 사본 포함) 항목 이름 */
 const retiredCodefItems = (scope: ProfileScope, certId: string): string[] => [`codef/${scope}/${certId}`, `kek/codef/${scope}/${certId}/lk`, `kek/codef/${scope}/${certId}/device`];
 
-const SLOT_PREFIX: Record<StorableKind, string> = { cert_password: 'cert', portal_password: 'portal', bank_account_password: 'bankacct', bank_login_password: 'banklogin' };
+const SLOT_PREFIX: Record<StorableKind, string> = { cert_password: 'cert', portal_password: 'portal', bank_account_password: 'bankacct', bank_login_password: 'banklogin', bank_owner_birth: 'bankbirth' };
 export const slotName = (kind: StorableKind, scope: SlotScope): string => `${SLOT_PREFIX[kind]}/${scope}`;
 /** 슬롯 KEK 항목: 잠금 열쇠와 기기 결박으로 두 번 감싼 것 하나다(ADR-061 결정 5). 빠른조회 계좌 비밀번호만 lockedKekItem 사본이 더 있다(ADR-095 결정 7). */
 export const slotKekItem = (slot: string): string => `kek/${slot}/lk`;
 /**
- * 잠긴 동안에도 꺼낼 수 있는 종류(ADR-095 결정 7): 빠른조회 계좌 비밀번호만. 같은 슬롯 KEK를 기기 결박으로만 한 번 더 감싸 둔다.
+ * 잠긴 동안에도 꺼낼 수 있는 종류(ADR-095 결정 7): 빠른조회 계좌 비밀번호와 대표 생년월일만. 같은 슬롯 KEK를 기기 결박으로만 한 번 더 감싸 둔다.
  * 꺼내는 길은 readWhileLocked 하나이고, 금고는 daemon 실행의 빠른조회에서만 부른다.
  */
-const LOCKED_READ_KINDS: readonly StorableKind[] = ['bank_account_password'];
+const LOCKED_READ_KINDS: readonly StorableKind[] = ['bank_account_password', 'bank_owner_birth'];
 export const lockedKekItem = (slot: string): string => `kek/${slot}/locked-read`;
 /** 옛 판의 슬롯 KEK 사본(기기 결박만, Hello). 처음 열릴 때 옮기고 지운다. */
 const legacyKekItems = (slot: string): [device: string, hello: string] => [`kek/${slot}/device`, `kek/${slot}/hello`];
@@ -433,18 +433,19 @@ export class HumanSecretVault implements SlotKeks {
     return !!info;
   }
 
-  async markSuspect(kind: StorableKind, scope: SlotScope): Promise<boolean> {
+  /** 의심 표시(다시 묻기 전에는 꺼내지 않는다). on=false면 푼다. 바뀌었으면 true */
+  async markSuspect(kind: StorableKind, scope: SlotScope, on = true): Promise<boolean> {
     const idx = await this.index();
     const info = idx.get(slotName(kind, scope));
-    if (!info || info.suspect) return false;
-    info.suspect = true;
+    if (!info || info.suspect === on) return false;
+    info.suspect = on;
     try {
       await this.saveIndex(idx);
     } catch (e) {
-      info.suspect = false;
+      info.suspect = !on;
       throw e;
     }
-    this.log.event('vault.credential_suspect', { kind });
+    this.log.event(on ? 'vault.credential_suspect' : 'vault.credential_trusted', { kind });
     return true;
   }
 }
