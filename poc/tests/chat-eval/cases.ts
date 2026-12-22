@@ -268,6 +268,15 @@ const OLD_OWNER: Case[] = [
     { say: '대한테크인쇄에 계산서 끊어줘', expect: { noCreate: true } },
     { say: '22만원이요', expect: { noCreate: true } },
   ] },
+  { id: 'old-not-that-one', cat: '대충 말하기', why: '띄어 쓴 "대한테크 인쇄에"도 묻고, "아닌데요"면 그 거래처로 만들거나 같은 곳을 다시 묻지 않는다', turns: [
+    { say: '대한테크 인쇄에 22만원 계산서 끊어줘', expect: { noCreate: true, ask: 'counterparty', says: ['혹시 이 거래처인가요'] } },
+    { say: '대한테크 아닌데요', expect: { noCreate: true, notSays: ['혹시 이 거래처인가요'] } },
+  ] },
+  { id: 'old-spoken-amount', cat: '대충 말하기', why: '거래처를 바꾸며 못 읽는 금액("육십")을 말하면 앞 거래처 금액으로 만들지 않고 얼마인지 묻는다', turns: [
+    { say: '대한테크 50만 계산서', expect: { created: [{ cp: '대한테크', amount: 500_000 }] } },
+    { say: '대한테크 말고 일호유통으로 육십', expect: { noCreate: true, says: ['얼마'] } },
+    { say: '육십만원', expect: { created: [{ cp: '일호유통', amount: 600_000 }] } },
+  ] },
   { id: 'old-word-question', cat: '대충 말하기', why: '상호에 흔히 드는 낱말로 물은 일반 질문은 거래처 묻기로 덮지 않는다', turns: [
     { say: '카페는 현금영수증 꼭 해야 돼?', expect: { noCreate: true, notSays: ['혹시 이'] } },
   ] },
