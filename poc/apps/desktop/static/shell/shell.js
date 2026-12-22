@@ -1676,7 +1676,7 @@ function renderToday() {
   chat.today.hidden = onbActive();
   if (onbActive()) return;
   const sum = state.monthSum;
-  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(Math.abs(v) < 10_000 ? v : Math.sign(v) * Math.round(Math.abs(v) / 10_000) * 10_000))));
+  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(v))));
   const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
   chat.today.hidden = !sums.some(Boolean);
   chat.today.replaceChildren(h('div', { class: 'board-top' }, ...sums));
