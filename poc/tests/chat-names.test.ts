@@ -213,6 +213,56 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
   });
 });
 
+describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하지 않는 금액', () => {
+  const card = (n: string) => (b: Item) => fc('invoice_draft', { counterparty: n || tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT') });
+
+  it('개수로 말한 "하나"는 거래처 "하나"가 아니고, 거래처로 부른 "하나"는 그 거래처다', async () => {
+    const cps = new CounterpartyRepo(db);
+    const hana = cps.create({ name: '하나', bizNo: syntheticBizNo(120) }).id;
+    const law = cps.create({ name: '법무법인 하나', bizNo: syntheticBizNo(121) }).id;
+    const names = async (text: string) => {
+      script(() => reply({ kind: 'answer', text: '네.' }));
+      await say(agent(), text);
+      return [...nowLine(responds().at(-1)!.body as Item).matchAll(/\[NAME_\d+\]/g)].length;
+    };
+    for (const [text, n] of [['다온상사 하나만 끊어줘 100만원', 1], ['계산서 하나 끊어줘 100만원', 0], ['세금계산서 하나만 끊어줘', 0], ['100만원짜리 하나 끊어줘', 0], ['다온상사 하나 더 끊어줘', 1], ['다온상사랑 하나만 끊어줘 100만원', 2]] as const) assert.equal(await names(text), n, text);
+    const did = () => reply({ kind: 'did', text: '카드를 만들었어요.' });
+    for (const [text, want] of [['하나에 100만원 끊어줘', hana], ['계산서 하나에 100만원 끊어줘', hana], ['법무법인 하나만 끊어줘 100만원', law], ['법무법인 하나 더 끊어줘 100만원', law]] as const) {
+      script(card(''), did);
+      assert.deepEqual(drafted((await say(agent(), text)).calls), [want], text);
+    }
+  });
+
+  it('"스마일 홍대"처럼 띄어 줄여 말한 이름은 그 낱말이 차례대로 든 거래처인지 묻는다', async () => {
+    script(card('스마일 홍대'));
+    const one = await say(agent(), '스마일 홍대 10만원 끊어줘');
+    assert.deepEqual([one.calls, one.reply.ask, one.reply.choices], [[], 'counterparty', [id.홍대점]]);
+    script(() => reply({ kind: 'ask', text: '스마일 홍대라는 거래처가 없어요. 어느 거래처인가요?', ask: 'counterparty' }));
+    const told = await say(agent(), '스마일 홍대에 10만원 끊어줘');
+    assert.deepEqual([told.reply.ask, told.reply.choices], ['counterparty', [id.홍대점]]);
+    script(card('홍대 스마일'), () => reply({ kind: 'ask', text: '어느 거래처인가요?', ask: 'counterparty' }));
+    assert.deepEqual((await say(agent(), '홍대 스마일 10만원 끊어줘')).calls, []);
+  });
+
+  it('물건을 센 "짜리 4개"는 수량이 4인 계산서 한 장이고, 계산서를 센 말은 그 장 수다', async () => {
+    const drafts = async (text: string, copies: number) => {
+      script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT'), copies }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      return (await say(agent(), text)).calls.map((c) => c.tool === 'invoice_draft' && [c.amount, c.quantity, c.unitPrice]);
+    };
+    const won = { value: 50_000 };
+    for (const text of ['다온상사 5만원짜리 4개 계산서', '다온상사 5만원짜리 의자 4개 계산서 끊어줘', '다온상사 5만원짜리 네 개 계산서']) assert.deepEqual(await drafts(text, 4), [[null, '4', won]], text);
+    for (const text of ['다온상사 5만원짜리 계산서 4장', '다온상사 5만원짜리 계산서 4개', '다온상사 5만원짜리 4개 끊어줘', '다온상사 5만원 네 장 끊어줘']) assert.deepEqual(await drafts(text, 4), Array(4).fill([won, undefined, undefined]), text);
+  });
+
+  it('모델이 셈한 금액은 오류로 끝내지 않고 금액이 빈 카드로 얼마인지 묻는다', async () => {
+    for (const made of ['650000', '600,000원', (t: string) => `${t}+600000`, (t: string) => `{r1.total} + ${t}`]) {
+      script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: typeof made === 'string' ? made : made(tok(nowLine(b), 'AMT')!) }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+      const r = await say(agent(), '다온상사 지난번 금액에 5만원 더해서 계산서');
+      assert.deepEqual(r.calls.map((c) => c.tool === 'invoice_draft' && [c.counterpartyId, c.amount]), [[id.다온, null]], String(made));
+    }
+  });
+});
+
 const COPY: PhoneCopy = {
   asOf: 0,
   profile: { id: 'p1', name: '다온상사', repName: '박다온', bizNo: bizNoText(syntheticBizNo(90)) },
@@ -276,5 +326,13 @@ describe('대화가 거래처 목록의 이름을 찾는다(폰)', () => {
     assert.deepEqual([b.text, b.ask?.chips.length, b.show.map((x) => x.type === 'card' && x.draft.counterpartyId)], ['일호유통이 두 곳이에요. 어느 곳인가요?', 2, ['케이리뷰']]);
     const out = p.reqs.map((r) => [r.text, ...r.replay.map((x) => ('output' in x ? x.output : JSON.stringify(x.item)))].join('\n')).join('\n');
     for (const raw of RAW) assert.ok(!out.includes(raw), `모델에 원값이 나갔다: ${raw}`);
+  });
+
+  it('폰도 모델이 셈한 금액으로 카드를 채우지 않고, 띄어 줄여 말한 이름은 그 거래처인지 묻는다', async () => {
+    const p = phone((req, n) => (req.replay.length ? phoneSay(n, '카드를 만들었어요.') : phoneCall(n, { counterparty: tok(said(req), 'NAME') ?? '스마일 홍대', amount: tok(said(req), 'NAME') ? '650000' : tok(said(req), 'AMT') })));
+    const sum = phoneReply(await p.chat.send('다온상사 지난번 금액에 5만원 더해서 계산서'));
+    assert.ok(!sum.show.some((x) => x.type === 'card' && x.draft.amount !== null), JSON.stringify(sum));
+    const branch = phoneReply(await p.chat.send('스마일 홍대 10만원 끊어줘'));
+    assert.deepEqual(branch.ask?.chips.map((c) => c.label), [`스마일카페 홍대점 ${bizNoText(CPS[8]!.bizNo)}`]);
   });
 });

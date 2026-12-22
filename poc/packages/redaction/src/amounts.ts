@@ -45,7 +45,7 @@ function valueOf(whole: string): number | null {
     const big = BIG[x];
     if (small !== undefined) {
       const part: number = (num ?? 1) * small;
-      if (part === 0 || part >= below) return null;
+      if (part === 0 || part >= below || (x === '십' && (num ?? 1) >= 10)) return null;
       section += part;
       below = small;
       num = null;
@@ -89,6 +89,9 @@ const NOT_FIGURE = /^(?:구조|사조|조|[영공][십백천만억].*)$/u;
 const CURRENCY = /^(?:krw|₩|x)|krw$/iu;
 const HAS_UNIT = /[십백천만억조]/u;
 
+/** 만·천 뒤에 점이나 쉼표를 찍고 붙여 쓴 나머지("3만.5천원"). 한 금액인지 두 금액인지 알 수 없어 읽을 수 없는 한 구간으로 둔다 */
+const SPLIT_BY_MARK = new RegExp(`^[.,·]([\\d${WORDS}](?:[,.]?[\\d${WORDS}])*(?: ?원)?)(?![\\d가-힣]|[.,]\\d)|^[.,·]([\\d${WORDS}](?:[,.]?[\\d${WORDS}])*원)`, 'u');
+
 /** 한 금액이 띄어 쓴 낱말로 나뉠 수 있는 가장 큰 수(천백십 자리마다 두 낱말씩 네 묶음) */
 const WORDS_MAX = 32;
 
@@ -121,7 +124,13 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
     const sign = money.find((s) => touches(s, f) && CURRENCY.test(t.slice(s.start, s.end)));
     return { start: Math.min(f.start, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? f.end), kind: 'AMT' as const };
   });
-  return [...spans.filter((s) => s.kind !== 'AMT'), ...kept, ...whole];
+  const all = [...kept, ...whole].map((s) => ({ ...s })).sort((a, b) => a.start - b.start);
+  for (const s of all) {
+    const rest = /[만억천백]$/u.test(t.slice(s.start, s.end)) ? SPLIT_BY_MARK.exec(text.slice(s.end))?.slice(1).find((x) => x) : undefined;
+    if (rest && valueOf(t.slice(s.start, s.end) + rest) !== null) s.end += rest.length + 1;
+  }
+  const joined = all.filter((s, i) => !all.slice(0, i).some((o) => s.start < o.end));
+  return [...spans.filter((s) => s.kind !== 'AMT'), ...joined];
 }
 
 function wordsOf(run: string, at: number): Word[] {

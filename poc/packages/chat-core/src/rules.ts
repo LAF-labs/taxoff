@@ -35,18 +35,22 @@ const JO_AMOUNT = (m: string, after: string) => {
 };
 const WORK_ONLY = /(?<![가-힣])(?:할|한|그|이|저|요|고|남은|급한|하는|하던|그런|이런|저런|다른|무슨|내|제|딴|밀린|쌓인) $/u;
 const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만' && /^\s?(?:끝|줄|하|할|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after)) || (m === '일만' && WORK_ONLY.test(before)) || m === '이일만';
+const ONE_THING = /(?<![가-힣])하나(?= ?더(?:요|만)?(?![가-힣]))|(?<![가-힣])(?<!(?:랑|와|과|하고|말고|아니고|아니라|대신|및|,) ?)하나(?=만(?![가-힣]))|(?<=(?:계산서|증명서|확인서|등록증|서류|짜리) ?)하나(?![가-힣])/gu;
 
 /**
  * 대화 입력을 가리기 전에 고르게 편다. 공백 덩어리는 한 칸으로(사전 이름의 공백 변형은 한 칸까지만 잡는다).
  * 띄어 쓴 금액 자리(550 000원, 1 100 000, 55 0000)는 붙인다. 기본 금액 규칙이 뒤 조각("000원")만 가리고 앞 수를 남기지 않게 한다.
- * "하나 더"는 "한 개 더"로 쓴다. "하나"라는 거래처가 있으면 그 이름으로 가려져 두 곳에 발급하자는 말로 읽힌다.
+ * 개수로 말한 "하나"(하나 더, 하나만, 계산서 하나)는 "한 개"로 쓴다. "하나"라는 거래처가 있으면 그 이름으로 가려져 그곳에 발급하자는 말로 읽힌다.
+ * "바다랑 하나만"처럼 다른 이름에 이어 부른 말과, recs의 상호에 든 "하나"("법무법인 하나")는 그대로 둔다.
  */
-export function chatInput(text: string): string {
-  return normalizeForRedaction(text)
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(SPACED_UNIT_HEAD, '$1')
-    .replace(/(?<![가-힣])하나(?=\s?더(?:요|만)?(?![가-힣]))/gu, '한 개')
+export function chatInput(text: string, recs: ReadonlyArray<Pick<ChatRecord, 'names'>> = []): string {
+  const t = normalizeForRedaction(text).replace(/\s+/g, ' ').trim().replace(SPACED_UNIT_HEAD, '$1');
+  const names = recs
+    .flatMap((r) => r.names.map(nameKey))
+    .filter((k) => k !== '하나' && k.includes('하나'))
+    .flatMap((k) => [...t.matchAll(new RegExp([...k].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' ?'), 'giu'))].map((m) => [m.index, m.index + m[0].length] as const));
+  return t
+    .replace(ONE_THING, (m, at: number) => (names.some(([a, b]) => a <= at && at < b) ? m : '한 개'))
     .replace(/(?<![\d.,] ?)\d{1,3}(?: \d{3})+(?! ?\d)/gu, (v) => v.replace(/ /g, ','))
     .replace(/(?<![\d.,] ?)\d{1,4} \d{4}(?! ?\d)/gu, (v) => v.replace(/ /g, ''));
 }
@@ -259,9 +263,18 @@ function nameHeads(word: string): string[] {
   return cuts.filter((cut) => NAME_TAIL.exec(w.slice(cut))?.[0] === w.slice(cut)).map((cut) => w.slice(0, cut));
 }
 
-/** 사장님 말에서 상호 일부로 보이는 낱말과 그 글자가 든 거래처들("김앤리는" → 김앤리컨설팅). 온전한 이름이거나 없으면 null */
+/** 사장님 말에서 상호 일부로 보이는 낱말과 그 글자가 든 거래처들("김앤리는" → 김앤리컨설팅, "스마일 홍대에" → 스마일카페 홍대점). 온전한 이름이거나 없으면 null */
 export function partlyNamed(user: string, recs: readonly ChatRecord[]): { word: string; ids: string[] } | null {
-  for (const word of user.split(/\s+/)) {
+  const words = user.split(/\s+/);
+  for (const [i, word] of words.entries()) {
+    if (!i || [...words[i - 1]!].length < 2 || !/^[\p{L}\p{N}]+$/u.test(words[i - 1]!)) continue;
+    for (const head of nameHeads(word).filter((h) => [...h].length >= 2).map((h) => `${words[i - 1]} ${h}`)) {
+      if (counterpartiesNamed(head, recs).length) return null;
+      const ids = counterpartiesLike(head, recs);
+      if (ids.length) return { word: head, ids };
+    }
+  }
+  for (const word of words) {
     for (const head of nameHeads(word)) {
       if (counterpartiesNamed(head, recs).length) return null;
       const ids = counterpartiesLike(head, recs);
@@ -385,6 +398,21 @@ export function unreadAmount(red: Redactor, user: string, bare = true): boolean 
 /** 모델이 금액 칸에 토큰 대신 사장님 말을 그대로 넣었는가("육십"). 앱이 못 읽은 말이라 오류로 끝내지 않고 얼마인지 묻는다 */
 export const ownAmountWord = (v: unknown, said: readonly string[]): boolean =>
   typeof v === 'string' && v.trim() !== '' && !/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()));
+
+/** 사장님이 금액을 말했는데 모델이 그것으로 셈한 값을 넣었는가("지난번 금액에 5만원 더해서" → "650000", "{r1.last.total}+[AMT_1]"). 셈한 금액은 받지 않고 얼마인지 묻는다. 말한 금액이 없으면 지어낸 값이라 오류다 */
+export const workedOutAmount = (v: unknown, user: string): boolean =>
+  /\[AMT_\d+\]/.test(user) && /\d/.test(String(v ?? '')) && !/^\s*(?:\[[A-Z]+_\d+\]|\{[^{}]*\})\s*$/.test(String(v));
+
+const COUNTS = ['두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
+const COUNT = `\\d+|${COUNTS.join('|')}`;
+const GOODS_AFTER = new RegExp(`^ ?짜리 ?(?:(?!\\S*(?:계산서|영수증|증명서))[^\\s\\d[\\]]+ )?(${COUNT}) ?(?:개|박스|세트|병|통|포|롤|대|벌|켤레|자루|봉지)(?!씩|월)(?! ?(?:좀 )?(?:끊|발급|발행|만들))`, 'u');
+const INVOICE_COUNT = new RegExp(`(?:한|${COUNT}) ?(?:장|건)(?![가-힣]{2})|계산서 ?(?:${COUNT}) ?개|따로|각각|나눠`, 'u');
+/** 이 금액 토큰이 물건 값이고 바로 뒤에 물건 수를 말했으면 그 수("5만원짜리 4개 계산서" → 4). 같은 계산서 네 장이 아니라 수량 4, 단가 5만원인 한 장이다. 계산서를 센 말("5만원짜리 계산서 4장")이면 null */
+export function goodsCount(user: string, token: string): number | null {
+  const at = user.indexOf(token);
+  const n = at < 0 || INVOICE_COUNT.test(user) ? undefined : GOODS_AFTER.exec(user.slice(at + token.length))?.[1];
+  return n === undefined ? null : COUNTS.includes(n) ? COUNTS.indexOf(n) + 2 : Number(n);
+}
 
 /** 이 말이 장부의 상호를 다른 말 없이 부르고 뒤에서 마다하지도 않는가. "한빛인쇄에", "한빛 인쇄에", "한빛 아닌데요"는 아니다 */
 export function plainlyNamed(user: string, tok: string, spaced: boolean): boolean {
