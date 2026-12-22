@@ -579,7 +579,7 @@ export class PhoneChat {
     } catch (e) {
       st.drafts = drafts;
       const noAnswer = turn.cutOff || (e instanceof PhoneChatError && e.code === 'chat.bad_response');
-      if (!noAnswer || turn.created.length || turn.amends.length || !asksForAmount(said, cards.length === 1, s.asked)) throw e;
+      if (!noAnswer || turn.created.length || turn.amends.length || !asksForAmount(said, cards.length === 1)) throw e;
       reply = { kind: 'ask', text: PHONE_ASK_TEXT.amount, show: [], ask: 'amount', filtered: null };
     }
     return this.finish(st, s, copy, now, text, turn, reply);
@@ -710,6 +710,7 @@ export class PhoneChat {
         const reply = this.checkReply(st, s, turn, r.output);
         const fixed = reply.ask === 'which_card' ? this.fixNamed(st, s, copy, now, turn) : null;
         if (fixed) return fixed;
+        if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
         return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : reply;
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
@@ -845,7 +846,7 @@ export class PhoneChat {
         if (call.amount || call.vat || call.item) return call;
         const own = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
         const only = own.length === 1 && cards.length === 1 && !unread && isDraftAmount(turn.said, own[0]!, s.asked === 'amount', cardAmount(d)) && !this.goodsSaid(turn, own[0]);
-        return only ? { ...call, amount: amount(own[0]) } : call;
+        return only ? { ...call, amount: amount(own[0]) } : out('needs_input', d, ['amount']);
       },
       draft_discard: () => {
         const d = draft(a.draft);

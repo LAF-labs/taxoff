@@ -250,6 +250,8 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     assert.deepEqual(await cards(), [[2900000, null]]);
     await t.chat.send('부가세 포함으로 바꿔줘');
     assert.deepEqual(await cards(), [[2900000, 'included']]);
+    assert.equal(reply(await t.chat.send('배송비 포함이야')).ask?.kind, 'amount');
+    assert.deepEqual(await cards(), [[2900000, 'included']]);
     t.setScript(() => ({ status: 'error', code: 'chat.unavailable', cutOff: true }));
     assert.equal(reply(await t.chat.send('배송비 10만원 넣어줘')).ask?.kind, 'amount');
     t.setScript(() => ({ status: 'error', code: 'chat.unavailable' }));

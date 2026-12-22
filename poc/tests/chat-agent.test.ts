@@ -1908,7 +1908,8 @@ describe('PR #296 r3 판정 반영', () => {
       return (await say(closing(), new FakePc(), text)).calls.map((c) => c.tool === 'invoice_draft' && c.vat);
     };
     assert.deepEqual(await vats('A상사 디자인 110만원 끊어줘'), [null]);
-    assert.deepEqual(await vats('A상사 디자인 부가세 포함 110만원 끊어줘'), ['included']);
+    for (const said of ['부가세 포함 110만원', '110만원 세포함', '세금까지 다 해서 110만원', '110만원 + 세금', '110만원 별도']) assert.deepEqual(await vats(`A상사 디자인 ${said} 끊어줘`), ['included'], said);
+    assert.deepEqual(await vats('A상사 디자인 재료비 포함 110만원 끊어줘'), [null]);
     const mine = (t: string) => t === '[NAME_1]';
     assert.deepEqual(['[NAME_1] 부가세 포함\n[NAME_2] 부가세 별도', '[NAME_2] 부가세 포함', '계산서는 부가세 포함\n[NAME_1] 부가세 별도', '계산서는 부가세 포함', '[NAME_1] 부가세 포함\n[NAME_1] 부가세 별도', '[NAME_1] 배송비 포함'].map((m) => rememberedVat(m, mine)), ['included', null, 'separate', 'included', null, null]);
   });
@@ -1921,8 +1922,9 @@ describe('PR #296 r3 판정 반영', () => {
     };
     const amount = (b: Item) => ({ amount: toks(nowLine(b), 'AMT')[0] });
     for (const args of [() => ({}), amount]) assert.deepEqual(await edit('그냥 290만원', args), [[2_900_000, null]]);
-    for (const text of ['부가세 포함으로 바꿔줘', '포함으로']) assert.deepEqual(await edit(text, () => ({})), [[null, 'included']], text);
+    for (const text of ['부가세 포함으로 바꿔줘', '포함으로', '아니 포함으로', '이거 포함이야', '세포함이야', '부가 포함으로', '세금까지 다 한 금액이야', '세금 따로야']) assert.deepEqual(await edit(text, () => ({})), [[null, 'included']], text);
     assert.deepEqual(await edit('부가세 포함해서 290만원으로', amount), [[2_900_000, 'included']]);
+    for (const text of ['배송비 포함이야', '세금계산서 고쳐줘']) assert.deepEqual(await edit(text, () => ({})), [], text);
     assert.deepEqual([[['배송비 포함해서 310만원으로'], null], [['310만원 포함이요'], 'amount'], [['290만원이고 포함'], 'amount'], [['세금계산서 290만원'], null]].map(([l, asked]) => vatSaid(l as string[], asked as string | null)), [false, true, true, false]);
   });
 
