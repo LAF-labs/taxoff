@@ -401,9 +401,9 @@ export function unreadAmount(red: Redactor, user: string, bare = true): boolean 
   return UNREAD_AMOUNT.test(t) || (bare && BARE_NUMBER.test(t));
 }
 
-/** 모델이 금액 칸에 토큰 대신 사장님 말을 그대로 넣었는가("육십"). 앱이 못 읽은 말이라 오류로 끝내지 않고 얼마인지 묻는다 */
+/** 모델이 금액 칸에 토큰 대신 사장님 말을 그대로 넣었거나("육십") 부호를 붙였는가("-10만원"). 앱이 못 읽은 말이라 오류로 끝내지 않고 얼마인지 묻는다 */
 export const ownAmountWord = (v: unknown, said: readonly string[]): boolean =>
-  typeof v === 'string' && v.trim() !== '' && !/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()));
+  typeof v === 'string' && v.trim() !== '' && (/^[-+−]\s*\[AMT_\d+\]$/u.test(v.trim()) || (!/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()))));
 
 /** 사장님이 금액을 말했는데 모델이 그것으로 셈한 값을 넣었는가("지난번 금액에 5만원 더해서" → "650000", "{r1.last.total}+[AMT_1]"). 셈한 금액은 받지 않고 얼마인지 묻는다. 말한 금액이 없으면 지어낸 값이라 오류다 */
 export const workedOutAmount = (v: unknown, user: string): boolean =>
