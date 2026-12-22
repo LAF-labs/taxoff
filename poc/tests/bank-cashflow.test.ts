@@ -444,6 +444,22 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.equal(v3.balances[0]!.a, null);
   });
 
+  it('report.v6 폰 사본의 앞 기간: PC가 비교하는 값이면 이번 달 카드 자료가 아직 없어도 비교할 수 있다고 싣고, PC가 비교하지 않으면 p가 true다', async () => {
+    const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
+    const all = [{ from: '2026-01-01', to: '2026-12-31' }];
+    const input = {
+      ...base({
+        today: '2026-11-16', accounts: [], cardRanges: all,
+        invoices: [inv('a', { writtenOn: '2026-10-05', total: 1_000_000 }), inv('b', { writtenOn: '2026-10-28', total: 5_000_000 }), inv('c', { writtenOn: '2026-11-05', total: 1_100_000 })],
+      }),
+      hometax: (['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales'] as const).map((kind) => ({ kind, ...all[0]! })),
+      hometaxLastAt: '2026-11-15T22:00:00Z',
+    };
+    const one = analyzeReport(input, '2026-11', 1);
+    assert.deepEqual([one.prev.comparable, one.change.sales?.diff, one.change.purchase], [{ sales: true, purchase: false }, 100_000, null], '10월 사업용 카드는 다 왔고 11월은 아직이라 매입은 비교하지 않는다');
+    const w1 = copyReport(new Map([[1, one]]), null, true, true, analyzeReport(input, '2026-11', 12), true, true, true)!.windows.find((w) => w.months === 1)!;
+    assert.deepEqual(w1.prev, { s: { a: 1_000_000, p: false }, p: { a: 0, p: true }, sd: { from: '2026-10-01', to: '2026-10-16' } });
+  });
   it('기간 합은 달마다 합과 같고, 거래처와 품목은 금액 큰 순, 앱 발급과 앱 밖 발급을 나눈다, 받을 돈에서 뺀 건은 매출에 들고 남은 돈에는 없다(F8)', async () => {
     const input = {
       ...base({
