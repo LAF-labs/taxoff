@@ -3349,7 +3349,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const { pngs, totalPages } = await previewPagesInSandbox(d.bytes, ext === 'pdf' ? 'pdf' : 'image');
         return { pages: pngs.map((b) => `data:image/png;base64,${Buffer.from(b).toString('base64')}`), total: totalPages };
       } catch (e) {
-        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0 };
+        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0, password: e.code === 'password_required' };
         throw docsError(e);
       }
     },

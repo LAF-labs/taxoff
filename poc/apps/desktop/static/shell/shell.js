@@ -2219,7 +2219,7 @@ async function loadPreview(id) {
   if (state.view === 'docs') render();
 }
 
-const previewPane = (id, { pages, total }) =>
+const previewPane = (id, { pages, total, password }) =>
   pages.length
     ? h(
         'div',
@@ -2227,13 +2227,15 @@ const previewPane = (id, { pages, total }) =>
         h('button', { type: 'button', class: 'doc-pv-pages', 'aria-label': '열기', 'data-act': 'doc-preview-open', onclick: () => act.openDoc(id) }, ...pages.map((src) => h('img', { src, alt: '' }))),
         total > pages.length ? btn(`전체 ${total}쪽 열기`, () => act.openDoc(id), '', { 'data-act': 'doc-preview-more' }) : null,
       )
-    : h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), '미리보기가 없는 파일이에요');
+    : noPreview(id, password ? '암호가 걸린 파일이에요' : '미리보기가 없는 파일이에요');
+
+const noPreview = (id, text) => h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), text);
 
 function docPreview(d) {
   if (!canOpen(d)) return null;
   const pane = state.docPreview.get(d.id);
   if (pane) return pane;
-  if (state.docPreviewFailed === d.id) return previewPane(d.id, { pages: [], total: 0 });
+  if (state.docPreviewFailed === d.id) return noPreview(d.id, '미리보기를 불러오지 못했어요');
   if (!state.docPreviewing && !state.lock?.locked) void loadPreview(d.id);
   return h('div', { class: 'doc-pv-wait', 'data-doc-preview-wait': d.id });
 }
