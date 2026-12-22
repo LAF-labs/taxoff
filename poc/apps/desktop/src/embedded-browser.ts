@@ -4,6 +4,7 @@ import type { EventLog } from '@sax/platform';
 import { CHROME_APP_START_URL } from '@sax/vault';
 import { assertWebPrefs, NAV_EXEMPT_SESSIONS } from './harden.ts';
 import { InjectedMouse } from './injected-mouse.ts';
+import { SendOnce } from './send-once.ts';
 
 export const EMBEDDED_PARTITION = 'persist:sax-hometax';
 
@@ -58,6 +59,7 @@ interface EmbeddedBrowserOptions {
 export class EmbeddedBrowser {
   private readonly o: EmbeddedBrowserOptions;
   private readonly ses: Session;
+  private readonly once: SendOnce;
   private readonly tabs = new Map<string, Tab>();
   private readonly bySession = new Map<string, Tab>();
   private order: Tab[] = [];
@@ -78,6 +80,7 @@ export class EmbeddedBrowser {
   constructor(o: EmbeddedBrowserOptions) {
     this.o = o;
     this.ses = session.fromPartition(EMBEDDED_PARTITION);
+    this.once = new SendOnce(this.ses);
     NAV_EXEMPT_SESSIONS.add(this.ses);
     this.ses.setUserAgent(chromeLikeUserAgent(), 'ko-KR,ko,en-US,en');
     this.ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(this.seen('ask', permission, details.requestingUrl ?? wc.getURL())));
@@ -235,6 +238,9 @@ export class EmbeddedBrowser {
       case 'Browser.getWindowForTarget':
         return { windowId: 1, bounds: { left: 0, top: 0, width: 0, height: 0, windowState: 'normal' } };
       case 'Browser.setWindowBounds':
+        return {};
+      case 'Embedded.sendOnce':
+        this.once.set(p.on === true);
         return {};
       case 'Browser.close':
         setImmediate(() => this.closeAll('vault'));
@@ -460,6 +466,7 @@ export class EmbeddedBrowser {
   closeAll(why: 'vault' | 'window'): void {
     const wasConnected = this.connected;
     this.connected = false;
+    this.once.set(false);
     for (const t of [...this.order]) this.drop(t);
     this.autoAttach = false;
     this.downloadHost = null;
