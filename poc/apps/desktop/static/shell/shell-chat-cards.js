@@ -325,7 +325,7 @@ export function phoneCard({ act }) {
   function paint({ view: v, busy, shake }) {
     if (!c.card.isConnected) return void (phoneOwner === owner && (phoneOwner = null));
     const step = v?.step ?? 'idle';
-    if (!started && (step === 'opening' || step === 'waiting_phone')) started = true;
+    if (!started && (step === 'opening' || step === 'waiting_phone' || step === 'awaiting_sas' || step === 'checking')) started = true;
     if (!started) return first(busy);
     if (step === 'idle' || step === 'paired') {
       phoneOwner = null;
