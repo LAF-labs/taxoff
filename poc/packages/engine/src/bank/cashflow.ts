@@ -1,4 +1,4 @@
-import { compactPayerName, normalizePayerName } from '@sax/db';
+import { normalizePayerName, payerWords } from '@sax/db';
 import { settledThrough } from './hometax-sync.ts';
 import { addDays } from './match.ts';
 
@@ -13,17 +13,21 @@ const PG_COMPANIES = ['토스페이먼츠', 'KG이니시스', '케이지이니�
 const TAX_WORDS = ['국세', '지방세', '국민연금', '건강보험', '고용보험', '산재보험', '근로복지공단', '국민건강보험', '위택스', '세무서', '부가세', '종합소득세', '원천세'];
 const INTEREST_WORDS = ['이자', '결산이자', '예금이자'];
 const norm = (xs: string[]) => xs.map((x) => normalizePayerName(x)).filter(Boolean);
-const CARD_PREFIXES = ['kb', 'nh', 'ibk', 'nhn', 'kg', '국민', '농협', '신한', '우리', '하나', '기업', '수협', '신협', '씨티', '부산', '대구', '경남', '광주', '전북', '제주'];
-const CARD_REMARKS = ['가맹점', '가맹', '매출', '매입', '판매', '대금', '정산', '승인', '이용', '청구', '할부', '선결제', '결제', '납부', '입금', '출금', '지급', '이체', '대체', '자동', '즉시', '신용', '체크', '법인', '개인', '카드', '포인트', '당행', '타행', '펌', '뱅킹', '인터넷', '모바일', '스마트뱅킹', '폰', '오픈', '전자금융', 'cms', 'fbs', 'fb'];
-/** 회사 이름 앞뒤에 은행 적요 낱말과 숫자만 있을 때만 그 회사다. 다른 글이 붙으면(우리카드제작, 페이레터스) 이름이 비슷한 거래처다 */
-const cardNameRe = (companies: string[]) => {
-  const names = companies.map(compactPayerName).join('|');
-  const extra = `\\d|(?<=[\\d월일])[년월일차회건분]|${CARD_REMARKS.join('|')}`;
-  return new RegExp(`^(?:${extra})*(?:${CARD_PREFIXES.join('|')})?(?:${names})(?:${extra})*$`);
+const BANK_PREFIXES = ['kb', 'nh', 'ibk', 'nhn', 'kg', '국민', '농협', '신한', '우리', '하나', '기업', '수협', '신협', '씨티', '부산', '대구', '경남', '광주', '전북', '제주'];
+const REMARKS = ['가맹점', '가맹', '매출', '매입', '판매', '대금', '정산', '승인', '이용', '청구', '할부', '선결제', '결제', '납부', '입금', '출금', '지급', '이체', '대체', '자동', '즉시', '신용', '체크', '법인', '개인', '카드', '포인트', '당행', '타행', '펌', '뱅킹', '인터넷', '모바일', '스마트뱅킹', '폰', '오픈', '전자', '금융', '월분', '년분', '월', 'cms', 'fbs', 'fb'];
+const TAX_REMARKS = [...REMARKS, '국세', '지방세', '청', '공단', '료', '보험', '연금', '국민', '사회', '통합', '부가가치세', '부가세', '법인세', '소득세', '원천', '종합', '지방', '근로', '사업', '고지', '예정', '확정', '중간', '예납', '기한', '신고', '분납', '가산금', '징수', '지역', '직장', '수납', '세금', '서'];
+/** 통장 글에 그 이름이 따로 떨어져 있거나, 붙어 있어도 이름 말고는 은행 적요 낱말뿐인가. 다른 글이 붙은 낱말(우리카드제작, 국세상사)은 이름이 비슷한 거래처다 */
+const nameMatcher = (names: string[], remarks: string[], before: string) => {
+  const alt = names.map((n) => payerWords(n).join('')).join('|');
+  const re = new RegExp(`^(?:${remarks.join('|')})*(?:${before})?(?:${alt})(?:${remarks.join('|')})*$`);
+  return (raw: string | null | undefined): boolean => {
+    const words = payerWords(raw);
+    return words.some((_, i) => [1, 2, 3].some((n) => i + n <= words.length && re.test(words.slice(i, i + n).join(''))));
+  };
 };
-const CARD_RE = cardNameRe(CARD_COMPANIES);
-const CARD_SALES_RE = cardNameRe([...CARD_COMPANIES, ...PG_COMPANIES]);
-const TAX_N = norm(TAX_WORDS);
+const isCardCompany = nameMatcher(CARD_COMPANIES, REMARKS, BANK_PREFIXES.join('|'));
+const isCardSales = nameMatcher([...CARD_COMPANIES, ...PG_COMPANIES], REMARKS, BANK_PREFIXES.join('|'));
+const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
 const INTEREST_N = norm(INTEREST_WORDS);
 const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
 
@@ -195,17 +199,15 @@ const add = (m: Money, k: string, v: number) => {
   m.by[k] = (m.by[k] ?? 0) + v;
   m.n[k] = (m.n[k] ?? 0) + 1;
 };
-const has = (label: string, words: string[]) => words.some((w) => (w.length > 2 ? label.includes(w) : w.length === 2 && label.startsWith(w)));
 
 const humanOf = (t: CfTxn, rules: Map<string, HumanCategory>): string | null => t.human ?? rules.get(`${t.direction}|${normalizePayerName(t.label)}`) ?? null;
 const namesOf = (t: CfTxn): string[] => [normalizePayerName(t.payer), normalizePayerName(t.label)];
 const isInterest = (name: string) => INTEREST_N.some((w) => (w.length >= 4 ? name.includes(w) : name === w));
 
 function dictionaryOf(t: CfTxn): 'tax' | 'card_payment' | 'card_sales' | 'interest' | null {
-  const names = namesOf(t);
-  const isCard = (re: RegExp) => [t.payer, t.label].some((x) => re.test(compactPayerName(x)));
-  if (t.direction === 'out') return names.some((n) => has(n, TAX_N)) ? 'tax' : isCard(CARD_RE) ? 'card_payment' : null;
-  return isCard(CARD_SALES_RE) ? 'card_sales' : names.some(isInterest) ? 'interest' : null;
+  const says = (is: (raw: string | null | undefined) => boolean) => is(t.payer) || is(t.label);
+  if (t.direction === 'out') return says(isTax) ? 'tax' : says(isCardCompany) ? 'card_payment' : null;
+  return says(isCardSales) ? 'card_sales' : namesOf(t).some(isInterest) ? 'interest' : null;
 }
 
 /** 줄 하나의 나머지(붙지 않은 금액) 갈래(§3.3). 사람 → 내 계좌 사이 → 사전 → 급여 후보 → 기타 */

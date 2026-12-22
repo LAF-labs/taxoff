@@ -23,11 +23,12 @@ describe('현금흐름 갈래(11 §3.3, 순수 함수)', () => {
     assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, '신한카드 가맹점'), false, none, []), 'card_sales');
     for (const pg of ['tosspayments', 'TossPayments', 'KGINICIS', 'NICE PAY']) assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, pg), false, none, []), 'card_sales', pg);
     assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, 'toss'), false, none, []), 'other', '토스로 보낸 개인 송금은 카드 매출이 아니다');
-    for (const card of ['스마트로', '(주)스마트로', '스마트로 정산', 'KB국민카드', 'NH농협카드 12345678', '우리비씨카드', '현대카드(주)0115', 'NHN KCP', 'NHN한국사이버결제', '네이버페이 정산대금', '가맹점대금 신한카드 11월분']) assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, card), false, none, []), 'card_sales', card);
-    for (const customer of ['스마트로봇', '스마트로직스', '우리카드제작', '하나카드 인쇄', '페이레터스', 'KG이니시스템', '카카오페이퍼', 'KSNETWORKS', 'nicepaypal', '홍길동스마트로']) assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, customer), false, none, []), 'other', customer);
-    assert.equal(categorizeTxn(tx('3', '2026-11-10', 'in', 420_000, '신한카드 테스트식당', { payer: '신한카드' }), false, none, []), 'card_sales', '메모가 붙어도 입금자 이름으로 안다');
-    for (const card of ['삼성카드 결제', '롯데카드CMS', '현대카드 11/25 자동이체']) assert.equal(categorizeTxn(tx('2', '2026-11-10', 'out', 800_000, card), false, none, []), 'card_payment', card);
-    assert.equal(categorizeTxn(tx('2', '2026-11-10', 'out', 800_000, '우리카드제작'), false, none, []), 'other');
+    const auto = (direction: 'in' | 'out', label: string) => categorizeTxn(tx('3', '2026-11-10', direction, 420_000, label), false, none, []);
+    for (const card of ['스마트로', '(주)스마트로', '스마트로주식회사', '스마트로 정산', 'KB국민카드', 'NH농협카드12345678', '우리비씨카드', '현대카드(주)0115', 'NHN KCP', 'NHN한국사이버결제', '네이버페이정산대금', '가맹점대금 신한카드 11월분', '신한카드 처음보는적요', '스마트로 테스트식당', '하나카드1234처음보는적요', '타행 KG이니시스 테스트']) assert.equal(auto('in', card), 'card_sales', card);
+    for (const customer of ['스마트로봇', '스마트로직스', '우리카드제작', '우리카드제작 12월', '페이레터스', 'KG이니시스템', '카카오페이퍼', 'KSNETWORKS', 'nicepaypal', '홍길동스마트로']) assert.equal(auto('in', customer), 'other', customer);
+    for (const card of ['삼성카드 결제', '롯데카드CMS', '현대카드 11/25 자동이체', '신한카드 처음보는적요']) assert.equal(auto('out', card), 'card_payment', card);
+    for (const tax of ['국세', '국세청', '국세납부', '국세 처음보는적요', '국세(부가가치세)', '대전세무서', '북대전세무서 11월', '서울시지방세', '지방세0123', '국민연금공단', '국민건강보험공단', '건강보험료', '고용보험료', '산재보험료', '4대보험 국민연금', '근로복지공단', '부가세예정고지', '원천세 10월분', '위택스']) assert.equal(auto('out', tax), 'tax', tax);
+    for (const supplier of ['우리카드제작', '국세상사', '부가세상', '위택스타일', '국민연금빌딩관리', '세무서앞식당']) assert.equal(auto('out', supplier), 'other', supplier);
     assert.equal(categorizeTxn(tx('4', '2026-11-10', 'in', 77, '결산이자'), false, none, []), 'interest');
     assert.equal(categorizeTxn(tx('5', '2026-11-10', 'out', 50_000, '김밥천국'), false, none, []), 'other');
   });
