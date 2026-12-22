@@ -8,11 +8,18 @@ const DIGIT_WORDS = '영공일이삼사오육륙칠팔구';
 const WORDS = `${DIGIT_WORDS}십백천만억조`;
 const FIGURE = '\\d[\\d,.]*\\d|\\d';
 
-/** "이 백만원"(이 돈인지 200만인지), "십일 만원"(날짜인지 11만인지)은 어느 쪽인지 알 수 없다 */
-const TWO_READINGS = /^(?:이|[이삼]?십일) (?=[십백천만억])/u;
+/** "이 백만원"(이 돈인지 200만인지), "칠 백만원"(칠 값인지 700만인지), "십일 만원"(날짜인지 11만인지), "12 백만원"(12번지 뒤 백만원인지 1,200만인지)은 어느 쪽인지 알 수 없다 */
+const TWO_READINGS = /^(?:[이칠]|[이삼]?십일) (?=[십백천만억])|^\d{2,} [십백천]/u;
 
-function figure(raw: string, unitNext: boolean): number | null {
-  if (/^\d+$/.test(raw)) return Number(raw);
+/** "12.5 백만원"(12월 5일에 100만인지 1,250만인지) */
+const DATE_OR_FIGURE = /^(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01]) [십백천]/u;
+
+/** 숫자 묶음을 읽는다. unit은 바로 뒤의 단위다. "12.5300만"(12.5와 300만), "1205300만"처럼 날짜가 붙었을 수 있는 수는 읽지 않는다 */
+function figure(raw: string, unit: string | undefined): number | null {
+  const unitNext = unit !== undefined;
+  if (/^\d+$/.test(raw)) return unitNext && raw.length > (unit in BIG ? 5 : 3) ? null : Number(raw);
+  if (unitNext && (unit in BIG ? /\.\d{3,}$/ : /\.\d{2,}$/).test(raw)) return null;
+  if (/\.(?:\d{1,2}|\d{4,}),/.test(raw)) return null;
   if (/^\d{1,3}(?:,\d{3})+$/.test(raw)) return Number(raw.replace(/,/g, ''));
   if (/^\d{1,3}(?:[.,]\d{3})+$/.test(raw)) return unitNext ? null : Number(raw.replace(/[.,]/g, ''));
   return unitNext && /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d+$/.test(raw) ? Number(raw.replace(/,/g, '')) : null;
@@ -24,7 +31,7 @@ function figure(raw: string, unitNext: boolean): number | null {
  */
 export function readAmount(raw: string): number | null {
   const whole = normalizeForRedaction(raw).replace(/\s+/g, ' ').trim();
-  return TWO_READINGS.test(whole) ? null : valueOf(whole);
+  return TWO_READINGS.test(whole) || DATE_OR_FIGURE.test(whole) ? null : valueOf(whole);
 }
 
 function valueOf(whole: string): number | null {
@@ -32,7 +39,7 @@ function valueOf(whole: string): number | null {
   const said = whole
     .replace(/^(?:krw|₩) ?| ?(?:원|krw)$/giu, '')
     .replace(/(?<=[만억])이$/u, '')
-    .replace(/^\d{1,3}(?: \d{3})+$|^\d{1,4} \d{4}$/, (v) => v.replace(/ /g, ''));
+    .replace(/^\d{1,3}(?: \d{3})*(?: 000|(?<= \d{3}) \d{3})$|^\d{1,4} 0000$/, (v) => v.replace(/ /g, ''));
   const atoms = said.match(new RegExp(`${FIGURE}|[${WORDS}]`, 'gu')) ?? [];
   if (!atoms.length || atoms.join('') !== said.replace(/ /g, '')) return null;
   let total = 0;
@@ -61,7 +68,7 @@ function valueOf(whole: string): number | null {
     } else {
       if (num !== null) return null;
       const next = atoms[i + 1];
-      num = DIGIT[x] ?? figure(x, next !== undefined && (next in SMALL || next in BIG));
+      num = DIGIT[x] ?? figure(x, next !== undefined && (next in SMALL || next in BIG) ? next : undefined);
       if (num === null) return null;
     }
   }
@@ -81,9 +88,18 @@ function valueOf(whole: string): number | null {
 const RUN = new RegExp(`(?:${FIGURE}|[${WORDS}])(?: ?(?:${FIGURE}|[${WORDS}]))*(?: ?원)?`, 'gu');
 const COUNTED = new RegExp(`(?<![\\d,.])(?:\\d+|[${WORDS}]+) ?(?:${AMOUNT_COUNTER}|(?:박스|세트|매|병|통|포|롤|톤|호|층)(?:$|[^가-힣]|${AMOUNT_TAIL}))`, 'gu');
 const DAY = /(?<!\d)\d{1,4} ?(?:년|월|일(?!\d))|(?<![가-힣\d])[이삼]?십[일이삼사오육칠팔구]일(?= )|(?<![가-힣\d])[이삼]?십일(?= [\d일이삼사오육칠팔구])/gu;
+/** 금액과 띄어 쓴 날짜("12/5 300만원", "26.12.5 백만원"). "12.5 백만원"처럼 점 하나로 붙여 쓴 것은 12.5백만일 수도 있어 빼고, "10-20 만원"처럼 단위가 이어지는 수도 뺀다 */
+const SHORT_DATE = /(?<![A-Za-z\d./,-])(?<![\d./,-] )(?:(?:\d{4}|\d{2}) ?([./-]) ?(?:0?[1-9]|1[0-2]) ?\1|(?:0?[1-9]|1[0-2])(?:[/-]|\. ?(?=\d{1,2} \d)|\. )) ?(?:0?[1-9]|[12]\d|3[01])\.?(?= )(?! ?(?:[만억조원]|[십백천]+원))/gu;
+/** 날짜나 범위에 붙어 어디부터 금액인지 알 수 없는 앞 수와, 단위 없이 말한 보증금("12/5300만원", "10~20만원", "300에 30만원") */
+const GLUED_BEFORE = /(?<![A-Za-z\d.,/:*#~-])(?<![\d.,/:*#~-] )(?:(?:\d{1,4} ?[/~+-] ?|\d{1,4}\. ?\d{1,2}\. ?)+|\d{1,4}에 )$/u;
+/** "12. 5300만원": 12월 5일에 300만인지 5,300만인지 */
+const MONTH_BEFORE = /(?<![\p{L}\d.,])(?:0?[1-9]|1[0-2])\. ?$/u;
+const GLUED_MAX = 24;
+/** 금액과 함께 여덟 자리로 쓴 날짜("20261205 300만원") */
+const DAY_NUMBER = /(?<!\d)20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?= [\d일이삼사오육칠팔구십백천만억]|$)/g;
 const COUNT_LABEL = /(?:수량|개수|갯수|번호|규격|호수)[은는이가을를]? ?$/u;
 /** 바로 뒤에 붙여 쓴 금액의 첫 글자가 앞말에 속하지 않는 말끝("금액은삼백만원", "총백만원") */
-const CLEAR_END = /(?:[은는을를에로도께님총]|한테|금액|합계|보증금|월세|단가|공급가|대금|잔금)$/u;
+const CLEAR_END = /(?:[은는을를에로께님총]|한테|금액|합계|보증금|월세|단가|공급가|대금|잔금)$/u;
 const ENDS = new RegExp(`^(?:$|[^\\p{L}\\d/:~*%-]|${AMOUNT_TAIL})`, 'u');
 const NOT_FIGURE = /^(?:구조|사조|조|[영공][십백천만억].*)$/u;
 const CURRENCY = /^(?:krw|₩|x)|krw$/iu;
@@ -109,6 +125,8 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
   const wall = (a: number, b: number) => chars.fill('\n', a, b);
   for (const s of spans) if (s.kind !== 'AMT') wall(s.start, s.end);
   for (const [a, b] of dateSpans(t)) wall(a, b);
+  for (const m of t.matchAll(SHORT_DATE)) wall(m.index, m.index + m[0].length);
+  for (const m of t.matchAll(DAY_NUMBER)) wall(m.index, m.index + m[0].length);
   for (const m of t.matchAll(DAY)) wall(m.index, m.index + m[0].length);
   for (const m of t.matchAll(COUNTED)) if (!seeded(m.index, m.index + m[0].length)) wall(m.index, m.index + m[0].length);
   const text = chars.join('');
@@ -122,7 +140,9 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
   const kept = money.filter((s) => !found.some((f) => touches(s, f)));
   const whole = found.map((f) => {
     const sign = money.find((s) => touches(s, f) && CURRENCY.test(t.slice(s.start, s.end)));
-    return { start: Math.min(f.start, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? f.end), kind: 'AMT' as const };
+    const before = text.slice(Math.max(0, f.start - GLUED_MAX), f.start);
+    const glued = (GLUED_BEFORE.exec(before) ?? (/^\d{4}/.test(t.slice(f.start, f.end)) ? MONTH_BEFORE.exec(before) : null))?.[0].length ?? 0;
+    return { start: Math.min(f.start - glued, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? f.end), kind: 'AMT' as const };
   });
   const all = [...kept, ...whole].map((s) => ({ ...s })).sort((a, b) => a.start - b.start);
   for (const s of all) {
@@ -130,7 +150,8 @@ export function wholeAmounts(t: string, spans: readonly Span[]): Span[] {
     if (rest && valueOf(t.slice(s.start, s.end) + rest) !== null) s.end += rest.length + 1;
   }
   const joined = all.filter((s, i) => !all.slice(0, i).some((o) => s.start < o.end));
-  return [...spans.filter((s) => s.kind !== 'AMT'), ...joined];
+  const named = joined.length > 1 ? joined.filter((s) => t.slice(s.start, s.end).search(DAY_NUMBER) !== 0) : joined;
+  return [...spans.filter((s) => s.kind !== 'AMT'), ...named];
 }
 
 function wordsOf(run: string, at: number): Word[] {
@@ -190,5 +211,5 @@ function unglue(text: string, w: Word): Word {
   const josa = new RegExp(`^[${DIGIT_WORDS}]+(?=\\d)`, 'u').exec(text.slice(w.start, w.end))?.[0];
   if (josa) return { start: w.start + josa.length, end: w.end };
   if (!/[가-힣]$/u.test(before) || (CLEAR_END.test(before) && text[w.start] !== '이')) return w;
-  return CLEAR_END.test(before) && /[은는을를에로도께님총]$/u.test(before) ? w : { start: w.start - 1, end: w.end };
+  return CLEAR_END.test(before) && /[은는을를에로께님총]$/u.test(before) ? w : { start: w.start - 1, end: w.end };
 }
