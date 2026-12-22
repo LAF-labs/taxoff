@@ -126,7 +126,7 @@ export interface CashFlowMonth {
   complete: boolean;
   missing: Array<{ accountId: string; last4: string; bank: string; coverTo: string | null }>;
   hasAccounts: boolean;
-  cash: { in: Money; out: Money; net: number; excluded: number };
+  cash: { in: Money; out: Money; net: number; excluded: number; ownOut: number };
   accrual: {
     /** 장부에 있는 세금계산서 합(앱 발급과 받은 홈택스 목록). 그 달 홈택스 목록을 덮어 받았는지는 invoicesKnown */
     salesInvoices: number;
@@ -415,6 +415,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const cin: Money = { total: 0, by: {}, n: {} };
   const cout: Money = { total: 0, by: {}, n: {} };
   let excluded = 0;
+  let ownOut = 0;
   const unknownRows: CfTxn[] = [];
   const unknown = { inTotal: 0, outTotal: 0, inCount: 0, outCount: 0, topIds: [] as string[] };
   for (const t of input.txns) {
@@ -431,6 +432,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
     }
     if (c === 'own_transfer') {
       excluded += rest;
+      ownOut += t.direction === 'out' ? rest : -rest;
       continue;
     }
     add(m, c, rest);
@@ -481,7 +483,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
 
   return {
     month: ym, from, to, complete: accounts.length > 0 && missing.length === 0, missing, hasAccounts: accounts.length > 0,
-    cash: { in: cin, out: cout, net: cin.total - cout.total, excluded },
+    cash: { in: cin, out: cout, net: cin.total - cout.total, excluded, ownOut },
     accrual: {
       salesInvoices, cashSales: cs.length ? cs.reduce((s, c) => s + c.amount, 0) : null, purchaseInvoices,
       invoicesKnown: { sale: htKnown('sale_invoice'), purchase: htKnown('purchase_invoice') },

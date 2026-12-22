@@ -38,6 +38,8 @@ export interface ReportBank {
   in: number;
   out: number;
   net: number;
+  /** 내 다른 계좌로 보낸 돈에서 받은 돈을 뺀 값. 연결한 계좌끼리 옮긴 돈은 0이 된다 */
+  ownOut: number;
   complete: boolean;
   hasAccounts: boolean;
 }
@@ -265,7 +267,7 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
     // 면세사업자의 전자계산서는 아직 홈택스에서 받지 않는다. 받기 전에는 매출 합계를 다 안 것으로 두지 않는다
     sales: { invoices: sInv, cashReceipts: sCr, cardSales: sCard, cashSales: sCash, total: totalOf([sInv, sCr, sCard, sCash], [sInv, sCr, sCard, ...(exempt ? [{ amount: null, partial: true }] : [])]) },
     purchase: { invoices: pInv, card: pCard, cashReceipts: pCr, receipts: pRec, payroll: pPay, total: totalOf([pInv, pCard, pCr, pRec, pPay], [pInv, pCard, pCr]) },
-    bank: { in: cin, out: cout, net: cin - cout, complete: ms.every((m) => m.complete), hasAccounts: ms.some((m) => m.hasAccounts) },
+    bank: { in: cin, out: cout, net: cin - cout, ownOut: ms.reduce((s, m) => s + m.cash.ownOut, 0), complete: ms.every((m) => m.complete), hasAccounts: ms.some((m) => m.hasAccounts) },
   };
 }
 

@@ -917,7 +917,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
     if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.coverTo))
-      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['남은 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
+      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['늘어난 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
@@ -935,8 +935,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       '통장',
       h('div', { class: 'rp-bank' }, bar('in', IN, d.bank.in, 'sale'), bar('out', OUT, d.bank.out, 'buy')),
       kv([
-        ['남은 돈', won(d.bank.net), { total: true }],
-        [`계좌 잔액 ${num(acc.length)}곳`, d.balance.total === null || d.balance.partial ? '확인 못 함' : won(d.balance.total), d.balance.total === null || d.balance.partial ? { state: 'unknown' } : {}],
+        [d.bank.net < 0 ? '줄어든 돈' : '늘어난 돈', won(Math.abs(d.bank.net)), { total: true }],
+        ...(d.bank.ownOut ? [[d.bank.ownOut > 0 ? '내 다른 계좌로 보낸 돈' : '내 다른 계좌에서 받은 돈', won(Math.abs(d.bank.ownOut))]] : []),
+        [`지금 잔액 ${num(acc.length)}곳`, d.balance.total === null || d.balance.partial ? '확인 못 함' : won(d.balance.total), d.balance.total === null || d.balance.partial ? { state: 'unknown' } : {}],
       ]),
     );
   }

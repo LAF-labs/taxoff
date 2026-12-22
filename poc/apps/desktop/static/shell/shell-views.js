@@ -1169,7 +1169,7 @@ export function webNavButtons(t, act) {
 }
 const WEB_ERROR_TEXT = { offline: '인터넷이 끊겼어요', no_host: '없는 주소예요', no_reply: '사이트가 응답하지 않아요', unsafe: '안전하지 않은 사이트예요', blocked: '여기서 열 수 없는 주소예요', other: '페이지를 열 수 없어요' };
 export function webScreen(t) {
-  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'), h('span', {}, '아직 열린 탭이 없어요'))];
+  if (!t.url) return [h('div', { class: 'bp-empty' }, icon('globe'))];
   if (t.error) return [h('div', { class: 'bp-empty' }, icon('globe'), h('b', {}, WEB_ERROR_TEXT[t.error] ?? WEB_ERROR_TEXT.other), h('span', {}, parseUrl(t.url).host))];
   return [];
 }
