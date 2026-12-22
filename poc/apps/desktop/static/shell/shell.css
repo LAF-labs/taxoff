@@ -849,7 +849,6 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .acct-prog > div { display: flex; align-items: center; gap: 10px; }
 .acct-prog > div.is-now { color: var(--ink-2); }
 .acct-prog svg { width: 18px; height: 18px; flex: none; }
-.acct-prog > div.is-later { color: var(--ink-4); }
 .acct-q { margin: -12px 0 0 -10px; }
 .acct-q .sx-btn { height: 36px; padding: 0 12px; font-size: 14px; }
 .onb-art > .lk-phone { z-index: 1; width: 190px; height: 270px; padding: 40px 12px 12px; }
@@ -1644,9 +1643,9 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-dot.is-wait, .rp-stack > .is-wait { background: var(--line-strong); }
 .rp-dot.is-late, .rp-stack > .is-late { background: var(--late); }
 .rp-ranks { display: flex; flex-direction: column; gap: 14px; }
-.rp-rank { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 6px 12px; align-items: center; }
+.rp-rank { display: grid; grid-template-columns: minmax(0, 1fr) auto 56px; gap: 6px 12px; align-items: center; }
 .rp-rank > .v { font-variant-numeric: tabular-nums; }
-.rp-rank > .p { text-align: right; font-variant-numeric: tabular-nums; }
+.rp-rank > .p { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-rank > .rp-meter { grid-column: 1 / -1; }
 .rp-stack { display: flex; gap: 3px; height: 12px; border-radius: 6px; overflow: hidden; }
 .rp-stack > * { display: block; height: 100%; min-width: 0; padding: 0; border: 0; }

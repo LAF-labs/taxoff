@@ -11,7 +11,7 @@ const FAIL = {
   not_this_bank: (b) => `${b} 계좌번호가 아니에요.`,
   pw_locked: (b) => `은행에서 비밀번호를 막았어요.${BANK_PHONE[b] ? ` ${b} ${BANK_PHONE[b]}` : ''}`,
   not_member: (b) => `${b} 인터넷뱅킹에 가입돼 있지 않아요.`,
-  site_changed: (b) => `${b} 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.`,
+  site_changed: () => '지금은 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   cancelled: () => '입력하지 않았어요.',
   too_many_rows: () => '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   login_unclear: (b) => `${josa(b, '이')} 계좌를 확인해 주지 않아 멈췄어요. 거래내역 파일을 올려 주세요.`,
@@ -126,7 +126,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       (e) => {
         s.sending = false;
         if (errText(e) !== 'empty' && sheet === s) {
-          s.err = '금고가 받지 않았어요. 다시 넣어 주세요.';
+          s.err = '비밀번호를 받지 못했어요. 다시 넣어 주세요.';
           rerender();
         }
       },
