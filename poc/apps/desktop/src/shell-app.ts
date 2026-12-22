@@ -1418,10 +1418,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     restored = true;
     const work = await resumeStore.take(Date.now());
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
-    runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
     void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
     if (work.phone) phoneIssueOf().restore(work.phone);
+    runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
     runs.restoreUnsure(unsure);
     issueCheck?.back();
     const first = items.length ? runs.restore(items) : null;
