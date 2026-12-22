@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { app, BrowserWindow, session, utilityProcess, webContents } from 'electron';
+import { app, BrowserWindow, powerMonitor, session, utilityProcess, webContents } from 'electron';
 import { Egress } from '@sax/net';
 import { appPaths, prepareLayout } from '@sax/platform';
 import { softNoiseStatic, softSigner, VD_PURPOSES, x25519Public } from '@sax/remote';
@@ -106,8 +106,9 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
   },
   async prepare(a: { id: string }) {
     const sel = `[data-run="${a.id}"] [data-act=prepare]`;
-    await until('card', () => js(`!!document.querySelector(${JSON.stringify(sel)})`), 5000);
-    await press(sel);
+    const started = () => S.runs.get(a.id)?.status !== 'draft';
+    await until('card', async () => started() || (await js(`!!document.querySelector(${JSON.stringify(sel)})`)), 5000);
+    if (!started()) await press(sel);
   },
   async press(a: { sel: string }) {
     await press(a.sel);
@@ -195,6 +196,7 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
 
 async function main(): Promise<void> {
   await app.whenReady();
+  powerMonitor.getSystemIdleTime = () => 0;
   await prepareLayout(ROOT);
   app.setPath('userData', appPaths(ROOT).userData);
   session.fromPartition(EMBEDDED_PARTITION).setCertificateVerifyProc((r, cb) => {
