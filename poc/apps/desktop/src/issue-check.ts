@@ -37,7 +37,7 @@ const timer = (fn: () => void, ms: number): (() => void) => {
 export class IssueCheck {
   readonly #o: IssueCheckPorts;
   readonly #next = new Map<string, number>();
-  readonly #asked = new Map<string, (result: string) => void>();
+  readonly #asked = new Map<string, { done(result: string): void; human: boolean }>();
   #looking = false;
   #cancel = () => {};
 
@@ -80,12 +80,12 @@ export class IssueCheck {
     this.tick();
   }
 
-  again(id: string): Promise<string> {
+  again(id: string, human = true): Promise<string> {
     const r = this.#unsure().find((x) => x.id === id);
     if (!r) return Promise.reject(new Error('not_in_doubt'));
     this.#answer(id, 'busy');
     return new Promise((resolve) => {
-      this.#asked.set(id, resolve);
+      this.#asked.set(id, { done: resolve, human });
       const now = this.#now();
       this.#put(id, { tries: CHECK_TRIES - 1, until: now + CHECK_MS, last: true }, now);
       this.tick();
@@ -112,7 +112,7 @@ export class IssueCheck {
   }
 
   #answer(id: string, result: string): void {
-    this.#asked.get(id)?.(result);
+    this.#asked.get(id)?.done(result);
     this.#asked.delete(id);
   }
 
@@ -120,7 +120,7 @@ export class IssueCheck {
     this.#looking = true;
     const mine = new Map(due.map((r) => [r.id, { ...r.check!, tries: r.check!.tries + 1 }]));
     for (const [id, c] of mine) this.#o.set(id, c);
-    const result = await this.#o.look(due.some((r) => this.#asked.has(r.id))).catch(() => 'failed');
+    const result = await this.#o.look(due.some((r) => this.#asked.get(r.id)?.human)).catch(() => 'failed');
     this.#looking = false;
     const now = this.#now();
     for (const r of this.#unsure()) {

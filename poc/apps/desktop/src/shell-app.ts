@@ -1400,16 +1400,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
   };
   const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), take: () => host.rpc('resume.take', {}) });
-  const resumeWork = () =>
-    pendingWork(
+  let restored = false;
+  const saveResume = async (): Promise<void> => {
+    if (!restored) return;
+    const work = pendingWork(
       runs.list(),
       (r) => runs.batchWaiting(r),
       (id) => cps.find((c) => c.id === id),
     );
-  const saveResume = () => resumeStore.save(resumeWork(), Date.now());
+    await resumeStore.save({ ...work, phone: phoneIssue?.saved() ?? [] }, Date.now());
+  };
   runs.on('update', () => void saveResume());
   runs.on('created', () => queueMicrotask(() => void saveResume()));
-  let restored = false;
   const restoreRuns = async () => {
     if (restored) return;
     restored = true;
@@ -1417,10 +1419,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
     void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
+    if (work.phone) phoneIssueOf().restore(work.phone);
     runs.restoreUnsure(unsure);
     issueCheck?.back();
+    const first = items.length ? runs.restore(items) : null;
+    phoneIssue?.dropGone();
     if (!items.length) return;
-    const first = runs.restore(items);
     pushBoard();
     if (!first || (onb && !onb.done)) return;
     try {
@@ -2223,6 +2227,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       prepare: (id) => prepareNow(id),
       anyActive: () => runs.anyActive(),
       retryCert: (id) => runs.retryCert(id),
+      checkIssue: (id) => void issueCheck?.again(id, false).catch(() => {}),
+      changed: () => void saveResume(),
       simpleAuth: (id, op, d) => runs.simpleAuth(id, op, d),
       get: (id) => runs.get(id),
       onDraft: () => pushBoard(),

@@ -1,6 +1,7 @@
 import { isIsoDay, type AmendCard, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { issueUnsure, type IssueCheckState } from './issue-check.ts';
+import type { PhoneRun } from './phone-issue.ts';
 import type { PastRun } from './run-history.ts';
 import { draftExtraOf, maybeIssued, type Counterparty, type RunView } from './shell-model.ts';
 
@@ -41,6 +42,7 @@ export interface UnsureRun extends ResumeApproved {
 export interface ResumeWork {
   items: ResumeItem[];
   approved: ResumeApproved[];
+  phone?: PhoneRun[];
 }
 
 interface ResumePort {
@@ -121,6 +123,11 @@ const approvedOk = (x: unknown): x is ResumeApproved => {
   );
 };
 
+const phoneOk = (x: unknown): x is PhoneRun => {
+  const o = x as Partial<PhoneRun> | null;
+  return !!o && [o.id, o.pairId, o.cmdId, o.runId].every((v) => typeof v === 'string') && (o.end === undefined || (o.end?.runId === o.runId && Number.isSafeInteger(o.end?.at)));
+};
+
 export class RunResumeStore {
   private readonly port: ResumePort;
   private last = '';
@@ -130,7 +137,7 @@ export class RunResumeStore {
   }
 
   save(work: ResumeWork, now: number): Promise<void> {
-    const same = work.items.length || work.approved.length ? JSON.stringify(work) : '';
+    const same = work.items.length || work.approved.length || work.phone?.length ? JSON.stringify(work) : '';
     if (same === this.last) return this.chain;
     this.last = same;
     const body = same ? JSON.stringify({ v: 2, at: now, ...work }) : '';
@@ -152,7 +159,7 @@ export class RunResumeStore {
     this.last = '';
     const empty = { items: [], approved: [] };
     if (typeof raw !== 'string') return empty;
-    let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown };
+    let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown; phone?: unknown };
     try {
       f = JSON.parse(raw) as typeof f;
     } catch {
@@ -161,9 +168,11 @@ export class RunResumeStore {
     const at = f?.at;
     if (f?.v !== 2 || typeof at !== 'number' || now - at > KEEP_MS || now < at) return empty;
     const aged = (it: ResumeItem): ResumeItem => ({ ...it, madeAt: it.madeAt ?? at, ...(now - at > CONTINUE_MS ? { draft: true } : {}) });
+    const phone = Array.isArray(f.phone) ? f.phone.filter(phoneOk).filter((x) => !x.end || now - x.end.at <= KEEP_MS) : [];
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),
       approved: (Array.isArray(f.approved) ? f.approved.filter(approvedOk) : []).map((a) => ({ ...a, at: a.at ?? at, ...(a.item ? { item: aged(a.item) } : {}) })),
+      ...(phone.length ? { phone } : {}),
     };
   }
 }

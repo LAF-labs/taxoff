@@ -1092,6 +1092,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         d.resumedFrom = it.from;
         d.info = RESUMED_NOTE;
       }
+      this.emit('restart', { from: it.from, to: d.id });
       made.push({ d, it });
     }
     const groups = new Map<string, RunView[]>();
