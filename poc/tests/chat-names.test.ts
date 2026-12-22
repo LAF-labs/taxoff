@@ -244,6 +244,29 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
     assert.deepEqual((await say(agent(), '홍대 스마일 10만원 끊어줘')).calls, []);
   });
 
+  it('금액 옆에 쓴 날짜(251205)는 모델에 금액으로 보내지 않는다', async () => {
+    for (const [text, want] of [['다온상사 251205 300만원', '251205 [AMT_1]'], ['다온상사 300만원 261205로 끊어줘', '[AMT_1] 261205로 끊어줘'], ['다온상사 20251205에 300만원', '20251205에 [AMT_1]'], ['다온상사 251205원', '[AMT_1]'], ['다온상사 251205 끊어줘', '[AMT_1] 끊어줘']] as const) {
+      let line = '';
+      script((b) => ((line = nowLine(b)), reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' })));
+      await say(agent(), text);
+      assert.equal(line.replace(/_\d+\]/g, '_1]'), `사용자: [NAME_1] ${want}`, text);
+    }
+  });
+
+  it('금액 옆의 날짜 모양 수도 무슨 수인지 부르는 말이 있거나 다른 수에 붙어 있으면 모델에 보내지 않는다. 금액을 부르면 금액이다', async () => {
+    const line = async (text: string) => {
+      let now = '';
+      script((b) => ((now = nowLine(b)), reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' })));
+      await say(agent(), text);
+      return now;
+    };
+    for (const label of ['주민번호 앞자리', '생년월일', '계좌', '계좌번호', '사업자번호', '인증번호', '전화 뒤']) for (const day of ['251205', '20251205', '20051205']) {
+      for (const text of [`${label} ${day} 300만원`, `다온상사 300만원 ${label} ${day}`]) assert.doesNotMatch(await line(text), new RegExp(day), text);
+    }
+    for (const text of ['다온상사 300만원 신한 110 251205', '다온상사 300만원 사업자 251205 1234', '다온상사 300만원 251205 1234', '20051205 300만원', '251205 주민번호 앞자리야 300만원', '주민번호 알려줄게! 251205 300만원', '대표자 김철수 251205 300만원', '010305 300만원', '251205생 300만원']) assert.doesNotMatch(await line(text), /(?<!\d)(?:\d{6}|\d{8})(?!\d)/, text);
+    for (const [text, want] of [['공급가 251205 세액 25,120원', '공급가 [AMT_1] 세액 [AMT_1]'], ['다온상사 251205 세액 25,120원', '[NAME_1] [AMT_1] 세액 [AMT_1]'], ['다온상사 251205 25,120', '[NAME_1] [AMT_1] [AMT_1]'], ['300만원에서 251205로 고쳐줘', '[AMT_1]에서 [AMT_1]로 고쳐줘']] as const) assert.equal((await line(text)).replace(/_\d+\]/g, '_1]'), `사용자: ${want}`, text);
+  });
+
   it('물건을 센 "짜리 4개"는 수량이 4인 계산서 한 장이고, 계산서를 센 말은 그 장 수다', async () => {
     const drafts = async (text: string, copies: number) => {
       script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT'), copies }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));

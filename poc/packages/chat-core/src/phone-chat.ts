@@ -28,7 +28,7 @@ import {
 } from './tables.ts';
 import { type PhoneScreen } from './features.ts';
 import { estimateTokens } from './tokens.ts';
-import { draftDate } from './draft-extra.ts';
+import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
@@ -59,6 +59,9 @@ const NAME_MAX = 40;
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
 export const PHONE_CARD_TEXT = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+/** 다른 날짜를 말한 발급에 오늘 날짜로 카드를 만들었을 때 답에 붙인다 */
+export const PHONE_TODAY_TEXT = '작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 카드를 만들었어요.';
+const SAYS_TODAY = /오늘 ?(?:날짜|일자|자로|로)/u;
 export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
 export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
 export const PHONE_UNCHECKED_TEXT = '제가 장부에서 확인하지 못했어요.';
@@ -756,6 +759,12 @@ export class PhoneChat {
     return text ? { kind: 'did', text, show, ask: null, filtered: 'number' } : null;
   }
 
+  /** 이번 카드를 부탁한 말에 오늘이 아닌 날짜가 있는가. 되물은 칸에 답한 턴이면 앞의 말도 보고, 가린 수도 기기 안에서 풀어 본다 */
+  private askedOtherDay(s: Session, today: string, turn: Turn): boolean {
+    const lines = turn.said.slice(s.asked === null || s.asked === 'date' ? -1 : -4);
+    return lines.some((line) => saidOtherDay(line.replace(/\[ACCT_\d+\]/g, (tok) => s.red.map.valueOf(tok) ?? tok), today));
+  }
+
   private askWhich(turn: Turn, text: string): CheckedReply<PhoneReplyKind, AgentAsk> {
     turn.unknownName = undefined;
     return { kind: 'ask', text, show: [...new Set(turn.made)].slice(-AGENT_SHOW_MAX), ask: 'counterparty', filtered: null };
@@ -1123,6 +1132,10 @@ export class PhoneChat {
             if (typeof v === 'number') return s.red.map.token('AMT', won(v));
             return typeof v === 'string' && v ? s.red.map.token('NAME', v) : '(값)';
           });
+    }
+    if (turn.created.length && !SAYS_TODAY.test(text) && this.askedOtherDay(s, today, turn)) {
+      const withDay = (v: string) => (v === PHONE_CARD_TEXT ? `${PHONE_TODAY_TEXT} ${v.slice(v.indexOf(' 맞으면') + 1)}` : `${v} ${PHONE_TODAY_TEXT}`);
+      [text, ctxText] = [withDay(text), withDay(ctxText)];
     }
     const name = reply.filtered ? undefined : turn.unknownName?.trim();
     const unknown = name && !copy?.counterparties.some((c) => c.name === name) ? { name, text: `${name}${finalOf(name) ? fixJosa(name, '은 폰에 받아 둔 거래처 목록에 없어요.') : '은(는) 폰에 받아 둔 거래처 목록에 없어요.'}` } : undefined;

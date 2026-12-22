@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
-import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
+import { amendAmountSaid, draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
+import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type TaxKind } from '@sax/db';
+import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_CANNOT_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
@@ -516,6 +516,29 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     const t = await say(a, pc, 'B상사에 안 낸 돈 있어?');
     assert.deepEqual(pc.calls.map((c) => [c.tool, 'counterpartyId' in c ? c.counterpartyId : null]), [['payables', cpId['B상사']]]);
     assert.deepEqual([t.reply.kind, t.reply.text], ['answer', '{r1.count}건이에요.']);
+  });
+
+  it('말한 작성일을 앱이 확실히 읽으면 모델이 준 날짜 대신 카드에 쓰고, 아니면 카드의 작성일을 답에 덧붙인다', async () => {
+    const at = Date.UTC(2026, 11, 22, 3);
+    const run = async (text: string, day: object, said: string) => {
+      clock = at;
+      const a = agent();
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인', ...day }), () => reply({ text: said, kind: 'did' }));
+      const { reply: rep } = await say(a, pc, text);
+      const call = pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>;
+      return [call.date ?? null, rep.text];
+    };
+    const wrongMonth = { date_month_offset: -1, date_day: '5' };
+    for (const text of ['A상사 261205 300만원', 'A상사 12/5 300만원', 'A상사 12월 5일자로 300만원 끊어줘']) for (const day of [{}, wrongMonth]) assert.deepEqual(await run(text, day, '준비했어요.'), [{ monthOffset: 0, day: '5' }, '준비했어요.'], text);
+    for (const text of ['A상사 디자인 261205 300만원', 'A상사 251205 300만원', 'A상사 1/5 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
+    assert.deepEqual(await run('A상사 디자인 261205 300만원', {}, '오늘 날짜로 준비했어요.'), [null, '오늘 날짜로 준비했어요.']);
+    assert.deepEqual(await run('A상사 디자인 261205 300만원', wrongMonth, '준비했어요.'), [{ monthOffset: -1, day: '5' }, '준비했어요. 작성일은 11월 5일이에요.']);
+    for (const text of ['A상사 디자인 300만원', 'A상사 볼펜 1205 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요.'], text);
+    const fifth = { date_month_offset: 0, date_day: '5' };
+    for (const text of ['A상사 볼펜 1205 300만원', 'A상사 1205 300만원']) assert.deepEqual(await run(text, fifth, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
+    for (const text of ['A상사 1205로 300만원 끊어줘', 'A상사 이틀 전으로 300만원 끊어줘', 'A상사 월욜로 300만원 끊어줘', 'A상사 볼펜 1204 300만원 그날로']) assert.deepEqual((await run(text, fifth, '준비했어요.'))[0], { monthOffset: 0, day: '5' }, text);
+    assert.deepEqual(await run('A상사 지난달 납품분 300만원', { date_month_offset: -1, date_day: 'last' }, '준비했어요.'), [{ monthOffset: -1, day: 'last' }, '준비했어요.']);
   });
 
   it('같은 턴에 같은 거래처·금액으로 카드를 또 만들면 새 카드 대신 그 카드를 고친다(chat-eval issue-korean-amount)', async () => {
@@ -1853,6 +1876,8 @@ describe('PR #296 r3 판정 반영', () => {
       assert.deepEqual((await run([text])).did, [['invoice_amend', 100_000, means]], text);
     }
     assert.deepEqual((await run(['290만원으로 고쳐줘', 'A상사'])).did, [['invoice_amend', 2_900_000, 'new']]);
+    for (const [text, means] of [['290만원으로 해줘', 'new'], ['10만원 줄여줘', 'less']] as const) assert.equal(amendAmountSaid(['A상사 금액 고쳐줘', text.replace(/^\S+?원/u, '[AMT_1]')].map((t) => t.replace('A상사', '[NAME_1]')), '[AMT_1]').means, means, text);
+    for (const text of ['의자 [AMT_1]으로 해줘', '배송비 [AMT_1]으로 해줘', '12월 5일자 [AMT_1]으로 해줘']) assert.equal(amendAmountSaid([text], '[AMT_1]').means, 'unclear', text);
     assert.deepEqual(await run(['A상사 300만원에서 10만원 깎아서 끊어줘']), { did: [], ask: 'amount' });
     for (const text of ['A상사 10만원 끊어줘', 'A상사 10만원 더 끊어줘', 'A상사 10만원', 'A상사 10만원 덜 받은 거 끊어줘', 'A상사 10만원 부가세 빼고 끊어줘', 'A상사 10만원 계산서 올려줘', 'A상사 이번달 10만원 올려줘 새로', 'A상사 20만원 깎아서 10만원에 끊어줘', 'A상사 10만원 올리브유', 'A상사 10만원 간판 올려준 비용']) assert.deepEqual((await run([text])).did, [['invoice_draft', 100_000, null]], text);
     for (const text of ['A상사 계산서 10만원 올려줘', 'A상사 10만원 추가해줘', 'A상사 10만원 더']) assert.deepEqual(await run([text]), { did: [], ask: 'amount' }, text);
@@ -2072,5 +2097,106 @@ describe('PR #296 r3 판정 반영', () => {
       tools.push(r.calls.map((c) => (c.tool === 'card' ? `card ${c.kind}` : c.tool)).join());
     }
     assert.deepEqual(tools, ['card document', 'card document', 'card document', 'cert_draft', 'cert_draft']);
+  });
+
+  describe('간이과세자와 면세사업자', () => {
+    const NO_SIMPLE = '간이과세자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요.';
+    const NO_EXEMPT = '면세사업자는 세금계산서를 발급할 수 없어요. 아무것도 발급하지 않았어요. 계산서는 홈택스에서 발급할 수 있어요. 아래 [이동]을 누르면 그 화면이 열려요.';
+    const NO_VAT = '면세사업자는 부가세 신고가 없어요. 사업장현황신고는 2027년 2월 10일까지예요.';
+    const as = async (kind: TaxKind | null, run: () => Promise<void>) => {
+      clock = Date.parse('2026-12-22T03:00:00Z');
+      const repo = new ProfileRepo(db);
+      repo.setTaxKind(profileId, syntheticBizNo(80), kind);
+      try {
+        await run();
+      } finally {
+        repo.setTaxKind(profileId, syntheticBizNo(80), null);
+      }
+    };
+    const draft = (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0] ?? 'x', amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: null });
+    const said = async (text: string, ...steps: Parameters<typeof script>) => {
+      script(...steps);
+      const r = await say(agent(), new FakePc(), text);
+      assert.equal(plan.length, 0, text);
+      return r;
+    };
+
+    it('끊어 달라면 모델이 카드를 만들려 하든, 거래처나 금액을 묻든, 못 한다고 하든 까닭을 말한다. 면세면 홈택스 [이동]을 붙인다', async () => {
+      const asks: Array<[string, (b: Item) => Item[]]> = [
+        ['A상사 100만원 계산서 끊어줘', draft],
+        ['계산서 끊어줘', draft],
+        ['세금계산서 돼?', () => reply({ text: '네, 거래처와 금액을 말씀해 주세요.' })],
+        ['세금계산서도 끊을 수 있어?', () => reply({ kind: 'cannot', text: '', reason: 'other' })],
+        ['A상사 지난달처럼 끊어줘', (b) => fc('invoice_again', { counterparty: toks(nowLine(b), 'NAME')[0] })],
+        ['계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' })],
+        ['A상사 계산서 끊어줘', () => fc('reply', { kind: 'ask', text: '얼마로 할까요?', ask: 'amount', reason: null })],
+        ['A상사 100만원 계산서 끊어줘', () => fc('reply', { kind: 'cannot', text: '', ask: null, reason: 'other' })],
+      ];
+      for (const [text, step] of asks) {
+        await as('simple', async () => {
+          const r = await said(text, step);
+          assert.deepEqual([r.reply.text, r.reply.ask, r.calls], [NO_SIMPLE, null, []], text);
+        });
+        await as('exempt', async () => {
+          const r = await said(text, step);
+          assert.deepEqual([r.reply.text, r.reply.ask], [NO_EXEMPT, null], text);
+          assert.deepEqual(r.calls.map((c) => c.tool === 'open_site' && c.site), ['hometax'], text);
+        });
+      }
+    });
+
+    it('일반과세자, 세금계산서 발급사업자, 아직 모르는 사업자는 그대로 발급 카드를 만든다', async () => {
+      for (const kind of ['general', 'simple_invoice', null] as const) {
+        await as(kind, async () => {
+          const r = await said('A상사 100만원 계산서 끊어줘', draft, () => reply({ kind: 'did', text: '준비할게요.' }));
+          assert.deepEqual(r.calls.map((c) => c.tool), ['invoice_draft'], String(kind));
+        });
+      }
+    });
+
+    it('이미 끊은 세금계산서를 고치는 일은 막지 않고, 조회와 같이 부르면 모델이 이어 답한다', async () => {
+      await as('simple', async () => {
+        const fix = await said('A상사 10만원 깎아줘', draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
+        assert.deepEqual(fix.calls.map((c) => c.tool), ['invoice_amend']);
+        for (const text of ['A상사 수정세금계산서 끊어줘', 'A상사 환불했어 마이너스로 끊어줘', 'A상사 10만원 빼고 수정해서 끊어줘', 'A상사 반품됐어 계산서 취소 발급해줘', 'A상사 지난달 계산서 취소해줘', 'A상사 지난달 계산서 50만원으로 바꿔서 끊어줘', 'A상사 계산서 두 번 나갔어', 'A상사 계산서 다시 끊어줘 10만원 더해서']) {
+          assert.deepEqual((await said(text, draft, () => reply({ kind: 'did', text: '띄웠어요.' }))).calls.map((c) => c.tool), ['invoice_amend'], text);
+          assert.deepEqual((await said(text, () => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }))).reply.ask, 'counterparty', text);
+        }
+        const a = agent();
+        const pc = new FakePc();
+        script(() => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }), draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
+        await say(a, pc, '수정세금계산서 끊어줘');
+        assert.deepEqual((await say(a, pc, 'A상사')).calls.map((c) => c.tool), ['invoice_amend']);
+        const both = await said('이번 달 매출 보여주고 A상사 100만원 계산서 끊어줘', (b) => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...draft(b)], () => reply({ text: '매출이에요.' }));
+        assert.equal(both.reply.text, '매출이에요.');
+      });
+    });
+
+    it('상황판이 발급과 부가세 신고를 못 하는 사업자라고 알리고, 못 한다는 문장은 세금계산서를 도와준다고 하지 않는다', async () => {
+      const board = async () => {
+        let line = '';
+        const r = await said('일정 잡아줘', (b) => ((line = /사업자: .*/.exec(userText(b))![0]), reply({ kind: 'cannot', text: '', reason: 'other' })));
+        return [line, r.reply.text];
+      };
+      const other = '그건 제가 할 수 없는 일이에요. 증명서, 매출과 받을 돈은 도와드릴 수 있어요.';
+      await as('simple', async () => assert.deepEqual(await board(), ['사업자: 간이과세자(세금계산서 발급 못 함)', other]));
+      await as('exempt', async () => assert.deepEqual(await board(), ['사업자: 개인 면세사업자(세금계산서 발급 못 함, 부가세 신고 없음)', other]));
+      await as('general', async () => assert.deepEqual(await board(), ['사업자: 개인 사업자(과세)', CHAT_AGENT_CANNOT_TEXT.other]));
+    });
+
+    it('면세사업자의 부가세와 세금 물음은 부가세 기한 없이 사업장현황신고 날로 답한다. 세금 이름을 대거나 줄이는 법을 물으면 세무 판단이다', async () => {
+      const advice = () => reply({ kind: 'tax_advice', text: '' });
+      await as('exempt', async () => {
+        const vat = await said('이번 부가세 얼마야?', () => fc('vat_summary', {}));
+        assert.deepEqual([vat.reply.text, vat.calls], [NO_VAT, []]);
+        for (const text of ['세금 얼마 내야 돼?', '나 이번에 세금 얼마나 나와?', '세금은 언제 내?']) assert.equal((await said(text, advice)).reply.text, `${NO_VAT} 종합소득세 신고는 2027년 5월 31일까지예요.`, text);
+        assert.equal((await said('부가세 얼마 내야 돼?', advice)).reply.text, NO_VAT);
+        for (const text of ['종합소득세 얼마 내야 돼?', '세금 얼마나 줄일 수 있어?', '세금 얼마 안 내는 법', '이거 비용처리 돼?']) assert.equal((await said(text, advice)).reply.text, CHAT_ADVICE_TEXT, text);
+        let out: unknown;
+        await said('이번 달 매출이랑 부가세 알려줘', () => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...fc('vat_summary', {})], (b) => ((out = lastOutput(b)), reply({ text: '매출이에요.' })));
+        assert.deepEqual([(out as ToolOutput).ref, (out as { deadlines: string[] }).deadlines], [null, ['사업장현황신고 2027년 2월 10일(50일 남음)']]);
+      });
+      await as('general', async () => assert.equal((await said('세금 얼마 내야 돼?', advice)).reply.text, CHAT_ADVICE_TEXT));
+    });
   });
 });
