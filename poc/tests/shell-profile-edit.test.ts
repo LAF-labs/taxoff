@@ -6,9 +6,10 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { isValidBizNo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type Profile as DbProfile } from '@sax/db';
 import { MockOnboardingPorts } from '../apps/desktop/src/onboarding-mock.ts';
-import { BIZ_FIELD_MAX, OnboardingFlow, parseOnbState, type BizCheck, type BizFields, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
+import { BIZ_FIELD_MAX, emailOk, OnboardingFlow, parseOnbState, type BizCheck, type BizFields, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
 import { BIZ_FIELD_LABEL, BIZ_NO_CHANGE_NOTE, bizFieldsOf, changedKeys, cleanBizEdit, nameMissing, PROFILE_EDIT_LOG_MAX, ProfileEditLog, ProfileEditor, type BizFieldKey } from '../apps/desktop/src/profile-edit.ts';
 import { checkParams, SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
+import { checkCounterpartySave } from '../packages/remote/src/book.ts';
 
 const dirs: string[] = [];
 const dbs: Db[] = [];
@@ -276,6 +277,28 @@ describe('배선(main·IPC·렌더러)', () => {
     assert.ok(!checkParams(spec, { fields: { address: 'x'.repeat(BIZ_FIELD_MAX.address + 1) } }));
     assert.ok(!checkParams(spec, {}));
     assert.ok(checkParams(SHELL_METHODS['profile.readCert'], {}));
+  });
+  it('이메일: 입력 칸, 사업장 저장, 장부, 폰 거래처 저장이 같은 모양만 받는다(붙여 넣을 때 딸려 온 마침표·쉼표·괄호는 안 받음)', async () => {
+    const fields = (await import('../apps/desktop/static/shell/fields.js')) as unknown as { emailOk: (t: string) => boolean };
+    const good = ['tax@naver.com', 'kim.gana@daum.net', 'ga_na-01@company.co.kr', 'first+tag@gmail.com', 'TAX@NAVER.COM', 'a.b.c@mail.sub.example.kr', '1234@hanmail.net', 'tax@회사.한국'];
+    const bad = ['tax@naver.com.', 'tax@naver.com,', 'tax@naver..com', '(tax@naver.com)', '<tax@naver.com>', 'tax@.naver.com', 'tax.@naver.com', 'tax@naver.c0m', 'tax@-naver.com', '홍길동@naver.com', `${'a'.repeat(65)}@naver.com`];
+    const { repo } = setup({ seed: false });
+    const dbOk = (email: string) => {
+      try {
+        repo.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: NO_A, corpNo: null, repName: '김가나', bizType: '서비스', bizItem: '소프트웨어', address: '서울시 가상구 1', email, signMethod: 'cert', keepSession: true });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const phoneOk = (email: string) => checkCounterpartySave({ bizNo: NO_A.replace(/^(\d{3})(\d{2})(\d{5})$/, '$1-$2-$3'), name: '가나다상사', email }) === null;
+    for (const [list, want] of [[good, true], [bad, false]] as const)
+      for (const e of list) {
+        assert.equal(fields.emailOk(e), want, `칸 ${e}`);
+        assert.equal(emailOk(e), want, `main ${e}`);
+        assert.equal(dbOk(e), want, `장부 ${e}`);
+        assert.equal(phoneOk(e), want, `폰 ${e}`);
+      }
   });
   it('렌더러: 상한·번호 안내가 main과 같다, 값은 입력 칸 value로만, [발급 인증 바꾸기]는 onboarding.reopen auth', async () => {
     const biz = read('apps/desktop/static/shell/shell-biz.js');

@@ -19,7 +19,8 @@ export const LIMITS = Object.freeze({
 });
 const AMOUNT_MAX = 999_999_999_999;
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^(?=[^@]{1,64}@)[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)*@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,}$/u;
+export const emailOk = (t) => EMAIL.test(t);
 const BIZ_W = [1, 3, 7, 1, 3, 7, 1, 3, 5];
 
 export function bizNoOk(d) {
@@ -97,7 +98,7 @@ export function emailInput({ value, required, ...attrs } = {}) {
   checks.set(input, (v) => {
     const t = v.trim();
     if (!t) return need(required, '이메일 주소를 넣어 주세요.');
-    return EMAIL.test(t) ? null : '이메일 주소 모양이 맞지 않아요. 예: tax@example.com';
+    return emailOk(t) ? null : '이메일 주소 모양이 맞지 않아요. 예: tax@example.com';
   });
   return input;
 }

@@ -178,66 +178,6 @@ describe('agentPorts 상황판', () => {
   });
 });
 
-describe('agentPorts 상황판', () => {
-  it('카드가 아닌 진행 중 실행은 단계로, 오늘 발급은 원장에서, 상한을 넘으면 더 있다고 알린다', async () => {
-    const cert = { code: 'H-30', playbookId: 'hometax.cert.income_amount', name: '소득금액증명', docType: 'income_amount_cert', portal: 'hometax', inputs: {}, choices: {} };
-    const list = [
-      run(),
-      run({ id: 'run-2', status: 'waiting' }),
-      run({ id: 'run-3', status: 'waiting', approvedPending: true }),
-      run({ id: 'run-4', status: 'attention' }),
-      { ...run({ id: 'run-5', status: 'preparing', stepAt: Date.parse('2026-11-12T02:57:30Z'), steps: [{ label: '홈택스 로그인', state: 'now' }, { label: '발급', state: 'todo' }] }), doc: 'cert', cert } as RunView,
-      run({ id: 'run-6', status: 'issuing', inDoubt: true }),
-      run({ id: 'run-7', status: 'done' }),
-      run({ id: 'run-8', status: 'issuing', counterparty: { id: 'gone', name: '지운 곳', bizNo: '1111111111' } }),
-      run({ id: 'run-9', status: 'stopped', redo: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
-      { ...run({ id: 'run-10', status: 'stopped', endedAt: Date.parse('2026-11-12T02:30:00Z') }), doc: 'cert', cert } as RunView,
-      run({ id: 'run-11', status: 'stopped', redo: true, endedAt: Date.parse('2026-11-10T02:00:00Z') }),
-      run({ id: 'run-12', status: 'stopped', endedAt: Date.parse('2026-11-12T02:00:00Z') }),
-      run({ id: 'run-13', status: 'stopped', redo: true, inDoubt: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
-    ];
-    const today = { playbookId: 'hometax.invoice.issue', approvalNo: '20261112-1', counterpartyId: 'cpA', counterpartyName: 'A상사', supply: 1, tax: 0, startedAt: '2026-11-12T01:00:00Z', finishedAt: '2026-11-12T01:05:00Z' };
-    const ports = (runs: RunView[], issued: unknown[]) =>
-      agentPorts({
-        rpc: async (m) => (m === 'db.query.runs.issued' ? { rows: issued, complete: true } : null),
-        profileId: () => 'pf-1',
-        runs: { list: () => runs, counterparties: [CP], createDraft: () => run(), updateDraft: () => run(), discardDraft: () => run(), stop: async () => run() },
-        setupMissing: () => false,
-        onCreated: () => {},
-        onProgress: () => {},
-        receivables: async () => null,
-        payables: async () => null,
-        invoices: async () => { throw new Error('unused'); },
-        cashFlow: async () => null,
-        vat: async () => { throw new Error('unused'); },
-        boardFacts: async () => ({ payroll: true, inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA', 'gone', 'cpA'], docs: ['H-04', 'H-04'] }, bank: null, phone: true, tabs: { front: 'hometax', behind: ['gov24'] }, certsToday: ['H-30'] }),
-        now: () => Date.parse('2026-11-12T03:00:00Z'),
-      });
-    const b = await ports(list, [today, { ...today, startedAt: '2026-11-11T01:00:00Z', finishedAt: '2026-11-11T01:05:00Z' }]).board!();
-    assert.deepEqual(b, {
-      payroll: true,
-      running: [
-        { id: 'run-3', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'issuing' },
-        { id: 'run-4', step: null, minutes: 0, attempt: 0, stop: 'ended', kind: 'invoice', counterpartyId: 'cpA', state: 'attention' },
-        { id: 'run-5', step: '홈택스 로그인', minutes: 2, attempt: 0, stop: 'now', kind: 'cert', doc: 'H-30', state: 'preparing' },
-        { id: 'run-6', step: null, minutes: 0, attempt: 0, stop: 'after_check', kind: 'invoice', counterpartyId: 'cpA', state: 'checking' },
-      ],
-      runningMore: false,
-      background: [],
-      redo: [{ id: 'run-9', kind: 'invoice', counterpartyId: 'cpA' }, { id: 'run-10', kind: 'cert', doc: 'H-30' }],
-      inbox: { count: { invoice: 2, doc: 1, recv: 0, deposit: 0, bank: 0 }, again: ['cpA'], docs: ['H-04'], more: true },
-      links: { bank: null, issue: true, phone: true },
-      done: [{ kind: 'invoice', counterpartyId: 'cpA' }, { kind: 'cert', doc: 'H-30' }],
-      doneMore: false,
-      tabs: { front: 'hometax', behind: ['gov24'] },
-    });
-    const many = await ports(Array.from({ length: 8 }, (_, i) => run({ id: `run-${i}`, status: 'issuing' })), [today, today, today]).board!();
-    assert.equal(many.running.length, 6);
-    assert.equal(many.runningMore, true);
-    assert.deepEqual([many.done.length, many.doneMore], [3, true]);
-  });
-});
-
 describe('상황판 열린 탭', () => {
   it('[브라우저] 탭 중 아는 누리집만 앞 탭과 나머지로 한 번씩 싣고, 이름만 비슷한 주소는 뺀다', () => {
     const tab = (id: string, url: string) => ({ id, url });
