@@ -20,6 +20,7 @@ export const KEY_NAMES: Readonly<Record<string, string>> = {
   마침표: '.',
   슬래시: '/',
   공백: ' ',
+  빈칸: ' ',
   느낌표: '!',
   골뱅이: '@',
   우물표시: '#',
@@ -74,11 +75,54 @@ export const KEYPAD_KEYS_FN = `function () {
 const LAYER = /^(?:(?:왼쪽|오른쪽) )?(?:쉬프트|shift)$|^(?:특수문자|소문자|대문자|기호|영문)$/i;
 const DONE = [/^(?:확인|입력완료|완료)$/, /키보드 닫기/];
 const CASED = /^(?:소문자|대문자) (\S)$/;
+const nameKey = (t: string): string | undefined => (Object.hasOwn(KEY_NAMES, t) ? KEY_NAMES[t] : undefined);
 
 export function keyChar(label: string): string | null {
   if ([...label].length === 1) return label;
-  return CASED.exec(label)?.[1] ?? KEY_NAMES[label] ?? null;
+  return CASED.exec(label)?.[1] ?? nameKey(label) ?? null;
 }
+
+/** 보안 키패드·키보드 보안 모듈이 붙이는 id·class·name 조각. 이 이름표가 붙은 상자 안의 동작은 녹화하지 않는다(ADR-099). */
+export const KEYPAD_MARK = /transkey|keypad|keyboard|nppfs|kpd|vkey|virtualkey|secukey|xecure|touchen|mtk_|ksh_/i;
+const ERASE = /^(?:한개지움|전체지움|지우기|백스페이스|backspace)$/i;
+const PREFIXED = /^[\u3131-\u318e\uac00-\ud7a3]{1,4} ?([^\s\u3131-\u318e\uac00-\ud7a3])$/;
+
+/**
+ * 화면 키패드 단추 이름이면 그 키(글자 키는 글자, 판 바꾸기·지우기 단추는 이름), 아니면 null. keyChar보다 넓다:
+ * 이름 붙은 기호(KEY_NAMES, 띄어 써도), 「숫자 4」처럼 한글 몇 자 뒤 한 글자, 판 바꾸기(쉬프트·특수문자·대문자…)와 지우기 단추도 키다.
+ * 녹화기는 이 이름의 누름을 비밀번호 차례로 보고 남기지 않는다(ADR-099). 페이지 안에서는 같은 함수를 KEYPAD_LABEL_JS로 쓴다.
+ */
+export function keypadKeyOf(label: string): string | null {
+  const t = label.replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const c = keyChar(t) ?? nameKey(t.replace(/ /g, '')) ?? PREFIXED.exec(t)?.[1];
+  if (c !== undefined) return c;
+  return LAYER.test(t) || ERASE.test(t) ? t : null;
+}
+
+/** 키패드에만 있는 이름(이름 붙은 기호, 판 바꾸기, 지우기)인가. 쪽 번호의 「이전 <」처럼 한글 뒤 한 글자인 이름은 아니다. */
+export function keypadOnlyName(label: string): boolean {
+  const t = label.replace(/\s+/g, ' ').trim();
+  return nameKey(t.replace(/ /g, '')) !== undefined || LAYER.test(t) || ERASE.test(t);
+}
+
+/** keypadKeyOf·keypadOnlyName과 같은 일을 하는 페이지 스크립트 함수 __saxKeypadKeyOf(label)·__saxKeypadOnlyName(label)의 소스. */
+export const KEYPAD_LABEL_JS = `const __saxKeyNames = ${JSON.stringify(KEY_NAMES)};
+function __saxKeypadOnlyName(label) {
+  const t = String(label || '').replace(/\\s+/g, ' ').trim();
+  return Object.hasOwn(__saxKeyNames, t.replace(/ /g, '')) || ${LAYER}.test(t) || ${ERASE}.test(t);
+}
+function __saxKeypadKeyOf(label) {
+  const t = String(label || '').replace(/\\s+/g, ' ').trim();
+  if (!t) return null;
+  if ([...t].length === 1) return t;
+  const cased = ${CASED}.exec(t);
+  if (cased) return cased[1];
+  if (Object.hasOwn(__saxKeyNames, t.replace(/ /g, ''))) return __saxKeyNames[t.replace(/ /g, '')];
+  const pre = ${PREFIXED}.exec(t);
+  if (pre) return pre[1];
+  return ${LAYER}.test(t) || ${ERASE}.test(t) ? t : null;
+}`;
 
 export function findKey(keys: readonly KeypadKey[], ch: string): KeypadKey | null {
   return keys.find((k) => keyChar(k.label) === ch) ?? null;

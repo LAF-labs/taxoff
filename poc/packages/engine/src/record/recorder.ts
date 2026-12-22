@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { KEYPAD_MARK, keypadKeyOf } from '@sax/vault/keypad';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
 import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
-import { DRAIN_EXPR, PAGE_RECORDER } from './page-script.ts';
+import { DRAIN_EXPR, PAGE_RECORDER, STOP_EXPR } from './page-script.ts';
 import { privacyFindings, RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
 
 type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
@@ -113,6 +114,9 @@ export interface RunRecorderInput {
   now?: () => number;
 }
 
+/** 비밀(인증서·포털 비밀번호, 보안카드, OTP)을 넣는 스텝 종류. 금고가 화면 키패드를 누르는 것도 이 안에서다. */
+const SECRET_STEPS: ReadonlySet<string> = new Set(['secret_fill', 'sign', 'human']);
+
 type DrainedItem = ({ k: string; at: number; trusted: boolean } & Anchor) | { k: 'snap'; at: number; snap: DomNode; url: string; title: string };
 interface Drained {
   q: DrainedItem[];
@@ -134,6 +138,8 @@ export class RunRecorder {
   private readonly lastRoot = new Map<string, string>();
   private readonly cleanups: Array<() => Promise<void> | void> = [];
   private readonly opening = new Set<Promise<void>>();
+  private readonly secretSpans: Array<[number, number]> = [];
+  private secretSince: number | null = null;
   private closed = false;
   private seq = 0;
 
@@ -162,7 +168,13 @@ export class RunRecorder {
     for (const p of ctx.pages()) this.track(p);
   }
 
+  /** 엔진 스텝 시작·끝. 비밀을 넣는 스텝(SECRET_STEPS)이 도는 동안의 동작은 secretAct로 한 번 더 걸러 남긴다. */
   step(name: string, stepId: string, type: string, code?: string): void {
+    if (SECRET_STEPS.has(type) && name === 'step.started') this.secretSince ??= this.now();
+    if (SECRET_STEPS.has(type) && name === 'step.finished' && this.secretSince !== null) {
+      this.secretSpans.push([this.secretSince, this.now()]);
+      this.secretSince = null;
+    }
     this.write({ k: 'step', t: this.t(), name, stepId, type, code: code ?? null });
   }
 
@@ -182,6 +194,7 @@ export class RunRecorder {
     await Promise.all([...this.pages.keys()].map((p) => this.flush(p)));
     await Promise.all(this.opening);
     this.closed = true;
+    await Promise.all([...this.pages.keys()].filter((p) => !p.isClosed()).map((p) => p.evaluate(STOP_EXPR).catch(() => {})));
     this.write({ k: 'end', t: this.t(), status, code });
     for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
     fs.closeSync(this.fd);
@@ -253,6 +266,7 @@ export class RunRecorder {
     for (const e of d.q) {
       const t = e.at - this.t0;
       if (!('snap' in e)) {
+        if (e.at < this.t0 || secretAct({ a: e.k, id: e.id, path: e.path, type: e.type, label: e.label }, this.inSecret(e.at))) continue;
         this.write({ k: 'act', t, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
         continue;
       }
@@ -261,6 +275,10 @@ export class RunRecorder {
       this.lastRoot.set(p, root);
       this.write({ k: 'snap', t, p, url: scrubUrl(e.url), title: this.scrub(e.title), root });
     }
+  }
+
+  private inSecret(at: number): boolean {
+    return (this.secretSince !== null && at >= this.secretSince) || this.secretSpans.some(([from, to]) => at >= from && at <= to);
   }
 
   private scrub(s: string): string {
@@ -308,7 +326,61 @@ const withoutHashes = (line: string): string => {
  * 화면 글이 아니라 내용 주소라 지우기가 바꾸지 않으므로 보지 않는다. 16자리 hex 안의 숫자가 휴대폰 번호 모양일 수 있다.
  */
 export function recordingPrivacyFindings(text: string): string[] {
-  return privacyFindings(text.split('\n').map(withoutHashes).join('\n'));
+  return [...privacyFindings(text.split('\n').map(withoutHashes).join('\n')), ...secretActFindings(text)];
+}
+
+
+const keyLike = (label: string): boolean => keypadKeyOf(label) !== null;
+/** 이만큼 이상 키패드 키 이름 단추를 3초 안쪽 사이로 잇달아 누르면(쪽 번호처럼 1씩 늘어나는 숫자가 아니면) 키패드 입력으로 본다. */
+const KEY_RUN = 4;
+
+/**
+ * 녹화에 남기면 안 되는 동작(누른 차례가 곧 비밀번호다). 비밀번호 칸과 보안 키패드 이름표가 붙은 곳의 동작은 언제나,
+ * guarded(비밀을 넣는 스텝 동안, 또는 이 실행이 보지 못한 때)에는 칸 입력과, 이름이 없거나 키패드 키 이름(keypadKeyOf)인 단추의 누름.
+ */
+export function secretAct(a: Pick<Anchor, 'id' | 'path' | 'type' | 'label'> & { a: string }, guarded: boolean): boolean {
+  if (a.type === 'password' || KEYPAD_MARK.test(`${a.id} ${a.path}`)) return true;
+  if (!guarded) return false;
+  return a.a === 'input' || a.a === 'change' || (a.a === 'click' && (a.label === '' || keyLike(a.label)));
+}
+
+/**
+ * 키패드·비밀번호 입력이 남은 녹화인지 본다. 찾은 것의 이름만 내고 누른 글은 옮기지 않는다.
+ * secretAct에 걸리는 동작(실행 시작 전 동작과 비밀을 넣는 스텝 동안의 동작은 guarded로 본다)과, 한 창에서 키패드 키 이름 단추를 잇달아 누른 것.
+ */
+export function secretActFindings(text: string): string[] {
+  const steps: Array<{ t: number; start: boolean }> = [];
+  const acts: Array<Extract<RecEvent, { k: 'act' }>> = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line) as RecEvent;
+    if (e.k === 'step' && SECRET_STEPS.has(e.type) && (e.name === 'step.started' || e.name === 'step.finished')) steps.push({ t: e.t, start: e.name === 'step.started' });
+    if (e.k === 'act') acts.push(e);
+  }
+  const spans: Array<[number, number]> = [];
+  let open: number | null = null;
+  for (const s of steps) {
+    if (s.start) open ??= s.t;
+    else if (open !== null) {
+      spans.push([open, s.t]);
+      open = null;
+    }
+  }
+  if (open !== null) spans.push([open, Infinity]);
+  const run = new Map<string, { labels: string[]; t: number }>();
+  for (const a of acts) {
+    if (secretAct(a, a.t < 0 || spans.some(([from, to]) => a.t >= from && a.t <= to))) return ['키패드·비밀번호 입력'];
+    const prev = run.get(a.p);
+    if (a.a !== 'click' || !keyLike(a.label)) {
+      run.delete(a.p);
+      continue;
+    }
+    const key = keypadKeyOf(a.label)!;
+    const labels = prev && a.t - prev.t <= 3_000 ? [...prev.labels, key] : [key];
+    run.set(a.p, { labels, t: a.t });
+    if (labels.length >= KEY_RUN && !labels.every((k, i) => i === 0 || Number(k) === Number(labels[i - 1]) + 1)) return ['키패드·비밀번호 입력'];
+  }
+  return [];
 }
 
 /** 이미 남긴 녹화를 지금 녹화기의 개인 값 지우기로 다시 쓴다(privacyFindings가 찾는 값을 자리값으로). */
