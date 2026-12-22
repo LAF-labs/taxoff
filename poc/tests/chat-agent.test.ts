@@ -1984,7 +1984,7 @@ describe('PR #296 r3 판정 반영', () => {
     try {
       for (const text of ['배송비 10만원 넣어줘', '10만원 깎아줘']) assert.deepEqual((({ kind, ask, text: t }) => [kind, ask, t.slice(0, 7)])((await say(closing(), pc(), text)).reply), ['ask', 'amount', '얼마로 할까요'], text);
       for (const text of ['A상사에서 10만원 들어왔어?', 'B상사 10만원 끊어줘', '품목 바꿔줘']) await assert.rejects(say(closing(), pc(), text), (e: { code?: string }) => e.code === 'chat.unavailable', text);
-      mock.opts = { respondStatus: 'incomplete', respondOutput: [{ type: 'function_call', call_id: 'c1', name: 'invoice_draft', arguments: JSON.stringify({ counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }) }] };
+      mock.opts = { respondStatus: 'incomplete', respondOutput: fc('invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null }) };
       const fresh = new FakePc();
       await assert.rejects(say(closing(), fresh, 'A상사 10만원 끊어줘'), (e: { code?: string }) => e.code === 'chat.unavailable', '다 오지 않은 답의 카드는 만들지 않는다');
       assert.equal(fresh.drafts.length, 0);
