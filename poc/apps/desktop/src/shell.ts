@@ -142,6 +142,8 @@ app.on('second-instance', () => {
 app.on('window-all-closed', () => {
   void (shell?.close() ?? Promise.resolve()).finally(() => app.quit());
 });
+let markStarted!: (s: Shell) => void;
+export const started = new Promise<Shell>((r) => (markStarted = r));
 void app.whenReady().then(async () => {
   if (refused) return;
   try {
@@ -154,6 +156,7 @@ void app.whenReady().then(async () => {
       },
     };
     shell = await startShell({ engine: { root, portal: { kind: 'hometax' } }, buildBadges, remote: productRemote({ isPackaged: app.isPackaged, env: process.env }), update: updateWiring(), ...(crash ? { crash } : {}), externalChrome: process.env.SAX_EXTERNAL_CHROME === '1', profiles, daemon: false });
+    markStarted(shell);
     await shell.ready;
   } catch (e) {
     console.error('shell start failed:', (e as Error).message);

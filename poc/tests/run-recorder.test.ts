@@ -1,25 +1,30 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import type { Page } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import { expand, NodePool, parseRecording, privacyFindings, RECORD_PLACEHOLDER, recordingPrivacyFindings, recordingText, rescrubRecording, RunRecorder, type DomNode, type PooledNode } from '@sax/engine/record';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function slowPage(evalMs: number, snap: DomNode | null = null): { page: Page; click: (label: string) => void } {
+function slowPage(evalMs: number, snap: DomNode | null = null, openerMs = 0): { page: Page; click: (label: string) => void } {
   const queue: Array<Record<string, unknown>> = [];
   const page = {
     context: () => ctx,
-    opener: async () => null,
+    opener: async () => {
+      await sleep(openerMs);
+      return null;
+    },
     on: () => page,
     off: () => page,
     isClosed: () => false,
     evaluate: async () => {
       const q = queue.splice(0);
       await sleep(evalMs);
-      return { q, snap, url: 'https://hometax.go.kr/', title: '' };
+      return { q: snap ? [...q, { k: 'snap', at: Date.now(), snap, url: 'https://hometax.go.kr/', title: '' }] : q };
     },
   };
   const ctx = { addInitScript: async () => null, on: () => ctx, off: () => ctx, pages: () => [page] };
@@ -44,6 +49,65 @@ describe('녹화기 닫기(ADR-099)', () => {
       assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['예']);
       assert.equal(r.events.at(-1)?.k, 'end');
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('창이 열린 때는 창이 보인 때다: 여는 창(opener) 답이 늦어도 그 창의 첫 동작보다 앞이고, 닫기 전에 답이 안 왔어도 남는다', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-page-'));
+    try {
+      const rec = new RunRecorder({ dir, runId: 'run-page', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 1_000 });
+      const { page, click } = slowPage(10, null, 300);
+      await rec.attach(page);
+      await sleep(20);
+      click('예');
+      await rec.close('success', null);
+      const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
+      const opened = r.events.find((e) => e.k === 'page');
+      const act = r.events.find((e) => e.k === 'act');
+      assert.ok(opened && act, '창 열림과 동작이 다 남는다');
+      assert.ok(opened.t < act.t, `창 ${opened.t} < 동작 ${act.t}`);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const pageHtml = (body: string) => `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`;
+
+describe('녹화기 동작 앞 화면(ADR-099)', () => {
+  it('두 번 읽는 사이에 바뀐 화면도 그 화면에서 누른 단추 앞에 남고, 엔진이 닫는 창의 마지막 단추도 남는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-acts-'));
+    const closers: Array<() => Promise<void>> = [];
+    try {
+      const site = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(req.url === '/pop' ? pageHtml('<button id="c">선택</button>') : pageHtml(`<button id="a" onclick="document.body.innerHTML='<button id=b>신청하기</button>'">다음</button>`));
+      });
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      closers.push(() => new Promise<void>((ok) => site.close(() => ok())));
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      const rec = new RunRecorder({ dir, runId: 'run-acts', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      await rec.attach(page);
+      await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+      await rec.flush(page);
+      await page.click('#a');
+      await page.click('#b');
+      const [pop] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => void window.open('/pop'))]);
+      await pop.waitForLoadState('domcontentloaded');
+      await pop.click('#c');
+      await rec.flush(pop);
+      await pop.close();
+      await rec.close('success', null);
+      const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
+      const seen = r.events.flatMap((e) => (e.k === 'act' ? [`${e.p} ${e.label}`] : e.k === 'snap' ? [`${e.p} ${JSON.stringify(expand(r.pool, e.root)).match(/"id":"(\w)"/g)?.join('') ?? ''}`] : []));
+      assert.deepEqual(seen.filter((x) => x.startsWith('p0')), ['p0 "id":"a"', 'p0 다음', 'p0 "id":"b"', 'p0 신청하기']);
+      assert.ok(seen.includes('p1 선택'), seen.join('\n'));
+    } finally {
+      await browser.close();
+      for (const c of closers) await c();
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
