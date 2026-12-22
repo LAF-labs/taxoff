@@ -664,19 +664,24 @@ export class IrRun {
     let clicked = false;
     const byInput = () => (kind === 'cert' && !scope.readback.has('certDoc') ? { match: { certDoc: '$inputs.certDoc' } } : {});
     const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
-    let handList: ReadonlySet<string> | null | undefined;
-    const listNow = async (): Promise<ReadonlySet<string> | null> => {
-      const r = await takeBaseline(verifyDeps, ir, soleGate!, this.stopAbort.signal, byInput().match);
-      return (r.ok && book.baseline(soleVerify!.id)) || null;
+    const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
+    let listReadAt = 0;
+    let unknownRow = false;
+    const claimListed = (): ActResult => {
+      listReadAt = clock.now();
+      const added = book.listedSince(soleVerify!.id);
+      if (!added.length) return { ok: true };
+      unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
+      book.setBaseline(soleVerify!.id, book.firstListed(soleVerify!.id)!);
+      return { ok: false, code: commit.handedOver(sole!) ? LISTED_SINCE : 'verify.baseline_missing' };
     };
-    const appliedByHand = async (): Promise<boolean> => {
-      if (!handList) return true;
-      const now = await listNow();
-      book.setBaseline(soleVerify!.id, handList);
-      return !!now && [...now].some((n) => !handList!.has(n));
+    const readList = async (signal: AbortSignal): Promise<ActResult> => {
+      const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
+      return r.ok ? claimListed() : r;
     };
     const issuedByHand = async (v: StepOf<'verify'>): Promise<VerifyResult> => {
       i.phase('verify', 'now');
+      if (unknownRow) return 'unknown';
       this.checking = true;
       const { result } = await judgeVerify(verifyDeps, v, {
         ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
@@ -749,18 +754,20 @@ export class IrRun {
         return this.takeIssueLock(clock);
       },
       baseline: async (g, signal) => {
-        if (handList && handedBackAt !== null && soleVerify) {
-          const settleMs = Math.max(soleVerify.lookup.notCommittedPolicy.minElapsedMs, vpol.minElapsedMs);
-          await pause(clock, Math.max(0, handedBackAt + settleMs - clock.now()), signal);
-        }
         const result = await takeBaseline(verifyDeps, ir, g, signal);
         if (!result.ok) return result;
         i.baselineFinished?.();
         const listed = soleVerify ? book.baseline(soleVerify.id) : undefined;
         if (!sole || !soleVerify || !listed) return result;
-        const before = approvedList ?? handList;
-        if (before && [...listed].some((n) => !before.has(n))) {
-          book.setBaseline(soleVerify.id, before);
+        if (kind === 'cert') {
+          const same = claimListed();
+          const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
+          if (!same.ok || wait <= 0) return same;
+          await pause(clock, wait, signal);
+          return readList(signal);
+        }
+        if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
+          book.setBaseline(soleVerify.id, approvedList);
           return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
         }
         const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
@@ -773,6 +780,7 @@ export class IrRun {
       },
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: async (): Promise<ActResult> => (clock.now() - listReadAt > settleMs ? readList(this.stopAbort.signal) : { ok: true }) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {
@@ -876,8 +884,10 @@ export class IrRun {
             }
           }
         }
-        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && phase !== 'login';
-        if (guarded && handList === undefined) handList = await listNow();
+        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && (phase !== 'login' || !!book.firstListed(soleVerify.id));
+        if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
+        const first = guarded ? book.firstListed(soleVerify.id) : undefined;
+        if (first) book.setBaseline(soleVerify!.id, first);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
@@ -897,7 +907,11 @@ export class IrRun {
           break;
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
-        if (cmd === 'resume' && guarded && (await appliedByHand())) commit.handedOver(sole!);
+        if (cmd === 'resume' && first) await readList(this.stopAbort.signal);
+        else if (cmd === 'resume' && guarded) {
+          unknownRow = true;
+          commit.handedOver(sole!);
+        }
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
       if (soleVerify && out.state !== 'InDoubt' && ledgerStates().includes('in_doubt') && !this.halted && !page.isClosed()) {

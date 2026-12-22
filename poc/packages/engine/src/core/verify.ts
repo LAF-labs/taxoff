@@ -42,9 +42,6 @@ export const VERIFY_INTERVALS = Object.freeze({ firstMs: 10_000, capMs: 40_000 }
  */
 export const POST_EFFECT_SPACING = 3;
 
-/** 신청 전에 읽은 목록을 승인 카드의 기준선으로 다시 쓰는 시간. 넘으면 기준선을 새로 읽는다. */
-export const SNAPSHOT_REUSE_MS = 5 * 60_000;
-
 export interface VerifyJudgement {
   result: VerifyResult;
   ref?: string;
@@ -56,16 +53,19 @@ export class VerifyBook {
   private readonly sameDays = new Map<string, ReadonlySet<string>>();
   private readonly dispatches = new Map<string, { at: number; failBefore: ReadonlySet<string> }>();
   private readonly refs = new Map<string, string>();
-  private readonly snapshots = new Map<string, { at: number; rows: readonly LookupRow[] }>();
+  private readonly lists = new Map<string, { first: ReadonlySet<string>; last: ReadonlySet<string> }>();
 
-  /** 신청 전에 읽은 목록. 다음 기준선 하나가 가져다 쓴다. */
-  setSnapshot(verifyId: string, at: number, rows: readonly LookupRow[]): void {
-    this.snapshots.set(verifyId, { at, rows });
+  /** 이 실행이 읽은 신청 목록 전체(서류 이름과 상관없이). 처음 읽은 것과 마지막에 읽은 것만 둔다. */
+  setListed(verifyId: string, ids: ReadonlySet<string>): void {
+    this.lists.set(verifyId, { first: this.lists.get(verifyId)?.first ?? ids, last: ids });
   }
-  takeSnapshot(verifyId: string, now: number): readonly LookupRow[] | null {
-    const s = this.snapshots.get(verifyId);
-    this.snapshots.delete(verifyId);
-    return s && now - s.at <= SNAPSHOT_REUSE_MS ? s.rows : null;
+  firstListed(verifyId: string): ReadonlySet<string> | undefined {
+    return this.lists.get(verifyId)?.first;
+  }
+  /** 처음 읽은 뒤에 새로 생긴 신청. */
+  listedSince(verifyId: string): string[] {
+    const l = this.lists.get(verifyId);
+    return l ? [...l.last].filter((n) => !l.first.has(n)) : [];
   }
   setBaseline(verifyId: string, ids: ReadonlySet<string>): void {
     this.baselines.set(verifyId, ids);
@@ -220,6 +220,8 @@ async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequ
   return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)), raw: r.rows, more: r.more === true };
 }
 
+const idsOf = (rows: readonly LookupRow[]): Set<string> => new Set(rows.map((row) => normalizeName(row[VERIFY_ID_COLUMN] ?? '')).filter(Boolean));
+
 const AMOUNT_KEYS: ReadonlySet<string> = new Set(['supplyAmount', 'taxAmount']);
 const withoutAmounts = (want: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(want).filter(([k]) => !AMOUNT_KEYS.has(k)));
 
@@ -232,16 +234,10 @@ const stopsPolling = (code: string) => FORCED_STOPS.get(code) === 'abort';
 export async function takeBaseline(d: VerifyDeps, ir: PlaybookIR, g: StepOf<'gate'>, signal?: AbortSignal, match?: Lookup['match']): Promise<{ ok: true } | { ok: false; code: string }> {
   const v = verifyOfIrreversible(ir, g.authorizes[0] ?? '');
   if (!v || v.lookup.baseline !== 'pre_gate_snapshot') return { ok: true };
-  const seen = d.book.takeSnapshot(v.id, d.clock.now());
-  const want = seen ? resolveMatch(d.scope, match ?? v.lookup.match) : null;
-  if (seen && want) {
-    d.book.setBaseline(v.id, matchingIds(d.dict, seen, want));
-    d.book.setSameDay(v.id, matchingIds(d.dict, seen, withoutAmounts(want)));
-    return { ok: true };
-  }
   const r = await lookupIds(d, v, 'baseline', signal, match);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: stopsPolling(r.code) || r.code === LOOKUP_POPUP_EXPOSE_FAILED ? r.code : 'verify.baseline_missing' };
+  d.book.setListed(v.id, idsOf(r.raw));
   d.book.setBaseline(v.id, r.ids);
   d.book.setSameDay(v.id, r.sameDay);
   return { ok: true };
@@ -260,7 +256,7 @@ export interface PriorRow {
 /** more: 한 화면을 넘어 마지막 행보다 앞선 신청은 읽지 않았다. */
 export type PriorRead = { ok: true; rows: PriorRow[]; more: boolean } | { ok: false; code: string };
 
-/** prior 스텝의 읽기: verify `of`의 조회로 목록을 읽어 모든 신청을 상태와 함께 준다. 읽은 목록은 다음 기준선이 쓴다. */
+/** prior 스텝의 읽기: verify `of`의 조회로 목록을 읽어 모든 신청을 상태와 함께 준다. 승인 카드의 목록은 이 목록과 견준다. */
 export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'>, signal?: AbortSignal): Promise<PriorRead> {
   const v = flatten(ir.steps).info.get(s.of)?.step;
   if (v?.type !== 'verify' || !v.lookup.rowState) return { ok: false, code: 'step.ref_unresolved' };
@@ -268,7 +264,7 @@ export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'
   const r = await lookupIds(d, v, 'prior', signal, s.match);
   if (signal?.aborted) return { ok: false, code: 'run.stopped' };
   if (!r.ok) return { ok: false, code: r.code };
-  d.book.setSnapshot(v.id, d.clock.now(), r.raw);
+  d.book.setListed(v.id, idsOf(r.raw));
   const seen = new Set<string>();
   const rows = r.raw.flatMap((row): PriorRow[] => {
     const ref = normalizeName(row[VERIFY_ID_COLUMN] ?? '');

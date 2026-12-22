@@ -47,6 +47,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   const log = new FileEventLog(null, 'engine');
   const events: RunEvent[] = [];
   const gateMsgs: GatePortMessage[] = [];
+  const atGate = new Map<string, { lists: number; tabs: number }>();
   const traces = new Map<string, string[]>();
   const ledgerKey = new Uint8Array(randomBytes(32));
   let n = 0;
@@ -66,7 +67,10 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const r = new RunService({
       db, data, ledgerKey, portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs: 20_000 } }, log, engine: 'ir',
       page: openPage,
-      postGate: (m) => gateMsgs.push(m),
+      postGate: (m) => {
+        gateMsgs.push(m);
+        if (m.t === 'gate.request') atGate.set(m.req.runId, { lists: fx.lists(), tabs: tabs() });
+      },
       trace: (runId, e) => traces.set(runId, [...(traces.get(runId) ?? []), `${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`]),
       certSource: (id) => {
         const ir = pkgs.get(id);
@@ -90,6 +94,12 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       tick();
     });
   const gateFor = (runId: string, nth = 0) => next(() => (gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === runId)[nth] as { req: GateRequest } | undefined)?.req, nth > 0 ? 60_000 : 30_000);
+  const listedGate = async (runId: string) => {
+    const req = await gateFor(runId);
+    const at = atGate.get(runId)!;
+    await next(() => (fx.lists() > at.lists && tabs() === at.tabs ? true : undefined));
+    return req;
+  };
   const endOf = (runId: string) => next(() => events.find((e) => e.runId === runId && e.type === 'end') as Extract<RunEvent, { type: 'end' }> | undefined, 60_000);
   const approval = (req: GateRequest): LocalApproval => ({
     v: 2, runId: req.runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1',
@@ -305,7 +315,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const inputs = { ...INPUTS['H-08'], purpose: '수금용' };
     const runId = start(runs, 'H-08', inputs);
     try {
-      const req = await gateFor(runId);
+      const req = await listedGate(runId);
       fx.knobs.lookupDown = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       const end = await endOf(runId);
@@ -350,7 +360,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const runId = start(runs, 'H-08', inputs);
     const kept: typeof fx.records = [];
     try {
-      const req = await gateFor(runId);
+      const req = await listedGate(runId);
       fx.knobs.lookupDown = true;
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       assert.equal((await endOf(runId)).status, 'in_doubt');
@@ -365,7 +375,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const lists = fx.lists();
       const again = start(runs, 'H-08', inputs);
       const card = await gateFor(again);
-      assert.equal(fx.lists() - lists, 2, '없는 것을 두 번 확인한다');
+      assert.equal(atGate.get(again)!.lists - lists, 2, '없는 것을 두 번 확인한다');
       assert.deepEqual(row(runId), { state: 'not_committed', reason: 'verify', verify_ref: null });
       assert.deepEqual(runs.answer(approval(card)), { ok: true });
       assert.equal((await endOf(again)).status, 'success');
@@ -410,7 +420,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     const runId = start(runs, 'H-09', inputs);
     let again = '';
     try {
-      const req = await gateFor(runId);
+      const req = await listedGate(runId);
       const lists = fx.lists();
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       const end = await endOf(runId);
@@ -464,7 +474,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     let most = 0;
     const watch = setInterval(() => (most = Math.max(most, tabs())), 20);
     try {
-      const req = await gateFor(runId);
+      const req = await listedGate(runId);
       const [lists, base] = [fx.lists(), tabs()];
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       await next(() => (fx.lists() >= lists + 3 ? true : undefined));
@@ -492,7 +502,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     runs.startCert({ runId, playbookId: ID('H-08'), inputs });
     let last = runId;
     try {
-      const req = await gateFor(runId);
+      const req = await listedGate(runId);
       const [lists, base] = [fx.lists(), tabs()];
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
       await next(() => (fx.lists() >= lists + 2 ? true : undefined));

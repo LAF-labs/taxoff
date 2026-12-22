@@ -61,6 +61,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let noResult = false;
   let daysLater = 0;
   let listDelay = 0;
+  let lists = 0;
+  let atGate = { lists: 0, tabs: 0 };
   const applied: Array<{ no: string; name: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
@@ -100,6 +102,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
       if (u.pathname === '/mypage/mbrAplySrvcList') {
+        lists++;
         const shown = listDelay-- > 0 ? applied.slice(1) : applied;
         return void send(`<input title="민원 사무명 입력"><button>조회</button><table><caption>${HISTORY}</caption><thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태</th></tr></thead><tbody>${shown.map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>처리완료 <button class="btn xsm" onclick="window.open('/doc')">문서출력</button></td></tr>`).join('')}</tbody></table>`);
       }
@@ -148,7 +151,11 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     page = (await connectRunBrowser(h.client)).page;
     runs = new RunService({
       db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page, clock: { wall: () => Date.now() + daysLater * 86_400_000, mono: () => performance.now() },
-      postGate: (m: GatePortMessage) => void (m.t === 'gate.request' && gates.push(m.req)),
+      postGate: (m: GatePortMessage) => {
+        if (m.t !== 'gate.request') return;
+        gates.push(m.req);
+        atGate = { lists, tabs: page.context().pages().length };
+      },
       trace: (runId, e) => traces.push(`${runId} ${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`),
       certSource: (id) => ({ ok: true, ir: pkgs.get(id)! }),
     });
@@ -247,5 +254,33 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const end = await find(runId, 'end');
     assert.deepEqual([end.status, applied.length - before], ['success', 1], JSON.stringify(runs.inspect(runId)));
     noResult = false;
+  });
+
+  it('G-03: 이어 받은 뒤 이름을 모르는 새 신청이 보이면 신청하지 않고 결과 모름으로 끝낸다', async () => {
+    noResult = true;
+    daysLater = 5;
+    const before = applied.length;
+    const runId = start('gov24.localtax.cert');
+    await next(() => events.find((x) => x.runId === runId && x.type === 'handoff'), 40_000);
+    applied.unshift({ no: '2026-9998 [2026.12.22 15:10]', name: '이름이 바뀐 서류' });
+    assert.deepEqual(runs.resume(runId), { ok: true });
+    const end = await find(runId, 'end');
+    assert.deepEqual([end.status, applied.length - before, gates.some((g) => g.runId === runId)], ['in_doubt', 1, false], JSON.stringify(runs.inspect(runId)));
+    noResult = false;
+  });
+
+  it('G-03: 승인 카드를 띄우고 오래 지난 뒤 승인하면 목록을 다시 읽고, 그 사이 생긴 신청이 있으면 다시 신청하지 않는다', async (t) => {
+    daysLater = 6;
+    applied.splice(3);
+    const before = applied.length;
+    const runId = start('gov24.localtax.cert');
+    const req = await next(() => gates.find((g) => g.runId === runId));
+    await next(() => (lists > atGate.lists && page.context().pages().length === atGate.tabs ? true : undefined));
+    applied.unshift({ no: '2026-9997 [2026.12.22 15:20]', name: '지방세 납세증명서 발급' });
+    const now = Date.now.bind(Date);
+    t.mock.method(Date, 'now', () => now() + 90_000);
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    const end = await next(() => events.find((e) => e.runId === runId && (e.type === 'end' || e.type === 'handoff')));
+    assert.deepEqual([end.type, (end as { status?: string }).status, applied.length - before], ['end', 'success', 1], JSON.stringify([end, runs.inspect(runId)]));
   });
 });
