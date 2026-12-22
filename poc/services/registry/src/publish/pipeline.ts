@@ -659,12 +659,20 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
   const newIds = new Set(entries.map((e) => e.id));
   const staged = plan.rolloutPercent < 100;
   const replaced = (e: IndexEntry) => newIds.has(e.id) && !(staged && e.rolloutPercent === 100 && !entries.some((n) => n.id === e.id && n.version === e.version));
-  const carried = o.carry === false ? [] : (current?.entries ?? []).filter((e) => !replaced(e));
-  for (const e of carried) {
+  const standing = o.carry === false ? [] : (current?.entries ?? []);
+  const carried: IndexEntry[] = [];
+  const inUse = new Set<string>();
+  const carry = async (e: IndexEntry): Promise<void> => {
     const b = (await o.registry.get(at(`/packages/${e.id}@${e.version}.sxp`))) ?? err('publish.registry_changed', `${e.id}@${e.version} 없음`);
     verifyPackageBytes(b, e);
     verifySxp(b, e, o.trust, revoked, o.now);
-  }
+    const d = decodeSxp(b);
+    if (!d.ok || d.sxp.kind !== 'package') return err('sxp.malformed', `${e.id}@${e.version}`);
+    for (const l of (JSON.parse(Buffer.from(d.sxp.raw.manifest).toString('utf8')) as Manifest).lookupsUsed) inUse.add(`${l.id}@${l.version}`);
+    carried.push(e);
+  };
+  for (const e of standing) if (!replaced(e)) await carry(e);
+  for (const e of standing) if (replaced(e) && inUse.has(`${e.id}@${e.version}`) && !entries.some((n) => n.id === e.id && n.version === e.version)) await carry(e);
   const index = {
     channel: plan.channel,
     monotonic: (current?.monotonic ?? 0) + 1,
