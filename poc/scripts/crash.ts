@@ -1,4 +1,5 @@
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -43,6 +44,7 @@ class World {
 
   static async open(base: string, home: string, startAt?: string): Promise<World> {
     cpSync(base, home, { recursive: true });
+    if (MAC) tempKeychain(home);
     const clock = startAt ? path.join(home, 'clock') : undefined;
     if (clock) writeFileSync(clock, String(Date.parse(startAt!) - Date.now()));
     const w = new World(home, await startFake(path.join(home, 'fake'), clock), clock);
@@ -250,8 +252,20 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
   },
 };
 
+function tempKeychain(home: string): void {
+  for (const d of ['Keychains', 'Preferences']) mkdirSync(path.join(home, 'Library', d), { recursive: true });
+  const file = path.join(home, 'Library/Keychains/crash.keychain-db');
+  const security = (...a: string[]) => execFileSync('/usr/bin/security', a, { env: { ...process.env, HOME: home } });
+  if (existsSync(file)) return void security('unlock-keychain', '-p', 'crash', file);
+  security('create-keychain', '-p', 'crash', file);
+  security('set-keychain-settings', file);
+  security('list-keychains', '-d', 'user', '-s', file);
+  security('default-keychain', '-d', 'user', '-s', file);
+}
+
 async function prepareBase(base: string): Promise<void> {
   mkdirSync(base, { recursive: true });
+  if (MAC) tempKeychain(base);
   const fake = await startFake(path.join(base, 'fake'));
   const open = () => startApp({ home: base, name: NAME, fake, env: SIGN });
   let app = await open();
