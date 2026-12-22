@@ -8,7 +8,7 @@ import { pageSimpleAuth, type SimpleAuthPort } from './simple-auth.ts';
 import { isFixtureGrant, type FixtureOriginGrant, type LoadedPackage } from '../core/loader.ts';
 import { systemClock, type ActResult, type Clock } from '../core/page.ts';
 import { OTHER_DOCUMENT, PDF_ARTIFACT, type PdfPort, type SavePdfDeps } from '../core/savepdf.ts';
-import type { CertPaperPort, FiledBy, PaperReading } from './cert-paper.ts';
+import type { CertPaperPort, FiledBy, PaperVerdict } from './cert-paper.ts';
 import { bulkHandlers, type BulkPort } from '../core/bulk-steps.ts';
 import { reportHandlers, type ReportPort, type ReportSink } from '../core/report-steps.ts';
 import { compileRe2 } from '../core/re2.ts';
@@ -109,7 +109,7 @@ export interface IrRunInput {
   /** 신청 목록에서 앞서 낸 같은 신청을 고른다(prior 스텝). 없으면 늘 새로 신청한다. */
   prior?: (r: Parameters<PriorOptions['choose']>[0]) => Exclude<PriorChoice, PriorRow> | (PriorRow & { filed: FiledBy });
   /** 이 앱이 눌러 냈는지 분명하지 않은 신청의 원본을 읽는다(prior 스텝이 있는 증명서). 부탁한 것과 다르면 keep으로 따로 보관한다. */
-  paper?: { read(f: { fileId: string; docType: string }): Promise<PaperReading>; keep: CertPaperPort['keep'] };
+  paper?: { read(f: { fileId: string; docType: string }): Promise<PaperVerdict>; keep: CertPaperPort['keep'] };
   inputs: Record<string, unknown>;
   /** report_sync가 읽은 구간을 넘길 곳(ADR-068 결정 6). 없으면 report_sync 스텝이 없는 실행이다. */
   reportSink?: ReportSink;
@@ -690,10 +690,10 @@ export class IrRun {
     };
     const pdfCheck = async (f: { stepId: string; fileId: string; docType: string }): ReturnType<NonNullable<SavePdfDeps['check']>> => {
       if (filed === 'app') return { ok: true };
-      const p = await this.orStop(i.paper!.read(f), { verdict: 'unknown', about: '' } as PaperReading);
-      i.journal('cert.paper', { stepId: f.stepId, filed, verdict: p.verdict });
-      if (p.verdict === 'same' || (p.verdict === 'unknown' && filed === 'unsure')) return { ok: true };
-      if (!(await i.paper!.keep(f.fileId, { docType: f.docType, about: p.about }).catch(() => false))) {
+      const verdict = await this.orStop(i.paper!.read(f), 'unknown' as PaperVerdict);
+      i.journal('cert.paper', { stepId: f.stepId, filed, verdict });
+      if (verdict === 'same' || (verdict === 'unknown' && filed === 'unsure')) return { ok: true };
+      if (!(await i.paper!.keep(f.fileId, { docType: f.docType }).catch(() => false))) {
         i.journal('save_pdf.failed', { stepId: f.stepId, stage: 'keep', reason: 'not_kept' });
         return { ok: false, code: 'save_pdf.failed' };
       }

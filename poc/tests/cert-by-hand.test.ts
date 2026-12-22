@@ -39,13 +39,13 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
   });
 
   const DIFFERENT = [
-    ['다른 사업연도', 'H-09', { purpose: '금융기관제출용' }, { fiscalYear: '2023' }, '2023년'],
-    ['다른 과세기간', 'H-08', { purpose: '금융기관제출용', submitTo: '거래처' }, { startYear: '03', startHalf: '01', endYear: '03', endHalf: '02' }, '2024년 1기~2024년 2기'],
-    ['주민등록번호 공개', 'H-03', { purpose: '수금용' }, { rrn: '0' }, '(주민번호 공개)'],
+    ['다른 사업연도', 'H-09', { purpose: '금융기관제출용' }, { fiscalYear: '2023' }],
+    ['다른 과세기간', 'H-08', { purpose: '금융기관제출용', submitTo: '거래처' }, { startYear: '03', startHalf: '01', endYear: '03', endHalf: '02' }],
+    ['주민등록번호 공개', 'H-03', { purpose: '수금용' }, { rrn: '0' }],
   ] as const;
   const docTypeOf = (c: CertCode) => pkgs.get(ID(c))!.pkg.files.playbook.steps.flatMap((x) => (x.type === 'save_pdf' ? [x.docType] : []))[0]!;
 
-  for (const [what, c, over, values, about] of DIFFERENT) {
+  for (const [what, c, over, values] of DIFFERENT) {
     it(`사장님이 직접 낸 것이 부탁한 것과 다르면(${what}) 문서함에 따로 두고, 승인받아 부탁한 것을 신청한다`, async () => {
       const inputs = { ...INPUTS[c], ...over };
       const runId = start(runs, c, inputs);
@@ -58,7 +58,7 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
         const { posts } = now();
         last = start(runs, c, inputs);
         const req = await gateFor(last);
-        assert.deepEqual(others.splice(0), [{ docType: docTypeOf(c), about }]);
+        assert.deepEqual(others.splice(0), [{ docType: docTypeOf(c) }]);
         assert.equal(events.filter((e) => e.runId === last && e.type === 'kept').length, 1);
         assert.deepEqual([rec.printed, fx.posts()], [1, posts], '승인 전에는 신청하지 않는다');
         assert.deepEqual(runs.answer(approval(req)), { ok: true });
@@ -95,10 +95,10 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
   });
 
   for (const [what, c, doc, values, kept] of [
-    ['다른 서류', 'H-03', 'H-08', {}, []],
-    ['다른 사업연도', 'H-09', 'H-09', { fiscalYear: '2023' }, ['2023년']],
-    ['주민등록번호 공개', 'H-03', 'H-03', { rrn: '0' }, ['(주민번호 공개)']],
-    ['거절된 신청', 'H-09', 'H-09', { fiscalYear: '2023', refused: '1' }, []],
+    ['다른 서류', 'H-03', 'H-08', {}, 0],
+    ['다른 사업연도', 'H-09', 'H-09', { fiscalYear: '2023' }, 1],
+    ['주민등록번호 공개', 'H-03', 'H-03', { rrn: '0' }, 1],
+    ['거절된 신청', 'H-09', 'H-09', { fiscalYear: '2023', refused: '1' }, 0],
   ] as const) {
     it(`승인 카드가 떠 있는 동안 사장님이 부탁한 것과 다른 것을 직접 신청하면(${what}) 그 승인으로는 신청하지 않고 새 카드를 띄운다`, async () => {
       const runId = start(runs, c, { ...INPUTS[c], purpose: '신용카드발급용' });
@@ -111,7 +111,7 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
         assert.deepEqual(runs.answer(approval(req)), { ok: true });
         const again = await gateFor(runId, 1);
         assert.equal(fx.posts(), posts, '승인 하나로 신청하지 않는다');
-        assert.deepEqual(others.splice(0).map((x) => x.about), kept);
+        assert.equal(others.splice(0).length, kept);
         assert.deepEqual(runs.answer(approval(again)), { ok: true });
         const end = await endOf(runId);
         const mine = fx.records.at(-1)!;
@@ -140,7 +140,7 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
       const { posts } = now();
       last = start(runs, 'H-03', inputs);
       await gateFor(last);
-      assert.deepEqual(others.splice(0), [{ docType: docTypeOf('H-03'), about: '' }]);
+      assert.deepEqual(others.splice(0), [{ docType: docTypeOf('H-03') }]);
       runs.stop(last);
       assert.deepEqual([(await endOf(last)).status, fx.posts()], ['stopped', posts]);
       last = start(runs, 'H-03', inputs);
@@ -171,7 +171,7 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
       last = start(runs, 'H-09', inputs, { checkOnly: true });
       const end = await endOf(last);
       assert.deepEqual([end.status, end.code, end.documentId], ['failed', 'cert.not_applied', undefined]);
-      assert.deepEqual([now(), others.splice(0).map((x) => x.about)], [before, ['2023년']]);
+      assert.deepEqual([now(), others.splice(0)], [before, [{ docType: docTypeOf('H-09') }]]);
     } catch (e) {
       await diag(runs, last);
       throw e;

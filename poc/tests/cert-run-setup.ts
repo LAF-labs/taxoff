@@ -46,7 +46,7 @@ export function certRuns() {
   let runs: RunService;
   const pdfCalls: string[] = [];
   /** 부탁한 것과 달라 문서함에 따로 둔 증명서. */
-  const others: Array<{ docType: string; about: string }> = [];
+  const others: Array<{ docType: string }> = [];
   const papers = { readable: true };
 
   // 실행 브라우저는 하나를 같이 쓴다. 여는 중에 다른 실행이 부르면 같은 열기를 기다린다

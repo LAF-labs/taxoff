@@ -28,7 +28,7 @@ export interface VaultPdfInput {
   artifact?(bytes: Uint8Array, o: { runId: string; docType: string }): Promise<{ id: string }>;
   /** PDF의 글자 층(격리 창에서 읽는다). 못 읽으면 null. */
   text?(bytes: Uint8Array): Promise<string | null>;
-  other?(bytes: Uint8Array, o: { docType: string; about: string }): Promise<{ id: string }>;
+  other?(bytes: Uint8Array, o: { docType: string }): Promise<{ id: string }>;
   maxBytes?: number;
   printTimeoutMs?: number;
   setTimer?: (fn: () => void, ms: number) => () => void;
@@ -156,7 +156,7 @@ export class VaultPdfPort implements PdfPort, CertPaperPort {
     return read.ok ? this.i.text(read.bytes) : null;
   }
 
-  async keep(fileId: string, o: { docType: string; about: string }): Promise<boolean> {
+  async keep(fileId: string, o: { docType: string }): Promise<boolean> {
     if (!STAGED_FILE_ID.test(fileId) || !this.i.other) return false;
     try {
       const read = await this.staged(fileId);

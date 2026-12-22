@@ -11,22 +11,16 @@ export interface AskedPaper {
   corpNo: string | null;
 }
 
-export interface PaperReading {
-  /** same: 적힌 내용이 부탁한 것과 모두 같다. different: 하나라도 다르다. unknown: 읽지 못한 것이 있다. */
-  verdict: 'same' | 'different' | 'unknown';
-  /** 종이에서 읽은 연도·기간과 주민번호 공개(「2023년」, 「2023년 1기~2024년 2기 (주민번호 공개)」). 하나도 못 읽었으면 빈 글. */
-  about: string;
-}
+/** same: 적힌 내용이 부탁한 것과 모두 같다. different: 하나라도 다르다. unknown: 읽지 못한 것이 있다. */
+export type PaperVerdict = 'same' | 'different' | 'unknown';
 
 /** 받아 둔 원본을 읽고 보관하는 포트. 글자에는 주민등록번호가 있을 수 있어 로그·저널·AI에 넘기지 않는다. */
 export interface CertPaperPort {
   /** 받아 둔 원본의 글자 층. 못 읽으면 null. 파일은 그대로 둔다. */
   text(fileId: string): Promise<string | null>;
-  /** 부탁한 것과 다른 증명서를 종이에 적힌 대로 이름 붙여 보관함에 넣고 받아 둔 파일을 지운다. */
-  keep(fileId: string, o: { docType: string; about: string }): Promise<boolean>;
+  /** 부탁한 것과 다른 증명서를 보관함에 넣고 받아 둔 파일을 지운다. */
+  keep(fileId: string, o: { docType: string }): Promise<boolean>;
 }
-
-type Match = PaperReading['verdict'];
 
 /** 서류 이름은 신청 목록에서 이미 같고, 용도와 제출처는 국세 증명서 종이에 적히지 않는다. */
 const NOT_ON_PAPER: ReadonlySet<string> = new Set(['certDoc', 'certLanguage', 'purpose', 'submitTo']);
@@ -85,36 +79,31 @@ function residentNo(t: string, a: AskedPaper): 'shown' | 'hidden' | 'absent' | n
 }
 
 const halfName = (h: Half) => `${h.year}년 ${h.half}기`;
-const is = (same: boolean): Match => (same ? 'same' : 'different');
+const is = (same: boolean): PaperVerdict => (same ? 'same' : 'different');
 
 /** 받은 원본의 글자가 부탁한 증명서인지 본다. */
-export function readCertPaper(text: string | null, a: AskedPaper): PaperReading {
-  if (!text) return { verdict: 'unknown', about: '' };
+export function readCertPaper(text: string | null, a: AskedPaper): PaperVerdict {
+  if (!text) return 'unknown';
   const t = text.normalize('NFKC').replace(/\s/g, '');
   const meta = extractDocMeta(text);
-  const matches: Match[] = [];
+  const matches: PaperVerdict[] = [];
   if (meta.kind === 'english_cert') matches.push('different');
   else if (meta.docType && meta.docType !== a.docType) matches.push('unknown');
   if (meta.subjectBizNo.value) matches.push(is(meta.subjectBizNo.value === a.bizNo.replace(/\D/g, '')));
 
-  const names: string[] = [];
   const i = a.inputs;
   if (i.fiscalYear !== undefined) {
     const year = fiscalYear(t);
-    if (year) names.push(`${year}년`);
     matches.push(year ? is(year === i.fiscalYear) : 'unknown');
   }
   if (i.periodStartYear !== undefined) {
     const p = period(t);
-    if (p) names.push(order(p.from) === order(p.to) ? halfName(p.from) : `${halfName(p.from)}~${halfName(p.to)}`);
     matches.push(p ? is(halfName(p.from) === `${i.periodStartYear}년 ${i.periodStartHalf}` && halfName(p.to) === `${i.periodEndYear}년 ${i.periodEndHalf}`) : 'unknown');
   }
   if (certByYear(a.docType) && i.fiscalYear === undefined && i.periodStartYear === undefined) matches.push('unknown');
   const no = residentNo(t, a);
-  if (no === 'shown') names.push('(주민번호 공개)');
   if (no !== 'absent') matches.push(no ? is((no === 'shown') === (i.rrnDisclosure === '공개')) : 'unknown');
   if (Object.keys(i).some((k) => !NOT_ON_PAPER.has(k) && !READ_ON_PAPER.has(k))) matches.push('unknown');
 
-  const verdict = matches.includes('different') ? 'different' : matches.includes('unknown') ? 'unknown' : 'same';
-  return { verdict, about: names.join(' ') };
+  return matches.includes('different') ? 'different' : matches.includes('unknown') ? 'unknown' : 'same';
 }

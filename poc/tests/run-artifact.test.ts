@@ -96,15 +96,15 @@ describe('부탁한 것과 다른 증명서(ADR-104)', () => {
       const read = await stage('1');
       assert.equal(await port.text(read), '사업연도 2023');
       assert.deepEqual(await fs.readdir(staging), [`${read}.pdf`], '읽기만으로 지우지 않는다');
-      assert.equal(await port.keep(read, { docType: 'financial_statements_cert', about: '2023년' }), true);
+      assert.equal(await port.keep(read, { docType: 'financial_statements_cert' }), true);
       const unread = await stage('2');
       assert.equal(await port.text(unread), null);
-      assert.equal(await port.keep(unread, { docType: 'financial_statements_cert', about: '' }), true);
+      assert.equal(await port.keep(unread, { docType: 'financial_statements_cert' }), true);
       assert.deepEqual(await fs.readdir(staging), []);
       const docs = data.documents.list();
-      assert.deepEqual(docs.map((d) => [d.displayName, d.docType, d.needsUser]).sort(), [['표준재무제표증명 (직접 신청)', 'other', false], ['표준재무제표증명 2023년', 'other', false]]);
+      assert.deepEqual(docs.map((d) => [d.displayName, d.docType, d.source, d.needsUser]), Array(2).fill(['표준재무제표증명', 'other', 'import', false]));
       assert.deepEqual(db.prepare('SELECT run_id FROM documents').all().map((r) => (r as { run_id: string | null }).run_id), [null, null]);
-      assert.equal(await port.keep(fid(), { docType: 'financial_statements_cert', about: '' }), false, '받아 둔 파일이 없다');
+      assert.equal(await port.keep(fid(), { docType: 'financial_statements_cert' }), false, '받아 둔 파일이 없다');
       assert.equal(await port.text(fid()), null);
     } finally {
       db.close();
