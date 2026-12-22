@@ -33,7 +33,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { amendAmountSaid, amountRole, amountToken, answersChange, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, answersChange, changeAnswer, asksNew, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount } from './amend-said.ts';
 import { amendCardNew, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -716,7 +716,7 @@ export class PhoneChat {
       turn.replay.push(...r.replay);
       if (!r.toolCalls.length) {
         const reply = this.checkReply(st, s, turn, r.output);
-        const fixed = reply.ask === 'which_card' ? this.fixNamed(st, s, copy, now, turn) : null;
+        const fixed = this.fixNamed(st, s, copy, now, turn, reply.ask === 'which_card');
         if (fixed) return fixed;
         if (reply.kind === 'did' && [...turn.done.values()].at(-1)?.status === 'needs_input') return this.settle(turn) ?? reply;
         return turn.choices && reply.ask !== 'counterparty' ? this.askWhich(turn, turn.choices.text) : reply;
@@ -904,12 +904,16 @@ export class PhoneChat {
   }
 
   /** 열린 카드가 없는데 모델이 어느 카드인지 물으면, 부른 거래처의 이미 끊은 계산서를 고치는 카드를 연다 */
-  private fixNamed(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> | null {
-    if (turn.frameRefs.size || turn.amends.length || !fixesIssued(turn.user)) return null;
-    const ids = new Set(saidCounterparties(s.red, turn.user, copyRecords(copy)).flat());
+  private fixNamed(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn, askedWhich: boolean): CheckedReply<PhoneReplyKind, AgentAsk> | null {
+    if (turn.frameRefs.size || turn.amends.length) return null;
+    const token = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') ? null : changeAnswer(turn.said);
+    const lost = token !== null && [...turn.done.values()].every((o) => o.status === 'no_such_draft');
+    if (!lost && !(askedWhich && fixesIssued(turn.user))) return null;
+    const recs = copyRecords(copy);
+    const ids = new Set((lost ? turn.said : [turn.user]).map((line) => saidCounterparties(s.red, line, recs).flat()).findLast((x) => x.length));
     const [id] = ids;
     if (ids.size !== 1 || s.denied.has(id!)) return null;
-    const o = this.exec(st, copy, now, this.amendNamed(s, turn, id!, amountRole([turn.user], []).token), turn);
+    const o = this.exec(st, copy, now, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), turn);
     return o.status === 'amend_card_shown' ? { kind: 'did', text: PHONE_CARD_TEXT, show: [], ask: null, filtered: null } : null;
   }
 

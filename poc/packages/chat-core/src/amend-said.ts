@@ -300,6 +300,12 @@ export function answersChange(lines: readonly string[]): boolean {
   return !changes(lines.at(-1)!) && lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line));
 }
 
+/** 고쳐 달라는 말에 이번 말로 답한 금액 하나("금액 고쳐줘" 다음의 "290만원으로 해줘"). 없거나 둘이면 null */
+export function changeAnswer(lines: readonly string[]): string | null {
+  const own = [...new Set(lines.at(-1)!.match(/\[AMT_\d+\]/g) ?? [])];
+  return own.length === 1 && followsChange(lines) && !asksNew(lines.at(-1)!) ? own[0]! : null;
+}
+
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
 
