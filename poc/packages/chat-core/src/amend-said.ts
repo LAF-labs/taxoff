@@ -1,3 +1,4 @@
+import { PICKED } from './rules.ts';
 import type { Vat } from './tables.ts';
 
 /**
@@ -31,7 +32,7 @@ const VAT_WORD = /(?:^| |(?<=[\]원]))(?:부가세|세금|vat) ?(포함|별도)(
 /** 고칠 계산서를 고르거나 고쳐 달라고만 한 말의 낱말. 앞뒤 말은 이것뿐이어야 한다. */
 const NEUTRAL = new RegExp(
   `^(?:${[
-    String.raw`\[NAME_\d+\](?:거|건|요)?`, '(?:세금)?계산서(?:를|요)?', String.raw`\d{1,2}월(?:에|달)?`, String.raw`\d{1,2}일(?:에|자|날|거)?`, '오늘', '어제', '이번', '지난', '달', '이번달', '지난달',
+    String.raw`\[NAME_\d+\](?:거|건|요)?`, String.raw`\[BIZNO_\d+\]`, '(?:세금)?계산서(?:를|요)?', String.raw`\d{1,2}월(?:에|달)?`, String.raw`\d{1,2}일(?:에|자|날|거)?`, '오늘', '어제', '이번', '지난', '달', '이번달', '지난달',
     '끊은', '발급한', '거', '건', '그거', '이거', '금액이', '틀렸어요?', '바뀌었어요?', '바뀐', '거야', '잘못', '끊었어요?', '다시', '좀', `(?:고쳐|바꿔|수정해)(?:${ASK})?`, ASK, '수정', '첫', String.raw`(?:첫|두|세|네|\d)?번째(?:거|요)?`, '네', '응', '예', '아',
   ].join('|')})$`,
   'u',
@@ -39,7 +40,10 @@ const NEUTRAL = new RegExp(
 
 const UNCLEAR = { means: 'unclear', vat: null } as const;
 const plain = (line: string): string => line.replace(/[\s.!~,]+/g, ' ').trim();
-const isNeutral = (line: string): boolean => line.length <= LINE_MAX && plain(line).split(' ').every((w) => w === '' || NEUTRAL.test(w));
+const isNeutral = (line: string): boolean => {
+  const said = line.split(PICKED)[0]!;
+  return said.length <= LINE_MAX && plain(said).split(' ').every((w) => w === '' || NEUTRAL.test(w));
+};
 
 function read(line: string, token: string): { means: AmendAmountMeans; vat: Vat | null } {
   if (line.length > LINE_MAX) return UNCLEAR;
