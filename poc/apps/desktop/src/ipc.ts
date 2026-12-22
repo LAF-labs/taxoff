@@ -146,6 +146,7 @@ export const SHELL_METHODS = {
   'docs.update': { id: ID, patch: { t: 'object', fields: DOC_FIELDS }, seen: { t: 'object', fields: DOC_FIELDS } },
   'docs.rename': { id: ID, name: { t: 'string', max: 400, required: true }, seen: { t: 'string', max: 400, required: true } },
   'docs.open': { id: ID },
+  'docs.preview': { id: ID },
   'docs.reveal': { id: ID },
   'docs.delete': { id: ID },
   'chat.file': { how: { t: 'enum', of: ['open', 'save', 'print'], required: true }, doc: { t: 'string', max: 128 }, report: { t: 'string', max: 200 } },

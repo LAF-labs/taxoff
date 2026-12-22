@@ -43,7 +43,7 @@ import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemo
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, previewPagesInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow } from './gesture.ts';
@@ -3285,6 +3285,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await openFile(await cardFile({ doc: p.id }));
       return {};
     }),
+    'docs.preview': async (p) => {
+      try {
+        const d = await docBytes(String(p.id));
+        const ext = path.extname(d.name).slice(1).toLowerCase();
+        if (!PRINTABLE.has(ext)) return { pages: [], total: 0 };
+        const { pngs, totalPages } = await previewPagesInSandbox(d.bytes, ext === 'pdf' ? 'pdf' : 'image');
+        return { pages: pngs.map((b) => `data:image/png;base64,${Buffer.from(b).toString('base64')}`), total: totalPages };
+      } catch (e) {
+        throw docsError(e);
+      }
+    },
     'chat.file': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');

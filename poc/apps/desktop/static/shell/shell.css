@@ -1084,7 +1084,7 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 .pg-group { flex: none; display: flex; justify-content: space-between; align-items: center; margin: 0 16px 6px; padding: 24px 0 8px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .pg-group.is-first { padding-top: 8px; }
 .pg-group > span { color: var(--ink-3); }
-.pg-row { flex: none; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
+.pg-row { flex: none; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
 .pg-row:hover, .pg-row.is-on { background: var(--surface-tint); }
 .pg-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pg-row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1890,6 +1890,13 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .pg-lines .pg-row.is-on { background: none; }
 .pg-val-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pg-val-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.doc-pv { display: flex; flex-direction: column; gap: 10px; }
+.doc-pv-pages { display: flex; flex-direction: column; gap: 10px; padding: 0; border: 0; background: none; cursor: pointer; }
+.doc-pv-pages img, .doc-pv-wait { display: block; width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; }
+.doc-pv-wait { aspect-ratio: 210 / 297; background: var(--surface-tint); }
+.doc-pv > .sx-btn { align-self: center; }
+.doc-pv-none { height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 12px; background: var(--surface-tint); color: var(--ink-3); font-size: 13px; line-height: 20px; }
+.doc-pv-none svg { width: 24px; height: 24px; }
 .doc-crow { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 16px; border-radius: 12px; }
 .doc-crow:hover, .doc-crow.is-on { background: var(--surface-tint); }
 .doc-crow > .pg-row { flex: 1; min-width: 0; }

@@ -75,6 +75,8 @@ const state = {
   pop: null,
   docImport: null,
   docLocked: new Set(),
+  docPreview: new Map(),
+  docPreviewing: false,
   docRefresh: { rows: [], auto: false },
   docBusy: false,
   docDraft: null,
@@ -2012,7 +2014,8 @@ function docEntries() {
     .filter((d) => !d.noFile && !taken.has(d.id) && !olderCopy(d))
     .map((d) => {
       const issuer = d.kind === '세금계산서' ? null : docIssuer(d);
-      return { key: d.id, kind: d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine', name: d.name, on: d.issuedOn, issuer, doc: d };
+      const kind = d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine';
+      return { key: d.id, kind, name: d.name, on: d.issuedOn ?? (kind === 'mine' ? d.addedOn : null) ?? null, issuer, doc: d };
     });
   return [...issued, ...own];
 }
@@ -2079,7 +2082,7 @@ function docRow(e, on) {
     mark: docMark(e.kind, e.issuer),
     name: [named ? docNameInput(e.doc) : e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
     sub: [
-      [e.doc?.vault?.subjectName, e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
+      [e.doc?.vault?.subjectName, e.kind === 'mine' && !e.doc?.issuedOn && e.on ? `${mdKo(e.on)} 올림` : [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on)].filter(Boolean).join(', '), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
       flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : null,
       e.doc?.profile === 'personal' ? '개인' : null,
     ],
@@ -2088,14 +2091,15 @@ function docRow(e, on) {
     still: named,
     onclick: () => (pickDoc(e.key), render()),
     attrs: {
-      role: e.kind === 'cert' && e.doc ? null : 'listitem',
+      role: e.kind === 'cert' || (e.kind === 'mine' && canOpen(e.doc)) ? null : 'listitem',
       'data-doc-row': e.doc?.id ?? null,
       'data-issued-row': e.issued?.runId ?? null,
       'data-kind': e.issued?.kind ?? null,
     },
   });
-  if (e.kind !== 'cert' || !e.doc) return row;
+  if (e.kind === 'tax' || !e.doc) return row;
   const d = e.doc;
+  if (e.kind === 'mine' && !canOpen(d)) return row;
   const rowAct = canOpen(d) ? btn('열기', () => act.openDoc(d.id), '', { 'data-act': 'doc-row-open' }) : btn('다시 발급', () => getDoc(d.docName ?? e.name), '', { 'data-act': 'doc-row-again' });
   return h('div', { class: on ? 'doc-crow is-on' : 'doc-crow', role: 'listitem' }, row, rowAct);
 }
@@ -2145,6 +2149,7 @@ async function deleteDoc(id) {
     return toast(docErr(err));
   }
   if (state.docSel === id) state.docSel = null;
+  state.docPreview.delete(id);
   toast('지웠어요', 'done');
   await loadDocs();
   renderRail();
@@ -2162,6 +2167,38 @@ function docAskModal() {
   });
 }
 
+const DOC_PREVIEWS_KEPT = 8;
+async function loadPreview(id) {
+  state.docPreviewing = true;
+  const got = await call('docs.preview', { id }).catch((e) => {
+    if (errText(e) === 'file_missing') void loadDocs();
+    return { pages: [], total: 0 };
+  });
+  state.docPreviewing = false;
+  if (state.lock?.locked) return;
+  if (state.docPreview.size >= DOC_PREVIEWS_KEPT) state.docPreview.delete(state.docPreview.keys().next().value);
+  state.docPreview.set(id, previewPane(id, got));
+  if (state.view === 'docs') render();
+}
+
+const previewPane = (id, { pages, total }) =>
+  pages.length
+    ? h(
+        'div',
+        { class: 'doc-pv', 'data-doc-preview': id },
+        h('button', { type: 'button', class: 'doc-pv-pages', 'aria-label': '열기', 'data-act': 'doc-preview-open', onclick: () => act.openDoc(id) }, ...pages.map((src) => h('img', { src, alt: '' }))),
+        total > pages.length ? btn(`전체 ${total}쪽 열기`, () => act.openDoc(id), '', { 'data-act': 'doc-preview-more' }) : null,
+      )
+    : h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), '미리보기가 없는 파일이에요');
+
+function docPreview(d) {
+  if (!canOpen(d)) return null;
+  const pane = state.docPreview.get(d.id);
+  if (pane) return pane;
+  if (!state.docPreviewing) void loadPreview(d.id);
+  return h('div', { class: 'doc-pv-wait', 'data-doc-preview-wait': d.id });
+}
+
 function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
@@ -2177,6 +2214,7 @@ function docDetail(e) {
         ]
       : [
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
+          ['올린 날', e.kind === 'mine' && d.addedOn ? mdKo(d.addedOn) : null],
           ['상호', d.vault?.subjectName ?? null],
           ['사업자번호', d.vault?.subjectBizNo ? fmtBiz(d.vault.subjectBizNo) : null, { mono: true }],
           ['용도', d.purpose || null],
@@ -2198,6 +2236,7 @@ function docDetail(e) {
     { class: 'pg-detail', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
     head,
     d?.vault && (d.vault.needsUser || state.docEdit === d.id) ? docReview(d) : [h('div', { class: 'sx-actions' }, ...acts.filter(Boolean)), rf?.on && rf.failure ? note(rf.failure.split(/(?<=[.요])\s/)[0], true) : null, d?.vault?.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null, kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(rf) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'pg-none' }, x.note) : null, d?.noFile ? h('p', { class: 'pg-none', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null],
+    docPreview(d),
   );
 }
 
@@ -3607,6 +3646,10 @@ function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
   document.body.classList.toggle('is-locked', locked);
+  if (locked && state.docPreview.size) {
+    state.docPreview.clear();
+    if (state.view === 'docs') render();
+  }
   if (!state.wipe && !locked) {
     if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
     syncLoginGate();
