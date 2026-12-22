@@ -63,6 +63,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let listDelay = 0;
   let lists = 0;
   let listsAtGate = 0;
+  let lastNo = 1000;
   const applied: Array<{ no: string; name: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
@@ -88,7 +89,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       const u = new URL(q.url!, 'http://x');
       const send = (body: string) => r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>정부24</title><div id="iw_wrap">${signedIn ? '<button>로그아웃</button>' : '<button>로그인</button>'}<div id="iw_container">${body}</div></div>`);
       if (q.method === 'POST') {
-        applied.unshift({ no: `2026-${1000 + applied.length} [2026.12.22 14:00]`, name: u.searchParams.get('name')! });
+        applied.unshift({ no: `2026-${++lastNo} [2026.12.22 14:00]`, name: u.searchParams.get('name')! });
         return void r.writeHead(200).end('{}');
       }
       if (u.pathname.startsWith('/mw/')) {
@@ -240,45 +241,6 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     });
   }
 
-  it('G-03: 로그인하고 양식을 이어 받아도 전에 신청한 서류가 목록에 있다는 이유로 멈추지 않는다', async () => {
-    signedIn = false;
-    noResult = true;
-    daysLater = 7;
-    applied.unshift({ no: '2026-0001 [2026.12.01 09:00]', name: '지방세 납세증명서 발급' });
-    const before = applied.length;
-    const runId = start('gov24.localtax.cert');
-    assert.equal((await find(runId, 'handoff')).code, 'login.simple_auth');
-    assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: true });
-    await next(() => events.find((x) => x.runId === runId && x.type === 'handoff' && x.phase === 'form'), 40_000);
-    await page.evaluate((a) => {
-      document.querySelector<HTMLInputElement>('#base')!.value = a;
-      document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value = '101호';
-    }, ADDRESS);
-    assert.deepEqual(runs.resume(runId), { ok: true });
-    const req = await next(() => gates.find((g) => g.runId === runId) ?? (events.some((e) => e.runId === runId && e.type === 'end') ? assert.fail(JSON.stringify(runs.inspect(runId))) : undefined));
-    assert.deepEqual(runs.answer(approval(req)), { ok: true });
-    assert.deepEqual([(await find(runId, 'end')).status, applied.length - before], ['success', 1]);
-    noResult = false;
-  });
-
-  for (const [how, byHand] of [['로그인 화면만 열고', false], ['로그인한 창에서 직접 신청하고', true]] as const) {
-    it(`G-03: ${how} [중지]하면 ${byHand ? '신청했을 수 있는 것으로 남기고 그날 다시 신청하지 않는다' : '그냥 멈추고 다시 시작할 수 있다'}`, async () => {
-      signedIn = false;
-      daysLater = byHand ? 9 : 8;
-      const runId = start('gov24.localtax.cert');
-      await find(runId, 'handoff');
-      await page.goto(`${origin}/${byHand ? '' : 'nlogin'}`);
-      if (byHand) await page.evaluate(() => fetch(`/minwon/apply/general/api/iwcas/apply/aplyPrcs?name=${encodeURIComponent('지방세 납세증명서 발급')}`, { method: 'POST' }));
-      runs.stop(runId);
-      assert.equal((await find(runId, 'end')).code, byHand ? 'run.stopped_after_apply' : 'run.stopped', JSON.stringify(runs.inspect(runId)));
-      if (byHand) return void assert.throws(() => start('gov24.localtax.cert'), /cert\.earlier_unconfirmed/);
-      const again = start('gov24.localtax.cert');
-      await find(again, 'handoff');
-      runs.stop(again);
-      await find(again, 'end');
-    });
-  }
-
   it('G-03: 이어 받은 뒤 승인하기 전에 사장님이 신청한 것이 보여도 다시 신청하지 않는다', async () => {
     noResult = true;
     daysLater = 4;
@@ -324,4 +286,43 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const end = await next(() => events.find((e) => e.runId === runId && (e.type === 'end' || e.type === 'handoff')));
     assert.deepEqual([end.type, (end as { status?: string }).status, applied.length - before], ['end', 'success', 1], JSON.stringify([end, runs.inspect(runId)]));
   });
+
+  it('G-03: 로그인하고 양식을 이어 받아도 전에 신청한 서류가 목록에 있다는 이유로 멈추지 않는다', async () => {
+    signedIn = false;
+    noResult = true;
+    daysLater = 7;
+    applied.unshift({ no: '2026-0001 [2026.12.01 09:00]', name: '지방세 납세증명서 발급' });
+    const before = applied.length;
+    const runId = start('gov24.localtax.cert');
+    assert.equal((await find(runId, 'handoff')).code, 'login.simple_auth');
+    assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: true });
+    await next(() => events.find((x) => x.runId === runId && x.type === 'handoff' && x.phase === 'form'), 40_000);
+    await page.evaluate((a) => {
+      document.querySelector<HTMLInputElement>('#base')!.value = a;
+      document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value = '101호';
+    }, ADDRESS);
+    assert.deepEqual(runs.resume(runId), { ok: true });
+    const req = await next(() => gates.find((g) => g.runId === runId) ?? (events.some((e) => e.runId === runId && e.type === 'end') ? assert.fail(JSON.stringify(runs.inspect(runId))) : undefined));
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.deepEqual([(await find(runId, 'end')).status, applied.length - before], ['success', 1]);
+    noResult = false;
+  });
+
+  for (const [how, byHand] of [['로그인 화면만 열고', false], ['로그인한 창에서 직접 신청하고', true]] as const) {
+    it(`G-03: ${how} [중지]하면 ${byHand ? '신청했을 수 있는 것으로 남기고 그날 다시 신청하지 않는다' : '그냥 멈추고 다시 시작할 수 있다'}`, async () => {
+      signedIn = false;
+      daysLater = byHand ? 9 : 8;
+      const runId = start('gov24.localtax.cert');
+      await find(runId, 'handoff');
+      await page.goto(`${origin}/${byHand ? '' : 'nlogin'}`);
+      if (byHand) await page.evaluate(() => fetch(`/minwon/apply/general/api/iwcas/apply/aplyPrcs?name=${encodeURIComponent('지방세 납세증명서 발급')}`, { method: 'POST' }));
+      runs.stop(runId);
+      assert.equal((await find(runId, 'end')).code, byHand ? 'run.stopped_after_apply' : 'run.stopped', JSON.stringify(runs.inspect(runId)));
+      if (byHand) return void assert.throws(() => start('gov24.localtax.cert'), /cert\.earlier_unconfirmed/);
+      const again = start('gov24.localtax.cert');
+      await find(again, 'handoff');
+      runs.stop(again);
+      await find(again, 'end');
+    });
+  }
 });
