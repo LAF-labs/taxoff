@@ -1,4 +1,4 @@
-import { digitsOnly } from './fields.js';
+import { digitsOnly, selectArrow } from './fields.js';
 import { btn, h } from './shell-views.js';
 import { actions, pickModal } from './shell-ui.js';
 
@@ -38,7 +38,7 @@ export const simpleDraft = () => ({ provider: 'kakao', name: '', birth: '', phon
 export const simpleIdentity = (d) => ({ provider: d.provider, name: d.name.trim(), birth: digitsOnly(d.birth), phone: digitsOnly(d.phone), ...(d.provider === 'pass' ? { carrier: d.carrier } : {}) });
 
 export function simpleForm({ id, attrs, draft: d, busy, onRequest, onCancel, rerender }) {
-  const box = (label, input) => h('label', { class: 'modal-field' }, h('span', { class: 'sx-meta' }, label), h('span', { class: 'pw-box' }, input));
+  const box = (label, input) => h('label', { class: 'modal-field' }, h('span', { class: 'sx-meta' }, label), h('span', { class: 'pw-box' }, input, input.tagName === 'SELECT' ? selectArrow() : null));
   const text = (k, label, placeholder, max, more = {}) => {
     const input = h('input', { type: 'text', class: 'modal-input', autocomplete: 'off', spellcheck: 'false', maxlength: max, placeholder, 'data-auth': k, ...more });
     input.value = d[k];

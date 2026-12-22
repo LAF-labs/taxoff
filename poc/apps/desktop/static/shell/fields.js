@@ -138,8 +138,12 @@ export function dateInput({ value, required, ...attrs } = {}) {
   return input;
 }
 
+export const selectArrow = () => h('span', { class: 'sx-field-arrow', 'aria-hidden': 'true' }, icon('chevron'));
+
 export function selectInput(options, { value, ...attrs } = {}) {
-  return base('select', attrs, (el) => el.append(...options.map(([v, label]) => h('option', { value: v, selected: v === value }, label))));
+  const input = base('select', attrs, (el) => el.append(...options.map(([v, label]) => h('option', { value: v, selected: v === value }, label))));
+  extras.set(input, [selectArrow()]);
+  return input;
 }
 
 export function secretInput({ label = '비밀번호', cls, ...attrs } = {}) {
