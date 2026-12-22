@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process';
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, ShareMenu, shell as desktop, type Session } from 'electron';
 import { deviceModel } from './device-model.ts';
 import { pcSeat } from './pc-seat.ts';
-import { recordRuns, runVersion } from './run-version.ts';
+import { devGateway, recordRuns, runVersion } from './run-version.ts';
 import { FEEDBACK_NOTE_MAX, recentLogs, sendFeedback } from './feedback.ts';
 import { AccountantPack, isPackMonth, packEvidence, type PackEvidenceSource, type PackReceiptRow } from './accountant-pack.ts';
 import { packPaper } from './pack-paper.ts';
@@ -62,7 +62,7 @@ import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode,
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
-import { pendingWork, RunResumeStore } from './run-resume.ts';
+import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
@@ -106,7 +106,7 @@ import type { CrashSink } from './crash-host.ts';
 const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.heif', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.odp', '.pages', '.numbers', '.key', '.zip', '.eml', '.md']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
-const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
+const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '', placeholder: true };
 
 const NO_PERSONAL: Profile = { kind: 'personal', name: '개인', email: '', auth: '', placeholder: true };
 const SHELL_URL = `${SHELL_SCHEME}://shell/shell.html`;
@@ -143,6 +143,7 @@ const FILES: Record<string, string> = {
   '/shell.js': 'text/javascript',
   '/shell-views.js': 'text/javascript',
   '/shell-lists.js': 'text/javascript',
+  '/mark.svg': 'image/svg+xml',
   '/issuer-hometax.svg': 'image/svg+xml',
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
@@ -346,7 +347,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   wipePlainCopies();
   await prepareExistingExports(ownPdfDir, exportCleanupFailed);
   const embedded = opts.externalChrome !== true;
-  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), ...(!app.isPackaged && process.env.SAX_DEV_PACKAGES ? { devPackages: process.env.SAX_DEV_PACKAGES } : {}), record: recordRuns(app.isPackaged, process.env), embeddedBrowser: embedded, crash: opts.crash });
+  const host = new EngineHost({ vault: fixture ? fixture.vault : 'process', root, portal: fixture?.portal ?? opts.engine!.portal, log, appVersion: runVersion(app.isPackaged, process.env, () => app.getVersion()), ...(!app.isPackaged && process.env.SAX_DEV_PACKAGES ? { devPackages: process.env.SAX_DEV_PACKAGES } : {}), devGateway: devGateway(app.isPackaged, process.env), record: recordRuns(app.isPackaged, process.env), embeddedBrowser: embedded, crash: opts.crash });
   made.host = host;
   let business: Profile | null = null;
   let businessId: string | null = null;
@@ -1397,11 +1398,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (restored) return;
     restored = true;
     const work = await resumeStore.take(Date.now());
-    const items = work.items.filter((it) => !runs.get(it.from));
-    const approved = work.approved.filter((a) => !runs.get(a.from));
+    const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
     void saveResume();
-    for (const a of approved) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
-    if (approved.length) log.event('main.resume_approved_notice', { count: approved.length });
+    const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
+    for (const a of unsure) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
+    if (unsure.length) log.event('main.resume_approved_notice', { count: unsure.length });
     if (!items.length) return;
     const first = runs.restore(items);
     pushBoard();

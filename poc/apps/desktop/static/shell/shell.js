@@ -14,7 +14,7 @@ import { createBulk } from './shell-bulk.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
-import { chipRow, cpMatches, cpState, docIssuer, docMark, findBox, firstSound, sortMenu } from './shell-lists.js';
+import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
 import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
@@ -1676,7 +1676,7 @@ function renderToday() {
   chat.today.hidden = onbActive();
   if (onbActive()) return;
   const sum = state.monthSum;
-  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(Math.abs(v) < 10_000 ? v : Math.sign(v) * Math.round(Math.abs(v) / 10_000) * 10_000))));
+  const sumBtn = (label, v, act, onclick) => h('button', { type: 'button', class: 'board-line is-sum', 'data-act': act, onclick }, h('span', { class: 'board-count' }, `${label} `, h('b', {}, bigWon(v))));
   const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
   chat.today.hidden = !sums.some(Boolean);
   chat.today.replaceChildren(h('div', { class: 'board-top' }, ...sums));
@@ -1687,6 +1687,7 @@ function renderToday() {
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
 async function loadMonthSum() {
+  if (state.boot.profiles.business.placeholder) return;
   const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
   const left = s?.hasAccounts ? s.unpaidTotal : null;
   state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
@@ -2138,6 +2139,7 @@ async function deleteDoc(id) {
     return toast(docErr(err));
   }
   if (state.docSel === id) state.docSel = null;
+  toast('지웠어요');
   await loadDocs();
   renderRail();
 }
@@ -2199,7 +2201,7 @@ function docsView() {
   const q = state.docQ.trim().toLowerCase();
   const all = docEntries();
   const count = (k) => (k === 'all' ? all.length : all.filter((e) => e.kind === k).length);
-  const list = all.filter((e) => (tab === 'all' || e.kind === tab) && (!q || [e.name, e.issuer, e.issued?.approvalNo].some((s) => s && s.toLowerCase().includes(q))));
+  const list = findIn(all.filter((e) => tab === 'all' || e.kind === tab), q, (e) => [e.name, e.issuer, e.issued?.approvalNo]);
   const sort = state.docSort;
   const byOn = (a, b) => (b.on ?? '').localeCompare(a.on ?? '');
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
@@ -2265,14 +2267,14 @@ const CP_SORTS = [
 function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
-  const closed = (c) => cpState(c.status)[1] === 'is-attention';
+  const closed = (c) => /0[23]$/.test(c.status ?? '');
   const yearTotal = (c) => state.cpSales.get(c.id)?.yearTotal ?? 0;
   const due = owedByCp(state.cpUnpaid ?? []);
   const late = (c) => !!due.get(c.id)?.late;
   const chip = state.cpChip;
   const sort = state.cpSort;
   const CHIP_TEST = { all: () => true, month: (c) => !!c.lastIssuedOn?.startsWith(month), late, closed };
-  const list = state.cps.filter((c) => cpMatches(c, q) && CHIP_TEST[chip](c));
+  const list = findCps(state.cps, q).filter(CHIP_TEST[chip]);
   if (sort === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   else if (sort === 'added') list.sort((a, b) => b.addedSeq - a.addedSeq);
   else if (sort === 'big') list.sort((a, b) => yearTotal(b) - yearTotal(a) || a.name.localeCompare(b.name, 'ko'));
@@ -3305,7 +3307,7 @@ async function go(v) {
       })
       .catch(() => {});
   }
-  if (v === 'cps' && state.profile === 'business') {
+  if (v === 'cps' && state.profile === 'business' && !state.boot.profiles.business.placeholder) {
     call('bank.overview')
       .then((o) => {
         state.cpUnpaid = Array.isArray(o?.unpaid) ? o.unpaid : [];

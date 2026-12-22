@@ -176,7 +176,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   if (old.sealed || old.failed.length) log.event('engine.files_sealed', { sealed: old.sealed, failed: old.failed.length, ...(old.failed[0] ? { error: old.failed[0].code } : {}) });
   const auth = authPort ? wrapPort(authPort, 'electron') : null;
   const issueLock = auth ? portIssueLock(auth) : null;
-  const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: catalog.allowEntries() } } : {});
+  const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: catalog.allowEntries() }, ...(msg.devGateway ? { testOrigins: { gateway: msg.devGateway } } : {}) } : {});
   if (egress.envTampered.length) log.event('egress.env_tampered', { keys: egress.envTampered.join(',') });
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
   resetRetiredAuth(data.profiles, log);

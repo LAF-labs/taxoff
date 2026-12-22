@@ -12,6 +12,11 @@ import { fixtureCertId, loadCertFixtures } from './cert-fixture-package.ts';
 import { startHarness, type Harness } from './harness.ts';
 
 const VIEWER_WAIT_MS = 15_000;
+/** 재생에는 사람이 없다. 손을 기다리는 실행은 녹화 길을 벗어난 것이니 곧 끝낸다. */
+const HANDOFF_CAP_MS = 3_000;
+const GATE_WAIT_MS = 90_000;
+const END_WAIT_MS = 180_000;
+const STOP_WAIT_MS = 30_000;
 
 async function openedViewer(run: Page | null): Promise<Page | undefined> {
   if (!run || run.isClosed()) return undefined;
@@ -96,8 +101,13 @@ export async function startCertRunner(): Promise<CertRunner> {
         verifyTiming: { minElapsedMs: portal.verify.minElapsedMs, lookups: portal.verify.lookups, maxMs: 20_000 },
         judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
       } satisfies IrPackage]));
+      const runId = `cert-runner-${++n}`;
+      let last = '';
       const runs = new RunService({
-        db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir',
+        db, data, handoffCapMs: HANDOFF_CAP_MS,
+        trace: (id, e) => {
+          if (id === runId) last = `${e.stepId} ${e.name}${e.code ? ` ${e.code}` : ''}`;
+        }, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir',
         page: async () => (page && !page.isClosed() ? page : (page = (await connectRunBrowser(h.client)).page)),
         postGate: (m) => gateMsgs.push(m),
         certSource: (id) => {
@@ -107,13 +117,17 @@ export async function startCertRunner(): Promise<CertRunner> {
         ...(o.record ? { record: { dir: o.record, app: null } } : {}),
       });
       runs.on('event', (e: RunEvent) => events.push(e));
-      const runId = `cert-runner-${++n}`;
       runs.startCert({ runId, playbookId: fixtureCertId(o.productId), inputs: o.inputs });
       const ended = () => events.find((e): e is RunEnded => e.runId === runId && e.type === 'end');
       const gate = () => (gateMsgs.find((m) => m.t === 'gate.request' && m.req.runId === runId) as { req: GateRequest } | undefined)?.req;
-      const req = await next(() => gate() ?? (ended() ? null : undefined), 90_000);
+      const stuck = async (what: string): Promise<never> => {
+        runs.stop(runId);
+        const stopped = await next(ended, STOP_WAIT_MS).then(() => '멈춤', () => '멈추지도 않음');
+        throw new Error(`replay.no_end ${what}(${stopped}), 마지막 스텝 ${last || '없음'}`);
+      };
+      const req = await next(() => gate() ?? (ended() ? null : undefined), GATE_WAIT_MS).catch(() => stuck(`${GATE_WAIT_MS / 1000}초 안에 승인 카드도 끝도 없음`));
       if (req) runs.answer({ v: 2, runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'x' });
-      return next(ended, 180_000);
+      return next(ended, END_WAIT_MS).catch(() => stuck(`승인 뒤 ${END_WAIT_MS / 1000}초 안에 끝나지 않음`));
     },
     close: async () => {
       await page?.context().browser()?.close().catch(() => {});

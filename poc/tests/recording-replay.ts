@@ -58,9 +58,10 @@ export async function checkRecordings(o: { recordings: string; packagesDir: stri
         runner.profile({ bizNo: RECORD_PLACEHOLDER.bizNo, name: RECORD_PLACEHOLDER.name, repName: RECORD_PLACEHOLDER.repName });
         const replay = await startReplay(rec, { from: start.t });
         try {
-          const got = await runner.run({ origin: replay.origin, productId: flow, inputs: rec.head.inputs as Record<string, unknown>, replay: true, packagesDir: o.packagesDir });
+          const got = await runner.run({ origin: replay.origin, productId: flow, inputs: rec.head.inputs as Record<string, unknown>, replay: true, packagesDir: o.packagesDir }).catch((e: Error) => e);
           problems.push(...replay.violations, ...replay.unreached().map((u) => `안 누름 ${u}`), ...replay.unopened().map((u) => `안 연 창 ${u}`));
-          if (got.status !== end.status || (got.code ?? null) !== end.code) problems.push(`끝이 다름: ${got.status} ${got.code ?? ''} (녹화 ${end.status} ${end.code ?? ''})`);
+          if (got instanceof Error) problems.push(got.message);
+          else if (got.status !== end.status || (got.code ?? null) !== end.code) problems.push(`끝이 다름: ${got.status} ${got.code ?? ''}${got.stoppedAt ? ` ${got.stoppedAt.stepId}` : ''} (녹화 ${end.status} ${end.code ?? ''})`);
         } finally {
           await replay.close();
         }
