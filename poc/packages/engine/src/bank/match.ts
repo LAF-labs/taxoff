@@ -185,7 +185,19 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
 }
 
 function sumRuns(list: MatchReceivable[], amount: number): MatchReceivable[][] {
-  if (list.length < 2 || list.length > SUM_MAX_RECEIVABLES) return [];
+  if (list.length < 2) return [];
+  if (list.length > SUM_MAX_RECEIVABLES) return lumpOf(list, amount);
+  return runsOf(list, amount);
+}
+
+function lumpOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
+  const months = [...new Set(list.map((r) => r.writtenOn.slice(0, 7)))].map((m) => list.filter((r) => r.writtenOn.startsWith(m))).filter((m) => m.length > 1 && m.reduce((n, r) => n + r.remaining, 0) === amount);
+  if (months.length) return months.length === 1 ? months : [];
+  const runs = runsOf(list, amount);
+  return runs.length === 1 ? runs : [];
+}
+
+function runsOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
   const out: MatchReceivable[][] = [];
   for (let i = 0; i < list.length; i++) {
     let s = 0;
@@ -243,14 +255,15 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
       else out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: '금액이 같은 건이 여러 개예요. 작성일이 이른 건부터 보여 드려요' });
     }
     if (st < 1) continue;
+    const runs = sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt);
     if (!exact.length)
       for (const r of list) {
         const gap = r.remaining - amt;
         if (gap > 0 && gap <= tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
         else if (gap > tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
-        else if (gap < 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
+        else if (gap < 0 && !runs.length) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
       }
-    for (const run of sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt))
+    for (const run of runs)
       out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
   }
   const byId = new Map(open.map((r) => [r.id, r]));

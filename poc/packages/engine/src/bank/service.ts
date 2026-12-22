@@ -48,6 +48,7 @@ const CONFIRMED_PAYROLL = `SELECT m.profile_id AS pid, m.month, m.revision FROM 
 export const STALE_DAYS = 7;
 const BANK_FILE_MAX = 15 * 1024 * 1024;
 const ROWS_MAX = 20_000;
+const ACCEPT_MAX = 500;
 const METHODS: readonly AllocMethod[] = ['account', 'cash', 'other_account', 'offset', 'other'];
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1499,7 +1500,7 @@ export class BankService {
   private accept(p: Params) {
     const pid = this.profile(p.profileId);
     const txn = this.ownTxn(pid, p.txnId);
-    if (!Array.isArray(p.receivableIds) || !p.receivableIds.length || p.receivableIds.length > 10) return fail('bad_request');
+    if (!Array.isArray(p.receivableIds) || !p.receivableIds.length || p.receivableIds.length > ACCEPT_MAX) return fail('bad_request');
     const recvs = p.receivableIds.map((id) => this.ownReceivable(pid, id));
     const seqs = this.allocate(pid, txn, recvs, null, 'candidate', 'confirmed');
     if (p.closeFee === true && recvs.length === 1) {
@@ -1514,7 +1515,7 @@ export class BankService {
     const pid = this.profile(p.profileId);
     if (!Array.isArray(p.items) || !p.items.length || p.items.length > 60) return fail('bad_request');
     const items = (p.items as Array<Record<string, unknown>>).map((x) => {
-      const ids = Array.isArray(x?.receivableIds) && x.receivableIds.length && x.receivableIds.length <= 10 ? (x.receivableIds as unknown[]) : fail('bad_request');
+      const ids = Array.isArray(x?.receivableIds) && x.receivableIds.length && x.receivableIds.length <= ACCEPT_MAX ? (x.receivableIds as unknown[]) : fail('bad_request');
       return { txn: this.ownTxn(pid, x.txnId), recvs: ids.map((id) => this.ownReceivable(pid, id)), closeFee: x.closeFee === true };
     });
     const seqs: number[] = [];
