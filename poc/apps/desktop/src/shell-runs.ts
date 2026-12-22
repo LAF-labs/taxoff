@@ -99,6 +99,8 @@ const SCREEN_UNKNOWN_REDO = '홈택스 화면을 알아보지 못했어요. [다
 
 const BAD_PACKAGE = '홈택스 작업 정보가 올바르지 않아 시작하지 않았어요. 앱 업데이트 뒤 다시 준비해 주세요. 아무것도 발급하지 않았어요.';
 const ALREADY_ISSUED = 'cert.already_issued_today';
+const EARLIER_UNCONFIRMED = 'cert.earlier_unconfirmed';
+const UNCONFIRMED_NOTE = '발급 요청은 보냈지만 발급목록에서 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.';
 export const NOTE: Record<string, string> = {
   policy_downgrade: '앱이 홈택스 자동 실행을 멈춰서 이 건도 여기서 멈췄어요. 이어서 하려면 새로 승인해야 해요.',
   'run.paused': '이 건을 멈췄어요. 이어서 하려면 새로 승인해야 해요.',
@@ -157,7 +159,8 @@ export const NOTE: Record<string, string> = {
   'commit.precheck_failed': '다른 PC와 겹치는지 다시 확인하지 못해 발급 버튼을 누르지 않았어요. 아무것도 발급하지 않았어요.',
   'verify.not_committed': "직전 시도는 '발급 안 됨'으로 판정되었어요. 홈택스 발급목록을 직접 확인한 뒤 다시 준비해 주세요.",
   'verify.not_committed_repeat': '두 번 눌러도 홈택스에서 발급/신청이 되지 않아 더 반복하지 않고 멈췄어요. 홈택스 목록에 새 건이 없는지 확인한 뒤 다시 준비해 주세요.',
-  'verify.unknown': '발급 요청은 보냈지만 발급목록에서 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.',
+  'verify.unknown': UNCONFIRMED_NOTE,
+  [EARLIER_UNCONFIRMED]: UNCONFIRMED_NOTE,
   in_doubt: '발급 단계에서 멈춰 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 직접 확인해 주세요. 다시 실행하면 중복 발급될 수 있어요.',
   'rehearsal.gate_reached': '예행을 마쳤어요. 승인 직전까지 갔고 발급하지 않았어요.',
   'rehearsal.handoff': '예행은 사람이 할 일이 생기면 기다리지 않고 멈춰요. 발급하지 않았어요.',
@@ -1608,7 +1611,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     } else {
       this.to(r, 'attention');
       r.stoppedNote = note(code, r);
-      const settled = code === ALREADY_ISSUED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
+      const settled = code === ALREADY_ISSUED || code === EARLIER_UNCONFIRMED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
       if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
       r.redo = !r.inDoubt && !past && !settled;
