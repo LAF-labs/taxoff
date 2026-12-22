@@ -73,6 +73,46 @@ describe('DocumentService.importRunArtifact(실행 산출물)', () => {
   });
 });
 
+describe('부탁한 것과 다른 증명서(ADR-104)', () => {
+  it('종이에 적힌 연도로 이름 붙여 문서함에 두고, 그 실행이나 그 종류의 서류로 세지 않는다', async () => {
+    const dir = await tmp('sax-other-');
+    const staging = path.join(dir, 'staging');
+    await fs.mkdir(staging);
+    const { db, data } = openData(dir, new Uint8Array(randomBytes(32)));
+    try {
+      business(data);
+      const texts: Array<string | null> = ['사업연도 2023', null];
+      const port = new VaultPdfPort({
+        vault: { rpc: async () => ({}) as never, on: () => () => {} }, targetId: () => 't1', staging,
+        documents: { import: async () => assert.fail('사용자 가져오기를 부르지 않는다') },
+        text: async () => texts.shift()!,
+        other: (b, o) => data.documents.importOtherCert(b, o),
+      });
+      const stage = async (tail: string) => {
+        const fileId = fid();
+        await fs.writeFile(path.join(staging, `${fileId}.pdf`), Buffer.concat([PDF, Buffer.from(tail)]));
+        return fileId;
+      };
+      const read = await stage('1');
+      assert.equal(await port.text(read), '사업연도 2023');
+      assert.deepEqual(await fs.readdir(staging), [`${read}.pdf`], '읽기만으로 지우지 않는다');
+      assert.equal(await port.keep(read, { docType: 'financial_statements_cert' }), true);
+      const unread = await stage('2');
+      assert.equal(await port.text(unread), null);
+      assert.equal(await port.keep(unread, { docType: 'financial_statements_cert' }), true);
+      assert.deepEqual(await fs.readdir(staging), []);
+      const docs = data.documents.list();
+      assert.deepEqual(docs.map((d) => [d.displayName, d.docType, d.source, d.needsUser]), Array(2).fill(['표준재무제표증명', 'other', 'import', false]));
+      assert.deepEqual(db.prepare('SELECT run_id FROM documents').all().map((r) => (r as { run_id: string | null }).run_id), [null, null]);
+      assert.equal(await port.keep(fid(), { docType: 'financial_statements_cert' }), false, '받아 둔 파일이 없다');
+      assert.equal(await port.text(fid()), null);
+    } finally {
+      db.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('VaultPdfPort.store(artifact)', () => {
   it('발급한 민원증명 PDF를 보관한다. Windows에서 지원하지 않는 디렉터리 flush는 하지 않는다', async (t) => {
     const dir = await tmp('sax-민원 증명-');

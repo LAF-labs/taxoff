@@ -825,6 +825,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     pushBoard();
     void refresh().catch(() => {});
   });
+  runs.on('docs', () => send({ type: 'docs-reload' }));
   runs.on('gate-closed', (runId: string, reqId: string, reason: string) => {
     phoneGate?.close(runId, reqId, reason === 'expired' ? 'expired' : 'stopped');
     bar.close(reason, reqId);
@@ -2120,6 +2121,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log: (n, d) => log.event(n, d),
   });
   host.setIssueLock((m) => issueLock.handle(m));
+  host.setPdfText(async (b) => (await parsePdfInSandbox(b, { ocrPages: 0 })).text);
   host.on('exit', () => void issueLock.release());
   let pairHost: PairingHost | null = null;
   const pairedThisRun: DesktopPairResult[] = [];

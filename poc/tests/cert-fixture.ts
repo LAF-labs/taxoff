@@ -70,6 +70,8 @@ export interface CertFixture {
   listsAfterApply: () => number;
   /** 원본 PDF 요청(ClipAndMarkAny.jsp ClipID=R08) 기록. */
   originals: Array<{ receiptNo: string; uid: string; endNum: number }>;
+  /** [출력] → 「예」로 뷰어를 연 접수번호(연 차례대로). */
+  prints: string[];
   posts: () => number;
   knobs: CertKnobs;
   close(): Promise<void>;
@@ -236,9 +238,21 @@ export function certOriginalPdf(no: string, pages: number): Buffer {
   return Buffer.from(`%PDF-1.4\n% MarkAny Secure document (2D Barcode)\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count ${pages}>>endobj\n% 발급번호 ${no}\ntrailer<</Root 1 0 R>>\n%%EOF\n`, 'utf8');
 }
 
+const optionAt = (options: readonly string[], v: string | undefined) => (v ? (options[Number(v) - 1] ?? v) : '');
+/** 원본 서류에 찍히는 글(공식 서식의 칸 이름). 값은 신청 양식 그대로이고 번호는 지어낸 것이다. */
+export function certPaperText(r: CertRecord, supplier: { bizNo: string; name: string }): string {
+  const shown = r.values.rrn === '0' || r.values.rrn === 'Y';
+  const day = (y: string, half: string, end: boolean) => (half === '1기' ? (end ? `${y}년 06월 30일` : `${y}년 01월 01일`) : end ? `${y}년 12월 31일` : `${y}년 07월 01일`);
+  const v = r.values;
+  const body = r.doc === 'H-09' && v.fiscalYear ? `사업연도 ${v.fiscalYear}년 01월 01일 ~ ${v.fiscalYear}년 12월 31일`
+    : r.doc === 'H-08' && v.startYear ? `과세기간 ${day(optionAt(YEARS, v.startYear), optionAt(['1기', '2기'], v.startHalf), false)} 부터 ${day(optionAt(YEARS, v.endYear), optionAt(['1기', '2기'], v.endHalf), true)} 까지` : '';
+  return `${r.docName} 상호 ${supplier.name} 사업자등록번호 ${fmtBiz(supplier.bizNo)} 주민(법인)등록번호 990101-${shown ? '1234567' : '*******'} ${body} 접수번호 ${r.receiptNo} 국세청장`;
+}
+
 export async function startCertFixture(o: { supplier: { bizNo: string; name: string } }): Promise<CertFixture> {
   const records: CertRecord[] = [];
   const originals: CertFixture['originals'] = [];
+  const prints: string[] = [];
   let posts = 0;
   let lists = 0;
   let listsAtApply = 0;
@@ -272,6 +286,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
       if (!rec) return send(404, '');
       if (rec.printed > 0) return send(409, '');
       rec.printed++;
+      prints.push(rec.receiptNo);
       return send(200, '');
     }
     if (req.method === 'POST' && url.pathname === '/serp/clipreport.do') {
@@ -319,6 +334,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     origin: `http://127.0.0.1:${port}`,
     records,
     originals,
+    prints,
     posts: () => posts,
     lists: () => lists,
     listsAfterApply: () => lists - listsAtApply,
