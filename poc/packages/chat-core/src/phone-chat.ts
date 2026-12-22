@@ -766,9 +766,9 @@ export class PhoneChat {
 
   private settled(st: State, s: Session, copy: PhoneCopy | null, now: number, turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> {
     const reply = this.settle(turn);
-    if (!reply) throw new PhoneChatError('chat.turn_limit');
-    const wrong = this.wrongIssue(st, s, copy, now, turn, reply);
+    const wrong = this.wrongIssue(st, s, copy, now, turn, reply ?? { kind: 'did', text: '', show: [], ask: null, filtered: null });
     if (wrong) return wrong;
+    if (!reply) throw new PhoneChatError('chat.turn_limit');
     const asked = this.askLeft(s, copy, turn, reply);
     if (asked !== reply) return asked;
     const made = this.madeFor(st, turn);
@@ -871,6 +871,10 @@ export class PhoneChat {
     const leftOut = (a.amount ?? null) === null && cards.length === 1 && leavesOutAmount(turn.said, s.asked === 'amount', cardAmount(cards[0]!.ref));
     const added = summedItem(turn.user);
     const ownItem = (v: unknown): string | null => (added !== null && v === added ? null : item(v));
+    const saidOne = (): string | null => {
+      const ids = new Set(saidCounterparties(s.red, turn.user, recs).flat());
+      return ids.size === 1 ? [...ids][0]! : null;
+    };
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
       sales_summary: () => ({ tool: 'sales_summary', monthOffset: a.month_offset as number }),
@@ -910,7 +914,12 @@ export class PhoneChat {
         const d = draft(a.draft);
         return d ? { tool: 'draft_discard', draft: d } : out('no_such_draft');
       },
-      open_screen: () => (turn.corrects && a.screen === 'issue' ? this.amendSaid(s, copy, turn) : a.screen === 'issue' && turn.intent.issue && !turn.intent.amount && !SAYS_SCREEN.test(turn.user) ? this.orderSaid(s, copy, turn) : { tool: 'open_screen', screen: a.screen as PhoneScreen }),
+      open_screen: () => {
+        if (a.screen !== 'issue') return { tool: 'open_screen', screen: a.screen as PhoneScreen };
+        if (asksAboutIssued(turn.user)) return { tool: 'invoice_history', counterpartyId: saidOne() };
+        if (turn.corrects) return this.amendSaid(s, copy, turn);
+        return turn.intent.issue && !turn.intent.amount && !SAYS_SCREEN.test(turn.user) ? this.orderSaid(s, copy, turn) : { tool: 'open_screen', screen: 'issue' };
+      },
       cert_draft: () => ({ tool: 'cert_draft', doc: item(a.doc) ?? '', purpose: a.purpose === null ? null : item(a.purpose) }),
       invoice_amend: () => {
         if (asksAboutIssued(turn.user)) return parse.invoice_history();

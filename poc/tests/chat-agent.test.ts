@@ -2187,6 +2187,8 @@ describe('PR #296 r3 판정 반영', () => {
         ['A상사 100만원 계산서 끊어줘', () => reply({ text: '면세사업자는 세금계산서를 발급할 수 없어요.' })],
         ['A상사 에어컨 고쳐준 거 20만원 계산서 발급해줘', draft],
         ['A상사 수정테이프 20만원 계산서 끊어줘', draft],
+        ['A상사 디자인 수정비 30만원 계산서 끊어줘', draft],
+        ['A상사 반품 배송비 3만원 계산서 끊어줘', draft],
         ['A상사 지난달처럼 끊어줘', (b) => fc('invoice_again', { counterparty: toks(nowLine(b), 'NAME')[0] })],
         ['계산서 끊어줘', () => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' })],
         ['A상사 계산서 끊어줘', () => fc('reply', { kind: 'ask', text: '얼마로 할까요?', ask: 'amount', reason: null })],
@@ -2273,6 +2275,10 @@ describe('PR #296 r3 판정 반영', () => {
         script(() => reply({ kind: 'ask', text: '어느 거래처로 할까요?', ask: 'counterparty' }), draft, () => reply({ kind: 'did', text: '띄웠어요.' }));
         await say(a, pc, '수정세금계산서 끊어줘');
         assert.deepEqual((await say(a, pc, 'A상사')).calls.map((c) => c.tool), ['invoice_amend']);
+        for (const text of ['이번 달에 끊은 계산서는 없어요.', '돈을 못 받은 계산서는 못 찾았어요.']) {
+          const listed = await said('이번 달 끊은 계산서 보여주고 A상사 100만원 계산서 끊어줘', (b) => [...fc('invoice_history', { counterparty: null }), ...draft(b)], () => reply({ text }));
+          assert.equal(listed.reply.text, `${text} ${NO_SIMPLE}`);
+        }
         const both = await said('이번 달 매출 보여주고 A상사 100만원 계산서 끊어줘', (b) => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...draft(b)], () => reply({ text: '매출이에요.' }));
         assert.equal(both.reply.text, `매출이에요. ${NO_SIMPLE}`);
       });

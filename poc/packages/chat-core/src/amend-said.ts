@@ -279,8 +279,12 @@ const changes = (line: string): boolean => (HAS_AMOUNT.test(line) ? amountRole([
 export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_FIELD.test(line) && (HAS_AMOUNT.test(line) ? amountRole([line], []).role === 'change' : FIX_PLAIN.test(line));
 
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
-const CORRECTS = /수정(?! ?(?:테이프|액|펜))|정정|취소|마이너스|반품(?! ?비)|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
-export const correctsIssued = (line: string): boolean => fixesIssued(line) || CORRECTS.test(line);
+const CORRECTS = /수정(?! ?(?:테이프|액|펜|비|료|작업|건))|정정|취소(?! ?(?:수수료|료|위약금))|마이너스|반품(?! ?(?:비|배송|택배|운송))|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린|단))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
+/** 끊어 달라는 말에서는 고치는 말이 계산서에 붙었을 때만 본다. "디자인 수정한 거", "에어컨 고쳐서"는 새로 끊을 일이다 */
+const FIXES = String.raw`(?:수정|정정|취소|해제|환불|반품|고[쳐치]|바[꿔꾸])(?! ?(?:비|료|작업|건|수수료|위약금|배송|택배|운송|준|드린|단))`;
+const CORRECTS_ORDER = new RegExp(String.raw`마이너스|(?:수정|정정|취소|반품|환불|해제) ?(?:전자 ?)?(?:세금 ?)?(?:계산서|발급|발행)|(?:수정|취소)(?:한|된|할) ?(?:세금 ?)?계산서|(?:계산서|금액|공급가액?|세액|작성일|날짜|발급|발행|끊은 ?[거걸것건]|끊었던 ?[거걸것건]|\[AMT_\d+\]원?(?:으로|로| ?(?:빼|더하|더해|깎아|줄여|올려|내려)[고서]?))(?:을|를|은|는|이|가)? ?(?:다 ?|좀 ?)?${FIXES}|(?:취소|정정)(?:하고|해 ?주고|한 ?다음|한 ?뒤)|잘못 ?(?:끊|발급|발행|적|썼|쓴|나|냈|보|된|됐)|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)`, 'u');
+const correctsIn = (line: string, order: boolean): boolean => (order ? CORRECTS_ORDER : CORRECTS).test(line);
+export const correctsIssued = (line: string): boolean => fixesIssued(line) || correctsIn(line, asksOrder(line));
 /** 앞의 금액을 가리키는 말. 알림함의 발급 제안도 지난달 금액이다 */
 const PAST_MONEY = /같은|똑같|동일|지난|저번|전번|전달|전에|이전|작년|그때|아까|그대로|처럼|만큼|하던|최근|마지막|평소|매달|매번|항상|원래|합계|미수|못 ?받은|남은|알림함|제안|그 ?(?:금액|걸|거|돈)/u;
 
@@ -304,7 +308,7 @@ export const asksAboutIssued = (line: string): boolean =>
   && (LOOKS_UP_END.test(line) || /언제|몇 ?[건장번]/u.test(line) || /(?:[어나지죠니냐까]|[어나지]요|는지)\s*\?/u.test(line) || /[했됐었았](?:나|니|냐)요?[\s.]*$/u.test(line));
 
 /** 이미 끊은 계산서를 두고 한 말인가. "두 번 끊어줘", "다시 끊어줘"는 새로 끊어 달라는 말일 수 있어 아니다. */
-export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && !asksAboutIssued(line) && (fixesIssued(line) || CORRECTS.test(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, '')));
+export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && !asksAboutIssued(line) && (fixesIssued(line) || correctsIn(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, ''), asksOrder(line)));
 
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
