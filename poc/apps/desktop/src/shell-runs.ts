@@ -8,7 +8,8 @@ import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/c
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
-import type { ResumeItem } from './run-resume.ts';
+import type { IssueCheckState } from './issue-check.ts';
+import type { ResumeItem, UnsureRun } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
@@ -401,10 +402,10 @@ export function maintenanceUntil(v: unknown, now: number): number | null {
 const kstHm = (at: number) => new Date(at + KST_MS).toISOString().slice(11, 16);
 
 /** 발급 시각은 하나다: 홈택스 완료 창에서 승인번호를 본 때('issued' 알림)가 있으면 그 시각, 없으면 지금. 실행 끝(run.end)이 늦게 와도 덮지 않는다(인수 시험 11-28 #9). */
-const doneAtOf = (r: RunView): string => r.result?.doneAt ?? hm();
+const doneAtOf = (r: RunView): string => r.result?.doneAt ?? hm(r.endedAt === undefined ? undefined : new Date(r.endedAt));
 const issuedDoc = (r: RunView): Doc => r.cert
   ? { id: `d-${r.id}`, name: r.cert.name, kind: '증명서', docName: r.cert.name, profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true, purpose: r.cert.inputs.purpose, code: r.cert.code, portal: PORTAL_NAME[r.cert.portal] }
-  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
+  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: kstToday(r.endedAt ?? Date.now()), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
 
 const BATCH_APPROVAL_MAX_MS = 30 * 60_000;
 const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|tax_kind\.|busy$)/;
@@ -1090,6 +1091,32 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return made.find(({ d, it }) => !it.draft && (!d.batch || d.batch.index === 0))?.d ?? null;
   }
 
+  restoreUnsure(list: UnsureRun[]): void {
+    for (const a of list) {
+      const cp = this.src.counterparties().find((c) => c.id === a.item?.counterpartyId) ?? { id: a.item?.counterpartyId ?? '', name: a.name, bizNo: '', rep: '', email: '', phone: '', item: '', remark: '', status: '', checkedOn: '', lastIssuedOn: null, addedSeq: 0 };
+      const r = a.item?.amend ? this.amendAgain(a.item.amend) : a.item ? this.createDraft(cp, a.item.amount, a.item.vat, a.item.item, a.item) : this.createDraft(cp, a.total, 'included');
+      this.runs.delete(r.id);
+      Object.assign(r, { id: a.from, status: 'attention', inDoubt: true, handUnchecked: a.handed, stoppedNote: note('in_doubt', r), endedAt: a.at ?? this.clock(), madeAt: a.item?.madeAt ?? r.madeAt, dupToday: false });
+      if (a.item?.email !== undefined) r.email = { value: a.item.email };
+      if (a.item?.remark !== undefined) r.remark = a.item.remark;
+      if (a.writeDate) r.writeDate = a.writeDate;
+      if (a.check) r.check = a.check;
+      const last = PHASES.indexOf('verify');
+      r.steps = r.steps.map((s, i) => ({ ...s, state: i < last ? 'done' : i === last ? 'attention' : s.state }));
+      this.runs.set(r.id, r);
+      if (a.state === 'unsure') this.emit('update', r);
+      else this.settled(r, a.state === 'committed' ? { runId: r.id, type: 'settled', state: a.state, approvalNo: a.approvalNo! } : { runId: r.id, type: 'settled', state: a.state });
+    }
+    if (list.length) this.src.log?.('main.unsure_restored', { count: String(list.length), unsure: String(list.filter((a) => a.state === 'unsure').length) });
+  }
+
+  setCheck(id: string, check: IssueCheckState): void {
+    const r = this.runs.get(id);
+    if (!r) return;
+    r.check = check;
+    this.emit('update', r);
+  }
+
   private wokeAt = Number.NEGATIVE_INFINITY;
   woke(): void {
     this.wokeAt = this.clock();
@@ -1666,6 +1693,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const settled = code === ALREADY_ISSUED || code === EARLIER_UNCONFIRMED || (r.cert?.portal === 'gov24' && !!code && !!GOV24_NOTE[code]);
       if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
+      r.check = undefined;
       r.redo = !r.inDoubt && !past && !settled;
       if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
       else if (e.status === 'handoff' && !past) {
@@ -1689,6 +1717,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   private settled(r: RunView, e: Extract<EngineEvent, { type: 'settled' }>): void {
     if (!r.inDoubt || r.status !== 'attention' || this.liveInDoubt.has(r.id)) return;
     r.inDoubt = false;
+    r.check = undefined;
     r.attest = null;
     if (e.state === 'not_committed') {
       this.to(r, 'stopped');

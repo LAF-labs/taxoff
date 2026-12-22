@@ -1445,16 +1445,17 @@ export class RunService extends EventEmitter {
     };
   }
 
-  async reverify(): Promise<ReverifyResult & { older: SyncStep[] }> {
+  async reverify(again = false): Promise<ReverifyResult & { older: SyncStep[]; open: SyncStep[] }> {
     const ports = this.salePorts();
     const today = kstDay(ports.now);
     const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
-    const older = inDoubtPlan(saleListNeeds(ports), today);
-    const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && r.reverifyDay !== today);
-    return { ...(due ? await this.reverifyToday() : { ok: true as const, checked: 0, committed: 0, unknown: 0, skipped: 0 }), older };
+    const needs = saleListNeeds(ports);
+    const older = inDoubtPlan(needs.filter((n) => n.issuedOn < today), today);
+    const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && (again || r.reverifyDay !== today));
+    return { ...(due ? await this.reverifyToday(again) : { ok: true as const, checked: 0, committed: 0, unknown: 0, skipped: 0 }), older, open: inDoubtPlan(needs, today) };
   }
 
-  private async reverifyToday(): Promise<ReverifyResult> {
+  private async reverifyToday(again: boolean): Promise<ReverifyResult> {
     const none = { checked: 0, committed: 0, unknown: 0, skipped: 0 };
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
@@ -1478,7 +1479,7 @@ export class RunService extends EventEmitter {
       }
       return await reverifyInDoubt({
         page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
-        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, again,
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
         bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),

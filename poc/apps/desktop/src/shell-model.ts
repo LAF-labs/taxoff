@@ -3,6 +3,7 @@ import { BIZNO_OK_STATUS } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
+import type { IssueCheckState } from './issue-check.ts';
 import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, personalLoginText, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -416,6 +417,7 @@ export interface RunViewBase {
   interp?: 'model' | 'offline';
   sent?: SentTo[];
   inDoubt?: boolean;
+  check?: IssueCheckState;
   verifyAttempt?: number;
   /** 지금 단계(steps의 now)가 시작된 시각(ms) */
   stepAt?: number;

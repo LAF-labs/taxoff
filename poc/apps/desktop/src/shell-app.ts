@@ -62,6 +62,7 @@ import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode,
 import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
+import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
@@ -956,6 +957,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let reportSync: ReportSync | null = null;
   let screenOpenedEarly = false;
   const unlockWaiters: Array<() => void> = [];
+  let issueCheck: IssueCheck | null = null;
+  let wasLocked = false;
   const lockHost = new LockHost({
     control: (m, p) => host.control(m, p ?? {}),
     cloud: unlockCloud,
@@ -963,6 +966,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       applySurfaces();
       send({ type: 'lock', lock: view });
       if (!view.locked) for (const go of unlockWaiters.splice(0)) go();
+      if (wasLocked && !view.locked) issueCheck?.back();
+      wasLocked = view.locked;
     },
     pinWindow: (w) => openPinWindow(w),
     pinSet: () => send({ type: 'account', account: account.view() }),
@@ -1412,8 +1417,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
     void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
-    for (const a of unsure) send({ type: 'say', text: `앞에서 승인한 ${a.name} ${wonText(a.total)} 건은 앱이 꺼져 발급됐는지 확인하지 못했어요. 홈택스 발급목록을 확인해 주세요. 다시 발급하지 마세요.` });
-    if (unsure.length) log.event('main.resume_approved_notice', { count: unsure.length });
+    runs.restoreUnsure(unsure);
+    issueCheck?.back();
     if (!items.length) return;
     const first = runs.restore(items);
     pushBoard();
@@ -1506,7 +1511,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const result = await eb.keepSession().catch(() => 'error');
     if (result === 'extended') hometaxHeld = true;
     if (result !== 'none') log.event('main.hometax_keepalive', { why, result });
-    if (result !== 'none') void prewarmForm(why).finally(() => result === 'extended' && olderDay !== kstToday(Date.now()) && reverify(0));
+    if (result !== 'none') void prewarmForm(why).finally(() => result === 'extended' && olderDay !== kstToday(Date.now()) && reverify());
     else void warmLogin(why);
   };
   const WARM_GAP_MS = 30 * 60_000;
@@ -2523,35 +2528,68 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     amendDone.add(r.id);
     void sendPast();
   });
-  const REVERIFY_RETRY_MS = [60_000, 5 * 60_000, 20 * 60_000];
+  type SalePlan = Array<{ kind: string; from: string; to: string }>;
+  interface Reverified {
+    ok?: boolean;
+    code?: string;
+    checked?: number;
+    committed?: number;
+    unknown?: number;
+    skipped?: number;
+    older?: SalePlan;
+    open?: SalePlan;
+  }
   let reverifying: Promise<void> | null = null;
-  let reverifyRetry: ReturnType<typeof setTimeout> | undefined;
   let olderDay = '';
   const OLDER_AGAIN = new Set(['busy', 'yielded', 'not_live', 'setup']);
-  const settleOlder = async (steps: Array<{ kind: string; from: string; to: string }>) => {
+  const settleOlder = async (steps: SalePlan) => {
     const day = kstToday(Date.now());
     if (!reportSync || olderDay === day) return;
     const result = await reportSync.settle(steps);
     if (!OLDER_AGAIN.has(result)) olderDay = day;
   };
-  const reverify = (tries: number) => {
-    if (reverifying || runs.anyActive()) return;
-    clearTimeout(reverifyRetry);
-    let older: Array<{ kind: string; from: string; to: string }> | null = null;
-    reverifying = (async () => {
-      const r = (await host.rpc('run.reverify', {})) as { ok?: boolean; code?: string; checked?: number; committed?: number; unknown?: number; skipped?: number; older?: Array<{ kind: string; from: string; to: string }> };
-      if (r?.checked || r?.skipped || !r?.ok) log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0, older: r?.older?.length ?? 0, tries });
-      older = Array.isArray(r?.older) ? r.older : null;
-      const wait = r?.ok ? undefined : REVERIFY_RETRY_MS[tries];
-      if (wait !== undefined) reverifyRetry = setTimeout(() => reverify(tries + 1), wait).unref();
-    })()
-      .catch((e: Error) => log.event('main.reverify_failed', { error: e.message.slice(0, 60) }))
-      .finally(() => {
-        reverifying = null;
-        if (older?.length) void settleOlder(older);
-        else if (older) olderDay = kstToday(Date.now());
-      });
+  const readIssued = (again: boolean): Promise<Reverified | null> => {
+    const p = host.rpc('run.reverify', { again }).then(
+      (x) => {
+        const r = x as Reverified;
+        if (r?.checked || r?.skipped || !r?.ok) log.event('main.reverify', { ok: r?.ok === true, code: r?.code ?? '', checked: r?.checked ?? 0, committed: r?.committed ?? 0, unknown: r?.unknown ?? 0, skipped: r?.skipped ?? 0, older: r?.older?.length ?? 0, again });
+        return r;
+      },
+      (e: Error) => {
+        log.event('main.reverify_failed', { error: e.message.slice(0, 60) });
+        return null;
+      },
+    );
+    reverifying = p.then(() => {
+      reverifying = null;
+    });
+    return p;
   };
+  const reverify = () => {
+    if (reverifying || runs.anyActive()) return;
+    void readIssued(false).then((r) => {
+      if (r?.older?.length) void settleOlder(r.older);
+      else if (r?.older) olderDay = kstToday(Date.now());
+    });
+  };
+  const lookIssued = async (human: boolean): Promise<string> => {
+    const r = await readIssued(true);
+    if (r?.ok && !r.skipped && !r.older?.length) return 'read';
+    if (!r?.open?.length || !reportSync) return r?.ok ? 'read' : 'failed';
+    const result = await reportSync.settle(r.open, human ? 'human' : hometaxYielded ? 'open' : 'cert');
+    log.event('main.issue_check', { result, human });
+    return result === 'yielded' ? 'busy' : result;
+  };
+  const check = new IssueCheck({
+    runs: () => runs.list(),
+    set: (id, check) => runs.setCheck(id, check),
+    busy: () => reportBlocked() || !!warm || !!reportSync?.running || lockHost.locked,
+    look: lookIssued,
+  });
+  issueCheck = check;
+  runs.on('update', (r: RunView) => {
+    if (issueUnsure(r) && !r.check) check.tick();
+  });
   // 장부 변경 알림(ADR-068 결정 5): 쓰기가 여럿 몰려도 0.5초에 한 번만 돈 화면과 거래처 목록을 다시 읽고 폰 사본을 다시 보낸다.
   // 발급이 끝난 것도 장부 변경이다(원장 줄은 다음 계산 때 받을 돈으로 옮겨진다).
   let ledgerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2571,8 +2609,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (e.type === 'end' || e.type === 'settled') ledgerChanged();
     if (e.type === 'settled') void sendPast();
     if (e.type !== 'end') return;
-    clearTimeout(reverifyRetry);
-    setTimeout(() => reverify(0), 3_000);
+    setTimeout(() => {
+      if (!check.tick()) reverify();
+    }, 3_000);
   });
 
   let mirrorRun: string | null = null;
@@ -3041,6 +3080,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const d = runs.redraft(String(p.id));
       pushBoard();
       return d;
+    },
+    'issue.check': async (p) => {
+      needGesture(3_000);
+      const result = await check.again(String(p.id));
+      return result === 'setup' ? { result, setup: setupNeeds() } : { result };
     },
     'draft.update': (p) =>
       runs.updateDraft(String(p.id), {
@@ -3861,6 +3905,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (kind === 'resume') phoneLink?.wake('resume');
       else if (kind === 'unlock-screen') phoneLink?.wake('unlock');
       if (kind === 'unlock-screen') setTimeout(() => void keepHometax('unlock'), 20_000).unref();
+      if (kind === 'unlock-screen' || (kind === 'resume' && !screenLocked)) issueCheck?.back(20_000);
       if (kind === 'resume') {
         runs.woke();
         if (fixture) void keepHometax('resume');

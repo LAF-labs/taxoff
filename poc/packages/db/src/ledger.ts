@@ -308,10 +308,10 @@ export class Ledger {
     })();
   }
 
-  inDoubt(playbookId: string, sinceIso: string, day: string): LedgerRow[] {
+  inDoubt(playbookId: string, sinceIso: string, day: string, again = false): LedgerRow[] {
     return this.db
-      .prepare(`SELECT * FROM irreversible_log WHERE state = 'in_doubt' AND playbook_id = ? AND armed_at >= ? AND (reverify_day IS NULL OR reverify_day <> ?) ORDER BY armed_at DESC, rowid DESC`)
-      .all(playbookId, sinceIso, day)
+      .prepare(`SELECT * FROM irreversible_log WHERE state = 'in_doubt' AND playbook_id = ? AND armed_at >= ? AND (? OR reverify_day IS NULL OR reverify_day <> ?) ORDER BY armed_at DESC, rowid DESC`)
+      .all(playbookId, sinceIso, again ? 1 : 0, day)
       .map((r) => toLedger(r as Row));
   }
 

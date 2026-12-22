@@ -198,7 +198,8 @@ export const CHIP = {
 export const chip = (status, label) => h('span', { class: `sx-chip ${CHIP[status][1]}` }, label ?? CHIP[status][0]);
 
 export const verifying = (run) => run.status === 'issuing' && run.steps[6]?.state === 'now';
-const settling = (run) => run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+const unsureEnd = (run) => !!run.inDoubt && run.status === 'attention' && run.endedAt != null && !run.cert && !run.attest;
+export const settling = (run) => unsureEnd(run) && !run.check?.over;
 export const shownStatus = (run) => (verifying(run) || settling(run) ? 'checking' : run.status === 'draft' && run.starting ? 'preparing' : run.status);
 
 export function amount(total, supply, tax, note, split = true) {
@@ -795,6 +796,10 @@ export function taskCard(run, act) {
   } else if (settling(run)) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, '발급됐는지 확인하고 있어요');
+  } else if (unsureEnd(run)) {
+    card.dataset.inDoubt = '1';
+    fold(card, run, act, null);
+    card.append(todoLine('발급됐는지 확인하지 못했어요.'), h('div', { class: 'sx-actions' }, btn('다시 확인', () => act.checkIssued(run.id), 'sx-btn-primary', { 'data-act': 'check-again' })));
   } else if (st === 'attention' && run.inDoubt) {
     card.dataset.inDoubt = '1';
     fold(card, run, act, stepLine(now, false));

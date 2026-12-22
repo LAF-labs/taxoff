@@ -46,6 +46,7 @@ interface ReverifyInput {
   profileId: string;
   log: EventLog;
   now: number;
+  again: boolean;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
   bizNoOf(runId: string, inp: RunInputsSummary): string | null;
   bizNoHmac(bizNo: string): string;
@@ -113,7 +114,7 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
   const skipped = Object.fromEntries(SKIPS.map((k) => [k, 0])) as Record<Skip, number>;
   const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string>; ir: IrPackage }> = [];
   for (const ir of i.irs) {
-    for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today)) {
+    for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today, i.again)) {
       const why = skipOf(i, ir, row, since);
       const want = why ? null : wantOf(i, ir, row);
       if (why || !want) skipped[why ?? 'inputs']++;
@@ -225,8 +226,7 @@ function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
 }
 
 export function saleListNeeds(i: SaleListPorts): Array<{ writtenOn: string; issuedOn: string }> {
-  const today = kstDay(i.now);
-  return saleListCandidates(i).filter((c) => c.issuedOn < today).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));
+  return saleListCandidates(i).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));
 }
 
 export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: number; committed: number; notCommitted: number } {
