@@ -228,6 +228,8 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     };
     for (const payer of ['한빛상사물류', '한빛상사건설', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
     for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '한빛상사 12월', '한빛상사 물품대금', '한빛상사공사대금', '한빛상사 부가세', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
+    assert.deepEqual(go('한빛상', { listedAs: ['B'] }), [0, 0, 1], '다른 거래처의 상호 그대로면 잘린 이름으로 닫지 않는다');
+    assert.deepEqual(go('한빛상사', {}, undefined, [{ ...r, writtenOn: '2026-12-01', dueOn: '2026-12-31' }]), [0, 0, 1], '3주 뒤에 쓴 계산서는 후보로만 낸다');
     assert.deepEqual(go('나래기획', { listedAs: ['B'] }), [0, 0, 0]);
     assert.deepEqual(go('나래기획', { leansTo: ['B'] }), [0, 0, 1]);
     assert.deepEqual(go('김민수', {}, [cp('A', { name: '한빛상사', rep: '김민수' }), cp('B', { name: '두빛상사', rep: '김민수' })], [r, { ...r, id: 'r2', cpKey: 'B' }]), [0, 0, 2]);
