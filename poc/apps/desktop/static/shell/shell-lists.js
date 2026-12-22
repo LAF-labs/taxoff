@@ -14,9 +14,9 @@ export function cpMatches(c, q) {
   return c.name.toLowerCase().includes(t) || c.rep.toLowerCase().includes(t) || (d.length >= 3 && (digits(c.bizNo).includes(d) || digits(c.phone).includes(d)));
 }
 
-const CP_STATE = { '01': ['계속사업자', ''], '02': ['휴업', 'is-attention'], '03': ['폐업', 'is-attention'] };
+const CP_STATE = { '01': ['계속사업자', ''], '02': ['휴업', 'is-attention'], '03': ['폐업', 'is-attention'], unregistered: ['없는 번호', 'is-attention'] };
 export function cpState(status) {
-  const m = /(0[123])$/.exec(status ?? '');
+  const m = /(0[123]|unregistered)$/.exec(status ?? '');
   return m ? CP_STATE[m[1]] : ['확인 전', ''];
 }
 
