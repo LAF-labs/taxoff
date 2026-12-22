@@ -105,6 +105,19 @@ class World {
     this.elsewhere++;
   }
 
+  async tabDies(): Promise<Run> {
+    await this.app.cmd('killTab');
+    await until('죽은 탭 알아챔', async () => !['running', 'waiting'].includes((await this.last())!.status), 30_000);
+    return (await this.last())!;
+  }
+
+  /** 발급됐는지 모르는 동안에는 같은 건을 다시 시작할 길이 없다: 카드에 단추가 없고, 같은 말을 해도 새 카드가 뜨지 않는다. */
+  async closedToNew(id: string): Promise<void> {
+    const again = ['restart', 'redraft', 'redo', 'prepare'].map((a) => `[data-run="${id}"] [data-act=${a}]`).join();
+    if (await this.app.cmd('js', { code: `!!document.querySelector(${JSON.stringify(again)})` })) throw new Error('발급됐는지 모르는 카드에 다시 시작하는 단추가 있음');
+    if (await this.app.cmd('say', { text: ASK, owner: true })) throw new Error('발급됐는지 모르는데 같은 말에 새 카드가 뜸');
+  }
+
   marked = () => until('"이미 발급됨" 표시', async () => (await this.app.cmd<string | null>('barText'))?.includes('이미 발급됨'), 60_000);
 
   async safe(): Promise<void> {
@@ -202,6 +215,41 @@ const CASES: Record<string, { at?: string; run(w: World): Promise<void> }> = {
       await w.settle((r, f) => atRest(r, f) || r?.check?.over === true);
     },
   }])),
+  ...Object.fromEntries((['login', 'bar'] as const).map((point) => [`tab-${point}`, {
+    run: async (w: World) => {
+      await w.begin();
+      await KILLS[point]!(w);
+      const r = await w.tabDies();
+      await w.safe();
+      await w.app.cmd('press', { sel: `[data-run="${r.id}"] [data-act=restart]` });
+      await w.toBar();
+      await w.approve();
+      await w.settle((r) => r?.status === 'done', 180_000);
+    },
+  }])),
+  'tab-accepted': {
+    run: async (w) => {
+      await accepted(w);
+      const r = await w.tabDies();
+      await w.closedToNew(r.id);
+      await w.fake.ctl('/unhold');
+      await w.settle((x) => x?.status === 'done');
+    },
+  },
+  'tab-down': {
+    run: async (w) => {
+      await accepted(w);
+      const r = await w.tabDies();
+      await w.fake.ctl('/hometax?up=0');
+      await w.fake.ctl('/unhold');
+      await w.closedToNew(r.id);
+      await w.settle((x) => x?.check?.over === true);
+      await w.closedToNew(r.id);
+      await w.fake.ctl('/hometax?up=1');
+      await w.app.cmd('press', { sel: `[data-run="${r.id}"] [data-act=check-again]` });
+      await w.settle((x) => x?.status === 'done');
+    },
+  },
   'by-hand': {
     run: async (w) => {
       await w.begin();

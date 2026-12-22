@@ -7,6 +7,7 @@ WORKDIR /app
 # node:26 이미지에는 corepack이 없다. packageManager와 같은 pnpm을 설치 스크립트 없이 깐다
 RUN npm install -g --ignore-scripts pnpm@12.11.2
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY patches patches
 COPY services/shared services/shared
 COPY services/registry services/registry
 # 관문은 엔진 코어(스키마·.sxp·보수성 판정)를 그대로 쓴다. 엔진의 tsc 참조 패키지도 함께(미검증: 이 저장소에서 Docker를 빌드하지 않았다)
