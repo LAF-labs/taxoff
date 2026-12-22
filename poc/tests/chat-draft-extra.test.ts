@@ -205,4 +205,17 @@ describe('ShellRuns: 작성일자 카드', () => {
     await fill.prepare(r2.id);
     assert.equal((host2.starts[0] as { issueDate?: string }).issueDate, yesterday);
   });
+  it('자정이 지나면 날을 따로 고르지 않은 카드만 새 오늘로 옮기고, 자정 전에 띄운 카드를 바로 발급해도 새 오늘을 보인다', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T23:50:00+09:00') });
+    const runs = new ShellRuns(new Host() as never, { counterparties: () => [CP], auth: () => '', issueDateFill: () => true });
+    const open = runs.createDraft(CP, 120_000, null, '원두');
+    const picked = runs.createDraft(CP, 130_000, null, '원두', { writeDate: '2026-12-30' });
+    const started = runs.createDraft(CP, 140_000, null, '원두');
+    t.mock.timers.setTime(Date.parse('2027-01-01T00:01:00+09:00'));
+    await runs.prepare(started.id);
+    assert.equal(started.writeDate, '2027-01-01');
+    assert.equal(open.writeDate, '2026-12-31');
+    runs.syncDay();
+    assert.deepEqual([open.writeDate, picked.writeDate], ['2027-01-01', '2026-12-30']);
+  });
 });
