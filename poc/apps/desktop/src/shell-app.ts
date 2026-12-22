@@ -1699,7 +1699,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.agent_phone_approve', { on, phones: pairs.length });
     return undefined;
   };
-  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account }));
+  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account, accountId: p.accountId }));
   const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
   const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
     tabs: () => {

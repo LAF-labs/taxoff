@@ -225,21 +225,30 @@ interface BankHandle {
 
 /**
  * 계좌를 은행 누리집 받기로 잇고 첫 받기를 시작한다(사람이 시작한 받기라 처음 한 번 계좌 비밀번호를 앱 입력 창으로 묻는다).
- * 같은 번호 계좌가 있으면 그것을 잇는다(파일로 먼저 넣은 계좌).
+ * 같은 번호 계좌가 있으면 그것을 잇는다(파일로 먼저 넣은 계좌). accountId를 주면 그 계좌를 번호를 다시 묻지 않고 잇는다([다시 연결]).
+ * 은행이 계좌 비밀번호를 받아 첫 받기가 끝나기 전에는 연결이 덜 끝난 것이다: 이미 이 원천으로 받고 있던 계좌가 아니면 자동 오류(source.needs_user)로 두고,
+ * 첫 받기가 성공하면 BankService가 자동 연결로 바꾼다. 그 전에는 하루 한 번 받기가 은행에 가지 않는다(2026-12-22: 비밀번호를 못 넣은 계좌가 "자동으로 가져와요"로 보였다).
  */
-export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
+export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown; accountId?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
   const code = typeof p.bank === 'string' ? bankWebCode(p.bank) : null;
-  const number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
   if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
-  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
-  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string }>;
+  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string; linkState?: string; linkProvider?: string | null }>;
+  let number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
   let accountId: string | null = null;
-  for (const a of accounts) {
+  if (typeof p.accountId === 'string') {
+    if (!accounts.some((a) => a.id === p.accountId)) return { ok: false, code: 'bad_account' };
+    accountId = p.accountId;
+    const r = (await bank.handle('bank.revealAccount', { profileId, accountId })) as { number?: unknown };
+    number = typeof r.number === 'string' ? r.number.replace(/\D/g, '') : '';
+  }
+  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
+  for (const a of accountId ? [] : accounts) {
     const r = (await bank.handle('bank.revealAccount', { profileId, accountId: a.id })) as { number?: unknown };
     if (typeof r.number === 'string' && r.number.replace(/\D/g, '') === number) accountId = a.id;
   }
+  const had = accounts.find((a) => a.id === accountId);
   accountId ??= ((await bank.handle('bank.addAccount', { profileId, bank: BANK_WEB_BANKS[code]!.name, number })) as { id: string }).id;
-  await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_connected', provider: BANK_WEB_PROVIDER });
+  if (!(had?.linkState === 'auto_connected' && had.linkProvider === BANK_WEB_PROVIDER)) await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_error', provider: BANK_WEB_PROVIDER, error: 'source.needs_user' });
   await bank.handle('bank.refresh', { profileId, accountId });
   return { ok: true, accountId };
 }

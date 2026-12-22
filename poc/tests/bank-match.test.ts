@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 import { parseBankStatement, parseHometaxIssueList, type Cell } from '@sax/docparse';
 import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
-import { BankService, dueDate, rowKeys, runMatch, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
+import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BankHost } from '../apps/desktop/src/bank-host.ts';
 
@@ -967,5 +967,75 @@ describe('은행 누리집 하루 한 번 받기(ADR-095 결정 7·10): 은행�
       assert.deepEqual(await call('bank.autoRefresh', { firstOpen: false, locked: true }), { started: 0 });
     }
     assert.equal(visits.length, visited);
+  });
+});
+
+describe('은행 누리집 연결은 첫 받기가 끝나야 연결된다(2026-12-22 비밀번호를 못 넣은 계좌가 "자동으로 가져와요"로 보였다)', () => {
+  let dir: string;
+  let db: Db;
+  let pid: string;
+  let svc: BankService;
+  const now = new Date('2026-12-22T03:30:00Z');
+  const fake = { fail: 'source.typing_failed' as string | null };
+  const source: TxnSource = {
+    kind: 'auto',
+    provider: BANK_WEB_PROVIDER,
+    needsRun: true,
+    runsWhileLocked: true,
+    async fetch(_account, range) {
+      if (fake.fail) throw new SourceError(fake.fail);
+      return { rows: [], range };
+    },
+  };
+  const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
+  const account = async (id: string) => (await call<Array<{ id: string; linkState: string; linkError: string | null }>>('db.query.bank.accounts')).find((a) => a.id === id)!;
+  const settle = async (id: string): Promise<RefreshJob> => {
+    for (let i = 0; i < 200; i++) {
+      const j = await call<RefreshJob | null>('db.query.bank.refreshStatus', { accountId: id });
+      if (j && (j.state === 'done' || j.state === 'failed')) return j;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error('refresh did not settle');
+  };
+  const linkOf = async (id: string, state: string) => {
+    for (let i = 0; i < 200 && (await account(id)).linkState !== state; i++) await new Promise((r) => setTimeout(r, 5));
+    return account(id);
+  };
+
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-bank-connect-'));
+    db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(61), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'vault'), files: new FileCipher(new Uint8Array(32)), now: () => now, runLease: async () => ({ runId: 'bank-run', release() {} }) });
+    svc.registerSource(source);
+    await call('bank.consent', { version: '09-v1' });
+  });
+  after(() => {
+    svc.dispose();
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('첫 받기가 실패하면 "다시 연결이 필요해요"로 남고 하루 한 번 받기는 은행에 가지 않는다. 같은 계좌로 다시 하면 번호를 다시 묻지 않고 그 계좌를 쓴다', async () => {
+    const r = await bankWebConnect(svc, pid, { bank: '우리은행', account: '1002-000-555666' });
+    assert.ok(r.ok);
+    const id = r.accountId;
+    assert.equal((await settle(id)).code, 'source.typing_failed');
+    const failed = await linkOf(id, 'auto_error');
+    assert.deepEqual([failed.linkState, failed.linkError], ['auto_error', 'source.needs_user']);
+    assert.deepEqual(await call('bank.autoRefresh', { firstOpen: false, locked: false }), { started: 0 });
+    fake.fail = null;
+    assert.deepEqual(await bankWebConnect(svc, pid, { bank: '우리은행', accountId: id }), { ok: true, accountId: id });
+    assert.equal((await settle(id)).state, 'done');
+    assert.equal((await linkOf(id, 'auto_connected')).linkState, 'auto_connected');
+    assert.equal((await call<unknown[]>('db.query.bank.accounts')).length, 1);
+  });
+
+  it('이미 받고 있던 계좌를 다시 이어도 연결된 그대로 둔다. 없는 계좌 id는 받지 않는다', async () => {
+    const [a] = await call<Array<{ id: string }>>('db.query.bank.accounts');
+    assert.deepEqual(await bankWebConnect(svc, pid, { bank: '우리은행', account: '1002000555666' }), { ok: true, accountId: a!.id });
+    assert.equal((await account(a!.id)).linkState, 'auto_connected');
+    await settle(a!.id);
+    assert.deepEqual(await bankWebConnect(svc, pid, { bank: '우리은행', accountId: 'nope' }), { ok: false, code: 'bad_account' });
   });
 });

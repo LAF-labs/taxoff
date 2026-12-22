@@ -324,20 +324,33 @@ export class SecretOps {
     this.selfScan(text);
   }
 
+  /** 칸을 읽지 못한 까닭(CDP 오류 첫 줄). 값은 담기지 않는다 */
+  private async probeOrWhy(t: TargetState, objectId: string): Promise<Probe | string> {
+    try {
+      const r = await this.relay.send<{ result: { value?: Probe }; exceptionDetails?: unknown }>('Runtime.callFunctionOn', { objectId, functionDeclaration: PROBE_FN, returnByValue: true }, t.vaultSession);
+      return r.exceptionDetails || !r.result.value ? 'exception' : r.result.value;
+    } catch (e) {
+      return String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80);
+    }
+  }
+
   private async typeInto(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
-    const p0 = await this.probe(t, objectId);
-    if (p0?.readOnly) return this.typeByKeypad(t, objectId, text);
+    const failed = (step: string, extra: Record<string, unknown> = {}): { ok: false } => {
+      this.log.event('vault.type_failed', { step, ...extra });
+      return { ok: false };
+    };
+    const p0 = await this.probeOrWhy(t, objectId);
+    if (typeof p0 === 'string') return failed('no_field', { why: p0 });
+    if (p0.readOnly) return this.typeByKeypad(t, objectId, text);
+    if (p0.type !== 'password' || !p0.connected) return failed('not_password', { type: p0.type.slice(0, 20), connected: p0.connected });
     const keyEvents = this.policy.typistInput === 'keyEvents';
-    let ok = true;
     try {
       if (!keyEvents) await this.relay.send('Input.setIgnoreInputEvents', { ignore: true }, t.vaultSession);
       await this.relay.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){this.focus();this.value=""}' }, t.vaultSession);
       for (const ch of text) {
-        const p = await this.probe(t, objectId);
-        if (!p || p.type !== 'password' || !p.connected) {
-          ok = false;
-          break;
-        }
+        const p = await this.probeOrWhy(t, objectId);
+        if (typeof p === 'string') return failed('field_lost', { why: p });
+        if (p.type !== 'password' || !p.connected) return failed('field_changed', { type: p.type.slice(0, 20), connected: p.connected });
         if (keyEvents) {
           await this.relay.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch }, t.vaultSession);
           await this.relay.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }, t.vaultSession);
@@ -346,16 +359,14 @@ export class SecretOps {
         }
         if (this.policy.keyDelayMs > 0) await sleep(this.policy.keyDelayMs);
       }
-      if (ok) {
-        const p = await this.probe(t, objectId);
-        ok = !!p && p.len === [...text].length;
-      }
-    } catch {
-      ok = false;
+      const p = await this.probeOrWhy(t, objectId);
+      if (typeof p === 'string') return failed('field_lost', { why: p });
+      return p.len === [...text].length ? { ok: true } : failed('length', { short: p.len < [...text].length });
+    } catch (e) {
+      return failed('error', { why: String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80) });
     } finally {
       if (!keyEvents) await this.relay.send('Input.setIgnoreInputEvents', { ignore: false }, t.vaultSession).catch(() => {});
     }
-    return { ok };
   }
 
   private async keypadKeys(t: TargetState, objectId: string): Promise<KeypadKey[]> {
@@ -413,8 +424,8 @@ export class SecretOps {
   }
 
   private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
-    const failed = (step: string, keys: readonly KeypadKey[] = []): { ok: false } => {
-      this.log.event('vault.keypad_failed', { step, keys: keys.length });
+    const failed = (step: string, keys: readonly KeypadKey[] = [], why?: string): { ok: false } => {
+      this.log.event('vault.keypad_failed', { step, keys: keys.length, ...(why ? { why } : {}) });
       return { ok: false };
     };
     try {
@@ -458,8 +469,8 @@ export class SecretOps {
       const close = findClose(await this.keypadKeys(t, objectId));
       if (close) await this.tap(t, close);
       return p && p.len === [...text].length ? { ok: true } : failed('length');
-    } catch {
-      return failed('error');
+    } catch (e) {
+      return failed('error', [], String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80));
     }
   }
 
