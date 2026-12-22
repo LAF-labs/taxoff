@@ -25,7 +25,7 @@ export function createFeedback({ call, toast, rerender }) {
     s.busy = true;
     s.sendBtn.disabled = true;
     const r = await call('feedback.send', { note, shot: s.shot, logs: s.logs }).catch(() => ({ result: 'failed' }));
-    toast(FEEDBACK_DONE[r.result] ?? FEEDBACK_DONE.failed);
+    toast(FEEDBACK_DONE[r.result] ?? FEEDBACK_DONE.failed, r.result === 'sent' ? 'done' : 'note');
     if (r.result === 'sent') return close();
     s.busy = false;
     s.sendBtn.disabled = false;

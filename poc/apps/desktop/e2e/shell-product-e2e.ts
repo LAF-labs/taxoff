@@ -164,7 +164,7 @@ async function main() {
   check('장부에 없는 거래처면 카드 없이 대화 안 거래처 칸', await until('ask cp', async () => js<boolean>(`(() => { const a = [...document.querySelectorAll('.sx-thread .sx-app')].pop(); return !!a && a.querySelector('[data-cp-ask] [name=name]')?.value === '견본무품목상사'; })()`)) && (await runCount()) === 0);
   await js(`document.querySelector('[data-cp-ask] [name=bizNo]').value = '101-01-11113'`);
   const savedCp = async () => (await js<Array<{ id: string; name: string }>>(`window.sax.call('counterparties.list', {})`)).find((c) => c.name === '견본무품목상사');
-  plan.push(async () => tools({ tool: 'invoice_draft', counterpartyId: (await savedCp())?.id ?? '', amount: { value: 1000 }, vat: null, item: null }));
+  plan.push(async () => tools({ tool: 'invoice_draft', counterpartyId: (await savedCp())?.id ?? '', amount: { value: 1000 }, vat: null, item: null, sameMonthOk: true }));
   plan.push(() => reply({ kind: 'ask', text: '어떤 품목으로 발급할까요?', ask: 'item' }));
   const meCount = await js<number>(`document.querySelectorAll('.sx-me').length`);
   await press('[data-cp-ask] [data-act=cp-ask-save]');
@@ -177,7 +177,7 @@ async function main() {
     signMethod === 'simple_auth' && !!saved?.id && (await until('ask item', async () => js<boolean>(`[...document.querySelectorAll('.sx-thread [data-agent-reply]')].pop()?.textContent.includes('어떤 품목으로 발급할까요') ?? false`))) && !(await js<boolean>(`!!document.querySelector('[data-setup-needed]')`)) && (await runCount()) === 0,
     { signMethod },
   );
-  plan.push(() => tools({ tool: 'invoice_draft', counterpartyId: saved!.id, amount: { value: 1000 }, vat: null, item: '컨설팅 용역' }));
+  plan.push(() => tools({ tool: 'invoice_draft', counterpartyId: saved!.id, amount: { value: 1000 }, vat: null, item: '컨설팅 용역', sameMonthOk: true }));
   plan.push(() => reply({ text: '카드를 만들었어요.' }));
   await sleep(2_100);
   await say('컨설팅 용역');

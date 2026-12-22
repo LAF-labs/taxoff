@@ -9,13 +9,14 @@ import {
   type CertStartParams, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps,
 } from '@sax/engine';
 import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
+import { parseRecording } from '@sax/engine/record';
 import { ColumnCipher, FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { CERT_DOC_NAME, kstStamp, startCertFixture, type CertFixture } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
-import { startHarness, type Harness } from './harness.ts';
+import { startHarness, testPolicy, type Harness } from './harness.ts';
 
 const SUPPLIER = { bizNo: '1234567891', name: '가나다컴퍼니' };
 const ID = (c: CertCode) => fixtureCertId(CERT_PRODUCT_IDS[c]);
@@ -102,7 +103,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
 
   before(async () => {
     fx = await startCertFixture({ supplier: SUPPLIER });
-    h = await startHarness();
+    h = await startHarness({ policy: testPolicy({ humanOnlyPages: [{ host: '127.0.0.1', pathPrefix: '/nlogin' }] }) });
     const loaded = loadCertFixtures(fx.origin);
     const p = fixturePortal(fx.origin);
     const pdf: PdfPort = {
@@ -311,6 +312,17 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       fx.knobs.lookupDown = false;
       assert.equal(end.status, 'in_doubt');
       assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+      const unlisted = svc({
+        certSource: (id) => {
+          const ir = pkgs.get(id)!;
+          const { playbook } = ir.pkg.files;
+          return { ok: true, ir: { ...ir, pkg: { ...ir.pkg, files: { ...ir.pkg.files, playbook: { ...playbook, steps: playbook.steps.filter((x) => x.type !== 'prior') } } } } };
+        },
+      });
+      const refuse = (x: Record<string, string>, code: string) =>
+        assert.throws(() => start(unlisted, 'H-08', x), (e: unknown) => e instanceof RunEnd && e.code === code, `목록을 먼저 읽지 않는 패키지는 원장만으로 막는다: ${code}`);
+      refuse(inputs, 'cert.earlier_unconfirmed');
+      refuse(INPUTS['H-08'], 'cert.already_issued_today');
       const rec = fx.records.at(-1)!;
       const before = now();
       rec.docName = '이름을 바꾼 서류';
@@ -548,6 +560,25 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       throw e;
     } finally {
       fx.knobs.moveResult = false;
+    }
+  });
+
+  it('녹화를 켜도 사람만 만지는 화면이 있는 포털에서 실행 탭을 잃지 않고, 탭이 사라지면 기다리지 않고 끝난다(ADR-078, ADR-099)', async () => {
+    const recDir = path.join(dir, 'recordings');
+    const r = svc({ record: { dir: recDir, app: null } });
+    const runId = start(r, 'H-08', { ...INPUTS['H-08'], submitTo: '관공서' });
+    try {
+      const posts = fx.posts();
+      await gateFor(runId);
+      assert.ok(!h.log.lines.some((l) => JSON.stringify(l).includes('hooked_tab_refused')));
+      await page!.close();
+      const end = await endOf(runId);
+      assert.deepEqual([end.status, end.code, fx.posts()], ['failed', 'browser.closed', posts]);
+      const rec = parseRecording(await fs.readFile(path.join(recDir, `${runId}.jsonl`), 'utf8'));
+      assert.ok(rec.events.some((e) => e.k === 'act' && e.a === 'change' && e.label === '사용용도'));
+    } catch (e) {
+      await diag(r, runId);
+      throw e;
     }
   });
 

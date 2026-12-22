@@ -339,9 +339,11 @@ describe('발급 잠금: 배선(소스 검사)', () => {
   it('화면 문구: 잠금 차례에는 [이어서]만 있다([직접 발급함] 없음), 기다리는 동안의 한 줄이 있다', async () => {
     const { handoffTurn, NOTE } = await import('../apps/desktop/src/shell-runs.ts');
     for (const code of ['issue.locked_elsewhere', 'issue.lock_unavailable', 'issue.lock_lost', 'commit.precheck_failed']) {
-      const t = handoffTurn('gate', code);
-      assert.equal(t.kind, 'login', code);
-      assert.match(t.note, /\[이어서\]/);
+      for (const phase of ['gate', 'sign'] as const) {
+        const t = handoffTurn(phase, code, '간편인증');
+        assert.equal(t.kind, 'login', code);
+        assert.match(t.note, /\[이어서\]/);
+      }
       assert.ok(NOTE[code], code);
     }
     assert.equal(NOTE['issue.locked_elsewhere'], '다른 PC에서 발급 중이에요. 끝나면 이어서 할게요.');

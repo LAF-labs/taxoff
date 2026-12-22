@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -64,6 +64,7 @@ const state = {
   authAsk: null,
   docChecking: false,
   cpQ: '',
+  cpShown: { key: '', n: 0 },
   cpSort: 'recent',
   cpChip: 'all',
   cpSel: null,
@@ -93,9 +94,11 @@ const state = {
 };
 
 let toastTimer;
-function toast(text) {
+/** 잠깐 알리는 글. 마친 일은 kind 'done'으로 체크를, 나머지(실패·안내)는 안내 표를 앞에 둔다 */
+function toast(text, kind = 'note') {
   const t = $('#toast');
-  t.textContent = text;
+  t.className = kind === 'done' ? 'is-done' : '';
+  t.replaceChildren(icon(kind === 'done' ? 'check' : 'info'), h('span', {}, text));
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), 2400);
@@ -314,7 +317,7 @@ const act = {
   importDoc: (o) => importDoc(o),
   copy: async (text) => {
     await call('clipboard.copy', { text });
-    toast('복사했어요');
+    toast('복사했어요', 'done');
   },
   prepare: async (id) => {
     try {
@@ -944,7 +947,7 @@ function chromeGuide() {
     if (!(await call('chrome.check').then((r) => r.ready, () => false))) return;
     window.removeEventListener('focus', check);
     box.remove();
-    toast('Chrome을 찾았어요. 이제 발급을 요청할 수 있어요.');
+    toast('Chrome을 찾았어요. 이제 발급을 요청할 수 있어요.', 'done');
   };
   window.addEventListener('focus', check);
   appendThread(box);
@@ -964,9 +967,9 @@ async function securityGuide() {
   } catch {
     return toast('다시 해 주세요');
   }
-  if (st.state !== 'missing' && st.state !== 'stopped') return toast('보안 프로그램이 준비돼 있어요');
+  if (st.state !== 'missing' && st.state !== 'stopped') return toast('보안 프로그램이 준비돼 있어요', 'done');
   const wrap = h('div', { class: 'sx-app', 'data-security-guide': '' });
-  wrap.append(securityBox(st, securityOps, () => (wrap.remove(), toast('보안 프로그램이 준비됐어요. 이제 발급을 요청할 수 있어요.'))));
+  wrap.append(securityBox(st, securityOps, () => (wrap.remove(), toast('보안 프로그램이 준비됐어요. 이제 발급을 요청할 수 있어요.', 'done'))));
   appendThread(wrap);
 }
 
@@ -1324,7 +1327,7 @@ const bulk = createBulk({
   call,
   importDoc: (o) => importDoc(o),
   errText,
-  toast: (t) => toast(t),
+  toast,
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
   today: kstToday,
   cps: () => state.cps ?? [],
@@ -2057,7 +2060,7 @@ async function renameDoc(id, name, seen) {
     const d = await call('docs.rename', { id, name, seen });
     state.docsRev++;
     state.docs = state.docs.map((x) => (x.id === d.id ? d : x));
-    toast('이름을 바꿨어요');
+    toast('이름을 바꿨어요', 'done');
   } catch (e) {
     toast(docErr(e));
   }
@@ -2118,7 +2121,7 @@ async function checkUnsure(x) {
   const kind = (state.issued ?? []).find((r) => r.runId === x.runId)?.kind;
   const what = `${x.who ?? ''} ${wonText(x.total)} 세금계산서는`;
   if (kind === 'not_issued') toast(`${what} 발급되지 않았어요. 필요하면 다시 발급해 주세요.`);
-  else if (kind === 'issued') toast(`${what} 발급된 것으로 확인했어요.`);
+  else if (kind === 'issued') toast(`${what} 발급된 것으로 확인했어요.`, 'done');
   else if (result === 'done' || result === 'not_due') toast('아직 확인하지 못했어요. 앱이 계속 확인할게요.');
   else if (result === 'setup') void reopenSetup(r.setup[0]);
   else toast(SYNC_ERR[result] ?? SYNC_ERR.failed);
@@ -2139,7 +2142,7 @@ async function deleteDoc(id) {
     return toast(docErr(err));
   }
   if (state.docSel === id) state.docSel = null;
-  toast('지웠어요');
+  toast('지웠어요', 'done');
   await loadDocs();
   renderRail();
 }
@@ -2264,6 +2267,27 @@ const CP_SORTS = [
   ['big', '올해 발급 많은 순'],
 ];
 
+const CP_PAGE = 50;
+const CP_AHEAD = 10;
+
+/** 거래처 줄을 CP_PAGE곳씩 그린다. 끝에서 CP_AHEAD번째 줄이 보이면 다음 줄을 이어 붙인다(다시 그리지 않아 스크롤과 글 칸이 그대로다) */
+function growingRows(box, rowsAt, total, shown) {
+  const watch = new IntersectionObserver((seen) => {
+    if (!seen.some((e) => e.isIntersecting)) return;
+    watch.disconnect();
+    const from = shown.n;
+    shown.n = Math.min(total, from + CP_PAGE);
+    box.append(...rowsAt(from, shown.n));
+    follow();
+  });
+  const follow = () => {
+    if (shown.n < total) watch.observe(box.children[Math.max(0, box.children.length - CP_AHEAD)]);
+  };
+  box.append(...rowsAt(0, shown.n));
+  follow();
+  return box;
+}
+
 function cpsView() {
   const month = thisMonth();
   const q = state.cpQ;
@@ -2281,16 +2305,19 @@ function cpsView() {
   else list.sort((a, b) => (b.lastIssuedOn ?? '').localeCompare(a.lastIssuedOn ?? '') || a.name.localeCompare(b.name, 'ko'));
   const sel = list.find((c) => c.id === state.cpSel) ?? list[0] ?? null;
   const count = (k) => state.cps.filter(CHIP_TEST[k]).length;
-  const rows = [];
-  if (chip !== 'all' || q.trim()) rows.push(listGroup('찾은 거래처', `${list.length}곳`, true));
-  let prev = null;
-  for (const c of list) {
+  const found = chip !== 'all' || !!q.trim();
+  const key = `${chip}|${sort}|${q}`;
+  if (state.cpShown.key !== key) state.cpShown = { key, n: CP_PAGE };
+  const shown = state.cpShown;
+  shown.n = Math.min(list.length, Math.max(shown.n, CP_PAGE, list.indexOf(sel) + 1));
+  const rowsAt = (from, to) => list.slice(from, to).flatMap((c, k) => {
+    const i = from + k;
     const g = sort === 'az' ? firstSound(c.name) : null;
-    if (g && g !== prev) rows.push(listGroup(g, '', !rows.length));
-    prev = g;
+    const head = g && (!i || g !== firstSound(list[i - 1].name)) ? [listGroup(g, '', !i && !found)] : [];
     const [st, stCls] = cpState(c.status);
     const end = sort === 'big' ? bigWon(yearTotal(c)) || '0원' : c.lastIssuedOn ? mdKo(c.lastIssuedOn) : '발급 전';
-    rows.push(
+    return [
+      ...head,
       listRow({
         name: c.name,
         sub: [fmtBiz(c.bizNo), stCls ? [st, 'attention'] : late(c) ? ['기한 지남', 'late'] : null],
@@ -2299,8 +2326,8 @@ function cpsView() {
         onclick: () => ((state.cpSel = c.id), (state.cpInv = null), render()),
         attrs: { role: 'listitem', 'data-cp-row': c.id },
       }),
-    );
-  }
+    ];
+  });
   const add = (name) => openPanel({ kind: 'cp-edit', id: null, name });
   const typed = q.trim();
   const chips = [['all', '전체'], ['month', '이번 달 발급한 곳'], ['late', '기한 지남'], ['closed', '휴폐업', 'is-attention']]
@@ -2327,7 +2354,7 @@ function cpsView() {
                 chipRow(chips, chip, (k) => ((state.cpChip = k), render()), '거래처 거르기'),
                 h('div', { class: 'ls-tools' }, findBox({ value: q, placeholder: '상호, 사업자번호, 대표자, 전화번호', label: '거래처 찾기', field: 'cp-find', onInput: (v) => ((state.cpQ = v), renderFind('cp-find')) }), sortMenu({ name: 'cp-sort', value: sort, options: CP_SORTS, open: state.pop === 'cp-sort', onToggle: () => togglePop('cp-sort'), onPick: (k) => ((state.cpSort = k), togglePop(null)) })),
                 list.length
-                  ? h('div', { class: 'pg-rows', role: 'list' }, ...rows)
+                  ? growingRows(h('div', { class: 'pg-rows', role: 'list' }, found ? listGroup('찾은 거래처', `${list.length}곳`, true) : null), rowsAt, list.length, shown)
                   : typed
                     ? h('div', { class: 'ls-none' }, h('p', {}, icon('search'), `'${typed}' 거래처가 없어요.`), btn(`'${typed}' 추가`, () => add(/^\d[\d-]*$/.test(typed) ? '' : typed), 'sx-btn-primary', { 'data-act': 'cp-add-typed' }))
                     : h('p', { class: 'pg-none' }, '이 조건의 거래처가 없어요.'),
@@ -2380,11 +2407,11 @@ function cpCard(c, due) {
       ['비고', c.remark],
       due?.left ? ['받을 돈', h('button', { type: 'button', class: 'pg-val-btn', title: '받을 돈에서 보기', 'data-act': 'cp-due-open', 'data-cp-due': '', onclick: () => (bankUi.show({ cp: c.id }), go('bank')) }, bigWon(due.left)), { state: due.late ? 'late' : null }] : null,
     ].filter((r) => r && r[1])),
-    h(
-      'div',
-      { class: 'pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
-      listGroup('발급한 세금계산서', '', true),
-      ...(sales.recent.length ? (state.cpInvAll === c.id ? sales.recent : sales.recent.slice(0, CP_INV_FIRST)).flatMap(invRow) : [h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요.')]),
+    cpGroup(
+      '발급한 세금계산서',
+      null,
+      { class: 'cp-group-body pg-lines', role: 'list', 'aria-label': '발급한 세금계산서' },
+      ...(sales.recent.length ? (state.cpInvAll === c.id ? sales.recent : sales.recent.slice(0, CP_INV_FIRST)).flatMap(invRow) : [h('p', { class: 'pg-none' }, '아직 발급한 계산서가 없어요')]),
       state.cpInvAll !== c.id && sales.recent.length > CP_INV_FIRST ? btn(`${sales.recent.length - CP_INV_FIRST}장 더 보기`, () => ((state.cpInvAll = c.id), render()), 'sx-btn-text', { 'data-act': 'cp-issued-more' }) : null,
     ),
     state.profile === 'business' ? bankUi.cpSection(c) : null,
@@ -2465,13 +2492,13 @@ function cpEditPanel(c, add = null) {
           const savedName = String(f.get('name') ?? '').trim();
           if (!c && add?.ask) {
             await go('chat');
-            toast('거래처를 추가했어요');
+            toast('거래처를 추가했어요', 'done');
             sendPrompt(state.cps.find((x) => x.id === r.id)?.name ?? savedName);
             return;
           }
           render();
           openPanel({ kind: 'cp', id: r.id });
-          toast(c ? '저장했어요' : '거래처를 추가했어요');
+          toast(c ? '저장했어요' : '거래처를 추가했어요', 'done');
         } catch (err) {
           const same = errText(err) === 'duplicate_biz_no' ? state.cps.find((x) => x.bizNo === bizDigits(no)) : null;
           const at = inputs[CP_ERR_FIELD[errText(err)]];
@@ -2531,7 +2558,7 @@ function bizCard() {
       render();
       renderTitlebar();
       renderToday();
-      toast(r.changed.length ? '저장했어요' : '바뀐 것이 없어요');
+      toast(r.changed.length ? '저장했어요' : '바뀐 것이 없어요', r.changed.length ? 'done' : 'note');
     },
   });
 }
@@ -2748,7 +2775,7 @@ function certMemorySaveRow() {
     state.certMemoryErr = null;
     try {
       state.certMemory = (await call('certMemory.save', {})).remembered === true;
-      toast('인증서 비밀번호를 이 PC에 저장했어요');
+      toast('인증서 비밀번호를 이 PC에 저장했어요', 'done');
     } catch (err) {
       state.certMemoryErr = errText(err) === 'empty' ? '공동인증서 비밀번호를 넣어 주세요.' : '저장하지 못했어요. 다시 넣어 주세요.';
     }
@@ -2759,7 +2786,7 @@ function certMemorySaveRow() {
 async function forgetCertMemory() {
   try {
     state.certMemory = (await call('certMemory.forget', {})).remembered === true;
-    toast('인증서 비밀번호를 지웠어요');
+    toast('인증서 비밀번호를 지웠어요', 'done');
   } catch {
     toast('다시 해 주세요');
   }
@@ -2769,7 +2796,7 @@ async function forgetCertMemory() {
 async function clearCertName() {
   try {
     state.certName = await call('certName.clear', {});
-    toast('고를 인증서를 지웠어요');
+    toast('고를 인증서를 지웠어요', 'done');
   } catch {
     toast('다시 해 주세요');
   }
@@ -2836,7 +2863,7 @@ async function deletionAct(method) {
   try {
     const r = await call(method, {});
     state.deletion = { deleteAfter: r.deleteAfter ?? null, confirm: false };
-    toast(r.deleteAfter ? '탈퇴를 요청했어요. 7일 안에 취소할 수 있어요.' : '탈퇴를 취소했어요.');
+    toast(r.deleteAfter ? '탈퇴를 요청했어요. 7일 안에 취소할 수 있어요.' : '탈퇴를 취소했어요.', 'done');
   } catch (err) {
     toast(accountErrText(errText(err)));
   }
@@ -3236,8 +3263,8 @@ const laterView = (v) => () => {
   const [title, id, text] = LATER[v];
   return h('section', { class: 'rail-screen', 'data-view': v, 'data-screen': id }, h('div', { class: 'rs-col' }, railHead(title, '준비 중'), h('article', { class: 'sx-card later-card' }, h('p', { class: 'sx-body-sm is-muted' }, text))));
 };
-const bankUi = createBankScreen({ call, toast: (t) => toast(t), rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, connectInChat: () => void bankConnect(), goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
-const reportUi = createReportScreen({ call, toast: (t) => toast(t), rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), connectBank: () => void bankConnect(), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
+const bankUi = createBankScreen({ call, toast, rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, connectInChat: () => void bankConnect(), goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
+const reportUi = createReportScreen({ call, toast, rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), connectBank: () => void bankConnect(), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
 const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
@@ -3549,6 +3576,7 @@ const LAYERS = [
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
   { id: 'pair', open: () => pairModalOpen(), show: showPair, dismiss: () => PAIR_ACT.cancel() },
   { id: 'settings', open: () => (state.view === 'settings' ? (state.setTab === 'devices' || state.setTab === 'account' ? devices.modal() : state.setTab === 'auth' ? authAskModal() : null) : null), show: mountLayer('[data-act=device-confirm-back], [data-act=px-confirm-back], [data-act=auth-ask-back]'), dismiss: () => (state.setTab === 'auth' ? closeAuthAsk() : devices.close()) },
+  { id: 'cp-ask', open: () => (state.view === 'cps' ? bankUi.cpAskModal() : null), show: mountLayer('[data-act=bank-cp-ask-back]'), dismiss: () => bankUi.closeCpAsk() },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
   { id: 'report', open: () => ((state.view === 'report' || state.onb?.step === 'customers') && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
   { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
@@ -3633,9 +3661,9 @@ async function importDoc(input) {
     }
     const msg = r.document?.duplicate ? '이미 보관함에 있는 파일이에요' : d.vault?.needsUser ? '보관함에 넣었어요. 확인할 칸이 있어요' : '보관함에 넣었어요';
     if (state.view === 'docs') {
-      toast(msg);
+      toast(msg, r.document?.duplicate ? 'note' : 'done');
       openPanel({ kind: 'doc', id: d.id });
-    } else toast(`${msg}, 문서함에서 볼 수 있어요`);
+    } else toast(`${msg}, 문서함에서 볼 수 있어요`, r.document?.duplicate ? 'note' : 'done');
   } catch (e) {
     state.docImport = null;
     toast(docErr(e));
@@ -3659,7 +3687,7 @@ async function updateDoc(id, patch, seen) {
     if (state.docDraft?.id === id) state.docDraft = null;
     const editing = state.docEdit === id;
     if (editing) state.docEdit = null;
-    toast(d.vault?.needsUser ? '저장했어요. 남은 칸을 확인해 주세요' : editing ? '저장했어요' : '확인했어요');
+    toast(d.vault?.needsUser ? '저장했어요. 남은 칸을 확인해 주세요' : editing ? '저장했어요' : '확인했어요', 'done');
   } catch (e) {
     const at = DOC_ERR_FIELD[errText(e)];
     if (at && state.docDraft?.id === id) state.docDraft.err = { field: at, text: docErr(e) };
@@ -3815,7 +3843,7 @@ window.sax.onEvent((ev) => {
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     return renderModal();
   }
-  if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요'));
+  if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
   if (ev.type === 'account') {
     setAccount(ev.account);
     if (state.view === 'settings' || loginGate()) render();

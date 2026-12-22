@@ -2,7 +2,8 @@
 // 값(거래처·금액·입금자명)은 main이 엔진 로컬 조회로 준 것을 그대로 그린다. 계산·판정은 하지 않는다(엔진 몫).
 // 모든 고치기는 한 번 누르면 되고, 10초 동안 [되돌리기]가 뜬다(그 뒤에도 건 상세 기록에서 되돌린다, 09 §7.5).
 // 결과·오류는 토스트 대신 이 화면 안 글로 남긴다(대표 2026-11-13). 한 덩어리에 주요 단추는 하나, 줄마다 붙는 단추는 조용한 단추다(v2.0).
-import { atText, bigWon, btn, clockText, dayText, detailHead, emptyState, h, icon, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
+import { atText, bigWon, btn, clockText, cpGroup, dayText, detailHead, emptyState, h, icon, iconBtn, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
+import { actions, modal } from './shell-ui.js';
 import { findBox, findIn } from './shell-lists.js';
 import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
 
@@ -45,7 +46,7 @@ const SOURCE_ERR = {
   'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '은행에서 확인이 필요해요. 다시 연결해 주세요.',
   'source.site_changed': '은행 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.',
-  'source.bank_busy': '은행이 대답하지 않아요. 10분 뒤 다시 할게요.',
+  'source.bank_busy': '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   'source.unavailable': '연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요.',
 };
@@ -214,7 +215,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     if (!u) return;
     try {
       for (const seq of [...u.seqs].reverse()) await call('bank.undo', { seq });
-      toast('되돌렸어요');
+      toast('되돌렸어요', 'done');
     } catch (e) {
       fail(e);
     }
@@ -827,7 +828,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       action: [
         btn('기억하기', async () => {
           s.offer = null;
-          if (await act('bank.addAlias', { counterpartyId: o.counterpartyId, name: o.name, learned: true })) toast('기억했어요');
+          if (await act('bank.addAlias', { counterpartyId: o.counterpartyId, name: o.name, learned: true })) toast('기억했어요', 'done');
         }, 'sx-btn-primary', { 'data-act': 'bank-alias-remember' }),
         btn('이번만', close, 'sx-btn-quiet', { 'data-act': 'bank-alias-once' }),
       ],
@@ -1357,12 +1358,34 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
 
   const cpCache = new Map();
   const cpFresh = new Set();
+  let cpAdd = null;
+  let cpAsk = null;
+  const closeCpAsk = () => ((cpAsk = null), pop.toggle(null));
+  /** 거래처 계좌·입금자 이름을 지우기 전에 한 번 묻는다 */
+  function cpAskModal() {
+    if (!cpAsk) return null;
+    const { cp, what, id, name } = cpAsk;
+    const yes = async () => {
+      closeCpAsk();
+      const ok = await call(what, { id }).then(() => true, (e) => (say(e), false));
+      cpFresh.delete(cp);
+      pop.toggle(null);
+      if (ok) toast('지웠어요', 'done');
+    };
+    return modal({
+      id: 'cp-ask',
+      title: `${josa(name, '을')} 지울까요?`,
+      body: [what === 'bank.deleteAlias' ? '입금을 알아볼 때 이 이름을 쓰지 않아요.' : '입금을 알아볼 때 이 계좌를 쓰지 않아요.'],
+      acts: actions(btn('지우기', () => void yes(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'bank-cp-ask-yes' }), btn('취소', closeCpAsk, 'sx-btn-lg', { 'data-act': 'bank-cp-ask-back' })),
+      onClose: closeCpAsk,
+    });
+  }
   function cpSection(c) {
-    const box = h('div', { class: 'cp-bank', 'data-bank-cp': c.id }, h('div', { class: 'sx-panel-sec' }, '계좌와 입금자 이름'));
-    // 상세 패널은 보는 자리다. 더하는 폼은 [계좌 더하기]·[입금자 이름 더하기]를 눌렀을 때만 연다(빈 폼을 늘 펼쳐 두지 않는다, v2.0).
-    let adding = null; // 'account' | 'alias' | null
+    const box = h('div', { class: 'cp-bank', 'data-bank-cp': c.id });
+    // 상세 패널은 보는 자리다. 더하는 폼은 [더하기]에서 골랐을 때만 연다(빈 폼을 늘 펼쳐 두지 않는다, v2.0).
+    let adding = cpAdd?.id === c.id ? cpAdd.kind : null; // 'account' | 'alias' | null
     // 거절되어 다시 그려도 넣던 값이 남게 둔다(저장하거나 닫으면 비운다). formErr: { text, field }
-    let vals = {};
+    let vals = cpAdd?.id === c.id ? cpAdd.vals : {};
     let formErr = null;
     let pickingTerms = false;
     const draw = (info) => {
@@ -1377,7 +1400,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         const ok = await call('bank.setPayTerms', { counterpartyId: c.id, kind, n: n ? Number(n) : undefined }).then(() => true, (e) => (say(e), false));
         pickingTerms = false;
         if (!ok) return draw(info);
-        toast('받기로 한 날을 바꿨어요');
+        toast('받기로 한 날을 바꿨어요', 'done');
         void reload();
       };
       const termsRow = pickingTerms
@@ -1385,15 +1408,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             TERMS.map(([k, label]) => ({ label, act: `bank-cp-terms-${k}`, onPick: () => void pickTerms(k), attrs: { 'aria-current': k === termsKey ? 'true' : null } })),
             { 'data-field': 'terms', 'aria-label': '받기로 한 날' },
           )
-        : h('div', { class: 'cp-row' }, h('button', { type: 'button', class: 'sx-val-btn', 'data-field': 'terms', 'aria-label': `받기로 한 날 ${termsLabel}, 눌러서 바꾸기`, onclick: () => ((pickingTerms = true), draw(info)) }, termsLabel));
-      const close = () => ((adding = null), (formErr = null), (vals = {}), draw(cpCache.get(c.id)));
+        : h('div', { class: 'cp-term' }, h('span', {}, '받기로 한 날'), h('button', { type: 'button', class: 'pg-val-btn', 'data-field': 'terms', 'aria-label': `받기로 한 날 ${termsLabel}, 눌러서 바꾸기`, onclick: () => ((pickingTerms = true), draw(info)) }, termsLabel, icon('chevron')));
+      const close = () => ((cpAdd = null), (adding = null), (formErr = null), (vals = {}), draw(cpCache.get(c.id)));
       const errAt = (f) => (formErr?.field === f ? formErr.text : null);
       const fail = (e, fallback) => {
         const code = errText(e);
         formErr = { text: BANK_ERR[code] ?? fallback, field: ERR_FIELD[code] ?? null };
       };
       const formLine = () => (formErr && !formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, formErr.text) : null);
-      const saved = () => ((adding = null), (formErr = null), (vals = {}), reload());
+      const saved = () => ((cpAdd = null), (adding = null), (formErr = null), (vals = {}), reload());
       let form = null;
       if (adding === 'account') {
         const bankSel = selectInput(BANKS.map((b) => [b, b]), { value: vals.bank, name: 'bank', compact: true, 'data-field': 'cp-bank', onchange: (e) => (vals.bank = e.target.value) });
@@ -1403,7 +1426,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           if (!checkFields([num_, holder])) return;
           const r = await call('bank.addCpAccount', { counterpartyId: c.id, bank: bankSel.value, number: num_.value, holder: holder.value || undefined }).catch((e) => (fail(e, '저장하지 못했어요. 계좌번호를 확인해 주세요.'), null));
           if (!r) return draw(cpCache.get(c.id));
-          toast(r.holderOffer ? `저장했어요. 예금주 '${r.holderOffer}' 이름으로 온 입금도 이 거래처로 봐요.` : '저장했어요. 이 PC에만 저장돼요.');
+          toast(r.holderOffer ? `저장했어요. 예금주 '${r.holderOffer}' 이름으로 온 입금도 이 거래처로 봐요.` : '저장했어요. 이 PC에만 저장돼요.', 'done');
           saved();
         };
         form = h(
@@ -1413,8 +1436,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           field({ label: '계좌번호', input: num_, error: errAt('number') }),
           field({ label: '예금주(선택)', input: holder, error: errAt('holder') }),
           formLine(),
-          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-account-add' }), btn('그만두기', close, 'sx-btn-quiet')),
           h('p', { class: 'sx-meta' }, '거래처 계좌번호와 예금주는 입금을 알아보는 데만 써요. 이 PC에만 저장돼요.'),
+          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-account-add' }), btn('그만두기', close, 'sx-btn-quiet')),
         );
         setTimeout(() => (errAt('holder') ? holder : num_).focus(), 0);
       } else if (adding === 'alias') {
@@ -1434,25 +1457,29 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         );
         setTimeout(() => alias.focus(), 0);
       }
-      const open = (k) => () => ((adding = k), (formErr = null), (vals = {}), draw(cpCache.get(c.id)));
+      const popName = `cp-add-${c.id}`;
+      const menuOn = pop.open() === popName;
+      const add = (kind) => () => ((cpAdd = { id: c.id, kind, vals: {} }), pop.toggle(null));
+      const addBtn = h(
+        'div',
+        { class: 'ls-pop', 'data-pop': popName },
+        iconBtn('plus', '계좌나 입금자 이름 더하기', () => pop.toggle(popName), { 'aria-haspopup': 'menu', 'aria-expanded': String(menuOn), 'data-act': 'bank-cp-add' }),
+        menuOn
+          ? h(
+              'div',
+              { class: 'menu is-right', role: 'menu', 'aria-label': '더하기' },
+              h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-act': 'bank-cp-account-open', onclick: add('account') }, '계좌'),
+              h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-act': 'bank-cp-alias-open', onclick: add('alias') }, '입금자 이름'),
+            )
+          : null,
+      );
+      const del = (what, id, name) => iconBtn('minus', `${name} 지우기`, () => ((cpAsk = { cp: c.id, what, id, name }), pop.toggle(null)), { 'data-act': 'bank-cp-del' });
+      const accountRow = (a) => h('div', { class: 'cp-row', 'data-bank-cp-account': a.id }, h('span', { class: 'cp-row-main' }, `${a.bank ?? ''} 끝 ${a.last4}`), h('span', { class: 'cp-row-meta' }, a.holder ? `예금주 ${a.holder}` : ''), del('bank.deleteCpAccount', a.id, `${a.bank ?? ''} 끝 ${a.last4}`));
+      const aliasRow = (a) => h('div', { class: 'cp-row', 'data-bank-alias': a.id }, h('span', { class: 'cp-row-main' }, a.nameRaw), h('span', { class: 'cp-row-meta' }, a.source === 'manual' ? '직접 입력' : a.source === 'learned' ? '확인에서 배움' : '계좌 예금주'), del('bank.deleteAlias', a.id, a.nameRaw));
+      const empty = !accounts.length && !aliases.length && !form;
       box.replaceChildren(
-        h('div', { class: 'sx-panel-sec' }, '계좌와 입금자 이름'),
-        // 계좌·입금자 이름은 선으로 나누지 않고 한 면(cp-list) 안의 줄로 둔다(v2.0 선 대신 면). [지우기]는 줄 가운데에 맞춘다.
-        ...(accounts.length || aliases.length
-          ? [
-              h(
-                'div',
-                { class: 'cp-list' },
-                accounts.map((a) => h('div', { class: 'cp-row', 'data-bank-cp-account': a.id }, h('span', { class: 'cp-row-main' }, `${a.bank ?? ''} 끝 ${a.last4}`), h('span', { class: 'cp-row-meta' }, a.holder ? `예금주 ${a.holder}` : ''), btn('지우기', async () => (await call('bank.deleteCpAccount', { id: a.id }).catch(say), reload()), 'sx-btn-quiet'))),
-                aliases.map((a) => h('div', { class: 'cp-row', 'data-bank-alias': a.id }, h('span', { class: 'cp-row-main' }, a.nameRaw), h('span', { class: 'cp-row-meta' }, a.source === 'manual' ? '직접 입력' : a.source === 'learned' ? '확인에서 배움' : '계좌 예금주'), btn('지우기', async () => (await call('bank.deleteAlias', { id: a.id }).catch(say), reload()), 'sx-btn-quiet'))),
-              ),
-            ]
-          : []),
-        // replaceChildren(null)은 "null" 글자를 넣는다: 없을 때는 아예 넘기지 않는다.
-        ...(!accounts.length && !aliases.length && !form ? [h('p', { class: 'sx-meta' }, '등록한 계좌와 입금자 이름이 없어요.')] : []),
-        form ?? h('div', { class: 'sx-actions' }, btn('계좌 더하기', open('account'), '', { 'data-act': 'bank-cp-account-open' }), btn('입금자 이름 더하기', open('alias'), '', { 'data-act': 'bank-cp-alias-open' })),
-        h('div', { class: 'sx-panel-sec' }, '받기로 한 날'),
-        termsRow,
+        cpGroup('계좌와 입금자 이름', form ? null : addBtn, {}, accounts.map(accountRow), aliases.map(aliasRow), empty ? h('p', { class: 'pg-none' }, '등록한 계좌와 입금자 이름이 없어요') : null, form),
+        h('section', { class: 'cp-group', 'aria-label': '받기로 한 날' }, h('div', { class: 'cp-group-body' }, termsRow)),
       );
     };
     const reload = async () => {
@@ -1477,5 +1504,5 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rerender();
   }
 
-  return { load, view, cpSection, ledgerChanged: () => cpFresh.clear(), show, addFile, state: s, icon };
+  return { load, view, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, addFile, state: s, icon };
 }

@@ -3,7 +3,7 @@
 // 장부가 바뀌면(ledger 알림) 지금 보는 달과 기간으로 다시 읽는다. 사장님이 [새로고침]을 누를 일이 없게 한다(결정 5, 6).
 // 마우스를 올리거나 키보드로 옮기면 자세한 값(sx-tip)을 띄운다(결정 12). PDF는 main이 같은 값으로 그린다(결정 11).
 import { atText, bigWon, btn, h, icon, josa, kv, num, shortWon } from './shell-views.js';
-import { field, fieldError, selectInput, textInput, vaultSecret } from './fields.js';
+import { field, fieldBox, fieldError, selectInput, textInput, vaultSecret } from './fields.js';
 import { findIn } from './shell-lists.js';
 import { actions, listModal, modal, pickModal } from './shell-ui.js';
 import { simpleApp, simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
@@ -179,7 +179,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     s.busy = !s.data;
     s.failed = false;
     try {
-      const r = await call('bank.report', s.month ? { month: s.month, months: s.months } : { months: s.months });
+      const picked = s.month !== s.data?.today.slice(0, 7);
+      const r = await call('bank.report', s.month && picked ? { month: s.month, months: s.months } : { months: s.months });
       if (seq !== s.seq) return;
       s.data = r;
       // 이번 기간은 끝 달이 오늘 뒤일 수 있다. 고른 달은 오늘이 든 달로 둔다
@@ -1122,7 +1123,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           else m.picks[x.id] = cell.value;
           rerender();
         });
-      return h('tr', {}, h('td', { class: 'num-l' }, md(x.day)), h('td', { class: 'name' }, x.label || '표시 없음'), h('td', { class: 'num-l' }, x.account), h('td', {}, cell), h('td', { class: 'num' }, num(x.amount)));
+      return h('tr', {}, h('td', { class: 'num-l' }, md(x.day)), h('td', { class: 'name' }, x.label || '표시 없음'), h('td', { class: 'num-l' }, x.account), h('td', {}, fieldBox(cell)), h('td', { class: 'num' }, num(x.amount)));
     });
     const dirty = Object.keys(m.picks).length;
     return listModal({

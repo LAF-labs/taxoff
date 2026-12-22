@@ -36,7 +36,8 @@ const JO_AMOUNT = (m: string, after: string) => {
   const rest = m.replace(/ /g, '').replace(/^.*?조/u, '');
   return rest ? /[십백천억]/u.test(rest) : m !== '구조' && /^ ?원/u.test(after);
 };
-const NOT_AMOUNT = (m: string, after: string) => (m === '이만' && /^\s?(?:끝|줄|하|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after));
+const WORK_ONLY = /(?<![가-힣])(?:할|한|그|이|저|요|고|남은|급한|하는|하던|그런|이런|저런|다른|무슨|내|제|딴|밀린|쌓인) $/u;
+const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만' && /^\s?(?:끝|줄|하|할|가|갈|됐|되|마치|실례|들어가|일어나)/u.test(after)) || (m === '천만' && /^에요/u.test(after)) || (m === '일만' && WORK_ONLY.test(before)) || m === '이일만';
 
 /**
  * 대화 입력을 가리기 전에 고르게 편다. 공백 덩어리는 한 칸으로(사전 이름의 공백 변형은 한 칸까지만 잡는다).
@@ -63,8 +64,8 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
   for (const m of t.matchAll(BARE_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(SPLIT_AMOUNT)) push(m, 'AMT');
   for (const m of t.matchAll(KO_JO_AMOUNT)) if (JO_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
-  for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length))) push(m, 'AMT');
-  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length))) push(m, 'AMT');
+  for (const m of t.matchAll(KO_AMOUNT_SPACED)) if (m[0].includes(' ') && /[백천만억]/u.test(m[0]) && !NOT_AMOUNT(m[0].replace(/ /g, ''), t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
+  for (const m of t.matchAll(KO_AMOUNT)) if (!NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length), t.slice(0, m.index))) push(m, 'AMT');
   return out;
 }
 
@@ -83,11 +84,11 @@ export function numberShaped(raw: string): boolean {
   return /\p{N}/u.test(bare) || /\p{N}/u.test(t) || NUMBER_SHAPES.some((re) => re.test(t)) || koNumberRun(t);
 }
 
+const MORE_TO_MAKE = '(?!\\s?더\\s?(?:끊|발급|만들|하|해|드릴))';
 const LEDGER_FIGURES: readonly RegExp[] = [
   AMOUNT_RE,
-  KO_AMOUNT,
-  /(?<![\d.,])\d+\s?(?:건|장)/gu,
-  /(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\s?(?:건|장)(?!물|강|설|축|너|전|소|부|난|면|기|단)/gu,
+  new RegExp(`(?<![\\d.,])\\d+\\s?(?:건|장)${MORE_TO_MAKE}`, 'gu'),
+  new RegExp(`(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\\s?(?:건|장)(?!물|강|설|축|너|전|소|부|난|면|기|단)${MORE_TO_MAKE}`, 'gu'),
   /(?<![\d.,])\d{4,}(?![\d.,]|\s?년|\s?%|\s?퍼센트)/gu,
   /[〇一二三四五六七八九十百千万萬億兆]{2,}/gu,
 ];
@@ -98,8 +99,14 @@ const LEDGER_FIGURES: readonly RegExp[] = [
  */
 export function ledgerFigures(raw: string): string[] {
   const t = normalizeForRedaction(raw).normalize('NFKC');
-  return LEDGER_FIGURES.flatMap((re) => [...t.matchAll(new RegExp(re.source, re.flags))].map((m) => m[0].trim()));
+  const words = [...t.matchAll(KO_AMOUNT)].filter((m) => !NOT_AMOUNT(m[0], t.slice(m.index! + m[0].length), t.slice(0, m.index)));
+  return [...words, ...LEDGER_FIGURES.flatMap((re) => [...t.matchAll(new RegExp(re.source, re.flags))])].map((m) => m[0].trim());
 }
+
+const AGAIN_WORD = /(?<![가-힣])또(?!한|는)|(?:한\s?장|한\s?건|하나|한\s?번)\s?더/u;
+
+/** 사장님이 이번 달에 이미 끊은 곳에 하나 더 끊어 달라고 분명히 말했는가("또 끊어 줘", "한 장 더"). "지난달처럼"만으로는 아니다(같은 계산서 두 번 발급 막기). */
+export const saidAgain = (user: string): boolean => AGAIN_WORD.test(normalizeForRedaction(user));
 
 const KO_NUM_RUN = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])*${NUM_TAIL}`, 'gu');
 function koNumberRun(t: string): boolean {
@@ -239,9 +246,10 @@ export type CounterpartyPick = { id: string } | { choices: string[]; text: strin
  * 도구 인자 counterparty(토큰)를 거래처 ID('cp:' 없이)로 푼다. 이름 토큰은 이번 말이나 앞 대화에 나온 것만 받는다.
  * 레코드에 묶이지 않은 이름 토큰(같은 이름을 다른 레코드도 쓴다)은 그 이름으로 거래처를 다시 찾는다. 여러 곳이면 이번 말의 사업자번호로 고르고,
  * 그래도 여러 곳이면 choices로 돌려 사장님이 고르게 한다. 같은 이름이 없으면 그 이름을 품은 상호의 거래처를 choices로 돌린다(하나여도 고르게 한다).
- * 토큰이 아닌 글은 이번 말에 그대로 있을 때만 이름으로 본다.
+ * 토큰이 아닌 글은 낱말마다 사장님 말(said가 있으면 앞 대화의 사장님 말까지)에 그대로 있을 때만 이름으로 본다. 고를 곳을 보인 뒤 "강남점"이라고만 답해도
+ * 앞 턴의 "스마일카페"와 이어 그 곳을 찾는다.
  */
-export function pickCounterparty(red: Redactor, turn: { user: string; message: string }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
+export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   const nameToken = /^\[NAME_\d+\]$/.test(t);
@@ -250,7 +258,7 @@ export function pickCounterparty(red: Redactor, turn: { user: string; message: s
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
   if (bound.startsWith('cp:')) return { id: bound.slice(3) };
-  const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => turn.user.includes(w)) ? t : '';
+  const spoken = nameToken ? red.map.valueOf(t)! : t && !/[[\]{}]/.test(t) && t.split(/\s+/).every((w) => (turn.said ?? turn.user).includes(w)) ? t : '';
   const said = TYPO_OF.get(red)?.get(spoken) ?? spoken;
   const named = counterpartiesNamed(said, recs);
   const typed = new Set([...turn.user.matchAll(/\[BIZNO_\d+\]/g)].map(([tok]) => red.map.recordOf(tok)));
