@@ -36,6 +36,7 @@ export interface MatchTxn {
   assignedCpKey: string | null;
   /** 리포트 갈래가 기타다(내 계좌 사이, 이자, 카드, 세금, 급여, 사업과 무관이 아니다). 이런 줄만 이름 없이 금액으로 닫는다 */
   unclassified: boolean;
+  released?: boolean;
 }
 
 export interface Candidate {
@@ -433,7 +434,7 @@ export function runMatch(input: MatchInput): MatchResult {
   do {
     before = auto.length;
     for (const t of txns) {
-      if (t.unallocated <= 0) continue;
+      if (t.unallocated <= 0 || t.released) continue;
       const pool = poolOf(t);
       const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
       const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t));
@@ -461,7 +462,7 @@ export function runMatch(input: MatchInput): MatchResult {
     }
     for (const r of byWritten) {
       if (r.remaining <= 0) continue;
-      const parts = partsFor(r);
+      const parts = partsFor(r).filter((t) => !t.released);
       const hits = parts.length > SPLIT_POOL ? [] : splitsOf(parts, r.remaining);
       if (hits.length !== 1 || hits[0]!.some((t) => setsOf(t, r.cpKey) > 0)) continue;
       const elsewhere = recvByCp.get(r.cpKey)!.some((o) => {

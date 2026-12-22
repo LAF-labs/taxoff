@@ -1062,6 +1062,34 @@ export class BankService {
    * 실행마다 한 번만 반영한다(줄은 run_id, 수정은 receivable_adjusts.run_id).
    */
   syncLedger(pid: string): number {
+    return this.db.transaction(() => {
+      const n = this.bookIssued(pid);
+      return n + this.carryPaid(pid);
+    })();
+  }
+
+  private carryPaid(pid: string): number {
+    const stranded = this.repo.strandedAllocs(pid);
+    if (!stranded.length) return 0;
+    const at = this.at();
+    const cut = this.overcutsOf(pid, this.repo.receivables(pid, 'sale'), this.remainingOf(pid));
+    let n = 0;
+    for (const { alloc: a, replacedBy } of stranded) {
+      const marked = !a.txnId && a.method !== 'fee';
+      const to = replacedBy ? this.repo.receivable(replacedBy) : null;
+      if (marked && !to) continue;
+      const amount = !to ? 0 : marked ? a.amount : Math.min(a.amount, Math.max(0, this.recvFree(pid, to) - (cut.get(to.id) ?? 0)));
+      this.repo.removeAlloc(a.id, null, at);
+      this.repo.addEvent(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, actor: 'auto', action: 'detach', reason: 'amended', undoOf: null }, at);
+      n++;
+      if (!to || !amount) continue;
+      const moved = this.repo.addAlloc({ profileId: pid, receivableId: to.id, txnId: a.txnId, amount, method: a.method, decidedBy: a.decidedBy, reason: a.reason, receivedOn: a.receivedOn, memo: a.memo }, at);
+      this.repo.addEvent(pid, { receivableId: to.id, txnId: a.txnId, allocId: moved.id, actor: 'auto', action: a.method === 'fee' ? 'close_fee' : marked ? 'mark_received' : 'attach', reason: 'amended', undoOf: null }, at);
+    }
+    return n;
+  }
+
+  private bookIssued(pid: string): number {
     const rows = this.db
       .prepare(`SELECT l.run_id, l.verify_ref, l.armed_at, r.inputs_json_enc, a.what AS amend_what, a.original_approval_no AS amend_of
         FROM irreversible_log l JOIN runs r ON r.id = l.run_id LEFT JOIN invoice_amends a ON a.run_id = l.run_id AND a.state = 'committed'
@@ -1270,9 +1298,10 @@ export class BankService {
     const receivables: MatchReceivable[] = recvs
       .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
+    const released = this.repo.releasedTxns(pid);
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id) }));
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id), released: released.has(t.id) }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
@@ -1325,12 +1354,13 @@ export class BankService {
       if (res.candidates.get(t.id)?.length) this.repo.addEvent(pid, { receivableId: null, txnId: t.id, allocId: null, actor: 'auto', action: 'assign_fits', reason: null, undoOf: null }, at);
       else alone.add(t.id);
     }
+    const released = new Set(input.txns.flatMap((t) => (t.released ? [t.id] : [])));
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
       if (c.length || inSplit.has(t)) review.push(t);
-      else if (cls.unclassified.has(t) && !alone.has(t)) unknown.push(t);
+      else if ((cls.unclassified.has(t) || released.has(t)) && !alone.has(t)) unknown.push(t);
     }
     return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived, splits: res.splits };
   }
