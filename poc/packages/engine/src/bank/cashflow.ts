@@ -27,6 +27,10 @@ const nameMatcher = (names: string[], remarks: string[], before: string) => {
 };
 const isCardCompany = nameMatcher(CARD_COMPANIES, REMARKS, BANK_PREFIXES.join('|'));
 const isCardSales = nameMatcher([...CARD_COMPANIES, ...PG_COMPANIES], REMARKS, BANK_PREFIXES.join('|'));
+const isRefund = nameMatcher(TAX_WORDS, [...TAX_REMARKS, '환급금', '환급', '과오납', '반환', '금'], '[가-힣]+(?=세무서|지방세)');
+const PLATFORMS = ['우아한형제들', '배달의민족', '배민', '위대한상상', '요기요', '쿠팡', '쿠팡이츠', '네이버', '지마켓', '옥션', '11번가', '십일번가', '티몬', '위메프', '인터파크', '카카오모빌리티', '카카오스타일', '야놀자', '여기어때', '에어비앤비', '무신사', '버킷플레이스', '컬리', '크몽'];
+const isPlatform = nameMatcher(PLATFORMS, REMARKS, '');
+export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer' | 'label'>): boolean => t.direction === 'in' && [t.payer, t.label].some((x) => isRefund(x) || isPlatform(x));
 const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
 const INTEREST_N = norm(INTEREST_WORDS);
 const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);

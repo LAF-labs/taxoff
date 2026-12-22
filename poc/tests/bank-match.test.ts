@@ -214,9 +214,22 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 11_000_000 };
     const txns = [tx('t1', '2026-11-20', 1_000_000, null), tx('t2', '2026-11-28', 10_000_000, null)];
     const one = runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set() });
-    assert.deepEqual([one.auto, one.arrived.size, one.splits], [[], 0, [{ receivableId: 'r1', txnIds: ['t1', 't2'] }]]);
+    assert.deepEqual([one.auto, one.arrived.size, one.splits], [[], 0, [{ named: false, receivableId: 'r1', txnIds: ['t1', 't2'] }]]);
     assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1, { ...r1, id: 'r2', cpKey: 'B' }], txns, rejects: new Set() }).splits, [], '두 건 어디에도 맞으면 사람이 고른다');
     assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set(['r1|t2']) }).splits, [], '뗀 짝은 다시 묶지 않는다');
+  });
+
+  it('남의 돈으로 닫지 않는다: 상호보다 긴 이름은 후보만, 아는 다른 거래처의 돈은 금액이 같아도 후보로도 내지 않고, 똑같이 맞는 두 거래처는 고르지 않는다', () => {
+    const r = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-01', dueOn: '2026-12-01', remaining: 1_234_500 };
+    const go = (payer: string, more: { listedAs?: string[]; leansTo?: string[] } = {}, cps = [cp('A', { name: '한빛상사', rep: '김민수' })], rs = [r]) => {
+      const m = runMatch({ counterparties: cps, receivables: rs, txns: [{ ...tx('t', '2026-11-10', 1_234_500, payer), ...more }], rejects: new Set() });
+      return [m.auto.length, m.arrived.size, (m.candidates.get('t') ?? []).length];
+    };
+    for (const payer of ['한빛상사물류', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
+    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
+    assert.deepEqual(go('나래기획', { listedAs: ['B'] }), [0, 0, 0]);
+    assert.deepEqual(go('나래기획', { leansTo: ['B'] }), [0, 0, 1]);
+    assert.deepEqual(go('김민수', {}, [cp('A', { name: '한빛상사', rep: '김민수' }), cp('B', { name: '두빛상사', rep: '김민수' })], [r, { ...r, id: 'r2', cpKey: 'B' }]), [0, 0, 2]);
   });
 
   it('낼 돈(출금): 규칙은 같고 근거 문구가 "받는 분"이다. 수수료 맞춤은 없다(이체 수수료는 따로 찍힌다)', () => {
