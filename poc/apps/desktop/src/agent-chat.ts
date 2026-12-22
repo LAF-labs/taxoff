@@ -1017,7 +1017,7 @@ export class AgentChat {
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
-    if (a) Object.assign(said, amendSaidMoney(a.value, a.vat ?? call.vat, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
+    if (a) Object.assign(said, amendSaidMoney(a.value, a.vat ?? call.vat, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate', call.was));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     return said;

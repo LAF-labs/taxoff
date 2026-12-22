@@ -346,7 +346,7 @@ export type DomainCall =
   | { tool: 'bank_fetch'; bank: WebBank | null }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
   /** 수정세금계산서(ADR-058 결정 4). invoice는 발급 기록 결과 ref, 금액은 말한 그대로고 heard가 그 뜻(고친 뒤, 줄임, 늘림, 모름)이다. 품목·날짜는 "고친 뒤"의 값이나 바뀐 날이다. 사유는 없다. */
-  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
+  | { tool: 'invoice_amend'; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; was: number | null; vat: Vat | null; item: string | null; date: DraftExtra['date'] }
   | { tool: 'counterparty_info'; counterpartyId: string | null; about: CpInfoAbout }
   | { tool: 'counterparty_remark_set'; scope: RemarkScope; counterpartyIds: string[]; remark: string | null }
   /** 문서함 서류. doc은 사장님이 말한 서류 이름이고 null이면 전부다 */
@@ -1107,7 +1107,7 @@ export class ChatAgent {
     const rest = round.filter(({ o }) => o.status !== 'personal_login');
     const last = rest.at(-1);
     const amended = last?.o.status === 'amend_card_shown' && seen.has(last.o.ref!) && last.call?.tool === 'invoice_amend' ? last.call : null;
-    const amendedTo = amended?.amount && 'value' in amended.amount && amended.heard.means === 'new' ? money(amended.amount.value) : null;
+    const amendedTo = amended?.amount && 'value' in amended.amount && amended.heard.means === 'new' && amended.was === null ? money(amended.amount.value) : null;
     const did =
       !rest.length ? null
       : rest.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
@@ -1309,7 +1309,8 @@ export class ChatAgent {
         if (badItem(a.item)) return itemAsk(null);
         if (unread) return amountAsk(null);
         const ex = extra();
-        return { tool: 'invoice_amend', invoice: ref && s.refs.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard: amendAmountSaid(spoken, amountToken(a.amount)), vat: vat(a.vat), item: item(a.item ?? null), date: ex.date ?? null };
+        const heard = amendAmountSaid(spoken, amountToken(a.amount));
+        return { tool: 'invoice_amend', invoice: ref && s.refs.has(ref) ? ref : null, counterpartyId: id, amount: amount(a.amount ?? null), heard, was: heard.was === null ? null : parseKrw(s.red.map.valueOf(heard.was) ?? ''), vat: vat(a.vat), item: item(a.item ?? null), date: ex.date ?? null };
       },
       open_screen: () => {
         if (!(OPEN_SCREENS as readonly unknown[]).includes(a.screen)) throw new ChatError('chat.bad_response');
