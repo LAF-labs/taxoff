@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { app, BrowserWindow, session, utilityProcess, webContents } from 'electron';
+import { app, BrowserWindow, powerMonitor, session, utilityProcess, webContents } from 'electron';
 import { Egress } from '@sax/net';
 import { appPaths, prepareLayout } from '@sax/platform';
 import { softNoiseStatic, softSigner, VD_PURPOSES, x25519Public } from '@sax/remote';
@@ -93,7 +93,9 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
     await S.ready;
     await until('renderer', async () => (await js('document.body.dataset.ready')) === '1');
   },
-  async say(a: { text: string }) {
+  async say(a: { text: string; owner?: boolean }) {
+    if (a.owner) gesture();
+    await sleep(a.owner ? 40 : 2_100);
     const had = new Set(S.runs.list().map((r) => r.id));
     await js(`(() => { const b = document.querySelector('#composer'); b.value = ${JSON.stringify(a.text)}; b.dispatchEvent(new Event('input')); document.querySelector('.sx-send').click(); })()`);
     await until('answer', async () => !(await js(`!!document.querySelector('[data-agent-progress]')`)) && (await js<number>(`document.querySelectorAll('.sx-thread > *').length`)) > 1, 30_000);
@@ -195,6 +197,7 @@ const commands: Record<string, (a: Record<string, never>) => Promise<unknown>> =
 
 async function main(): Promise<void> {
   await app.whenReady();
+  powerMonitor.getSystemIdleTime = () => 0;
   await prepareLayout(ROOT);
   app.setPath('userData', appPaths(ROOT).userData);
   session.fromPartition(EMBEDDED_PARTITION).setCertificateVerifyProc((r, cb) => {
