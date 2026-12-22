@@ -400,7 +400,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const end = await endOf(runId);
       assert.ok(Date.now() - t0 < 3_000, `${Date.now() - t0}ms`);
       assert.deepEqual([end.status, end.code, end.documentId], ['stopped', 'run.stopped_after_apply', undefined]);
-      assert.equal(listTabs(), 0);
+      await next(() => (listTabs() === 0 ? true : undefined), 5_000);
       const rec = fx.records.at(-1)!;
       assert.deepEqual(row(runId), { state: 'committed', reason: null, verify_ref: rec.receiptNo });
 

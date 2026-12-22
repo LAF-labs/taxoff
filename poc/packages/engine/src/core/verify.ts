@@ -6,6 +6,7 @@ import { compileRe2 } from './re2.ts';
 import { normalizeFor } from './readback.ts';
 import { readRef, scalar, type RunScope } from './scope.ts';
 import type { Handler } from './steps.ts';
+import { untilStop } from './stop.ts';
 import type { FailSignal, Lookup, PlaybookIR, Policy, RowPattern, RowStateRule, SelectorDict, Step, StepOf, Strings } from './types.ts';
 import { flatten } from './cfg.ts';
 
@@ -24,6 +25,7 @@ export interface LookupRequest {
 export type LookupResult = { ok: true; rows: readonly LookupRow[]; more?: boolean } | { ok: false; code: string };
 
 export interface LookupPort {
+  /** signal이 멈추면 부른 쪽은 이 답을 더 기다리지 않는다. 열던 창은 포트가 뒤에서 닫는다. */
   run(req: LookupRequest, signal?: AbortSignal): Promise<LookupResult>;
   /** 목록 확인(purpose prior, verify)이 끝났다: 되풀이해 쓰던 조회 창을 닫는다. */
   release?(): Promise<void>;
@@ -216,11 +218,14 @@ export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal, match: Lookup['match'] = s.lookup.match): Promise<Ids> {
   const want = resolveMatch(d.scope, match);
   if (!want) return { ok: false, code: 'step.ref_unresolved' };
-  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
+  const read = d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose }, signal).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
+  const r = await untilStop(read, signal, { ok: false, code: 'run.stopped' });
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
   return { ok: true, ids: new Set(rows.keys()), rows, sameDay: matchingIds(d.dict, r.rows, withoutAmounts(want)), raw: r.rows, more: r.more === true };
 }
+
+const released = (d: Pick<VerifyDeps, 'lookup'>, signal?: AbortSignal) => untilStop(Promise.resolve(d.lookup.release?.()), signal, undefined);
 
 const idsOf = (rows: readonly LookupRow[]): Set<string> => new Set(rows.map((row) => normalizeName(row[VERIFY_ID_COLUMN] ?? '')).filter(Boolean));
 
@@ -309,18 +314,7 @@ export interface VerifyOptions {
   onPass?: (p: VerifyPass) => void;
 }
 
-export const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => {
-  if (!signal) return clock.sleep(ms);
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((done) => {
-    const end = () => {
-      signal.removeEventListener('abort', end);
-      done();
-    };
-    signal.addEventListener('abort', end, { once: true });
-    void clock.sleep(ms).then(end, end);
-  });
-};
+export const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => (signal?.aborted ? Promise.resolve() : untilStop(clock.sleep(ms), signal, undefined));
 
 function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string, rows: readonly LookupRow[]): void {
   for (const [column, name] of Object.entries(s.lookup.bind ?? {})) {
@@ -339,7 +333,7 @@ function bindRow(d: Pick<VerifyDeps, 'scope'>, s: StepOf<'verify'>, ref: string,
  * signal이 멈추면 다음 조회를 하지 않고, 처리 중인 새 건을 못 봤으면 unknown이다. onPass는 조회마다 부른다.
  */
 export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions = {}): Promise<VerifyJudgement> {
-  return judge(d, s, o).finally(() => d.lookup.release?.());
+  return judge(d, s, o).finally(() => released(d, o.signal));
 }
 
 async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Promise<VerifyJudgement> {
@@ -478,5 +472,5 @@ export function priorHandler(d: VerifyDeps, ir: PlaybookIR, o: PriorOptions): Ha
       await pause(d.clock, (d.intervals ?? VERIFY_INTERVALS).firstMs, o.signal);
     }
   };
-  return (s) => follow(s).finally(() => d.lookup.release?.());
+  return (s) => follow(s).finally(() => released(d, o.signal));
 }

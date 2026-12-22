@@ -15,6 +15,7 @@ import { compileRe2 } from '../core/re2.ts';
 import { newScope } from '../core/scope.ts';
 import { resolveTarget } from '../core/resolve.ts';
 import { BASIC_HANDLERS, stepEnv, type Handlers, type Outcome } from '../core/steps.ts';
+import { untilStop } from '../core/stop.ts';
 import { targetDiagnosis } from '../core/diagnose.ts';
 import { FallbackChain } from '../core/fallback.ts';
 import { runLocalDict } from '../core/locate.ts';
@@ -348,16 +349,7 @@ export class IrRun {
   }
 
   private orStop<T>(p: Promise<T>, v: T): Promise<T> {
-    const sig = this.stopAbort.signal;
-    if (sig.aborted) return (void p.catch(() => {}), Promise.resolve(v));
-    return new Promise<T>((resolve, reject) => {
-      const on = () => (void p.catch(() => {}), resolve(v));
-      sig.addEventListener('abort', on, { once: true });
-      p.then(
-        (x) => (sig.removeEventListener('abort', on), resolve(x)),
-        (e: unknown) => (sig.removeEventListener('abort', on), reject(e)),
-      );
-    });
+    return untilStop(p, this.stopAbort.signal, v);
   }
 
   private localGuard(h: HumanPort): HumanPort {
