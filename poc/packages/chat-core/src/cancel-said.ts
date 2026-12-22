@@ -21,7 +21,9 @@ const EXPLICIT = new RegExp(
 );
 /** 결제나 영수증을 취소했다는 말. 계산서로 바꿔 끊어 달라는 말이라, 고치는 말을 찾기 전에 뺀다 */
 const PAYMENT = /(?:카드|영수증|결제|승인|입금|이체)(?:로)?(?: ?(?:결제|매출|승인|(?:결제한|끊은|받은|발행한|발급한|긁은) ?[거걸것건]))?(?:을|를|은|는|이|가)? ?(?:다 ?|좀 ?|전부 ?)?(?:취소|환불|반품|정정)[가-힣]*/gu;
-export const aboutBills = (line: string): string => line.split(PICKED)[0]!.replace(PAYMENT, ' ');
+/** 새로 끊지 말라는 말 */
+const NOT_NEW = /(?:새로|새 ?계산서|신규)[가-힣 ]{0,8}말고/gu;
+export const aboutBills = (line: string): string => line.split(PICKED)[0]!.replace(PAYMENT, ' ').replace(NOT_NEW, ' ');
 
 /** 이미 끊은 계산서를 취소하거나 고칠 말이 들어 있는가. 끊어 달라고 끝나도 새 발급이 아니다 */
 export const saysCorrection = (line: string): boolean => EXPLICIT.test(aboutBills(line));
@@ -108,7 +110,7 @@ const FIXES_BILL = new RegExp(
     `(?:수정|정정|고쳐|바꿔|취소)(?:해)?서? ?(?:${AMT} ?)?(?:다시 ?)?(?:끊|발급|발행)`,
     '(?:잘못|다시) ?(?:끊|발급|발행|나갔|나간|보냈|보낸 ?(?:거|건|(?:세금 ?)?계산서))',
     '(?:잘못된|틀린|고칠|바꿀) ?(?:세금 ?)?계산서',
-    '\\[AMT_\\d+\\]원?(?:이|가|짜리|으?로)? ?(?:아니라|틀렸|틀려|잘못|고쳐|바꿔|(?:수정|정정)[하해])',
+    '\\[AMT_\\d+\\]원?(?:이|가|짜리|으?로)? ?(?:아니라|틀렸|틀려|잘못|고쳐|바꿔|(?:수정|정정)(?:[하해]|[\\s.!~]*$))',
   ].join('|'),
   'u',
 );
@@ -119,22 +121,24 @@ export function mayCancel(talk: OwnerTalk, who: string | null): 'any' | 'same' |
   const rest = { ...talk, lines: talk.lines.slice(from), cardAt: talk.cardAt - from, newAt: talk.newAt - from, cancelled: false };
   if (!rest.lines.length) return null;
   const said = [...behind(rest, who), ...sinceCard(rest, who)].map(stillOpen);
-  if (said.some((line) => UNDOES.test(line) || DOUBLED.test(line) || FIXES_BILL.test(line))) return 'any';
+  if (said.some(undoesBill)) return 'any';
   return said.some((line) => FIXES.test(line)) ? 'same' : null;
 }
 
 /** 취소나 수정이 아니라고 한 말, 벌써 했다는 말, 고맙다는 말은 지금 취소할 말이 아니다("취소 말고", "저번 계산서 취소했으니까", "날짜 고쳐줘서 고마워") */
 const SAID_NOT = /(?:취소|반품|환불|마이너스|음수|수정|정정)(?:하지|하는|한|할)? ?(?:거|게|건|분|계산서)? ?(?:말고|마시고|아니고|아니라)/gu;
-const SAID_DONE = /계산서(?:는|은|를|도)? ?(?:벌써 ?|이미 ?|다 ?)?(?:취소|수정|정정)했(?:으니까?|고|는데|어서)/gu;
+const SAID_DONE = /계산서(?:는|은|를|도)? ?(?:벌써 ?|이미 ?|다 ?)?(?:취소|수정|정정)했(?:으니까?|고|어서)/gu;
 const SAID_THANKS = /[가-힣]+ ?(?:줘서|주셔서) ?(?:고마|감사)[가-힣]*/gu;
 const stillOpen = (line: string): string => line.replace(SAID_NOT, ' ').replace(SAID_DONE, ' ').replace(SAID_THANKS, ' ');
 
-/** 취소하거나 고치는 말이 들어 있는가. 무엇을 취소하는지는 가리지 않는다 */
-export const undoes = (line: string): boolean => UNDOES.test(aboutBills(line)) || DOUBLED.test(line) || FIXES.test(aboutBills(line));
+/** 거래를 되돌리거나 계산서를 고치는 말. "배너 수정"처럼 작업을 말한 것은 아니다 */
+const undoesBill = (line: string): boolean => UNDOES.test(line) || DOUBLED.test(line) || FIXES_BILL.test(line);
+export const undoes = (line: string): boolean => undoesBill(aboutBills(line));
+
 
 /** 마지막 카드나 물음 뒤로 이 거래처를 두고 한 말. "반품됐어" 다음에 "300만원 계산서 끊어줘"라고 따로 말한 것도 본다. "그럼 계산서 끊어줘"처럼 거래처도 금액도 없는 말은 카드나 물음으로 답한 일까지, 금액만 답한 말은 고치는 카드와 답을 못 들은 물음까지 거슬러 본다 */
 function sinceCard({ lines, cardAt, newAt }: OwnerTalk, who: string | null): string[] {
-  if (NEW_ONE.test(lines.at(-1)!)) return [];
+  if (NEW_ONE.test(aboutBills(lines.at(-1)!))) return [];
   const now = lines.at(-1)!;
   const start = NAME.test(now) ? cardAt + 1 : amountsIn(now).length ? newAt + 1 : 0;
   const near = lines.slice(Math.max(start, lines.length - 1 - LOOK_BACK));

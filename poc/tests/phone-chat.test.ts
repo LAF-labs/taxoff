@@ -672,13 +672,14 @@ describe('폰 대화: 도구와 카드', () => {
       return [...r.show.map((x) => x.type), ...(r.ask ? [r.ask.kind] : [])].join();
     };
     for (const script of [amend, both]) {
-      for (const text of ['글자 수정 30만원 계산서 끊어줘', '수정 30만원 계산서 끊어줘', '취소 말고 300만원 계산서 끊어줘']) assert.equal(await got(script, text), 'card', text);
+      for (const text of ['글자 수정 30만원 계산서 끊어줘', '수정 30만원 계산서 끊어줘', '취소 말고 300만원 계산서 끊어줘', '배너 수정 20만원']) assert.equal(await got(script, text), 'card', text);
       for (const text of ['병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘']) {
         assert.equal(await got(script, text), 'cancel_or_new', text);
         assert.equal(await got(script, text, '새로 발급하기'), 'card', text);
         assert.equal(await got(script, text, '취소하기'), 'amend', text);
       }
       assert.equal(await got(script, '거래 취소됐어', '응 계산서 끊어줘', '300만원'), 'cancel_or_new');
+      assert.equal(await got(script, '전부 취소됐어', '새로 발급하지 말고 취소로 해줘 300만원'), 'cancel_or_new');
       for (const text of ['계산서 취소해줘', '금액 280만원으로 고쳐줘']) assert.equal(await got(script, text), 'amend', text);
     }
   });

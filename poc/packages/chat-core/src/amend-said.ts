@@ -343,7 +343,7 @@ export function answersChange(lines: readonly string[]): boolean {
 function ordersNew(talk: OwnerTalk, who: string): boolean {
   const line = talk.lines.at(-1)!;
   if (cancelsIssued(talk, who) || followsChange(talk.lines) || fixesIssued(line)) return false;
-  if (orders(line) || saidNew(line) || /다시 ?(?:끊|발급|발행)/u.test(line)) return true;
+  if (orders(line) || saidNew(aboutBills(line)) || /다시 ?(?:끊|발급|발행)/u.test(line)) return true;
   const near = talk.lines.slice(-EARLIER - 1, -1);
   if (talk.asked && near.some(orders)) return true;
   if (!HAS_AMOUNT.test(line) || undoes(line)) return false;

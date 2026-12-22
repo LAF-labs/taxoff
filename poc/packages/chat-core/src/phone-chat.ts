@@ -301,8 +301,6 @@ interface Turn {
   made: string[];
   created: string[];
   amends: Array<{ originals: AmendSource[]; said: AmendSaid }>;
-  /** 모델이 고치는 카드를 불렀지만 새로 끊을 말이라 새 계산서로 읽은 거래처 */
-  reread: Set<string>;
   certs: PhoneCertDraft[];
   personal: string[];
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
@@ -325,6 +323,7 @@ interface Turn {
   settled?: 'cancel' | 'new';
 }
 
+const keyOf = (c: PhoneToolCall): string => `${c.name}:${JSON.stringify(c.arguments)}`;
 const KINDS: ReadonlySet<PhoneReplyKind> = new Set(PHONE_REPLY_KINDS);
 
 const LOOKS_UP: ReadonlySet<ChatPhoneToolName> = new Set(['invoice_history', 'receivables']);
@@ -615,7 +614,7 @@ export class PhoneChat {
     } else if (picked === undefined) rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
     const talk: OwnerTalk = { lines: said, cardAt, newAt, asked: s.asked !== null, settledAt, cancelled: !!s.settled?.cancelled };
-    const turn: Turn = { user, said, talk, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], reread: new Set(), certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), corrects: !cards.length && (cancelsIssued(talk, null) || saysWrongIssue(user) || ((s.asked === 'counterparty' || ONLY_NAME.test(user)) && !asksOrder(user) && saysWrongIssue(said.at(-2) ?? ''))), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, said, talk, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), facts: false, intent: issueIntent(user), corrects: !cards.length && (cancelsIssued(talk, null) || saysWrongIssue(user) || ((s.asked === 'counterparty' || ONLY_NAME.test(user)) && !asksOrder(user) && saysWrongIssue(said.at(-2) ?? ''))), screens: [], reaction, ackReply: !!ack?.capped, replied };
     if (old && picked !== undefined) {
       turn.settled = picked === null ? 'new' : 'cancel';
       return this.finish(st, s, copy, now, text, turn, this.settleOld(st, s, copy, now, turn, old, picked));
@@ -798,11 +797,12 @@ export class PhoneChat {
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
         return this.settled(st, s, copy, now, turn);
       }
-      for (const c of r.toolCalls) {
-        const key = `${c.name}:${JSON.stringify(c.arguments)}`;
+      const calls = this.readCalls(turn, r.toolCalls);
+      for (const { c, read } of calls) {
+        const key = keyOf(read);
         let o = turn.done.get(key);
         if (!o) {
-          const p = this.readCall(st, s, copy, turn, c);
+          const p = this.parseCall(st, s, copy, turn, read);
           o = 'status' in p ? p : this.doubledCard(st, turn, p) ?? ('mayCancel' in p && p.mayCancel && this.askOld(copy, now, turn, p, p.mayCancel) ? out('cancel_or_new') : this.exec(st, copy, now, p, turn));
           turn.done.set(key, o);
         }
@@ -815,10 +815,10 @@ export class PhoneChat {
       }
       if (turn.old) turn.amends = turn.amends.filter((x) => !turn.old!.ask.picks.some((p) => x.originals.some((o) => o.approvalNo === p.approvalNo)));
       if (turn.old) return { kind: 'ask', text: CANCEL_ASK_TEXT, show: [], ask: 'cancel_or_new', filtered: null };
-      if (turn.choices && r.toolCalls.every((c) => turn.done.get(`${c.name}:${JSON.stringify(c.arguments)}`)?.status === 'unknown_counterparty')) {
+      if (turn.choices && calls.every(({ read }) => turn.done.get(keyOf(read))?.status === 'unknown_counterparty')) {
         return this.askWhich(turn, turn.choices.text);
       }
-      if (r.toolCalls.every((c) => turn.done.get(`${c.name}:${JSON.stringify(c.arguments)}`)?.status === 'personal_login')) return { kind: 'did', text: [...new Set(turn.personal)].join(' '), show: [], ask: null, filtered: null };
+      if (calls.every(({ read }) => turn.done.get(keyOf(read))?.status === 'personal_login')) return { kind: 'did', text: [...new Set(turn.personal)].join(' '), show: [], ask: null, filtered: null };
     }
   }
 
@@ -879,13 +879,14 @@ export class PhoneChat {
     return { kind: 'ask', text, show: [...new Set(turn.made)].slice(-AGENT_SHOW_MAX), ask: 'counterparty', filtered: null };
   }
 
-  /** 모델이 고치는 카드를 불렀어도 끊어 달라는 말이면 새 계산서를 부른 것과 같은 길로 읽는다 */
-  private readCall(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, c: PhoneToolCall): DomainCall | ToolOutput {
-    const order = asOrder(c.name, braceTokens(c.arguments) as Record<string, unknown>, turn.talk);
-    if (!order) return this.parseCall(st, s, copy, turn, c);
-    const p = this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: order });
-    if ('tool' in p && p.tool === 'invoice_draft') turn.reread.add(p.counterpartyId);
-    return p;
+  /** 모델이 고치는 카드를 불렀어도 끊어 달라는 말이면 새 계산서를 부른 것과 같은 길로 읽는다. 같은 새 계산서도 함께 불렀으면 그 부름 하나로 친다 */
+  private readCalls(turn: Turn, calls: readonly PhoneToolCall[]): Array<{ c: PhoneToolCall; read: PhoneToolCall }> {
+    const money = (c: PhoneToolCall) => [c.arguments.counterparty, c.arguments.amount].map((v) => String(v).trim()).join();
+    return calls.map((c) => {
+      const order = asOrder(c.name, braceTokens(c.arguments), turn.talk);
+      const as: PhoneToolCall = order ? { ...c, name: 'invoice_draft', arguments: order } : c;
+      return { c, read: (order && calls.find((x) => x.name === 'invoice_draft' && money(x) === money(as))) || as };
+    });
   }
 
   private parseCall(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, c: PhoneToolCall): DomainCall | ToolOutput {
@@ -1219,12 +1220,10 @@ export class PhoneChat {
     return out('amend_card_shown');
   }
 
-  /** "두 번 끊었어"에 모델이 새 카드를 또 부르거나, 고치는 카드와 새 카드를 함께 불러 둘 다 새 계산서로 읽었으면, 이 말로 이미 만든 그 거래처의 카드로 답한다 */
+  /** "두 번 끊었어"에 모델이 새 카드를 또 부르면, 이 말로 이미 만든 그 거래처의 카드로 답한다 */
   private doubledCard(st: State, turn: Turn, call: DomainCall): ToolOutput | null {
-    if (call.tool !== 'invoice_draft' || !turn.created.length) return null;
-    const doubled = saysDoubled(turn.talk);
-    const amount = this.amount(call.amount)?.value;
-    const made = st.drafts.find((d) => d.counterpartyId === call.counterpartyId && turn.created.includes(d.ref) && (doubled || (turn.reread.has(d.counterpartyId) && d.amount === amount)));
+    if (call.tool !== 'invoice_draft' || !turn.created.length || !saysDoubled(turn.talk)) return null;
+    const made = st.drafts.find((d) => d.counterpartyId === call.counterpartyId && turn.created.includes(d.ref));
     return made ? out('card_shown', made.ref) : null;
   }
 
@@ -1232,8 +1231,7 @@ export class PhoneChat {
   private askOld(copy: PhoneCopy | null, now: number, turn: Turn, call: NewCall, { token, sameOnly, said }: NonNullable<NewCall['mayCancel']>): boolean {
     if (turn.old) {
       if (turn.old.calls[0]!.counterpartyId !== call.counterpartyId) return false;
-      const twice = turn.reread.has(call.counterpartyId) && turn.old.calls.some((c) => JSON.stringify(c.amount) === JSON.stringify(call.amount));
-      if (!twice && !saysDoubled(turn.talk)) turn.old.calls.push(call);
+      if (!saysDoubled(turn.talk)) turn.old.calls.push(call);
       return true;
     }
     const cp = copy?.counterparties.find((c) => c.id === call.counterpartyId);

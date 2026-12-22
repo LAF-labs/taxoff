@@ -174,7 +174,7 @@ function phone(first: Record<string, RouteAnswer> | null | 'throw') {
       runToken: async () => 'rt-0123456789abcdef',
       respond: async (req) => {
         reqs.push(req);
-        return { status: 'completed', output: { kind: 'answer', text: '카드를 만들었어요.', show: [], ask: null }, toolCalls: [], replay: [{ item: { type: 'message', content: [] }, tag: '0'.repeat(64) }] };
+        return { status: 'completed', output: { kind: 'answer', text: '네, 알겠어요.', show: [], ask: null }, toolCalls: [], replay: [{ item: { type: 'message', content: [] }, tag: '0'.repeat(64) }] };
       },
       route: async (req) => {
         assert.ok(wasMinted(req.text));
