@@ -986,7 +986,7 @@ export class BankService {
 
   /**
    * 홈택스 거래처 관리 목록을 거래처 장부에 넣는다. 없는 거래처는 만들고(source hometax), 있는 거래처는 빈 칸(대표자, 주소, 메일)만 채운다. 사장님이 적은 값은 바꾸지 않는다.
-   * 사업자등록번호가 아닌 번호로 등록한 거래처와 내 사업자는 넣지 않는다(skipped).
+   * 사업자등록번호가 아닌 번호로 등록한 거래처, 내 사업자, 사장님이 삭제한 거래처는 넣지 않는다(skipped).
    */
   private hometaxPartners(p: Params): { rows: number; created: number; filled: number; skipped: number } {
     const read = Array.isArray(p.rows) && p.rows.length <= 5000 ? (p.rows as Array<Record<string, unknown>>) : fail('bad_rows');
@@ -1002,6 +1002,10 @@ export class BankService {
           continue;
         }
         const had = cps.byBizNo(bizNo);
+        if (had?.deletedAt) {
+          out.skipped++;
+          continue;
+        }
         const id = had?.id ?? cps.create({ bizNo, name, source: 'hometax' }).id;
         const filled = cps.fillFromPortal(id, { repName: str(r.rep), address: str(r.address), email: str(r.email) });
         if (!had) out.created++;
@@ -1440,7 +1444,7 @@ export class BankService {
   }
 
   private cpBanking(cpId: string) {
-    if (!new CounterpartyRepo(this.db).get(cpId)) return fail('not_found');
+    if (!new CounterpartyRepo(this.db).listed(cpId)) return fail('not_found');
     return { accounts: this.repo.cpAccounts(cpId), aliases: this.repo.aliases(cpId), terms: this.repo.payTerms(cpId) };
   }
 
@@ -1489,7 +1493,7 @@ export class BankService {
   }
 
   private aliasOffer(txn: BankTxn, cpId: string | null): { name: string; counterpartyId: string; conflict: boolean } | null {
-    if (!cpId || !txn.payer) return null;
+    if (!cpId || !txn.payer || !new CounterpartyRepo(this.db).listed(cpId)) return null;
     const norm = normalizePayerName(txn.payer);
     if (norm.length < 2) return null;
     const owners = this.repo.aliasOwners(norm);
@@ -1601,7 +1605,7 @@ export class BankService {
   private assignTxn(p: Params) {
     const pid = this.profile(p.profileId);
     const t = this.ownTxn(pid, p.txnId);
-    const cpId = typeof p.counterpartyId === 'string' && new CounterpartyRepo(this.db).get(p.counterpartyId) ? p.counterpartyId : fail('not_found');
+    const cpId = typeof p.counterpartyId === 'string' && new CounterpartyRepo(this.db).listed(p.counterpartyId) ? p.counterpartyId : fail('not_found');
     let alias: { id: string } | null = null;
     let conflict = false;
     this.repo.assignTxn(t.id, cpId);

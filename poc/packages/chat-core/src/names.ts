@@ -20,7 +20,7 @@ export const CP_CHOICES_MAX = 8;
 export function counterpartiesNamed(said: string, recs: readonly ChatRecord[]): string[] {
   const key = nameKey(said);
   if ([...key].length < 2) return [];
-  const cps = recs.filter((r) => r.recordId.startsWith('cp:'));
+  const cps = recs.filter((r) => r.recordId.startsWith('cp:') && !r.deleted);
   const byName = cps.filter((r) => nameKey(r.names[0] ?? '') === key);
   return (byName.length ? byName : cps.filter((r) => r.names.slice(1).some((n) => nameKey(n) === key))).map((r) => r.recordId);
 }
@@ -29,7 +29,7 @@ export function counterpartiesNamed(said: string, recs: readonly ChatRecord[]): 
 export function counterpartiesLike(said: string, recs: readonly ChatRecord[]): string[] {
   const key = nameKey(said);
   if ([...key].length < 2) return [];
-  return recs.filter((r) => r.recordId.startsWith('cp:') && nameKey(r.names[0] ?? '').includes(key)).map((r) => r.recordId);
+  return recs.filter((r) => r.recordId.startsWith('cp:') && !r.deleted && nameKey(r.names[0] ?? '').includes(key)).map((r) => r.recordId);
 }
 
 /** 말한 이름이 상호의 띄어 쓴 낱말 하나와 같은가("이마트24" → "이마트24 역삼점", "강남점" → "스마일카페 강남점"). */
