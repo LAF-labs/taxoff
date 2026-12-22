@@ -47,13 +47,13 @@ export interface AgainDraft {
 export const againDraft = (x: IssuedInvoice): AgainDraft => ({ amount: x.supply ?? x.total, vat: x.supply !== null ? 'separate' : 'included', item: x.item });
 export interface PartnerSale {
   counterpartyId: string;
-  recent: Array<{ day: string; total: number; supply: number | null; tax: number | null; credited: number; item: string | null }>;
+  recent: Array<{ day: string; total: number; left: { total: number; supply: number | null }; tax: number | null; credited: number; item: string | null }>;
 }
 export function issuedFromSales(sales: PartnerSale[], cps: Array<{ id: string; name: string }>): IssuedInvoice[] {
   const names = new Map(cps.map((c) => [c.id, c.name]));
   return sales.flatMap((s) => {
     const who = names.get(s.counterpartyId);
-    return who ? s.recent.filter((r) => r.total > 0 && r.credited < r.total && r.tax !== 0).map((r) => ({ cpId: s.counterpartyId, who, date: r.day, total: r.total, supply: r.supply, item: r.item })) : [];
+    return who ? s.recent.filter((r) => r.total > 0 && r.credited < r.total && r.tax !== 0).map((r) => ({ cpId: s.counterpartyId, who, date: r.day, total: r.left.total, supply: r.left.supply, item: r.item })) : [];
   });
 }
 
