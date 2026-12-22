@@ -155,7 +155,7 @@ export const WARM_DONE = 'warm.ready';
 export const HANDOFF_CAP_MS = 30 * 60_000;
 /** 실행 전체 수명 상한(대기 포함). 넘으면 사람 대기 중이면 run.handoff_timeout, 서명 차례면 verify(부장 결정 2026-11-11). */
 export const RUN_LIFETIME_MS = 2 * 60 * 60_000;
-type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap';
+type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
 
 export interface IrRunResult {
   status: RunStatus;
@@ -440,7 +440,7 @@ export class IrRun {
 
   private resumable(out: RunOutcome): boolean {
     if (out.state !== 'HandedOff' && out.state !== 'Paused') return false;
-    return out.code !== 'gate.expired' && !this.denied && !this.halted && !this.stopRequested;
+    return out.code !== 'gate.expired' && !this.denied && !this.halted && !this.stopRequested && !this.i.page.isClosed();
   }
 
   halt(code: string): void {
@@ -448,7 +448,14 @@ export class IrRun {
     this.secretAbort.abort();
     this.denyOpenGate('signal');
     this.enforcer?.haltFor(code);
+    this.cmdWake?.('halted');
   }
+
+  private readonly pageGone = (): void => {
+    if (this.stopRequested) return;
+    this.halt('browser.closed');
+    this.cmdWake?.('halted');
+  };
 
   private denyOpenGate(as: 'stopped' | 'signal'): boolean {
     const r = this.gateReq;
@@ -731,7 +738,10 @@ export class IrRun {
       onEffect: (effect, at) => {
         if (effect.startsWith('ledger.')) commit.ledgerEffect(effect, at);
         if (effect.startsWith('ledger.committed') || effect.startsWith('ledger.not_committed')) this.dropIssueLock();
-        if (effect.startsWith('ledger.not_committed')) this.armed = false;
+        if (effect.startsWith('ledger.not_committed')) {
+          this.armed = false;
+          if (page.isClosed()) this.pageGone();
+        }
       },
     });
     this.controller = c;
@@ -743,7 +753,9 @@ export class IrRun {
     };
 
     let out: RunOutcome;
+    page.once('close', this.pageGone);
     try {
+      if (page.isClosed()) this.pageGone();
       out = await c.start();
       while (this.resumable(out)) {
         this.dropIssueLock();
@@ -781,6 +793,7 @@ export class IrRun {
           out = { state: c.state.name, at: out.at, code: 'run.aborted' };
           break;
         }
+        if (cmd === 'halted') break;
         if (cmd === 'cap') {
           i.journal('run.handoff_timeout', { stepId: out.at ?? '' });
           out = { ...out, code: 'run.handoff_timeout' };
@@ -790,6 +803,7 @@ export class IrRun {
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
     } finally {
+      page.off('close', this.pageGone);
       c.dispose();
       this.dropIssueLock();
       if (phase) i.phase(phase, 'done');

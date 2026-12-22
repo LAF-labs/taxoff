@@ -29,7 +29,7 @@ function slowPage(evalMs: number, snap: DomNode | null = null, openerMs = 0): { 
       return { q: snap ? [...q, { k: 'snap', at: Date.now(), snap, url: 'https://hometax.go.kr/', title: '' }] : q };
     },
   };
-  const ctx = { addInitScript: async () => null, on: () => ctx, off: () => ctx, pages: () => [page] };
+  const ctx = { on: () => ctx, off: () => ctx, pages: () => [page] };
   return {
     page: page as unknown as Page,
     click: (label) => void queue.push({ k: 'click', at: Date.now(), trusted: true, id: 'btn_yes', path: '', tag: 'input', type: 'button', role: '', label }),
