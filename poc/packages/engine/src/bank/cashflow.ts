@@ -32,6 +32,7 @@ const VAT_LIKE = ['부가세', '종합소득세', '원천세'];
 const isRefund = nameMatcher([...TAX_WORDS.filter((x) => !VAT_LIKE.includes(x)), ...[...VAT_LIKE, '부가가치세', '소득세', '법인세'].map((x) => `${x}환급`)], [...TAX_REMARKS, '환급금', '환급', '과오납', '반환', '금'], '[가-힣]+(?=세무서|지방세)', true);
 const PLATFORMS = ['우아한형제들', '배달의민족', '배민', '위대한상상', '요기요', '쿠팡', '쿠팡이츠', '네이버', '지마켓', '옥션', '11번가', '십일번가', '티몬', '위메프', '인터파크', '카카오모빌리티', '카카오스타일', '야놀자', '여기어때', '에어비앤비', '무신사', '버킷플레이스', '컬리', '크몽'];
 const isPlatform = nameMatcher(PLATFORMS, REMARKS, '', true);
+export const isReturned = (payer: string | null): boolean => /(?:환급|환불|반환|취소)(?:금|액|금액)?$/.test(payerWords(payer).join(''));
 export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer'>): boolean => t.direction === 'in' && (isRefund(t.payer) || isPlatform(t.payer));
 const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
 const INTEREST_N = norm(INTEREST_WORDS);

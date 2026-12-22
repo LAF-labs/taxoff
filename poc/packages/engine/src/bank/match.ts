@@ -38,6 +38,7 @@ export interface MatchTxn {
   /** 리포트 갈래가 기타다(내 계좌 사이, 이자, 카드, 세금, 급여, 사업과 무관이 아니다). 이런 줄만 이름 없이 금액으로 닫는다 */
   unclassified: boolean;
   released?: boolean;
+  askOnly?: boolean;
   listedAs?: readonly string[];
   leansTo?: readonly string[];
 }
@@ -195,7 +196,7 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
         if (prefixOf(c.nameNorm) || [...c.aliasSet].some(prefixOf) || [...c.holderSet].some(prefixOf)) put(key, 'prefix');
       }
       const tail = c.nameRead.length >= 2 && pr.length > c.nameRead.length && pr.startsWith(c.nameRead) ? pr.slice(c.nameRead.length) : '';
-      if (tail && (NAME_TAIL.test(tail) || readLatin(c.repNorm).startsWith(tail.replace(/^대표자?/, '')))) put(key, 'prefix');
+      if (tail && (NAME_TAIL.test(tail) || [c.repNorm, ...c.holderSet, ...c.aliasSet].some((x) => readLatin(x).startsWith(tail.replace(/^대표자?/, '') || tail)))) put(key, 'prefix');
       else if (tail && c.nameRead.length >= 3) put(key, 'longer');
     }
   }
@@ -259,6 +260,12 @@ function smallSet(list: readonly MatchReceivable[], amount: number): boolean {
 }
 
 const knownAs = (txn: MatchTxn, sig: ReadonlyMap<string, NameSignal>): Set<string> => new Set([...(txn.listedAs ?? []), ...[...sig].filter(([, s]) => STRENGTH[s] >= 2).map(([k]) => k)]);
+const guessed = (txn: MatchTxn, sig: ReadonlyMap<string, NameSignal>, cpKey: string): boolean => {
+  const s = sig.get(cpKey);
+  if (s === 'longer') return true;
+  const known = knownAs(txn, sig);
+  return s === 'prefix' && known.size > 0 && !known.has(cpKey);
+};
 const paysOther = (txn: MatchTxn, cpKey: string) => [txn.listedAs, txn.leansTo].some((ks) => !!ks?.length && !ks.includes(cpKey));
 
 function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejected: ReadonlySet<string>, back = NEAR_DAYS): MatchReceivable[] {
@@ -335,7 +342,7 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   const keys = new Set(pool.map((r) => r.cpKey));
   if (keys.size !== 1 || [...named.keys()].some((k) => !keys.has(k))) return null;
   const cp = pool[0]!.cpKey;
-  if (named.get(cp) === 'longer') return null;
+  if (txn.askOnly || guessed(txn, named, cp)) return null;
   if (!named.has(cp) && paysOther(txn, cp)) return null;
   const nameless = !payerVariants(txn.payer).some((p) => p.length >= 2);
   if (!named.has(cp) && (pool.length !== 1 || (!nameless && txn.unallocated % 10_000 === 0))) return null;
@@ -506,7 +513,8 @@ export function runMatch(input: MatchInput): MatchResult {
     if (side !== 'in') continue;
     const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands;
     const c = cs[0];
-    if (!c?.signal || c.signal === 'longer' || !ARRIVAL_FITS.has(c.fit)) continue;
+    if (!c?.signal || t.askOnly || guessed(t, sigOf(t), c.cpKey) || !ARRIVAL_FITS.has(c.fit)) continue;
+    if (c.receivableIds.some((id) => byId.get(id)!.writtenOn > addDays(t.day, ADVANCE_DAYS))) continue;
     if (cs.some((x) => x.cpKey !== c.cpKey && x.fit === c.fit && x.strength === c.strength)) continue;
     if (c.fit === 'exact' ? !oneFits(t, byId.get(c.receivableIds[0]!)!) : setsOf(t, c.cpKey) !== (c.fit === 'sum' ? 1 : 0)) continue;
     for (const id of c.receivableIds) arrived.set(id, { txnId: t.id, candidate: c });
