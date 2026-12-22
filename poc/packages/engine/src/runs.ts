@@ -23,6 +23,8 @@ import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
 import { primaryCommitSteps } from './core/cfg.ts';
 import type { RunPermit } from './core/permit.ts';
+import type { PriorOptions } from './core/verify.ts';
+import { certStanding, LOST_LOOKUPS } from './run/cert-standing.ts';
 import { packageParts } from './core/package-parts.ts';
 import type { PackageFiles, Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
@@ -129,6 +131,9 @@ interface PendingGate {
   history: { cpBizNoHmac: string; recipientEmailHmac: string | null; businessKey: string };
 }
 
+/** 처리결과 조회가 보여 주는 기간(1주일)보다 하루 넉넉하게 우리 신청을 찾는다. */
+const CERT_LIST_MS = 8 * 24 * 3_600_000;
+
 interface ActiveRun {
   runId: string;
   intentId: string;
@@ -159,7 +164,7 @@ interface ActiveRun {
   rec: RunRecorder | null;
   page: Page | null;
   kind: 'invoice' | 'cert' | 'report';
-  cert: { inputs: Record<string, string>; businessKey: string } | null;
+  cert: { inputs: Record<string, string>; businessKey: string; checkOnly: boolean } | null;
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 받기 계획 입력. */
   report?: { inputs: { plan: ReportPlanItem[] }; read: number } | null;
   find?: { biz: FoundBiz | null } | null;
@@ -377,6 +382,8 @@ export class RunService extends EventEmitter {
       throw new RunEnd('failed', 'selector_placeholder');
     }
     if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && CERT_CARDS.has(s.card))) throw new RunEnd('failed', 'package.not_loaded');
+    const listed = files.playbook.steps.some((s) => s.type === 'prior');
+    if (p.checkOnly === true && !listed) throw new RunEnd('failed', 'package.not_loaded');
     const checked = certInputs(files.playbook.inputs, p.inputs);
     if (!checked.ok) {
       this.d.log.event('run.cert_input_refused', { playbook: p.playbookId, code: checked.code, field: checked.field });
@@ -386,13 +393,14 @@ export class RunService extends EventEmitter {
     const intentId = ulid();
     const inputsHash = sha256hex(jcs({ playbookId: p.playbookId, inputs }));
     const businessKey = certBusinessKey({ playbookId: p.playbookId, bizNo: profile.bizNo, day: kstDay(this.rate.clock().now), inputs });
-    if (site.portal.kind === 'gov24' && this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates.includes('committed')) {
-      this.d.log.event('run.cert_already_issued_today', { playbook: p.playbookId });
-      throw new RunEnd('failed', 'cert.already_issued_today');
+    const earlier = this.earlierCert({ playbookId: p.playbookId, inputsHash, businessKey, profile, listed });
+    if (earlier) {
+      this.d.log.event('run.cert_not_repeated', { playbook: p.playbookId, code: earlier });
+      throw new RunEnd('failed', earlier);
     }
     const a = this.launch({
       runId: p.runId, intentId, inputsHash, irPkg, playbookId: files.manifest.id, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
-      issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey },
+      issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey, checkOnly: p.checkOnly === true },
     });
     void this.execute(a, null, profile);
     return { runId: p.runId, intentId };
@@ -820,6 +828,7 @@ export class RunService extends EventEmitter {
       const code = latched?.status === 'failed' ? 'portal.blocked_after_commit' : 'post_commit.error';
       result = { ...result, status: 'completed_with_issues', code, approvalNo: committed.verifyRef ?? result.approvalNo };
     }
+    if (a.cert && a.stop && (rows.length || result.documentId)) result = result.documentId ? { ...result, status: 'success', code: undefined } : { ...result, status: 'stopped', code: 'run.stopped_after_apply' };
     if (a.warm && result.code === WARM_DONE) {
       result = { status: 'stopped', code: WARM_DONE };
       const cp = a.pkg?.pkg.files.playbook.steps.find((x) => x.type === 'checkpoint' && x.name === WARM_CHECKPOINT);
@@ -925,6 +934,7 @@ export class RunService extends EventEmitter {
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
       inputs: runInputs,
+      ...(a.cert && !a.rehearsal ? { prior: this.certPrior(a, profile) } : {}),
       ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
@@ -1075,6 +1085,46 @@ export class RunService extends EventEmitter {
         intentId: a.intentId, stepId: x.stepId, runId: a.runId, businessKey: cert.businessKey, playbookId, inputsHash: a.inputsHash,
         packageDigest: a.packageDigest, actionHash: x.actionHash, deviceId: this.deviceId, cpBizNoHmac, recipientEmailHmac: null, issueKey: null,
       }),
+    };
+  }
+
+  /**
+   * 오늘 같은 서류를 같은 입력으로 이미 신청했으면 그 코드(새로 신청하지 않는다). 신청 목록을 먼저 읽는 패키지(listed, prior 스텝)는 앞 신청의 상태를
+   * 목록에서 보므로 원본까지 받은 때만 여기서 막고, 읽지 않는 패키지는 원장만으로 막는다.
+   */
+  private earlierCert(x: { playbookId: string; inputsHash: string; businessKey: string; profile: Profile; listed: boolean }): string | null {
+    if (x.listed) {
+      const midnight = new Date(`${kstDay(this.rate.clock().now)}T00:00:00+09:00`).toISOString();
+      return this.runs.savedDocument({ playbookId: x.playbookId, inputsHash: x.inputsHash, profileId: x.profile.id, sinceIso: midnight }) ? 'cert.already_issued_today' : null;
+    }
+    const states = this.ledger.statesByBusinessKey(x.businessKey);
+    return states.includes('committed') ? 'cert.already_issued_today' : states.some((s) => s !== 'not_committed') ? 'cert.earlier_unconfirmed' : null;
+  }
+
+  /**
+   * 신청 목록에서 앞서 낸 같은 신청을 고른다(certStanding). 결과 모름 신청의 원장도 정리한다: 목록에서 찾으면 committed,
+   * 다 읽은 목록에 LOST_LOOKUPS번 잇달아 없으면 not_committed.
+   */
+  private certPrior(a: ActiveRun, profile: Profile): PriorOptions['choose'] {
+    const cert = a.cert!;
+    const cpBizNoHmac = this.hmac('cert', profile.bizNo!.replace(/\D/g, ''));
+    let reads = 0;
+    return (r) => {
+      const { now } = this.rate.clock();
+      const own = this.ledger.sentSince(a.playbookId, new Date(now - CERT_LIST_MS).toISOString())
+        .filter((x) => x.cpBizNoHmac === cpBizNoHmac && a.commitSteps.includes(x.stepId))
+        .map((x) => {
+          const armed = Date.parse(x.armedAt);
+          const same = [armed, armed - 24 * 3_600_000].some((t) => certBusinessKey({ playbookId: a.playbookId, bizNo: profile.bizNo!, day: kstDay(t), inputs: cert.inputs }) === x.businessKey);
+          return { ref: x.verifyRef, armedAt: x.armedAt, baselineRefs: x.baselineRefs, same, row: x };
+        });
+      const st = certStanding({ rows: r.rows, more: r.more, own, now, onlyCheck: cert.checkOnly });
+      for (const x of st.tied) this.settle(x.own.row, { state: 'committed', reason: 'reverify', ref: x.ref });
+      if (st.t === 'found') return st.row;
+      if (st.t === 'unseen') return { code: 'cert.earlier_unconfirmed' };
+      if (st.lost.length && ++reads < LOST_LOOKUPS) return { again: true };
+      for (const x of st.lost) this.settle(x.row, { state: 'not_committed', reason: 'verify' });
+      return cert.checkOnly ? { code: 'cert.not_applied' } : null;
     };
   }
 
@@ -1309,6 +1359,12 @@ export class RunService extends EventEmitter {
   stop(runId: string): { stopped: boolean } {
     const a = this.active;
     if (!a || a.runId !== runId) return { stopped: false };
+    if (a.cert && a.ir?.armed) {
+      this.journal.append(a.runId, 'run.stop_after_apply', {});
+      a.stop = true;
+      a.ir.stop();
+      return { stopped: true };
+    }
     if (a.ir?.waiting) {
       this.journal.append(a.runId, 'run.stop_in_wait', { armed: a.ir.armed });
       a.stop = !a.ir.armed;

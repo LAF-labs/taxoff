@@ -126,6 +126,11 @@ export class RunRepo {
     return this.db.prepare(`UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'`).run(now()).changes;
   }
 
+  /** 그 뒤에 같은 플레이북을 같은 입력으로 돌린 실행이 보관함에 넣은 서류가 아직 있는가. */
+  savedDocument(q: { playbookId: string; inputsHash: string; profileId: string; sinceIso: string }): boolean {
+    return this.db.prepare('SELECT 1 FROM documents d JOIN runs r ON r.id = d.run_id WHERE r.playbook_id = @playbookId AND r.inputs_hash = @inputsHash AND r.profile_id = @profileId AND d.created_at >= @sinceIso LIMIT 1').get(q) !== undefined;
+  }
+
   status(id: string): string | null {
     const r = this.db.prepare('SELECT status FROM runs WHERE id = ?').get(id) as Row | undefined;
     return r ? String(r.status) : null;
@@ -298,6 +303,14 @@ export class Ledger {
     return this.db
       .prepare(`SELECT * FROM irreversible_log WHERE state = 'in_doubt' AND playbook_id = ? AND armed_at >= ? AND (reverify_day IS NULL OR reverify_day <> ?) ORDER BY armed_at DESC, rowid DESC`)
       .all(playbookId, sinceIso, day)
+      .map((r) => toLedger(r as Row));
+  }
+
+  /** 그 뒤에 무장한 이 플레이북의 줄(커밋되지 않은 것으로 끝난 줄은 뺀다), 최근 것부터. */
+  sentSince(playbookId: string, sinceIso: string): LedgerRow[] {
+    return this.db
+      .prepare(`SELECT * FROM irreversible_log WHERE playbook_id = ? AND armed_at >= ? AND state <> 'not_committed' ORDER BY armed_at DESC, rowid DESC`)
+      .all(playbookId, sinceIso)
       .map((r) => toLedger(r as Row));
   }
 

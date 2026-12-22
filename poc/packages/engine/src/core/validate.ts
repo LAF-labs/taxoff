@@ -206,6 +206,7 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
       if (strings[k] === undefined) bad('V-01', `verify.rowVerdict ${k}가 strings에 없음`, s.id);
       else re('V-01', strings[k], `strings ${k}(rowVerdict)`, s.id);
     }
+    if (s.type === 'verify' && s.lookup.rowState) for (const p of [s.lookup.rowState.refused, s.lookup.rowState.spent, s.lookup.rowState.done, s.lookup.rowState.closed]) patternRefs.add(p.patternRef);
     if (s.type === 'submit' && s.expectConfirm && strings[s.expectConfirm] !== undefined) re('V-01', confirmPattern(s, strings[s.expectConfirm]!), `strings ${s.expectConfirm}(expectConfirm)`, s.id);
     if (s.type === 'wait' && s.for === 'dialog' && s.value && strings[s.value] !== undefined) {
       re('V-01', strings[s.value], `strings ${s.value}(wait dialog)`, s.id);
@@ -656,6 +657,17 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
     if (!lp) bad('V-22', `조회 패키지 ${used.id}가 설치되어 있지 않음`, s.id);
     else if (lp.manifest.version !== used.version) bad('V-22', `조회 패키지 ${used.id}의 버전이 lookupsUsed와 다름`, s.id);
   }
+  for (const s of steps) {
+    if (s.type !== 'prior') continue;
+    const of = info.get(s.of)?.step;
+    if (of?.type !== 'verify' || !of.lookup.rowState) bad('V-28', `prior.of ${s.of}가 rowState 있는 verify 스텝이 아님`, s.id);
+    for (const x of irreversible) if (!(cfg.domData.get(x)?.has(s.id) ?? false)) bad('V-28', `prior가 비가역 스텝 ${x}를 지배하지 않음`, s.id);
+    if (info.has(s.on.found)) {
+      const auto = new Map([...cfg.succ].map(([a, m]) => [a, new Map([...m].filter(([, k]) => k !== 'observed'))] as const));
+      const seen = reachable(s.on.found, auto, new Set([s.id]));
+      for (const x of irreversible) if (seen.has(x)) bad('V-28', `prior.found에서 prior를 다시 지나지 않고 비가역 스텝 ${x}에 닿음`, s.id);
+    }
+  }
   if (manifest.kind === 'lookup') v.push(...lookupViolations(pkg, cfg));
 
   for (const s of steps) if (s.type === 'save_pdf' && s.nameTemplate !== undefined && nameTemplateProblem(s.nameTemplate)) bad('V-23', `nameTemplate ${nameTemplateProblem(s.nameTemplate)}`, s.id);
@@ -757,6 +769,11 @@ export function nameTemplateProblem(t: string): string | null {
   return null;
 }
 
+const boundByPrior = (info: Cfg['info'], s: StepOf<'prior'>): string[] => {
+  const v = info.get(s.of)?.step;
+  return v?.type === 'verify' ? Object.values(v.lookup.bind ?? {}) : [];
+};
+
 function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<string>, bad: (rule: string, message: string, step?: string, target?: string) => void): void {
   const { info } = cfg;
   const domData = (a: string, b: string) => cfg.domData.get(b)?.has(a) ?? false;
@@ -766,9 +783,22 @@ function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<st
   };
   const varDefs = new Map<string, string[]>();
   const def = (name: string, id: string) => varDefs.set(name, [...(varDefs.get(name) ?? []), id]);
+  const priorDefs = new Map<string, StepOf<'prior'>[]>();
+  /** prior가 묶는 변수: found 갈래로만 묶으므로, 다른 정의를 지나지 않고 none 갈래로 at에 닿는 길이 없어야 한다. */
+  const definedByPrior = (name: string, at: string) => {
+    const ps = priorDefs.get(name) ?? [];
+    if (!ps.length) return false;
+    const stops = new Set((varDefs.get(name) ?? []).filter((d) => d !== at));
+    const succ = new Map([...cfg.succ].map(([a, m]) => {
+      const p = ps.find((x) => x.id === a);
+      return [a, p ? new Map([...m].filter(([b]) => b !== p.on.found)) : m] as const;
+    }));
+    return !reachable(cfg.entry, succ, stops).has(at);
+  };
   for (const s of steps) {
     if (s.type === 'extract' || s.type === 'capture') def(s.name, s.id);
     if (s.type === 'verify') for (const name of Object.values(s.lookup.bind ?? {})) def(name, s.id);
+    if (s.type === 'prior') for (const name of boundByPrior(info, s)) priorDefs.set(name, [...(priorDefs.get(name) ?? []), s]);
     if (s.type === 'grid_check' && s.bind) def(s.bind, s.id);
   }
   const branchesFor = (name: string) =>
@@ -792,7 +822,7 @@ function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<st
       }
     } else if (scope === 'vars') {
       const n = refHead(ref, 'vars')!;
-      if (!(varDefs.get(n) ?? []).some((d) => d !== at && domData(d, at))) bad('V-15', `$vars.${n}를 정의하는 스텝이 지배하지 않음`, at);
+      if (!(varDefs.get(n) ?? []).some((d) => d !== at && domData(d, at)) && !definedByPrior(n, at)) bad('V-15', `$vars.${n}를 정의하는 스텝이 지배하지 않음`, at);
     } else if (scope === 'human') {
       const n = refHead(ref, 'human')!;
       const h = info.get(n)?.step;
@@ -815,6 +845,7 @@ function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<st
       if (s.attach) use(s.attach, s.id, irr);
     }
     if (s.type === 'verify') for (const r of Object.values(s.lookup.match)) use(r, s.id, 'other');
+    if (s.type === 'prior') for (const r of Object.values(s.match)) use(r, s.id, 'other');
     if (s.type === 'submit') for (const r of Object.values(s.expectConfirmVars ?? {})) use(r, s.id, 'irreversible');
     if (s.type === 'upload' || s.type === 'grid_check') {
       // 금고에 넘기는 묶음과 공급자는 선언된 입력에서만 온다(V-26, ADR-063). 화면에서 읽은 값($readback, $vars)으로 파일을 만들지 않는다.

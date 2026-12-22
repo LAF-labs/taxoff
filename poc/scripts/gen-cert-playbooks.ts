@@ -20,7 +20,7 @@ export function certOutputs(): Map<string, string> {
   const read = (id: string, f: string) => JSON.parse(fs.readFileSync(path.join(DIR, id, f), 'utf8'));
   const h04 = 'hometax.cert.taxpayment';
   const h04Files = withH01Login({ manifest: read(h04, 'manifest.json'), playbook: read(h04, 'playbook.json'), selectors: read(h04, 'selectors.json'), strings: read(h04, 'strings.ko.json') } as PackageFiles);
-  put(withConfirmLayer(withFormCheck(withOriginalPdf(h04Files, 'national_tax_cert', '1.1.6'), 's11', 'hometax.cert.taxpayment.form.title'), 'hometax.cert.taxpayment.form.applyButton'));
+  put(withConfirmLayer(withFormCheck(withOriginalPdf(h04Files, 'national_tax_cert', '납세증명서(국세완납증명)', '1.1.6'), 's11', 'hometax.cert.taxpayment.form.title'), 'hometax.cert.taxpayment.form.applyButton'));
   put(gov24HistoryPackage());
   for (const d of GOV24_DOCS) put(gov24Package(d));
   out.set('CAPTURE-hometax-cert.md', captureList());

@@ -83,9 +83,6 @@
     "1기",
     "2기"
    ]
-  },
-  "issueNo": {
-   "type": "string"
   }
  },
  "preconditions": [
@@ -433,14 +430,19 @@
   },
   {
    "id": "s10",
-   "type": "branch",
+   "type": "prior",
+   "of": "s30",
+   "match": {
+    "certDoc": "$inputs.certDoc"
+   },
    "on": {
-    "inputPresent": "issueNo"
+    "found": "s30r",
+    "none": "s10g"
    },
-   "cases": {
-    "true": "s40"
-   },
-   "default": "s10g"
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   },
   {
    "id": "s10g",
@@ -732,6 +734,25 @@
     "bind": {
      "approvalNo": "issueNo",
      "action": "issueAction"
+    },
+    "rowState": {
+     "receivedAt": "receivedAt",
+     "refused": {
+      "column": "action",
+      "patternRef": "cert.result.refused"
+     },
+     "spent": {
+      "column": "issued",
+      "patternRef": "cert.result.spent"
+     },
+     "done": {
+      "column": "action",
+      "patternRef": "cert.result.print"
+     },
+     "closed": {
+      "column": "status",
+      "patternRef": "cert.result.closed"
+     }
     }
    },
    "failSignals": [
@@ -758,6 +779,21 @@
     }
    },
    "code": "cert.not_issued",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s30p",
+   "type": "assert",
+   "cond": {
+    "varMatches": {
+     "name": "issueAction",
+     "patternRef": "cert.result.print"
+    }
+   },
+   "code": "cert.not_ready",
    "onFail": {
     "retry": 0,
     "then": "abort"
@@ -860,70 +896,6 @@
    "id": "s34",
    "type": "end",
    "status": "success"
-  },
-  {
-   "id": "s40",
-   "type": "goto",
-   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=43&tm2lIdx=4315000000&tm3lIdx=4315050000"
-  },
-  {
-   "id": "s40a",
-   "type": "wait",
-   "for": "cond",
-   "until": {
-    "any": [
-     {
-      "exists": "hometax.cert.result.firstRow"
-     },
-     {
-      "all": [
-       {
-        "textMatches": {
-         "target": "hometax.cert.result.screen",
-         "patternRef": "cert.result.anyScreen"
-        }
-       },
-       {
-        "not": {
-         "textMatches": {
-          "target": "hometax.cert.result.screen",
-          "patternRef": "cert.result.screen"
-         }
-        }
-       }
-      ]
-     }
-    ]
-   },
-   "timeoutMs": 30000,
-   "onFail": {
-    "retry": 0,
-    "then": "abort"
-   }
-  },
-  {
-   "id": "s40m",
-   "type": "assert",
-   "cond": {
-    "exists": "hometax.cert.result.firstRow"
-   },
-   "code": "cert.result_page_moved",
-   "onFail": {
-    "retry": 0,
-    "then": "abort"
-   }
-  },
-  {
-   "id": "s40b",
-   "type": "pick",
-   "target": "hometax.cert.result.rows",
-   "by": "$inputs.issueNo",
-   "timeoutMs": 30000,
-   "then": "s31c",
-   "onFail": {
-    "retry": 0,
-    "then": "abort"
-   }
   }
  ],
  "postconditions": [

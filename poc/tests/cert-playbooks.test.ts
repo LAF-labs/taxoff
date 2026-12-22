@@ -88,8 +88,8 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       assert.deepEqual((p.playbook.inputs as Record<string, { default?: string }>).rrnDisclosure!.default, '비공개');
       assert.equal(s('s32').docType, d.docType);
       assert.equal((s('s30').on as { not_committed: string }).not_committed, 's10a');
-      assert.deepEqual([s('s10').type, s('s10g').type, s('s10a').type], ['branch', 'goto', 'checkpoint']);
-      assert.deepEqual([s('s10').on, s('s10').cases, s('s10').default], [{ inputPresent: 'issueNo' }, { true: 's40' }, 's10g']);
+      assert.deepEqual([s('s10').type, s('s10g').type, s('s10a').type], ['prior', 'goto', 'checkpoint']);
+      assert.deepEqual([s('s10').of, s('s10').match, s('s10').on], ['s30', { certDoc: '$inputs.certDoc' }, { found: 's30r', none: 's10g' }]);
     }
   });
 

@@ -40,7 +40,10 @@ export function h01Login(): H01Login {
 
 export const CERT_VERSION = '1.0.5';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
-/** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). 1.0.2: 행 단추 글(출력·처리(발급)불가)을 action 열로 읽는다. */
+/**
+ * 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). 1.0.2: 민원 이름으로 찾지 않고 홈택스가 처음 보여 주는 최근 신청 목록을 읽는다.
+ * 이름 검색은 표준재무제표증명을 0건으로 답한다(실화면 2026-12-22). 접수일시·행 단추 글·발급 수량 열을 더 읽는다(ADR-102).
+ */
 export const LOOKUP_VERSION = '1.0.2';
 const VERIFIED = '2026-11-10';
 const ZERO = '0'.repeat(64);
@@ -234,20 +237,29 @@ const dict = (entries: Record<string, TplEntry>, commit: boolean) => ({
 const RESULT_ROWS = 'hometax.cert.result.rows';
 const TAIL_START = 's30r';
 const REFUSED = 'cert.result.refused';
-/** 발급 확인이 신청 행의 접수번호와 행 단추 글(출력·처리(발급)불가)을 묶는다. */
+/** 발급 확인과 신청 전 확인이 신청 행의 접수번호와 행 단추 글(출력·처리(발급)불가)을 묶는다. */
 export const VERIFY_BIND = { approvalNo: 'issueNo', action: 'issueAction' } as const;
 const RESULT_SCREEN = 'hometax.cert.result.screen';
 const RESULT_FIRST_ROW = 'hometax.cert.result.firstRow';
 const SCREEN_RESULT = 'cert.result.screen';
 const SCREEN_ANY = 'cert.result.anyScreen';
-/** 가져오기 구간의 첫 스텝. 접수번호(issueNo)를 받은 실행은 신청하지 않고 여기서 처리결과 조회의 그 행을 받는다. */
-export const FETCH_START = 's40';
-/**
- * 커밋 뒤 구간이 쓰는 글: 홈택스가 발급하지 않은 신청의 행 단추 글(실화면 2026-12-22 표준재무제표증명 「처리(발급)불가」),
- * 처리결과 조회 화면 이름(머리말 위치 표시)과 아무 화면 이름.
- */
+const PRINT = 'cert.result.print';
+const SPENT = 'cert.result.spent';
+const CLOSED = 'cert.result.closed';
+/** 처리결과 조회 한 행의 상태(실화면 2026-12-22 녹화 5개). 받은 증명은 발급 수량이 0/1에서 1/1이 되고, 거절된 신청도 처리상태는 처리완료다. */
+export const ROW_STATE = {
+  receivedAt: 'receivedAt',
+  refused: { column: 'action', patternRef: REFUSED },
+  spent: { column: 'issued', patternRef: SPENT },
+  done: { column: 'action', patternRef: PRINT },
+  closed: { column: 'status', patternRef: CLOSED },
+} as const;
+/** 신청 전 확인(prior)과 발급 뒤 구간이 쓰는 글: 행 단추, 발급 수량, 처리상태, 처리결과 조회 화면 이름(머리말 위치 표시)과 아무 화면 이름. */
 export const TAIL_STRINGS: Readonly<Record<string, string>> = {
   [REFUSED]: '^(처리\\(발급\\)|처리|발급)불가$',
+  [PRINT]: '^출력$',
+  [SPENT]: '^[1-9][0-9]*/[0-9]+$',
+  [CLOSED]: '^처리완료$',
   [SCREEN_RESULT]: '^민원신청 처리결과 조회$',
   [SCREEN_ANY]: '^.+$',
 };
@@ -286,28 +298,27 @@ function resultList(id: string): Step[] {
 export function originalPdfTail(docType: string): Step[] {
   return [
     { id: TAIL_START, type: 'assert', cond: { not: { varMatches: { name: 'issueAction', patternRef: REFUSED } } }, code: 'cert.not_issued', onFail: { retry: 0, then: 'abort' } },
+    { id: 's30p', type: 'assert', cond: { varMatches: { name: 'issueAction', patternRef: PRINT } }, code: 'cert.not_ready', onFail: { retry: 0, then: 'abort' } },
     ...resultList('s31'),
     { id: 's31b', type: 'pick', target: RESULT_ROWS, by: '$vars.issueNo', timeoutMs: 30000, onFail: { retry: 0, then: 'abort' } },
     { id: 's31c', type: 'wait', for: 'selector', value: WARN_YES, timeoutMs: 15000, onFail: { retry: 0, then: 'abort' } },
     { id: 's31d', type: 'click', target: WARN_YES, onFail: { retry: 0, then: 'abort' } },
     { id: 's32', type: 'save_pdf', strategy: 'original', docType, onFail: { retry: 0, then: 'abort' } },
     { id: 's34', type: 'end', status: 'success' },
-    ...resultList(FETCH_START),
-    { id: `${FETCH_START}b`, type: 'pick', target: RESULT_ROWS, by: '$inputs.issueNo', timeoutMs: 30000, then: 's31c', onFail: { retry: 0, then: 'abort' } },
   ] as Step[];
 }
 
-/** 가져오기 입력: 앞 실행이 신청을 마친 증명의 접수번호. 있으면 로그인 뒤 신청 화면 대신 가져오기 구간으로 간다. */
-export const FETCH_INPUT = { issueNo: { type: 'string' } } as const;
-
-/** 로그인 뒤 첫 이동(s10 goto)을 접수번호 갈림으로 바꾼다. 이동은 s10g가 된다. 이미 바뀌었으면 그대로 둔다. */
-export function withFetchBranch(steps: Step[]): Step[] {
+/**
+ * 로그인 뒤 첫 이동(s10 goto) 앞에 신청 목록 확인을 둔다(ADR-102). 앞서 낸 같은 신청이 있으면 새로 신청하지 않고 발급 뒤 구간이 그 행을 받는다.
+ * 이동은 s10g가 된다. 이미 있으면 그대로 둔다.
+ */
+export function withPriorCheck(steps: Step[]): Step[] {
   const at = steps.findIndex((s) => s.id === 's10');
   if (at < 0) throw new Error('s10이 없다');
-  if (steps[at]!.type === 'branch') return steps;
-  if (steps[at]!.type !== 'goto') throw new Error('s10이 이동이 아니다');
-  const fetch = { id: 's10', type: 'branch', on: { inputPresent: 'issueNo' }, cases: { true: FETCH_START }, default: 's10g' } as Step;
-  return [...steps.slice(0, at), fetch, { ...steps[at]!, id: 's10g' }, ...steps.slice(at + 1)];
+  const go = steps[at]!.type === 'goto' ? { ...steps[at]!, id: 's10g' } : null;
+  if (!go && steps[at + 1]?.id !== 's10g') throw new Error('s10이 이동이 아니다');
+  const prior = { id: 's10', type: 'prior', of: 's30', match: { certDoc: '$inputs.certDoc' }, on: { found: TAIL_START, none: 's10g' }, onFail: { retry: 0, then: 'abort' } } as Step;
+  return [...steps.slice(0, at), prior, ...(go ? [go] : []), ...steps.slice(at + 1)];
 }
 
 const PRINT_REVIEW = { by: 'cert-docs', reason: '발급 확인(verify committed) 뒤 이미 발급된 증명의 원본 PDF를 받는 단계다. 새 신청이 아니다(ADR-062)' };
@@ -386,7 +397,7 @@ function steps(doc: CertDoc): Step[] {
       lookup: {
         playbook: LOOKUP_ID,
         match: { certDoc: '$readback.certDoc' },
-        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: VERIFY_BIND,
+        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: VERIFY_BIND, rowState: ROW_STATE,
       },
       failSignals: [{ css: '#errorDialog', text: '^(발급|신청)(이|에) 실패했습니다.*$' }],
       on: { committed: TAIL_START, not_committed: 's10a', unknown: 'handoff' },
@@ -403,7 +414,6 @@ function inputs(doc: CertDoc): Record<string, unknown> {
     submitTo: { type: 'enum', required: true, values: SUBMIT_TO },
     rrnDisclosure: { type: 'enum', values: ['공개', '비공개'], default: '비공개' },
     ...Object.fromEntries(doc.fields.filter((f) => !f.screenOnly).map((f) => [f.input, f.inputDef])),
-    ...FETCH_INPUT,
   };
 }
 
@@ -429,7 +439,7 @@ export function certPackage(doc: CertDoc): PackageFiles {
     playbook: {
       ir: 2, id: doc.id, version: doc.version ?? CERT_VERSION, portal: 'hometax', profileKinds: ['business'], effects: ['issue_document'], inputs: inputs(doc),
       preconditions: [{ profileHas: 'signMethod' }, { profileHas: 'bizNo' }],
-      steps: withFetchBranch(steps(doc)),
+      steps: withPriorCheck(steps(doc)),
       postconditions: [{ varSet: 'issueNo' }, { artifact: 'pdf' }],
       pacing: { profile: 'interactive' },
       closeWindows: h01Login().closeWindows,
@@ -476,15 +486,18 @@ export const LOGIN_IDS = new Set(['s1', 's90', 's91', 's92', 's93', ...H01_LOGIN
 const OLD_LOGIN_KEYS = ['hometax.nav.home', 'hometax.login.root', 'hometax.login.startButton', 'hometax.login.simpleAuthButton', 'hometax.captcha.image', 'hometax.captcha.input', 'hometax.captcha.submit'];
 
 /** 손으로 쓴 H-04 패키지의 발급 뒤 구간을 원본 PDF 구간(originalPdfTail)으로 바꾼다. 이미 바뀌었으면 그대로 둔다. */
-export function withOriginalPdf(f: PackageFiles, docType: string, version: string): PackageFiles {
+export function withOriginalPdf(f: PackageFiles, docType: string, docName: string, version: string): PackageFiles {
   const pb = f.playbook as unknown as { steps: Step[]; version: string };
   const at = pb.steps.findIndex((s) => s.id === TAIL_START || s.id === 's31');
   if (at < 0) throw new Error(`${f.manifest.id}: s31이 없다`);
-  pb.steps = withFetchBranch([...pb.steps.slice(0, at), ...originalPdfTail(docType)]);
-  Object.assign((pb as unknown as { inputs: Record<string, unknown> }).inputs, FETCH_INPUT);
+  pb.steps = withPriorCheck([...pb.steps.slice(0, at), ...originalPdfTail(docType)]);
+  const inputs = (pb as unknown as { inputs: Record<string, unknown> }).inputs;
+  delete inputs.issueNo;
+  inputs.certDoc = { type: 'enum', values: [docName], default: docName };
   const v = pb.steps.find((s) => s.type === 'verify' && s.lookup.playbook === LOOKUP_ID);
   if (v?.type !== 'verify') throw new Error(`${f.manifest.id}: ${LOOKUP_ID} 발급 확인이 없다`);
   v.lookup.bind = VERIFY_BIND;
+  v.lookup.rowState = ROW_STATE;
   v.on.committed = TAIL_START;
   Object.assign(f.strings as Record<string, string>, TAIL_STRINGS);
   pb.version = version;

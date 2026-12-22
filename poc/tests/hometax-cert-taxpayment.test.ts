@@ -165,8 +165,9 @@ function h04Run(o: { screen?: Partial<Record<string, string>>; stuck?: string[];
     saved.push(s.docType);
     return { t: 'next' };
   };
+  const prior: Handler<'prior'> = async (s) => ({ t: 'jump', to: s.on.none });
   const events: string[] = [];
-  const it = new Interpreter(pkg.playbook, { ...BASIC_HANDLERS, checkpoint, decide, gate, save_pdf: savePdf }, env, { retries: { stepMax: 2, backoff: 'equal_jitter', baseMs: 1000, capMs: 8000 }, retryFloorMs: 800, random: () => 0.5 }, {
+  const it = new Interpreter(pkg.playbook, { ...BASIC_HANDLERS, prior, checkpoint, decide, gate, save_pdf: savePdf }, env, { retries: { stepMax: 2, backoff: 'equal_jitter', baseMs: 1000, capMs: 8000 }, retryFloorMs: 800, random: () => 0.5 }, {
     event: (n, d) => n === 'step.finished' && events.push(`${d.stepId}${d.code ? `:${d.code}` : ''}`),
   });
   return { page, act, it, events, card: () => card, saved };

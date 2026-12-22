@@ -30,7 +30,7 @@ import type { RunStateName } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, takeBaseline, VerifyBook, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, priorHandler, takeBaseline, VerifyBook, type PriorOptions, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -104,6 +104,8 @@ export interface IrRunInput {
   profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: string | null };
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
+  /** 신청 목록에서 앞서 낸 같은 신청을 고른다(prior 스텝). 없으면 늘 새로 신청한다. */
+  prior?: PriorOptions['choose'];
   inputs: Record<string, unknown>;
   /** report_sync가 읽은 구간을 넘길 곳(ADR-068 결정 6). 없으면 report_sync 스텝이 없는 실행이다. */
   reportSink?: ReportSink;
@@ -215,7 +217,8 @@ export function certPhases(ir: PlaybookIR): Record<string, string> {
     if (!started) continue;
     if (s.type === 'end') break;
     let p: string;
-    if (s.type === 'gate') p = 'gate';
+    if (s.type === 'prior') p = 'verify';
+    else if (s.type === 'gate') p = 'gate';
     else if (s.type === 'submit') {
       p = 'sign';
       committed = true;
@@ -611,7 +614,13 @@ export class IrRun {
         ...(i.secretEvent ? { event: i.secretEvent } : {}),
       })
       : null;
-    const handlers: Handlers = { ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }) };
+    const handlers: Handlers = {
+      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
+      prior: priorHandler(verifyDeps, ir, {
+        choose: (r) => i.prior?.(r) ?? null, signal: this.stopAbort.signal,
+        onRead: (r) => i.journal('prior.read', r),
+      }),
+    };
     let phase: string | null = null;
     const kind = i.kind ?? 'invoice';
     const lock = kind === 'invoice' ? i.issueLock : undefined;

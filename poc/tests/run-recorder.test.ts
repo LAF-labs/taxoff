@@ -23,6 +23,7 @@ function slowPage(evalMs: number, snap: DomNode | null = null, openerMs = 0): { 
     on: () => page,
     off: () => page,
     isClosed: () => false,
+    url: () => 'https://hometax.go.kr/serp/clipreport.do',
     evaluate: async () => {
       const q = queue.splice(0);
       await sleep(evalMs);
@@ -50,6 +51,23 @@ describe('녹화기 닫기(ADR-099)', () => {
       const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
       assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['예']);
       assert.equal(r.events.at(-1)?.k, 'end');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('화면을 한 번도 읽지 못한 창도 주소는 남는다(곧 닫힌 원본 뷰어)', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-url-'));
+    try {
+      const make = async (runId: string, snap: DomNode | null) => {
+        const rec = new RunRecorder({ dir, runId, flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 1_000 });
+        await rec.attach(slowPage(5, snap).page);
+        await sleep(20);
+        await rec.close('success', null);
+        return parseRecording(await fs.readFile(rec.path, 'utf8')).events.flatMap((e) => (e.k === 'nav' || e.k === 'snap' ? [`${e.k} ${e.url}`] : []));
+      };
+      assert.deepEqual(await make('run-blind', null), ['nav https://hometax.go.kr/serp/clipreport.do']);
+      assert.deepEqual(await make('run-seen', ['html', 0, '']), ['snap https://hometax.go.kr/'], '화면을 남긴 창에는 더 적지 않는다');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

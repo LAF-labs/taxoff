@@ -61,8 +61,22 @@ export interface Lookup {
   notCommittedPolicy: { minElapsedMs: number; lookups: number };
   bind?: Readonly<Record<string, string>>;
   rowVerdict?: { column: string; sent: string; notSent: string };
+  rowState?: RowStateRule;
   maxMs?: number;
 }
+
+/**
+ * 신청 행의 상태를 정하는 열(IR rev v1.3.12, ADR-102). 위에서부터 처음 맞는 것이다: refused = 거절, spent = 이미 받아 간 것, done = 지금 받을 수 있음,
+ * closed = 처리는 끝났지만 여기서 받는 것이 아님(우편 등). 어디에도 안 맞으면 아직 처리 중이다. receivedAt은 접수일시 열이다(「YYYY-MM-DD HH:mm:ss」).
+ */
+export interface RowStateRule {
+  receivedAt: string;
+  refused: RowPattern;
+  spent: RowPattern;
+  done: RowPattern;
+  closed: RowPattern;
+}
+export interface RowPattern { column: string; patternRef: string }
 
 export type SignFlowAction = 'human:secret' | 'secret_fill:security_card' | 'wait:push';
 export interface SignFlow {
@@ -128,6 +142,11 @@ export type SignStep = StepBase & { type: 'sign'; method: SignMethod | '$profile
  */
 export type SubmitStep = StepBase & { type: 'submit'; target: string; intent: '$intent.id'; verify: string; expectConfirm?: string; expectConfirmVars?: Record<string, string>; signFlow?: SignFlow };
 export type VerifyStep = StepBase & { type: 'verify'; lookup: Lookup; failSignals?: FailSignal[]; on: { committed: OutcomeTarget; not_committed: OutcomeTarget; unknown: OutcomeTarget } };
+/**
+ * prior(IR rev v1.3.12, ADR-102): 신청 화면을 열기 전에 verify `of`의 조회로 신청 목록을 읽는다. 같은 신청이 이미 처리 중이거나 오늘 거절됐거나
+ * 이 앱이 신청하고 아직 받지 않은 것이면 그 행을 verify의 bind 이름으로 묶고 found로, 없으면 none으로 간다.
+ */
+export type PriorStep = StepBase & { type: 'prior'; of: string; match: Record<string, string>; on: { found: OutcomeTarget; none: OutcomeTarget } };
 export type CaptureStep = StepBase & { type: 'capture'; name: string; from: From };
 export type SavePdfStep = StepBase & { type: 'save_pdf'; strategy: 'original' | 'print' | 'page_pdf' | 'wallet'; docType: string; nameTemplate?: string };
 export type SendEmailStep = StepBase & { type: 'send_email'; via: 'portal' | 'local'; to: string; attach?: string; intent?: '$intent.id'; followUpOf: string; verify: string };
@@ -154,7 +173,7 @@ export type ReportSyncStep = StepBase & { type: 'report_sync'; plan: string };
 
 export type Step =
   | GotoStep | ClickStep | FillStep | SelectStep | PressStep | WaitStep | AssertStep | ExtractStep | DecideStep | CheckpointStep
-  | ReadbackStep | GateStep | HumanStep | HumanCommitStep | SecretFillStep | SignStep | SubmitStep | VerifyStep | CaptureStep
+  | ReadbackStep | GateStep | HumanStep | HumanCommitStep | SecretFillStep | SignStep | SubmitStep | VerifyStep | PriorStep | CaptureStep
   | SavePdfStep | SendEmailStep | BranchStep | RepeatStep | HandoffStep | EndStep | PickStep | UploadStep | GridCheckStep | ReportSyncStep;
 export type StepType = Step['type'];
 export type StepOf<T extends StepType> = Extract<Step, { type: T }>;

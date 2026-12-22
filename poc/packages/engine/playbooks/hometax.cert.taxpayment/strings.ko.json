@@ -15,5 +15,8 @@
  "login.loggedOut": "^로그인$",
  "cert.result.refused": "^(처리\\(발급\\)|처리|발급)불가$",
  "cert.result.screen": "^민원신청 처리결과 조회$",
- "cert.result.anyScreen": "^.+$"
+ "cert.result.anyScreen": "^.+$",
+ "cert.result.print": "^출력$",
+ "cert.result.spent": "^[1-9][0-9]*/[0-9]+$",
+ "cert.result.closed": "^처리완료$"
 }

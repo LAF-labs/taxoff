@@ -5,5 +5,9 @@
  "lookup.column.approvalNo": "tbx_rcatNo",
  "lookup.column.status": "btn_cvaTrtStatCdNm",
  "lookup.column.action": "btn_cvaDcumGranMthdNm",
- "lookup.table.cellIdPattern": "^mf_txppWframe_gen_cvaInf_(\\d+)_(.+)$"
+ "lookup.table.cellIdPattern": "^mf_txppWframe_gen_cvaInf_(\\d+)_(.+)$",
+ "lookup.column.receivedAt": "tbx_rcatDtm",
+ "lookup.column.issued": "tbx_cerpIsnQty",
+ "lookup.table.complete": "newest",
+ "lookup.table.pageSize": "10"
 }
