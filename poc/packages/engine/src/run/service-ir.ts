@@ -26,11 +26,11 @@ import { BrowserAgent } from './browser-agent.ts';
 import { portalLogin } from './reverify.ts';
 import { PageJudge } from './judge.ts';
 import { GateTokens, wmaxMs } from '../core/token.ts';
-import type { RunStateName } from '../core/machine.ts';
+import type { RunStateName, VerifyResult } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, takeBaseline, VerifyBook, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, takeBaseline, VerifyBook, verifyOfIrreversible, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -156,6 +156,7 @@ export const HANDOFF_CAP_MS = 30 * 60_000;
 /** 실행 전체 수명 상한(대기 포함). 넘으면 사람 대기 중이면 run.handoff_timeout, 서명 차례면 verify(부장 결정 2026-11-11). */
 export const RUN_LIFETIME_MS = 2 * 60 * 60_000;
 type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
+const LISTED_SINCE = 'verify.listed_since';
 
 export interface IrRunResult {
   status: RunStatus;
@@ -263,6 +264,7 @@ export class IrRun {
   private wiring: RunWiring | null = null;
   private history: GateHistory | null = null;
   private stopRequested = false;
+  private checking = false;
   private formStarted = false;
   private mail: boolean | undefined;
   private verified = false;
@@ -481,7 +483,7 @@ export class IrRun {
 
     const enforcer = new RunEnforcer({
       guard: i.rate, clock, mono: () => performance.now(), dict: i.signals ?? SIGNAL_DICT[i.portal.kind], profileId: i.profile.id,
-      journal: i.journal, stopRequested: () => this.stopRequested, ...(i.paced ? { onPace: i.paced } : {}),
+      journal: i.journal, stopRequested: () => this.stopRequested && !this.checking, ...(i.paced ? { onPace: i.paced } : {}),
       onLatch: () => {
         this.denyOpenGate('signal');
         this.controller?.abort();
@@ -628,6 +630,21 @@ export class IrRun {
       const r = i.ledger.get(i.intentId, x);
       return r ? [r.state] : [];
     });
+    const sole = kind === 'invoice' && !i.ir.bulk && commitSteps.length === 1 ? commitSteps[0]! : null;
+    const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
+    let approved = false;
+    let approvedList: ReadonlySet<string> | undefined;
+    let handedBackAt: number | null = null;
+    const issuedByHand = async (v: StepOf<'verify'>): Promise<VerifyResult> => {
+      i.phase('verify', 'now');
+      this.checking = true;
+      const { result } = await judgeVerify(verifyDeps, v, handedBackAt === null ? {} : { handedBackAt }).finally(() => (this.checking = false));
+      if (result === 'not_committed') {
+        approved = false;
+        i.phase('verify', 'done');
+      }
+      return result;
+    };
 
     const lifetimeEnd = clock.now() + (i.lifetimeMs ?? RUN_LIFETIME_MS);
     const lifeLeft = () => Math.max(0, lifetimeEnd - clock.now());
@@ -694,8 +711,11 @@ export class IrRun {
       },
       baseline: async (g, signal) => {
         const result = await takeBaseline(verifyDeps, ir, g, signal);
-        if (result.ok) i.baselineFinished?.();
-        return result;
+        if (!result.ok) return result;
+        i.baselineFinished?.();
+        if (!sole || !soleVerify || !approvedList || [...book.baseline(soleVerify.id)!].every((n) => approvedList!.has(n))) return result;
+        book.setBaseline(soleVerify.id, approvedList);
+        return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
       },
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
@@ -711,6 +731,10 @@ export class IrRun {
         },
         closed: (reqId, why) => {
           this.gateReq = null;
+          if (why === 'approved') {
+            approved = true;
+            approvedList = soleVerify ? book.baseline(soleVerify.id) : undefined;
+          }
           if (why === 'approved' || reqId === this.answered) return;
           const reason = this.closeAs && (why === 'denied' || why === 'aborted') ? this.closeAs : why;
           i.postGate({ t: 'gate.closed', runId: i.runId, reqId, reason });
@@ -730,6 +754,7 @@ export class IrRun {
         if (kind === 'invoice' && v.id === 's33') this.mail = j.result === 'committed';
         return j;
       },
+      ...(sole && soleVerify ? { inDoubtStep: () => sole, verify: () => issuedByHand(soleVerify) } : {}),
       commit,
       ...(i.ir.pdf ? { pdf: i.ir.pdf } : {}),
       verifyBook: book,
@@ -760,6 +785,14 @@ export class IrRun {
       out = await c.start();
       while (this.resumable(out)) {
         this.dropIssueLock();
+        if (out.code === LISTED_SINCE) {
+          out = await c.resume({ samePackageDigest: true });
+          continue;
+        }
+        if (sole && soleVerify && approved && out.state === 'HandedOff') {
+          book.forgetDispatch(soleVerify.id);
+          commit.handedOver(sole);
+        }
         const left = Math.min(capMs, lifeLeft());
         const phase = phaseOf[out.at ?? ''] ?? 'login';
         this.waitingState = out.state;
@@ -789,6 +822,7 @@ export class IrRun {
         enforcer.resumeClock();
         this.waitingState = null;
         this.waitingCode = null;
+        handedBackAt = cmd === 'manual' ? null : clock.now();
         if (cmd === 'stop') {
           c.abort();
           out = { state: c.state.name, at: out.at, code: 'run.aborted' };
@@ -802,6 +836,11 @@ export class IrRun {
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
+      }
+      if (soleVerify && out.state !== 'InDoubt' && ledgerStates().includes('in_doubt') && !this.halted && !page.isClosed()) {
+        const r = await issuedByHand(soleVerify);
+        if (r !== 'unknown') commit.ledgerEffect(`ledger.${r}`, sole);
+        if (r === 'committed') out = { state: 'CompletedWithIssues', at: null, code: 'save_pdf.failed' };
       }
     } finally {
       page.off('close', this.pageGone);

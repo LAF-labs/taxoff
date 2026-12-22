@@ -98,6 +98,8 @@ export const BILLING = {
   trialMonths: 1,
   refundWindowMs: 7 * D,
   pastDueGraceMs: 3 * D,
+  refundSettleAfterMs: 5 * 60_000,
+  refundSettleForMs: 14 * D,
 } as const;
 
 export const MS = { H, D };

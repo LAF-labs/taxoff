@@ -14,6 +14,9 @@
     "api/cron.js": {
       "maxDuration": 60
     },
+    "api/admin.js": {
+      "maxDuration": 60
+    },
     "api/registry.js": {
       "maxDuration": 60,
       "excludeFiles": "poc/node_modules/.pnpm/better-sqlite3-multiple-ciphers@*/node_modules/better-sqlite3-multiple-ciphers/{prebuilds,build}/**"
@@ -173,6 +176,14 @@
       "destination": "/api/registry?__p=/admin/v1/:path*"
     },
     {
+      "source": "/admin",
+      "destination": "/admin/index.html"
+    },
+    {
+      "source": "/admin/api/:path*",
+      "destination": "/api/admin?__p=/admin/api/:path*"
+    },
+    {
       "source": "/registry/:path*",
       "destination": "https://gncmivowifnzqurroecr.supabase.co/storage/v1/object/public/sax-registry/registry/:path*"
     },
@@ -237,6 +248,27 @@
     {
       "source": "/(download|guide|pricing|signup|terms|privacy)(.*)",
       "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), browsing-topics=()"
+        }
+      ]
+    },
+    {
+      "source": "/admin(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
         {
           "key": "Referrer-Policy",
           "value": "no-referrer"

@@ -19,13 +19,14 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | `wss://rooms.tax.laf-co.com/v1/rooms/:roomId`(룸 참가) | **룸 호스트** 직접(QR의 릴레이 호스트) | 함수는 WSS를 못 받는다 |
 | `/registry/*` `/policy/*` `/packages/*` `/releases/*`(공개 GET) | Vercel 외부 재작성 → Supabase Storage **공개 버킷 `sax-registry`**의 같은 경로 | 함수를 거치지 않는다(패키지 16MB가 함수 응답 4.5MB를 넘는다). 7절 |
 | `/registry/log/*`(투명성 로그 GET), `/admin/v1/*`(게시 PUT) | Vercel 함수 `api/registry`(레지스트리 라우터) | 로그 재작성이 버킷 재작성보다 앞이다. 7절 |
+| `/admin`(화면), `/admin/api/*`(POST) | 정적 파일 `public/admin/`, Vercel 함수 `api/admin`(`@sax/svc-admin`) | 백오피스(ADR-102). 공개 함수와 따로 돈다. `/admin/v1/*`은 레지스트리다 |
 | `/api/registry-cron` | Vercel 함수 `api/registry-cron`(`Bearer <CRON_SECRET>`) | 타임스탬프 자동 재서명(매시 15분). 7절 |
 | `/api/internal/internal/v1/devices/:id`(GET 하나) | Vercel 함수 `api/internal`(`INTERNAL_CALL_KEY` 서명) | 룸 호스트의 기기 상태 조회 전용. 아래 6절 ① |
 | `/api/cron` | Vercel 함수 `api/cron`(`Bearer <CRON_SECRET>`) | 네 서비스 정리 |
 | `/internal/*`, `/healthz` | 공개 경로로 닿지 않음. `api/sax`는 `/internal/*`을 점 구간·인코딩 우회까지 모두 404 | 시험이 확인 |
 
 - **Vercel 프로젝트 루트**: [`vercel/`](vercel/)(`vercel.json`·`api/*.js`·`public/`).
-  - 함수는 다섯이다: 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
+  - 함수는 여섯이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
   - 조립은 `services/cloud/src/index.ts`(`@sax/svc-cloud`)다. 네 서비스를 한 프로세스에서 조립하고, 서비스 사이 호출(기기 상태·자동 정지·정지 알림)은 **HTTP 없이 함수로** 부른다(팀장 결정 2026-11-06 #135 (1)). 서비스마다 자기 DB 역할·키를 따로 쓰고, 상시 서버의 `build*`와 같은 코드다.
 - **경로 복원**: 재작성 규칙이 원래 경로를 `__p`로 넘기고 진입점이 되살린다(`services/shared/src/deploy.ts`). DPoP `htu`는 공개 origin에 원래 경로를 붙인 값이다.
   - Vercel은 재작성 소스의 이름 붙은 매개변수(`:path*`의 `path`, `:id`의 `id`)를 목적지에서 이미 썼어도 쿼리에 다시 붙인다(2026-11-06 운영 확인: `/registry/log/head.json` → `?__p=/registry/log/head.json&path=head.json`, 레지스트리 로그의 엄격한 쿼리 검사가 400을 냈다).
@@ -55,6 +56,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_PRICES_JSON`, `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
+| 백오피스 `ADMIN__` | `INVITES`(비밀번호를 정하는 1회용 링크의 해시, [`admin-invite.sh`](admin-invite.sh)가 넣는다). DB와 결제 값은 `ACCOUNT__`·`GATEWAY__`를 같이 쓴다 |
 | 레지스트리 `REGISTRY__` | `TRUST_ROOT_JSON`(공개 값, 서명 의식 뒤), `REGISTRY_LOG_SIGNING_KEY` ⚿, `REGISTRY_ADMIN_TOKEN` ⚿, `DATABASE_URL` ⚿(`sax_registry`), `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` ⚿, `S3_SECRET_ACCESS_KEY` ⚿. 7절 |
 
 **룸 호스트 env**(접두 없음, 그 호스트에만): `DATABASE_URL` ⚿(`sax_relay`), `QUEUE_KEY` ⚿(릴레이 함수와 같은 값), `LIMIT_ID_KEY` ⚿(릴레이 함수와 같은 값), `RELAY_PUBLIC_ORIGIN`(`https://tax.laf-co.com`), `RELAY_WS_ORIGIN`(`https://rooms.tax.laf-co.com`, 라이브 WSS의 DPoP htu), `TOKEN_PUBLIC_KEYS`, `ACCOUNT_INTERNAL_URL`, `INTERNAL_CALL_KEY` ⚿, `RELAY_ROOMS`(**`1` = 룸 켬**), `RELAY_LIVE`(**`1`**, compose 고정·비상시 끄는 법은 [rooms-host/README](rooms-host/README.md)), `MIGRATE_ON_START`(`0`), `TRUST_PROXY`, `PORT`. 비밀이 아닌 역할 고정값은 [`rooms-host/compose.yml`](rooms-host/compose.yml)에 있고, 비밀은 VM의 `relay.env`에만 둔다.
@@ -152,6 +154,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
   - `2026112402…`: 게이트웨이 마이그레이션 004(대화 주간 한도 표 `usage_weekly`, `run_scopes.work_until`, 하루 한도 표 `usage_daily` 지움, ADR-067, `20261124020100_sax_gateway.sql`). 역할 파일 없음. **게이트웨이 코드와 같은 때 적용한다**: 새 코드는 호출마다 새 표를 읽고 쓰고, 옛 코드는 지운 `usage_daily`를 읽는다. 지우는 표는 이틀 보존 한도 카운터라 잃는 기록이 없다. PR이 main에 합쳐진 뒤에만 운영에 넣는다.
   - `2026120400…`: 계정 마이그레이션 017(ADR-080 결정 7에서 지운 길의 표와 칸: `login_codes`, `unlock_email_shares`, `unlock_codes`, `recovery_keys`, `key_escrow`, `key_escrow_off`, `pc_links`, `pc_moves`, `share_*`, `accounts.aik_*`·`device_list_*`, `devices.email_hold_until`, `20261204000100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다, 결정 9). 순서: 016 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 017 적용.
   - `2026121702…`: 레지스트리 마이그레이션 002(경로별 기준선 원문 `log_docs`, ADR-043 결정 8, `20261217020100_sax_registry.sql`). 역할 파일 없음. 새 표 하나뿐이다. **레지스트리 코드보다 먼저 적용한다**(새 코드는 게시와 재서명마다 이 표를 읽고 쓴다). 적용한 뒤 첫 cron이 마지막 로그 줄과 같은 버킷 파일을 기준선으로 받는다.
+  - `2026122200…`: 계정 마이그레이션 019(백오피스 ADR-102: `accounts.promo_until`·`admin_name`, 새 표 `payments`·`admin_users`·`admin_sessions`·`admin_log`, `20261222000100_sax_account.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. **계정 코드보다 먼저 적용한다**(새 코드는 결제마다 `payments`에 쓴다). 토스 live 키를 넣기 전에 배포해야 첫 실결제부터 기록된다.
 - **증분 내보내기**: 적용된 단계의 파일은 바꾸지 않는다(Supabase는 파일 이름으로 적용 여부를 기억한다). 시험이 적용된 단계 파일의 SHA-256을 고정한다. 새 서비스나 새 마이그레이션은 `SUPABASE_PHASES`(`services/shared/src/supabase.ts`)에 새 단계로 더한다.
 
 ```bash
@@ -183,7 +186,7 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 ```
 
 - [`check-vercel-output.ts`](check-vercel-output.ts)는 `.vercel/output/functions/api/*.func`를 저장소 밖으로 복사하고 `.vc-config.json`의 `filePathMap` 링크를 배포 때처럼 되살린다.
-- 그 복사본에서 다섯 함수를 띄워 요청을 보낸다. 네 서비스 조립까지 거친다. 기대: 계정 코드 200, 인증 없는 경로 401, 내부 경로 404, cron 200, 레지스트리: 구성 없음 503 → 시험 구성(공개 시험 trust·메모리 저장소)으로 로그 헤드 200·재서명 cron 200.
+- 그 복사본에서 여섯 함수를 띄워 요청을 보낸다. 네 서비스 조립까지 거친다. 기대: 계정 코드 200, 인증 없는 경로 401, 내부 경로 404, cron 200, 레지스트리: 구성 없음 503 → 시험 구성(공개 시험 trust·메모리 저장소)으로 로그 헤드 200·재서명 cron 200.
 - env는 시험용 무작위 값과 sqlite 파일이다. 메일·결제·모델·NTS·푸시는 mock이라 외부 송신이 없다.
 - **비밀번호 경로 없음(ADR-061)**: `sax` 점검이 `POST /v1/auth/password`가 404인지 본다. 다섯 묶음 모두 `.node` 네이티브 애드온이 없어야 한다(`네이티브 없음`).
 - **레지스트리 묶음의 better-sqlite3**: 레지스트리는 `@sax/engine/core`를 쓰고, 엔진 코어가 `@sax/db`(데스크톱 원장, better-sqlite3-multiple-ciphers)를 값으로 가져온다. 그래서 그 패키지 JS가 묶음에 따라온다. 애드온은 `Database` 생성자에서만 읽고 레지스트리는 열지 않으므로, 플랫폼별 prebuild(16개, 약 20MB)는 `vercel.json`의 레지스트리 두 함수 `excludeFiles`로 뺀다. nft 무시 규칙은 `**`가 `.pnpm` 같은 점 폴더를 지나지 않아, 경로에 `.pnpm`을 직접 쓴다.

@@ -59,6 +59,9 @@ export class VerifyBook {
   markDispatched(verifyId: string, at: number, failBefore: ReadonlySet<string>): void {
     this.dispatches.set(verifyId, { at, failBefore });
   }
+  forgetDispatch(verifyId: string): void {
+    this.dispatches.delete(verifyId);
+  }
   dispatch(verifyId: string): { at: number; failBefore: ReadonlySet<string> } | undefined {
     return this.dispatches.get(verifyId);
   }
@@ -200,8 +203,9 @@ export function verifyOfIrreversible(ir: PlaybookIR, x: string): StepOf<'verify'
  * D02 §4.4 판정. committed면 bind로 $vars에 묶고 book에 verify_ref를 적는다.
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
+ * handedBackAt: 앱은 누르지 않았고 사람에게 창을 맡겼다가 이때 돌려받았다. 그 뒤로 같은 횟수와 시간 동안 새 건이 없으면 커밋 없음이다.
  */
-export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confirmDeclined?: boolean } = {}): Promise<VerifyJudgement> {
+export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confirmDeclined?: boolean; handedBackAt?: number } = {}): Promise<VerifyJudgement> {
   const pol = d.policy();
   const minElapsedMs = Math.max(s.lookup.notCommittedPolicy.minElapsedMs, pol.minElapsedMs);
   const lookups = Math.max(s.lookup.notCommittedPolicy.lookups, pol.lookups);
@@ -238,6 +242,7 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
         return { result: 'committed', ref };
       } else if (fresh.length > 1) break;
       else zeros++;
+      if (o.handedBackAt !== undefined && zeros >= lookups && d.clock.now() - o.handedBackAt >= minElapsedMs) return { result: 'not_committed' };
       if (dispatch && zeros >= lookups && d.clock.now() - t0 >= minElapsedMs) {
         // 커밋을 지키는 확인창(expectConfirm)을 엔진이 거절했다(ADR-063 결정 4). 새 건이 없으면 커밋 없음.
         if (o.confirmDeclined) return { result: 'not_committed' };
