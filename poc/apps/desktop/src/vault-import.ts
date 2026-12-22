@@ -75,9 +75,12 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.heic', '.webp', '.gif', '.
 export async function importPdf(params: Record<string, unknown>, engine: EngineCall, ocr: DocOcr, parent?: BrowserWindow, imageOcr?: (bytes: Uint8Array) => Promise<{ text: string; confidence: number | null } | null>): Promise<ImportResult> {
   if (typeof params.password === 'string' && params.password.length > MAX_PASSWORD) throw new Error('password_too_long');
   let bytes: Uint8Array;
+  let name: string;
   const pickId = typeof params.pickId === 'string' ? params.pickId : null;
-  if (pickId) bytes = picks.retry(pickId, Date.now());
-  else {
+  if (pickId) {
+    bytes = picks.retry(pickId, Date.now());
+    name = picks.nameOf(pickId);
+  } else {
     const got = droppedFile(params.file) ?? (await pickFile([], parent));
     if (!got) return null;
     if (!isPdf(got.bytes)) {
@@ -85,16 +88,16 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
       const read = imageOcr && IMAGE_EXT.has(path.extname(got.name).toLowerCase()) ? await imageOcr(got.bytes) : null;
       return { status: 'imported', document: await engine('document.importFile', { bytes: got.bytes, name: got.name, ...(read ? { ocr: read } : {}) }), parse: null };
     }
-    bytes = got.bytes;
+    ({ bytes, name } = got);
   }
   const password = typeof params.password === 'string' && params.password ? params.password : undefined;
   try {
-    const r = await importBytes(bytes, engine, ocr, password);
+    const r = await importBytes(bytes, engine, ocr, password, name);
     if (pickId) picks.cancel(pickId);
     return r;
   } catch (e) {
     if (e instanceof DocparseError && (e.code === 'password_required' || e.code === 'password_incorrect')) {
-      if (!pickId) return { status: e.code === 'password_required' ? 'needs_password' : 'wrong_password', pickId: picks.keep(bytes, Date.now()) };
+      if (!pickId) return { status: e.code === 'password_required' ? 'needs_password' : 'wrong_password', pickId: picks.keep(bytes, Date.now(), name) };
       if (picks.wrong(pickId)) return { status: e.code === 'password_required' ? 'needs_password' : 'wrong_password', pickId };
       // eslint-disable-next-line preserve-caught-error
       throw new Error('pick_password_tries');
@@ -104,9 +107,9 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
   }
 }
 
-export async function importBytes(bytes: Uint8Array, engine: EngineCall, ocr: DocOcr, password?: string): Promise<Extract<ImportResult, { status: 'imported' }>> {
+export async function importBytes(bytes: Uint8Array, engine: EngineCall, ocr: DocOcr, password?: string, name = ''): Promise<Extract<ImportResult, { status: 'imported' }>> {
   const x = await parsePdfInSandbox(bytes, { password, ocrPages: 0 });
-  let document = await engine('document.import', { bytes, extract: extractOf(x) });
-  if ((document as { needsOcr?: boolean } | null)?.needsOcr) document = await engine('document.import', { bytes, extract: extractOf(x), ocr: await ocr(bytes, { password }), final: true });
+  let document = await engine('document.import', { bytes, name, extract: extractOf(x) });
+  if ((document as { needsOcr?: boolean } | null)?.needsOcr) document = await engine('document.import', { bytes, name, extract: extractOf(x), ocr: await ocr(bytes, { password }), final: true });
   return { status: 'imported', document, parse: { ms: x.ms, pages: x.pages, totalPages: x.totalPages, hasTextLayer: x.hasTextLayer, scanned: x.scanned, ocrConfidence: x.ocrConfidence } };
 }

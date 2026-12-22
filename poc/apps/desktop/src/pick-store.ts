@@ -6,6 +6,7 @@ const MAX_PICKS = 2;
 
 interface Pick {
   bytes: Uint8Array;
+  name: string;
   at: number;
   wrong: number;
 }
@@ -24,11 +25,11 @@ export class PickStore {
     for (const [k, v] of this.picks) if (now - v.at > PICK_TTL_MS) this.drop(k);
   }
 
-  keep(bytes: Uint8Array, now: number): string {
+  keep(bytes: Uint8Array, now: number, name = ''): string {
     this.sweep(now);
     while (this.picks.size >= MAX_PICKS) this.drop(this.picks.keys().next().value!);
     const id = randomUUID();
-    this.picks.set(id, { bytes, at: now, wrong: 0 });
+    this.picks.set(id, { bytes, name, at: now, wrong: 0 });
     return id;
   }
 
@@ -37,6 +38,10 @@ export class PickStore {
     const p = this.picks.get(id);
     if (!p) throw new Error('pick_expired');
     return Uint8Array.from(p.bytes);
+  }
+
+  nameOf(id: string): string {
+    return this.picks.get(id)?.name ?? '';
   }
 
   wrong(id: string): boolean {
