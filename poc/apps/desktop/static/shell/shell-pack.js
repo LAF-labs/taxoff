@@ -66,7 +66,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
   async function fileAct(method, month) {
     try {
       const r = await call(method, { month });
-      if (method === 'pack.share' && r?.via === 'folder') toast('파일을 보여 드렸어요. 메일에 붙여 보내 주세요.');
+      if (method === 'pack.share' && r?.via === 'folder') toast('파일을 보여 드렸어요. 메일에 붙여 보내 주세요.', 'done');
     } catch (e) {
       toast(ERR[errText(e)] ?? '열지 못했어요. 다시 눌러 주세요.');
     }
@@ -80,7 +80,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       const r = await call('pack.paperAdd', { month: s.month });
       if (!r?.picked) return;
       if (r.duplicate) toast('이미 넣은 증빙이에요.');
-      else if (r.month !== s.month) toast(`${Number(r.month.slice(5))}월 계산서라 ${Number(r.month.slice(5))}월 꾸러미에 넣었어요.`);
+      else if (r.month !== s.month) toast(`${Number(r.month.slice(5))}월 계산서라 ${Number(r.month.slice(5))}월 꾸러미에 넣었어요.`, 'done');
       s.edit = null;
       await make(r.month, r.docId);
     } catch (e) {
@@ -151,7 +151,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       });
       s.edit = null;
       const m = e.day.slice(0, 7);
-      if (m !== s.month) toast(`${Number(m.slice(5))}월 꾸러미로 옮겼어요.`);
+      if (m !== s.month) toast(`${Number(m.slice(5))}월 꾸러미로 옮겼어요.`, 'done');
       await make(m, e.docId);
     } catch (err) {
       toast(ERR[errText(err)] ?? '저장하지 못했어요. 값을 확인해 주세요.');
@@ -170,7 +170,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       s.thumbs.delete(id);
       s.sel = null;
       s.edit = null;
-      toast('꾸러미에서 뺐어요.');
+      toast('꾸러미에서 뺐어요.', 'done');
       await make(s.month);
     } catch (e) {
       toast(ERR[errText(e)] ?? '빼지 못했어요. 다시 눌러 주세요.');

@@ -355,6 +355,11 @@ export function pageHero(title, pairs, ...acts) {
   );
 }
 
+export const cpGroup = (title, action, attrs, ...body) =>
+  h('section', { class: 'cp-group', 'aria-label': title }, h('div', { class: 'cp-group-hd' }, h('h3', {}, title), action), h('div', { class: 'cp-group-body', ...attrs }, ...body.flat().filter(Boolean)));
+
+export const iconBtn = (name, label, onclick, attrs = {}) => h('button', { type: 'button', class: 'bp-icon cp-ico', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
+
 /** 목록 묶음 머리: 굵은 이름, 오른쪽 개수, 아래 머리카락 선. 첫 묶음은 위 여백이 작다 */
 export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
 
