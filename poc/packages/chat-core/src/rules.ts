@@ -466,6 +466,14 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   return count === 1 ? null : { count, invoices };
 }
 
+const ITEM_COUNT_END = new RegExp(`(?:^|[ ,]+|(?=[(]))[(]?${COUNTED}[)]?$`, 'iu');
+const ITEM_COUNT_START = new RegExp(`^${COUNTED}[ ,]+(?!들이|묶음|세트|짜리)`, 'iu');
+/** 품목에서 수량 칸에 따로 넣은 수를 뺀다("볼펜 10자루", 10 → "볼펜"). 다른 수("생수 2L")는 그대로 둔다 */
+export function itemWithoutCount(item: string, count: number): string | null {
+  const cut = (t: string, re: RegExp) => t.replace(re, (all, said: string) => (countOf(said) === count ? '' : all)).trim();
+  return cut(cut(item.trim(), ITEM_COUNT_END), ITEM_COUNT_START) || null;
+}
+
 /** 이 말이 장부의 상호를 다른 말 없이 부르고 뒤에서 마다하지도 않는가. "한빛인쇄에", "한빛 인쇄에", "한빛 아닌데요"는 아니다 */
 export function plainlyNamed(user: string, tok: string, spaced: boolean): boolean {
   return !gluedName(user, tok, spaced) && !longerName(user, tok) && !refused(user.slice(user.lastIndexOf(tok) + tok.length));
