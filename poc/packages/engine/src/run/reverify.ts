@@ -107,8 +107,8 @@ export async function pageLogin(page: Page, dict: SelectorDict, strings: Strings
   }
 }
 
-/** 지금 홈택스에 로그인된 사업자 번호: 발급 화면을 새 창으로 열어, 홈택스가 공급자 칸에 채운 번호를 읽는다. 읽지 못하면 null. */
-async function loggedInBizNo(page: Page, ir: IrPackage, policy: RunEnforcer): Promise<string | null> {
+/** 지금 홈택스에 로그인된 사업자 번호: 발급 화면을 새 창으로 열어, 홈택스가 공급자 칸에 채운 번호를 읽고 창을 닫는다. 쓰던 화면은 떠나지 않는다. 읽지 못하면 null. */
+export async function loggedInBizNo(page: Page, ir: IrPackage, policy: RunEnforcer): Promise<string | null> {
   const { playbook, selectors } = ir.pkg.files;
   const form = playbook.steps.find((s): s is StepOf<'checkpoint'> => s.type === 'checkpoint' && s.name === 'form');
   const key = form && 'textMatches' in form.expect ? form.expect.textMatches.target : '';
