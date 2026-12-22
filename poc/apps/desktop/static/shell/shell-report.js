@@ -179,7 +179,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     s.busy = !s.data;
     s.failed = false;
     try {
-      const r = await call('bank.report', s.month ? { month: s.month, months: s.months } : { months: s.months });
+      const picked = s.month !== s.data?.today.slice(0, 7);
+      const r = await call('bank.report', s.month && picked ? { month: s.month, months: s.months } : { months: s.months });
       if (seq !== s.seq) return;
       s.data = r;
       // 이번 기간은 끝 달이 오늘 뒤일 수 있다. 고른 달은 오늘이 든 달로 둔다
