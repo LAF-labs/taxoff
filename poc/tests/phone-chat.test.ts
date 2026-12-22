@@ -186,7 +186,7 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     const [first] = await amended(t, '한빛전자 계산서 고쳐줘');
     assert.equal(first!.card.view.stage, 'what');
     t.amends.push({ id: first!.id, card: amendCardUpdate(first!.card, { what: 'wrong_entry' }) });
-    const [again, ...more] = await amended(t, '금액을 44만원으로');
+    const [again, ...more] = await amended(t, '금액을 44만원으로 고쳐줘');
     assert.deepEqual([more.length, again!.id, again!.card.what, again!.card.values!.supply], [0, first!.id, 'wrong_entry', 440000]);
     t.amends.length = 0;
     assert.notEqual((await amended(t, '한빛전자 계산서 고쳐줘'))[0]!.id, first!.id);

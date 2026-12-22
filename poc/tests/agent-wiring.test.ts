@@ -285,7 +285,7 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
     const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
     const amend = (n: number, said: object) => ports.drafts.amend!([source(n)], said) as { runId: string; open?: true };
-    const first = amend(1, { supply: 100_000, tax: 10_000, delta: true });
+    const first = amend(1, { supply: 100_000, tax: 10_000, delta: 'less' });
     runs.updateAmend(first.runId, { what: 'amount_changed' });
     runs.updateAmend(first.runId, { field: 'issueDate', value: '2026-11-10' });
     assert.equal(runs.get(first.runId)!.amend!.values!.supply, 900_000);
