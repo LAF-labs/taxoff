@@ -1,6 +1,7 @@
 import type { EventLog } from '@sax/platform';
 import { isSlotScope, profileOf, type SlotScope } from '../protocol.ts';
 import type { TargetState } from '../relay/relay.ts';
+import { NO_DATA, readBankTable, TABLE_SLOTS } from './table.ts';
 
 type Json = Record<string, unknown>;
 
@@ -24,7 +25,6 @@ export const QUICK_ASK_WAIT_MS = 5 * 60_000;
 const POLL_MS = 200;
 
 /** 은행 안내 문구 갈래. 틀린 비밀번호와 잠김은 금고가 기억값을 지운다(은행은 몇 번 틀리면 계좌를 잠근다). */
-const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
 export function alertKind(text: string): 'pw_wrong' | 'pw_locked' | 'needs_register' | 'no_data' | 'other' {
   const s = text.replace(/\s+/g, ' ');
   if (/(스피드계좌|빠른조회)/.test(s) && /(등록되지|미등록|등록 후|등록하|등록해)/.test(s)) return 'needs_register';
@@ -130,6 +130,7 @@ export const QUICK_SLOTS = {
   from: { role: 'textbox', describe: '빠른조회 2단계 조회기간 시작일 입력칸', namePattern: '시작|조회기간|부터' },
   to: { role: 'textbox', describe: '빠른조회 2단계 조회기간 종료일 입력칸', namePattern: '종료|조회기간|까지' },
   query: { role: 'button', describe: '빠른조회 2단계 조회기간을 넣은 뒤 누르는 조회 단추', namePattern: '조회' },
+  ...TABLE_SLOTS,
 } as const;
 export type QuickSlot = keyof typeof QUICK_SLOTS;
 export type QuickHint = { id: string } | { name: string };
@@ -414,7 +415,7 @@ export class BankQuickReader {
   }
 
   /** 한 기간을 받는다. 600줄이 나오면 더 있을 수 있어 반으로 나눠 다시 받는다. */
-  private async span(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
+  private async span(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string; misses?: QuickMiss[] }> {
     const r = await this.query(sid, from, to, h);
     if (!r.ok) return r;
     if (r.rows.length < QUICK_ROWS_MAX) return r;
@@ -427,7 +428,7 @@ export class BankQuickReader {
     return { ok: true, rows: [...a.rows, ...b.rows] };
   }
 
-  private async query(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string }> {
+  private async query(sid: string, from: string, to: string, h: QuickHints): Promise<{ ok: true; rows: QuickRow[] } | { ok: false; reason: string; misses?: QuickMiss[] }> {
     const q = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; n?: number }>(sid, QUERY_SCRIPT, { from: dotted(from), to: dotted(to), h });
     if (!q?.ok || typeof q.n !== 'number') return { ok: false, reason: q?.reason === 'period_not_set' ? 'period_not_set' : 'site_changed' };
     const n = q.n;
@@ -443,6 +444,10 @@ export class BankQuickReader {
     if (!tableIsForThisPeriod) return { ok: false, reason: 'period_not_set' };
     const t = await this.evalOrNullWhileNavigating<{ ok: boolean; reason?: string; head?: string[]; rows?: string[][] }>(sid, READ_SCRIPT, { max: QUICK_ROWS_MAX + 1, h });
     if (!t?.ok || !t.head || !t.rows) return { ok: false, reason: 'site_changed' };
-    return parseQuickTable(t.head, t.rows, from, to);
+    const fixed = parseQuickTable(t.head, t.rows, from, to);
+    if (fixed.ok || fixed.reason !== 'site_changed') return fixed;
+    const r = readBankTable(t.head, t.rows, h, from, to);
+    if (!r.ok && r.misses) this.o.log.event('vault.bank_quick_missing', { slots: r.misses.map((m) => m.slot).join(',') });
+    return r;
   }
 }
