@@ -38,6 +38,7 @@ class Pc {
   check!: IssueCheck;
   phone!: PhoneIssue;
   told: RunEventBody[] = [];
+  woken = 0;
   #timers = new Set<{ at: number; fn: () => void }>();
 
   boot(): void {
@@ -70,6 +71,7 @@ class Pc {
       get: (id) => runs.get(id),
       checkIssue: (id) => void check.again(id, false),
       changed: save,
+      wake: () => void this.woken++,
       now: () => this.now,
     });
     runs.on('restart', (x: { from: string; to: string }) => phone.relink(x.from, x.to));
@@ -315,28 +317,79 @@ describe('발급됐는지 확인 중은 반드시 끝난다', () => {
     assert.equal(pc.told.length - before, 1);
   });
 
+  const certRun = async () => {
+    const pc = new Pc();
+    pc.boot();
+    const { runId } = pc.phone.adopt(pc.runs.createCertDraft('H-03', {}).id, 'p');
+    pc.run.status = 'issuing';
+    pc.runs.emit('update', pc.run);
+    return { pc, runId, end: (e: object) => pc.host.emit('run', { runId: pc.run.id, type: 'end', ...e }), step: (phase: string) => pc.host.emit('run', { runId: pc.run.id, type: 'phase', phase, state: 'now' }) };
+  };
+  const MISSED = { status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' };
+  const SAVED = { status: 'success', approvalNo: '1', documentId: 'doc-1' };
+
+  it('폰이 맡긴 증명서를 아직 못 받았으면 폰에 발급 안 됨이 아니라 확인 필요로 알리고, 앱이 나중에 받으면 같은 번호로 완료만 보낸다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    const { pc, runId, end, step } = await certRun();
+    pc.connect();
+    end(MISSED);
+    assert.deepEqual(pc.left, ['stopped', 'in_doubt']);
+    const n = pc.told.length;
+    c.mock.timers.tick(10 * MIN);
+    await pc.pass(0);
+    assert.deepEqual([pc.host.asked.at(-1), pc.run.checkOnly], ['run.startCert', 'session']);
+    step('login');
+    step('verify');
+    pc.connect();
+    assert.equal(pc.told.length, n);
+    end(SAVED);
+    assert.deepEqual([pc.told.length, pc.left, new Set(pc.told.map((e) => e.runId))], [n + 1, ['done', ''], new Set([runId])]);
+    assert.ok(pc.told.at(-1)!.rev! > pc.told.at(-2)!.rev!);
+
+    for (const e of [{ status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, { status: 'failed', code: 'cert.not_applied' }]) {
+      const x = await certRun();
+      x.pc.connect();
+      x.end(e);
+      assert.deepEqual(x.pc.left, ['stopped', 'not_issued'], e.code);
+    }
+  });
+
+  it('폰이 꺼져 있으면 증명서를 못 받은 때와 받은 때에 한 번씩 깨우고, PC를 몇 번 껐다 켜도 마지막 결과가 간다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    const { pc, end } = await certRun();
+    end(MISSED);
+    assert.equal(pc.woken, 1);
+    c.mock.timers.tick(10 * MIN);
+    await pc.pass(0);
+    end(SAVED);
+    assert.equal(pc.woken, 2);
+    pc.connect();
+    assert.deepEqual([pc.told.length, pc.left], [1, ['done', '']]);
+
+    const x = await certRun();
+    await x.pc.reopen();
+    await x.pc.reopen();
+    assert.deepEqual(x.pc.runs.list(), []);
+    x.pc.connect();
+    assert.deepEqual([x.pc.told.map((e) => e.runId), x.pc.left], [[x.runId], ['stopped', 'in_doubt']]);
+  });
+
   it('폰이 맡긴 증명서도 PC를 껐다 켠 뒤 같은 번호로 끝나고, 앱이 찾아 받으면 그 결과가 간다', async (c) => {
     c.mock.timers.enable({ apis: ['setTimeout'] });
-    const boot = async () => {
-      const pc = new Pc();
-      pc.boot();
-      const { runId } = pc.phone.adopt(pc.runs.createCertDraft('H-03', {}).id, 'p');
-      pc.run.status = 'issuing';
-      pc.runs.emit('update', pc.run);
+    for (const connected of [true, false]) {
+      const { pc, runId, end } = await certRun();
       await pc.reopen();
-      return { pc, runId };
-    };
-    const on = await boot();
-    on.pc.connect();
-    assert.deepEqual([on.pc.told.map((e) => e.runId), on.pc.left], [[on.runId], ['stopped', 'not_issued']]);
-
-    const off = await boot();
-    c.mock.timers.tick(5_000);
-    await off.pc.pass(0);
-    assert.equal(off.pc.host.asked.at(-1), 'run.startCert');
-    off.pc.host.emit('run', { runId: off.pc.run.id, type: 'end', status: 'success', approvalNo: '1', documentId: 'doc-1' });
-    off.pc.connect();
-    assert.deepEqual([off.pc.told.map((e) => e.runId), off.pc.left], [[off.runId], ['done', '']]);
+      if (connected) {
+        pc.connect();
+        assert.deepEqual(pc.left, ['stopped', 'in_doubt']);
+      }
+      c.mock.timers.tick(5_000);
+      await pc.pass(0);
+      assert.equal(pc.host.asked.at(-1), 'run.startCert');
+      end(SAVED);
+      if (!connected) pc.connect();
+      assert.deepEqual([pc.told.map((e) => e.runId), pc.left], [connected ? [runId, runId] : [runId], ['done', '']]);
+    }
   });
 
   it('승인 전에 꺼졌다 이어 하는 건도 폰에서 같은 건으로 보인다', async () => {
