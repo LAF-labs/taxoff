@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendAmountSaid, amountRole, amountToken, newInvoiceFor, picksByDate, type AmendAmountSaid } from './amend-said.ts';
+import { amendAmountSaid, amountRole, amountToken, isDraftAmount, newInvoiceFor, picksByDate, type AmendAmountSaid } from './amend-said.ts';
 import { amendCardNew, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -777,7 +777,7 @@ export class PhoneChat {
         const d = draft(a.draft);
         if (d && badItem(a.item)) return itemAsk(d);
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
-        if (d && amountToken(a.amount) && amountRole(spoken, [amountToken(a.amount)]).diff) return out('needs_input', d, ['amount']);
+        if (d && amountToken(a.amount) && !isDraftAmount(spoken, amountToken(a.amount)!, false)) return out('needs_input', d, ['amount']);
         return d ? { tool: 'draft_edit', draft: d, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item) } : out('no_such_draft');
       },
       draft_discard: () => {
