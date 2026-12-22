@@ -33,6 +33,8 @@ export interface CertRecord {
   values: Record<string, string>;
   /** [출력] → 「예」로 뷰어를 연 횟수(홈택스 발급수량). 두 번째부터는 「이미 발급이 완료되었습니다.」 */
   printed: number;
+  /** 홈택스가 발급하지 않은 신청: 행 단추가 [출력] 대신 「처리(발급)불가」(실화면 2026-12-22 표준재무제표증명). */
+  refused?: boolean;
 }
 
 export interface CertKnobs {
@@ -40,6 +42,10 @@ export interface CertKnobs {
   failIssue: boolean;
   lookupDown: boolean;
   listSpaced: boolean;
+  /** 접수를 받되 처리(발급)불가로 둔다. */
+  refuse: boolean;
+  /** 창을 연 쪽이 없는 탭(실행 탭)의 처리결과 조회를 홈택스 스크립트가 곧바로 다른 메뉴(발급 목록조회)로 옮긴다(실화면 2026-12-22 납부내역증명). 조회 팝업은 그대로. */
+  moveResult: boolean;
   supplier: { bizNo: string; name: string };
 }
 
@@ -71,7 +77,7 @@ const page = (body: string, crumb = '') => `<!doctype html><html lang="ko"><head
 
 const openLayer = (name: string, id?: string) => `<button type="button"${id ? ` id="${id}"` : ''} onclick="document.getElementById('mf_txppWframe_UTECAAA0A016').hidden = false">${name}</button>`;
 
-const ALERT = '<div role="dialog" aria-label="알림" class="w2window w2popup_window msg">레이어 팝업 레이어팝업시작 알림 해당 화면은 개인사업자는 이용할 수 없습니다. 레이어팝업끝</div>';
+const ALERT = '<div id="mf_wfHeader_info7" class="w2window w2popup_window"><h2>알림</h2><p id="mf_wfHeader_info7_wframe_tbx_message">해당 화면은 개인사업자는 이용할 수 없습니다.</p></div>';
 
 function certForm(doc: Doc, k: CertKnobs): string {
   if (k.personal) return page(ALERT);
@@ -124,8 +130,8 @@ function home(): string {
 const REPORT_KEY = (no: string) => `rk${no.replace(/[^0-9]/g, '').padStart(35, '0')}`;
 
 /** 민원신청 처리결과 조회(실화면 2026-11-24): 최근 신청이 맨 위, li 행, 행마다 접수번호와 수령방법 단추(출력). 들어오면 바로 목록이 보인다. */
-function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
-  const data = JSON.stringify([...records].reverse().map((r) => ({ n: spaced ? r.docName : r.docName.replace(/\s/g, ''), no: r.receiptNo }))).replace(/</g, '\\u003c');
+function lookupPage(records: readonly CertRecord[], spaced: boolean, move: boolean): string {
+  const data = JSON.stringify([...records].reverse().map((r) => ({ n: spaced ? r.docName : r.docName.replace(/\s/g, ''), no: r.receiptNo, refused: !!r.refused }))).replace(/</g, '\\u003c');
   return page(`<div id="mf_txppWframe"><h2>민원신청 처리결과 조회</h2>
     <label for="mf_txppWframe_ibx_cvaKndNm">민원명</label> <input type="text" id="mf_txppWframe_ibx_cvaKndNm" title="민원명">
     <input type="button" id="wq_uuid_835_btn_useWeek1" value="1주일" title="선택됨"><input type="button" id="wq_uuid_835_btn_useMonth1" value="1개월">
@@ -150,12 +156,12 @@ function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
         cell('span', 'spa_rowNum', String(i + 1));
         cell('strong', 'tbx_cvaKndNm', r.n);
         cell('a', 'tbx_rcatNo', r.no);
-        cell('span', 'btn_cvaTrtStatCdNm', '처리완료');
+        cell('span', 'btn_cvaTrtStatCdNm', r.refused ? '처리불가' : '처리완료');
         const m = document.createElement('span'); m.textContent = '접수방법 :'; card.append(m);
         cell('span', 'tbx_rcatMthd', '인터넷');
         cell('span', 'tbx_rcatDtm', '2026-11-11 18:48:25');
-        const b = document.createElement('input'); b.type = 'button'; b.id = id('btn_cvaDcumGranMthdNm'); b.value = '출력';
-        b.addEventListener('click', () => { pending = r.no; document.getElementById('mf_txppWframe_UTECAAP0A024').hidden = false; });
+        const b = document.createElement('input'); b.type = 'button'; b.id = id('btn_cvaDcumGranMthdNm'); b.value = r.refused ? '처리(발급)불가' : '출력';
+        if (!r.refused) b.addEventListener('click', () => { pending = r.no; document.getElementById('mf_txppWframe_UTECAAP0A024').hidden = false; });
         card.append(b);
         gen.append(card);
       });
@@ -172,8 +178,13 @@ function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
       const p = document.createElement('input'); p.type = 'hidden'; p.name = 'no'; p.value = pending; f.append(p);
       document.body.append(f); f.submit(); f.remove();
     });
-    draw('');
-    </script>`);
+    if (${move} && !window.opener) {
+      setTimeout(() => {
+        document.getElementById('mf_wfHeader_spn_third').textContent = '발급 목록조회';
+        document.getElementById('mf_txppWframe').innerHTML = '<h2>발급 목록조회</h2><p>전자세금계산서 발급 목록</p>';
+      }, 200);
+    } else draw('');
+    </script>`, '민원신청 처리결과 조회');
 }
 
 /**
@@ -204,7 +215,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
   const originals: CertFixture['originals'] = [];
   let posts = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, refuse: false, moveResult: false, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const send = (code: number, html: string) => {
@@ -215,7 +226,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     if (req.method === 'GET' && url.pathname === '/websquare/websquare.html') {
       const code = url.searchParams.get('tm3lIdx') ?? '';
       if (!code) return send(200, home());
-      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records, knobs.listSpaced));
+      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records, knobs.listSpaced, knobs.moveResult));
       const doc = (CERT_MENU as Record<string, Doc | undefined>)[code];
       return doc ? send(200, certForm(doc, knobs)) : send(404, page('<p>없는 화면</p>'));
     }
@@ -262,7 +273,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
         if (!doc || !(doc in CERT_DOC_NAME)) return send(400, page('<p>잘못된 요청</p>'));
         if (knobs.failIssue) return send(200, page('<div id="errorDialog" role="alert">발급에 실패했습니다. 잠시 후 다시 신청해 주세요.</div>'));
         const receiptNo = `2026-${String(++seq).padStart(6, '0')}`;
-        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0 });
+        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0, ...(knobs.refuse ? { refused: true } : {}) });
         if (doc === 'H-04') return send(200, page(`<section aria-label="민원신청 결과"><p>신청이 접수되었습니다.</p><button type="button" onclick="location.href='/cert/doc'">출력</button></section>`));
         return send(200, page('<p>신청이 접수되었습니다.</p>'));
       });

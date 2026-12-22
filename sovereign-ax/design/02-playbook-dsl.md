@@ -1,5 +1,7 @@
 # D02. 플레이북 IR 스펙
 
+> 2026-12-22 홈택스 증명서 거절·화면 이동·가져오기(ADR-102): IR rev v1.3.12. ① `wait for:"cond"`와 `until`(조건): 조건이 참이 될 때까지 `pollMs`마다 보고, `timeoutMs` 안에 안 되면 `step.timeout`, 멈춤 요청이면 `run.stopped`(`value`는 쓰지 않는다) ② 조건 `{varMatches:{name, patternRef}}`: `$vars.name`을 NFKC·공백 없앰으로 맞춰 본다(없으면 거짓) ③ `verify.lookup.bind`는 열 이름 → 변수 이름 여럿이다. `approvalNo` 열은 새 건의 승인번호이고, 다른 열은 그 행의 값(공백 정리)이다 ④ 발급 확인은 조회마다 `verify.pass`(차례, 성공, 새 건 수, 경과)를 저널에 남기고, 실행을 멈추면 다음 조회 없이 `unknown`이다. 정적 규칙: `until`은 `for:"cond"`에만, `varMatches`의 patternRef는 V-01, name은 지배하는 bind·extract·capture가 있어야 한다.
+
 > 2026-12-21 정부24 지방세 납세증명서(ADR-078): IR rev v1.3.11. ① `rows.nameBefore`(이름 칸 글에서 이 글자 앞까지만 이름) ② rows.button `pick` 스텝이 `by`를 쓰지 않으면 행이 꼭 하나일 때만 그 행의 단추를 누른다(여럿이면 `pick.name_absent`, `by` 값이 비면 행이 하나여도 누르지 않는다, V-02는 `use`만 막는다) ③ `{profileHas}`를 스텝 조건에서도 쓴다(실행 프로필 값) ④ 제목(heading) 되읽기 값은 접근성 이름. css 후보 규칙은 그대로다.
 
 > 2026-11-19 대표 결정: 보안카드는 지원 안 함(대표 결정 2026-11-19). 앱·금고·엔진에서 뺐고, 옛 판이 남긴 보안카드 값·발급 인증은 기동 때 지운다. 이 문서의 보안카드 내용은 그 전 설계 기록이다.
@@ -172,7 +174,7 @@
 
 ### 4.1 조건식
 
-열거형 객체만: `{exists}`, `{textMatches:{target, patternRef}}`, `{varEquals}`, `{varSet}`, `{inputPresent}`, `{sumEquals}`, `{readbackEquals:{fieldKey, ref, ifAbsent?}}`, `{readbackEmpty: fieldKey}`, `{fieldsFilled:{fields[]}}`, `{all}`, `{any}`, `{not}`, `{profileHas}`(IR rev v1.3.11부터 스텝에서도 쓴다: 실행 프로필 값이 비지 않았는가, ADR-078), 그리고 전제·사후조건 전용 `{inputVerified}`, `{artifact}`. `patternRef`는 strings 파일의 정규식 키이고 RE2로 컴파일되어야 한다(V-01, B-35). 임의 스크립트 없음.
+열거형 객체만: `{exists}`, `{textMatches:{target, patternRef}}`, `{varEquals}`, `{varSet}`, `{varMatches:{name, patternRef}}`(IR rev v1.3.12), `{inputPresent}`, `{sumEquals}`, `{readbackEquals:{fieldKey, ref, ifAbsent?}}`, `{readbackEmpty: fieldKey}`, `{fieldsFilled:{fields[]}}`, `{all}`, `{any}`, `{not}`, `{profileHas}`(IR rev v1.3.11부터 스텝에서도 쓴다: 실행 프로필 값이 비지 않았는가, ADR-078), 그리고 전제·사후조건 전용 `{inputVerified}`, `{artifact}`. `patternRef`는 strings 파일의 정규식 키이고 RE2로 컴파일되어야 한다(V-01, B-35). 임의 스크립트 없음.
 - `readbackEquals`(B-05): readback 값과 `$profile.*`·`$inputs.*` 참조를 정규화해 비교한다. 대표 용도는 `supplierBizNo == $profile.bizNo`로, 잘못된 사업자 세션으로 발급하는 것과 대리 사용(B-28)을 함께 막는다.
 - `readbackEquals.ifAbsent: "empty"`(V-03m, 팀장 결정 2026-11-06, 엔진 #158·스키마 rev v1.3.3): 참조한 입력이 없으면, 되읽은 칸이 비었을 때만 참이다. 입력이 있으면 보통의 `readbackEquals`다. 선택 입력과 대조할 때 쓴다(포털이 미리 채운 이전 주소가 남는 것을 막는다). `ifAbsent`가 없으면 입력 없음은 평가 오류다(fail-closed).
 - `readbackEmpty`(엔진 #158): readback이 고정한 `$readback.<fieldKey>`가 빈 값인지 본다. 화면을 다시 읽지 않는다. 그 칸을 입력으로 채우지 않는 플레이북이 빈 칸을 확인할 때 쓴다.

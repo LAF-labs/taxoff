@@ -4,5 +4,6 @@
  "lookup.column.certDoc": "tbx_cvaKndNm",
  "lookup.column.approvalNo": "tbx_rcatNo",
  "lookup.column.status": "btn_cvaTrtStatCdNm",
+ "lookup.column.action": "btn_cvaDcumGranMthdNm",
  "lookup.table.cellIdPattern": "^mf_txppWframe_gen_cvaInf_(\\d+)_(.+)$"
 }

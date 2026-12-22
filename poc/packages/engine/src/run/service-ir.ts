@@ -715,7 +715,11 @@ export class IrRun {
       ...(i.secretTtlMs !== undefined ? { secretTtlMs: i.secretTtlMs } : {}),
       reentry: { navigate: async (u) => void (await act.goto(u)), loggedIn: async () => (await portalLogin(reader, dict, files.strings)) !== 'out' },
       verifyStep: async (v, o) => {
-        const j = await judgeVerify(verifyDeps, v, o);
+        const j = await judgeVerify(verifyDeps, v, {
+          ...o,
+          signal: this.stopAbort.signal,
+          onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
+        });
         this.verified = true;
         if (kind === 'invoice' && v.id === 's33') this.mail = j.result === 'committed';
         return j;
@@ -746,7 +750,7 @@ export class IrRun {
       while (this.resumable(out)) {
         this.dropIssueLock();
         const left = Math.min(capMs, lifeLeft());
-        const phase = PHASE_OF[out.at ?? ''] ?? 'login';
+        const phase = phaseOf[out.at ?? ''] ?? 'login';
         this.waitingState = out.state;
         this.waitingCode = out.code ?? null;
         const at = stoppedAtOf(ir, out.at ?? null);

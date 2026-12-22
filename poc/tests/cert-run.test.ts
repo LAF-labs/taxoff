@@ -300,6 +300,62 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     }
   });
 
+  it('H-09: 홈택스가 처리(발급)불가로 둔 신청은 발급 확인이 그 행을 읽어 cert.not_issued로 바로 끝난다(다시 신청·[출력] 없음)', async () => {
+    fx.knobs.refuse = true;
+    const posts = fx.posts();
+    const pdfs = pdfCalls.length;
+    const runId = start(runs, 'H-09', { ...INPUTS['H-09'], fiscalYear: '2022' });
+    try {
+      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
+      const end = await endOf(runId);
+      const rec = fx.records.at(-1)!;
+      assert.deepEqual([end.status, end.code, end.approvalNo, end.documentId], ['completed_with_issues', 'cert.not_issued', rec.receiptNo, undefined]);
+      assert.equal(fx.posts(), posts + 1, '신청은 한 번');
+      assert.equal(rec.printed, 0);
+      assert.equal(pdfCalls.length, pdfs);
+      assert.equal(runs.inspect(runId).ledger, 'committed');
+      assert.ok(!(traces.get(runId) ?? []).some((t) => t.startsWith('step.started:s31')), '처리결과 조회로 가지 않는다');
+    } catch (e) {
+      await diag(runs, runId);
+      throw e;
+    } finally {
+      fx.knobs.refuse = false;
+    }
+  });
+
+  it('H-08: 홈택스가 처리결과 조회를 다른 화면으로 옮기면 목록을 기다리지 않고 cert.result_page_moved로 끝나고, 그 접수번호로 가져오기 실행이 신청 없이 원본을 받는다', async () => {
+    fx.knobs.moveResult = true;
+    const posts = fx.posts();
+    const runId = start(runs, 'H-08', { ...INPUTS['H-08'], purpose: '관공서제출용' });
+    let fetchId = '';
+    try {
+      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
+      const end = await endOf(runId);
+      const rec = fx.records.at(-1)!;
+      assert.deepEqual([end.status, end.code, end.approvalNo, end.documentId], ['completed_with_issues', 'cert.result_page_moved', rec.receiptNo, undefined]);
+      const steps = traces.get(runId) ?? [];
+      assert.ok(steps.includes('step.finished:s31a') && steps.includes('step.finished:s31m:cert.result_page_moved'), steps.join(' '));
+      assert.equal(rec.printed, 0);
+      fx.knobs.moveResult = false;
+      const pdfs = pdfCalls.length;
+      const gates = gateMsgs.length;
+      fetchId = start(runs, 'H-08', { ...INPUTS['H-08'], purpose: '관공서제출용', issueNo: rec.receiptNo });
+      const got = await endOf(fetchId);
+      assert.deepEqual([got.status, got.code, got.documentId], ['success', undefined, 'doc-cert']);
+      assert.equal(fx.posts(), posts + 1, '가져오기는 신청하지 않는다');
+      assert.equal(gateMsgs.length, gates, '승인 카드 없음');
+      assert.equal(runs.inspect(fetchId).ledger, null);
+      assert.equal(rec.printed, 1);
+      assert.deepEqual(pdfCalls.slice(pdfs), ['original s32']);
+      assert.ok(!(traces.get(fetchId) ?? []).some((t) => t.startsWith('step.started:s10g') || t.startsWith('step.started:s20')), '신청 화면으로 가지 않는다');
+    } catch (e) {
+      await diag(runs, fetchId || runId);
+      throw e;
+    } finally {
+      fx.knobs.moveResult = false;
+    }
+  });
+
   it('실행 이력: 민원증명 입력 요약(선택값만, 컬럼 키로 봉인)이 이력에 서류 id·원장·접수번호와 같이 나온다', () => {
     const cipher = new ColumnCipher(new Uint8Array(randomBytes(32)));
     const row0 = runHistory(db, cipher, 200).find((r) => r.playbookId === ID('H-03') && r.ledger === 'committed')!;

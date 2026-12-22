@@ -11,5 +11,8 @@
  "popup.hide.idPrefix": "mf_txppWframe_",
  "popup.hide.cookie": "https://hometax.go.kr?openPopCheck{key}={key}; path=/; max-age=86400",
  "popup.window.close": "^https://hometax\\.go\\.kr/websquare/popup\\.html\\?.*UTXPPABC14",
- "cert.block.personalOnly": "^.*해당 화면은 개인사업자는 이용할 수 없습니다\\..*$"
+ "cert.block.personalOnly": "^.*해당 화면은 개인사업자는 이용할 수 없습니다\\..*$",
+ "cert.result.refused": "^(처리\\(발급\\)|처리|발급)불가$",
+ "cert.result.screen": "^민원신청 처리결과 조회$",
+ "cert.result.anyScreen": "^.+$"
 }

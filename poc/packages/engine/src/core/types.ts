@@ -24,6 +24,7 @@ export type Cond =
   | { textMatches: { target: string; patternRef: string } }
   | { varEquals: { name: string; value: unknown } }
   | { varSet: string }
+  | { varMatches: { name: string; patternRef: string } }
   | { inputPresent: string }
   | { inputEquals: { name: string; value: string } }
   | { inputVerified: string }
@@ -58,7 +59,7 @@ export interface Lookup {
   window: 'issueDate' | 'today' | 'last7d';
   baseline: 'pre_gate_snapshot' | 'none';
   notCommittedPolicy: { minElapsedMs: number; lookups: number };
-  bind?: { approvalNo?: string };
+  bind?: Readonly<Record<string, string>>;
   rowVerdict?: { column: string; sent: string; notSent: string };
   maxMs?: number;
 }
@@ -98,7 +99,8 @@ export type PressStep = StepBase & { type: 'press'; key: 'Enter' | 'Tab' | 'Esca
  * wait. for 'dialog'(IR rev v1.3.5): 마지막 동작 뒤 뜬 네이티브 대화상자(alert 등)를 기다리고, 그 문구가 value(strings 패턴, ^…$)에 맞아야 통과.
  * 다른 문구면 step.dialog_mismatch(재시도 없이 onFail), 시간 안에 안 뜨면 step.timeout. 대화상자는 엔진 정책대로 이미 닫혔다(alert = 확인).
  */
-export type WaitStep = StepBase & { type: 'wait'; for: 'selector' | 'navigation' | 'text' | 'idle' | 'dialog' | 'gone'; value?: string };
+/** for 'cond'(IR rev v1.3.12): until 조건이 참이 될 때까지 기다린다. 시간 안에 안 되면 step.timeout. 어느 화면에 왔는지 갈라 볼 때 쓴다. */
+export type WaitStep = StepBase & { type: 'wait'; for: 'selector' | 'navigation' | 'text' | 'idle' | 'dialog' | 'gone' | 'cond'; value?: string; until?: Cond };
 /**
  * pick(IR rev v1.3.6): rows 항목(목록) 안에서 행 하나를 고른다(홈택스 인증서 창의 인증서 목록).
  * - use 'selected': 지금 선택된 행(사람이 고른 행). 정확히 하나여야 한다.

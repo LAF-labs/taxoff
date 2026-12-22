@@ -88,7 +88,8 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       assert.deepEqual((p.playbook.inputs as Record<string, { default?: string }>).rrnDisclosure!.default, '비공개');
       assert.equal(s('s32').docType, d.docType);
       assert.equal((s('s30').on as { not_committed: string }).not_committed, 's10a');
-      assert.deepEqual([s('s10').type, s('s10a').type], ['goto', 'checkpoint']);
+      assert.deepEqual([s('s10').type, s('s10g').type, s('s10a').type], ['branch', 'goto', 'checkpoint']);
+      assert.deepEqual([s('s10').on, s('s10').cases, s('s10').default], [{ inputPresent: 'issueNo' }, { true: 's40' }, 's10g']);
     }
   });
 
@@ -97,14 +98,14 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       const p = certPackage(d);
       assert.deepEqual(p.manifest.lookupsUsed.map((x) => x.id), [LOOKUP_ID]);
       const v = stepsOf(p).find((x) => x.id === 's30') as { lookup: { playbook: string; match: Record<string, string>; bind: Record<string, string> } };
-      assert.deepEqual([v.lookup.playbook, v.lookup.match, v.lookup.bind], [LOOKUP_ID, { certDoc: '$readback.certDoc' }, { approvalNo: 'issueNo' }]);
+      assert.deepEqual([v.lookup.playbook, v.lookup.match, v.lookup.bind], [LOOKUP_ID, { certDoc: '$readback.certDoc' }, { approvalNo: 'issueNo', action: 'issueAction' }]);
     }
     assert.ok(![...certOutputs().keys()].some((k) => k.startsWith(`${LOOKUP_ID}/`)));
   });
 
   it('캡처(2026-11-10) 반영: 메뉴 직접 주소·제출 버튼(H-03 작성완료, H-08 신청하기)·선택지·H-08 과세기간과 발급희망개업일자, 개인사업자 로그인 차단 알림이면 멈춘다', () => {
     const [h03, h08, h09] = CERT_DOCS.map(certPackage);
-    const s10 = (p: PackageFiles) => stepsOf(p).find((x) => x.id === 's10')!;
+    const s10 = (p: PackageFiles) => stepsOf(p).find((x) => x.id === 's10g')!;
     assert.match(s10(h03!).url as string, /tm3lIdx=4315010800$/);
     assert.match(s10(h08!).url as string, /tm3lIdx=4315010500$/);
     assert.match(s10(h09!).url as string, /tm3lIdx=4315011800$/);
@@ -118,7 +119,7 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       const s21 = stepsOf(p).find((x) => x.id === 's21') as { signFlow?: { openTargets?: string[]; steps?: unknown } };
       assert.deepEqual(s21.signFlow?.openTargets, ['hometax.cert.confirm.apply']);
       assert.equal(s21.signFlow?.steps, undefined, '사람 몫(인증서 비밀번호)은 없다');
-      assert.equal(p.manifest.version, '1.1.5');
+      assert.equal(p.manifest.version, '1.1.6');
     }
     const inputs = h03!.playbook.inputs as Record<string, { values?: string[] }>;
     assert.ok(inputs.purpose!.values!.includes('금융기관제출용') && inputs.submitTo!.values!.includes('금융기관'));

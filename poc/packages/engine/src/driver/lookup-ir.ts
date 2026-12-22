@@ -173,7 +173,7 @@ export class IrLookupPort implements LookupPort {
       const byId = !!cellId;
       const table = await handle.evaluate(
         (el, css) => {
-          const text = (c: Element) => (c as HTMLElement).innerText ?? c.textContent ?? '';
+          const text = (c: Element) => (c instanceof HTMLInputElement ? c.value : ((c as HTMLElement).innerText ?? c.textContent ?? ''));
           if (css.cellId) {
             const re = new RegExp(css.cellId);
             const rows = new Map<string, Map<string, string>>();

@@ -147,6 +147,18 @@ const wait: Handler<'wait'> = async (s, env) => {
         await env.clock.sleep(Math.min(env.pollMs, Math.max(0, deadline - env.clock.now())));
       }
     }
+    case 'cond': {
+      if (!s.until) return fail('step.cond_unsupported');
+      const deadline = env.clock.now() + ms;
+      for (;;) {
+        const r = await evalCond(s.until, env);
+        if (!r.ok) return fail(r.code);
+        if (r.value) return NEXT;
+        if (env.stopRequested?.()) return fail('run.stopped');
+        if (env.clock.now() >= deadline) return fail('step.timeout');
+        await env.clock.sleep(Math.min(env.pollMs, Math.max(0, deadline - env.clock.now())));
+      }
+    }
     case 'gone':
       return s.value ? waitGone(s.value, env, ms) : fail('step.selector_miss');
     case 'dialog': {

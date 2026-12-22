@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.cert.biz_registration",
- "version": "1.1.5",
+ "version": "1.1.6",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -59,6 +59,9 @@
     "비공개"
    ],
    "default": "비공개"
+  },
+  "issueNo": {
+   "type": "string"
   }
  },
  "preconditions": [
@@ -406,6 +409,17 @@
   },
   {
    "id": "s10",
+   "type": "branch",
+   "on": {
+    "inputPresent": "issueNo"
+   },
+   "cases": {
+    "true": "s40"
+   },
+   "default": "s10g"
+  },
+  {
+   "id": "s10g",
    "type": "goto",
    "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=43&tm2lIdx=4315010000&tm3lIdx=4315010800"
   },
@@ -416,7 +430,7 @@
    "expect": {
     "any": [
      {
-      "exists": "hometax.cert.form.root"
+      "exists": "hometax.cert.form.applicantBizNo"
      },
      {
       "exists": "hometax.cert.alert"
@@ -630,7 +644,8 @@
      "lookups": 2
     },
     "bind": {
-     "approvalNo": "issueNo"
+     "approvalNo": "issueNo",
+     "action": "issueAction"
     }
    },
    "failSignals": [
@@ -640,9 +655,26 @@
     }
    ],
    "on": {
-    "committed": "s31",
+    "committed": "s30r",
     "not_committed": "s10a",
     "unknown": "handoff"
+   }
+  },
+  {
+   "id": "s30r",
+   "type": "assert",
+   "cond": {
+    "not": {
+     "varMatches": {
+      "name": "issueAction",
+      "patternRef": "cert.result.refused"
+     }
+    }
+   },
+   "code": "cert.not_issued",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
    }
   },
   {
@@ -653,9 +685,49 @@
   {
    "id": "s31a",
    "type": "wait",
-   "for": "selector",
-   "value": "hometax.cert.result.rows",
-   "timeoutMs": 30000
+   "for": "cond",
+   "until": {
+    "any": [
+     {
+      "exists": "hometax.cert.result.rows"
+     },
+     {
+      "all": [
+       {
+        "textMatches": {
+         "target": "hometax.cert.result.screen",
+         "patternRef": "cert.result.anyScreen"
+        }
+       },
+       {
+        "not": {
+         "textMatches": {
+          "target": "hometax.cert.result.screen",
+          "patternRef": "cert.result.screen"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "timeoutMs": 30000,
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s31m",
+   "type": "assert",
+   "cond": {
+    "exists": "hometax.cert.result.rows"
+   },
+   "code": "cert.result_page_moved",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   },
   {
    "id": "s31b",
@@ -702,6 +774,70 @@
    "id": "s34",
    "type": "end",
    "status": "success"
+  },
+  {
+   "id": "s40",
+   "type": "goto",
+   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=43&tm2lIdx=4315000000&tm3lIdx=4315050000"
+  },
+  {
+   "id": "s40a",
+   "type": "wait",
+   "for": "cond",
+   "until": {
+    "any": [
+     {
+      "exists": "hometax.cert.result.rows"
+     },
+     {
+      "all": [
+       {
+        "textMatches": {
+         "target": "hometax.cert.result.screen",
+         "patternRef": "cert.result.anyScreen"
+        }
+       },
+       {
+        "not": {
+         "textMatches": {
+          "target": "hometax.cert.result.screen",
+          "patternRef": "cert.result.screen"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "timeoutMs": 30000,
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s40m",
+   "type": "assert",
+   "cond": {
+    "exists": "hometax.cert.result.rows"
+   },
+   "code": "cert.result_page_moved",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s40b",
+   "type": "pick",
+   "target": "hometax.cert.result.rows",
+   "by": "$inputs.issueNo",
+   "timeoutMs": 30000,
+   "then": "s31c",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   }
  ],
  "postconditions": [
@@ -723,6 +859,6 @@
    "hometax.layer.btnClose",
    "hometax.layer.btnCloseAlt"
   ],
-  "until": "s12"
+  "until": "s10a"
  }
 }

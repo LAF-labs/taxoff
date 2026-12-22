@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   failSignalKeys, judgeVerify, matchingIds, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
-  type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type StepOf, type VerifyDeps,
+  type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type StepOf, type VerifyDeps, type VerifyPass,
 } from '@sax/engine/core';
 import { FakeClock, FakePage, type FEl } from './core-page-fakes.ts';
 import { h01 } from './core-fixtures.ts';
@@ -231,6 +231,30 @@ describe('verify 판정(D02 §4.4, D03 §5.6)', () => {
     h2.page.els.get('err')!.appearAt = 0;
     assert.deepEqual(await judgeVerify(h2.d, s30), { result: 'not_committed' });
     assert.equal(h2.lookup.reqs.filter((r) => r.purpose === 'verify').length, 3);
+  });
+});
+
+describe('verify 행 열 묶기·조회 기록·멈춤(2026-12-22 표준재무제표증명 처리(발급)불가)', () => {
+  it('bind의 다른 열은 committed 행의 그 열 값으로 $vars에 묶인다(행 단추 글, 공백 정리)', async () => {
+    const h = mk([rows(row('A-1')), rows(row('A-1'), { ...row('B-7'), action: '처리(발급)  불가' })]);
+    const s30 = { ...S30, lookup: { ...S30.lookup, bind: { approvalNo: 'issueNo', action: 'issueAction' } } };
+    await takeBaseline(h.d, IR, S20);
+    await h.dispatched();
+    assert.deepEqual(await judgeVerify(h.d, s30), { result: 'committed', ref: 'B-7' });
+    assert.deepEqual([h.scope.vars.get('issueNo'), h.scope.vars.get('issueAction')], ['B-7', '처리(발급) 불가']);
+  });
+
+  it('조회마다 onPass(차례, 성공, 새 건 수, 경과)를 부르고, signal이 멈추면 다음 조회 없이 unknown', async () => {
+    const h = mk([rows(), rows(), failed()]);
+    await takeBaseline(h.d, IR, S20);
+    await h.dispatched();
+    const stop = new AbortController();
+    const passes: VerifyPass[] = [];
+    const j = await judgeVerify(h.d, S30, { signal: stop.signal, onPass: (p) => (passes.push(p), p.n === 2 ? stop.abort() : undefined) });
+    assert.deepEqual(j, { result: 'unknown' });
+    assert.deepEqual(passes.map((p) => [p.n, p.ok, p.fresh, p.code]), [[1, true, 0, undefined], [2, false, 0, 'verify.lookup_failed']]);
+    assert.ok(passes[1]!.elapsedMs > passes[0]!.elapsedMs);
+    assert.equal(h.lookup.reqs.filter((r) => r.purpose === 'verify').length, 2);
   });
 });
 

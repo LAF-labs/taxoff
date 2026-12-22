@@ -688,14 +688,16 @@
   "hometax.cert.alert": {
    "candidates": [
     {
-     "kind": "role",
-     "role": "dialog",
-     "name": "알림"
+     "kind": "css",
+     "value": "[id$=\"_wframe_tbx_message\"]"
     }
    ],
-   "role": "dialog",
-   "namePattern": "^알림$",
-   "landmark": "hometax.page.root",
+   "expect": {
+    "visible": true
+   },
+   "role": "paragraph",
+   "namePattern": "^$",
+   "landmark": "hometax.cert.alert",
    "commits": false,
    "frame": "main",
    "lastVerified": "2026-11-10"
@@ -720,6 +722,21 @@
     "by": "cert-docs",
     "reason": "발급 확인(verify committed) 뒤 이미 발급된 증명의 원본 PDF를 받는 단계다. 새 신청이 아니다(ADR-062)"
    },
+   "frame": "main",
+   "lastVerified": "2026-11-10"
+  },
+  "hometax.cert.result.screen": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_wfHeader_spn_third"
+    }
+   ],
+   "role": "strong",
+   "namePattern": "^$",
+   "landmark": "hometax.page.root",
+   "commits": false,
+   "inputType": "text",
    "frame": "main",
    "lastVerified": "2026-11-10"
   },

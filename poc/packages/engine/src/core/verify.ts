@@ -101,9 +101,11 @@ export async function failSignalKeys(page: PageReader, signals: readonly FailSig
   return out;
 }
 
-const SPACELESS_KEYS: ReadonlySet<string> = new Set(['certDoc']);
-const matchKey = (dict: SelectorDict, k: string, v: string) => (SPACELESS_KEYS.has(k) ? normalizeFor(dict, k, v).replace(/\s/g, '') : normalizeFor(dict, k, v));
-const searchTerm = (k: string, v: string) => (SPACELESS_KEYS.has(k) ? v.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), '') : v);
+const NAME_KEYS: ReadonlySet<string> = new Set(['certDoc']);
+const NOT_LETTER = /[^\p{L}\p{N}]+/gu;
+const matchKey = (dict: SelectorDict, k: string, v: string) => (NAME_KEYS.has(k) ? normalizeFor(dict, k, v).replace(NOT_LETTER, '') : normalizeFor(dict, k, v));
+const searchOf = (want: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(want).map(([k, v]) => [k, NAME_KEYS.has(k) ? v.normalize('NFKC').split(NOT_LETTER).reduce((a, b) => (b.length > a.length ? b : a), '') : v]));
 
 /** match 참조를 해석한다. 하나라도 없으면 null(조회하지 않는다, fail-closed). */
 export function resolveMatch(scope: RunScope, match: Lookup['match']): Record<string, string> | null {
@@ -164,8 +166,7 @@ export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
 async function lookupIds(d: VerifyDeps, s: StepOf<'verify'>, purpose: LookupRequest['purpose'], signal?: AbortSignal): Promise<Ids> {
   const want = resolveMatch(d.scope, s.lookup.match);
   if (!want) return { ok: false, code: 'step.ref_unresolved' };
-  const search = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, searchTerm(k, v)]));
-  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: search, window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
+  const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose }, signal).catch(() => ({ ok: false as const, code: 'verify.lookup_failed' }));
   if (!r.ok) return { ok: false, code: r.code };
   const rows = matchingRows(d.dict, r.rows, want);
   return { ok: true, ids: new Set(rows.keys()), rows };
@@ -196,12 +197,48 @@ export function verifyOfIrreversible(ir: PlaybookIR, x: string): StepOf<'verify'
   return v?.type === 'verify' ? v : null;
 }
 
+/** 발급 확인 조회 한 번의 결과(verify.pass 기록). fresh는 기준선에 없던 맞는 건 수다. */
+export interface VerifyPass {
+  n: number;
+  ok: boolean;
+  fresh: number;
+  elapsedMs: number;
+  code?: string;
+}
+
+export interface VerifyOptions {
+  confirmDeclined?: boolean;
+  signal?: AbortSignal;
+  onPass?: (p: VerifyPass) => void;
+}
+
+const pause = (clock: Clock, ms: number, signal?: AbortSignal): Promise<void> => {
+  if (!signal) return clock.sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((done) => {
+    const end = () => {
+      signal.removeEventListener('abort', end);
+      done();
+    };
+    signal.addEventListener('abort', end, { once: true });
+    void clock.sleep(ms).then(end, end);
+  });
+};
+
+function bindRow(d: VerifyDeps, s: StepOf<'verify'>, ref: string, rows: readonly LookupRow[]): void {
+  for (const [column, name] of Object.entries(s.lookup.bind ?? {})) {
+    if (column === VERIFY_ID_COLUMN) d.scope.vars.set(name, ref);
+    else if (rows[0]?.[column] !== undefined) d.scope.vars.set(name, normalizeName(rows[0][column]));
+  }
+}
+
 /**
- * D02 §4.4 판정. committed면 bind로 $vars에 묶고 book에 verify_ref를 적는다.
+ * D02 §4.4 판정. committed면 bind로 $vars에 묶고(승인번호, 그 행의 다른 열) book에 verify_ref를 적는다.
  * 클릭 기록(markDispatched)이 없으면 경과 시간은 이 판정을 시작한 때부터 재고, 클릭 뒤 새로 보인 실패 신호를 셀 수 없으므로 not_committed는 나오지 않는다.
  * confirmDeclined: 그 submit의 확인창을 거절했다. 실패 신호 대신 그것을 커밋 없음의 근거로 쓴다(조회 횟수와 경과 시간 조건은 같다).
+ * signal이 멈추면 다음 조회를 하지 않고 unknown이다. onPass는 조회마다 부른다.
  */
-export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confirmDeclined?: boolean } = {}): Promise<VerifyJudgement> {
+export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions = {}): Promise<VerifyJudgement> {
   const pol = d.policy();
   const minElapsedMs = Math.max(s.lookup.notCommittedPolicy.minElapsedMs, pol.minElapsedMs);
   const lookups = Math.max(s.lookup.notCommittedPolicy.lookups, pol.lookups);
@@ -212,19 +249,23 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
   const dispatch = d.book.dispatch(s.id);
   const t0 = dispatch?.at ?? d.clock.now();
   const postEffect = s.lookup.baseline === 'none';
+  const stopped = () => o.signal?.aborted === true;
   let wait = postEffect ? Math.min(iv.firstMs * POST_EFFECT_SPACING, Math.floor(maxMs / 3)) : iv.firstMs;
   let zeros = 0;
   let fails = 0;
-  if (postEffect) await d.clock.sleep(Math.min(wait, maxMs));
-  while (d.clock.now() - t0 < maxMs) {
-    const r = await lookupIds(d, s, 'verify');
+  let n = 0;
+  if (postEffect) await pause(d.clock, Math.min(wait, maxMs), o.signal);
+  while (!stopped() && d.clock.now() - t0 < maxMs) {
+    const r = await lookupIds(d, s, 'verify', o.signal);
+    if (stopped()) break;
+    const fresh = r.ok ? [...r.ids].filter((x) => !b0.has(x)) : [];
+    o.onPass?.({ n: ++n, ok: r.ok, fresh: fresh.length, elapsedMs: d.clock.now() - t0, ...(r.ok ? {} : { code: r.code }) });
     if (!r.ok) {
       if (stopsPolling(r.code) || r.code === 'step.ref_unresolved') break;
       zeros = 0;
       if (++fails >= VERIFY_FAILS_IN_A_ROW) break;
     } else {
       fails = 0;
-      const fresh = [...r.ids].filter((n) => !b0.has(n));
       const rv = s.lookup.rowVerdict;
       const verdict = fresh.length === 1 && rv ? rowVerdictOf(d.strings, rv, r.rows.get(fresh[0]!) ?? []) : null;
       if (verdict === 'not_sent') return { result: 'not_committed' };
@@ -232,8 +273,7 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
         zeros = 0;
       } else if (fresh.length === 1) {
         const ref = fresh[0]!;
-        const bind = s.lookup.bind?.approvalNo;
-        if (bind) d.scope.vars.set(bind, ref);
+        bindRow(d, s, ref, r.rows.get(ref) ?? []);
         d.book.setRef(s.id, ref);
         return { result: 'committed', ref };
       } else if (fresh.length > 1) break;
@@ -245,7 +285,7 @@ export async function judgeVerify(d: VerifyDeps, s: StepOf<'verify'>, o: { confi
         if ([...now].some((k) => !dispatch.failBefore.has(k))) return { result: 'not_committed' };
       }
     }
-    await d.clock.sleep(wait);
+    await pause(d.clock, wait, o.signal);
     if (!postEffect) wait = Math.min(wait * 2, iv.capMs);
   }
   return { result: 'unknown' };
@@ -275,7 +315,7 @@ export type ReverifyJudgement = { result: 'committed'; ref: string } | { result:
 export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: Readonly<Record<string, string>>, exclude: ReadonlySet<string>): Promise<ReverifyJudgement> {
   for (let i = 0; i < d.lookups && d.clock.now() < d.deadline; i++) {
     if (i) await d.clock.sleep(d.intervalMs);
-    const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: want, window: s.lookup.window, purpose: 'reverify' }).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
+    const r = await d.lookup.run({ stepId: s.id, playbook: s.lookup.playbook, match: searchOf(want), window: s.lookup.window, purpose: 'reverify' }).catch((): LookupResult => ({ ok: false, code: 'verify.lookup_failed' }));
     if (!r.ok) return { result: 'failed', code: r.code };
     const rows = matchingRows(d.dict, r.rows, want);
     const fresh = [...rows.keys()].filter((n) => !exclude.has(n));

@@ -38,10 +38,10 @@ export function h01Login(): H01Login {
   return h01Cache;
 }
 
-export const CERT_VERSION = '1.0.4';
+export const CERT_VERSION = '1.0.5';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
-/** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). */
-export const LOOKUP_VERSION = '1.0.1';
+/** 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). 1.0.2: 행 단추 글(출력·처리(발급)불가)을 action 열로 읽는다. */
+export const LOOKUP_VERSION = '1.0.2';
 const VERIFIED = '2026-11-10';
 const ZERO = '0'.repeat(64);
 const SIGS = [
@@ -80,7 +80,7 @@ export interface CertDoc {
   title: string;
   confirm: string;
   fields: DocField[];
-  menuCode: string | null;
+  menuCode: string;
   formTitle: string | null;
   submit: { name: string; css: string | null };
   version?: string;
@@ -122,12 +122,12 @@ export const CERT_DOCS: readonly CertDoc[] = [
     code: 'H-03', id: 'hometax.cert.biz_registration', docType: 'biz_registration_cert', name: '사업자등록증명',
     title: '사업자등록증명 발급', confirm: '사업자등록증명을 발급할까요?', fields: [],
     menuCode: '4315010800', formTitle: '사업자등록증명 발급 신청',
-    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.5',
+    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.6',
   },
   {
     code: 'H-08', id: 'hometax.cert.vat_tax_base', docType: 'vat_tax_base_cert', name: '부가가치세 과세표준증명',
     title: '부가가치세 과세표준증명 발급', confirm: '부가가치세 과세표준증명을 발급할까요?',
-    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.5',
+    menuCode: '4315010500', formTitle: '부가가치세 과세표준증명원 접수', submit: { name: '신청하기', css: '#mf_txppWframe_btn_apln' }, version: '1.1.6',
     fields: [
       { input: 'periodStartYear', inputDef: { type: 'string', required: true }, fieldKey: 'taxPeriodStartYear', label: '과세기간 시작년도', screenName: '과세기간', namePattern: '^과세기간( 시작년도)?$', role: 'combobox', css: '#mf_txppWframe_sbx_txnrmStrtYear' },
       { input: 'periodStartHalf', inputDef: { type: 'enum', required: true, values: HALF }, fieldKey: 'taxPeriodStartHalf', label: '과세기간 시작년도 분기', role: 'combobox', css: '#mf_txppWframe_sbx_strtHt' },
@@ -143,7 +143,7 @@ export const CERT_DOCS: readonly CertDoc[] = [
       { input: 'fiscalYear', inputDef: { type: 'string', required: true }, fieldKey: 'fiscalYear', label: '과세년도', role: 'textbox', css: '#mf_txppWframe_ibx_txyr' },
     ],
     menuCode: '4315011800', formTitle: '표준재무제표증명(개인/법인) 신청',
-    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.5',
+    submit: { name: '작성완료', css: '#mf_txppWframe_btn_wrtCmpl' }, version: '1.1.6',
   },
   ...INSTANT_CERTS.map(instantDoc),
 ];
@@ -184,6 +184,8 @@ export const SUBMIT_TO = ['금융기관', '관공서', '조합/협회', '거래�
 const RECEIVE = '인터넷발급(프린터출력)';
 const COPIES = '1매';
 const ALERT = 'hometax.cert.alert';
+const FORM_READY = 'hometax.cert.form.applicantBizNo';
+const FORM_CHECKPOINT = 's10a';
 const CONFIRM_LAYER = 'hometax.cert.confirm.root';
 const CONFIRM_APPLY = 'hometax.cert.confirm.apply';
 const CONFIRM_WAIT_MS = 30_000;
@@ -215,10 +217,7 @@ function formEntries(doc: CertDoc): Record<string, TplEntry> {
       role: 'button', namePattern: lit(doc.submit.name), landmark: FORM, commits: true, commitEffect: 'issue_document',
     },
   };
-  out[ALERT] = {
-    entry: { candidates: [role('dialog', '알림')], role: 'dialog', namePattern: '^알림$', landmark: 'hometax.page.root', commits: false },
-    capture: '알림창(.w2window.w2popup_window.msg)의 접근성 역할·이름. 본문 「해당 화면은 개인사업자는 이용할 수 없습니다.」',
-  };
+  out[ALERT] = alertEntry();
   return out;
 }
 
@@ -233,6 +232,35 @@ const dict = (entries: Record<string, TplEntry>, commit: boolean) => ({
 });
 
 const RESULT_ROWS = 'hometax.cert.result.rows';
+const TAIL_START = 's30r';
+const REFUSED = 'cert.result.refused';
+/** 발급 확인이 신청 행의 접수번호와 행 단추 글(출력·처리(발급)불가)을 묶는다. */
+export const VERIFY_BIND = { approvalNo: 'issueNo', action: 'issueAction' } as const;
+const RESULT_SCREEN = 'hometax.cert.result.screen';
+const SCREEN_RESULT = 'cert.result.screen';
+const SCREEN_ANY = 'cert.result.anyScreen';
+/** 가져오기 구간의 첫 스텝. 접수번호(issueNo)를 받은 실행은 신청하지 않고 여기서 처리결과 조회의 그 행을 받는다. */
+export const FETCH_START = 's40';
+/**
+ * 커밋 뒤 구간이 쓰는 글: 홈택스가 발급하지 않은 신청의 행 단추 글(실화면 2026-12-22 표준재무제표증명 「처리(발급)불가」),
+ * 처리결과 조회 화면 이름(머리말 위치 표시)과 아무 화면 이름.
+ */
+export const TAIL_STRINGS: Readonly<Record<string, string>> = {
+  [REFUSED]: '^(처리\\(발급\\)|처리|발급)불가$',
+  [SCREEN_RESULT]: '^민원신청 처리결과 조회$',
+  [SCREEN_ANY]: '^.+$',
+};
+
+/**
+ * 머리말 알림 레이어(div#mf_wfHeader_info<n>, 역할 없음)의 글. 메뉴 권한이 없으면 홈택스가 양식 대신 이 알림을 띄운다
+ * (실화면 2026-12-22 납세증명서 「해당 화면은 개인사업자는 이용할 수 없습니다.」). 레이어 닫기 단추는 closeLayers 대상이라 양식 확인 뒤에만 닫힌다.
+ */
+function alertEntry(): TplEntry {
+  return {
+    entry: { candidates: [{ kind: 'css', value: '[id$="_wframe_tbx_message"]' }], expect: { visible: true }, role: 'paragraph', namePattern: '^$', landmark: ALERT, commits: false },
+    capture: '보이는 알림 레이어 글 p#mf_wfHeader_info<n>_wframe_tbx_message(실화면 2026-12-22). 양식 전에는 이 레이어 하나만 뜬다',
+  };
+}
 const WARN_LAYER = 'hometax.cert.result.warn.root';
 const WARN_YES = 'hometax.cert.result.warn.yes';
 
@@ -240,16 +268,45 @@ const WARN_YES = 'hometax.cert.result.warn.yes';
  * 발급 확인 뒤 원본 서류 PDF(ADR-062). 처리결과 조회에서 접수번호가 같은 행의 [출력] → 위변조 경고 「예」 → 홈택스가 연 원본 뷰어에서
  * 금고가 원본 PDF를 받는다(save_pdf original). 「예」가 발급수량을 쓰고 같은 건을 다시 열 수 없으므로(「이미 발급이 완료되었습니다」) 재시도하지 않는다.
  */
+/**
+ * 처리결과 조회 주소로 가서 어느 화면에 왔는지 본다: 결과 목록이 보이거나, 머리말 화면 이름이 다른 화면이면 기다림을 멈춘다.
+ * 홈택스가 화면을 연 직후 스스로 다른 메뉴를 열 수 있다(실화면 2026-12-22 납부내역증명: 메뉴 정보를 받은 뒤 홈택스 스크립트가
+ * 「발급 목록조회」(전자세금계산서)를 눌렀다). 그때 30초 동안 목록을 기다리지 않고 cert.result_page_moved로 바로 끝낸다.
+ */
+function resultList(id: string): Step[] {
+  const landed = { any: [{ exists: RESULT_ROWS }, { all: [{ textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_ANY } }, { not: { textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_RESULT } } }] }] };
+  return [
+    { id, type: 'goto', url: RESULT_URL },
+    { id: `${id}a`, type: 'wait', for: 'cond', until: landed, timeoutMs: 30000, onFail: { retry: 0, then: 'abort' } },
+    { id: `${id}m`, type: 'assert', cond: { exists: RESULT_ROWS }, code: 'cert.result_page_moved', onFail: { retry: 0, then: 'abort' } },
+  ] as Step[];
+}
+
 export function originalPdfTail(docType: string): Step[] {
   return [
-    { id: 's31', type: 'goto', url: RESULT_URL },
-    { id: 's31a', type: 'wait', for: 'selector', value: RESULT_ROWS, timeoutMs: 30000 },
+    { id: TAIL_START, type: 'assert', cond: { not: { varMatches: { name: 'issueAction', patternRef: REFUSED } } }, code: 'cert.not_issued', onFail: { retry: 0, then: 'abort' } },
+    ...resultList('s31'),
     { id: 's31b', type: 'pick', target: RESULT_ROWS, by: '$vars.issueNo', timeoutMs: 30000, onFail: { retry: 0, then: 'abort' } },
     { id: 's31c', type: 'wait', for: 'selector', value: WARN_YES, timeoutMs: 15000, onFail: { retry: 0, then: 'abort' } },
     { id: 's31d', type: 'click', target: WARN_YES, onFail: { retry: 0, then: 'abort' } },
     { id: 's32', type: 'save_pdf', strategy: 'original', docType, onFail: { retry: 0, then: 'abort' } },
     { id: 's34', type: 'end', status: 'success' },
+    ...resultList(FETCH_START),
+    { id: `${FETCH_START}b`, type: 'pick', target: RESULT_ROWS, by: '$inputs.issueNo', timeoutMs: 30000, then: 's31c', onFail: { retry: 0, then: 'abort' } },
   ] as Step[];
+}
+
+/** 가져오기 입력: 앞 실행이 신청을 마친 증명의 접수번호. 있으면 로그인 뒤 신청 화면 대신 가져오기 구간으로 간다. */
+export const FETCH_INPUT = { issueNo: { type: 'string' } } as const;
+
+/** 로그인 뒤 첫 이동(s10 goto)을 접수번호 갈림으로 바꾼다. 이동은 s10g가 된다. 이미 바뀌었으면 그대로 둔다. */
+export function withFetchBranch(steps: Step[]): Step[] {
+  const at = steps.findIndex((s) => s.id === 's10');
+  if (at < 0) throw new Error('s10이 없다');
+  if (steps[at]!.type === 'branch') return steps;
+  if (steps[at]!.type !== 'goto') throw new Error('s10이 이동이 아니다');
+  const fetch = { id: 's10', type: 'branch', on: { inputPresent: 'issueNo' }, cases: { true: FETCH_START }, default: 's10g' } as Step;
+  return [...steps.slice(0, at), fetch, { ...steps[at]!, id: 's10g' }, ...steps.slice(at + 1)];
 }
 
 const PRINT_REVIEW = { by: 'cert-docs', reason: '발급 확인(verify committed) 뒤 이미 발급된 증명의 원본 PDF를 받는 단계다. 새 신청이 아니다(ADR-062)' };
@@ -262,6 +319,10 @@ export function resultEntries(): Record<string, TplEntry> {
         rows: { item: '#mf_txppWframe_gen_cvaInf > li', name: '[id$="_tbx_rcatNo"]', button: 'input[id$="_btn_cvaDcumGranMthdNm"]' }, reviewNote: PRINT_REVIEW,
       },
       capture: '민원신청 처리결과 조회 결과 목록(li 행, 접수번호 tbx_rcatNo, 행 단추 btn_cvaDcumGranMthdNm 「출력」). 최근 신청이 맨 위(실화면 2026-11-24)',
+    },
+    [RESULT_SCREEN]: {
+      entry: { candidates: [{ kind: 'css', value: '#mf_wfHeader_spn_third' }], role: 'strong', namePattern: '^$', landmark: 'hometax.page.root', commits: false, inputType: 'text' },
+      capture: '머리말 위치 표시의 화면 이름 strong#mf_wfHeader_spn_third: 처리결과 조회면 「민원신청 처리결과 조회」, 홈택스가 옮긴 화면이면 그 이름(실화면 2026-12-22 「발급 목록조회」)',
     },
     [WARN_LAYER]: { entry: { candidates: [{ kind: 'css', value: '#mf_txppWframe_UTECAAP0A024' }], role: 'generic', namePattern: '^$', landmark: WARN_LAYER, commits: false } },
     [WARN_YES]: {
@@ -279,19 +340,6 @@ function steps(doc: CertDoc): Step[] {
     ? { id: `s16${String.fromCharCode(97 + i)}`, type: 'fill', target: `hometax.cert.form.${f.input}`, value: `$inputs.${f.input}` }
     : { id: `s16${String.fromCharCode(97 + i)}`, type: 'select', target: `hometax.cert.form.${f.input}`, option: f.screenOnly ? SELECT_ONLY : `$inputs.${f.input}` }) as Step);
   const asked = doc.fields.filter((f) => !f.screenOnly);
-  const entry = (d: CertDoc): Step[] =>
-    d.menuCode
-      ? ([
-          { id: 's10', type: 'goto', url: menuUrl(d.menuCode) },
-          { id: 's10a', type: 'checkpoint', name: 'form', expect: { any: [{ exists: FORM }, { exists: ALERT }] }, url: menuUrl(d.menuCode), sessionRequired: true, reentry: 'reload' },
-        ] as Step[])
-      : ([
-          { id: 's10', type: 'goto', url: 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml' },
-          { id: 's10a', type: 'checkpoint', name: 'form', expect: { exists: 'hometax.header.logo' }, url: 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml', sessionRequired: true, reentry: 'reload' },
-          { id: 's10b', type: 'click', target: 'hometax.cert.menu.civil' },
-          { id: 's10c', type: 'click', target: 'hometax.cert.menu.issue' },
-          { id: 's10d', type: 'click', target: 'hometax.cert.menu.doc' },
-        ] as Step[]);
   const isDate = (f: DocField) => /Date$/.test(f.fieldKey);
   const docEq = asked.filter((f) => !isDate(f)).map((f) => ({ readbackEquals: { fieldKey: f.fieldKey, ref: `$inputs.${f.input}` } }));
   const dateEq: Step[] = asked.filter(isDate).map((f, i) => ({
@@ -299,7 +347,8 @@ function steps(doc: CertDoc): Step[] {
   }) as Step);
   return [
     ...h01Login().steps,
-    ...entry(doc),
+    { id: 's10', type: 'goto', url: menuUrl(doc.menuCode) },
+    { id: FORM_CHECKPOINT, type: 'checkpoint', name: 'form', expect: { any: [{ exists: FORM_READY }, { exists: ALERT }] }, url: menuUrl(doc.menuCode), sessionRequired: true, reentry: 'reload' },
     { id: 's10x', type: 'assert', cond: { not: { textMatches: { target: ALERT, patternRef: 'cert.block.personalOnly' } } }, code: 'portal.personal_login_required', onFail: { retry: 0, then: 'abort' } },
     { id: 's11', type: 'wait', for: 'selector', value: FORM },
     ...(doc.formTitle ? [{ id: 's11t', type: 'assert', cond: { exists: TITLE }, code: 'assert.input_mismatch', onFail: { retry: 0, then: 'handoff' } } as Step] : []),
@@ -332,10 +381,10 @@ function steps(doc: CertDoc): Step[] {
       lookup: {
         playbook: LOOKUP_ID,
         match: { certDoc: '$readback.certDoc' },
-        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: { approvalNo: 'issueNo' },
+        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: VERIFY_BIND,
       },
       failSignals: [{ css: '#errorDialog', text: '^(발급|신청)(이|에) 실패했습니다.*$' }],
-      on: { committed: 's31', not_committed: 's10a', unknown: 'handoff' },
+      on: { committed: TAIL_START, not_committed: 's10a', unknown: 'handoff' },
     },
     ...originalPdfTail(doc.docType),
   ] as Step[];
@@ -349,6 +398,7 @@ function inputs(doc: CertDoc): Record<string, unknown> {
     submitTo: { type: 'enum', required: true, values: SUBMIT_TO },
     rrnDisclosure: { type: 'enum', values: ['공개', '비공개'], default: '비공개' },
     ...Object.fromEntries(doc.fields.filter((f) => !f.screenOnly).map((f) => [f.input, f.inputDef])),
+    ...FETCH_INPUT,
   };
 }
 
@@ -357,6 +407,7 @@ const strings = (doc: CertDoc): Record<string, string> => ({
   'cert.confirm': doc.confirm,
   ...h01Login().strings,
   'cert.block.personalOnly': '^.*해당 화면은 개인사업자는 이용할 수 없습니다\\..*$',
+  ...TAIL_STRINGS,
 });
 
 function manifest(id: string, kind: 'playbook' | 'lookup', title: string, lookupsUsed: unknown[], bundles: unknown[], effects: string[], version = CERT_VERSION) {
@@ -373,11 +424,11 @@ export function certPackage(doc: CertDoc): PackageFiles {
     playbook: {
       ir: 2, id: doc.id, version: doc.version ?? CERT_VERSION, portal: 'hometax', profileKinds: ['business'], effects: ['issue_document'], inputs: inputs(doc),
       preconditions: [{ profileHas: 'signMethod' }, { profileHas: 'bizNo' }],
-      steps: steps(doc),
+      steps: withFetchBranch(steps(doc)),
       postconditions: [{ varSet: 'issueNo' }, { artifact: 'pdf' }],
       pacing: { profile: 'interactive' },
       closeWindows: h01Login().closeWindows,
-      closeLayers: { targets: h01Login().closeLayers.targets, until: 's12' },
+      closeLayers: { targets: h01Login().closeLayers.targets, until: FORM_CHECKPOINT },
     },
     selectors: dict(entries, true),
     strings: strings(doc),
@@ -422,9 +473,15 @@ const OLD_LOGIN_KEYS = ['hometax.nav.home', 'hometax.login.root', 'hometax.login
 /** 손으로 쓴 H-04 패키지의 발급 뒤 구간을 원본 PDF 구간(originalPdfTail)으로 바꾼다. 이미 바뀌었으면 그대로 둔다. */
 export function withOriginalPdf(f: PackageFiles, docType: string, version: string): PackageFiles {
   const pb = f.playbook as unknown as { steps: Step[]; version: string };
-  const at = pb.steps.findIndex((s) => s.id === 's31');
+  const at = pb.steps.findIndex((s) => s.id === TAIL_START || s.id === 's31');
   if (at < 0) throw new Error(`${f.manifest.id}: s31이 없다`);
-  pb.steps = [...pb.steps.slice(0, at), ...originalPdfTail(docType)];
+  pb.steps = withFetchBranch([...pb.steps.slice(0, at), ...originalPdfTail(docType)]);
+  Object.assign((pb as unknown as { inputs: Record<string, unknown> }).inputs, FETCH_INPUT);
+  const v = pb.steps.find((s) => s.type === 'verify' && s.lookup.playbook === LOOKUP_ID);
+  if (v?.type !== 'verify') throw new Error(`${f.manifest.id}: ${LOOKUP_ID} 발급 확인이 없다`);
+  v.lookup.bind = VERIFY_BIND;
+  v.on.committed = TAIL_START;
+  Object.assign(f.strings as Record<string, string>, TAIL_STRINGS);
   pb.version = version;
   f.manifest.version = version;
   f.manifest.lookupsUsed = f.manifest.lookupsUsed.map((l) => (l.id === LOOKUP_ID ? { ...l, version: LOOKUP_VERSION } : l));
@@ -438,6 +495,21 @@ export function withOriginalPdf(f: PackageFiles, docType: string, version: strin
   walk(pb);
   for (const k of Object.keys(sel.entries)) if (/\.(result|doc)\./.test(k) && !used.has(k)) delete sel.entries[k];
   for (const [k, v] of Object.entries(resultEntries())) sel.entries[k] = { ...v.entry, candidates: v.entry.candidates ?? [], frame: 'main', lastVerified: '2026-11-24' } as SelectorEntry;
+  return f;
+}
+
+/**
+ * 양식 확인(checkpoint)은 양식 칸(ready)이나 머리말 알림이 보일 때까지 기다리고, 레이어 닫기(closeLayers)는 그 확인에서 멈춘다.
+ * 빈 양식 틀(#mf_txppWframe)은 메뉴 권한 확인 전에 이미 있어 기준이 되지 못하고, 알림 닫기 단추는 closeLayers 대상이다(실화면 2026-12-22).
+ */
+export function withFormCheck(f: PackageFiles, checkpoint: string, ready: string): PackageFiles {
+  const pb = f.playbook as unknown as { steps: Step[]; closeLayers?: { targets: string[]; until: string } };
+  const cp = pb.steps.find((s) => s.id === checkpoint);
+  if (cp?.type !== 'checkpoint') throw new Error(`${f.manifest.id}: ${checkpoint}가 checkpoint가 아니다`);
+  cp.expect = { any: [{ exists: ready }, { exists: ALERT }] };
+  if (pb.closeLayers) pb.closeLayers.until = checkpoint;
+  const sel = f.selectors as unknown as { entries: Record<string, SelectorEntry> };
+  sel.entries[ALERT] = { ...alertEntry().entry, candidates: alertEntry().entry.candidates ?? [], frame: 'main', lastVerified: '2026-12-22' } as SelectorEntry;
   return f;
 }
 

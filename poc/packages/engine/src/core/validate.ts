@@ -80,6 +80,8 @@ export function stepConds(s: Step): Cond[] {
       return [s.on];
     case 'repeat':
       return [s.until];
+    case 'wait':
+      return s.for === 'cond' && s.until ? [s.until] : [];
     default:
       return [];
   }
@@ -192,7 +194,11 @@ export function semanticViolations(pkg: PackageFiles, opts: ValidateOptions = {}
   for (const ke of sel.knownEndpoints) re('V-01', ke.pathPattern, 'knownEndpoints.pathPattern');
   const patternRefs = new Set<string>();
   for (const s of steps) {
-    for (const c of stepConds(s)) walkCond(c, (x) => 'textMatches' in x && patternRefs.add(x.textMatches.patternRef));
+    for (const c of stepConds(s))
+      walkCond(c, (x) => {
+        if ('textMatches' in x) patternRefs.add(x.textMatches.patternRef);
+        if ('varMatches' in x) patternRefs.add(x.varMatches.patternRef);
+      });
     if ((s.type === 'extract' || s.type === 'capture') && 'regex' in s.from) patternRefs.add(s.from.regex.patternRef);
     if (s.type === 'human') re('V-01', s.inputSpec?.pattern, 'human.inputSpec.pattern', s.id);
     if (s.type === 'verify') for (const f of s.failSignals ?? []) re('V-01', f.text, 'verify.failSignals.text', s.id);
@@ -762,7 +768,7 @@ function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<st
   const def = (name: string, id: string) => varDefs.set(name, [...(varDefs.get(name) ?? []), id]);
   for (const s of steps) {
     if (s.type === 'extract' || s.type === 'capture') def(s.name, s.id);
-    if (s.type === 'verify' && s.lookup.bind?.approvalNo) def(s.lookup.bind.approvalNo, s.id);
+    if (s.type === 'verify') for (const name of Object.values(s.lookup.bind ?? {})) def(name, s.id);
     if (s.type === 'grid_check' && s.bind) def(s.bind, s.id);
   }
   const branchesFor = (name: string) =>
@@ -836,6 +842,7 @@ function checkRefs(ir: PlaybookIR, cfg: Cfg, steps: Step[], irreversible: Set<st
         }
         if ('sumEquals' in x) for (const f of [...x.sumEquals.parts, x.sumEquals.total]) use(`$readback.${f}`, s.id, 'other');
         if ('readbackEmpty' in x) use(`$readback.${x.readbackEmpty}`, s.id, 'other');
+        if ('varMatches' in x) use(`$vars.${x.varMatches.name}`, s.id, 'other');
         if ('inputPresent' in x && !ir.inputs[x.inputPresent]) bad('V-15', `inputPresent ${x.inputPresent}가 선언되지 않음`, s.id);
         if ('inputEquals' in x) {
           const d = ir.inputs[x.inputEquals.name];
