@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import type { LocateModel } from '../packages/engine/src/core/locate.ts';
 import { SOURCE_NEEDS_USER, type SourceError } from '../packages/engine/src/bank/source.ts';
 import { bankOwner, bankWebSource } from '../packages/engine/src/bank/web.ts';
-import { BankQuickReader, maskAlert, type BankQuickOptions } from '../packages/vault/src/bank/quick.ts';
+import { BankQuickReader, maskAlert, parseQuickTable, type BankQuickOptions } from '../packages/vault/src/bank/quick.ts';
 import { startHarness, type Harness } from './harness.ts';
 import { RawEngine } from './raw-engine.ts';
 
@@ -17,6 +17,10 @@ interface Bank {
   rows: Array<{ day: string; n: number }>;
   emptyAlert: string | null;
   queryAlert: string | null;
+  /** 은행이 조회를 거절한 까닭을 표 안 한 줄로 쓴다 */
+  refusedInTable?: string;
+  /** 전체 줄 표에서 빠진 줄 */
+  lost?: number;
 }
 
 const html = (b: Bank) => `<!doctype html><meta charset=utf-8><button id=open onclick="c056154.showSpeedDialog()">스피드계좌조회</button><div id=p></div><script>
@@ -24,12 +28,15 @@ const B = ${JSON.stringify(b)}, p = document.getElementById('p');
 window.UI = { Alert() {}, Confirm() {} };
 const post = (q) => new Promise((ok) => { const x = new XMLHttpRequest(); x.open('POST', '/nbi/jcc?withyou=BICOM0117&q=' + q); x.onload = () => ok(JSON.parse(x.responseText)); x.send(); });
 window.c056154 = { showSpeedDialog() { p.innerHTML = '<form id=c049624Frm onsubmit="return false"><input type=hidden name=div value=' + (B.foreign ? 'B' : 'A') + '><input id=c049624accNo title=계좌번호><div id=curcd3><button type=button value=KRW>KRW</button><input type=hidden name=curcd3></div><input type=password id=c049624Pwd><input id=c049624Psnbizpeno7 name=own></form>'; const f = document.getElementById('c049624Frm'); f.querySelector('button').onclick = () => { f.curcd3.value = 'KRW'; }; } };
-window.c049624 = { doSubmit: () => { const f = document.getElementById('c049624Frm'); if (f.div.value === 'B' && !f.curcd3.value) return UI.Alert('통화코드를 선택하세요'); return post('login&own=' + f.own.value).then(() => { if (B.login) return UI.Alert(B.login); p.innerHTML = '<form id=c055998Frm><input id=' + B.fromId + ' title="조회기간 시작일"><input id=edDt></form><div id=t></div>'; }); } };
+window.c049624 = { doSubmit: () => { const f = document.getElementById('c049624Frm'); if (f.div.value === 'B' && !f.curcd3.value) return UI.Alert('통화코드를 선택하세요'); return post('login&own=' + f.own.value).then(() => { if (B.login) return UI.Alert(B.login); p.innerHTML = '<form id=c055998Frm><input id=' + B.fromId + ' title="조회기간 시작일"><input id=edDt></form>' + ['dataTable', 'dataTableAll'].map((id) => '<table id=' + id + '><thead><tr>' + ['No.', '거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후 잔액(원)', '취급점'].map((x) => '<th>' + x).join('') + '</thead><tbody></tbody></table>').join(''); }); } };
 window.c055998 = { totCnt: 0, doSubmit: () => { const a = document.getElementById(B.fromId).value, z = document.getElementById('edDt').value; return post('rows&from=' + a + '&to=' + z).then((r) => {
   if (B.queryAlert) return UI.Alert(B.queryAlert);
-  c055998.totCnt = r.length; document.getElementById('t').innerHTML = '';
-  if (!r.length) { if (B.emptyAlert) UI.Alert(B.emptyAlert); return; }
-  document.getElementById('t').innerHTML = '<table id=dataTableAll><thead><tr>' + ['No.', '거래일시', '적요', '기재내용', '찾으신금액(원)', '맡기신금액(원)', '거래후 잔액(원)', '취급점'].map((x) => '<th>' + x).join('') + '</thead><tbody>' + r.map((c) => '<tr>' + c.map((x) => '<td>' + x).join('')).join('') + '</tbody></table>';
+  const put = (id, rows) => { document.getElementById(id).tBodies[0].innerHTML = rows; }, line = (m) => '<tr><td colspan=8>' + m + '</td></tr>';
+  c055998.totCnt = r.length; put('dataTable', ''); put('dataTableAll', '');
+  if (B.refusedInTable) return put('dataTable', line(B.refusedInTable));
+  if (!r.length) { if (B.emptyAlert) return UI.Alert(B.emptyAlert); put('dataTable', line('조회된 내역이 없습니다.')); return put('dataTableAll', line('조회된 내역이 없습니다.')); }
+  const trs = (rows) => rows.map((c) => '<tr>' + c.map((x) => '<td>' + x).join('')).join('');
+  put('dataTable', trs(r.slice(0, 20))); put('dataTableAll', trs(r.slice(0, r.length - (B.lost || 0))));
 }); } };
 </script>`;
 
@@ -98,7 +105,7 @@ describe('우리 기업 빠른조회에서 비밀번호를 넣고 [조회]를 �
   });
 
   const read = (hints: unknown = {}, runId = `q${++run}`) => reader.read({ runId, targetId, bank: '0020', account, owner: '1234567890', scope, from: '2025-12-22', to: '2026-12-22', hints });
-  const fetchWith = (locate: LocateModel | null, runId = `q${++run}`) =>
+  const fetchWith = (locate: LocateModel | null, runId = `q${++run}`, onProgress?: (p: unknown) => void) =>
     bankWebSource({
       open: async () => ({ targetId }),
       vault: { rpc: async <T>(_m: string, p: Record<string, unknown>) => (await reader.read({ ...p, scope })) as T },
@@ -106,7 +113,7 @@ describe('우리 기업 빠른조회에서 비밀번호를 넣고 [조회]를 �
       busy: () => false,
       hold: () => () => {},
       locate: () => locate,
-    }).fetch({ id: 'a', profileId: 'p', bank: '우리은행', number: account, last4: '0000' }, { from: '2026-12-01', to: '2026-12-22' }, { run: { runId } }).finally(() => reader.runEnded(runId));
+    }).fetch({ id: 'a', profileId: 'p', bank: '우리은행', number: account, last4: '0000' }, { from: '2026-12-01', to: '2026-12-22' }, { run: { runId }, ...(onProgress ? { onProgress } : {}) }).finally(() => reader.runEnded(runId));
   const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e as SourceError).code);
 
   it('1년을 92일씩 나눠 묻고, 줄이 없는 기간은 0줄로 두고, 받은 줄을 모두 준다', async () => {
@@ -158,9 +165,6 @@ describe('우리 기업 빠른조회에서 비밀번호를 넣고 [조회]를 �
 
   for (const [what, b, code] of [
     ['로그인에서 모르는 말로 거절', { login: '예상치 못한 오류가 발생하였습니다.' }, 'source.login_unclear'],
-    ['기간 화면이 뜬 뒤 모르는 말로 거절', { queryAlert: '처리할 수 없습니다.' }, 'source.login_unclear'],
-    ['기간 화면이 뜬 뒤 비밀번호가 틀림', { queryAlert: '계좌비밀번호 오류입니다. (1회)' }, 'source.pw_wrong'],
-    ['기간 화면이 뜬 뒤 잠김', { queryAlert: '비밀번호 오류 횟수 초과로 거래가 정지되었습니다.' }, 'source.pw_locked'],
     ['기간 칸을 끝내 못 찾음', { fromId: 'startDay' }, 'source.login_unclear'],
   ] as const) {
     it(`기억한 비밀번호를 보냈는데 ${what}이면 지우고, 다음에는 사장님이 다시 넣어야 보낸다`, async () => {
@@ -172,6 +176,48 @@ describe('우리 기업 빠른조회에서 비밀번호를 넣고 [조회]를 �
       assert.deepEqual([calls.login, calls.asked, calls.ok, stored], [2, 1, 0, false]);
     });
   }
+
+  for (const [what, b, code] of [
+    ['기간 화면이 뜬 뒤 비밀번호가 틀림', { queryAlert: '계좌비밀번호 오류입니다. (1회)' }, 'source.pw_wrong'],
+    ['기간 화면이 뜬 뒤 잠김', { queryAlert: '비밀번호 오류 횟수 초과로 거래가 정지되었습니다.' }, 'source.pw_locked'],
+  ] as const) {
+    it(`기간 화면에서 기억한 뒤라도 ${what.replace('기간 화면이 뜬 뒤 ', '')}이면 지우고, 다음에는 다시 묻는다`, async () => {
+      stored = true;
+      Object.assign(bank, b);
+      assert.equal(await codeOf(fetchWith(null)), code);
+      assert.deepEqual([calls.login, calls.asked, stored], [1, 0, false]);
+      assert.equal(await codeOf(fetchWith(null)), code);
+      assert.deepEqual([calls.login, calls.asked, stored], [2, 1, false]);
+    });
+  }
+
+  it('기간 화면이 뜨면 은행이 비밀번호를 받아들인 것이다: 기억하고, 조회가 거절돼도 다시 묻지 않고 0줄로 읽지 않는다', async () => {
+    const seen: unknown[] = [];
+    for (const b of [{ queryAlert: '처리할 수 없습니다.' }, { queryAlert: null, refusedInTable: '일시적으로 조회할 수 없습니다.' }]) {
+      Object.assign(bank, b);
+      assert.equal(await codeOf(fetchWith(null, undefined, (p) => seen.push(p))), 'source.failed');
+    }
+    assert.deepEqual([calls.login, calls.asked, stored], [2, 1, true]);
+    assert.ok(seen.some((p) => (p as { signedIn?: boolean }).signedIn));
+    assert.deepEqual(texts, ['처리할 수 없습니다.', '일시적으로 조회할 수 없습니다.']);
+    bank.refusedInTable = undefined;
+    bank.rows = [{ day: '2026.12.20', n: 2 }];
+    assert.equal(await codeOf(fetchWith(null)), 'ok');
+    assert.equal(calls.asked, 1);
+  });
+
+  it('은행이 센 줄 수와 읽은 줄 수가 다르면 일부만 주지 않는다', async () => {
+    bank.rows = [{ day: '2026.12.20', n: 30 }];
+    bank.lost = 1;
+    assert.equal(await codeOf(fetchWith(null)), 'source.site_changed');
+  });
+
+  it('못 읽은 칸은 모양만 로그에 남긴다', () => {
+    const head = ['No.', '거래일시', '적요', '기재내용', '찾으신금액', '맡기신금액', '거래후 잔액(원)', '취급점'];
+    const row = (at: string, bal: string) => parseQuickTable(head, [['1', at, '', '', '1,000', '', bal, '']], '2026-12-01', '2026-12-22');
+    assert.deepEqual(row('2026.12.20 1023', '5,000'), { ok: false, reason: 'site_changed', shape: 'at:9.9.9_9' });
+    assert.deepEqual(row('2026.12.20 10.23.00', '5,000달러'), { ok: false, reason: 'site_changed', shape: 'balance:9_9x' });
+  });
 
   it('첫 기간 조회에 답이 오면(내역 없음도) 기억하고 다음에는 묻지 않는다', async () => {
     bank.emptyAlert = '조회된 거래내역이 없습니다.';
