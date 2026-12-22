@@ -12,7 +12,7 @@ const look = (rows: PriorRow[], mine: OwnApplication[] = [], o: { more?: boolean
   return r.t === 'found' ? `found ${r.row.ref}` : r.t;
 };
 
-describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-104)', () => {
+describe('신청 전 목록에서 앞서 낸 같은 신청 고르기(ADR-103)', () => {
   it('처리 중이면 누가 언제 냈든 그 신청을 본다', () => {
     assert.equal(look([row('1', at('09:00', '2026-12-18'), 'processing')]), 'found 1');
     assert.equal(look([row('2', at('13:00'), 'refused'), row('1', at('09:00'), 'processing')]), 'found 2');
