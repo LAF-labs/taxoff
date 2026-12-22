@@ -55,7 +55,8 @@ function certView(r: RunView): QaCert {
     needsPerson: r.status === 'turn' ? (r.turn?.text ?? r.handoff?.code) : undefined,
     note: r.stoppedNote,
     endCode: r.endCode,
-    pdf: r.status === 'done' ? !r.result?.noFile : undefined,
+    certEnd: r.certEnd?.kind,
+    pdf: r.status === 'done' ? true : undefined,
     inDoubt: r.inDoubt,
   };
 }

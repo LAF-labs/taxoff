@@ -66,7 +66,7 @@ export interface Lookup {
 }
 
 /**
- * 신청 행의 상태를 정하는 열(IR rev v1.3.12, ADR-102). 위에서부터 처음 맞는 것이다: refused = 거절, spent = 이미 받아 간 것, done = 지금 받을 수 있음,
+ * 신청 행의 상태를 정하는 열(IR rev v1.3.12, ADR-104). 위에서부터 처음 맞는 것이다: refused = 거절, spent = 이미 받아 간 것, done = 지금 받을 수 있음,
  * closed = 처리는 끝났지만 여기서 받는 것이 아님(우편 등). 어디에도 안 맞으면 아직 처리 중이다. receivedAt은 접수일시 열이다(「YYYY-MM-DD HH:mm:ss」).
  */
 export interface RowStateRule {
@@ -143,7 +143,7 @@ export type SignStep = StepBase & { type: 'sign'; method: SignMethod | '$profile
 export type SubmitStep = StepBase & { type: 'submit'; target: string; intent: '$intent.id'; verify: string; expectConfirm?: string; expectConfirmVars?: Record<string, string>; signFlow?: SignFlow };
 export type VerifyStep = StepBase & { type: 'verify'; lookup: Lookup; failSignals?: FailSignal[]; on: { committed: OutcomeTarget; not_committed: OutcomeTarget; unknown: OutcomeTarget } };
 /**
- * prior(IR rev v1.3.12, ADR-102): 신청 화면을 열기 전에 verify `of`의 조회로 신청 목록을 읽는다. 같은 신청이 이미 처리 중이거나 오늘 거절됐거나
+ * prior(IR rev v1.3.12, ADR-104): 신청 화면을 열기 전에 verify `of`의 조회로 신청 목록을 읽는다. 같은 신청이 이미 처리 중이거나 오늘 거절됐거나
  * 이 앱이 신청하고 아직 받지 않은 것이면 그 행을 verify의 bind 이름으로 묶고 found로, 없으면 none으로 간다.
  */
 export type PriorStep = StepBase & { type: 'prior'; of: string; match: Record<string, string>; on: { found: OutcomeTarget; none: OutcomeTarget } };

@@ -736,8 +736,9 @@ export class RunController {
   };
 
   private readonly savePdfStep: Handler<'save_pdf'> = async (s) => {
-    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p) }, s);
+    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.interp.stop ? { stop: this.i.interp.stop } : {}) }, s);
     if (r.ok) return NEXT;
+    if (r.code === 'run.stopped') return fail(r.code);
     if (this.i.ledgerStates().includes('committed')) {
       this.fire({ t: 'post_commit_failed' }, s.id, r.code);
       return fail('run.state_stop');

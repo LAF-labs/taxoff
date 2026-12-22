@@ -179,7 +179,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
         const row = db.prepare('SELECT playbook_id, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ?').get(runId) as { playbook_id: string; verify_ref: string; recipient_email_hmac: string | null };
         assert.deepEqual([row.playbook_id, row.verify_ref, row.recipient_email_hmac], [ID(c), rec.receiptNo, null]);
         const phases = events.filter((e) => e.runId === runId && e.type === 'phase' && e.state === 'now').map((e) => (e as { phase: string }).phase);
-        assert.deepEqual(phases, ['login', 'verify', 'form', 'input', 'readback', 'gate', 'sign', 'verify']);
+        assert.deepEqual(phases, ['login', 'form', 'input', 'readback', 'gate', 'sign', 'verify', 'mail']);
         assert.equal(rec.printed, 1, '처리결과 조회에서 접수번호가 같은 행의 [출력] → 「예」를 한 번 눌렀다');
         assert.equal(pdfCalls.at(-1), 'original s32', '원본 뷰어에서 받는다(인쇄로 돌아가지 않는다, ADR-062)');
         assert.ok(!pdfCalls.some((x) => x.startsWith('print')));
@@ -519,6 +519,49 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       noApply(last, before);
     } catch (e) {
       await diag(runs, last);
+      throw e;
+    } finally {
+      fx.knobs.hold = false;
+    }
+  });
+
+  it('확인 중과 받는 중은 정해진 시간 안에 끝난다: 처리가 끝나지 않으면 cert.not_ready, 원본이 안 오면 [중지]로 바로 멈춘다', async () => {
+    fx.knobs.hold = true;
+    const inputs = { ...INPUTS['H-32'], purpose: '입찰, 계약용' };
+    const phasesOf = (id: string) => events.filter((e) => e.runId === id && e.type === 'phase' && e.state === 'now').map((e) => (e as { phase: string }).phase);
+    const r = patient(3_000);
+    const runId = start(r, 'H-32', inputs);
+    let last = runId;
+    try {
+      assert.deepEqual(r.answer(approval(await gateFor(runId))), { ok: true });
+      const t0 = Date.now();
+      const end = await endOf(runId);
+      assert.deepEqual([end.status, end.code, end.documentId], ['completed_with_issues', 'cert.not_ready', undefined]);
+      assert.ok(Date.now() - t0 < 15_000, `${Date.now() - t0}ms`);
+      assert.deepEqual(phasesOf(runId).slice(-2), ['sign', 'verify']);
+
+      last = start(r, 'H-32', inputs);
+      const t1 = Date.now();
+      assert.deepEqual([(await endOf(last)).code, phasesOf(last)], ['cert.not_ready', ['login', 'form', 'verify']]);
+      assert.ok(Date.now() - t1 < 15_000, `${Date.now() - t1}ms`);
+
+      fx.knobs.hold = false;
+      fx.records.at(-1)!.processing = false;
+      const ir = pkgs.get(ID('H-32'))!;
+      const before = now();
+      let asked = false;
+      const slow = svc({ certSource: () => ({ ok: true, ir: { ...ir, pdf: { ...ir.pdf!, original: () => ((asked = true), new Promise(() => {})) } } }) });
+      last = start(slow, 'H-32', inputs);
+      await next(() => asked || undefined);
+      assert.deepEqual(phasesOf(last), ['login', 'form', 'verify', 'mail']);
+      const t2 = Date.now();
+      slow.stop(last);
+      const stopped = await endOf(last);
+      assert.deepEqual([stopped.status, stopped.documentId], ['stopped', undefined]);
+      assert.ok(Date.now() - t2 < 3_000, `${Date.now() - t2}ms`);
+      noApply(last, before);
+    } catch (e) {
+      await diag(r, last);
       throw e;
     } finally {
       fx.knobs.hold = false;

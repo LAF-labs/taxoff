@@ -204,7 +204,8 @@ export const PHASE_OF: Readonly<Record<string, string>> = {
 
 /**
  * 민원증명 IR 스텝 → 진행 표시 단계(H-01과 같은 단계 이름). 스텝 id가 서류마다 달라(H-04 s10 goto·s11 checkpoint, H-09 메뉴 클릭) 종류와 순서로 정한다.
- * 양식 진입(s10)부터 첫 end까지: 입력 칸 전 = form, select·fill = input, 그 뒤 게이트 전 = readback, gate, submit = sign, 그 뒤(verify·출력·PDF) = verify.
+ * 양식 진입(s10)부터 첫 end까지: 입력 칸 전(신청 목록 읽기 포함) = form, select·fill = input, 그 뒤 게이트 전 = readback, gate, submit = sign, 그 뒤 = verify,
+ * verify 다음의 첫 goto부터(출력·PDF) = mail. 신청 목록에서 처리 중인 앞 신청을 기다리는 동안도 verify다.
  * 로그인 구간(s0~s6)과 캡차(s90~)는 단계를 내지 않는다(H-01 IR과 같음).
  */
 export function certPhases(ir: PlaybookIR): Record<string, string> {
@@ -212,18 +213,22 @@ export function certPhases(ir: PlaybookIR): Record<string, string> {
   let started = false;
   let input = false;
   let committed = false;
+  let verified = false;
+  let fetching = false;
   for (const s of ir.steps) {
     if (s.id === 's10') started = true;
     if (!started) continue;
     if (s.type === 'end') break;
     let p: string;
-    if (s.type === 'prior') p = 'verify';
-    else if (s.type === 'gate') p = 'gate';
+    if (s.type === 'gate') p = 'gate';
     else if (s.type === 'submit') {
       p = 'sign';
       committed = true;
-    } else if (committed) p = 'verify';
-    else if (s.type === 'select' || s.type === 'fill') {
+    } else if (committed) {
+      if (s.type === 'verify') verified = true;
+      else if (verified && s.type === 'goto') fetching = true;
+      p = fetching ? 'mail' : 'verify';
+    } else if (s.type === 'select' || s.type === 'fill') {
       p = 'input';
       input = true;
     } else p = input ? 'readback' : 'form';
@@ -625,10 +630,19 @@ export class IrRun {
       ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
       prior: priorHandler(verifyDeps, ir, {
         choose: (r) => i.prior?.(r) ?? null, signal: this.stopAbort.signal,
-        onRead: (r) => i.journal('prior.read', r),
+        onRead: (r) => {
+          i.journal('prior.read', r);
+          if (r.result === 'processing') enter('verify');
+        },
       }),
     };
     let phase: string | null = null;
+    const enter = (p: string) => {
+      if (p === phase) return;
+      if (phase) i.phase(phase, 'done');
+      phase = p;
+      i.phase(p, 'now');
+    };
     const kind = i.kind ?? 'invoice';
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
@@ -663,11 +677,7 @@ export class IrRun {
         if (!layersDone) await closeLayers();
         if (this.recheck()) return { ok: true };
         const p = phaseOf[s.id];
-        if (p && p !== phase) {
-          if (phase) i.phase(phase, 'done');
-          phase = p;
-          i.phase(p, 'now');
-        }
+        if (p) enter(p);
         if (s.id === ir.steps[0]?.id) return { ok: true };
         const quiet = (s.type === 'goto' && raw.willSkipGoto(s.url)) || (s.type === 'press' && s.key === 'Tab');
         return enforcer.beforeStep(quiet ? 'wait' : s.type);

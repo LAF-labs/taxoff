@@ -1441,7 +1441,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (r.settling) settlingRuns.add(r.id);
     else if (settlingRuns.delete(r.id)) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
     if (prev === r.status || r.discarded) return;
-    const what = `세금계산서 ${r.counterparty.name} ${wonText(r.total)}`;
+    const what = r.cert ? r.cert.name : `세금계산서 ${r.counterparty.name} ${wonText(r.total)}`;
     if (r.status === 'turn') return runNotify('turn', r.id, '홈택스에서 할 일이 있어요', r.turn?.text ?? what);
     if (!['done', 'attention', 'stopped'].includes(r.status) || !prev || prev === 'draft') return;
     if (!r.inDoubt) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
@@ -2835,7 +2835,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('main.doc_refresh_prepare_failed', { code: e.message.slice(0, 60) });
         if (runs.get(run.id)?.status !== 'draft') return;
         refreshEnded.set(run.id, 'stopped:false');
-        endRefresh(def.code, { ok: false, failure: 'stopped', maybeIssued: false });
+        endRefresh(def.code, { ok: false, failure: 'stopped', wait: false });
         await runs.stop(run.id).catch(() => {});
       });
     } catch (e) {

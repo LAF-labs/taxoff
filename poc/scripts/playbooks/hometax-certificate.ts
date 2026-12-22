@@ -42,7 +42,7 @@ export const CERT_VERSION = '1.0.5';
 export const LOOKUP_ID = 'hometax.cert.issued_list';
 /**
  * 1.0.1: 첫 주소를 메뉴가 여는 주소(상위 4315000000)로 고쳤다(ADR-062). 1.0.2: 민원 이름으로 찾지 않고 홈택스가 처음 보여 주는 최근 신청 목록을 읽는다.
- * 이름 검색은 표준재무제표증명을 0건으로 답한다(실화면 2026-12-22). 접수일시·행 단추 글·발급 수량 열을 더 읽는다(ADR-102).
+ * 이름 검색은 표준재무제표증명을 0건으로 답한다(실화면 2026-12-22). 접수일시·행 단추 글·발급 수량 열을 더 읽는다(ADR-104).
  */
 export const LOOKUP_VERSION = '1.0.2';
 const VERIFIED = '2026-11-10';
@@ -309,7 +309,7 @@ export function originalPdfTail(docType: string): Step[] {
 }
 
 /**
- * 로그인 뒤 첫 이동(s10 goto) 앞에 신청 목록 확인을 둔다(ADR-102). 앞서 낸 같은 신청이 있으면 새로 신청하지 않고 발급 뒤 구간이 그 행을 받는다.
+ * 로그인 뒤 첫 이동(s10 goto) 앞에 신청 목록 확인을 둔다(ADR-104). 앞서 낸 같은 신청이 있으면 새로 신청하지 않고 발급 뒤 구간이 그 행을 받는다.
  * 이동은 s10g가 된다. 이미 있으면 그대로 둔다.
  */
 export function withPriorCheck(steps: Step[]): Step[] {

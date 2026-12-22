@@ -75,6 +75,7 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
     if (UUID4.test(r.result.docId)) ev.result.docId = r.result.docId;
   }
   if (phase === 'stopped' && r.inDoubt) ev.code = 'in_doubt';
+  else if (phase === 'stopped' && r.certEnd) ev.code = 'not_issued';
   else if (phase === 'stopped' && r.endCode === 'package.app_old' && !r.result) ev.code = 'app_old';
   else if (phase === 'stopped' && r.endCode && !r.result) ev.code = r.endCode;
   else if (phase === 'stopped' && (r.redo || r.handoffEnd || r.discarded) && !r.result) ev.code = 'not_issued';
