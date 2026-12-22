@@ -8,6 +8,7 @@ import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 import type { RunEventBody } from '@sax/remote';
+import { settleInDoubtFromSaleList } from '../packages/engine/src/run/reverify.ts';
 
 const CP: Counterparty = { id: 'cp-a', name: 'A상사', bizNo: '2148651233', rep: '김가나', email: 'tax@asangsa.example', phone: '', item: '컨설팅', remark: '', status: '계속사업자', checkedOn: '', lastIssuedOn: null, addedSeq: 1 };
 const MIN = 60_000;
@@ -345,5 +346,28 @@ describe('발급됐는지 확인 중은 반드시 끝난다', () => {
     pc.runs.emit('update', pc.run);
     await pc.reopen();
     assert.deepEqual([pc.phone.trackedOf(pc.run.id), pc.run.status], [{ pairId: 'p', runId }, 'draft']);
+  });
+});
+
+describe('매출 목록에 없는 건을 발급 안 됨으로 정리하기', () => {
+  it('밤 11시 59분에 승인한 건은 날짜가 바뀌었다고 바로 발급 안 됨으로 두지 않고, 한 시간이 지난 목록에도 없을 때 정리한다', () => {
+    const sent = Date.parse('2026-12-31T23:59:30+09:00');
+    const read = (now: string, rows: Array<{ approvalNo: string; writtenOn: string; buyerBizNo: string; supply: number; tax: number }> = []) => {
+      const said: string[] = [];
+      settleInDoubtFromSaleList({
+        ledger: { openInDoubt: () => [{ runId: 'run-a', baselineRefs: [], cpBizNoHmac: 'h', dispatchedAt: null, armedAt: new Date(sent).toISOString() }], committedRefs: () => new Set() } as never,
+        now: Date.parse(now),
+        inputsOf: () => ({ supply: 100_000, tax: 10_000, startedAt: new Date(sent - MIN).toISOString() }) as never,
+        bizNoOf: () => CP.bizNo,
+        bizNoHmac: () => 'h',
+        settle: (_row, s) => said.push(s.state) > 0,
+        log: { event: () => {} } as never,
+        list: { from: '2026-12-31', to: '2027-01-01', rows },
+      });
+      return said;
+    };
+    assert.deepEqual(read('2027-01-01T00:00:20+09:00'), []);
+    assert.deepEqual(read('2027-01-01T00:00:20+09:00', [{ approvalNo: NO, writtenOn: '2026-12-31', buyerBizNo: CP.bizNo, supply: 100_000, tax: 10_000 }]), ['committed']);
+    assert.deepEqual(read('2027-01-01T01:00:00+09:00'), ['not_committed']);
   });
 });
