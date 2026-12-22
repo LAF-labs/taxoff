@@ -12,6 +12,7 @@ import type { CertPaperPort, FiledBy, PaperVerdict } from './cert-paper.ts';
 import { bulkHandlers, type BulkPort } from '../core/bulk-steps.ts';
 import { reportHandlers, type ReportPort, type ReportSink } from '../core/report-steps.ts';
 import { compileRe2 } from '../core/re2.ts';
+import { EndpointClassifier } from '../commitguard/endpoints.ts';
 import { newScope } from '../core/scope.ts';
 import { resolveTarget } from '../core/resolve.ts';
 import { BASIC_HANDLERS, stepEnv, type Handlers, type Outcome } from '../core/steps.ts';
@@ -692,7 +693,7 @@ export class IrRun {
     let blind = false;
     let handed: { at: number; day: string } | null = null;
     let usedAtLogin = false;
-    const issueHosts = new Set(dict.commitEndpoints.map((e) => e.match.host));
+    const commitPaths = new EndpointClassifier(dict.commitEndpoints.map(({ match: { method, host, pathPattern }, ...e }) => ({ ...e, match: { method, pathPattern, ...(host ? { host } : {}) } })), [], domains);
     const portalDay = (at: number) => kstDay(at + portalAhead());
     const portalTurn = (at = clock.now()) => ({ at, day: portalDay(at) });
     const covers = () => {
@@ -1013,7 +1014,7 @@ export class IrRun {
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
         enforcer.pauseClock();
         const onRequest = (r: Request) => {
-          if (atLogin && soleGate && issueHosts.has(URL.parse(r.url())?.host ?? '')) usedAtLogin = true;
+          if (atLogin && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') usedAtLogin = true;
         };
         page.context().on('request', onRequest);
         const cmd = await (left > 0 ? this.waitCommand(left) : Promise.resolve('cap' as const)).finally(() => page.context().off('request', onRequest));

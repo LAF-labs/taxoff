@@ -12,7 +12,7 @@ const tomorrow = () => new Date(Date.parse(kstToday()) + 86_400_000).toISOString
 /** 사장님이 맡은 창에서 로그인하고 발급 화면을 연다. */
 const openIssueScreen = async ({ fx, page }: Turn) => {
   fx.login();
-  const used = page.waitForRequest((r) => r.url().startsWith(fx.teetOrigin));
+  const used = page.waitForRequest((r) => r.method() === 'POST' && r.url().startsWith(`${fx.teetOrigin}/wqAction.do`));
   await page.goto(`${fx.origin}/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100`);
   await used;
 };

@@ -175,6 +175,8 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const base = fixturePortal(fx.origin);
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
     const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
+    const issue = sc.amend ? loadReal(fx.origin, teetHost) : null;
+    const issueIr: IrPackage = issue ? { ...ir, pkg: issue.pkg, lookupPackages: issue.lookups, fixtureGrant: fixtureOriginGrant(issue.pkg) } : ir;
     sc.beforeRun?.(db);
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김대표', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod ?? 'cert' } as never);
@@ -186,7 +188,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const ledgerKey = new Uint8Array(randomBytes(32));
     const restart = () => new RunService({
       db, data, ledgerKey, portal, log: new FileEventLog(null, 'engine'), page: sc.page ? sc.page(realPage) : realPage,
-      postGate: (m: GatePortMessage) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir }), ...(sc.amend ? { amendSource: () => ({ ok: true, ir }) } : {}), ...(sc.bulk ? { bulkSource: () => ({ ok: true, ir }) } : {}), ...(sc.report ? { reportSource: () => ({ ok: true, ir }), reportSink: { put: (_r: string, x: ReportSinkItem) => void (sc.report!.items ??= []).push(x) } } : {}), ...(sc.handoffCapMs !== undefined ? { handoffCapMs: sc.handoffCapMs } : {}),
+      postGate: (m: GatePortMessage) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir: issueIr }), ...(sc.amend ? { amendSource: () => ({ ok: true, ir }) } : {}), ...(sc.bulk ? { bulkSource: () => ({ ok: true, ir }) } : {}), ...(sc.report ? { reportSource: () => ({ ok: true, ir }), reportSink: { put: (_r: string, x: ReportSinkItem) => void (sc.report!.items ??= []).push(x) } } : {}), ...(sc.handoffCapMs !== undefined ? { handoffCapMs: sc.handoffCapMs } : {}),
       trace: (_r: string, t: { name: string; stepId: string; code?: string }) => {
         if (t.name === 'step.finished') steps.push(t.code ? `${t.stepId}!${t.code}` : t.stepId);
       },
