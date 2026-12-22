@@ -64,6 +64,7 @@ interface AgentWiring {
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   checkBiz?: (ids: string[]) => Promise<void>;
   documents?: AgentChatPorts['documents'];
+  report?: AgentChatPorts['report'];
   reportPdf?: AgentChatPorts['reportPdf'];
   bizStatus?: AgentChatPorts['bizStatus'];
   myBusiness?: AgentChatPorts['myBusiness'];
@@ -322,10 +323,11 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     invoices: w.invoices,
     cashFlow: w.cashFlow,
     vat: w.vat,
-    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
+    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, phone: c.phone || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.checkBiz ? { checkBiz: w.checkBiz } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
+    ...(w.report ? { report: w.report } : {}),
     ...(w.reportPdf ? { reportPdf: w.reportPdf } : {}),
     ...(w.bizStatus ? { bizStatus: w.bizStatus } : {}),
     ...(w.myBusiness ? { myBusiness: w.myBusiness } : {}),

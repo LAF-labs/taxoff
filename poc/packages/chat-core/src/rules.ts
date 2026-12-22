@@ -56,7 +56,8 @@ export function chatInput(text: string): string {
 export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, emails: readonly RegExp[] = []): Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' }> {
   const out: Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' }> = [];
   const push = (m: RegExpMatchArray, kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL') => out.push({ start: m.index!, end: m.index! + m[0].length, kind });
-  for (const x of names) for (const m of t.matchAll(x.re)) push(m, 'NAME');
+  const again = [...t.matchAll(new RegExp(AGAIN_WORD.source, 'gu'))].map((m) => [m.index!, m.index! + m[0].length] as const);
+  for (const x of names) for (const m of t.matchAll(x.re)) if (!again.some(([s, e]) => s <= m.index! && m.index! + m[0].length <= e)) push(m, 'NAME');
   for (const re of emails) for (const m of t.matchAll(re)) push(m, 'EMAIL');
   for (const m of t.matchAll(BIZNO_SLASH)) push(m, 'BIZNO');
   for (const m of t.matchAll(CURRENCY_AMOUNT)) push(m, 'AMT');
@@ -107,6 +108,12 @@ const AGAIN_WORD = /(?<![가-힣])또(?!한|는)|(?:한\s?장|한\s?건|하나|�
 
 /** 사장님이 이번 달에 이미 끊은 곳에 하나 더 끊어 달라고 분명히 말했는가("또 끊어 줘", "한 장 더"). "지난달처럼"만으로는 아니다(같은 계산서 두 번 발급 막기). */
 export const saidAgain = (user: string): boolean => AGAIN_WORD.test(normalizeForRedaction(user));
+
+const SHOW_DOC_RE = /보여|보자|인쇄|출력|프린트|열어|usb/iu;
+const ISSUE_DOC_RE = /[떼뗄]|발급|새로|다시\s?받/u;
+
+/** 사장님이 받아 둔 서류를 보거나 인쇄하자는 말이고 새로 떼자는 말은 없는가("납세증명서 인쇄 좀"). 그러면 발급 카드가 아니라 문서함 서류 카드다 */
+export const saidShowDoc = (user: string): boolean => SHOW_DOC_RE.test(user) && !ISSUE_DOC_RE.test(user);
 
 const KO_NUM_RUN = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])*${NUM_TAIL}`, 'gu');
 function koNumberRun(t: string): boolean {
@@ -249,12 +256,12 @@ export type CounterpartyPick = { id: string } | { choices: string[]; text: strin
  * 토큰이 아닌 글은 낱말마다 사장님 말(said가 있으면 앞 대화의 사장님 말까지)에 그대로 있을 때만 이름으로 본다. 고를 곳을 보인 뒤 "강남점"이라고만 답해도
  * 앞 턴의 "스마일카페"와 이어 그 곳을 찾는다.
  */
-export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
+export function pickCounterparty(red: Redactor, turn: { user: string; message: string; said?: string; item?: unknown }, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   const nameToken = /^\[NAME_\d+\]$/.test(t);
   if (nameToken && !turn.message.includes(t)) return null;
-  if (gluedName(turn.user, t, /\s/.test(red.map.valueOf(t) ?? ''))) return null;
+  if (gluedName(turn.user, t, /\s/.test(red.map.valueOf(t) ?? ''), typeof turn.item === 'string' ? turn.item : null)) return null;
   const r = detokenize({ counterparty: t }, red.map, { recordFields: ['counterparty'] });
   const bound = r.ok ? (r.value as { counterparty: { recordId: string } }).counterparty.recordId : '';
   if (bound.startsWith('cp:')) return { id: bound.slice(3) };
@@ -273,6 +280,21 @@ export function pickCounterparty(red: Redactor, turn: { user: string; message: s
   return { choices, text: counterpartyChoiceText(nameTok, choices.length) };
 }
 
+export function partlyNamed(user: string, recs: readonly ChatRecord[]): string[] {
+  for (const word of user.split(/\s+/)) {
+    if (/[[\]{}]/.test(word)) continue;
+    for (let cut = word.length; cut >= 2; cut--) {
+      const tail = word.slice(cut);
+      if (NAME_TAIL.exec(tail)?.[0] !== tail) continue;
+      const head = word.slice(0, cut);
+      if (counterpartiesNamed(head, recs).length) return [];
+      const like = counterpartiesLike(head, recs);
+      if (like.length) return like;
+    }
+  }
+  return [];
+}
+
 const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
 
 const CASE_JOSA = /^(?:에서|에게|한테|께서|이랑|으로|에|께|도|랑|와|과|은|는|을|를|의|로|만)(?![가-힣])/u;
@@ -281,17 +303,22 @@ const CASE_JOSA = /^(?:에서|에게|한테|께서|이랑|으로|에|께|도|랑
  * 이번 문장에서 이 이름 토큰이 모두 다른 글자에 붙어 있는가("신[NAME_1]에", "[NAME_1]몰에"). 그러면 장부에 없는 긴 이름의 일부라
  * 그 거래처로 풀지 않는다(되묻기). 이번 문장에 없는 토큰(앞 턴에서 온 것)은 보지 않는다.
  */
-export function gluedName(user: string, tok: string, spaced = false): boolean {
+export function gluedName(user: string, tok: string, spaced = false, item: string | null = null): boolean {
   if (!/^\[NAME_\d+\]$/.test(tok)) return false;
   let at = user.indexOf(tok);
   if (at < 0) return false;
+  const itemWord = item?.replace(/\s+/g, '') ?? '';
   for (; at >= 0; at = user.indexOf(tok, at + 1)) {
     const before = user.slice(0, at);
     const after = user.slice(at + tok.length);
-    if (!/[\p{L}\p{N}]$/u.test(before) && NAME_TAIL.test(after) && !(spaced && trailingSyllable(after))) return false;
+    if (/[\p{L}\p{N}]$/u.test(before)) continue;
+    if (NAME_TAIL.test(after) && !(spaced && trailingSyllable(after))) return false;
+    if (GLUED_ON.test(after) || ([...itemWord].length >= 2 && after.startsWith(itemWord))) return false;
   }
   return true;
 }
+
+const GLUED_ON = /^(?:(?:에서|에|한테|에게|께)?는|를|한테|에게|께서|세금계산서|계산서|세계|얼마|입금|매출)/u;
 
 const ONE_SYLLABLE_WORDS = new Set([...'좀또꼭더다잘딱막쫌왜총약각첫새앞뒤몇한두세네전분씨및등']);
 function trailingSyllable(after: string): boolean {

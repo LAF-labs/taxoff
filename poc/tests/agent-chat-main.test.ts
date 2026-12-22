@@ -36,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -133,6 +133,8 @@ let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
 let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
+let bookTotal: number | null;
+let reportNow: Awaited<ReturnType<NonNullable<AgentChatPorts['report']>>>;
 let bizOf: Record<string, Awaited<ReturnType<NonNullable<AgentChatPorts['bizStatus']>>>>;
 
 function chat(): AgentChat {
@@ -149,7 +151,8 @@ function chat(): AgentChat {
     invoices: async (kind, month) => {
       invoiceMonths.push(month);
       const rows = kind === 'sale' ? issued.filter((x) => x.date.startsWith(`${month}-`)) : [];
-      return { line: { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false }, rows };
+      const line = { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false };
+      return { line, rows, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: false }, parts: [{ name: '세금계산서', line }] } } : {}) };
     },
     receivables: async () => receivable,
     payables: async () => payable,
@@ -164,6 +167,7 @@ function chat(): AgentChat {
       { id: 'doc-3', name: '은행 낼 것', code: 'H-03', issuedOn: '2026-11-03', printable: true },
       { id: 'doc-4', name: '임대차계약서', code: null, issuedOn: null, printable: false },
     ],
+    report: async (month, months) => (local.push(['report', month, months]), reportNow),
     reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
     bizStatus: async (bizNo) => (local.push(['bizStatus', bizNo]), bizOf[bizNo] ?? null),
     myBusiness: () => ({ name: '바다디자인', email: 'shop@example.com' }),
@@ -208,6 +212,8 @@ beforeEach(() => {
   authNow = null;
   bizNow = {};
   reportFile = null;
+  bookTotal = null;
+  reportNow = { change: { sales: null, purchase: null, lastYearSales: null }, prev: { sales: { amount: null, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: false, purchase: false }, sameDays: null } };
   bizOf = {};
 });
 
@@ -388,6 +394,25 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['A상사 2026년 매출 2건, 공급가 3,000,000원, 합계 3,300,000원']);
     const whole = agent(await say(a, '전체 합계는?', () => reply({ text: `{${ref}.book.total}이에요.` })));
     assert.equal(whole.text, AGENT_SLOT_MISSING_TEXT);
+  });
+
+  it('앞 기간보다 많은지: 금액을 대지 않은 {ref.book.compare}는 리포트의 앞 기간 비교로 채운다. 덜 끝난 달은 앞 달의 같은 날까지와 견준다', async () => {
+    const a = chat();
+    bookTotal = 1_430_000;
+    const ask = async (text: string, call: { monthOffset: number; period: 'month' | 'quarter' | 'year'; compareTo: number | null }, now: typeof reportNow) => {
+      reportNow = now;
+      const r = await say(a, text, () => tools({ tool: 'sales_summary', counterpartyId: null, ...call }), (p) => reply({ text: `{${outputs(p)[0]!.ref}.book.compare}.` }));
+      assert.ok(r.kind === 'agent');
+      return r.text;
+    };
+    const prev = reportNow.prev;
+    const sameDays = { from: '2026-10-01', to: '2026-10-12' };
+    assert.equal(await ask('저번달보다 많나 적나', { monthOffset: 0, period: 'month', compareTo: null }, { change: { sales: { diff: 120_000, pct: 9 }, purchase: null, lastYearSales: null }, prev: { ...prev, sameDays } }), '10월 1~12일보다 120,000원 많아요.');
+    assert.equal(await ask('10월은 9월보다 많았나', { monthOffset: -1, period: 'month', compareTo: null }, { change: { sales: { diff: -50_000, pct: -3 }, purchase: null, lastYearSales: null }, prev }), '9월보다 50,000원 적어요.');
+    assert.equal(await ask('이번 분기 앞 분기보다 늘었나', { monthOffset: 0, period: 'quarter', compareTo: null }, { change: { sales: null, purchase: null, lastYearSales: null }, prev: { ...prev, sameDays } }), '비교할 3분기 자료가 없어요.');
+    assert.equal(await ask('올해 작년보다 많나', { monthOffset: 0, period: 'year', compareTo: null }, { change: { sales: { diff: 0, pct: null }, purchase: null, lastYearSales: null }, prev: { ...prev, sameDays: { from: '2025-01-01', to: '2025-11-12' } } }), '2025년 같은 날과 같아요.');
+    assert.equal(await ask('이번 달 140만 넘었나', { monthOffset: 0, period: 'month', compareTo: 1_400_000 }, reportNow), '말씀하신 1,400,000원보다 30,000원 많아요.');
+    assert.deepEqual(local, [['report', '2026-11', 1], ['report', '2026-10', 1], ['report', '2026-11', 3], ['report', '2026-11', 12]]);
   });
 
   it('이번 분기는 그 분기에서 오늘까지의 달만 읽는다', async () => {
@@ -889,8 +914,8 @@ describe('AgentChat 화면 결과', () => {
     }
   });
 
-  it('거래처 휴폐업은 오늘 확인하지 않은 곳만 국세청에 다시 묻고 답한다. 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳', async () => {
-    Object.assign(BOOK[0]!, { state: 'active', checkedOn: '2026-10-02', email: 'a@hanbit.kr' });
+  it('거래처 휴폐업은 오늘 확인하지 않은 곳만 국세청에 다시 묻고 답한다. 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳, 전화번호', async () => {
+    Object.assign(BOOK[0]!, { state: 'active', checkedOn: '2026-10-02', email: 'a@hanbit.kr', phone: '02-555-0101' });
     Object.assign(BOOK[1]!, { state: 'active', checkedOn: '2026-11-01' });
     bizNow = { cpA: { state: 'closed', checkedOn: '2026-11-12' } };
     try {
@@ -904,7 +929,7 @@ describe('AgentChat 화면 결과', () => {
         }));
         return [status, r.text];
       };
-      const info = (counterpartyId: string | null, about: 'status' | 'email') => ({ tool: 'counterparty_info' as const, counterpartyId, about });
+      const info = (counterpartyId: string | null, about: 'status' | 'email' | 'phone') => ({ tool: 'counterparty_info' as const, counterpartyId, about });
       const closed = (r: string) => `{${r}.first.counterparty}은 폐업했어요. {${r}.info.checked}에 확인했어요.`;
       assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
       assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
@@ -913,8 +938,11 @@ describe('AgentChat 화면 결과', () => {
       assert.deepEqual(local, [['checkBiz', 'cpA'], ['checkBiz', 'cpC'], ['checkBiz', 'cpB', 'cpC']], '오늘 확인한 곳은 다시 묻지 않는다');
       assert.deepEqual(await ask(info('cpA', 'email'), (r) => `{${r}.info.email}이에요.`), ['email_shown', 'a@hanbit.kr이에요.']);
       assert.deepEqual(await ask(info(null, 'email'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['emails_missing_listed', '2곳, B상사, C테크예요.']);
+      assert.deepEqual(await ask(info('cpA', 'phone'), (r) => `{${r}.info.phone}이에요.`), ['phone_shown', '02-555-0101이에요.']);
+      assert.deepEqual((await ask(info('cpB', 'phone'), () => '없어요.'))[0], 'phone_none');
+      assert.deepEqual(await ask(info(null, 'phone'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['phones_missing_listed', '2곳, B상사, C테크예요.']);
     } finally {
-      for (const c of BOOK) for (const k of ['state', 'checkedOn', 'email'] as const) delete c[k];
+      for (const c of BOOK) for (const k of ['state', 'checkedOn', 'email', 'phone'] as const) delete c[k];
     }
   });
 

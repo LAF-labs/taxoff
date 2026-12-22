@@ -34,7 +34,7 @@ const PREV: Record<number, string> = { 1: '지난달', 3: '앞 분기', 6: '앞 
 const SAME_DAY_PREV: Record<number, string> = { 3: '지난 분기', 6: '지난 반기', 12: '작년' };
 const VAT_KIND_LABEL: Record<NonNullable<ReportResult['vat']['nextArrivalKind']>, string> = { sale_invoice: '세금계산서', purchase_invoice: '세금계산서', cash_receipt_in: '현금영수증', cash_receipt_out: '현금영수증', card_sales: '카드 매출', business_card: '사업용 카드' };
 
-const dayRange = ({ from, to }: NonNullable<ReportResult['prev']['sameDays']>) => (from === to ? `${Number(from.slice(8))}일` : `${Number(from.slice(8))}~${Number(to.slice(8))}일`);
+export const dayRange = ({ from, to }: NonNullable<ReportResult['prev']['sameDays']>) => (from === to ? `${Number(from.slice(8))}일` : `${Number(from.slice(8))}~${Number(to.slice(8))}일`);
 
 export function prevNames(months: number, sameDays: ReportResult['prev']['sameDays']): { bare: string; row: string; than: string } {
   if (!sameDays) return { bare: PREV[months]!, row: PREV[months]!, than: PREV[months]! };

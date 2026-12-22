@@ -103,7 +103,7 @@ describe('agentPorts', () => {
     assert.deepEqual(await ports.issued(), []);
     assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.issued', {}]);
     assert.equal(ports.today(), '2026-11-12');
-    assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null, email: 'a@x.kr', state: 'active', checkedOn: '2026-11-01' }]);
+    assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null, email: 'a@x.kr', phone: null, state: 'active', checkedOn: '2026-11-01' }]);
   });
 
   it('발급 기록에는 홈택스에서 직접 낸 장부 줄도 앱 밖 표시를 달고 들어가고, 장부 줄을 덜었으면 다 읽지 못했다고 알린다', async () => {

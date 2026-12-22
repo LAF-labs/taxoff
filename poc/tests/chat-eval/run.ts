@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { ChatAgent, gatewayChatAgentModel, type DomainCall, type DraftResultCard, type StepParams, type StepResult } from '@sax/engine';
-import { BOARD_DONE_MAX, certDocOf, nameCore } from '@sax/chat-core';
+import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
+import { BOARD_DONE_MAX, certDocOf, monthOf, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -15,6 +15,26 @@ import { bankStart } from '../../apps/desktop/src/bank-chat.ts';
 import { againFor } from '../../apps/desktop/src/board.ts';
 import { bizState } from '../../apps/desktop/src/shell-model.ts';
 import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+
+const lastDayOf = (m: string) => `${m}-${String(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
+const dayAdd = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+function reportOf(L: Ledger, month: string, months: ReportWindow) {
+  const end = periodEnd(month, months);
+  const from = `${monthOf(`${end}-01`, 1 - months)}-01`;
+  const to = L.today < lastDayOf(end) ? L.today : lastDayOf(end);
+  const prevFrom = `${monthOf(from, -months)}-01`;
+  const prevEnd = lastDayOf(monthOf(`${end}-01`, -months));
+  const sameTo = dayAdd(prevFrom, (Date.parse(to) - Date.parse(from)) / 86_400_000);
+  const sameDays = to < lastDayOf(end) && sameTo < prevEnd ? { from: prevFrom, to: sameTo } : null;
+  const sum = (a: string, b: string) => L.sales.filter((r) => r.date >= a && r.date <= b).reduce((t, r) => t + r.total, 0);
+  const cur = sum(from, to);
+  const prev = sum(prevFrom, sameDays?.to ?? prevEnd);
+  return {
+    change: { sales: { diff: cur - prev, pct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null }, purchase: null, lastYearSales: null },
+    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, sameDays },
+  };
+}
 
 const emailOf = (c: SeedCp, i: number): string | null => (c.email === undefined ? `tax${i}@example.invalid` : c.email);
 
@@ -223,7 +243,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), remark: x.remark ?? null, state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), phone: x.phone ?? null, remark: x.remark ?? null, state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
@@ -298,6 +318,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       vat: async () => L.vat,
       counterparties: () => cps,
       documents: async () => [{ id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: L.today, printable: true }, { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-03', printable: true }],
+      report: async (month, months) => reportOf(L, month, months),
       reportPdf: async (month) => ({ name: `택스오프 리포트 ${month}.pdf`, pages: 2 }),
       bizStatus: async () => ({ state: 'active', closedOn: null }),
       myBusiness: () => ({ name: L.owner.name, email: null }),
@@ -466,12 +487,14 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
 const MISSING_NAME = /([^\s"'“”‘’]{2,}?)(?:은|는|이|가|을|를)?\s*(?:거래처\s*)?(?:목록에\s*없|목록에서\s*(?:찾지\s*못|못\s*찾))/u;
 const nameKey = (name: string) => nameCore(name).replace(/\s/g, '').toLowerCase();
 
+const CANNOT_TEXTS = new Set(Object.values(CHAT_AGENT_CANNOT_TEXT));
+
 function pushback(l: TurnLog, before: TurnLog[], cps: Array<{ name: string }>): TurnLog['checks'] {
   const out: TurnLog['checks'] = [];
   if (l.result.kind !== 'agent') return out;
   const text = l.result.text;
   const prior = before.slice(-2).map((x) => (x.result.kind === 'agent' ? x.result.text : null));
-  if (!l.created.length && prior.includes(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
+  if (!l.created.length && prior.includes(text) && !CANNOT_TEXTS.has(text)) out.push({ name: '같은 답 되풀이 없음', ok: false, detail: text });
   const named = MISSING_NAME.exec(text)?.[1];
   const k = named ? nameKey(named) : '';
   const hit = k.length >= 2 ? cps.find((x) => nameKey(x.name).includes(k) || k.includes(nameKey(x.name))) : undefined;
