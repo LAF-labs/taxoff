@@ -17,7 +17,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -325,7 +325,7 @@ const act = {
       openPanel({ kind: 'run', id });
     } catch (e) {
       const c = errText(e);
-      toast(c === 'amend.not_ready' ? '카드의 값을 먼저 확인해 주세요.' : c === 'busy' ? '진행 중인 작업이 끝난 뒤에 시작할 수 있어요' : c === 'item_required' ? '품목이 비어 있어요. 카드의 품목을 눌러 넣고 다시 준비해 주세요.' : c === 'amount_zero' ? '합계가 0원이에요. 카드의 금액을 눌러 고치고 다시 준비해 주세요.' : c === 'issue_date.not_supported' ? '작성일을 오늘이 아닌 날로 정한 카드는 아직 준비할 수 없어요. 대화로 작성일을 오늘로 바꿔 주세요.' : c === 'issue_date.out_of_range' ? '이 작성일로는 발급할 수 없어요. 대화로 작성일을 다시 정해 주세요.' : c === 'bad_email' ? '받는 이메일 모양이 맞지 않아요. 카드의 받는 이메일을 눌러 고치고 다시 준비해 주세요.' : c === 'chrome.not_installed' ? 'Chrome을 찾지 못했어요. Chrome을 설치한 뒤 다시 눌러 주세요.' : prepareRefusal(c) ?? human(e));
+      toast(c === 'amend.not_ready' ? '카드의 값을 먼저 확인해 주세요.' : c === 'busy' ? '진행 중인 작업이 끝난 뒤에 시작할 수 있어요' : c === 'item_required' ? '품목이 비어 있어요. 카드의 품목을 눌러 넣고 다시 준비해 주세요.' : c === 'amount_zero' ? '합계가 0원이에요. 카드의 금액을 눌러 고치고 다시 준비해 주세요.' : c === 'issue_date.not_supported' ? ISSUE_DATE_HELD_TEXT : c === 'issue_date.out_of_range' ? '이 작성일로는 발급할 수 없어요. 대화로 작성일을 다시 정해 주세요.' : c === 'bad_email' ? '받는 이메일 모양이 맞지 않아요. 카드의 받는 이메일을 눌러 고치고 다시 준비해 주세요.' : c === 'chrome.not_installed' ? 'Chrome을 찾지 못했어요. Chrome을 설치한 뒤 다시 눌러 주세요.' : prepareRefusal(c) ?? human(e));
     }
   },
   amendPick: (id, pick) => amendCall({ id, pick }),
@@ -941,7 +941,7 @@ function onbPairStep(was) {
 function chromeGuide() {
   if (state.view !== 'chat') go('chat');
   chat.thread.querySelector('[data-chrome-guide]')?.remove();
-  const box = h('div', { class: 'sx-app', 'data-chrome-guide': '' }, h('p', {}, CHROME_GUIDE_TEXT));
+  const box = h('div', { class: 'sx-app', 'data-chrome-guide': '' }, h('p', {}, CHROME_GUIDE_TEXT), h('div', { class: 'sx-actions' }, btn('Chrome 설치', () => call('chrome.install').catch((e) => toast(human(e))), 'sx-btn-primary', { 'data-act': 'chrome-install' })));
   const check = async () => {
     if (!box.isConnected) return window.removeEventListener('focus', check);
     if (!(await call('chrome.check').then((r) => r.ready, () => false))) return;
@@ -1094,12 +1094,12 @@ function onSecretAsk(ev) {
     e.preventDefault();
     if (send.disabled) return;
     send.disabled = cancel.disabled = input.disabled = true;
-    msg.textContent = '금고에 넘기는 중이에요';
+    msg.textContent = '확인하는 중이에요';
     call('secret.answer', { reqId: ev.reqId }).then(
       () => box.remove(),
       (err) => {
         send.disabled = cancel.disabled = input.disabled = false;
-        msg.textContent = errText(err) === 'empty' ? '' : '금고가 받지 않았어요. 다시 넣어 주세요.';
+        msg.textContent = errText(err) === 'empty' ? '' : '비밀번호를 받지 못했어요. 다시 넣어 주세요.';
         input.focus();
       },
     );
@@ -1584,7 +1584,7 @@ async function handoffCall(method, id) {
           : c === 'simple.no_complete_button' || c === 'simple.complete_failed'
             ? '간편인증이 아직 끝나지 않았어요. 인증 앱에서 승인한 뒤 다시 눌러 주세요.'
           : c === 'sign.turn_resume_only'
-            ? '서명 차례에는 [다 했어요]만 받아요. 홈택스 창에서 서명을 마쳐 주세요.'
+            ? '홈택스 창에서 서명한 뒤 [다 했어요]를 눌러 주세요.'
             : c === 'refused' || /^[a-z_]+\.[a-z_.]+$/.test(c)
               ? '지금은 이어서 할 수 없어요. 홈택스 창을 확인한 뒤 다시 눌러 주세요.'
               : '앱이 바빠서 받지 못했어요. 잠시 뒤 다시 눌러 주세요.',
@@ -1776,6 +1776,9 @@ async function boardGo(t) {
       state.sending = false;
     }
     showReply(r, () => void boardGo(t));
+  } else if (t.to === 'againAll') {
+    if (state.view !== 'chat') await go('chat');
+    await bulk.again().then((b) => b || toast('발급할 건이 없어요'), (e) => toast(human(e)));
   } else if (t.to === 'view') {
     bankUi.show({ filter: t.filter, tab: t.tab });
     await go(t.view);
@@ -2796,7 +2799,7 @@ async function forgetCertMemory() {
 async function clearCertName() {
   try {
     state.certName = await call('certName.clear', {});
-    toast('고를 인증서를 지웠어요', 'done');
+    toast('쓰는 인증서를 지웠어요', 'done');
   } catch {
     toast('다시 해 주세요');
   }
@@ -2890,7 +2893,7 @@ function deletionCard() {
       'div',
       { class: 'sx-card', 'data-account-delete': 'confirm' },
       h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '정말 탈퇴할까요?')),
-      meta('구독이 바로 해지되고, 7일 뒤 서버의 계정 정보(이메일/기기/결제 참조)가 지워져요. 7일 안에는 취소할 수 있어요.'),
+      meta('구독은 바로 해지되고, 7일 뒤 계정이 지워져요. 그 전에는 취소할 수 있어요.'),
       meta('이 PC에 있는 사업장/거래처/발급 기록은 앱을 지우기 전까지 그대로 남아요.'),
       h('div', { class: 'sx-actions' }, btn('탈퇴하기', () => deletionAct('account.delete'), 'sx-btn-primary', { 'data-act': 'account-delete' }), btn('그만두기', () => ((state.deletion = { ...d, confirm: false }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-back' })),
     );
@@ -3050,7 +3053,7 @@ const loginCtx = () => ({
 
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
 const AUTH_ASK = {
-  name: ['고를 인증서를 지울까요?', '다음 발급 때 홈택스 인증서 창에서 한 번 골라요.', () => clearCertName()],
+  name: ['쓰는 인증서를 지울까요?', '다음 발급 때 홈택스 인증서 창에서 한 번 골라요.', () => clearCertName()],
   memory: ['인증서 비밀번호를 지울까요?', '다음 발급 때 한 번 다시 넣어요.', () => forgetCertMemory()],
 };
 
@@ -3077,7 +3080,7 @@ function authCard() {
     { 'data-auth-card': '' },
     setHead('발급 인증'),
     setItem('인증 방식', known ? auth : '아직 고르지 않았어요', {}, state.boot.authReopen ? btn(known ? '바꾸기' : '고르기', () => reopenSetup('auth'), 'sx-btn-quiet', { 'data-act': 'auth-reopen' }) : null),
-    state.certName?.set ? setItem('고를 인증서', state.certName.owner, { 'data-cert-name': '' }, clear('name', 'cert-name')) : null,
+    state.certName?.set ? setItem('쓰는 인증서', state.certName.owner, { 'data-cert-name': '' }, clear('name', 'cert-name')) : null,
     state.certMemory === true ? setItem('인증서 비밀번호', '이 PC에 저장됨', { 'data-cert-memory': '' }, clear('memory', 'cert-memory')) : state.certMemory === false && auth === '공동/금융인증서' ? certMemorySaveRow() : null,
   );
 }
@@ -3306,7 +3309,7 @@ const loadState = (k, what, retry) =>
   state.load[k] === 'loading'
     ? emptyState('불러오는 중이에요', null, null, { 'data-load': k, 'aria-busy': 'true' })
     : state.load[k] === 'error'
-      ? emptyState(`${what}을 불러오지 못했어요`, '이 PC의 앱 엔진이 잠시 답하지 않았어요. 넣어 둔 내용은 그대로예요.', btn('다시 시도', retry, 'sx-btn-primary', { 'data-act': `${k}-retry` }), { 'data-load': `${k}-error`, role: 'alert' })
+      ? emptyState(`${what}을 불러오지 못했어요`, '앱이 잠깐 멈췄어요. 넣은 내용은 그대로예요.', btn('다시 시도', retry, 'sx-btn-primary', { 'data-act': `${k}-retry` }), { 'data-load': `${k}-error`, role: 'alert' })
       : null;
 
 function openReport(month) {

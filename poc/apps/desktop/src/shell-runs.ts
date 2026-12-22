@@ -1130,14 +1130,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   async prepare(id: string): Promise<RunView> {
     const r = this.mustDraft(id);
-    const invoice = !r.cert && !r.amend;
-    if (r.amend) {
-      r.amend = amendCardToday(r.amend, dayOffset(0));
-      this.syncAmend(r);
-      if (!amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
-    }
-    if (invoice) {
-      this.markDate(r);
+    if (!r.cert) this.dateToday(r);
+    if (r.amend && !amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
+    if (!r.cert && !r.amend) {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
     }
@@ -1181,6 +1176,24 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.auth = auth;
       this.emit('update', r);
     }
+  }
+
+  syncDay(): void {
+    for (const r of this.runs.values()) {
+      if (r.status !== 'draft' || r.cert) continue;
+      this.dateToday(r);
+      if (!r.amend) this.markDup(r);
+      this.emit('update', r);
+    }
+  }
+
+  private dateToday(r: RunView): void {
+    if (r.amend) {
+      r.amend = amendCardToday(r.amend, dayOffset(0));
+      return this.syncAmend(r);
+    }
+    if (!r.writeDateSet) r.writeDate = dayOffset(0);
+    this.markDate(r);
   }
 
   redraft(id: string): RunView {

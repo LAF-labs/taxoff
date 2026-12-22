@@ -27,10 +27,10 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againDraft, againFor, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -631,6 +631,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const pid = await businessProfileId();
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
+  const againDue = (issued: Awaited<ReturnType<typeof issuedInvoices>>) => {
+    const shown = new Set(againCps(boardShown));
+    const open = new Set(runs.list().flatMap((r) => (!r.cert && ACTIVE_RUN.has(r.status) ? [r.counterparty.id] : [])));
+    return lastMonthIssued(issued, kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
+  };
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
@@ -703,7 +708,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const was = boardAll;
     boardAll = stamped.items;
     if (JSON.stringify(was.map((x) => [x.id, x.detail])) !== JSON.stringify(boardAll.map((x) => [x.id, x.detail]))) void phoneSess?.refreshCopy?.();
-    return { ...stamped, items };
+    return { ...stamped, items: groupAgain(items) };
   };
   let boardQueued = false;
   let boardGen = 0;
@@ -731,8 +736,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     boardGen++;
     return boardNow();
   };
+  let day = kstToday(Date.now());
   const boardDayTimer = setInterval(() => {
     if (kstToday(Date.now()) !== boardDay) pushBoard();
+    const today = kstToday(Date.now());
+    if (today === day) return;
+    day = today;
+    runs.syncDay();
+    ledgerChanged();
   }, 60_000);
   boardDayTimer.unref();
   bar.on('shown', (e: { band: boolean; height: number }) => {
@@ -1817,7 +1828,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         inbox: boardKnown
           ? {
               count: { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') },
-              again: boardShown.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : [])),
+              again: againCps(boardShown),
               docs: boardShown.flatMap(({ target: t }) => {
                 const code = t.to === 'doc' ? boardDocs.find((d) => d.id === t.id)?.code : undefined;
                 return code ? [code] : [];
@@ -3012,8 +3023,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const { amount, vat, item } = againDraft(last);
       return setupGate({ intent: 'invoice', counterparties: [cp.name], amount, vat, item }) ?? finishReply({ kind: 'draft', run: runs.createDraft(cp, amount, vat, item) }, 'offline', null, [], false);
     },
+    'board.againAll': async () => {
+      const today = kstToday(Date.now());
+      const rows = againRows(againDue(await issuedInvoices()).slice(0, EACH_MAX), cps, today);
+      return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)) };
+    },
     'board.dismiss': async (p) => {
-      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, [String(p.id)]), out: null }));
+      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardIds(boardShown, String(p.id))), out: null }));
       return bootBoard();
     },
     'board.clear': async () => {
@@ -3172,11 +3188,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      const parties: Counterparty[] = [];
+      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      if (p.again === true) {
+        const issued = await issuedInvoices();
+        const due = new Set(againDue(issued).map((x) => x.cpId));
+        if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
+      }
       if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
-      for (const row of rows) {
-        const cp = await bulkCounterparty(row);
-        const d = runs.createDraft(cp, row.supply, 'separate', row.item, { writeDate: row.date });
+      for (const [i, row] of rows.entries()) {
+        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();
@@ -3613,6 +3635,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const st = securityNow();
       pushBoard();
       return st;
+    },
+    'chrome.install': async () => {
+      needGesture(3_000);
+      await openExternalKey('chrome');
+      return { opened: true };
     },
     'chrome.check': async () => {
       const ready = chromeReady();

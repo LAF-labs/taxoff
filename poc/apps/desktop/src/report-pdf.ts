@@ -13,7 +13,7 @@ import { writePrivateExport } from './private-exports.ts';
  */
 
 export const OUT_LABEL: Record<string, string> = { payable: '매입 결제', payroll: '급여', card_payment: '카드대금', tax: '세금과 4대보험', other: '기타' };
-export const IN_LABEL: Record<string, string> = { receivable: '받을 돈', card_sales: '카드 매출 입금', interest: '이자', other: '기타' };
+export const IN_LABEL: Record<string, string> = { receivable: '받은 돈', card_sales: '카드 매출 입금', interest: '이자', other: '기타' };
 const OUT_ORDER = ['payable', 'payroll', 'card_payment', 'tax', 'other'];
 const IN_ORDER = ['receivable', 'card_sales', 'interest', 'other'];
 
