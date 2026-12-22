@@ -59,7 +59,6 @@ import type { ArmRow } from '@sax/db';
 import type { RunPermit } from '../core/permit.ts';
 
 const DEFAULT_SIGN_METHOD = 'cert';
-const ISSUED_FRESH_MS = 30_000;
 
 /** RunService가 IR 경로에 주는 패키지와 포트. 제품은 레지스트리 로더가, 시험은 fixture 빌더가 만든다. */
 export interface IrPackage {
@@ -141,7 +140,6 @@ export interface IrRunInput {
   human?: HumanPort;
   issueLock?: IssueLockPort;
   issueLockWaitMs?: number;
-  issuedFreshMs?: number;
   issueLockRetryMs?: number;
   handoffCapMs?: number;
   lifetimeMs?: number;
@@ -755,7 +753,7 @@ export class IrRun {
         i.phase('gate', 'now');
         return { ok: false, code: PORTAL_EXISTING };
       },
-      ...(i.issuedElsewhere ? { baselineFreshMs: i.issuedFreshMs ?? ISSUED_FRESH_MS } : {}),
+      baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),

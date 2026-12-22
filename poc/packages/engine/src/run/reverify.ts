@@ -20,6 +20,7 @@ import type { IrPackage } from './service-ir.ts';
 
 const REVERIFY_MAX_ROWS = 5;
 const REVERIFY_BUDGET_MS = 60_000;
+const UNLISTED_AFTER_MS = 60 * 60_000;
 const SESSION_USER = 'hometax.header.userInfo';
 const LOGIN_LINK = 'hometax.header.loginLink';
 const LOGGED_OUT = 'login.loggedOut';
@@ -207,6 +208,7 @@ interface SaleListCandidate {
   bizNo: string;
   writtenOn: string;
   issuedOn: string;
+  sentAt: number;
   supply: number;
   tax: number;
   b0: ReadonlySet<string>;
@@ -218,8 +220,9 @@ function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
     const bizNo = inp && row.baselineRefs ? i.bizNoOf(row.runId, inp) : null;
     const started = inp ? Date.parse(inp.startedAt) : NaN;
     if (!inp || !row.baselineRefs || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
+    const sentAt = Date.parse(row.dispatchedAt ?? row.armedAt);
     return [{
-      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(Date.parse(row.dispatchedAt ?? row.armedAt)), supply: inp.supply, tax: inp.tax,
+      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(sentAt), sentAt, supply: inp.supply, tax: inp.tax,
       b0: new Set([...row.baselineRefs, ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
     }];
   });
@@ -235,7 +238,7 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
   const taken = new Set([...i.ledger.committedRefs()].map(refOf));
   const covers = (d: string) => i.list.from <= d && d <= i.list.to;
   for (const c of saleListCandidates(i)) {
-    const settled = c.issuedOn < today && covers(c.issuedOn) && covers(c.writtenOn);
+    const settled = c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
     const v = saleListVerdict(i.list.rows, c, c.b0, taken, settled);
     n.checked++;
     if (!v || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
