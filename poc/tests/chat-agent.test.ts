@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { chatMaskSpans, draftDate, kstDate, ledgerFigures, parseQuantity, type ChatBoard } from '@sax/chat-core';
+import { draftDate, kstDate, ledgerFigures, parseQuantity, saidAgain, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
@@ -57,6 +57,7 @@ class FakePc {
   n = 0;
   drafts: Array<{ ref: string; cp: string; amount: boolean; vat: 'separate' | 'included' | null; item: boolean; open: boolean }> = [];
   calls: DomainCall[] = [];
+  amendRef: string | null = null;
   frame(): ScreenFrame {
     return { cards: this.drafts.filter((d) => d.open).map((d) => ({ ref: d.ref, counterpartyId: d.cp, amount: d.amount, vat: d.vat, item: d.item })) };
   }
@@ -115,6 +116,8 @@ class FakePc {
         if (c.kind === 'feedback') return { ref: null, status: 'feedback_card', fields: null, needs: null };
         if (c.doc === '주민등록등본') return { ref: null, status: 'no_document', fields: null, needs: null };
         return { ref: ref('r'), status: c.kind === 'report_pdf' ? 'report_card' : c.kind === 'document' ? 'doc_card' : 'doc_delete_card', fields: null, needs: null };
+      case 'invoice_amend':
+        return { ref: (this.amendRef ??= ref('d')), status: 'amend_card_shown', fields: null, needs: null };
       case 'invoice_again': {
         const d = { ref: ref('d'), cp: c.counterpartyId, amount: true, vat: null, item: true, open: true };
         this.drafts.push(d);
@@ -1405,7 +1408,7 @@ describe('PR #296 r2 판정 반영', () => {
     const lines = responds().map((b) => nowLine(b.body!));
     assert.deepEqual(lines.slice(0, 5), ['사용자: 이만 끝낼게', '사용자: 천만에요', '사용자: 할 일만 적어 둬', '사용자: 그 일만 해 줘', '사용자: 이 일만 해 줘']);
     assert.ok(!lines[5]!.includes('이만') && !lines[6]!.includes('천만') && lines.slice(7).every((l) => !l.includes('일만')), lines.join(' / '));
-    assert.deepEqual(['할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.', '일만이요.', '금액은 일만이에요.', '그 일만 원짜리로 할게요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, true, true, true, true, true]);
+    assert.deepEqual(['오늘 하기로 한 건 다 됐어요.', '할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.', '일만이요.', '금액은 일만이에요.', '그 일만 원짜리로 할게요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, false, true, true, true, true, true]);
   });
 
   it('답 숫자 규칙: 한 글자 수 + 단위(만 원·천 원·십 원), 띄어 쓴 수(백 만 원·오 십 만), 달 이름(구월·팔월·일월·삼월·오월·십이월)', () => {
@@ -1517,7 +1520,7 @@ describe('PR #296 r3 판정 반영', () => {
     );
   });
 
-  it('다른 곳으로 바꿨다가 "원래대로 A상사"라고 하면, 모델이 바꾼 카드만 취소해도 앱이 앞에서 취소한 A상사 카드를 같은 값으로 다시 띄운다. "취소", "말고"가 든 말에는 하지 않는다', async () => {
+  it('다른 곳으로 바꿨다가 "원래대로 A상사"라고 하면, 모델이 바꾼 카드만 취소해도 앱이 앞에서 취소한 A상사 카드를 같은 값으로 다시 띄운다. "취소"가 든 말에는 하지 않는다', async () => {
     const a = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => clock, closeOnCards: true });
     const pc = new FakePc();
     const open = () => pc.drafts.filter((d) => d.open).map((d) => d.cp);
@@ -1572,17 +1575,160 @@ describe('PR #296 r3 판정 반영', () => {
     script(() => reply({ kind: 'ask', text: '한빛은 목록에 없는 이름이에요. 얼마로 끊을까요?', ask: 'amount' }));
     const r = (await say(a, pc, '한빛 30만')).reply;
     assert.deepEqual([r.kind, r.ask, r.text], ['ask', 'counterparty', '혹시 이 중에 있나요?']);
-    assert.deepEqual(r.choices?.map((id) => new CounterpartyRepo(db).get(id)!.name.replace(/ /g, '')).sort(), ['한빛전자', '한빛전자', '한빛전자몰']);
+    assert.deepEqual([...new Set(r.choices?.map((id) => new CounterpartyRepo(db).get(id)!.name.replace(/ /g, '')))].sort(), ['한빛전자', '한빛전자몰']);
     script(() => reply({ kind: 'smalltalk', text: '한빛 좋은 이름이네요.' }));
     assert.equal((await say(a, pc, '한빛 좋다')).reply.kind, 'smalltalk');
     script(() => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
     assert.deepEqual((await say(a, pc, 'B상사 끊어줘')).reply.ask, 'amount');
   });
 
-  it('흔한 낱말 거래처("하나")는 "하나 더", "한 장 더" 안에서는 이름으로 가리지 않는다. 다른 데서는 가린다', () => {
-    const names = [{ re: /하나/gu }, { re: /케이리뷰/gu }];
-    const masked = (t: string) => chatMaskSpans(t, names).filter((x) => x.kind === 'NAME').map((x) => t.slice(x.start, x.end));
-    assert.deepEqual([masked('케이리뷰 하나 더 끊어줘'), masked('케이리뷰 하나더 끊어줘'), masked('하나 50만원 끊어줘'), masked('하나에 하나 더 끊어줘')], [['케이리뷰'], ['케이리뷰'], ['하나'], ['하나']]);
+  it('"하나"라는 거래처가 있어도 "하나 더 끊어 줘"는 모델에게 한 개 더로 간다. 그 거래처를 부르는 말은 이름으로 가린다', async () => {
+    const book = new CounterpartyRepo(db);
+    const id = book.create({ name: '하나', bizNo: syntheticBizNo(196), email: null }).id;
+    try {
+      const a = agent();
+      const pc = new FakePc();
+      const heard = async (text: string) => {
+        script(() => reply({ kind: 'smalltalk', text: '네.' }));
+        await say(a, pc, text);
+        return nowLine(responds().at(-1)!.body as Item).replace(/_\d+\]/g, ']');
+      };
+      assert.deepEqual([await heard('A상사 하나 더 끊어줘 50만'), await heard('A상사 하나더요'), await heard('하나 50만 끊어줘')], [
+        '사용자: [NAME] 한 개 더 끊어줘 [AMT]', '사용자: [NAME] 한 개더요', '사용자: [NAME] [AMT] 끊어줘',
+      ]);
+      assert.deepEqual(['한 개 더 끊어줘', '하나 더 끊어줘', '계산서 하나 끊어줘'].map(saidAgain), [true, true, false]);
+    } finally {
+      book.delete(id);
+    }
+  });
+
+  const closing = () => new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => clock, closeOnCards: true });
+  const madeOf = (cs: DomainCall[]) => cs.flatMap((c) => (c.tool === 'invoice_draft' ? [[Object.entries(cpId).find(([, x]) => x === c.counterpartyId)![0], c.amount && 'value' in c.amount ? c.amount.value : null, c.sameMonthOk]] : []));
+
+  it('"A상사 말고 B상사"에 모델이 A상사 카드만 취소해도 앱이 같은 내용의 B상사 카드를 만든다. 둘 다 불러도 사장님이 댄 금액은 옮겨 간 곳에 그대로 인정된다', async () => {
+    const draft = (n: number) => (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[n], amount: toks(userText(b), 'AMT')[0], vat: null, item: '컨설팅' });
+    const after = async (text: string, step: (b: Item) => Item[], ...more: Array<(b: Item) => Item[]>) => {
+      const a = closing();
+      const pc = new FakePc();
+      script(draft(0));
+      await say(a, pc, 'A상사 50만 계산서');
+      script(step, ...more);
+      const r = await say(a, pc, text);
+      return { made: madeOf(r.calls), open: pc.drafts.filter((d) => d.open).map((d) => d.cp), reply: r.reply };
+    };
+    const drop = () => fc('draft_discard', { draft: 'd1' });
+    const swapped = await after('아 잠깐 A상사 말고 B상사', drop);
+    assert.deepEqual([swapped.made, swapped.open, swapped.reply.filtered], [[['B상사', 500_000, true]], [cpId['B상사']], 'closed']);
+    assert.match(shownText(swapped.reply), /B상사 500,000원/);
+    assert.deepEqual((await after('아니 그거 말고 B상사로', (b) => [...drop(), ...draft(0)(b)])).made, [['B상사', 500_000, true]]);
+    assert.deepEqual((await after('B상사도 같은 금액으로', draft(0))).made, [['B상사', 500_000, false]]);
+    assert.deepEqual((await after('A상사 말고', drop)).made, []);
+    const asked = await after('A상사는 취소하고 B상사 발급 기록 보여줘', drop, (b) => fc('invoice_history', { counterparty: toks(nowLine(b), 'NAME')[1] }), () => reply({ text: '여기 있어요.' }));
+    assert.deepEqual([asked.made, asked.reply.text], [[], '여기 있어요.']);
+  });
+
+  it('"원래대로 A상사"에 모델이 카드를 새로 만들면 앞에서 취소한 A상사 카드 값 그대로다(이번 달에 이미 발급한 곳이어도 처음에 댄 금액이다)', async () => {
+    const a = closing();
+    const pc = new FakePc();
+    script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: 'included', item: '컨설팅' }));
+    await say(a, pc, 'A상사 50만 부가세 포함');
+    script(() => fc('draft_discard', { draft: 'd1' }));
+    await say(a, pc, 'A상사 말고 B상사');
+    script((b) => [...fc('draft_discard', { draft: 'd2' }), ...fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(userText(b), 'AMT')[0], vat: null, item: null })]);
+    const back = (await say(a, pc, '아니다 원래대로 A상사')).calls.at(-1)!;
+    assert.deepEqual({ ...back, callId: undefined }, { callId: undefined, tool: 'invoice_draft', counterpartyId: cpId['A상사'], amount: { value: 500_000 }, vat: 'included', item: '컨설팅', sameMonthOk: true });
+  });
+
+  it('같은 계산서를 고칠 카드에 금액을 더 말하면 바꾼 금액을 말한다. 깎은 만큼을 말한 금액은 바꾼 금액이라고 하지 않는다', async () => {
+    const a = closing();
+    const pc = new FakePc();
+    const amend = (b: Item) => fc('invoice_amend', { invoice: null, amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: toks(userText(b), 'NAME')[0] });
+    const said: string[] = [];
+    for (const text of ['A상사 끊은 거 취소', '아까 그거 맞는데 금액만 120만', '거기서 10만원 깎아줘']) {
+      script(amend);
+      said.push(shownText((await say(a, pc, text)).reply));
+    }
+    assert.deepEqual(said, ['고칠 계산서를 띄워 뒀어요.', '금액을 120만으로 바꿔 뒀어요.', '말씀하신 대로 고쳤어요.']);
+  });
+
+  it('고를 곳을 보인 뒤 상호 일부로 답하면("전자몰이요") 모델에게 고른 거래처로 알린다. 못 고른 채 다시 물으면 같은 고를 곳을 다시 띄운다', async () => {
+    const a = agent();
+    const pc = new FakePc();
+    const where = () => reply({ kind: 'ask', text: '어느 곳이에요?', ask: 'counterparty' });
+    script(where);
+    const first = (await say(a, pc, '한빛')).reply.choices!;
+    script(where);
+    assert.deepEqual((await say(a, pc, '30만원이요')).reply.choices, first);
+    script(where);
+    await say(a, pc, '전자몰 말고');
+    assert.doesNotMatch(nowLine(responds().at(-1)!.body as Item), /고른 거래처/);
+    script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME').at(-1), amount: toks(userText(b), 'AMT')[0], vat: null, item: '컨설팅' }), () => reply({ kind: 'did', text: '네.' }));
+    const { calls } = await say(a, pc, '전자몰이요');
+    assert.match(nowLine(responds().at(-1)!.body as Item), /^사용자: 전자몰이요 \(고른 거래처: \[NAME_\d+\] \[BIZNO_\d+\]\)$/);
+    assert.deepEqual(calls.map((c) => c.tool === 'invoice_draft' && new CounterpartyRepo(db).get(c.counterpartyId)!.name.replace(/ /g, '')), ['한빛전자몰']);
+  });
+
+  it('상호 일부만 말했는데("도담은") 모델이 모르는 거래처로 다루면 그 거래처인지 묻는다. 그 말을 이름으로 다루지 않은 답은 그대로다', async () => {
+    const book = new CounterpartyRepo(db);
+    const id = book.create({ name: '도담디자인', bizNo: syntheticBizNo(197), email: null }).id;
+    try {
+      const after = async (text: string, r: Parameters<typeof reply>[0]) => {
+        script(() => reply(r));
+        const { reply: out } = await say(agent(), new FakePc(), text);
+        return out.choices ?? out.text;
+      };
+      assert.deepEqual(await after('도담은', { text: '도담은 거래처 목록에 없는 이름이에요.' }), [id]);
+      assert.deepEqual(await after('도담은', { kind: 'ask', text: '도담으로 세금계산서를 끊어 드릴까요?' }), [id]);
+      assert.equal(await after('디자인 단가는 얼마가 좋아', { text: '디자인 단가는 제가 정해 드리기 어려워요.' }), '디자인 단가는 제가 정해 드리기 어려워요.');
+    } finally {
+      book.delete(id);
+    }
+  });
+
+  it('고를 곳이 하나뿐일 때 아니라고 하지 않고 말을 이으면("입금됐나") 그 거래처로 본다. "도담 말고"면 다시 묻는다', async () => {
+    const book = new CounterpartyRepo(db);
+    const id = book.create({ name: '도담디자인', bizNo: syntheticBizNo(197), email: null }).id;
+    try {
+      const next = async (text: string) => {
+        const a = agent();
+        const pc = new FakePc();
+        script(() => reply({ text: '도담은 거래처 목록에 없는 이름이에요.' }));
+        await say(a, pc, '도담은');
+        script(() => fc('receivables', { counterparty: '도담' }), () => reply({ text: '확인했어요.' }));
+        const r = await say(a, pc, text);
+        return { asked: r.reply.choices ?? null, looked: r.calls.map((c) => c.tool === 'receivables' && c.counterpartyId) };
+      };
+      assert.deepEqual(await next('입금됐나'), { asked: null, looked: [id] });
+      assert.deepEqual(await next('아니 도담 말고'), { asked: [id], looked: [] });
+    } finally {
+      book.delete(id);
+    }
+  });
+
+  it('"저번달보다 많나"에 모델이 달끼리 빼서 답해도 앱이 같은 날까지 견준 말로 답한다. 다른 것도 물었거나 견주지 않은 말이면 모델 답 그대로다', async () => {
+    const a = agent();
+    const pc = new FakePc();
+    const sales = (month_offset: number) => () => fc('sales_summary', { month_offset, period: 'month', counterparty: null });
+    const text = async (say_: string, ...steps: Array<() => Item[]>) => {
+      script(...steps, () => reply({ text: '이번 달과 지난달을 봤어요.' }));
+      return (await say(a, pc, say_)).reply.text.replace(/r\d+/g, 'r');
+    };
+    const app = '이번 달 매출은 {r.book.total}이에요. {r.book.compare}.';
+    assert.equal(await text('저번달보다 많나 적나', sales(0), sales(-1)), app);
+    assert.equal(await text('이번 달 매출 지난달이랑 비교해 줘', sales(0)), app);
+    assert.equal(await text('저번달 매출은', sales(-1)), '이번 달과 지난달을 봤어요.');
+    assert.equal(await text('저번달보다 많나, 낼 돈도 알려줘', sales(0), () => fc('payables', { counterparty: null })), '이번 달과 지난달을 봤어요.');
+  });
+
+  it('세무사에게 보낼 자료를 묶어 달라는 말에 모델이 리포트 PDF 카드를 띄우면, 묶기는 아직이라고 밝힌다. PDF만 달라고 했으면 PDF 이름만 말한다', async () => {
+    const a = agent();
+    const pc = new FakePc();
+    const text = async (say_: string) => {
+      script(() => fc('card', { kind: 'report_pdf', doc: null, month_offset: 0, counterparty: null, biz_no: null, email: null, note: null }));
+      return (await say(a, pc, say_)).reply.text.replace(/r\d+/g, 'r');
+    };
+    assert.equal(await text('세무사한테 보낼 11월 자료 묶어 줘'), '자료를 한 번에 묶는 일은 아직 준비 중이에요. 대신 {r.first.counterparty} PDF를 띄웠어요.');
+    assert.equal(await text('세무사한테 보낼 리포트 PDF 줘'), '{r.first.counterparty} PDF');
   });
 
   it('받아 둔 서류를 보거나 인쇄하자는 말에 모델이 cert_draft를 불러도 문서함 서류 카드(card document)로 보낸다. 떼자는 말이 있으면 발급 카드다', async () => {

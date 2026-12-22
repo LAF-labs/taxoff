@@ -92,8 +92,8 @@ export interface AgentDrafts {
   redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
-  /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. */
-  amend?(originals: AmendSource[], said: AmendSaid): { runId: string } | { setup: true };
+  /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
+  amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
   cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true } | { busy: 'running' | 'unsure' };
@@ -746,15 +746,16 @@ export class AgentChat {
         const targets = call.scope === 'all' && call.remark ? book : call.scope === 'listed' ? call.counterpartyIds.map((id) => cpOf(id)) : book.filter((c) => c.remark);
         if (targets.some((c) => !c)) return out('unknown_counterparty');
         if (!targets.length) return out(call.remark ? 'empty' : 'remark_none');
+        const same = targets.every((c) => (c!.remark ?? null) === call.remark);
         try {
-          await this.ports.setRemarks(targets.map((c) => c!.id), call.remark);
+          if (!same) await this.ports.setRemarks(targets.map((c) => c!.id), call.remark);
         } catch (e) {
           if ((e as Error).message === 'remark_too_long') return out('remark_too_long');
           throw e;
         }
         const ref = this.ref('r');
         s.results.set(ref, { kind: 'info', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
-        return { ref, status: call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
+        return { ref, status: same ? 'remark_same' : call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
       }
       case 'open_screen':
         this.go(s, { screen: call.screen });
@@ -994,7 +995,7 @@ export class AgentChat {
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
     if ('setup' in r) return out('setup_missing');
-    created.push(r.runId);
+    if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
   }
 

@@ -36,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair', 'setRemarks'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -185,6 +185,10 @@ function chat(): AgentChat {
     canChangePin: () => pinOn,
     canPair: () => pairOn,
     authChoices: async () => authNow,
+    setRemarks: async (ids, remark) => {
+      local.push(['setRemarks', ids, remark]);
+      for (const id of ids) BOOK.find((c) => c.id === id)!.remark = remark;
+    },
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
 }
@@ -911,6 +915,25 @@ describe('AgentChat 화면 결과', () => {
       assert.equal(contact.text, AGENT_SLOT_MISSING_TEXT);
     } finally {
       delete BOOK[0]!.remark;
+    }
+  });
+
+  it('이미 그 비고인 곳에 같은 비고를 또 넣으면 저장하지 않고 이미 그렇다고 답한다. 한 곳이라도 다르면 모두 저장한다', async () => {
+    try {
+      const a = chat();
+      const set = async (remark: string | null, ...counterpartyIds: string[]) => {
+        let status = '';
+        await say(a, '비고', () => tools({ tool: 'counterparty_remark_set', scope: 'listed', counterpartyIds, remark }), (p) => ((status = outputs(p)[0]!.status), reply({})));
+        return status;
+      };
+      assert.equal(await set('국민은행 입금', 'cpA'), 'remark_set');
+      assert.equal(await set('국민은행 입금', 'cpA'), 'remark_same');
+      assert.equal(await set('국민은행 입금', 'cpA', 'cpB'), 'remark_set');
+      assert.equal(await set(null, 'cpA', 'cpB'), 'remark_cleared');
+      assert.equal(await set(null, 'cpA'), 'remark_same');
+      assert.deepEqual(local, [['setRemarks', ['cpA'], '국민은행 입금'], ['setRemarks', ['cpA', 'cpB'], '국민은행 입금'], ['setRemarks', ['cpA', 'cpB'], null]]);
+    } finally {
+      for (const c of BOOK) delete c.remark;
     }
   });
 
