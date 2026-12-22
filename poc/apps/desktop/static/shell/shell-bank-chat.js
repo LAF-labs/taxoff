@@ -211,8 +211,10 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (code === 'bank_busy' && !later) code = null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
     if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
-    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), FAIL[code] && code !== 'bank_extra_step' ? null : h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' }))));
+    const again = !FAIL[code] || code === 'bank_extra_step';
+    say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' })) : null));
     if (code === 'bank_busy') setTimeout(() => void later(), RETRY_MS);
+    return again;
   }
 
   async function connect(f, card) {
@@ -241,8 +243,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return register(f);
     }
     if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
-    card.spent();
-    fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null);
+    if (fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null)) card.spent();
   }
 
   function register(f) {
@@ -278,8 +279,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
             return openLogin(f, card, SHEET_FAIL[r.code], r.code === 'not_master_id' ? '' : id);
           }
           closeSheet(false);
-          card.spent();
-          fail(f, r?.code, () => openLogin(f, card));
+          if (fail(f, r?.code, () => openLogin(f, card))) card.spent();
         });
     };
     openSheet({ kind: 'login', title: '대표 아이디', sub: `${f.bank} 기업뱅킹`, err, loginId, commitId, onCancel: () => (started = null) });

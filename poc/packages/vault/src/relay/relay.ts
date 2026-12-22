@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { probeLookupPopup, type EventLog } from '@sax/platform';
+import { diagText, probeLookupPopup, type EventLog } from '@sax/platform';
 import { ACTIVE_WINDOW_DROP_EVENTS, isPersistentHook, RELAY_DROPPED_EVENTS } from '../constants.ts';
 import type { CdpConnection, CdpMessage } from '../cdp/connection.ts';
 import type { CommitGuard } from './commit-guard.ts';
@@ -906,9 +906,9 @@ export function urlShape(url: string): Record<string, string | boolean> {
   } catch {
     return { scheme: 'unparsed' };
   }
-  const scheme = u.protocol.replace(/:$/, '').slice(0, 30);
-  if (scheme === 'http' || scheme === 'https') return { scheme, host: u.host.slice(0, 80) };
-  if (scheme === 'about') return { scheme, page: u.pathname.slice(0, 20), hash: u.hash !== '' };
+  const scheme = diagText(u.protocol.replace(/:$/, '')).slice(0, 30);
+  if (scheme === 'http' || scheme === 'https') return { scheme, host: diagText(u.host).slice(0, 80) };
+  if (scheme === 'about') return { scheme, page: diagText(u.pathname).slice(0, 20), hash: u.hash !== '' };
   return { scheme };
 }
 
