@@ -81,6 +81,7 @@ export async function importPdf(params: Record<string, unknown>, engine: EngineC
     const got = droppedFile(params.file) ?? (await pickFile([], parent));
     if (!got) return null;
     if (!isPdf(got.bytes)) {
+      if (path.extname(got.name).toLowerCase() === '.pdf') throw new Error('not_pdf');
       const read = imageOcr && IMAGE_EXT.has(path.extname(got.name).toLowerCase()) ? await imageOcr(got.bytes) : null;
       return { status: 'imported', document: await engine('document.importFile', { bytes: got.bytes, name: got.name, ...(read ? { ocr: read } : {}) }), parse: null };
     }

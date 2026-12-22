@@ -1687,6 +1687,7 @@ function renderToday() {
 
 /** 맨 위 줄의 이번 달 매출(리포트와 같은 장부)과 받을 돈(받을 돈 화면의 남은 돈과 같은 값, 계좌를 이었을 때만) */
 async function loadMonthSum() {
+  if (state.boot.profiles.business.placeholder) return;
   const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
   const left = s?.hasAccounts ? s.unpaidTotal : null;
   state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
@@ -2138,6 +2139,7 @@ async function deleteDoc(id) {
     return toast(docErr(err));
   }
   if (state.docSel === id) state.docSel = null;
+  toast('지웠어요');
   await loadDocs();
   renderRail();
 }
@@ -3305,7 +3307,7 @@ async function go(v) {
       })
       .catch(() => {});
   }
-  if (v === 'cps' && state.profile === 'business') {
+  if (v === 'cps' && state.profile === 'business' && !state.boot.profiles.business.placeholder) {
     call('bank.overview')
       .then((o) => {
         state.cpUnpaid = Array.isArray(o?.unpaid) ? o.unpaid : [];

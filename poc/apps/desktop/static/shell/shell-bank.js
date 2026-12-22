@@ -1018,7 +1018,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       ? () =>
           act(async () => {
             const seqs = [];
-            for (const t of x.txns) seqs.push((await call('bank.reject', { txnId: t.id, receivableId: x.v.id })).seq);
+            for (const t of x.txns) seqs.push(...(await call('bank.reject', { txnId: t.id, receivableId: x.v.id })).seqs);
             return { seqs };
           }, null, '이 건이 아니라고 했어요')
       : () => act('bank.reject', { txnId: x.txns[0].id, receivableId: x.v.id }, '이 건이 아니라고 했어요');

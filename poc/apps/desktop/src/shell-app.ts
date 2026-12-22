@@ -106,7 +106,7 @@ import type { CrashSink } from './crash-host.ts';
 const OPENABLE_DOC_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.heic', '.heif', '.webp', '.tif', '.tiff', '.bmp', '.hwp', '.hwpx', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.ppt', '.pptx', '.txt', '.rtf', '.odt', '.ods', '.odp', '.pages', '.numbers', '.key', '.zip', '.eml', '.md']);
 const STATIC = path.join(import.meta.dirname, '../static');
 const SHELL_SCHEME = 'sax-shell';
-const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '' };
+const NO_BUSINESS: Profile = { kind: 'business', name: '내 사업장', email: '', auth: '', placeholder: true };
 
 const NO_PERSONAL: Profile = { kind: 'personal', name: '개인', email: '', auth: '', placeholder: true };
 const SHELL_URL = `${SHELL_SCHEME}://shell/shell.html`;

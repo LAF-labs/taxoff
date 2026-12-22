@@ -1544,7 +1544,7 @@ export class BankService {
       if (a.txnId) this.repo.addReject(a.receivableId, a.txnId, at);
       return this.event(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, action: 'detach', reason: a.decidedBy === 'auto' ? 'auto_wrong' : null, undoOf: null });
     })();
-    return { seq };
+    return { seq, seqs: [seq, ...(a.txnId ? this.releaseStranded(pid, a.txnId) : [])] };
   }
 
   private reject(p: Params) {
@@ -1552,7 +1552,17 @@ export class BankService {
     const txn = this.ownTxn(pid, p.txnId);
     const r = this.ownReceivable(pid, p.receivableId);
     this.repo.addReject(r.id, txn.id, this.at());
-    return { seq: this.event(pid, { receivableId: r.id, txnId: txn.id, allocId: null, action: 'reject', reason: null, undoOf: null }) };
+    const seq = this.event(pid, { receivableId: r.id, txnId: txn.id, allocId: null, action: 'reject', reason: null, undoOf: null });
+    return { seq, seqs: [seq, ...this.releaseStranded(pid, txn.id)] };
+  }
+
+  private releaseStranded(pid: string, txnId: string): number[] {
+    const m = this.rematch(pid);
+    const t = this.repo.txn(txnId)!;
+    const side = t.direction === 'out' ? m.out : m;
+    if (!t.assignedCounterpartyId || this.txnFree(pid, t.id) <= 0 || side.review.includes(t.id) || [...side.arrived.values()].some((a) => a.txnId === t.id)) return [];
+    this.repo.assignTxn(t.id, null);
+    return [this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: 'unassign', reason: t.assignedCounterpartyId, undoOf: null })];
   }
 
   private markReceived(p: Params) {
@@ -1679,6 +1689,9 @@ export class BankService {
           break;
         case 'assign':
           if (e.txnId) this.repo.assignTxn(e.txnId, null);
+          break;
+        case 'unassign':
+          if (e.txnId) this.repo.assignTxn(e.txnId, e.reason);
           break;
         default:
           return fail('cannot_undo');

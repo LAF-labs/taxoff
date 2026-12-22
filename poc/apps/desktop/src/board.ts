@@ -21,6 +21,7 @@ export interface BoardItem {
 export interface Board {
   month: string;
   items: BoardItem[];
+  drafting?: BoardItem[];
   setup: BoardSetup[];
 }
 export interface BoardSetup {
@@ -116,11 +117,11 @@ const objectJosa = (w: string) => {
 export function buildBoard(input: BoardInput): Board {
   const month = monthOf(input.today);
   const items: BoardItem[] = [];
+  const drafting: BoardItem[] = [];
 
   const busy = new Set(input.runs.filter((x) => ACTIVE_RUN.has(x.status)).map((x) => x.who));
   for (const x of lastMonthIssued(input.issued, month)) {
-    if (busy.has(x.who)) continue;
-    items.push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail: `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`, tone: null, target: { to: 'again', counterpartyId: x.cpId, draft: againDraft(x) } });
+    (busy.has(x.who) ? drafting : items).push({ id: `cp:${month}:${x.who}`, kind: 'invoice', label: '세금계산서', detail: `${x.who}에 지난달처럼 ${bigWon(x.total)} 발급할까요?`, tone: null, target: { to: 'again', counterpartyId: x.cpId, draft: againDraft(x) } });
   }
 
   const newest = new Map<string, BoardDoc & { issuedOn: string }>();
@@ -131,19 +132,23 @@ export function buildBoard(input: BoardInput): Board {
     items.push({ id: `doc:${d.id}`, kind: 'doc', label: '서류', detail: `${d.name}${objectJosa(d.name)} 발급한 지 ${DOC_OLD_DAYS}일이 지났어요.`, tone: null, target: { to: 'doc', id: d.id } });
   }
 
-  return { month, items: [...items, ...(input.money ?? [])], setup: (input.setup ?? []).map((x) => ({ ...x })) };
+  return { month, items: [...items, ...(input.money ?? [])], ...(drafting.length ? { drafting } : {}), setup: (input.setup ?? []).map((x) => ({ ...x })) };
 }
 
 export type BoardSeen = Record<string, { at: string; gone?: true }>;
 const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail'>) => `${scope}:${it.id}|${it.detail}`;
 
-export function stampSeen(board: Board, seen: Readonly<BoardSeen>, scope: string, now: string): { board: Board; seen: BoardSeen } {
+export function stampSeen({ drafting = [], ...board }: Board, seen: Readonly<BoardSeen>, scope: string, now: string): { board: Board; seen: BoardSeen } {
   const next: BoardSeen = Object.fromEntries(Object.entries(seen).filter(([k]) => !k.startsWith(`${scope}:`)));
   const items = board.items.flatMap((it) => {
     const key = seenKey(scope, it);
     const s = (next[key] = seen[key] ?? { at: now });
     return s.gone ? [] : [{ ...it, at: s.at }];
   });
+  for (const it of drafting) {
+    const key = seenKey(scope, it);
+    if (seen[key]) next[key] = seen[key];
+  }
   return { board: { ...board, items }, seen: next };
 }
 
