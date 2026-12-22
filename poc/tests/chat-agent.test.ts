@@ -904,6 +904,15 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.ok(got.reply.show.length > 0);
   });
 
+  it('한 턴이 길어져 멈췄는데 카드를 못 만든 거래처가 있으면 그 이름을 말한다', async () => {
+    clock = DEC19;
+    const card = (b: Item) => ((clock += 20_000), fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인' }));
+    script(card, () => ((clock += 20_000), fc('receivables', { counterparty: null })));
+    const got = await say(agent(), new FakePc(), 'A상사 300만원, B상사 200만원 끊어줘');
+    assert.match(got.reply.text, /^네, 세금계산서 준비할게요\. \[NAME_\d+\] 계산서는 아직 못 만들었어요\. 다시 말씀해 주세요\.$/u);
+    assert.deepEqual(Object.values(got.reply.values), ['B상사']);
+  });
+
   it('기한은 엔진이 사업자 갈래로 답하고, 설정은 짝이 맞는 값만, 받을 날은 오늘부터 앞날만 main에 넘긴다', async () => {
     clock = DEC19;
     const a = agent();
@@ -2160,8 +2169,7 @@ describe('PR #296 r3 판정 반영', () => {
       const asks: Array<[string, (b: Item) => Item[]]> = [
         ['A상사 100만원 계산서 끊어줘', draft],
         ['계산서 끊어줘', draft],
-        ['세금계산서 돼?', () => reply({ text: '네, 거래처와 금액을 말씀해 주세요.' })],
-        ['세금계산서도 끊을 수 있어?', () => reply({ kind: 'cannot', text: '', reason: 'other' })],
+        ['A상사 100만원 계산서 끊어줘', () => reply({ text: '면세사업자는 세금계산서를 발급할 수 없어요.' })],
         ['A상사 에어컨 고쳐준 거 20만원 계산서 발급해줘', draft],
         ['A상사 수정테이프 20만원 계산서 끊어줘', draft],
         ['A상사 지난달처럼 끊어줘', (b) => fc('invoice_again', { counterparty: toks(nowLine(b), 'NAME')[0] })],
@@ -2180,6 +2188,52 @@ describe('PR #296 r3 판정 반영', () => {
           assert.deepEqual(r.calls.map((c) => c.tool === 'open_site' && c.site), ['hometax'], text);
         });
       }
+    });
+
+    it('끊을 수 있는지, 어떻게 끊는지만 물으면 아무것도 발급하지 않았다는 말을 붙이지 않는다', async () => {
+      const asks: Array<[string, (b: Item) => Item[]]> = [
+        ['세금계산서 돼?', () => reply({ text: '네, 거래처와 금액을 말씀해 주세요.' })],
+        ['세금계산서도 끊을 수 있어?', () => reply({ kind: 'cannot', text: '', reason: 'other' })],
+        ['세금계산서 돼?', draft],
+        ['세금계산서 어떻게 끊어?', () => reply({ text: '거래처와 금액을 말씀해 주세요.' })],
+      ];
+      for (const [text, step] of asks) {
+        await as('simple', async () => assert.equal((await said(text, step)).reply.text, '간이과세자는 세금계산서를 발급할 수 없어요.', text));
+        await as('exempt', async () => {
+          const r = await said(text, step);
+          assert.equal(r.reply.text, NO_EXEMPT.replace(' 아무것도 발급하지 않았어요.', ''), text);
+          assert.deepEqual(r.calls.map((c) => c.tool), ['open_site'], text);
+        });
+      }
+    });
+
+    it('거래 기록을 먼저 찾아본 뒤 거절해도 못 한다는 말과 [이동]이 나온다', async () => {
+      const look = (b: Item) => fc('invoice_history', { counterparty: toks(nowLine(b), 'NAME')[0] });
+      await as('exempt', async () => {
+        const told = await said('A상사 100만원 계산서 끊어줘', look, () => reply({ text: '면세사업자는 세금계산서를 발급할 수 없어요.' }));
+        assert.equal(told.reply.text, '면세사업자는 세금계산서를 발급할 수 없어요. 계산서는 홈택스에서 발급할 수 있어요. 아래 [이동]을 누르면 그 화면이 열려요.');
+        assert.deepEqual(told.calls.map((c) => c.tool), ['invoice_history', 'open_site']);
+        const asked = await said('A상사 계산서 끊어줘', look, () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+        assert.deepEqual([asked.reply.text, asked.reply.ask], [NO_EXEMPT, null]);
+      });
+      await as('simple', async () => assert.equal((await said('A상사 계산서 끊어줘', look, () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }))).reply.text, NO_SIMPLE));
+    });
+
+    it('사장님이 밝힌 유형이 앱이 아는 것과 다르면 앱의 유형과 확인할 곳을 말한다. 거래처 이야기나 묻는 말에는 붙이지 않는다', async () => {
+      const note = (kind: string) => `앱에는 ${kind}로 되어 있어요. 국세청에서 확인한 유형이에요. 사업자등록증명을 떼면 지금 유형을 볼 수 있어요.`;
+      await as('simple', async () => {
+        for (const text of ['나 면세사업자인데', '저는 일반과세자예요', '아니 우리 면세라니까', '면세사업자인데 부가세 내야 돼?']) assert.equal((await said(text, () => reply({ text: '면세사업자는 부가세 신고가 없어요.' }))).reply.text, note('간이과세자'), text);
+        assert.equal((await said('나 면세사업자인데 글씨 좀 키워줘', () => reply({ text: '설정에서 바꿀 수 있어요.' }))).reply.text, `${note('간이과세자')} 설정에서 바꿀 수 있어요.`);
+        assert.equal((await said('나 면세사업자인데 A상사 100만원 계산서 끊어줘', draft)).reply.text, `${note('간이과세자')} ${NO_SIMPLE}`);
+        assert.equal((await said('나 면세사업자인데 세금계산서 돼?', () => reply({ text: '네.' }))).reply.text, `${note('간이과세자')} 간이과세자는 세금계산서를 발급할 수 없어요.`);
+        for (const text of ['나 간이과세자인데', '나 면세사업자야?', 'A상사 면세사업자인데', '나 작년까지 면세사업자였는데', '면세인데 부가세 붙어?', '나 면세사업자 아니야', '간이과세자면 뭐가 좋아?']) assert.equal((await said(text, () => reply({ text: '네.' }))).reply.text, '네.', text);
+      });
+      await as('general', async () => {
+        const r = await said('나 간이과세자인데 A상사 100만원 계산서 끊어줘', draft, () => reply({ kind: 'did', text: '준비할게요.' }));
+        assert.deepEqual([r.reply.text.startsWith(note('일반과세자')), r.calls.map((c) => c.tool)], [true, ['invoice_draft']]);
+      });
+      await as('exempt', async () => assert.ok((await said('나 일반과세자인데 부가세 얼마야?', () => fc('vat_summary', {}))).reply.text.startsWith(note('면세사업자'))));
+      await as(null, async () => assert.equal((await said('나 면세사업자인데', () => reply({ text: '네.' }))).reply.text, '네.'));
     });
 
     it('일반과세자, 세금계산서 발급사업자, 아직 모르는 사업자는 그대로 발급 카드를 만든다', async () => {
@@ -2205,7 +2259,7 @@ describe('PR #296 r3 판정 반영', () => {
         await say(a, pc, '수정세금계산서 끊어줘');
         assert.deepEqual((await say(a, pc, 'A상사')).calls.map((c) => c.tool), ['invoice_amend']);
         const both = await said('이번 달 매출 보여주고 A상사 100만원 계산서 끊어줘', (b) => [...fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), ...draft(b)], () => reply({ text: '매출이에요.' }));
-        assert.equal(both.reply.text, '매출이에요.');
+        assert.equal(both.reply.text, `매출이에요. ${NO_SIMPLE}`);
       });
     });
 

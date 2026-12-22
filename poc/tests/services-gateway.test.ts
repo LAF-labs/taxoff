@@ -859,10 +859,12 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
     type Step = [waitMs: number, text: string];
     let steps: Step[] = [];
     let asked: Record<string, unknown> = {};
+    let mute = false;
     const upstream = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c)).on('end', async () => {
         asked = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+        if (mute) return;
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' }).flushHeaders();
         for (const [ms, text] of steps) {
           await new Promise((r) => setTimeout(r, ms));
@@ -887,12 +889,16 @@ describe('M4-6 게이트웨이: 공급사 와이어', () => {
       await fails(Array.from({ length: 8 }, (): Step => [150, ': OPENROUTER PROCESSING\n\n']), false);
       assert.equal(events.includes('upstream_silent'), true);
       await fails([[0, failed]], true);
+      for (const usage of [{ input_tokens: 5, output_tokens: 0, cost: 0.001 }, { input_tokens: 5, output_tokens: 3 }]) await fails([[0, ev({ type: 'response.failed', response: { status: 'failed', output: [], usage } })]], false);
       await fails([[0, thinking + failed]], false);
       await fails([[0, thinking]], false);
       const card = { type: 'function_call', call_id: 'c1', name: 'invoice_draft', arguments: '{"counterparty":"[NAME_1]","amount":"[AMT_1]"}' };
       const half = ev({ type: 'response.output_item.added', item: { ...card, arguments: '' } }) + ev({ type: 'response.function_call_arguments.delta', delta: card.arguments }) + ev({ type: 'response.output_item.done', item: card });
       await fails([[0, half]], false);
       await fails([[0, half], [600, ev(whole)]], false);
+      mute = true;
+      await fails([], false);
+      mute = false;
       await p.respond(SPEC).catch(() => undefined);
       assert.equal('stream' in asked, false, '대화가 아닌 호출은 그대로 한 번에 받는다');
     } finally {

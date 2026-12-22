@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -628,7 +628,7 @@ export class AgentChat {
         const v = await this.ports.vat();
         const ref = this.ref('r');
         if (v.regime !== 'general') {
-          const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요' : v.final ? '간이과세자 부가세 신고' : '간이과세자 상반기분 신고';
+          const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요.' : `간이과세자 ${v.final ? '부가세' : '상반기분'} 신고는 ${koDate(v.deadline, this.ports.today())}까지예요.`;
           s.results.set(ref, { kind: 'vat', title, rows: [], ...(v.regime === 'exempt' ? {} : { vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } }) });
           return { ref, status: v.regime === 'exempt' ? 'exempt_business' : 'simple_taxpayer', fields: null, needs: null };
         }
@@ -1107,13 +1107,15 @@ export class AgentChat {
   private shown(s: Session, reply: ShownReply, created: string[]): AgentTurnResult {
     const show: AgentShow[] = [];
     const cards = new Set<string>();
+    const bare: string[] = [];
     const slotted = !reply.filtered || reply.filtered === 'repeat' || reply.filtered === 'closed';
     const slotRefs = slotted ? [...[...reply.text.matchAll(calcAnywhere())].flatMap((m) => calcParts(m[1]!)?.parts.map((x) => x.ref) ?? []), ...[...reply.text.matchAll(SLOT_RE)].map((m) => m[1]!)] : [];
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
       if (res?.kind === 'contact' || res?.kind === 'info' || res?.kind === 'inbox' || res?.kind === 'promised' || res?.kind === 'card') continue;
-      if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
+      if (res && !res.rows.length && !res.sources?.list.length) bare.push(res.title);
+      else if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
         show.push({ type: 'card', runId });
@@ -1126,7 +1128,7 @@ export class AgentChat {
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
     return {
       kind: 'agent',
-      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : slotted ? this.fill(s, reply) : reply.text,
+      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
       show,
       ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask, reply.choices) } : null,
       filtered: reply.filtered,
