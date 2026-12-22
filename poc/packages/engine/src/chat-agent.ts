@@ -1737,7 +1737,7 @@ export class ChatAgent {
     const at = tok ? lines.findLast((l) => l.includes(tok)) : undefined;
     const each = at === undefined || saysUnitPrice(at) || !!this.goodsOf(s, turn, price);
     if (said !== 'counted') return said === 'bare' && !each ? 'total' : 'ask';
-    if (at !== undefined && (saysTotal(at, tok!) || (!each && countThenTotal(at, tok!)))) return 'total';
+    if (at !== undefined && (saysTotal(at, tok!) || (!each && countThenTotal(at, tok!, parseKrw(s.red.map.valueOf(tok!) ?? ''))))) return 'total';
     if (each) return null;
     const together = quantitySaid([plain(at!)], n) === 'counted';
     if (at === turn.user && (s.asked === 'amount' || !together)) return s.asked === 'amount' || tool === 'invoice_draft' ? 'total' : 'ask';
