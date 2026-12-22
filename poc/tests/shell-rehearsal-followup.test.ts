@@ -58,7 +58,7 @@ describe('F-02·F-03 거래처 없음·장부에 없는 이름', () => {
     assert.match(s, /if \(r\.addCp\?\.name\) opts\.push\(\{ label: `\$\{josa\(r\.addCp\.name, '을'\)\} 거래처로 추가`, onPick: \(\) => addCpFromAsk\(r\.addCp\.name\), act: 'ask-cp-add', lock: false \}\);/);
     assert.match(s, /else if \(r\.ask === 'counterparty'\) opts\.push\(\{ label: '새 거래처 추가', onPick: \(\) => addCpFromAsk\(''\), act: 'ask-cp-add', lock: false \}\);/);
     assert.match(s, /openPanel\(\{ kind: 'cp-edit', id: null, name: String\(name \?\? ''\), ask: true \}\);/);
-    assert.match(s, /if \(!c && add\?\.ask\) \{\s*await go\('chat'\);\s*toast\('거래처를 추가했어요'\);\s*sendPrompt\(/);
+    assert.match(s, /if \(!c && add\?\.ask\) \{\s*await go\('chat'\);\s*toast\('거래처를 추가했어요', 'done'\);\s*sendPrompt\(/);
     assert.match(s, /name: textInput\(\{ name: 'name', value: c\?\.name \?\? add\?\.name,/);
     assert.match(read('src/shell-app.ts'), /answersPending\(local, runs, text\)/);
   });

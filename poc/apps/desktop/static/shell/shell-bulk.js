@@ -156,7 +156,7 @@ export function createBulk(ctx) {
   async function saveTemplate() {
     try {
       const r = await ctx.call('bulk.template', {});
-      ctx.toast(`내려받기 폴더에 ${r.name}을 저장했어요`);
+      ctx.toast(`내려받기 폴더에 ${r.name}을 저장했어요`, 'done');
     } catch {
       ctx.toast('양식을 저장하지 못했어요');
     }
