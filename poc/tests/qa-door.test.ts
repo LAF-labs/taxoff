@@ -42,7 +42,7 @@ describe('설치본에는 시험용 문(ADR-101)이 없다', () => {
 });
 
 describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'win32' }, () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-qa-door-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sax-qa-door-')));
   const socket = path.join(root, 'qa', 'door.sock');
   const log = new FileEventLog(null, 'qa');
   const view = { locked: false, signedIn: true, onboarded: true };
