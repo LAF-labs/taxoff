@@ -9,8 +9,7 @@ import { childEnv } from './child-env.ts';
 import { authPortResponder, type GwAuthResult } from './gateway-auth.ts';
 import { isIssueLockMessage, issueLockResponder, type IssueLockResult } from './issue-lock-host.ts';
 import type { SecretInputBind as OneShotInputBind } from './secret-labels.ts';
-import type { CodefNeeded } from './bank-auto.ts';
-type SecretInputBind = OneShotInputBind | CodefNeeded | { mode: 'store'; kind: 'cert_password'; scope: 'business' | 'personal'; notice: { version: string } };
+type SecretInputBind = OneShotInputBind | { mode: 'store'; kind: 'cert_password'; scope: 'business' | 'personal'; notice: { version: string } };
 
 const require = createRequire(import.meta.url);
 
@@ -26,6 +25,7 @@ interface EngineHostOptions {
   log: EventLog;
   appVersion?: string;
   devPackages?: string;
+  record?: boolean;
   embeddedBrowser?: boolean;
   crash?: CrashSink;
 }
@@ -108,7 +108,6 @@ export class EngineHost extends EventEmitter {
         if (m?.t === 'ready') resolve();
         else if (m?.t === 'fatal') reject(new Error(m.code));
         else if (m?.t === 'ev' && m.name === 'run') this.emit('run', m.data);
-        else if (m?.t === 'ev' && m.name === 'codef') this.emit('codef', m.data);
         else if (m?.t === 'ev' && m.name === 'bankWeb') this.emit('bankWeb', m.data);
         else if (m?.t === 'ev' && m.name === 'ledger') this.emit('ledger', m.data);
         else this.onReply(m);
@@ -119,7 +118,7 @@ export class EngineHost extends EventEmitter {
       opts.log.event('main.engine_fatal', { code });
       if (!this.dead) opts.crash?.report('pc.engine.exit', null, `fatal:${code}`);
     });
-    const init: EngineInit & { appVersion?: string } = { t: 'init', root: opts.root, portal: opts.portal, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}), ...(opts.devPackages ? { devPackages: opts.devPackages } : {}) };
+    const init: EngineInit & { appVersion?: string } = { t: 'init', root: opts.root, portal: opts.portal, ...(opts.appVersion ? { appVersion: opts.appVersion } : {}), ...(opts.devPackages ? { devPackages: opts.devPackages } : {}), ...(opts.record ? { record: true } : {}) };
     this.engine.postMessage(init, [relay.port2, gate.port1, auth.port1]);
     this.engine.on('exit', (c) => this.exited('engine', c));
   }

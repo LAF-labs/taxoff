@@ -1,4 +1,4 @@
-import { btn, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
+import { btn, dateKo, dday, fmtBiz, h, icon, kstToday, kv, noteGroup, securityBox } from './shell-views.js';
 import { bizDigits, bizNoInput, checkFields, emailInput, field, keys, LIMITS, textInput, vaultSecret } from './fields.js';
 import { pairErrText, pairLeftText, pairStage, pairTtlText, qrImg, SAS_LEN, sasBoxes, sasDigits } from './shell-pair.js';
 
@@ -71,7 +71,6 @@ export const flowDots = (key, signup) => {
 };
 const tile = (name, cls = '') => h('span', { class: `onb-tile ${cls}`.trim() }, ic(name));
 export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, tile };
-const dateKo = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? '') ? `${s.slice(0, 4)}년 ${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : s);
 
 export function onboardingView(o, act) {
   const key = o.step === 'terms' ? SCREENS[Math.min(intro, 3)] : o.step === 'biz-find' && act.find().state === 'working' ? 'find' : (STEP_SCREEN[o.step] ?? 'ready');

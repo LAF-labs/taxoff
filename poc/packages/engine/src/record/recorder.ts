@@ -1,0 +1,272 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
+import { NodePool, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type RecEvent } from './format.ts';
+import { DRAIN_EXPR, PAGE_RECORDER } from './page-script.ts';
+
+/** 녹화에 들어가면 안 되는 사장님 값과 그 자리에 넣을 값. 재생 시험의 사업자 정보가 같은 값을 쓴다. */
+export const RECORD_PLACEHOLDER = { bizNo: '1234567891', name: '가나다컴퍼니', repName: '김가나', address: '서울특별시 가나구 가나로 1', email: 'owner@example.com', phone: '010-0000-0000' } as const;
+export const RECORD_COUNTERPART = { bizNo: '2345678904', name: '라마바상사', repName: '이라마', address: '서울특별시 라마구 라마로 2', email: 'buyer@example.com', phone: '010-0000-0001' } as const;
+
+type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
+
+export interface RecordProfile {
+  bizNo: string | null;
+  corpNo?: string | null;
+  displayName?: string | null;
+  repName?: string | null;
+  address?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  certName?: string | null;
+}
+
+/** 사장님 값을 자리값으로 바꾸는 표(긴 것부터). 사업자번호는 숫자만·대시 꼴 모두. */
+export function profileSwaps(p: RecordProfile, to: Placeholder = RECORD_PLACEHOLDER): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const add = (v: string | null | undefined, to: string) => {
+    const s = v?.trim();
+    if (s && s.length >= 2) out.push([s, to]);
+  };
+  const biz = p.bizNo?.replace(/\D/g, '') ?? '';
+  if (biz.length === 10) {
+    add(biz, to.bizNo);
+    add(`${biz.slice(0, 3)}-${biz.slice(3, 5)}-${biz.slice(5)}`, `${to.bizNo.slice(0, 3)}-${to.bizNo.slice(3, 5)}-${to.bizNo.slice(5)}`);
+  }
+  const corp = p.corpNo?.replace(/\D/g, '') ?? '';
+  if (corp.length === 13) {
+    add(corp, '0'.repeat(13));
+    add(`${corp.slice(0, 6)}-${corp.slice(6)}`, '000000-0000000');
+  }
+  add(p.displayName, to.name);
+  for (const part of (p.displayName ?? '').split(/[\s()（）]+/)) add(part, to.name);
+  add(p.repName, to.repName);
+  add(p.address, to.address);
+  add(p.email, to.email);
+  const phone = p.phone?.replace(/\D/g, '') ?? '';
+  if (phone.length >= 9) add(phone, to.phone.replace(/\D/g, ''));
+  add(p.phone, to.phone);
+  add(p.certName, to.repName);
+  return out.sort((a, b) => b[0].length - a[0].length);
+}
+
+const QUERY_KEEP = new Set(['w2xPath', 'tmIdx', 'tm2lIdx', 'tm3lIdx', 'actionId', 'screenId', 'popupYn', 'realScreenId', 'menuCd', 'ClipID']);
+const ACTION_RE = /["']?actionId["']?\s*[:=]\s*["']?([A-Za-z0-9_]{4,40})/;
+
+const REL = 'https://rel.invalid';
+
+/** 주소는 경로와 허용한 질의 값만 남긴다(다른 질의는 이름만, 조각은 버린다). 상대 주소는 상대 주소로 남긴다. */
+export function scrubUrl(u: string): string {
+  let url: URL;
+  try {
+    url = new URL(u, REL);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return url.protocol;
+  const q = [...url.searchParams].map(([k, v]) => `${encodeURIComponent(k)}=${QUERY_KEEP.has(k) ? encodeURIComponent(v) : ''}`);
+  return `${url.origin === REL ? '' : url.origin}${url.pathname}${q.length ? `?${q.join('&')}` : ''}${u.startsWith('#') ? '#' : ''}`;
+}
+
+function bodyKeys(body: string | null): { keys: string[]; action: string | null } {
+  if (!body) return { keys: [], action: null };
+  const action = ACTION_RE.exec(body)?.[1] ?? null;
+  try {
+    const j = JSON.parse(body) as unknown;
+    const keys = new Set<string>();
+    const walk = (x: unknown, prefix: string, depth: number) => {
+      if (!x || typeof x !== 'object' || depth > 2) return;
+      for (const [k, v] of Object.entries(x)) {
+        keys.add(prefix + k);
+        walk(v, `${prefix}${k}.`, depth + 1);
+      }
+    };
+    walk(j, '', 0);
+    return { keys: [...keys].slice(0, 80), action };
+  } catch {
+    return { keys: [...new URLSearchParams(body).keys()].slice(0, 80), action };
+  }
+}
+
+export interface RunRecorderInput {
+  dir: string;
+  runId: string;
+  flow: string;
+  version: string;
+  parts: { login: string | null; own: string };
+  app: string | null;
+  inputs: unknown;
+  profile: RecordProfile;
+  counterparts?: RecordProfile[];
+  pollMs?: number;
+  now?: () => number;
+}
+
+interface Drained {
+  q: Array<{ k: string; at: number; trusted: boolean } & Anchor>;
+  snap: DomNode | null;
+  url: string;
+  title: string;
+}
+
+/**
+ * 개발판에서 실행 하나를 녹화한다(ADR-099). 실행 브라우저 맥락의 모든 탭(발급 목록 조회 창, 원본 뷰어 포함)의 화면 상태(바뀔 때만),
+ * 엔진과 사람의 동작, 요청 모양을 `<dir>/<runId>.jsonl`에 쓴다. 입력 칸 값·요청 본문 값·응답 본문은 남기지 않고, 사장님 값은 자리값으로 바꾼다.
+ */
+export class RunRecorder {
+  private readonly i: RunRecorderInput;
+  private readonly file: string;
+  private readonly fd: number;
+  private readonly t0: number;
+  private readonly now: () => number;
+  private readonly pool = new NodePool();
+  private readonly swaps: Array<[string, string]>;
+  private readonly pages = new Map<Page, string>();
+  private readonly lastRoot = new Map<string, string>();
+  private readonly cleanups: Array<() => Promise<void> | void> = [];
+  private closed = false;
+  private seq = 0;
+
+  constructor(i: RunRecorderInput) {
+    this.i = i;
+    this.now = i.now ?? Date.now;
+    this.t0 = this.now();
+    this.swaps = [...profileSwaps(i.profile), ...(i.counterparts ?? []).flatMap((c) => profileSwaps(c, RECORD_COUNTERPART))].sort((a, b) => b[0].length - a[0].length);
+    fs.mkdirSync(i.dir, { recursive: true, mode: 0o700 });
+    this.file = path.join(i.dir, `${i.runId}.jsonl`);
+    this.fd = fs.openSync(this.file, 'a', 0o600);
+    this.write({ k: 'head', v: RECORDING_VERSION, runId: i.runId, flow: i.flow, version: i.version, parts: i.parts, started: new Date(this.t0).toISOString(), app: i.app, inputs: this.scrubJson(i.inputs) });
+  }
+
+  get path(): string {
+    return this.file;
+  }
+
+  async attach(page: Page): Promise<void> {
+    const ctx: BrowserContext = page.context();
+    const init = await ctx.addInitScript({ content: PAGE_RECORDER }).catch(() => null);
+    if (init) this.cleanups.push(() => init[Symbol.asyncDispose]());
+    const onPage = (p: Page) => this.track(p);
+    ctx.on('page', onPage);
+    this.cleanups.push(() => void ctx.off('page', onPage));
+    for (const p of ctx.pages()) this.track(p);
+  }
+
+  step(name: string, stepId: string, type: string, code?: string): void {
+    this.write({ k: 'step', t: this.t(), name, stepId, type, code: code ?? null });
+  }
+
+  journal(type: string): void {
+    this.write({ k: 'journal', t: this.t(), type });
+  }
+
+  async close(status: string, code: string | null): Promise<void> {
+    if (this.closed) return;
+    await Promise.all([...this.pages.keys()].map(async (p) => {
+      await this.polling.get(p);
+      await this.poll(p);
+    }));
+    this.closed = true;
+    this.write({ k: 'end', t: this.t(), status, code });
+    for (const c of this.cleanups.reverse()) await Promise.resolve(c()).catch(() => {});
+    fs.closeSync(this.fd);
+  }
+
+  private track(page: Page): void {
+    if (this.pages.has(page) || this.closed) return;
+    const id = `p${this.seq++}`;
+    this.pages.set(page, id);
+    void page.opener().then((o) => this.write({ k: 'page', t: this.t(), p: id, opener: (o && this.pages.get(o)) ?? null }), () => this.write({ k: 'page', t: this.t(), p: id, opener: null }));
+    const onNav = (f: ReturnType<Page['mainFrame']>) => {
+      if (f === page.mainFrame()) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(f.url()) });
+    };
+    const onLoad = () => void this.poll(page);
+    const onReq = (r: Request) => {
+      if (r.resourceType() !== 'document' && r.resourceType() !== 'xhr' && r.resourceType() !== 'fetch') return;
+      void r.response().then((res: Response | null) => {
+        const b = bodyKeys(r.postData());
+        const url = scrubUrl(r.url());
+        this.write({ k: 'net', t: this.t(), p: id, m: r.method(), url, rt: r.resourceType(), s: res?.status() ?? null, ct: (res?.headers()['content-type'] ?? '').split(';')[0]!.trim(), action: ACTION_RE.exec(r.url())?.[1] ?? b.action, keys: b.keys });
+      }, () => {});
+    };
+    const onDialog = (d: Dialog) => this.write({ k: 'dialog', t: this.t(), p: id, type: d.type(), msg: this.scrub(d.message()) });
+    const onClose = () => this.write({ k: 'close', t: this.t(), p: id });
+    page.on('framenavigated', onNav);
+    page.on('domcontentloaded', onLoad);
+    page.on('request', onReq);
+    page.on('dialog', onDialog);
+    page.on('close', onClose);
+    let timer: NodeJS.Timeout | null = null;
+    const loop = async () => {
+      if (this.closed || page.isClosed()) return;
+      await this.poll(page);
+      if (!this.closed && !page.isClosed()) timer = setTimeout(() => void loop(), this.i.pollMs ?? 200);
+    };
+    void loop();
+    this.cleanups.push(() => {
+      if (timer) clearTimeout(timer);
+      page.off('framenavigated', onNav);
+      page.off('domcontentloaded', onLoad);
+      page.off('request', onReq);
+      page.off('dialog', onDialog);
+      page.off('close', onClose);
+    });
+  }
+
+  private readonly polling = new Map<Page, Promise<void>>();
+
+  private poll(page: Page): Promise<void> {
+    const running = this.polling.get(page);
+    if (running) return running;
+    if (page.isClosed()) return Promise.resolve();
+    const p = this.drainPage(page).finally(() => this.polling.delete(page));
+    this.polling.set(page, p);
+    return p;
+  }
+
+  private async drainPage(page: Page): Promise<void> {
+    let d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+    if (d === 'missing') {
+      await page.evaluate(PAGE_RECORDER).catch(() => {});
+      d = (await page.evaluate(DRAIN_EXPR).catch(() => null)) as Drained | 'missing' | null;
+    }
+    if (!d || d === 'missing') return;
+    const p = this.pages.get(page)!;
+    for (const e of d.q) this.write({ k: 'act', t: e.at - this.t0, p, a: e.k, trusted: e.trusted, id: e.id, path: e.path, tag: e.tag, type: e.type, role: e.role, label: this.scrub(e.label) });
+    if (d.snap) {
+      const root = this.pool.intern(this.scrubNode(d.snap), (h, n) => this.write({ k: 'node', h, n }));
+      if (this.lastRoot.get(p) !== root) {
+        this.lastRoot.set(p, root);
+        this.write({ k: 'snap', t: this.t(), p, url: scrubUrl(d.url), title: this.scrub(d.title), root });
+      }
+    }
+  }
+
+  private scrub(s: string): string {
+    let out = s;
+    for (const [from, to] of this.swaps) if (out.includes(from)) out = out.split(from).join(to);
+    return out;
+  }
+
+  private scrubJson(v: unknown): unknown {
+    if (typeof v === 'string') return this.scrub(v);
+    if (Array.isArray(v)) return v.map((x) => this.scrubJson(x));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, this.scrubJson(x)]));
+    return v;
+  }
+
+  private scrubNode(n: DomNode): DomNode {
+    const [tag, attrs, flags, ...kids] = n;
+    const a = attrs ? Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, k === 'href' || k === 'src' || k === 'action' ? scrubUrl(v) : this.scrub(v)])) : 0;
+    return [tag, a, flags, ...kids.map((c): DomChild => (typeof c === 'string' ? this.scrub(c) : Array.isArray(c) ? this.scrubNode(c) : { d: this.scrubNode(c.d) }))];
+  }
+
+  private t(): number {
+    return this.now() - this.t0;
+  }
+
+  private write(e: RecEvent): void {
+    if (this.closed && e.k !== 'end') return;
+    fs.writeSync(this.fd, `${JSON.stringify(e)}\n`);
+  }
+}

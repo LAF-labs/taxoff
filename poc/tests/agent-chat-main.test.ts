@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { CHAT_ADVICE_TEXT, type DomainCall, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { finalOf, fixJosa, SLOT_FIELDS, type AmendSource } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS as REDACTION_IDLE_MS } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, nextChatDayAt } from '@sax/redaction';
 import {
   AGENT_CASH_MISSING_TEXT,
   AGENT_ERROR_TEXT,
@@ -11,19 +11,23 @@ import {
   AGENT_SLOT_MISSING_TEXT,
   AGENT_STEP_MAX,
   AgentChat,
-  CHAT_MAP_IDLE_MS,
   type AgentChatPorts,
+  type ReportSyncStart,
+  type SettingResult,
   type AgentCounterparty,
   type AgentPhase,
   type CashFlowValues,
+  type DepositMatch,
+  type DepositPaid,
   type DraftCard,
   type IssuedRow,
   type ReceivableRow,
 } from '../apps/desktop/src/agent-chat.ts';
+import type { AgainDraft } from '../apps/desktop/src/board.ts';
 
 const BOOK: AgentCounterparty[] = [
   { id: 'cpA', name: 'A상사', item: '컨설팅' },
-  { id: 'cpB', name: 'B상사', item: null },
+  { id: 'cpB', name: 'B상사', item: null, bizNo: '100-71-27105' },
   { id: 'cpC', name: 'C테크', item: '유지보수' },
 ];
 const ISSUED: IssuedRow[] = [
@@ -32,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -119,6 +123,16 @@ let issued: IssuedRow[];
 let invoiceMonths: string[];
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
+let settingResult: SettingResult | void;
+let syncStart: ReportSyncStart;
+let againOf: Record<string, AgainDraft | 'none' | 'this_month'>;
+let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
+let pinOn: boolean;
+let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
+let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
+let bizNow: Record<string, Partial<AgentCounterparty>>;
+let reportFile: { name: string; pages: number | null } | null;
+let bizOf: Record<string, Awaited<ReturnType<NonNullable<AgentChatPorts['bizStatus']>>>>;
 
 function chat(): AgentChat {
   const ports: AgentChatPorts = {
@@ -144,13 +158,27 @@ function chat(): AgentChat {
     onProgress: (p) => phases.push(p),
     now: () => clock,
     documents: async () => [
-      { name: '사업자등록증명', code: 'H-03', issuedOn: '2026-10-02' },
-      { name: '납세증명서', code: 'H-04', issuedOn: '2026-11-01' },
-      { name: '은행 낼 것', code: 'H-03', issuedOn: '2026-11-03' },
-      { name: '임대차계약서', code: null, issuedOn: null },
+      { id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: '2026-10-02', printable: true },
+      { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-01', printable: true },
+      { id: 'doc-3', name: '은행 낼 것', code: 'H-03', issuedOn: '2026-11-03', printable: true },
+      { id: 'doc-4', name: '임대차계약서', code: null, issuedOn: null, printable: false },
     ],
-    setting: async (key, value) => void local.push(['setting', key, value]),
+    reportPdf: async (month) => (local.push(['reportPdf', month]), reportFile),
+    bizStatus: async (bizNo) => (local.push(['bizStatus', bizNo]), bizOf[bizNo] ?? null),
+    myBusiness: () => ({ name: '바다디자인', email: 'shop@example.com' }),
+    setting: async (key, value, doc) => (local.push(['setting', key, value, ...(doc ? [doc] : [])]), settingResult),
+    reportSync: async () => (local.push(['reportSync']), syncStart),
+    lockAfterTurn: () => void local.push(['lock']),
+    again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
+    retry: (id) => (local.push(['retry', id]), retried),
+    checkBiz: async (ids) => {
+      local.push(['checkBiz', ...ids]);
+      for (const id of ids) Object.assign(BOOK.find((c) => c.id === id)!, bizNow[id]);
+    },
     promise: async (id, on) => (local.push(['promise', id, on]), promised),
+    depositMatch: async (id, name) => (local.push(['depositMatch', id, name]), id in depositOf ? depositOf[id]! : 'none'),
+    canChangePin: () => pinOn,
+    authChoices: async () => authNow,
   };
   return new AgentChat(guarded(ports, PORT_KEYS, strays));
 }
@@ -171,6 +199,13 @@ beforeEach(() => {
   cashMonths = [];
   local = [];
   promised = null;
+  againOf = {};
+  depositOf = {};
+  pinOn = true;
+  authNow = null;
+  bizNow = {};
+  reportFile = null;
+  bizOf = {};
 });
 
 async function say(a: AgentChat, text: string, ...steps: Handler[]) {
@@ -398,6 +433,193 @@ describe('AgentChat 이 PC 안 일(ADR-088)', () => {
     assert.equal(date, 'date_set');
     assert.deepEqual(set.show, []);
     assert.deepEqual(local, [['setting', 'vat_default', 'included'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20'], ['promise', 'cpA', '2026-11-20']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('바로 하는 일: 설정 결과, 홈택스 자료 받기, 잠그기, 브라우저 site가 [이동] 단추와 status로 온다', async () => {
+    const a = chat();
+    const run = async (call: DomainCall) => {
+      let st = '';
+      const r = agent(await say(a, '해줘', () => tools(call), (p) => ((st = outputs(p)[0]!.status), reply({ kind: 'did' }))));
+      return [st, r.show.map((x) => (x.type === 'screen' ? [x.screen, x.site ?? null, x.query ?? null] : x.type))];
+    };
+    settingResult = 'no_phone';
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'phone_approve', value: 'on' }), ['no_phone', [['devices', null, null]]]);
+    settingResult = 'refresh_manual';
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'doc_refresh', value: 'on', doc: 'H-04' }), ['refresh_manual', []]);
+    settingResult = undefined;
+    assert.deepEqual(await run({ tool: 'setting_set', setting: 'doc_refresh', value: 'off', doc: 'H-04' }), ['setting_saved', []]);
+    const syncs: Array<[ReportSyncStart, string, string[][]]> = [['started', 'sync_started', [['report', null, null]]], ['simple', 'sync_simple', [['report', null, null]]], ['screen', 'sync_needs_screen', [['report', null, null]]], ['running', 'sync_running', []], ['busy', 'sync_busy', []], ['setup', 'setup_missing', []]];
+    for (const [got, status, show] of syncs) {
+      syncStart = got;
+      assert.deepEqual(await run({ tool: 'report_sync' }), [status, show], got);
+    }
+    assert.deepEqual(await run({ tool: 'lock_now' }), ['locking', []]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: 'A상사 주소' }), ['opened', [['browser', 'search', 'A상사 주소']]]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'search', query: null }), ['opened', [['browser', null, null]]]);
+    assert.deepEqual(await run({ tool: 'open_site', site: 'gov24', query: null }), ['opened', [['browser', 'gov24', null]]]);
+    assert.deepEqual(local, [['setting', 'phone_approve', 'on'], ['setting', 'doc_refresh', 'on', 'H-04'], ['setting', 'doc_refresh', 'off', 'H-04'], ...syncs.map(() => ['reportSync']), ['lock']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('card: 서류는 이름이 맞는 가장 최근 것 하나를 카드로, 지우기는 확인 카드로, 세금계산서 지우기와 없는 서류는 카드 없이, 리포트 PDF는 그달 파일로 싣는다', async () => {
+    const a = chat();
+    const run = async (call: Omit<Extract<DomainCall, { tool: 'card' }>, 'tool'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '해줘', () => tools({ tool: 'card', ...call }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    assert.deepEqual(await run({ kind: 'document', doc: '사업자등록증명', monthOffset: 0 }), ['doc_card', '은행 낼 것', [{ type: 'doc', id: 'doc-3', name: '은행 낼 것', issuedOn: '2026-11-03', print: true, confirm: false }]]);
+    assert.deepEqual(await run({ kind: 'document_delete', doc: '임대차', monthOffset: 0 }), ['doc_delete_card', '임대차계약서', [{ type: 'doc', id: 'doc-4', name: '임대차계약서', issuedOn: null, print: false, confirm: true }]]);
+    assert.deepEqual(await run({ kind: 'document_delete', doc: '지난달 세금계산서', monthOffset: 0 }), ['invoice_not_deletable', '못 했어요.', []]);
+    assert.deepEqual(await run({ kind: 'document', doc: '주민등록등본', monthOffset: 0 }), ['no_document', '못 했어요.', []]);
+    assert.deepEqual(await run({ kind: 'report_pdf', doc: null, monthOffset: -1 }), ['report_failed', '못 했어요.', []]);
+    reportFile = { name: '택스오프 리포트 2026년 10월.pdf', pages: 3 };
+    assert.deepEqual(await run({ kind: 'report_pdf', doc: null, monthOffset: -1 }), ['report_card', '10월 리포트', [{ type: 'report', month: '2026-10', name: '택스오프 리포트 2026년 10월.pdf', pages: 3 }]]);
+    assert.deepEqual(local, [['reportPdf', '2026-10'], ['reportPdf', '2026-10']]);
+    assert.deepEqual(strays, []);
+  });
+
+  it('card counterparty_add: 장부에 있는 곳은 있다고, 번호나 상호가 빠지면 묻고, 국세청에 없는 번호는 카드 없이, 새 곳은 국세청 상태와 함께 카드로 싣는다', async () => {
+    const a = chat();
+    const run = async (call: Pick<Extract<DomainCall, { tool: 'card'; kind: 'counterparty_add' }>, 'counterpartyId' | 'name' | 'bizNo'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '거래처 추가해 줘', () => tools({ tool: 'card', kind: 'counterparty_add', ...call }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    bizOf = { '1234567891': { state: 'unregistered', closedOn: null }, '2208162517': { state: 'closed', closedOn: '2025-03-31' } };
+    assert.deepEqual(await run({ counterpartyId: 'cpA', name: null, bizNo: null }), ['cp_exists', 'A상사', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '1007127105' }), ['cp_exists', 'B상사', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: null }), ['cp_biz_no_needed', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: null, bizNo: '2208162517' }), ['cp_name_needed', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '1234567891' }), ['cp_add_unregistered', '못 했어요.', []]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '새상회', bizNo: '2208162517' }), ['cp_add_card', '새상회', [{ type: 'cp_add', name: '새상회', bizNo: '2208162517', state: 'closed', closedOn: '2025-03-31' }]]);
+    assert.deepEqual(await run({ counterpartyId: null, name: '바람상회', bizNo: '1018600383' }), ['cp_add_card', '바람상회', [{ type: 'cp_add', name: '바람상회', bizNo: '1018600383', state: null, closedOn: null }]]);
+    assert.deepEqual(local, [['bizStatus', '1234567891'], ['bizStatus', '2208162517'], ['bizStatus', '1018600383']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('이메일 카드', () => {
+  it('card email·my_email: 거래처나 내 사업장의 지금 주소와 바꿀 주소를 카드로 싣고, 같은 주소면 카드 없이, 없는 거래처는 unknown_counterparty', async () => {
+    const a = chat();
+    const run = async (call: Pick<Extract<DomainCall, { tool: 'card'; kind: 'email' }>, 'counterpartyId' | 'email'> | Pick<Extract<DomainCall, { tool: 'card'; kind: 'my_email' }>, 'email'>) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '메일 바꿔 줘', () => tools({ tool: 'card', ...('counterpartyId' in call ? { kind: 'email' as const, ...call } : { kind: 'my_email' as const, ...call }) }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? `{${o.ref}.first.counterparty}` : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    assert.deepEqual(await run({ counterpartyId: 'cpA', email: 'new@a.example' }), ['email_card', 'A상사', [{ type: 'email', target: 'cp', id: 'cpA', name: 'A상사', now: null, next: 'new@a.example' }]]);
+    assert.deepEqual(await run({ counterpartyId: 'cpB', email: null }), ['email_card', 'B상사', [{ type: 'email', target: 'cp', id: 'cpB', name: 'B상사', now: null, next: null }]]);
+    assert.deepEqual(await run({ email: null }), ['email_card', '바다디자인', [{ type: 'email', target: 'me', id: null, name: '바다디자인', now: 'shop@example.com', next: null }]]);
+    assert.deepEqual(await run({ email: 'SHOP@example.com' }), ['email_same', '바다디자인', []]);
+    assert.deepEqual(await run({ counterpartyId: 'cpX', email: null }), ['unknown_counterparty', '못 했어요.', []]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('입금 맞추기 카드', () => {
+  it('card deposit_match: 받을 돈 한 건과 입금 줄을 카드로 싣고, 받을 돈이 없으면 카드 없이 마지막으로 받은 날이나 deposit_none, 계좌 연결 전이면 not_set_up', async () => {
+    const a = chat();
+    const run = async (counterpartyId: string) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '돈 들어왔어', () => tools({ tool: 'card', kind: 'deposit_match', counterpartyId }), (p) => ((o = outputs(p)[0]!), reply({ text: o.ref ? (o.status === 'deposit_paid' ? `{${o.ref}.first.counterparty} {${o.ref}.first.date}` : `{${o.ref}.first.counterparty}`) : '못 했어요.', filtered: 'closed' }))));
+      return [o!.status, r.text, r.show];
+    };
+    const match: DepositMatch = {
+      receivableId: 'rv-1', writtenOn: '2026-11-28', total: 3_630_000, remaining: 3_630_000,
+      deposits: [{ txnId: 'tx-1', day: '2026-12-18', payer: '에이원상사', account: '우리 8842', amount: 3_630_000, accept: { ids: ['rv-1'], closeFee: false }, full: true }],
+    };
+    depositOf = { cpA: match, cpB: 'none', cpC: { receivedOn: '2026-11-10' } };
+    assert.deepEqual(await run('cpA'), ['deposit_card', 'A상사', [{ type: 'deposit', name: 'A상사', ...match }]]);
+    assert.deepEqual(await run('cpB'), ['deposit_none', 'B상사', []]);
+    assert.deepEqual(await run('cpC'), ['deposit_paid', 'C테크 11월 10일', []]);
+    depositOf = { cpA: null };
+    assert.deepEqual(await run('cpA'), ['not_set_up', '못 했어요.', []]);
+    assert.deepEqual(await run('cpX'), ['unknown_counterparty', '못 했어요.', []]);
+    assert.deepEqual(local, [['depositMatch', 'cpA', 'A상사'], ['depositMatch', 'cpB', 'B상사'], ['depositMatch', 'cpC', 'C테크'], ['depositMatch', 'cpA', 'A상사']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('PIN·의견 카드', () => {
+  it('card pin_change는 PIN이 있을 때만 카드를 싣고, feedback은 앱이 적은 말을 그대로 싣는다', async () => {
+    const a = chat();
+    const run = async (call: Parameters<typeof tools>[0]) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '해 줘', () => tools(call), (p) => ((o = outputs(p)[0]!), reply({ text: o.status, filtered: 'closed' }))));
+      return [o!.status, r.show];
+    };
+    assert.deepEqual(await run({ tool: 'card', kind: 'pin_change' }), ['pin_card', [{ type: 'pin' }]]);
+    pinOn = false;
+    assert.deepEqual(await run({ tool: 'card', kind: 'pin_change' }), ['not_set_up', []]);
+    assert.deepEqual(await run({ tool: 'card', kind: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }), ['feedback_card', [{ type: 'feedback', note: 'A상사 발급이 멈춰 있어요.' }]]);
+    assert.deepEqual(await run({ tool: 'card', kind: 'feedback', note: null }), ['feedback_card', [{ type: 'feedback', note: '' }]]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('홈택스 로그인·인증서 비밀번호 카드', () => {
+  it('card auth는 고를 인증서와 지금 고른 것을 싣고, cert_password는 인증서로 로그인할 때 그 인증서 하나만 싣는다', async () => {
+    const a = chat();
+    const run = async (kind: 'auth' | 'cert_password') => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '해 줘', () => tools({ tool: 'card', kind }), (p) => ((o = outputs(p)[0]!), reply({ text: o.status, filtered: 'closed' }))));
+      return [o!.status, r.show];
+    };
+    const certs = [
+      { id: 'npki-1', owner: '가나다컴퍼니', kind: 'corp' as const, expiresOn: '2027-03-02' },
+      { id: 'npki-2', owner: '김가나', kind: 'personal' as const, expiresOn: '2026-12-30' },
+    ];
+    assert.deepEqual(await run('auth'), ['not_set_up', []]);
+    assert.deepEqual(await run('cert_password'), ['not_set_up', []]);
+    authNow = { auth: 'cert', pick: 'npki-1', certs };
+    assert.deepEqual(await run('auth'), ['auth_card', [{ type: 'auth', auth: 'cert', pick: 'npki-1', certs }]]);
+    assert.deepEqual(await run('cert_password'), ['cert_pw_card', [{ type: 'cert_pw', owner: '가나다컴퍼니', kind: 'corp' }]]);
+    authNow = { auth: 'simple', pick: 'simple', certs };
+    assert.deepEqual(await run('cert_password'), ['cert_pw_simple', []]);
+    authNow = { auth: 'cert', pick: null, certs: [] };
+    assert.deepEqual(await run('cert_password'), ['no_cert', []]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('지난달처럼(invoice_again)', () => {
+  it('지난달 값 그대로 카드를 만들고, 열린 카드·지난달 없음·이번 달 발급·사업자 정보 없음은 만들지 않는다', async () => {
+    const a = chat();
+    const run = async (counterpartyId: string) => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '지난달처럼 끊어 줘', () => tools({ tool: 'invoice_again', counterpartyId }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => x.type)];
+    };
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' }, cpB: 'none', cpC: 'this_month' };
+    assert.deepEqual(await run('cpA'), ['card_shown', 'd', ['card']]);
+    assert.deepEqual(await run('cpA'), ['card_open', 'd', []]);
+    assert.deepEqual(await run('cpB'), ['no_last_month', null, []]);
+    assert.deepEqual(await run('cpC'), ['issued_this_month', null, []]);
+    assert.deepEqual(await run('cpX'), ['unknown_counterparty', null, []]);
+    drafts.setupGap = true;
+    assert.deepEqual(await run('cpB'), ['setup_missing', null, []]);
+    assert.deepEqual(drafts.creates, [['cpA', 1_000_000, 'separate', '컨설팅']]);
+    assert.deepEqual(local, [['again', 'cpA'], ['again', 'cpB'], ['again', 'cpC']]);
+    assert.deepEqual(strays, []);
+  });
+});
+
+describe('다시 하기(task_retry)', () => {
+  it('[다시 준비]와 같은 새 카드를 보이고, 다시 할 수 없거나 사업자 정보가 없으면 카드 없이 status만 온다', async () => {
+    const a = chat();
+    const run = async () => {
+      let o: ToolOutput | undefined;
+      const r = agent(await say(a, '다시 해', () => tools({ tool: 'task_retry', id: 'run-old' }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
+      return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => (x.type === 'card' ? x.runId : x.type))];
+    };
+    retried = { runId: 'run-new' };
+    assert.deepEqual(await run(), ['task_retried', 'd', ['run-new']]);
+    retried = 'not_redoable';
+    assert.deepEqual(await run(), ['not_redoable', null, []]);
+    retried = 'setup';
+    assert.deepEqual(await run(), ['setup_missing', null, []]);
+    assert.deepEqual(local, [['retry', 'run-old'], ['retry', 'run-old'], ['retry', 'run-old']]);
     assert.deepEqual(strays, []);
   });
 });
@@ -632,12 +854,41 @@ describe('AgentChat 화면 결과', () => {
     BOOK[0]!.remark = '국민은행 입금';
     try {
       const a = chat();
-      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_remarks', counterpartyId: null }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
+      const listed = agent(await say(a, '비고 있는 곳', () => tools({ tool: 'counterparty_info', counterpartyId: null, about: 'remark' }), (p) => reply({ text: `비고가 있는 곳은 {${outputs(p)[0]!.ref}.count}곳이에요.` })));
       assert.equal(listed.text, '비고가 있는 곳은 1곳이에요.');
       const contact = agent(await say(a, '국세청 번호', () => tools({ tool: 'official_contact', org: 'nts' }), (p) => reply({ text: `{${outputs(p)[0]!.ref}.count}건이에요.` })));
       assert.equal(contact.text, AGENT_SLOT_MISSING_TEXT);
     } finally {
       delete BOOK[0]!.remark;
+    }
+  });
+
+  it('거래처 휴폐업은 오늘 확인하지 않은 곳만 국세청에 다시 묻고 답한다. 전부면 멈춘 곳과 아직 확인 못 한 곳 수, 이메일 없는 곳', async () => {
+    Object.assign(BOOK[0]!, { state: 'active', checkedOn: '2026-10-02', email: 'a@hanbit.kr' });
+    Object.assign(BOOK[1]!, { state: 'active', checkedOn: '2026-11-01' });
+    bizNow = { cpA: { state: 'closed', checkedOn: '2026-11-12' } };
+    try {
+      const a = chat();
+      const ask = async (call: DomainCall, text: (ref: string) => string): Promise<[string, string]> => {
+        let status = '';
+        const r = agent(await say(a, '거래처', () => tools(call), (p) => {
+          const o = outputs(p)[0]!;
+          status = o.status;
+          return reply({ text: text(o.ref ?? '') });
+        }));
+        return [status, r.text];
+      };
+      const info = (counterpartyId: string | null, about: 'status' | 'email') => ({ tool: 'counterparty_info' as const, counterpartyId, about });
+      const closed = (r: string) => `{${r}.first.counterparty}은 폐업했어요. {${r}.info.checked}에 확인했어요.`;
+      assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
+      assert.deepEqual(await ask(info('cpA', 'status'), closed), ['cp_closed', 'A상사는 폐업했어요. 11월 12일에 확인했어요.']);
+      assert.deepEqual(await ask(info('cpC', 'status'), (r) => `{${r}.first.counterparty}은 아직 확인하지 못했어요.`), ['cp_unchecked', 'C테크는 아직 확인하지 못했어요.']);
+      assert.deepEqual(await ask(info(null, 'status'), (r) => `{${r}.count}곳이에요. {${r}.info.names}이에요.{${r}.info.text}`), ['cps_closed_listed', '1곳이에요. A상사예요. 아직 확인하지 못한 곳이 1곳 있어요.']);
+      assert.deepEqual(local, [['checkBiz', 'cpA'], ['checkBiz', 'cpC'], ['checkBiz', 'cpB', 'cpC']], '오늘 확인한 곳은 다시 묻지 않는다');
+      assert.deepEqual(await ask(info('cpA', 'email'), (r) => `{${r}.info.email}이에요.`), ['email_shown', 'a@hanbit.kr이에요.']);
+      assert.deepEqual(await ask(info(null, 'email'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['emails_missing_listed', '2곳, B상사, C테크예요.']);
+    } finally {
+      for (const c of BOOK) for (const k of ['state', 'checkedOn', 'email'] as const) delete c[k];
     }
   });
 
@@ -666,15 +917,18 @@ describe('AgentChat 화면 결과', () => {
     assert.deepEqual(phases, []);
   });
 
-  it('15분 쉬거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 간다', async () => {
+  it('한국 날짜가 바뀌거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 가며, 같은 날은 쉬어도 잇는다', async () => {
     const a = chat();
-    await say(a, '기록', () => tools({ tool: 'invoice_history', counterpartyId: null }), () => reply({}));
+    await say(a, '기록', () => tools({ tool: 'invoice_history', counterpartyId: 'cpA' }), () => reply({}));
     drafts.create('cpA', 10_000, null, null);
-    clock += CHAT_MAP_IDLE_MS + 1;
-    const r = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d2']), reply({ text: '{r1.first.total}이에요.' }))));
+    clock += CHAT_SCOPE_IDLE_MS + 1;
+    const kept = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d2']), reply({ text: '{r1.first.total}이에요.' }))));
+    assert.equal(kept.text, '1,100,000원이에요.');
+    clock = nextChatDayAt(clock);
+    const r = agent(await say(a, '그때 얼마', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d3']), reply({ text: '{r1.first.total}이에요.' }))));
     assert.equal(r.text, AGENT_SLOT_MISSING_TEXT);
     profile = 'pf-2';
-    await say(a, '카드', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d3']), reply({})));
+    await say(a, '카드', (p) => (assert.deepEqual(frame(p).cards.map((c) => c.ref), ['d4']), reply({})));
   });
 });
 
@@ -771,11 +1025,5 @@ describe('AgentChat 낼 돈·돈 흐름(11 §2·§3)', () => {
       return reply({ text: '계좌 연결이 아직이에요.' });
     });
     assert.deepEqual(strays, []);
-  });
-});
-
-describe('AgentChat 옮겨 둔 상수', () => {
-  it('쉬는 시간이 @sax/redaction과 같다', () => {
-    assert.equal(CHAT_MAP_IDLE_MS, REDACTION_IDLE_MS);
   });
 });

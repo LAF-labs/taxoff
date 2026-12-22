@@ -1,4 +1,5 @@
 import type { AmendCard } from '@sax/chat-core';
+import { BIZNO_OK_STATUS } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
@@ -61,6 +62,15 @@ export interface Counterparty {
   checkedOn: string;
   lastIssuedOn: string | null;
   addedSeq: number;
+}
+
+export type BizState = 'active' | 'paused' | 'closed' | 'unregistered' | 'mismatch';
+const BIZ_CODE: Readonly<Record<string, BizState>> = { '01': 'active', '02': 'paused', '03': 'closed' };
+export function bizState(status: string): BizState | null {
+  if (status === BIZNO_OK_STATUS) return 'active';
+  if (status === 'invalid') return 'mismatch';
+  if (status === 'status:unregistered') return 'unregistered';
+  return BIZ_CODE[/^(?:status|valid):(0[123])$/.exec(status)?.[1] ?? ''] ?? null;
 }
 
 export interface Doc {

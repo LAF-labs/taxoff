@@ -1,10 +1,9 @@
 import type { LedgerRow, LedgerState } from '@sax/db';
 
-/** 경로 id. 표의 순서가 사다리 순서다(routes.ts ROUTES). API 칸은 하나이고 칸 안에서 원천(팝빌·CODEF)을 고른다(부장 조정 2026-11-12). */
+/** 경로 id. 표의 순서가 사다리 순서다(routes.ts ROUTES). API 칸의 원천은 팝빌이다(CODEF는 2026-12-21 뺐다). */
 export type RouteId = 'hometax.auto' | 'hometax.manual' | 'api';
 
-/** API 칸의 원천. 팝빌이 연결돼 있으면 팝빌, 아니면 CODEF. 원천 사이 넘어가기는 없다. */
-export type ApiProvider = 'popbill' | 'codef';
+export type ApiProvider = 'popbill';
 
 export interface RouteSpec {
   id: RouteId;

@@ -26,7 +26,6 @@ export const GATEWAY = {
   abuseThreshold: 20,
   bizPerRequest: 10,
   bizPerMinute: 30,
-  codefTokenPerDeviceHour: 20,
   crashPerIpHour: 60,
   crashPerDay: 5000,
   crashRetentionDays: 30,

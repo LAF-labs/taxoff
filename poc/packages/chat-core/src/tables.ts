@@ -1,6 +1,6 @@
 
 import { OFFICIAL_ORGS } from './contacts.ts';
-import { INBOX_KINDS } from './board.ts';
+import { INBOX_KINDS, TAB_SITES } from './board.ts';
 import { OPEN_SCREENS, PHONE_SCREENS } from './features.ts';
 
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -21,9 +21,11 @@ const DRAFT_EXTRA = {
 
 export const AGENT_REPLY_KINDS = ['answer', 'did', 'ask', 'cannot', 'tax_advice', 'smalltalk'] as const;
 export const AGENT_ASKS = ['counterparty', 'amount', 'item', 'vat', 'which_card', 'date'] as const;
-/** 할 수 없는 일의 이유(reply kind cannot). 문장은 앱이 이유별 고정 문구로 쓴다. */
 export const REMARK_SCOPES = ['listed', 'all', 'with_remark'] as const;
 export type RemarkScope = (typeof REMARK_SCOPES)[number];
+export const CP_INFO_ABOUT = ['status', 'email', 'remark'] as const;
+export type CpInfoAbout = (typeof CP_INFO_ABOUT)[number];
+/** 할 수 없는 일의 이유(reply kind cannot). 문장은 앱이 이유별 고정 문구로 쓴다. */
 export const CANNOT_REASONS = ['local_files', 'other_program', 'other_site', 'secret', 'other'] as const;
 export type CannotReason = (typeof CANNOT_REASONS)[number];
 
@@ -36,15 +38,22 @@ export type SummaryPeriod = (typeof SUMMARY_PERIODS)[number];
 /** 알림 종류(설정 > 알림의 스위치). 알림 설정 저장과 대화의 setting_set이 이 목록 하나를 쓴다 */
 export const NOTIFY_KEYS = ['inbox.invoice', 'inbox.doc', 'inbox.recv', 'inbox.deposit', 'inbox.bank', 'os.gate', 'os.end'] as const;
 export type NotifyKey = (typeof NOTIFY_KEYS)[number];
-/** 대화가 바꾸는 설정(ADR-088 결정 7): 부가세 기본은 separate나 included, 알림 종류는 on이나 off */
-export const SETTING_KEYS = ['vat_default', ...NOTIFY_KEYS] as const;
+/** 대화가 바꾸는 설정(ADR-088 결정 7, ADR-097): 부가세 기본은 separate나 included, 나머지는 on이나 off. doc_refresh는 doc 칸의 서류를 석 달마다 새로 떼기, phone_approve는 연결한 폰으로 발급 승인하기 */
+export const SETTING_KEYS = ['vat_default', ...NOTIFY_KEYS, 'doc_refresh', 'phone_approve'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_VALUES = ['separate', 'included', 'on', 'off'] as const;
 export type SettingValue = (typeof SETTING_VALUES)[number];
+/** open_site가 [브라우저]에 여는 곳. search는 query 칸을 네이버에서 찾는다 */
+export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
+export type OpenSite = (typeof OPEN_SITES)[number];
+export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add', 'email', 'my_email', 'deposit_match', 'auth', 'cert_password', 'pin_change', 'feedback'] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
 /** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
 export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
 const AHEAD_MONTH = { type: 'integer', minimum: 0, maximum: 12 };
+export const WEB_BANKS = ['우리은행', '국민은행', '신한은행', '하나은행', '기업은행', '농협은행'] as const;
+export type WebBank = (typeof WEB_BANKS)[number];
 /** 같은 내용 세금계산서를 한 번에 만드는 장 수 상한(invoice_draft copies) */
 export const INVOICE_COPIES_MAX = 10;
 const INVOICE_DRAFT_ARGS = { counterparty: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA } as const;
@@ -57,21 +66,28 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'cash_flow', parameters: obj({ month_offset: { type: 'integer', minimum: -12, maximum: 0 } }) },
   { name: 'vat_summary', parameters: obj({}) },
   { name: 'invoice_draft', parameters: obj({ ...INVOICE_DRAFT_ARGS, copies: { type: ['integer', 'null'], minimum: 2, maximum: INVOICE_COPIES_MAX } }) },
+  { name: 'invoice_again', parameters: obj({ counterparty: { type: 'string' } }) },
   { name: 'draft_edit', parameters: obj({ draft: { type: 'string' }, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, ...DRAFT_EXTRA }) },
   { name: 'draft_discard', parameters: obj({ draft: { type: 'string' } }) },
   { name: 'invoice_amend', parameters: obj({ invoice: NULLABLE_STRING, amount: NULLABLE_STRING, vat: VAT, item: NULLABLE_STRING, date_month_offset: DRAFT_EXTRA.date_month_offset, date_day: NULLABLE_STRING, counterparty: NULLABLE_STRING }) },
   { name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: OPEN_SCREENS }, say: { type: 'string' } }) },
+  { name: 'open_site', parameters: obj({ site: { type: 'string', enum: OPEN_SITES }, query: NULLABLE_STRING, say: { type: 'string' } }) },
+  { name: 'bank_fetch', parameters: obj({ bank: { type: ['string', 'null'], enum: [...WEB_BANKS, null] } }) },
   { name: 'cert_draft', parameters: obj({ doc: { type: 'string' }, purpose: NULLABLE_STRING }) },
   { name: 'official_contact', parameters: obj({ org: { type: 'string', enum: OFFICIAL_ORGS } }) },
-  { name: 'counterparty_remarks', parameters: obj({ counterparty: NULLABLE_STRING }) },
+  { name: 'counterparty_info', parameters: obj({ counterparty: NULLABLE_STRING, about: { type: 'string', enum: CP_INFO_ABOUT } }) },
   { name: 'counterparty_remark_set', parameters: obj({ scope: { type: 'string', enum: REMARK_SCOPES }, counterparties: { type: 'array', items: { type: 'string' } }, remark: NULLABLE_STRING }) },
   { name: 'deadlines', parameters: obj({}) },
   { name: 'documents', parameters: obj({ doc: NULLABLE_STRING }) },
-  { name: 'setting_set', parameters: obj({ setting: { type: 'string', enum: SETTING_KEYS }, value: { type: 'string', enum: SETTING_VALUES } }) },
+  { name: 'setting_set', parameters: obj({ setting: { type: 'string', enum: SETTING_KEYS }, value: { type: 'string', enum: SETTING_VALUES }, doc: NULLABLE_STRING }) },
   { name: 'expected_date_set', parameters: obj({ counterparty: { type: 'string' }, date_month_offset: AHEAD_MONTH, date_day: { type: 'string' } }) },
   { name: 'memory_write', parameters: obj({ layer: { type: 'string', enum: MEMORY_LAYERS }, text: { type: 'string' }, due_month_offset: { ...AHEAD_MONTH, type: ['integer', 'null'] }, due_day: NULLABLE_STRING, replaces: NULLABLE_STRING }) },
   { name: 'memory_forget', parameters: obj({ note: { type: 'string' } }) },
   { name: 'task_stop', parameters: obj({ task: { type: 'string' } }) },
+  { name: 'task_retry', parameters: obj({ task: { type: 'string' } }) },
+  { name: 'report_sync', parameters: obj({}) },
+  { name: 'lock_now', parameters: obj({}) },
+  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CARD_KINDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 }, counterparty: NULLABLE_STRING, biz_no: NULLABLE_STRING, email: NULLABLE_STRING, note: NULLABLE_STRING }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -107,8 +123,8 @@ export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const VAT_FIELDS = ['deadline', 'from', 'to', 'sale', 'purchase', 'due'] as const;
 export type VatField = (typeof VAT_FIELDS)[number];
 export const VAT_DATE_FIELDS: readonly VatField[] = ['deadline', 'from', 'to'];
-export const REMARK_FIELDS = ['names', 'text'] as const;
-export type RemarkField = (typeof REMARK_FIELDS)[number];
+export const INFO_FIELDS = ['names', 'text', 'email', 'checked'] as const;
+export type InfoField = (typeof INFO_FIELDS)[number];
 /** 합계를 낼 수 있는 칸(돈) */
 export const SLOT_SUM_FIELDS = ['supply', 'total'] as const satisfies readonly SlotField[];
 /** 슬롯 경로 전부(ref 뒤). 슬롯 문법은 이 목록 하나에서 나온다. */
@@ -120,7 +136,7 @@ export const SLOT_PATHS: readonly string[] = [
   ...BOOK_FIELDS.map((f) => `book.${f}`),
   ...CONTACT_FIELDS.map((f) => `contact.${f}`),
   ...VAT_FIELDS.map((f) => `vat.${f}`),
-  ...REMARK_FIELDS.map((f) => `remark.${f}`),
+  ...INFO_FIELDS.map((f) => `info.${f}`),
   ...INBOX_KINDS.map((f) => `inbox.${f}`),
 ];
 /** 금액 인자로 쓸 수 있는 경로(돈인 칸만) */
@@ -160,7 +176,7 @@ export type ToolNeed = (typeof TOOL_NEEDS)[number];
 export type Vat = 'separate' | 'included';
 
 /** 폰에 없는 도구(매입, 낼 돈, 돈 흐름은 폰 사본에 아직 없고, 기억과 설정, 문서함은 PC 장부에 있다.) 이런 요청은 defer로 답한다. */
-export const PHONE_OMITTED_TOOLS = ['purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_remarks', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop'] as const;
+export const PHONE_OMITTED_TOOLS = ['bank_fetch', 'purchase_summary', 'payables', 'cash_flow', 'vat_summary', 'reply', 'official_contact', 'counterparty_info', 'counterparty_remark_set', 'deadlines', 'documents', 'setting_set', 'expected_date_set', 'memory_write', 'memory_forget', 'task_stop', 'report_sync', 'lock_now', 'open_site', 'invoice_again', 'task_retry', 'card'] as const;
 /** 폰에만 있는 도구: 앱 화면을 연다(사장님이 누를 단추를 대화에 붙인다. 값은 없다). PC의 open_screen(OPEN_SCREENS)과 이름은 같고 화면 목록이 다르다. */
 export const PHONE_ONLY_TOOLS = [{ name: 'open_screen', parameters: obj({ screen: { type: 'string', enum: [...PHONE_SCREENS] } }) }] as const;
 /** 폰 사본의 매출은 달마다 발급 줄뿐이라 기간과 거래처 인자가 없다 */

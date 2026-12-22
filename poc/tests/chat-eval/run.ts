@@ -10,8 +10,12 @@ import { BOARD_DONE_MAX, nameCore } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
-import { AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
-import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+import { AGENT_SLOT_MISSING_TEXT, AgentChat, type AgentTurnResult, type DraftCard, type IssuedRow } from '../../apps/desktop/src/agent-chat.ts';
+import { againFor } from '../../apps/desktop/src/board.ts';
+import { bizState } from '../../apps/desktop/src/shell-model.ts';
+import { CASES, SEED, type Case, type DraftExpect, type Ledger, type SeedCp, type SeedRow, type Turn, type TurnExpect } from './cases.ts';
+
+const emailOf = (c: SeedCp, i: number): string | null => (c.email === undefined ? `tax${i}@example.invalid` : c.email);
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const FAKE = process.argv.includes('--fake');
@@ -173,7 +177,7 @@ function seedDb(L: Ledger): { db: Db; profileId: string; cpIds: Map<string, stri
   const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
   const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: L.owner.name, bizNo: syntheticBizNo(70), corpNo: L.vat.corporate ? '1101110000001' : null, repName: L.owner.rep, bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
   const repo = new CounterpartyRepo(db);
-  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: `tax${i}@example.invalid`, ...(c.rep ? { repName: c.rep } : {}) }).id]));
+  const cpIds = new Map(L.cps.map((c, i) => [c.key ?? c.name, repo.create({ name: c.name, bizNo: syntheticBizNo(71 + i), email: emailOf(c, i), ...(c.rep ? { repName: c.rep } : {}) }).id]));
   return { db, profileId, cpIds, dir };
 }
 
@@ -218,12 +222,13 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   const today = () => kstDay(now());
   const nameOf = new Map([...env.cpIds].map(([n, id]) => [id, n]));
   const seedCp = (key: string) => L.cps.find((x) => (x.key ?? x.name) === key)!;
-  const cps = L.cps.map((x) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item }));
+  const cps = L.cps.map((x, i) => ({ id: env.cpIds.get(x.key ?? x.name)!, name: x.name, item: x.item, bizNo: syntheticBizNo(71 + i), email: emailOf(x, i), state: bizState(x.status ?? ''), checkedOn: x.checkedOn ?? null }));
   const row = (r: SeedRow): IssuedRow => {
     const supply = Math.round((r.total * 10) / 11);
     return { counterpartyId: env.cpIds.get(r.cp)!, counterparty: seedCp(r.cp).name, date: r.date, total: r.total, approvalNo: r.approvalNo ?? null, issueDate: r.date, supply, tax: r.total - supply, item: seedCp(r.cp).item ?? '용역', amend: null };
   };
   const drafts: EvalCard[] = [];
+  const redo = c.board?.redo ?? [];
   const amends: Array<{ runId: string; names: string[] }> = [];
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
@@ -283,15 +288,36 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       cashFlow: async (month: string) => L.cash[month] ?? null,
       vat: async () => L.vat,
       counterparties: () => cps,
-      documents: async () => [{ name: '사업자등록증명', issuedOn: L.today }],
+      documents: async () => [{ id: 'doc-1', name: '사업자등록증명', code: 'H-03', issuedOn: L.today, printable: true }, { id: 'doc-2', name: '납세증명서', code: 'H-04', issuedOn: '2026-11-03', printable: true }],
+      reportPdf: async (month) => ({ name: `택스오프 리포트 ${month}.pdf`, pages: 2 }),
+      bizStatus: async () => ({ state: 'active', closedOn: null }),
+      myBusiness: () => ({ name: L.owner.name, email: null }),
       bundle: async (month) => ({ month, label: `${Number(month.slice(5))}월`, entries: [], gaps: [], bank: [], payroll: null, cash: null, evidence: [], zipName: `${month}.zip`, files: [], madeAt: new Date(now()).toISOString() }),
       setting: async () => undefined,
       promise: async (counterpartyId) => L.receivables.filter((r) => env.cpIds.get(r.cp) === counterpartyId).map(row),
+      canChangePin: () => true,
+      authChoices: async () => ({ auth: 'cert', pick: 'npki-1', certs: [{ id: 'npki-1', owner: L.owner.name, kind: 'corp', expiresOn: '2027-03-02' }] }),
+      depositMatch: async (counterpartyId) => {
+        const r = L.receivables.find((x) => env.cpIds.get(x.cp) === counterpartyId);
+        if (!r) return 'none';
+        const id = `rv-${r.cp}`;
+        return { receivableId: id, writtenOn: r.date, total: r.total, remaining: r.total, deposits: [{ txnId: 'tx-1', day: today(), payer: r.cp, account: '우리 8842', amount: r.total, accept: { ids: [id], closeFee: false }, full: true }] };
+      },
       board: async () => {
         const done = L.issued.filter((r) => r.date === today()).map((r) => ({ kind: 'invoice' as const, counterpartyId: env.cpIds.get(r.cp)! }));
-        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], inbox: L.inbox, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX };
+        return { payroll: false, running: c.board?.running ?? [], runningMore: false, background: c.board?.background ?? [], redo: redo.map((x, i) => ({ id: `redo-${i}`, kind: 'invoice' as const, counterpartyId: env.cpIds.get(x.cp)! })), inbox: { count: { invoice: L.inbox.invoice, doc: L.inbox.doc, recv: L.inbox.recv, deposit: L.inbox.deposit, bank: L.inbox.bank }, again: (L.inbox.again ?? []).map((k) => env.cpIds.get(k)!), docs: L.inbox.docs ?? [], more: false }, links: { bank: true, issue: true, phone: false }, done: done.slice(-BOARD_DONE_MAX), doneMore: done.length > BOARD_DONE_MAX, tabs: c.board?.tabs ?? { front: null, behind: [] } };
       },
       stopTasks: async () => 'task_finishing',
+      reportSync: async () => 'started',
+      lockAfterTurn: () => undefined,
+      retry: (id) => {
+        const x = id.startsWith('redo-') ? redo[Number(id.slice(5))] : undefined;
+        if (!x) return 'not_redoable';
+        const runId = `run${++seq}`;
+        drafts.push({ runId, counterpartyId: env.cpIds.get(x.cp)!, amount: x.amount, vat: null, item: null, status: 'draft', writeDate: null, quantity: null, unitPrice: null });
+        return { runId };
+      },
+      again: async (counterpartyId) => againFor(L.sales.map((r) => ({ cpId: env.cpIds.get(r.cp)!, who: r.cp, date: r.date, total: r.total, supply: row(r).supply, item: seedCp(r.cp).item })), today().slice(0, 7), counterpartyId),
       today,
       onProgress: () => undefined,
     });
@@ -303,9 +329,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   for (const [i, t] of c.turns.entries()) {
     sink.script = (RECORDED.get(c.id)?.[i]?.trace ?? []).map((x) => x.out);
     if (t.addCp) {
-      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo: syntheticBizNo(10_000 + added++), email: null }).id;
+      const bizNo = syntheticBizNo(10_000 + added++);
+      const id = new CounterpartyRepo(env.db).create({ name: t.addCp, bizNo, email: null }).id;
       nameOf.set(id, t.addCp);
-      cps.push({ id, name: t.addCp, item: null });
+      cps.push({ id, name: t.addCp, item: null, bizNo });
     }
     shift += (t.minutes ?? 0) * 60_000;
     if (t.days) {
@@ -412,6 +439,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
     }
     if (e.ask !== undefined) add(`되묻기 ${e.ask}`, (r.ask?.kind ?? null) === e.ask, r.ask?.kind ?? 'null');
     if (e.table) add(`표 ${e.table}`, r.show.some((s) => s.type === 'table' && s.table === e.table), r.show.map((s) => (s.type === 'table' ? s.table : 'card')).join(','));
+    if (e.file) add(`카드 ${e.file}`, r.show.some((s) => (e.file === 'report' || e.file === 'cp_add' || e.file === 'deposit' || e.file === 'pin' || e.file === 'feedback' || e.file === 'auth' || e.file === 'cert_pw' ? s.type === e.file : e.file === 'email' || e.file === 'my_email' ? s.type === 'email' && s.target === (e.file === 'email' ? 'cp' : 'me') : s.type === 'doc' && s.confirm === (e.file === 'doc_delete'))), r.show.map((s) => s.type).join(',') || '없음');
     if (e.filtered !== undefined) add(`걸러짐 ${e.filtered}`, r.filtered === e.filtered, String(r.filtered));
   }
   for (const s of e.says ?? []) add(`문장에 "${s}"`, text.includes(s), text);
@@ -420,7 +448,7 @@ function score(e: TurnExpect, l: TurnLog, upstreamError = ''): TurnLog['checks']
   for (const s of e.notSays ?? []) add(`문장에 "${s}" 없음`, !claims(s), text);
   if (r.kind === 'agent' && r.filtered === 'number' && e.filtered !== 'number') add('숫자 걸러짐 없음', false, l.model?.raw);
   if (r.kind === 'agent' && (r.filtered === 'unsafe' || r.filtered === 'unchecked') && e.filtered !== r.filtered) add(`${r.filtered} 걸러짐 없음`, false, JSON.stringify(l.trace.flatMap((t) => t.out.filter((o) => o.type === 'function_call').map((o) => o.args))));
-  if (r.kind === 'agent' && text === '같이 보이는 표에서 값을 확인해 주세요.') add('슬롯 채움', false, l.model?.raw);
+  if (r.kind === 'agent' && text === AGENT_SLOT_MISSING_TEXT) add('슬롯 채움', false, l.model?.raw);
   return out;
 }
 

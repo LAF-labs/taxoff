@@ -1,4 +1,4 @@
-import { CHAT_TEXT_MAX } from '@sax/chat-core';
+import { CHAT_TEXT_MAX, OPEN_SITES, WEB_BANKS } from '@sax/chat-core';
 import { NOTIFY_KEYS, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import type { WebFrameMain } from 'electron';
 import { PACK_SHELL_METHODS } from './accountant-pack.ts';
@@ -54,7 +54,7 @@ const ID = { t: 'string', max: 128, required: true } as const;
 const DROP_DATA_MAX = Math.ceil((15 * 1024 * 1024 * 4) / 3) + 4;
 const RECT_FIELDS = { x: { t: 'number', required: true }, y: { t: 'number', required: true }, width: { t: 'number', required: true }, height: { t: 'number', required: true } } as const;
 const RECT = { t: 'object', fields: RECT_FIELDS } as const;
-const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' } } } as const;
+const SECRET_SLOT = { t: 'object', fields: { ...RECT_FIELDS, ask: { t: 'string', max: 40 }, focus: { t: 'boolean' }, invalid: { t: 'boolean' }, disabled: { t: 'boolean' }, font: { t: 'number' }, card: { t: 'boolean' }, pad: { t: 'number' } } } as const;
 const DOC_FIELDS = {
   docType: { t: 'string', max: 64, nullable: true },
   issuedOn: { t: 'string', max: 32, nullable: true },
@@ -111,7 +111,7 @@ export const SHELL_METHODS = {
   'browser.resize': { width: { t: 'number', required: true } },
   'shell.surface': { layer: { t: 'enum', of: TOP_LAYERS, required: true }, chat: { t: 'boolean', required: true }, slot: RECT, pin: RECT, secret: SECRET_SLOT, panel: { t: 'enum', of: PANEL_KINDS, required: true } },
   'web.state': {},
-  'web.open': {},
+  'web.open': { site: { t: 'enum', of: OPEN_SITES }, query: { t: 'string', max: 200 } },
   'web.go': { id: ID, input: { t: 'string', max: 2000, required: true } },
   'web.nav': { id: ID, to: { t: 'enum', of: ['back', 'forward', 'reload', 'stop'], required: true } },
   'web.select': { id: ID },
@@ -126,6 +126,7 @@ export const SHELL_METHODS = {
   'certMemory.status': {},
   'certMemory.forget': {},
   'certMemory.save': {},
+  'auth.pick': { choice: { t: 'enum', of: ['cert', 'simple'], required: true }, certId: { t: 'string', max: 128 } },
   'secret.answer': { reqId: { t: 'string', max: 40, required: true }, cancel: { t: 'boolean' } },
   'certName.status': {},
   'certName.clear': {},
@@ -145,6 +146,7 @@ export const SHELL_METHODS = {
   'docs.open': { id: ID },
   'docs.reveal': { id: ID },
   'docs.delete': { id: ID },
+  'chat.file': { how: { t: 'enum', of: ['open', 'save', 'print'], required: true }, doc: { t: 'string', max: 128 }, report: { t: 'string', max: 200 } },
   'counterparties.list': {},
   'profiles.list': {},
   'counterparty.save': {
@@ -158,6 +160,7 @@ export const SHELL_METHODS = {
     remark: { t: 'string', max: 300, nullable: true },
     certHold: { t: 'string', max: 64, nullable: true },
   },
+  'counterparty.setEmail': { id: ID, email: { t: 'string', max: 320, required: true } },
   'counterparty.readCert': {},
   'clipboard.copy': { text: { t: 'string', max: 2000, required: true } },
   'update.view': {},
@@ -199,15 +202,9 @@ export const SHELL_METHODS = {
   'onboarding.findStop': {},
   'profile.edit': { fields: { t: 'object', required: true, fields: ONB_ANSWER.fields.fields }, confirmUnverified: { t: 'boolean' } },
   'profile.readCert': {},
-  'bankAuto.status': {},
-  'bankAuto.certs': {},
-  'bankAuto.consent': { version: { t: 'string', max: 64, required: true } },
-  'bankAuto.connect': { certId: { t: 'string', max: 64, required: true }, bank: { t: 'enum', of: ['0020', '0004', '0088', '0081', '0003', '0011'] }, clientType: { t: 'enum', of: ['B', 'P'] }, withdrawAccount: { t: 'string', max: 20 } },
-  'bankAuto.choose': { sessionId: { t: 'string', max: 64, required: true }, key: { t: 'string', max: 8, required: true }, alias: { t: 'string', max: 40 } },
-  'bankAuto.sms': { sessionId: { t: 'string', max: 64, required: true }, code: { t: 'string', max: 8, required: true } },
-  'bankAuto.refresh': {},
-  'bankAuto.cancel': {},
-  'bankAuto.disconnect': {},
+  'bankChat.start': {},
+  'bankWeb.connect': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true } },
+  'bankWeb.register': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true }, method: { t: 'enum', of: ['idpw'], required: true }, loginId: { t: 'string', max: 40, required: true } },
   ...BANK_SHELL_METHODS,
   ...PACK_SHELL_METHODS,
 } as const satisfies Record<string, MethodSpec>;
@@ -220,7 +217,7 @@ export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typ
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
-export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankAuto.consent': 3_000, 'bankAuto.connect': 3_000, 'bankAuto.choose': 3_000, 'bankAuto.sms': 3_000, 'bankAuto.refresh': 3_000, 'bankAuto.disconnect': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
+export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'chat.file': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankChat.start': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.open': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'auth.pick': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
@@ -293,7 +290,6 @@ export type ShellEvent =
   | { type: 'phones'; paired: boolean }
   | { type: 'chat-progress'; phase: 'thinking' | 'reading' | 'drafting' }
   | { type: 'chat-reaction'; reaction: 'thumbs_up' | 'eyes' | 'check' | 'pray' }
-  | { type: 'bankAuto'; event: unknown }
   /** 장부 자료가 바뀜(ADR-068 결정 5). 열려 있는 돈 화면이 다시 읽는다 */
   | { type: 'ledger' }
   | { type: 'report-sync'; sync: ReportSyncProgress | null }

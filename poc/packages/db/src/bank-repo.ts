@@ -650,6 +650,17 @@ export class BankRepo {
     return (this.db.prepare('SELECT * FROM receivable_allocs WHERE profile_id = ? AND removed_at IS NULL ORDER BY created_at, rowid').all(profileId) as Row[]).map(toAlloc);
   }
 
+  /** 받을 돈마다 마지막으로 돈이 들어온 날: 입금이면 입금일, 통장 밖이면 받은 날. 수수료로 닫은 몫과 지운 할당은 뺀다 */
+  lastReceivedDays(profileId: string): Map<string, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT a.receivable_id AS id, max(coalesce(t.day, a.received_on)) AS day FROM receivable_allocs a LEFT JOIN bank_txns t ON t.id = a.txn_id
+         WHERE a.profile_id = ? AND a.removed_at IS NULL AND a.method != 'fee' GROUP BY a.receivable_id`,
+      )
+      .all(profileId) as Array<{ id: string; day: string | null }>;
+    return new Map(rows.flatMap((r) => (r.day ? [[r.id, r.day] as [string, string]] : [])));
+  }
+
   allocsOf(receivableId: string): Alloc[] {
     return (this.db.prepare('SELECT * FROM receivable_allocs WHERE receivable_id = ? ORDER BY created_at, rowid').all(receivableId) as Row[]).map(toAlloc);
   }

@@ -15,6 +15,7 @@ export type DocparseErrorCode =
   | 'worker_failed'
   | 'parse_failed'
   | 'render_failed'
+  | 'too_many_pages'
   | 'ocr_failed'
   | 'image_too_large'
   | 'image_decode_failed'

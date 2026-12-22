@@ -3,7 +3,7 @@ import { fixJosa, monthOf, newestFirst } from '@sax/chat-core';
 import { arrivalOn, periodEnd, type ReportResult, type ReportWindow } from '@sax/engine/report';
 import { nextDay, type CopyBankCats, type CopyCashflow, type CopyCounterparty, type CopyIssued, type CopyLine, type CopyNotice, type CopyRank, type CopyReport, type MoneySide, type PhoneCopyBody } from '@sax/remote';
 import type { BoardItem } from './board.ts';
-import type { Counterparty, RunView } from './shell-model.ts';
+import { bizState, type Counterparty, type RunView } from './shell-model.ts';
 
 const CP_REF = /^[A-Za-z0-9_-]{1,40}$/;
 const BIZNO = /^\d{3}-\d{2}-\d{5}$/;
@@ -101,10 +101,9 @@ export function issueCounts(runs: readonly RunView[]): Map<string, number> {
   return out;
 }
 
-/** 장부의 휴폐업 조회 값('status:02', 'valid:03')에서 폰에 보일 상태만 꺼낸다. 계속사업자와 조회 전은 없음. */
 function stateOf(status: string): CopyCounterparty['state'] {
-  const m = /^(?:status|valid):(0[23])$/.exec(status);
-  return m ? (m[1] === '02' ? 'paused' : 'closed') : undefined;
+  const s = bizState(status);
+  return s === 'paused' || s === 'closed' ? s : undefined;
 }
 
 const TEL = /^[0-9+() -]{2,20}$/;

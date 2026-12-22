@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { LocateCandidate, LocateModel } from '../core/locate.ts';
 import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
 
 /** 은행 누리집 원천(ADR-095). 빠른조회 화면 걷기와 표 읽기는 금고 고정 스크립트(bank.quickStatement)가 한다. */
@@ -36,9 +37,36 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   secret_window_open: 'source.bank_busy',
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
+  cancelled: 'source.cancelled',
 };
 
-type Read = { ok?: boolean; reason?: string; rows?: QuickRow[] };
+type QuickHint = { id: string } | { name: string };
+interface QuickMiss {
+  slot: string;
+  role: string;
+  describe: string;
+  namePattern: string;
+  listing: Array<{ n: number; name: string; id: string | null }>;
+}
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[] };
+
+/** 화면이 바뀌어 고정 선택자로 못 찾을 때 위치 찾기 모델을 부르는 횟수: 칸·단추마다, 그리고 한 번 받기 전체 */
+export const BANK_WEB_LOCATE_PER_SLOT = 2;
+export const BANK_WEB_LOCATE_MAX = 10;
+
+/** 모델 후보를 금고가 받는 힌트로. 목록에 있는 id나 접근성 이름만 받는다 */
+export function hintFromCandidates(miss: QuickMiss, cands: LocateCandidate[]): QuickHint | null {
+  for (const c of cands) {
+    if (c.kind === 'css') {
+      const id = /^#([A-Za-z][A-Za-z0-9_-]{0,63})$/.exec(c.value)?.[1];
+      if (id && miss.listing.some((x) => x.id === id)) return { id };
+    } else {
+      const name = c.kind === 'role' ? c.name : c.value;
+      if (name && miss.listing.filter((x) => x.name === name).length === 1) return { name };
+    }
+  }
+  return null;
+}
 
 interface QuickRow {
   at: string;
@@ -58,6 +86,8 @@ export interface BankWebPorts {
   busy(): boolean;
   /** 받는 동안 실행 탭을 잡아 둔다. 그동안 홈택스 실행은 시작하지 않는다. 돌려준 함수로 놓는다 */
   hold(): () => void;
+  /** 이 실행의 위치 찾기 모델(결정 모델 먼저, 그다음 생성 모델). 없으면 화면이 바뀐 것으로 끝낸다 */
+  locate?(runId: string): LocateModel | null;
   now?(): number;
 }
 
@@ -108,15 +138,55 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         const { targetId } = await i.open();
         opts.onProgress?.({ state: 'running' });
         let timer: NodeJS.Timeout | undefined;
+        let over = false;
         const late = new Promise<Read>((r) => {
-          timer = setTimeout(() => r({ ok: false, reason: 'timeout' }), BANK_WEB_READ_MS);
+          timer = setTimeout(() => {
+            over = true;
+            r({ ok: false, reason: 'timeout' });
+          }, BANK_WEB_READ_MS);
         });
-        res = await Promise.race<Read>([
+        let onAbort: (() => void) | undefined;
+        const aborted = new Promise<Read>((r) => {
+          onAbort = () => {
+            over = true;
+            r({ ok: false, reason: 'cancelled' });
+          };
+          opts.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+        const hints: Record<string, QuickHint> = {};
+        const rejected = new Map<string, string[]>();
+        let model: LocateModel | null | undefined;
+        const locateModel = () => (model === undefined ? (model = i.locate?.(runId) ?? null) : model);
+        const read = () =>
           i.vault.rpc<Read>('bank.quickStatement', {
-            runId, targetId, bank: code, account: account.number, owner, scope: bankAccountScope(code, account.number), from: range.from, to: range.to, unattended: opts.unattended === true,
-          }).catch((): Read => ({ ok: false, reason: 'vault_error' })),
-          late,
-        ]).finally(() => clearTimeout(timer));
+            runId, targetId, bank: code, account: account.number, owner, scope: bankAccountScope(code, account.number), from: range.from, to: range.to, unattended: opts.unattended === true, hints,
+          }).catch((): Read => ({ ok: false, reason: 'vault_error' }));
+        const readWithLocate = async (): Promise<Read> => {
+          let r = await read();
+          let calls = 0;
+          while (!over && r.reason === 'site_changed' && r.misses?.length && locateModel()) {
+            let found = 0;
+            for (const m of r.misses) {
+              if (over) break;
+              const was = rejected.get(m.slot) ?? [];
+              if (was.length >= BANK_WEB_LOCATE_PER_SLOT || calls >= BANK_WEB_LOCATE_MAX) continue;
+              calls++;
+              const cands = await locateModel()!.propose({ stepId: `bank.quick.${m.slot}`, key: m.slot, purpose: m.role === 'button' ? 'click' : 'fill', role: m.role, namePattern: m.namePattern, describe: m.describe, listing: m.listing, rejected: was }).catch(() => null);
+              const hint = cands ? hintFromCandidates(m, cands) : null;
+              rejected.set(m.slot, [...was, hint ? ('id' in hint ? `#${hint.id}` : hint.name) : 'not_found']);
+              if (!hint) continue;
+              hints[m.slot] = hint;
+              found++;
+            }
+            if (!found || over) break;
+            r = await read();
+          }
+          return r;
+        };
+        res = await Promise.race<Read>([readWithLocate(), late, aborted]).finally(() => {
+          clearTimeout(timer);
+          if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+        });
       } catch {
         res = { ok: false, reason: 'busy' };
       } finally {
@@ -139,10 +209,10 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
 /** main 전용 호출(ADR-095 결과). bankWeb.runReady는 main이 bankWeb {phase: 'run_needed'} 알림에 금고 실행을 열어 답하는 것이다 */
 export const BANK_WEB_COMMANDS = ['bankWeb.methods', 'bankWeb.connect', 'bankWeb.register', 'bankWeb.runReady'] as const;
 
-/** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. 빠른조회 등록(아이디 로그인)은 아직 없다 */
+/** 은행별로 되는 연결 방법. 빠른조회가 되는 은행만 연결할 수 있다. login은 빠른조회 등록에 쓰는 은행 로그인 방법이다(우리 기업: 아이디·비밀번호 idpw) */
 export function bankWebMethods(bank: unknown): { quick: boolean; login: string[] } {
   const code = typeof bank === 'string' ? bankWebCode(bank) : null;
-  return code && BANK_WEB_BANKS[code]?.quick ? { quick: true, login: [] } : { quick: false, login: [] };
+  return code && BANK_WEB_BANKS[code]?.quick ? { quick: true, login: ['idpw'] } : { quick: false, login: [] };
 }
 
 interface BankHandle {
@@ -168,4 +238,67 @@ export async function bankWebConnect(bank: BankHandle, profileId: string, p: { b
   await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_connected', provider: BANK_WEB_PROVIDER });
   await bank.handle('bank.refresh', { profileId, accountId });
   return { ok: true, accountId };
+}
+
+/** 빠른조회 등록을 금고가 끝내는 상한. 로그인 비밀번호와 계좌 비밀번호를 앱 입력 창으로 한 번씩(각 5분까지) 묻는다 */
+export const BANK_WEB_REGISTER_MS = 15 * 60_000;
+
+/**
+ * 등록에서 금고가 거절한 까닭 → 코드. login_wrong, account_pw_wrong, not_master_id는 화면 로그인 창 안에서 다시 묻는 갈래다(화면 PR #410의 SHEET_FAIL).
+ * 나머지는 받기와 같다(VAULT_CODES).
+ */
+const REGISTER_CODES: Readonly<Record<string, string>> = {
+  login_pw_wrong: 'login_wrong',
+  login_failed: 'source.login_failed',
+  pw_wrong: 'account_pw_wrong',
+  not_master_id: 'not_master_id',
+  login_pw_locked: 'source.pw_locked',
+  bank_extra_step: 'source.bank_extra_step',
+};
+
+export interface BankWebRegisterPorts extends Pick<BankWebPorts, 'open' | 'vault' | 'busy' | 'hold'> {
+  /** 사람이 연 실행(local)을 빌린다. 다른 실행이 돌고 있으면 null */
+  lease(): Promise<{ runId: string; release(): void } | null>;
+  log?(name: string, data: Record<string, string | number | boolean>): void;
+}
+
+/**
+ * 빠른조회 등록(ADR-095 결정 3). 은행이 "스피드계좌에 등록되지 않은 계좌"라고 하면 화면이 사장님 은행 아이디를 받아 부른다.
+ * 로그인과 등록 화면은 금고 고정 스크립트(bank.quickRegister)가 걷는다. 아이디는 비밀이 아니라 칸에 넣을 값으로만 넘기고 남기지 않는다.
+ * 등록 뒤 받기는 화면이 bankWeb.connect로 다시 시작한다.
+ */
+export async function bankWebRegister(i: BankWebRegisterPorts, p: { bank?: unknown; account?: unknown; method?: unknown; loginId?: unknown }): Promise<{ ok: true; already: boolean } | { ok: false; code: string }> {
+  if (p.method !== undefined && p.method !== 'idpw') return { ok: false, code: 'bad_method' };
+  const code = typeof p.bank === 'string' ? bankWebCode(p.bank) : null;
+  if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
+  const number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
+  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
+  const loginId = typeof p.loginId === 'string' ? p.loginId.trim() : '';
+  if (!/^[A-Za-z0-9]{4,10}$/.test(loginId)) return { ok: false, code: 'login_wrong' };
+  if (i.busy()) return { ok: false, code: 'source.bank_busy' };
+  const lease = await i.lease();
+  if (!lease) return { ok: false, code: 'source.bank_busy' };
+  const release = i.hold();
+  let res: { ok?: boolean; already?: boolean; signedOut?: boolean; reason?: string };
+  try {
+    const { targetId } = await i.open();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<{ ok: false; reason: string }>((done) => {
+      timer = setTimeout(() => done({ ok: false, reason: 'timeout' }), BANK_WEB_REGISTER_MS);
+    });
+    res = await Promise.race([
+      i.vault.rpc<{ ok?: boolean; already?: boolean; signedOut?: boolean; reason?: string }>('bank.quickRegister', {
+        runId: lease.runId, targetId, bank: code, account: number, loginId, scope: bankAccountScope(code, number),
+      }).catch(() => ({ ok: false, reason: 'vault_error' })),
+      late,
+    ]).finally(() => clearTimeout(timer));
+  } catch {
+    res = { ok: false, reason: 'busy' };
+  } finally {
+    release();
+    lease.release();
+  }
+  if (res.signedOut === false) i.log?.('engine.bank_register_sign_out_failed', { ok: res.ok === true });
+  if (!res.ok) return { ok: false, code: REGISTER_CODES[String(res.reason)] ?? VAULT_CODES[String(res.reason)] ?? 'source.site_changed' };
+  return { ok: true, already: res.already === true };
 }

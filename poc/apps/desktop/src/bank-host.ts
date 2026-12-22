@@ -5,8 +5,8 @@ import { BANK_CONSENT_VERSION, type BANK_SHELL_METHODS } from './bank-ipc.ts';
 import { bigWon } from '@sax/remote';
 import type { BoardItem } from './board.ts';
 import type { ParamsOf } from './ipc.ts';
-import type { InvoiceBook } from './agent-chat.ts';
-import type { OutsideSale, VatDue } from '@sax/engine';
+import type { DepositMatch, DepositPaid, InvoiceBook } from './agent-chat.ts';
+import type { OutsideSale, ReceivableView, TxnView, VatDue } from '@sax/engine';
 
 export type EngineRpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 export type PickKind = 'statement' | 'invoices';
@@ -171,6 +171,34 @@ export class BankHost {
     return open.map((v) => unpaidRow(v));
   }
 
+  /**
+   * 대화의 입금 맞추기 카드: 그 거래처 받을 돈 한 건(입금이 들어온 것, 맞을 법한 입금이 있는 것, 가장 오래된 것 순)과 맞춰 볼 입금 세 줄.
+   * 줄은 들어온 입금, 맞을 법한 입금, 최근 입금 순이다. 계좌 연결 전이면 null, 받을 돈이 없으면 그 거래처에서 마지막으로 받은 날, 받은 적도 없으면 none
+   */
+  async depositMatch(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null> {
+    const o = await this.call<{ accounts: unknown[]; unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[] }>('db.query.bank.overview');
+    if (!o.accounts.length) return null;
+    const theirs = (v: ReceivableView) => v.counterpartyId === counterpartyId || (v.counterpartyId === null && v.cpName === name);
+    const open = o.unpaid.filter(theirs);
+    if (!open.length) {
+      const last = o.received.filter(theirs).reduce<string | null>((d, v) => (v.lastReceivedOn && (!d || v.lastReceivedOn > d) ? v.lastReceivedOn : d), null);
+      return last ? { receivedOn: last } : 'none';
+    }
+    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
+    const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
+    const { attachable } = await this.call<{ attachable: TxnView[] }>('db.query.bank.receivable', { id: r.id });
+    const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : t.candidates.length ? 1 : 0);
+    const deposits = [...attachable].sort((a, b) => rank(b) - rank(a)).slice(0, DEPOSIT_ROWS).map((t) => {
+      const c = t.candidates[0];
+      return {
+        txnId: t.id, day: t.day, payer: t.payer, account: t.bank ? `${t.bank} ${t.accountLast4}` : null, amount: t.unallocated,
+        accept: c ? { ids: c.receivableIds, closeFee: c.fit === 'fee' } : null,
+        full: c ? c.fit !== 'partial' : t.unallocated >= r.remaining,
+      };
+    });
+    return { receivableId: r.id, writtenOn: r.writtenOn, total: r.total, remaining: r.remaining, deposits };
+  }
+
   async payables(): Promise<Array<UnpaidRow & { dueOn: string | null }> | null> {
     const o = await this.call<{ accounts: unknown[]; payables: { unpaid: Array<UnpaidView & { dueOn: string | null; promisedOn: string | null }> } }>('db.query.bank.overview');
     if (!o.accounts.length) return null;
@@ -232,6 +260,8 @@ export class BankHost {
     return bankBoardItems(await this.call<BankSummaryLike>('db.query.bank.summary'));
   }
 }
+
+const DEPOSIT_ROWS = 3;
 
 interface UnpaidView {
   counterpartyId: string | null;

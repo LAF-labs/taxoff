@@ -492,8 +492,10 @@ describe('사업자 진위확인(H-05, 자기 키, 모의 서버)', () => {
     assert.ok(ok.counterparty.verifiedAt);
     const bad = (await svc.handle('counterparty.verify', { id: cp.id, startDate: '2021-01-01' })) as { result: { valid: boolean; message: string } };
     assert.equal(bad.result.valid, false);
+    const status = (await svc.handle('counterparty.status', { ids: [cp.id] })) as { counterparties: Array<{ verifiedStatus: string }>; code: string | null };
+    assert.deepEqual([status.counterparties.map((c) => c.verifiedStatus), status.code], [['status:01'], null]);
     await svc.handle('bizverify.setKey', { key: 'wrong' });
-    await assert.rejects(svc.handle('counterparty.status', { id: cp.id }), /unauthorized/);
+    assert.deepEqual(await svc.handle('counterparty.status', { ids: [cp.id] }), { counterparties: [], code: 'unauthorized' });
     db.close();
     await fs.rm(root, { recursive: true, force: true });
   });

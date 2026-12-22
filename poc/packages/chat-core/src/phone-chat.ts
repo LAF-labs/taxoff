@@ -1,10 +1,10 @@
-import { CHAT_MAP_IDLE_MS, Redactor, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, Redactor, chatDayOf, TOKEN_RE, detokenize, type RedactedText } from '@sax/redaction';
 import { capture, rebind, type ChatMessage, type MaskedText } from './chat-log.ts';
 import { cleanItem, fillWithJosa, finalOf, fixJosa, koDate, kstDate, validAmount, won } from './fill.ts';
 import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledger.ts';
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
-import { choicesNote } from './names.ts';
+import { choiceLabel, choicesNote } from './names.ts';
 import { chatInput, issueIntent, parseKrw, pickCounterparty, registerChatRecords, type ChatRecord, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
@@ -31,7 +31,7 @@ import { estimateTokens } from './tokens.ts';
 import { draftDate } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
-import { amendCardNew, amendSaidDelta, bizNoText, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
+import { amendCardNew, amendSaidDelta, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { splitVat } from './fill.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -419,10 +419,11 @@ export class PhoneChat {
 
   private open(now: number): Session {
     let s = this.session;
-    if (s && now - s.lastAt > CHAT_MAP_IDLE_MS) {
+    if (s && chatDayOf(s.lastAt) !== chatDayOf(now)) {
       s.red.map.clear();
       s = null;
     }
+    if (s && now - s.lastAt > CHAT_SCOPE_IDLE_MS) this.renew(s);
     if (!s) {
       const id = `chat_${this.ports.randomHex()}`;
       s = { id, red: new Redactor({ chatSessionId: id }), scope: id, token: null, lastAt: now, facts: new Map() };
@@ -1058,7 +1059,7 @@ export class PhoneChat {
   }
 
   private chips(st: State, copy: PhoneCopy | null, ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
-    if (ask === 'counterparty' && choices) return (copy?.counterparties ?? []).filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
+    if (ask === 'counterparty' && choices) return (copy?.counterparties ?? []).filter((c) => choices.includes(c.id)).map(choiceLabel).map((label) => ({ label, text: label }));
     if (ask === 'counterparty') return (copy?.counterparties ?? []).slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {

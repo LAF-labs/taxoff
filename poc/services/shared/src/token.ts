@@ -5,7 +5,7 @@ import type { NonceStore } from './internal-call.ts';
 
 /**
  * 범위. Phase 1 폰은 relay·push에 더해 chat(ADR-047: PC가 꺼져 있을 때 폰이 게이트웨이로 대화 모델을 직접 부른다)만 받는다.
- * chat은 gateway와 다른 범위다: 게이트웨이는 chat 토큰에 대화 범위 실행 토큰·폰 대화 툴셋·사용량만 열고, 판정·진위확인·CODEF·실행 범위는 열지 않는다.
+ * chat은 gateway와 다른 범위다: 게이트웨이는 chat 토큰에 대화 범위 실행 토큰·폰 대화 툴셋·사용량만 열고, 판정·진위확인·실행 범위는 열지 않는다.
  */
 export type Scope = 'gateway' | 'relay' | 'wake' | 'push' | 'slots' | 'devlist' | 'acct_op' | 'chat' | 'devices' | 'share';
 /** share(ADR-048 결정 5): 계정 공유 기록 줄 올리기·받기, 맡긴 일 상태. 데스크톱과 폰이 다 받는다(쓸 수 있는 종류는 계정 서비스가 역할로 가른다). */

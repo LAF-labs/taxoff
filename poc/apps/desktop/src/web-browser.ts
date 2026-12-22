@@ -3,9 +3,9 @@ import { session, WebContentsView, type BaseWindow, type Rectangle, type Session
 import type { EventLog } from '@sax/platform';
 import { assertWebPrefs, confineNavigation, hardenSession, NAV_EXEMPT_SESSIONS } from './harden.ts';
 import { chromeLikeUserAgent } from './embedded-browser.ts';
+import { SEARCH_URL } from './web-sites.ts';
 
 export const WEB_PARTITION = 'sax-web';
-export const SEARCH_URL = 'https://search.naver.com/search.naver?query=';
 const PAGE_SCHEME = /^(https?|about|blob|data):/i;
 const POPUP_GESTURE_MS = 1_000;
 

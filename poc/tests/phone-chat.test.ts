@@ -20,7 +20,7 @@ import {
   type PhoneRespondResult,
   type PhoneTurnResult,
 } from '@sax/chat-core';
-import { CHAT_MAP_IDLE_MS, Redactor, wasMinted } from '@sax/redaction';
+import { CHAT_SCOPE_IDLE_MS, Redactor, nextChatDayAt, wasMinted } from '@sax/redaction';
 
 const T0 = Date.UTC(2026, 10, 16, 3, 0);
 const ULID = (n: number) => `01KA${String(n).padStart(22, '0')}`;
@@ -178,14 +178,20 @@ describe('폰 대화: 컨텍스트와 가림', () => {
     assert.ok(!t.saved()!.includes('"pc"') && !t.saved()!.includes('synced'), '다시 저장할 때 옛 칸을 버린다');
   });
 
-  it('세션이 바뀌어도(15분 쉼) 기록은 값으로 이어지고 새 세션 토큰으로 다시 가려 나간다', async () => {
+  it('15분 쉬면 예산 범위만 새로 받고 세션은 잇고, 한국 날짜가 바뀌면 기록을 값으로 이어 새 세션 토큰으로 다시 가린다', async () => {
     const t = rig({ script: (_r, n) => say(n, 'did', '[NAME_1] 건을 확인했어요.') });
+    const history = (i: number) => /invoice_history\(\[NAME_1\]\) = \{"ref":"(r\d+)"/.exec(t.reqs[i]!.text)?.[1];
     reply(await t.chat.send('한빛전자 건 확인'));
-    t.tick(CHAT_MAP_IDLE_MS + 1);
-    const b = reply(await t.chat.send('서울상사는?'));
+    t.tick(CHAT_SCOPE_IDLE_MS + 1);
+    reply(await t.chat.send('한빛전자 또'));
     assert.equal(t.sessions.length, 2);
-    assert.notEqual(t.sessions[0], t.sessions[1]);
-    assert.match(t.reqs[1]!.text, /\[앞 대화\]\n사용자: \[NAME_\d+\] 건 확인\n앱: \[NAME_\d+\] 건을 확인했어요\./);
+    assert.equal(history(1), history(0), '같은 세션은 앞서 본 장부 결과를 다시 쓴다');
+    t.tick(nextChatDayAt(t.now()) - t.now());
+    const b = reply(await t.chat.send('서울상사는?'));
+    assert.equal(t.sessions.length, 3);
+    assert.equal(new Set(t.sessions).size, 3);
+    assert.notEqual(history(2), history(0));
+    assert.match(t.reqs[2]!.text, /\[앞 대화\]\n사용자: \[NAME_\d+\] 건 확인\n앱: \[NAME_\d+\] 건을 확인했어요\./);
     assertNoRaw(t.reqs);
     assert.equal(b.text, '한빛전자 건을 확인했어요.');
   });

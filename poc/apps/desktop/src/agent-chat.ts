@@ -1,13 +1,22 @@
-import { AMOUNT_MAX, bizNoText, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type RemarkField, type VatField } from '@sax/chat-core';
-import { calcAnywhere, calcParts, certDocOf, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRun, type CertCode, type ChatBoard, type InboxKind, type SettingKey, type SettingValue } from '@sax/chat-core';
+import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type VatField } from '@sax/chat-core';
+import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
-import { g24DocOf, type G24Doc } from './shell-model.ts';
-import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
+import type { AgainDraft } from './board.ts';
+import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
+export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
+/** 대화에 붙일 [이동] 단추. site가 있으면 [브라우저]에 그곳을 연다 */
+export type ScreenGo = { screen: OpenScreen; site?: OpenSite; query?: string };
+/** 설정을 바꾼 결과: no_phone은 연결한 폰이 없다, refresh_manual은 새로 떼기를 켰으나 앱이 저절로 로그인할 수 없다 */
+export type SettingResult = 'no_phone' | 'refresh_manual';
+/** 홈택스 자료 받기: started는 시작했다, simple은 시작했고 간편인증 승인이 필요하다, running은 이미 받고 있다, setup은 처음 설정이 덜 됐다, screen은 인증서 비밀번호나 인증서가 없어 리포트 화면에서 받아야 한다 */
+export type ReportSyncStart = 'started' | 'simple' | 'running' | 'busy' | 'setup' | 'screen';
 
 type ToolNeed = NonNullable<ToolOutput['needs']>[number];
 export type AgentAsk = NonNullable<AgentReply['ask']>;
@@ -20,15 +29,23 @@ export interface BoardFacts {
   running: BoardRun[];
   runningMore: boolean;
   background: BackgroundJob[];
-  inbox: Record<InboxKind, number> | null;
+  redo: BoardRedo[];
+  inbox: InboxFacts | null;
   links: BoardLinks;
   done: BoardDone[];
   doneMore: boolean;
+  tabs: BoardTabs;
+}
+/** count는 알림함 종류별 줄 수, again은 지난달처럼 발급할 거래처, docs는 발급 30일 지난 증명서, more는 again·docs에 다 싣지 못한 줄이 있다는 뜻 */
+export interface InboxFacts {
+  count: Record<InboxKind, number>;
+  again: string[];
+  docs: CertCode[];
+  more: boolean;
 }
 
 export type AgentPhase = 'thinking' | 'reading' | 'drafting';
 
-export const CHAT_MAP_IDLE_MS = 15 * 60 * 1000;
 const TOKEN_RE = /\[[A-Z]+_\d+\]/;
 const SLOT_RE = new RegExp(`\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}`, 'g');
 const FRAME_MAX = 12;
@@ -145,6 +162,9 @@ export interface AgentCounterparty {
   item: string | null;
   bizNo?: string;
   remark?: string | null;
+  email?: string | null;
+  state?: BizState | null;
+  checkedOn?: string | null;
 }
 
 export interface AgentChatPorts {
@@ -161,11 +181,32 @@ export interface AgentChatPorts {
   vat(): Promise<VatDue>;
   counterparties(): AgentCounterparty[];
   setRemarks?(ids: string[], remark: string | null): Promise<void>;
-  /** 문서함 서류(세금계산서 빼고)의 이름과 발급일 */
-  documents?(): Promise<Array<{ name: string; code: CertCode | null; issuedOn: string | null }>>;
-  setting?(key: SettingKey, value: SettingValue): Promise<void>;
+  checkBiz?(ids: string[]): Promise<void>;
+  /** 문서함 서류(세금계산서 빼고)의 ID, 이름, 발급일과 앱이 인쇄할 수 있는 파일인지 */
+  documents?(): Promise<Array<{ id: string; name: string; code: CertCode | null; issuedOn: string | null; printable: boolean }>>;
+  /** 그달(YYYY-MM) 리포트 PDF를 만들어 다운로드에 두고 그 파일 이름과 쪽수를 준다. 못 만들면 null */
+  reportPdf?(month: string): Promise<{ name: string; pages: number | null } | null>;
+  /** 장부에 없는 사업자번호의 국세청 상태와 폐업일(YYYY-MM-DD). 조회하지 못했으면 null */
+  bizStatus?(bizNo: string): Promise<{ state: Exclude<BizState, 'mismatch'>; closedOn: string | null } | null>;
+  myBusiness?(): { name: string; email: string | null } | null;
+  /** doc은 doc_refresh의 증명서 코드다 */
+  setting?(key: SettingKey, value: SettingValue, doc?: CertCode): Promise<SettingResult | void>;
+  reportSync?(): Promise<ReportSyncStart>;
+  /** 이 턴의 답을 보인 뒤 이 PC를 잠근다 */
+  lockAfterTurn?(): void;
+  /** 그 거래처에 지난달 발급한 세금계산서 값(알림함 발급 제안과 같다). 없으면 none, 이번 달에 이미 발급했으면 this_month */
+  again?(counterpartyId: string): Promise<AgainDraft | 'none' | 'this_month'>;
+  /** 카드의 [다시 준비]와 같다: 멈춘 일을 같은 값으로 새 카드로 띄운다 */
+  retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
+  /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
+  depositMatch?(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null>;
+  /** 인증 고르기 카드에 실을 것. 처음 설정을 마치지 않았으면 null */
+  authChoices?(): Promise<AuthChoices | null>;
+  /** 이 PC에 PIN이 있어 바꿀 수 있는지 */
+  canChangePin?(): boolean;
+  bank?(bank: WebBank | null): Promise<BankStart>;
   today(): string;
   onProgress(phase: AgentPhase): void;
   route?(p: ChatStartParams): Promise<RouteStep>;
@@ -178,7 +219,7 @@ export interface AgentChatPorts {
   now?: () => number;
 }
 
-type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact' | 'remarks' | 'inbox' | 'documents' | 'promised';
+type ResultKind = 'sales' | 'purchases' | 'history' | 'receivables' | 'payables' | 'cash_flow' | 'vat' | 'contact' | 'info' | 'inbox' | 'documents' | 'promised' | 'card';
 interface TableRow {
   date: string;
   counterparty: string;
@@ -191,7 +232,42 @@ interface TableRow {
 }
 /** sources: 합계를 이룬 갈래(매출·매입 답). 있으면 행 대신 이것을 보이고, month로 그달 리포트를 연다. asOf는 마지막으로 홈택스 자료를 받은 시각 */
 type TableSource = { name: string; amount: number | null };
-type AgentShow = { type: 'card'; runId: string } | { type: 'g24'; doc: G24Doc } | { type: 'screen'; screen: OpenScreen } | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
+/**
+ * 입금 맞추기 카드의 값. accept는 앱이 맞을 법하다고 본 입금이 함께 갚는 받을 돈(bank.accept로 붙인다), null이면 bank.attach로 이 건에만 붙인다.
+ * full은 그 입금을 붙이면 이 건을 다 받는지다
+ */
+export interface DepositMatch {
+  receivableId: string;
+  writtenOn: string;
+  total: number;
+  remaining: number;
+  deposits: Array<{ txnId: string; day: string; payer: string | null; account: string | null; amount: number; accept: { ids: string[]; closeFee: boolean } | null; full: boolean }>;
+}
+/** 인증 고르기 카드: 이 PC의 쓸 수 있는 인증서와 지금 고른 것(간편인증이면 simple) */
+export interface AuthCert {
+  id: string;
+  owner: string;
+  kind: 'corp' | 'personal' | null;
+  expiresOn: string;
+}
+export interface AuthChoices {
+  auth: 'cert' | 'simple' | null;
+  pick: string | null;
+  certs: AuthCert[];
+}
+export type DepositPaid = { receivedOn: string };
+/** 대화 안 카드(ADR-097 결정 11). cp_add의 state는 국세청 조회 값, 조회하지 못했으면 null */
+type ChatCardShow =
+  | { type: 'doc'; id: string; name: string; issuedOn: string | null; print: boolean; confirm: boolean }
+  | { type: 'report'; name: string; month: string; pages: number | null }
+  | { type: 'cp_add'; name: string; bizNo: string; state: Exclude<BizState, 'unregistered' | 'mismatch'> | null; closedOn: string | null }
+  | { type: 'email'; target: 'cp' | 'me'; id: string | null; name: string; now: string | null; next: string | null }
+  | ({ type: 'deposit'; name: string } & DepositMatch)
+  | ({ type: 'auth' } & AuthChoices)
+  | ({ type: 'cert_pw' } & Pick<AuthCert, 'owner' | 'kind'>)
+  | { type: 'pin' }
+  | { type: 'feedback'; note: string };
+type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; cause?: string }
@@ -208,7 +284,7 @@ interface Result {
   rowsUnknown?: true;
   compareTo?: number | null;
   contact?: Record<ContactField, string>;
-  remark?: Record<RemarkField, string>;
+  info?: Partial<Record<InfoField, string>>;
   inbox?: Record<InboxKind, number>;
 }
 const addLine = (a: BookLine, b: BookLine, optional = false): BookLine => ({
@@ -228,7 +304,7 @@ function joinMonths(ms: InvoiceMonth[]): InvoiceMonth {
     asOf: m.asOf ?? a.asOf ?? null,
   }));
 }
-const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'remarks', 'documents', 'promised']);
+const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'info', 'documents', 'promised', 'card']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
 
 interface Session {
@@ -239,8 +315,15 @@ interface Session {
   runOfRef: Map<string, string>;
   said?: string;
   g24: G24Doc[];
-  screens: OpenScreen[];
+  screens: ScreenGo[];
+  chatCards: ChatCardShow[];
+  banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
 }
+
+const docNamed = (doc: string | null) => {
+  const want = doc === null ? null : certDocOf(doc);
+  return (d: { name: string; code: CertCode | null }) => doc === null || (want ? d.code === want.code : d.name.includes(doc));
+};
 
 const FUTURE_DATE_SAID = /(?:다음\s?달|담달|내달|다음\s?주|내년|다음\s?해)\s*(?:\d{1,2}\s*일|말일?|초|중순|말경)|(?:^|[^가-힣])(?:내일|모레)\s*(?:날짜|자|일자)/u;
 
@@ -253,21 +336,32 @@ const TOOL_PHASE: Record<DomainCall['tool'], Exclude<AgentPhase, 'thinking'>> = 
   cash_flow: 'reading',
   vat_summary: 'reading',
   invoice_draft: 'drafting',
+  invoice_again: 'drafting',
+  task_retry: 'drafting',
   draft_edit: 'drafting',
   draft_discard: 'drafting',
   invoice_amend: 'drafting',
   open_screen: 'reading',
+  open_site: 'reading',
+  bank_fetch: 'reading',
   cert_draft: 'drafting',
   official_contact: 'reading',
-  counterparty_remarks: 'reading',
+  counterparty_info: 'reading',
   counterparty_remark_set: 'drafting',
   documents: 'reading',
   setting_set: 'drafting',
   expected_date_set: 'drafting',
   task_stop: 'drafting',
+  report_sync: 'drafting',
+  lock_now: 'drafting',
+  card: 'reading',
 };
 
-const REMARK_NAMES_SHOWN = 3;
+const NAMES_SHOWN = 3;
+const namesOf = (cps: AgentCounterparty[]): string => cps.slice(0, NAMES_SHOWN).map((c) => c.name).join(', ') + (cps.length > NAMES_SHOWN ? ` 외 ${cps.length - NAMES_SHOWN}곳` : '');
+const STATE_STATUS: Record<BizState, ToolOutput['status']> = { active: 'cp_active', paused: 'cp_paused', closed: 'cp_closed', unregistered: 'cp_unregistered', mismatch: 'cp_mismatch' };
+const STOPPED: ReadonlySet<BizState> = new Set(['paused', 'closed', 'unregistered']);
+type CpInfo = { status: ToolOutput['status']; rows: AgentCounterparty[] | null; info?: Partial<Record<InfoField, string>> };
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
 const wholeWon = (n: number) => Number.isSafeInteger(n) && n > 0;
 
@@ -303,6 +397,8 @@ export class AgentChat {
     s.said = text;
     s.g24 = [];
     s.screens = [];
+    s.chatCards = [];
+    s.banks = [];
     const created: string[] = [];
     this.ports.onProgress('thinking');
     const n = ++this.turns;
@@ -346,13 +442,13 @@ export class AgentChat {
     const facts = await this.ports.board?.();
     if (!facts) return undefined;
     let inbox: ChatBoard['inbox'] = null;
-    const kinds = facts.inbox ? INBOX_KINDS.filter((k) => facts.inbox![k] > 0) : [];
+    const kinds = facts.inbox ? INBOX_KINDS.filter((k) => facts.inbox!.count[k] > 0) : [];
     if (facts.inbox && kinds.length) {
       const ref = this.ref('r');
-      s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox });
-      inbox = { ref, kinds };
+      s.results.set(ref, { kind: 'inbox', title: '알림함', rows: [], inbox: facts.inbox.count });
+      inbox = { ref, kinds, again: facts.inbox.again, docs: facts.inbox.docs, more: facts.inbox.more };
     } else if (facts.inbox) inbox = 'empty';
-    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore };
+    return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore, tabs: facts.tabs };
   }
 
   private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
@@ -394,8 +490,8 @@ export class AgentChat {
   private open(profileId: string): Session {
     const t = this.now();
     const s = this.session;
-    if (s && s.profileId === profileId && t - s.lastAt <= CHAT_MAP_IDLE_MS) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [] };
+    if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [] };
     return this.session;
   }
 
@@ -424,6 +520,31 @@ export class AgentChat {
 
   private frame(s: Session): ScreenFrame {
     return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+  }
+
+  private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
+    const today = this.ports.today();
+    const stale = cps.filter((c) => c.checkedOn !== today).map((c) => c.id);
+    if (!stale.length || !this.ports.checkBiz) return this.ports.counterparties();
+    await this.ports.checkBiz(stale);
+    return this.ports.counterparties();
+  }
+
+  private cpInfo(c: AgentCounterparty, about: CpInfoAbout): CpInfo {
+    const rows = [c];
+    if (about === 'email') return c.email ? { status: 'email_shown', rows, info: { email: c.email } } : { status: 'email_none', rows };
+    if (about === 'remark') return c.remark ? { status: 'remark_shown', rows, info: { text: `"${c.remark}"` } } : { status: 'remark_none', rows };
+    return c.state && c.checkedOn ? { status: STATE_STATUS[c.state], rows, info: { checked: koDate(c.checkedOn, this.ports.today()) } } : { status: 'cp_unchecked', rows };
+  }
+
+  private cpsInfo(book: AgentCounterparty[], about: CpInfoAbout): CpInfo {
+    const listed = (status: ToolOutput['status'], cps: AgentCounterparty[], none: ToolOutput['status']): CpInfo => (cps.length ? { status, rows: cps, info: { names: namesOf(cps) } } : { status: none, rows: null });
+    if (about === 'remark') return listed('remarks_listed', book.filter((c) => c.remark), 'remark_none');
+    if (about === 'email') return listed('emails_missing_listed', book.filter((c) => !c.email), 'emails_all_set');
+    const unknown = book.filter((c) => !c.state || c.state === 'mismatch').length;
+    if (unknown === book.length) return { status: 'cps_unchecked', rows: null };
+    const stopped = book.filter((c) => c.state && STOPPED.has(c.state));
+    return { status: stopped.length ? 'cps_closed_listed' : 'cps_closed_none', rows: stopped, info: { names: namesOf(stopped), text: unknown ? ` 아직 확인하지 못한 곳이 ${unknown}곳 있어요.` : '' } };
   }
 
   private remember(s: Session, r: Result): ToolOutput {
@@ -561,17 +682,39 @@ export class AgentChat {
         created.push(r.runId);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
       }
+      case 'invoice_again': {
+        const cp = cpOf(call.counterpartyId);
+        if (!cp) return out('unknown_counterparty');
+        if (!this.ports.again) return out('not_set_up');
+        if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        const open = this.ports.drafts.list().find((d) => d.counterpartyId === cp.id && OPEN_CARD.has(d.status));
+        if (open) return out('card_open', this.cardRef(s, open.runId));
+        const last = await this.ports.again(cp.id);
+        if (last === 'none' || last === 'this_month') return out(last === 'none' ? 'no_last_month' : 'issued_this_month');
+        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item);
+        if ('setup' in r) return out('setup_missing');
+        if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
+        created.push(r.runId);
+        return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
+      }
+      case 'task_retry': {
+        const r = this.ports.retry?.(call.id) ?? 'not_redoable';
+        if (r === 'setup' || r === 'not_redoable') return out(r === 'setup' ? 'setup_missing' : 'not_redoable');
+        created.push(r.runId);
+        return out('task_retried', this.cardRef(s, r.runId));
+      }
       case 'invoice_amend':
         return this.amend(s, call, created);
-      case 'counterparty_remarks': {
+      case 'counterparty_info': {
         const one = cpOf(call.counterpartyId);
         if (one === undefined) return out('unknown_counterparty');
-        const has = one ? [one] : book.filter((c) => c.remark);
-        if (!one && !has.length) return out('remark_none');
+        if (!one && !book.length) return out('empty');
+        const now = call.about === 'status' ? await this.checkedToday(one ? [one] : book) : book;
+        const told = one ? this.cpInfo(now.find((c) => c.id === one.id) ?? one, call.about) : this.cpsInfo(now, call.about);
+        if (!told.rows) return out(told.status);
         const ref = this.ref('r');
-        const names = has.slice(0, REMARK_NAMES_SHOWN).map((c) => c.name).join(', ') + (has.length > REMARK_NAMES_SHOWN ? ` 외 ${has.length - REMARK_NAMES_SHOWN}곳` : '');
-        s.results.set(ref, { kind: 'remarks', title: '', rows: has.map((c) => ({ counterpartyId: c.id, counterparty: c.name, date: '', total: null })), remark: { names, text: one?.remark ? `"${one.remark}"` : '' } });
-        return { ref, status: one ? (one.remark ? 'remark_shown' : 'remark_none') : 'remarks_listed', fields: null, needs: null };
+        s.results.set(ref, { kind: 'info', title: '', rows: told.rows.map((c) => ({ counterpartyId: c.id, counterparty: c.name, date: '', total: null })), info: told.info });
+        return { ref, status: told.status, fields: null, needs: null };
       }
       case 'counterparty_remark_set': {
         if (!this.ports.setRemarks) return out('not_set_up');
@@ -585,18 +728,26 @@ export class AgentChat {
           throw e;
         }
         const ref = this.ref('r');
-        s.results.set(ref, { kind: 'remarks', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
+        s.results.set(ref, { kind: 'info', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
         return { ref, status: call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
       }
-      case 'open_screen': {
-        if (!s.screens.includes(call.screen)) s.screens.push(call.screen);
+      case 'open_screen':
+        this.go(s, { screen: call.screen });
         return out('opened');
+      case 'open_site':
+        this.go(s, call.site === 'search' && !call.query ? { screen: 'browser' } : { screen: 'browser', site: call.site, ...(call.query ? { query: call.query } : {}) });
+        return out('opened');
+      case 'bank_fetch': {
+        if (!this.ports.bank) return out('not_set_up');
+        const start = await this.ports.bank(call.bank);
+        if (start.state === 'unsupported') return out('bank_unsupported');
+        s.banks.push(start);
+        return out(start.state === 'fetching' ? 'bank_fetching' : start.bank ? 'bank_connect' : 'bank_pick');
       }
       case 'documents': {
         if (!this.ports.documents) return out('not_set_up');
-        const want = call.doc === null ? null : certDocOf(call.doc);
         const rows = (await this.ports.documents())
-          .filter((d) => call.doc === null || (want ? d.code === want.code : d.name.includes(call.doc)))
+          .filter(docNamed(call.doc))
           .map((d): IssuedRow => ({ counterpartyId: null, counterparty: d.name, date: d.issuedOn ?? '', total: null }))
           .sort((a, b) => b.date.localeCompare(a.date));
         return this.remember(s, { kind: 'documents', title: `문서함 ${rows.length}건`, rows });
@@ -605,8 +756,93 @@ export class AgentChat {
         return out(this.ports.stopTasks ? await this.ports.stopTasks(call.ids) : 'task_ended');
       case 'setting_set': {
         if (!this.ports.setting) return out('not_set_up');
-        await this.ports.setting(call.setting, call.value);
-        return out('setting_saved');
+        const r = await (call.doc ? this.ports.setting(call.setting, call.value, call.doc) : this.ports.setting(call.setting, call.value));
+        if (r === 'no_phone') this.go(s, { screen: 'devices' });
+        return out(r ?? 'setting_saved');
+      }
+      case 'report_sync': {
+        if (!this.ports.reportSync) return out('not_set_up');
+        if (this.ports.drafts.setupMissing()) return out('setup_missing');
+        const r = await this.ports.reportSync();
+        if (r === 'setup') return out('setup_missing');
+        if (r === 'running' || r === 'busy') return out(r === 'running' ? 'sync_running' : 'sync_busy');
+        this.go(s, { screen: 'report' });
+        return out(r === 'started' ? 'sync_started' : r === 'simple' ? 'sync_simple' : 'sync_needs_screen');
+      }
+      case 'lock_now':
+        if (!this.ports.lockAfterTurn) return out('not_set_up');
+        this.ports.lockAfterTurn();
+        return out('locking');
+      case 'card': {
+        const row = (name: string, date = '') => this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: name, date, total: null }] });
+        if (call.kind === 'counterparty_add') {
+          const digits = (b: string | undefined) => (b ?? '').replace(/\D/g, '');
+          const have = call.counterpartyId ? cpOf(call.counterpartyId) : book.find((c) => call.bizNo !== null && digits(c.bizNo) === call.bizNo);
+          if (have) return { ...row(have.name), status: 'cp_exists' };
+          if (!call.bizNo) return out('cp_biz_no_needed');
+          if (!call.name) return out('cp_name_needed');
+          if (!this.ports.bizStatus) return out('not_set_up');
+          const st = await this.ports.bizStatus(call.bizNo);
+          if (st?.state === 'unregistered') return out('cp_add_unregistered');
+          s.chatCards.push({ type: 'cp_add', name: call.name, bizNo: call.bizNo, state: st?.state ?? null, closedOn: st?.closedOn ?? null });
+          return { ...row(call.name), status: 'cp_add_card' };
+        }
+        if (call.kind === 'email' || call.kind === 'my_email') {
+          const who = call.kind === 'email' ? cpOf(call.counterpartyId) : this.ports.myBusiness?.();
+          if (!who) return out(call.kind === 'email' ? 'unknown_counterparty' : 'not_set_up');
+          const now = who.email ?? null;
+          const res = row(who.name);
+          if (call.email !== null && call.email.toLowerCase() === now?.toLowerCase()) return { ...res, status: 'email_same' };
+          s.chatCards.push({ type: 'email', target: call.kind === 'email' ? 'cp' : 'me', id: call.kind === 'email' ? call.counterpartyId : null, name: who.name, now, next: call.email });
+          return { ...res, status: 'email_card' };
+        }
+        if (call.kind === 'deposit_match') {
+          const cp = cpOf(call.counterpartyId);
+          if (!cp) return out('unknown_counterparty');
+          const m = this.ports.depositMatch ? await this.ports.depositMatch(cp.id, cp.name) : null;
+          if (!m) return out('not_set_up');
+          if (m === 'none') return { ...row(cp.name), status: 'deposit_none' };
+          if ('receivedOn' in m) return { ...row(cp.name, m.receivedOn), status: 'deposit_paid' };
+          s.chatCards.push({ type: 'deposit', name: cp.name, ...m });
+          return { ...row(cp.name), status: 'deposit_card' };
+        }
+        if (call.kind === 'auth' || call.kind === 'cert_password') {
+          const a = this.ports.authChoices ? await this.ports.authChoices() : null;
+          if (!a) return out('not_set_up');
+          if (call.kind === 'auth') {
+            s.chatCards.push({ type: 'auth', ...a });
+            return out('auth_card');
+          }
+          if (a.auth === 'simple') return out('cert_pw_simple');
+          const cert = a.certs.find((c) => c.id === a.pick);
+          if (!cert) return out('no_cert');
+          s.chatCards.push({ type: 'cert_pw', owner: cert.owner, kind: cert.kind });
+          return out('cert_pw_card');
+        }
+        if (call.kind === 'pin_change') {
+          if (!this.ports.canChangePin?.()) return out('not_set_up');
+          s.chatCards.push({ type: 'pin' });
+          return out('pin_card');
+        }
+        if (call.kind === 'feedback') {
+          s.chatCards.push({ type: 'feedback', note: call.note ?? '' });
+          return out('feedback_card');
+        }
+        if (call.kind === 'report_pdf') {
+          if (!this.ports.reportPdf) return out('not_set_up');
+          const month = monthOf(this.ports.today(), call.monthOffset);
+          const pdf = await this.ports.reportPdf(month);
+          if (!pdf) return out('report_failed');
+          s.chatCards.push({ type: 'report', month, ...pdf });
+          return { ...row(`${Number(month.slice(5))}월 리포트`), status: 'report_card' };
+        }
+        if (call.kind === 'document_delete' && call.doc?.includes('계산서')) return out('invoice_not_deletable');
+        if (!this.ports.documents) return out('not_set_up');
+        const doc = (await this.ports.documents()).filter(docNamed(call.doc)).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? ''))[0];
+        if (!doc) return out('no_document');
+        const confirm = call.kind === 'document_delete';
+        s.chatCards.push({ type: 'doc', id: doc.id, name: doc.name, issuedOn: doc.issuedOn, print: doc.printable, confirm });
+        return { ...this.remember(s, { kind: 'card', title: '', rows: [{ counterpartyId: null, counterparty: doc.name, date: doc.issuedOn ?? '', total: null }] }), status: confirm ? 'doc_delete_card' : 'doc_card' };
       }
       case 'expected_date_set': {
         const cp = cpOf(call.counterpartyId);
@@ -688,6 +924,10 @@ export class AgentChat {
         }
       }
     }
+  }
+
+  private go(s: Session, g: ScreenGo): void {
+    if (!s.screens.some((x) => x.screen === g.screen && x.site === g.site && x.query === g.query)) s.screens.push(g);
   }
 
   private async amend(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, created: string[]): Promise<ToolOutput> {
@@ -778,7 +1018,7 @@ export class AgentChat {
     if (path === 'book.total') return res?.book?.total.amount ?? null;
     if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
     if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
-    if (path.startsWith('remark.')) return res?.remark?.[path.slice(7) as RemarkField] ?? null;
+    if (path.startsWith('info.')) return res?.info?.[path.slice(5) as InfoField] ?? null;
     if (path.startsWith('inbox.')) return res?.inbox?.[path.slice(6) as InboxKind] ?? null;
     const rows = res && TABLE_KINDS.has(res.kind) ? res.rows : undefined;
     if (!rows || (res?.rowsUnknown && (path === 'count' || path.startsWith('sum.')))) return null;
@@ -830,7 +1070,7 @@ export class AgentChat {
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
-      if (res?.kind === 'contact' || res?.kind === 'remarks' || res?.kind === 'inbox' || res?.kind === 'promised') continue;
+      if (res?.kind === 'contact' || res?.kind === 'info' || res?.kind === 'inbox' || res?.kind === 'promised' || res?.kind === 'card') continue;
       if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
@@ -838,7 +1078,7 @@ export class AgentChat {
       }
     }
     for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
-    show.push(...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((screen) => ({ type: 'screen' as const, screen })));
+    show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })), ...s.banks.splice(0).map((b) => ({ type: 'bank' as const, ...b })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
@@ -854,7 +1094,7 @@ export class AgentChat {
 
   private chips(ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
     const book = this.ports.counterparties();
-    if (ask === 'counterparty' && choices) return book.filter((c) => choices.includes(c.id)).map((c) => `${c.name} ${bizNoText(c.bizNo ?? '')}`).map((label) => ({ label, text: label }));
+    if (ask === 'counterparty' && choices) return book.filter((c) => choices.includes(c.id)).map(choiceLabel).map((label) => ({ label, text: label }));
     if (ask === 'counterparty') return book.slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {

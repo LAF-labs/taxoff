@@ -94,7 +94,7 @@ describe('chat_phone 머리말', () => {
   });
 
   it('폰에 없는 도구는 도구로 적지 않고, PC가 꺼져 있음·맡기기·defer·세무 판단·데이터 규칙을 적는다', () => {
-    for (const t of PHONE_OMITTED_TOOLS) assert.ok(!p.includes(t), t);
+    for (const t of PHONE_OMITTED_TOOLS) assert.doesNotMatch(p, new RegExp(`\\b${t}\\b`), t);
     assert.doesNotMatch(p, /판정기다/);
     assert.match(p, /PC: 꺼짐/);
     assert.match(p, /PC: 켜짐/);
