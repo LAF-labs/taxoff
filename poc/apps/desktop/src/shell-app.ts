@@ -731,8 +731,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     boardGen++;
     return boardNow();
   };
+  let day = kstToday(Date.now());
   const boardDayTimer = setInterval(() => {
     if (kstToday(Date.now()) !== boardDay) pushBoard();
+    const today = kstToday(Date.now());
+    if (today === day) return;
+    day = today;
+    runs.syncDay();
+    ledgerChanged();
   }, 60_000);
   boardDayTimer.unref();
   bar.on('shown', (e: { band: boolean; height: number }) => {
